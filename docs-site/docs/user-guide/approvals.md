@@ -1,14 +1,14 @@
 ---
 id: approvals
 title: Approvals
-description: Component approval workflow for conditional licenses (Pending, Under review, Approved, Rejected) and how to integrate with legal review.
+description: Approve component approvals for conditional licenses, finding status changes and exceptions, and integrate with legal review.
 sidebar_label: Approvals
 sidebar_position: 6
 ---
 
 # Approvals
 
-Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the **Approvals** page until a reviewer with sufficient authority disposes it.
+The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
 Engineers requesting approval; legal / compliance reviewers and `team_admin` role members disposing requests.
@@ -158,8 +158,8 @@ you in one list. A row says its kind and, for a finding, its check:
   shape and a word, its advisory or rule, and its package or file.
 - the **release of a hold** of resolutions ([held resolutions](devsecops-findings.md#holds)),
 - a **finding exception** ([exceptions](devsecops-findings.md#exceptions)),
-  with its scope, decision and last day; a row says when the requester named
-  you to decide.
+  with its scope, its check, the advisory or rule and the package it names,
+  and its last day; a row says when the requester named you to decide.
 
 The link on a row opens the subject. A vulnerability (check SCA or
 Container) opens the project's **Vulnerabilities** tab with that

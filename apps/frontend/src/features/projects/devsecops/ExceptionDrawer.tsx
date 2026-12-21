@@ -179,6 +179,28 @@ function Detail({
             <dd className="break-all font-mono text-xs">{exception.path_pattern}</dd>
           </>
         ) : null}
+        {exception.subject_ref ? (
+          <>
+            <dt className={dt}>{t("findings.exceptions.drawer.advisory")}</dt>
+            <dd className="break-all font-mono text-xs" data-testid="exception-subject-ref">
+              {exception.subject_ref}
+            </dd>
+          </>
+        ) : null}
+        {exception.subject_package_purl ? (
+          <>
+            <dt className={dt}>{t("findings.exceptions.drawer.package")}</dt>
+            <dd className="break-all font-mono text-xs" data-testid="exception-subject-package">
+              {exception.subject_package_purl}
+            </dd>
+          </>
+        ) : null}
+        {exception.subject_location ? (
+          <>
+            <dt className={dt}>{t("findings.exceptions.drawer.location")}</dt>
+            <dd className="break-all font-mono text-xs">{exception.subject_location}</dd>
+          </>
+        ) : null}
         {exception.security_finding_id ? (
           <>
             <dt className={dt}>{t("findings.exceptions.drawer.finding")}</dt>
@@ -218,6 +240,19 @@ function Detail({
           {t("findings.exceptions.drawer.covered_count", {
             count: exception.covered_finding_count,
           })}
+          {exception.covered_finding_count === 0 ? (
+            <span
+              className="mt-1 block text-xs text-muted-foreground"
+              data-testid="exception-covered-why"
+              data-reason={exception.status}
+            >
+              {exception.status === "requested"
+                ? t("findings.exceptions.drawer.covered_zero_requested")
+                : exception.status === "approved"
+                  ? t("findings.exceptions.drawer.covered_zero_approved")
+                  : t("findings.exceptions.drawer.covered_zero_closed")}
+            </span>
+          ) : null}
         </dd>
         <dt className={dt}>{t("findings.exceptions.drawer.requested")}</dt>
         <dd>

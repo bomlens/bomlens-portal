@@ -771,7 +771,7 @@
         "justification": "위험을 받아들이는 이유",
         "justification_hint": "{{count}}자 이상 입력하세요. 승인자는 이 글로 판단하며, 글은 예외와 함께 남습니다.",
         "expires": "마지막 날(UTC)",
-        "expires_hint": "오늘 이후이고 조직이 정한 상한 이내여야 합니다.",
+        "expires_hint": "YYYY-MM-DD 형식으로 적습니다. 오늘 이후이고 조직이 정한 상한 이내여야 합니다.",
         "pauses_sla": "예외가 적용되는 동안 SLA 멈춤",
         "approver": "결정할 팀 관리자 지정(선택)",
         "approver_any": "그룹의 팀 관리자 누구나",
@@ -817,7 +817,13 @@
         "open_group": "그룹의 예외 열기",
         "pauses_sla": "SLA",
         "pauses_sla_yes": "적용되는 동안 멈춤",
-        "pauses_sla_no": "계속 흐름"
+        "pauses_sla_no": "계속 흐름",
+        "advisory": "취약점 ID",
+        "package": "패키지",
+        "location": "위치",
+        "covered_zero_requested": "요청이 승인되기 전에는 적용되는 결과가 없어 지금은 0건입니다.",
+        "covered_zero_approved": "지금 이 예외를 적용받는 결과가 없습니다. 게이트가 판정하지 않는 출처의 결과와 보관된 프로젝트의 결과에는 예외가 적용되지 않습니다.",
+        "covered_zero_closed": "더 이상 적용되지 않아 대상 결과가 없습니다."
       },
       "revoke": {
         "open": "철회",
@@ -834,7 +840,9 @@
         "sla_paused": "조치 기한이 멈춰 있습니다.",
         "open": "예외 열기",
         "none": "이 결과에 적용되는 예외가 없습니다.",
-        "request": "예외 요청"
+        "request": "예외 요청",
+        "pending": "예외 요청이 팀 관리자의 결정을 기다리고 있습니다. 승인되기 전에는 아무것도 바뀌지 않습니다.",
+        "open_pending": "요청 열기"
       },
       "errors": {
         "wide_scope_needs_group_admin": "결과 하나보다 넓은 범위의 예외는 팀 관리자만 요청합니다.",

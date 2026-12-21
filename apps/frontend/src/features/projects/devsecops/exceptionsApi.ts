@@ -15,6 +15,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 
 import { getGroupMembers } from "@/features/groups/api/groupsApi";
 import { api } from "@/lib/api";
@@ -57,6 +58,13 @@ export interface FindingException {
   covered_finding_count: number;
   /** A group rule of the project's group or one above it, read via the project. */
   inherited: boolean;
+  /**
+   * What a finding scope exception names: the advisory id of a package
+   * finding, the rule id of any other. Absent from an older server.
+   */
+  subject_ref?: string | null;
+  subject_package_purl?: string | null;
+  subject_location?: string | null;
 }
 
 export interface FindingExceptionPage {
@@ -144,6 +152,45 @@ export function useExceptions(
           ).data;
     },
   });
+}
+
+/**
+ * The exception of this one finding that still waits for a decision, if any.
+ * Reads the project's requested exceptions, page after page until it finds
+ * the finding's or runs out, so a long queue does not hide it.
+ */
+export function usePendingFindingException(
+  projectId: string,
+  findingId: string | null,
+  enabled = true,
+) {
+  const query = useExceptions(
+    { kind: "project", id: projectId },
+    ["requested"],
+    enabled && findingId != null,
+  );
+  const pending = useMemo(
+    () =>
+      query.data?.pages
+        .flatMap((page) => page.items)
+        .find(
+          (row) =>
+            row.status === "requested" &&
+            row.scope_kind === "finding" &&
+            row.security_finding_id === findingId,
+        ) ?? null,
+    [query.data, findingId],
+  );
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  useEffect(() => {
+    if (pending === null && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [pending, hasNextPage, isFetchingNextPage, fetchNextPage]);
+  return {
+    pending,
+    isLoading: query.isLoading || (pending === null && hasNextPage === true),
+  };
 }
 
 export function useException(owner: ExceptionOwner, exceptionId: string | null) {

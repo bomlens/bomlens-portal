@@ -258,8 +258,10 @@ check's [baseline source](../admin-guide/security-check-uploads.md#baseline-sour
 the project's vulnerabilities also appear in the
 [DevSecOps findings](./devsecops-findings.md) list, and a
 [finding exception](./devsecops-findings.md#exceptions) can cover them. An
-exception with a paused SLA stops the deadline shown here. The build gate
-does not read exceptions: an excepted finding counts as its status says.
+exception with a paused SLA stops the deadline shown here. Ask for one from the
+**Exception** section of the drawer or the CVE page. The exit code mode's `gate`
+field does not read exceptions: an excepted finding counts as its status says.
+The merge gates of [commit status mode](merge-gates.md#released) do read them.
 
 ### Set the default branch {#default-branch-hint}
 

@@ -918,6 +918,12 @@
       "verdict_label": "Person's verdict",
       "verdict_marker": "Person's verdict: {{status}}",
       "past_scan": "A past scan shows the status a person set. Automatic resolution on the default branch and how often a finding came back are shown on the current scan only."
+    },
+    "exception": {
+      "heading": "Exception",
+      "unpaired": "This vulnerability is not paired with a security finding yet, so an exception cannot be asked for here. The pairing is made while a scan is processed; open this view again after the scan has finished.",
+      "load_failed": "The exception state of this vulnerability could not be loaded.",
+      "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
     }
   },
   "licenses": {

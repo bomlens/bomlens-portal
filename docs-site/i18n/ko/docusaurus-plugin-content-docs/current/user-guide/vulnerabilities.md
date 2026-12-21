@@ -227,8 +227,10 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 [기준 출처](../admin-guide/security-check-uploads.md#baseline-source)이면 프로젝트의
 취약점이 [DevSecOps 결과](./devsecops-findings.md) 목록에도 나오고,
 [결과 예외](./devsecops-findings.md#exceptions)로 덮을 수 있습니다. SLA를 멈추는
-예외는 여기 보이는 기한도 멈춥니다. 빌드 게이트는 예외를 읽지 않으므로 예외가 적용된
-결과도 상태대로 셉니다.
+예외는 여기 보이는 기한도 멈춥니다. 예외는 드로어나 CVE 화면의 **예외** 구역에서
+요청합니다. 종료 코드 방식의 `gate` 필드는 예외를 읽지 않으므로 예외가 적용된
+결과도 상태대로 셉니다. 커밋 상태 방식의 [병합 게이트](merge-gates.md#released)는
+예외를 읽습니다.
 
 ### 기본 브랜치 설정 {#default-branch-hint}
 

@@ -584,6 +584,40 @@ describe("the finding drawer", () => {
     expect(await screen.findByTestId("exception-drawer-status")).toHaveAttribute("data-status", "approved");
   });
 
+  it("shows a request that waits instead of offering a second one", async () => {
+    exceptionPages.first.items.push(
+      exception("e7", {
+        scope_kind: "finding",
+        security_finding_id: "f1",
+        status: "requested",
+        approved_at: null,
+      }),
+    );
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    expect(await screen.findByTestId("finding-exception-pending")).toBeInTheDocument();
+    expect(screen.getByTestId("finding-exception")).toHaveAttribute("data-pending-exception-id", "e7");
+    expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+    await userEvent.click(screen.getByTestId("finding-exception-open-pending"));
+    await waitFor(() => expect(where()).toContain("exception=e7"));
+  });
+
+  it("names the check, the advisory and the package in the exception list", async () => {
+    exceptionPages.first.items = [
+      exception("e8", {
+        scope_kind: "finding",
+        security_finding_id: "e24709b7-0000",
+        check_type: "sca",
+        rule_id: null,
+        subject_ref: "CVE-2024-99001",
+        subject_package_purl: "pkg:npm/lodash@4.17.20",
+      }),
+    ];
+    renderTab("developer", "?tab=devsecops&view=findings&exceptions=1");
+    const row = await screen.findByTestId("exception-row-open");
+    expect(row).toHaveTextContent("SCA · CVE-2024-99001 · lodash@4.17.20");
+    expect(row).not.toHaveTextContent("e24709b7");
+  });
+
   it("offers no request to a viewer, nor on a finding of the secondary source", async () => {
     renderTab("viewer", "?tab=devsecops&view=findings&finding=f1");
     expect(await screen.findByTestId("finding-exception")).toHaveAttribute("data-exception-id", "");
@@ -836,6 +870,26 @@ describe("the exception drawer", () => {
     expect(screen.getByTestId("exception-covered")).toHaveAttribute("data-count", "3");
     expect(screen.getByTestId("exception-sla-paused")).toBeInTheDocument();
     expect(screen.queryByTestId("exception-inherited")).toBeNull();
+  });
+
+  it("says why a requested or approved exception covers no finding", async () => {
+    exceptionDetails.e2 = exception("e2", { status: "requested", approved_at: null, covered_finding_count: 0 });
+    await openDrawer("e2");
+    expect(screen.getByTestId("exception-covered-why")).toHaveAttribute("data-reason", "requested");
+    expect(screen.getByTestId("exception-covered-why")).toHaveTextContent("before the request is approved");
+  });
+
+  it("gives no reason while the exception covers findings, and names the finding it covers", async () => {
+    exceptionDetails.e1 = exception("e1", {
+      scope_kind: "finding",
+      security_finding_id: "f1",
+      subject_ref: "CVE-2024-99001",
+      subject_package_purl: "pkg:npm/lodash@4.17.20",
+    });
+    await openDrawer("e1");
+    expect(screen.queryByTestId("exception-covered-why")).toBeNull();
+    expect(screen.getByTestId("exception-subject-ref")).toHaveTextContent("CVE-2024-99001");
+    expect(screen.getByTestId("exception-subject-package")).toHaveTextContent("pkg:npm/lodash@4.17.20");
   });
 
   it("says whether the exception pauses the SLA, whatever its status", async () => {

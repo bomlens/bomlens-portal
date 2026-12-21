@@ -683,8 +683,15 @@ first, with `inherited: true` on the group rules. `GET
 /v1/groups/{group_id}/finding-exceptions` lists the group rules of the group
 and of the groups above it. Both take `status` (repeatable), `limit` (1 to
 100, default 50) and `cursor`. `covered_finding_count` counts the findings
-that record the exception now, in the project for the project list.
-Reading needs the Viewer role.
+that record the exception now, in the project for the project list. An exception
+of one finding also carries `subject_ref` (the advisory id of a package
+finding, the rule id of any other), `subject_package_purl` and
+`subject_location`, so a screen can name it without a second read; they are
+null for the wider scopes. Reading needs the Viewer role.
+
+A vulnerability of the SCA API (`GET /v1/vulnerability_findings/{finding_id}`)
+carries `security_finding_id`, the finding an exception request names. It is
+null while the row is not paired with a finding yet.
 
 ### Revoking one {#exceptions-revoke}
 

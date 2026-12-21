@@ -323,3 +323,9 @@ async def test_every_row_reads_the_finding_layer(world: World, session: AsyncSes
     assert items[unlinked]["status"] == items[unlinked]["verdict_status"] == "new"
     detail = await get_vulnerability_detail(session, finding_id=unlinked, actor=world.actor)
     assert detail["verdict_cut_over"] is True
+    # An unlinked row has no finding to ask an exception for; a linked one
+    # names its finding, the one the exception request targets.
+    assert detail["security_finding_id"] is None
+    linked = state.rows[state.axios[6]]
+    detail = await get_vulnerability_detail(session, finding_id=linked, actor=world.actor)
+    assert detail["security_finding_id"] == state.identities[state.axios[6]]

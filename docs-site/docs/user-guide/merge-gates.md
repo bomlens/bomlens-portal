@@ -123,19 +123,27 @@ the findings:
 1. On the verdict page, follow the link of the failing gate. It opens the
    **Findings** view of the DevSecOps tab, filtered to that gate and severity
    (for SCA it opens the Vulnerabilities tab).
-2. Open the finding and choose **Ask for an exception**. A developer asks for
+2. Open the finding, or for SCA the vulnerability, and choose **Ask for an
+   exception**. In the Vulnerabilities drawer and on the CVE page the button is
+   in the **Exception** section, under the status actions. A developer asks for
    that finding; a Team Admin can also choose its rule in the project or a path
    pattern. A rule for a whole group is requested on the group's page
    (**Exceptions** tab), not from a finding. Set the last day and say why the
    risk is accepted
-   ([Ask for an exception](devsecops-findings.md#exceptions-request)).
+   ([Ask for an exception](devsecops-findings.md#exceptions-request)). Once a
+   request waits for a decision, the finding says so and links to it instead of
+   offering a second request. A vulnerability the portal has not paired with a
+   finding yet says that in the same section; open it again after the scan has
+   finished.
 3. A Team Admin of the group other than you decides it under
    [Approvals](approvals.md#findings-requests).
 4. Once approved, the portal judges the commit again and posts the new status.
    Nothing has to be re-run in CI.
 
 SCA findings show in the Findings view once the project's SCA verdicts are in the
-findings layer ([SCA findings](devsecops-findings.md#sca)). If the finding does
+findings layer ([SCA findings](devsecops-findings.md#sca)). A finding that only
+pull request runs reported is listed in its own section there, and an exception
+can be requested from it as well ([pull request runs](devsecops-findings.md#pr-only)). If the finding does
 not affect you at all (for example the vulnerable function is never called),
 set its status on the Vulnerabilities tab to `not_affected` or `false_positive`
 with the reason instead. That closes it for both CI modes.

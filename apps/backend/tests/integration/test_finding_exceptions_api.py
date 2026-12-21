@@ -891,6 +891,54 @@ async def test_the_project_list_pages_filters_and_hides(client, states_on) -> No
     assert other.status_code == 404, other.text
 
 
+async def test_a_finding_exception_names_its_finding(client, states_on) -> None:
+    """The screens show the advisory or rule and the package, not an id prefix:
+    the request answer, the list, one exception and the approval queue carry
+    them for a `finding` scope; a rule scope names its rule itself."""
+    from models import SecurityFinding
+
+    scene = await _seed(client)
+    await _set(
+        client,
+        SecurityFinding,
+        scene.findings["src_r1"],
+        vulnerability_ref="CVE-2026-1111",
+        package_purl="pkg:npm/lodash@4.17.20",
+    )
+    opened = await _ask_finding(client, scene.developer, scene, "src_r1")
+    assert opened.status_code == 201, opened.text
+    named = {
+        "subject_ref": "CVE-2026-1111",
+        "subject_package_purl": "pkg:npm/lodash@4.17.20",
+        "subject_location": "src/a.py",
+    }
+    assert {k: opened.json()[k] for k in named} == named
+
+    listed = await client.get(_project_route(scene), headers=_auth(scene.viewer))
+    assert {k: listed.json()["items"][0][k] for k in named} == named
+    one = await client.get(
+        _project_route(scene, f"/{opened.json()['id']}"), headers=_auth(scene.viewer)
+    )
+    assert {k: one.json()[k] for k in named} == named
+
+    # The queue reads the finding of the exception, as it reads one of a status change.
+    queue = await client.get(APPROVALS, headers=_auth(scene.admin))
+    row = next(i for i in queue.json()["items"] if i["id"] == opened.json()["approval_id"])
+    assert row["subject_ref"] == "CVE-2026-1111"
+    assert row["subject_package_purl"] == "pkg:npm/lodash@4.17.20"
+    assert row["subject_location"] == "src/a.py"
+    assert (row["check_type"], row["severity"]) == ("sast", "high")
+
+    wide = await _ask(
+        client, scene.admin, scene, scope_kind="project_rule", check_type="sast", rule_id="r1"
+    )
+    assert wide.status_code == 201, wide.text
+    assert (wide.json()["subject_ref"], wide.json()["subject_package_purl"]) == (None, None)
+    queue = await client.get(APPROVALS, headers=_auth(scene.admin2))
+    row = next(i for i in queue.json()["items"] if i["id"] == wide.json()["approval_id"])
+    assert row["subject_ref"] == "r1"
+
+
 # ---------------------------------------------------------------------------
 # Locks: a revocation and an approval wait for an upload, boundedly
 # ---------------------------------------------------------------------------

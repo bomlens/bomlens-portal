@@ -360,10 +360,17 @@ export function ExceptionRequestForm({
           </label>
           <Input
             id={ids.expires}
-            type="date"
+            // A text field in ISO form, not the browser's date control: that
+            // control names its parts (year, month, day, open the calendar) in
+            // the browser's language, so an English page read in a Korean
+            // browser announced Korean. The label and hint follow the page.
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="YYYY-MM-DD"
+            maxLength={10}
             size="small"
             value={expiresOn}
-            min={addDays(today, 1)}
             aria-invalid={badExpiry}
             aria-describedby={ids.expiresHint}
             onChange={(event) => setExpiresOn(event.target.value)}

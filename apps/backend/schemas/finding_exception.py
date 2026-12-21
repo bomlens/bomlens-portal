@@ -239,6 +239,22 @@ class FindingExceptionOut(BaseModel):
     inherited: bool = Field(
         description="A group rule of the project's group or a group above it, read via the project."
     )
+    subject_ref: str | None = Field(
+        default=None,
+        description=(
+            "What a `finding` scope exception names, in the reader's words: the "
+            "advisory id of a package finding, the rule id of any other. Null for "
+            "the wider scopes, which name their rule or pattern themselves."
+        ),
+    )
+    subject_package_purl: str | None = Field(
+        default=None,
+        description="The package of a `finding` scope exception on a package finding.",
+    )
+    subject_location: str | None = Field(
+        default=None,
+        description="The location of a `finding` scope exception's finding, when it has one.",
+    )
 
 
 class FindingExceptionPage(BaseModel):
