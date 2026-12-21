@@ -60,6 +60,8 @@ NotificationKind = Literal[
     "security_check",
     "change_request_decided",
     "commit_status_forged",
+    "exception_requested",
+    "exception_decided",
 ]
 
 

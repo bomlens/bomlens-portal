@@ -149,7 +149,7 @@ pytest --cov=. --cov-report=term-missing --cov-report=xml
 CI는 `tests/unit`과 `tests/integration`을 각각 여러 샤드로 나눠 돌립니다. 샤드마다 별도 잡이고, PostgreSQL과 Redis도 각자 따로 씁니다. `pytest --shard K/N`은 파일 단위로만 나누며 `tests/unit/shard_durations.json`과 `tests/integration/shard_durations.json`의 소요 시간을 가중치로 씁니다. `test (backend-unit)`과 `test (backend-integration)` 잡이 각 샤드의 결과를 모읍니다. 두 잡은 모든 샤드가 성공하고, 수집된 파일이 모든 샤드를 통틀어 정확히 한 번씩 실행됐을 때만 통과합니다. 백엔드 테스트를 작성할 때는 다음 두 가지를 지킵니다.
 
 - 다른 파일이 남긴 행, 키, 파일에 의존하지 않습니다. 두 파일이 서로 다른 샤드에서 실행될 수 있습니다. 한 파일 안의 실행 순서는 이전과 같습니다.
-- 샤드 실패는 같은 옵션으로 로컬에서 재현합니다. 예: `pytest --shard 2/3 tests/integration`, `pytest --shard 1/3 tests/unit`.
+- 샤드 실패는 같은 옵션으로 로컬에서 재현합니다. 예: `pytest --shard 2/8 tests/integration`, `pytest --shard 1/4 tests/unit`.
 
 가중치를 갱신하려면 최근 실행의 `backend-unit-durations`와 `backend-integration-durations` 아티팩트를 내려받아 `tests/unit/shard_durations.json`과 `tests/integration/shard_durations.json`에 덮어씁니다. 가중치가 오래되면 샤드 간 시간 차이가 커질 뿐, 파일이 빠지거나 두 번 실행되지는 않습니다. 가중치 파일에 없는 단위 테스트 파일에는 목록에 있는 파일들의 중앙값을 가중치로 씁니다.
 

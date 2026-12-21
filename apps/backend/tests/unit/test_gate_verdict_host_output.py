@@ -60,7 +60,14 @@ def test_a_long_gate_list_fits_and_keeps_the_result(limit: int) -> None:
     ]
     plan = plan_status(mixed, [413, 422], limit)
     assert len(plan.description) <= limit
-    assert plan.description.startswith(f"Blocked: sca, {CHECKS[1]}")
+    # The deciding gates keep their reasons longest (unit 4-22a): the
+    # observed and warned details go first.
+    first = (
+        f"Blocked: sca, {CHECKS[1]}"
+        if limit == GITHUB_DESCRIPTION_MAX
+        else f"Blocked: sca 1234 at or above critical; {CHECKS[1]} 1234"
+    )
+    assert plan.description.startswith(first)
     assert plan.description.isascii()
 
 
@@ -79,7 +86,7 @@ def test_a_short_list_keeps_the_detail_of_each_gate() -> None:
     assert plan.description == "Blocked: sca 3 at or above critical"
 
 
-@pytest.mark.parametrize("limit", [10, 23, 40])
+@pytest.mark.parametrize("limit", [10, 23, 35])
 def test_no_limit_is_ever_exceeded(limit: int) -> None:
     mixed = [*_long()[:3], gate("dast", "violation", mode="observe", blocking=9)]
     plan = plan_status(mixed, [500], limit)

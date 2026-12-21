@@ -9,7 +9,8 @@
  */
 import { strict as assert } from "node:assert";
 
-import { buildManifest, summarize, waiverCensus } from "./extract.mjs";
+import { effectiveExpect, expectError, judgeSqlOutput } from "./expect.mjs";
+import { buildManifest, lint, summarize, waiverCensus } from "./extract.mjs";
 
 let passed = 0;
 
@@ -123,6 +124,59 @@ check("real manifest: every waived step actually carries waiver= (no false posit
   const waivedIds = new Set(manifest.steps.filter((s) => s.waiver).map((s) => s.id));
   const census = waiverCensus(manifest);
   assert.equal(waivedIds.size, census.waived);
+});
+
+// --- expect grammar: an unrecognised value never passes -----------------------
+
+check("sql: a value the grammar does not know fails instead of passing", () => {
+  for (const bad of ["rows:>>1", "row:>0", "rows:", "rows:>0 ", "exit:0", "match:/x/", "okay"]) {
+    assert.equal(judgeSqlOutput(bad, "5\n").ok, false, `expect=${bad}`);
+    assert.ok(expectError("sql", bad), `lint must reject expect=${bad}`);
+  }
+});
+
+check("sql: the documented forms keep working", () => {
+  assert.equal(judgeSqlOutput("rows:>0", "3").ok, true);
+  assert.equal(judgeSqlOutput("rows:>0", "0").ok, false);
+  assert.equal(judgeSqlOutput("rows:>=1", "1").ok, true);
+  assert.equal(judgeSqlOutput("rows:1", "2").ok, false);
+  assert.equal(judgeSqlOutput("rows:0", "0").ok, true);
+  assert.equal(judgeSqlOutput("rows:0", "").ok, true);
+  assert.equal(judgeSqlOutput("ok", "anything").ok, true);
+  assert.equal(judgeSqlOutput(undefined, "2").ok, true);
+  assert.equal(judgeSqlOutput(undefined, "0").ok, false);
+});
+
+check("sql: a first line that is not a number fails, whatever the operator", () => {
+  const uuid = "9db22dff-5bdc-4043-951c-de2ff633e4c4";
+  assert.equal(judgeSqlOutput("rows:>0", uuid).ok, false);
+  assert.equal(judgeSqlOutput("rows:0", uuid).ok, false);
+  assert.match(judgeSqlOutput("rows:0", uuid).detail, /not a number/);
+});
+
+check("shell and api: expect values of another kind are rejected", () => {
+  assert.ok(expectError("shell", "status:200"));
+  assert.ok(expectError("shell", "match:/x/"));
+  assert.ok(expectError("api", "exit:0"));
+  assert.ok(expectError("api", "rows:>0"));
+  assert.equal(expectError("shell", "exit:2"), null);
+  assert.equal(expectError("api", "status:404"), null);
+  assert.equal(effectiveExpect("shell", undefined), "exit:0");
+  assert.equal(effectiveExpect("api", undefined), "status:200");
+});
+
+check("ui, manual and lint kinds do not read expect, so lint rejects one", () => {
+  for (const kind of ["ui", "manual", "lint"]) assert.ok(expectError(kind, "exit:0"), kind);
+  assert.equal(expectError("ui", undefined), null);
+});
+
+check("lint reports a step whose expect the runner would not recognise", () => {
+  const step = (over) => ({ id: "x-step", doc: "d.md", line: 1, tier: "gate", ctx: "postgres", ...over });
+  const run = (s) => lint({ docs: [], steps: [s] }).errors.filter((e) => e.includes("expect"));
+  assert.equal(run(step({ kind: "sql", expect: "rows:>0" })).length, 0);
+  assert.equal(run(step({ kind: "sql", expect: "rows:>>0" })).length, 1);
+  assert.equal(run(step({ kind: "api", url: "/x", expect: "rows:>0" })).length, 1);
+  assert.equal(run(step({ kind: "ui", harness: "login", expect: "ok" })).length, 1);
 });
 
 console.log(

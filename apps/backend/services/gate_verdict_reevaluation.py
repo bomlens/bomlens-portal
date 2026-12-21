@@ -101,7 +101,7 @@ def _open(now: datetime) -> Any:
     cutoff = now - timedelta(days=gate_verdict_repost_window_days())
     return and_(
         GateVerdict.is_head.is_(True),
-        GateVerdict.created_at >= cutoff,
+        GateVerdict.window_open(cutoff),
         Project.archived_at.is_(None),
     )
 

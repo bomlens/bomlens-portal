@@ -5,8 +5,9 @@ SQLAlchemy, for the Celery worker.
 
 Two directions:
 
-* Evidence pins. A head verdict created inside the repost window
-  (``GATE_VERDICT_REPOST_WINDOW_DAYS``) keeps the scan and the security check
+* Evidence pins. A head verdict inside its repost window
+  (``GATE_VERDICT_REPOST_WINDOW_DAYS`` from ``created_at``, or from the
+  start carried over a change of counts only) keeps the scan and the security check
   runs it names out of every retention sweep: :func:`scan_pinned_by_verdict`
   for ``tasks.scan_retention`` (both reclaim steps, the 4-06 retirement of
   older pinned commits included) and :func:`pinned_run_ids` for
@@ -57,12 +58,13 @@ AUDIT_REQUEST_ID = "gate_verdict_retention"
 
 
 def repost_cutoff(now: datetime) -> datetime:
-    """A head verdict created at or after this still pins its evidence."""
+    """A head verdict whose window started at or after this still pins its
+    evidence."""
     return now - timedelta(days=gate_verdict_repost_window_days())
 
 
 def _pinning(now: datetime) -> tuple[ColumnElement[bool], ...]:
-    return (GateVerdict.is_head.is_(True), GateVerdict.created_at >= repost_cutoff(now))
+    return (GateVerdict.is_head.is_(True), GateVerdict.window_open(repost_cutoff(now)))
 
 
 def scan_pinned_by_verdict(now: datetime) -> ColumnElement[bool]:
@@ -137,7 +139,7 @@ def pinned_run_ids(session: Session, project_id: uuid.UUID, now: datetime) -> se
 
 def _prunable(cutoff: datetime, now: datetime) -> ColumnElement[bool]:
     return (GateVerdict.created_at < cutoff) & or_(
-        GateVerdict.is_head.is_(False), GateVerdict.created_at < repost_cutoff(now)
+        GateVerdict.is_head.is_(False), ~GateVerdict.window_open(repost_cutoff(now))
     )
 
 

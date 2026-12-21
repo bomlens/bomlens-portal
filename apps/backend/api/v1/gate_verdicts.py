@@ -476,6 +476,8 @@ async def get_gate_verdict(
         evidence_scan_id=verdict.evidence_scan_id,
         evidence_run_ids=list(verdict.evidence_run_ids or []),
         checks=checks,
+        evaluated_at=verdict.evaluated_at,
+        reevaluation_note=verdict.reevaluation_note,  # type: ignore[arg-type]
     )
 
 

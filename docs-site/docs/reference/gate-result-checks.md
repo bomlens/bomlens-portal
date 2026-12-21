@@ -90,7 +90,7 @@ The new fields come after the existing ones:
 
 - `state`: `pass`, `violation`, `no_run`, `processing`, `not_applicable` or
   `baseline_sha_mismatch` (a pinned scan that checked out another commit
-  than `commit_sha`).
+  than `commit_sha`, or has no commit recorded).
 - `verdict`: what the state means for a gate that blocks: `pass`, `fail` or
   `pending`. `no_run` follows the policy's `missing_run_mode`.
 - `decides_overall`: `true` when the gate's `enforcement_mode` is `block`.
