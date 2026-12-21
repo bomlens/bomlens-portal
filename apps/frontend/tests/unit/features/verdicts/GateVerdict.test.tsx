@@ -127,6 +127,62 @@ describe("GateVerdictPage", () => {
     expect(within(history).getByTestId("verdict-row").getAttribute("aria-current")).toBe("true");
   });
 
+  it("says in one line why it blocks, above the status text", async () => {
+    mount(<GateVerdictPage />);
+    const reason = await screen.findByTestId("verdict-reason");
+    expect(reason.textContent).toBe(
+      "Blocked by SAST (2 finding(s) at or above High, 1 released by exception).",
+    );
+    expect(screen.queryByTestId("verdict-reevaluation-note")).toBeNull();
+  });
+
+  it("names the reason left when an exception released every finding", async () => {
+    // The flow check: two criticals released, a forbidden license left.
+    detail = () => ({
+      data: {
+        ...verdict,
+        excepted_count: 2,
+        checks: [
+          check({
+            check_type: "sca",
+            counts: zero,
+            excepted_count: 2,
+            blocking_count: 0,
+            reason_codes: ["forbidden_license"],
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    const row = await screen.findByTestId("verdict-gate");
+    expect(row.textContent).not.toContain("Findings at the blocking level");
+    expect(row.textContent).toContain("another reason blocks");
+    expect(screen.getByTestId("verdict-reason").textContent).toBe(
+      "Blocked by SCA (Forbidden license, 2 released by exception).",
+    );
+  });
+
+  it("says why the last re-evaluation left the verdict", async () => {
+    detail = () => ({ data: { ...verdict, reevaluation_note: "scan_commit_changed" } });
+    mount(<GateVerdictPage />);
+    const note = await screen.findByTestId("verdict-reevaluation-note");
+    expect(note.textContent).toContain("no longer records this commit");
+  });
+
+  it("says a verdict passed and what was released", async () => {
+    detail = () => ({
+      data: {
+        ...verdict,
+        overall: "pass",
+        checks: [check({ state: "pass", verdict: "pass", blocking_count: 0 })],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Every deciding gate passed; 1 result(s) released by exception.",
+    );
+  });
+
   it("says how many scope-excluded components were left out", async () => {
     detail = () => ({
       data: {

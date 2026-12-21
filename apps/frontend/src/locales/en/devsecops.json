@@ -922,6 +922,7 @@
     "gate_state": {
       "pass": "No findings at the blocking level",
       "violation": "Findings at the blocking level",
+      "other_reason": "No findings left at the blocking level; another reason blocks",
       "no_run": "No result for this commit",
       "processing": "Still processing",
       "not_applicable": "Declared not applicable",
@@ -965,6 +966,20 @@
       "fail": "Failed, did not decide the result",
       "pending": "Pending, did not decide the result"
     },
-    "status_mode": "Commit status: {{mode}}"
+    "status_mode": "Commit status: {{mode}}",
+    "plain": {
+      "blocked": "Blocked by {{gates}}.",
+      "waiting": "Waiting for {{gates}}.",
+      "passed": "Every deciding gate passed.",
+      "passed_released": "Every deciding gate passed; {{count}} result(s) released by exception.",
+      "gate": "{{gate}} ({{why}})",
+      "findings": "{{count}} finding(s) at or above {{severity}}",
+      "released": "{{count}} released by exception"
+    },
+    "reevaluation_note": {
+      "scan_commit_changed": "The last re-evaluation could not judge this verdict again: the scan it was judged on no longer records this commit (it may be running again). The result above is from before; the next pipeline or the scan finishing decides.",
+      "scan_appeared": "The last re-evaluation left this verdict: a scan of the commit appeared after it was judged without one. The next pipeline's verdict decides.",
+      "status_name_moved": "The last re-evaluation left this verdict: the project now posts under another status name."
+    }
   }
 }
