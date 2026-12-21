@@ -329,3 +329,33 @@ async def test_every_row_reads_the_finding_layer(world: World, session: AsyncSes
     linked = state.rows[state.axios[6]]
     detail = await get_vulnerability_detail(session, finding_id=linked, actor=world.actor)
     assert detail["security_finding_id"] == state.identities[state.axios[6]]
+
+
+async def test_detail_names_no_finding_the_findings_api_hides(
+    world: World, session: AsyncSession
+) -> None:
+    """With the uploads as the baseline source, a finding only the portal's
+    scan has seen is an observation: the findings API answers 404 for it, so
+    the detail must not point an exception request at it (4-22b). One a
+    SARIF upload reports too is a finding and stays named."""
+    from models import ProjectSecurityCheckSetting
+
+    state = after_cutover(world)
+    world.s.add(
+        ProjectSecurityCheckSetting(
+            project_id=world.project.id,
+            check_type="sca",
+            baseline_source="sarif_upload",
+            baseline_source_origin="pinned",
+            baseline_source_reason="Test",
+            baseline_source_changed_at=datetime.now(tz=UTC),
+        )
+    )
+    world.s.commit()
+    row = state.rows[state.axios[6]]
+    detail = await get_vulnerability_detail(session, finding_id=row, actor=world.actor)
+    assert detail["security_finding_id"] is None
+    world.set_finding(state.identities[state.axios[6]], observed_by=["portal", "sarif"])
+    session.expire_all()
+    detail = await get_vulnerability_detail(session, finding_id=row, actor=world.actor)
+    assert detail["security_finding_id"] == state.identities[state.axios[6]]

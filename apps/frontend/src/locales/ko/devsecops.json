@@ -772,6 +772,8 @@
         "justification_hint": "{{count}}자 이상 입력하세요. 승인자는 이 글로 판단하며, 글은 예외와 함께 남습니다.",
         "expires": "마지막 날(UTC)",
         "expires_hint": "YYYY-MM-DD 형식으로 적습니다. 오늘 이후이고 조직이 정한 상한 이내여야 합니다.",
+        "expires_invalid": "실제로 있는 날짜를 YYYY-MM-DD 형식으로 입력하세요. 예: 2027-02-28",
+        "expires_past": "마지막 날은 오늘 이후여야 합니다.",
         "pauses_sla": "예외가 적용되는 동안 SLA 멈춤",
         "approver": "결정할 팀 관리자 지정(선택)",
         "approver_any": "그룹의 팀 관리자 누구나",
@@ -842,7 +844,10 @@
         "none": "이 결과에 적용되는 예외가 없습니다.",
         "request": "예외 요청",
         "pending": "예외 요청이 팀 관리자의 결정을 기다리고 있습니다. 승인되기 전에는 아무것도 바뀌지 않습니다.",
-        "open_pending": "요청 열기"
+        "open_pending": "요청 열기",
+        "pending_expired": "이 요청의 마지막 날이 지나 더 이상 승인할 수 없고, 새 요청도 막고 있습니다. 팀 관리자가 먼저 거절해야 합니다.",
+        "pending_failed": "이 결과의 예외 요청을 불러오지 못했습니다.",
+        "retry": "다시 시도"
       },
       "errors": {
         "wide_scope_needs_group_admin": "결과 하나보다 넓은 범위의 예외는 팀 관리자만 요청합니다.",

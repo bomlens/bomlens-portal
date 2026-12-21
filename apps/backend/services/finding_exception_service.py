@@ -826,12 +826,15 @@ async def _page(
     statuses: Sequence[str],
     limit: int,
     cursor: str | None,
+    security_finding_id: uuid.UUID | None = None,
 ) -> FindingExceptionPage:
     stmt = select(X, _approval_id_column(), covered, owner_group, own).where(
         visible
     )
     if statuses:
         stmt = stmt.where(X.status.in_(list(statuses)))
+    if security_finding_id is not None:
+        stmt = stmt.where(X.security_finding_id == security_finding_id)
     if cursor is not None:
         stamp, row_id = _decode_cursor(cursor)
         stmt = stmt.where(or_(X.requested_at < stamp, (X.requested_at == stamp) & (X.id < row_id)))
@@ -877,6 +880,7 @@ async def list_project_exceptions(
     statuses: Sequence[str],
     limit: int,
     cursor: str | None,
+    security_finding_id: uuid.UUID | None = None,
 ) -> FindingExceptionPage:
     _enabled()
     access = await authorize_project(session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
@@ -892,6 +896,7 @@ async def list_project_exceptions(
         statuses=statuses,
         limit=limit,
         cursor=cursor,
+        security_finding_id=security_finding_id,
     )
 
 

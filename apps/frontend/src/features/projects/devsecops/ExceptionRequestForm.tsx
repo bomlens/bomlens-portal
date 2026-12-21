@@ -14,6 +14,7 @@ import { Textarea } from "@/components/primer/Textarea";
 import { exceptionErrorKind, exceptionErrorMessage } from "./exceptionErrors";
 import {
   addDays,
+  isCalendarDay,
   DEFAULT_EXPIRY_DAYS,
   EXCEPTION_DECISION_KINDS,
   JUSTIFICATION_MAX,
@@ -121,7 +122,12 @@ export function ExceptionRequestForm({
   const ruleWithoutCheck =
     scope === "path_pattern" && rule.trim().length > 0 && check === "";
   const shortJustification = justification.trim().length < JUSTIFICATION_MIN;
-  const badExpiry = !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn) || expiresOn <= today;
+  const expiryProblem: "invalid" | "past" | null = !isCalendarDay(expiresOn)
+    ? "invalid"
+    : expiresOn <= today
+      ? "past"
+      : null;
+  const badExpiry = expiryProblem !== null;
   const invalid =
     pathProblem !== null ||
     ruleMissing ||
@@ -379,6 +385,17 @@ export function ExceptionRequestForm({
           <p id={ids.expiresHint} className={hintClass}>
             {t("findings.exceptions.form.expires_hint")}
           </p>
+          <div aria-live="polite">
+            {expiryProblem ? (
+              <p
+                className="text-xs text-status-danger-foreground"
+                data-testid="exception-expires-error"
+                data-error={expiryProblem}
+              >
+                {t(`findings.exceptions.form.expires_${expiryProblem}`)}
+              </p>
+            ) : null}
+          </div>
         </div>
         <div className="min-w-[16rem] flex-1 space-y-1">
           <label htmlFor={ids.approver} className={labelClass}>

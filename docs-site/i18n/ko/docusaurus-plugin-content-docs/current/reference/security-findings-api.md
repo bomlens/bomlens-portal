@@ -614,7 +614,8 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 그룹 및 상위 그룹의 그룹 규칙을 최신순으로 나열하며, 그룹 규칙에는
 `inherited: true`가 붙습니다. `GET /v1/groups/{group_id}/finding-exceptions`는 그룹과
 상위 그룹의 그룹 규칙을 나열합니다. 두 엔드포인트 모두 `status`(반복 가능),
-`limit`(1~100, 기본값 50), `cursor`를 받습니다. `covered_finding_count`는 지금 그
+`limit`(1~100, 기본값 50), `cursor`를 받고, 프로젝트 목록은 결과 하나의 예외만
+읽는 `security_finding_id`도 받습니다. `covered_finding_count`는 지금 그
 예외를 기록한 결과의 수이며, 프로젝트 목록에서는 그 프로젝트 안의 결과만 셉니다.
 결과 하나의 예외에는 `subject_ref`(패키지 결과는 권고 ID, 그 밖의 결과는 규칙 ID),
 `subject_package_purl`, `subject_location`도 들어 있어 화면이 다시 조회하지 않고
@@ -623,7 +624,8 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 
 SCA API의 취약점(`GET /v1/vulnerability_findings/{finding_id}`)에는
 `security_finding_id`가 있고, 예외 요청이 가리키는 결과입니다. 그 행이 아직 결과와
-연결되지 않았으면 null입니다.
+연결되지 않았거나, 업로드가 기준 출처인데 연결된 결과를 포털 자체 스캔만 본 경우에도
+null입니다. 이런 결과는 결과 API에 없어서 예외를 요청할 수 없습니다.
 
 ### 예외 철회 {#exceptions-revoke}
 

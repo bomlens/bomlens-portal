@@ -726,6 +726,7 @@ export function ProjectDetailPage() {
                 role={overview.data?.current_user_role}
                 defaultBranch={project?.default_branch ?? null}
                 groupId={project?.team_id ?? null}
+                archived={project?.archived_at != null}
                 verdictCutover={project?.verdict_cutover ?? null}
               />
             </TabsContent>

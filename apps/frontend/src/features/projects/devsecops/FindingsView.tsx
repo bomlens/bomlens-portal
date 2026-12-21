@@ -98,6 +98,7 @@ export function FindingsView({
   isSuperAdmin,
   availability,
   groupId,
+  archived = false,
   currentUserId,
   verdictCutover = null,
 }: {
@@ -110,6 +111,8 @@ export function FindingsView({
   availability: FindingsAvailability;
   /** The project's group: its Group Admins decide exceptions. */
   groupId: string | null;
+  /** An archived project takes no new exception request. */
+  archived?: boolean;
   currentUserId: string | null;
   /** Where each package check's verdicts live (`verdict_cutover` of the project). */
   verdictCutover?: ProjectVerdictCutover[] | null;
@@ -385,6 +388,7 @@ export function FindingsView({
         canWrite={canWrite}
         canManage={canManage}
         groupId={groupId}
+        archived={archived}
         currentUserId={currentUserId}
         onShowHolds={showHolds}
         onShowException={showException}

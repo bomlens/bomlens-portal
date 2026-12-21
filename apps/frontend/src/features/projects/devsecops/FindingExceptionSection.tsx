@@ -51,12 +51,19 @@ export function FindingExceptionSection({
   const active = finding.active_exception_id;
   const waiting = usePendingFindingException(projectId, finding.id, active === null);
   const pending = waiting.pending;
+  // A request is not approved after its last day, but it stays requested and
+  // blocks a new one until a Team Admin rejects it (UTC days, as the server).
+  const lapsed =
+    pending !== null && pending.expires_on < new Date().toISOString().slice(0, 10);
   return (
     <section
       className="space-y-2"
       data-testid="finding-exception"
       data-exception-id={active ?? ""}
       data-pending-exception-id={pending?.id ?? ""}
+      data-waiting-read={
+        waiting.isLoading ? "loading" : waiting.isError ? "failed" : "ready"
+      }
     >
       <h3 className="text-sm font-semibold">
         {t("findings.exceptions.finding.title")}
@@ -69,8 +76,31 @@ export function FindingExceptionSection({
           {finding.sla_paused ? t("findings.exceptions.finding.sla_paused") : null}
         </p>
       ) : pending ? (
-        <p className="text-sm" data-testid="finding-exception-pending">
-          {t("findings.exceptions.finding.pending")}
+        <p
+          className="text-sm"
+          data-testid="finding-exception-pending"
+          data-lapsed={lapsed ? "true" : "false"}
+        >
+          {lapsed
+            ? t("findings.exceptions.finding.pending_expired")
+            : t("findings.exceptions.finding.pending")}
+        </p>
+      ) : waiting.isError ? (
+        <p
+          className="text-sm text-destructive"
+          role="alert"
+          data-testid="finding-exception-pending-failed"
+        >
+          {t("findings.exceptions.finding.pending_failed")}{" "}
+          <Button
+            type="button"
+            size="sm"
+            variant="link"
+            onClick={() => void waiting.refetch()}
+            data-testid="finding-exception-pending-retry"
+          >
+            {t("findings.exceptions.finding.retry")}
+          </Button>
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
@@ -100,7 +130,11 @@ export function FindingExceptionSection({
             {t("findings.exceptions.finding.open_pending")}
           </Button>
         ) : null}
-        {canRequest && !requesting && !pending && !waiting.isLoading ? (
+        {canRequest &&
+        !requesting &&
+        !pending &&
+        !waiting.isLoading &&
+        !waiting.isError ? (
           <Button
             type="button"
             size="sm"

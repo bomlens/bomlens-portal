@@ -468,6 +468,7 @@
     "cursor",
     "limit",
     "project_id",
+    "security_finding_id",
     "status"
   ],
   "GET /v1/projects/{project_id}/finding-exceptions/{exception_id}": [

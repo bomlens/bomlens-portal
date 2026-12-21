@@ -15,7 +15,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 
 import { getGroupMembers } from "@/features/groups/api/groupsApi";
 import { api } from "@/lib/api";
@@ -156,40 +156,53 @@ export function useExceptions(
 
 /**
  * The exception of this one finding that still waits for a decision, if any.
- * Reads the project's requested exceptions, page after page until it finds
- * the finding's or runs out, so a long queue does not hide it.
+ * One read, filtered by the server to the finding (`security_finding_id`) and
+ * to the `requested` status, so a long queue of other requests neither hides
+ * it nor costs a page per fifty. A failed read is an answer, not a reason to
+ * ask again: `isError` is set and nothing refetches until the reader retries.
  */
 export function usePendingFindingException(
   projectId: string,
   findingId: string | null,
   enabled = true,
 ) {
-  const query = useExceptions(
-    { kind: "project", id: projectId },
-    ["requested"],
-    enabled && findingId != null,
-  );
+  const query = useQuery({
+    queryKey: exceptionsKey(
+      { kind: "project", id: projectId },
+      "finding",
+      findingId,
+      "requested",
+    ),
+    enabled: enabled && findingId != null,
+    queryFn: async () =>
+      (
+        await api.get<FindingExceptionPage>(
+          `/v1/projects/${projectId}/finding-exceptions`,
+          {
+            params: {
+              status: "requested",
+              security_finding_id: findingId,
+              limit: EXCEPTIONS_PAGE_SIZE,
+            },
+          },
+        )
+      ).data,
+  });
   const pending = useMemo(
     () =>
-      query.data?.pages
-        .flatMap((page) => page.items)
-        .find(
-          (row) =>
-            row.status === "requested" &&
-            row.scope_kind === "finding" &&
-            row.security_finding_id === findingId,
-        ) ?? null,
+      query.data?.items.find(
+        (row) =>
+          row.status === "requested" &&
+          row.scope_kind === "finding" &&
+          row.security_finding_id === findingId,
+      ) ?? null,
     [query.data, findingId],
   );
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
-  useEffect(() => {
-    if (pending === null && hasNextPage && !isFetchingNextPage) {
-      void fetchNextPage();
-    }
-  }, [pending, hasNextPage, isFetchingNextPage, fetchNextPage]);
   return {
     pending,
-    isLoading: query.isLoading || (pending === null && hasNextPage === true),
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
   };
 }
 

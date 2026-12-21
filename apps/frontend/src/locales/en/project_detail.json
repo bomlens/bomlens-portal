@@ -921,7 +921,7 @@
     },
     "exception": {
       "heading": "Exception",
-      "unpaired": "This vulnerability is not paired with a security finding yet, so an exception cannot be asked for here. The pairing is made while a scan is processed; open this view again after the scan has finished.",
+      "unpaired": "This vulnerability has no security finding to ask about yet, so an exception cannot be asked for here. Either its scan row is not paired with a finding (the pairing is made while a scan is processed, so open this view again after the scan has finished), or uploads are the baseline of this check and only the portal's own scan has seen it: it becomes a finding once an upload reports it.",
       "load_failed": "The exception state of this vulnerability could not be loaded.",
       "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
     }

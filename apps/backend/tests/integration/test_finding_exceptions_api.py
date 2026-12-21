@@ -939,6 +939,46 @@ async def test_a_finding_exception_names_its_finding(client, states_on) -> None:
     assert row["subject_ref"] == "r1"
 
 
+async def test_the_list_filters_by_one_finding(client, states_on) -> None:
+    """``security_finding_id`` narrows the project list to one finding's
+    exceptions (4-22b), so a screen finds the one waiting for a decision
+    without paging the whole queue. It reads under the list's own rules."""
+    scene = await _seed(client)
+    first = await _ask_finding(client, scene.developer, scene, "src_r1")
+    second = await _ask_finding(client, scene.developer, scene, "sca_pkg")
+    wide = await _ask(
+        client, scene.admin, scene, scope_kind="project_rule", check_type="sast", rule_id="r1"
+    )
+    assert {r.status_code for r in (first, second, wide)} == {201}
+
+    async def ids(user: Any, finding: str, extra: str = "") -> list[str]:
+        response = await client.get(
+            _project_route(scene) + f"?security_finding_id={scene.findings[finding]}{extra}",
+            headers=_auth(user),
+        )
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()["items"]]
+
+    assert await ids(scene.viewer, "src_r1") == [first.json()["id"]]
+    assert await ids(scene.viewer, "sca_pkg") == [second.json()["id"]]
+    assert await ids(scene.viewer, "src_r1", "&status=approved") == []
+    # A finding nobody asked about has none, and the wide rule (no finding) is not it.
+    assert await ids(scene.viewer, "src_r1", "&status=rejected") == []
+    # The same authorization as the list: a stranger hears 404, a bad id 422.
+    stranger = await client.get(
+        _project_route(scene) + f"?security_finding_id={scene.findings['src_r1']}",
+        headers=_auth(scene.outsider),
+    )
+    assert stranger.status_code == 404
+    bad = await client.get(
+        _project_route(scene) + "?security_finding_id=not-a-uuid", headers=_auth(scene.viewer)
+    )
+    assert bad.status_code == 422
+    # Without the filter all three are there.
+    everything = await client.get(_project_route(scene), headers=_auth(scene.viewer))
+    assert len(everything.json()["items"]) == 3
+
+
 # ---------------------------------------------------------------------------
 # Locks: a revocation and an approval wait for an upload, boundedly
 # ---------------------------------------------------------------------------

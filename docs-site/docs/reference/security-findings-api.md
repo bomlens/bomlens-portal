@@ -682,7 +682,8 @@ exceptions and the group rules of its group and the groups above it, newest
 first, with `inherited: true` on the group rules. `GET
 /v1/groups/{group_id}/finding-exceptions` lists the group rules of the group
 and of the groups above it. Both take `status` (repeatable), `limit` (1 to
-100, default 50) and `cursor`. `covered_finding_count` counts the findings
+100, default 50) and `cursor`; the project list also takes `security_finding_id`
+to read the exceptions of one finding only. `covered_finding_count` counts the findings
 that record the exception now, in the project for the project list. An exception
 of one finding also carries `subject_ref` (the advisory id of a package
 finding, the rule id of any other), `subject_package_purl` and
@@ -691,7 +692,9 @@ null for the wider scopes. Reading needs the Viewer role.
 
 A vulnerability of the SCA API (`GET /v1/vulnerability_findings/{finding_id}`)
 carries `security_finding_id`, the finding an exception request names. It is
-null while the row is not paired with a finding yet.
+null while the row is not paired with a finding yet, and while its finding is one
+only the portal's own scan has seen under uploads as the baseline source (the
+findings API has no such finding to ask about).
 
 ### Revoking one {#exceptions-revoke}
 

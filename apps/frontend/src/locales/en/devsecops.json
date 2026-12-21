@@ -772,6 +772,8 @@
         "justification_hint": "Write at least {{count}} characters. The approver judges from this text, and it is kept with the exception.",
         "expires": "Last day (UTC)",
         "expires_hint": "Write it as YYYY-MM-DD. After today and within the limit your organization set.",
+        "expires_invalid": "Enter a real day written as YYYY-MM-DD, such as 2027-02-28.",
+        "expires_past": "The last day has to be after today.",
         "pauses_sla": "Pause the SLA while this exception applies",
         "approver": "Ask a Team Admin to decide (optional)",
         "approver_any": "Any Team Admin of the group",
@@ -842,7 +844,10 @@
         "none": "No exception covers this finding.",
         "request": "Ask for an exception",
         "pending": "A request for an exception waits for a Team Admin's decision. Nothing changes until it is approved.",
-        "open_pending": "Open the request"
+        "open_pending": "Open the request",
+        "pending_expired": "This request's last day has passed, so it can no longer be approved, and it still blocks a new request. A Team Admin has to reject it first.",
+        "pending_failed": "The requests for this finding could not be loaded.",
+        "retry": "Try again"
       },
       "errors": {
         "wide_scope_needs_group_admin": "Only a Team Admin asks for an exception wider than one finding.",

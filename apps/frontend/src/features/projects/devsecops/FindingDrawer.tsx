@@ -46,6 +46,7 @@ export function FindingDrawer({
   canWrite,
   canManage,
   groupId,
+  archived = false,
   currentUserId,
   onShowHolds,
   onShowException,
@@ -58,6 +59,8 @@ export function FindingDrawer({
   canManage: boolean;
   /** The project's group: its Group Admins decide exceptions. */
   groupId: string | null;
+  /** An archived project takes no new exception request. */
+  archived?: boolean;
   currentUserId: string | null;
   /** Open the hold panel on a check (the drawer closes). */
   onShowHolds: (check: CheckType) => void;
@@ -109,7 +112,7 @@ export function FindingDrawer({
               key={finding.id}
               projectId={projectId}
               finding={finding}
-              canRequest={canWrite && !finding.secondary_source}
+              canRequest={canWrite && !archived && !finding.secondary_source}
               canManage={canManage}
               groupId={groupId}
               currentUserId={currentUserId}

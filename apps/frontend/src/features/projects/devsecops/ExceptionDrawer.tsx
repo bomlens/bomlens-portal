@@ -181,7 +181,13 @@ function Detail({
         ) : null}
         {exception.subject_ref ? (
           <>
-            <dt className={dt}>{t("findings.exceptions.drawer.advisory")}</dt>
+            <dt className={dt} data-testid="exception-subject-ref-label">
+              {t(
+                exception.check_type === "sca" || exception.check_type === "container"
+                  ? "findings.exceptions.drawer.advisory"
+                  : "findings.exceptions.drawer.rule",
+              )}
+            </dt>
             <dd className="break-all font-mono text-xs" data-testid="exception-subject-ref">
               {exception.subject_ref}
             </dd>

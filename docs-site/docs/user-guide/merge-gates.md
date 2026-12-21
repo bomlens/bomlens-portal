@@ -132,9 +132,12 @@ the findings:
    risk is accepted
    ([Ask for an exception](devsecops-findings.md#exceptions-request)). Once a
    request waits for a decision, the finding says so and links to it instead of
-   offering a second request. A vulnerability the portal has not paired with a
-   finding yet says that in the same section; open it again after the scan has
-   finished.
+   offering a second request. If that request's last day has passed it can no
+   longer be approved but still blocks a new one, so a Team Admin has to reject
+   it first. A vulnerability with no finding to ask about (not paired yet, or
+   seen only by the portal's own scan while uploads are the baseline) says so in
+   the same section; open it again after the scan has finished or an upload
+   has reported it. An archived project takes no request.
 3. A Team Admin of the group other than you decides it under
    [Approvals](approvals.md#findings-requests).
 4. Once approved, the portal judges the commit again and posts the new status.
