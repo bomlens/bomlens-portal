@@ -203,6 +203,41 @@ describe("GateVerdictPage", () => {
     );
   });
 
+  it.each([
+    [
+      "processing",
+      "pending",
+      "priority_pending",
+      "Waiting for SAST (2 finding(s) have no priority yet; it is being computed).",
+    ],
+    [
+      "no_run",
+      "fail",
+      "priority_unavailable",
+      "Blocked by SAST (2 finding(s) have no priority to judge; stored priorities are turned off).",
+    ],
+  ] as const)("says a priority is missing (%s)", async (state, result, code, text) => {
+    const base = check();
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [
+          check({
+            state,
+            verdict: result,
+            excepted_count: 0,
+            blocking_count: 0,
+            priority_unjudged_count: 2,
+            reason_codes: [code],
+            policy: { ...base.policy, block_priority: "urgent" },
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(text);
+  });
+
   it("does not name the scope exclusion as a reason to block", async () => {
     detail = () => ({
       data: {

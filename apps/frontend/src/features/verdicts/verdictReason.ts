@@ -20,7 +20,16 @@ export function gateStateKey(check: VerdictCheck): string {
   return check.state;
 }
 
+/** Why a gate with a priority threshold neither blocks nor passes. */
+const UNJUDGED_REASONS = ["priority_pending", "priority_unavailable"];
+
 function why(check: VerdictCheck, t: TFunction): string {
+  const unjudged = check.reason_codes.find((code) => UNJUDGED_REASONS.includes(code));
+  if (unjudged) {
+    return t(`devsecops:verdicts.plain.${unjudged}`, {
+      count: check.priority_unjudged_count ?? 0,
+    });
+  }
   if (check.state !== "violation") return t(`devsecops:verdicts.gate_state.${check.state}`);
   const parts: string[] = [];
   const byPriority = check.priority_blocking_count ?? 0;

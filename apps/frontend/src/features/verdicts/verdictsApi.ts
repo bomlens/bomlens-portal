@@ -42,6 +42,9 @@ export interface VerdictCheck {
   /** The part of `blocking_count` that counts by stored priority alone.
    * Absent on a verdict judged without priority thresholds. */
   priority_blocking_count?: number;
+  /** Findings the priority threshold could not judge: no priority is stored
+   * for them. Absent like `priority_blocking_count`. */
+  priority_unjudged_count?: number;
   policy: {
     block_severity: "critical" | "high" | "medium" | "low" | "info";
     /** The priority threshold; absent when the gate had none. */

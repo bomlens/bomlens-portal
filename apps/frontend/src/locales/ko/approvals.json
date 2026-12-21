@@ -210,6 +210,7 @@
       "field": "항목",
       "before": "변경 전",
       "after": "변경 후",
+      "loosens": "정책을 완화합니다",
       "note": "의견 (선택)",
       "approve": "승인",
       "reject": "거절",
@@ -222,6 +223,7 @@
     "field": {
       "enforcement_mode": "적용 방식",
       "block_severity": "차단 심각도",
+      "block_priority": "차단 우선순위",
       "missing_run_mode": "실행이 없을 때",
       "epss_threshold": "EPSS 임곗값",
       "reachable_critical_only": "도달 가능한 심각 취약점만 세기",

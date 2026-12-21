@@ -163,9 +163,19 @@ function Detail({ request }: { request: ChangeRequest }) {
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.field} className="border-b last:border-b-0" data-field={row.field}>
+            <tr
+              key={row.field}
+              className="border-b last:border-b-0"
+              data-field={row.field}
+              data-loosened={row.loosened}
+            >
               <th scope="row" className="py-1 pr-3 text-left font-normal">
                 {row.label}
+                {row.loosened ? (
+                  <span className="block text-xs text-muted-foreground">
+                    {t("changes.drawer.loosens")}
+                  </span>
+                ) : null}
               </th>
               <td className="px-3 py-1 break-all" data-testid="diff-before">
                 {row.before}
