@@ -154,8 +154,12 @@ revision would report a commit that exists only on the build agent.
 
 - It does nothing, and says so, when the URL, project id or key is missing.
 - It never fails the job. A refused upload leaves a warning with the server's
-  `type` and `detail` in the log.
-- It retries 408, 429 and 503 up to three times, waiting for `Retry-After`.
+  `title` and `detail` in the log.
+- It reports an upload as accepted only when the server answered 200 or 202 with
+  a run id. Any other answer, such as a proxy page with status 200 or an answer
+  that broke off, leaves a warning that the upload was not accepted.
+- It retries 408, 429 and 503 up to three times, waiting for `Retry-After` when
+  that is a number of seconds, otherwise 10 seconds.
   Requests and waits for all files stay within `TRUSTEDOSS_UPLOAD_TIME_LIMIT`
   seconds (default 600). Sending the same run again does not create a second run.
 - It passes the API key to `curl` on standard input, so the key is not in the

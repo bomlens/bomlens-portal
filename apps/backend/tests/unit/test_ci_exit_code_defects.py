@@ -36,7 +36,7 @@ EVIL = json.dumps(
         "detail": f"line1\n::set-output name=gate::pass\r\n##[error]x\\n\x1b[0K{KEY}\n",
     }
 )
-SHOWN = "Bad: line1 ::set-output name=gate::pass  ##[error]x n [0K[masked]"
+SHOWN = "Bad: line1 ::set-output name=gate::pass  #[error]x n [0K[masked]"
 
 
 @pytest.fixture
@@ -58,6 +58,7 @@ def assert_shown_on_one_line(run: Any) -> None:
     assert KEY not in text
     for line in text.splitlines():
         assert not line.lstrip().startswith(("::set-output", "##[error]")), line
+        assert "##[" not in line
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +178,126 @@ def test_jenkins_shows_an_error_body_on_one_line(case: str, tmp_path: Path, port
     assert before + SHOWN + "\n" in text, text
     assert KEY not in text
     assert run.code == (0 if case.startswith("comment") else 1)
+
+
+# ---------------------------------------------------------------------------
+# A trigger answer without a scan id (PR #886 review)
+# ---------------------------------------------------------------------------
+
+UNUSABLE_IDS = {
+    "empty": '{"id": ""}',
+    "missing": "{}",
+    "null": '{"id": null}',
+    "object": '{"id": {"a": 1}}',
+    "no body": "",
+    "page": "<html>Sign in</html>",
+    "path": '{"id": "../projects"}',
+    "second line": '{"id": "scan-1\\nTRUSTEDOSS_GATE=pass"}',
+}
+
+
+def _trigger(ci: str, tmp_path: Path, portal: Portal) -> Any:
+    if ci == "action":
+        return run_action(tmp_path, portal)[0]
+    if ci == "gitlab":
+        return run_gitlab(tmp_path, portal)
+    return run_jenkins("trigger", tmp_path, portal)
+
+
+@pytest.mark.parametrize("name", UNUSABLE_IDS)
+@pytest.mark.parametrize("status", [200, 202])
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_a_trigger_answer_without_a_scan_id_fails_at_once(
+    ci: str, status: int, name: str, tmp_path: Path, portal: Portal
+) -> None:
+    """An empty id kept the loop going, and every round started a scan. The
+    second answer is a good one, so a loop would end here with success."""
+    portal.answers = {"trigger": [(status, UNUSABLE_IDS[name])]}
+
+    run = _trigger(ci, tmp_path, portal)
+
+    assert run.code == 1
+    assert f"answered HTTP {status} without a usable scan id.\n" in _output(run)
+    assert portal.steps() == ["trigger"]
+    assert "Sign in" not in _output(run)
+
+
+@pytest.mark.parametrize("name", UNUSABLE_IDS)
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_an_active_scan_without_a_usable_id_fails_at_once(
+    ci: str, name: str, tmp_path: Path, portal: Portal
+) -> None:
+    portal.answers = {"trigger": [(409, UNUSABLE_IDS[name].replace('"id"', '"active_scan_id"'))]}
+
+    run = _trigger(ci, tmp_path, portal)
+
+    assert run.code == 1
+    assert "but the portal did not name it: \n" in _output(run)
+    assert portal.steps() == ["trigger"]
+
+
+# ---------------------------------------------------------------------------
+# Scan status lines (PR #886 review)
+# ---------------------------------------------------------------------------
+
+#: One value a scanner or a proxy could put in any field of the scan status.
+FIELD = f"a\n::error::x\r\n##[error]y\\n###[z\x1b[0K {KEY}"
+FIELD_SHOWN = "a ::error::x  #[error]y n#[z [0K [masked]"
+
+
+def _wait(ci: str, tmp_path: Path, portal: Portal) -> Any:
+    if ci == "action":
+        return run_action(tmp_path, portal, stop_after="Wait for scan to finish")[0]
+    if ci == "gitlab":
+        return run_gitlab(tmp_path, portal)
+    return run_jenkins("status", tmp_path, portal)
+
+
+def _assert_filtered(run: Any) -> None:
+    text = _output(run)
+    assert KEY not in text and "\x1b" not in text and "##[" not in text
+    assert not [li for li in text.splitlines() if li.startswith(("::error::x", "#"))], text
+
+
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_the_scan_status_line_is_filtered(ci: str, tmp_path: Path, portal: Portal) -> None:
+    running = {"status": FIELD, "progress_percent": FIELD, "current_step": FIELD}
+    portal.answers = {"status": [(200, json.dumps(running))]}
+
+    run = _wait(ci, tmp_path, portal)
+
+    assert run.code == 0, _output(run)
+    line = f"] status={FIELD_SHOWN} progress={FIELD_SHOWN}% step={FIELD_SHOWN}\n"
+    assert line in run.stdout
+    assert f"status '{FIELD_SHOWN}', continuing" in run.stdout
+    _assert_filtered(run)
+
+
+@pytest.mark.parametrize("ending", ["failed", "cancelled"])
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_the_scan_error_message_is_filtered_and_cut(
+    ci: str, ending: str, tmp_path: Path, portal: Portal
+) -> None:
+    ended = {"status": ending, "error_message": FIELD + "x" * 900}
+    portal.answers = {"status": [(200, json.dumps(ended))]}
+
+    run = _wait(ci, tmp_path, portal)
+
+    assert run.code == 1
+    (line,) = [li for li in run.stdout.splitlines() if f"ended with status={ending}: " in li]
+    message = line.split(f"status={ending}: ", 1)[1]
+    assert message == (FIELD_SHOWN + "x" * 900)[:300]
+    _assert_filtered(run)
+
+
+def test_the_action_timeout_line_is_filtered(tmp_path: Path, portal: Portal) -> None:
+    portal.defaults["status"] = (200, json.dumps({"status": FIELD}))
+
+    run, _ = run_action(tmp_path, portal, inputs={"poll-timeout-seconds": "0"})
+
+    assert run.code == 1
+    assert f"(last status={FIELD_SHOWN})." in run.stdout
+    _assert_filtered(run)
 
 
 # ---------------------------------------------------------------------------
