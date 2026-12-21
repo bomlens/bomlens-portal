@@ -73,7 +73,8 @@ async def test_a_request_tells_every_team_admin_and_not_the_requester(
         [note] = await _inbox(client, admin)
         assert note.kind == "exception_requested"
         assert note.message_key == "exception_requested"
-        assert note.params == {"place": note.params["place"], "target": "r1"}
+        assert note.params is not None
+        assert (set(note.params), note.params["target"]) == ({"place", "target"}, "r1")
         assert (note.link, note.target_table) == ("/approvals", "finding_exceptions")
         assert note.target_id == uuid.UUID(opened["id"])
     for other in (scene.developer, scene.developer2, scene.viewer, scene.outsider):
