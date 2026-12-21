@@ -221,6 +221,7 @@ describe("GateVerdictPage", () => {
     detail = () => ({
       data: {
         ...verdict,
+        overall: result,
         checks: [
           check({
             state,
