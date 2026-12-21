@@ -45,8 +45,8 @@ def switches(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
 
 
-async def _inbox(client: AsyncClient, user: User) -> list[Notification]:
-    async with _factory(client)() as s:
+async def _inbox(http: AsyncClient, user: User) -> list[Notification]:
+    async with _factory(http)() as s:
         rows = await s.execute(
             sa.select(Notification)
             .where(Notification.user_id == user.id)
@@ -56,8 +56,8 @@ async def _inbox(client: AsyncClient, user: User) -> list[Notification]:
         return list(rows.scalars())
 
 
-async def _request(client: AsyncClient, scene: Scene, **over: Any) -> Any:
-    opened = await _ask_finding(client, scene.developer, scene, "src_r1", **over)
+async def _request(http: AsyncClient, scene: Scene, **over: Any) -> Any:
+    opened = await _ask_finding(http, scene.developer, scene, "src_r1", **over)
     assert opened.status_code == 201, opened.text
     return opened.json()
 
@@ -91,7 +91,9 @@ async def test_a_named_decider_is_the_only_one_told(client: AsyncClient) -> None
 
 
 @pytest.mark.usefixtures("switches")
-@pytest.mark.parametrize(("approve", "key"), [(True, "exception_approved"), (False, "exception_rejected")])
+@pytest.mark.parametrize(
+    ("approve", "key"), [(True, "exception_approved"), (False, "exception_rejected")]
+)
 async def test_the_decision_tells_the_requester(
     client: AsyncClient,  # noqa: F811
     approve: bool,
