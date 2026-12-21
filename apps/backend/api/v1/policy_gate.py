@@ -303,14 +303,6 @@ def _counts(counts: SeverityCounts) -> GateCheckCounts:
     )
 
 
-def _reason_codes(check: CheckResult) -> list[str]:
-    codes = [check.reason] if check.reason is not None else []
-    if check.evidence_truncated and "evidence_truncated" not in codes:
-        codes.append("evidence_truncated")
-    codes.extend(check.blocked_by)
-    return codes
-
-
 def _gate_check(check: CheckResult) -> GateCheck:
     policy = check.policy
     return GateCheck(
@@ -341,7 +333,8 @@ def _gate_check(check: CheckResult) -> GateCheck:
         run_ids=list(check.run_ids),
         commit_sha=check.commit_sha,
         sha_source=check.sha_source,
-        reason_codes=_reason_codes(check),
+        reason_codes=check.reason_codes,
+        excluded_component_count=check.excluded_component_count,
     )
 
 

@@ -90,7 +90,7 @@ The new fields come after the existing ones:
 
 - `state`: `pass`, `violation`, `no_run`, `processing`, `not_applicable` or
   `baseline_sha_mismatch` (a pinned scan that checked out another commit
-  than `commit_sha`).
+  than `commit_sha`, or has no commit recorded).
 - `verdict`: what the state means for a gate that blocks: `pass`, `fail` or
   `pending`. `no_run` follows the policy's `missing_run_mode`.
 - `decides_overall`: `true` when the gate's `enforcement_mode` is `block`.
@@ -104,8 +104,12 @@ The new fields come after the existing ones:
   (`caller` for upload gates: the commit the CI reported).
 - `reason_codes`: `commit_unknown`, `runs_failed`, `evidence_truncated`, and
   for SCA the other blockers of the legacy gate (`forbidden_license`, `epss`,
-  `kev`, `eol`, `incomplete_scan`, `malicious`). Ignore codes you do not
-  know.
+  `kev`, `eol`, `incomplete_scan`, `malicious`). `scope_excluded` (SCA) comes
+  with `excluded_component_count`: components with a finding or forbidden
+  license that would have counted, left out as
+  [excluded](../user-guide/components-and-licenses.md#excluded-scope). A gate in
+  violation carries them too. Both are
+  absent when there is none. Ignore codes you do not know.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - With the setting on, the response carries `checks` with six entries,

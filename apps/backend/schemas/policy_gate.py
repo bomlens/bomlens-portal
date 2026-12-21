@@ -133,8 +133,19 @@ class GateCheck(BaseModel):
             "Why the state is what it is, as codes: `commit_unknown`, "
             "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
             "blockers other than the severity count (`forbidden_license`, "
-            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`)."
+            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and "
+            "`scope_excluded` (see `excluded_component_count`)."
         )
+    )
+    excluded_component_count: int | None = Field(
+        default=None,
+        ge=1,
+        exclude_if=lambda value: value is None,
+        description=(
+            "SCA: components with a finding or forbidden license that would have "
+            "counted, left out because the BomLens engine marked them "
+            "`scope: excluded`. Absent when there is none."
+        ),
     )
 
 

@@ -86,7 +86,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 - `state`: `pass`, `violation`, `no_run`, `processing`, `not_applicable`,
   `baseline_sha_mismatch` 중 하나입니다. `baseline_sha_mismatch`는 지정한 스캔이
-  `commit_sha`와 다른 커밋을 체크아웃했다는 뜻입니다.
+  `commit_sha`와 다른 커밋을 체크아웃했거나 커밋이 기록되어 있지 않다는 뜻입니다.
 - `verdict`: 차단하는 게이트에서 그 상태가 갖는 뜻으로, `pass`, `fail`, `pending` 중
   하나입니다. `no_run`은 정책의 `missing_run_mode`를 따릅니다.
 - `decides_overall`: 게이트의 `enforcement_mode`가 `block`이면 `true`입니다.
@@ -100,7 +100,10 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   게이트는 CI가 보고한 커밋이라 `caller`입니다).
 - `reason_codes`: `commit_unknown`, `runs_failed`, `evidence_truncated`가 있고,
   SCA에는 기존 게이트의 다른 차단 사유(`forbidden_license`, `epss`, `kev`, `eol`,
-  `incomplete_scan`, `malicious`)도 들어갑니다. 모르는 코드는 무시합니다.
+  `incomplete_scan`, `malicious`)도 들어갑니다. `scope_excluded`(SCA)는
+  `excluded_component_count`와 함께 옵니다. 원래 셌을 취약점이나 금지 라이선스가
+  있지만 [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)라서
+  뺀 컴포넌트 수입니다. 위반 상태인 게이트에도 들어갑니다. 뺀 것이 없으면 두 값 모두 없습니다. 모르는 코드는 무시합니다.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - 설정을 켜면 응답에 항목 여섯 개짜리 `checks`, `overall`, `excepted_count`가

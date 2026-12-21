@@ -10,6 +10,7 @@ then puts the only failing finding on the excluded module.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -26,6 +27,7 @@ from structlog.testing import capture_logs
 from core.security import CurrentUser
 from models import (
     ComponentVersion,
+    GateVerdict,
     License,
     LicenseFinding,
     LicensePolicy,
@@ -220,6 +222,21 @@ async def test_the_scope_is_stored_whichever_way_the_setting_is(
     enabled: bool, scanned: Scanned
 ) -> None:
     assert scanned.scopes == {"sys": "excluded", "uuid": "required"}
+
+
+async def test_the_go_build_platforms_reach_the_detail(
+    enabled: bool, scanned: Scanned, session: AsyncSession
+) -> None:
+    from services.project_detail_service import get_component_detail
+
+    detail = await get_component_detail(
+        session, component_version_id=scanned.excluded_cv, actor=scanned.actor
+    )
+
+    assert {"name": "bomlens:go-build-platforms", "value": "windows/amd64"} in detail[
+        "raw_data"
+    ]["properties"]
+    assert detail["dependency_scope"] == ("excluded" if enabled else None)
 
 
 async def test_the_component_list_filter_and_detail(
@@ -735,6 +752,8 @@ async def test_an_approved_exception_on_an_excluded_component(
 
     assert sca.blocking_count == 0
     assert sca.excepted_counts.high == (0 if enabled else 1)
+    # Released by the exception, so the exclusion took nothing from the gate.
+    assert sca.excluded_component_count is None
 
 
 # --- the feature list ----------------------------------------------------------
@@ -746,3 +765,170 @@ def test_the_feature_is_listed_only_while_on(enabled: bool) -> None:
     features = asyncio.run(get_about(None)).features  # type: ignore[arg-type]
 
     assert features.get("dependency_scope_excluded") is (True if enabled else None)
+
+
+# --- the per-gate check says what it left out ---------------------------------
+
+SHA = hashlib.sha1(b"b4 scope excluded commit").hexdigest()
+NOTE = "Scope-excluded components left out: 1"
+
+
+async def _sca(session: AsyncSession, scanned: Scanned) -> Any:
+    from services.gate_checks import evaluate_checks
+
+    await session.commit()
+    return (await evaluate_checks(session, scanned.project_id)).check("sca")
+
+
+async def _block_at(session: AsyncSession, scanned: Scanned, severity: str) -> None:
+    await session.refresh(scanned.org)  # expired by the checks' rollback
+    session.add(
+        SecurityCheckPolicy(
+            organization_id=scanned.org.id, check_type="sca", block_severity=severity
+        )
+    )
+    await session.commit()
+
+
+def _said(sca: Any) -> tuple[int | None, bool]:
+    return sca.excluded_component_count, "scope_excluded" in sca.reason_codes
+
+
+async def test_the_check_says_what_it_left_out(
+    enabled: bool, scanned: Scanned, session: AsyncSession
+) -> None:
+    from api.v1.policy_gate import _gate_check
+    from services.gate_verdict_service import check_record
+
+    # Two things on one component are one component.
+    await _critical_on(session, scanned, scanned.excluded_cv)
+    await _forbidden_license_on(session, scanned)
+
+    sca = await _sca(session, scanned)
+    body = _gate_check(sca).model_dump(mode="json")
+    record = check_record(sca)
+
+    assert sca.verdict == ("pass" if enabled else "fail")
+    assert _said(sca) == ((1, True) if enabled else (None, False))
+    for answer in (body, record):
+        assert answer.get("excluded_component_count") == (1 if enabled else None)
+        assert ("excluded_component_count" in answer) is enabled
+        assert ("scope_excluded" in answer["reason_codes"]) is enabled
+
+
+async def test_the_api_reference_document_carries_the_count(scanned: Scanned) -> None:
+    from schemas.gate_verdict import StoredGateCheck
+    from schemas.policy_gate import GateCheck
+
+    for model in (GateCheck, StoredGateCheck):
+        assert "excluded_component_count" in model.model_fields
+
+
+async def test_nothing_is_said_when_nothing_counted_was_left_out(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    assert _said(await _sca(session, scanned)) == (None, False)
+    # Below the block severity it would not have counted.
+    await _critical_on(session, scanned, scanned.excluded_cv, severity="high")
+    assert _said(await _sca(session, scanned)) == (None, False)
+    await _block_at(session, scanned, "high")
+    assert _said(await _sca(session, scanned)) == (1, True)
+
+
+@pytest.mark.parametrize("what", ["license", "epss", "kev"])
+async def test_the_other_blockers_of_an_excluded_component_are_said(
+    what: str, scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    if what == "license":
+        await _forbidden_license_on(session, scanned)
+    else:
+        finding_id = await _critical_on(
+            session, scanned, scanned.excluded_cv, severity="low", epss=0.9
+        )
+        if what == "epss":
+            monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.5")
+        else:
+            monkeypatch.setenv("GATE_KEV_ENABLED", "true")
+            vulnerability_id = await session.scalar(
+                select(VulnerabilityFinding.vulnerability_id).where(
+                    VulnerabilityFinding.id == finding_id
+                )
+            )
+            await session.execute(
+                update(Vulnerability)
+                .where(Vulnerability.id == vulnerability_id)
+                .values(kev=True)
+            )
+            await session.commit()
+
+    sca = await _sca(session, scanned)
+
+    assert sca.verdict == "pass"
+    assert _said(sca) == (1, True)
+
+
+async def test_an_unreachable_critical_the_relaxation_drops_is_not_said(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    monkeypatch.setenv("GATE_REACHABLE_CRITICAL_ONLY", "true")
+    for cv_id in (scanned.required_cv, scanned.excluded_cv):
+        finding_id = await _critical_on(session, scanned, cv_id)
+        await session.execute(
+            update(VulnerabilityFinding)
+            .where(VulnerabilityFinding.id == finding_id)
+            .values(reachable=False)
+        )
+    await session.commit()
+
+    sca = await _sca(session, scanned)
+
+    assert sca.verdict == "pass"
+    assert _said(sca) == (None, False)
+
+
+@pytest.mark.parametrize("required_fails", [False, True], ids=["passes", "fails"])
+async def test_the_stored_verdict_and_the_status_say_why(
+    required_fails: bool, enabled: bool, scanned: Scanned, session: AsyncSession
+) -> None:
+    from services.gate_verdict_posting import submit_verdict
+    from tests.integration.test_gate_verdict_endpoint import Host, engine_of, resolver_for
+
+    await session.execute(update(Scan).where(Scan.id == scanned.scan_id).values(scanned_sha=SHA))
+    await _critical_on(session, scanned, scanned.excluded_cv)
+    if required_fails:
+        await _critical_on(session, scanned, scanned.required_cv)
+    host = Host()
+    factory = async_sessionmaker(session.bind, expire_on_commit=False)
+
+    submitted = await submit_verdict(
+        engine_of(factory),
+        project_id=scanned.project_id,
+        commit_sha=SHA,
+        pipeline_id=7,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+
+    stored = await session.get(GateVerdict, submitted.verdict.id)
+    assert stored is not None
+    record = next(c for c in stored.checks if c["check_type"] == "sca")
+    assert record["verdict"] == ("fail" if required_fails or not enabled else "pass")
+    assert record.get("excluded_component_count") == (1 if enabled else None)
+    assert ("scope_excluded" in record["reason_codes"]) is enabled
+    said = enabled and not required_fails
+    assert (NOTE in (stored.delivery_description or "")) is said
+    assert (NOTE in host.posts[0]["description"]) is said
+
+
+async def test_the_legacy_gate_counts_a_critical_alone_as_left_out(
+    scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(SETTING, "true")
+    await _critical_on(session, scanned, scanned.excluded_cv)
+
+    gate, _, _ = await _verdicts(session, scanned)
+
+    assert gate.excluded_component_count == 1

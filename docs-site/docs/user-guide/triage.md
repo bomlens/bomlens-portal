@@ -70,7 +70,7 @@ Operators can add opt-in conditions (EPSS threshold, CISA KEV, end-of-life compo
 
 VEX triage feeds condition 1 directly: moving a finding to an excluded state removes it from the count on the next scan. Component approval feeds **none** of the conditions.
 
-With [`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope) on, the Critical-CVE and forbidden-license conditions skip Go modules that a BomLens engine scan marks `excluded`; uploaded SBOMs are judged as before.
+With [`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope) on, the Critical-CVE and forbidden-license conditions skip Go modules that a BomLens engine scan marks `excluded`; uploaded SBOMs are judged as before. The [per-gate SCA result](../reference/gate-result-checks.md) then carries the reason code `scope_excluded` with the number left out, also when the gate is in violation; the commit status names that number only on a pass.
 
 After you turn that setting on or off, the verdict already stored for a commit stays as it was until the gate is evaluated again. Run the gate check again (or scan again) before relying on it.
 

@@ -103,6 +103,12 @@ NOTIFICATION_KIND_VALUES = (
     # by an account other than the portal's, and the portal posted its own
     # again (migration 0136). Sent to the project's team admins.
     "commit_status_forged",
+    # Stage 4 (unit 4-22a): a finding exception waits for a decision (to the
+    # named decider, else the group's Team Admins), and its requester is told
+    # it was approved or rejected (migration 0137). Sent only while
+    # SECURITY_FINDING_STATES_ENABLED and GATE_VERDICTS_ENABLED are on.
+    "exception_requested",
+    "exception_decided",
 )
 
 

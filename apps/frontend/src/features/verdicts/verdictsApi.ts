@@ -48,6 +48,8 @@ export interface VerdictCheck {
   scan_id: string | null;
   run_ids: string[];
   reason_codes: string[];
+  /** SCA, with `scope_excluded`: components left out. Absent otherwise. */
+  excluded_component_count?: number;
 }
 
 export interface VerdictSummary {
@@ -72,6 +74,10 @@ export interface VerdictDetail extends VerdictSummary {
   evidence_scan_id: string | null;
   evidence_run_ids: string[];
   checks: VerdictCheck[];
+  /** When a re-evaluation last looked without writing a new verdict. */
+  evaluated_at?: string | null;
+  /** Why that re-evaluation did not judge the verdict again (unit 4-22a). */
+  reevaluation_note?: "scan_commit_changed" | "scan_appeared" | "status_name_moved" | null;
 }
 
 export interface VerdictPage {

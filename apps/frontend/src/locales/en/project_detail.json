@@ -471,6 +471,7 @@
     "subtitle": "Version {{version}}",
     "purl_label": "purl",
     "dependency_type_label": "Type",
+    "build_platforms": "Built for: {{platforms}}",
     "usage_label": "Usage",
     "eol_label": "End-of-life",
     "currency_label": "Version currency",

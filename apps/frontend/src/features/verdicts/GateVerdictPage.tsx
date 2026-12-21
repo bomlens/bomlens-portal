@@ -27,6 +27,7 @@ import { ExceptedMark } from "./ExceptedMark";
 import { findingLinks } from "./findingLinks";
 import { shortSha } from "./shortSha";
 import { OverallLabel } from "./verdictLabels";
+import { gateStateKey, plainReason } from "./verdictReason";
 import {
   useGateVerdict,
   useGateVerdicts,
@@ -75,11 +76,14 @@ function GateRow({
             </StatusPill>
           )}
           <span className="text-xs text-muted-foreground">
-            {t(`verdicts.gate_state.${check.state}`)}
+            {t(`verdicts.gate_state.${gateStateKey(check)}`)}
           </span>
           {check.reason_codes.map((code) => (
             <span key={code} className="text-xs text-muted-foreground">
-              {t(`verdicts.reason.${code}`, { defaultValue: code })}
+              {t(`verdicts.reason.${code}`, {
+                defaultValue: code,
+                excluded: check.excluded_component_count,
+              })}
             </span>
           ))}
         </div>
@@ -239,6 +243,18 @@ export function GateVerdictPage() {
         {!verdict.is_head ? (
           <p className="text-sm text-muted-foreground" data-testid="verdict-superseded">
             {t("verdicts.superseded_note")}
+          </p>
+        ) : null}
+        <p className="text-sm" data-testid="verdict-reason">
+          {plainReason(verdict, t)}
+        </p>
+        {verdict.reevaluation_note ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="verdict-reevaluation-note"
+            data-note={verdict.reevaluation_note}
+          >
+            {t(`verdicts.reevaluation_note.${verdict.reevaluation_note}`)}
           </p>
         ) : null}
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">

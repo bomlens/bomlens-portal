@@ -266,7 +266,7 @@ Aim for ≥ 80 % line coverage on **changed lines**. CI runs the two suites as s
 CI splits `tests/unit` and `tests/integration` into shards, each a separate job with its own PostgreSQL and Redis. `pytest --shard K/N` runs whole files only, weighted by `tests/unit/shard_durations.json` and `tests/integration/shard_durations.json`. The jobs named `test (backend-unit)` and `test (backend-integration)` collect their shards' results: each passes only when every shard passed and the shards between them ran every collected file exactly once. Two things follow for anyone writing a backend test:
 
 - A file must not depend on rows, keys or files that another file leaves behind, because the two may run in different shards. Order inside one file is unchanged.
-- A shard failure reproduces locally with the same flag, for example `pytest --shard 2/3 tests/integration` or `pytest --shard 1/3 tests/unit`.
+- A shard failure reproduces locally with the same flag, for example `pytest --shard 2/8 tests/integration` or `pytest --shard 1/4 tests/unit`.
 
 To refresh the weights, download the `backend-unit-durations` and `backend-integration-durations` artifacts from a recent run and copy them over `tests/unit/shard_durations.json` and `tests/integration/shard_durations.json`. Stale weights only make the shards less even. A unit file missing from the weights gets the median weight of the files that are listed.
 

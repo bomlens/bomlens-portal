@@ -1154,7 +1154,7 @@ async def heads_to_check(
             .join(Project, Project.id == GateVerdict.project_id)
             .where(
                 GateVerdict.is_head.is_(True),
-                GateVerdict.created_at >= cutoff,
+                GateVerdict.window_open(cutoff),
                 GateVerdict.delivery_state == "posted",
                 Project.archived_at.is_(None),
             )

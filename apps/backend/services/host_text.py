@@ -3,9 +3,10 @@
 """The words the portal writes on a code host, in English or Korean, and the
 job log summary (stage 4, unit 4-19).
 
-Gate names, severities, blocker codes and finding values stay as they are in
-both languages. Finding values come from scan reports, so :func:`clean`
-takes out what a terminal, a job log or a comment would act on."""
+Gate names, severities and finding values stay as they are in both
+languages; the blockers of a gate are written in words (unit 4-22a). Finding
+values come from scan reports, so :func:`clean` takes out what a terminal, a
+job log or a comment would act on."""
 
 from __future__ import annotations
 
@@ -30,8 +31,16 @@ TEXT: dict[str, dict[str, str]] = {
         "waiting": "Waiting",
         "passed": "Passed",
         "warning": "Warning",
-        "observed": "Observed, would block: {count} finding(s)",
+        "observed": "Observe mode, not enforced: {count} gate(s) would block",
+        "released": "{count} released by exception",
+        "blocker_forbidden_license": "forbidden license",
+        "blocker_epss": "EPSS",
+        "blocker_kev": "KEV",
+        "blocker_eol": "end of life",
+        "blocker_incomplete_scan": "incomplete scan",
+        "blocker_malicious": "malicious package",
         "upload_refused": "Upload refused: HTTP {codes}",
+        "scope_excluded": "Scope-excluded components left out: {count}",
         "evidence_removed": (
             "Blocked: the scan or runs this verdict was judged on were removed; "
             "run the pipeline again"
@@ -41,7 +50,7 @@ TEXT: dict[str, dict[str, str]] = {
         "violation": "violation",
         "no_run": "no completed run",
         "processing": "in progress",
-        "other_commit": "scan of another commit",
+        "other_commit": "scan does not record this commit",
         "log_title": "=== BomLens Portal gate verdict ===",
         "log_note": (
             "This job does not fail on a failing gate; read the result on the commit status."
@@ -80,8 +89,16 @@ TEXT: dict[str, dict[str, str]] = {
         "waiting": "대기",
         "passed": "통과",
         "warning": "경고",
-        "observed": "관찰 중, 차단 대상 {count}건",
+        "observed": "관찰 모드(적용 안 함): 차단 대상 게이트 {count}개",
+        "released": "예외로 해제 {count}건",
+        "blocker_forbidden_license": "금지 라이선스",
+        "blocker_epss": "EPSS",
+        "blocker_kev": "KEV",
+        "blocker_eol": "지원 종료",
+        "blocker_incomplete_scan": "불완전한 스캔",
+        "blocker_malicious": "악성 패키지",
         "upload_refused": "업로드 거절: HTTP {codes}",
+        "scope_excluded": "범위 제외로 뺀 컴포넌트: {count}개",
         "evidence_removed": (
             "차단: 이 판정의 근거인 스캔이나 실행이 삭제되었습니다. 파이프라인을 다시 실행하세요"
         ),
@@ -90,7 +107,7 @@ TEXT: dict[str, dict[str, str]] = {
         "violation": "위반",
         "no_run": "완료된 실행 없음",
         "processing": "실행 중",
-        "other_commit": "다른 커밋의 스캔",
+        "other_commit": "이 커밋이 기록되지 않은 스캔",
         "log_title": "=== BomLens Portal 게이트 판정 ===",
         "log_note": "게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.",
         "log_overall": "전체: {overall} (커밋 상태: {state}, 게시: {posted})",

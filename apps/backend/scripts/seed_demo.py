@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -130,6 +131,30 @@ _DEMO_SANDBOX_SLUG = DEMO_SANDBOX_PROJECT_SLUG
 # applies when ``APP_ENV`` is dev or demo AND the env var is unset. The
 # 12-char length satisfies the existing minimum policy check.
 _DEV_DEMO_PASSWORD_DEFAULT = "DemoTest2026!"  # noqa: S105 — dev fixture credential
+
+
+def demo_commit_sha(project_slug: str, which: str = "main") -> str:
+    """The commit a seeded succeeded scan records (unit 4-22a).
+
+    A real worker records the commit it checked out (``scanned_sha``); the
+    seed writes a fixed one per project so a gate verdict for that commit and
+    its re-evaluation use the same scan without anyone pinning it by hand.
+    ``which`` tells the scans of one project apart."""
+    return hashlib.sha256(f"bomlens-demo/{project_slug}/{which}".encode()).hexdigest()[:40]
+
+
+def _seeded_commit(
+    project_slug: str, which: str = "main", *, ref: str | None = None
+) -> dict[str, str]:
+    """The commit columns a worker writes for a scan nobody pinned: what it
+    checked out, and how (``ref_head`` for a named ref, else
+    ``default_branch``). ``requested_sha`` stays NULL: only a pinned scan has
+    one, and a pinned scan of anything but its ref's tip is not the project's
+    current result (``models.scan.current_result_candidate``)."""
+    return {
+        "scanned_sha": demo_commit_sha(project_slug, which),
+        "sha_source": "default_branch" if ref is None else "ref_head",
+    }
 
 
 def _resolve_demo_password() -> str:
@@ -769,6 +794,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
                     kind="source",
                     status="succeeded",
                     progress_percent=100,
+                    **_seeded_commit(project.slug),
                     started_at=now - timedelta(minutes=12),
                     completed_at=now - timedelta(minutes=4),
                     scan_metadata={
@@ -1493,6 +1519,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                 kind="source",
                 status="succeeded",
                 progress_percent=100,
+                **_seeded_commit(portal_api.slug, "retention-winner", ref="main"),
                 started_at=now - timedelta(hours=20, minutes=30),
                 completed_at=now - timedelta(hours=20),
                 ref="main",
@@ -1638,6 +1665,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             kind="source",
             status="succeeded",
             progress_percent=100,
+            **_seeded_commit(ana.slug, ref="main"),
             started_at=now - timedelta(hours=6),
             completed_at=now - timedelta(hours=6) + timedelta(minutes=5),
             ref="main",
@@ -1771,6 +1799,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             kind="source",
             status="succeeded",
             progress_percent=100,
+            **_seeded_commit(sup.slug, ref="main"),
             started_at=now - timedelta(hours=7),
             completed_at=now - timedelta(hours=7) + timedelta(minutes=5),
             ref="main",

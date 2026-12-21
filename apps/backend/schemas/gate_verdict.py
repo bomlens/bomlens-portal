@@ -25,6 +25,7 @@ DeliveryReason = Literal[
     "earlier_post_unsettled",
 ]
 DeliveryState = Literal["none", "unknown", "posted", "failed"]
+ReevaluationNote = Literal["scan_commit_changed", "scan_appeared", "status_name_moved"]
 
 
 class GateVerdictCreate(BaseModel):
@@ -163,6 +164,9 @@ class StoredGateCheck(BaseModel):
     commit_sha: str | None = None
     sha_source: str | None = None
     reason_codes: list[str] = Field(default_factory=list)
+    excluded_component_count: int | None = Field(
+        default=None, ge=1, exclude_if=lambda value: value is None
+    )
 
 
 class GateVerdictSummaryOut(BaseModel):
@@ -198,6 +202,24 @@ class GateVerdictDetailOut(GateVerdictSummaryOut):
     evidence_scan_id: uuid.UUID | None
     evidence_run_ids: list[uuid.UUID]
     checks: list[StoredGateCheck]
+    evaluated_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When a re-evaluation last looked at this verdict without writing a new "
+            "one; null when none has."
+        ),
+    )
+    reevaluation_note: ReevaluationNote | None = Field(
+        default=None,
+        description=(
+            "Why the last re-evaluation did not judge this verdict again: "
+            "`scan_commit_changed` (a verdict that does not pass, whose scan no longer "
+            "records its commit; the CI's next verdict decides), `scan_appeared` (a scan "
+            "of the commit appeared after a verdict judged without one; the CI's next "
+            "verdict decides) or `status_name_moved` (the project posts under another "
+            "status name). Null when it was judged, or no re-evaluation ran."
+        ),
+    )
 
 
 __all__ = [
@@ -207,6 +229,7 @@ __all__ = [
     "GateVerdictDetailOut",
     "GateVerdictOut",
     "GateVerdictSummaryOut",
+    "ReevaluationNote",
     "StoredGateCheck",
     "StoredGateCheckPolicy",
 ]

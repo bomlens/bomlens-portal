@@ -217,6 +217,9 @@ GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
         # exception releases is left out as in the counts.
         "_sca_violations": frozenset({"gate_exception_in_force"}),
         "_upload_violations": frozenset({"gate_exception_candidates"}),
+        # What the scope exclusion left out: an excepted finding would not
+        # have counted, by the same rule as the counts.
+        "_sca_left_out": frozenset({"gate_exception_in_force"}),
     },
 }
 

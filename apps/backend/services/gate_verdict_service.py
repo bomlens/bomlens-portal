@@ -468,10 +468,12 @@ def check_record(check: CheckResult) -> dict[str, Any]:
     """One gate's result as stored in ``gate_verdicts.checks``: the fields of
     the 4-09 ``GateCheck`` answer, JSON-ready."""
     policy = check.policy
-    reason_codes = [check.reason] if check.reason is not None else []
-    if check.evidence_truncated and "evidence_truncated" not in reason_codes:
-        reason_codes.append("evidence_truncated")
-    reason_codes.extend(check.blocked_by)
+    # Only there when something was left out, so other records are unchanged.
+    excluded = (
+        {"excluded_component_count": check.excluded_component_count}
+        if check.excluded_component_count
+        else {}
+    )
     return {
         "check_type": check.check_type,
         "state": check.state,
@@ -492,7 +494,8 @@ def check_record(check: CheckResult) -> dict[str, Any]:
         "run_ids": [str(run_id) for run_id in check.run_ids],
         "commit_sha": check.commit_sha,
         "sha_source": check.sha_source,
-        "reason_codes": reason_codes,
+        "reason_codes": check.reason_codes,
+        **excluded,
     }
 
 
@@ -888,6 +891,59 @@ async def mark_sending(session: AsyncSession, verdict: GateVerdict) -> datetime 
     return previous
 
 
+#: What a verdict that is not posted itself takes from the one it replaces.
+_CARRIED_DELIVERY = (
+    "delivery_connection_id",
+    "delivery_app_credential_id",
+    "delivery_posted",
+    "delivery_posted_at",
+    "delivery_response_code",
+    "delivery_attempts",
+    "delivery_poster_user_id",
+    "delivery_state",
+    "delivery_reason",
+    "delivery_attempted_at",
+    "delivery_maybe_sent_at",
+    "authorship_checked_at",
+)
+
+
+async def carry_delivery(
+    session: AsyncSession, previous_id: uuid.UUID, verdict: GateVerdict
+) -> None:
+    """Give ``verdict`` the delivery of the verdict it replaced (unit 4-22a).
+
+    For a new head whose state and description the host already shows: the
+    status on the host is the previous one's post. A post that failed or is
+    ``unknown`` stays so on the new head, and the repost sends it. Under the
+    head lock of the write; the caller commits."""
+    previous = await session.get(GateVerdict, previous_id, populate_existing=True)
+    if previous is None:  # pragma: no cover - the head lock holds it
+        return
+    for name in _CARRIED_DELIVERY:
+        setattr(verdict, name, getattr(previous, name))
+    await session.flush()
+
+
+async def carry_window(
+    session: AsyncSession, previous_id: uuid.UUID, verdict: GateVerdict
+) -> None:
+    """Give ``verdict`` the repost window of the verdict it replaced (unit
+    4-22a).
+
+    For a new head that differs in counts and reasons only, not in state,
+    text, ``overall`` or exceptions. A commit whose counts keep changing then
+    closes, stops pinning its evidence and leaves the rematch
+    ``GATE_VERDICT_REPOST_WINDOW_DAYS`` after the last other change, however
+    many heads were written since. Under the head lock of the write; the
+    caller commits."""
+    previous = await session.get(GateVerdict, previous_id, populate_existing=True)
+    if previous is None:  # pragma: no cover - the head lock holds it
+        return
+    verdict.window_started_at = previous.window_start
+    await session.flush()
+
+
 class _Keep:
     """Default of ``record_delivery(previous_maybe_sent_at=...)``."""
 
@@ -1072,6 +1128,8 @@ __all__ = [
     "ProjectMissing",
     "StatusNameTaken",
     "StatusNameUnavailable",
+    "carry_delivery",
+    "carry_window",
     "check_record",
     "checks_size",
     "stored_checks_size",

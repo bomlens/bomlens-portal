@@ -26,7 +26,8 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
-* ``delivery_*``: how the status was posted. ``delivery_state`` says where
+* ``delivery_*``: how the status was posted (a head whose state and
+  description the host already showed keeps the previous head's). ``delivery_state`` says where
   the status stands on the host (``none``, ``unknown``, ``posted``,
   ``failed``); the pipeline id and description are kept so the newest
   verdict can be posted again unchanged (4-11, 4-13). The connection or credential id
@@ -35,6 +36,11 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
   (unit 4-07), which forgery detection (4-14) compares with.
 * ``created_by_*``: the user or API key the verdict was asked for by, neither
   for a re-evaluation by the portal.
+
+* ``window_started_at``: when the repost window started, for a head that
+  replaced one whose counts alone changed (unit 4-22a); NULL for every other
+  verdict, whose window starts at ``created_at``. Read it through
+  :meth:`GateVerdict.window_open` and :attr:`GateVerdict.window_start`.
 
 Rows follow the audit log retention (D4-13): rows older than
 ``AUDIT_LOG_RETENTION_DAYS``, heads among them only once also outside the
@@ -51,12 +57,15 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
+    and_,
     false,
+    or_,
     text,
     true,
 )
@@ -98,6 +107,13 @@ GATE_VERDICT_DELIVERY_REASONS: tuple[str, ...] = (
     "host_timeout",
     "credential_unavailable",
     "earlier_post_unsettled",
+)
+#: Why the last re-evaluation of a head did not judge it again
+#: (``reevaluation_note``, unit 4-22a). Frozen in migration 0137's CHECK.
+GATE_VERDICT_REEVALUATION_NOTES: tuple[str, ...] = (
+    "scan_commit_changed",
+    "scan_appeared",
+    "status_name_moved",
 )
 #: Longest stored description (the hosts' limit).
 DELIVERY_DESCRIPTION_MAX_LENGTH = 255
@@ -186,6 +202,11 @@ class GateVerdict(Base):
             "delivery_pipeline_id IS NULL OR delivery_pipeline_id > 0",
             name="ck_gate_verdicts_delivery_pipeline_id",
         ),
+        CheckConstraint(
+            "reevaluation_note IS NULL OR reevaluation_note IN "
+            f"{sql_in_list(GATE_VERDICT_REEVALUATION_NOTES)}",
+            name="ck_gate_verdicts_reevaluation_note",
+        ),
         Index(
             "uq_gate_verdicts_head",
             "project_id",
@@ -262,6 +283,15 @@ class GateVerdict(Base):
     #: unchanged; NULL reads as ``created_at``. The safety net beat takes
     #: the heads with the oldest value first.
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Why the last re-evaluation (unit 4-22a) did not judge this head again
+    #: (:data:`GATE_VERDICT_REEVALUATION_NOTES`); NULL when it did, or when
+    #: none ran. Stamped with ``evaluated_at``.
+    reevaluation_note: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Start of the repost window when it is not ``created_at`` (written by
+    #: ``services.gate_verdict_service.carry_window``, never later than it).
+    window_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     #: When forgery detection (unit 4-14) last read the host's statuses of
     #: this head; the guard beat takes the heads read longest ago first.
     authorship_checked_at: Mapped[datetime | None] = mapped_column(
@@ -279,6 +309,21 @@ class GateVerdict(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW, onupdate=NOW
     )
+
+    @property
+    def window_start(self) -> datetime:
+        """When the repost window of this verdict started."""
+        return self.window_started_at or self.created_at
+
+    @classmethod
+    def window_open(cls, cutoff: datetime) -> ColumnElement[bool]:
+        """SQL condition: the window started at or after ``cutoff``. The
+        carried start is never later than ``created_at``, so both are asked
+        and the indexes on ``created_at`` still serve."""
+        return and_(
+            cls.created_at >= cutoff,
+            or_(cls.window_started_at.is_(None), cls.window_started_at >= cutoff),
+        )
 
 
 class GateVerdictStatusName(Base):
@@ -336,6 +381,7 @@ class GateVerdictStatusName(Base):
 __all__ = [
     "DELIVERY_DESCRIPTION_MAX_LENGTH",
     "GATE_VERDICT_DELIVERY_REASONS",
+    "GATE_VERDICT_REEVALUATION_NOTES",
     "GATE_VERDICT_DELIVERY_STATES",
     "GATE_VERDICT_OVERALL_VALUES",
     "GATE_VERDICT_SHA_SOURCES",

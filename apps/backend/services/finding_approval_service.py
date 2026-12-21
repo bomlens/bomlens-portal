@@ -1263,6 +1263,12 @@ async def decide_approval(
         raise
     await session.commit()
     await session.refresh(locked)
+    if kind == "exception":
+        from services.finding_exception_notify import notify as notify_exception
+
+        await notify_exception(
+            session, _subject_id(locked, kind), "approved" if approve else "rejected"
+        )
     log.info(
         "transition_approval_decided",
         approval_id=str(approval_id),

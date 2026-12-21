@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from api.v1.policy_gate import _gate_check, _reason_codes
+from api.v1.policy_gate import _gate_check
 from services.gate_checks import CheckResult, SeverityCounts
 from services.security_check_policy import CheckFieldSource, ResolvedCheckPolicy
 
@@ -55,7 +55,7 @@ def test_reason_codes(
         evidence_truncated=truncated,
         blocked_by=blocked_by,
     )
-    assert _reason_codes(check) == codes
+    assert check.reason_codes == codes
 
 
 @pytest.mark.parametrize(
