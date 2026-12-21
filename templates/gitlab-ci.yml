@@ -52,7 +52,12 @@
 #   TRUSTEDOSS_VERDICT_TIMEOUT    seconds                     (default: 600)
 #                                 status mode: how long to wait while a gate
 #                                 is still running.
-# These three are read with their defaults in the script rather than set
+#   TRUSTEDOSS_UPLOAD_BUILT_COMMIT true | false               (default: false)
+#                                 exit_code mode: the SARIF upload job reports
+#                                 CI_COMMIT_SHA, as status mode always does,
+#                                 instead of the merge request's source
+#                                 branch commit. Planned default from 0.32.0.
+# These are read with their defaults in the script rather than set
 # under `variables:` below, because a job's own variables would override a
 # value set under the top-level `variables:`.
 # =============================================================================
@@ -185,6 +190,17 @@
       case "$TRUSTEDOSS_API_KEY" in
         *[!A-Za-z0-9._-]*) echo "FATAL: the API key has unexpected characters"; exit 1 ;;
       esac
+      # An error body goes to the job log. Only its problem title and detail
+      # are shown, on one line, cut short, with the API key masked in case a
+      # proxy echoed the request headers back. Every later step uses this.
+      problem_text() {
+        printf '%s' "$1" |
+          jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+          tr '\r\n\t' '   ' |
+          awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+            { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
+          cut -c1-300 || true
+      }
 
       # One active scan is allowed per (project, ref), and triggers are rate
       # limited per key. Neither should fail a pipeline: 429 waits out
@@ -214,19 +230,19 @@
           409)
             SCAN_ID=$(echo "$json_body" | jq -r '.active_scan_id // empty')
             if [ -z "$SCAN_ID" ]; then
-              echo "FATAL: a scan is already active for this ref but the portal did not name it:"
-              echo "$json_body"
+              echo "FATAL: a scan is already active for this ref but the portal did not name it: $(problem_text "$json_body")"
               exit 1
             fi
             echo "Attaching to the scan already running for this ref: $SCAN_ID"
             ;;
           429)
             if [ "$ATTEMPT" -ge 4 ]; then
-              echo "FATAL: still rate-limited after $ATTEMPT attempts:"
-              echo "$json_body"
+              echo "FATAL: still rate-limited after $ATTEMPT attempts: $(problem_text "$json_body")"
               exit 1
             fi
-            WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\r' | awk '{print $2}')
+            # No header is an answer too: grep then fails, and pipefail
+            # would stop the job before the default applies.
+            WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\r' | awk '{print $2}' || true)
             case "$WAIT" in
               ''|*[!0-9]*) WAIT=60 ;;
             esac
@@ -234,8 +250,7 @@
             sleep "$WAIT"
             ;;
           *)
-            echo "FATAL: unexpected HTTP $http_code from scan trigger:"
-            echo "$json_body"
+            echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan trigger: $(problem_text "$json_body")"
             if [ -n "$TRUSTEDOSS_PIN_SHA" ] && [ "$http_code" = "422" ]; then
               echo "The scan was pinned to commit $TRUSTEDOSS_PIN_SHA. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
             fi
@@ -265,8 +280,7 @@
           "${api}/v1/scans/${TRUSTEDOSS_SCAN_ID}"); then
           FAILURES=$((FAILURES + 1))
           if [ "$FAILURES" -ge 3 ]; then
-            echo "FATAL: scan status fetch failed ${FAILURES}x in a row:"
-            echo "$response"
+            echo "FATAL: scan status fetch failed ${FAILURES}x in a row: $(problem_text "$(echo "$response" | sed '$d')")"
             exit 1
           fi
           echo "WARN: status poll failed (${FAILURES}/3); retrying"
@@ -276,8 +290,7 @@
         http_code=$(echo "$response" | tail -n1)
         json_body=$(echo "$response" | sed '$d')
         if [ "$http_code" != "200" ]; then
-          echo "FATAL: unexpected HTTP $http_code from scan status:"
-          echo "$json_body"
+          echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan status: $(problem_text "$json_body")"
           exit 1
         fi
         FAILURES=0
@@ -333,15 +346,13 @@
         fi
         response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
           curl "$@") || {
-            echo "FATAL: gate-result fetch failed:"
-            echo "$response"
+            echo "FATAL: gate-result fetch failed: $(problem_text "$(echo "$response" | sed '$d')")"
             exit 1
           }
         http_code=$(echo "$response" | tail -n1)
         json_body=$(echo "$response" | sed '$d')
         if [ "$http_code" != "200" ]; then
-          echo "FATAL: unexpected HTTP $http_code from gate-result:"
-          echo "$json_body"
+          echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from gate-result: $(problem_text "$json_body")"
           exit 1
         fi
         gate=$(echo "$json_body" | jq -r '.gate')
@@ -356,8 +367,7 @@
         case "$gate" in
           pass|fail) ;;
           *)
-            echo "FATAL: unexpected gate value from gate-result (expected pass or fail):"
-            echo "$json_body"
+            echo "FATAL: unexpected gate value from gate-result (expected pass or fail): $(printf '%s' "$gate" | tr -cd 'a-z_' | cut -c1-40)"
             exit 1
             ;;
         esac
@@ -413,17 +423,6 @@
         # every 5 minutes only delays the job.
         interval="$TRUSTEDOSS_POLL_INTERVAL"
         [ "$interval" -le 300 ] || interval=300
-        # A refusal body goes to the job log. Only its problem title and
-        # detail are shown, on one line, cut short, with the API key masked
-        # in case a proxy echoed the request headers back.
-        problem_text() {
-          printf '%s' "$1" |
-            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
-            awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
-              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } print }' |
-            cut -c1-300 || true
-        }
         FAILURES=0
         TRUSTEDOSS_VERDICT_DONE=false
         state=""
@@ -603,16 +602,14 @@
           "${api}/v1/scans/${TRUSTEDOSS_SCAN_ID}/post-pr-comment" \
           -d "$body") || {
             # Advisory step: never fail the gate because GitLab.com had a blip.
-            echo "WARN: MR-comment post failed:"
-            echo "$response"
+            echo "WARN: MR-comment post failed: $(problem_text "$(echo "$response" | sed '$d')")"
             exit 0
           }
 
         http_code=$(echo "$response" | tail -n1)
         json_body=$(echo "$response" | sed '$d')
         if [ "$http_code" != "200" ]; then
-          echo "WARN: unexpected HTTP $http_code from post-pr-comment (continuing):"
-          echo "$json_body"
+          echo "WARN: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from post-pr-comment (continuing): $(problem_text "$json_body")"
           exit 0
         fi
         status_value=$(echo "$json_body" | jq -r '.status')
@@ -738,7 +735,9 @@
       TRUSTEDOSS_COMMIT_SHA="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
       # Status mode: the commit this pipeline built, where the commit status
       # goes. In a merged results pipeline that is the merge result commit.
-      if [ "${TRUSTEDOSS_GATE_MODE:-}" = "status" ]; then
+      # TRUSTEDOSS_UPLOAD_BUILT_COMMIT=true does the same in exit_code mode,
+      # so the runs and the SCA scan name one commit (default from 0.32.0).
+      if [ "${TRUSTEDOSS_GATE_MODE:-}" = "status" ] || [ "${TRUSTEDOSS_UPLOAD_BUILT_COMMIT:-false}" = "true" ]; then
         TRUSTEDOSS_COMMIT_SHA="$CI_COMMIT_SHA"
       fi
       TRUSTEDOSS_UPLOAD_REF="${CI_COMMIT_REF_NAME:-}"

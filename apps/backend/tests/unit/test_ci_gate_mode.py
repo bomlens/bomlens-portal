@@ -283,11 +283,11 @@ def test_gitlab_mode_is_not_a_job_variable() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _upload_commit(tmp_path: Path, mode: str) -> str:
+def _upload_commit(tmp_path: Path, mode: str, **extra: str) -> str:
     """The commit_sha the upload job sends in a merged results pipeline."""
     from tests._sarif_templates import ci_environment, step_environment, stub_tools, upload_script
 
-    work = tmp_path / f"mode-{mode}"
+    work = tmp_path / f"mode-{mode}-{len(extra)}"
     work.mkdir()
     (work / "trustedoss-sarif").mkdir()
     (work / "trustedoss-sarif" / "sast.sarif").write_text("{}")
@@ -305,6 +305,7 @@ def _upload_commit(tmp_path: Path, mode: str) -> str:
     )
     if mode:
         env["TRUSTEDOSS_GATE_MODE"] = mode
+    env.update(extra)
     subprocess.run(
         ["sh", "-e", "-c", upload_script("gitlab")],
         cwd=work,

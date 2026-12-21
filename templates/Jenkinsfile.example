@@ -170,6 +170,17 @@ pipeline {
                             # (typically this job's own previous build); attach
                             # to it rather than failing. 429 is the trigger rate
                             # limit; wait it out.
+                            # An error body goes to the log as its problem title and detail
+                            # only, on one line, cut short, with the API key masked in case
+                            # a proxy echoed the request headers back.
+                            problem_text() {
+                                printf '%s' "$1" |
+                                    jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+                                    tr '\\r\\n\\t' '   ' |
+                                    awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+                                        { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
+                                    cut -c1-300 || true
+                            }
                             HEADERS=$(mktemp)
                             trap 'rm -f "$HEADERS"' EXIT
                             SCAN_ID=""
@@ -194,16 +205,14 @@ pipeline {
                                     409)
                                         SCAN_ID=$(printf '%s\\n' "$json_body" | jq -r '.active_scan_id // empty')
                                         if [ -z "$SCAN_ID" ]; then
-                                            echo "FATAL: a scan is already active for this ref but the portal did not name it:" >&2
-                                            printf '%s\\n' "$json_body" >&2
+                                            echo "FATAL: a scan is already active for this ref but the portal did not name it: $(problem_text "$json_body")" >&2
                                             exit 1
                                         fi
                                         echo "Attaching to the scan already running for this ref: $SCAN_ID" >&2
                                         ;;
                                     429)
                                         if [ "$ATTEMPT" -ge 4 ]; then
-                                            echo "FATAL: still rate-limited after $ATTEMPT attempts:" >&2
-                                            printf '%s\\n' "$json_body" >&2
+                                            echo "FATAL: still rate-limited after $ATTEMPT attempts: $(problem_text "$json_body")" >&2
                                             exit 1
                                         fi
                                         WAIT=$(grep -i '^retry-after:' "$HEADERS" | tail -n1 | tr -d '\\r' | awk '{print $2}')
@@ -214,8 +223,7 @@ pipeline {
                                         sleep "$WAIT"
                                         ;;
                                     *)
-                                        echo "FATAL: unexpected HTTP $http_code from scan trigger:" >&2
-                                        printf '%s\\n' "$json_body" >&2
+                                        echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan trigger: $(problem_text "$json_body")" >&2
                                         if [ -n "$pin" ] && [ "$http_code" = "422" ]; then
                                             echo "The scan was pinned to commit $pin. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha." >&2
                                         fi
@@ -237,6 +245,17 @@ pipeline {
                     set +x
                     set -eu
                     api="${TRUSTEDOSS_API_URL%/}"
+                    # An error body goes to the log as its problem title and detail
+                    # only, on one line, cut short, with the API key masked in case
+                    # a proxy echoed the request headers back.
+                    problem_text() {
+                        printf '%s' "$1" |
+                            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+                            tr '\\r\\n\\t' '   ' |
+                            awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+                                { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
+                            cut -c1-300 || true
+                    }
                     deadline=$(( $(date +%s) + TRUSTEDOSS_POLL_TIMEOUT ))
                     while :; do
                         response=$(printf 'header = "Authorization: Bearer %s"\\n' "$TRUSTEDOSS_API_KEY" |
@@ -248,8 +267,7 @@ pipeline {
                         http_code=$(printf '%s\\n' "$response" | tail -n1)
                         json_body=$(printf '%s\\n' "$response" | sed '$d')
                         if [ "$http_code" != "200" ]; then
-                            echo "FATAL: unexpected HTTP $http_code from scan status:"
-                            printf '%s\\n' "$json_body"
+                            echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan status: $(problem_text "$json_body")"
                             exit 1
                         fi
                         scan_status=$(printf '%s\\n' "$json_body" | jq -r '.status')
@@ -291,6 +309,17 @@ pipeline {
                             # see the trigger stage. --get + --data-urlencode
                             # rather than concatenation because a ref like
                             # `feature/oauth` carries a slash.
+                            # An error body goes to the log as its problem title and detail
+                            # only, on one line, cut short, with the API key masked in case
+                            # a proxy echoed the request headers back.
+                            problem_text() {
+                                printf '%s' "$1" |
+                                    jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+                                    tr '\\r\\n\\t' '   ' |
+                                    awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+                                        { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
+                                    cut -c1-300 || true
+                            }
                             set -- -q -K - --fail-with-body -sS \
                                 -H "Accept: application/json" \
                                 -w "\\n%{http_code}" \
@@ -304,14 +333,12 @@ pipeline {
                             http_code=$(printf '%s\\n' "$response" | tail -n1)
                             json_body=$(printf '%s\\n' "$response" | sed '$d')
                             if [ "$http_code" != "200" ]; then
-                                echo "FATAL: unexpected HTTP $http_code from gate-result:" >&2
-                                printf '%s\\n' "$json_body" >&2
+                                echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from gate-result: $(problem_text "$json_body")" >&2
                                 exit 1
                             fi
                             if ! printf '%s\\n' "$json_body" |
                                 jq -e '.gate == "pass" or .gate == "fail"' >/dev/null; then
-                                echo "FATAL: unexpected gate value from gate-result (expected pass or fail):" >&2
-                                printf '%s\\n' "$json_body" >&2
+                                echo "FATAL: unexpected gate value from gate-result (expected pass or fail)." >&2
                                 exit 1
                             fi
                             printf '%s\\n' "$json_body"
@@ -380,6 +407,17 @@ pipeline {
                         --arg repo "$repo" \
                         --argjson pr "$CHANGE_ID" \
                         '{repo_full_name: $repo, pr_number: $pr, dry_run: false}')
+                    # An error body goes to the log as its problem title and detail
+                    # only, on one line, cut short, with the API key masked in case
+                    # a proxy echoed the request headers back.
+                    problem_text() {
+                        printf '%s' "$1" |
+                            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
+                            tr '\\r\\n\\t' '   ' |
+                            awk 'BEGIN { k = ENVIRON["TRUSTEDOSS_API_KEY"] }
+                                { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
+                            cut -c1-300 || true
+                    }
 
                     response=$(printf 'header = "Authorization: Bearer %s"\\n' "$TRUSTEDOSS_API_KEY" |
                         curl -q -K - --fail-with-body -sS -X POST \
@@ -388,15 +426,13 @@ pipeline {
                         -w "\\n%{http_code}" \
                         "${api}/v1/scans/${TRUSTEDOSS_SCAN_ID}/post-pr-comment" \
                         -d "$body") || {
-                            echo "WARN: PR-comment post failed (advisory, continuing):"
-                            printf '%s\\n' "$response"
+                            echo "WARN: PR-comment post failed (advisory, continuing): $(problem_text "$(printf '%s\\n' "$response" | sed '$d')")"
                             exit 0
                         }
                     http_code=$(printf '%s\\n' "$response" | tail -n1)
                     json_body=$(printf '%s\\n' "$response" | sed '$d')
                     if [ "$http_code" != "200" ]; then
-                        echo "WARN: unexpected HTTP $http_code from post-pr-comment (continuing):"
-                        printf '%s\\n' "$json_body"
+                        echo "WARN: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from post-pr-comment (continuing): $(problem_text "$json_body")"
                         exit 0
                     fi
                     status_value=$(printf '%s\\n' "$json_body" | jq -r '.status')
