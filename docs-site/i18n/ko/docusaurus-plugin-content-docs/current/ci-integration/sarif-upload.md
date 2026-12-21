@@ -95,6 +95,14 @@ rules를 지정합니다.
 않도록 빈 디렉터리에서 시작합니다(`GIT_STRATEGY: empty`). 그보다 낮은 버전의 Runner는
 저장소를 체크아웃하며, 이때 업로드 잡은 경고를 남기고 업로드를 건너뜁니다.
 
+실행을 어느 커밋으로 기록하는지는 다음과 같습니다. 머지 요청 파이프라인에서 업로드 잡은
+소스 브랜치 헤드(`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`)를, 그 밖에는 `CI_COMMIT_SHA`를
+보냅니다. [커밋 상태 모드](./gate-mode.md#which-commit)이거나
+`TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`이면 파이프라인이 빌드한 커밋인 `CI_COMMIT_SHA`를
+보냅니다. 병합 결과 파이프라인에서는 병합 결과 커밋입니다. 둘 다 파이프라인 전체에
+설정합니다(프로젝트 CI/CD 변수나 최상위 `variables:`). 0.32.0 템플릿은 기본으로
+`CI_COMMIT_SHA`를 보낼 예정입니다.
+
 변수는 **Settings, CI/CD, Variables**에서 설정합니다. 아래 환경 범위(environment
 scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서는 두 키의 범위를
 `*`로 둡니다. 범위를 지정하면 잡이 키를 받지 못해 업로드를 건너뜁니다.

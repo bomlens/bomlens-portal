@@ -36,6 +36,48 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
+설정 방법은 두 가지입니다. 포털에서 커밋 상태 모드를 켜 두었다면(`GATE_VERDICTS_ENABLED`와
+`COMMIT_PINNED_SCANS_ENABLED`, 그리고 저장소에 상태를 게시할 수 있는 코드 호스트 연결)
+커밋 상태 모드를 쓰십시오. 켜져 있는지는 포털 관리자에게 확인하십시오. 그렇지 않으면
+action의 기본값이고 어느 포털에서나 동작하는 종료 코드 모드를 쓰십시오. 0.31 릴리스에서는
+커밋 상태 모드에 필요한 포털 설정이 기본적으로 꺼져 있으므로 선택 사항입니다.
+
+### 커밋 상태 모드 {#quick-start-status}
+
+```yaml
+# .github/workflows/sca.yml
+name: BomLens Portal SCA
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read          # action이 체크아웃 외에 필요로 하는 권한은 없습니다
+    steps:
+      - uses: actions/checkout@v4
+      - name: BomLens Portal SCA scan
+        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+        with:
+          api-url: https://trustedoss.example.com
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+          gate-mode: status
+```
+
+BomLens Portal이 풀 리퀘스트의 헤드 커밋(또는 푸시한 커밋)에 커밋 상태를 게시하고,
+잡은 판정과 상관없이 상태가 게시되면 통과합니다. 전환하기 전에 브랜치 보호 규칙에서
+BomLens Portal 상태를 필수 검사로 지정하십시오. 그러지 않으면 실패한 게이트가 머지를
+막지 못합니다. 자세한 내용은 [커밋 상태 모드](gate-mode.md)에 있습니다.
+
+### 종료 코드 모드 {#quick-start-exit-code}
+
+게이트가 실패하면 잡이 실패합니다. `gate-mode`를 설정하지 않았을 때 action이 이렇게
+동작합니다.
+
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
 # .github/workflows/sca.yml

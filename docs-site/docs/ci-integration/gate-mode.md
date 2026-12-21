@@ -22,7 +22,11 @@ exit code and only offers to pin the scan to the commit.
 | commit status | `TRUSTEDOSS_GATE_MODE: status` | `gate-mode: status` | The commit status BomLens Portal posts, from `POST gate-verdicts` |
 
 A pipeline that sets neither keeps the exit code mode and runs exactly as
-before: the same requests, the same output, the same exit codes.
+before: the same requests, the same output, the same exit codes. The
+templates keep that default. The quick starts of these guides show commit
+status mode first and keep exit code mode as the alternative. In the 0.31
+releases commit status mode is optional: it needs the portal settings below,
+which are off by default.
 
 In commit status mode the job:
 
@@ -119,7 +123,8 @@ the code host looks for it.
 
 - GitLab: `CI_COMMIT_SHA`. In a merged results pipeline that is the merge
   result commit, not the source branch head. In commit status mode the SARIF
-  upload job records the same commit.
+  upload job records the same commit. In exit code mode it does so with
+  `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"` (planned default from 0.32.0).
 - GitHub: the pull request's head commit, or the pushed commit. Set
   `commit-sha` to choose another. The pull request merge ref commit is not
   used, because a status posted on it does not show on the pull request.

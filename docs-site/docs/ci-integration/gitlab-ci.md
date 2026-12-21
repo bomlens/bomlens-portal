@@ -31,6 +31,41 @@ Engineers maintaining a GitLab project that uses GitLab CI / CD. You need an API
 
 ## Quick start
 
+There are two setups. Use commit status mode when your portal has it turned on
+(`GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`, and a code host
+connection that may post statuses for the repository); ask the portal
+administrator. Otherwise use exit code mode, the template's default, which
+works with every portal. In the 0.31 releases the portal settings for
+commit status mode are off by default, so it is optional.
+
+### Commit status mode {#quick-start-status}
+
+```yaml
+# .gitlab-ci.yml
+include:
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+
+variables:
+  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  # For the whole pipeline, so the SARIF upload job records the same commit.
+  TRUSTEDOSS_GATE_MODE: status
+  # TRUSTEDOSS_API_KEY is a masked CI/CD variable; never put it here.
+
+sca:
+  extends: .trustedoss-sca
+```
+
+BomLens Portal posts a commit status on `CI_COMMIT_SHA`, and the job passes
+whenever that status was posted, whatever the verdict. Make the BomLens Portal
+status required in the project's merge settings before you switch, or failing
+gates stop blocking merges. [Commit status mode](gate-mode.md) has the details.
+
+### Exit code mode {#quick-start-exit-code}
+
+The job fails when the gate fails. This is what the template does when
+`TRUSTEDOSS_GATE_MODE` is not set.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -92,6 +127,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status on `CI_COMMIT_SHA` and exits 1 only when it could not. Set it for the whole pipeline. See [Commit status mode](gate-mode.md). |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true` makes an exit_code mode scan check out exactly `CI_COMMIT_SHA` instead of the branch. |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. Planned default from 0.32.0. See [SARIF upload](sarif-upload.md#gitlab-ci). |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | Reserved for the upcoming GitLab Notes API integration. In this release the request stages but the backend cannot deliver — see the warning above. |
 

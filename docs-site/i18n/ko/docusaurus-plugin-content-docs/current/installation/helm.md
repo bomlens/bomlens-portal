@@ -464,6 +464,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
 | `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |
+| `env.gateFieldReflectsExceptions` | `false` | `GATE_FIELD_REFLECTS_EXCEPTIONS`입니다. `GET gate-result`의 `gate`와 이를 읽는 CI 종료 코드가 승인된 예외로 풀린 critical 결과를 세지 않습니다([자세히](../reference/gate-result-checks.md#exceptions-in-gate)). `false`인 동안 `gate`는 이전과 같습니다. 0.32.0 릴리스에서 켭니다. |
 | `env.dependencyScopeExcluded` | `false` | `DEPENDENCY_SCOPE_EXCLUDED_ENABLED`, [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)를 `제외`로 표시합니다. BomLens 엔진 스캔이 그렇게 표시한 Go 모듈은 빌드 게이트 판정에서 뺍니다. |
 | `env.vcsConnections` | `false` | [코드 호스트 연결](../admin-guide/vcs-connections.md)을 켜는 `VCS_CONNECTIONS_ENABLED`입니다. `false`이면 연결 관리 경로가 404를 응답합니다. |
 | `env.deploymentRecords` | `false` | [배포 기록](../reference/deployment-records-api.md)과 우선순위 모델 p2를 켜는 `DEPLOYMENT_RECORDS_ENABLED`입니다. 모델 p2는 `env.services`도 켜져 있어야 합니다. `false`이면 배포 경로가 404를 응답하고 우선순위는 모델 p1 그대로입니다. |

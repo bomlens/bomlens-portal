@@ -170,7 +170,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 can differ. The cases are:
 
 - An exception released a finding: `checks` leaves it out, `gate` still
-  counts it. `gate` is `fail`, `overall` can be `pass`.
+  counts it (unless `GATE_FIELD_REFLECTS_EXCEPTIONS` is on, see
+  [below](#exceptions-in-gate)). `gate` is `fail`, `overall` can be `pass`.
 - The SCA gate is set to `warn` or `observe`: `gate` fails on an open
   critical, `overall` is `pass`.
 - The SCA gate blocks at a lower severity (`block_severity` `high`, for
@@ -189,6 +190,38 @@ can differ. The cases are:
 The other blockers of the legacy gate (forbidden licences, EPSS, KEV, end of
 life, incomplete scans, malicious packages) fail both, and an exception does
 not release them. From the next minor release `gate` reads exceptions too.
+
+## Exceptions in gate {#exceptions-in-gate}
+
+:::note Switched by a setting until 0.32.0
+`GATE_FIELD_REFLECTS_EXCEPTIONS=true` (`env.gateFieldReflectsExceptions=true`
+for Helm) turns this on. It is off by default in the 0.31 releases, and the
+0.32.0 release turns it on by default. It needs no other setting and changes
+no field or schema, only what `gate` counts.
+:::
+
+With the setting on, the critical clause of `gate` counts what the SCA check
+counts: an open critical finding that an approved exception in force
+releases is left out. The other fields follow:
+
+- `critical_cve_count` drops by the critical findings released, and
+  `reachable_critical_cve_count` by those of them proven reachable.
+- `gate` is `fail` only while a critical finding is left or another blocker
+  holds (forbidden licences, EPSS, KEV, end of life, incomplete scans,
+  malicious packages). No exception releases those.
+- `reason` drops the critical clause or gives the new count, and ends with
+  `N critical CVE(s) released by an exception`, so a pass that an exception
+  made says so.
+
+The exception rule is the SCA check's: a revoked exception, or one past its
+last day, releases nothing, and a `path_pattern` exception releases findings
+only on the project's current scan. Compare `critical_cve_count` with the SCA
+check's `counts.critical` when `GATE_CHECKS_ENABLED` is on: with the default
+policy they are the same.
+
+The CI templates and the scan action read `gate`, so in exit code mode the
+job passes where only released findings blocked it. In status mode nothing
+changes: the commit status already follows `overall`.
 
 ## Pinning a scan {#pinning}
 

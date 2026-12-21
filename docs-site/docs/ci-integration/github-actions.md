@@ -36,6 +36,50 @@ Three things must exist before the workflow below can run:
 
 ## Quick start
 
+There are two setups. Use commit status mode when your portal has it turned on
+(`GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`, and a code host
+connection that may post statuses for the repository); ask the portal
+administrator. Otherwise use exit code mode, the action's default, which works
+with every portal. In the 0.31 releases the portal settings for
+commit status mode are off by default, so it is optional.
+
+### Commit status mode {#quick-start-status}
+
+```yaml
+# .github/workflows/sca.yml
+name: BomLens Portal SCA
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read          # the action needs nothing beyond checkout
+    steps:
+      - uses: actions/checkout@v4
+      - name: BomLens Portal SCA scan
+        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+        with:
+          api-url: https://trustedoss.example.com
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+          gate-mode: status
+```
+
+BomLens Portal posts a commit status on the pull request's head commit (or
+the pushed commit), and the job passes whenever that status was posted,
+whatever the verdict. Make the BomLens Portal status a required check in the
+branch protection rules before you switch, or failing gates stop blocking
+merges. [Commit status mode](gate-mode.md) has the details.
+
+### Exit code mode {#quick-start-exit-code}
+
+The job fails when the gate fails. This is what the action does when
+`gate-mode` is not set.
+
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
 # .github/workflows/sca.yml

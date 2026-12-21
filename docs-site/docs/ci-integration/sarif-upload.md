@@ -97,6 +97,15 @@ directory (`GIT_STRATEGY: empty`), so that files committed to the repository are
 never uploaded. An older runner checks the repository out anyway, and the job
 then skips the upload with a warning.
 
+Which commit a run is recorded for: in a merge request pipeline the upload job
+sends the source branch head (`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`), otherwise
+`CI_COMMIT_SHA`. In [commit status mode](./gate-mode.md#which-commit), or with
+`TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`, it sends `CI_COMMIT_SHA`, the commit
+the pipeline built, which in a merged results pipeline is the merge result
+commit. Set either for the whole pipeline (a project CI/CD variable or the
+top-level `variables:`). The templates of 0.32.0 are planned to send
+`CI_COMMIT_SHA` by default.
+
 Set the variables under **Settings, CI/CD, Variables**. The environment scopes
 below apply only to templates from 0.26.0 or later. With 0.25.0 or
 earlier, keep the scope of both keys at `*`, or the jobs receive no key and the

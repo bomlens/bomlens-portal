@@ -52,7 +52,8 @@ beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 �
   ([자세히](./commit-status-guard.md#webhook-disabled)).
 
 환경 변수 토큰 `GITHUB_TOKEN`, `GITLAB_TOKEN`은 머지 요청 코멘트를 계속 게시하지만
-커밋 상태는 게시하지 않습니다.
+커밋 상태는 게시하지 않습니다. 이 토큰은 0.32.0부터 폐기 예정입니다
+([자세히](./vcs-connections.md#deployment-default)).
 
 ## 호스트에서 상태를 필수로 지정하기 {#require}
 

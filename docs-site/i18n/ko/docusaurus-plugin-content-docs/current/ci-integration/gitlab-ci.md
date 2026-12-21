@@ -30,6 +30,40 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
+설정 방법은 두 가지입니다. 포털에서 커밋 상태 모드를 켜 두었다면(`GATE_VERDICTS_ENABLED`와
+`COMMIT_PINNED_SCANS_ENABLED`, 그리고 저장소에 상태를 게시할 수 있는 코드 호스트 연결)
+커밋 상태 모드를 쓰십시오. 켜져 있는지는 포털 관리자에게 확인하십시오. 그렇지 않으면
+템플릿 기본값이고 어느 포털에서나 동작하는 종료 코드 모드를 쓰십시오. 0.31 릴리스에서는
+커밋 상태 모드에 필요한 포털 설정이 기본적으로 꺼져 있으므로 선택 사항입니다.
+
+### 커밋 상태 모드 {#quick-start-status}
+
+```yaml
+# .gitlab-ci.yml
+include:
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+
+variables:
+  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  # 파이프라인 전체에 둡니다. 그래야 SARIF 업로드 잡도 같은 커밋을 기록합니다.
+  TRUSTEDOSS_GATE_MODE: status
+  # TRUSTEDOSS_API_KEY는 masked CI/CD 변수입니다. 여기에 적지 마십시오.
+
+sca:
+  extends: .trustedoss-sca
+```
+
+BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시하고, 잡은 판정과 상관없이 상태가
+게시되면 통과합니다. 전환하기 전에 프로젝트의 머지 설정에서 BomLens Portal 상태를
+필수로 지정하십시오. 그러지 않으면 실패한 게이트가 머지를 막지 못합니다. 자세한 내용은
+[커밋 상태 모드](gate-mode.md)에 있습니다.
+
+### 종료 코드 모드 {#quick-start-exit-code}
+
+게이트가 실패하면 잡이 실패합니다. `TRUSTEDOSS_GATE_MODE`를 설정하지 않았을 때 템플릿이
+이렇게 동작합니다.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -91,6 +125,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 `CI_COMMIT_SHA`의 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. 파이프라인 전체에 설정합니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true`이면 exit_code 모드의 스캔도 브랜치 대신 `CI_COMMIT_SHA`를 정확히 체크아웃합니다. |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true`이면 exit_code 모드의 SARIF 업로드 잡도 status 모드처럼 머지 요청의 소스 브랜치 헤드 대신 `CI_COMMIT_SHA`를 기록합니다. 파이프라인 전체에 설정합니다. 0.32.0부터 기본값 예정입니다. [SARIF 업로드](sarif-upload.md#gitlab-ci)를 참고하십시오. |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | 향후 GitLab Notes API 통합용 예약. 현재 릴리스에서는 요청이 스테이징되지만 백엔드가 전송할 수 없습니다 — 위 경고 참고. |
 
