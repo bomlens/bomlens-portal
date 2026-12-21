@@ -66,7 +66,7 @@ Tokens are whitespace-separated `key=value`; **values carry no spaces**.
 | `kind` | ✅ | `shell` `api` `ui` `sql` `lint` `manual` | dispatch target |
 | `tier` | ✅ | `gate` `nightly` `weekly` `manual` | sampling tier (gate = PR, runs in < 10 min) |
 | `ctx` | shell/sql | `host` `backend` `worker` `postgres` `kind` | where it runs |
-| `expect` | per kind | `exit:N` · `status:N` · `match:/re/` · `rows:>N`/`rows:>=N`/`rows:N` · `ok` (sql: query runs cleanly) | assertion |
+| `expect` | per kind | shell `exit:N` · api `status:N` · sql `rows:>N`/`rows:>=N`/`rows:N` or `ok` (query runs cleanly) | assertion. Defaults: `exit:0`, `status:200`, `rows:>0`. Any other value fails the step and `--lint`; `ui`, `manual` and `lint` steps take no `expect` |
 | `url` | api | `/path` or absolute | endpoint hit by the api kind (the doc may show a `${VAR}` host placeholder; the runner uses `DOCS_UAT_API_BASE`) |
 | `method` | optional (api) | `GET` (default), `POST` | the request carries no body |
 | `auth` | api | `admin` `user` | inject a bearer: `admin` = super-admin (`DOCS_UAT_ADMIN_EMAIL`/`_PASSWORD`, default demo super-admin), `user` = a regular member (`DOCS_UAT_USER_EMAIL`/`_PASSWORD`, default seeded demo developer). One cached login per principal. |
@@ -86,13 +86,32 @@ list item. Indented fences never enter the coverage universe (the fence
 matcher is column-0 anchored), so the adoption adds no lint obligations:
 
 ```markdown
-<!-- docs-uat: id=audit-verify-new-row kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-1. **/admin/audit** shows a new row at the top within ~1 second.
+<!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
+2. The audit log records the status change.
 
    ​```sql
-   SELECT count(*) FROM audit_logs WHERE created_at > now() - interval '1 hour';
+   SELECT count(*) FROM audit_logs a
+     JOIN security_findings f ON f.id::text = a.target_id
+    WHERE a.target_table = 'security_findings'
+      AND a.diff ->> 'analysis_justification' = 'docs-uat triage assertion'
+      AND a.created_at > now() - interval '1 hour';
    ​```
 ```
+
+### Writing a sql assertion that can fail
+
+The runner compares the **first output line as a number**, so select `count(*)`
+(or a `CASE` that yields a number); a first line that is not a number fails the
+step. A check must be able to fail for the thing it guards:
+
+- Tie it to the change the run made (a justification, a slug, a finding of the
+  project the ui step used), not to "any matching row in the last hour". A login
+  or the seed would otherwise satisfy it.
+- For `rows:0` ("nothing is wrong"), prove that there is something to look at:
+  return `-1` when the population is empty, as in
+  `SELECT CASE WHEN count(*) = 0 THEN -1 ELSE count(*) FILTER (WHERE bad) END ...`.
+- In a `<>` comparison a missing key is `NULL` and is never counted; use
+  `IS DISTINCT FROM`.
 
 ### Coverage rule
 
