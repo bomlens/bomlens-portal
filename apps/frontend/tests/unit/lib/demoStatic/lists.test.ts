@@ -730,6 +730,39 @@ describe("keyset lists of the findings workflow (unit 2a-14c)", () => {
     expect(() => answer("project-exceptions", "limit=50&cursor=abc")).toThrow(Unsupported);
   });
 
+  it("narrows the project's exceptions to one finding, as the server does", () => {
+    const A = "8792011e-df4a-4f66-b87e-6a7ae49f44d6";
+    const B = "13ad1a4c-96ce-4087-8d36-517efa60765d";
+    const row = (id: string, finding: string | null, status: string, scope: string): Row => ({
+      id,
+      scope_kind: scope,
+      security_finding_id: finding,
+      status,
+      requested_at: "2026-12-01T00:00:00Z",
+    });
+    const full: Row = {
+      items: [
+        row("e1", A, "requested", "finding"),
+        row("e2", A, "approved", "finding"),
+        row("e3", B, "requested", "finding"),
+        row("e4", null, "requested", "group_rule"),
+      ],
+      next_cursor: null,
+    };
+    const ask = (list: string, query: string) =>
+      (answerList(entry(list), full, query, { userId: null }) as Row).items as Row[];
+    const ids = (rows: Row[]) => rows.map((r) => r.id);
+    expect(ids(ask("project-exceptions", `limit=50&security_finding_id=${A}&status=requested`))).toEqual(["e1"]);
+    expect(ids(ask("project-exceptions", `limit=50&security_finding_id=${A.toUpperCase()}`)).sort()).toEqual(["e1", "e2"]);
+    expect(ids(ask("project-exceptions", `limit=50&security_finding_id=${B}&status=approved`))).toEqual([]);
+    expect(ids(ask("project-exceptions", `limit=50&security_finding_id=${A}`))).not.toContain("e4");
+    expect(ids(ask("project-exceptions", "limit=50&status=requested")).sort()).toEqual(["e1", "e3", "e4"]);
+    // A value that is no id is refused, as the server answers 422; a group
+    // list has no such filter.
+    expect(() => ask("project-exceptions", "limit=50&security_finding_id=nope")).toThrow(Unsupported);
+    expect(() => ask("group-exceptions", `limit=50&security_finding_id=${A}`)).toThrow(Unsupported);
+  });
+
   it("compares only whether a keyset list has a next page", () => {
     const record = FIXTURE.records.find(
       (r) => r.list === "project-findings" && r.query === "limit=3&sort=severity",

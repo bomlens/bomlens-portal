@@ -152,6 +152,13 @@ async def list_project_exceptions(
     exception_status: list[ExceptionStatus] = Query(
         default=[], alias="status", description="Repeatable."
     ),
+    security_finding_id: uuid.UUID | None = Query(
+        default=None,
+        description=(
+            "Only the exceptions of this one finding (a `finding` scope). Group rules "
+            "and other scopes name no finding, so they are left out."
+        ),
+    ),
     cursor: str | None = Query(default=None, max_length=512),
     limit: int = Query(default=svc.LIST_LIMIT_DEFAULT, ge=1, le=svc.LIST_LIMIT_MAX),
     session: AsyncSession = Depends(get_db),
@@ -159,7 +166,13 @@ async def list_project_exceptions(
 ) -> FindingExceptionPage | JSONResponse:
     try:
         return await svc.list_project_exceptions(
-            session, actor, project_id, statuses=exception_status, limit=limit, cursor=cursor
+            session,
+            actor,
+            project_id,
+            statuses=exception_status,
+            limit=limit,
+            cursor=cursor,
+            security_finding_id=security_finding_id,
         )
     except SecurityCheckProblem as exc:
         return _problem(request, exc)

@@ -112,6 +112,17 @@ describe("ApprovalsPage", () => {
     expect(screen.getByTestId("approvals-table")).toBeInTheDocument();
   });
 
+  it("names every kind of request it holds in its title and description", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage();
+    const header = await screen.findByTestId("approvals-page");
+    expect(header).toHaveTextContent("Approvals");
+    expect(header).toHaveTextContent(
+      "component approvals, finding status changes and exceptions",
+    );
+    expect(header).not.toHaveTextContent("conditional-license");
+  });
+
   it("grows with the requests above the list instead of squeezing the list", async () => {
     // Held to the viewport height (`h-full`), a long queue of status changes
     // above it left the scrolling list (flex-1) no height at all: the

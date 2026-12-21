@@ -7,6 +7,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { AxiosRequestConfig } from "axios";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -164,6 +165,35 @@ describe("findings requests in the approval queue", () => {
       "href",
       "/projects/p1?tab=devsecops&view=findings&finding=sf-s",
     );
+  });
+
+  it("names the check, the advisory and the package of a finding exception, not an id prefix", async () => {
+    items = [row("f", "exception", { check_type: "sca" })];
+    const get = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(async (url: string, config?: AxiosRequestConfig) => {
+      if (url === "/v1/projects/p1/finding-exceptions/x-f") {
+        return {
+          data: {
+            id: "x-f",
+            scope_kind: "finding",
+            path_pattern: null,
+            rule_id: null,
+            security_finding_id: "e24709b7-0000",
+            check_type: "sca",
+            subject_ref: "CVE-2024-99001",
+            subject_package_purl: "pkg:npm/lodash@4.17.20",
+            expires_on: "2027-03-31",
+            approval_target_user_id: null,
+            pauses_sla: false,
+          },
+        };
+      }
+      return get(url, config);
+    });
+    renderPanel();
+    const subject = await screen.findByTestId("transition-approval-subject-f");
+    expect(subject).toHaveTextContent("SCA · CVE-2024-99001 · lodash@4.17.20");
+    expect(subject).not.toHaveTextContent("e24709b7");
   });
 
   it("shows the approver whether the exception pauses the SLA", async () => {

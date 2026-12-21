@@ -1,14 +1,14 @@
 ---
 id: approvals
 title: 승인
-description: 조건부 라이선스에 대한 컴포넌트 승인 워크플로우 — 대기·검토 중·승인·반려 — 그리고 법무 검토 통합 방법.
+description: 조건부 라이선스 컴포넌트 승인, 결과 상태 변경, 예외를 승인하는 방법과 법무 검토 통합 방법.
 sidebar_label: 승인
 sidebar_position: 6
 ---
 
 # 승인
 
-**조건부 라이선스**(LGPL, MPL, EPL, CDDL)를 보유한 컴포넌트는 승인 워크플로우를 트리거합니다. 빌드는 진행되지만 충분한 권한을 가진 검토자가 처리할 때까지 컴포넌트는 **승인** 페이지에 등장합니다.
+**승인** 페이지에는 컴포넌트 승인, 결과 상태 변경, 결과 예외의 세 가지 요청이 모입니다. **조건부 라이선스**(LGPL, MPL, EPL, CDDL)를 보유한 컴포넌트는 승인 워크플로우를 트리거합니다. 빌드는 진행되지만 충분한 권한을 가진 검토자가 처리할 때까지 컴포넌트는 이 페이지에 등장합니다. 나머지 두 가지는 [결과 워크플로우의 요청](#findings-requests)에서 다룹니다.
 
 :::note 대상 독자
 승인을 요청하는 엔지니어; 요청을 처리하는 법무·컴플라이언스 검토자 및 `team_admin` 이상 멤버.
@@ -150,16 +150,16 @@ sidebar_position: 6
 
 - 게이트 정책이 두 사람에게 맡긴 **결과**의 상태 변경. SCA와 컨테이너 취약점도 다른 결과와 같은 결과이므로 코드, 시크릿, 설정 결과와 같은 종류로 묶이고, 행에 적힌 검사(**검사: SCA**, **검사: 컨테이너**, **검사: SAST** 등)로 구분합니다. 행에는 결과의 심각도(도형과 이름), 권고 ID나 규칙, 패키지나 파일이 함께 나옵니다.
 - 해결 **보류의 해제**([해결 보류](devsecops-findings.md#holds))
-- **결과 예외**([예외](devsecops-findings.md#exceptions)). 범위, 결정 종류, 마지막 날이 함께 보이고, 요청한 사람이 나를 결정자로 지정했으면 행에 그렇게 표시됩니다.
+- **결과 예외**([예외](devsecops-findings.md#exceptions)). 범위, 검사, 권고 ID나 규칙, 패키지, 마지막 날이 함께 보이고, 요청한 사람이 나를 결정자로 지정했으면 행에 그렇게 표시됩니다.
 
-행의 링크는 요청 대상을 엽니다. 취약점(검사가 SCA나 컨테이너)은 프로젝트의 **Vulnerabilities** 탭에서 그 취약점의 드로어를 열고, 그 밖의 결과는 **DevSecOps** 탭의 결과 보기에서 결과 드로어를 엽니다. 보류는 결과 보기를, 예외는 예외 드로어를 엽니다. 포털이 직접 스캔해 찾은 취약점의 요청은 언제나 나오고, 나머지 요청은 결과 상태 관리(`SECURITY_FINDING_STATES_ENABLED`)가 켜진 배포에서만 나옵니다.
+행의 링크는 요청 대상을 엽니다. 취약점(검사가 SCA나 컨테이너)은 프로젝트의 **취약점** 탭에서 그 취약점의 드로어를 열고, 그 밖의 결과는 **DevSecOps** 탭의 결과 보기에서 결과 드로어를 엽니다. 보류는 결과 보기를, 예외는 예외 드로어를 엽니다. 포털이 직접 스캔해 찾은 취약점의 요청은 언제나 나오고, 나머지 요청은 결과 상태 관리(`SECURITY_FINDING_STATES_ENABLED`)가 켜진 배포에서만 나옵니다.
 
 요청한 사람이 아닌, 대상 그룹의 팀 관리자가 결정합니다. 메모는 선택이며 기록에 남습니다. 예외를 거절할 때는 메모가 거절 사유가 되므로 반드시 적어야 합니다. 거절된 결정은 행에 이유가 표시됩니다. 직접 요청한 건인 경우, 보류의 검사 대상을 폐기했거나 근거 키를 지정한 사람인 경우, 게이트가 포털 자체 스캔을 기준 출처로 쓰는 경우, 그 사이 대상이 바뀐 경우, 업로드를 처리하는 중인 경우(기다릴 초 표시)입니다.
 
 취약점 요청 하나는 프로젝트의 모든 스캔에 걸친 같은 패키지와 취약점에 적용되고([자동 해결과 재발](vulnerabilities.md#finding-lifecycle) 참고), 링크는 그 취약점을 마지막으로 찾은 스캔의 행을 엽니다. API는 이런 요청의 `subject_kind`를 `security_finding`으로, `finding_id`를 null로 돌려줍니다. 0.31.0부터는 `sca_finding` 요청이 없습니다. 업그레이드 전에 모두 결정되거나 옮겨져 있어야 하기 때문입니다([업그레이드](../installation/upgrade.md#sca-verdict-contract) 참고).
 
 <!-- docs-uat: id=approvals-findings-queue-api kind=api auth=admin url=/v1/transition-approvals expect=status:200 tier=nightly -->
-패널이 읽는 큐는 `GET /v1/transition-approvals`입니다. 항목마다 `check_type`, `vulnerability_finding_id`(Vulnerabilities 탭이 여는 스캔 행. 스캔 행이 없는 결과는 null), `subject_ref`, `subject_package_purl`, `subject_location`, `severity`가 들어 있습니다. 사이드바와 프로젝트 헤더의 건수는 컴포넌트 요청의 건수이고 이 상태 변경은 세지 않습니다. 패널 제목 옆의 건수는 패널에 나온 행의 수입니다.
+패널이 읽는 큐는 `GET /v1/transition-approvals`입니다. 항목마다 `check_type`, `vulnerability_finding_id`(취약점 탭이 여는 스캔 행. 스캔 행이 없는 결과는 null), `subject_ref`, `subject_package_purl`, `subject_location`, `severity`가 들어 있습니다. 사이드바와 프로젝트 헤더의 건수는 컴포넌트 요청의 건수이고 이 상태 변경은 세지 않습니다. 패널 제목 옆의 건수는 패널에 나온 행의 수입니다.
 
 ## 변경 요청 {#change-requests}
 

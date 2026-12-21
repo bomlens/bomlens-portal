@@ -1078,6 +1078,11 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
     ),
     "project-exceptions": (
         Sample("limit=50&status=requested&status=approved", 0),
+        # The finding drawer's read of the one request that waits. The demo
+        # seed asks for none, so the answer is empty on both sides.
+        Sample(
+            "limit=50&security_finding_id=00000000-0000-0000-0000-000000000000&status=requested", 0
+        ),
         Sample("limit=50", 0),
         Sample("limit=50&status=rejected&status=expired&status=revoked", 0),
         Sample("limit=2", 0),

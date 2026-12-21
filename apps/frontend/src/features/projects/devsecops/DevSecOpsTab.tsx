@@ -41,6 +41,7 @@ export function DevSecOpsTab({
   role,
   defaultBranch,
   groupId = null,
+  archived = false,
   verdictCutover = null,
 }: {
   projectId: string;
@@ -49,6 +50,8 @@ export function DevSecOpsTab({
   defaultBranch: string | null;
   /** The project's group: its Group Admins decide exceptions. */
   groupId?: string | null;
+  /** An archived project takes no new exception request. */
+  archived?: boolean;
   /** Where each package check's verdicts live (`verdict_cutover` of the project). */
   verdictCutover?: ProjectVerdictCutover[] | null;
 }) {
@@ -156,6 +159,7 @@ export function DevSecOpsTab({
           isSuperAdmin={role === "super_admin"}
           availability={findings}
           groupId={groupId}
+          archived={archived}
           currentUserId={currentUserId}
           verdictCutover={verdictCutover}
         />

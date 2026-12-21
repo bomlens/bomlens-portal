@@ -1,7 +1,7 @@
 {
   "approvals": {
-    "title": "컴포넌트 승인",
-    "subtitle": "조건부 라이선스 컴포넌트를 검토하고 승인합니다.",
+    "title": "승인",
+    "subtitle": "컴포넌트 승인, 결과 상태 변경, 예외를 검토하고 결정합니다.",
     "filter": {
       "status_open": "미결(대기 중 또는 검토 중)",
       "status_all": "전체 상태",

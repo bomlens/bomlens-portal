@@ -1,7 +1,7 @@
 {
   "approvals": {
-    "title": "Component approvals",
-    "subtitle": "Review and approve conditional-license components.",
+    "title": "Approvals",
+    "subtitle": "Review and decide component approvals, finding status changes and exceptions.",
     "filter": {
       "status_open": "Open (pending or under review)",
       "status_all": "All statuses",

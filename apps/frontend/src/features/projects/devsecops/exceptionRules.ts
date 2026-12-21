@@ -140,6 +140,17 @@ export function utcToday(now: Date = new Date()): string {
   return now.toISOString().slice(0, 10);
 }
 
+/**
+ * `day` is a real calendar day written as `YYYY-MM-DD`. A date that only has
+ * the form (2027-02-31, 2026-13-01) reads back as another day, so the check
+ * is a round trip.
+ */
+export function isCalendarDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+
 /** `YYYY-MM-DD` `days` after `day`. */
 export function addDays(day: string, days: number): string {
   const date = new Date(`${day}T00:00:00Z`);

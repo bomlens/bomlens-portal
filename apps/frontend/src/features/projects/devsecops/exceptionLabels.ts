@@ -15,15 +15,40 @@ export const EXCEPTION_STATUS_TONE: Record<
   revoked: "neutral",
 };
 
-/** What an exception covers, in one line: a rule, a pattern or a finding. */
+/** `pkg:npm/lodash@4.17.20` as `lodash@4.17.20`: the ecosystem prefix is noise here. */
+export function packageLabel(purl: string): string {
+  const match = /^pkg:[^/]+\/(.+)$/.exec(purl);
+  return match ? match[1] : purl;
+}
+
+/**
+ * What an exception covers, in one line. A finding names its check, its
+ * advisory or rule and its package; a rule or a pattern names itself. A
+ * server that does not send the finding's name still gets the id prefix.
+ */
 export function exceptionSubject(
   exception: Pick<
     FindingException,
     "scope_kind" | "rule_id" | "path_pattern" | "security_finding_id"
-  >,
+  > &
+    Partial<
+      Pick<
+        FindingException,
+        "check_type" | "subject_ref" | "subject_package_purl" | "subject_location"
+      >
+    >,
   t: (key: string, options?: Record<string, unknown>) => string,
 ): string {
   if (exception.scope_kind === "finding") {
+    const place = exception.subject_package_purl
+      ? packageLabel(exception.subject_package_purl)
+      : (exception.subject_location ?? null);
+    if (exception.subject_ref) {
+      const check = exception.check_type
+        ? t(`devsecops:check.${exception.check_type}`)
+        : null;
+      return [check, exception.subject_ref, place].filter(Boolean).join(" · ");
+    }
     return t("devsecops:findings.exceptions.subject.finding", {
       id: (exception.security_finding_id ?? "").slice(0, 8),
     });

@@ -187,6 +187,7 @@ def _full_detail_payload() -> dict[str, object]:
         "manual_due_on": None,
         "verdict_status": "not_affected",
         "pinned_status": "analyzing",
+        "security_finding_id": uuid.uuid4(),
         "resolved_at": now,
         "reopened_count": 2,
         "verdict_cut_over": True,

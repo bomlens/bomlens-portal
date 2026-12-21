@@ -56,6 +56,7 @@ import {
   listFor,
 } from "@/lib/demoStatic/lists/index";
 import { asksPriority, decorateWithPriority } from "@/lib/demoStatic/lists/priority";
+import { asksOneFindingsExceptions } from "@/lib/demoStatic/lists/securityFindings";
 import { demoRiskV2, type DemoOverview } from "@/lib/demoStatic/risk";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
@@ -583,7 +584,9 @@ export function createStaticDemoAdapter(
     }
     const key = canonicalRequestKey(method, pathAndQuery);
     const stored =
-      (asksPriority(pathAndQuery) ? null : await lookup(role, key)) ??
+      (asksPriority(pathAndQuery) || asksOneFindingsExceptions(pathAndQuery)
+        ? null
+        : await lookup(role, key)) ??
       (await fromList(role, pathAndQuery));
     if (stored) {
       const decorated =

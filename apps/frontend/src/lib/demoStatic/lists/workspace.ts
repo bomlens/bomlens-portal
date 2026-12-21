@@ -39,7 +39,7 @@ function pageOf(rows: Row[], page: number, size: number): Row[] {
   return rows.slice(start, start + size);
 }
 
-function uuidParam(query: Query, key: string): string | undefined {
+export function uuidParam(query: Query, key: string): string | undefined {
   const raw = query.get(key);
   if (raw === undefined) return undefined;
   if (!UUID.test(raw)) throw new Unsupported(key);

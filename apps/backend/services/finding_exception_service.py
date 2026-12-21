@@ -637,7 +637,10 @@ async def create_project_exception(
     )
     row, approval = await _insert(session, actor, row, group_id=project.group_id)
     await notify_exception(session, row.id, "requested")
-    return _out(row, group_id=project.group_id, approval_id=approval.id, covered=0)
+    subject = (await _subjects(session, [row.security_finding_id])).get(
+        row.security_finding_id  # type: ignore[arg-type]
+    )
+    return _out(row, group_id=project.group_id, approval_id=approval.id, covered=0, subject=subject)
 
 
 def _check_project_fields(body: ProjectExceptionCreate) -> str | None:
@@ -701,6 +704,33 @@ async def create_group_exception(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Subject:
+    """What the finding of a `finding` scope exception is, for the screens."""
+
+    ref: str | None
+    package_purl: str | None
+    location: str | None
+
+
+async def _subjects(
+    session: AsyncSession, finding_ids: Sequence[uuid.UUID | None]
+) -> dict[uuid.UUID, _Subject]:
+    """The advisory or rule, package and location of these findings, in one read."""
+    wanted = {finding_id for finding_id in finding_ids if finding_id is not None}
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        select(
+            SecurityFinding.id,
+            func.coalesce(SecurityFinding.vulnerability_ref, SecurityFinding.rule_id),
+            SecurityFinding.package_purl,
+            SecurityFinding.location_uri,
+        ).where(SecurityFinding.id.in_(wanted))
+    )
+    return {row[0]: _Subject(row[1], row[2], row[3]) for row in rows.all()}
+
+
 def _out(
     row: FindingException,
     *,
@@ -708,6 +738,7 @@ def _out(
     approval_id: uuid.UUID | None,
     covered: int,
     inherited: bool = False,
+    subject: _Subject | None = None,
 ) -> FindingExceptionOut:
     return FindingExceptionOut(
         id=row.id,
@@ -735,6 +766,9 @@ def _out(
         approval_id=approval_id,
         covered_finding_count=covered,
         inherited=inherited,
+        subject_ref=subject.ref if subject else None,
+        subject_package_purl=subject.package_purl if subject else None,
+        subject_location=subject.location if subject else None,
     )
 
 
@@ -797,17 +831,21 @@ async def _page(
     statuses: Sequence[str],
     limit: int,
     cursor: str | None,
+    security_finding_id: uuid.UUID | None = None,
 ) -> FindingExceptionPage:
     stmt = select(X, _approval_id_column(), covered, owner_group, own).where(
         visible
     )
     if statuses:
         stmt = stmt.where(X.status.in_(list(statuses)))
+    if security_finding_id is not None:
+        stmt = stmt.where(X.security_finding_id == security_finding_id)
     if cursor is not None:
         stamp, row_id = _decode_cursor(cursor)
         stmt = stmt.where(or_(X.requested_at < stamp, (X.requested_at == stamp) & (X.id < row_id)))
     stmt = stmt.order_by(X.requested_at.desc(), X.id.desc()).limit(limit + 1)
     rows = (await session.execute(stmt)).all()
+    subjects = await _subjects(session, [row[0].security_finding_id for row in rows[:limit]])
     items = [
         _out(
             row[0],
@@ -815,6 +853,7 @@ async def _page(
             approval_id=row[1],
             covered=int(row[2] or 0),
             inherited=not row[4],
+            subject=subjects.get(row[0].security_finding_id),
         )
         for row in rows[:limit]
     ]
@@ -846,6 +885,7 @@ async def list_project_exceptions(
     statuses: Sequence[str],
     limit: int,
     cursor: str | None,
+    security_finding_id: uuid.UUID | None = None,
 ) -> FindingExceptionPage:
     _enabled()
     access = await authorize_project(session, actor, project_id, minimum_role=VIEW_MIN_ROLE)
@@ -861,6 +901,7 @@ async def list_project_exceptions(
         statuses=statuses,
         limit=limit,
         cursor=cursor,
+        security_finding_id=security_finding_id,
     )
 
 
@@ -876,8 +917,14 @@ async def _one(
     ).first()
     if row is None:
         raise ExceptionNotFound()
+    subjects = await _subjects(session, [row[0].security_finding_id])
     return _out(
-        row[0], group_id=row[3], approval_id=row[1], covered=int(row[2] or 0), inherited=not row[4]
+        row[0],
+        group_id=row[3],
+        approval_id=row[1],
+        covered=int(row[2] or 0),
+        inherited=not row[4],
+        subject=subjects.get(row[0].security_finding_id),
     )
 
 

@@ -19,6 +19,7 @@ import {
 import {
   addDays,
   inForce,
+  isCalendarDay,
   pathMatches,
   pathPatternProblem,
   suggestedPattern,
@@ -265,7 +266,15 @@ beforeEach(async () => {
     if (url.startsWith(`${LIST}/`)) return { data: details[url.slice(LIST.length + 1)] };
     if (url === EXC) {
       exceptionCalls.push(params);
-      return { data: exceptionPages[(params.cursor as string | undefined) ?? "first"] };
+      const page = exceptionPages[(params.cursor as string | undefined) ?? "first"];
+      // The server narrows the list to one finding when asked to.
+      const only = params.security_finding_id;
+      return {
+        data:
+          only === undefined
+            ? page
+            : { ...page, items: page.items.filter((row) => row.security_finding_id === only) },
+      };
     }
     if (url.startsWith(`${EXC}/`)) return { data: exceptionDetails[url.slice(EXC.length + 1)] };
     if (url === "/v1/groups/g1/members") {
@@ -315,12 +324,22 @@ function Where() {
   return <span data-testid="where">{location.search}</span>;
 }
 
-function renderTab(role: Role = "developer", search = "?tab=devsecops&view=findings") {
+function renderTab(
+  role: Role = "developer",
+  search = "?tab=devsecops&view=findings",
+  archived = false,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[`/projects/p1${search}`]}>
-        <DevSecOpsTab projectId="p1" role={role} defaultBranch="main" groupId="g1" />
+        <DevSecOpsTab
+          projectId="p1"
+          role={role}
+          defaultBranch="main"
+          groupId="g1"
+          archived={archived}
+        />
         <Where />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -328,6 +347,17 @@ function renderTab(role: Role = "developer", search = "?tab=devsecops&view=findi
 }
 
 const where = () => screen.getByTestId("where").textContent ?? "";
+
+/**
+ * The finding drawer's section once it has read the finding's waiting
+ * requests. "No request button" means something only after that read: before
+ * it the button is hidden because the answer is not in yet.
+ */
+async function settledSection() {
+  const section = await screen.findByTestId("finding-exception");
+  await waitFor(() => expect(section).toHaveAttribute("data-waiting-read", "ready"));
+  return section;
+}
 
 function optionValues(testId: string): string[] {
   return [...(screen.getByTestId(testId) as HTMLSelectElement).options].map((o) => o.value);
@@ -570,6 +600,17 @@ describe("the findings table layout", () => {
   });
 });
 
+describe("isCalendarDay", () => {
+  it("reads back only a day that exists", () => {
+    for (const day of ["2028-02-29", "2027-02-28", "2026-12-31", "2026-01-01"]) {
+      expect(isCalendarDay(day), day).toBe(true);
+    }
+    for (const day of ["2027-02-29", "2027-02-31", "2027-04-31", "2027-13-01", "2027-00-10", "2027-1-1", "", "tomorrow"]) {
+      expect(isCalendarDay(day), day).toBe(false);
+    }
+  });
+});
+
 describe("the finding drawer", () => {
   it("names the exception that covers a finding and opens it in its own drawer", async () => {
     renderTab("developer", "?tab=devsecops&view=findings&finding=f2");
@@ -584,17 +625,133 @@ describe("the finding drawer", () => {
     expect(await screen.findByTestId("exception-drawer-status")).toHaveAttribute("data-status", "approved");
   });
 
+  it("shows a request that waits instead of offering a second one", async () => {
+    exceptionPages.first.items.push(
+      exception("e7", {
+        scope_kind: "finding",
+        security_finding_id: "f1",
+        status: "requested",
+        approved_at: null,
+      }),
+    );
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    expect(await screen.findByTestId("finding-exception-pending")).toBeInTheDocument();
+    expect(screen.getByTestId("finding-exception")).toHaveAttribute("data-pending-exception-id", "e7");
+    expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+    await userEvent.click(screen.getByTestId("finding-exception-open-pending"));
+    await waitFor(() => expect(where()).toContain("exception=e7"));
+  });
+
+  it("names the check, the advisory and the package in the exception list", async () => {
+    exceptionPages.first.items = [
+      exception("e8", {
+        scope_kind: "finding",
+        security_finding_id: "e24709b7-0000",
+        check_type: "sca",
+        rule_id: null,
+        subject_ref: "CVE-2024-99001",
+        subject_package_purl: "pkg:npm/lodash@4.17.20",
+      }),
+    ];
+    renderTab("developer", "?tab=devsecops&view=findings&exceptions=1");
+    const row = await screen.findByTestId("exception-row-open");
+    expect(row).toHaveTextContent("SCA · CVE-2024-99001 · lodash@4.17.20");
+    expect(row).not.toHaveTextContent("e24709b7");
+  });
+
   it("offers no request to a viewer, nor on a finding of the secondary source", async () => {
     renderTab("viewer", "?tab=devsecops&view=findings&finding=f1");
-    expect(await screen.findByTestId("finding-exception")).toHaveAttribute("data-exception-id", "");
+    expect(await settledSection()).toHaveAttribute("data-exception-id", "");
     expect(screen.queryByTestId("finding-exception-request")).toBeNull();
   });
 
   it("offers no request on a finding of the secondary source", async () => {
     details.f1 = detail({ secondary_source: true, status: null });
     renderTab("group_admin", "?tab=devsecops&view=findings&finding=f1");
-    await screen.findByTestId("finding-exception");
+    await settledSection();
     expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+  });
+
+  it("offers no request on an archived project", async () => {
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1", true);
+    await settledSection();
+    expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+  });
+
+  it("offers a Team Admin no new exception in the panel of an archived project", async () => {
+    renderTab("group_admin", "?tab=devsecops&view=findings&exceptions=1", true);
+    await screen.findByTestId("exceptions-list");
+    expect(screen.queryByTestId("exceptions-new")).toBeNull();
+  });
+
+  it("offers a Team Admin the new exception in the panel of a live project", async () => {
+    renderTab("group_admin", "?tab=devsecops&view=findings&exceptions=1");
+    expect(await screen.findByTestId("exceptions-new")).toBeInTheDocument();
+  });
+
+  it("asks the server for this finding's waiting request, once, not page after page", async () => {
+    exceptionPages.first.items.push(
+      exception("e7", { scope_kind: "finding", security_finding_id: "f1", status: "requested", approved_at: null }),
+    );
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    await screen.findByTestId("finding-exception-pending");
+    const asks = exceptionCalls.filter((params) => params.security_finding_id !== undefined);
+    expect(asks).toEqual([{ status: "requested", security_finding_id: "f1", limit: 50 }]);
+    // The first page names another cursor; it is never followed.
+    expect(exceptionCalls.some((params) => params.cursor !== undefined)).toBe(false);
+  });
+
+  it("names a failed read and does not ask again until the reader does", async () => {
+    const real = vi.mocked(api.get).getMockImplementation()!;
+    let failing = true;
+    vi.mocked(api.get).mockImplementation(async (url: string, config?: unknown) => {
+      const params = (config as { params?: Record<string, unknown> } | undefined)?.params ?? {};
+      if (url === EXC && params.security_finding_id !== undefined) {
+        exceptionCalls.push(params);
+        if (failing) throw problem(503, "security-finding-busy", {}, 4);
+        return { data: { items: [], next_cursor: null } };
+      }
+      return real(url, config as never);
+    });
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    expect(await screen.findByTestId("finding-exception-pending-failed")).toBeInTheDocument();
+    expect(screen.getByTestId("finding-exception")).toHaveAttribute("data-waiting-read", "failed");
+    // Not knowing whether a request waits, it offers none.
+    expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(exceptionCalls.filter((p) => p.security_finding_id !== undefined)).toHaveLength(1);
+    failing = false;
+    await userEvent.click(screen.getByTestId("finding-exception-pending-retry"));
+    expect(await screen.findByTestId("finding-exception-request")).toBeInTheDocument();
+    expect(exceptionCalls.filter((p) => p.security_finding_id !== undefined)).toHaveLength(2);
+  });
+
+  it("says a waiting request past its last day has to be rejected first", async () => {
+    exceptionPages.first.items.push(
+      exception("e7", {
+        scope_kind: "finding",
+        security_finding_id: "f1",
+        status: "requested",
+        approved_at: null,
+        expires_on: addDays(TODAY, -1),
+      }),
+    );
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    const waiting = await screen.findByTestId("finding-exception-pending");
+    expect(waiting).toHaveAttribute("data-lapsed", "true");
+    expect(waiting).toHaveTextContent("has to reject it first");
+    expect(screen.queryByTestId("finding-exception-request")).toBeNull();
+    expect(screen.getByTestId("finding-exception-open-pending")).toBeInTheDocument();
+  });
+
+  it("reads a waiting request that is still inside its last day as waiting", async () => {
+    exceptionPages.first.items.push(
+      exception("e7", { scope_kind: "finding", security_finding_id: "f1", status: "requested", approved_at: null }),
+    );
+    renderTab("developer", "?tab=devsecops&view=findings&finding=f1");
+    const waiting = await screen.findByTestId("finding-exception-pending");
+    expect(waiting).toHaveAttribute("data-lapsed", "false");
+    expect(waiting).not.toHaveTextContent("reject");
   });
 });
 
@@ -660,6 +817,54 @@ describe("the request form", () => {
     await userEvent.clear(expires);
     await userEvent.type(expires, addDays(TODAY, 1));
     expect(submit).toBeEnabled();
+  });
+
+  it("refuses a day that has the form of a date but is not one, and names why", async () => {
+    await openForm("developer");
+    await fillValid();
+    const submit = screen.getByTestId("exception-submit");
+    const expires = screen.getByTestId("exception-expires");
+    expect(screen.queryByTestId("exception-expires-error")).toBeNull();
+    for (const bad of ["2027-02-31", "2027-13-01", "2027-00-10", "2027-04-31"]) {
+      await userEvent.clear(expires);
+      await userEvent.type(expires, bad);
+      expect(submit).toBeDisabled();
+      expect(screen.getByTestId("exception-expires-error")).toHaveAttribute("data-error", "invalid");
+      expect(screen.getByTestId("exception-expires-error")).toHaveTextContent("Enter a real day");
+      expect(expires).toHaveAttribute("aria-invalid", "true");
+    }
+    await userEvent.clear(expires);
+    await userEvent.type(expires, "2028-02-29");
+    expect(screen.queryByTestId("exception-expires-error")).toBeNull();
+    expect(submit).toBeEnabled();
+  });
+
+  it("ties the date error to the field, besides the hint", async () => {
+    await openForm("developer");
+    const expires = screen.getByTestId("exception-expires");
+    const hint = screen.getByText(/Write it as YYYY-MM-DD/);
+    expect(expires.getAttribute("aria-describedby")).toBe(hint.id);
+    await userEvent.clear(expires);
+    await userEvent.type(expires, "2027-02-31");
+    const error = screen.getByTestId("exception-expires-error");
+    expect(error.id).not.toBe("");
+    expect(expires.getAttribute("aria-describedby")?.split(" ")).toEqual([hint.id, error.id]);
+    await userEvent.clear(expires);
+    await userEvent.type(expires, addDays(TODAY, 5));
+    expect(expires.getAttribute("aria-describedby")).toBe(hint.id);
+  });
+
+  it("names a day that is not after today, and says it in Korean on a Korean page", async () => {
+    await openForm("developer");
+    const expires = screen.getByTestId("exception-expires");
+    await userEvent.clear(expires);
+    await userEvent.type(expires, TODAY);
+    expect(screen.getByTestId("exception-expires-error")).toHaveAttribute("data-error", "past");
+    await i18n.changeLanguage("ko");
+    expect(await screen.findByTestId("exception-expires-error")).toHaveTextContent("오늘 이후");
+    await userEvent.clear(expires);
+    await userEvent.type(expires, "2027-02-31");
+    expect(await screen.findByTestId("exception-expires-error")).toHaveTextContent("실제로 있는 날짜");
   });
 
   it("names the rule of a project rule from the finding", async () => {
@@ -836,6 +1041,45 @@ describe("the exception drawer", () => {
     expect(screen.getByTestId("exception-covered")).toHaveAttribute("data-count", "3");
     expect(screen.getByTestId("exception-sla-paused")).toBeInTheDocument();
     expect(screen.queryByTestId("exception-inherited")).toBeNull();
+  });
+
+  it("says why a requested or approved exception covers no finding", async () => {
+    exceptionDetails.e2 = exception("e2", { status: "requested", approved_at: null, covered_finding_count: 0 });
+    await openDrawer("e2");
+    expect(screen.getByTestId("exception-covered-why")).toHaveAttribute("data-reason", "requested");
+    expect(screen.getByTestId("exception-covered-why")).toHaveTextContent("before the request is approved");
+  });
+
+  it("gives no reason while the exception covers findings, and names the finding it covers", async () => {
+    exceptionDetails.e1 = exception("e1", {
+      scope_kind: "finding",
+      security_finding_id: "f1",
+      subject_ref: "CVE-2024-99001",
+      subject_package_purl: "pkg:npm/lodash@4.17.20",
+    });
+    await openDrawer("e1");
+    expect(screen.queryByTestId("exception-covered-why")).toBeNull();
+    expect(screen.getByTestId("exception-subject-ref")).toHaveTextContent("CVE-2024-99001");
+    expect(screen.getByTestId("exception-subject-package")).toHaveTextContent("pkg:npm/lodash@4.17.20");
+  });
+
+  it.each([
+    ["sca", "Advisory"],
+    ["container", "Advisory"],
+    ["sast", "Rule"],
+    ["secret_detection", "Rule"],
+    ["iac", "Rule"],
+  ] as const)("labels the name of a %s finding as %s", async (check, label) => {
+    exceptionDetails.e1 = exception("e1", {
+      scope_kind: "finding",
+      security_finding_id: "f1",
+      check_type: check,
+      rule_id: null,
+      subject_ref: "NAME-1",
+    });
+    await openDrawer("e1");
+    expect(screen.getByTestId("exception-subject-ref-label")).toHaveTextContent(label);
+    expect(screen.getByTestId("exception-subject-ref")).toHaveTextContent("NAME-1");
   });
 
   it("says whether the exception pauses the SLA, whatever its status", async () => {

@@ -119,6 +119,54 @@ describe("static demo adapter: lists", () => {
     expect(reportMissing).not.toHaveBeenCalled();
   });
 
+  it("answers the finding drawer's read of one finding's waiting request from the full list", async () => {
+    // The exact request the walk of the captured bundle reported as stored nowhere.
+    const project = "3b14ed4d-dddb-4809-adfe-5f6d2d483b42";
+    const finding = "8792011e-df4a-4f66-b87e-6a7ae49f44d6";
+    const waiting = {
+      id: "e1",
+      scope_kind: "finding",
+      status: "requested",
+      security_finding_id: finding,
+      requested_at: "2026-12-01T00:00:00Z",
+    };
+    await setup({
+      ...BASE,
+      [fullListRequest(`/v1/projects/${project}/finding-exceptions`)]: {
+        status: 200,
+        headers: JSON_HEADERS,
+        body: { items: [waiting], next_cursor: null },
+      },
+    });
+    const url = `/v1/projects/${project}/finding-exceptions`;
+    const mine = await client.get(url, {
+      params: { limit: 50, security_finding_id: finding, status: "requested" },
+    });
+    expect(mine.status).toBe(200);
+    expect(mine.data.items.map((r: { id: string }) => r.id)).toEqual(["e1"]);
+    const other = await client.get(url, {
+      params: {
+        limit: 50,
+        security_finding_id: "13ad1a4c-96ce-4087-8d36-517efa60765d",
+        status: "requested",
+      },
+    });
+    expect(other.data.items).toEqual([]);
+    expect(reportMissing).not.toHaveBeenCalled();
+    // No file is asked for: a missing one is a 404 in the browser console.
+    const asked = fetched.mock.calls.map((call) => String(call[0]));
+    const own = await requestKeyHash(
+      canonicalRequestKey(
+        "GET",
+        `${url}?limit=50&security_finding_id=${finding}&status=requested`,
+      ),
+    );
+    expect(asked.some((u) => u.includes(own))).toBe(false);
+    // The full list is what it reads.
+    const full = await requestKeyHash(canonicalRequestKey("GET", fullListRequest(url)));
+    expect(asked.some((u) => u.includes(full))).toBe(true);
+  });
+
   it("prefers the stored answer for a query the capture asked the server", async () => {
     const res = await client.get("/v1/scans?page=1&size=20");
     expect(res.data.total).toBe(99);

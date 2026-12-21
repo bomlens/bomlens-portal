@@ -726,6 +726,9 @@ export function ProjectDetailPage() {
                 role={overview.data?.current_user_role}
                 defaultBranch={project?.default_branch ?? null}
                 groupId={project?.team_id ?? null}
+                // Not known (loading, or the read failed) reads as closed: the button
+                // appears once the project is known to be live.
+                archived={project === null || project.archived_at != null}
                 verdictCutover={project?.verdict_cutover ?? null}
               />
             </TabsContent>

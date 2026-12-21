@@ -49,7 +49,9 @@ Findings that only pull request runs, or other runs that are not baseline
 runs, reported are in their own section below the list. Open it to see them.
 They have no status and there is nothing to resolve: they leave the section
 when a baseline run reports them after the pull request is merged, or when
-retention removes their runs.
+retention removes their runs. An exception can still be requested for one from
+its drawer ([Ask for an exception](#exceptions-request)), so a pull request
+that a finding blocks does not have to wait for the merge.
 
 ### Folded SCA and container uploads {#secondary}
 

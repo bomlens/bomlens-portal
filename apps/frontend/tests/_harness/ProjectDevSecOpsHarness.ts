@@ -1218,6 +1218,32 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     }
   }
 
+  /**
+   * The exception section of the open Vulnerabilities drawer or CVE page
+   * (4-22b): `paired` shows the request, `unpaired` the reason there is none.
+   */
+  async expectVulnerabilityExceptionState(state: "paired" | "unpaired"): Promise<void> {
+    await expect(this.page.getByTestId("vulnerability-exception")).toHaveAttribute(
+      "data-state",
+      state,
+    );
+  }
+
+  /** Ask for an exception from the open Vulnerabilities drawer or CVE page. */
+  async openExceptionRequestFromVulnerability(): Promise<void> {
+    await this.page
+      .getByTestId("vulnerability-exception")
+      .getByTestId("finding-exception-request")
+      .click();
+    await expect(this.page.getByTestId("exception-form")).toBeVisible();
+  }
+
+  /** The finding of the open Vulnerabilities drawer has a request that waits. */
+  async expectVulnerabilityExceptionPending(): Promise<void> {
+    await expect(this.page.getByTestId("finding-exception-pending")).toBeVisible();
+    await expect(this.page.getByTestId("finding-exception-request")).toHaveCount(0);
+  }
+
   /** The path pattern is refused before it is sent, for this reason. */
   async expectPathPatternRefused(reason: string | null): Promise<void> {
     const error = this.page.getByTestId("exception-path-error");

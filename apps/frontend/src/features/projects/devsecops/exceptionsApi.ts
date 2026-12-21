@@ -15,6 +15,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useMemo } from "react";
 
 import { getGroupMembers } from "@/features/groups/api/groupsApi";
 import { api } from "@/lib/api";
@@ -57,6 +58,13 @@ export interface FindingException {
   covered_finding_count: number;
   /** A group rule of the project's group or one above it, read via the project. */
   inherited: boolean;
+  /**
+   * What a finding scope exception names: the advisory id of a package
+   * finding, the rule id of any other. Absent from an older server.
+   */
+  subject_ref?: string | null;
+  subject_package_purl?: string | null;
+  subject_location?: string | null;
 }
 
 export interface FindingExceptionPage {
@@ -144,6 +152,58 @@ export function useExceptions(
           ).data;
     },
   });
+}
+
+/**
+ * The exception of this one finding that still waits for a decision, if any.
+ * One read, filtered by the server to the finding (`security_finding_id`) and
+ * to the `requested` status, so a long queue of other requests neither hides
+ * it nor costs a page per fifty. A failed read is an answer, not a reason to
+ * ask again: `isError` is set and nothing refetches until the reader retries.
+ */
+export function usePendingFindingException(
+  projectId: string,
+  findingId: string | null,
+  enabled = true,
+) {
+  const query = useQuery({
+    queryKey: exceptionsKey(
+      { kind: "project", id: projectId },
+      "finding",
+      findingId,
+      "requested",
+    ),
+    enabled: enabled && findingId != null,
+    queryFn: async () =>
+      (
+        await api.get<FindingExceptionPage>(
+          `/v1/projects/${projectId}/finding-exceptions`,
+          {
+            params: {
+              status: "requested",
+              security_finding_id: findingId,
+              limit: EXCEPTIONS_PAGE_SIZE,
+            },
+          },
+        )
+      ).data,
+  });
+  const pending = useMemo(
+    () =>
+      query.data?.items.find(
+        (row) =>
+          row.status === "requested" &&
+          row.scope_kind === "finding" &&
+          row.security_finding_id === findingId,
+      ) ?? null,
+    [query.data, findingId],
+  );
+  return {
+    pending,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
+  };
 }
 
 export function useException(owner: ExceptionOwner, exceptionId: string | null) {
