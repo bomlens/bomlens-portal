@@ -46,6 +46,9 @@ ADDED_BY_0134_COLUMNS = {
 ADDED_BY_0135_COLUMNS = {"evaluated_at"}
 #: What migration 0136 (unit 4-14) added.
 ADDED_BY_0136_COLUMNS = {"authorship_checked_at"}
+#: What migration 0137 (unit 4-22a) added.
+ADDED_BY_0137_COLUMNS = {"reevaluation_note"}
+ADDED_BY_0137_CHECKS = {"ck_gate_verdicts_reevaluation_note"}
 ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
     "ck_gate_verdicts_delivery_reason",
@@ -203,11 +206,14 @@ def test_the_schema_matches_the_model(
         - ADDED_BY_0134_COLUMNS
         - ADDED_BY_0135_COLUMNS
         - ADDED_BY_0136_COLUMNS
+        - ADDED_BY_0137_COLUMNS
     )
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == columns
-    declared_checks = {
-        c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
-    } - ADDED_BY_0134_CHECKS
+    declared_checks = (
+        {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+        - ADDED_BY_0134_CHECKS
+        - ADDED_BY_0137_CHECKS
+    )
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared_checks
     declared_indexes = {i.name for i in table.indexes}
     assert {i["name"] for i in inspector.get_indexes("gate_verdicts")} == declared_indexes
@@ -314,9 +320,14 @@ def test_0134_adds_the_delivery_state_and_existing_rows_read_none(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
-        set(table.columns.keys()) - ADDED_BY_0135_COLUMNS - ADDED_BY_0136_COLUMNS
+        set(table.columns.keys())
+        - ADDED_BY_0135_COLUMNS
+        - ADDED_BY_0136_COLUMNS
+        - ADDED_BY_0137_COLUMNS
     )
-    declared = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+    declared = {
+        c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)
+    } - ADDED_BY_0137_CHECKS
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
     with engine.connect() as conn:
         row = conn.execute(
@@ -348,7 +359,7 @@ def test_0135_adds_evaluated_at_and_existing_rows_read_null(
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
     assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
-        set(table.columns.keys()) - ADDED_BY_0136_COLUMNS
+        set(table.columns.keys()) - ADDED_BY_0136_COLUMNS - ADDED_BY_0137_COLUMNS
     )
     with engine.connect() as conn:
         row = conn.execute(
@@ -371,7 +382,9 @@ def test_0136_adds_authorship_checked_at_and_existing_rows_read_null(
     table = GateVerdict.__table__
     assert isinstance(table, sa.Table)
     inspector = sa.inspect(engine)
-    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == (
+        set(table.columns.keys()) - ADDED_BY_0137_COLUMNS
+    )
     with engine.connect() as conn:
         row = conn.execute(
             sa.text("SELECT authorship_checked_at, delivery_state, is_head FROM gate_verdicts")
@@ -395,3 +408,36 @@ def test_0136_adds_authorship_checked_at_and_existing_rows_read_null(
         "verdict_carried",
     ):
         assert f"'{reason}'" in reasons
+
+
+def test_0137_adds_the_reevaluation_note_and_existing_rows_read_null(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    """Migration 0137 (unit 4-22a), after 0136 on the same database: the
+    verdict keeps its values and reads no note, an unknown note is refused,
+    the two exception notification kinds exist, and the table matches the
+    model at head."""
+    engine, upgrade = before
+    result = upgrade("0137")
+    assert result.returncode == 0, result.stderr[-2000:]
+    table = GateVerdict.__table__
+    assert isinstance(table, sa.Table)
+    inspector = sa.inspect(engine)
+    assert {c["name"] for c in inspector.get_columns("gate_verdicts")} == set(table.columns.keys())
+    declared = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
+    assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
+    with engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT reevaluation_note, delivery_state, is_head FROM gate_verdicts")
+        ).one()
+        kinds = set(
+            conn.execute(sa.text("SELECT unnest(enum_range(NULL::notification_kind))::text"))
+            .scalars()
+            .all()
+        )
+    assert tuple(row) == (None, "none", True)
+    assert {"exception_requested", "exception_decided"} <= kinds
+    with pytest.raises(sa.exc.IntegrityError, match="ck_gate_verdicts_reevaluation_note"):
+        with engine.begin() as conn:
+            conn.execute(sa.text("UPDATE gate_verdicts SET reevaluation_note = 'other'"))
