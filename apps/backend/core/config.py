@@ -2871,6 +2871,25 @@ def gate_checks_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def gate_field_reflects_exceptions_enabled() -> bool:
+    """``GATE_FIELD_REFLECTS_EXCEPTIONS``: the ``gate`` field of
+    ``GET /v1/projects/{id}/gate-result`` leaves out what an exception
+    released (stage 4, unit 4-24, decision D4-10).
+
+    Off by default until the 0.32.0 release turns it on. While it is off
+    ``gate``, ``critical_cve_count`` and ``reason`` count a critical finding
+    an approved exception released, exactly as before; only ``checks``
+    leaves it out. While it is on the critical clause of ``gate`` counts
+    what ``checks`` counts, so a build whose only blockers were released
+    passes, and the CI templates that read ``gate`` follow. It also logs a
+    deprecation warning at startup for a ``GITHUB_TOKEN`` or ``GITLAB_TOKEN``
+    whose host already has a stored connection. Only ``true`` / ``1`` /
+    ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def dependency_scope_excluded_enabled() -> bool:
     """``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``: treat CycloneDX ``scope: excluded``.
 

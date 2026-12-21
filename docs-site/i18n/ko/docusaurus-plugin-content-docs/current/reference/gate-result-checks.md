@@ -163,7 +163,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 0.31 patch 릴리스 동안 `gate`의 뜻은 그대로이므로 두 값이 다를 수 있습니다. 경우는
 다음과 같습니다.
 
-- 예외가 결과를 풀었습니다. `checks`는 그 결과를 빼고 `gate`는 여전히 셉니다.
+- 예외가 결과를 풀었습니다. `checks`는 그 결과를 빼고 `gate`는 여전히 셉니다
+  (`GATE_FIELD_REFLECTS_EXCEPTIONS`가 켜져 있지 않을 때, [아래](#exceptions-in-gate) 참고).
   `gate`는 `fail`이고 `overall`은 `pass`일 수 있습니다.
 - SCA 게이트를 `warn`이나 `observe`로 두었습니다. 열린 critical이 있으면 `gate`는
   실패하고 `overall`은 `pass`입니다.
@@ -181,6 +182,33 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 기존 게이트의 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료, 불완전한 스캔,
 악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. 다음 minor 릴리스부터는
 `gate`도 예외를 반영합니다.
+
+## gate의 예외 반영 {#exceptions-in-gate}
+
+:::note 0.32.0 전까지는 설정으로 켭니다
+`GATE_FIELD_REFLECTS_EXCEPTIONS=true`(Helm은 `env.gateFieldReflectsExceptions=true`)로
+켭니다. 0.31 릴리스에서는 기본적으로 꺼져 있고, 0.32.0 릴리스에서 기본값을 켭니다.
+다른 설정은 필요 없으며 필드와 스키마는 바뀌지 않고 `gate`가 세는 대상만 바뀝니다.
+:::
+
+설정을 켜면 `gate`의 critical 조건이 SCA 항목과 같은 대상을 셉니다. 유효한 승인 예외가
+푼 열린 critical 결과는 세지 않습니다. 다른 필드도 이를 따릅니다.
+
+- `critical_cve_count`는 풀린 critical 결과 수만큼, `reachable_critical_cve_count`는
+  그중 도달 가능으로 확인된 결과 수만큼 줄어듭니다.
+- `gate`는 남은 critical 결과가 있거나 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료,
+  불완전한 스캔, 악성 패키지)가 있을 때만 `fail`입니다. 이 사유들은 예외로 풀리지 않습니다.
+- `reason`은 critical 조건을 빼거나 새 건수로 바꾸고, 끝에
+  `N critical CVE(s) released by an exception`을 붙입니다. 예외 때문에 통과한 경우에도
+  그 사실이 남습니다.
+
+예외 규칙은 SCA 항목과 같습니다. 철회되었거나 마지막 날이 지난 예외는 아무것도 풀지
+않고, `path_pattern` 예외는 프로젝트의 현재 스캔에서만 결과를 풉니다.
+`GATE_CHECKS_ENABLED`도 켜져 있으면 `critical_cve_count`를 SCA 항목의 `counts.critical`과
+비교해 보십시오. 기본 정책에서는 두 값이 같습니다.
+
+CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에서는 풀린 결과만 막던 잡이
+통과합니다. 커밋 상태 모드는 바뀌지 않습니다. 커밋 상태는 이미 `overall`을 따릅니다.
 
 ## 스캔 지정 {#pinning}
 

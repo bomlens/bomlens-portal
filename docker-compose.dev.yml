@@ -148,6 +148,8 @@ x-backend-env: &backend-env
   RISK_V2_ENABLED: ${RISK_V2_ENABLED:-false}
   # Per-gate checks on GET gate-result, off unless .env says so.
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
+  # `gate` leaves out what an exception released, off unless .env says so.
+  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
   # The gate verdict endpoint, off unless .env says so.
   GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
   # Pending statuses on pipeline start and the forgery check, off unless .env says so.

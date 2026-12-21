@@ -242,3 +242,16 @@ Content-Type: application/json
 `VCS_CONNECTIONS_ENABLED` 설정과 상관없이 이 값을 쓰고, 출력도 바뀌지 않습니다.
 포털이 이 토큰의 게시 계정을 기록해 두지 않으므로 커밋 상태 게시에는 쓰지
 않습니다.
+
+:::warning 0.32.0부터 폐기 예정
+배포 기본 연결은 폐기 예정이며, 0.32.0 릴리스에서 공지합니다. 이후의 minor 릴리스가
+풀 리퀘스트 코멘트를 저장된 연결로 옮기고 `GITHUB_TOKEN`, `GITLAB_TOKEN`과 `TRUSTEDOSS_`로
+시작하는 같은 변수를 제거합니다. 어느 릴리스인지는 그 릴리스 노트에 적습니다. 그전까지는
+바뀌는 것이 없습니다. 코멘트에 이 변수가 필요하므로 그대로 두십시오.
+
+미리 준비하려면 변수가 가리키는 호스트마다(`GITHUB_TOKEN`은 공개 GitHub API,
+`GITLAB_TOKEN`은 `GITLAB_API_BASE`) 연결을 등록하고 그 연결을 쓰는 그룹에 결합하십시오.
+`GATE_FIELD_REFLECTS_EXCEPTIONS`(0.32.0 전환 설정)가 켜져 있으면, 백엔드는 시작할 때
+그 호스트의 연결이 이미 저장된 변수마다 `vcs.deployment_default_token_deprecated`를
+기록합니다. 변수만 있는 배포에는 경고가 나오지 않습니다.
+:::

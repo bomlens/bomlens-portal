@@ -7,6 +7,8 @@ what a test tells it to, so retries and refusals can be exercised.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import threading
@@ -52,9 +54,8 @@ class Server:
                     outer.answers.pop(0) if outer.answers else (202, {}, '{"run_id":"r"}')
                 )
                 self.send_response(status)
-                for name, value in headers.items():
+                for name, value in {"Content-Length": str(len(answer.encode())), **headers}.items():
                     self.send_header(name, value)
-                self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()
                 self.wfile.write(answer.encode())
 
@@ -81,6 +82,7 @@ def run_step(
     *,
     pull_request: bool = False,
     files: tuple[str, ...] = ("sast.sarif",),
+    shell: list[str] | None = None,
     **overrides: str,
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     work = tmp_path / "work"
@@ -98,7 +100,7 @@ def run_step(
         **overrides,
     }
     done = subprocess.run(
-        [*SHELLS[ci], upload_script(ci)],
+        [*(shell or SHELLS[ci]), upload_script(ci)],
         cwd=work,
         env=step_environment(tools, **values),
         capture_output=True,
@@ -196,9 +198,245 @@ def test_a_refusal_warns_with_the_problem_and_does_not_fail_the_job(
     done, _ = run_step(ci, tmp_path, server, files=("sast.sarif", "iac.sarif"))
 
     assert done.returncode == 0, done.stderr
-    assert "WARNING" in done.stdout
-    assert problem in done.stdout
+    assert "WARNING: BomLens Portal upload: sast was not accepted (HTTP 409) why\n" in done.stdout
+    assert problem not in done.stdout
     assert len(server.requests) == 2, "the next file is still sent"
+
+
+#: What a runner could read as a command, however it is written, and the key.
+HOSTILE = "line1\n::set-output name=a::b\r\n\\n::error::x\x1b[0K ##[error]y ###[z " + BASELINE_KEY
+
+
+def _one_line(done: subprocess.CompletedProcess[str], start: str) -> str:
+    """The one output line from ``start``; no other line came from the answer."""
+    output = done.stdout + done.stderr
+    assert BASELINE_KEY not in output
+    assert "\x1b" not in output and "##[" not in output
+    lines = output.split("\n")
+    assert not [li for li in lines if li.lstrip().startswith(("::", "line1"))], output
+    (line,) = [li for li in lines if li.startswith(start)]
+    return line
+
+
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+def test_a_refusal_shows_the_problem_on_one_line(ci: str, tmp_path: Path, server: Server) -> None:
+    body = {
+        "errors": [{"title": "nested", "detail": "nested"}],
+        "title": 'Not "ok"',
+        "detail": HOSTILE + "\n",
+        "extra": "not shown",
+    }
+    server.answers = [(422, {}, json.dumps(body))]
+
+    done, _ = run_step(ci, tmp_path, server)
+
+    assert done.returncode == 0, done.stderr
+    assert _one_line(done, "WARNING: BomLens Portal upload: sast was not") == (
+        "WARNING: BomLens Portal upload: sast was not accepted (HTTP 422) "
+        'Not "ok": line1 ::set-output name=a::b   n::error::x?[0K #[error]y #[z [masked]'
+    )
+
+
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html>\n::error::x</html>",
+        '["title", "detail"]',
+        '{"title": 1, "detail": null}',
+        '{"detail": {"reason": "nested"}}',
+        '<p>{"title": "nested"}</p>',
+        '{"errors": [{"title": "nested", "detail": "nested"}]}',
+        '{"detail": "cut off ' + BASELINE_KEY,
+        "",
+    ],
+)
+def test_any_other_refusal_body_is_not_shown(
+    ci: str, body: str, tmp_path: Path, server: Server
+) -> None:
+    server.answers = [(502, {}, body)]
+
+    done, _ = run_step(ci, tmp_path, server)
+
+    assert done.returncode == 0, done.stderr
+    assert "WARNING: BomLens Portal upload: sast was not accepted (HTTP 502) \n" in done.stdout
+    for part in ("nested", "::error", "cut off", BASELINE_KEY):
+        assert part not in done.stdout + done.stderr
+
+
+def test_a_long_problem_is_cut(tmp_path: Path, server: Server) -> None:
+    server.answers = [(422, {}, json.dumps({"detail": "x" * 9000}))]
+
+    done, _ = run_step("gitlab", tmp_path, server)
+
+    assert f"(HTTP 422) {'x' * 300}\n" in done.stdout
+
+
+RUN_ID = "0b9a3c4e-6f7d-4f0e-9a43-6a2d3c1b8e55"
+#: The three copies are the same text (test_every_template_carries_the_same_
+#: upload_block), so one shell each covers sh, dash and bash.
+EVERY_SHELL = [
+    pytest.param("github", ["bash", "-eo", "pipefail", "-c"], id="bash"),
+    pytest.param("gitlab", ["sh", "-e", "-c"], id="sh"),
+    pytest.param("jenkins", ["dash", "-xe", "-c"], id="dash"),
+]
+
+
+def _escaped(text: str) -> str:
+    return "".join(f"\\u{ord(c):04X}" for c in text)
+
+
+@pytest.mark.parametrize(("ci", "shell"), EVERY_SHELL)
+def test_an_accepted_answer_is_one_line(
+    ci: str, shell: list[str], tmp_path: Path, server: Server
+) -> None:
+    server.answers = [(200, {}, f'{{"run_id": "{RUN_ID}",\n "x": "{HOSTILE}"}}')]
+
+    done, _ = run_step(ci, tmp_path, server, shell=shell)
+
+    line = _one_line(done, "BomLens Portal upload: sast accepted")
+    assert line == (
+        f'BomLens Portal upload: sast accepted (HTTP 200) {{"run_id": "{RUN_ID}",  "x": '
+        '"line1 ::set-output name=a::b   n::error::x [0K #[error]y #[z [masked]"}'
+    )
+
+
+@pytest.mark.parametrize(("ci", "shell"), EVERY_SHELL)
+def test_an_accepted_answer_with_an_escaped_key_shows_the_run_only(
+    ci: str, shell: list[str], tmp_path: Path, server: Server
+) -> None:
+    """The mask compares characters, and an escaped key has none of its own."""
+    server.answers = [(202, {}, f'{{"run_id":"{RUN_ID}","x":"{_escaped("t")}{BASELINE_KEY[1:]}"}}')]
+
+    done, _ = run_step(ci, tmp_path, server, shell=shell)
+
+    line = _one_line(done, "BomLens Portal upload: sast accepted")
+    assert line == f"BomLens Portal upload: sast accepted (HTTP 202) run {RUN_ID}"
+    assert BASELINE_KEY[1:] not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(("ci", "shell"), EVERY_SHELL)
+@pytest.mark.parametrize("lower", [False, True])
+def test_a_refusal_masks_a_key_written_with_escapes(
+    ci: str, shell: list[str], lower: bool, tmp_path: Path, server: Server
+) -> None:
+    text = "a " + _escaped(BASELINE_KEY[:9]) + BASELINE_KEY[9:] + _escaped(" \n\u20ac##[x")
+    server.answers = [(422, {}, f'{{"detail": "{text.lower() if lower else text}"}}')]
+
+    done, _ = run_step(ci, tmp_path, server, shell=shell)
+
+    line = _one_line(done, "WARNING: BomLens Portal upload: sast was not")
+    assert line.endswith("(HTTP 422) a [masked] ??#[x")
+    assert BASELINE_KEY[1:] not in done.stdout + done.stderr
+
+
+#: Bodies that are not the portal's answer to an accepted upload.
+NOT_ACCEPTED = {
+    "proxy page": HOSTILE,
+    "html": "<html><body>Sign in</body></html>",
+    "empty": "",
+    "no run id": '{"status": "ok"}',
+    "empty run id": '{"run_id": ""}',
+    "run id null": '{"run_id": null, "detail": "nested"}',
+    "nested run id": '{"data": {"run_id": "r"}}',
+    "run id of other characters": '{"run_id": "::error::x"}',
+    "cut after the run id": '{"run_id": "r", "status_url": "/v1/',
+    "cut between fields": '{"run_id": "r",',
+    "not closed": '{"run_id": "r", "ignored_fields": []',
+    "in a page": '<p>{"run_id": "r"}</p>',
+}
+
+
+@pytest.mark.parametrize("status", [200, 202])
+@pytest.mark.parametrize("name", NOT_ACCEPTED)
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+def test_a_success_status_without_a_run_id_is_not_accepted(
+    ci: str, name: str, status: int, tmp_path: Path, server: Server
+) -> None:
+    server.answers = [(status, {}, NOT_ACCEPTED[name])]
+
+    done, _ = run_step(ci, tmp_path, server, files=("sast.sarif", "iac.sarif"))
+
+    assert done.returncode == 0, done.stderr
+    assert (
+        f"WARNING: BomLens Portal upload: sast was not accepted (HTTP {status}): "
+        "no complete answer with a run id came back\n"
+    ) in done.stdout
+    assert "sast accepted" not in done.stdout
+    assert BASELINE_KEY not in done.stdout + done.stderr and "Sign in" not in done.stdout
+    # The next file is still sent, and its own answer counts.
+    assert "iac accepted (HTTP 202)" in done.stdout
+
+
+@pytest.mark.parametrize(("ci", "shell"), EVERY_SHELL)
+def test_an_answer_that_breaks_off_is_not_accepted(
+    ci: str, shell: list[str], tmp_path: Path, server: Server
+) -> None:
+    """curl has the status and a run id, and still says the transfer failed."""
+    server.answers = [(200, {"Content-Length": "500"}, f'{{"run_id":"{RUN_ID}"}}')]
+
+    done, _ = run_step(ci, tmp_path, server, shell=shell)
+
+    assert done.returncode == 0, done.stderr
+    assert "sast was not accepted (HTTP 200): no complete answer" in done.stdout
+    assert "sast accepted" not in done.stdout
+
+
+def _record_sleep(tmp_path: Path) -> tuple[Path, Path]:
+    """A `sleep` that writes its argument down, found before the real one."""
+    log = tmp_path / "slept"
+    bin_dir = tmp_path / "sleep-bin"
+    bin_dir.mkdir()
+    (bin_dir / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n')
+    (bin_dir / "sleep").chmod(0o755)
+    return bin_dir, log
+
+
+@pytest.mark.parametrize(("ci", "shell"), EVERY_SHELL)
+@pytest.mark.parametrize(
+    ("header", "waited"),
+    [
+        ("08", "8"),
+        ("0009", "9"),
+        ("00", "0"),
+        ("7", "7"),
+        ("Wed, 21 Oct 2026 07:28:00 GMT", "10"),
+        ("-5", "10"),
+        ("1.5", "10"),
+        ("0x10", "10"),
+        (None, "10"),
+        ("99999999999999999999999", "9999"),
+        ("10000", "9999"),
+    ],
+)
+def test_retry_after_is_read_as_whole_seconds(
+    ci: str,
+    shell: list[str],
+    header: str | None,
+    waited: str,
+    tmp_path: Path,
+    server: Server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bin_dir, log = _record_sleep(tmp_path)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    server.answers = [(503, {"Retry-After": header} if header is not None else {}, "{}")]
+
+    done, _ = run_step(ci, tmp_path, server, shell=shell, TRUSTEDOSS_UPLOAD_TIME_LIMIT="20000")
+
+    assert done.returncode == 0, done.stderr
+    assert log.read_text() == f"{waited}\n"
+    assert "sast accepted (HTTP 202)" in done.stdout
+
+
+def test_a_wait_past_the_time_limit_is_not_started(tmp_path: Path, server: Server) -> None:
+    server.answers = [(503, {"Retry-After": "9" * 30}, "{}")]
+
+    done, _ = run_step("gitlab", tmp_path, server)
+
+    assert done.returncode == 0, done.stderr
+    assert len(server.requests) == 1
+    assert "was not accepted (HTTP 503)" in done.stdout
 
 
 def test_an_unreachable_server_does_not_fail_the_job(tmp_path: Path) -> None:

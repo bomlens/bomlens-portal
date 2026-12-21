@@ -97,6 +97,15 @@ directory (`GIT_STRATEGY: empty`), so that files committed to the repository are
 never uploaded. An older runner checks the repository out anyway, and the job
 then skips the upload with a warning.
 
+Which commit a run is recorded for: in a merge request pipeline the upload job
+sends the source branch head (`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`), otherwise
+`CI_COMMIT_SHA`. In [commit status mode](./gate-mode.md#which-commit), or with
+`TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`, it sends `CI_COMMIT_SHA`, the commit
+the pipeline built, which in a merged results pipeline is the merge result
+commit. Set either for the whole pipeline (a project CI/CD variable or the
+top-level `variables:`). The templates of 0.32.0 are planned to send
+`CI_COMMIT_SHA` by default.
+
 Set the variables under **Settings, CI/CD, Variables**. The environment scopes
 below apply only to templates from 0.26.0 or later. With 0.25.0 or
 earlier, keep the scope of both keys at `*`, or the jobs receive no key and the
@@ -145,8 +154,12 @@ revision would report a commit that exists only on the build agent.
 
 - It does nothing, and says so, when the URL, project id or key is missing.
 - It never fails the job. A refused upload leaves a warning with the server's
-  `type` and `detail` in the log.
-- It retries 408, 429 and 503 up to three times, waiting for `Retry-After`.
+  `title` and `detail` in the log.
+- It reports an upload as accepted only when the server answered 200 or 202 with
+  a run id. Any other answer, such as a proxy page with status 200 or an answer
+  that broke off, leaves a warning that the upload was not accepted.
+- It retries 408, 429 and 503 up to three times, waiting for `Retry-After` when
+  that is a number of seconds, otherwise 10 seconds.
   Requests and waits for all files stay within `TRUSTEDOSS_UPLOAD_TIME_LIMIT`
   seconds (default 600). Sending the same run again does not create a second run.
 - It passes the API key to `curl` on standard input, so the key is not in the

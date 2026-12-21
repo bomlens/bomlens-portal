@@ -56,7 +56,8 @@ post them. Then:
   ([details](./commit-status-guard.md#webhook-disabled)).
 
 The environment tokens `GITHUB_TOKEN` and `GITLAB_TOKEN` keep posting merge
-request comments but never commit statuses.
+request comments but never commit statuses. They are deprecated from 0.32.0
+([details](./vcs-connections.md#deployment-default)).
 
 ## Require the status on the host {#require}
 
