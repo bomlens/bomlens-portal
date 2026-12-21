@@ -85,7 +85,7 @@ Each gate counts with its commit status mode
 |---|---|---|
 | `block` | Status `failed`, the description starts with `Blocked:` | Status `pending` (unless another gate failed) |
 | `warn` | Status stays `success`, the description adds `Warning:` | No effect |
-| `observe` | Status stays `success`, the description counts the findings that would block | No effect |
+| `observe` | Status stays `success`, the description counts the gates that would block, labelled `Observe mode, not enforced` | No effect |
 
 The commit status mode is the gate's `enforcement_mode`, except that
 container and DAST, and for now SAST, secret detection and IaC, are capped
@@ -111,9 +111,18 @@ missing run can be told apart from a refused upload.
 
 The description is written in `HOST_TEXT_LANGUAGE` (`en`, the default, or
 `ko`; the table above shows the English words), readable without colour, and
-at most 140 characters for GitHub or 255 for GitLab. When the gates do not
-fit, the detail of each gate is left out first, then the names past the first
-two; the result word at the start stays. With no connection the 140 character
+at most 140 characters for GitHub or 255 for GitLab. Each failing gate gives
+its reasons: the findings still counted at or above its block severity, the
+other blockers in words (`forbidden license`, `EPSS`, `KEV`, `end of life`,
+`incomplete scan`, `malicious package`) and how many results an exception
+released, for example
+`Blocked: sca forbidden license, 2 released by exception`. How many gates in
+`observe` would block comes after, as
+`Observe mode, not enforced: N gate(s) would block`. When the text does not
+fit, parts are left out in this order: the details of the `observe` gates,
+their count, the details of the `warn` gates, the number of scope-excluded
+components, the reasons of the deciding gates, then the names past the first
+two. The result word at the start and the upload refusal codes stay. With no connection the 140 character
 form is stored.
 
 The status links to the verdict's page,
@@ -253,7 +262,7 @@ API key) with the `viewer` role on the project, and are off with the setting.
 | Request | Answer |
 |---|---|
 | `GET /v1/projects/{project_id}/gate-verdicts` | The verdicts, newest first, as a page (`page`, `page_size`). `heads_only=true` keeps the verdict in force per commit; `commit_sha` keeps one commit. |
-| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | One verdict with its gates (`checks`) and evidence ids. |
+| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | One verdict with its gates (`checks`), evidence ids, `evaluated_at` and `reevaluation_note`. |
 
 A project the caller may not see, and a verdict that is not the project's,
 answer `404`. An API key is refused with `401`.
@@ -301,15 +310,36 @@ upload runs the commit has now. Changing `HOST_TEXT_LANGUAGE` alone stores
 and posts nothing; a new verdict is written in the language set then, and a
 repost sends the stored text. A verdict that was judged without a scan
 is left alone once a scan of the commit exists: the next verdict from CI
-decides. When the status, its description, `overall` and the exceptions
-the verdict records are the same, nothing is stored or posted. Otherwise a
-new verdict is stored, created by neither a person nor a key, and posted
+decides. When the SCA scan the verdict was judged on no longer records the
+commit, a verdict that does not pass keeps its result. A passing one is judged
+on that scan and fails (`baseline_sha_mismatch`) where the SCA gate blocks,
+because its pass can no longer be checked. The portal never clears the commit of
+a finished scan, so this means the scan's row was changed outside it.
+
+When the status, its description, `overall`, the exceptions the verdict records
+and each gate's counts, reasons and enforcement are the same, nothing is stored
+or posted. When only details the description does not show differ, such as three
+critical findings instead of two behind a shortened text, a new verdict is
+stored with the delivery of the old one and nothing is posted; the status on
+the host then links to the earlier verdict, whose history lists the new one.
+Otherwise a new verdict is stored, created by neither a person nor a key, and posted
 with the stored `pipeline_id`; its audit row has request id
 `gate_verdict_reevaluation` and the change that caused it. A change and a
 CI request for the same commit wait for each other as two requests do, and
 a re-evaluation or repost takes one of the project's
 `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` write slots like a request: when
 none is free it waits for the next run instead of holding CI requests up.
+
+A re-evaluation that stores nothing sets `evaluated_at` on the verdict, and
+`reevaluation_note` says why it was not judged again, or is null when it was:
+
+| `reevaluation_note` | Meaning |
+|---|---|
+| `scan_commit_changed` | The verdict does not pass, and the scan it was judged on no longer records its commit. The next verdict from CI decides. |
+| `scan_appeared` | The verdict was judged without a scan and the commit has one now. The next verdict from CI decides. |
+| `status_name_moved` | The project posts under another status name. |
+
+The verdict page shows the note under its plain reason line.
 
 When the scan or runs a verdict was judged on are gone (removed, or a
 passing verdict's runs pruned), the verdict can no longer be checked: a
@@ -347,7 +377,9 @@ request that may land late.
 Only open verdicts are judged or posted again: the newest verdict of the
 commit, of a project that is not archived, stored within
 `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30). A verdict stored by a
-re-evaluation starts that window again. Nothing of this runs while
+re-evaluation starts that window again, unless only the gates' counts, reasons
+or enforcement changed: it then keeps the window of the verdict it replaced.
+Nothing of this runs while
 `GATE_VERDICTS_ENABLED` is off.
 
 ## Limits {#limits}

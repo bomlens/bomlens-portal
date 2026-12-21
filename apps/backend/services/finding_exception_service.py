@@ -9,6 +9,8 @@ decision goes through the approval queue
 (:mod:`services.finding_approval_service`), which applies an approval through
 :func:`apply_approval` here. Revoking ends an approved exception early.
 Expiry is the daily sweep's (:mod:`services.finding_exception_expiry`).
+The people who can decide a request, and later its requester, are told in
+the app (:mod:`services.finding_exception_notify`, unit 4-22a).
 
 Who may do what:
 
@@ -110,6 +112,7 @@ from services.finding_exception_errors import (
     GroupNotVisible,
     GroupRoleInsufficient,
 )
+from services.finding_exception_notify import notify as notify_exception
 from services.finding_exception_rules import (
     ExpiryOutOfRange,
     PathPatternInvalid,
@@ -633,6 +636,7 @@ async def create_project_exception(
         pauses_sla=body.pauses_sla,
     )
     row, approval = await _insert(session, actor, row, group_id=project.group_id)
+    await notify_exception(session, row.id, "requested")
     return _out(row, group_id=project.group_id, approval_id=approval.id, covered=0)
 
 
@@ -688,6 +692,7 @@ async def create_group_exception(
         pauses_sla=body.pauses_sla,
     )
     row, approval = await _insert(session, actor, row, group_id=access.group.id)
+    await notify_exception(session, row.id, "requested")
     return _out(row, group_id=access.group.id, approval_id=approval.id, covered=0)
 
 

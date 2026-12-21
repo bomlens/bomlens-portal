@@ -33,8 +33,9 @@ Why:
 Notes:
   - Additive only: new tables, a nullable column without default (a
     catalogue change, no rewrite) and an enum value.
-  - ADD VALUE runs in an autocommit block with its own lock_timeout, as in
-    0122.
+  - ADD VALUE runs inside the revision's transaction (PostgreSQL 12 and later
+    allow it): an autocommit block would commit and drop the migration lock
+    of ``alembic/env.py``. No revision of the same upgrade may use the value.
   - GRANT SELECT, INSERT, UPDATE, DELETE on both new tables to
     ``trustedoss_app`` (rows are updated by the worker or upserted by the
     receivers, removed by retention and with their project).
@@ -203,14 +204,9 @@ def _grant() -> None:
 
 
 def upgrade() -> None:
-    with op.get_context().autocommit_block():
-        # ADD VALUE takes a lock on the type and runs outside the revision's
-        # transaction, so it gets its own (session) lock_timeout; the RESET
-        # at the end clears it.
-        op.execute("SET lock_timeout = '10s'")
-        op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'commit_status_forged'")
     # Fail fast rather than queue behind a running worker.
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'commit_status_forged'")
     op.add_column(
         "gate_verdicts",
         sa.Column("authorship_checked_at", sa.DateTime(timezone=True), nullable=True),

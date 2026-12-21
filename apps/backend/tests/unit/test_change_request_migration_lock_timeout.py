@@ -2,17 +2,15 @@
 # Copyright 2026 BomLens Portal contributors
 """Migration 0122 waits for no lock longer than 10 seconds, the enum step included.
 
-``ALTER TYPE ... ADD VALUE`` runs in an autocommit block, outside the
-revision's transaction, so the transaction's ``SET LOCAL lock_timeout`` does
-not cover it. The upgrade is run against a recording ``op`` to pin the order
-of what it sends.
+``ALTER TYPE ... ADD VALUE`` runs inside the revision's transaction, so the
+transaction's ``SET LOCAL lock_timeout`` covers it when it is set first. The
+upgrade is run against a recording ``op`` to pin the order of what it sends.
+That no revision leaves the transaction is ``test_migrations_keep_the_lock``.
 """
 
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -33,25 +31,13 @@ def _load() -> ModuleType:
 
 
 class _RecordingOp:
-    """Records each statement with whether it ran in the autocommit block."""
+    """Records each statement the upgrade executes."""
 
     def __init__(self) -> None:
-        self.sent: list[tuple[bool, str]] = []
-        self._autocommit = False
+        self.sent: list[str] = []
 
     def execute(self, statement: Any) -> None:
-        self.sent.append((self._autocommit, str(statement)))
-
-    def get_context(self) -> _RecordingOp:
-        return self
-
-    @contextmanager
-    def autocommit_block(self) -> Iterator[None]:
-        self._autocommit = True
-        try:
-            yield
-        finally:
-            self._autocommit = False
+        self.sent.append(str(statement))
 
     def __getattr__(self, name: str) -> Any:
         # create_table, add_column and the rest: not what is pinned here.
@@ -59,7 +45,7 @@ class _RecordingOp:
 
 
 @pytest.fixture
-def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, str]]:
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     module = _load()
     recording = _RecordingOp()
     monkeypatch.setattr(module, "op", recording)
@@ -67,24 +53,10 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, str]]:
     return recording.sent
 
 
-def _index(sent: list[tuple[bool, str]], needle: str) -> int:
-    return next(i for i, (_, sql) in enumerate(sent) if needle in sql)
+def test_the_lock_timeout_is_set_before_the_enum_step(sent: list[str]) -> None:
+    assert sent[0] == "SET LOCAL lock_timeout = '10s'"
+    assert "ADD VALUE IF NOT EXISTS 'change_request_decided'" in sent[1]
 
 
-def test_the_enum_step_has_a_lock_timeout_set_before_it(sent: list[tuple[bool, str]]) -> None:
-    add_value = _index(sent, "ADD VALUE")
-    autocommit, _ = sent[add_value]
-    assert autocommit
-    before = [
-        sql for is_autocommit, sql in sent[:add_value] if is_autocommit and "lock_timeout" in sql
-    ]
-    assert before == ["SET lock_timeout = '10s'"]
-
-
-def test_the_transaction_sets_its_own_and_the_upgrade_resets_it(
-    sent: list[tuple[bool, str]],
-) -> None:
-    local = _index(sent, "SET LOCAL lock_timeout")
-    assert not sent[local][0]
-    assert local > _index(sent, "ADD VALUE")
-    assert sent[-1] == (False, "RESET lock_timeout")
+def test_the_upgrade_resets_it_for_later_revisions(sent: list[str]) -> None:
+    assert sent[-1] == "RESET lock_timeout"

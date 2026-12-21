@@ -62,6 +62,7 @@ from services.gate_verdict_reevaluation import (
     run_repost_sweep,
     stale_heads,
 )
+from services.gate_verdict_retention import scan_pinned_by_verdict
 from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
 from tests.integration.test_gate_verdict_endpoint import (
@@ -324,9 +325,10 @@ async def test_a_verdict_from_the_ci_records_the_exception_that_released_a_resul
 async def test_an_exception_on_a_finding_that_did_not_block_is_still_recorded(
     world: World, db_factory: async_sessionmaker[Any], host: Host
 ) -> None:
-    """The status and its text stay, the exceptions recorded change: a new
-    verdict is stored, so none keeps naming an exception that no longer
-    releases anything, or misses one that does."""
+    """The status stays, the exceptions recorded change: a new verdict is
+    stored, so none keeps naming an exception that no longer releases
+    anything, or misses one that does. The text counts the release
+    (unit 4-22a)."""
     engine = engine_of(db_factory)
     scan_id = scan_of(world, SHA)
     identities = world.link(world.persist(scan_id))
@@ -350,10 +352,10 @@ async def test_an_exception_on_a_finding_that_did_not_block_is_still_recorded(
 
     assert result.outcome == "changed"
     head = head_of(world.project.id)
-    assert (head.target_state, head.overall, head.delivery_description) == (
-        first.target_state,
-        first.overall,
-        first.delivery_description,
+    assert (head.target_state, head.overall) == (first.target_state, first.overall)
+    assert "sca 1 at or above critical. " in (first.delivery_description or "")
+    assert "sca 1 at or above critical, 1 released by exception. " in (
+        head.delivery_description or ""
     )
     assert head.exception_ids == [exception_id]
 
@@ -1091,3 +1093,358 @@ async def test_the_evidence_removed_status_is_korean_and_posted_once(
     repeated = await evaluate_again(engine, world, host, verdict)
     assert (repeated.outcome, repeated.reason) == ("skipped", "evidence_gone")
     assert len(host.posts) == 2
+
+
+# ---------------------------------------------------------------------------
+# Unit 4-22a: the flow check's re-evaluation after an approval
+# ---------------------------------------------------------------------------
+
+
+async def _no_connection(*_: Any, **__: Any) -> None:
+    return None
+
+
+async def _unconnected_write(engine: AsyncEngine, world: World, scan_id: uuid.UUID) -> GateVerdict:
+    submitted = await submit_verdict(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        scan_id=scan_id,
+        resolver=_no_connection,
+    )
+    return submitted.verdict
+
+
+async def _unconnected_reevaluation(
+    engine: AsyncEngine, world: World, status_name: str
+) -> posting.Reevaluation:
+    return await reevaluate_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=status_name,
+        resolver=_no_connection,
+        cause="finding_exceptions_write",
+    )
+
+
+async def test_an_approval_without_a_connection_writes_the_released_result(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The flow check's setting: no code host connection, so the shortest
+    limit (140). The approval still writes a new head that records the
+    exception, and the text names why the first one blocked."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await _unconnected_write(engine, world, scan_id)
+    assert first.target_state == "failure"
+    assert "sca 1 at or above critical" in (first.delivery_description or "")
+    approve(world, requested_exception(world, finding_id), finding_id)
+
+    result = await _unconnected_reevaluation(engine, world, first.status_name)
+
+    assert result.outcome == "changed"
+    head = head_of(world.project.id)
+    assert head.id == result.verdict_id
+    assert len(head.exception_ids) == 1
+    assert head.reevaluation_note is None
+
+
+async def test_a_scan_that_no_longer_records_the_commit_is_said_on_the_head(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The flow check saw a re-evaluation after an approval stamp only
+    ``evaluated_at``: the scan the head was judged on no longer recorded the
+    commit (set outside the portal, which clears ``scanned_sha`` only on a
+    scan that has not ended), the gate read ``baseline_sha_mismatch``, and
+    the shortened text of both results was the same. The head now says why
+    it was not judged again."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await _unconnected_write(engine, world, scan_id)
+    approve(world, requested_exception(world, finding_id), finding_id)
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == scan_id).values(scanned_sha=None, sha_source=None)
+    )
+    world.s.commit()
+
+    result = await _unconnected_reevaluation(engine, world, first.status_name)
+
+    assert (result.outcome, result.reason) == ("skipped", "scan_commit_changed")
+    head = head_of(world.project.id)
+    assert head.id == first.id
+    assert head.reevaluation_note == "scan_commit_changed"
+    assert head.evaluated_at is not None
+
+    # The scan records the commit again: the next re-evaluation judges it
+    # and the new head carries no note.
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == scan_id).values(scanned_sha=SHA, sha_source="ref_head")
+    )
+    world.s.commit()
+    again = await _unconnected_reevaluation(engine, world, first.status_name)
+    assert again.outcome == "changed"
+    assert head_of(world.project.id).reevaluation_note is None
+
+
+def lose_the_commit(world: World, scan_id: uuid.UUID) -> None:
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == scan_id).values(scanned_sha=None, sha_source=None)
+    )
+    world.s.commit()
+
+
+@pytest.mark.parametrize("change", ["revoke", "tighten", "nothing"])
+async def test_a_passing_head_whose_scan_lost_the_commit_fails(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, change: str
+) -> None:
+    """PR #883 review: a pass that cannot be checked again must not stay
+    green, whatever changed: an exception revoked, a policy made stricter,
+    or nothing but the safety net's turn."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    exception_id = requested_exception(world, finding_id)
+    approve(world, exception_id, finding_id)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert first.target_state == "success"
+    lose_the_commit(world, scan_id)
+    if change == "revoke":
+        row = world.s.get(FindingException, exception_id)
+        assert row is not None
+        row.status = "revoked"
+        row.closed_at = datetime.now(tz=UTC)
+        row.revoke_reason = "The handler ships after all"
+        world.s.commit()
+        world.set_finding(finding_id, active_exception_id=None)
+    elif change == "tighten":
+        policy(world, "sca", block_severity="low")
+
+    result = await evaluate_again(engine, world, host, first)
+
+    assert result.outcome == "changed"
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall, head.reevaluation_note) == ("failure", "fail", None)
+    assert "scan does not record this commit" in str(head.delivery_description)
+    assert [p["state"] for p in host.posts] == ["success", "failed"]
+
+    # It fails now, so the next look leaves it and says why.
+    again = await evaluate_again(engine, world, host, first)
+    assert (again.outcome, again.reason) == ("skipped", "scan_commit_changed")
+    assert head_of(world.project.id).reevaluation_note == "scan_commit_changed"
+    assert len(host.posts) == 2
+
+
+@pytest.mark.parametrize("change", ["approve", "tighten"])
+async def test_a_failing_head_whose_scan_lost_the_commit_stays_failing(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, change: str
+) -> None:
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert first.target_state == "failure"
+    lose_the_commit(world, scan_id)
+    if change == "approve":
+        approve(world, requested_exception(world, finding_id), finding_id)
+    else:
+        policy(world, "sca", block_severity="low")
+
+    result = await evaluate_again(engine, world, host, first)
+
+    assert (result.outcome, result.reason) == ("skipped", "scan_commit_changed")
+    head = head_of(world.project.id)
+    assert (head.id, head.target_state) == (first.id, "failure")
+    assert head.reevaluation_note == "scan_commit_changed"
+    assert len(host.posts) == 1
+
+
+def _short_sca_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Descriptions too short to hold any reason, as with many gates."""
+    monkeypatch.setattr(posting, "description_limit", lambda _kind: len("Blocked: sca"))
+
+
+async def test_more_findings_behind_the_same_text_are_stored_and_not_posted(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #883 review: the text says only "Blocked: sca", so a second
+    finding read "unchanged" and the page kept the old count. The new head
+    has the new counts and the delivery of the post the host still shows."""
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    first = await write(engine, world, host, scan_id=scan_id)
+    assert first.delivery_description == "Blocked: sca"
+    assert (await evaluate_again(engine, world, host, first)).outcome == "unchanged"
+    before = next(c for c in first.checks if c["check_type"] == "sca")
+    policy(world, "sca", block_severity="low")
+
+    result = await evaluate_again(engine, world, host, first)
+
+    assert (result.outcome, result.reason) == ("changed", "details_only")
+    head = head_of(world.project.id)
+    assert head.id == result.verdict_id != first.id
+    after = next(c for c in head.checks if c["check_type"] == "sca")
+    assert after["blocking_count"] > before["blocking_count"]
+    assert after["policy"]["block_severity"] == "low"
+    assert len(host.posts) == 1, "the host already shows this text"
+    posted = next(v for v in heads(world.project.id) if v.id == first.id)
+    for name in gate_verdict_service._CARRIED_DELIVERY:
+        assert getattr(head, name) == getattr(posted, name), name
+    assert (head.delivery_state, head.delivery_pipeline_id) == ("posted", PIPELINE)
+    assert head.delivery_description == "Blocked: sca"
+    assert (await evaluate_again(engine, world, host, first)).outcome == "unchanged"
+
+
+async def test_a_failed_post_carried_to_the_new_head_is_still_sent(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    host.error = VcsError("refused")
+    first = await write(engine, world, host, scan_id=scan_id)
+    host.error = None
+    assert first.delivery_state == "failed"
+    policy(world, "sca", block_severity="low")
+
+    assert (await evaluate_again(engine, world, host, first)).reason == "details_only"
+    head = head_of(world.project.id)
+    assert (head.id != first.id, head.delivery_state) == (True, "failed")
+    delivery = await repost_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=first.status_name,
+        resolver=resolver_for(),
+        adapter_factory=host.factory,
+    )
+    assert delivery is not None and delivery.state == "posted"
+    assert head_of(world.project.id).delivery_state == "posted"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["state", "verdict", "counts", "excepted_counts", "blocking_count", "reason_codes"],
+)
+def test_each_count_and_reason_makes_a_different_result(field: str) -> None:
+    record = {"check_type": "sca", field: "a", "run_ids": ["1"], "policy": {}}
+    assert posting._details_of([record]) != posting._details_of([{**record, field: "b"}])
+    assert posting._details_of([record]) == posting._details_of([{**record, "run_ids": ["2"]}])
+
+
+def _block_at(world: World, severity: str) -> None:
+    """Move the SCA gate's threshold, on the policy row the test has."""
+    changed = world.s.execute(
+        sa.update(SecurityCheckPolicy)
+        .where(
+            SecurityCheckPolicy.organization_id == world.group.organization_id,
+            SecurityCheckPolicy.check_type == "sca",
+        )
+        .values(block_severity=severity)
+    )
+    world.s.commit()
+    if not changed.rowcount:  # type: ignore[attr-defined]
+        policy(world, "sca", block_severity=severity)
+
+
+def _days_pass(world: World, days: int) -> None:
+    """The project's verdicts as they would read ``days`` later."""
+    back = timedelta(days=days)
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.project_id == world.project.id)
+        .values(
+            created_at=GateVerdict.created_at - back,
+            window_started_at=GateVerdict.window_started_at - back,
+        )
+    )
+    world.s.commit()
+
+
+async def _listed(db_factory: async_sessionmaker[Any], verdict: GateVerdict) -> set[str]:
+    """The selections that take the head up."""
+    from services.commit_status_guard import heads_to_check
+
+    key = HeadKey(verdict.project_id, verdict.commit_sha, verdict.status_name)
+    now = datetime.now(tz=UTC)
+    async with db_factory() as session:
+        found = {
+            "safety net": await stale_heads(session, now=now, limit=100_000),
+            "forgery check": await heads_to_check(session, now=now, limit=100_000),
+        }
+    return {name for name, keys in found.items() if key in keys}
+
+
+async def test_counts_that_keep_changing_do_not_keep_the_commit_open(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #883 verification: every change of counts alone wrote a head with a
+    new ``created_at``, so the window never ended. It now ends 30 days after
+    the last other change: the head closes, its scan is no longer pinned and
+    leaves the rematch."""
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(ref_tip_sha=OTHER_SHA))
+    world.s.commit()
+    first = await write(engine, world, host, scan_id=scan_id)
+    everywhere = {"safety net", "forgery check"}
+
+    for severity in ("low", "critical", "low"):
+        _days_pass(world, 9)
+        _block_at(world, severity)
+        assert (await evaluate_again(engine, world, host, first)).reason == "details_only"
+        # 9, 18 and 27 days after the first verdict: still open.
+        assert await _listed(db_factory, first) == everywhere
+        assert str(scan_id) in _due_rematches(monkeypatch)
+    head = head_of(world.project.id)
+    start = next(v for v in heads(world.project.id) if v.id == first.id).created_at
+    assert head.window_started_at == start < head.created_at
+
+    _days_pass(world, 4)
+
+    _block_at(world, "critical")
+    assert (await evaluate_again(engine, world, host, first)).reason == "closed"
+    assert await _listed(db_factory, first) == set()
+    assert str(scan_id) not in _due_rematches(monkeypatch)
+    now = datetime.now(tz=UTC)
+    pinned = world.s.scalar(sa.select(scan_pinned_by_verdict(now)).where(Scan.id == scan_id))
+    assert pinned is False
+    assert head_of(world.project.id).id == head.id
+    assert len(host.posts) == 1
+
+
+@pytest.mark.parametrize("change", ["state", "exceptions"])
+async def test_a_real_change_after_counts_starts_the_window_again(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The status changes to success, or an exception is recorded while the
+    shortened text stays the same (nothing is posted then)."""
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await write(engine, world, host, scan_id=scan_id)
+    _days_pass(world, 20)
+    _block_at(world, "low")
+    assert (await evaluate_again(engine, world, host, first)).reason == "details_only"
+    assert head_of(world.project.id).window_started_at is not None
+    _days_pass(world, 9)
+    approve(world, requested_exception(world, finding_id), finding_id)
+    if change == "state":
+        _block_at(world, "critical")
+
+    result = await evaluate_again(engine, world, host, first)
+
+    head = head_of(world.project.id)
+    assert result.outcome == "changed" and head.id == result.verdict_id
+    assert head.target_state == ("success" if change == "state" else "failure")
+    assert len(head.exception_ids) == 1
+    assert len(host.posts) == (2 if change == "state" else 1)
+    assert head.window_started_at is None and head.window_start == head.created_at
+    # 31 days after the first verdict, 2 after the real change: open.
+    _days_pass(world, 2)
+    assert (await evaluate_again(engine, world, host, first)).outcome == "unchanged"
+    assert "safety net" in await _listed(db_factory, first)

@@ -75,6 +75,7 @@ def gate(
     blocked_by: tuple[str, ...] = (),
     sha_source: str | None = None,
     run_ids: tuple[uuid.UUID, ...] = (),
+    excepted: int = 0,
 ) -> CheckResult:
     policy = ResolvedCheckPolicy(
         check_type=check_type,
@@ -90,6 +91,7 @@ def gate(
         verdict=verdict_of(state, missing),  # type: ignore[arg-type]
         policy=policy,
         counts=SeverityCounts(critical=blocking),
+        excepted_counts=SeverityCounts(critical=excepted),
         blocking_count=blocking,
         blocked_by=blocked_by,
         sha_source=sha_source,
@@ -114,7 +116,115 @@ def test_a_blocking_violation_fails_and_names_the_count() -> None:
 
 def test_a_violation_by_another_blocker_names_it() -> None:
     plan = plan_status([gate(state="violation", blocked_by=("forbidden_license", "kev"))])
-    assert plan.description == "Blocked: sca forbidden_license, kev"
+    assert plan.description == "Blocked: sca forbidden license, KEV"
+
+
+def test_an_sca_violation_names_findings_blockers_and_releases_in_order() -> None:
+    """Unit 4-22a: the findings still counted, the other blockers, then
+    what an exception released."""
+    plan = plan_status(
+        [gate(state="violation", blocking=2, blocked_by=("forbidden_license",), excepted=1)]
+    )
+    assert plan.description == (
+        "Blocked: sca 2 at or above critical, forbidden license, 1 released by exception"
+    )
+
+
+def test_an_exception_that_released_every_finding_leaves_the_other_blocker() -> None:
+    """The flow check's case: two criticals released, a forbidden license
+    left. The text says so instead of a finding count."""
+    plan = plan_status([gate(state="violation", blocked_by=("forbidden_license",), excepted=2)])
+    assert plan.description == "Blocked: sca forbidden license, 2 released by exception"
+    assert "at or above" not in plan.description
+
+
+@pytest.mark.parametrize(
+    "code", ["forbidden_license", "epss", "kev", "eol", "incomplete_scan", "malicious"]
+)
+def test_every_blocker_code_has_words_in_both_languages(code: str) -> None:
+    from services.host_text import TEXT
+
+    assert all(f"blocker_{code}" in t for t in TEXT.values())
+
+
+def test_the_flow_checks_verdict_keeps_its_reason_at_the_shortest_limit() -> None:
+    """At 140 characters the observed gates' details were kept and the SCA
+    reason dropped ("Blocked: sca. Observed, would block: 0 finding(s)").
+    Now the observed details go first."""
+    observed = [
+        gate(name, "no_run", mode="observe")
+        for name in ("secret_detection", "sast", "container", "iac", "dast")
+    ]
+    checks = [gate(state="violation", blocking=2, blocked_by=("forbidden_license",)), *observed]
+    plan = plan_status(checks, limit=140)
+    assert plan.description == (
+        "Blocked: sca 2 at or above critical, forbidden license. "
+        "Observe mode, not enforced: 5 gate(s) would block"
+    )
+    korean = plan_status(checks, limit=140, language="ko")
+    assert korean.description == (
+        "차단: sca critical 이상 2건, 금지 라이선스. 관찰 모드(적용 안 함): 차단 대상 게이트 5개"
+    )
+
+
+def test_each_shorter_form_drops_what_decides_nothing_first() -> None:
+    """The observed gates' reasons, their count, the warned gates' reasons,
+    the scope note, and only then the reasons of the blocked status."""
+    checks = [
+        gate(state="violation", blocking=1),
+        gate("sast", "violation", mode="warn", blocking=3, blocked_by=("kev",)),
+        gate("iac", "violation", mode="observe", blocking=5),
+        replace(gate("container"), excluded_component_count=2),
+    ]
+    forms = [
+        "Blocked: sca 1 at or above critical. Warning: sast 3 at or above critical, KEV. "
+        "Observe mode, not enforced: 1 gate(s) would block; iac 5 at or above critical. "
+        "Scope-excluded components left out: 2",
+        "Blocked: sca 1 at or above critical. Warning: sast 3 at or above critical, KEV. "
+        "Observe mode, not enforced: 1 gate(s) would block. "
+        "Scope-excluded components left out: 2",
+        "Blocked: sca 1 at or above critical. Warning: sast 3 at or above critical, KEV. "
+        "Scope-excluded components left out: 2",
+        "Blocked: sca 1 at or above critical. Warning: sast. "
+        "Scope-excluded components left out: 2",
+        "Blocked: sca 1 at or above critical. Warning: sast",
+        "Blocked: sca. Warning: sast",
+    ]
+    for form in forms:
+        assert plan_status(checks, limit=len(form)).description == form
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        (
+            "en",
+            "Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. "
+            "Upload refused: HTTP 413",
+        ),
+        (
+            "ko",
+            "차단: sca critical 이상 2건, 금지 라이선스, 예외로 해제 1건. "
+            "관찰 모드(적용 안 함): 차단 대상 게이트 5개. 업로드 거절: HTTP 413",
+        ),
+    ],
+)
+def test_the_reasons_outlast_the_observe_count_beside_an_upload_refusal(
+    language: str, expected: str
+) -> None:
+    """PR #883 review: two criticals, a forbidden license, one release and a
+    refused upload at 140 characters kept the observe sum and dropped why the
+    commit is blocked. In Korean the count still fits."""
+    checks = [
+        gate(state="violation", blocking=2, blocked_by=("forbidden_license",), excepted=1),
+        *(
+            gate(name, "no_run", mode="observe")
+            for name in ("secret_detection", "sast", "container", "iac", "dast")
+        ),
+    ]
+    plan = plan_status(checks, [413], GITHUB_DESCRIPTION_MAX, language)
+    assert plan.description == expected
+    assert carried_rejection_codes(plan.description) == [413]
 
 
 @pytest.mark.parametrize(
@@ -123,7 +233,12 @@ def test_a_violation_by_another_blocker_names_it() -> None:
         ("no_run", "failed", "failure", "Blocked: sca no completed run"),
         ("no_run", "pending", "pending", "Waiting: sca no completed run"),
         ("processing", "failed", "pending", "Waiting: sca in progress"),
-        ("baseline_sha_mismatch", "failed", "failure", "Blocked: sca scan of another commit"),
+        (
+            "baseline_sha_mismatch",
+            "failed",
+            "failure",
+            "Blocked: sca scan does not record this commit",
+        ),
     ],
 )
 def test_missing_runs_follow_the_missing_run_mode(
@@ -154,8 +269,16 @@ def test_observe_keeps_success_and_counts_what_would_block() -> None:
     )
     assert plan.target_state == "success"
     assert plan.description == (
-        "Passed. Observed, would block: 2 finding(s); "
+        "Passed. Observe mode, not enforced: 2 gate(s) would block; "
         "sca 2 at or above critical; iac no completed run"
+    )
+
+
+def test_an_observed_gate_with_no_finding_to_count_still_counts_as_a_gate() -> None:
+    """Failing only on a forbidden license read "would block 0 finding(s)"."""
+    plan = plan_status([gate(state="violation", mode="observe", blocked_by=("forbidden_license",))])
+    assert plan.description == (
+        "Passed. Observe mode, not enforced: 1 gate(s) would block; sca forbidden license"
     )
 
 
@@ -163,7 +286,7 @@ def test_the_commit_status_cap_decides_not_the_enforcement_mode() -> None:
     """An upload gate set to block is capped at observe for the status."""
     plan = plan_status([gate("sast", "violation", mode="block", status_mode="observe", blocking=4)])
     assert plan.target_state == "success"
-    assert "Observed, would block: 4" in plan.description
+    assert "Observe mode, not enforced: 1 gate(s) would block; sast 4" in plan.description
 
 
 def test_a_failure_still_reports_warnings_and_observations() -> None:
@@ -175,7 +298,7 @@ def test_a_failure_still_reports_warnings_and_observations() -> None:
         ]
     )
     assert plan.description.startswith("Blocked: sca 1 at or above critical. Warning: sast")
-    assert "would block: 5" in plan.description
+    assert "1 gate(s) would block; iac 5" in plan.description
 
 
 def test_upload_refusals_are_named_only_when_a_run_is_missing() -> None:
