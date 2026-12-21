@@ -91,6 +91,19 @@ async def test_a_named_decider_is_the_only_one_told(client: AsyncClient) -> None
 
 
 @pytest.mark.usefixtures("switches")
+async def test_a_team_admin_who_asks_is_not_told_of_their_own_request(
+    client: AsyncClient,  # noqa: F811
+) -> None:
+    scene = await _seed(client)
+    opened = await _ask_finding(client, scene.admin, scene, "src_r1")
+    assert opened.status_code == 201, opened.text
+
+    assert await _inbox(client, scene.admin) == []
+    [note] = await _inbox(client, scene.admin2)
+    assert note.kind == "exception_requested"
+
+
+@pytest.mark.usefixtures("switches")
 @pytest.mark.parametrize(
     ("approve", "key"), [(True, "exception_approved"), (False, "exception_rejected")]
 )
