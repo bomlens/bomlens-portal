@@ -49,7 +49,8 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
 });
 
 // Only what the page hands the DevSecOps tab matters here (4-22b).
-vi.mock("@/features/projects/devsecops/DevSecOpsTab", () => ({
+vi.mock("@/features/projects/devsecops/DevSecOpsTab", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/devsecops/DevSecOpsTab")>()),
   DevSecOpsTab: ({ archived }: { archived?: boolean }) => (
     <span data-testid="devsecops-stub" data-archived={String(archived)} />
   ),

@@ -15,22 +15,14 @@ import { api } from "@/lib/api";
 import i18n from "@/lib/i18n";
 import { useAuthStore } from "@/stores/authStore";
 
-vi.mock("@/features/projects/api/vulnerabilitiesApi", async () => ({
+vi.mock("@/features/projects/api/vulnerabilitiesApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/api/vulnerabilitiesApi")>()),
   listProjectVulnerabilities: vi.fn(),
   listUpgradeClusters: vi.fn(),
   getVulnerabilityFinding: vi.fn(),
-  updateVulnerabilityStatus: vi.fn(),
-  bulkTransitionVulnerabilities: vi.fn(),
-  extractAllowedTo: vi.fn(() => null),
-  isConflictError: vi.fn(() => false),
-  BULK_TRANSITION_MAX: 200,
-  SLA_STATUS_VALUES: ["overdue", "imminent", "ok"],
-  VULN_SEGMENT_VALUES: ["fix_available", "no_fix", "kev", "critical_high"],
 }));
-vi.mock("@/features/projects/api/vulnReportApi", async () => ({
-  fetchVulnerabilityReportPdf: vi.fn(),
-}));
-vi.mock("react-virtuoso", () => ({
+vi.mock("react-virtuoso", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-virtuoso")>()),
   Virtuoso: () => null,
   TableVirtuoso: () => null,
 }));

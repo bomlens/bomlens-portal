@@ -28,6 +28,7 @@ import {
   type SortKey,
 } from "@/lib/demoStatic/lists/core";
 import { priorityKeys } from "@/lib/demoStatic/lists/priority";
+import { uuidParam } from "@/lib/demoStatic/lists/workspace";
 import type { ListContext, ListHandler } from "@/lib/demoStatic/lists/types";
 
 const CURSOR_PREFIX = "static:";
@@ -210,11 +211,26 @@ function holds(full: Row, query: Query): Row {
   return { ...full, items: page.items, next_cursor: page.next_cursor };
 }
 
-function exceptions(full: Row, query: Query): Row {
-  onlyParams(query, ["status", "limit", "cursor"]);
+/**
+ * `security_finding_id` narrows the project list to one finding's exceptions
+ * (the finding drawer asks for the one that waits); a group rule names no
+ * finding, so it is not in that answer, as on the server. The group list has
+ * no such parameter.
+ */
+function exceptions(full: Row, query: Query, byFinding: boolean): Row {
+  onlyParams(
+    query,
+    byFinding
+      ? ["status", "limit", "cursor", "security_finding_id"]
+      : ["status", "limit", "cursor"],
+  );
   const statuses = listParam(query, "status", EXCEPTION_STATUSES);
+  const finding = byFinding ? uuidParam(query, "security_finding_id") : undefined;
   let rows = (full.items as Row[]) ?? [];
   if (statuses.length > 0) rows = rows.filter((r) => statuses.includes(String(r.status)));
+  if (finding !== undefined) {
+    rows = rows.filter((r) => String(r.security_finding_id ?? "").toLowerCase() === finding);
+  }
   const page = keysetPage(sortRows(rows, newestFirst("requested_at")), query, {
     fallback: 50,
     max: 100,
@@ -234,10 +250,10 @@ export const projectHolds: ListHandler = {
 
 export const projectExceptions: ListHandler = {
   name: "project-exceptions",
-  answer: (full, query) => exceptions(full, query),
+  answer: (full, query) => exceptions(full, query, true),
 };
 
 export const groupExceptions: ListHandler = {
   name: "group-exceptions",
-  answer: (full, query) => exceptions(full, query),
+  answer: (full, query) => exceptions(full, query, false),
 };
