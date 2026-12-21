@@ -51,9 +51,7 @@ def upgrade() -> None:
         op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_requested'")
         op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_decided'")
     op.execute("SET LOCAL lock_timeout = '10s'")
-    op.add_column(
-        "gate_verdicts", sa.Column("reevaluation_note", sa.String(32), nullable=True)
-    )
+    op.add_column("gate_verdicts", sa.Column("reevaluation_note", sa.String(32), nullable=True))
     listed = ", ".join(f"'{note}'" for note in _NOTES)
     op.create_check_constraint(
         "ck_gate_verdicts_reevaluation_note",

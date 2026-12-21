@@ -1105,7 +1105,11 @@ async def _no_connection(*_: Any, **__: Any) -> None:
 
 async def _unconnected_write(engine: AsyncEngine, world: World, scan_id: uuid.UUID) -> GateVerdict:
     submitted = await submit_verdict(
-        engine, project_id=world.project.id, commit_sha=SHA, scan_id=scan_id, resolver=_no_connection
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        scan_id=scan_id,
+        resolver=_no_connection,
     )
     return submitted.verdict
 

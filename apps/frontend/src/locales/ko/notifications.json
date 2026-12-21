@@ -28,7 +28,9 @@
     "account_security": "계정 보안",
     "security_check": "보안 검사",
     "change_request_decided": "변경 요청",
-    "commit_status_forged": "커밋 상태 덮어쓰기"
+    "commit_status_forged": "커밋 상태 덮어쓰기",
+    "exception_requested": "결정 대기 중인 예외",
+    "exception_decided": "예외 결정"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -162,6 +164,18 @@
     "commit_status_forged": {
       "title": "커밋 상태 덮어쓰기: {{project_name}}",
       "body": "{{author}} 계정이 커밋 {{commit}}에 {{status_name}} 이름으로 {{state}} 상태를 올렸습니다. 포털이 자기 상태를 다시 게시했습니다."
+    },
+    "exception_requested": {
+      "title": "결정할 예외 요청: {{place}}",
+      "body": "{{target}}에 대한 예외가 요청되었습니다. 승인 화면에서 결정하세요. 결정 전에는 아무것도 바뀌지 않습니다."
+    },
+    "exception_approved": {
+      "title": "예외 승인됨: {{place}}",
+      "body": "요청한 {{target}} 예외가 승인되었습니다. 이 예외가 닿는 게이트 판정을 다시 매깁니다. 다른 차단 사유는 그대로 남습니다."
+    },
+    "exception_rejected": {
+      "title": "예외 거절됨: {{place}}",
+      "body": "요청한 {{target}} 예외가 거절되었습니다. 바뀐 것은 없습니다."
     }
   },
   "prefs": {

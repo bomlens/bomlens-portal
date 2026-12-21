@@ -475,7 +475,8 @@ async def test_missing_run_mode_pending_waits_instead_of_failing(
 
 
 @pytest.mark.parametrize(
-    ("mode", "fragment"), [("observe", "Observe mode, not enforced: would block "), ("warn", "Warning: sca ")]
+    ("mode", "fragment"),
+    [("observe", "Observe mode, not enforced: would block "), ("warn", "Warning: sca ")],
 )
 async def test_observe_and_warn_keep_success_and_say_why(
     world: World, client: AsyncClient, host: Host, mode: str, fragment: str

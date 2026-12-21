@@ -133,9 +133,7 @@ def test_an_sca_violation_names_findings_blockers_and_releases_in_order() -> Non
 def test_an_exception_that_released_every_finding_leaves_the_other_blocker() -> None:
     """The flow check's case: two criticals released, a forbidden license
     left. The text says so instead of a finding count."""
-    plan = plan_status(
-        [gate(state="violation", blocked_by=("forbidden_license",), excepted=2)]
-    )
+    plan = plan_status([gate(state="violation", blocked_by=("forbidden_license",), excepted=2)])
     assert plan.description == "Blocked: sca forbidden license, 2 released by exception"
     assert "at or above" not in plan.description
 
