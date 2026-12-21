@@ -30,7 +30,7 @@ from tests.unit.test_ci_gate_mode import _sleep_shim, _slept, _upload_commit
 #: A refusal whose detail carries a line a runner would read as a command,
 #: and the API key as a proxy that echoes request headers would send it.
 EVIL = json.dumps(
-    {"title": "Bad", "detail": f"line1\n::set-output name=gate::pass\r\n##[error]x {KEY}"}
+    {"title": "Bad", "detail": f"line1\n::set-output name=gate::pass\r\n##[error]x {KEY}\n"}
 )
 SHOWN = "Bad: line1 ::set-output name=gate::pass  ##[error]x [masked]"
 
@@ -81,7 +81,7 @@ def test_gitlab_shows_an_error_body_on_one_line(case: str, tmp_path: Path, porta
     run = run_gitlab(tmp_path, portal)
 
     assert_shown_on_one_line(run)
-    assert before + SHOWN in run.stdout
+    assert before + SHOWN + "\n" in run.stdout
     # The comment step is advisory.
     assert run.code == (0 if case.startswith("comment") else 1)
 
@@ -93,7 +93,7 @@ def test_gitlab_rate_limit_body_is_shown_on_one_line(tmp_path: Path, portal: Por
     run = run_gitlab(tmp_path, portal)
 
     assert run.code == 1
-    assert f"still rate-limited after 4 attempts: {SHOWN}" in run.stdout
+    assert f"still rate-limited after 4 attempts: {SHOWN}\n" in run.stdout
     assert_shown_on_one_line(run)
 
 
@@ -139,7 +139,7 @@ def test_action_shows_an_error_body_on_one_line(case: str, tmp_path: Path, porta
     run, _ = run_action(tmp_path, portal, inputs={"sarif-file": "out/scan.sarif"})
 
     assert_shown_on_one_line(run)
-    assert before + SHOWN in run.stdout
+    assert before + SHOWN + "\n" in run.stdout
     assert run.code == (0 if case.startswith("comment") else 1)
 
 
@@ -170,7 +170,7 @@ def test_jenkins_shows_an_error_body_on_one_line(case: str, tmp_path: Path, port
     run = run_jenkins(step, tmp_path, portal)
 
     text = _output(run)
-    assert before + SHOWN in text, text
+    assert before + SHOWN + "\n" in text, text
     assert KEY not in text
     assert run.code == (0 if case.startswith("comment") else 1)
 

@@ -38,7 +38,7 @@ TOKEN_VARIABLES: dict[str, tuple[str, str]] = {
 
 
 def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
+    return urlsplit(url).hostname or ""  # already lowercased
 
 
 def _default_api_base(host_kind: str) -> str:
