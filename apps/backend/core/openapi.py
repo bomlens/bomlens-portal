@@ -71,6 +71,12 @@ from core.config import (
     vcs_connections_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
+from schemas.policy_gate import (
+    BLOCKING_COUNT_OFF,
+    BLOCKING_COUNT_ON,
+    GATE_CHECK_PRIORITY_FIELDS,
+    REASON_CODES_PRIORITY,
+)
 from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SORT_DESCRIPTION_PRIORITY
 from schemas.vulnerability_detail import VULNERABILITY_PRIORITY_FIELDS
 
@@ -282,11 +288,22 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
             "CheckPolicyRowOut",
             "EffectiveCheckPolicyOut",
             "GateCheckPolicy",
-            "StoredGateCheckPolicy",
         )
     ),
-    ("GateCheck", "priority_blocking_count", block_priority_enabled, ()),
-    ("StoredGateCheck", "priority_blocking_count", block_priority_enabled, ()),
+    # Not ``StoredGateCheck``: a stored verdict keeps answering the priority
+    # fields it was stored with after the switch is turned off.
+    *(
+        ("GateCheck", field, block_priority_enabled, ())
+        for field in GATE_CHECK_PRIORITY_FIELDS
+        if field != "block_priority"
+    ),
+)
+
+#: Descriptions of fields that exist either way but say more while a switch
+#: is on: ``(component, field, switch, text while on, text while off)``.
+SWITCHED_DESCRIPTIONS: tuple[tuple[str, str, Any, str, str], ...] = (
+    ("GateCheck", "blocking_count", block_priority_enabled, BLOCKING_COUNT_ON, BLOCKING_COUNT_OFF),
+    ("GateCheck", "reason_codes", block_priority_enabled, REASON_CODES_PRIORITY, ""),
 )
 
 _FINDINGS_LIST = ("/v1/projects/{project_id}/findings", "get")
@@ -375,7 +392,8 @@ def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
 
 def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
     """Drop each :data:`SWITCHED_FIELDS` field whose switch is off, and the
-    components it alone referenced."""
+    components it alone referenced, and put back the descriptions of
+    :data:`SWITCHED_DESCRIPTIONS`."""
     _hide_switched_off_parameters(schema)
     components = schema.get("components", {}).get("schemas", {})
     for model, field, enabled, only_for in SWITCHED_FIELDS:
@@ -390,6 +408,12 @@ def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
         for name in only_for:
             if f'"#/components/schemas/{name}"' not in json.dumps(schema):
                 components.pop(name, None)
+    for model, field, enabled, while_on, while_off in SWITCHED_DESCRIPTIONS:
+        described = components.get(model, {}).get("properties", {}).get(field)
+        if described is not None and not enabled():
+            described["description"] = described["description"].replace(
+                while_on, while_off
+            )
     return schema
 
 

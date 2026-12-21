@@ -101,7 +101,9 @@ The new fields come after the existing ones:
   `priority_blocking_count`: findings below `block_severity` whose stored
   priority is at or above the policy's
   [`block_priority`](check-policies-api.md#block-priority), and `policy`
-  carries `block_priority`. While it is off neither field is in the answer.
+  carries `block_priority`. `priority_unjudged_count` is the number of
+  findings below `block_severity` whose priority could not be read. While the
+  setting is off none of the three is in the answer.
 - `policy`: the gate's effective policy, and in `sources` where each value
   came from (`group`, `organization` or `default`).
 - `scan_id` (SCA) or `run_ids` (upload gates): the evidence that was read.
@@ -114,7 +116,11 @@ The new fields come after the existing ones:
   license that would have counted, left out as
   [excluded](../user-guide/components-and-licenses.md#excluded-scope). A gate in
   violation carries them too. Both are
-  absent when there is none. Ignore codes you do not know.
+  absent when there is none. With a `block_priority` and
+  `priority_unjudged_count` above 0, a gate nothing else blocks does not pass:
+  `priority_pending` comes with `processing` (the priority is still to be
+  computed) and `priority_unavailable` with `no_run` (stored priorities are
+  off). Ignore codes you do not know.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - With the setting on, the response carries `checks` with six entries,

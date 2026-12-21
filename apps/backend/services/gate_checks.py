@@ -57,12 +57,19 @@ Priority threshold (unit 4-23). While ``BLOCK_PRIORITY_ENABLED`` is on and
 the policy resolves a ``block_priority``, a finding also counts against the
 gate when the stored priority of its identity (``security_findings.
 priority_tier``, stage 3 unit 3-06) is at or above that tier: a finding
-blocks when either threshold says so. A finding with no stored priority
-(``PRIORITY_STORAGE_ENABLED`` off, or not computed yet) counts by severity
-only. ``blocking_count`` adds those findings as ``priority_blocking_count``;
-``counts`` stay by severity. Exceptions release them as they release any
-finding. A truncated run is then missing evidence whenever it counted more
-results than it stored, since a result left out has no priority to read.
+blocks when either threshold says so. ``blocking_count`` adds those findings
+as ``priority_blocking_count``; ``counts`` stay by severity. A finding whose
+priority cannot be read is never taken for one below the threshold: while
+such a finding is left (``priority_unjudged_count``) and nothing else blocks,
+the gate does not pass. It is ``processing`` with reason ``priority_pending``
+while stored priorities are on: the recompute task owes the value, or, for
+an SCA row not linked to its finding identity yet, the link does and then the
+recompute. It is missing evidence (``no_run``, so the policy's
+``missing_run_mode`` decides) with reason ``priority_unavailable`` while they
+are off (``PRIORITY_STORAGE_ENABLED``) and nothing will compute it.
+Exceptions release these findings as they release any. A truncated run is
+then missing evidence whenever it counted more results than it stored, since
+a result left out has no priority to read.
 This is the one place a gate reads a priority, and only the tier column
 (``tests/unit/test_judgment_read_sites.py`` holds that). A stored priority
 moves when its inputs move (EPSS, KEV, services), so with a threshold set
@@ -107,7 +114,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.config import block_priority_enabled
+from core.config import block_priority_enabled, priority_storage_enabled
 from models import (
     Component,
     ComponentVersion,
@@ -175,6 +182,11 @@ REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
 #: excluded`` were left out (``CheckResult.excluded_component_count``). Said
 #: beside the state, not instead of it.
 REASON_SCOPE_EXCLUDED = "scope_excluded"
+#: Unit 4-23, a gate with a priority threshold: a finding that could count by
+#: its priority has none stored yet, and the recompute task will store one.
+REASON_PRIORITY_PENDING = "priority_pending"
+#: The same, but nothing will store one: stored priorities are switched off.
+REASON_PRIORITY_UNAVAILABLE = "priority_unavailable"
 
 #: The person's verdicts that close a container finding (its verdict is
 #: ``verdict_status`` since 0117; ``suppressed`` stays open on a package
@@ -236,7 +248,7 @@ def priority_counts_against(tier: str | None, block_priority: str | None) -> boo
     """Whether a finding whose stored priority is ``tier`` counts against a
     gate with the priority threshold ``block_priority`` (unit 4-23). A
     finding with no stored priority, or a gate with no threshold, never
-    counts this way: it counts by severity only."""
+    counts this way; :func:`_unjudged` keeps the first from passing."""
     if tier is None or block_priority is None:
         return False
     order = CHECK_POLICY_BLOCK_PRIORITY_VALUES  # urgent first, as the CHECK lists it
@@ -267,6 +279,35 @@ def _priority_only(
         and not counts_against(severity, block_severity)
         and priority_counts_against(tier, block_priority)
     )
+
+
+def _unjudged(rows: Iterable[_CountRow], block_severity: str, block_priority: str | None) -> int:
+    """Findings the priority threshold could not judge: no exception released
+    them, their severity is below ``block_severity``, and no priority that
+    can be relied on is stored. With stored priorities off a tier still
+    stored is as old as the switch: one at or above the threshold counts
+    (:func:`_priority_only`), one below it proves nothing."""
+    if block_priority is None:
+        return 0
+    computing = priority_storage_enabled()
+    return sum(
+        count
+        for severity, excepted, tier, count in rows
+        if not excepted
+        and not counts_against(severity, block_severity)
+        and not priority_counts_against(tier, block_priority)
+        and (tier is None or not computing)
+    )
+
+
+def _unjudged_state(count: int) -> tuple[CheckState, str] | None:
+    """The state and reason of a gate nothing blocks while ``count`` findings
+    are unjudged; None when there are none."""
+    if not count:
+        return None
+    if priority_storage_enabled():
+        return "processing", REASON_PRIORITY_PENDING
+    return "no_run", REASON_PRIORITY_UNAVAILABLE
 
 
 def _counted_tiers(block_priority: str) -> list[str]:
@@ -308,6 +349,10 @@ class CheckResult:
     #: the policy's ``block_priority`` (unit 4-23); 0 while
     #: ``BLOCK_PRIORITY_ENABLED`` is off or no threshold applies.
     priority_blocking_count: int = 0
+    #: Findings below ``block_severity`` no exception released whose priority
+    #: could not be read, so the threshold could not judge them (unit 4-23).
+    #: The gate passes only when this is 0.
+    priority_unjudged_count: int = 0
     commit_sha: str | None = None
     sha_source: str | None = None
     scan_id: uuid.UUID | None = None
@@ -692,6 +737,7 @@ async def _sca_check(
         await _sca_exception_ids(session, resolved.scan_id, **rows_read) if excepted.total else ()
     )
     by_priority = _priority_only(rows, policy.block_severity, threshold)
+    unjudged = _unjudged(rows, policy.block_severity, threshold)
     blocking = counts.at_or_above(policy.block_severity) + by_priority
     blockers = sca_blockers(gate)
     left_out = await _sca_left_out(
@@ -703,14 +749,20 @@ async def _sca_check(
         block_priority=threshold,
         current_scan=resolved.scan_id == current,
     )
-    state: CheckState = "violation" if blocking > 0 or blockers else "pass"
+    state: CheckState
+    if blocking > 0 or blockers:
+        state, reason = "violation", None
+    else:
+        state, reason = _unjudged_state(unjudged) or ("pass", None)
     return CheckResult(
         state=state,
+        reason=reason,
         verdict=verdict_of(state, policy.missing_run_mode),
         counts=counts,
         excepted_counts=excepted,
         blocking_count=blocking,
         priority_blocking_count=by_priority,
+        priority_unjudged_count=unjudged,
         blocked_by=blockers,
         gate_result=gate,
         exception_ids=exception_ids,
@@ -1223,6 +1275,7 @@ async def _upload_checks(
         kept, released = _split(rows)
         threshold = thresholds[check_type]
         by_priority = _priority_only(rows, policy.block_severity, threshold)
+        unjudged = _unjudged(rows, policy.block_severity, threshold)
         blocking = kept.at_or_above(policy.block_severity) + by_priority
         truncated = [r for r in found.counted if r.truncated]
         state, reason = _upload_state(
@@ -1238,6 +1291,7 @@ async def _upload_checks(
                 )
                 for r in truncated
             ),
+            unjudged=unjudged,
         )
         results.append(
             CheckResult(
@@ -1247,6 +1301,7 @@ async def _upload_checks(
                 excepted_counts=released,
                 blocking_count=blocking,
                 priority_blocking_count=by_priority,
+                priority_unjudged_count=unjudged,
                 run_ids=tuple(r.id for r in found.counted),
                 reason=reason,
                 evidence_truncated=bool(truncated),
@@ -1276,21 +1331,32 @@ def _truncation_hides_blocking(
 
 
 def _upload_state(
-    *, blocking: int, found: _Evidence, commit_known: bool, truncated_blocks: bool
+    *,
+    blocking: int,
+    found: _Evidence,
+    commit_known: bool,
+    truncated_blocks: bool,
+    unjudged: int = 0,
 ) -> tuple[CheckState, str | None]:
     """An upload gate's state, in this order: a violation found wins; then a
     target that failed (another target's success does not hide it); then a
-    truncated run that counted more blocking results than it stored; then a
-    run still being processed; then a pass when something was counted.
-    Otherwise no run."""
+    truncated run that counted more blocking results than it stored; then
+    findings whose priority nothing will compute; then a run still being
+    processed; then findings whose priority is still to be computed; then a
+    pass when something was counted. Otherwise no run."""
+    open_priority = _unjudged_state(unjudged)
     if blocking > 0:
         return "violation", None
     if found.failed_target:
         return "no_run", REASON_RUNS_FAILED
     if truncated_blocks:
         return "no_run", REASON_EVIDENCE_TRUNCATED
+    if open_priority is not None and open_priority[0] == "no_run":
+        return open_priority
     if found.in_flight:
         return "processing", None
+    if open_priority is not None:
+        return open_priority
     if found.counted:
         return "pass", None
     return "no_run", None if commit_known else REASON_COMMIT_UNKNOWN

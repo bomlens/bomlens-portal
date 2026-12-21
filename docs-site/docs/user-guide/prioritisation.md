@@ -18,7 +18,8 @@ All three are off by default. None of them changes a build gate result: the
 gate keeps its own conditions. The one exception is a check policy that sets
 a [priority threshold](../reference/check-policies-api.md#block-priority)
 (`block_priority`, behind its own setting `BLOCK_PRIORITY_ENABLED`): there a
-stored priority can make a gate fail. An administrator turns them on as described in
+stored priority can make a gate fail, and one not computed yet makes it wait.
+An administrator turns them on as described in
 [Turning on prioritisation](../admin-guide/prioritisation.md).
 
 ## The path through the screens {#path}

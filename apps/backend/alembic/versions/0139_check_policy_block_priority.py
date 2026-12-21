@@ -1,7 +1,7 @@
 """security check policies: a ``block_priority`` threshold (stage 4-23)
 
-Revision ID: 0138
-Revises: 0137
+Revision ID: 0139
+Revises: 0138
 Create Date: 2026-12-21
 
 Phase: DevSecOps stage 4, unit 4-23
@@ -22,10 +22,13 @@ Why:
     severity. A finding blocks when either threshold says so.
 
 Notes:
-  - Additive only. A nullable column without a default is a catalog change;
-    the CHECK is added NOT VALID and validated afterwards (every existing row
-    is NULL), so the ``ACCESS EXCLUSIVE`` lock is short. ``lock_timeout`` is
-    10 seconds, as in 0125 to 0130.
+  - Additive only. A nullable column without a default is a catalog change.
+    The CHECK is added NOT VALID and validated in the same transaction, so
+    that does not shorten the ``ACCESS EXCLUSIVE`` lock: it is held through
+    the validation scan until the migration commits. The scan is short
+    because the table is small (at most one row per group and gate, and one
+    per organization and gate). ``lock_timeout`` (10 seconds, as in 0125 to
+    0130) bounds the wait for the lock, not how long it is held.
   - The app role already has SELECT, INSERT, UPDATE and DELETE on the table
     (0121); a new column needs no new grant.
   - Nothing reads the column for a verdict while ``BLOCK_PRIORITY_ENABLED``
@@ -38,8 +41,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0138"
-down_revision: str | None = "0137"
+revision: str = "0139"
+down_revision: str | None = "0138"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

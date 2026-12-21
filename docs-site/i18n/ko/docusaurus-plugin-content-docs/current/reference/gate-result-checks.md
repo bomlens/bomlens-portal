@@ -96,8 +96,9 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   있으면 `blocking_count`에 `priority_blocking_count`도 더합니다. 심각도는
   `block_severity`보다 낮지만 저장된 우선순위가 정책의
   [`block_priority`](check-policies-api.md#block-priority) 이상인 결과 수입니다.
-  이때 `policy`에도 `block_priority`가 실립니다. 꺼져 있으면 두 필드 모두 응답에
-  없습니다.
+  이때 `policy`에도 `block_priority`가 실립니다. `priority_unjudged_count`는
+  심각도가 `block_severity`보다 낮은데 우선순위를 읽을 수 없었던 결과 수입니다. 설정이
+  꺼져 있으면 세 필드 모두 응답에 없습니다.
 - `policy`: 게이트에 적용되는 정책입니다. `sources`는 값마다 어디서 왔는지(`group`,
   `organization`, `default`)를 알려 줍니다.
 - `scan_id`(SCA)나 `run_ids`(업로드 게이트): 판정에 쓴 근거입니다. `commit_sha`와
@@ -108,7 +109,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   `incomplete_scan`, `malicious`)도 들어갑니다. `scope_excluded`(SCA)는
   `excluded_component_count`와 함께 옵니다. 원래 셌을 취약점이나 금지 라이선스가
   있지만 [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)라서
-  뺀 컴포넌트 수입니다. 위반 상태인 게이트에도 들어갑니다. 뺀 것이 없으면 두 값 모두 없습니다. 모르는 코드는 무시합니다.
+  뺀 컴포넌트 수입니다. 위반 상태인 게이트에도 들어갑니다. 뺀 것이 없으면 두 값 모두 없습니다.
+  `block_priority`가 있고 `priority_unjudged_count`가 0보다 크면, 달리 차단할 것이 없는
+  게이트도 통과하지 않습니다. `priority_pending`은 `processing`과 함께 오며 우선순위를 아직
+  계산하지 않았다는 뜻이고, `priority_unavailable`은 `no_run`과 함께 오며 우선순위 저장이
+  꺼져 있다는 뜻입니다. 모르는 코드는 무시합니다.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->
 - 설정을 켜면 응답에 항목 여섯 개짜리 `checks`, `overall`, `excepted_count`가

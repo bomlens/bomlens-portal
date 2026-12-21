@@ -18,7 +18,7 @@ description: 결과 우선순위, 서비스, 리스크 모델 v2가 어떻게 �
 게이트는 자기 조건을 그대로 씁니다. 예외는 검사 정책에
 [우선순위 기준](../reference/check-policies-api.md#block-priority)(`block_priority`,
 별도 설정 `BLOCK_PRIORITY_ENABLED`로 켭니다)을 정한 경우뿐이며, 이때는 저장된
-우선순위로 게이트가 실패할 수 있습니다. 관리자는
+우선순위로 게이트가 실패할 수 있고, 아직 계산되지 않았으면 게이트가 기다립니다. 관리자는
 [우선순위 기능 켜기](../admin-guide/prioritisation.md)에 따라 켭니다.
 
 ## 화면을 따라가는 순서 {#path}

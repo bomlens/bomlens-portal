@@ -36,7 +36,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 _MIGRATION_PATH = BACKEND / "alembic" / "versions" / "0121_security_check_policies.py"
 #: Unit 4-23 adds ``block_priority`` and its CHECK in its own revision.
 _BLOCK_PRIORITY_MIGRATION_PATH = (
-    BACKEND / "alembic" / "versions" / "0138_check_policy_block_priority.py"
+    BACKEND / "alembic" / "versions" / "0139_check_policy_block_priority.py"
 )
 
 #: Constraint name -> (column, vocabulary tuple).
@@ -78,7 +78,7 @@ def _load(name: str, path: Path) -> ModuleType:
 def migration() -> ModuleType:
     """Both revisions' frozen CHECK literals, as one ``_VOCAB_CHECKS``."""
     first = _load("check_policies_0121", _MIGRATION_PATH)
-    second = _load("check_policies_0138", _BLOCK_PRIORITY_MIGRATION_PATH)
+    second = _load("check_policies_0139", _BLOCK_PRIORITY_MIGRATION_PATH)
     assert not set(first._VOCAB_CHECKS) & set(second._VOCAB_CHECKS)
     module = ModuleType("check_policies_vocab")
     module._VOCAB_CHECKS = {**first._VOCAB_CHECKS, **second._VOCAB_CHECKS}  # type: ignore[attr-defined]

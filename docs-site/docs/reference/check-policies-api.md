@@ -82,9 +82,19 @@ organization's value as a floor, keeping the stricter of the two. Removing it,
 or moving it towards `urgent`, is a loosening and goes through
 [approval](#approval) like any other.
 
-A finding with no stored priority (stored priorities are off,
-`PRIORITY_STORAGE_ENABLED=false`, or not computed yet) counts by severity
-only. A stored priority is recomputed when its inputs change (EPSS, KEV, the
+A threshold that cannot be judged never passes silently. While an open finding
+below `block_severity`, not released by an exception, has no stored priority
+and nothing else blocks:
+
+- with stored priorities on (`PRIORITY_STORAGE_ENABLED=true`), the gate is
+  `processing` with reason `priority_pending`. Priorities are computed when
+  findings are saved or by the recompute task, and the wait ends then.
+- with them off, nothing will compute the priority: the gate is `no_run` with
+  reason `priority_unavailable` and follows the policy's `missing_run_mode`.
+  Turn stored priorities on before setting a threshold.
+
+`priority_unjudged_count` in the [gate result](gate-result-checks.md) says how
+many findings that is. A stored priority is recomputed when its inputs change (EPSS, KEV, the
 services a project serves), so with a threshold set the
 [gate result](gate-result-checks.md) for the same commit can change between
 two calls. A stored [gate verdict](gate-verdicts-api.md#reevaluation) is judged
@@ -93,6 +103,17 @@ again when a priority moves to another tier.
 Findings of [excluded](../user-guide/components-and-licenses.md#excluded-scope)
 components do not count by priority either. The policy screen has no control
 for this field yet; saving another field there keeps the stored value.
+
+While the setting is off a stored value is kept, never dropped unseen, for the
+policy screen and API clients alike:
+
+- `DELETE` of a row that holds one clears the other fields and keeps the row
+  with that value; the answer returns the row. With the setting on, `DELETE`
+  removes the row, and losing the threshold is a loosening like any other.
+- A change request made meanwhile carries the value in `payload.values` (and
+  `payload.previous`), so that approving the request does not clear it.
+- Moving a group counts a threshold it loses as a loosening, since the value
+  is in force again once the setting is on.
 
 ## Writing {#write}
 
@@ -104,7 +125,8 @@ Content-Type: application/json
 ```
 
 A field you leave out is stored as null, so the group stops deciding it and
-inherits it again. `DELETE` removes the row; an optional body carries a
+inherits it again. `DELETE` removes the row (one that holds a
+[priority threshold](#block-priority) the setting hides keeps it); an optional body carries a
 `justification`.
 
 Group rows are written by administrators of that group, or of a group above

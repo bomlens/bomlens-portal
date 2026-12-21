@@ -1,0 +1,472 @@
+{
+ "CheckPolicyRowOut": {
+  "properties": {
+   "block_severity": {
+    "anyOf": [
+     {
+      "enum": [
+       "critical",
+       "high",
+       "medium",
+       "low",
+       "info"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Block Severity"
+   },
+   "check_type": {
+    "enum": [
+     "secret_detection",
+     "sast",
+     "sca",
+     "container",
+     "iac",
+     "dast"
+    ],
+    "title": "Check Type",
+    "type": "string"
+   },
+   "created_at": {
+    "format": "date-time",
+    "title": "Created At",
+    "type": "string"
+   },
+   "created_by_user_id": {
+    "anyOf": [
+     {
+      "format": "uuid",
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Created By User Id"
+   },
+   "enforcement_mode": {
+    "anyOf": [
+     {
+      "enum": [
+       "observe",
+       "warn",
+       "block"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Enforcement Mode"
+   },
+   "group_id": {
+    "anyOf": [
+     {
+      "format": "uuid",
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "Null for the organization row.",
+    "title": "Group Id"
+   },
+   "id": {
+    "format": "uuid",
+    "title": "Id",
+    "type": "string"
+   },
+   "missing_run_mode": {
+    "anyOf": [
+     {
+      "enum": [
+       "pending",
+       "failed"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Missing Run Mode"
+   },
+   "organization_id": {
+    "format": "uuid",
+    "title": "Organization Id",
+    "type": "string"
+   },
+   "updated_at": {
+    "format": "date-time",
+    "title": "Updated At",
+    "type": "string"
+   }
+  },
+  "required": [
+   "id",
+   "organization_id",
+   "group_id",
+   "check_type",
+   "block_severity",
+   "enforcement_mode",
+   "missing_run_mode",
+   "created_by_user_id",
+   "created_at",
+   "updated_at"
+  ],
+  "title": "CheckPolicyRowOut",
+  "type": "object"
+ },
+ "CheckPolicyWriteIn": {
+  "additionalProperties": false,
+  "description": "The row a scope writes for one gate. An omitted field is stored as\nnull: the scope stops deciding it and inherits it again.",
+  "properties": {
+   "block_severity": {
+    "anyOf": [
+     {
+      "enum": [
+       "critical",
+       "high",
+       "medium",
+       "low",
+       "info"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Block Severity"
+   },
+   "enforcement_mode": {
+    "anyOf": [
+     {
+      "enum": [
+       "observe",
+       "warn",
+       "block"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Enforcement Mode"
+   },
+   "justification": {
+    "anyOf": [
+     {
+      "maxLength": 2000,
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "Why, recorded on the change request when the write opens one.",
+    "title": "Justification"
+   },
+   "missing_run_mode": {
+    "anyOf": [
+     {
+      "enum": [
+       "pending",
+       "failed"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Missing Run Mode"
+   }
+  },
+  "title": "CheckPolicyWriteIn",
+  "type": "object"
+ },
+ "EffectiveCheckPolicyOut": {
+  "properties": {
+   "block_severity": {
+    "enum": [
+     "critical",
+     "high",
+     "medium",
+     "low",
+     "info"
+    ],
+    "title": "Block Severity",
+    "type": "string"
+   },
+   "check_type": {
+    "enum": [
+     "secret_detection",
+     "sast",
+     "sca",
+     "container",
+     "iac",
+     "dast"
+    ],
+    "title": "Check Type",
+    "type": "string"
+   },
+   "commit_status_enforcement_mode": {
+    "enum": [
+     "observe",
+     "warn",
+     "block"
+    ],
+    "title": "Commit Status Enforcement Mode",
+    "type": "string"
+   },
+   "commit_status_observe_reason": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Commit Status Observe Reason"
+   },
+   "enforcement_mode": {
+    "enum": [
+     "observe",
+     "warn",
+     "block"
+    ],
+    "title": "Enforcement Mode",
+    "type": "string"
+   },
+   "missing_run_mode": {
+    "enum": [
+     "pending",
+     "failed"
+    ],
+    "title": "Missing Run Mode",
+    "type": "string"
+   },
+   "sources": {
+    "additionalProperties": {
+     "$ref": "#/components/schemas/CheckFieldSourceOut"
+    },
+    "title": "Sources",
+    "type": "object"
+   }
+  },
+  "required": [
+   "check_type",
+   "block_severity",
+   "enforcement_mode",
+   "missing_run_mode",
+   "commit_status_enforcement_mode",
+   "commit_status_observe_reason",
+   "sources"
+  ],
+  "title": "EffectiveCheckPolicyOut",
+  "type": "object"
+ },
+ "GateCheck": {
+  "description": "One gate's result for the commit or scan asked about.",
+  "properties": {
+   "blocking_count": {
+    "description": "`counts` at or above the policy's `block_severity`.",
+    "minimum": 0.0,
+    "title": "Blocking Count",
+    "type": "integer"
+   },
+   "check_type": {
+    "title": "Check Type",
+    "type": "string"
+   },
+   "commit_sha": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Commit Sha"
+   },
+   "counts": {
+    "$ref": "#/components/schemas/GateCheckCounts",
+    "description": "Open findings left after closed and excepted ones."
+   },
+   "decides_overall": {
+    "description": "Whether this gate's verdict counts towards `overall` (`enforcement_mode` is `block`).",
+    "title": "Decides Overall",
+    "type": "boolean"
+   },
+   "excepted_count": {
+    "minimum": 0.0,
+    "title": "Excepted Count",
+    "type": "integer"
+   },
+   "excepted_counts": {
+    "$ref": "#/components/schemas/GateCheckCounts",
+    "description": "Open findings an exception released."
+   },
+   "excluded_component_count": {
+    "anyOf": [
+     {
+      "minimum": 1.0,
+      "type": "integer"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "SCA: components with a finding or forbidden license that would have counted, left out because the BomLens engine marked them `scope: excluded`. Absent when there is none.",
+    "title": "Excluded Component Count"
+   },
+   "policy": {
+    "$ref": "#/components/schemas/GateCheckPolicy"
+   },
+   "reason_codes": {
+    "description": "Why the state is what it is, as codes: `commit_unknown`, `runs_failed`, `evidence_truncated`, and for SCA the legacy blockers other than the severity count (`forbidden_license`, `epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and `scope_excluded` (see `excluded_component_count`).",
+    "items": {
+     "type": "string"
+    },
+    "title": "Reason Codes",
+    "type": "array"
+   },
+   "run_ids": {
+    "description": "The SARIF upload runs an upload gate counted; empty for SCA.",
+    "items": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "title": "Run Ids",
+    "type": "array"
+   },
+   "scan_id": {
+    "anyOf": [
+     {
+      "format": "uuid",
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "The portal scan the SCA gate read; `null` for upload gates.",
+    "title": "Scan Id"
+   },
+   "sha_source": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "How the commit was established: the scan's own record for SCA, `caller` for upload gates (the commit the CI reported).",
+    "title": "Sha Source"
+   },
+   "state": {
+    "enum": [
+     "pass",
+     "violation",
+     "no_run",
+     "processing",
+     "not_applicable",
+     "baseline_sha_mismatch"
+    ],
+    "title": "State",
+    "type": "string"
+   },
+   "verdict": {
+    "description": "What the state means for a gate that blocks. `no_run` follows the policy's `missing_run_mode`.",
+    "enum": [
+     "pass",
+     "fail",
+     "pending"
+    ],
+    "title": "Verdict",
+    "type": "string"
+   }
+  },
+  "required": [
+   "check_type",
+   "state",
+   "verdict",
+   "decides_overall",
+   "counts",
+   "excepted_counts",
+   "excepted_count",
+   "blocking_count",
+   "policy",
+   "run_ids",
+   "reason_codes"
+  ],
+  "title": "GateCheck",
+  "type": "object"
+ },
+ "GateCheckPolicy": {
+  "description": "The gate's effective policy and where each value came from.",
+  "properties": {
+   "block_severity": {
+    "title": "Block Severity",
+    "type": "string"
+   },
+   "commit_status_enforcement_mode": {
+    "description": "What a posted commit status would enforce: `enforcement_mode`, or `observe` for a gate capped by `commit_status_observe_reason`.",
+    "title": "Commit Status Enforcement Mode",
+    "type": "string"
+   },
+   "commit_status_observe_reason": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "title": "Commit Status Observe Reason"
+   },
+   "enforcement_mode": {
+    "enum": [
+     "observe",
+     "warn",
+     "block"
+    ],
+    "title": "Enforcement Mode",
+    "type": "string"
+   },
+   "missing_run_mode": {
+    "title": "Missing Run Mode",
+    "type": "string"
+   },
+   "sources": {
+    "additionalProperties": {
+     "$ref": "#/components/schemas/GateCheckPolicySource"
+    },
+    "description": "Per field (`block_severity`, `enforcement_mode`, `missing_run_mode`).",
+    "title": "Sources",
+    "type": "object"
+   }
+  },
+  "required": [
+   "block_severity",
+   "enforcement_mode",
+   "missing_run_mode",
+   "commit_status_enforcement_mode",
+   "sources"
+  ],
+  "title": "GateCheckPolicy",
+  "type": "object"
+ }
+}

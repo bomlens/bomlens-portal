@@ -6,20 +6,27 @@ What is pinned here:
 
 * Evaluation: with ``BLOCK_PRIORITY_ENABLED`` on and a ``block_priority``
   resolved, a finding counts when its stored tier is at or above it, besides
-  ``block_severity``; a finding blocked by both counts once; a finding with
-  no stored priority counts by severity only; an exception releases it; a
-  truncated run is missing evidence once anything was cut. SCA and an upload
-  gate both.
+  ``block_severity``; a finding blocked by both counts once; an exception
+  releases it; a truncated run is missing evidence once anything was cut.
+  SCA and an upload gate both.
+* Fail closed: while a finding below ``block_severity`` has no priority the
+  gate waits (``priority_pending``), or follows ``missing_run_mode`` with
+  stored priorities off (``priority_unavailable``); the wait ends with the
+  recompute, which the safety net asks for again.
 * Switch off (golden): the same rows and policy give the answer they gave
   before the column existed, whatever the column holds.
 * The verdict: a recompute that moves a tier asks for a re-evaluation, the
   new head names the findings its priority counts, and the list behind the
   counts holds them. With the switch off no statement reads the tier and the
-  record and the posted text are unchanged.
+  record and the posted text are unchanged. Moved priorities post nothing
+  while the status and ``overall`` stay, and one status per commit when they
+  change.
 * Writes: the API refuses the field while off (422, even as null) and keeps
   the stored value through a write; while on it writes it, a tighter value
   applies at once, and clearing it or moving it towards ``urgent`` is a
-  loosening that waits for approval. The answers carry it only while on.
+  loosening that waits for approval. The answers carry it only while on. A
+  delete while off keeps a row that holds a value; while on it removes it,
+  as a loosening.
 
 The pure rules are in ``tests/unit/test_block_priority_config.py``; the
 migration in ``tests/integration/test_block_priority_migration.py``.
@@ -28,22 +35,26 @@ migration in ``tests/integration/test_block_priority_migration.py``.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from functools import partial
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import event, func, select, update
+from sqlalchemy import and_, event, func, select, update
 from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from core.security import create_access_token
-from models import GateVerdict, SecurityCheckPolicy, SecurityFinding, User
+from models import FindingException, GateVerdict, SecurityCheckPolicy, SecurityFinding, User
 from services import finding_priority_store as store
 from services import gate_verdict_triggers
 from services.gate_checks import CheckResult, evaluate_checks, top_violations
 from services.gate_verdict_posting import submit_verdict
+from services.gate_verdict_reevaluation import Seams, reevaluate_projects, run_repost_sweep
 from tests._check_policies import PolicyWorld, put_row, seed_policy_world, set_mode
 from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
 from tests.integration.test_finding_priority_store import _cve, _kev
@@ -62,7 +73,7 @@ from tests.integration.test_gate_checks import (  # fixtures: _env, _migrate_onc
     record_exception,
     upload,
 )
-from tests.integration.test_gate_verdict_endpoint import engine_of
+from tests.integration.test_gate_verdict_endpoint import Host, engine_of, resolver_for, scan_of
 from tests.integration.test_gate_verdict_reevaluation import SHA as VERDICT_SHA
 from tests.integration.test_gate_verdict_reevaluation import (
     _no_connection,
@@ -70,12 +81,15 @@ from tests.integration.test_gate_verdict_reevaluation import (
     approve,
     critical_scan_and_finding,
     head_of,
+    heads,
+    only_mine,
     requested_exception,
 )
 
 pytestmark = pytest.mark.integration
 
 SWITCH = "BLOCK_PRIORITY_ENABLED"
+STORAGE = "PRIORITY_STORAGE_ENABLED"
 
 
 @pytest.fixture
@@ -86,6 +100,10 @@ def world(sync_session: Session) -> Iterator[World]:
 
 @pytest.fixture
 def switch(monkeypatch: pytest.MonkeyPatch) -> Any:
+    # Stored priorities are on unless a test turns them off: a threshold
+    # cannot be judged without them.
+    monkeypatch.setenv(STORAGE, "true")
+
     def set_(on: bool) -> None:
         monkeypatch.setenv(SWITCH, "true" if on else "false")
 
@@ -122,6 +140,16 @@ def recomputed(project_id: uuid.UUID) -> None:
         session.commit()
 
 
+@contextmanager
+def nothing_computed(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Findings saved in here have no priority yet. A save computes them itself
+    when it can; one whose link was deferred, or whose pair was busy or
+    failed, leaves them to the recompute task, which is this state."""
+    with monkeypatch.context() as patched:
+        patched.setenv(STORAGE, "false")
+        yield
+
+
 async def submitted(db_factory: Any, project_id: uuid.UUID, scan_id: uuid.UUID) -> GateVerdict:
     """A CI write with no code host connection."""
     result = await submit_verdict(
@@ -143,10 +171,16 @@ def outcome(check: CheckResult) -> tuple[Any, ...]:
         check.excepted_counts,
         check.blocking_count,
         check.priority_blocking_count,
+        check.priority_unjudged_count,
         check.reason,
         check.blocked_by,
         check.evidence_truncated,
     )
+
+
+def _without_threshold(check: CheckResult) -> Any:
+    sources = {k: v for k, v in check.policy.sources.items() if k != "block_priority"}
+    return dataclasses.replace(check.policy, block_priority=None, sources=sources)
 
 
 # ---------------------------------------------------------------------------
@@ -178,14 +212,71 @@ async def test_an_upload_finding_blocks_by_priority_below_the_severity(
     assert on.counts == off.counts and on.counts.high == 3
 
 
-async def test_without_a_stored_priority_the_gate_counts_by_severity(
+def judged(check: CheckResult) -> tuple[Any, ...]:
+    return (check.state, check.verdict, check.reason, check.priority_unjudged_count)
+
+
+async def test_a_finding_without_a_priority_keeps_the_gate_waiting(
     world, db_factory, switch
 ) -> None:
     upload(world, SEMGREP)
-    policy(world, "sast", block_priority="low", enforcement_mode="block")
+    highs = counted_sast(world)
+    for finding in highs:
+        stored_tier(world, finding.id, None)
+    policy(world, "sast", block_priority="urgent", enforcement_mode="block")
+    switch(True)
+
+    async def sast() -> CheckResult:
+        return (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+
+    assert judged(await sast()) == ("processing", "pending", "priority_pending", 3)
+    # One is enough; a stored one below the threshold is judged.
+    stored_tier(world, highs[0].id, "high")
+    stored_tier(world, highs[1].id, "high")
+    assert judged(await sast()) == ("processing", "pending", "priority_pending", 1)
+    # A violation found wins, and still says what is missing.
+    stored_tier(world, highs[0].id, "urgent")
+    assert judged(await sast()) == ("violation", "fail", None, 1)
+    stored_tier(world, highs[0].id, "high")
+    # A released finding needs no priority.
+    fid = highs[2].id
+    released = exception(
+        world, days=10, check_type="sast", scope_kind="finding", security_finding_id=fid
+    )
+    record_exception(world, fid, released)
+    assert judged(await sast()) == ("pass", "pass", None, 0)
+
+
+async def test_findings_the_severity_decides_need_no_priority(world, db_factory, switch) -> None:
+    upload(world, SEMGREP)
+    for finding in counted_sast(world):
+        stored_tier(world, finding.id, None)
+    policy(world, "sast", block_severity="low", block_priority="urgent", enforcement_mode="block")
     switch(True)
     result = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
-    assert (result.state, result.blocking_count, result.priority_blocking_count) == ("pass", 0, 0)
+    assert judged(result) == ("violation", "fail", None, 0)
+
+
+@pytest.mark.parametrize(("mode", "verdict"), [("failed", "fail"), ("pending", "pending")])
+async def test_with_stored_priorities_off_the_threshold_is_missing_evidence(
+    world, db_factory, switch, monkeypatch, mode, verdict
+) -> None:
+    """Nothing will compute them, so the gate follows its policy for missing
+    evidence, whatever old tiers say below the threshold."""
+    upload(world, SEMGREP)
+    highs = counted_sast(world)
+    stored_tier(world, highs[0].id, "low")
+    for finding in highs[1:]:
+        stored_tier(world, finding.id, None)
+    policy(world, "sast", block_priority="high", enforcement_mode="block", missing_run_mode=mode)
+    switch(True)
+    monkeypatch.setenv(STORAGE, "false")
+    result = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert judged(result) == ("no_run", verdict, "priority_unavailable", 3)
+    # An old tier at the threshold still blocks.
+    stored_tier(world, highs[0].id, "urgent")
+    result = (await checks(db_factory, world.project.id, commit_sha=SHA)).check("sast")
+    assert (result.state, result.priority_blocking_count) == ("violation", 1)
 
 
 async def test_both_thresholds_block_and_a_finding_counts_once(world, db_factory, switch) -> None:
@@ -266,6 +357,30 @@ async def test_an_sca_finding_blocks_by_its_identity_priority(world, db_factory,
     assert result.gate_result.critical_cve_count == baseline.gate_result.critical_cve_count
 
 
+async def test_an_sca_finding_without_an_identity_or_a_priority_waits(
+    world, db_factory, switch, monkeypatch
+) -> None:
+    """The link of a scan's findings can be deferred; until it ran there is no
+    row to read a priority from, which is no reason to pass."""
+    scan_id, critical = critical_scan_and_finding(world)
+    approve(world, requested_exception(world, critical), critical)
+    recomputed(world.project.id)
+    policy(world, "sca", block_priority="urgent")
+    switch(True)
+
+    async def sca() -> CheckResult:
+        async with db_factory() as session:
+            return (await evaluate_checks(session, world.project.id, scan_id=scan_id)).check("sca")
+
+    assert judged(await sca()) == ("pass", "pass", None, 0)
+    rows = world.rows(scan_id)
+    linked = next(vid for key, vid in rows.items() if key[0] != world.cve("CVE-2021-44906"))
+    world.set_snapshot(linked, security_finding_id=None)
+    assert judged(await sca()) == ("processing", "pending", "priority_pending", 1)
+    monkeypatch.setenv(STORAGE, "false")
+    assert (await sca()).reason == "priority_unavailable"
+
+
 async def test_switch_off_answers_as_before_whatever_the_column_holds(
     world, db_factory, switch
 ) -> None:
@@ -283,7 +398,12 @@ async def test_switch_off_answers_as_before_whatever_the_column_holds(
         policy(world, check_type, block_priority="low")
     after = await checks(db_factory, world.project.id, commit_sha=SHA)
     assert [outcome(c) for c in after.checks] == [outcome(c) for c in before.checks]
-    assert [dataclasses.replace(c.policy, block_priority=None) for c in after.checks] != []
+    # The policy differs in the threshold and where it came from, no more.
+    assert {c.policy.block_priority for c in before.checks} == {None}
+    assert {c.policy.block_priority for c in after.checks} == {"low"}
+    assert [_without_threshold(c) for c in after.checks] == [
+        _without_threshold(c) for c in before.checks
+    ]
     assert all(c.priority_blocking_count == 0 for c in after.checks)
 
 
@@ -292,11 +412,14 @@ async def test_switch_off_answers_as_before_whatever_the_column_holds(
 # ---------------------------------------------------------------------------
 
 
-async def test_the_list_names_the_findings_the_priority_counts(world, db_factory, switch) -> None:
+async def test_the_list_names_the_findings_the_priority_counts(
+    world, db_factory, switch, monkeypatch
+) -> None:
     upload(world, SEMGREP)
     highs = counted_sast(world)
     stored_tier(world, highs[0].id, "urgent")
-    scan_id, identities = _sca_world(world)
+    with nothing_computed(monkeypatch):
+        scan_id, identities = _sca_world(world)
     critical_key = next(
         k for k in keys_of(world.rows(scan_id), MINIMIST) if k[0] == world.cve("CVE-2021-44906")
     )
@@ -343,7 +466,6 @@ async def test_a_moved_tier_asks_for_and_changes_the_verdict(
     """The real recompute: a KEV entry lifts a finding below the block
     severity, the commit asks for a re-evaluation, and the new head blocks
     by priority and says so."""
-    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     switch(True)
     calls: list[dict[str, Any]] = []
     monkeypatch.setattr(gate_verdict_triggers, "_send", calls.append)
@@ -390,11 +512,179 @@ async def test_a_moved_tier_asks_for_and_changes_the_verdict(
     assert _sca_record(head)["policy"]["block_priority"] == "urgent"
 
 
+def _listed_in_kev(world: World, critical: uuid.UUID) -> uuid.UUID:
+    """A finding other than the critical one, now naming a CVE of the KEV list."""
+    finding_id = (
+        world.s.execute(
+            select(SecurityFinding.id)
+            .where(SecurityFinding.project_id == world.project.id, SecurityFinding.id != critical)
+            .order_by(SecurityFinding.id)
+        )
+        .scalars()
+        .first()
+    )
+    assert finding_id is not None
+    cve = _cve()
+    world.set_finding(finding_id, vulnerability_ref=cve)
+    _kev(cve)
+    return finding_id
+
+
+async def test_a_first_scan_with_a_kev_finding_waits_and_then_blocks(
+    world, db_factory, switch, verdicts_on, monkeypatch
+) -> None:
+    """The commit's status before the recompute task ran is ``pending``, never
+    ``success``; the recompute ends the wait by itself."""
+    switch(True)
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(gate_verdict_triggers, "_send", calls.append)
+    with nothing_computed(monkeypatch):
+        scan_id, critical = critical_scan_and_finding(world)
+    approve(world, requested_exception(world, critical), critical)
+    _listed_in_kev(world, critical)
+    policy(world, "sca", block_priority="urgent")
+    first = await submitted(db_factory, world.project.id, scan_id)
+    record = _sca_record(first)
+    assert (first.target_state, first.overall, record["state"]) == (
+        "pending",
+        "pending",
+        "processing",
+    )
+    assert record["reason_codes"] == ["priority_pending"]
+    assert record["priority_unjudged_count"] > 0
+    assert "waiting for a priority" in (first.delivery_description or "")
+
+    calls.clear()
+    recomputed(world.project.id)
+    assert calls == [{"project_ids": [str(world.project.id)], "cause": "priority_recomputed"}]
+    await _unconnected_reevaluation(engine_of(db_factory), world, first.status_name)
+    head = head_of(world.project.id)
+    assert (head.target_state, head.overall) == ("failure", "fail")
+    assert _sca_record(head)["priority_unjudged_count"] == 0
+
+
+async def test_the_safety_net_asks_again_for_a_priority_that_never_came(
+    world, db_factory, switch, verdicts_on, monkeypatch
+) -> None:
+    import tasks.finding_priority as recompute_task
+
+    switch(True)
+    with nothing_computed(monkeypatch):
+        scan_id, critical = critical_scan_and_finding(world)
+    approve(world, requested_exception(world, critical), critical)
+    policy(world, "sca", block_priority="urgent")
+    first = await submitted(db_factory, world.project.id, scan_id)
+    assert first.target_state == "pending"
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(recompute_task, "enqueue_recompute", lambda **kw: asked.append(kw))
+    only_mine(world)
+    seams = Seams(resolver=_no_connection)
+    engine = engine_of(db_factory)
+    await run_repost_sweep(engine, seams=seams)
+    assert asked == [
+        {
+            "project_ids": [str(world.project.id)],
+            "check_types": ["sca"],
+            "naming_a_vulnerability": False,
+            "cause": "gate_priority_pending",
+        }
+    ]
+    assert head_of(world.project.id).id == first.id, "still pending: nothing new is stored"
+
+    recomputed(world.project.id)
+    asked.clear()
+    await run_repost_sweep(engine, seams=seams)
+    assert head_of(world.project.id).target_state == "success"
+    assert asked == []
+
+
+async def test_moved_tiers_post_only_when_the_status_changes(
+    world, db_factory, switch, verdicts_on
+) -> None:
+    """Four commits judged on the same findings. A tier that moves under a
+    status that stays posts nothing on any of them, whatever the cause named;
+    one that changes the status posts once per commit."""
+    switch(True)
+    engine = engine_of(db_factory)
+    host = Host()
+    shas = [hashlib.sha1(f"head {n}".encode()).hexdigest() for n in range(4)]
+    identities: dict[Any, uuid.UUID] = {}
+    for sha in shas:
+        identities = world.link(world.persist(scan_of(world, sha)))
+    world.cut_over()
+    critical = next(f for key, f in identities.items() if key[0] == world.cve("CVE-2021-44906"))
+    others = [f for f in identities.values() if f != critical]
+    assert len(others) >= 2
+    for finding_id in identities.values():
+        stored_tier(world, finding_id, "low")
+    policy(world, "sca", block_priority="urgent")
+    project_id = world.project.id
+    for sha in shas:
+        await submit_verdict(
+            engine,
+            project_id=project_id,
+            commit_sha=sha,
+            pipeline_id=77,
+            resolver=resolver_for(),
+            adapter_factory=host.factory,
+        )
+    seams = Seams(resolver=resolver_for(), adapter_factory=host.factory)
+
+    async def posts_after(cause: str) -> list[str]:
+        host.posts.clear()
+        await reevaluate_projects(engine, [project_id], seams=seams, cause=cause)
+        return [p["state"] for p in host.posts]
+
+    first = {v.commit_sha: v for v in heads(project_id)}
+    assert {v.target_state for v in first.values()} == {"failure"} and len(first) == 4
+
+    # Blocked by the critical finding before and after.
+    stored_tier(world, others[0], "urgent")
+    assert await posts_after("priority_recomputed") == []
+    now = {v.commit_sha: v for v in heads(project_id)}
+    for sha in shas:
+        # A new head for the page, which takes over the post and its window.
+        assert now[sha].id != first[sha].id
+        assert now[sha].delivery_state == first[sha].delivery_state == "posted"
+        assert now[sha].delivery_posted_at == first[sha].delivery_posted_at
+        assert now[sha].window_start == first[sha].created_at
+        assert _sca_record(now[sha])["priority_blocking_count"] == 1
+        assert _sca_record(now[sha])["blocking_count"] == 2
+        assert now[sha].delivery_description == first[sha].delivery_description, "as posted"
+    # Nothing left to do for a merged trigger or the safety net either.
+    assert await posts_after("finding_exceptions_write,priority_recomputed") == []
+    again = {v.commit_sha: v for v in heads(project_id)}
+    assert {k: v.id for k, v in again.items()} == {k: v.id for k, v in now.items()}
+    assert all(v.evaluated_at is not None for v in again.values())
+
+    # An exception is another change: the status stays, its text is posted.
+    first_exception = requested_exception(world, critical)
+    approve(world, first_exception, critical)
+    assert await posts_after("finding_exceptions_write") == ["failed"] * 4
+    # Now only the priority blocks; when it drops the commits pass.
+    stored_tier(world, others[0], "low")
+    assert await posts_after("priority_recomputed") == ["success"] * 4
+    stored_tier(world, others[1], "medium")
+    assert await posts_after("priority_recomputed") == []
+    # Another exception for the same finding changes no count, but the verdict
+    # names the exceptions it rests on: a new one is written.
+    world.s.execute(
+        update(FindingException)
+        .where(FindingException.id == first_exception)
+        .values(status="revoked", revoke_reason="Replaced", closed_at=func.now())
+    )
+    world.s.commit()
+    replaced = requested_exception(world, critical)
+    approve(world, replaced, critical)
+    assert await posts_after("finding_exceptions_write") == ["success"] * 4
+    latest = {v.commit_sha: v for v in heads(project_id)}
+    assert {tuple(v.exception_ids) for v in latest.values()} == {(replaced,)}
+
+
 @pytest.mark.parametrize("missing", ["switch", "verdicts", "threshold"])
 async def test_a_moved_tier_asks_for_nothing_it_cannot_change(
     world, switch, verdicts_on, monkeypatch, missing
 ) -> None:
-    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     switch(missing != "switch")
     if missing == "verdicts":
         monkeypatch.setenv("GATE_VERDICTS_ENABLED", "false")
@@ -503,17 +793,46 @@ async def _world(client: AsyncClient, mode: str = "loosening_only") -> PolicyWor
         return world
 
 
-async def _stored(client: AsyncClient, group_id: uuid.UUID) -> str | None:
+#: What :func:`_row` answers when the scope has no row, which a row with no
+#: threshold is not.
+NO_ROW = "no row"
+
+
+async def _row(
+    client: AsyncClient, group_id: uuid.UUID | None, organization_id: uuid.UUID | None = None
+) -> Any:
+    """The row's four policy columns, or :data:`NO_ROW`. For the organization
+    row pass its id and no group."""
+    P = SecurityCheckPolicy
+    scope = (
+        P.group_id == group_id
+        if group_id is not None
+        else and_(P.group_id.is_(None), P.organization_id == organization_id)
+    )
     async with _factory(client)() as session:
-        value: str | None = (
+        row = (
             await session.execute(
-                select(SecurityCheckPolicy.block_priority).where(
-                    SecurityCheckPolicy.group_id == group_id,
-                    SecurityCheckPolicy.check_type == "sast",
-                )
+                select(
+                    P.block_severity, P.enforcement_mode, P.missing_run_mode, P.block_priority
+                ).where(scope, P.check_type == "sast")
             )
-        ).scalar_one_or_none()
-        return value
+        ).one_or_none()
+        return dict(row._mapping) if row is not None else NO_ROW
+
+
+def only(**values: str) -> dict[str, str | None]:
+    """A row that decides ``values`` and nothing else."""
+    empty = dict.fromkeys(
+        ("block_severity", "enforcement_mode", "missing_run_mode", "block_priority")
+    )
+    return {**empty, **values}
+
+
+async def _stored(client: AsyncClient, group_id: uuid.UUID) -> str | None:
+    row = await _row(client, group_id)
+    assert row != NO_ROW
+    value: str | None = row["block_priority"]
+    return value
 
 
 def _path(group: Any) -> str:
@@ -530,7 +849,7 @@ async def test_the_write_refuses_the_field_while_off(client, switch) -> None:
             headers=_bearer(pw.child_admin),
         )
         assert response.status_code == 422, response.text
-    assert await _stored(client, pw.child.id) is None
+    assert await _row(client, pw.child.id) == NO_ROW
 
 
 async def test_a_write_while_off_keeps_the_stored_value(client, switch) -> None:
@@ -606,4 +925,212 @@ async def test_an_approved_clear_applies(client, switch) -> None:
         headers=_bearer(pw.child_admin2),
     )
     assert decided.status_code == 200, decided.text
-    assert await _stored(client, pw.child.id) is None
+    # The row stays, with the threshold cleared.
+    assert await _row(client, pw.child.id) == only()
+
+
+# ---------------------------------------------------------------------------
+# Deleting a row
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["off", "loosening_only"])
+@pytest.mark.parametrize("scope", ["group", "organization"])
+async def test_a_delete_while_off_keeps_the_value_it_cannot_show(
+    client, switch, mode, scope
+) -> None:
+    """What the screen sends when the last visible field goes back to inherit,
+    and any API client: the visible fields are cleared, the row and its
+    threshold stay, and the answer returns the row. No approval is asked for,
+    since nothing got weaker."""
+    pw = await _world(client, mode)
+    group_id = pw.child.id if scope == "group" else None
+    async with _factory(client)() as session:
+        await put_row(
+            session,
+            pw.org.id,
+            group_id,
+            "sast",
+            block_priority="high",
+            # What the gate resolves to anyway, so clearing it loosens nothing.
+            **({"missing_run_mode": "pending"} if scope == "group" else {}),
+        )
+    path = _path(pw.child) if scope == "group" else _org_path(pw)
+    caller = pw.child_admin if scope == "group" else pw.super_admin
+    if scope == "group":
+        async with _factory(client)() as session:
+            await put_row(session, pw.org.id, None, "sast", missing_run_mode="failed")
+    switch(False)
+    response = await client.delete(path, headers=_bearer(caller))
+    if mode == "loosening_only" and scope == "group":
+        # The group's own visible value goes: a loosening behind the floor.
+        assert response.status_code == 202, response.text
+        assert {i["field"] for i in response.json()["loosened"]} == {"missing_run_mode"}
+        request = f"/v1/change-requests/{response.json()['change_request_id']}/decision"
+        decided = await client.post(
+            request, json={"approve": True}, headers=_bearer(pw.child_admin2)
+        )
+        assert decided.status_code == 200, decided.text
+    else:
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["outcome"] == "applied"
+        assert body["policy"] is not None and "block_priority" not in body["policy"]
+    assert await _row(client, group_id, pw.org.id) == only(block_priority="high")
+
+
+async def test_a_delete_while_off_removes_a_row_without_a_threshold(client, switch) -> None:
+    pw = await _world(client, "off")
+    async with _factory(client)() as session:
+        await put_row(session, pw.org.id, pw.child.id, "sast", enforcement_mode="warn")
+    switch(False)
+    response = await client.delete(_path(pw.child), headers=_bearer(pw.child_admin))
+    assert response.status_code == 200, response.text
+    assert response.json()["policy"] is None
+    assert await _row(client, pw.child.id) == NO_ROW
+    again = await client.delete(_path(pw.child), headers=_bearer(pw.child_admin))
+    assert (again.status_code, again.json()["reason"]) == (404, "not_set")
+
+
+async def test_a_delete_while_on_is_a_loosening_that_removes_the_row(client, switch) -> None:
+    pw = await _world(client)
+    async with _factory(client)() as session:
+        await put_row(session, pw.org.id, pw.child.id, "sast", block_priority="high")
+    switch(True)
+    response = await client.delete(_path(pw.child), headers=_bearer(pw.child_admin))
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["classification"] == "loosening"
+    assert {i["field"] for i in body["loosened"]} == {"block_priority"}
+    assert await _stored(client, pw.child.id) == "high"
+    decided = await client.post(
+        f"/v1/change-requests/{body['change_request_id']}/decision",
+        json={"approve": True},
+        headers=_bearer(pw.child_admin2),
+    )
+    assert decided.status_code == 200, decided.text
+    assert await _row(client, pw.child.id) == NO_ROW
+
+
+async def test_a_request_made_while_off_carries_the_value_and_keeps_it(client, switch) -> None:
+    """The payload names a threshold the requester could not see; without it
+    the approval would clear the value."""
+    pw = await _world(client)
+    async with _factory(client)() as session:
+        await put_row(
+            session,
+            pw.org.id,
+            pw.child.id,
+            "sast",
+            enforcement_mode="block",
+            block_priority="high",
+        )
+    switch(False)
+    response = await client.put(
+        _path(pw.child), json={"enforcement_mode": "warn"}, headers=_bearer(pw.child_admin)
+    )
+    assert response.status_code == 202, response.text
+    request = f"/v1/change-requests/{response.json()['change_request_id']}"
+    view = await client.get(request, headers=_bearer(pw.child_admin2))
+    assert view.json()["payload"]["values"]["block_priority"] == "high"
+    decided = await client.post(
+        f"{request}/decision", json={"approve": True}, headers=_bearer(pw.child_admin2)
+    )
+    assert decided.status_code == 200, decided.text
+    assert await _row(client, pw.child.id) == only(enforcement_mode="warn", block_priority="high")
+
+
+# ---------------------------------------------------------------------------
+# The organization's floor and group moves
+# ---------------------------------------------------------------------------
+
+
+def _org_path(pw: PolicyWorld) -> str:
+    return f"/v1/check-policies/organizations/{pw.org.id}/gates/sast"
+
+
+async def _effective(client: AsyncClient, pw: PolicyWorld) -> dict[str, Any]:
+    answer = await client.get(
+        f"/v1/check-policies/projects/{pw.p_grand.id}", headers=_bearer(pw.child_admin)
+    )
+    assert answer.status_code == 200, answer.text
+    return next(p for p in answer.json()["policies"] if p["check_type"] == "sast")
+
+
+async def test_an_organization_floor_is_written_and_wins_over_a_looser_group(
+    client, switch
+) -> None:
+    pw = await _world(client)
+    switch(True)
+    refused = await client.put(
+        _org_path(pw), json={"block_priority": "high"}, headers=_bearer(pw.root_admin)
+    )
+    assert refused.status_code == 403
+    floor = await client.put(
+        _org_path(pw), json={"block_priority": "high"}, headers=_bearer(pw.super_admin)
+    )
+    assert (floor.status_code, floor.json()["classification"]) == (200, "other"), floor.text
+    assert await _row(client, None, pw.org.id) == only(block_priority="high")
+    group = await client.put(
+        _path(pw.child), json={"block_priority": "urgent"}, headers=_bearer(pw.child_admin)
+    )
+    assert group.status_code == 200, group.text
+    effective = await _effective(client, pw)
+    assert effective["block_priority"] == "high"
+    assert effective["sources"]["block_priority"]["origin"] == "organization"
+
+    # Lowering or removing the floor waits for another super admin.
+    for send in (
+        partial(client.put, _org_path(pw), json={"block_priority": "urgent"}),
+        partial(client.delete, _org_path(pw)),
+    ):
+        response = await send(headers=_bearer(pw.super_admin))
+        assert response.status_code == 202, response.text
+        loosened = response.json()["loosened"]
+        assert {i["field"] for i in loosened} == {"block_priority"}
+        assert None in {i["group_id"] for i in loosened}, "the floor itself"
+        refused = await client.post(
+            f"/v1/change-requests/{response.json()['change_request_id']}/decision",
+            json={"approve": False, "note": "Keep the floor"},
+            headers=_bearer(pw.super_admin2),
+        )
+        assert refused.status_code == 200, refused.text
+    assert await _row(client, None, pw.org.id) == only(block_priority="high")
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_group_move_counts_a_threshold_it_loses(client, switch, on) -> None:
+    """``grand`` moves out from under ``child``, whose row sets the threshold.
+    Counted with the switch off too: the value is stored and is in force once
+    the switch is on again."""
+    pw = await _world(client, "off")
+    async with _factory(client)() as session:
+        await put_row(session, pw.org.id, pw.child.id, "sast", block_priority="high")
+    switch(on)
+    url = f"/v1/admin/teams/{pw.grand.id}/reparent"
+
+    async def loosened(parent: uuid.UUID) -> list[str]:
+        answer = await client.get(
+            f"{url}-preview",
+            params={"new_parent_id": str(parent)},
+            headers=_bearer(pw.super_admin),
+        )
+        assert answer.status_code == 200, answer.text
+        ids: list[str] = answer.json()["loosened_project_ids"]
+        return ids
+
+    assert await loosened(pw.sibling.id) == [str(pw.p_grand.id)]
+    # A stricter threshold there makes the same move a tightening.
+    async with _factory(client)() as session:
+        await put_row(session, pw.org.id, pw.sibling.id, "sast", block_priority="low")
+    assert await loosened(pw.sibling.id) == []
+    moved = await client.post(
+        url, json={"new_parent_id": str(pw.sibling.id)}, headers=_bearer(pw.super_admin)
+    )
+    assert moved.status_code == 200, moved.text
+    switch(True)
+    answer = await client.get(
+        f"/v1/check-policies/projects/{pw.p_grand.id}", headers=_bearer(pw.super_admin)
+    )
+    sast = next(p for p in answer.json()["policies"] if p["check_type"] == "sast")
+    assert sast["block_priority"] == "low"

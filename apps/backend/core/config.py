@@ -3107,9 +3107,10 @@ def block_priority_enabled() -> bool:
     answer, and a write keeps the value a row already has. While it is on a
     finding counts against a gate when its severity is at or above
     ``block_severity`` or its stored priority is at or above
-    ``block_priority``; a finding with no stored priority counts by severity
-    only. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call
-    time (rule #11).
+    ``block_priority``; while a finding has no stored priority such a gate
+    stays pending, or follows its ``missing_run_mode`` when
+    ``PRIORITY_STORAGE_ENABLED`` is off, instead of passing. Only ``true`` /
+    ``1`` / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
     """
     raw = os.getenv("BLOCK_PRIORITY_ENABLED", "false").strip().lower()
     return raw in ("1", "true", "yes", "on")

@@ -133,6 +133,13 @@ class GateVerdictOut(BaseModel):
     created_at: datetime
 
 
+# A stored verdict answers the fields it was stored with, whatever the
+# switches are now: turning ``BLOCK_PRIORITY_ENABLED`` off does not take from
+# an older verdict why it blocked. The OpenAPI document therefore keeps the
+# priority fields of the two models below either way (unit 4-23; they are not
+# in ``core.openapi.SWITCHED_FIELDS``).
+
+
 class StoredGateCheckPolicy(BaseModel):
     """The policy a stored verdict was judged by. Where each value came from
     is not stored."""
@@ -142,7 +149,8 @@ class StoredGateCheckPolicy(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
         description=(
-            "The priority threshold the verdict was judged with; absent when it had none."
+            "The priority threshold the verdict was judged with; absent when it had none, "
+            "as on every verdict stored while BLOCK_PRIORITY_ENABLED was off."
         ),
     )
     enforcement_mode: Literal["observe", "warn", "block"]
@@ -172,6 +180,15 @@ class StoredGateCheck(BaseModel):
         description=(
             "The part of `blocking_count` that counts by stored priority alone; absent on "
             "a verdict stored while BLOCK_PRIORITY_ENABLED was off."
+        ),
+    )
+    priority_unjudged_count: int | None = Field(
+        default=None,
+        ge=0,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Findings below the block severity whose priority could not be read when the "
+            "verdict was judged; absent like `priority_blocking_count`."
         ),
     )
     policy: StoredGateCheckPolicy

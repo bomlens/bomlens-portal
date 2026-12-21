@@ -132,6 +132,10 @@ from models.gate_verdict import (
 )
 from services import vcs_connection_service
 from services.gate_checks import (
+    REASON_PRIORITY_PENDING,
+    REASON_PRIORITY_UNAVAILABLE,
+    REASON_RUNS_FAILED,
+    REASON_SCOPE_EXCLUDED,
     CheckResult,
     ChecksScanNotFound,
     Overall,
@@ -318,6 +322,9 @@ def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
         if check.excepted_count:
             parts.append(t["released"].format(count=check.excepted_count))
         return ", ".join(parts) if parts else t["violation"]
+    if check.reason in (REASON_PRIORITY_PENDING, REASON_PRIORITY_UNAVAILABLE):
+        # Unit 4-23: evidence is there, its priorities are not.
+        return t[check.reason].format(count=check.priority_unjudged_count)
     if check.state == "no_run":
         return t["no_run"]
     if check.state == "processing":
@@ -1108,6 +1115,64 @@ class Reevaluation:
     reason: str | None = None
     verdict_id: uuid.UUID | None = None
     delivery: Delivery | None = None
+    #: Gates of the result just computed that wait for a finding priority.
+    awaiting_priority: tuple[str, ...] = ()
+
+
+def _threshold_of(record: dict[str, Any]) -> str | None:
+    value: str | None = (record.get("policy") or {}).get("block_priority")
+    return value
+
+
+def _priority_part(record: dict[str, Any]) -> tuple[Any, ...]:
+    """What the findings' stored priorities decide in a gate's stored result:
+    the findings that count by them, those they could not judge, and the
+    excluded components, which the threshold counts too."""
+    return (
+        record.get("priority_blocking_count") or 0,
+        record.get("priority_unjudged_count") or 0,
+        record.get("excluded_component_count") or 0,
+    )
+
+
+def _without_priority(record: dict[str, Any], *, moved: bool) -> dict[str, Any]:
+    """A stored gate result without :func:`_priority_part`, and, when that
+    ``moved``, without what follows from it: the state, the verdict and the
+    reasons a violation hides."""
+    rest = dict(record)
+    by_priority, _unjudged, _excluded = _priority_part(record)
+    for name in (
+        "priority_blocking_count",
+        "priority_unjudged_count",
+        "excluded_component_count",
+    ):
+        rest.pop(name, None)
+    rest["blocking_count"] = record.get("blocking_count", 0) - by_priority
+    derived = {REASON_PRIORITY_PENDING, REASON_PRIORITY_UNAVAILABLE, REASON_SCOPE_EXCLUDED}
+    if moved:
+        rest.pop("state", None)
+        rest.pop("verdict", None)
+        derived.add(REASON_RUNS_FAILED)
+    rest["reason_codes"] = sorted(set(record.get("reason_codes") or ()) - derived)
+    return rest
+
+
+def moved_by_priority_only(
+    before: Sequence[dict[str, Any]], after: Sequence[dict[str, Any]]
+) -> bool:
+    """Whether two stored results of one commit differ in nothing but what
+    finding priorities decide, on gates with a priority threshold (unit
+    4-23). Read from the results, not from the cause of the re-evaluation:
+    triggers of one minute are merged, and the safety net has no cause.
+    False when no gate has a threshold, so without one a re-evaluation
+    compares what it always did."""
+    if len(before) != len(after) or not any(_threshold_of(r) for r in after):
+        return False
+    for old, new in zip(before, after, strict=True):
+        moved = _threshold_of(new) is not None and _priority_part(old) != _priority_part(new)
+        if _without_priority(old, moved=moved) != _without_priority(new, moved=moved):
+            return False
+    return True
 
 
 def verdict_exception_ids(checks: Sequence[CheckResult]) -> list[uuid.UUID]:
@@ -1143,12 +1208,15 @@ _DETAIL_FIELDS = (
     "counts",
     "excepted_counts",
     "blocking_count",
+    "priority_blocking_count",
+    "priority_unjudged_count",
     "reason_codes",
     "excluded_component_count",
 )
 #: The policy fields the page shows beside them.
 _DETAIL_POLICY_FIELDS = (
     "block_severity",
+    "block_priority",
     "enforcement_mode",
     "commit_status_enforcement_mode",
 )
@@ -1249,7 +1317,14 @@ async def reevaluate_head(
     ``HOST_TEXT_LANGUAGE`` alone writes
     nothing; a new head is written in the current language. When they are
     the same nothing is written or posted; only the head's ``evaluated_at``
-    is stamped (a Core UPDATE: a check ran, nothing was decided). Otherwise
+    is stamped (a Core UPDATE: a check ran, nothing was decided).
+
+    Finding priorities move often (EPSS and KEV daily), so a gate that
+    blocks by them (unit 4-23) is posted for them only when the status or
+    ``overall`` changes. When they moved and nothing else did
+    (:func:`moved_by_priority_only`) and both stay, that is ``details_only``
+    too, whatever the text would say now: the description stays the one
+    posted, and the window goes on. Otherwise
     a new head is written (created by neither a person nor a key; its audit
     row carries ``cause``) with the old head's pipeline id, and posted
     through the project's connection while the lock is held. A post that
@@ -1382,15 +1457,24 @@ async def _reevaluate_head(
         exception_ids = verdict_exception_ids(checks)
         same = plan_status(checks, head.carried, limit, described_language(head.description))
         result = _result_of(same.target_state, overall, same.description, exception_ids)
-        if result == head.result and _details_of(map(check_record, checks)) == _details_of(
-            head.checks
-        ):
+        records = [check_record(check) for check in checks]
+        awaiting = tuple(c.check_type for c in checks if c.reason == REASON_PRIORITY_PENDING)
+        # Priorities moved nothing the host has to hear of: the status,
+        # ``overall`` and the exceptions stay. The text may differ.
+        quiet = (
+            result[:2] == head.result[:2]
+            and result[3] == head.result[3]
+            and moved_by_priority_only(head.checks, records)
+        )
+        if (result == head.result or quiet) and _details_of(records) == _details_of(head.checks):
             await _stamp(session, head.id)
-            return Reevaluation("unchanged", None, head.id)
+            return Reevaluation("unchanged", None, head.id, awaiting_priority=awaiting)
 
         # The host already shows this state and text: nothing to post.
-        shown = (result[0], result[2]) == (head.result[0], head.result[2])
+        shown = quiet or (result[0], result[2]) == (head.result[0], head.result[2])
         plan = same if shown else plan_status(checks, head.carried, limit, host_text_language())
+        if quiet:
+            plan = replace(plan, description=head.description or plan.description)
         async with _busy_on_lock_timeout():
             try:
                 verdict = await record_verdict(
@@ -1420,7 +1504,7 @@ async def _reevaluate_head(
                 return Reevaluation("skipped", "status_name_moved", head.id)
         if shown:
             await carry_delivery(session, head.id, verdict)
-            if result == head.result:
+            if result == head.result or quiet:
                 # Counts or reasons only: the commit's window goes on. A new
                 # ``overall`` or exception list starts it again.
                 await carry_window(session, head.id, verdict)
@@ -1433,7 +1517,7 @@ async def _reevaluate_head(
                 target_state=plan.target_state,
                 cause=cause,
             )
-            return Reevaluation("changed", "details_only", verdict.id)
+            return Reevaluation("changed", "details_only", verdict.id, awaiting_priority=awaiting)
         delivery = await _record_and_post(
             session, verdict, target, head.pipeline_id, adapter_factory, http_client
         )
@@ -1447,7 +1531,7 @@ async def _reevaluate_head(
         reason=delivery.reason,
         cause=cause,
     )
-    return Reevaluation("changed", None, verdict.id, delivery)
+    return Reevaluation("changed", None, verdict.id, delivery, awaiting)
 
 
 async def _record_and_post(

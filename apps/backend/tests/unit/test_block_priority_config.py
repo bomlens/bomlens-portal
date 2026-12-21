@@ -13,9 +13,12 @@ truncation) are held here; the database half is
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
+from copy import deepcopy
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -422,14 +425,21 @@ def test_the_answers_carry_the_fields_while_on(switch: Any) -> None:
 
 #: Component -> the switched field.
 SWITCHED = {
-    "CheckPolicyWriteIn": "block_priority",
-    "CheckPolicyRowOut": "block_priority",
-    "EffectiveCheckPolicyOut": "block_priority",
-    "GateCheckPolicy": "block_priority",
-    "GateCheck": "priority_blocking_count",
-    "StoredGateCheckPolicy": "block_priority",
-    "StoredGateCheck": "priority_blocking_count",
+    "CheckPolicyWriteIn": ("block_priority",),
+    "CheckPolicyRowOut": ("block_priority",),
+    "EffectiveCheckPolicyOut": ("block_priority",),
+    "GateCheckPolicy": ("block_priority",),
+    "GateCheck": ("priority_blocking_count", "priority_unjudged_count"),
 }
+#: The fields a stored verdict keeps answering after the switch is off again,
+#: so the document has them either way.
+STORED = {
+    "StoredGateCheckPolicy": ("block_priority",),
+    "StoredGateCheck": ("priority_blocking_count", "priority_unjudged_count"),
+}
+#: The components of :data:`SWITCHED` in the document of the branch before
+#: this unit. A later change of one of them changes this file with it.
+BEFORE = Path(__file__).parents[1] / "fixtures" / "openapi" / "before_block_priority.json"
 
 
 def _document(monkeypatch: pytest.MonkeyPatch, on: bool) -> dict[str, Any]:
@@ -445,14 +455,38 @@ def _document(monkeypatch: pytest.MonkeyPatch, on: bool) -> dict[str, Any]:
 
 def test_the_document_has_none_of_the_fields_while_off(monkeypatch: pytest.MonkeyPatch) -> None:
     components = _document(monkeypatch, on=False)["components"]["schemas"]
-    for model, name in SWITCHED.items():
-        assert name not in components[model]["properties"], model
+    for model, names in SWITCHED.items():
+        assert not set(names) & set(components[model]["properties"]), model
+
+
+def test_while_off_the_document_is_the_one_from_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole document: what the switch changes is exactly the components
+    of :data:`SWITCHED`, those are as they were before the unit, and nothing
+    else but the stored verdicts names the threshold."""
+    # Copies: the app keeps the document it built.
+    off, on = (deepcopy(_document(monkeypatch, on=value)) for value in (False, True))
+    off_parts, on_parts = (d["components"].pop("schemas") for d in (off, on))
+    assert off == on, "paths, parameters and the rest do not depend on the switch"
+    assert set(off_parts) == set(on_parts)
+    assert {n for n in off_parts if off_parts[n] != on_parts[n]} == set(SWITCHED)
+    before = json.loads(BEFORE.read_text(encoding="utf-8"))
+    assert {n: off_parts[n] for n in SWITCHED} == before
+    named = re.compile(r"block_priority|BLOCK_PRIORITY|priority_(blocking|unjudged|pending)")
+    assert not named.search(json.dumps(off))
+    assert {n for n, part in off_parts.items() if named.search(json.dumps(part))} == set(STORED)
 
 
 def test_the_document_has_every_field_while_on(monkeypatch: pytest.MonkeyPatch) -> None:
     components = _document(monkeypatch, on=True)["components"]["schemas"]
-    for model, name in SWITCHED.items():
-        assert name in components[model]["properties"], model
+    for model, names in SWITCHED.items():
+        assert set(names) <= set(components[model]["properties"]), model
+    assert (
+        "priority_blocking_count"
+        in components["GateCheck"]["properties"]["blocking_count"]["description"]
+    )
+    assert (
+        "priority_pending" in components["GateCheck"]["properties"]["reason_codes"]["description"]
+    )
     # The cache is keyed on the switch: turning it off again drops them.
     again = _document(monkeypatch, on=False)["components"]["schemas"]
     assert "block_priority" not in again["CheckPolicyWriteIn"]["properties"]
@@ -480,7 +514,7 @@ def test_the_verdict_record_is_unchanged_while_off(switch: Any) -> None:
 
     switch(False)
     record = check_record(_check_result("high"))
-    assert "priority_blocking_count" not in record
+    assert not {"priority_blocking_count", "priority_unjudged_count"} & set(record)
     assert "block_priority" not in record["policy"]
     switch(True)
     record = check_record(_check_result("high"))
@@ -601,3 +635,180 @@ def test_a_stored_verdict_answers_the_fields_it_was_stored_with(switch: Any) -> 
     on = answer(True)
     assert (on["priority_blocking_count"], on["policy"]["block_priority"]) == (1, "high")
     assert "block_priority" not in answer(True, None)["policy"]
+
+
+@pytest.mark.parametrize("tier", ["high", None])
+def test_a_verdict_stored_while_on_answers_the_same_after_off_and_on_again(
+    switch: Any, monkeypatch: pytest.MonkeyPatch, tier: str | None
+) -> None:
+    """On, store, off, on again: a stored verdict keeps the reason it had, and
+    the document lists every field it answers whatever the switch is."""
+    from schemas.gate_verdict import StoredGateCheck
+    from services.gate_verdict_service import check_record
+
+    switch(True)
+    record = check_record(_check_result(tier))
+    answers = []
+    for on in (True, False, True):
+        components = _document(monkeypatch, on=on)["components"]["schemas"]
+        answer = StoredGateCheck.model_validate(record).model_dump(mode="json")
+        assert set(answer) <= set(components["StoredGateCheck"]["properties"])
+        assert set(answer["policy"]) <= set(components["StoredGateCheckPolicy"]["properties"])
+        for model, names in STORED.items():
+            assert set(names) <= set(components[model]["properties"]), (model, on)
+        answers.append(answer)
+    assert answers[0] == answers[1] == answers[2]
+    assert answers[0]["priority_blocking_count"] == 1
+    assert answers[0]["policy"].get("block_priority") == tier
+
+
+# ---------------------------------------------------------------------------
+# A threshold that cannot be judged
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("rows", "storage", "expected"),
+    [
+        ([("high", False, None, 2)], True, 2),
+        ([("high", False, "low", 2)], True, 0),
+        ([("high", False, "urgent", 2)], True, 0),
+        ([("high", True, None, 2)], True, 0),  # released by an exception
+        ([("critical", False, None, 2)], True, 0),  # decided by severity
+        ([("high", False, None, 1), ("low", False, None, 1)], True, 2),
+        # Stored priorities off: a tier below the threshold is as old as the
+        # switch and proves nothing; one at or above it counts.
+        ([("high", False, None, 2)], False, 2),
+        ([("high", False, "low", 2)], False, 2),
+        ([("high", False, "urgent", 2)], False, 0),
+        ([("critical", False, "low", 2)], False, 0),
+    ],
+)
+def test_what_the_threshold_cannot_judge(
+    monkeypatch: pytest.MonkeyPatch, rows: list[Any], storage: bool, expected: int
+) -> None:
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true" if storage else "false")
+    assert gc._unjudged(rows, "critical", "high") == expected
+    assert gc._unjudged(rows, "critical", None) == 0
+
+
+@pytest.mark.parametrize("storage", [True, False])
+def test_the_state_of_an_unjudged_upload_gate(
+    monkeypatch: pytest.MonkeyPatch, storage: bool
+) -> None:
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true" if storage else "false")
+    run = gc._RunRow(uuid.uuid4(), "sast", "", "completed", False, False, datetime.now(tz=UTC))
+
+    def state(blocking: int = 0, truncated: bool = False, **found: bool) -> Any:
+        evidence = gc._Evidence((run,), found.get("in_flight", False), found.get("failed", False))
+        return gc._upload_state(
+            blocking=blocking,
+            found=evidence,
+            commit_known=True,
+            truncated_blocks=truncated,
+            unjudged=1,
+        )
+
+    waits = ("processing", "priority_pending")
+    missing = ("no_run", "priority_unavailable")
+    assert state() == (waits if storage else missing)
+    assert state(blocking=1) == ("violation", None)
+    assert state(failed=True) == ("no_run", "runs_failed")
+    assert state(truncated=True) == ("no_run", "evidence_truncated")
+    assert state(in_flight=True) == (("processing", None) if storage else missing)
+
+
+@pytest.mark.parametrize(
+    ("reason", "state", "english", "korean"),
+    [
+        (
+            "priority_pending",
+            "processing",
+            "2 finding(s) waiting for a priority",
+            "우선순위 계산 대기 2건",
+        ),
+        (
+            "priority_unavailable",
+            "no_run",
+            "2 finding(s) without a priority to judge",
+            "우선순위가 없어 판정하지 못한 결과 2건",
+        ),
+    ],
+)
+def test_the_status_says_the_priority_is_what_is_missing(
+    reason: str, state: Any, english: str, korean: str
+) -> None:
+    from services.gate_verdict_posting import plan_status
+
+    check = replace(
+        _check_result("high"),
+        state=state,
+        verdict="pending",
+        reason=reason,
+        blocking_count=0,
+        priority_blocking_count=0,
+        priority_unjudged_count=2,
+    )
+    assert plan_status([check]).description == f"Waiting: sca {english}"
+    assert plan_status([check], language="ko").description == f"대기: sca {korean}"
+    assert check.reason_codes == [reason]
+
+
+# ---------------------------------------------------------------------------
+# What a re-evaluation posts when priorities moved
+# ---------------------------------------------------------------------------
+
+
+def _record(**values: Any) -> dict[str, Any]:
+    policy = {"block_severity": "critical", "block_priority": values.pop("threshold", "high")}
+    record: dict[str, Any] = {
+        "check_type": "sca",
+        "state": "violation",
+        "verdict": "fail",
+        "blocking_count": 1,
+        "priority_blocking_count": 0,
+        "priority_unjudged_count": 0,
+        "counts": {"critical": 1},
+        "scan_id": "a",
+        "reason_codes": [],
+        "policy": policy,
+    }
+    return {**record, **values}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        ({}, {"blocking_count": 3, "priority_blocking_count": 2}, True),
+        ({}, {"excluded_component_count": 1, "reason_codes": ["scope_excluded"]}, True),
+        (
+            {"blocking_count": 0, "state": "processing", "verdict": "pending"}
+            | {"priority_unjudged_count": 1, "reason_codes": ["priority_pending"]},
+            {"blocking_count": 0, "state": "pass", "verdict": "pass"},
+            True,
+        ),
+        (
+            {"state": "no_run", "blocking_count": 0, "reason_codes": ["runs_failed"]},
+            {"blocking_count": 1, "priority_blocking_count": 1},
+            True,
+        ),
+        # Something else moved, with or without the priorities.
+        ({}, {"blocking_count": 2, "counts": {"critical": 2}}, False),
+        ({}, {"blocking_count": 2, "priority_blocking_count": 1, "scan_id": "b"}, False),
+        (
+            {},
+            {"blocking_count": 2, "priority_blocking_count": 1, "reason_codes": ["kev"]},
+            False,
+        ),
+        ({}, {"state": "pass", "verdict": "pass"}, False),
+        ({"threshold": "urgent"}, {}, False),
+        ({"threshold": None}, {}, False),
+        # No threshold: the comparison of before the unit stands.
+        ({"threshold": None}, {"threshold": None}, False),
+    ],
+)
+def test_moved_by_priority_only(before: Any, after: Any, expected: bool) -> None:
+    from services.gate_verdict_posting import moved_by_priority_only
+
+    assert moved_by_priority_only([_record(**before)], [_record(**after)]) is expected
+    assert moved_by_priority_only([_record(**before)], []) is False

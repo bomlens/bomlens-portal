@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Migration 0138 (unit 4-23) on a throwaway database migrated to 0137 and
-seeded with SQL as 0137 left it.
+"""Migration 0139 (unit 4-23) on a throwaway database migrated to 0138 and
+seeded with SQL as 0138 left it.
 
 What this pins:
 
@@ -43,12 +43,12 @@ def _migrate_once() -> None:
 
 
 @pytest.fixture(scope="module")
-def at_0137() -> Iterator[tuple[sa.Engine, Upgrade]]:
+def at_0138() -> Iterator[tuple[sa.Engine, Upgrade]]:
     from core.config import database_url_sync
 
     url = make_url(database_url_sync())
     admin = sa.create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    name = f"bp_mig0138_{uuid.uuid4().hex[:10]}"
+    name = f"bp_mig0139_{uuid.uuid4().hex[:10]}"
     with admin.connect() as conn:
         conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
     target = url.set(database=name)
@@ -70,7 +70,7 @@ def at_0137() -> Iterator[tuple[sa.Engine, Upgrade]]:
 
     engine = sa.create_engine(target)
     try:
-        assert upgrade("0137").returncode == 0
+        assert upgrade("0138").returncode == 0
         yield engine, upgrade
     finally:
         engine.dispose()
@@ -80,7 +80,7 @@ def at_0137() -> Iterator[tuple[sa.Engine, Upgrade]]:
 
 
 #: An organization row and a group row with every 0121 field set, and one
-#: row that decides nothing: the shapes a 0137 database holds.
+#: row that decides nothing: the shapes a 0138 database holds.
 _SEED = """
 WITH o AS (INSERT INTO organizations (name, slug) VALUES ('O', 'o') RETURNING id),
 g AS (INSERT INTO groups (organization_id, name, slug)
@@ -102,8 +102,8 @@ _COLUMNS = (
 
 
 @pytest.fixture(scope="module")
-def upgraded(at_0137: tuple[sa.Engine, Upgrade]) -> tuple[sa.Engine, list[tuple[object, ...]]]:
-    engine, upgrade = at_0137
+def upgraded(at_0138: tuple[sa.Engine, Upgrade]) -> tuple[sa.Engine, list[tuple[object, ...]]]:
+    engine, upgrade = at_0138
     with engine.begin() as conn:
         conn.execute(sa.text(_SEED))
         before = [
@@ -113,7 +113,7 @@ def upgraded(at_0137: tuple[sa.Engine, Upgrade]) -> tuple[sa.Engine, list[tuple[
             )
         ]
     assert len(before) == 3
-    result = upgrade("0138")
+    result = upgrade("0139")
     assert result.returncode == 0, result.stderr[-2000:]
     return engine, before
 

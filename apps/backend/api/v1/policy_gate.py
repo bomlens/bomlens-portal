@@ -315,6 +315,7 @@ def _gate_check(check: CheckResult) -> GateCheck:
         excepted_count=check.excepted_count,
         blocking_count=check.blocking_count,
         priority_blocking_count=check.priority_blocking_count,
+        priority_unjudged_count=check.priority_unjudged_count,
         policy=GateCheckPolicy(
             block_severity=policy.block_severity,
             block_priority=policy.block_priority,

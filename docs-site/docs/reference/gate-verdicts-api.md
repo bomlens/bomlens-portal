@@ -335,6 +335,16 @@ a re-evaluation or repost takes one of the project's
 `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` write slots like a request: when
 none is free it waits for the next run instead of holding CI requests up.
 
+Priorities move often (EPSS and KEV are read daily), so a move alone is
+posted only when it changes the status or `overall`. When only priorities
+moved and both stay, a new verdict with the new counts is stored without a
+post: it keeps the description that was posted and the repost window of the
+verdict it replaces. A verdict that waits for a priority
+(`priority_pending`) is judged again when the priority is stored, and the
+periodic sweep asks for a computation that never came. A verdict stored while
+`BLOCK_PRIORITY_ENABLED` was on keeps its priority fields in the answer after
+the setting is turned off: they are the reason it had.
+
 A re-evaluation that stores nothing sets `evaluated_at` on the verdict, and
 `reevaluation_note` says why it was not judged again, or is null when it was:
 

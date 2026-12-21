@@ -217,7 +217,12 @@ class RowValues:
         """The row as a change request stores it. ``block_priority`` (unit
         4-23) is left out while None, so a request made without a priority
         threshold reads as it did before the column existed; applying reads
-        a missing key as None (:func:`validate_values`)."""
+        a missing key as None (:func:`validate_values`).
+
+        A value the row holds is in the payload while
+        ``BLOCK_PRIORITY_ENABLED`` is off too, on purpose: approval writes
+        the payload whole, so a request without it would clear a value that
+        neither the requester nor the approver saw."""
         values = self.as_dict()
         if values["block_priority"] is None:
             del values["block_priority"]
@@ -761,14 +766,17 @@ async def _keep_block_priority(
     organization_id: uuid.UUID,
     group_id: uuid.UUID | None,
     check_type: str,
-    values: RowValues,
-) -> RowValues:
+    values: RowValues | None,
+) -> RowValues | None:
     """``values`` with the row's stored ``block_priority`` (unit 4-23).
 
-    With ``BLOCK_PRIORITY_ENABLED`` off the API refuses the field, so a
-    caller cannot send it; an upsert must not clear a value written while
-    the switch was on (that would be a loosening nobody asked for). The
-    caller holds the organization's lock."""
+    With ``BLOCK_PRIORITY_ENABLED`` off the API refuses the field and every
+    answer leaves it out, so a caller can neither send nor see it; a write
+    must not clear a value set while the switch was on (that would be a
+    loosening nobody asked for). A delete (``values`` None) of a row that
+    holds one therefore becomes a write that clears the visible fields and
+    keeps the row; with the switch on again a delete removes it, as the
+    loosening it is. The caller holds the organization's lock."""
     group_clause = (
         SecurityCheckPolicy.group_id == group_id
         if group_id is not None
@@ -783,6 +791,8 @@ async def _keep_block_priority(
             )
         )
     ).scalar_one_or_none()
+    if values is None:
+        return RowValues(block_priority=stored) if stored is not None else None
     return replace(values, block_priority=stored)
 
 
@@ -896,7 +906,7 @@ async def _write_policy(
             session, actor, organization_id=organization_id, group_id=group_id
         )
         revision = organization.policy_revision
-        if values is not None and not block_priority_enabled():
+        if not block_priority_enabled():
             values = await _keep_block_priority(
                 session,
                 organization_id=organization_id,

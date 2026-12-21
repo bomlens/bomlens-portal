@@ -501,6 +501,7 @@ def check_record(check: CheckResult) -> dict[str, Any]:
     if block_priority_enabled():
         # Unit 4-23, as the GateCheck answer: absent while the switch is off.
         record["priority_blocking_count"] = check.priority_blocking_count
+        record["priority_unjudged_count"] = check.priority_unjudged_count
         record["policy"]["block_priority"] = policy.block_priority
     return record
 
