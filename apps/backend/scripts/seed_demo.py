@@ -143,9 +143,18 @@ def demo_commit_sha(project_slug: str, which: str = "main") -> str:
     return hashlib.sha256(f"bomlens-demo/{project_slug}/{which}".encode()).hexdigest()[:40]
 
 
-def _seeded_commit(project_slug: str, which: str = "main") -> dict[str, str]:
-    sha = demo_commit_sha(project_slug, which)
-    return {"requested_sha": sha, "scanned_sha": sha, "sha_source": "default_branch"}
+def _seeded_commit(
+    project_slug: str, which: str = "main", *, ref: str | None = None
+) -> dict[str, str]:
+    """The commit columns a worker writes for a scan nobody pinned: what it
+    checked out, and how (``ref_head`` for a named ref, else
+    ``default_branch``). ``requested_sha`` stays NULL: only a pinned scan has
+    one, and a pinned scan of anything but its ref's tip is not the project's
+    current result (``models.scan.current_result_candidate``)."""
+    return {
+        "scanned_sha": demo_commit_sha(project_slug, which),
+        "sha_source": "default_branch" if ref is None else "ref_head",
+    }
 
 
 def _resolve_demo_password() -> str:
@@ -1510,7 +1519,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                 kind="source",
                 status="succeeded",
                 progress_percent=100,
-                **_seeded_commit(portal_api.slug, "retention-winner"),
+                **_seeded_commit(portal_api.slug, "retention-winner", ref="main"),
                 started_at=now - timedelta(hours=20, minutes=30),
                 completed_at=now - timedelta(hours=20),
                 ref="main",
@@ -1656,7 +1665,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             kind="source",
             status="succeeded",
             progress_percent=100,
-            **_seeded_commit(ana.slug),
+            **_seeded_commit(ana.slug, ref="main"),
             started_at=now - timedelta(hours=6),
             completed_at=now - timedelta(hours=6) + timedelta(minutes=5),
             ref="main",
@@ -1790,7 +1799,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             kind="source",
             status="succeeded",
             progress_percent=100,
-            **_seeded_commit(sup.slug),
+            **_seeded_commit(sup.slug, ref="main"),
             started_at=now - timedelta(hours=7),
             completed_at=now - timedelta(hours=7) + timedelta(minutes=5),
             ref="main",
