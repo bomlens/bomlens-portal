@@ -29,7 +29,7 @@ from services.gate_checks import evaluate_checks, reflect_exceptions
 from services.policy_gate import GateResult, evaluate_gate
 from tests._db_required import migrate_to_head
 from tests._security_check_upload import build_app
-from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
+from tests.integration._sca_verdict_world import AXIOS, MINIMIST, World, keys_of
 from tests.integration.test_gate_checks import _sca_world, exception, record_exception
 from tests.integration.test_gate_result_checks import (
     GOLDEN,
@@ -338,3 +338,58 @@ async def test_the_relaxed_wording_is_rewritten_too(world, db_factory, monkeypat
     assert before.reason == "1 reachable critical CVE detected"
     after = await reflected(db_factory, before)
     assert (after.gate, after.reason) == ("pass", RELEASED_NOTE)
+
+
+def _except(world: World, finding_id: uuid.UUID) -> None:
+    record_exception(
+        world,
+        finding_id,
+        exception(
+            world, days=10, check_type="sca", scope_kind="finding", security_finding_id=finding_id
+        ),
+    )
+
+
+def _promoted(world: World, scan_id: uuid.UUID) -> Any:
+    """An axios advisory of this world made critical: a second critical."""
+    key = sorted(k for k in world.rows(scan_id) if k[1] == AXIOS)[0]
+    world.set_vulnerability(key[0], severity="critical")
+    return key
+
+
+async def test_a_critical_left_keeps_its_clause(world, db_factory) -> None:
+    scan_id, identities = _sca_world(world)
+    _promoted(world, scan_id)
+    _except(world, identities[_critical(world, scan_id)])
+    before = await legacy(db_factory, world.project.id)
+    assert (before.critical_cve_count, before.reason) == (2, "2 critical CVEs detected")
+    after = await reflected(db_factory, before)
+    assert (after.gate, after.critical_cve_count) == ("fail", 1)
+    assert after.reason == f"1 critical CVE detected; {RELEASED_NOTE}"
+
+
+async def test_an_excepted_finding_below_critical_is_not_counted(world, db_factory) -> None:
+    scan_id, identities = _sca_world(world)
+    high = sorted(k for k in world.rows(scan_id) if k[1] == AXIOS)[0]
+    _except(world, identities[high])
+    _except(world, identities[_critical(world, scan_id)])
+    after = await reflected(db_factory, await legacy(db_factory, world.project.id))
+    assert (after.gate, after.critical_cve_count, after.reason) == ("pass", 0, RELEASED_NOTE)
+
+
+async def test_an_unreachable_critical_the_relaxation_left_out_is_not_released_twice(
+    world, db_factory, monkeypatch
+) -> None:
+    """With the reachable-only relaxation, a proven unreachable critical was
+    never counted; its exception releases nothing more."""
+    monkeypatch.setenv("GATE_REACHABLE_CRITICAL_ONLY", "true")
+    scan_id, identities = _sca_world(world)
+    _set_malicious(world, scan_id, None)
+    promoted = _promoted(world, scan_id)
+    rows = world.rows(scan_id)
+    world.set_snapshot(rows[_critical(world, scan_id)], reachable=True)
+    world.set_snapshot(rows[promoted], reachable=False)
+    _except(world, identities[promoted])
+    before = await legacy(db_factory, world.project.id)
+    assert before.reachable_relaxation_applied and before.critical_cve_count == 1
+    assert await reflected(db_factory, before) is before
