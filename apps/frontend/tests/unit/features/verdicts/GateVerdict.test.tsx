@@ -162,6 +162,27 @@ describe("GateVerdictPage", () => {
     );
   });
 
+  it("does not name the scope exclusion as a reason to block", async () => {
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [
+          check({
+            check_type: "sca",
+            excepted_count: 0,
+            blocking_count: 0,
+            reason_codes: ["forbidden_license", "scope_excluded"],
+            excluded_component_count: 2,
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Blocked by SCA (Forbidden license).",
+    );
+  });
+
   it("says why the last re-evaluation left the verdict", async () => {
     detail = () => ({ data: { ...verdict, reevaluation_note: "scan_commit_changed" } });
     mount(<GateVerdictPage />);

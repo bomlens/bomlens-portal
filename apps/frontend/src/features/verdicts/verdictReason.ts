@@ -30,6 +30,8 @@ function why(check: VerdictCheck, t: TFunction): string {
     );
   }
   for (const code of check.reason_codes) {
+    // Says what was left out of the count, not why the gate fails.
+    if (code === "scope_excluded") continue;
     parts.push(t(`devsecops:verdicts.reason.${code}`, { defaultValue: code }));
   }
   if (check.excepted_count > 0) {
