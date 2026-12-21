@@ -62,6 +62,7 @@ from services.gate_verdict_reevaluation import (
     run_repost_sweep,
     stale_heads,
 )
+from services.gate_verdict_retention import scan_pinned_by_verdict
 from tests._db_required import migrate_to_head
 from tests.integration._sca_verdict_world import MINIMIST, World, keys_of
 from tests.integration.test_gate_verdict_endpoint import (
@@ -1223,7 +1224,7 @@ async def test_a_passing_head_whose_scan_lost_the_commit_fails(
     assert result.outcome == "changed"
     head = head_of(world.project.id)
     assert (head.target_state, head.overall, head.reevaluation_note) == ("failure", "fail", None)
-    assert "scan of another commit" in str(head.delivery_description)
+    assert "scan does not record this commit" in str(head.delivery_description)
     assert [p["state"] for p in host.posts] == ["success", "failed"]
 
     # It fails now, so the next look leaves it and says why.
@@ -1328,3 +1329,122 @@ def test_each_count_and_reason_makes_a_different_result(field: str) -> None:
     record = {"check_type": "sca", field: "a", "run_ids": ["1"], "policy": {}}
     assert posting._details_of([record]) != posting._details_of([{**record, field: "b"}])
     assert posting._details_of([record]) == posting._details_of([{**record, "run_ids": ["2"]}])
+
+
+def _block_at(world: World, severity: str) -> None:
+    """Move the SCA gate's threshold, on the policy row the test has."""
+    changed = world.s.execute(
+        sa.update(SecurityCheckPolicy)
+        .where(
+            SecurityCheckPolicy.organization_id == world.group.organization_id,
+            SecurityCheckPolicy.check_type == "sca",
+        )
+        .values(block_severity=severity)
+    )
+    world.s.commit()
+    if not changed.rowcount:  # type: ignore[attr-defined]
+        policy(world, "sca", block_severity=severity)
+
+
+def _days_pass(world: World, days: int) -> None:
+    """The project's verdicts as they would read ``days`` later."""
+    back = timedelta(days=days)
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.project_id == world.project.id)
+        .values(
+            created_at=GateVerdict.created_at - back,
+            window_started_at=GateVerdict.window_started_at - back,
+        )
+    )
+    world.s.commit()
+
+
+async def _listed(db_factory: async_sessionmaker[Any], verdict: GateVerdict) -> set[str]:
+    """The selections that take the head up."""
+    from services.commit_status_guard import heads_to_check
+
+    key = HeadKey(verdict.project_id, verdict.commit_sha, verdict.status_name)
+    now = datetime.now(tz=UTC)
+    async with db_factory() as session:
+        found = {
+            "safety net": await stale_heads(session, now=now, limit=100_000),
+            "forgery check": await heads_to_check(session, now=now, limit=100_000),
+        }
+    return {name for name, keys in found.items() if key in keys}
+
+
+async def test_counts_that_keep_changing_do_not_keep_the_commit_open(
+    world: World, db_factory: async_sessionmaker[Any], host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #883 verification: every change of counts alone wrote a head with a
+    new ``created_at``, so the window never ended. It now ends 30 days after
+    the last other change: the head closes, its scan is no longer pinned and
+    leaves the rematch."""
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id = critical_scan(world, SHA)
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(ref_tip_sha=OTHER_SHA))
+    world.s.commit()
+    first = await write(engine, world, host, scan_id=scan_id)
+    everywhere = {"safety net", "forgery check"}
+
+    for severity in ("low", "critical", "low"):
+        _days_pass(world, 9)
+        _block_at(world, severity)
+        assert (await evaluate_again(engine, world, host, first)).reason == "details_only"
+        # 9, 18 and 27 days after the first verdict: still open.
+        assert await _listed(db_factory, first) == everywhere
+        assert str(scan_id) in _due_rematches(monkeypatch)
+    head = head_of(world.project.id)
+    start = next(v for v in heads(world.project.id) if v.id == first.id).created_at
+    assert head.window_started_at == start < head.created_at
+
+    _days_pass(world, 4)
+
+    _block_at(world, "critical")
+    assert (await evaluate_again(engine, world, host, first)).reason == "closed"
+    assert await _listed(db_factory, first) == set()
+    assert str(scan_id) not in _due_rematches(monkeypatch)
+    now = datetime.now(tz=UTC)
+    pinned = world.s.scalar(sa.select(scan_pinned_by_verdict(now)).where(Scan.id == scan_id))
+    assert pinned is False
+    assert head_of(world.project.id).id == head.id
+    assert len(host.posts) == 1
+
+
+@pytest.mark.parametrize("change", ["state", "exceptions"])
+async def test_a_real_change_after_counts_starts_the_window_again(
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    host: Host,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The status changes to success, or an exception is recorded while the
+    shortened text stays the same (nothing is posted then)."""
+    _short_sca_text(monkeypatch)
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await write(engine, world, host, scan_id=scan_id)
+    _days_pass(world, 20)
+    _block_at(world, "low")
+    assert (await evaluate_again(engine, world, host, first)).reason == "details_only"
+    assert head_of(world.project.id).window_started_at is not None
+    _days_pass(world, 9)
+    approve(world, requested_exception(world, finding_id), finding_id)
+    if change == "state":
+        _block_at(world, "critical")
+
+    result = await evaluate_again(engine, world, host, first)
+
+    head = head_of(world.project.id)
+    assert result.outcome == "changed" and head.id == result.verdict_id
+    assert head.target_state == ("success" if change == "state" else "failure")
+    assert len(head.exception_ids) == 1
+    assert len(host.posts) == (2 if change == "state" else 1)
+    assert head.window_started_at is None and head.window_start == head.created_at
+    # 31 days after the first verdict, 2 after the real change: open.
+    _days_pass(world, 2)
+    assert (await evaluate_again(engine, world, host, first)).outcome == "unchanged"
+    assert "safety net" in await _listed(db_factory, first)

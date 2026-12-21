@@ -925,6 +925,25 @@ async def carry_delivery(
     await session.flush()
 
 
+async def carry_window(
+    session: AsyncSession, previous_id: uuid.UUID, verdict: GateVerdict
+) -> None:
+    """Give ``verdict`` the repost window of the verdict it replaced (unit
+    4-22a).
+
+    For a new head that differs in counts and reasons only, not in state,
+    text, ``overall`` or exceptions. A commit whose counts keep changing then
+    closes, stops pinning its evidence and leaves the rematch
+    ``GATE_VERDICT_REPOST_WINDOW_DAYS`` after the last other change, however
+    many heads were written since. Under the head lock of the write; the
+    caller commits."""
+    previous = await session.get(GateVerdict, previous_id, populate_existing=True)
+    if previous is None:  # pragma: no cover - the head lock holds it
+        return
+    verdict.window_started_at = previous.window_start
+    await session.flush()
+
+
 class _Keep:
     """Default of ``record_delivery(previous_maybe_sent_at=...)``."""
 
@@ -1110,6 +1129,7 @@ __all__ = [
     "StatusNameTaken",
     "StatusNameUnavailable",
     "carry_delivery",
+    "carry_window",
     "check_record",
     "checks_size",
     "stored_checks_size",

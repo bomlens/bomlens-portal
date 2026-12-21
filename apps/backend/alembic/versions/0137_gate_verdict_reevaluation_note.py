@@ -1,11 +1,11 @@
-"""gate_verdicts.reevaluation_note, two exception notification kinds
+"""gate_verdicts.reevaluation_note and window_started_at, two exception notification kinds
 
 Revision ID: 0137
 Revises: 0136
 Create Date: 2026-12-21
 
 Phase: DevSecOps stage 4, unit 4-22a (flow check fixes)
-Kind: schema (one nullable column with a CHECK, two enum values; no data migration)
+Kind: schema (two nullable columns, one CHECK, two enum values; no data migration)
 Forward-only: yes
 
 What:
@@ -15,6 +15,10 @@ What:
     ``scan_appeared``: a scan of the commit appeared after a verdict judged
     without one; ``status_name_moved``: the project posts under another
     name). NULL when the last re-evaluation judged it, or none ran.
+  - ``gate_verdicts.window_started_at TIMESTAMPTZ NULL``: when the repost
+    window of the verdict started, for a verdict that replaced one whose
+    counts alone changed. NULL reads as ``created_at``, so every existing
+    row keeps the window it has.
   - ``notification_kind`` gets ``exception_requested`` (the people who can
     decide a finding exception are told it waits) and
     ``exception_decided`` (its requester is told it was approved or
@@ -23,10 +27,12 @@ What:
 Why:
   The flow check saw a re-evaluation after an approval change nothing on the
   verdict but its time, so the verdict page kept the old result with no word
-  on why. And nobody was told an exception waited for them.
+  on why. And nobody was told an exception waited for them. A verdict stored
+  because only its counts changed restarted the window, so a commit whose
+  counts keep changing would hold its scan and never close.
 
 Notes:
-  - A nullable column with no default and a CHECK that holds for NULL is a
+  - Nullable columns with no default and a CHECK that holds for NULL are a
     catalogue change and a scan of no rows; no table rewrite.
   - ``ADD VALUE`` runs inside the revision's transaction (PostgreSQL 12 and
     later allow it), so the run keeps the migration lock of ``alembic/env.py``;
@@ -54,6 +60,10 @@ def upgrade() -> None:
     op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_requested'")
     op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_decided'")
     op.add_column("gate_verdicts", sa.Column("reevaluation_note", sa.String(32), nullable=True))
+    op.add_column(
+        "gate_verdicts",
+        sa.Column("window_started_at", sa.DateTime(timezone=True), nullable=True),
+    )
     listed = ", ".join(f"'{note}'" for note in _NOTES)
     op.create_check_constraint(
         "ck_gate_verdicts_reevaluation_note",

@@ -47,7 +47,7 @@ ADDED_BY_0135_COLUMNS = {"evaluated_at"}
 #: What migration 0136 (unit 4-14) added.
 ADDED_BY_0136_COLUMNS = {"authorship_checked_at"}
 #: What migration 0137 (unit 4-22a) added.
-ADDED_BY_0137_COLUMNS = {"reevaluation_note"}
+ADDED_BY_0137_COLUMNS = {"reevaluation_note", "window_started_at"}
 ADDED_BY_0137_CHECKS = {"ck_gate_verdicts_reevaluation_note"}
 ADDED_BY_0134_CHECKS = {
     "ck_gate_verdicts_delivery_state",
@@ -263,26 +263,6 @@ def test_the_status_name_table_matches_the_model(
     assert [tuple(a) for a in actions] == [("projects", "c")]
 
 
-def test_nothing_is_pinned_on_the_upgraded_database(
-    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
-) -> None:
-    from datetime import UTC, datetime
-
-    from sqlalchemy.orm import Session
-
-    from models import Scan
-    from services.gate_verdict_retention import pinned_run_ids, scan_pinned_by_verdict
-
-    engine, _ = upgraded
-    now = datetime.now(tz=UTC)
-    with Session(engine) as session:
-        assert (
-            session.execute(sa.select(Scan.id).where(scan_pinned_by_verdict(now))).first() is None
-        )
-        project_id = session.execute(sa.text("SELECT id FROM projects")).scalar_one()
-        assert pinned_run_ids(session, project_id, now) == set()
-
-
 def test_a_head_can_be_written_and_a_second_is_refused(
     upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
 ) -> None:
@@ -415,7 +395,7 @@ def test_0137_adds_the_reevaluation_note_and_existing_rows_read_null(
     upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
 ) -> None:
     """Migration 0137 (unit 4-22a), after 0136 on the same database: the
-    verdict keeps its values and reads no note, an unknown note is refused,
+    verdict keeps its values and reads no note and no carried window, an unknown note is refused,
     the two exception notification kinds exist, and the table matches the
     model at head."""
     engine, upgrade = before
@@ -429,15 +409,72 @@ def test_0137_adds_the_reevaluation_note_and_existing_rows_read_null(
     assert {c["name"] for c in inspector.get_check_constraints("gate_verdicts")} == declared
     with engine.connect() as conn:
         row = conn.execute(
-            sa.text("SELECT reevaluation_note, delivery_state, is_head FROM gate_verdicts")
+            sa.text(
+                "SELECT reevaluation_note, window_started_at, delivery_state, is_head "
+                "FROM gate_verdicts"
+            )
         ).one()
         kinds = set(
             conn.execute(sa.text("SELECT unnest(enum_range(NULL::notification_kind))::text"))
             .scalars()
             .all()
         )
-    assert tuple(row) == (None, "none", True)
+    assert tuple(row) == (None, None, "none", True)
     assert {"exception_requested", "exception_decided"} <= kinds
     with pytest.raises(sa.exc.IntegrityError, match="ck_gate_verdicts_reevaluation_note"):
         with engine.begin() as conn:
             conn.execute(sa.text("UPDATE gate_verdicts SET reevaluation_note = 'other'"))
+
+
+def test_0138_gives_an_installation_that_ran_an_earlier_0137_the_same_table(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    """0137 had no ``window_started_at`` at first. A database that ran it then
+    ends with the columns, types and defaults of one that runs it now."""
+
+    def described() -> list[tuple[object, ...]]:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT column_name, data_type, is_nullable, column_default "
+                    "FROM information_schema.columns WHERE table_name = 'gate_verdicts' "
+                    "ORDER BY column_name"
+                )
+            )
+            return [tuple(r) for r in rows]
+
+    engine, upgrade = before
+    assert upgrade("0137").returncode == 0
+    now_0137 = described()
+    with engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE gate_verdicts DROP COLUMN window_started_at"))
+    assert described() != now_0137
+    result = upgrade("0138")
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert described() == now_0137
+
+
+def test_nothing_is_pinned_on_the_upgraded_database(
+    before: tuple[sa.Engine, Callable[[str], subprocess.CompletedProcess[str]]],
+    upgraded: tuple[sa.Engine, dict[str, list[tuple[object, ...]]]],
+) -> None:
+    """Read by the retention sweeps at head (the last step), table empty."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from models import Scan
+    from services.gate_verdict_retention import pinned_run_ids, scan_pinned_by_verdict
+
+    engine, upgrade = before
+    assert upgrade("head").returncode == 0
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM gate_verdicts"))
+    now = datetime.now(tz=UTC)
+    with Session(engine) as session:
+        assert (
+            session.execute(sa.select(Scan.id).where(scan_pinned_by_verdict(now))).first() is None
+        )
+        project_id = session.execute(sa.text("SELECT id FROM projects")).scalar_one()
+        assert pinned_run_ids(session, project_id, now) == set()

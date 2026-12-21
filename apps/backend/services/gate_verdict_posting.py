@@ -146,6 +146,7 @@ from services.gate_verdict_service import (
     StatusNameTaken,
     StatusNameUnavailable,
     carry_delivery,
+    carry_window,
     check_record,
     head_verdict,
     hold_head_lock,
@@ -1235,8 +1236,11 @@ async def reevaluate_head(
     (:func:`_details_of`). When only what the host does not see differs
     (counts or exceptions a shortened text does not show), a new head is
     written with the old one's description and delivery and nothing is posted
-    (``details_only``). The description is compared in the language the
-    head was written in, so changing ``HOST_TEXT_LANGUAGE`` alone writes
+    (``details_only``); when the four results before the counts are the
+    same, the new head also keeps the old one's repost window
+    (:func:`~services.gate_verdict_service.carry_window`). The description is
+    compared in the language the head was written in, so changing
+    ``HOST_TEXT_LANGUAGE`` alone writes
     nothing; a new head is written in the current language. When they are
     the same nothing is written or posted; only the head's ``evaluated_at``
     is stamped (a Core UPDATE: a check ran, nothing was decided). Otherwise
@@ -1305,7 +1309,7 @@ async def _reevaluate_head(
             return Reevaluation("skipped", "archived", row.id)
         now = await session.scalar(select(func.now()))
         assert isinstance(now, datetime)
-        if row.created_at < now - timedelta(days=gate_verdict_repost_window_days()):
+        if row.window_start < now - timedelta(days=gate_verdict_repost_window_days()):
             return Reevaluation("skipped", "closed", row.id)
         head = _Head(
             id=row.id,
@@ -1410,6 +1414,10 @@ async def _reevaluate_head(
                 return Reevaluation("skipped", "status_name_moved", head.id)
         if shown:
             await carry_delivery(session, head.id, verdict)
+            if result == head.result:
+                # Counts or reasons only: the commit's window goes on. A new
+                # ``overall`` or exception list starts it again.
+                await carry_window(session, head.id, verdict)
             await session.commit()
             log.info(
                 "gate_verdict.reevaluated_details",

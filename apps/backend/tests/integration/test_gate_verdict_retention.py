@@ -80,8 +80,10 @@ def verdict(
     is_head: bool = True,
     days: float = 1,
     commit_sha: str = SHA,
+    window_days: float | None = None,
 ) -> uuid.UUID:
-    """A verdict row written directly, created ``days`` ago."""
+    """A verdict row written directly, created ``days`` ago; its window was
+    carried from ``window_days`` ago when given."""
     row = GateVerdict(
         project_id=project_id,
         commit_sha=commit_sha,
@@ -96,7 +98,12 @@ def verdict(
     session.add(row)
     session.flush()
     session.execute(
-        update(GateVerdict).where(GateVerdict.id == row.id).values(created_at=ago(days))
+        update(GateVerdict)
+        .where(GateVerdict.id == row.id)
+        .values(
+            created_at=ago(days),
+            window_started_at=None if window_days is None else ago(window_days),
+        )
     )
     session.commit()
     return row.id
@@ -416,3 +423,30 @@ def test_the_prune_reads_the_audit_retention_setting(
 
     sync_session.expire_all()
     assert sync_session.get(GateVerdict, row) is None
+
+
+def test_a_carried_window_decides_the_pins_and_the_prune(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 4-22a: a head written for a change of counts only is new, but its
+    window started with an older verdict."""
+    pid, _ = _seed_project(sync_session)
+    now = datetime.now(tz=UTC)
+    old = now - timedelta(days=400)
+    inside = _scan(sync_session, pid, ref="main", superseded_at=old)
+    outside = _scan(sync_session, pid, ref="main", superseded_at=old)
+    verdict(sync_session, pid, scan_id=inside, days=1, window_days=29)
+    verdict(sync_session, pid, scan_id=outside, days=1, window_days=31, commit_sha="b" * 40)
+    _reclaim_superseded(sync_session, now=now, grace_days=7)
+    assert _exists(sync_session, inside) and not _exists(sync_session, outside)
+
+    # A window longer than the row retention: only a closed head goes.
+    monkeypatch.setenv("GATE_VERDICT_REPOST_WINDOW_DAYS", "365")
+    kept = verdict(sync_session, pid, days=100, commit_sha="c" * 40)
+    carried = verdict(sync_session, pid, days=100, window_days=300, commit_sha="d" * 40)
+    closed = verdict(sync_session, pid, days=100, window_days=366, commit_sha="e" * 40)
+    gate_verdict_retention.prune_old_verdicts(sync_session)
+    left = set(
+        sync_session.execute(select(GateVerdict.id).where(GateVerdict.project_id == pid)).scalars()
+    )
+    assert {kept, carried} <= left and closed not in left

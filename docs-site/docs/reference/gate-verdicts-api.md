@@ -377,7 +377,9 @@ request that may land late.
 Only open verdicts are judged or posted again: the newest verdict of the
 commit, of a project that is not archived, stored within
 `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30). A verdict stored by a
-re-evaluation starts that window again. Nothing of this runs while
+re-evaluation starts that window again, unless only the gates' counts, reasons
+or enforcement changed: it then keeps the window of the verdict it replaced.
+Nothing of this runs while
 `GATE_VERDICTS_ENABLED` is off.
 
 ## Limits {#limits}

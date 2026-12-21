@@ -37,6 +37,11 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``created_by_*``: the user or API key the verdict was asked for by, neither
   for a re-evaluation by the portal.
 
+* ``window_started_at``: when the repost window started, for a head that
+  replaced one whose counts alone changed (unit 4-22a); NULL for every other
+  verdict, whose window starts at ``created_at``. Read it through
+  :meth:`GateVerdict.window_open` and :attr:`GateVerdict.window_start`.
+
 Rows follow the audit log retention (D4-13): rows older than
 ``AUDIT_LOG_RETENTION_DAYS``, heads among them only once also outside the
 repost window, are removed by ``tasks.gate_verdict_retention``.
@@ -52,12 +57,15 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
+    and_,
     false,
+    or_,
     text,
     true,
 )
@@ -279,6 +287,11 @@ class GateVerdict(Base):
     #: (:data:`GATE_VERDICT_REEVALUATION_NOTES`); NULL when it did, or when
     #: none ran. Stamped with ``evaluated_at``.
     reevaluation_note: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: Start of the repost window when it is not ``created_at`` (written by
+    #: ``services.gate_verdict_service.carry_window``, never later than it).
+    window_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     #: When forgery detection (unit 4-14) last read the host's statuses of
     #: this head; the guard beat takes the heads read longest ago first.
     authorship_checked_at: Mapped[datetime | None] = mapped_column(
@@ -296,6 +309,21 @@ class GateVerdict(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW, onupdate=NOW
     )
+
+    @property
+    def window_start(self) -> datetime:
+        """When the repost window of this verdict started."""
+        return self.window_started_at or self.created_at
+
+    @classmethod
+    def window_open(cls, cutoff: datetime) -> ColumnElement[bool]:
+        """SQL condition: the window started at or after ``cutoff``. The
+        carried start is never later than ``created_at``, so both are asked
+        and the indexes on ``created_at`` still serve."""
+        return and_(
+            cls.created_at >= cutoff,
+            or_(cls.window_started_at.is_(None), cls.window_started_at >= cutoff),
+        )
 
 
 class GateVerdictStatusName(Base):
