@@ -12,6 +12,7 @@ test_ci_default_mode_golden.py.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -36,6 +37,7 @@ from tests._ci_runs import (
     running_portal,
     verdict,
 )
+from tests._sarif_templates import repo_root
 
 STATUS = {"TRUSTEDOSS_GATE_MODE": "status"}
 
@@ -1133,3 +1135,26 @@ def test_the_verdict_url_output_is_a_plain_https_link_or_empty(
 
     assert run.code == 0, run.stdout + run.stderr
     assert not action_outputs(run).get("verdict-url")
+
+
+@pytest.mark.parametrize("guide", ["gitlab-ci.md", "github-actions.md"])
+@pytest.mark.parametrize(
+    "locale_root",
+    ["docs-site/docs", "docs-site/i18n/ko/docusaurus-plugin-content-docs/current"],
+)
+def test_the_quick_start_leads_with_the_mode_a_release_has(locale_root: str, guide: str) -> None:
+    """PR #886 review: v0.30.1 has no gate mode, so a copied status example
+    never posts a status. The 0.32.0 release swaps the order and pins the
+    first release that has the mode; this test changes with it."""
+    text = (repo_root() / locale_root / "ci-integration" / guide).read_text(encoding="utf-8")
+    exit_code = text.index("{#quick-start-exit-code}")
+    status = text.index("{#quick-start-status}")
+    assert exit_code < status
+    section = text[status : text.index("\n## ", status)]
+    assert "TRUSTEDOSS_GATE_MODE: status" in section or "gate-mode: status" in section
+    for block in re.findall(r"```yaml\n(.*?)```", text, re.DOTALL):
+        if re.search(r"(GATE_MODE|gate-mode): status", block):
+            assert "bomlens-portal/" not in block, block
+    # The host's own steps, and the exit code job until they are done.
+    assert "(../admin-guide/merge-gate-operations.md#require-" in section
+    assert "(../admin-guide/merge-gate-operations.md#rollout)" in section

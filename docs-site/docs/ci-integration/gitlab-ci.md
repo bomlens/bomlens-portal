@@ -31,35 +31,10 @@ Engineers maintaining a GitLab project that uses GitLab CI / CD. You need an API
 
 ## Quick start
 
-There are two setups. Use commit status mode when your portal has it turned on
-(`GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`, and a code host
-connection that may post statuses for the repository); ask the portal
-administrator. Otherwise use exit code mode, the template's default, which
-works with every portal. In the 0.31 releases the portal settings for
-commit status mode are off by default, so it is optional.
-
-### Commit status mode {#quick-start-status}
-
-```yaml
-# .gitlab-ci.yml
-include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
-
-variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
-  # For the whole pipeline, so the SARIF upload job records the same commit.
-  TRUSTEDOSS_GATE_MODE: status
-  # TRUSTEDOSS_API_KEY is a masked CI/CD variable; never put it here.
-
-sca:
-  extends: .trustedoss-sca
-```
-
-BomLens Portal posts a commit status on `CI_COMMIT_SHA`, and the job passes
-whenever that status was posted, whatever the verdict. Make the BomLens Portal
-status required in the project's merge settings before you switch, or failing
-gates stop blocking merges. [Commit status mode](gate-mode.md) has the details.
+Start with exit code mode, the template's default: the job fails when the gate
+fails, and it works with every portal. Commit status mode, in which the portal
+posts a commit status instead, is available from the release that ships it, and
+the portal settings it needs are off by default.
 
 ### Exit code mode {#quick-start-exit-code}
 
@@ -84,6 +59,40 @@ The base template is hidden — extend it from one of your own jobs to materiali
 sca:
   extends: .trustedoss-sca
 ```
+
+### Commit status mode {#quick-start-status}
+
+Available from the release that ships it: the template of v0.30.1 does not have
+this setting, so it stays in exit code mode and posts no status. The portal must
+have `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED` on, and a code host
+connection that may post statuses for the repository; ask the portal
+administrator.
+
+With a template that has it, one more variable selects the mode:
+
+```yaml
+variables:
+  # For the whole pipeline, so the SARIF upload jobs record the same commit.
+  TRUSTEDOSS_GATE_MODE: status
+```
+
+BomLens Portal then posts a commit status on `CI_COMMIT_SHA`.
+
+Until the merge settings of step 2 are in place, nothing blocks: a commit status
+mode job passes whatever the verdict. So keep the exit code job, and change over in
+this order:
+
+1. Next to the exit code job, add the step that asks for a verdict
+   ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
+   pipeline posts the status and the exit code job still blocks.
+2. GitLab has no list of required statuses. Turn on **Pipelines must succeed**,
+   turn off **Skipped pipelines are considered successful**, and have the portal
+   administrator set up the pending status and its pipeline webhook. Without the
+   pending status, a pipeline that never asks for a verdict can be merged.
+3. Only then switch the job to commit status mode and remove the extra step.
+
+[Require the status on the host](../admin-guide/merge-gate-operations.md#require-gitlab)
+has the steps, and [Commit status mode](gate-mode.md) what the job does.
 
 ## Setup
 

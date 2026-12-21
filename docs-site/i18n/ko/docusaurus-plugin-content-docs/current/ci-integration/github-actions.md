@@ -36,42 +36,9 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
-설정 방법은 두 가지입니다. 포털에서 커밋 상태 모드를 켜 두었다면(`GATE_VERDICTS_ENABLED`와
-`COMMIT_PINNED_SCANS_ENABLED`, 그리고 저장소에 상태를 게시할 수 있는 코드 호스트 연결)
-커밋 상태 모드를 쓰십시오. 켜져 있는지는 포털 관리자에게 확인하십시오. 그렇지 않으면
-action의 기본값이고 어느 포털에서나 동작하는 종료 코드 모드를 쓰십시오. 0.31 릴리스에서는
-커밋 상태 모드에 필요한 포털 설정이 기본적으로 꺼져 있으므로 선택 사항입니다.
-
-### 커밋 상태 모드 {#quick-start-status}
-
-```yaml
-# .github/workflows/sca.yml
-name: BomLens Portal SCA
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-jobs:
-  sca:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read          # action이 체크아웃 외에 필요로 하는 권한은 없습니다
-    steps:
-      - uses: actions/checkout@v4
-      - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
-        with:
-          api-url: https://trustedoss.example.com
-          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
-          gate-mode: status
-```
-
-BomLens Portal이 풀 리퀘스트의 헤드 커밋(또는 푸시한 커밋)에 커밋 상태를 게시하고,
-잡은 판정과 상관없이 상태가 게시되면 통과합니다. 전환하기 전에 브랜치 보호 규칙에서
-BomLens Portal 상태를 필수 검사로 지정하십시오. 그러지 않으면 실패한 게이트가 머지를
-막지 못합니다. 자세한 내용은 [커밋 상태 모드](gate-mode.md)에 있습니다.
+action의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
+릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
 
 ### 종료 코드 모드 {#quick-start-exit-code}
 
@@ -113,6 +80,36 @@ jobs:
 3단계의 `ref`가 풀 리퀘스트의 판정을 그 브랜치의 것으로 지켜 줍니다. ref 없이 프로젝트의 게이트 결과를 물으면 포털은 메인 라인에서 가장 최근에 성공한 스캔으로 답합니다. 그래서 자기 스캔이 끝나기를 기다린 PR 빌드가 정작 `main` 기준으로 판정됩니다. 자기가 넣지도 않은 심각한 취약점 때문에 막히거나, 반대로 자기가 들여온 취약점을 안은 채 통과합니다. action은 스캔을 요청할 때 보낸 `github.ref`를 그대로 다시 보내고, 포털은 양쪽을 같은 규칙으로 정규화하므로(`refs/pull/12/merge`와 `pr-12`는 같은 키입니다) 판정은 언제나 실제로 스캔한 코드를 가리킵니다.
 
 성공한 스캔이 없는 ref는 다른 브랜치의 결과 대신 신호 없음(pass)을 돌려줍니다. 의도된 동작입니다. 브랜치를 지정했다면 그 브랜치이거나 아무것도 아니어야 합니다.
+
+### 커밋 상태 모드 {#quick-start-status}
+
+이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 action에는 이 설정이 없어 값을
+넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
+저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
+확인하십시오.
+
+이 기능이 있는 action 버전에서는 입력 하나로 모드를 고릅니다.
+
+```yaml
+        with:
+          gate-mode: status
+```
+
+그러면 BomLens Portal이 풀 리퀘스트의 헤드 커밋(또는 푸시한 커밋)에 커밋 상태를
+게시합니다.
+
+GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합을 막지 않습니다. 커밋 상태
+모드의 잡은 판정과 상관없이 통과하기 때문입니다. 그러므로 종료 코드 잡을 그대로 두고 다음
+순서로 바꾸십시오.
+
+1. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
+   그러면 모든 파이프라인이 상태를 게시하고, 병합은 종료 코드 잡이 계속 막습니다.
+2. 대상 브랜치의 필수 검사에 상태를 추가합니다. GitHub는 저장소에서 한 번이라도 보고된
+   상태 이름만 보여 줍니다.
+3. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
+
+절차는 [호스트에서 상태를 필수로 지정하기](../admin-guide/merge-gate-operations.md#require-github)에,
+잡의 동작은 [커밋 상태 모드](gate-mode.md)에 있습니다.
 
 ## 셋업
 

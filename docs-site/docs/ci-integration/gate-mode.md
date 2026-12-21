@@ -23,10 +23,10 @@ exit code and only offers to pin the scan to the commit.
 
 A pipeline that sets neither keeps the exit code mode and runs exactly as
 before: the same requests, the same output, the same exit codes. The
-templates keep that default. The quick starts of these guides show commit
-status mode first and keep exit code mode as the alternative. In the 0.31
-releases commit status mode is optional: it needs the portal settings below,
-which are off by default.
+templates keep that default, and the quick starts of these guides show it first.
+Commit status mode is available from the release that ships it (the template and
+the action of v0.30.1 do not have it), and it is optional: it needs the portal
+settings below, which are off by default.
 
 In commit status mode the job:
 
@@ -45,8 +45,11 @@ In commit status mode the job exits 0 even when the gate fails; only the commit
 status carries the result. If the host's merge settings require the CI job
 itself (a required check on the job, or "pipelines must succeed" with no
 required status), switching to this mode lets merge requests and pull requests
-with failing gates through. Require the BomLens Portal commit status before you
-switch. Requiring the job as well is fine, as long as the commit status is
+with failing gates through. Keep an exit code job until the BomLens Portal
+commit status is [required on the host](../admin-guide/merge-gate-operations.md#require);
+until then nothing else blocks. The status has to be posted once before GitHub
+offers its name, and GitLab has no list of required statuses, so follow the steps
+there. Requiring the job as well is fine, as long as the commit status is
 required too.
 :::
 
@@ -81,7 +84,8 @@ In GitHub Actions:
     gate-mode: status
 ```
 
-Make the commit status a required check in the host's merge settings. A status
+Keep an exit code job until the status is
+[required on the host](../admin-guide/merge-gate-operations.md#require). A status
 that nobody requires blocks nothing.
 
 ## What the job log shows {#job-log}

@@ -30,34 +30,9 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
-설정 방법은 두 가지입니다. 포털에서 커밋 상태 모드를 켜 두었다면(`GATE_VERDICTS_ENABLED`와
-`COMMIT_PINNED_SCANS_ENABLED`, 그리고 저장소에 상태를 게시할 수 있는 코드 호스트 연결)
-커밋 상태 모드를 쓰십시오. 켜져 있는지는 포털 관리자에게 확인하십시오. 그렇지 않으면
-템플릿 기본값이고 어느 포털에서나 동작하는 종료 코드 모드를 쓰십시오. 0.31 릴리스에서는
-커밋 상태 모드에 필요한 포털 설정이 기본적으로 꺼져 있으므로 선택 사항입니다.
-
-### 커밋 상태 모드 {#quick-start-status}
-
-```yaml
-# .gitlab-ci.yml
-include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
-
-variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
-  # 파이프라인 전체에 둡니다. 그래야 SARIF 업로드 잡도 같은 커밋을 기록합니다.
-  TRUSTEDOSS_GATE_MODE: status
-  # TRUSTEDOSS_API_KEY는 masked CI/CD 변수입니다. 여기에 적지 마십시오.
-
-sca:
-  extends: .trustedoss-sca
-```
-
-BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시하고, 잡은 판정과 상관없이 상태가
-게시되면 통과합니다. 전환하기 전에 프로젝트의 머지 설정에서 BomLens Portal 상태를
-필수로 지정하십시오. 그러지 않으면 실패한 게이트가 머지를 막지 못합니다. 자세한 내용은
-[커밋 상태 모드](gate-mode.md)에 있습니다.
+템플릿의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
+릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
 
 ### 종료 코드 모드 {#quick-start-exit-code}
 
@@ -82,6 +57,38 @@ variables:
 sca:
   extends: .trustedoss-sca
 ```
+
+### 커밋 상태 모드 {#quick-start-status}
+
+이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 템플릿에는 이 설정이 없어 값을
+넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
+저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
+확인하십시오.
+
+이 기능이 있는 템플릿에서는 변수 하나로 모드를 고릅니다.
+
+```yaml
+variables:
+  # 파이프라인 전체에 둡니다. 그래야 SARIF 업로드 잡도 같은 커밋을 기록합니다.
+  TRUSTEDOSS_GATE_MODE: status
+```
+
+그러면 BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시합니다.
+
+2번의 병합 설정을 마치기 전까지는 아무것도 병합을 막지 않습니다. 커밋 상태
+모드의 잡은 판정과 상관없이 통과하기 때문입니다. 그러므로 종료 코드 잡을 그대로 두고 다음
+순서로 바꾸십시오.
+
+1. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
+   그러면 모든 파이프라인이 상태를 게시하고, 병합은 종료 코드 잡이 계속 막습니다.
+2. GitLab에는 필수 상태 목록이 없습니다. **Pipelines must succeed**를 켜고 **Skipped
+   pipelines are considered successful**를 끈 다음, 포털 관리자에게 대기 상태와 파이프라인
+   웹훅 설정을 요청합니다. 대기 상태가 없으면 판정을 요청하지 않은 파이프라인도 병합할 수
+   있습니다.
+3. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
+
+절차는 [호스트에서 상태를 필수로 지정하기](../admin-guide/merge-gate-operations.md#require-gitlab)에,
+잡의 동작은 [커밋 상태 모드](gate-mode.md)에 있습니다.
 
 ## 셋업
 

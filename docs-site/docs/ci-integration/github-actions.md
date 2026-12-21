@@ -36,44 +36,10 @@ Three things must exist before the workflow below can run:
 
 ## Quick start
 
-There are two setups. Use commit status mode when your portal has it turned on
-(`GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`, and a code host
-connection that may post statuses for the repository); ask the portal
-administrator. Otherwise use exit code mode, the action's default, which works
-with every portal. In the 0.31 releases the portal settings for
-commit status mode are off by default, so it is optional.
-
-### Commit status mode {#quick-start-status}
-
-```yaml
-# .github/workflows/sca.yml
-name: BomLens Portal SCA
-on:
-  pull_request:
-  push:
-    branches: [main]
-
-jobs:
-  sca:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read          # the action needs nothing beyond checkout
-    steps:
-      - uses: actions/checkout@v4
-      - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
-        with:
-          api-url: https://trustedoss.example.com
-          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
-          gate-mode: status
-```
-
-BomLens Portal posts a commit status on the pull request's head commit (or
-the pushed commit), and the job passes whenever that status was posted,
-whatever the verdict. Make the BomLens Portal status a required check in the
-branch protection rules before you switch, or failing gates stop blocking
-merges. [Commit status mode](gate-mode.md) has the details.
+Start with exit code mode, the action's default: the job fails when the gate
+fails, and it works with every portal. Commit status mode, in which the portal
+posts a commit status instead, is available from the release that ships it, and
+the portal settings it needs are off by default.
 
 ### Exit code mode {#quick-start-exit-code}
 
@@ -115,6 +81,38 @@ That's the minimum. The action:
 The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main` — blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same `github.ref` it sent when triggering, and the portal normalizes both ends the same way (`refs/pull/12/merge` and `pr-12` are one key), so the verdict always describes the code that was scanned.
 
 A ref with no succeeded scan yields the no-signal `pass` rather than another branch's findings. That is deliberate: naming a branch means that branch or nothing.
+
+### Commit status mode {#quick-start-status}
+
+Available from the release that ships it: the action of v0.30.1 does not have
+this setting, so it stays in exit code mode and posts no status. The portal must
+have `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED` on, and a code host
+connection that may post statuses for the repository; ask the portal
+administrator.
+
+With an action version that has it, one more input selects the mode:
+
+```yaml
+        with:
+          gate-mode: status
+```
+
+BomLens Portal then posts a commit status on the pull request's head commit (or
+the pushed commit).
+
+While the status is not required on GitHub, nothing blocks: a commit status mode
+job passes whatever the verdict. So keep the exit code job, and change over in
+this order:
+
+1. Next to the exit code job, add the step that asks for a verdict
+   ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
+   pipeline posts the status and the exit code job still blocks.
+2. Add the status to the required checks of the target branch. GitHub offers a
+   status name there only after it was reported in the repository.
+3. Only then switch the job to commit status mode and remove the extra step.
+
+[Require the status on the host](../admin-guide/merge-gate-operations.md#require-github)
+has the steps, and [Commit status mode](gate-mode.md) what the job does.
 
 ## Setup
 
