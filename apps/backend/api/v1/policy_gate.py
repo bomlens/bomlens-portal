@@ -57,6 +57,7 @@ from core.audit import bind_audit_team, get_audit_context, mask_sensitive_column
 from core.authz import assert_team_access
 from core.config import (
     gate_checks_enabled,
+    gate_field_reflects_exceptions_enabled,
     gate_verdicts_enabled,
     host_text_language,
     slsa_builder_version,
@@ -98,6 +99,7 @@ from services.gate_checks import (
     newest_scan_of_commit,
     normalize_commit_sha,
     overall_verdict,
+    reflect_exceptions,
     top_violations,
 )
 from services.gate_sarif import build_sarif
@@ -423,6 +425,8 @@ async def _gate_result_with_checks(
                 type_=GATE_SCAN_NOT_SELECTABLE_TYPE,
             )
         gate_result = await evaluate_gate(session, project_id, scan_id=resolved_scan_id, ref=ref)
+        if gate_field_reflects_exceptions_enabled():
+            gate_result = await reflect_exceptions(session, project_id, gate_result)
         # The pinned scan was found in this snapshot by the same predicates,
         # so evaluating it cannot raise ChecksScanNotFound.
         evaluation = await evaluate_checks_in_snapshot(
@@ -572,6 +576,10 @@ async def get_gate_result_endpoint(
     gate_result = await evaluate_gate(
         session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
     )
+    # D4-10: the 0.32.0 switch. Off, ``gate`` counts what an exception
+    # released, as it always did.
+    if gate_field_reflects_exceptions_enabled():
+        gate_result = await reflect_exceptions(session, project_id, gate_result)
     body = _build_response_body(gate_result)
     return Response(
         content=body.model_dump_json(exclude=set(_CHECKS_FIELDS)),

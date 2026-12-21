@@ -54,6 +54,8 @@ data:
   COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: {{ .Values.env.commitPinnedScanMaxAncestryCommits | quote }}
   # Per-gate checks on the build gate (stage 4). Off by default.
   GATE_CHECKS_ENABLED: {{ .Values.env.gateChecks | quote }}
+  # The 0.32.0 switch: `gate` leaves out what an exception released. Off by default.
+  GATE_FIELD_REFLECTS_EXCEPTIONS: {{ .Values.env.gateFieldReflectsExceptions | quote }}
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: {{ .Values.env.dependencyScopeExcluded | quote }}
   # Code host connections (stage 4). Off by default: the admin routes are 404.
   VCS_CONNECTIONS_ENABLED: {{ .Values.env.vcsConnections | quote }}

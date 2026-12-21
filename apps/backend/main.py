@@ -308,6 +308,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as _rotation_exc:  # noqa: BLE001 - must never fail the boot
         log.warning("key_rotation.census_failed", error=str(_rotation_exc)[:200])
 
+    # Unit 4-24: the deprecation notice for GITHUB_TOKEN and GITLAB_TOKEN,
+    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on and a stored connection
+    # exists for that host. Never fatal, like the censuses above.
+    try:
+        from services.deployment_token_notice import warn_deployment_default_tokens
+
+        async with session_factory() as _token_session:
+            await warn_deployment_default_tokens(_token_session)
+    except Exception as _token_exc:  # noqa: BLE001 - must never fail the boot
+        log.warning("vcs.deployment_default_token_check_failed", error=str(_token_exc)[:200])
+
     try:
         yield
     finally:
