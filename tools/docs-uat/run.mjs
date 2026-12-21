@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildManifest, MANIFEST_PATH, REPO_ROOT } from "./extract.mjs";
+import { effectiveExpect, expectError, judgeSqlOutput } from "./expect.mjs";
 
 const FRONTEND_DIR = path.join(REPO_ROOT, "apps", "frontend");
 const API_BASE = process.env.DOCS_UAT_API_BASE || "http://localhost:8000";
@@ -65,11 +66,12 @@ function parseRetry(spec) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function expectedExit(step) {
-  const m = (step.expect || "exit:0").match(/^exit:(\d+)$/);
-  return m ? Number(m[1]) : 0;
+  return Number(effectiveExpect("shell", step.expect).slice("exit:".length));
 }
 
 async function runShell(step) {
+  const bad = expectError("shell", step.expect);
+  if (bad) return { ok: false, detail: bad };
   const cmd = step.ctx === "host" ? rewriteHostShell(step.code) : step.code;
   const want = expectedExit(step);
   // `retry=NxMs` tolerates warmup races for ctx=host steps that depend on a
@@ -183,8 +185,9 @@ async function runApi(step) {
   const url = /^https?:\/\//.test(resolvedPath)
     ? resolvedPath
     : `${API_BASE}${resolvedPath}`;
-  const m = (step.expect || "status:200").match(/^status:(\d+)$/);
-  const wantStatus = m ? Number(m[1]) : 200;
+  const bad = expectError("api", step.expect);
+  if (bad) return { ok: false, detail: bad };
+  const wantStatus = Number(effectiveExpect("api", step.expect).slice("status:".length));
   // `auth=admin` injects a super-admin bearer, `auth=user` the seeded demo
   // developer's (DOCS_UAT_USER_EMAIL/_PASSWORD); the doc shows the curl with a
   // ${ACCESS_TOKEN} placeholder, the runner supplies a real one.
@@ -226,6 +229,8 @@ async function runSql(step) {
         "or put an indented ```sql fence directly under the bound prose line",
     };
   }
+  const bad = expectError("sql", step.expect);
+  if (bad) return { ok: false, detail: bad };
   const sql = step.code.trim().replace(/"/g, '\\"');
   const cmd =
     `docker-compose -f docker-compose.dev.yml exec -T postgres ` +
@@ -241,15 +246,9 @@ async function runSql(step) {
     if ((res.status ?? 1) !== 0) {
       detail = res.stderr || "psql failed";
     } else {
-      const out = (res.stdout || "").trim();
-      const m = (step.expect || "rows:>0").match(/^rows:(>=|>|=)?(\d+)$/);
-      if (!m) return { ok: true };
-      const op = m[1] || "=";
-      const n = Number(m[2]);
-      const value = Number(out.split("\n")[0]);
-      const ok = op === ">" ? value > n : op === ">=" ? value >= n : value === n;
-      if (ok) return { ok: true };
-      detail = `rows=${out} not ${op}${n}`;
+      const judged = judgeSqlOutput(step.expect, res.stdout);
+      if (judged.ok) return { ok: true };
+      detail = judged.detail;
     }
     if (i < attempts) await sleep(intervalMs);
   }

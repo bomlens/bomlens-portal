@@ -603,10 +603,12 @@ SLA 기한이 없는 결과도 있습니다. 기본 브랜치 스캔이 아직 �
 
 <!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
 ```sql
-SELECT count(*) FROM security_findings
+-- 0은 기한을 가진 결과가 없음, -1은 확인할 결과가 아예 없음
+SELECT CASE WHEN count(*) = 0 THEN -1
+            ELSE count(*) FILTER (WHERE due_on IS NOT NULL) END
+  FROM security_findings
  WHERE check_type IN ('sca', 'container')
-   AND status IS NULL
-   AND due_on IS NOT NULL;
+   AND status IS NULL;
 ```
 
 옮기면서 달라지는 점은 다음과 같습니다. 옮기기 전에는 어느 스캔에서든 처음 발견한
@@ -940,14 +942,18 @@ Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery bea
 2. 감사 로그에 `target_table=security_findings&action=update` 행이 남음. diff에는 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담김.
 
    ```sql
-   SELECT count(*) FROM audit_logs
-    WHERE target_table = 'security_findings'
-      AND action = 'update'
-      AND diff ->> 'reason' = 'sca_verdict'
-      AND diff ? 'verdict_status'
-      AND diff -> 'previous' ? 'verdict_status'
-      AND diff ? 'analysis_justification'
-      AND created_at > now() - interval '1 hour';
+   -- 프로젝트, 상태, 사유를 방금 정한 값으로 바꿔 실행
+   SELECT count(*) FROM audit_logs a
+     JOIN security_findings f ON f.id::text = a.target_id
+     JOIN projects p ON p.id = f.project_id
+    WHERE a.target_table = 'security_findings'
+      AND a.action = 'update'
+      AND a.diff ->> 'reason' = 'sca_verdict'
+      AND a.diff ->> 'verdict_status' = 'analyzing'
+      AND a.diff -> 'previous' ? 'verdict_status'
+      AND a.diff ->> 'analysis_justification' = 'docs-uat triage assertion'
+      AND p.name = 'portal-web'
+      AND a.created_at > now() - interval '1 hour';
    ```
 
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->

@@ -27,7 +27,7 @@
  * Annotation grammar (see tools/docs-uat/README.md for the full spec):
  *   <!-- docs-uat: id=<kebab> kind=<shell|api|ui|sql|lint|manual> \
  *        [ctx=host|backend|worker|postgres|kind] \
- *        [expect=exit:N|status:N|match:/re/|rows:>N] \
+ *        [expect=exit:N|status:N|rows:N|rows:>N|rows:>=N|ok] \
  *        [url=/path] [retry=NxMs] [harness=verb(a,b)] \
  *        [fixture=...] tier=<gate|nightly|weekly|manual> [waiver=<reason>] -->
  *
@@ -36,6 +36,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { expectError } from "./expect.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -272,6 +274,12 @@ export function lint(manifest) {
       errors.push(`${where} (${s.id}): kind=api requires 'url'`);
     if (s.kind === "ui" && !s.harness)
       errors.push(`${where} (${s.id}): kind=ui requires 'harness'`);
+    // An expect value the runner does not recognise would pass without
+    // checking anything, so it is a lint error here and a failure there.
+    if (VALID_KINDS.has(s.kind)) {
+      const bad = expectError(s.kind, s.expect);
+      if (bad) errors.push(`${where} (${s.id}): ${bad}`);
+    }
   }
 
   // 3. coverage — enrolled docs only.

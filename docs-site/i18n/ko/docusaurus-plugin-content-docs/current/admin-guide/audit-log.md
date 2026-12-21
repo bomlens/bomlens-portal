@@ -322,14 +322,28 @@ SELECT tgname FROM pg_trigger
 
 ## 정상 동작 확인
 
-권한 작업 후:
+권한 작업 후, 예를 들어 데모 스택에서 팀을 만든 뒤:
+
+<!-- docs-uat: id=audit-verify-action kind=shell ctx=host expect=exit:0 tier=nightly -->
+```bash
+SLUG=audit-verify-probe-$(date +%s)
+TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@demo.trustedoss.dev","password":"DemoTest2026!"}' | jq -r .access_token)
+curl -fsS -X POST http://localhost:8000/v1/admin/teams \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"$SLUG\",\"slug\":\"$SLUG\"}"
+```
 
 <!-- docs-uat: id=audit-verify-new-row kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
 1. **/admin/audit**이 ~1초 이내 최상단에 새 행을 표시.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE created_at > now() - interval '1 hour';
+    WHERE target_table = 'groups'
+      AND action = 'create'
+      AND diff ->> 'slug' LIKE 'audit-verify-probe-%'
+      AND created_at > now() - interval '1 hour';
    ```
 
 <!-- docs-uat: id=audit-verify-request-id kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
@@ -345,12 +359,15 @@ SELECT tgname FROM pg_trigger
 3. `diff`가 예상과 일치. PII 필드(이메일·비밀번호 해시·API Key)가 마스킹되어 표시.
 
    ```sql
-   -- 새로 적재되는 감사 행의 자격증명 컬럼은 항상 '***'로 마스킹되어야 합니다
-   SELECT count(*) FROM audit_logs
+   -- 새로 적재되는 감사 행의 자격증명 컬럼은 항상 '***'로 마스킹되어야 합니다.
+   -- 0은 모두 마스킹됨, -1은 로그인으로 생긴 확인할 행이 없음.
+   SELECT CASE WHEN count(*) = 0 THEN -1
+               ELSE count(*) FILTER (WHERE diff ->> 'token_hash' IS DISTINCT FROM '***'
+                                        OR diff ->> 'jti' IS DISTINCT FROM '***') END
+     FROM audit_logs
     WHERE target_table = 'refresh_tokens'
       AND action = 'create'
-      AND created_at > now() - interval '1 hour'
-      AND (diff ->> 'token_hash' <> '***' OR diff ->> 'jti' <> '***');
+      AND created_at > now() - interval '1 hour';
    ```
 
 ## 트러블슈팅
