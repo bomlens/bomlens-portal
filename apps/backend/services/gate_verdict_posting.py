@@ -292,15 +292,23 @@ class StatusPlan:
 
 
 def _gate_detail(check: CheckResult, t: dict[str, str]) -> str:
-    """Why one gate does not pass, in a few words."""
+    """Why one gate does not pass, in a few words: for a violation the
+    findings still counted at or above the block severity, the other
+    blockers (a forbidden license, ...), then how many results an exception
+    released (unit 4-22a), so a gate an exception brought to zero findings
+    says what still blocks it."""
     if check.state == "violation":
+        parts: list[str] = []
         if check.blocking_count:
-            return t["at_or_above"].format(
-                count=check.blocking_count, severity=check.policy.block_severity
+            parts.append(
+                t["at_or_above"].format(
+                    count=check.blocking_count, severity=check.policy.block_severity
+                )
             )
-        if check.blocked_by:
-            return ", ".join(check.blocked_by)
-        return t["violation"]
+        parts.extend(t.get(f"blocker_{code}", code) for code in check.blocked_by)
+        if check.excepted_count:
+            parts.append(t["released"].format(count=check.excepted_count))
+        return ", ".join(parts) if parts else t["violation"]
     if check.state == "no_run":
         return t["no_run"]
     if check.state == "processing":
@@ -335,9 +343,13 @@ def plan_status(
 
     The description is in ``language`` (``en`` or ``ko``; hosts count
     characters, so Korean fits the same limits) and at most ``limit``
-    characters: the result word comes first and is never dropped; the detail
-    of each gate is, then the names past the first two, before the text is
-    cut."""
+    characters. It starts with the result word and the gates that decide it
+    with their reasons, then the warned gates, then the sum of what the
+    observed gates would block, labelled as not enforced (unit 4-22a). To
+    fit, the details go in this order: the observed gates', the warned
+    gates', the deciding gates' (the reason of a blocked status is the last
+    detail dropped), then the names past the first two; then the text is
+    cut. The result word is never dropped."""
     t = words(language)
     blocking: list[CheckResult] = []
     waiting: list[CheckResult] = []
@@ -368,16 +380,18 @@ def plan_status(
     left_out = sum(c.excluded_component_count or 0 for c in checks if c.verdict == "pass")
 
     def compose(level: int, note: bool = True) -> str:
-        """Level 0 explains each gate, 1 names them, 2 names the first two.
-        ``note`` keeps what the scope exclusion left out."""
-        short = _SHORT_NAMES if level == 2 else None
+        """Level 0 explains every gate; 1 keeps the deciding and warned
+        gates' reasons; 2 keeps the deciding gates' reasons; 3 names the
+        gates; 4 names the first two of each group. ``note`` keeps what the
+        scope exclusion left out."""
+        short = _SHORT_NAMES if level == 4 else None
 
-        def show(group: Sequence[CheckResult]) -> str:
-            return _listed(group, t) if level == 0 else _names(group, t, short)
+        def show(group: Sequence[CheckResult], explained: bool) -> str:
+            return _listed(group, t) if explained else _names(group, t, short)
 
-        parts = [f"{word}: {show(decisive)}" if decisive else word]
+        parts = [f"{word}: {show(decisive, level <= 2)}" if decisive else word]
         if warned:
-            parts.append(f"{t['warning']}: {show(warned)}")
+            parts.append(f"{t['warning']}: {show(warned, level <= 1)}")
         if observed:
             count = t["observed"].format(count=would_block)
             parts.append(f"{count}; {_listed(observed, t)}" if level == 0 else count)
@@ -389,14 +403,14 @@ def plan_status(
         return ". ".join(parts)
 
     description = compose(0)
-    for level in (1, 2):
+    for level in (1, 2, 3, 4):
         if len(description) <= limit:
             break
         description = compose(level)
     # The scope note gives way first: the gate verdict still carries it, while
     # a cut refusal note would be lost to the next re-evaluation.
     if len(description) > limit and left_out:
-        description = compose(2, note=False)
+        description = compose(4, note=False)
     return StatusPlan(target_state=target, description=clip_description(description, limit) or "")
 
 
@@ -1142,8 +1156,12 @@ async def reevaluate_head(
     a head outside the repost window (``closed``), a head evaluated without
     an SCA scan while the commit now has one (``scan_appeared``: the CI's
     next write decides, not a re-evaluation), and a project now posting
-    under another status name (``status_name_moved``). The last two stamp
-    the head's ``evaluated_at``, so the safety net moves on to other heads.
+    under another status name (``status_name_moved``), and a pinned scan
+    that no longer records the commit (``scan_commit_changed``: a re-run
+    clears ``scanned_sha``; unit 4-22a). The last three stamp the head's
+    ``evaluated_at`` and record the reason in ``reevaluation_note``, so the
+    safety net moves on to other heads and the verdict page says why the
+    result was not judged again.
 
     When the pinned scan, or the evidence of a passing result, is gone, the
     head can no longer be checked: a ``failure`` with
@@ -1179,11 +1197,13 @@ async def reevaluate_head(
         audit_context.reset(token)
 
 
-async def _stamp(session: AsyncSession, head_id: uuid.UUID) -> None:
+async def _stamp(session: AsyncSession, head_id: uuid.UUID, note: str | None = None) -> None:
+    """Stamp ``evaluated_at`` and say why the head was not judged again
+    (``note``, NULL when it was)."""
     await session.execute(
         update(GateVerdict)
         .where(GateVerdict.id == head_id)
-        .values(evaluated_at=func.now())
+        .values(evaluated_at=func.now(), reevaluation_note=note)
         .execution_options(synchronize_session=False)
     )
     await session.commit()
@@ -1256,9 +1276,24 @@ async def _reevaluate_head(
                 session, project_id, sha, status_name, head, extras, seams
             )
         if evaluation is None:
-            await _stamp(session, head.id)
+            await _stamp(session, head.id, "scan_appeared")
             return Reevaluation("skipped", "scan_appeared", head.id)
         checks = evaluation.checks
+        if head.pinned is not None and any(
+            c.check_type == "sca" and c.state == "baseline_sha_mismatch" for c in checks
+        ):
+            # The scan the head was judged on no longer records its commit (a
+            # re-run clears scanned_sha until it checks out again): its result
+            # cannot stand for the commit, and neither can a new one judged on
+            # it. The head keeps its result and says why; the CI's next write
+            # or the scan finishing decides.
+            await _stamp(session, head.id, "scan_commit_changed")
+            log.warning(
+                "gate_verdict.reevaluation_scan_commit_changed",
+                project_id=str(project_id),
+                verdict_id=str(head.id),
+            )
+            return Reevaluation("skipped", "scan_commit_changed", head.id)
         # The host the new post would go to decides the length it is cut to.
         target = await (resolver or vcs_connection_service.resolve_status_target)(
             session, project_id
@@ -1297,7 +1332,7 @@ async def _reevaluate_head(
                 )
             except StatusNameTaken:
                 await session.rollback()
-                await _stamp(session, head.id)
+                await _stamp(session, head.id, "status_name_moved")
                 return Reevaluation("skipped", "status_name_moved", head.id)
         delivery = await _record_and_post(
             session, verdict, target, head.pipeline_id, adapter_factory, http_client

@@ -3,9 +3,10 @@
 """The words the portal writes on a code host, in English or Korean, and the
 job log summary (stage 4, unit 4-19).
 
-Gate names, severities, blocker codes and finding values stay as they are in
-both languages. Finding values come from scan reports, so :func:`clean`
-takes out what a terminal, a job log or a comment would act on."""
+Gate names, severities and finding values stay as they are in both
+languages; the blockers of a gate are written in words (unit 4-22a). Finding
+values come from scan reports, so :func:`clean` takes out what a terminal, a
+job log or a comment would act on."""
 
 from __future__ import annotations
 
@@ -30,7 +31,14 @@ TEXT: dict[str, dict[str, str]] = {
         "waiting": "Waiting",
         "passed": "Passed",
         "warning": "Warning",
-        "observed": "Observed, would block: {count} finding(s)",
+        "observed": "Observe mode, not enforced: would block {count} finding(s)",
+        "released": "{count} released by exception",
+        "blocker_forbidden_license": "forbidden license",
+        "blocker_epss": "EPSS",
+        "blocker_kev": "KEV",
+        "blocker_eol": "end of life",
+        "blocker_incomplete_scan": "incomplete scan",
+        "blocker_malicious": "malicious package",
         "upload_refused": "Upload refused: HTTP {codes}",
         "scope_excluded": "Scope-excluded components left out: {count}",
         "evidence_removed": (
@@ -81,7 +89,14 @@ TEXT: dict[str, dict[str, str]] = {
         "waiting": "대기",
         "passed": "통과",
         "warning": "경고",
-        "observed": "관찰 중, 차단 대상 {count}건",
+        "observed": "관찰 모드(적용 안 함): 차단 대상 {count}건",
+        "released": "예외로 해제 {count}건",
+        "blocker_forbidden_license": "금지 라이선스",
+        "blocker_epss": "EPSS",
+        "blocker_kev": "KEV",
+        "blocker_eol": "지원 종료",
+        "blocker_incomplete_scan": "불완전한 스캔",
+        "blocker_malicious": "악성 패키지",
         "upload_refused": "업로드 거절: HTTP {codes}",
         "scope_excluded": "범위 제외로 뺀 컴포넌트: {count}개",
         "evidence_removed": (

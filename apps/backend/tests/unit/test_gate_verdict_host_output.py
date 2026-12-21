@@ -60,7 +60,14 @@ def test_a_long_gate_list_fits_and_keeps_the_result(limit: int) -> None:
     ]
     plan = plan_status(mixed, [413, 422], limit)
     assert len(plan.description) <= limit
-    assert plan.description.startswith(f"Blocked: sca, {CHECKS[1]}")
+    # The deciding gates keep their reasons longest (unit 4-22a): the
+    # observed and warned details go first.
+    first = (
+        f"Blocked: sca, {CHECKS[1]}"
+        if limit == GITHUB_DESCRIPTION_MAX
+        else f"Blocked: sca 1234 at or above critical; {CHECKS[1]} 1234"
+    )
+    assert plan.description.startswith(first)
     assert plan.description.isascii()
 
 

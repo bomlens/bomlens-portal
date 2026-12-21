@@ -324,9 +324,10 @@ async def test_a_verdict_from_the_ci_records_the_exception_that_released_a_resul
 async def test_an_exception_on_a_finding_that_did_not_block_is_still_recorded(
     world: World, db_factory: async_sessionmaker[Any], host: Host
 ) -> None:
-    """The status and its text stay, the exceptions recorded change: a new
-    verdict is stored, so none keeps naming an exception that no longer
-    releases anything, or misses one that does."""
+    """The status stays, the exceptions recorded change: a new verdict is
+    stored, so none keeps naming an exception that no longer releases
+    anything, or misses one that does. The text counts the release
+    (unit 4-22a)."""
     engine = engine_of(db_factory)
     scan_id = scan_of(world, SHA)
     identities = world.link(world.persist(scan_id))
@@ -350,10 +351,10 @@ async def test_an_exception_on_a_finding_that_did_not_block_is_still_recorded(
 
     assert result.outcome == "changed"
     head = head_of(world.project.id)
-    assert (head.target_state, head.overall, head.delivery_description) == (
-        first.target_state,
-        first.overall,
-        first.delivery_description,
+    assert (head.target_state, head.overall) == (first.target_state, first.overall)
+    assert "sca 1 at or above critical. " in (first.delivery_description or "")
+    assert "sca 1 at or above critical, 1 released by exception. " in (
+        head.delivery_description or ""
     )
     assert head.exception_ids == [exception_id]
 
@@ -1091,3 +1092,90 @@ async def test_the_evidence_removed_status_is_korean_and_posted_once(
     repeated = await evaluate_again(engine, world, host, verdict)
     assert (repeated.outcome, repeated.reason) == ("skipped", "evidence_gone")
     assert len(host.posts) == 2
+
+
+# ---------------------------------------------------------------------------
+# Unit 4-22a: the flow check's re-evaluation after an approval
+# ---------------------------------------------------------------------------
+
+
+async def _no_connection(*_: Any, **__: Any) -> None:
+    return None
+
+
+async def _unconnected_write(engine: AsyncEngine, world: World, scan_id: uuid.UUID) -> GateVerdict:
+    submitted = await submit_verdict(
+        engine, project_id=world.project.id, commit_sha=SHA, scan_id=scan_id, resolver=_no_connection
+    )
+    return submitted.verdict
+
+
+async def _unconnected_reevaluation(
+    engine: AsyncEngine, world: World, status_name: str
+) -> posting.Reevaluation:
+    return await reevaluate_head(
+        engine,
+        project_id=world.project.id,
+        commit_sha=SHA,
+        status_name=status_name,
+        resolver=_no_connection,
+        cause="finding_exceptions_write",
+    )
+
+
+async def test_an_approval_without_a_connection_writes_the_released_result(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The flow check's setting: no code host connection, so the shortest
+    limit (140). The approval still writes a new head that records the
+    exception, and the text names why the first one blocked."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await _unconnected_write(engine, world, scan_id)
+    assert first.target_state == "failure"
+    assert "sca 1 at or above critical" in (first.delivery_description or "")
+    approve(world, requested_exception(world, finding_id), finding_id)
+
+    result = await _unconnected_reevaluation(engine, world, first.status_name)
+
+    assert result.outcome == "changed"
+    head = head_of(world.project.id)
+    assert head.id == result.verdict_id
+    assert len(head.exception_ids) == 1
+    assert head.reevaluation_note is None
+
+
+async def test_a_scan_that_no_longer_records_the_commit_is_said_on_the_head(
+    world: World, db_factory: async_sessionmaker[Any]
+) -> None:
+    """The flow check saw a re-evaluation after an approval stamp only
+    ``evaluated_at``: the scan the head was judged on no longer recorded the
+    commit (a re-run clears ``scanned_sha``), the gate read
+    ``baseline_sha_mismatch``, and the shortened text of both results was
+    the same. The head now says why it was not judged again."""
+    engine = engine_of(db_factory)
+    scan_id, finding_id = critical_scan_and_finding(world)
+    first = await _unconnected_write(engine, world, scan_id)
+    approve(world, requested_exception(world, finding_id), finding_id)
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == scan_id).values(scanned_sha=None, sha_source=None)
+    )
+    world.s.commit()
+
+    result = await _unconnected_reevaluation(engine, world, first.status_name)
+
+    assert (result.outcome, result.reason) == ("skipped", "scan_commit_changed")
+    head = head_of(world.project.id)
+    assert head.id == first.id
+    assert head.reevaluation_note == "scan_commit_changed"
+    assert head.evaluated_at is not None
+
+    # The scan records the commit again: the next re-evaluation judges it
+    # and the new head carries no note.
+    world.s.execute(
+        sa.update(Scan).where(Scan.id == scan_id).values(scanned_sha=SHA, sha_source="ref_head")
+    )
+    world.s.commit()
+    again = await _unconnected_reevaluation(engine, world, first.status_name)
+    assert again.outcome == "changed"
+    assert head_of(world.project.id).reevaluation_note is None

@@ -99,6 +99,13 @@ GATE_VERDICT_DELIVERY_REASONS: tuple[str, ...] = (
     "credential_unavailable",
     "earlier_post_unsettled",
 )
+#: Why the last re-evaluation of a head did not judge it again
+#: (``reevaluation_note``, unit 4-22a). Frozen in migration 0137's CHECK.
+GATE_VERDICT_REEVALUATION_NOTES: tuple[str, ...] = (
+    "scan_commit_changed",
+    "scan_appeared",
+    "status_name_moved",
+)
 #: Longest stored description (the hosts' limit).
 DELIVERY_DESCRIPTION_MAX_LENGTH = 255
 #: Prefix of every status name (D4-9).
@@ -186,6 +193,11 @@ class GateVerdict(Base):
             "delivery_pipeline_id IS NULL OR delivery_pipeline_id > 0",
             name="ck_gate_verdicts_delivery_pipeline_id",
         ),
+        CheckConstraint(
+            "reevaluation_note IS NULL OR reevaluation_note IN "
+            f"{sql_in_list(GATE_VERDICT_REEVALUATION_NOTES)}",
+            name="ck_gate_verdicts_reevaluation_note",
+        ),
         Index(
             "uq_gate_verdicts_head",
             "project_id",
@@ -262,6 +274,10 @@ class GateVerdict(Base):
     #: unchanged; NULL reads as ``created_at``. The safety net beat takes
     #: the heads with the oldest value first.
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Why the last re-evaluation (unit 4-22a) did not judge this head again
+    #: (:data:`GATE_VERDICT_REEVALUATION_NOTES`); NULL when it did, or when
+    #: none ran. Stamped with ``evaluated_at``.
+    reevaluation_note: Mapped[str | None] = mapped_column(String(32), nullable=True)
     #: When forgery detection (unit 4-14) last read the host's statuses of
     #: this head; the guard beat takes the heads read longest ago first.
     authorship_checked_at: Mapped[datetime | None] = mapped_column(
@@ -336,6 +352,7 @@ class GateVerdictStatusName(Base):
 __all__ = [
     "DELIVERY_DESCRIPTION_MAX_LENGTH",
     "GATE_VERDICT_DELIVERY_REASONS",
+    "GATE_VERDICT_REEVALUATION_NOTES",
     "GATE_VERDICT_DELIVERY_STATES",
     "GATE_VERDICT_OVERALL_VALUES",
     "GATE_VERDICT_SHA_SOURCES",

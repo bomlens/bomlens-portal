@@ -475,7 +475,7 @@ async def test_missing_run_mode_pending_waits_instead_of_failing(
 
 
 @pytest.mark.parametrize(
-    ("mode", "fragment"), [("observe", "Observed, would block: "), ("warn", "Warning: sca ")]
+    ("mode", "fragment"), [("observe", "Observe mode, not enforced: would block "), ("warn", "Warning: sca ")]
 )
 async def test_observe_and_warn_keep_success_and_say_why(
     world: World, client: AsyncClient, host: Host, mode: str, fragment: str
@@ -488,7 +488,7 @@ async def test_observe_and_warn_keep_success_and_say_why(
     assert fragment in body["description"]
     if mode == "observe":
         sca = next(c for c in body["checks"] if c["check_type"] == "sca")
-        assert f"would block: {sca['blocking_count']} finding(s)" in body["description"]
+        assert f"would block {sca['blocking_count']} finding(s)" in body["description"]
         assert sca["blocking_count"] > 0
     # overall follows enforcement_mode: neither decides it.
     assert body["overall"] == "pass"
@@ -509,7 +509,7 @@ async def test_a_blocking_upload_gate_is_capped_at_observe_for_the_status(
     assert sast["state"] == "violation"
     assert sast["policy"]["commit_status_enforcement_mode"] == "observe"
     assert (body["overall"], body["target_state"]) == ("pass", "success")
-    assert "sast " in body["description"] and "Observed" in body["description"]
+    assert "sast " in body["description"] and "Observe mode" in body["description"]
     assert body["sha_source"] == "caller"
 
 
@@ -1818,6 +1818,27 @@ async def test_the_reads_answer_the_stored_verdicts(
         for c in detail["checks"]
         if c["policy"]["commit_status_enforcement_mode"] == "block" and c["verdict"] == "fail"
     ]
+
+
+async def test_the_detail_says_why_a_re_evaluation_left_the_verdict(
+    world: World, client: AsyncClient, host: Host
+) -> None:
+    """Unit 4-22a: ``reevaluation_note`` and ``evaluated_at`` reach the
+    detail; a fresh verdict has neither."""
+    critical_scan(world)
+    verdict = (await post(client, world)).json()
+    fresh = (await read(client, world, f"/{verdict['id']}")).json()
+    assert (fresh["reevaluation_note"], fresh["evaluated_at"]) == (None, None)
+
+    world.s.execute(
+        sa.update(GateVerdict)
+        .where(GateVerdict.id == uuid.UUID(verdict["id"]))
+        .values(reevaluation_note="scan_commit_changed", evaluated_at=sa.func.now())
+    )
+    world.s.commit()
+    noted = (await read(client, world, f"/{verdict['id']}")).json()
+    assert noted["reevaluation_note"] == "scan_commit_changed"
+    assert noted["evaluated_at"] is not None
 
 
 async def test_an_upload_gate_capped_for_the_status_is_not_listed_as_failed(
