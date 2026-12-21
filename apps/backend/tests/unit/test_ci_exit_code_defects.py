@@ -28,11 +28,15 @@ from tests._ci_runs import KEY, Portal, run_action, run_gitlab, run_jenkins, run
 from tests.unit.test_ci_gate_mode import _sleep_shim, _slept, _upload_commit
 
 #: A refusal whose detail carries a line a runner would read as a command,
-#: and the API key as a proxy that echoes request headers would send it.
+#: a backslash-n that dash expands in echo, an escape character, and the API
+#: key as a proxy that echoes request headers would send it.
 EVIL = json.dumps(
-    {"title": "Bad", "detail": f"line1\n::set-output name=gate::pass\r\n##[error]x {KEY}\n"}
+    {
+        "title": "Bad",
+        "detail": f"line1\n::set-output name=gate::pass\r\n##[error]x\\n\x1b[0K{KEY}\n",
+    }
 )
-SHOWN = "Bad: line1 ::set-output name=gate::pass  ##[error]x [masked]"
+SHOWN = "Bad: line1 ::set-output name=gate::pass  ##[error]x n [0K[masked]"
 
 
 @pytest.fixture

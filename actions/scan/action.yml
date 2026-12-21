@@ -299,7 +299,7 @@ runs:
         problem_text() {
           printf '%s' "$1" |
             jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
               { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
             cut -c1-300 || true
@@ -424,7 +424,7 @@ runs:
         problem_text() {
           printf '%s' "$1" |
             jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
               { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
             cut -c1-300 || true
@@ -527,7 +527,7 @@ runs:
         problem_text() {
           printf '%s' "$1" |
             jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
               { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
             cut -c1-300 || true
@@ -807,7 +807,7 @@ runs:
         problem_text() {
           printf '%s' "$1" |
             jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
               { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
             cut -c1-300 || true
@@ -1010,7 +1010,7 @@ runs:
         problem_text() {
           printf '%s' "$1" |
             jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
               { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } sub(/ +$/, ""); print }' |
             cut -c1-300 || true

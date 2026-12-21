@@ -7,6 +7,7 @@ what a test tells it to, so retries and refusals can be exercised.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import threading
@@ -196,9 +197,87 @@ def test_a_refusal_warns_with_the_problem_and_does_not_fail_the_job(
     done, _ = run_step(ci, tmp_path, server, files=("sast.sarif", "iac.sarif"))
 
     assert done.returncode == 0, done.stderr
-    assert "WARNING" in done.stdout
-    assert problem in done.stdout
+    assert "WARNING: BomLens Portal upload: sast was not accepted (HTTP 409) why\n" in done.stdout
+    assert problem not in done.stdout
     assert len(server.requests) == 2, "the next file is still sent"
+
+
+#: What a runner could read as a command, however it is written, and the key.
+HOSTILE = "line1\n::set-output name=a::b\r\n\\n::error::x\x1b[0K " + BASELINE_KEY
+
+
+def _one_line(done: subprocess.CompletedProcess[str], start: str) -> str:
+    """The one output line from ``start``; no other line came from the answer."""
+    output = done.stdout + done.stderr
+    assert BASELINE_KEY not in output
+    assert "\x1b" not in output
+    lines = output.split("\n")
+    assert not [li for li in lines if li.lstrip().startswith(("::", "line1"))], output
+    (line,) = [li for li in lines if li.startswith(start)]
+    return line
+
+
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+def test_a_refusal_shows_the_problem_on_one_line(ci: str, tmp_path: Path, server: Server) -> None:
+    body = {
+        "errors": [{"title": "nested", "detail": "nested"}],
+        "title": 'Not "ok"',
+        "detail": HOSTILE + "\n",
+        "extra": "not shown",
+    }
+    server.answers = [(422, {}, json.dumps(body))]
+
+    done, _ = run_step(ci, tmp_path, server)
+
+    assert done.returncode == 0, done.stderr
+    assert _one_line(done, "WARNING: BomLens Portal upload: sast was not") == (
+        "WARNING: BomLens Portal upload: sast was not accepted (HTTP 422) "
+        'Not "ok": line1 ::set-output name=a::b   n::error::x?[0K [masked]'
+    )
+
+
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<html>\n::error::x</html>",
+        '["title", "detail"]',
+        '{"title": 1, "detail": null}',
+        '{"errors": [{"title": "nested", "detail": "nested"}]}',
+        '{"detail": "cut off ' + BASELINE_KEY,
+        "",
+    ],
+)
+def test_any_other_refusal_body_is_not_shown(
+    ci: str, body: str, tmp_path: Path, server: Server
+) -> None:
+    server.answers = [(502, {}, body)]
+
+    done, _ = run_step(ci, tmp_path, server)
+
+    assert done.returncode == 0, done.stderr
+    assert "WARNING: BomLens Portal upload: sast was not accepted (HTTP 502) \n" in done.stdout
+    for part in ("nested", "::error", "cut off", BASELINE_KEY):
+        assert part not in done.stdout + done.stderr
+
+
+def test_a_long_problem_is_cut(tmp_path: Path, server: Server) -> None:
+    server.answers = [(422, {}, json.dumps({"detail": "x" * 9000}))]
+
+    done, _ = run_step("gitlab", tmp_path, server)
+
+    assert f"(HTTP 422) {'x' * 300}\n" in done.stdout
+
+
+@pytest.mark.parametrize("ci", CI_SYSTEMS)
+def test_an_accepted_answer_is_one_line(ci: str, tmp_path: Path, server: Server) -> None:
+    """A proxy can answer 200 with a page of its own."""
+    server.answers = [(200, {}, HOSTILE)]
+
+    done, _ = run_step(ci, tmp_path, server)
+
+    line = _one_line(done, "BomLens Portal upload: sast accepted")
+    assert line.endswith("(HTTP 200) line1 ::set-output name=a::b   n::error::x [0K [masked]")
 
 
 def test_an_unreachable_server_does_not_fail_the_job(tmp_path: Path) -> None:
