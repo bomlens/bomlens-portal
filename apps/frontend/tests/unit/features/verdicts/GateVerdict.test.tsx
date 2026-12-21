@@ -183,6 +183,29 @@ describe("GateVerdictPage", () => {
     );
   });
 
+  it.each([
+    ["passed", { state: "pass", verdict: "pass" }],
+    ["were still waiting", { state: "processing", verdict: "pending" }],
+  ] as const)(
+    "says the evidence was removed when the verdict fails but its gates %s",
+    async (_, result) => {
+      detail = () => ({
+        data: {
+          ...verdict,
+          overall: "fail",
+          target_state: "failure",
+          excepted_count: 0,
+          checks: [check({ ...result, blocking_count: 0, excepted_count: 0 })],
+        },
+      });
+      mount(<GateVerdictPage />);
+      const reason = (await screen.findByTestId("verdict-reason")).textContent;
+      expect(reason).toContain("the scan or runs this verdict was judged on were removed");
+      expect(reason).not.toContain("passed");
+      expect(reason).not.toContain("Waiting");
+    },
+  );
+
   it("says why the last re-evaluation left the verdict", async () => {
     detail = () => ({ data: { ...verdict, reevaluation_note: "scan_commit_changed" } });
     mount(<GateVerdictPage />);

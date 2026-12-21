@@ -85,7 +85,7 @@ Each gate counts with its commit status mode
 |---|---|---|
 | `block` | Status `failed`, the description starts with `Blocked:` | Status `pending` (unless another gate failed) |
 | `warn` | Status stays `success`, the description adds `Warning:` | No effect |
-| `observe` | Status stays `success`, the description counts the findings that would block, labelled `Observe mode, not enforced` | No effect |
+| `observe` | Status stays `success`, the description counts the gates that would block, labelled `Observe mode, not enforced` | No effect |
 
 The commit status mode is the gate's `enforcement_mode`, except that
 container and DAST, and for now SAST, secret detection and IaC, are capped
@@ -116,12 +116,13 @@ its reasons: the findings still counted at or above its block severity, the
 other blockers in words (`forbidden license`, `EPSS`, `KEV`, `end of life`,
 `incomplete scan`, `malicious package`) and how many results an exception
 released, for example
-`Blocked: sca forbidden license, 2 released by exception`. The sum of what the
-gates in `observe` would block comes after, as
-`Observe mode, not enforced: would block N finding(s)`. When the gates do not
-fit, the details of the `observe` gates are left out first, then those of the
-`warn` gates, then those of the deciding gates, then the names past the first
-two; the result word at the start stays. With no connection the 140 character
+`Blocked: sca forbidden license, 2 released by exception`. How many gates in
+`observe` would block comes after, as
+`Observe mode, not enforced: N gate(s) would block`. When the text does not
+fit, parts are left out in this order: the details of the `observe` gates,
+their count, the details of the `warn` gates, the number of scope-excluded
+components, the reasons of the deciding gates, then the names past the first
+two. The result word at the start and the upload refusal codes stay. With no connection the 140 character
 form is stored.
 
 The status links to the verdict's page,
@@ -310,11 +311,18 @@ and posts nothing; a new verdict is written in the language set then, and a
 repost sends the stored text. A verdict that was judged without a scan
 is left alone once a scan of the commit exists: the next verdict from CI
 decides. When the SCA scan the verdict was judged on no longer records the
-commit (a scan that runs again clears its commit until it checks out again),
-the verdict keeps its result: neither it nor a new one can stand for the
-commit on that scan. When the status, its description, `overall` and the exceptions
-the verdict records are the same, nothing is stored or posted. Otherwise a
-new verdict is stored, created by neither a person nor a key, and posted
+commit, a verdict that does not pass keeps its result. A passing one is judged
+on that scan and fails (`baseline_sha_mismatch`) where the SCA gate blocks,
+because its pass can no longer be checked. The portal never clears the commit of
+a finished scan, so this means the scan's row was changed outside it.
+
+When the status, its description, `overall`, the exceptions the verdict records
+and each gate's counts, reasons and enforcement are the same, nothing is stored
+or posted. When only details the description does not show differ, such as three
+critical findings instead of two behind a shortened text, a new verdict is
+stored with the delivery of the old one and nothing is posted; the status on
+the host then links to the earlier verdict, whose history lists the new one.
+Otherwise a new verdict is stored, created by neither a person nor a key, and posted
 with the stored `pipeline_id`; its audit row has request id
 `gate_verdict_reevaluation` and the change that caused it. A change and a
 CI request for the same commit wait for each other as two requests do, and
@@ -327,7 +335,7 @@ A re-evaluation that stores nothing sets `evaluated_at` on the verdict, and
 
 | `reevaluation_note` | Meaning |
 |---|---|
-| `scan_commit_changed` | The scan the verdict was judged on no longer records its commit. The next verdict from CI, or the scan finishing, decides. |
+| `scan_commit_changed` | The verdict does not pass, and the scan it was judged on no longer records its commit. The next verdict from CI decides. |
 | `scan_appeared` | The verdict was judged without a scan and the commit has one now. The next verdict from CI decides. |
 | `status_name_moved` | The project posts under another status name. |
 

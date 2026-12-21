@@ -86,18 +86,20 @@ The commit status on the code host links to this page. Its name is
 | `pending` | A blocking gate is still waiting for a run, or the pipeline started and no verdict is in yet. |
 
 The description names each blocking gate's reasons first, then a warned gate,
-then what the gates in observe mode would block, labelled as not enforced. For
+then how many gates in observe mode would block, labelled as not enforced. For
 example:
 
 ```text
-Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. Observe mode, not enforced: would block 0 finding(s)
+Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. Observe mode, not enforced: 1 gate(s) would block
 ```
 
 Here the SCA gate blocks on two critical findings still counted and on a
-forbidden licence, one finding is released by an exception, and the gates in
-observe mode would block nothing. When the description is too long for the
-host (140 characters on GitHub, 255 on GitLab), the details of observe and warn
-gates are left out before the blocking gate's reasons.
+forbidden licence, one finding is released by an exception, and one gate in
+observe mode fails too, which blocks nothing. That last number counts gates, not
+findings: a gate can fail on a forbidden licence or a missing run with no
+finding to count. When the description is too long for the host (140 characters
+on GitHub, 255 on GitLab), what the observe gates would block is left out first,
+then the details of warn gates; the blocking gate's reasons go last.
 
 The API and GitHub name the failed state `failure`. With
 `HOST_TEXT_LANGUAGE=ko` the description words `Warning:` and `Blocked:` read
@@ -116,10 +118,11 @@ The findings links filter the project's **current** findings, so their count can
 differ from the count stored with the verdict.
 
 When the last re-evaluation could not judge a verdict again, the verdict page
-says why under the plain line. The usual case is that the scan the verdict was
-judged on no longer records the commit, for example while that scan runs again.
-The verdict then keeps its earlier result until the next pipeline or the scan
-finishing decides.
+says why under the plain line, for example when a scan of the commit appeared
+after a verdict judged without one. If the scan a verdict was judged on no
+longer records the commit, a verdict that does not pass keeps its result, and
+one that passes changes to `failed`, because the pass can no longer be checked.
+Run the pipeline again for a new verdict.
 
 ## What "released by exception" means {#released}
 

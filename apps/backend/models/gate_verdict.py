@@ -26,7 +26,8 @@ and posts them; unit 4-13 re-evaluates and reposts. Writes go through
 * ``target_state``: what the host is told: ``success``, ``failure``,
   ``pending`` or ``error``. A verdict whose evidence is gone keeps its state
   (closed: it never becomes success).
-* ``delivery_*``: how the status was posted. ``delivery_state`` says where
+* ``delivery_*``: how the status was posted (a head whose state and
+  description the host already showed keeps the previous head's). ``delivery_state`` says where
   the status stands on the host (``none``, ``unknown``, ``posted``,
   ``failed``); the pipeline id and description are kept so the newest
   verdict can be posted again unchanged (4-11, 4-13). The connection or credential id

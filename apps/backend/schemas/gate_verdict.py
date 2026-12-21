@@ -213,8 +213,8 @@ class GateVerdictDetailOut(GateVerdictSummaryOut):
         default=None,
         description=(
             "Why the last re-evaluation did not judge this verdict again: "
-            "`scan_commit_changed` (the scan it was judged on no longer records its "
-            "commit, for example while that scan runs again), `scan_appeared` (a scan "
+            "`scan_commit_changed` (a verdict that does not pass, whose scan no longer "
+            "records its commit; the CI's next verdict decides), `scan_appeared` (a scan "
             "of the commit appeared after a verdict judged without one; the CI's next "
             "verdict decides) or `status_name_moved` (the project posts under another "
             "status name). Null when it was judged, or no re-evaluation ran."

@@ -82,16 +82,19 @@ sidebar_label: 병합 게이트와 판정
 | `pending` | 차단 게이트가 실행을 기다리거나, 파이프라인이 시작됐고 판정이 아직 없습니다. |
 
 설명에는 차단 게이트의 사유가 먼저 오고, 그다음 warn 게이트, 마지막으로 observe
-게이트가 막았을 결과 수가 적용하지 않는다는 표시와 함께 옵니다. 예를 들면 다음과 같습니다.
+게이트 가운데 막았을 게이트 수가 적용하지 않는다는 표시와 함께 옵니다. 예를 들면 다음과 같습니다.
 
 ```text
-Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. Observe mode, not enforced: would block 0 finding(s)
+Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. Observe mode, not enforced: 1 gate(s) would block
 ```
 
 이 예에서 SCA 게이트는 아직 세는 critical 결과 2건과 금지 라이선스 때문에 막고 있고,
-결과 1건은 예외로 해제되었으며, observe 게이트는 막을 결과가 없습니다. 설명이 호스트
-한도(GitHub 140자, GitLab 255자)를 넘으면 observe와 warn 게이트의 세부 내용을 먼저
-빼고, 차단 게이트의 사유는 가장 나중까지 남깁니다.
+결과 1건은 예외로 해제되었습니다. observe 게이트도 1개 실패했지만 아무것도 막지
+않습니다. 이 마지막 숫자는 결과가 아니라 게이트를 셉니다. 셀 결과가 없어도 금지
+라이선스나 빠진 실행 때문에 게이트가 실패할 수 있기 때문입니다. 설명이 호스트
+한도(GitHub 140자, GitLab 255자)를 넘으면 observe 게이트가 막았을 내용을 가장 먼저
+빼고, 그다음 warn 게이트의 세부 내용을 뺍니다. 차단 게이트의 사유는 가장 나중까지
+남깁니다.
 
 API와 GitHub에서는 실패 상태의 값이 `failure`입니다. `HOST_TEXT_LANGUAGE=ko`면 설명의
 `Warning:`과 `Blocked:`는 `경고:`와 `차단:`으로 나옵니다.
@@ -108,9 +111,10 @@ API와 GitHub에서는 실패 상태의 값이 `failure`입니다. `HOST_TEXT_LA
 있습니다.
 
 마지막 재평가에서 판정을 다시 매기지 못하면 판정 화면의 이유 한 줄 아래에 그 까닭을
-보여 줍니다. 흔한 경우는 판정의 근거인 스캔에 그 커밋이 더 이상 기록되어 있지 않은
-때입니다(그 스캔을 다시 실행하는 중일 때 등). 이때 판정은 다음 파이프라인이나 스캔
-완료가 결과를 정할 때까지 이전 결과를 유지합니다.
+보여 줍니다. 예를 들면 스캔 없이 판정한 뒤 그 커밋의 스캔이 생긴 경우입니다. 판정의
+근거인 스캔에 그 커밋이 더 이상 기록되어 있지 않으면, 통과하지 못한 판정은 결과를
+유지하고 통과한 판정은 더 이상 확인할 수 없으므로 `failed`로 바뀝니다. 새 판정을
+받으려면 파이프라인을 다시 실행하세요.
 
 ## "예외로 해제"의 뜻 {#released}
 

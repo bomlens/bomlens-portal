@@ -5,7 +5,8 @@
  * 4-22a). The status text keeps what the code host was sent; this line reads
  * the same gates for a person: which deciding gates fail and why (findings
  * still counted at the block severity, other blockers such as a forbidden
- * license, results an exception released).
+ * license, results an exception released). When the stored answer is a
+ * failure no gate explains, the evidence was removed and the line says so.
  */
 import type { TFunction } from "i18next";
 
@@ -50,6 +51,10 @@ export function plainReason(verdict: VerdictDetail, t: TFunction): string {
   if (failing.length > 0) {
     return t("devsecops:verdicts.plain.blocked", { gates: failing.map(named).join("; ") });
   }
+  // Failed while no deciding gate does: the scan or runs were removed, and the
+  // verdict keeps the results it had (services.gate_verdict_posting,
+  // _evidence_removed). Those results no longer say how it stands.
+  if (verdict.overall === "fail") return t("devsecops:verdicts.plain.evidence_removed");
   const waiting = deciding.filter((c) => c.verdict === "pending");
   if (waiting.length > 0) {
     return t("devsecops:verdicts.plain.waiting", { gates: waiting.map(named).join("; ") });

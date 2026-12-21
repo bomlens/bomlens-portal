@@ -970,6 +970,7 @@
     "plain": {
       "blocked": "Blocked by {{gates}}.",
       "waiting": "Waiting for {{gates}}.",
+      "evidence_removed": "Blocked: the scan or runs this verdict was judged on were removed, so it can no longer be checked. The gate results below are the ones from before. Run the pipeline again.",
       "passed": "Every deciding gate passed.",
       "passed_released": "Every deciding gate passed; {{count}} result(s) released by exception.",
       "gate": "{{gate}} ({{why}})",
@@ -977,7 +978,7 @@
       "released": "{{count}} released by exception"
     },
     "reevaluation_note": {
-      "scan_commit_changed": "The last re-evaluation could not judge this verdict again: the scan it was judged on no longer records this commit (it may be running again). The result above is from before; the next pipeline or the scan finishing decides.",
+      "scan_commit_changed": "The last re-evaluation could not judge this verdict again: the scan it was judged on no longer records this commit. It does not pass, so the result above was kept. Run the pipeline again for a new verdict.",
       "scan_appeared": "The last re-evaluation left this verdict: a scan of the commit appeared after it was judged without one. The next pipeline's verdict decides.",
       "status_name_moved": "The last re-evaluation left this verdict: the project now posts under another status name."
     }

@@ -86,7 +86,7 @@ def test_a_short_list_keeps_the_detail_of_each_gate() -> None:
     assert plan.description == "Blocked: sca 3 at or above critical"
 
 
-@pytest.mark.parametrize("limit", [10, 23, 40])
+@pytest.mark.parametrize("limit", [10, 23, 35])
 def test_no_limit_is_ever_exceeded(limit: int) -> None:
     mixed = [*_long()[:3], gate("dast", "violation", mode="observe", blocking=9)]
     plan = plan_status(mixed, [500], limit)
