@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import gate_verdicts_enabled, security_finding_states_enabled
-from models import FindingException, NotificationPreferences, Project, User
+from models import FindingException, NotificationPreferences, Project
 from models.auth import Group
 from models.security_check import SecurityFinding
 
@@ -127,19 +127,11 @@ async def deciders(
 async def _can_read(session: AsyncSession, user_id: uuid.UUID, group_id: uuid.UUID) -> bool:
     """Whether the person is active and still has a role at the group, as
     the routes read it now (inherited, or a super admin's reach)."""
-    from core.security import CurrentUser
+    from services.change_request_service import principal_of
     from services.security_check_access import effective_project_role
 
-    user = await session.get(User, user_id)
-    if user is None or not user.is_active:
-        return False
-    actor = CurrentUser(
-        id=user.id,
-        email=user.email,
-        role="super_admin" if user.is_superuser else "viewer",
-        is_superuser=user.is_superuser,
-    )
-    return await effective_project_role(session, actor, group_id) is not None
+    actor = await principal_of(session, user_id)
+    return actor is not None and await effective_project_role(session, actor, group_id) is not None
 
 
 async def _in_app(session: AsyncSession, user_id: uuid.UUID) -> bool:

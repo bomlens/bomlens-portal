@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from models import FindingException, Membership, Notification, NotificationPreferences, User
 from services import finding_exception_notify
+from tests._db_required import migrate_to_head
 from tests.integration.test_finding_exceptions_api import (
     Scene,
     _ask_finding,
@@ -274,6 +275,7 @@ async def test_the_caller_gives_its_connection_back_first(
     start while the caller's read transaction held it."""
     from core.config import database_url
 
+    migrate_to_head()
     scene = await _seed(client)
     opened = await _request(client, scene)
     engine = create_async_engine(database_url(), pool_size=1, max_overflow=0, pool_timeout=2)
