@@ -24,7 +24,7 @@ working without any of them.
 | CI job mode | What it reads | Which gates can stop a merge | Exceptions |
 |---|---|---|---|
 | Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licences and its other conditions) | `gate` does not read them during the 0.31 releases |
-| Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception releases the finding |
+| Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception takes that finding out of the count; other blocking reasons, such as a forbidden licence, still fail the status |
 
 In commit status mode the other five gates (secret detection, SAST, IaC,
 container, DAST) are judged and shown, but their status effect stays at
@@ -70,6 +70,7 @@ effect. It becomes a change request that another admin approves under
 The **DevSecOps** tab of a project lists, under **Verdicts**, the verdict in
 force for each commit. Open one for:
 
+- one plain line saying why the commit is blocked, waiting or passed,
 - the overall result and each gate's result, enforcement and counts,
 - how many findings an exception released,
 - links to the findings of a failing gate,
@@ -83,6 +84,20 @@ The commit status on the code host links to this page. Its name is
 | `success` | No blocking gate failed. A description with `Warning:` names a gate in warn mode that failed. |
 | `failed` | A blocking gate failed, or a run it needs is missing (the description starts with `Blocked:`). |
 | `pending` | A blocking gate is still waiting for a run, or the pipeline started and no verdict is in yet. |
+
+The description names each blocking gate's reasons first, then a warned gate,
+then what the gates in observe mode would block, labelled as not enforced. For
+example:
+
+```text
+Blocked: sca 2 at or above critical, forbidden license, 1 released by exception. Observe mode, not enforced: would block 0 finding(s)
+```
+
+Here the SCA gate blocks on two critical findings still counted and on a
+forbidden licence, one finding is released by an exception, and the gates in
+observe mode would block nothing. When the description is too long for the
+host (140 characters on GitHub, 255 on GitLab), the details of observe and warn
+gates are left out before the blocking gate's reasons.
 
 The API and GitHub name the failed state `failure`. With
 `HOST_TEXT_LANGUAGE=ko` the description words `Warning:` and `Blocked:` read
@@ -100,11 +115,20 @@ verdict posted on that pipeline too.
 The findings links filter the project's **current** findings, so their count can
 differ from the count stored with the verdict.
 
+When the last re-evaluation could not judge a verdict again, the verdict page
+says why under the plain line. The usual case is that the scan the verdict was
+judged on no longer records the commit, for example while that scan runs again.
+The verdict then keeps its earlier result until the next pipeline or the scan
+finishing decides.
+
 ## What "released by exception" means {#released}
 
 A released finding is still there. An approved exception removes it from the
 count of the gate that would block on it, for as long as the exception applies.
-The verdict page shows how many findings each gate released.
+The verdict page and the status description show how many findings each gate
+released. An exception releases that finding only, not the whole verdict: when
+another reason still blocks, the status stays `failed` and the description and
+the verdict page name the reason that is left.
 
 - An exception that reaches its last day, or is revoked, stops releasing. The
   next judgement counts the finding again and the status can turn `failed`.

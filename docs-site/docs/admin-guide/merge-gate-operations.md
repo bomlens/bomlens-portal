@@ -157,7 +157,11 @@ Try these in order, and stop at the first that works.
 
 1. **Fix the finding or accept it.** A status change on the Vulnerabilities tab
    or an [exception](../user-guide/merge-gates.md#request-exception) approved by
-   another Team Admin posts a new status without a new pipeline.
+   another Team Admin posts a new status without a new pipeline. An exception
+   removes that finding only. If another blocking reason remains, such as a
+   forbidden licence, the new status is still `failed`, and its description and
+   the verdict page name that reason. Check the verdict page before you go on to
+   step 3.
 2. **Re-run the verdict.** If the status is stuck `pending` or the post failed,
    re-run the CI job that asks for the verdict. The verdict page shows the
    delivery state.

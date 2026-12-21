@@ -78,7 +78,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 |---|---|---|
 | `block` | 상태는 `failed`, 설명은 `Blocked:`로 시작합니다 | 상태는 `pending`입니다(다른 게이트가 실패하지 않았을 때) |
 | `warn` | 상태는 `success`로 두고 설명에 `Warning:`을 더합니다 | 영향 없음 |
-| `observe` | 상태는 `success`로 두고 설명에 차단했을 결과 수를 적습니다 | 영향 없음 |
+| `observe` | 상태는 `success`로 두고 설명에 차단했을 결과 수를 `Observe mode, not enforced` 표시와 함께 적습니다 | 영향 없음 |
 
 커밋 상태 모드는 게이트의 `enforcement_mode`와 같습니다. 다만 컨테이너와 DAST,
 그리고 지금은 SAST, 시크릿 탐지, IaC도 `observe`로 제한됩니다. 업로드는 CI 잡이
@@ -101,9 +101,14 @@ gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대�
 
 설명은 `HOST_TEXT_LANGUAGE`(`en`(기본값) 또는 `ko`)로 작성합니다(위 표의 단어는
 영어 기준입니다). 색 없이 읽을 수 있으며 GitHub은 140자, GitLab은 255자를 넘지
-않습니다. 게이트를 모두 담을 수 없으면 게이트별 상세를 먼저 빼고, 그다음 앞의 두
-개를 넘는 이름을 뺍니다. 맨 앞의 결과 단어는 남습니다. 연결이 없으면 140자 형식으로
-저장합니다.
+않습니다. 실패한 게이트마다 사유를 적습니다. 차단 심각도 이상으로 아직 세는 결과 수,
+다른 차단 사유(`forbidden license`, `EPSS`, `KEV`, `end of life`, `incomplete scan`,
+`malicious package`), 예외로 해제한 결과 수이며, 예를 들면
+`Blocked: sca forbidden license, 2 released by exception`입니다. `observe` 게이트가
+막았을 결과 수는 그 뒤에 `Observe mode, not enforced: would block N finding(s)`로
+적습니다. 게이트를 모두 담을 수 없으면 `observe` 게이트의 상세를 먼저 빼고, 그다음
+`warn` 게이트, 그다음 결정하는 게이트의 상세를 빼고, 마지막으로 앞의 두 개를 넘는
+이름을 뺍니다. 맨 앞의 결과 단어는 남습니다. 연결이 없으면 140자 형식으로 저장합니다.
 
 `PORTAL_PUBLIC_URL`이 사용자 정보, 쿼리, 조각이 없는 https 주소이고 링크가 255자
 이하이면 커밋 상태는 판정 화면
@@ -229,7 +234,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 | 요청 | 응답 |
 |---|---|
 | `GET /v1/projects/{project_id}/gate-verdicts` | 판정을 최신순으로 페이지(`page`, `page_size`)에 담아 줍니다. `heads_only=true`는 커밋별로 지금 적용 중인 판정만, `commit_sha`는 한 커밋의 판정만 남깁니다. |
-| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | 판정 하나와 게이트별 결과(`checks`), 근거 ID를 줍니다. |
+| `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | 판정 하나와 게이트별 결과(`checks`), 근거 ID, `evaluated_at`, `reevaluation_note`를 줍니다. |
 
 호출자가 볼 수 없는 프로젝트와 그 프로젝트의 것이 아닌 판정은 `404`입니다. API 키는
 `401`로 거절합니다.
@@ -268,12 +273,26 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 다시 평가할 때는 저장된 판정과 같은 SCA 스캔을 쓰고, 업로드 실행은 그 커밋에 지금 있는
 것을 읽습니다. `HOST_TEXT_LANGUAGE`만 바꾸면 아무것도 저장하거나 게시하지 않습니다. 새 판정은
 그때 설정한 언어로 작성하고, 재게시는 저장된 문구를 보냅니다. 스캔 없이 평가한 판정은 그 커밋의 스캔이 생기면 다시 평가하지 않고 CI의
-다음 판정에 맡깁니다. 상태, 설명, `overall`, 판정이 기록하는 예외가 모두 같으면 아무것도
+다음 판정에 맡깁니다. 판정의 근거인 SCA 스캔에 그 커밋이 더 이상 기록되어 있지 않으면
+(다시 실행하는 스캔은 커밋을 다시 확인할 때까지 기록을 비웁니다) 판정은 결과를 그대로
+둡니다. 그 스캔으로는 기존 판정도 새 판정도 그 커밋을 대표할 수 없기 때문입니다.
+상태, 설명, `overall`, 판정이 기록하는 예외가 모두 같으면 아무것도
 저장하거나 게시하지 않습니다. 다르면 사람도 키도 아닌 주체로 새 판정을 저장하고, 저장된 `pipeline_id`로
 게시합니다. 이 판정의 감사 로그 행은 요청 ID가 `gate_verdict_reevaluation`이고 원인이 된
 변경을 기록합니다. 재평가와 같은 커밋의 CI 요청은 두 요청이 그러듯 서로를 기다립니다. 재평가와
 재게시도 요청처럼 프로젝트의 `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` 쓰기 슬롯 하나를 씁니다.
 빈 슬롯이 없으면 CI 요청을 막지 않고 다음 실행을 기다립니다.
+
+아무것도 저장하지 않은 재평가는 판정의 `evaluated_at`을 기록하고, `reevaluation_note`에
+다시 매기지 않은 이유를 남깁니다. 다시 매겼으면 null입니다.
+
+| `reevaluation_note` | 뜻 |
+|---|---|
+| `scan_commit_changed` | 판정의 근거인 스캔에 그 커밋이 더 이상 기록되어 있지 않습니다. CI의 다음 판정이나 스캔 완료가 결과를 정합니다. |
+| `scan_appeared` | 스캔 없이 평가한 판정인데 이제 그 커밋의 스캔이 있습니다. CI의 다음 판정이 결과를 정합니다. |
+| `status_name_moved` | 프로젝트가 다른 상태 이름으로 게시합니다. |
+
+판정 화면은 이 이유를 평이한 이유 한 줄 아래에 보여 줍니다.
 
 판정의 근거였던 스캔이나 실행이 없어지면(삭제됐거나 통과 판정의 실행이 보존 정리로 지워진 경우)
 그 판정은 더 이상 확인할 수 없으므로, 근거가 지워졌다고 적은 `failure`를 한 번 저장하고 게시합니다.
