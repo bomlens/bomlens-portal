@@ -28,7 +28,11 @@ Why:
 Notes:
   - A nullable column with no default and a CHECK that holds for NULL is a
     catalogue change and a scan of no rows; no table rewrite.
-  - ``ADD VALUE`` runs outside the revision's transaction, as in 0136.
+  - ``ADD VALUE`` runs inside the revision's transaction (PostgreSQL 12 and
+    later allow it), so the run keeps the migration lock of ``alembic/env.py``;
+    an autocommit block would commit and drop it. The new values cannot be
+    used before that transaction commits: no revision of the same upgrade may
+    write them (``tests/unit/test_migrations_keep_the_lock.py``).
 """
 
 from __future__ import annotations
@@ -46,11 +50,9 @@ _NOTES = ("scan_commit_changed", "scan_appeared", "status_name_moved")
 
 
 def upgrade() -> None:
-    with op.get_context().autocommit_block():
-        op.execute("SET lock_timeout = '10s'")
-        op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_requested'")
-        op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_decided'")
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_requested'")
+    op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'exception_decided'")
     op.add_column("gate_verdicts", sa.Column("reevaluation_note", sa.String(32), nullable=True))
     listed = ", ".join(f"'{note}'" for note in _NOTES)
     op.create_check_constraint(
