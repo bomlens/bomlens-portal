@@ -220,6 +220,9 @@ GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
         # What the scope exclusion left out: an excepted finding would not
         # have counted, by the same rule as the counts.
         "_sca_left_out": frozenset({"gate_exception_in_force"}),
+        # Unit 4-24: the gate field's critical count, behind
+        # GATE_FIELD_REFLECTS_EXCEPTIONS, releases as the SCA check does.
+        "reflect_exceptions": frozenset({"gate_exception_in_force"}),
     },
 }
 

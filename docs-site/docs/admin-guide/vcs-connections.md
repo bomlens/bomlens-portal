@@ -252,3 +252,19 @@ before. They are the deployment default connection: the pull request comment
 endpoint uses them whether `VCS_CONNECTIONS_ENABLED` is on or off, and its
 output does not change. They are not used for commit statuses, because the
 portal has no recorded posting account for them.
+
+:::warning Deprecated from 0.32.0
+The deployment default connection is deprecated, announced with the 0.32.0
+release. A later minor release moves the pull request comment to the stored
+connections and removes `GITHUB_TOKEN`, `GITLAB_TOKEN` and their
+`TRUSTEDOSS_` spellings; its release notes will say which one. Until then
+nothing changes: the comment needs the variable, so keep it set.
+
+To prepare, register a connection for each host the variables point at (the
+public GitHub API for `GITHUB_TOKEN`, `GITLAB_API_BASE` for `GITLAB_TOKEN`)
+and bind it to the groups that use it. While
+`GATE_FIELD_REFLECTS_EXCEPTIONS` (the 0.32.0 switch) is on, the backend logs
+`vcs.deployment_default_token_deprecated` at startup for each variable whose
+host already has a stored connection. A deployment with only the variable
+gets no warning.
+:::

@@ -286,6 +286,28 @@ runs:
           echo "verdict_sha=${verdict_sha}"
           echo "pin_sha=${pin_sha}"
         } >> "$GITHUB_OUTPUT"
+        # The key goes to curl on stdin as a config line, never on its
+        # command line, where other processes on the runner can read it. A
+        # portal key has only these characters.
+        case "${TOS_API_KEY}" in
+          *[!A-Za-z0-9._-]*) echo "::error::api-key has unexpected characters."; exit 1 ;;
+        esac
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
         # Body carries the source tag plus the ref (and PR number when present)
         # so the portal can apply DT-style ref-keyed retention. Empty values are
         # omitted so the portal falls back to its own defaults.
@@ -319,8 +341,8 @@ runs:
           attempt=$((attempt + 1))
           # `|| true` so a 4xx reaches the dispatch below instead of aborting
           # the step — the status code is what decides, not curl's exit.
-          response=$(curl --fail-with-body -sS -X POST \
-            -H "Authorization: Bearer ${TOS_API_KEY}" \
+          response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - --fail-with-body -sS -X POST \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             -D "${headers}" \
@@ -333,39 +355,54 @@ runs:
 
           case "${http_code}" in
             200|202)
-              scan_id=$(echo "$json_body" | jq -er '.id')
+              scan_id=$(echo "$json_body" | jq -r '.id // empty' 2>/dev/null) || scan_id=""
+              # Without an id the loop would start scan after scan. It also
+              # goes into URLs and an output, so only id characters pass.
+              case "${scan_id}" in
+                '' | *[!A-Za-z0-9_-]*)
+                  echo "::error::The scan trigger answered HTTP ${http_code} without a usable scan id."
+                  exit 1
+                  ;;
+              esac
               echo "TrustedOSS scan enqueued: ${scan_id}"
               ;;
             409)
               # Someone is already scanning this ref. The usual cause is this
               # workflow's own previous run: cancel-in-progress kills the
               # runner, but the scan it started keeps going server-side.
-              scan_id=$(echo "$json_body" | jq -r '.active_scan_id // empty')
-              if [ -z "${scan_id}" ]; then
-                echo "::error::A scan is already active for this ref but the portal did not name it:"
-                echo "${json_body}"
-                exit 1
-              fi
+              scan_id=$(echo "$json_body" | jq -r '.active_scan_id // empty' 2>/dev/null) || scan_id=""
+              case "${scan_id}" in
+                '' | *[!A-Za-z0-9_-]*)
+                  echo "::error::A scan is already active for this ref but the portal did not name it: $(problem_text "${json_body}")"
+                  exit 1
+                  ;;
+              esac
               echo "::notice::Attaching to the scan already running for this ref: ${scan_id}"
               ;;
             429)
               if [ "${attempt}" -ge 4 ]; then
-                echo "::error::Still rate-limited after ${attempt} attempts:"
-                echo "${json_body}"
+                echo "::error::Still rate-limited after ${attempt} attempts: $(problem_text "${json_body}")"
                 exit 1
               fi
               # Retry-After is seconds by contract; fall back if it is absent
               # or non-numeric so a malformed header cannot wedge the loop.
-              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | tr -d '\r' | awk '{print $2}')
+              # With no header grep fails, and pipefail would end the step
+              # before the default applies.
+              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | cut -d: -f2- | tr -d ' \t\r' || true)
+              # As in the SARIF upload step: whole seconds without leading
+              # zeros, and at most 9999 of them.
+              while :; do
+                case "${wait_for}" in 0?*) wait_for="${wait_for#0}" ;; *) break ;; esac
+              done
               case "${wait_for}" in
-                ''|*[!0-9]*) wait_for=60 ;;
+                '' | *[!0-9]*) wait_for=60 ;;
+                ?????*) wait_for=9999 ;;
               esac
               echo "::warning::Rate-limited by the portal; retrying in ${wait_for}s"
               sleep "${wait_for}"
               ;;
             *)
-              echo "::error::Unexpected HTTP ${http_code} from scan trigger:"
-              echo "${json_body}"
+              echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from scan trigger: $(problem_text "${json_body}")"
               if [ -n "${pin_sha}" ] && [ "${http_code}" = "422" ]; then
                 echo "The scan was pinned to commit ${pin_sha}. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
               fi
@@ -400,17 +437,32 @@ runs:
         # unreachable.
         consecutive_failures=0
         max_consecutive_failures=3
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
 
         while :; do
-          if ! response=$(curl --fail-with-body -sS \
-            -H "Authorization: Bearer ${TOS_API_KEY}" \
+          if ! response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - --fail-with-body -sS \
             -H "Accept: application/json" \
             -w "\n%{http_code}" \
             "${api}/v1/scans/${TOS_SCAN_ID}"); then
             consecutive_failures=$((consecutive_failures + 1))
             if [ "${consecutive_failures}" -ge "${max_consecutive_failures}" ]; then
-              echo "::error::GET /v1/scans/${TOS_SCAN_ID} failed ${consecutive_failures}x in a row:"
-              echo "${response}"
+              echo "::error::GET /v1/scans/${TOS_SCAN_ID} failed ${consecutive_failures}x in a row: $(problem_text "$(echo "${response}" | sed '$d')")"
               exit 1
             fi
             echo "::warning::Status poll failed (${consecutive_failures}/${max_consecutive_failures}); retrying"
@@ -422,8 +474,7 @@ runs:
           json_body=$(echo "$response" | sed '$d')
 
           if [ "$http_code" != "200" ]; then
-            echo "::error::Unexpected HTTP ${http_code} from scan status:"
-            echo "${json_body}"
+            echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from scan status: $(problem_text "${json_body}")"
             exit 1
           fi
           consecutive_failures=0
@@ -431,7 +482,7 @@ runs:
           scan_status=$(echo "$json_body" | jq -r '.status')
           progress=$(echo "$json_body" | jq -r '.progress_percent // 0')
           step=$(echo "$json_body" | jq -r '.current_step // "?"')
-          echo "[$(date -u +%H:%M:%S)] status=${scan_status} progress=${progress}% step=${step}"
+          echo "[$(date -u +%H:%M:%S)] status=$(one_line "${scan_status}") progress=$(one_line "${progress}")% step=$(one_line "${step}")"
 
           case "$scan_status" in
             succeeded)
@@ -442,7 +493,7 @@ runs:
               # Surface the error_message so failures are debuggable from the
               # workflow log without opening the portal.
               err=$(echo "$json_body" | jq -r '.error_message // "(no error message)"')
-              echo "::error::Scan ${TOS_SCAN_ID} ended with status=${scan_status}: ${err}"
+              echo "::error::Scan ${TOS_SCAN_ID} ended with status=${scan_status}: $(one_line "${err}")"
               echo "scan_status=${scan_status}" >> "$GITHUB_OUTPUT"
               exit 1
               ;;
@@ -450,12 +501,12 @@ runs:
               # Continue polling.
               ;;
             *)
-              echo "::warning::Unrecognized scan status '${scan_status}', continuing to poll"
+              echo "::warning::Unrecognized scan status '$(one_line "${scan_status}")', continuing to poll"
               ;;
           esac
 
           if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo "::error::Scan ${TOS_SCAN_ID} did not finish within ${POLL_TIMEOUT}s (last status=${scan_status})."
+            echo "::error::Scan ${TOS_SCAN_ID} did not finish within ${POLL_TIMEOUT}s (last status=$(one_line "${scan_status}"))."
             echo "::error::The portal is still running it — this step stopped waiting, it did not cancel the scan."
             echo "::error::Raise poll-timeout-seconds, or re-run once it finishes; a re-run started now would attach to it."
             exit 1
@@ -493,11 +544,27 @@ runs:
         set -euo pipefail
         api="${TOS_API_URL%/}"
 
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
+
         # --get + --data-urlencode rather than string concatenation: a ref like
         # `refs/heads/feature/oauth` carries slashes that must not be read as
         # extra path segments.
-        gate_args=(--fail-with-body -sS
-          -H "Authorization: Bearer ${TOS_API_KEY}"
+        gate_args=(-q -K - --fail-with-body -sS
           -H "Accept: application/json"
           -w "\n%{http_code}"
           --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result")
@@ -505,9 +572,8 @@ runs:
           gate_args+=(--data-urlencode "ref=${TOS_REF}")
         fi
 
-        response=$(curl "${gate_args[@]}") || {
-            echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result failed:"
-            echo "${response}"
+        response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${gate_args[@]}") || {
+            echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result failed: $(problem_text "$(echo "${response}" | sed '$d')")"
             exit 1
           }
 
@@ -515,8 +581,7 @@ runs:
         json_body=$(echo "$response" | sed '$d')
 
         if [ "$http_code" != "200" ]; then
-          echo "::error::Unexpected HTTP ${http_code} from gate-result:"
-          echo "${json_body}"
+          echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from gate-result: $(problem_text "${json_body}")"
           exit 1
         fi
 
@@ -524,8 +589,7 @@ runs:
         case "$gate" in
           pass|fail) ;;
           *)
-            echo "::error::Unexpected gate value from gate-result (expected pass or fail):"
-            echo "${json_body}"
+            echo "::error::Unexpected gate value from gate-result (expected pass or fail): $(printf '%s' "${gate}" | tr -cd 'a-z_' | cut -c1-40)"
             exit 1
             ;;
         esac
@@ -542,6 +606,22 @@ runs:
         eol_outcome=$(echo "$json_body" | jq -r '.eol_outcome // "not_configured"')
         epss_outcome=$(echo "$json_body" | jq -r '.epss_outcome // ""')
         epss_threshold=$(echo "$json_body" | jq -r '.epss_threshold // ""')
+        # A line break in any of these would set another output, `gate` among
+        # them. `gate` alone decides, so a count that is not a number is
+        # shown as unknown (and is an empty output) and changes no verdict.
+        count() { case "$1" in '' | *[!0-9]*) echo unknown ;; *) echo "$1" ;; esac; }
+        word() { case "$1" in *[!a-z_]*) echo "" ;; *) echo "$1" ;; esac; }
+        critical=$(count "${critical}")
+        forbidden=$(count "${forbidden}")
+        malicious=$(count "${malicious}")
+        epss=$(count "${epss}")
+        kev=$(count "${kev}")
+        eol=$(count "${eol}")
+        outcome=$(word "${outcome}")
+        kev_outcome=$(word "${kev_outcome}")
+        eol_outcome=$(word "${eol_outcome}")
+        epss_outcome=$(word "${epss_outcome}")
+        epss_threshold=$(one_line "${epss_threshold}")
 
         # SARIF export (ER29). Fetched with the same ref anchor as the verdict
         # above, so the document describes this branch rather than the
@@ -551,8 +631,7 @@ runs:
         # green would leave stale alerts standing forever.
         sarif_file=""
         if [ -n "${TOS_SARIF_FILE}" ]; then
-          sarif_args=(--fail-with-body -sS
-            -H "Authorization: Bearer ${TOS_API_KEY}"
+          sarif_args=(-q -K - --fail-with-body -sS
             -H "Accept: application/sarif+json"
             -w "\n%{http_code}"
             --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result/sarif")
@@ -560,17 +639,15 @@ runs:
             sarif_args+=(--data-urlencode "ref=${TOS_REF}")
           fi
 
-          sarif_response=$(curl "${sarif_args[@]}") || {
-              echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result/sarif failed:"
-              echo "${sarif_response}"
+          sarif_response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${sarif_args[@]}") || {
+              echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result/sarif failed: $(problem_text "$(echo "${sarif_response}" | sed '$d')")"
               exit 1
             }
           sarif_code=$(echo "$sarif_response" | tail -n1)
           sarif_body=$(echo "$sarif_response" | sed '$d')
 
           if [ "$sarif_code" != "200" ]; then
-            echo "::error::Unexpected HTTP ${sarif_code} from gate-result/sarif:"
-            echo "${sarif_body}"
+            echo "::error::Unexpected HTTP $(printf '%s' "${sarif_code}" | tr -cd '0-9') from gate-result/sarif: $(problem_text "${sarif_body}")"
             exit 1
           fi
 
@@ -578,8 +655,7 @@ runs:
           # body fails the step here, where the message names the cause, rather
           # than inside upload-sarif where it reads as a schema error.
           if ! echo "$sarif_body" | jq -e '.version == "2.1.0" and (.runs | length) > 0' >/dev/null; then
-            echo "::error::gate-result/sarif returned a body that is not a SARIF 2.1.0 run:"
-            echo "${sarif_body}" | head -c 2000
+            echo "::error::gate-result/sarif returned a body that is not a SARIF 2.1.0 run."
             exit 1
           fi
 
@@ -589,21 +665,20 @@ runs:
           echo "wrote SARIF to ${TOS_SARIF_FILE} ($(echo "$sarif_body" | jq '.runs[0].results | length') results)"
         fi
 
-        # GITHUB_OUTPUT supports multi-line via heredoc, but reason is single
-        # line by contract — we still defensively strip newlines.
-        reason_oneline=$(printf '%s' "$reason" | tr -d '\r\n')
+        # The reason is a single line by contract.
+        reason_oneline=$(one_line "${reason}")
 
         {
           echo "gate=${gate}"
           echo "reason=${reason_oneline}"
-          echo "critical_cve_count=${critical}"
-          echo "forbidden_license_count=${forbidden}"
-          echo "malicious_component_count=${malicious}"
-          echo "epss_gate_count=${epss}"
+          echo "critical_cve_count=${critical#unknown}"
+          echo "forbidden_license_count=${forbidden#unknown}"
+          echo "malicious_component_count=${malicious#unknown}"
+          echo "epss_gate_count=${epss#unknown}"
           echo "component_outcome=${outcome}"
-          echo "kev_gate_count=${kev}"
+          echo "kev_gate_count=${kev#unknown}"
           echo "kev_outcome=${kev_outcome}"
-          echo "eol_gate_count=${eol}"
+          echo "eol_gate_count=${eol#unknown}"
           echo "eol_outcome=${eol_outcome}"
           echo "epss_outcome=${epss_outcome}"
           echo "sarif_file=${sarif_file}"
@@ -771,14 +846,18 @@ runs:
         # A refusal body goes to the job log. Only its problem title and
         # detail are shown, on one line, cut short, with the API key masked
         # in case a proxy echoed the request headers back. The line never
-        # starts with "::", so it cannot be read as a workflow command.
-        problem_text() {
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
           printf '%s' "$1" |
-            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null |
-            tr '\r\n\t' '   ' |
+            tr '\000-\037\\' ' ' |
             awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
-              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } print }' |
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
             cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
         }
         failures=0
         done_waiting=false
@@ -822,14 +901,15 @@ runs:
               posted=$(echo "$json_body" | jq -r 'if .posted == true then "true" else "false" end')
               reason=$(echo "$json_body" | jq -r '.reason // ""' | tr -cd 'a-z_')
               overall=$(echo "$json_body" | jq -r '.overall // ""')
-              description=$(echo "$json_body" | jq -r '.description // ""' | tr -d '\r\n')
+              description=$(echo "$json_body" | jq -r '.description // ""')
+              description=$(one_line "${description}")
               checks=$(echo "$json_body" | jq -c '.checks // []')
               # The job log summary, written by the portal. A line a runner
               # would read as a command, or a backtick, never gets through.
               summary_lines=$(echo "$json_body" | jq -r '
                 (.summary_lines // []) | if type == "array" then .[] else empty end
                 | strings
-                | gsub("[[:cntrl:]]"; " ") | gsub("`"; "") | gsub("##\\["; "#[")
+                | gsub("[[:cntrl:]]"; " ") | gsub("`"; "") | gsub("#+\\["; "#[")
                 | sub("^\\s*::+"; "")' 2>/dev/null) || summary_lines=""
               verdict_url=$(echo "$json_body" | jq -r '.verdict_url // "" | strings' 2>/dev/null) || verdict_url=""
               # Only an https link made of plain URL characters is printed.
@@ -971,9 +1051,25 @@ runs:
           --arg repo "$REPO_FULL_NAME" \
           --argjson pr "$PR_NUMBER" \
           '{repo_full_name: $repo, pr_number: $pr, dry_run: false}')
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
 
-        response=$(curl --fail-with-body -sS -X POST \
-          -H "Authorization: Bearer ${TOS_API_KEY}" \
+        response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+          curl -q -K - --fail-with-body -sS -X POST \
           -H "Content-Type: application/json" \
           -H "Accept: application/json" \
           -w "\n%{http_code}" \
@@ -981,8 +1077,7 @@ runs:
           -d "$body") || {
             # Non-fatal: PR comments are advisory. Failing the whole gate
             # because GitHub.com had a 5xx blip would be a poor trade.
-            echo "::warning::POST /v1/scans/${TOS_SCAN_ID}/post-pr-comment failed:"
-            echo "${response}"
+            echo "::warning::POST /v1/scans/${TOS_SCAN_ID}/post-pr-comment failed: $(problem_text "$(echo "${response}" | sed '$d')")"
             exit 0
           }
 
@@ -990,13 +1085,14 @@ runs:
         json_body=$(echo "$response" | sed '$d')
 
         if [ "$http_code" != "200" ]; then
-          echo "::warning::Unexpected HTTP ${http_code} from post-pr-comment (advisory step, continuing):"
-          echo "${json_body}"
+          echo "::warning::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from post-pr-comment (advisory step, continuing): $(problem_text "${json_body}")"
           exit 0
         fi
 
         status_value=$(echo "$json_body" | jq -r '.status')
         url=$(echo "$json_body" | jq -r '.comment_url // ""')
+        status_value=$(one_line "${status_value}")
+        url=$(one_line "${url}")
         echo "PR comment ${status_value}${url:+ — $url}"
 
     # -------------------------------------------------------------------------
@@ -1012,7 +1108,7 @@ runs:
         CRITICAL: ${{ steps.gate.outputs.critical_cve_count }}
         FORBIDDEN: ${{ steps.gate.outputs.forbidden_license_count }}
       run: |
-        verdict="TrustedOSS gate FAILED: critical_cve_count=${CRITICAL}, forbidden_license_count=${FORBIDDEN}. Reason: ${REASON:-(none)}"
+        verdict="TrustedOSS gate FAILED: critical_cve_count=${CRITICAL:-unknown}, forbidden_license_count=${FORBIDDEN:-unknown}. Reason: ${REASON:-(none)}"
         case "${FAIL_ON_GATE}" in
           [Ff][Aa][Ll][Ss][Ee])
             echo "::warning::${verdict}"

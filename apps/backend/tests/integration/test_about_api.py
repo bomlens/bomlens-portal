@@ -159,6 +159,21 @@ async def test_about_reports_the_gate_verdict_screens(
     assert features["gate_verdicts"] is expected
 
 
+@pytest.mark.parametrize("value", ["false", "", "maybe"])
+async def test_about_leaves_out_the_gate_exception_switch_while_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Unit 4-24: the key exists only while the switch is on, so the answer
+    with it off is what it was."""
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", value)
+    features = (await client.get("/v1/about")).json()["features"]
+    assert "gate_field_reflects_exceptions" not in features
+
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "true")
+    features = (await client.get("/v1/about")).json()["features"]
+    assert features["gate_field_reflects_exceptions"] is True
+
+
 async def test_about_document_list_carries_sizes(client: AsyncClient) -> None:
     """Sizes are real in a complete deployment — a null would mean a missing file."""
     response = await client.get("/v1/about")

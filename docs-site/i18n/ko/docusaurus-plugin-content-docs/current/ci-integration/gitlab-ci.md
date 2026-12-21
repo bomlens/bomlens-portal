@@ -30,6 +30,15 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
+템플릿의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
+릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
+
+### 종료 코드 모드 {#quick-start-exit-code}
+
+게이트가 실패하면 잡이 실패합니다. `TRUSTEDOSS_GATE_MODE`를 설정하지 않았을 때 템플릿이
+이렇게 동작합니다.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -48,6 +57,38 @@ variables:
 sca:
   extends: .trustedoss-sca
 ```
+
+### 커밋 상태 모드 {#quick-start-status}
+
+이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 템플릿에는 이 설정이 없어 값을
+넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
+저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
+확인하십시오.
+
+이 기능이 있는 템플릿에서는 변수 하나로 모드를 고릅니다.
+
+```yaml
+variables:
+  # 파이프라인 전체에 둡니다. 그래야 SARIF 업로드 잡도 같은 커밋을 기록합니다.
+  TRUSTEDOSS_GATE_MODE: status
+```
+
+그러면 BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시합니다.
+
+커밋 상태 모드의 잡은 판정과 상관없이 통과하므로, 1번부터 3번까지 마치기 전에는 아무것도
+막지 않습니다. 종료 코드 잡을 그대로 두고 다음 순서로 바꾸십시오.
+
+1. 프로젝트의 병합 설정에서 **Pipelines must succeed**를 켜고 **Skipped pipelines are
+   considered successful**를 끕니다. 앞의 설정이 없으면 종료 코드 잡도 병합을 막지 못합니다.
+2. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
+   그러면 모든 파이프라인이 상태를 게시하고, 병합은 종료 코드 잡이 계속 막습니다.
+3. GitLab에는 필수 상태 목록이 없으므로, 포털 관리자에게 대기 상태와 파이프라인 웹훅
+   설정을 요청합니다. 대기 상태가 없으면 판정을 요청하지 않은 파이프라인도 병합할 수
+   있습니다.
+4. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
+
+절차는 [호스트에서 상태를 필수로 지정하기](../admin-guide/merge-gate-operations.md#require-gitlab)에,
+잡의 동작은 [커밋 상태 모드](gate-mode.md)에 있습니다.
 
 ## 셋업
 
@@ -91,6 +132,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |
 | `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 `CI_COMMIT_SHA`의 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. 파이프라인 전체에 설정합니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true`이면 exit_code 모드의 스캔도 브랜치 대신 `CI_COMMIT_SHA`를 정확히 체크아웃합니다. |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true`이면 exit_code 모드의 SARIF 업로드 잡도 status 모드처럼 머지 요청의 소스 브랜치 헤드 대신 `CI_COMMIT_SHA`를 기록합니다. 파이프라인 전체에 설정합니다. 0.32.0부터 기본값 예정입니다. [SARIF 업로드](sarif-upload.md#gitlab-ci)를 참고하십시오. |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | 향후 GitLab Notes API 통합용 예약. 현재 릴리스에서는 요청이 스테이징되지만 백엔드가 전송할 수 없습니다 — 위 경고 참고. |
 

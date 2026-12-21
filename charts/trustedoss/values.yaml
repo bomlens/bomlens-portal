@@ -104,6 +104,10 @@ env:
   # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
   # excepted_count, commit_sha). Off by default; off answers as before.
   gateChecks: false
+  # GATE_FIELD_REFLECTS_EXCEPTIONS: the gate field of GET gate-result (and the
+  # CI exit code) leaves out critical findings an exception released, as
+  # checks does. Off by default; the 0.32.0 release turns it on.
+  gateFieldReflectsExceptions: false
   # DEPENDENCY_SCOPE_EXCLUDED_ENABLED: show CycloneDX scope "excluded" and
   # leave Go modules a BomLens engine scan marks so out of the build gate.
   # The mark is relative to the platform the engine built for (its GOOS/GOARCH):

@@ -617,6 +617,9 @@ x-backend-env: &backend-env
   # Per-gate checks on the build gate (stage 4, unit 4-09). Off by default;
   # off means GET gate-result answers exactly as before.
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}
+  # The 0.32.0 switch (unit 4-24): `gate` on GET gate-result leaves out what an
+  # exception released. Off by default; off means `gate` is what it was.
+  GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
   # Excluded-scope components shown as such and left out of the gate.
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: ${DEPENDENCY_SCOPE_EXCLUDED_ENABLED:-false}
   # Priority threshold on the check policies (stage 4, unit 4-23). Off by

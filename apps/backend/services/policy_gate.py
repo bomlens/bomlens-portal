@@ -1251,6 +1251,14 @@ async def left_out_component_version_ids(
     return left_out
 
 
+def critical_clause(critical_cve_count: int, reachable_critical_only: bool) -> str:
+    """The critical clause of ``reason``, which always comes first. Shared
+    with ``services.gate_checks.reflect_exceptions`` (unit 4-24), which
+    rewrites only this clause."""
+    noun = "reachable critical" if reachable_critical_only else "critical"
+    return f"{critical_cve_count} {noun} {'CVE' if critical_cve_count == 1 else 'CVEs'} detected"
+
+
 def _build_reason(
     critical_cve_count: int,
     forbidden_license_count: int,
@@ -1282,11 +1290,7 @@ def _build_reason(
     """
     parts: list[str] = []
     if critical_cve_count > 0:
-        noun = "reachable critical" if reachable_critical_only else "critical"
-        parts.append(
-            f"{critical_cve_count} {noun} "
-            f"{'CVE' if critical_cve_count == 1 else 'CVEs'} detected",
-        )
+        parts.append(critical_clause(critical_cve_count, reachable_critical_only))
     if forbidden_license_count > 0:
         parts.append(
             f"{forbidden_license_count} forbidden-licensed "
@@ -1726,6 +1730,7 @@ async def evaluate_gate(
 __all__ = [
     "GateOutcome",
     "GateResult",
+    "critical_clause",
     "evaluate_gate",
     "gate_open_condition",
     "gate_verdict_view",

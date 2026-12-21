@@ -32,6 +32,7 @@ from core.config import (
     deployment_records_enabled,
     external_package_lookup_enabled,
     gate_checks_enabled,
+    gate_field_reflects_exceptions_enabled,
     gate_verdicts_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
@@ -116,6 +117,14 @@ async def get_about(
             # The service page shows reported deployments only while the
             # deployment routes answer (they also need `services`).
             "deployment_records": services_enabled() and deployment_records_enabled(),
+            # The 0.32.0 switch (unit 4-24): `gate` leaves out what an
+            # exception released. Left out entirely while off, so the answer
+            # is what it was.
+            **(
+                {"gate_field_reflects_exceptions": True}
+                if gate_field_reflects_exceptions_enabled()
+                else {}
+            ),
             # The components screen offers the "Excluded" usage filter. Left
             # out entirely while off.
             **(

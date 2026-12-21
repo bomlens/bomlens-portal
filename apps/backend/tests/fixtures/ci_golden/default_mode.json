@@ -2,10 +2,10 @@
  "action-pr-fail": {
   "code": 1,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
    "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"fail\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"reason\": \"1 critical CVE; 1 forbidden license\",\n \"scan-id\": \"scan-1\"\n}",
@@ -69,10 +69,10 @@
  "action-pr-fail-advisory": {
   "code": 0,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
    "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"fail\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"reason\": \"1 critical CVE; 1 forbidden license\",\n \"scan-id\": \"scan-1\"\n}",
@@ -136,10 +136,10 @@
  "action-pr-pass": {
   "code": 0,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
    "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"scan-id\": \"scan-1\"\n}",
@@ -202,9 +202,9 @@
  "action-push-pass": {
   "code": 0,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/main\"}}",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/main"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/heads/main\"}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/heads/main"
   ],
   "files": {
    "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"scan-id\": \"scan-1\"\n}",
@@ -255,11 +255,11 @@
  "action-sarif": {
   "code": 0,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
-   "--fail-with-body -sS -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Accept: application/sarif+json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result/sarif --data-urlencode ref=refs/pull/7/merge",
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1",
+   "-q -K - --fail-with-body -sS -H Accept: application/json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -H Accept: application/sarif+json -w \\n%{http_code} --get http://portal.test/v1/projects/project-1/gate-result/sarif --data-urlencode ref=refs/pull/7/merge",
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -w \\n%{http_code} http://portal.test/v1/scans/scan-1/post-pr-comment -d {\"repo_full_name\":\"acme/app\",\"pr_number\":7,\"dry_run\":false}"
   ],
   "files": {
    "outputs": "{\n \"critical-cve-count\": \"0\",\n \"eol-gate-count\": \"0\",\n \"eol-outcome\": \"not_configured\",\n \"epss-gate-count\": \"0\",\n \"forbidden-license-count\": \"0\",\n \"gate\": \"pass\",\n \"kev-gate-count\": \"0\",\n \"kev-outcome\": \"not_configured\",\n \"malicious-component-count\": \"0\",\n \"sarif-file\": \"out/scan.sarif\",\n \"scan-id\": \"scan-1\"\n}",
@@ -332,7 +332,7 @@
  "action-trigger-422": {
   "code": 1,
   "curl": [
-   "--fail-with-body -sS -X POST -H Authorization: Bearer tos_abc_S3cr3t-value.1 -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}"
+   "-q -K - --fail-with-body -sS -X POST -H Content-Type: application/json -H Accept: application/json -D <temp>/tmp.X -w \\n%{http_code} http://portal.test/v1/projects/project-1/scans -d {\"kind\":\"source\",\"metadata\":{\"source\":\"github-actions\",\"ref\":\"refs/pull/7/merge\",\"pull_request_number\":7}}"
   ],
   "files": {
    "outputs": "{}",
@@ -352,7 +352,7 @@
    }
   ],
   "stderr": "curl: (22) <message>\n",
-  "stdout": "::error::Unexpected HTTP 422 from scan trigger:\n{\"detail\":\"no\"}\n",
+  "stdout": "::error::Unexpected HTTP 422 from scan trigger: no\n",
   "steps": [
    "Verify jq is available",
    "Trigger TrustedOSS scan"
@@ -716,7 +716,7 @@
    }
   ],
   "stderr": "curl: (22) <message>\n",
-  "stdout": "FATAL: unexpected HTTP 422 from scan trigger:\n{\"detail\":\"no\"}\n"
+  "stdout": "FATAL: unexpected HTTP 422 from scan trigger: no\n"
  },
  "jenkins-comment": {
   "code": 0,
@@ -759,7 +759,7 @@
    }
   ],
   "stderr": "+ set +x\n",
-  "stdout": "{\"gate\": \"fail\", \"reason\": \"1 critical CVE; 1 forbidden license\"}\n"
+  "stdout": "{\"gate\":\"fail\",\"reason\":\"1 critical CVE; 1 forbidden license\"}\n"
  },
  "jenkins-gate-pass": {
   "code": 0,

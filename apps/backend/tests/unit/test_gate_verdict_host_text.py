@@ -73,6 +73,16 @@ def test_a_value_cannot_add_a_line_a_command_or_markup() -> None:
     assert len(clean("x" * 500)) == 120
 
 
+@pytest.mark.parametrize(
+    "value", ["##[error]x", "###[error]x", "#######[error]x", "`##\u202e#[error]x"]
+)
+def test_a_longer_run_of_hashes_leaves_no_runner_command(value: str) -> None:
+    """Replacing ##[ once turned ###[ into ##[."""
+    cleaned = clean(value)
+    assert "##[" not in cleaned
+    assert cleaned.endswith("#[error]x")
+
+
 def test_the_list_names_each_finding_and_counts_the_rest() -> None:
     found = [Violation("sca", "critical", "CVE-1 a@1"), Violation("sast", "high", "r1 f.py:3")]
     assert violation_lines(found, 4, "en") == [

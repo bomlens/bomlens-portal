@@ -368,7 +368,7 @@ def test_jenkins_preflight_runs(tmp_path: Path, portal: Portal) -> None:
     assert done.returncode == 0, done.stderr
 
 
-def test_jenkins_passes_the_answer_on_unchanged(tmp_path: Path, portal: Portal) -> None:
+def test_jenkins_passes_the_answer_on_with_one_line_reason(tmp_path: Path, portal: Portal) -> None:
     answer = {"gate": "fail", "reason": 'a\\b "c"\nd\te'}
     portal.answers = {
         "status": [(200, json.dumps({"status": "succeeded", "current_step": "x\ny"}))],
@@ -380,7 +380,8 @@ def test_jenkins_passes_the_answer_on_unchanged(tmp_path: Path, portal: Portal) 
 
     assert polled.returncode == 0, polled.stderr
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == answer
+    # Groovy parses this and prints the reason; nothing else changes.
+    assert json.loads(done.stdout) == {"gate": "fail", "reason": 'a b "c" d e'}
 
 
 @pytest.mark.parametrize(

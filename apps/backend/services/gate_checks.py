@@ -106,7 +106,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -137,6 +137,7 @@ from services.epss_gate_outcome import epss_gate_blocks
 from services.gate_axis_outcome import axis_blocks
 from services.policy_gate import (
     GateResult,
+    critical_clause,
     evaluate_gate,
     gate_open_condition,
     gate_verdict_view,
@@ -785,6 +786,89 @@ async def _sca_check(
         exception_ids=exception_ids,
         excluded_component_count=left_out,
         **base,
+    )
+
+
+async def reflect_exceptions(
+    session: AsyncSession, project_id: uuid.UUID, result: GateResult
+) -> GateResult:
+    """``result`` with its critical clause counted as the SCA check counts it
+    (unit 4-24, D4-10, behind ``GATE_FIELD_REFLECTS_EXCEPTIONS``).
+
+    The open critical rows ``evaluate_gate`` counted (with its reachable-only
+    relaxation when it applied) that an exception in force releases leave
+    ``critical_cve_count`` and, for those proven reachable,
+    ``reachable_critical_cve_count``. The exception rule is the SCA check's
+    (:func:`_sca_counts`): a ``path_pattern`` exception releases only on the
+    project's current scan. ``gate`` then fails only when a critical is left
+    or another blocker of :func:`sca_blockers` holds; no exception releases
+    those. ``reason`` gets the new critical clause and says how many were
+    released. Nothing released, or no critical counted: ``result`` as it is.
+
+    One statement counts the open critical rows and the released ones among
+    them. If the open ones are not the number ``evaluate_gate`` counted (the
+    two would then not be about the same rows: a write in between, or a
+    condition such as the scope exclusion on one side only), nothing is
+    subtracted and ``result`` stays, so ``fail`` never turns into ``pass`` on
+    a finding ``evaluate_gate`` did not count.
+
+    Which scan is current and the counts are two reads, so call it inside
+    :func:`checks_snapshot`, together with the ``evaluate_gate`` call that
+    made ``result``: a scan finishing in between could otherwise renew a
+    ``path_pattern`` exception for a finding of ``result``'s older scan."""
+    if result.scan_id is None or result.critical_cve_count == 0:
+        return result
+    current = await latest_succeeded_scan_id(session, project_id)
+    identity = aliased(SecurityFinding, name="sca_identity")
+    severity = cast(VulnerabilityModel.severity, String)
+    released_row = gate_exception_in_force(identity, path_patterns=result.scan_id == current)
+    stmt = _sca_open_rows(
+        select(
+            func.count(),
+            func.count().filter(released_row),
+            func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
+        ),
+        result.scan_id,
+        identity,
+        result.reachable_relaxation_applied,
+    ).where(severity == "critical")
+    row = (await session.execute(stmt)).one()
+    counted, released, released_reachable = (int(v) for v in row)
+    if counted != result.critical_cve_count:
+        log.warning(
+            "policy_gate.exceptions_not_reflected",
+            project_id=str(project_id),
+            scan_id=str(result.scan_id),
+            gate_criticals=result.critical_cve_count,
+            check_criticals=counted,
+        )
+        return result
+    if released == 0:
+        return result
+    critical = result.critical_cve_count - released
+    relaxed = result.reachable_relaxation_applied
+    rest = (result.reason or "").removeprefix(critical_clause(result.critical_cve_count, relaxed))
+    parts = [critical_clause(critical, relaxed)] if critical > 0 else []
+    if rest.removeprefix("; "):
+        parts.append(rest.removeprefix("; "))
+    parts.append(
+        f"{released} critical {'CVE' if released == 1 else 'CVEs'} released by an exception"
+    )
+    blocked = critical > 0 or bool(sca_blockers(result))
+    log.info(
+        "policy_gate.exceptions_reflected",
+        project_id=str(project_id),
+        scan_id=str(result.scan_id),
+        released=released,
+        gate_before=result.gate,
+        gate=("fail" if blocked else "pass"),
+    )
+    return replace(
+        result,
+        gate="fail" if blocked else "pass",
+        reason="; ".join(parts),
+        critical_cve_count=critical,
+        reachable_critical_cve_count=result.reachable_critical_cve_count - released_reachable,
     )
 
 
@@ -1503,6 +1587,7 @@ __all__ = [
     "overall_verdict",
     "priority_counts_against",
     "priority_threshold",
+    "reflect_exceptions",
     "sca_blockers",
     "top_violations",
     "verdict_of",

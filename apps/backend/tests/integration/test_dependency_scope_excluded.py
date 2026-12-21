@@ -27,6 +27,7 @@ from structlog.testing import capture_logs
 from core.security import CurrentUser
 from models import (
     ComponentVersion,
+    FindingException,
     GateVerdict,
     License,
     LicenseFinding,
@@ -990,3 +991,126 @@ async def test_the_legacy_gate_counts_a_critical_alone_as_left_out(
     gate, _, _ = await _verdicts(session, scanned)
 
     assert gate.excluded_component_count == 1
+
+
+# --- the gate field with GATE_FIELD_REFLECTS_EXCEPTIONS (unit 4-24) ------------
+
+
+async def _except(session: AsyncSession, scanned: Scanned, finding_id: uuid.UUID) -> None:
+    """An approved exception in force on the finding's identity."""
+    from core.db import sync_session_scope
+    from services.sca_identity_link import link_scan_findings
+
+    def _link() -> None:
+        with sync_session_scope() as s:
+            link_scan_findings(s, scan_uuid=scanned.scan_id)
+            s.commit()
+
+    await asyncio.to_thread(_link)
+    identity = await session.scalar(
+        select(VulnerabilityFinding.security_finding_id).where(
+            VulnerabilityFinding.id == finding_id
+        )
+    )
+    assert identity is not None
+    approver = await make_user(session)
+    now = datetime.now(tz=UTC)
+    exception = FindingException(
+        project_id=scanned.project_id,
+        check_type="sca",
+        scope_kind="finding",
+        security_finding_id=identity,
+        justification="Not reachable in the deployed build",
+        decision_kind="accept",
+        requested_by_user_id=scanned.actor.id,
+        requested_at=now,
+        approver_user_id=approver.id,
+        approved_at=now,
+        status="approved",
+        expires_on=now.date() + timedelta(days=30),
+    )
+    session.add(exception)
+    await session.flush()
+    await session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id == identity)
+        .values(active_exception_id=exception.id)
+    )
+    await session.commit()
+
+
+async def _reflected(session: AsyncSession, scanned: Scanned) -> tuple[Any, Any, Any]:
+    """The gate before and after the exceptions, and the SCA check."""
+    from services.gate_checks import evaluate_checks, reflect_exceptions
+    from services.policy_gate import evaluate_gate
+
+    before = await evaluate_gate(session, scanned.project_id)
+    after = await reflect_exceptions(session, scanned.project_id, before)
+    await session.rollback()
+    sca = (await evaluate_checks(session, scanned.project_id)).check("sca")
+    return before, after, sca
+
+
+@pytest.mark.parametrize(
+    ("excepted", "counted_off", "left_off", "counted_on", "left_on"),
+    [
+        # The exclusion already left the excepted critical out: subtracting it
+        # again would pass the build on the other, open one.
+        (("excluded",), 2, 1, 1, 1),
+        (("required",), 2, 1, 1, 0),
+        (("excluded", "required"), 2, 0, 1, 0),
+        ((), 2, 2, 1, 1),
+    ],
+    ids=["excluded", "required", "both", "neither"],
+)
+async def test_only_a_critical_the_gate_counted_is_subtracted(
+    enabled: bool,
+    scanned: Scanned,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    excepted: tuple[str, ...],
+    counted_off: int,
+    left_off: int,
+    counted_on: int,
+    left_on: int,
+) -> None:
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    findings = {
+        "excluded": await _critical_on(session, scanned, scanned.excluded_cv),
+        "required": await _critical_on(session, scanned, scanned.required_cv),
+    }
+    for name in excepted:
+        await _except(session, scanned, findings[name])
+
+    before, after, sca = await _reflected(session, scanned)
+
+    counted, left = (counted_on, left_on) if enabled else (counted_off, left_off)
+    assert (before.gate, before.critical_cve_count) == ("fail", counted)
+    assert (after.gate, after.critical_cve_count) == ("fail" if left else "pass", left)
+    assert (after is before) is (left == counted)
+    # The default policy: the gate field and the SCA check answer the same.
+    assert (sca.verdict, sca.counts.critical) == (after.gate, left)
+    note = "1 scope-excluded component left out of this verdict"
+    assert (note in (after.reason or "")) is enabled
+
+
+@pytest.mark.parametrize("side", ["services.gate_checks", "services.policy_gate"])
+async def test_an_exclusion_on_one_side_only_subtracts_nothing(
+    side: str, scanned: Scanned, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Should the two queries ever drift apart, the gate keeps failing: the
+    rows released are then not the rows ``evaluate_gate`` counted."""
+    monkeypatch.setenv(SETTING, "true")
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    excluded = await _critical_on(session, scanned, scanned.excluded_cv)
+    await _critical_on(session, scanned, scanned.required_cv)
+    await _except(session, scanned, excluded)
+    monkeypatch.setattr(f"{side}.not_excluded", lambda *_: [])
+
+    with capture_logs() as logs:
+        before, after, _ = await _reflected(session, scanned)
+
+    assert before.gate == "fail"
+    assert after is before
+    (said,) = [e for e in logs if e["event"] == "policy_gate.exceptions_not_reflected"]
+    assert {said["gate_criticals"], said["check_criticals"]} == {1, 2}
