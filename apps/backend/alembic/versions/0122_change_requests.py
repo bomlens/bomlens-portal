@@ -11,9 +11,10 @@ Forward-only: yes
 
 What:
   - ``notification_kind`` gets ``change_request_decided``: the requester is
-    told when their request is applied, rejected or expires. Added outside a
-    transaction block, as in 0049 and 0102, and first, so the DDL below runs
-    in the revision's own transaction.
+    told when their request is applied, rejected or expires. Added inside the
+    revision's transaction (PostgreSQL 12 and later allow it): an autocommit
+    block, as 0049 and 0102 used, commits and drops the migration lock of
+    ``alembic/env.py``. No revision of the same upgrade may use the value.
   - ``organizations.policy_revision`` BIGINT NOT NULL DEFAULT 0, CHECK >= 0:
     a counter every applied policy change raises by one. A request records
     the value it was made against (``base_revision``); approving it after
@@ -73,8 +74,8 @@ Notes:
     constant default does not rewrite ``organizations``; it and the FKs take
     short ``ACCESS EXCLUSIVE`` / ``SHARE ROW EXCLUSIVE`` locks on
     ``organizations``, ``groups`` and ``users``. ``lock_timeout`` is set to
-    10 seconds first, as in 0119 (the enum ``ADD VALUE`` in its autocommit
-    step included), so an upgrade that meets a running worker
+    10 seconds first, as in 0119 (the enum ``ADD VALUE`` included), so an
+    upgrade that meets a running worker
     fails fast and can be retried instead of queueing everything behind it.
   - Follows 0121 (per-gate security check policies, unit 4-04).
   - Audit: the table is audited by the ORM flush listener (``core.audit``),
@@ -232,14 +233,9 @@ def _grant() -> None:
 
 
 def upgrade() -> None:
-    with op.get_context().autocommit_block():
-        # ADD VALUE takes a lock on the type and runs outside the revision's
-        # transaction, so it gets its own (session) lock_timeout; the RESET
-        # at the end clears it.
-        op.execute("SET lock_timeout = '10s'")
-        op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'change_request_decided'")
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute("ALTER TYPE notification_kind ADD VALUE IF NOT EXISTS 'change_request_decided'")
     _add_policy_revision()
     _create_change_requests()
     _grant()
