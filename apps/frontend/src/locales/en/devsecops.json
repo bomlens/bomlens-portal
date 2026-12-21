@@ -926,7 +926,7 @@
       "no_run": "No result for this commit",
       "processing": "Still processing",
       "not_applicable": "Declared not applicable",
-      "baseline_sha_mismatch": "The named scan is of another commit"
+      "baseline_sha_mismatch": "The named scan does not record this commit"
     },
     "reason": {
       "forbidden_license": "Forbidden license",

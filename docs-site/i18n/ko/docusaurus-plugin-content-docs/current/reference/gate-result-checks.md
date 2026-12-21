@@ -86,7 +86,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 - `state`: `pass`, `violation`, `no_run`, `processing`, `not_applicable`,
   `baseline_sha_mismatch` 중 하나입니다. `baseline_sha_mismatch`는 지정한 스캔이
-  `commit_sha`와 다른 커밋을 체크아웃했다는 뜻입니다.
+  `commit_sha`와 다른 커밋을 체크아웃했거나 커밋이 기록되어 있지 않다는 뜻입니다.
 - `verdict`: 차단하는 게이트에서 그 상태가 갖는 뜻으로, `pass`, `fail`, `pending` 중
   하나입니다. `no_run`은 정책의 `missing_run_mode`를 따릅니다.
 - `decides_overall`: 게이트의 `enforcement_mode`가 `block`이면 `true`입니다.

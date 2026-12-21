@@ -926,7 +926,7 @@
       "no_run": "이 커밋의 결과가 없습니다",
       "processing": "처리 중입니다",
       "not_applicable": "해당 없음으로 선언됨",
-      "baseline_sha_mismatch": "지정한 스캔은 다른 커밋의 것입니다"
+      "baseline_sha_mismatch": "지정한 스캔에 이 커밋이 기록되어 있지 않습니다"
     },
     "reason": {
       "forbidden_license": "금지 라이선스",

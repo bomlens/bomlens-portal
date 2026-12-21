@@ -120,9 +120,9 @@ differ from the count stored with the verdict.
 When the last re-evaluation could not judge a verdict again, the verdict page
 says why under the plain line, for example when a scan of the commit appeared
 after a verdict judged without one. If the scan a verdict was judged on no
-longer records the commit, a verdict that does not pass keeps its result, and
-one that passes changes to `failed`, because the pass can no longer be checked.
-Run the pipeline again for a new verdict.
+longer records the commit, a verdict that does not pass keeps its result. One
+that passes changes to `failed` where the SCA gate blocks, because the pass can
+no longer be checked. Run the pipeline again for a new verdict.
 
 ## What "released by exception" means {#released}
 

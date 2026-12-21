@@ -50,7 +50,7 @@ TEXT: dict[str, dict[str, str]] = {
         "violation": "violation",
         "no_run": "no completed run",
         "processing": "in progress",
-        "other_commit": "scan of another commit",
+        "other_commit": "scan does not record this commit",
         "log_title": "=== BomLens Portal gate verdict ===",
         "log_note": (
             "This job does not fail on a failing gate; read the result on the commit status."
@@ -107,7 +107,7 @@ TEXT: dict[str, dict[str, str]] = {
         "violation": "위반",
         "no_run": "완료된 실행 없음",
         "processing": "실행 중",
-        "other_commit": "다른 커밋의 스캔",
+        "other_commit": "이 커밋이 기록되지 않은 스캔",
         "log_title": "=== BomLens Portal 게이트 판정 ===",
         "log_note": "게이트가 실패해도 이 잡은 실패하지 않습니다. 결과는 커밋 상태에서 확인하세요.",
         "log_overall": "전체: {overall} (커밋 상태: {state}, 게시: {posted})",

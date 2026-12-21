@@ -233,7 +233,12 @@ def test_the_reasons_outlast_the_observe_count_beside_an_upload_refusal(
         ("no_run", "failed", "failure", "Blocked: sca no completed run"),
         ("no_run", "pending", "pending", "Waiting: sca no completed run"),
         ("processing", "failed", "pending", "Waiting: sca in progress"),
-        ("baseline_sha_mismatch", "failed", "failure", "Blocked: sca scan of another commit"),
+        (
+            "baseline_sha_mismatch",
+            "failed",
+            "failure",
+            "Blocked: sca scan does not record this commit",
+        ),
     ],
 )
 def test_missing_runs_follow_the_missing_run_mode(
