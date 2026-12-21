@@ -634,6 +634,13 @@ async def reflect_exceptions(
     those. ``reason`` gets the new critical clause and says how many were
     released. Nothing released, or no critical counted: ``result`` as it is.
 
+    One statement counts the open critical rows and the released ones among
+    them. If the open ones are not the number ``evaluate_gate`` counted (the
+    two would then not be about the same rows: a write in between, or a
+    condition such as the scope exclusion on one side only), nothing is
+    subtracted and ``result`` stays, so ``fail`` never turns into ``pass`` on
+    a finding ``evaluate_gate`` did not count.
+
     It only reads, one statement (two when a critical was counted), so a
     caller holding a snapshot gets an answer from that snapshot."""
     if result.scan_id is None or result.critical_cve_count == 0:
@@ -641,16 +648,28 @@ async def reflect_exceptions(
     current = await latest_succeeded_scan_id(session, project_id)
     identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(VulnerabilityModel.severity, String)
+    released_row = gate_exception_in_force(identity, path_patterns=result.scan_id == current)
     stmt = _sca_open_rows(
-        select(func.count(), func.count().filter(VulnerabilityFinding.reachable.is_(True))),
+        select(
+            func.count(),
+            func.count().filter(released_row),
+            func.count().filter(and_(released_row, VulnerabilityFinding.reachable.is_(True))),
+        ),
         result.scan_id,
         identity,
         result.reachable_relaxation_applied,
-    ).where(
-        severity == "critical",
-        gate_exception_in_force(identity, path_patterns=result.scan_id == current),
-    )
-    released, released_reachable = (int(v) for v in (await session.execute(stmt)).one())
+    ).where(severity == "critical")
+    row = (await session.execute(stmt)).one()
+    counted, released, released_reachable = (int(v) for v in row)
+    if counted != result.critical_cve_count:
+        log.warning(
+            "policy_gate.exceptions_not_reflected",
+            project_id=str(project_id),
+            scan_id=str(result.scan_id),
+            gate_criticals=result.critical_cve_count,
+            check_criticals=counted,
+        )
+        return result
     if released == 0:
         return result
     critical = result.critical_cve_count - released

@@ -24,15 +24,23 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import ComponentVersion, ScanComponent
+from models import ComponentVersion, Scan, ScanComponent
 from services.gate_checks import evaluate_checks, reflect_exceptions
 from services.policy_gate import GateResult, evaluate_gate
 from tests._db_required import migrate_to_head
 from tests._security_check_upload import build_app
 from tests.integration._sca_verdict_world import AXIOS, MINIMIST, World, keys_of
-from tests.integration.test_gate_checks import _sca_world, exception, record_exception
+from tests.integration.test_gate_checks import (
+    _sca_world,
+    exception,
+    record_exception,
+    scan_with_sha,
+)
 from tests.integration.test_gate_result_checks import (
     GOLDEN,
+    OTHER_SHA,
+    SHA,
+    T0,
     _golden_requests,
     _normalised,
     scene,
@@ -393,3 +401,41 @@ async def test_an_unreachable_critical_the_relaxation_left_out_is_not_released_t
     before = await legacy(db_factory, world.project.id)
     assert before.reachable_relaxation_applied and before.critical_cve_count == 1
     assert await reflected(db_factory, before) is before
+
+
+# ---------------------------------------------------------------------------
+# Where gate and checks[] still differ, on the default policy
+# ---------------------------------------------------------------------------
+
+
+async def test_the_default_policy_differs_only_where_the_sca_check_has_no_scan(
+    world, db_factory, client, monkeypatch
+) -> None:
+    """The cases of "Exceptions in gate" in the reference page. On one scan
+    the two agree; they part only when the SCA check has no scan to read."""
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    s = await scene(world, db_factory)
+    # A ref whose only scan pins an older commit: the gate falls back to it.
+    behind = scan_with_sha(world, "d" * 40, created_at=T0, requested_sha="d" * 40)
+    world.s.execute(sa.update(Scan).where(Scan.id == behind).values(ref="behind"))
+    world.s.commit()
+
+    async def ask(**params: str) -> tuple[str, str, str]:
+        body = (await client.get(s.url, headers=s.member(), params=params)).json()
+        sca = next(c for c in body["checks"] if c["check_type"] == "sca")
+        assert body["overall"] == sca["verdict"]
+        return body["gate"], sca["verdict"], sca["state"]
+
+    agree = ("pass", "pass", "pass")
+    assert await ask() == agree
+    assert await ask(ref="main") == agree
+    assert await ask(scan_id=str(s.current)) == agree
+    assert await ask(commit_sha=SHA) == agree
+
+    no_run = ("pass", "fail", "no_run")
+    assert await ask(ref="feature/none") == no_run
+    assert await ask(commit_sha="f" * 40) == no_run
+    assert await ask(ref="behind") == no_run
+    mismatch = await ask(scan_id=str(s.current), commit_sha=OTHER_SHA)
+    assert mismatch == ("pass", "fail", "baseline_sha_mismatch")
