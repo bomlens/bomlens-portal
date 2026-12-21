@@ -1013,7 +1013,7 @@ After triaging:
 2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
 
    ```sql
-   -- the project, status and justification of the triage you just made
+   -- replace the project, status and justification with those of your triage
    SELECT count(*) FROM audit_logs a
      JOIN security_findings f ON f.id::text = a.target_id
      JOIN projects p ON p.id = f.project_id

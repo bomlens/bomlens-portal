@@ -942,7 +942,7 @@ Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery bea
 2. 감사 로그에 `target_table=security_findings&action=update` 행이 남음. diff에는 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담김.
 
    ```sql
-   -- 방금 분류한 프로젝트, 상태, 사유
+   -- 프로젝트, 상태, 사유를 방금 정한 값으로 바꿔 실행
    SELECT count(*) FROM audit_logs a
      JOIN security_findings f ON f.id::text = a.target_id
      JOIN projects p ON p.id = f.project_id
