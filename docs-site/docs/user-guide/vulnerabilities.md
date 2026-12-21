@@ -671,10 +671,12 @@ person set on it:
 
 <!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
 ```sql
-SELECT count(*) FROM security_findings
+-- 0 means none holds a deadline; -1 means there is no such finding to look at
+SELECT CASE WHEN count(*) = 0 THEN -1
+            ELSE count(*) FILTER (WHERE due_on IS NOT NULL) END
+  FROM security_findings
  WHERE check_type IN ('sca', 'container')
-   AND status IS NULL
-   AND due_on IS NOT NULL;
+   AND status IS NULL;
 ```
 
 What changes at the move: before it, a finding's deadline was its first
@@ -1011,14 +1013,18 @@ After triaging:
 2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
 
    ```sql
-   SELECT count(*) FROM audit_logs
-    WHERE target_table = 'security_findings'
-      AND action = 'update'
-      AND diff ->> 'reason' = 'sca_verdict'
-      AND diff ? 'verdict_status'
-      AND diff -> 'previous' ? 'verdict_status'
-      AND diff ? 'analysis_justification'
-      AND created_at > now() - interval '1 hour';
+   -- the project, status and justification of the triage you just made
+   SELECT count(*) FROM audit_logs a
+     JOIN security_findings f ON f.id::text = a.target_id
+     JOIN projects p ON p.id = f.project_id
+    WHERE a.target_table = 'security_findings'
+      AND a.action = 'update'
+      AND a.diff ->> 'reason' = 'sca_verdict'
+      AND a.diff ->> 'verdict_status' = 'analyzing'
+      AND a.diff -> 'previous' ? 'verdict_status'
+      AND a.diff ->> 'analysis_justification' = 'docs-uat triage assertion'
+      AND p.name = 'portal-web'
+      AND a.created_at > now() - interval '1 hour';
    ```
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->
 3. Excluded findings stop counting toward the project's risk score.
