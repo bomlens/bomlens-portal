@@ -310,6 +310,7 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.sca_identity_backfill",
     "trustedoss.finding_priority_recompute",
     "trustedoss.finding_priority_backfill",
+    "trustedoss.finding_priority_catch_up",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -486,6 +487,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.sca_identity_backfill``        : every 15 minutes
       - ``trustedoss.sca_verdict_consistency``      : daily at 03:25 UTC
       - ``trustedoss.finding_priority_backfill``    : daily at 03:35 UTC
+      - ``trustedoss.finding_priority_catch_up``    : every 5 minutes
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
@@ -673,6 +675,15 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.finding_priority_backfill",
             "schedule": crontab(hour=3, minute=35),
             "options": {"expires": 24 * 3600},
+        },
+        # Stage 4-23: the pairs whose priorities are still behind an input, so
+        # a gate with a priority threshold does not wait for the daily pass
+        # when a request was lost or failed. Returns at once while
+        # BLOCK_PRIORITY_ENABLED or PRIORITY_STORAGE_ENABLED is off.
+        "finding-priority-catch-up-five-minutely": {
+            "task": "trustedoss.finding_priority_catch_up",
+            "schedule": _schedule(timedelta(minutes=5)),
+            "options": {"expires": 5 * 60},
         },
         # security_check (stage 2a, 2a-12): fill and refresh the findings'
         # deadlines, for what no write announces (a window changed in the

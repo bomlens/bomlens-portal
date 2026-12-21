@@ -76,6 +76,7 @@ from models import (
 from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
 from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
+from services.priority_debt import inputs_changed, pairs_read_from
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -426,6 +427,7 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
     # Unit 4-10: delete only what is locked here, and check the pin again in
     # the DELETE (a verdict committed after the read above is seen there).
     locked_ids = lock_removable_scans(session, ids, now)
+    read_from_them = pairs_read_from(session, locked_ids)
     deleted_ids = (
         {
             row[0]
@@ -450,6 +452,8 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             child_counts=counts.get(sid, {}),
         )
         log.info("scan_retention_reclaimed", scan_id=str(sid), reason="superseded")
+    if deleted_ids:
+        inputs_changed(session, read_from_them)
     session.commit()
     _recompute_priorities({pid for sid, _ref, pid in pre if sid in deleted_ids})
     return len(deleted_ids)
@@ -523,6 +527,7 @@ def _reclaim_aged(
             session.commit()
             continue
         counts = _child_counts_bulk(session, stale_ids)
+        read_from_them = pairs_read_from(session, stale_ids)
         # Re-assert every protection atomically in the DELETE so a concurrent
         # trigger/finalize between the read above and here cannot lose a scan
         # that just became latest / live / release-labelled. latest_scan_id is
@@ -563,6 +568,8 @@ def _reclaim_aged(
                 project_id=str(pid),
                 reason="aged",
             )
+        if deleted:
+            inputs_changed(session, read_from_them)
         session.commit()
         reclaimed += len(deleted)
         if deleted:

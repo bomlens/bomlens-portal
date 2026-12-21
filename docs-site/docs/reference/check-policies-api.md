@@ -19,9 +19,10 @@ the exit code CI jobs use, does not read them.
 
 A check policy says how one gate (`sca`, `sast`, `secret_detection`, `iac`,
 `container`, `dast`) is enforced: from which severity it blocks
-(`block_severity`), whether it blocks, warns or only observes
-(`enforcement_mode`), and what it reports when the run it needs is missing
-(`missing_run_mode`). The organization and each group can set a row per gate.
+(`block_severity`), optionally from which stored priority
+([`block_priority`](#block-priority)), whether it blocks, warns or only
+observes (`enforcement_mode`), and what it reports when the run it needs is
+missing (`missing_run_mode`). The organization and each group can set a row per gate.
 
 ```
 GET    /v1/check-policies/projects/{project_id}
@@ -57,6 +58,102 @@ rows and what a project in that group resolves to.
 `GET .../organizations/{organization_id}` returns the organization's rows, its
 floor per gate, its change settings and its `policy_revision`.
 
+## Priority threshold {#block-priority}
+
+:::note Switched by a setting
+`block_priority` exists only while `BLOCK_PRIORITY_ENABLED=true`
+(`env.blockPriority=true` for Helm). While the setting is off, a write that
+names `block_priority`, even as `null`, is refused with 422 as an unknown field
+is, a write keeps the value the row already has, the answers and the OpenAPI
+document leave the field out, and the per-gate checks count findings by
+severity only.
+:::
+
+`block_priority` is a second threshold beside `block_severity`: the stored
+finding [priority](../user-guide/devsecops-findings.md#priority-storage)
+(`urgent`, `high`, `medium`, `low`) at or above which a finding also counts
+against the gate. A finding counts when either threshold says so, so setting
+both can only block more. `urgent` counts the fewest findings and `low` the
+most. `null` means no priority threshold, which is also what a gate resolves
+to when no row sets it: there is no built-in priority default.
+
+It is resolved like every other field: the nearest group value, with the
+organization's value as a floor, keeping the stricter of the two. Removing it,
+or moving it towards `urgent`, is a loosening and goes through
+[approval](#approval) like any other.
+
+A threshold that cannot be judged never passes silently. While an open finding
+below `block_severity`, not released by an exception, has no stored priority,
+or only one from before a change, and nothing else blocks:
+
+- with stored priorities on (`PRIORITY_STORAGE_ENABLED=true`), the gate is
+  `processing` with reason `priority_pending`. See
+  [what ends the wait](#priority-wait).
+- with them off, nothing will compute the priority: the gate is `no_run` with
+  reason `priority_unavailable` and follows the policy's `missing_run_mode`.
+  Turn stored priorities on before setting a threshold.
+
+`priority_unjudged_count` in the [gate result](gate-result-checks.md) says how
+many findings that is.
+
+### What ends the wait {#priority-wait}
+
+When something a priority is computed from changes, the change also records
+that the project and gate owe a new computation, unless it computed the new
+priorities itself. Until one of every finding of that gate is done, the
+stored priorities are not used, so a finding whose severity rose is never
+judged by its old tier. A computation is owed after:
+
+- an upload that touched more than 1000 findings, or whose own computation
+  failed;
+- a reachability result, a removed scan, or a KEV listing or an EPSS
+  percentile that can move a tier;
+- a change made while stored priorities were off, once they are on again;
+- the first time stored priorities are on, and after turning deployment
+  records on or off;
+- with deployment records on, a production deployment, a service link, or a
+  group move that changes which production deployments count.
+
+The change asks the recompute task for it. If that request is lost, fails or
+finds the findings locked, a catch-up task
+(`trustedoss.finding_priority_catch_up`) tries again. While
+`BLOCK_PRIORITY_ENABLED` and `PRIORITY_STORAGE_ENABLED` are on, it runs every
+five minutes, whether or not gate verdicts are on. One run starts at most 200
+computations and starts none after 60 seconds, the one tried longest ago
+first, so a project whose computation fails every time does not hold up the
+others. With many projects waiting, such as right after you turn stored
+priorities on, this can take several runs. The daily pass at 03:35 UTC computes
+all of them, and an administrator can start that pass by hand
+([Turning on prioritisation](../admin-guide/prioritisation.md)).
+
+While the worker is down nothing is computed, so the gate keeps waiting until
+it is back. A CI job does not wait with it: the job stops, without passing,
+after `TRUSTEDOSS_VERDICT_TIMEOUT` seconds (`verdict-timeout-seconds` in the
+GitHub Action, 600 by default; see [Gate mode](../ci-integration/gate-mode.md)).
+The findings of an archived project are not computed again until it is restored.
+
+A stored priority is recomputed when its inputs change (EPSS, KEV, the
+services a project serves), so with a threshold set the
+[gate result](gate-result-checks.md) for the same commit can change between
+two calls. A stored [gate verdict](gate-verdicts-api.md#reevaluation) is judged
+again when a priority moves to another tier.
+
+Findings of [excluded](../user-guide/components-and-licenses.md#excluded-scope)
+components do not count by priority either. The policy screen has no control
+for this field yet; saving another field there keeps the stored value.
+
+While the setting is off a stored value is kept, never dropped unseen, for the
+policy screen and API clients alike:
+
+- `DELETE` of a row that holds one clears the other fields and keeps the row
+  with that value; the answer returns the row. Repeating it changes nothing
+  and leaves `policy_revision` as it is. With the setting on, `DELETE`
+  removes the row, and losing the threshold is a loosening like any other.
+- A change request made meanwhile carries the value in `payload.values` (and
+  `payload.previous`), so that approving the request does not clear it.
+- Moving a group counts a threshold it loses as a loosening, since the value
+  is in force again once the setting is on.
+
 ## Writing {#write}
 
 ```http
@@ -67,7 +164,8 @@ Content-Type: application/json
 ```
 
 A field you leave out is stored as null, so the group stops deciding it and
-inherits it again. `DELETE` removes the row; an optional body carries a
+inherits it again. `DELETE` removes the row (one that holds a
+[priority threshold](#block-priority) the setting hides keeps it); an optional body carries a
 `justification`.
 
 Group rows are written by administrators of that group, or of a group above
@@ -99,7 +197,7 @@ fields that would resolve weaker, per group, at most 100), `loosened_count`,
 
 A write loosens when any field of any group of the organization would resolve
 weaker afterwards: a lower blocking severity (`critical` blocks less than
-`high`), a weaker mode (`observe` is weaker than `warn`, which is weaker than
+`high`), a priority threshold removed or moved towards `urgent`, a weaker mode (`observe` is weaker than `warn`, which is weaker than
 `block`), or `pending` instead of `failed`. Every group is compared, including
 groups without projects yet, so a project created later does not inherit an
 unapproved loosening. A write to an organization row also loosens when the

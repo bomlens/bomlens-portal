@@ -3115,6 +3115,26 @@ def commit_status_forgery_check_enabled() -> bool:
     return _commit_status_switch("COMMIT_STATUS_FORGERY_CHECK_ENABLED")
 
 
+def block_priority_enabled() -> bool:
+    """``BLOCK_PRIORITY_ENABLED``: a gate may block on a finding's stored
+    priority (stage 4, unit 4-23).
+
+    Off by default until the release that turns it on. While it is off the
+    per-gate checks count findings by severity only, whatever
+    ``security_check_policies.block_priority`` holds; the check policy API
+    refuses ``block_priority`` in a write (422) and leaves it out of every
+    answer, and a write keeps the value a row already has. While it is on a
+    finding counts against a gate when its severity is at or above
+    ``block_severity`` or its stored priority is at or above
+    ``block_priority``; while a finding has no stored priority such a gate
+    stays pending, or follows its ``missing_run_mode`` when
+    ``PRIORITY_STORAGE_ENABLED`` is off, instead of passing. Only ``true`` /
+    ``1`` / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("BLOCK_PRIORITY_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def commit_pinned_scan_max_ancestry_commits() -> int:
     """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
     pinned commit is looked for (unit 4-06, PR #851 review L1).

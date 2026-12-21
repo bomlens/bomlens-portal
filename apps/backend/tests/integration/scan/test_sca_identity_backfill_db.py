@@ -320,6 +320,35 @@ def test_an_upload_and_a_portal_scan_of_an_rpm_meet_on_the_upload_row(
     assert (merged[0].diff or {})["merged_finding_id"] == str(portal_id)
 
 
+def test_a_merge_leaves_the_pair_owing_its_priorities(
+    rule_1_world: tuple[World, uuid.UUID, uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 4-23: a merged finding reads another row's snapshot facts, so its
+    stored tier is from before. A pass that changes nothing asks nothing."""
+    from services import finding_priority_store, priority_debt
+
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(finding_priority_store, "request_recompute", lambda **kw: asked.append(kw))
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    world, _, _ = rule_1_world
+
+    def settle() -> None:
+        debt = priority_debt.read(world.s, world.project.id, "container")
+        priority_debt.settle(world.s, world.project.id, "container", debt)
+        world.s.commit()
+
+    settle()
+    world.s.commit()
+    backfill._recompute_one(world.project.id, "container")
+    assert not priority_debt.read(world.s, world.project.id, "container").settled
+    assert "identity_recompute" in [c["cause"] for c in asked]
+    settle()
+    asked.clear()
+    backfill._recompute_one(world.project.id, "container")
+    assert priority_debt.read(world.s, world.project.id, "container").settled
+    assert asked == []
+
+
 def test_a_second_pass_changes_nothing(rule_1_world: tuple[World, uuid.UUID, uuid.UUID]) -> None:
     world, _, scan_id = rule_1_world
     recompute(world.s, world.project.id)

@@ -162,6 +162,83 @@ describe("GateVerdictPage", () => {
     );
   });
 
+  it("names the findings that count by their priority", async () => {
+    const base = check();
+    const gate = check({
+      excepted_count: 0,
+      blocking_count: 3,
+      priority_blocking_count: 1,
+      policy: { ...base.policy, block_priority: "urgent" },
+    });
+    detail = () => ({ data: { ...verdict, checks: [gate] } });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Blocked by SAST (2 finding(s) at or above High, 1 finding(s) at priority Urgent or above).",
+    );
+    expect(screen.getByTestId("verdict-gate").textContent).toContain("from priority Urgent");
+    // Such a finding can have any severity, so the link leaves none out.
+    expect(findingLinks("p1", gate, true)[0].to).toContain(
+      "gate_severity=critical,high,medium,unknown,low,info",
+    );
+  });
+
+  it("leaves the severity out of the reason when only the priority blocks", async () => {
+    const base = check();
+    detail = () => ({
+      data: {
+        ...verdict,
+        checks: [
+          check({
+            excepted_count: 0,
+            blocking_count: 1,
+            priority_blocking_count: 1,
+            policy: { ...base.policy, block_priority: "high" },
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(
+      "Blocked by SAST (1 finding(s) at priority High or above).",
+    );
+  });
+
+  it.each([
+    [
+      "processing",
+      "pending",
+      "priority_pending",
+      "Waiting for SAST (2 finding(s) have no priority yet; it is being computed).",
+    ],
+    [
+      "no_run",
+      "fail",
+      "priority_unavailable",
+      "Blocked by SAST (2 finding(s) have no priority to judge; stored priorities are turned off).",
+    ],
+  ] as const)("says a priority is missing (%s)", async (state, result, code, text) => {
+    const base = check();
+    detail = () => ({
+      data: {
+        ...verdict,
+        overall: result,
+        checks: [
+          check({
+            state,
+            verdict: result,
+            excepted_count: 0,
+            blocking_count: 0,
+            priority_unjudged_count: 2,
+            reason_codes: [code],
+            policy: { ...base.policy, block_priority: "urgent" },
+          }),
+        ],
+      },
+    });
+    mount(<GateVerdictPage />);
+    expect((await screen.findByTestId("verdict-reason")).textContent).toBe(text);
+  });
+
   it("does not name the scope exclusion as a reason to block", async () => {
     detail = () => ({
       data: {

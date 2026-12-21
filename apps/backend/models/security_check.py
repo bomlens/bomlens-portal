@@ -694,7 +694,9 @@ class SecurityFinding(Base):
     # Derived columns: only :mod:`services.finding_priority_store` writes
     # them, never with a person-owned column, the token or ``updated_at``.
     # All five are NULL until the first recompute, or all set. The build
-    # gate never reads them (``tests/unit/test_judgment_read_sites.py``).
+    # gate reads only ``priority_tier``, and only for a check policy's
+    # ``block_priority`` behind ``BLOCK_PRIORITY_ENABLED`` (unit 4-23,
+    # ``tests/unit/test_judgment_read_sites.py``).
     priority_tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: Orders findings across tiers, ascending; layout in
     #: :func:`services.finding_priority_store.encode_priority_key`.

@@ -53,6 +53,33 @@ the person's verdict on a container finding) are not counted. Without a
 commit (none given and the scan recorded none) an upload gate is ``no_run``
 with reason ``commit_unknown``.
 
+Priority threshold (unit 4-23). While ``BLOCK_PRIORITY_ENABLED`` is on and
+the policy resolves a ``block_priority``, a finding also counts against the
+gate when the stored priority of its identity (``security_findings.
+priority_tier``, stage 3 unit 3-06) is at or above that tier: a finding
+blocks when either threshold says so. ``blocking_count`` adds those findings
+as ``priority_blocking_count``; ``counts`` stay by severity. A finding whose
+priority cannot be read is never taken for one below the threshold: while
+such a finding is left (``priority_unjudged_count``) and nothing else blocks,
+the gate does not pass. It is ``processing`` with reason ``priority_pending``
+while stored priorities are on: the recompute task owes the value, or, for
+an SCA row not linked to its finding identity yet, the link does and then the
+recompute. A stored value is not relied on either while the project and gate
+owe a computation, because something it is computed from changed since
+(``services.priority_debt``). It is missing evidence (``no_run``, so the policy's
+``missing_run_mode`` decides) with reason ``priority_unavailable`` while they
+are off (``PRIORITY_STORAGE_ENABLED``) and nothing will compute it.
+Exceptions release these findings as they release any. A truncated run is
+then missing evidence whenever it counted more results than it stored, since
+a result left out has no priority to read.
+This is the one place a gate reads a priority, and only the tier column
+(``tests/unit/test_judgment_read_sites.py`` holds that). A stored priority
+moves when its inputs move (EPSS, KEV, services), so with a threshold set
+the answer for the same commit can change between two calls; the verdict
+recorded for a commit (unit 4-10) keeps the answer given then. With the
+switch off, or no threshold, the statements and the answer are those of
+unit 4-08.
+
 A declaration that a gate does not apply (``project_security_check_settings.
 not_applicable``) wins over any run. SCA and secret detection cannot be
 declared (D1-15).
@@ -84,11 +111,12 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import structlog
-from sqlalchemy import String, and_, case, cast, func, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from core.config import block_priority_enabled, priority_storage_enabled
 from models import (
     Component,
     ComponentVersion,
@@ -102,7 +130,7 @@ from models import (
 )
 from models import Vulnerability as VulnerabilityModel
 from models.scan import COMMIT_SHA_PATTERN, VULN_SEVERITY_VALUES
-from models.security_check_vocab import CHECK_TYPE_VALUES
+from models.security_check_vocab import CHECK_POLICY_BLOCK_PRIORITY_VALUES, CHECK_TYPE_VALUES
 from models.security_finding_vocab import HUMAN_CLOSED_STATUSES, PACKAGE_CHECK_TYPES
 from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import epss_gate_blocks
@@ -116,6 +144,7 @@ from services.policy_gate import (
     incomplete_scan_blocks,
     left_out_component_version_ids,
 )
+from services.priority_debt import current_tier
 from services.scan_resolution import latest_succeeded_scan_id
 from services.security_check_policy import ResolvedCheckPolicy, resolve_check_policies
 from services.security_finding_read_service import (
@@ -157,6 +186,11 @@ REASON_EVIDENCE_TRUNCATED = "evidence_truncated"
 #: excluded`` were left out (``CheckResult.excluded_component_count``). Said
 #: beside the state, not instead of it.
 REASON_SCOPE_EXCLUDED = "scope_excluded"
+#: Unit 4-23, a gate with a priority threshold: a finding that could count by
+#: its priority has none stored yet, and the recompute task will store one.
+REASON_PRIORITY_PENDING = "priority_pending"
+#: The same, but nothing will store one: stored priorities are switched off.
+REASON_PRIORITY_UNAVAILABLE = "priority_unavailable"
 
 #: The person's verdicts that close a container finding (its verdict is
 #: ``verdict_status`` since 0117; ``suppressed`` stays open on a package
@@ -214,6 +248,103 @@ def counts_against(severity: str, block_severity: str) -> bool:
     return _RANK[_SEVERITY_AS.get(severity, severity)] <= _RANK[block_severity]
 
 
+def priority_counts_against(tier: str | None, block_priority: str | None) -> bool:
+    """Whether a finding whose stored priority is ``tier`` counts against a
+    gate with the priority threshold ``block_priority`` (unit 4-23). A
+    finding with no stored priority, or a gate with no threshold, never
+    counts this way; :func:`_unjudged` keeps the first from passing."""
+    if tier is None or block_priority is None:
+        return False
+    order = CHECK_POLICY_BLOCK_PRIORITY_VALUES  # urgent first, as the CHECK lists it
+    return tier in order and order.index(tier) <= order.index(block_priority)
+
+
+def priority_threshold(policy: ResolvedCheckPolicy) -> str | None:
+    """The priority threshold a gate counts with: the policy's
+    ``block_priority`` while ``BLOCK_PRIORITY_ENABLED`` is on, else None."""
+    return policy.block_priority if block_priority_enabled() else None
+
+
+#: One counted group of findings: severity, whether an exception released
+#: them, their stored priority (None when not read or not stored), count.
+_CountRow = tuple[str, bool, str | None, int]
+
+
+def _priority_only(
+    rows: Iterable[_CountRow], block_severity: str, block_priority: str | None
+) -> int:
+    """Findings no exception released that count against the gate by their
+    stored priority while their severity is below ``block_severity``: what
+    the priority threshold adds to ``blocking_count``."""
+    return sum(
+        count
+        for severity, excepted, tier, count in rows
+        if not excepted
+        and not counts_against(severity, block_severity)
+        and priority_counts_against(tier, block_priority)
+    )
+
+
+def _unjudged(rows: Iterable[_CountRow], block_severity: str, block_priority: str | None) -> int:
+    """Findings the priority threshold could not judge: no exception released
+    them, their severity is below ``block_severity``, and no priority that
+    can be relied on is stored. With stored priorities off a tier still
+    stored is as old as the switch: one at or above the threshold counts
+    (:func:`_priority_only`), one below it proves nothing."""
+    if block_priority is None:
+        return 0
+    computing = priority_storage_enabled()
+    return sum(
+        count
+        for severity, excepted, tier, count in rows
+        if not excepted
+        and not counts_against(severity, block_severity)
+        and not priority_counts_against(tier, block_priority)
+        and (tier is None or not computing)
+    )
+
+
+def _unjudged_state(count: int) -> tuple[CheckState, str] | None:
+    """The state and reason of a gate nothing blocks while ``count`` findings
+    are unjudged; None when there are none."""
+    if not count:
+        return None
+    if priority_storage_enabled():
+        return "processing", REASON_PRIORITY_PENDING
+    return "no_run", REASON_PRIORITY_UNAVAILABLE
+
+
+def _tier_to_judge(finding: Any, project_id: uuid.UUID) -> ColumnElement[Any]:
+    """The stored priority of ``finding`` a threshold may judge by. While
+    stored priorities are on, NULL when the project and gate owe a
+    computation of them (:mod:`services.priority_debt`): the tier may be from
+    before a change. While they are off, the tier as it is:
+    :func:`_unjudged` already relies on none below the threshold then."""
+    if priority_storage_enabled():
+        return current_tier(finding, project_id)
+    tier: ColumnElement[Any] = finding.priority_tier.expression
+    return tier
+
+
+def _counted_tiers(block_priority: str) -> list[str]:
+    return [
+        t for t in CHECK_POLICY_BLOCK_PRIORITY_VALUES if priority_counts_against(t, block_priority)
+    ]
+
+
+def _counted_condition(
+    severity: ColumnElement[str], tier: Any, block_severity: str, block_priority: str | None
+) -> ColumnElement[bool]:
+    """``counts_against`` or ``priority_counts_against`` in SQL. Without a
+    priority threshold it is the severity condition alone."""
+    by_severity = severity.in_(
+        [s for s in VULN_SEVERITY_VALUES if counts_against(s, block_severity)]
+    )
+    if block_priority is None:
+        return by_severity
+    return or_(by_severity, tier.in_(_counted_tiers(block_priority)))
+
+
 @dataclass(frozen=True)
 class CheckResult:
     check_type: str
@@ -227,8 +358,17 @@ class CheckResult:
     counts: SeverityCounts = field(default_factory=SeverityCounts)
     #: Open findings an exception released, by severity.
     excepted_counts: SeverityCounts = field(default_factory=SeverityCounts)
-    #: ``counts`` at or above the policy's ``block_severity``.
+    #: Findings that count against the gate: ``counts`` at or above the
+    #: policy's ``block_severity``, plus ``priority_blocking_count``.
     blocking_count: int = 0
+    #: Findings below ``block_severity`` whose stored priority is at or above
+    #: the policy's ``block_priority`` (unit 4-23); 0 while
+    #: ``BLOCK_PRIORITY_ENABLED`` is off or no threshold applies.
+    priority_blocking_count: int = 0
+    #: Findings below ``block_severity`` no exception released whose priority
+    #: could not be read, so the threshold could not judge them (unit 4-23).
+    #: The gate passes only when this is 0.
+    priority_unjudged_count: int = 0
     commit_sha: str | None = None
     sha_source: str | None = None
     scan_id: uuid.UUID | None = None
@@ -431,14 +571,18 @@ async def _resolve_sca_scan(
 
 async def _sca_counts(
     session: AsyncSession,
+    project_id: uuid.UUID,
     scan_id: uuid.UUID,
     *,
     relax_unreachable_criticals: bool,
     current_scan: bool,
-) -> tuple[SeverityCounts, SeverityCounts]:
-    """Open findings of the scan by the gate's verdict, by severity: those no
-    exception releases, and those one does. One statement; a second one
-    (:func:`_sca_exception_ids`) only when an exception released any.
+    with_priority: bool = False,
+) -> list[_CountRow]:
+    """Open findings of the scan by the gate's verdict, by severity and
+    whether an exception releases them, and with ``with_priority`` by the
+    stored priority of the finding's identity (unit 4-23). One statement; a
+    second one (:func:`_sca_exception_ids`) only when an exception released
+    any.
 
     The exception is the one recorded on the finding's identity. A
     ``path_pattern`` exception was matched on the identity's latest
@@ -450,10 +594,14 @@ async def _sca_counts(
         (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
     )
     severity = cast(VulnerabilityModel.severity, String)
+    # Without a priority threshold the statement is the one before unit 4-23.
+    groups: list[ColumnElement[Any]] = [severity, excepted]
+    if with_priority:
+        groups.append(_tier_to_judge(identity, project_id))
     stmt = _sca_open_rows(
-        select(severity, excepted, func.count()), scan_id, identity, relax_unreachable_criticals
-    ).group_by(severity, excepted)
-    return _split((await session.execute(stmt)).all())
+        select(*groups, func.count()), scan_id, identity, relax_unreachable_criticals
+    ).group_by(*groups)
+    return [_count_row(row) for row in (await session.execute(stmt)).all()]
 
 
 async def _sca_exception_ids(
@@ -512,21 +660,23 @@ async def _sca_left_out(
     gate: GateResult,
     *,
     block_severity: str,
+    block_priority: str | None,
     current_scan: bool,
 ) -> int | None:
     """How many components the scope exclusion took something from that this
-    check would have counted: a finding at or above ``block_severity`` that no
-    exception releases, or what :func:`sca_blockers` reads from excluded rows
+    check would have counted: a finding at or above ``block_severity`` or the
+    priority threshold ``block_priority`` (unit 4-23) that no exception
+    releases, or what :func:`sca_blockers` reads from excluded rows
     (EPSS, KEV, forbidden license). None for none."""
     excluded = await excluded_component_version_ids(session, scan_id)
     if not excluded:
         return None
     identity = aliased(SecurityFinding, name="sca_identity")
     severity = cast(VulnerabilityModel.severity, String)
-    counted = [s for s in VULN_SEVERITY_VALUES if counts_against(s, block_severity)]
     released = case(
         (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
     )
+    tier = _tier_to_judge(identity, project_id) if block_priority is not None else None
     finding = VulnerabilityFinding
     stmt = (
         _sca_gate_rows(
@@ -537,7 +687,7 @@ async def _sca_left_out(
         )
         .where(
             finding.component_version_id.in_(excluded),
-            severity.in_(counted),
+            _counted_condition(severity, tier, block_severity, block_priority),
             released.is_(False),
         )
         .distinct()
@@ -554,10 +704,17 @@ async def _sca_left_out(
     return len(left_out) or None
 
 
-def _split(rows: Iterable[Any]) -> tuple[SeverityCounts, SeverityCounts]:
+def _count_row(row: Sequence[Any]) -> _CountRow:
+    """A result row of a counting statement, with or without the priority."""
+    if len(row) == 4:
+        return (row[0], bool(row[1]), row[2], int(row[3]))
+    return (row[0], bool(row[1]), None, int(row[2]))
+
+
+def _split(rows: Iterable[_CountRow]) -> tuple[SeverityCounts, SeverityCounts]:
     kept: dict[str, int] = {}
     released: dict[str, int] = {}
-    for severity, excepted, count in rows:
+    for severity, excepted, _tier, count in rows:
         target = released if excepted else kept
         target[severity] = target.get(severity, 0) + int(count)
     return SeverityCounts.of(kept), SeverityCounts.of(released)
@@ -585,15 +742,21 @@ async def _sca_check(
     assert resolved.scan_id is not None
     gate = await evaluate_gate(session, project_id, scan_id=resolved.scan_id)
     current = await latest_succeeded_scan_id(session, project_id)
-    rows = {
+    threshold = priority_threshold(policy)
+    rows_read = {
         "relax_unreachable_criticals": gate.reachable_relaxation_applied,
         "current_scan": resolved.scan_id == current,
     }
-    counts, excepted = await _sca_counts(session, resolved.scan_id, **rows)
-    exception_ids = (
-        await _sca_exception_ids(session, resolved.scan_id, **rows) if excepted.total else ()
+    rows = await _sca_counts(
+        session, project_id, resolved.scan_id, with_priority=threshold is not None, **rows_read
     )
-    blocking = counts.at_or_above(policy.block_severity)
+    counts, excepted = _split(rows)
+    exception_ids = (
+        await _sca_exception_ids(session, resolved.scan_id, **rows_read) if excepted.total else ()
+    )
+    by_priority = _priority_only(rows, policy.block_severity, threshold)
+    unjudged = _unjudged(rows, policy.block_severity, threshold)
+    blocking = counts.at_or_above(policy.block_severity) + by_priority
     blockers = sca_blockers(gate)
     left_out = await _sca_left_out(
         session,
@@ -601,15 +764,23 @@ async def _sca_check(
         resolved.scan_id,
         gate,
         block_severity=policy.block_severity,
+        block_priority=threshold,
         current_scan=resolved.scan_id == current,
     )
-    state: CheckState = "violation" if blocking > 0 or blockers else "pass"
+    state: CheckState
+    if blocking > 0 or blockers:
+        state, reason = "violation", None
+    else:
+        state, reason = _unjudged_state(unjudged) or ("pass", None)
     return CheckResult(
         state=state,
+        reason=reason,
         verdict=verdict_of(state, policy.missing_run_mode),
         counts=counts,
         excepted_counts=excepted,
         blocking_count=blocking,
+        priority_blocking_count=by_priority,
+        priority_unjudged_count=unjudged,
         blocked_by=blockers,
         gate_result=gate,
         exception_ids=exception_ids,
@@ -846,9 +1017,11 @@ async def _upload_counts(
     project_id: uuid.UUID,
     run_ids: Sequence[uuid.UUID],
     candidates: Sequence[GateExceptionCandidate],
-) -> dict[str, tuple[SeverityCounts, SeverityCounts]]:
+    with_priority: bool = False,
+) -> dict[str, list[_CountRow]]:
     """Findings of the runs by gate and severity, each finding once: those
-    no exception releases and those one does. One statement.
+    no exception releases and those one does, and with ``with_priority`` by
+    the finding's stored priority (unit 4-23). One statement.
 
     Each occurrence of a counted run is judged on its own: its severity is
     the one recorded on the occurrence for that run (a later run of another
@@ -860,26 +1033,33 @@ async def _upload_counts(
     counted."""
     if not run_ids:
         return {}
-    per_finding = _per_finding(project_id, run_ids, candidates)
-    stmt = select(
-        per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted, func.count()
-    ).group_by(per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted)
-    grouped: dict[str, list[Any]] = {}
-    for check_type, rank, exc, count in (await session.execute(stmt)).all():
-        grouped.setdefault(check_type, []).append((WORST_FIRST[rank], exc, count))
-    return {t: _split(rows) for t, rows in grouped.items()}
+    per_finding = _per_finding(project_id, run_ids, candidates, with_priority)
+    groups = [per_finding.c.check_type, per_finding.c.rank, per_finding.c.excepted]
+    if with_priority:
+        groups.append(per_finding.c.tier)
+    stmt = select(*groups, func.count()).group_by(*groups)
+    grouped: dict[str, list[_CountRow]] = {}
+    for check_type, rank, *rest in (await session.execute(stmt)).all():
+        grouped.setdefault(check_type, []).append(_count_row((WORST_FIRST[rank], *rest)))
+    return grouped
 
 
 def _per_finding(
     project_id: uuid.UUID,
     run_ids: Sequence[uuid.UUID],
     candidates: Sequence[GateExceptionCandidate],
+    with_priority: bool = False,
 ) -> Any:
-    """One row per finding of the runs: its gate, the rank it counts at and
-    whether every occurrence was released (see :func:`_upload_counts`)."""
+    """One row per finding of the runs: its gate, the rank it counts at,
+    whether every occurrence was released (see :func:`_upload_counts`) and,
+    with ``with_priority``, its stored priority (``tier``)."""
     occurrence = SecurityCheckResult
     released = gate_occurrence_released(
         candidates, rule_id=occurrence.rule_id, location_uri=occurrence.location_uri
+    )
+    # Without a priority threshold the statement is the one before unit 4-23.
+    tier_column = (
+        [_tier_to_judge(SecurityFinding, project_id).label("tier")] if with_priority else []
     )
     judged = (
         select(
@@ -887,20 +1067,24 @@ def _per_finding(
             occurrence.check_type.label("check_type"),
             _rank(cast(occurrence.severity, String)).label("rank"),
             case((released, True), else_=False).label("released"),
+            *tier_column,
         )
         .join(SecurityFinding, SecurityFinding.id == occurrence.finding_id)
         .where(*_counted_occurrences(project_id, run_ids))
         .subquery("judged_occurrences")
     )
     kept_rank = func.min(judged.c.rank).filter(judged.c.released.is_(False))
+    # The priority is the finding's, so grouping by it keeps one row per finding.
+    finding_tier = [judged.c.tier] if with_priority else []
     return (
         select(
             judged.c.finding_id,
             judged.c.check_type,
             func.coalesce(kept_rank, func.min(judged.c.rank)).label("rank"),
             (kept_rank.is_(None)).label("excepted"),
+            *finding_tier,
         )
-        .group_by(judged.c.finding_id, judged.c.check_type)
+        .group_by(judged.c.finding_id, judged.c.check_type, *finding_tier)
         .subquery("per_finding")
     )
 
@@ -1004,11 +1188,20 @@ async def _stored_counts(
 @dataclass(frozen=True)
 class Violation:
     """One finding that counts against a failing gate. ``title`` holds
-    values from scan reports; whoever renders it cleans it."""
+    values from scan reports; whoever renders it cleans it. ``priority`` is
+    set when the finding counts by its stored priority alone, its severity
+    being below the gate's ``block_severity`` (unit 4-23)."""
 
     check_type: str
     severity: str
     title: str
+    priority: str | None = None
+
+
+def _priority_shown(severity: str, tier: Sequence[Any], block_severity: str) -> str | None:
+    """``Violation.priority``: the tier (read only with a threshold set) of a
+    finding its severity alone would not count."""
+    return str(tier[0]) if tier and not counts_against(severity, block_severity) else None
 
 
 async def _sca_violations(
@@ -1023,24 +1216,36 @@ async def _sca_violations(
     vuln = VulnerabilityModel
     finding = VulnerabilityFinding
     severity = cast(vuln.severity, String)
-    counted = [s for s in VULN_SEVERITY_VALUES if counts_against(s, check.policy.block_severity)]
+    threshold = priority_threshold(check.policy)
+    tier = _tier_to_judge(identity, project_id) if threshold is not None else None
+    tier_column = [tier] if tier is not None else []
     excepted = case((gate_exception_in_force(identity, path_patterns=current), True), else_=False)
     stmt = (
         _sca_open_rows(
-            select(severity, vuln.external_id, Component.name, ComponentVersion.version),
+            select(
+                severity, vuln.external_id, Component.name, ComponentVersion.version, *tier_column
+            ),
             check.scan_id,
             identity,
             check.gate_result.reachable_relaxation_applied,
         )
         .join(ComponentVersion, ComponentVersion.id == finding.component_version_id)
         .join(Component, Component.id == ComponentVersion.component_id)
-        .where(severity.in_(counted), excepted.is_(False))
+        .where(
+            _counted_condition(severity, tier, check.policy.block_severity, threshold),
+            excepted.is_(False),
+        )
         .order_by(_rank(severity), vuln.external_id, Component.name, finding.id)
         .limit(limit)
     )
     return [
-        Violation(SCA, sev, f"{external_id} {name}@{version}")
-        for sev, external_id, name, version in (await session.execute(stmt)).all()
+        Violation(
+            SCA,
+            sev,
+            f"{external_id} {name}@{version}",
+            _priority_shown(sev, tier, check.policy.block_severity),
+        )
+        for sev, external_id, name, version, *tier in (await session.execute(stmt)).all()
     ]
 
 
@@ -1051,27 +1256,47 @@ async def _upload_violations(
         return []
     candidates = await gate_exception_candidates(session, project_id, [check.check_type])
     per_finding = _per_finding(project_id, check.run_ids, candidates)
-    counted = [
-        i
-        for i, severity in enumerate(WORST_FIRST)
-        if counts_against(severity, check.policy.block_severity)
-    ]
+    block_severity = check.policy.block_severity
+    threshold = priority_threshold(check.policy)
+    counted: ColumnElement[bool] = per_finding.c.rank.in_(
+        [i for i, severity in enumerate(WORST_FIRST) if counts_against(severity, block_severity)]
+    )
     F = SecurityFinding
+    tier_column: list[ColumnElement[Any]] = []
+    if threshold is not None:
+        stored = _tier_to_judge(F, project_id)
+        tier_column = [stored]
+        counted = or_(counted, stored.in_(_counted_tiers(threshold)))
     stmt = (
-        select(per_finding.c.rank, F.rule_id, F.location_uri, F.start_line, F.package_purl)
+        select(
+            per_finding.c.rank,
+            F.rule_id,
+            F.location_uri,
+            F.start_line,
+            F.package_purl,
+            *tier_column,
+        )
         .join(F, F.id == per_finding.c.finding_id)
         .where(
             per_finding.c.check_type == check.check_type,
             per_finding.c.excepted.is_(False),
-            per_finding.c.rank.in_(counted),
+            counted,
         )
         .order_by(per_finding.c.rank, F.rule_id, F.location_uri, F.start_line, F.id)
         .limit(limit)
     )
     found: list[Violation] = []
-    for rank, rule_id, location, line, purl in (await session.execute(stmt)).all():
+    for rank, rule_id, location, line, purl, *tier in (await session.execute(stmt)).all():
+        severity = WORST_FIRST[rank]
         where = f"{location}:{line}" if location and line else location or purl or ""
-        found.append(Violation(check.check_type, WORST_FIRST[rank], f"{rule_id} {where}".strip()))
+        found.append(
+            Violation(
+                check.check_type,
+                severity,
+                f"{rule_id} {where}".strip(),
+                _priority_shown(severity, tier, block_severity),
+            )
+        )
     return found
 
 
@@ -1121,10 +1346,17 @@ async def _upload_checks(
     judged = [t for t in UPLOAD_CHECK_TYPES if t not in declared]
     run_ids = [r.id for t in judged for r in evidence[t].counted]
     candidates = await gate_exception_candidates(session, project_id, judged) if run_ids else ()
-    counts = await _upload_counts(session, project_id, run_ids, candidates)
+    thresholds = {t: priority_threshold(policies[t]) for t in UPLOAD_CHECK_TYPES}
+    counts = await _upload_counts(
+        session,
+        project_id,
+        run_ids,
+        candidates,
+        with_priority=any(thresholds[t] is not None for t in judged),
+    )
     released_by = (
         await _upload_exception_ids(session, project_id, run_ids, candidates)
-        if any(released.total for _kept, released in counts.values())
+        if any(excepted for rows in counts.values() for _sev, excepted, _tier, _n in rows)
         else {}
     )
     truncated_ids = [r.id for t in judged for r in evidence[t].counted if r.truncated]
@@ -1143,18 +1375,27 @@ async def _upload_checks(
             results.append(CheckResult(state="not_applicable", verdict="pass", **base))
             continue
         found = evidence[check_type]
-        kept, released = counts.get(check_type, (SeverityCounts(), SeverityCounts()))
-        blocking = kept.at_or_above(policy.block_severity)
+        rows = counts.get(check_type, [])
+        kept, released = _split(rows)
+        threshold = thresholds[check_type]
+        by_priority = _priority_only(rows, policy.block_severity, threshold)
+        unjudged = _unjudged(rows, policy.block_severity, threshold)
+        blocking = kept.at_or_above(policy.block_severity) + by_priority
         truncated = [r for r in found.counted if r.truncated]
         state, reason = _upload_state(
             blocking=blocking,
             found=found,
             commit_known=commit_sha is not None,
             truncated_blocks=any(
-                r.severity_counts.at_or_above(policy.block_severity)
-                > stored.get(r.id, SeverityCounts()).at_or_above(policy.block_severity)
+                _truncation_hides_blocking(
+                    r.severity_counts,
+                    stored.get(r.id, SeverityCounts()),
+                    policy.block_severity,
+                    threshold,
+                )
                 for r in truncated
             ),
+            unjudged=unjudged,
         )
         results.append(
             CheckResult(
@@ -1163,6 +1404,8 @@ async def _upload_checks(
                 counts=kept,
                 excepted_counts=released,
                 blocking_count=blocking,
+                priority_blocking_count=by_priority,
+                priority_unjudged_count=unjudged,
                 run_ids=tuple(r.id for r in found.counted),
                 reason=reason,
                 evidence_truncated=bool(truncated),
@@ -1173,22 +1416,51 @@ async def _upload_checks(
     return results
 
 
+def _truncation_hides_blocking(
+    counted: SeverityCounts,
+    stored: SeverityCounts,
+    block_severity: str,
+    block_priority: str | None,
+) -> bool:
+    """Whether a truncated run may have left out a result that would count.
+
+    By severity: it counted more results at or above ``block_severity``
+    than it stored. With a priority threshold (unit 4-23) any result left
+    out may count, since a result that was not stored has no priority to
+    read and a raise rule can lift a low severity to any tier: then it is
+    enough that it counted more results than it stored at all."""
+    if block_priority is not None:
+        return counted.total > stored.total
+    return counted.at_or_above(block_severity) > stored.at_or_above(block_severity)
+
+
 def _upload_state(
-    *, blocking: int, found: _Evidence, commit_known: bool, truncated_blocks: bool
+    *,
+    blocking: int,
+    found: _Evidence,
+    commit_known: bool,
+    truncated_blocks: bool,
+    unjudged: int = 0,
 ) -> tuple[CheckState, str | None]:
     """An upload gate's state, in this order: a violation found wins; then a
     target that failed (another target's success does not hide it); then a
-    truncated run that counted more blocking results than it stored; then a
-    run still being processed; then a pass when something was counted.
-    Otherwise no run."""
+    truncated run that counted more blocking results than it stored; then
+    findings whose priority nothing will compute; then a run still being
+    processed; then findings whose priority is still to be computed; then a
+    pass when something was counted. Otherwise no run."""
+    open_priority = _unjudged_state(unjudged)
     if blocking > 0:
         return "violation", None
     if found.failed_target:
         return "no_run", REASON_RUNS_FAILED
     if truncated_blocks:
         return "no_run", REASON_EVIDENCE_TRUNCATED
+    if open_priority is not None and open_priority[0] == "no_run":
+        return open_priority
     if found.in_flight:
         return "processing", None
+    if open_priority is not None:
+        return open_priority
     if found.counted:
         return "pass", None
     return "no_run", None if commit_known else REASON_COMMIT_UNKNOWN
@@ -1313,6 +1585,8 @@ __all__ = [
     "newest_scan_of_commit",
     "normalize_commit_sha",
     "overall_verdict",
+    "priority_counts_against",
+    "priority_threshold",
     "reflect_exceptions",
     "sca_blockers",
     "top_violations",

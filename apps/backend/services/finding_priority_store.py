@@ -76,13 +76,22 @@ An archived project is read-only history: nothing recomputes it, and its
 stored values stay as they were. The daily backfill brings a project that
 is live again up to date.
 
+Whether a pair's stored tiers are up to date is itself stored
+(:mod:`services.priority_debt`): a change that leaves them behind marks the
+pair in its own transaction, and a recompute of the whole pair settles it.
+A recompute of some rows does not; when the pair owed one already, it asks
+the task for the whole pair.
+
 Nothing here runs while ``PRIORITY_STORAGE_ENABLED`` is off
 (:func:`core.config.priority_storage_enabled`): :func:`recompute_pair`
 returns without reading, the enqueue helpers send nothing, the tasks return.
 
 What a caller must not do: read these columns on the build gate path. A
 tier moves with EPSS and the model; a scan-pinned gate verdict must not
-(revision 1, D4-2; ``tests/unit/test_judgment_read_sites.py``).
+(revision 1, D4-2; ``tests/unit/test_judgment_read_sites.py``). The one
+reader is a policy's priority threshold (unit 4-23,
+``services.gate_checks``); a recompute that moves a tier then asks for the
+project's gate verdicts to be computed again.
 """
 
 from __future__ import annotations
@@ -110,20 +119,25 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Session
 
-from core.config import deployment_priority_enabled, priority_storage_enabled
+from core.config import (
+    block_priority_enabled,
+    gate_verdicts_enabled,
+    priority_storage_enabled,
+)
 from models import Project, SecurityFinding, VulnerabilityFinding
 from models.security_finding_vocab import (
     PRIORITY_MODEL_DEPLOYMENT,
-    PRIORITY_MODEL_VERSION,
     PRIORITY_SEVERITY_ORDER,
     PRIORITY_TIER_VALUES,
 )
+from services import priority_debt
 from services.finding_priority import (
     EPSS_GROUP_BELOW_THRESHOLD,
     PriorityInputs,
     PriorityResult,
     compute_priority,
 )
+from services.priority_debt import current_priority_model
 from services.vulnerability_ref_resolution import load_vulnerability_inputs
 
 log = structlog.get_logger("services.finding_priority_store")
@@ -154,19 +168,6 @@ DEADLOCK_SQLSTATE = "40P01"
 #: ``session.info`` key of the recompute requests waiting for the session's
 #: top-level transaction to commit (:func:`request_recompute_after_commit`).
 _PENDING_KEY = "finding_priority.pending"
-
-
-def current_priority_model() -> str:
-    """The model every priority is computed with now: ``p2`` while
-    ``DEPLOYMENT_RECORDS_ENABLED`` and ``SERVICES_ENABLED`` are both on (unit
-    3-14), ``p1`` otherwise.
-
-    A stored value of the other model is recomputed by the next trigger of
-    its pair or the daily backfill; until then a reader shows its stored
-    tier and computes no service tier from it (``services.
-    finding_priority_read.for_service``).
-    """
-    return PRIORITY_MODEL_DEPLOYMENT if deployment_priority_enabled() else PRIORITY_MODEL_VERSION
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +303,9 @@ class PairRecompute:
     status: str
     rows: int = 0
     changed: int = 0
+    #: The pair still owes a computation of all its rows: this one did some
+    #: of them, and another was due before it.
+    owes: bool = False
 
 
 def recompute_pair(
@@ -331,6 +335,9 @@ def recompute_pair(
     if archived is None or archived:
         return PairRecompute("archived")
     ids = sorted(set(finding_ids)) if finding_ids is not None else None
+    # Before any input is read: a change that commits from here on stays
+    # ahead of the revision this computation settles.
+    debt = priority_debt.read(session, project_id, check_type)
 
     query = (
         select(
@@ -361,6 +368,7 @@ def recompute_pair(
         deployed = deployed_finding_ids(session, project_id, check_type, ids)
 
     changed: list[tuple[uuid.UUID, StoredPriority]] = []
+    tier_moved = False
     for finding_id, severity, secret, ref, tier, key, reasons, model in rows:
         v = vulnerability[ref]
         facts = snapshot.get(finding_id)
@@ -386,9 +394,15 @@ def recompute_pair(
         stored = (tier, key, tuple(reasons) if reasons is not None else None, model)
         if stored != (computed.tier, computed.key, computed.reasons, computed.model):
             changed.append((finding_id, computed))
+            tier_moved = tier_moved or tier != computed.tier
 
     if changed:
         _write(session, project_id, check_type, changed, now=now)
+    if ids is None:
+        priority_debt.settle(session, project_id, check_type, debt)
+    # A gate that waited for this pair has its answer now, moved or not.
+    if tier_moved or (ids is None and not debt.settled):
+        _request_gate_reevaluation(session, project_id, check_type)
     log.info(
         "finding_priority.recomputed",
         project_id=str(project_id),
@@ -396,7 +410,27 @@ def recompute_pair(
         rows=len(rows),
         changed=len(changed),
     )
-    return PairRecompute("recomputed", rows=len(rows), changed=len(changed))
+    return PairRecompute(
+        "recomputed",
+        rows=len(rows),
+        changed=len(changed),
+        owes=ids is not None and not debt.settled,
+    )
+
+
+def _request_gate_reevaluation(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    """A moved tier can move a gate that blocks by priority (unit 4-23): ask
+    for the project's open verdicts to be computed again after the commit
+    (unit 4-13). Nothing is read or sent unless both settings are on and
+    some policy of the gate sets a priority threshold."""
+    if not (block_priority_enabled() and gate_verdicts_enabled()):
+        return
+    from services.check_policy_service import any_priority_threshold
+    from services.gate_verdict_triggers import request_reevaluation_after_commit
+
+    if not any_priority_threshold(session, check_type):
+        return
+    request_reevaluation_after_commit(session, [project_id], cause="priority_recomputed")
 
 
 def _write(
@@ -459,8 +493,9 @@ def recompute_in_transaction(
 
     The writer's own change must not fail because its priority could not be
     stored: on any error the savepoint is rolled back, the error logged, and
-    the pair handed to the recompute task after the writer commits (the
-    daily backfill catches what that misses). ``None`` in that case.
+    the pair marked as owing a computation (in the writer's transaction) and
+    handed to the recompute task after the writer commits (the daily backfill
+    catches what that misses). ``None`` in that case.
     """
     if not priority_storage_enabled():
         return None
@@ -478,7 +513,6 @@ def recompute_in_transaction(
         result = recompute_pair(session, project_id, check_type, finding_ids=finding_ids)
         session.execute(select(func.set_config("lock_timeout", str(previous), True)))
         savepoint.commit()
-        return result
     except Exception as exc:  # noqa: BLE001 - the writer's change goes on
         savepoint.rollback()
         log.error(
@@ -489,10 +523,22 @@ def recompute_in_transaction(
             error_type=type(exc).__name__,
             busy=_is_busy(exc),
         )
+        _defer(session, project_id, check_type, cause=cause)
+        return None
+    if result.owes:
         request_recompute_after_commit(
             session, project_ids=[project_id], check_types=[check_type], cause=cause
         )
-        return None
+    return result
+
+
+def _defer(session: Session, project_id: uuid.UUID, check_type: str, *, cause: str) -> None:
+    """Leave the pair to the task: marked as owing a computation in the
+    writer's transaction, asked for once it commits."""
+    priority_debt.inputs_changed(session, [(project_id, check_type)])
+    request_recompute_after_commit(
+        session, project_ids=[project_id], check_types=[check_type], cause=cause
+    )
 
 
 def recompute_touched(
@@ -518,9 +564,7 @@ def recompute_touched(
     if not ids:
         return None
     if len(ids) > INLINE_ROW_LIMIT or not _pair_has_stored_values(session, project_id, check_type):
-        request_recompute_after_commit(
-            session, project_ids=[project_id], check_types=[check_type], cause=cause
-        )
+        _defer(session, project_id, check_type, cause=cause)
         return None
     return recompute_in_transaction(session, project_id, check_type, finding_ids=ids, cause=cause)
 

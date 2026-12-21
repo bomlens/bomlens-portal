@@ -382,6 +382,8 @@ async def test_group_looser_than_organization_resolves_to_the_organization_per_f
         "block_severity": floored,
         "enforcement_mode": floored,
         "missing_run_mode": floored,
+        # Unit 4-23: no row decides it, so no priority threshold.
+        "block_priority": CheckFieldSource(origin="default"),
     }
 
 

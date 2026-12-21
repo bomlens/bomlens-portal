@@ -536,12 +536,13 @@ async def create_service(
     return await _view(session, actor, service)
 
 
-def _recompute_after_unlink(session: AsyncSession, project_ids: list[uuid.UUID]) -> None:
+async def _recompute_after_link_change(session: AsyncSession, project_ids: list[uuid.UUID]) -> None:
     """Unit 3-14: a link that goes takes its service's deployment raise with
-    it at the next recompute, sent once the transaction commits."""
-    from services.deployment_records import request_recompute_after_unlink
+    it, and one that comes brings it, at the next recompute, sent once the
+    transaction commits."""
+    from services.deployment_records import request_recompute_after_link_change
 
-    request_recompute_after_unlink(session, project_ids)
+    await request_recompute_after_link_change(session, project_ids)
 
 
 def _in_structural_tree(owner_group_id: uuid.UUID, organization_id: uuid.UUID) -> Any:
@@ -581,7 +582,7 @@ async def _prune_stale_links(session: AsyncSession, service: Service) -> int:
     )
     for link in stale:
         await session.delete(link)
-    _recompute_after_unlink(session, [link.project_id for link in stale])
+    await _recompute_after_link_change(session, [link.project_id for link in stale])
     if stale:
         # Flushed now: the unit of work would send the service's UPDATE
         # before these DELETEs, and the owner scope trigger would still see
@@ -944,6 +945,7 @@ async def _link_project(
                 "the project is already linked to this service", type_=CONFLICT_ALREADY_LINKED
             ) from None
         raise
+    await _recompute_after_link_change(session, [project_id])
     await session.refresh(link)
     linked = LinkedProjectView(
         id=project.id,
@@ -1034,7 +1036,7 @@ async def _unlink_project(
     bind_audit_team(service.owner_group_id)
     # An ORM delete, so the audit listener records it.
     await session.delete(link)
-    _recompute_after_unlink(session, [project_id])
+    await _recompute_after_link_change(session, [project_id])
     await session.commit()
     log.info("service.project_unlinked", service_id=str(service_id), project_id=str(project_id))
     return None

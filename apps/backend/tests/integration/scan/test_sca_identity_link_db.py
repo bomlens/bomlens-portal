@@ -952,9 +952,10 @@ def test_the_link_spends_the_same_statements_for_few_rows_and_many(world: World)
     assert _count_statements(world.s, b) == budget
     # The scan, its rows, components, vulnerabilities; SAVEPOINT, the
     # lock_timeout read, the lock (timeout, lock), the pair state, one upsert,
-    # one link, the timeout restored, RELEASE. The reconciler passes its rows
+    # one link, the timeout restored, the priority debt of the pair (unit 4-23,
+    # one UPDATE while stored priorities are off), RELEASE. The reconciler passes its rows
     # and spends one fewer.
-    assert budget == 13
+    assert budget == 14
 
 
 # ---------------------------------------------------------------------------

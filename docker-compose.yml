@@ -622,6 +622,9 @@ x-backend-env: &backend-env
   GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
   # Excluded-scope components shown as such and left out of the gate.
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: ${DEPENDENCY_SCOPE_EXCLUDED_ENABLED:-false}
+  # Priority threshold on the check policies (stage 4, unit 4-23). Off by
+  # default; off means the checks count findings by severity only.
+  BLOCK_PRIORITY_ENABLED: ${BLOCK_PRIORITY_ENABLED:-false}
   # Code host connections (stage 4, unit 4-07). Off by default; off means the
   # connection admin routes answer 404 and no project resolves a connection.
   VCS_CONNECTIONS_ENABLED: ${VCS_CONNECTIONS_ENABLED:-false}

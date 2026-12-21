@@ -34,6 +34,10 @@ from services import security_check_policy as scp
 
 BACKEND = Path(__file__).resolve().parents[2]
 _MIGRATION_PATH = BACKEND / "alembic" / "versions" / "0121_security_check_policies.py"
+#: Unit 4-23 adds ``block_priority`` and its CHECK in its own revision.
+_BLOCK_PRIORITY_MIGRATION_PATH = (
+    BACKEND / "alembic" / "versions" / "0139_check_policy_block_priority.py"
+)
 
 #: Constraint name -> (column, vocabulary tuple).
 EXPECTED: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -50,6 +54,10 @@ EXPECTED: dict[str, tuple[str, tuple[str, ...]]] = {
         "missing_run_mode",
         vocab.CHECK_POLICY_MISSING_RUN_MODE_VALUES,
     ),
+    "ck_security_check_policies_block_priority": (
+        "block_priority",
+        vocab.CHECK_POLICY_BLOCK_PRIORITY_VALUES,
+    ),
 }
 
 NON_POLICY_COLUMNS = frozenset(
@@ -58,12 +66,22 @@ NON_POLICY_COLUMNS = frozenset(
 )
 
 
-@pytest.fixture(scope="module")
-def migration() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("check_policies_0121", _MIGRATION_PATH)
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def migration() -> ModuleType:
+    """Both revisions' frozen CHECK literals, as one ``_VOCAB_CHECKS``."""
+    first = _load("check_policies_0121", _MIGRATION_PATH)
+    second = _load("check_policies_0139", _BLOCK_PRIORITY_MIGRATION_PATH)
+    assert not set(first._VOCAB_CHECKS) & set(second._VOCAB_CHECKS)
+    module = ModuleType("check_policies_vocab")
+    module._VOCAB_CHECKS = {**first._VOCAB_CHECKS, **second._VOCAB_CHECKS}  # type: ignore[attr-defined]
     return module
 
 
@@ -124,7 +142,12 @@ def test_every_gate_has_built_in_defaults_in_its_domain() -> None:
     assert set(scp.BUILT_IN_DEFAULTS) == set(vocab.CHECK_TYPE_VALUES)
     for defaults in scp.BUILT_IN_DEFAULTS.values():
         for name in scp.CHECK_POLICY_FIELDS:
-            assert getattr(defaults, name) in EXPECTED[f"ck_security_check_policies_{name}"][1]
+            value = getattr(defaults, name)
+            if name == "block_priority":
+                # No built-in priority threshold (unit 4-23).
+                assert value is None
+                continue
+            assert value in EXPECTED[f"ck_security_check_policies_{name}"][1]
 
 
 def test_sca_defaults_to_todays_gate_and_others_observe() -> None:

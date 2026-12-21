@@ -114,6 +114,9 @@ env:
   # leave this off for a project that ships binaries for other platforms.
   # Off by default.
   dependencyScopeExcluded: false
+  # BLOCK_PRIORITY_ENABLED: a priority threshold (block_priority) on the
+  # per-gate check policies. Off by default; off counts by severity only.
+  blockPriority: false
   # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin
   # binds to groups) and the GitHub App commit-status switch. Off by default;
   # off means those admin routes answer 404.

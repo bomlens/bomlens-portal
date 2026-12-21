@@ -120,6 +120,30 @@ def test_gitlab_status_mode_wait_is_bounded_in_time(tmp_path: Path, portal: Port
     assert 1 <= portal.steps().count("verdict") <= 3
 
 
+PRIORITY_WAIT = "Waiting: sca 3 finding(s) waiting for a priority"
+
+
+def test_a_priority_that_is_never_computed_does_not_hold_the_job(
+    tmp_path: Path, portal: Portal
+) -> None:
+    """Unit 4-23: with the worker down nothing computes the priorities a gate
+    waits for, so every answer is pending. The job ends by its own limit, not
+    passing, and says what the gate waited for."""
+    portal.defaults["verdict"] = verdict(
+        overall="pending", target_state="pending", description=PRIORITY_WAIT
+    )
+
+    started = time.monotonic()
+    run = run_gitlab(
+        tmp_path, portal, TRUSTEDOSS_VERDICT_TIMEOUT="2", TRUSTEDOSS_POLL_INTERVAL="1", **STATUS
+    )
+
+    assert run.code == 1
+    assert time.monotonic() - started < 60
+    assert f"verdict pending: {PRIORITY_WAIT}" in run.stdout
+    assert "still waiting for a decided verdict after 2s" in run.stdout
+
+
 def test_gitlab_status_mode_fails_when_the_status_is_not_posted(
     tmp_path: Path, portal: Portal
 ) -> None:

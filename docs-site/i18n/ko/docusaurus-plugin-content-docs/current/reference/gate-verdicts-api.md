@@ -102,6 +102,8 @@ gate-result`와 그 종료 코드는 이 게이트들도 `enforcement_mode`대�
 설명은 `HOST_TEXT_LANGUAGE`(`en`(기본값) 또는 `ko`)로 작성합니다(위 표의 단어는
 영어 기준입니다). 색 없이 읽을 수 있으며 GitHub은 140자, GitLab은 255자를 넘지
 않습니다. 실패한 게이트마다 사유를 적습니다. 차단 심각도 이상으로 아직 세는 결과 수,
+심각도는 그보다 낮지만 [우선순위](check-policies-api.md#block-priority)로 세는 결과
+수(`2 at priority high or above`, `BLOCK_PRIORITY_ENABLED`가 켜져 있을 때만),
 다른 차단 사유(`forbidden license`, `EPSS`, `KEV`, `end of life`, `incomplete scan`,
 `malicious package`), 예외로 해제한 결과 수이며, 예를 들면
 `Blocked: sca forbidden license, 2 released by exception`입니다. `observe` 게이트
@@ -263,6 +265,9 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 - 판정의 근거 스캔을 재매칭했을 때
 - 기준 출처를 전환했거나 기준 업로드 키를 지정하거나 철회했을 때
 - 프로젝트를 다른 그룹으로 옮겼거나 그룹을 다른 그룹 아래로 옮겼을 때
+- 다시 계산한 탐지 결과의 우선순위 등급이 바뀌었을 때(`BLOCK_PRIORITY_ENABLED`가 켜져
+  있고 그 게이트의 정책 중 [우선순위 기준](check-policies-api.md#block-priority)을 정한
+  것이 있는 경우만)
 
 변경은 그것이 바꿀 수 있는 판정에만 닿습니다. 프로젝트의 행은 그 프로젝트에, 그룹의 정책은
 그 그룹과 하위 그룹의 프로젝트에, 조직의 정책이나 설정은 그 조직의 프로젝트에 닿습니다. 1분
@@ -288,6 +293,15 @@ SCA 게이트가 차단 모드이면 실패합니다(`baseline_sha_mismatch`). �
 변경을 기록합니다. 재평가와 같은 커밋의 CI 요청은 두 요청이 그러듯 서로를 기다립니다. 재평가와
 재게시도 요청처럼 프로젝트의 `GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT` 쓰기 슬롯 하나를 씁니다.
 빈 슬롯이 없으면 CI 요청을 막지 않고 다음 실행을 기다립니다.
+
+우선순위는 자주 바뀌므로(EPSS와 KEV를 날마다 읽습니다) 우선순위만 바뀌었을 때는 상태나
+`overall`, 또는 게이트의 사유 종류가 달라져야 게시합니다. 사유 종류는 심각도로 센 결과,
+우선순위로 센 결과, 우선순위 대기, 그 밖의 차단 사유입니다. 건수만 바뀌면 새 건수를 담은
+판정을 저장하되 게시하지 않습니다. 이 판정은 게시한 설명과 앞 판정의 재게시 기간을 그대로 이어받습니다.
+우선순위를 기다리는 판정(`priority_pending`)은
+[대기가 끝나면](check-policies-api.md#priority-wait) 다시 평가합니다. `BLOCK_PRIORITY_ENABLED`가 켜져 있을 때 저장한
+판정은 설정을 끈 뒤에도 응답에 우선순위 필드를 그대로 담습니다. 그 판정의 근거이기
+때문입니다.
 
 아무것도 저장하지 않은 재평가는 판정의 `evaluated_at`을 기록하고, `reevaluation_note`에
 다시 매기지 않은 이유를 남깁니다. 다시 매겼으면 null입니다.

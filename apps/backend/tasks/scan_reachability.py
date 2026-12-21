@@ -69,6 +69,7 @@ from models import (
     VulnerabilityFinding,
 )
 from services.finding_priority_store import request_recompute
+from services.priority_debt import inputs_changed, pairs_read_from
 from services.source_preservation_service import scan_source_tarball_path
 from tasks.celery_app import celery_app
 
@@ -250,6 +251,10 @@ def _apply_verdicts(
             updated += 1
             if verdict:
                 reachable_count += 1
+        if updated:
+            # Unit 4-23: the pairs owe a priority computation from this commit
+            # on; asked for once it is done (_recompute_priorities).
+            inputs_changed(session, pairs_read_from(session, [scan_uuid]))
         session.commit()
     return updated, reachable_count
 

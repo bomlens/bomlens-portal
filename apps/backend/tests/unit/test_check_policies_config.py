@@ -19,6 +19,7 @@ import yaml
 from core.config import check_policies_write_enabled
 from models.auth import POLICY_CHANGE_APPROVAL_VALUES
 from models.security_check_vocab import (
+    CHECK_POLICY_BLOCK_PRIORITY_VALUES,
     CHECK_POLICY_BLOCK_SEVERITY_VALUES,
     CHECK_POLICY_ENFORCEMENT_MODE_VALUES,
     CHECK_POLICY_MISSING_RUN_MODE_VALUES,
@@ -102,10 +103,12 @@ def test_the_schema_literals_equal_the_vocabularies() -> None:
     assert _literal(schema.EnforcementMode) == CHECK_POLICY_ENFORCEMENT_MODE_VALUES
     assert _literal(schema.MissingRunMode) == CHECK_POLICY_MISSING_RUN_MODE_VALUES
     assert _literal(schema.PolicyChangeApproval) == POLICY_CHANGE_APPROVAL_VALUES
+    assert _literal(schema.BlockPriority) == CHECK_POLICY_BLOCK_PRIORITY_VALUES
     assert FIELD_VALUES == {
         "block_severity": CHECK_POLICY_BLOCK_SEVERITY_VALUES,
         "enforcement_mode": CHECK_POLICY_ENFORCEMENT_MODE_VALUES,
         "missing_run_mode": CHECK_POLICY_MISSING_RUN_MODE_VALUES,
+        "block_priority": CHECK_POLICY_BLOCK_PRIORITY_VALUES,
     }
 
 

@@ -15,10 +15,20 @@
     found busy, and whatever no trigger announces. Idempotent: a pass over
     unchanged inputs writes nothing.
 
-Both on the security check queue, whose one-at-a-time worker writes the
+``trustedoss.finding_priority_catch_up``, every five minutes
+    While ``BLOCK_PRIORITY_ENABLED`` is on, computes the pairs that still owe
+    a computation (:func:`services.priority_debt.owed_pairs`), at most
+    :data:`CATCH_UP_BATCH` of them and for :func:`chunk_seconds`: a request
+    lost with the broker, or one that failed or found the pair busy, would
+    otherwise keep a gate waiting until the daily pass. It computes them
+    itself and sends nothing, so it never adds a pair to the queue. Each is
+    marked as tried first and the one tried longest ago goes first, so a pair
+    that fails every time holds up no other.
+
+All on the security check queue, whose one-at-a-time worker writes the
 finding layer under the judgment lock and never waits on itself for it.
-Both return at once while ``PRIORITY_STORAGE_ENABLED`` is off, before they
-read anything; the beat entry stays registered so turning the setting on
+All return at once while ``PRIORITY_STORAGE_ENABLED`` is off, before they
+read anything; the beat entries stay registered so turning the setting on
 needs no restart of the beat.
 
 A run works in chunks. It starts no pair after :func:`chunk_seconds` and
@@ -36,16 +46,34 @@ import uuid
 from typing import Any
 
 import structlog
+from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 
-from core.config import default_task_soft_time_limit_seconds, priority_storage_enabled
+from core.config import (
+    block_priority_enabled,
+    default_task_soft_time_limit_seconds,
+    priority_storage_enabled,
+)
 from core.db import sync_session_scope
-from services.finding_priority_store import pair_order, pairs_to_recompute, recompute_pairs
+from services import priority_debt
+from services.finding_priority_store import (
+    RecomputeSummary,
+    pair_order,
+    pairs_to_recompute,
+    recompute_pairs,
+)
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.finding_priority")
 
 RECOMPUTE_TASK_NAME = "trustedoss.finding_priority_recompute"
 BACKFILL_TASK_NAME = "trustedoss.finding_priority_backfill"
+CATCH_UP_TASK_NAME = "trustedoss.finding_priority_catch_up"
+
+#: Pairs one catch-up run reads.
+CATCH_UP_BATCH = 200
+#: How long marking a pair as tried waits for its state row.
+_ATTEMPT_LOCK_TIMEOUT_MS = 1000
 
 
 #: The longest one chunk starts pairs for. Short enough that an upload on
@@ -147,6 +175,56 @@ def finding_priority_backfill_task(
     )
 
 
+def run_catch_up() -> dict[str, Any]:
+    """One run. What it does not reach in time is first in the next one."""
+    if not (priority_storage_enabled() and block_priority_enabled()):
+        return {"enabled": False}
+    deadline = time.monotonic() + chunk_seconds()
+    with sync_session_scope() as session:
+        pairs = priority_debt.owed_pairs(session, CATCH_UP_BATCH)
+        session.rollback()
+    total = RecomputeSummary()
+    for index, pair in enumerate(pairs):
+        if index > 0 and time.monotonic() >= deadline:
+            total.remaining = pairs[index:]
+            break
+        _mark_attempted(*pair)
+        done = recompute_pairs([pair], cause="catch_up")
+        total.pairs += done.pairs
+        total.rows += done.rows
+        total.changed += done.changed
+        total.skipped += done.skipped
+        total.busy += done.busy
+        total.failed += done.failed
+    if pairs:
+        log.info("finding_priority.catch_up_done", **total.as_dict())
+    return {"enabled": True, **total.as_dict()}
+
+
+def _mark_attempted(project_id: uuid.UUID, check_type: str) -> None:
+    """In a transaction of its own. Not marked when the row stays locked: the
+    pair is tried anyway and keeps its place."""
+    try:
+        with sync_session_scope() as session:
+            session.execute(
+                select(func.set_config("lock_timeout", f"{_ATTEMPT_LOCK_TIMEOUT_MS}ms", True))
+            )
+            priority_debt.attempted(session, project_id, check_type)
+            session.commit()
+    except DBAPIError as exc:
+        log.warning(
+            "finding_priority.attempt_not_marked",
+            project_id=str(project_id),
+            check_type=check_type,
+            error_type=type(exc).__name__,
+        )
+
+
+@celery_app.task(name=CATCH_UP_TASK_NAME)  # type: ignore[misc]
+def finding_priority_catch_up_task() -> dict[str, Any]:
+    return run_catch_up()
+
+
 def enqueue_recompute(
     *,
     project_ids: list[str] | None,
@@ -166,11 +244,15 @@ def enqueue_recompute(
 
 __all__ = [
     "BACKFILL_TASK_NAME",
+    "CATCH_UP_BATCH",
+    "CATCH_UP_TASK_NAME",
     "CHUNK_SECONDS",
     "RECOMPUTE_TASK_NAME",
     "chunk_seconds",
     "enqueue_recompute",
     "finding_priority_backfill_task",
+    "finding_priority_catch_up_task",
     "finding_priority_recompute_task",
+    "run_catch_up",
     "run_recompute",
 ]

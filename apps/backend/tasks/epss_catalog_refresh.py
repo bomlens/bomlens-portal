@@ -74,6 +74,7 @@ from models.sync_state import (
     unexpected_reason,
 )
 from services.finding_priority_store import request_recompute
+from services.priority_debt import epss_tier_input, vulnerabilities_changed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.epss_catalog_refresh")
@@ -117,20 +118,29 @@ def _apply_scores(session: Session, feed: EpssFeed) -> int:
     """
     updated = 0
     pending = 0
+    # Unit 4-23: the CVEs whose record moved a tier, not only a sort key.
+    moved_tiers: set[str] = set()
     for row in session.execute(select(Vulnerability)).scalars():
         entry = feed.scores.get((row.external_id or "").upper())
         if entry is None:
             continue
         if row.epss_score == entry.score and row.epss_percentile == entry.percentile:
             continue
+        if epss_tier_input(row.epss_percentile) != epss_tier_input(entry.percentile):
+            moved_tiers.add(row.external_id)
         row.epss_score = entry.score
         row.epss_percentile = entry.percentile
         updated += 1
         pending += 1
         if pending >= _BATCH_SIZE:
+            session.flush()
+            vulnerabilities_changed(session, moved_tiers)
             session.commit()
             pending = 0
+            moved_tiers.clear()
     if pending:
+        session.flush()
+        vulnerabilities_changed(session, moved_tiers)
         session.commit()
     return updated
 

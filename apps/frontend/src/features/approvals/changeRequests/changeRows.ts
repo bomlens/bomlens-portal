@@ -14,6 +14,8 @@ export interface DiffRow {
   label: string;
   before: string;
   after: string;
+  /** The server judged this field weaker after the change. */
+  loosened: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -40,6 +42,8 @@ function words(field: string, value: unknown, t: TFunction): string {
       return t(`policies:checks.enforcement.${text}`, { defaultValue: text });
     case "block_severity":
       return t(`common:risk.${text}`, { defaultValue: text });
+    case "block_priority":
+      return t(`priority:tier.${text}`, { defaultValue: text });
     case "missing_run_mode":
       return t(`policies:checks.missing.${text}`, { defaultValue: text });
     case "policy_change_approval":
@@ -73,25 +77,76 @@ function row(
     label: t(`approvals:changes.field.${field}`, { defaultValue: field }),
     before: words(field, before, t),
     after: words(field, after, t),
+    loosened: false,
   };
 }
 
-/** Fields of `previous` and `values`; a missing side means "inherit". */
+/** Fields of `previous` and `values`; a missing side means "inherit". A name
+ * not in `fields` (a policy field newer than this page) comes last. */
 function fieldRows(payload: Json, fields: readonly string[], t: TFunction): DiffRow[] {
   const previous = record(payload.previous);
   const next = record(payload.values);
-  return fields
+  return [...new Set([...fields, ...Object.keys(previous), ...Object.keys(next)])]
     .filter((field) => (previous[field] ?? null) !== null || (next[field] ?? null) !== null)
     .map((field) => row(field, previous[field] ?? null, next[field] ?? null, t));
 }
 
+interface Loosened {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+/** Names the server gives a loosened field where the rows use another. */
+const ROW_FIELD: Record<string, string> = {
+  baseline_key: "api_key_id",
+  service_contexts: "service_context",
+};
+
+/** `payload.loosened`: every field the server judged weaker, whatever the
+ * kind of request. One entry per field and group; the first of a field is
+ * enough to name it. */
+function loosenedEntries(payload: Json): Loosened[] {
+  const listed = Array.isArray(payload.loosened) ? payload.loosened : [];
+  const byField = new Map<string, Loosened>();
+  for (const item of listed.map(record)) {
+    if (typeof item.field !== "string") continue;
+    const field = ROW_FIELD[item.field] ?? item.field;
+    if (byField.has(field)) continue;
+    byField.set(field, { field, before: item.before, after: item.after });
+  }
+  return [...byField.values()];
+}
+
+/**
+ * The rows of a request. A field the server judged loosened is marked, and
+ * one the kind's own rows do not have gets a row of its own (with its raw
+ * name when this build has no words for it), so an approver never approves a
+ * loosening the page does not show.
+ */
 export function changeRows(request: ChangeRequest, t: TFunction): DiffRow[] {
+  const known = knownRows(request, t);
+  const loosened = loosenedEntries(request.payload);
+  const names = new Set(loosened.map((entry) => entry.field));
+  const shown = new Set(known.map((entry) => entry.field));
+  return [
+    ...known.map((entry) => ({ ...entry, loosened: names.has(entry.field) })),
+    ...loosened
+      .filter((entry) => !shown.has(entry.field))
+      .map((entry) => ({
+        ...row(entry.field, entry.before, entry.after, t),
+        loosened: true,
+      })),
+  ];
+}
+
+function knownRows(request: ChangeRequest, t: TFunction): DiffRow[] {
   const payload = request.payload;
   switch (request.target_kind) {
     case "check_policy":
       return fieldRows(
         payload,
-        ["enforcement_mode", "block_severity", "missing_run_mode"],
+        ["enforcement_mode", "block_severity", "block_priority", "missing_run_mode"],
         t,
       );
     case "gate_policy":
@@ -148,6 +203,7 @@ export function changeRows(request: ChangeRequest, t: TFunction): DiffRow[] {
           label: t("approvals:changes.field.service_context"),
           before: words("service_context", payload.previous, t),
           after: words("service_context", payload.next, t),
+          loosened: false,
         },
       ];
     default:

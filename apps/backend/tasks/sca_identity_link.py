@@ -26,6 +26,7 @@ from services.sca_identity_link import (
     ScanIdentityLinkBusy,
     acquire_pair_lock,
     link_scan_findings,
+    store_priorities,
 )
 from services.sca_portal_judgment import judge_scan_safely
 from tasks.celery_app import celery_app
@@ -57,11 +58,14 @@ def run_link(scan_id: uuid.UUID) -> dict[str, Any]:
         lock = acquire_pair_lock(
             session, scan_id, defer_on_busy=False, timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
-        result = link_scan_findings(session, scan_uuid=scan_id, lock=lock)
+        result = link_scan_findings(session, scan_uuid=scan_id, lock=lock, priorities=False)
         summary = result.as_log()
         if lock is not None:
             judged = judge_scan_safely(session, scan_id, trigger="link_task")
             summary["judgment"] = judged.reason or judged.status if judged else "failed"
+            if result.status == "linked":
+                # Last: the judgment writes finding rows.
+                store_priorities(session, lock.project_id, lock.check_type)
         session.commit()
     return summary
 

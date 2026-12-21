@@ -1813,16 +1813,39 @@ def priority_uses(source: str) -> list[str]:
     return found
 
 
+#: Unit 4-23 (plan row 4-23, D4-2: "the priority column is added in 4-23"):
+#: the per-gate checks count a finding against a policy's ``block_priority``
+#: by its stored tier, behind ``BLOCK_PRIORITY_ENABLED``. They may read the
+#: tier column and nothing else of the priority: not the key, the reasons or
+#: the model, and not the module that computes them.
+PRIORITY_THRESHOLD_READS: dict[str, frozenset[str]] = {
+    "services/gate_checks.py": frozenset({"priority_tier"}),
+}
+
+
 def test_the_gate_path_does_not_use_a_finding_priority() -> None:
     """Stage 3 revision 1 (D4-2): a priority tier is never a build gate
-    condition. A tier moves with the model and with EPSS, and a scan-pinned
-    gate result must not. Direct uses only: the gate path imports the
-    judgment modules that will recompute priorities (unit 3-06), so the
-    transitive closure would hold the priority module by design."""
+    condition of its own accord. A tier moves with the model and with EPSS,
+    and a scan-pinned gate result must not. Direct uses only: the gate path
+    imports the judgment modules that will recompute priorities (unit
+    3-06), so the transitive closure would hold the priority module by
+    design. The one exception is a policy's priority threshold (unit 4-23,
+    :data:`PRIORITY_THRESHOLD_READS`)."""
+    assert set(PRIORITY_THRESHOLD_READS) <= PRIORITY_FREE_GATE_MODULES
     for module in sorted(PRIORITY_FREE_GATE_MODULES):
         path = BACKEND / module
         assert path.is_file(), module
-        assert priority_uses(path.read_text(encoding="utf-8")) == [], module
+        uses = priority_uses(path.read_text(encoding="utf-8"))
+        allowed = PRIORITY_THRESHOLD_READS.get(module, frozenset())
+        assert set(uses) <= allowed, (module, uses)
+
+
+def test_the_threshold_reader_reads_the_tier() -> None:
+    """The exception is used, so a later change that drops it also drops the
+    allowance (and the allowance does not quietly grow into a habit)."""
+    for module, allowed in PRIORITY_THRESHOLD_READS.items():
+        uses = priority_uses((BACKEND / module).read_text(encoding="utf-8"))
+        assert set(uses) == allowed, module
 
 
 @pytest.mark.parametrize(

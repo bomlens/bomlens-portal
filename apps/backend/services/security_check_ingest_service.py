@@ -103,6 +103,7 @@ from models.security_finding_vocab import (
 )
 from services import security_check_files as files
 from services import security_finding_ingest as finding_states
+from services.priority_debt import inputs_changed
 from services.security_check_baseline_source import notify_recorded_self_scan, portal_judges
 from services.security_check_self_scan import SELF_SCAN
 
@@ -772,7 +773,7 @@ def _complete(
     # finding in the old form. A no-op once the pair has moved.
     from services.sca_identity_backfill import recompute_pair_if_pending
 
-    recompute_pair_if_pending(session, run.project_id, run.check_type)
+    identities_moved = recompute_pair_if_pending(session, run.project_id, run.check_type)
     # Stage 2a (unit 2a-05), read once so the whole run sees one answer.
     plan = (
         finding_states.plan_run(
@@ -802,6 +803,10 @@ def _complete(
         cleaned_document_sha256=cleaned_document_sha256,
     )
     judged = finding_states.apply_run(session, run, plan) if plan is not None else None
+    # Before the pair's state row is locked below: the audit row's foreign key
+    # waits for a move of the project's group, which marks state rows too.
+    _add_audit(session, run, previous_status=previous)
+    session.flush()
     # Stage 3-06: the stored priorities of the rows this upload saw (the
     # only rows whose inputs it moved), under the lock it holds and in its
     # transaction; a pair with no stored value yet or a large upload goes to
@@ -816,7 +821,13 @@ def _complete(
             .distinct()
         ).scalars()
         recompute_touched(session, run.project_id, run.check_type, seen, cause="upload_ingest")
-    _add_audit(session, run, previous_status=previous)
+        if identities_moved:
+            # Unit 4-23: findings this upload did not see were merged as well.
+            inputs_changed(session, [(run.project_id, run.check_type)])
+    else:
+        # Unit 4-23: tiers stored before the setting was turned off are not
+        # this upload's (a no-op for a pair that never had any).
+        inputs_changed(session, [(run.project_id, run.check_type)])
     session.commit()
     if judged is not None and judged.baseline_source_recorded == SELF_SCAN:
         # After the commit: the uploads became secondary without anyone

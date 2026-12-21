@@ -104,6 +104,78 @@ describe("changeRows", () => {
     ).toEqual([["api_key_id", "k1", "None"]]);
   });
 
+  const marked = (row: ChangeRequest) =>
+    changeRows(row, t).filter((r) => r.loosened).map((r) => r.field);
+
+  it("reads a priority threshold in the words of the tiers", () => {
+    const cleared = request("check_policy", {
+      previous: { block_priority: "high" },
+      values: { block_severity: null },
+      loosened: [{ group_id: "g1", field: "block_priority", before: "high", after: null }],
+    });
+    expect(pairs(cleared)).toEqual([["block_priority", "High", "Inherited"]]);
+    expect(changeRows(cleared, t)[0].label).toBe("Blocking priority");
+    expect(changeRows(cleared, i18n.getFixedT("ko", "approvals"))[0].label).toBe(
+      "차단 우선순위",
+    );
+  });
+
+  it("marks the loosened field of a request that also tightens another", () => {
+    const row = request("check_policy", {
+      previous: { enforcement_mode: "warn", block_priority: "high" },
+      values: { enforcement_mode: "block" },
+      loosened: [{ group_id: "g1", field: "block_priority", before: "high", after: null }],
+    });
+    expect(pairs(row)).toEqual([
+      ["enforcement_mode", "Warn", "Block"],
+      ["block_priority", "High", "Inherited"],
+    ]);
+    expect(marked(row)).toEqual(["block_priority"]);
+  });
+
+  it("shows a loosened field this build does not know, for any kind", () => {
+    const loosened = [
+      { group_id: "g1", field: "future_field", before: "strict", after: "loose" },
+      { group_id: "g2", field: "future_field", before: "strict", after: "loose" },
+      { group_id: null, before: "nameless" },
+    ];
+    for (const kind of [
+      "check_policy",
+      "gate_policy",
+      "org_setting",
+      "service_attribute",
+      "new_kind" as ChangeRequestKind,
+    ] as const) {
+      const row = request(kind, { previous: {}, values: {}, changes: {}, loosened });
+      expect(pairs(row)).toEqual([["future_field", "strict", "loose"]]);
+      expect(changeRows(row, t)[0].label).toBe("future_field");
+      expect(marked(row)).toEqual(["future_field"]);
+    }
+    // Without the list too: the values themselves name it.
+    const values = request("check_policy", {
+      previous: { future_field: "strict" },
+      values: {},
+    });
+    expect(pairs(values)).toEqual([["future_field", "strict", "Inherited"]]);
+  });
+
+  it("does not repeat a field the server names differently", () => {
+    const key = request("baseline_key", {
+      operation: "revoke",
+      previous_api_key_id: "k1",
+      loosened: [{ group_id: "g1", field: "baseline_key", before: "k1", after: null }],
+    });
+    expect(pairs(key)).toEqual([["api_key_id", "k1", "None"]]);
+    expect(marked(key)).toEqual(["api_key_id"]);
+    const link = request("service_link", {
+      previous: ["internet/production"],
+      next: [],
+      loosened: [{ group_id: "g1", field: "service_contexts", before: "a", after: "b" }],
+    });
+    expect(marked(link)).toEqual(["service_context"]);
+    expect(pairs(link)).toHaveLength(1);
+  });
+
   it("reads a service change and a project link", () => {
     expect(
       pairs(
@@ -220,6 +292,24 @@ describe("Change requests on /approvals", () => {
     await waitFor(() => expect(row).toHaveTextContent("Kim Admin"));
     await waitFor(() => expect(row).toHaveTextContent("Unchanged"));
     expect(screen.getByTestId("change-requests-count")).toHaveTextContent("1");
+  });
+
+  it("says on the page which field loosens", async () => {
+    pending = [
+      request("check_policy", {
+        check_type: "sast",
+        previous: { enforcement_mode: "warn", block_priority: "high" },
+        values: { enforcement_mode: "block" },
+        loosened: [{ group_id: "g1", field: "block_priority", before: "high", after: null }],
+      }),
+    ];
+    signIn("u2");
+    renderAt("/approvals?tab=changes&change=cr1");
+    const table = await screen.findByTestId("change-request-diff");
+    const said = (field: string) =>
+      table.querySelector(`[data-field="${field}"]`)?.textContent ?? "";
+    expect(said("block_priority")).toContain("Loosens the policy");
+    expect(said("enforcement_mode")).not.toContain("Loosens the policy");
   });
 
   it("warns when the policy moved after the request", async () => {

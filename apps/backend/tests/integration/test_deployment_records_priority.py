@@ -328,6 +328,34 @@ def test_a_release_label_resolves_to_the_live_succeeded_scans_carrying_it(
     assert _stored(in_other) == _expected("p2", False)
 
 
+def test_a_scan_that_becomes_a_deployed_one_marks_its_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unit 4-23: a scan is one of its label's only once it has succeeded,
+    after its save computed the priorities."""
+    from services import priority_debt
+    from tasks._scan_pipeline import mark_succeeded
+
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(store, "request_recompute", lambda **kw: asked.append(kw))
+    project, service, _g = _project()
+    _finding(project)
+    _record(service, project, release_label="1.0")
+    _recompute(project)
+
+    def owes() -> bool:
+        with sync_session_scope() as s:
+            return not priority_debt.read(s, project, "sca").settled
+
+    mark_succeeded(_scan(project, release="2.0", status="running"))
+    assert not owes()
+    assert asked == []
+    mark_succeeded(_scan(project, release="1.0", status="running"))
+    assert owes()
+    assert [c["cause"] for c in asked] == ["deployed_scan"]
+
+
 def test_two_services_each_with_a_current_record_both_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -415,6 +443,87 @@ def test_a_stale_link_raises_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         s.commit()
     _recompute(project)
     assert _stored(finding) == _expected("p2", False)
+
+
+@pytest.mark.parametrize("records_on", [True, False])
+async def test_a_group_move_marks_the_projects_whose_deployments_it_changes(
+    monkeypatch: pytest.MonkeyPatch, db_factory: Any, records_on: bool
+) -> None:
+    """Out of the service's owner tree and back in. The project sits in a
+    child of the moved group. A move that leaves the link as it was, and a
+    project with nothing deployed, are not marked."""
+    import tasks.finding_priority as task
+    from services import priority_debt
+    from services.group_service import reparent
+    from tests._helpers import make_user, principal_for
+
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    sent: list[dict[str, Any]] = []
+    monkeypatch.setattr(task, "enqueue_recompute", lambda **kw: sent.append(kw))
+    deployed, service, owner = _project()
+    with sync_session_scope() as s:
+        org_id = s.get(Team, owner).organization_id  # type: ignore[union-attr]
+    made: dict[str, uuid.UUID] = {}
+    for name, parent in (("moved", owner), ("child", "moved"), ("within", owner), ("away", None)):
+        with sync_session_scope() as s:
+            suffix = uuid.uuid4().hex[:8]
+            group = Team(
+                organization_id=org_id,
+                name=f"{name} {suffix}",
+                slug=f"{name}-{suffix}",
+                parent_group_id=made.get(parent, parent) if parent else None,  # type: ignore[arg-type]
+            )
+            s.add(group)
+            s.commit()
+            made[name] = group.id
+    with sync_session_scope() as s:
+        idle = Project(team_id=made["child"], name="idle", slug=f"idle-{uuid.uuid4().hex[:8]}")
+        s.add(idle)
+        s.execute(sa.update(Project).where(Project.id == deployed).values(group_id=made["child"]))
+        s.commit()
+        idle_id = idle.id
+    scan = _scan(deployed)
+    finding = _finding(deployed)
+    _finding(idle_id)
+    _seen_by(scan, finding)
+    _record(service, deployed, scan_id=scan)
+
+    def owes(project_id: uuid.UUID) -> bool:
+        with sync_session_scope() as s:
+            return not priority_debt.read(s, project_id, "sca").settled
+
+    def compute() -> None:
+        monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+        for project_id in (deployed, idle_id):
+            _recompute(project_id)
+            assert not owes(project_id)
+        sent.clear()
+
+    async def move(to: uuid.UUID) -> None:
+        monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true" if records_on else "false")
+        async with db_factory() as session:
+            actor = principal_for(await make_user(session, is_superuser=True), role="super_admin")
+            await reparent(session, actor=actor, group_id=made["moved"], new_parent_id=to)
+        monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+
+    compute()
+    assert _stored(finding) == _expected("p2", True)
+    await move(made["within"])
+    assert not owes(deployed) and sent == [], "still inside the owner's tree"
+    for to, raised in ((made["away"], False), (owner, True)):
+        await move(to)
+        assert owes(deployed) and not owes(idle_id)
+        asked = [
+            {
+                "project_ids": [str(deployed)],
+                "check_types": None,
+                "naming_a_vulnerability": False,
+                "cause": "service_link",
+            }
+        ]
+        assert sent == (asked if records_on else [])
+        compute()
+        assert _stored(finding) == _expected("p2", raised)
 
 
 # ---------------------------------------------------------------------------

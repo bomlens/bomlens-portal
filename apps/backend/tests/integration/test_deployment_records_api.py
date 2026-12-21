@@ -663,18 +663,48 @@ async def test_an_unlink_asks_for_a_recompute_under_model_p2(
     w = await _world(client)
     assert (await _report(client, w)).status_code == 201
     on.clear()
-    from services import finding_priority_store as store
+    from services import priority_debt
 
     # Model p2 needs both switches; the unlink route itself needs services,
     # so the "off" case reads the model the hook sees with services off.
     if services_switch is None:
-        monkeypatch.setattr(store, "deployment_priority_enabled", lambda: False)
+        monkeypatch.setattr(priority_debt, "deployment_priority_enabled", lambda: False)
     response = await client.delete(
         f"/v1/services/{w.service}/projects/{w.projects['own'].id}",
         headers=_auth(w.users["admin"]),
     )
     assert response.status_code == 204, response.text
     expected = [
-        {"project_ids": [w.projects["own"].id], "check_types": None, "cause": "service_unlink"}
+        {"project_ids": [w.projects["own"].id], "check_types": None, "cause": "service_link"}
     ]
     assert on == (expected if sent else [])
+
+
+async def test_a_production_report_and_a_link_change_mark_the_pairs(
+    client: AsyncClient, on: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unit 4-23: in the transaction of the change, before the recompute it
+    asks for; a non-production report changes no input."""
+    from services import deployment_records
+
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+    marked: list[Any] = []
+    monkeypatch.setattr(
+        deployment_records, "deployment_inputs_changed", lambda _s, ids: marked.append(list(ids))
+    )
+    w = await _world(client)
+    own = w.projects["own"].id
+    marked.clear()
+    assert (await _report(client, w, environment="non_production")).status_code == 201
+    assert marked == []
+    assert (await _report(client, w)).status_code == 201
+    assert marked == [[own]]
+    admin = _auth(w.users["admin"])
+    path = f"/v1/services/{w.service}/projects"
+    assert (await client.delete(f"{path}/{own}", headers=admin)).status_code == 204
+    assert marked == [[own]] * 2
+    on.clear()
+    linked = await client.post(path, json={"project_id": str(own)}, headers=admin)
+    assert linked.status_code == 201, linked.text
+    assert marked == [[own]] * 3
+    assert [c["cause"] for c in on] == ["service_link"]

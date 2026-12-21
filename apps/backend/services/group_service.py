@@ -789,6 +789,14 @@ async def _reparent_locked(
     )
     set_audit_extras(moved, preview.audit_extras())
 
+    from services.deployment_records import (
+        counted_production_links,
+        request_recompute_after_link_change,
+    )
+
+    subtree_ids = [group_id, *descendant_ids]
+    counted_before = await counted_production_links(session, subtree_ids)
+
     _bind_audit_group(group_id)
 
     moved.parent_group_id = new_parent_id
@@ -811,6 +819,15 @@ async def _reparent_locked(
     await session.execute(
         text("UPDATE organizations SET policy_revision = policy_revision + 1 WHERE id = :org"),
         {"org": moved.organization_id},
+    )
+
+    # Unit 4-23: the projects whose production deployments started or stopped
+    # counting owe their priorities again (model p2). The group rows locked
+    # above keep a report or a link of these projects out until the commit:
+    # its audit row references the group.
+    counted_after = await counted_production_links(session, subtree_ids)
+    await request_recompute_after_link_change(
+        session, sorted({project_id for project_id, _ in counted_before ^ counted_after})
     )
 
     await session.commit()

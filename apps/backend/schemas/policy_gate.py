@@ -31,7 +31,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+
+from core.config import block_priority_enabled
 
 GateOutcome = Literal["pass", "fail"]
 
@@ -62,16 +71,61 @@ class GateCheckPolicySource(BaseModel):
     floored_group_id: uuid.UUID | None = Field(
         default=None,
         description=(
-            "Set when the nearest group set a looser value that the "
-            "organization floor overrode."
+            "Set when the nearest group set a looser value that the " "organization floor overrode."
         ),
     )
 
 
-class GateCheckPolicy(BaseModel):
+#: The fields ``BLOCK_PRIORITY_ENABLED`` switches on a gate check (unit
+#: 4-23). While it is off the answer leaves them out, the policy source of
+#: ``block_priority`` included, so it is what it was before they existed.
+GATE_CHECK_PRIORITY_FIELDS: tuple[str, ...] = (
+    "block_priority",
+    "priority_blocking_count",
+    "priority_unjudged_count",
+)
+#: What the OpenAPI document says of ``GateCheck`` fields that exist either
+#: way but mean more while the switch is on. While it is off the document
+#: has the text from before unit 4-23 (``core.openapi.SWITCHED_DESCRIPTIONS``).
+BLOCKING_COUNT_OFF = "`counts` at or above the policy's `block_severity`."
+BLOCKING_COUNT_ON = (
+    "Findings that count against the gate: `counts` at or above the policy's "
+    "`block_severity`, plus `priority_blocking_count`."
+)
+REASON_CODES_PRIORITY = (
+    " With a `block_priority`, `priority_pending` (findings whose priority is not "
+    "computed yet; the state is `processing`) and `priority_unavailable` (stored "
+    "priorities are off; the state is `no_run`), see `priority_unjudged_count`."
+)
+
+
+class _SwitchedPriorityFields(BaseModel):
+    @model_serializer(mode="wrap")
+    def _without_switched_off_fields(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        data = handler(self)
+        if isinstance(data, dict) and not block_priority_enabled():
+            for name in GATE_CHECK_PRIORITY_FIELDS:
+                data.pop(name, None)
+            sources = data.get("sources")
+            if isinstance(sources, dict):
+                sources.pop("block_priority", None)
+        return data
+
+
+class GateCheckPolicy(_SwitchedPriorityFields):
     """The gate's effective policy and where each value came from."""
 
     block_severity: str
+    block_priority: str | None = Field(
+        default=None,
+        description=(
+            "The stored finding priority at or above which a finding also "
+            "counts, besides `block_severity`; null for no priority threshold. "
+            "Present only while BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
     enforcement_mode: Literal["observe", "warn", "block"]
     missing_run_mode: str
     commit_status_enforcement_mode: str = Field(
@@ -86,7 +140,7 @@ class GateCheckPolicy(BaseModel):
     )
 
 
-class GateCheck(BaseModel):
+class GateCheck(_SwitchedPriorityFields):
     """One gate's result for the commit or scan asked about."""
 
     check_type: str
@@ -111,7 +165,29 @@ class GateCheck(BaseModel):
     excepted_counts: GateCheckCounts = Field(description="Open findings an exception released.")
     excepted_count: int = Field(ge=0)
     blocking_count: int = Field(
-        ge=0, description="`counts` at or above the policy's `block_severity`."
+        ge=0,
+        description=BLOCKING_COUNT_ON,
+    )
+    priority_blocking_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Findings below `block_severity` whose stored priority is at or "
+            "above the policy's `block_priority`. Present only while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
+    priority_unjudged_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Findings below `block_severity` whose priority could not be read, so "
+            "`block_priority` could not judge them. While it is above 0 the gate "
+            "does not pass: nothing else blocking, it is `processing` with reason "
+            "`priority_pending`, or `no_run` with reason `priority_unavailable` "
+            "while stored priorities are off. Present only while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
     )
     policy: GateCheckPolicy
     scan_id: uuid.UUID | None = Field(
@@ -136,6 +212,7 @@ class GateCheck(BaseModel):
             "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and "
             "`scope_excluded` (see `excluded_component_count`)."
         )
+        + REASON_CODES_PRIORITY
     )
     excluded_component_count: int | None = Field(
         default=None,
@@ -540,9 +617,7 @@ class PostPRCommentResponse(BaseModel):
     )
     comment_url: str | None = Field(
         default=None,
-        description=(
-            "Link to the comment: GitHub's `html_url`, or GitLab's `web_url`."
-        ),
+        description=("Link to the comment: GitHub's `html_url`, or GitLab's `web_url`."),
     )
     provider: Literal["github", "gitlab"] = Field(
         default="github",

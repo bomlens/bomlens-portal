@@ -210,6 +210,7 @@
       "field": "Field",
       "before": "Before",
       "after": "After",
+      "loosens": "Loosens the policy",
       "note": "Note (optional)",
       "approve": "Approve",
       "reject": "Reject",
@@ -222,6 +223,7 @@
     "field": {
       "enforcement_mode": "Enforcement",
       "block_severity": "Blocking severity",
+      "block_priority": "Blocking priority",
       "missing_run_mode": "When the run is missing",
       "epss_threshold": "EPSS threshold",
       "reachable_critical_only": "Count reachable criticals only",

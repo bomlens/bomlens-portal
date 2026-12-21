@@ -1288,7 +1288,11 @@ async def _delete_scan_once(
 
     # Core DELETE (not session.delete) so the explicit AuditLog above is the
     # single audit record — DB cascade reclaims the children either way.
+    from services.priority_debt import inputs_changed, pairs_read_from
+
+    read_from_it = await session.run_sync(lambda sync: pairs_read_from(sync, [scan_id]))
     await session.execute(delete(Scan).where(Scan.id == scan_id))
+    await session.run_sync(lambda sync: inputs_changed(sync, read_from_it))
     await session.commit()
     # Stage 3-06: a finding whose last portal scan this was lost its
     # reachability and fixed-version inputs (no-op while

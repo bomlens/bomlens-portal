@@ -73,13 +73,18 @@ export function CheckPolicyEditDialog({
   const refused = writeRefusal(write.error);
   const check = t(`devsecops:check.${target.checkType}`);
 
+  // This dialog has no control for the priority threshold, and a write that
+  // leaves a field out clears it: send the stored one back unchanged.
+  const priority = target.own?.block_priority ?? null;
+  const nextValues = priority === null ? values : { ...values, block_priority: priority };
+
   const save = () => {
     write.mutate(
       {
         scope: target.scope,
         scopeId: target.scopeId,
         checkType: target.checkType,
-        values: empty ? null : values,
+        values: empty && priority === null ? null : nextValues,
         justification: justification.trim() || undefined,
       },
       {

@@ -362,6 +362,18 @@ def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:
     assert "tasks.finding_priority" in app.conf.include
 
 
+def test_the_catch_up_beat_runs_every_five_minutes_and_does_not_pile_up() -> None:
+    from datetime import timedelta
+
+    from tasks.celery_app import create_celery_app
+    from tasks.finding_priority import CATCH_UP_TASK_NAME
+
+    app = create_celery_app()
+    [entry] = [e for e in app.conf.beat_schedule.values() if e["task"] == CATCH_UP_TASK_NAME]
+    assert entry["schedule"].run_every == timedelta(minutes=5)
+    assert entry["options"] == {"expires": 5 * 60}
+
+
 # ---------------------------------------------------------------------------
 # Review fixes: the beat with the setting off, chunks, deadlock retry
 # ---------------------------------------------------------------------------

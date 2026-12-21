@@ -55,6 +55,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from core.config import (
+    block_priority_enabled,
     change_requests_enabled,
     check_policies_write_enabled,
     commit_pinned_scans_enabled,
@@ -70,6 +71,12 @@ from core.config import (
     vcs_connections_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
+from schemas.policy_gate import (
+    BLOCKING_COUNT_OFF,
+    BLOCKING_COUNT_ON,
+    GATE_CHECK_PRIORITY_FIELDS,
+    REASON_CODES_PRIORITY,
+)
 from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SORT_DESCRIPTION_PRIORITY
 from schemas.vulnerability_detail import VULNERABILITY_PRIORITY_FIELDS
 
@@ -271,6 +278,32 @@ SWITCHED_FIELDS: tuple[tuple[str, str, Any, tuple[str, ...]], ...] = (
         ("VulnerabilityListItem", field, priority_storage_enabled, ())
         for field in VULNERABILITY_PRIORITY_FIELDS
     ),
+    # A priority threshold on the check policies (unit 4-23). The models
+    # leave the fields out of the answers (``schemas.check_policy``,
+    # ``schemas.policy_gate``), and the write refuses the field as unknown.
+    *(
+        (model, "block_priority", block_priority_enabled, ())
+        for model in (
+            "CheckPolicyWriteIn",
+            "CheckPolicyRowOut",
+            "EffectiveCheckPolicyOut",
+            "GateCheckPolicy",
+        )
+    ),
+    # Not ``StoredGateCheck``: a stored verdict keeps answering the priority
+    # fields it was stored with after the switch is turned off.
+    *(
+        ("GateCheck", field, block_priority_enabled, ())
+        for field in GATE_CHECK_PRIORITY_FIELDS
+        if field != "block_priority"
+    ),
+)
+
+#: Descriptions of fields that exist either way but say more while a switch
+#: is on: ``(component, field, switch, text while on, text while off)``.
+SWITCHED_DESCRIPTIONS: tuple[tuple[str, str, Any, str, str], ...] = (
+    ("GateCheck", "blocking_count", block_priority_enabled, BLOCKING_COUNT_ON, BLOCKING_COUNT_OFF),
+    ("GateCheck", "reason_codes", block_priority_enabled, REASON_CODES_PRIORITY, ""),
 )
 
 _FINDINGS_LIST = ("/v1/projects/{project_id}/findings", "get")
@@ -359,7 +392,8 @@ def _hide_switched_off_parameters(schema: dict[str, Any]) -> None:
 
 def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
     """Drop each :data:`SWITCHED_FIELDS` field whose switch is off, and the
-    components it alone referenced."""
+    components it alone referenced, and put back the descriptions of
+    :data:`SWITCHED_DESCRIPTIONS`."""
     _hide_switched_off_parameters(schema)
     components = schema.get("components", {}).get("schemas", {})
     for model, field, enabled, only_for in SWITCHED_FIELDS:
@@ -374,6 +408,12 @@ def hide_switched_off_fields(schema: dict[str, Any]) -> dict[str, Any]:
         for name in only_for:
             if f'"#/components/schemas/{name}"' not in json.dumps(schema):
                 components.pop(name, None)
+    for model, field, enabled, while_on, while_off in SWITCHED_DESCRIPTIONS:
+        described = components.get(model, {}).get("properties", {}).get(field)
+        if described is not None and not enabled():
+            described["description"] = described["description"].replace(
+                while_on, while_off
+            )
     return schema
 
 
@@ -396,7 +436,8 @@ def install_openapi(app: FastAPI) -> None:
         # ``VCS_CONNECTIONS_ENABLED``, see ``api.v1.admin.vcs_connections``;
         # ``DEPLOYMENT_RECORDS_ENABLED``, see ``api.v1.deployments`` and
         # :data:`SWITCHED_QUERY_VALUES`; ``GATE_VERDICTS_ENABLED``, see
-        # ``api.v1.gate_verdicts``), so a document built under one value is
+        # ``api.v1.gate_verdicts``; ``BLOCK_PRIORITY_ENABLED``, see
+        # :data:`SWITCHED_FIELDS`), so a document built under one value is
         # not served under the other.
         key = (
             services_enabled(),
@@ -411,6 +452,7 @@ def install_openapi(app: FastAPI) -> None:
             deployment_records_enabled(),
             gate_verdicts_enabled(),
             commit_status_pending_enabled(),
+            block_priority_enabled(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
