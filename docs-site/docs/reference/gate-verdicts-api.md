@@ -336,11 +336,13 @@ a re-evaluation or repost takes one of the project's
 none is free it waits for the next run instead of holding CI requests up.
 
 Priorities move often (EPSS and KEV are read daily), so a move alone is
-posted only when it changes the status or `overall`. When only priorities
-moved and both stay, a new verdict with the new counts is stored without a
-post: it keeps the description that was posted and the repost window of the
+posted only when it changes the status, `overall` or the kinds of reason a
+gate has: findings by severity or by priority, a wait for a priority, another
+blocker. When only the counts moved, a new verdict with the new counts is
+stored without a post: it keeps the description that was posted and the repost window of the
 verdict it replaces. A verdict that waits for a priority
-(`priority_pending`) is judged again when the priority is stored, and the
+(`priority_pending`) is judged again when the
+[wait ends](check-policies-api.md#priority-wait), and the
 periodic sweep asks for a computation that never came. A verdict stored while
 `BLOCK_PRIORITY_ENABLED` was on keeps its priority fields in the answer after
 the setting is turned off: they are the reason it had.

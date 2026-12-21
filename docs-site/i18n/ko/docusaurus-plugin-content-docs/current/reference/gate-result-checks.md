@@ -112,7 +112,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   뺀 컴포넌트 수입니다. 위반 상태인 게이트에도 들어갑니다. 뺀 것이 없으면 두 값 모두 없습니다.
   `block_priority`가 있고 `priority_unjudged_count`가 0보다 크면, 달리 차단할 것이 없는
   게이트도 통과하지 않습니다. `priority_pending`은 `processing`과 함께 오며 우선순위를 아직
-  계산하지 않았다는 뜻이고, `priority_unavailable`은 `no_run`과 함께 오며 우선순위 저장이
+  계산하지 않았거나 [변경 뒤 다시 계산해야](check-policies-api.md#priority-wait) 한다는
+  뜻이고, `priority_unavailable`은 `no_run`과 함께 오며 우선순위 저장이
   꺼져 있다는 뜻입니다. 모르는 코드는 무시합니다.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->

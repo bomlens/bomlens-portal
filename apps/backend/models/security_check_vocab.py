@@ -201,7 +201,7 @@ CHECK_POLICY_ENFORCEMENT_MODE_VALUES: tuple[str, ...] = ("observe", "warn", "blo
 #: value that passes.
 CHECK_POLICY_MISSING_RUN_MODE_VALUES: tuple[str, ...] = ("pending", "failed")
 #: The stored finding priority (stage 3, unit 3-06) at or above which a finding
-#: counts against a gate (unit 4-23, migration 0138). The values are the
+#: counts against a gate (unit 4-23, migration 0139). The values are the
 #: priority tiers, loosest first: ``urgent`` blocks the fewest findings and
 #: ``low`` the most. NULL (no priority threshold) is looser than all of them.
 CHECK_POLICY_BLOCK_PRIORITY_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")

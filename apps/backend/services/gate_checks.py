@@ -64,7 +64,9 @@ such a finding is left (``priority_unjudged_count``) and nothing else blocks,
 the gate does not pass. It is ``processing`` with reason ``priority_pending``
 while stored priorities are on: the recompute task owes the value, or, for
 an SCA row not linked to its finding identity yet, the link does and then the
-recompute. It is missing evidence (``no_run``, so the policy's
+recompute. A stored value is not relied on either while the project and gate
+owe a computation, because something it is computed from changed since
+(``services.priority_debt``). It is missing evidence (``no_run``, so the policy's
 ``missing_run_mode`` decides) with reason ``priority_unavailable`` while they
 are off (``PRIORITY_STORAGE_ENABLED``) and nothing will compute it.
 Exceptions release these findings as they release any. A truncated run is
@@ -141,6 +143,7 @@ from services.policy_gate import (
     incomplete_scan_blocks,
     left_out_component_version_ids,
 )
+from services.priority_debt import current_tier
 from services.scan_resolution import latest_succeeded_scan_id
 from services.security_check_policy import ResolvedCheckPolicy, resolve_check_policies
 from services.security_finding_read_service import (
@@ -308,6 +311,18 @@ def _unjudged_state(count: int) -> tuple[CheckState, str] | None:
     if priority_storage_enabled():
         return "processing", REASON_PRIORITY_PENDING
     return "no_run", REASON_PRIORITY_UNAVAILABLE
+
+
+def _tier_to_judge(finding: Any, project_id: uuid.UUID) -> ColumnElement[Any]:
+    """The stored priority of ``finding`` a threshold may judge by. While
+    stored priorities are on, NULL when the project and gate owe a
+    computation of them (:mod:`services.priority_debt`): the tier may be from
+    before a change. While they are off, the tier as it is:
+    :func:`_unjudged` already relies on none below the threshold then."""
+    if priority_storage_enabled():
+        return current_tier(finding, project_id)
+    tier: ColumnElement[Any] = finding.priority_tier.expression
+    return tier
 
 
 def _counted_tiers(block_priority: str) -> list[str]:
@@ -555,6 +570,7 @@ async def _resolve_sca_scan(
 
 async def _sca_counts(
     session: AsyncSession,
+    project_id: uuid.UUID,
     scan_id: uuid.UUID,
     *,
     relax_unreachable_criticals: bool,
@@ -580,7 +596,7 @@ async def _sca_counts(
     # Without a priority threshold the statement is the one before unit 4-23.
     groups: list[ColumnElement[Any]] = [severity, excepted]
     if with_priority:
-        groups.append(identity.priority_tier.expression)
+        groups.append(_tier_to_judge(identity, project_id))
     stmt = _sca_open_rows(
         select(*groups, func.count()), scan_id, identity, relax_unreachable_criticals
     ).group_by(*groups)
@@ -659,6 +675,7 @@ async def _sca_left_out(
     released = case(
         (gate_exception_in_force(identity, path_patterns=current_scan), True), else_=False
     )
+    tier = _tier_to_judge(identity, project_id) if block_priority is not None else None
     finding = VulnerabilityFinding
     stmt = (
         _sca_gate_rows(
@@ -669,7 +686,7 @@ async def _sca_left_out(
         )
         .where(
             finding.component_version_id.in_(excluded),
-            _counted_condition(severity, identity.priority_tier, block_severity, block_priority),
+            _counted_condition(severity, tier, block_severity, block_priority),
             released.is_(False),
         )
         .distinct()
@@ -730,7 +747,7 @@ async def _sca_check(
         "current_scan": resolved.scan_id == current,
     }
     rows = await _sca_counts(
-        session, resolved.scan_id, with_priority=threshold is not None, **rows_read
+        session, project_id, resolved.scan_id, with_priority=threshold is not None, **rows_read
     )
     counts, excepted = _split(rows)
     exception_ids = (
@@ -957,7 +974,9 @@ def _per_finding(
         candidates, rule_id=occurrence.rule_id, location_uri=occurrence.location_uri
     )
     # Without a priority threshold the statement is the one before unit 4-23.
-    tier_column = [SecurityFinding.priority_tier.label("tier")] if with_priority else []
+    tier_column = (
+        [_tier_to_judge(SecurityFinding, project_id).label("tier")] if with_priority else []
+    )
     judged = (
         select(
             occurrence.finding_id.label("finding_id"),
@@ -1114,7 +1133,8 @@ async def _sca_violations(
     finding = VulnerabilityFinding
     severity = cast(vuln.severity, String)
     threshold = priority_threshold(check.policy)
-    tier_column = [identity.priority_tier] if threshold is not None else []
+    tier = _tier_to_judge(identity, project_id) if threshold is not None else None
+    tier_column = [tier] if tier is not None else []
     excepted = case((gate_exception_in_force(identity, path_patterns=current), True), else_=False)
     stmt = (
         _sca_open_rows(
@@ -1128,9 +1148,7 @@ async def _sca_violations(
         .join(ComponentVersion, ComponentVersion.id == finding.component_version_id)
         .join(Component, Component.id == ComponentVersion.component_id)
         .where(
-            _counted_condition(
-                severity, identity.priority_tier, check.policy.block_severity, threshold
-            ),
+            _counted_condition(severity, tier, check.policy.block_severity, threshold),
             excepted.is_(False),
         )
         .order_by(_rank(severity), vuln.external_id, Component.name, finding.id)
@@ -1160,9 +1178,11 @@ async def _upload_violations(
         [i for i, severity in enumerate(WORST_FIRST) if counts_against(severity, block_severity)]
     )
     F = SecurityFinding
-    tier_column = [F.priority_tier] if threshold is not None else []
+    tier_column: list[ColumnElement[Any]] = []
     if threshold is not None:
-        counted = or_(counted, F.priority_tier.in_(_counted_tiers(threshold)))
+        stored = _tier_to_judge(F, project_id)
+        tier_column = [stored]
+        counted = or_(counted, stored.in_(_counted_tiers(threshold)))
     stmt = (
         select(
             per_finding.c.rank,

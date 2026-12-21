@@ -82,7 +82,7 @@ class SecurityCheckPolicy(Base):
     enforcement_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     missing_run_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: The stored finding priority at or above which a finding also counts
-    #: (unit 4-23, migration 0138). NULL is "not decided here", and with no
+    #: (unit 4-23, migration 0139). NULL is "not decided here", and with no
     #: row deciding it the gate has no priority threshold.
     block_priority: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(

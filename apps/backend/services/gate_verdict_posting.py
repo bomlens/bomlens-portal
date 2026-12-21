@@ -1175,6 +1175,25 @@ def moved_by_priority_only(
     return True
 
 
+def _reason_kinds(record: dict[str, Any]) -> tuple[Any, ...]:
+    """The kinds of reason a stored gate result has, without how many: its
+    state, whether findings count by severity and by priority, and the
+    reason codes the status text can show."""
+    by_priority = record.get("priority_blocking_count") or 0
+    return (
+        record.get("state"),
+        (record.get("blocking_count") or 0) > by_priority,
+        by_priority > 0,
+        sorted(set(record.get("reason_codes") or ()) - {REASON_SCOPE_EXCLUDED}),
+    )
+
+
+def same_reason_kinds(before: Sequence[dict[str, Any]], after: Sequence[dict[str, Any]]) -> bool:
+    """Whether a text written for ``before`` still names the right reasons for
+    ``after``, gate by gate; its counts may be old."""
+    return [_reason_kinds(r) for r in before] == [_reason_kinds(r) for r in after]
+
+
 def verdict_exception_ids(checks: Sequence[CheckResult]) -> list[uuid.UUID]:
     """The exceptions a verdict records (unit 4-13): those that released a
     result of any gate, sorted, at most ``MAX_EXCEPTION_IDS`` (the column's
@@ -1460,11 +1479,13 @@ async def _reevaluate_head(
         records = [check_record(check) for check in checks]
         awaiting = tuple(c.check_type for c in checks if c.reason == REASON_PRIORITY_PENDING)
         # Priorities moved nothing the host has to hear of: the status,
-        # ``overall`` and the exceptions stay. The text may differ.
+        # ``overall``, the exceptions and the kinds of reason stay. The
+        # counts in the text may differ.
         quiet = (
             result[:2] == head.result[:2]
             and result[3] == head.result[3]
             and moved_by_priority_only(head.checks, records)
+            and same_reason_kinds(head.checks, records)
         )
         if (result == head.result or quiet) and _details_of(records) == _details_of(head.checks):
             await _stamp(session, head.id)

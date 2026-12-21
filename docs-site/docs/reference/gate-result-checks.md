@@ -119,7 +119,7 @@ The new fields come after the existing ones:
   absent when there is none. With a `block_priority` and
   `priority_unjudged_count` above 0, a gate nothing else blocks does not pass:
   `priority_pending` comes with `processing` (the priority is still to be
-  computed) and `priority_unavailable` with `no_run` (stored priorities are
+  computed, or computed [again after a change](check-policies-api.md#priority-wait)) and `priority_unavailable` with `no_run` (stored priorities are
   off). Ignore codes you do not know.
 
 <!-- docs-uat: id=gate-checks-fields kind=manual tier=manual -->

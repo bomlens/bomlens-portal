@@ -5,7 +5,7 @@ Revises: 0138
 Create Date: 2026-12-21
 
 Phase: DevSecOps stage 4, unit 4-23
-Kind: schema (one nullable column and its CHECK; no data migration)
+Kind: schema (four columns and one CHECK; no data migration)
 Forward-only: yes
 
 What:
@@ -16,10 +16,18 @@ What:
     no priority threshold.
   - ``ck_security_check_policies_block_priority``: NULL or one of the
     priority tiers ``urgent``, ``high``, ``medium``, ``low``.
+  - ``security_check_judgment_states``: ``priority_inputs_revision`` BIGINT
+    NOT NULL DEFAULT 0, ``priority_settled_revision`` BIGINT NULL and
+    ``priority_settled_model`` VARCHAR(8) NULL. They say whether the stored
+    priority tiers of a project and gate are up to date
+    (``services.priority_debt``). Every existing row reads NULL, "owes a
+    computation", until the next one of the whole pair.
 
 Why:
   - Unit 4-23 lets a gate block on a finding's priority as well as its
     severity. A finding blocks when either threshold says so.
+  - A gate must not trust a tier an input has moved away from, so the change
+    records it in its own transaction.
 
 Notes:
   - Additive only. A nullable column without a default is a catalog change.
@@ -29,8 +37,9 @@ Notes:
     because the table is small (at most one row per group and gate, and one
     per organization and gate). ``lock_timeout`` (10 seconds, as in 0125 to
     0130) bounds the wait for the lock, not how long it is held.
-  - The app role already has SELECT, INSERT, UPDATE and DELETE on the table
-    (0121); a new column needs no new grant.
+  - The BIGINT column has a constant default, so adding it rewrites no row.
+  - The app role already has the privileges it needs on both tables (0121
+    and the state table's own migration); a new column needs no new grant.
   - Nothing reads the column for a verdict while ``BLOCK_PRIORITY_ENABLED``
     is off, and the API refuses to write it then.
 """
@@ -76,6 +85,20 @@ def upgrade() -> None:
     )
     # nosemgrep: sqlalchemy-execute-raw-query
     op.execute(f"ALTER TABLE security_check_policies VALIDATE CONSTRAINT {_NAME}")
+    op.add_column(
+        "security_check_judgment_states",
+        sa.Column(
+            "priority_inputs_revision", sa.BigInteger(), nullable=False, server_default=sa.text("0")
+        ),
+    )
+    op.add_column(
+        "security_check_judgment_states",
+        sa.Column("priority_settled_revision", sa.BigInteger(), nullable=True),
+    )
+    op.add_column(
+        "security_check_judgment_states",
+        sa.Column("priority_settled_model", sa.String(8), nullable=True),
+    )
 
 
 def downgrade() -> None:

@@ -81,6 +81,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy.orm.attributes import set_committed_value
 
+from core.config import priority_storage_enabled
 from integrations.sarif.fingerprint import (
     BASIS_PACKAGE,
     PACKAGE_FINGERPRINT_VERSION,
@@ -100,6 +101,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
+from services.priority_debt import inputs_changed
 from services.purl_build import purl_without_qualifiers
 from services.security_check_baseline_source import portal_judged_condition
 from services.security_check_ingest_service import (
@@ -684,7 +686,10 @@ def link_scan_findings(
     # lock this save holds, in its transaction.
     from services.finding_priority_store import recompute_in_transaction
 
-    recompute_in_transaction(session, project_id, check_type, cause="portal_scan")
+    if priority_storage_enabled():
+        recompute_in_transaction(session, project_id, check_type, cause="portal_scan")
+    else:
+        inputs_changed(session, [(project_id, check_type)])
     log.info(
         "sca_identity_link.linked",
         scan_id=str(scan_uuid),

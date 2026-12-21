@@ -328,6 +328,34 @@ def test_a_release_label_resolves_to_the_live_succeeded_scans_carrying_it(
     assert _stored(in_other) == _expected("p2", False)
 
 
+def test_a_scan_that_becomes_a_deployed_one_marks_its_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unit 4-23: a scan is one of its label's only once it has succeeded,
+    after its save computed the priorities."""
+    from services import priority_debt
+    from tasks._scan_pipeline import mark_succeeded
+
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    asked: list[dict[str, Any]] = []
+    monkeypatch.setattr(store, "request_recompute", lambda **kw: asked.append(kw))
+    project, service, _g = _project()
+    _finding(project)
+    _record(service, project, release_label="1.0")
+    _recompute(project)
+
+    def owes() -> bool:
+        with sync_session_scope() as s:
+            return not priority_debt.read(s, project, "sca").settled
+
+    mark_succeeded(_scan(project, release="2.0", status="running"))
+    assert not owes()
+    assert asked == []
+    mark_succeeded(_scan(project, release="1.0", status="running"))
+    assert owes()
+    assert [c["cause"] for c in asked] == ["deployed_scan"]
+
+
 def test_two_services_each_with_a_current_record_both_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

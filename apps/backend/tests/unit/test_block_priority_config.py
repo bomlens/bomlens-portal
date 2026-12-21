@@ -815,6 +815,47 @@ def test_moved_by_priority_only(before: Any, after: Any, expected: bool) -> None
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        # Only the counts.
+        ({"blocking_count": 1}, {"blocking_count": 1, "excluded_component_count": 2}, True),
+        (
+            {"blocking_count": 2, "priority_blocking_count": 1},
+            {"blocking_count": 4, "priority_blocking_count": 3},
+            True,
+        ),
+        (
+            {"state": "processing", "blocking_count": 0, "priority_unjudged_count": 1}
+            | {"reason_codes": ["priority_pending"]},
+            {"state": "processing", "blocking_count": 0, "priority_unjudged_count": 5}
+            | {"reason_codes": ["priority_pending", "scope_excluded"]},
+            True,
+        ),
+        # A kind of reason came, went or took another's place.
+        ({"blocking_count": 1}, {"blocking_count": 2, "priority_blocking_count": 1}, False),
+        (
+            {"blocking_count": 1, "priority_blocking_count": 1},
+            {"state": "processing", "blocking_count": 0, "reason_codes": ["priority_pending"]},
+            False,
+        ),
+        (
+            {"state": "no_run", "blocking_count": 0, "reason_codes": ["priority_unavailable"]},
+            {"state": "no_run", "blocking_count": 0, "reason_codes": ["runs_failed"]},
+            False,
+        ),
+        ({"blocking_count": 1, "priority_blocking_count": 1}, {"blocking_count": 1}, False),
+    ],
+)
+def test_same_reason_kinds(before: Any, after: Any, expected: bool) -> None:
+    """What a quiet update may leave on the host: old counts, not an old kind
+    of reason."""
+    from services.gate_verdict_posting import same_reason_kinds
+
+    assert same_reason_kinds([_record(**before)], [_record(**after)]) is expected
+    assert same_reason_kinds([_record(**after)], [_record(**before)]) is expected
+
+
+@pytest.mark.parametrize(
     "moved",
     [
         {"priority_unjudged_count": 1},

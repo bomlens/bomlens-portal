@@ -1073,6 +1073,7 @@ async def test_owner_move_removes_links_already_outside_the_tree(
         )
         await session.commit()
 
+    sent.clear()  # the link itself asked for one (unit 4-23)
     moved = await client.patch(
         f"/v1/services/{created['id']}",
         json={"owner_group_id": str(target.id)},
@@ -1093,7 +1094,7 @@ async def test_owner_move_removes_links_already_outside_the_tree(
     assert rows[1].group_id == w.p.id  # bound to the group that owned it
     assert rows[1].actor_user_id == both.id
     assert sent == [
-        {"project_ids": [w.projects["child"].id], "check_types": None, "cause": "service_unlink"}
+        {"project_ids": [w.projects["child"].id], "check_types": None, "cause": "service_link"}
     ]
 
 

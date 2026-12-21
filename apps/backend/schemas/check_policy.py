@@ -91,7 +91,7 @@ class CheckPolicyWriteIn(BaseModel):
     def _refuse_while_switched_off(cls, value: object) -> object:
         """With ``BLOCK_PRIORITY_ENABLED`` off the field does not exist: its
         presence, even as ``null``, gets the error any unknown field gets
-        (``extra="forbid"``), as before 0138. Runs only when the key is in
+        (``extra="forbid"``), as before 0139. Runs only when the key is in
         the request; an absent field keeps its default without validation."""
         if not block_priority_enabled():
             raise PydanticCustomError("extra_forbidden", "Extra inputs are not permitted")

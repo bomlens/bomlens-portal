@@ -259,7 +259,7 @@ async def test_an_applied_unlink_asks_for_a_priority_recompute_under_model_p2(
     response = await decide(client, x.w.child_admin2, request_id)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "applied"
-    assert {"project_ids": [x.w.p_grand.id], "check_types": None, "cause": "service_unlink"} in sent
+    assert {"project_ids": [x.w.p_grand.id], "check_types": None, "cause": "service_link"} in sent
 
 
 async def test_an_approved_link_applies(client: AsyncClient) -> None:

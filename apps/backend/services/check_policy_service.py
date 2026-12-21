@@ -906,6 +906,7 @@ async def _write_policy(
             session, actor, organization_id=organization_id, group_id=group_id
         )
         revision = organization.policy_revision
+        deletes = values is None
         if not block_priority_enabled():
             values = await _keep_block_priority(
                 session,
@@ -929,7 +930,13 @@ async def _write_policy(
                 "this change reaches groups you do not administer; an administrator "
                 "of every group it changes writes it"
             )
-        if _needs_request(organization.policy_change_approval, judgment.is_loosening):
+        # A repeated DELETE of a row that holds only the value the setting
+        # hides: the row is already what the delete leaves, so there is
+        # nothing to ask for and no new revision.
+        unchanged = deletes and values is not None and values == previous
+        if not unchanged and _needs_request(
+            organization.policy_change_approval, judgment.is_loosening
+        ):
             _refuse_unless_requests_enabled()
             payload = {
                 "scope": "group" if group_id is not None else "organization",
@@ -977,7 +984,9 @@ async def _write_policy(
             values=values,
             created_by_user_id=actor.id,
         )
-        organization.policy_revision = revision + 1
+        if not unchanged:
+            revision += 1
+            organization.policy_revision = revision
         await session.flush()
     except DBAPIError as exc:
         await session.rollback()
@@ -996,7 +1005,7 @@ async def _write_policy(
         group_id=str(group_id) if group_id else None,
         classification=judgment.classification,
     )
-    return WriteResult(outcome=APPLIED, judgment=judgment, policy_revision=revision + 1, policy=row)
+    return WriteResult(outcome=APPLIED, judgment=judgment, policy_revision=revision, policy=row)
 
 
 def _settings_of(organization: Organization) -> dict[str, Any]:

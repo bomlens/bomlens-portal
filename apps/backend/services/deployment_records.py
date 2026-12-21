@@ -73,6 +73,7 @@ from models.deployment_record import (
 from models.security_finding_vocab import PRIORITY_MODEL_DEPLOYMENT
 from models.service import Service, ServiceProject
 from services import service_catalog as catalog
+from services.priority_debt import deployment_inputs_changed
 from services.security_check_access import (
     UPLOAD_MIN_ROLE,
     Uploader,
@@ -328,20 +329,28 @@ async def _resolved_scans(
     return out
 
 
-def request_recompute_after_unlink(session: AsyncSession, project_ids: Sequence[uuid.UUID]) -> None:
-    """After a link goes, recompute the projects' priorities once the
+async def request_recompute_after_link_change(
+    session: AsyncSession, project_ids: Sequence[uuid.UUID]
+) -> None:
+    """After a link comes or goes, recompute the projects' priorities once the
     transaction commits, so a ``deployed_production`` raise from that
-    service's records does not stay with no link to explain it. Only under
-    model p2: under p1 a link changes no stored value."""
+    service's records neither stays with no link to explain it nor is missing
+    beside one. The pairs owe the computation from that commit on (unit
+    4-23). Asked for only under model p2: under p1 a link changes no stored
+    value."""
     from services.finding_priority_store import (
         current_priority_model,
         request_recompute_after_commit,
     )
 
-    if not project_ids or current_priority_model() != PRIORITY_MODEL_DEPLOYMENT:
+    if not project_ids:
+        return
+    await session.flush()
+    await session.run_sync(lambda sync: deployment_inputs_changed(sync, project_ids))
+    if current_priority_model() != PRIORITY_MODEL_DEPLOYMENT:
         return
     request_recompute_after_commit(
-        session.sync_session, project_ids=list(project_ids), cause="service_unlink"
+        session.sync_session, project_ids=list(project_ids), cause="service_link"
     )
 
 
@@ -471,6 +480,8 @@ async def report_deployment(
     session.add(record)
     await session.flush()
     await session.refresh(record)
+    if report.environment == DEPLOYMENT_PRODUCTION:
+        await session.run_sync(lambda sync: deployment_inputs_changed(sync, [project.id]))
     await session.commit()
     log.info(
         "deployment_record.reported",

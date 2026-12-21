@@ -49,9 +49,16 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from core.security import create_access_token
-from models import FindingException, GateVerdict, SecurityCheckPolicy, SecurityFinding, User
+from models import (
+    FindingException,
+    GateVerdict,
+    Organization,
+    SecurityCheckPolicy,
+    SecurityFinding,
+    User,
+)
 from services import finding_priority_store as store
-from services import gate_verdict_triggers
+from services import gate_verdict_triggers, priority_debt
 from services.gate_checks import CheckResult, evaluate_checks, top_violations
 from services.gate_verdict_posting import submit_verdict
 from services.gate_verdict_reevaluation import Seams, reevaluate_projects, run_repost_sweep
@@ -131,6 +138,19 @@ def stored_tier(world: World, finding_id: uuid.UUID, tier: str | None) -> None:
         priority_model="p1",
         priority_computed_at=world.s.execute(select(func.now())).scalar(),
     )
+    settled(world.s, finding_id)
+
+
+def settled(session: Session, finding_id: uuid.UUID) -> None:
+    """The finding's pair owes no computation: its tiers may be judged."""
+    project_id, check_type = session.execute(
+        select(SecurityFinding.project_id, SecurityFinding.check_type).where(
+            SecurityFinding.id == finding_id
+        )
+    ).one()
+    debt = priority_debt.read(session, project_id, check_type)
+    priority_debt.settle(session, project_id, check_type, debt)
+    session.commit()
 
 
 def recomputed(project_id: uuid.UUID) -> None:
@@ -598,12 +618,13 @@ async def test_the_safety_net_asks_again_for_a_priority_that_never_came(
     assert asked == []
 
 
-async def test_moved_tiers_post_only_when_the_status_changes(
+async def test_moved_tiers_post_only_when_the_status_or_the_reason_changes(
     world, db_factory, switch, verdicts_on
 ) -> None:
     """Four commits judged on the same findings. A tier that moves under a
-    status that stays posts nothing on any of them, whatever the cause named;
-    one that changes the status posts once per commit."""
+    status that stays posts once per commit when it adds a kind of reason, and
+    nothing when only the count moves, whatever the cause named; one that
+    changes the status posts once per commit."""
     switch(True)
     engine = engine_of(db_factory)
     host = Host()
@@ -614,7 +635,7 @@ async def test_moved_tiers_post_only_when_the_status_changes(
     world.cut_over()
     critical = next(f for key, f in identities.items() if key[0] == world.cve("CVE-2021-44906"))
     others = [f for f in identities.values() if f != critical]
-    assert len(others) >= 2
+    assert len(others) >= 3
     for finding_id in identities.values():
         stored_tier(world, finding_id, "low")
     policy(world, "sca", block_priority="urgent")
@@ -638,8 +659,15 @@ async def test_moved_tiers_post_only_when_the_status_changes(
     first = {v.commit_sha: v for v in heads(project_id)}
     assert {v.target_state for v in first.values()} == {"failure"} and len(first) == 4
 
-    # Blocked by the critical finding before and after.
+    # Blocked by the critical finding before and after, and now by a priority
+    # too, which the posted text does not say.
     stored_tier(world, others[0], "urgent")
+    assert await posts_after("priority_recomputed") == ["failed"] * 4
+    first = {v.commit_sha: v for v in heads(project_id)}
+    for head in first.values():
+        assert "1 at priority urgent or above" in (head.delivery_description or "")
+    # One more by priority: only the count moves.
+    stored_tier(world, others[2], "urgent")
     assert await posts_after("priority_recomputed") == []
     now = {v.commit_sha: v for v in heads(project_id)}
     for sha in shas:
@@ -648,8 +676,8 @@ async def test_moved_tiers_post_only_when_the_status_changes(
         assert now[sha].delivery_state == first[sha].delivery_state == "posted"
         assert now[sha].delivery_posted_at == first[sha].delivery_posted_at
         assert now[sha].window_start == first[sha].created_at
-        assert _sca_record(now[sha])["priority_blocking_count"] == 1
-        assert _sca_record(now[sha])["blocking_count"] == 2
+        assert _sca_record(now[sha])["priority_blocking_count"] == 2
+        assert _sca_record(now[sha])["blocking_count"] == 3
         assert now[sha].delivery_description == first[sha].delivery_description, "as posted"
     # Nothing left to do for a merged trigger or the safety net either.
     assert await posts_after("finding_exceptions_write,priority_recomputed") == []
@@ -663,6 +691,7 @@ async def test_moved_tiers_post_only_when_the_status_changes(
     assert await posts_after("finding_exceptions_write") == ["failed"] * 4
     # Now only the priority blocks; when it drops the commits pass.
     stored_tier(world, others[0], "low")
+    stored_tier(world, others[2], "low")
     assert await posts_after("priority_recomputed") == ["success"] * 4
     stored_tier(world, others[1], "medium")
     assert await posts_after("priority_recomputed") == []
@@ -978,6 +1007,52 @@ async def test_a_delete_while_off_keeps_the_value_it_cannot_show(
         assert body["outcome"] == "applied"
         assert body["policy"] is not None and "block_priority" not in body["policy"]
     assert await _row(client, group_id, pw.org.id) == only(block_priority="high")
+
+
+@pytest.mark.parametrize("mode", ["off", "loosening_only", "all"])
+async def test_a_repeated_delete_while_off_writes_nothing(client, switch, mode) -> None:
+    """The row already is what the delete leaves: no new revision (which would
+    refuse the approvals waiting on the old one), no request, no write."""
+    pw = await _world(client, mode)
+    async with _factory(client)() as session:
+        await put_row(session, pw.org.id, pw.child.id, "sast", block_priority="high")
+
+    async def stored() -> tuple[Any, ...]:
+        async with _factory(client)() as session:
+            row = (
+                await session.execute(
+                    select(SecurityCheckPolicy.id, SecurityCheckPolicy.updated_at).where(
+                        SecurityCheckPolicy.group_id == pw.child.id
+                    )
+                )
+            ).one()
+            revision = await session.scalar(
+                select(Organization.policy_revision).where(Organization.id == pw.org.id)
+            )
+            return (*row, revision)
+
+    switch(False)
+    before = await stored()
+    for _ in range(2):
+        response = await client.delete(_path(pw.child), headers=_bearer(pw.child_admin))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert (body["outcome"], body["policy_revision"]) == ("applied", before[-1])
+        assert body["policy"] is not None
+    assert await stored() == before
+    # A delete that does clear something is a write, once.
+    async with _factory(client)() as session:
+        await set_mode(session, pw.org.id, "off")
+        await session.execute(
+            update(SecurityCheckPolicy)
+            .where(SecurityCheckPolicy.group_id == pw.child.id)
+            .values(enforcement_mode="observe")
+        )
+        await session.commit()
+    start = (await stored())[-1]
+    for _ in range(2):
+        response = await client.delete(_path(pw.child), headers=_bearer(pw.child_admin))
+        assert response.json()["policy_revision"] == start + 1, response.text
 
 
 async def test_a_delete_while_off_removes_a_row_without_a_threshold(client, switch) -> None:

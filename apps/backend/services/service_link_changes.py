@@ -459,13 +459,13 @@ async def apply_service_link_request(
             raise _unappliable("the project is no longer linked to this service")
         # An ORM delete, so the audit listener records it.
         await session.delete(link)
-        from services.deployment_records import request_recompute_after_unlink
-
-        request_recompute_after_unlink(session, [project.id])
     try:
         await session.flush()
     except IntegrityError:
         raise _unappliable("the link no longer fits the service; ask again") from None
+    from services.deployment_records import request_recompute_after_link_change
+
+    await request_recompute_after_link_change(session, [project.id])
     log.info(
         "service.link_change.applied",
         change_request_id=str(request.id),

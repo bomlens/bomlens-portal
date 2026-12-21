@@ -51,6 +51,7 @@ from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -275,6 +276,15 @@ class SecurityCheckJudgmentState(Base):
     sca_verdict_left_since: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Whether the pair's stored priority tiers are up to date (stage 4-23,
+    #: migration 0139, ``services.priority_debt``): the revision of what they
+    #: are computed from, and the revision and model the last computation of
+    #: the whole pair used. Not equal, or NULL: one is owed.
+    priority_inputs_revision: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0")
+    )
+    priority_settled_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    priority_settled_model: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=NOW
     )

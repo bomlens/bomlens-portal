@@ -103,6 +103,7 @@ from models.security_finding_vocab import (
 )
 from services import security_check_files as files
 from services import security_finding_ingest as finding_states
+from services.priority_debt import inputs_changed
 from services.security_check_baseline_source import notify_recorded_self_scan, portal_judges
 from services.security_check_self_scan import SELF_SCAN
 
@@ -816,6 +817,10 @@ def _complete(
             .distinct()
         ).scalars()
         recompute_touched(session, run.project_id, run.check_type, seen, cause="upload_ingest")
+    else:
+        # Unit 4-23: tiers stored before the setting was turned off are not
+        # this upload's (a no-op for a pair that never had any).
+        inputs_changed(session, [(run.project_id, run.check_type)])
     _add_audit(session, run, previous_status=previous)
     session.commit()
     if judged is not None and judged.baseline_source_recorded == SELF_SCAN:

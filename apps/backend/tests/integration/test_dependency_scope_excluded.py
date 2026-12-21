@@ -845,6 +845,8 @@ async def test_a_finding_that_counts_by_priority_is_left_out_and_said(
     monkeypatch.setenv(SETTING, "true")
     monkeypatch.setenv("BLOCK_PRIORITY_ENABLED", "true")
 
+    from tests.integration.test_block_priority import settled
+
     async def low_but_urgent(cv_id: uuid.UUID) -> None:
         # Off while the finding is saved: a save computes the priorities of
         # the whole project, over the ones written here.
@@ -864,6 +866,7 @@ async def test_a_finding_that_counts_by_priority_is_left_out_and_said(
             )
         )
         await session.commit()
+        await session.run_sync(lambda sync: settled(sync, identity.id))
         monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
 
     await low_but_urgent(scanned.excluded_cv)

@@ -110,6 +110,8 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
+from services.finding_priority_store import request_recompute_after_commit
+from services.priority_debt import inputs_changed
 from services.sca_identity_link import (
     BUSY_SQLSTATES,
     PairLock,
@@ -773,6 +775,12 @@ def recompute_pair(
         result=result,
         link_scans_here=link_scans_here,
     )
+    if result.changed or result.relinked_rows or result.deferred_scans:
+        # Unit 4-23: merged and relinked findings read other snapshot rows.
+        inputs_changed(session, [(project_id, check_type)])
+        request_recompute_after_commit(
+            session, project_ids=[project_id], check_types=[check_type], cause="identity_recompute"
+        )
     result.audit_rows_omitted = audit.omitted
     audit_batch.add(
         "update",

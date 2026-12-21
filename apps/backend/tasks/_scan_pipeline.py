@@ -52,6 +52,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from core.config import deployment_priority_enabled
 from core.db import sync_session_scope
 from models import Membership, Project, Scan, User
 from services import scan_outcome
@@ -397,6 +398,21 @@ def replaces_ref_result(session: Session, scan: Scan) -> bool:
     )
 
 
+def _owe_priorities_if_deployed(session: Session, scan: Scan) -> None:
+    """A production deployment record names this scan's release label: from
+    now on the scan is one of those model p2 raises findings by (unit 3-14).
+    Its save computed the priorities before it had succeeded."""
+    from services.deployment_records import deployed_scan_ids
+    from services.finding_priority_store import request_recompute_after_commit
+    from services.priority_debt import deployment_inputs_changed
+
+    session.flush()
+    if scan.id not in deployed_scan_ids(session, scan.project_id):
+        return
+    deployment_inputs_changed(session, [scan.project_id])
+    request_recompute_after_commit(session, project_ids=[scan.project_id], cause="deployed_scan")
+
+
 def mark_succeeded(scan_uuid: uuid.UUID) -> None:
     with sync_session_scope() as session:
         scan = session.get(Scan, scan_uuid)
@@ -439,6 +455,8 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
             winner_scan_id=scan.id,
             release=release_label if isinstance(release_label, str) else None,
         )
+        if release_label and deployment_priority_enabled():
+            _owe_priorities_if_deployed(session, scan)
         session.commit()
         _notify_schedule_completion(session, scan, kind="scan_completed")
     publish_progress(scan_uuid, step="succeeded", percent=100)

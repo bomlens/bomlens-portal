@@ -83,18 +83,52 @@ or moving it towards `urgent`, is a loosening and goes through
 [approval](#approval) like any other.
 
 A threshold that cannot be judged never passes silently. While an open finding
-below `block_severity`, not released by an exception, has no stored priority
-and nothing else blocks:
+below `block_severity`, not released by an exception, has no stored priority,
+or only one from before a change, and nothing else blocks:
 
 - with stored priorities on (`PRIORITY_STORAGE_ENABLED=true`), the gate is
-  `processing` with reason `priority_pending`. Priorities are computed when
-  findings are saved or by the recompute task, and the wait ends then.
+  `processing` with reason `priority_pending`. See
+  [what ends the wait](#priority-wait).
 - with them off, nothing will compute the priority: the gate is `no_run` with
   reason `priority_unavailable` and follows the policy's `missing_run_mode`.
   Turn stored priorities on before setting a threshold.
 
 `priority_unjudged_count` in the [gate result](gate-result-checks.md) says how
-many findings that is. A stored priority is recomputed when its inputs change (EPSS, KEV, the
+many findings that is.
+
+### What ends the wait {#priority-wait}
+
+When something a priority is computed from changes, the change also records
+that the project and gate owe a new computation, unless it computed the new
+priorities itself. Until one of every finding of that gate is done, the
+stored priorities are not used, so a finding whose severity rose is never
+judged by its old tier. A computation is owed after:
+
+- an upload that touched more than 1000 findings, or whose own computation
+  failed;
+- a reachability result, a removed scan, or a KEV listing or an EPSS
+  percentile that can move a tier;
+- a change made while stored priorities were off, once they are on again;
+- the first time stored priorities are on, and after turning deployment
+  records on or off.
+
+The change asks the recompute task for it. If that attempt fails or finds the
+findings locked, another one follows:
+
+- with `GATE_VERDICTS_ENABLED=true` and an open [gate verdict](gate-verdicts-api.md)
+  that waits, the periodic sweep asks again, about every five minutes;
+- with gate verdicts off, or no open verdict for the project, only the next
+  change of the same gate or the daily pass at 03:35 UTC does. An
+  administrator can start that pass by hand
+  ([Turning on prioritisation](../admin-guide/prioritisation.md)).
+
+While the worker is down nothing is computed, so the gate keeps waiting until
+it is back. A CI job does not wait with it: the job stops, without passing,
+after `TRUSTEDOSS_VERDICT_TIMEOUT` seconds (`verdict-timeout-seconds` in the
+GitHub Action, 600 by default; see [Gate mode](../ci-integration/gate-mode.md)).
+The findings of an archived project are not computed again until it is restored.
+
+A stored priority is recomputed when its inputs change (EPSS, KEV, the
 services a project serves), so with a threshold set the
 [gate result](gate-result-checks.md) for the same commit can change between
 two calls. A stored [gate verdict](gate-verdicts-api.md#reevaluation) is judged
@@ -108,7 +142,8 @@ While the setting is off a stored value is kept, never dropped unseen, for the
 policy screen and API clients alike:
 
 - `DELETE` of a row that holds one clears the other fields and keeps the row
-  with that value; the answer returns the row. With the setting on, `DELETE`
+  with that value; the answer returns the row. Repeating it changes nothing
+  and leaves `policy_revision` as it is. With the setting on, `DELETE`
   removes the row, and losing the threshold is a loosening like any other.
 - A change request made meanwhile carries the value in `payload.values` (and
   `payload.previous`), so that approving the request does not clear it.

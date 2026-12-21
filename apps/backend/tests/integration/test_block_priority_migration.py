@@ -95,6 +95,13 @@ FROM g, LATERAL (VALUES
 ) AS v(grp, check_type, sev, mode, missing)
 """
 
+#: A project with a pair state row, as the judgment leaves it.
+_SEED_PAIR = """
+WITH p AS (INSERT INTO projects (group_id, name, slug)
+           SELECT id, 'P', 'p' FROM groups RETURNING id)
+INSERT INTO security_check_judgment_states (project_id, check_type) SELECT id, 'sca' FROM p
+"""
+
 _COLUMNS = (
     "id, organization_id, group_id, check_type, block_severity, enforcement_mode, "
     "missing_run_mode, created_by_user_id, created_at, updated_at"
@@ -106,6 +113,7 @@ def upgraded(at_0138: tuple[sa.Engine, Upgrade]) -> tuple[sa.Engine, list[tuple[
     engine, upgrade = at_0138
     with engine.begin() as conn:
         conn.execute(sa.text(_SEED))
+        conn.execute(sa.text(_SEED_PAIR))
         before = [
             tuple(r)
             for r in conn.execute(
@@ -132,6 +140,27 @@ def test_existing_rows_keep_every_value_and_read_null(
         new = conn.execute(sa.text("SELECT block_priority FROM security_check_policies")).all()
     assert after == before
     assert {r[0] for r in new} == {None}
+
+
+def test_an_existing_pair_owes_a_priority_computation(
+    upgraded: tuple[sa.Engine, list[tuple[object, ...]]],
+) -> None:
+    """Rows from before the revision, and one an old release still inserts."""
+    engine, _ = upgraded
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO security_check_judgment_states (project_id, check_type) "
+                "SELECT id, 'sast' FROM projects"
+            )
+        )
+        rows = conn.execute(
+            sa.text(
+                "SELECT check_type, priority_inputs_revision, priority_settled_revision, "
+                "priority_settled_model FROM security_check_judgment_states ORDER BY 1"
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [("sast", 0, None, None), ("sca", 0, None, None)]
 
 
 def test_the_check_is_validated_and_lists_the_vocabulary(
