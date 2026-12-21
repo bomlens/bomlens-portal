@@ -364,3 +364,29 @@ async def test_queued_scan_fixture_is_seeded_for_dev_but_not_for_demo(
         # APP_ENV=dev, fixture present, exactly one row.
         monkeypatch.setenv("APP_ENV", "dev")
         await seed_demo._seed()
+
+
+async def test_every_demo_project_scan_records_its_commit(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Unit 4-22a: a seeded project's current scan records a commit, so a
+    gate verdict for that commit and its re-evaluation find the same scan
+    without the scan being pinned by hand."""
+    from models import Project, Scan
+    from scripts import seed_demo
+    from services.gate_checks import newest_scan_of_commit
+
+    await seed_demo._seed(demo_only=True)
+    async with db_factory() as session:
+        rows = (
+            await session.execute(
+                select(Project.slug, Project.id, Scan.id, Scan.scanned_sha, Scan.sha_source)
+                .join(Scan, Scan.id == Project.latest_scan_id)
+                .where(Project.name.in_(_DEMO_PROJECT_NAMES))
+            )
+        ).all()
+        assert {r[0] for r in rows}, "the demo projects have a current scan"
+        for slug, project_id, scan_id, sha, source in rows:
+            assert sha == seed_demo.demo_commit_sha(slug), slug
+            assert source == "default_branch"
+            assert await newest_scan_of_commit(session, project_id, sha) == scan_id
