@@ -4,12 +4,11 @@
 
 * ``exception_requested``: an exception waits for a decision. It goes to
   the Team Admin the requester named to decide it, or, when none was named,
-  to every Team Admin of the group (the people who can decide it: an active
-  person, not a service account, whose own membership of the group is Team
-  Admin, as ``finding_exception_service._can_decide`` reads it). Never to
-  the requester.
+  to every active person whose role at the group is Team Admin, inherited
+  from a group above it included (:func:`deciders`). Never to the requester.
+  A request nobody is told of is logged.
 * ``exception_decided``: the requester is told the exception was approved
-  or rejected.
+  or rejected, while they are active and can still read the group.
 
 Both are sent only while ``SECURITY_FINDING_STATES_ENABLED`` (exceptions
 exist) and ``GATE_VERDICTS_ENABLED`` (a merge waits on the decision) are on
@@ -17,7 +16,7 @@ exist) and ``GATE_VERDICTS_ENABLED`` (a merge waits on the decision) are on
 channel is on. They are written after the request or the decision committed,
 in a session of their own on the caller's engine: a failure is logged and
 never undoes the request or the decision, and the caller's session and the
-rows it returns are not touched.
+rows it returns are not changed (its read transaction is ended).
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import gate_verdicts_enabled, security_finding_states_enabled
-from models import FindingException, Membership, NotificationPreferences, Project, User
+from models import FindingException, NotificationPreferences, Project, User
 from models.auth import Group
 from models.security_check import SecurityFinding
 
@@ -46,8 +45,6 @@ MESSAGE_KEYS = {
     "approved": "exception_approved",
     "rejected": "exception_rejected",
 }
-#: The membership role that decides an exception.
-DECIDER_ROLE = "group_admin"
 
 
 def exception_notifications_enabled() -> bool:
@@ -113,20 +110,36 @@ async def deciders(
     session: AsyncSession, group_id: uuid.UUID, named: uuid.UUID | None
 ) -> list[uuid.UUID]:
     """Who is told a request waits: the named decider when there is one,
-    else the group's Team Admins; active people only, sorted."""
-    statement = (
-        select(User.id)
-        .join(Membership, Membership.user_id == User.id)
-        .where(
-            Membership.team_id == group_id,
-            Membership.role == DECIDER_ROLE,
-            User.is_active.is_(True),
-            User.is_service_account.is_(False),
-        )
-    )
+    else everybody whose role at the group is Team Admin, inherited roles
+    included. The same rule decides who may decide
+    (``approval_core.decider_role``) and who the other alerts tell
+    (``security_check_alerts``): the nearest membership counts, so a lower
+    role in the group itself overrides a parent's. Active people only,
+    sorted."""
+    from services.security_check_alerts import _admins
+
+    admins = set(await _admins(session, group_id))
     if named is not None:
-        statement = statement.where(User.id == named)
-    return sorted(set((await session.execute(statement)).scalars()), key=str)
+        admins &= {named}
+    return sorted(admins, key=str)
+
+
+async def _can_read(session: AsyncSession, user_id: uuid.UUID, group_id: uuid.UUID) -> bool:
+    """Whether the person is active and still has a role at the group, as
+    the routes read it now (inherited, or a super admin's reach)."""
+    from core.security import CurrentUser
+    from services.security_check_access import effective_project_role
+
+    user = await session.get(User, user_id)
+    if user is None or not user.is_active:
+        return False
+    actor = CurrentUser(
+        id=user.id,
+        email=user.email,
+        role="super_admin" if user.is_superuser else "viewer",
+        is_superuser=user.is_superuser,
+    )
+    return await effective_project_role(session, actor, group_id) is not None
 
 
 async def _in_app(session: AsyncSession, user_id: uuid.UUID) -> bool:
@@ -186,8 +199,20 @@ async def _send(bind: Any, exception_id: uuid.UUID, outcome: str) -> int:
         if outcome == "requested":
             recipients = await deciders(own, subject.group_id, subject.named_decider_id)
             recipients = [r for r in recipients if r != subject.requester_id]
+            if not recipients:
+                # The request waits and nobody hears of it.
+                log.warning(
+                    "finding_exception.no_decider_to_notify",
+                    exception_id=str(exception_id),
+                    group_id=str(subject.group_id),
+                    named=subject.named_decider_id is not None,
+                )
+        elif subject.requester_id is not None and await _can_read(
+            own, subject.requester_id, subject.group_id
+        ):
+            recipients = [subject.requester_id]
         else:
-            recipients = [subject.requester_id] if subject.requester_id else []
+            recipients = []
         fields = _fields(subject, outcome)
         for user_id in recipients:
             if not await _in_app(own, user_id):
@@ -206,6 +231,11 @@ async def notify(session: AsyncSession, exception_id: uuid.UUID, outcome: str) -
     if not exception_notifications_enabled():
         return 0
     try:
+        # The caller re-read its rows after its commit, which holds a pooled
+        # connection: give it back before _send takes one, so requests that
+        # notify at once cannot wait on each other for the pool. The sessions
+        # of the API keep their loaded rows (expire_on_commit=False).
+        await session.commit()
         return await _send(session.bind, exception_id, outcome)
     except Exception as exc:  # noqa: BLE001 - the request or decision is committed
         log.warning(
@@ -216,7 +246,6 @@ async def notify(session: AsyncSession, exception_id: uuid.UUID, outcome: str) -
 
 __all__ = [
     "DECIDED_KIND",
-    "DECIDER_ROLE",
     "MESSAGE_KEYS",
     "REQUESTED_KIND",
     "deciders",
