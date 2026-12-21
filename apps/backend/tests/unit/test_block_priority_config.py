@@ -812,3 +812,20 @@ def test_moved_by_priority_only(before: Any, after: Any, expected: bool) -> None
 
     assert moved_by_priority_only([_record(**before)], [_record(**after)]) is expected
     assert moved_by_priority_only([_record(**before)], []) is False
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        {"priority_unjudged_count": 1},
+        {"priority_blocking_count": 1},
+        {"threshold": "urgent"},
+    ],
+)
+def test_the_stored_priority_fields_are_details_of_a_verdict(moved: dict[str, Any]) -> None:
+    """A re-evaluation where only one of them differs stores a new verdict,
+    so the page does not keep an old number."""
+    from services.gate_verdict_posting import _details_of
+
+    assert _details_of([_record()]) == _details_of([_record()])
+    assert _details_of([_record(**moved)]) != _details_of([_record()])

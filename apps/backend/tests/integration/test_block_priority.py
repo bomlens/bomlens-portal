@@ -666,8 +666,9 @@ async def test_moved_tiers_post_only_when_the_status_changes(
     assert await posts_after("priority_recomputed") == ["success"] * 4
     stored_tier(world, others[1], "medium")
     assert await posts_after("priority_recomputed") == []
-    # Another exception for the same finding changes no count, but the verdict
-    # names the exceptions it rests on: a new one is written.
+    # Another exception for the same finding changes no count and no text, so
+    # nothing is posted, but the verdict names the exceptions it rests on: a
+    # new one is written.
     world.s.execute(
         update(FindingException)
         .where(FindingException.id == first_exception)
@@ -676,7 +677,7 @@ async def test_moved_tiers_post_only_when_the_status_changes(
     world.s.commit()
     replaced = requested_exception(world, critical)
     approve(world, replaced, critical)
-    assert await posts_after("finding_exceptions_write") == ["success"] * 4
+    assert await posts_after("finding_exceptions_write") == []
     latest = {v.commit_sha: v for v in heads(project_id)}
     assert {tuple(v.exception_ids) for v in latest.values()} == {(replaced,)}
 
