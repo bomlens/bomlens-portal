@@ -153,6 +153,18 @@ describe("static demo adapter: lists", () => {
     });
     expect(other.data.items).toEqual([]);
     expect(reportMissing).not.toHaveBeenCalled();
+    // No file is asked for: a missing one is a 404 in the browser console.
+    const asked = fetched.mock.calls.map((call) => String(call[0]));
+    const own = await requestKeyHash(
+      canonicalRequestKey(
+        "GET",
+        `${url}?limit=50&security_finding_id=${finding}&status=requested`,
+      ),
+    );
+    expect(asked.some((u) => u.includes(own))).toBe(false);
+    // The full list is what it reads.
+    const full = await requestKeyHash(canonicalRequestKey("GET", fullListRequest(url)));
+    expect(asked.some((u) => u.includes(full))).toBe(true);
   });
 
   it("prefers the stored answer for a query the capture asked the server", async () => {

@@ -257,3 +257,19 @@ export const groupExceptions: ListHandler = {
   name: "group-exceptions",
   answer: (full, query) => exceptions(full, query, false),
 };
+
+const PROJECT_EXCEPTIONS_PATH = /^\/v1\/projects\/[^/]+\/finding-exceptions$/;
+
+/**
+ * The project's exceptions of one finding (`security_finding_id`), as the
+ * finding drawer reads them. The id is the drawer's own, so no capture holds
+ * a file for that query: asking for it would only put a 404 in the browser
+ * console before the list engine answers from the full list.
+ */
+export function asksOneFindingsExceptions(pathAndQuery: string): boolean {
+  const [path, query = ""] = pathAndQuery.split("?");
+  return (
+    PROJECT_EXCEPTIONS_PATH.test(path) &&
+    new URLSearchParams(query).has("security_finding_id")
+  );
+}
