@@ -461,6 +461,19 @@ REFUSED_BACKUPS = {
         ),
         "symlink that points outside",
     ),
+    "entry-below-a-symlink": (
+        # Each link resolves inside the workspace by its name alone, but l is
+        # written through d (which is the workspace itself), two levels up.
+        lambda b: _write_workspace(
+            b,
+            [
+                _member("workspace/a/b/c", tarfile.DIRTYPE),
+                _member("workspace/a/b/c/d", tarfile.SYMTYPE, "../../.."),
+                _member("workspace/a/b/c/d/l", tarfile.SYMTYPE, "../../x"),
+            ],
+        ),
+        "below a symlink",
+    ),
     "missing-checksum-entry": (_drop_workspace_checksum, "no checksum recorded"),
     "recorded-archive-missing": (_remove_workspace_archive, "records workspace.tar.gz"),
     "has-workspace-archive-missing": (

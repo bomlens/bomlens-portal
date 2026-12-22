@@ -152,7 +152,8 @@ if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
   # root, so every entry has to stay inside that directory: no absolute or
   # `..` names, no hard links, and no symlink that points outside it. A
   # symlink to somewhere else inside the tree is kept; source trees have them
-  # (node_modules/.bin, for one). Read by entry type with tarfile, since the
+  # (node_modules/.bin, for one), but nothing may sit below an archived
+  # symlink. Read by entry type with tarfile, since the
   # `tar -tv` listing differs between tar implementations.
   python3 - "$BACKUP_DIR/workspace.tar.gz" <<'PYTHON' || exit 1
 import posixpath, sys, tarfile
@@ -165,8 +166,19 @@ try:
         members = tf.getmembers()
 except (OSError, EOFError, tarfile.TarError) as exc:
     refuse(f"is damaged: {exc}")
+def components(member):
+    return [p for p in member.name.split("/") if p not in ("", ".")]
+
+# A member below an archived symlink would be written through that link, so
+# its real location is not the one its name says. tar may or may not defer
+# symlinks until the end; extraction runs as root, so nothing relies on it.
+symlinks = {"/".join(components(m)) for m in members if m.issym()}
 tops = set()
 for m in members:
+    below = components(m)
+    for depth in range(1, len(below)):
+        if "/".join(below[:depth]) in symlinks:
+            refuse(f"holds an entry below a symlink in the archive: {m.name}")
     name = m.name
     if name.startswith("/") or ".." in name.split("/"):
         refuse(f"holds an entry outside the workspace: {name}")
