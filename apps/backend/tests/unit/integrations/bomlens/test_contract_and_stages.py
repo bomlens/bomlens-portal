@@ -273,6 +273,21 @@ def test_step_stage_names_every_step_bomlens_can_record() -> None:
     assert sorted(UPSTREAM_STEP_IDS - set(stages.STEP_STAGE)) == []
 
 
+#: The BomLens release UPSTREAM_STEP_IDS was copied from.
+UPSTREAM_STEP_IDS_VERSION = "1.16.0"
+
+
+def test_the_step_list_was_copied_from_the_pinned_release() -> None:
+    """Moving the pin without copying the new step list fails here, not silently."""
+    requirements = Path(__file__).resolve().parents[4] / "requirements.txt"
+    pins = [
+        line.split("==", 1)[1].strip()
+        for line in requirements.read_text().splitlines()
+        if line.startswith("bomlens-runner==")
+    ]
+    assert pins == [UPSTREAM_STEP_IDS_VERSION]
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_every_step_and_reason_bomlens_wrote_is_one_this_reader_knows(case: str) -> None:
     """Values seen in real output, so a renamed step in a new image shows up here
