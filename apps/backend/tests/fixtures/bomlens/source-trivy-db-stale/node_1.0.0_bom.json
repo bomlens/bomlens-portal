@@ -21,8 +21,8 @@
       "subjects": [
         "pkg:npm/baseline-e2e-fixture@1.0.0"
       ],
-      "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, December 19, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-e2e-fixture' with version '1.0.0'.",
-      "timestamp": "2026-12-19T05:53:08Z"
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Tuesday, December 22, 2026 with cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-e2e-fixture' with version '1.0.0'.",
+      "timestamp": "2026-12-22T02:22:01Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -87,7 +87,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.15.16"
+        "name": "BomLens 1.16.0"
       }
     ],
     "component": {
@@ -135,7 +135,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-19T05:53:08Z",
+    "timestamp": "2026-12-22T02:22:01Z",
     "tools": {
       "components": [
         {
@@ -156,12 +156,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.15.16"
+          "version": "1.16.0"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:0c41dfb4-5aaf-4625-ae57-551c1cf1ad3b",
+  "serialNumber": "urn:uuid:a47c8470-07a3-4308-b4f8-4deec14c3545",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

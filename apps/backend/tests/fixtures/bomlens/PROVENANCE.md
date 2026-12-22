@@ -110,20 +110,29 @@ section.
 <!-- recapture:begin images -->
 | | |
 |---|---|
-| Image | `ghcr.io/sktelecom/bomlens:1.15.16` |
-| Digest | `sha256:f92ee1c753d0b12e1d3c1cfe0d086706a460732a3f687537b0cc53af3b68464d` (index; the linux/arm64 manifest ran) |
-| Deep-license image | `ghcr.io/sktelecom/bomlens-deep-license:1.15.16` |
-| Deep-license digest | `sha256:4fa78a5cd47b1c58d6baf05a9a868417d78c3abb53a3855c8160e192ab5b153f` (index; the linux/arm64 manifest ran) |
-| Source commit | image label `org.opencontainers.image.revision=67f7f904` (engine contract `1.4.0`) |
+| Image | `ghcr.io/sktelecom/bomlens:1.16.0` |
+| Digest | `sha256:4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a` (index; the linux/arm64 manifest ran) |
+| Deep-license image | `ghcr.io/sktelecom/bomlens-deep-license:1.16.0` |
+| Deep-license digest | `sha256:58029eb99c6c63b41cd3e975b64fcc8794e416477f7c76f7e9da74ef4880017a` (index; the linux/arm64 manifest ran) |
+| Source commit | image label `org.opencontainers.image.revision=8886cbe6` (engine contract `1.4.0`) |
 | Trivy in the image | 0.75.0 |
-| Trivy database | schema 2, `UpdatedAt` 2026-12-18T19:11:35.278705Z, `trivy.db` sha256 `f229158e874a4ebf300a47046610aebfd1756b2646abd7ea86e3b5780329a9d4` |
+| Trivy database | schema 2, `UpdatedAt` 2026-12-21T19:11:35.278705Z, `trivy.db` sha256 `f229158e874a4ebf300a47046610aebfd1756b2646abd7ea86e3b5780329a9d4`, its dates moved 3 days forward for the capture |
 <!-- recapture:end images -->
 
 <!-- recapture:begin captured -->
-Used for `image-os-licenses`, `source-trivy-db`, `source-trivy-db-stale`,
-`image-registry-alpine`, `source-deep-license-trivy-db` and `source-go-vulndb`,
-captured on 2026-12-19 with `bomlens-runner` 1.15.16 by
-`scripts/bomlens/recapture-fixtures.py`.
+Used for `source-trivy-db`, `source-trivy-db-stale`, `image-registry-alpine`,
+`source-deep-license-trivy-db` and `source-go-vulndb`, captured on 2026-12-22
+with `bomlens-runner` 1.16.0 by `scripts/bomlens/recapture-fixtures.py`.
+
+`image-os-licenses` is still the capture of the `1.15.16` release (engine image
+`sha256:f92ee1c7...`, captured 2026-12-19). Its 1.16.0 capture failed: syft
+could not read `gcr.io` because the corporate proxy re-signs that host with an
+intermediate CA that the CA bundle of the capturing machine did not hold (x509
+unknown authority), so the engine wrote no `image_1.0.0_security_trivy.json`.
+Recapture it, and drop this paragraph, when the bundle passed as `--extra-ca`
+holds that CA. The script writes only when every case ran, so the other cases
+were copied from its `--check` output (`captured/`, unchanged) and this file
+was updated with the script's own functions.
 <!-- recapture:end captured -->
 
 The source cases ran through the `bomlens-runner` package
@@ -139,8 +148,10 @@ used a copy of the same database whose `metadata.json` dates are twelve days
 earlier than the fresh copy's.
 
 <!-- recapture:begin replaces -->
-They replace captures of the same cases from the `1.15.7` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (49 places), `image-registry-alpine` (785 places), `source-trivy-db` (46 places), `source-trivy-db-stale` (47 places), `source-deep-license-trivy-db` (50 places), `source-go-vulndb` (697 places).
+They replace captures of the same cases from the `1.15.16` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-registry-alpine` (5 places), `source-trivy-db` (8 places), `source-trivy-db-stale` (8 places), `source-deep-license-trivy-db` (10 places), `source-go-vulndb` (13 places).
 <!-- recapture:end replaces -->
+
+Before that they replaced captures of the same cases from the `1.15.7` release. Outside the run times, serial numbers, report IDs, database dates and output digests, these cases differ: `image-os-licenses` (49 places), `image-registry-alpine` (785 places), `source-trivy-db` (46 places), `source-trivy-db-stale` (47 places), `source-deep-license-trivy-db` (50 places), `source-go-vulndb` (697 places).
 
 Before that they replaced captures of the same cases from the `1.15.3` release (2026-11-23,
 same database). The steps, statuses, reasons and details are the same, and so are

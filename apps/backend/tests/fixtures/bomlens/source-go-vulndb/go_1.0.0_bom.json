@@ -21,8 +21,8 @@
       "subjects": [
         "library:baseline-go-vuln:"
       ],
-      "text": "This Software Bill-of-Materials (SBOM) document was created on Saturday, December 19, 2026. The xBOM tools used are: go, pnpm, and cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-go-vuln'. The package type in this SBOM is golang with a single purl namespace 'golang.org/x' described under components. The components were identified from the source files: go.mod.",
-      "timestamp": "2026-12-19T05:54:35Z"
+      "text": "This Software Bill-of-Materials (SBOM) document was created on Tuesday, December 22, 2026. The xBOM tools used are: go, pnpm, and cdxgen. The data was captured during the build lifecycle phase. The document describes an application named 'baseline-go-vuln'. The package type in this SBOM is golang with a single purl namespace 'golang.org/x' described under components. The components were identified from the source files: go.mod.",
+      "timestamp": "2026-12-22T02:35:33Z"
     }
   ],
   "bomFormat": "CycloneDX",
@@ -249,7 +249,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.15.16"
+        "name": "BomLens 1.16.0"
       }
     ],
     "component": {
@@ -317,7 +317,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-19T05:54:35Z",
+    "timestamp": "2026-12-22T02:35:33Z",
     "tools": {
       "components": [
         {
@@ -348,12 +348,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.15.16"
+          "version": "1.16.0"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:ef5a227f-e11b-4afb-8e81-7136fd0bf4d6",
+  "serialNumber": "urn:uuid:6103831f-4729-447e-9e7e-5f3b9cc4c6f0",
   "services": [],
   "specVersion": "1.6",
   "version": 1,

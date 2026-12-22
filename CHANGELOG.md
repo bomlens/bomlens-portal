@@ -57,12 +57,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
-- The BomLens scan engine is updated from 1.15.7 to 1.15.16. Results can
+- The BomLens scan engine is updated from 1.15.7 to 1.16.0. Results can
   differ from earlier scans of the same target: the engine lists Go modules
   for one target platform, leaves some Maven, Android and Ruby build-only
-  packages out, and adds OS package vulnerabilities on Oracle Linux,
-  AlmaLinux and Amazon Linux. See the
-  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.15.16/CHANGELOG.md).
+  packages out, adds OS package vulnerabilities on Oracle Linux, AlmaLinux and
+  Amazon Linux, names open source copied into a C/C++ source tree after its
+  project with an upstream repository purl (`pkg:github/madler/zlib@v1.2.13`
+  instead of `pkg:generic` and the folder name). Triage decisions recorded
+  on the old C/C++ purls do not carry over to the new ones. See the
+  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.16.0/CHANGELOG.md).
 - The scanned image, binary or firmware, which the engine now lists among the
   components of its SBOM, is not counted as a dependency.
 - The engine now names the Go standard library `pkg:github/golang/go@go<version>`.

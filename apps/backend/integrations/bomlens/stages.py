@@ -129,6 +129,16 @@ STEP_STAGE: Final[dict[str, str | None]] = {
     "verify-weights": None,
     "enrich-aibom": None,
     "sign": "sign",
+    # Contract 1.4.0 as of BomLens v1.16.0: five steps that add or link
+    # components. BomLens Portal reports none as a stage of its own; the
+    # declared-links and delivered-files steps run for root filesystem,
+    # firmware and image scans, java-fingerprint only with a database BomLens
+    # Portal does not set, and the two vendored steps for C/C++ source trees.
+    "declared-links": None,
+    "delivered-files": None,
+    "java-fingerprint": None,
+    "vendored-subprojects": None,
+    "vendored-upstream": None,
 }
 
 #: Where each step's time is accounted in ``stage_timings``. SBOM generation
