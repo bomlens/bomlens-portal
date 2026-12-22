@@ -61,6 +61,22 @@ def test_the_migration_checks_are_the_model_checks() -> None:
         assert _normalized(m.CHECKS[name]) == _normalized(condition), name
 
 
+def test_the_episode_column_check_is_the_models() -> None:
+    from models.security_finding_episode import EPISODE_CHECKS_0142, SecurityFindingEpisode
+
+    m = _migration()
+    assert m.EPISODE_CHECKS == EPISODE_CHECKS_0142
+    assert SecurityFindingEpisode.__table__.c.due_on_at_close.nullable
+
+
+def test_the_migration_grants_no_delete_or_update() -> None:
+    """A row leaves only with its episode (the cascade)."""
+    text = MIGRATION.read_text()
+    start = text.index("GRANT ", text.index("def _grant"))
+    grant = text[start : text.index("ON security_finding_deadline_outcomes", start)]
+    assert " ".join(grant.split()) == "GRANT SELECT, INSERT"
+
+
 def test_only_the_episode_has_a_foreign_key() -> None:
     keys = {
         c.name: [fk.target_fullname for fk in c.foreign_keys]
@@ -139,6 +155,7 @@ def _close(
     chain: fd.Chain = fd.Chain(),
     due: date | None = DUE,
     paused: bool = False,
+    paused_on: date | None = None,
     context: str | None = "general",
 ) -> fd.Decision | None:
     return fd.decide(
@@ -147,6 +164,7 @@ def _close(
         chain=chain,
         due_on=due,
         paused=paused,
+        paused_on=paused_on,
         today=TODAY,
         close_kind=kind,
         resolution_context=context,
@@ -162,9 +180,16 @@ def _open(
     chain: fd.Chain = fd.Chain(),
     due: date | None = DUE,
     paused: bool = False,
+    paused_on: date | None = None,
 ) -> fd.Decision | None:
     return fd.decide(
-        open_cause=cause, opened_at=opened, chain=chain, due_on=due, paused=paused, today=today
+        open_cause=cause,
+        opened_at=opened,
+        chain=chain,
+        due_on=due,
+        paused=paused,
+        paused_on=paused_on,
+        today=today,
     )
 
 
@@ -193,16 +218,50 @@ def test_the_contexts_left_out_of_time_to_remediate_write_nothing(context: str) 
 
 
 def test_a_close_while_paused_is_paused_and_an_open_paused_one_is_not_judged() -> None:
-    assert _close(paused=True, due=None) == ("paused", None, False)
+    started = DUE - timedelta(days=3)
+    assert _close(paused=True, paused_on=started, due=None) == ("paused", None, False)
     assert _close("closed_by_person", paused=True, due=None) == ("paused", None, False)
-    assert _open(paused=True, due=None) is None
+    assert _open(paused=True, paused_on=started, due=None) is None
+    # A pause that started on the last day still came in time.
+    late = _at(DUE + timedelta(days=4))
+    assert _close(paused=True, paused_on=DUE, resolved=late) == ("paused", None, False)
+
+
+def test_a_pause_that_starts_after_the_deadline_does_not_take_it_back() -> None:
+    """Review M1, M1/L1: the deadline in force when it passed decides."""
+    after = DUE + timedelta(days=1)
+    late = _at(DUE + timedelta(days=4))
+    # The refresh did not see the pause yet: it starts today, after the due.
+    assert _close(paused=True, paused_on=None, resolved=late) == ("missed", DUE, False)
+    assert _open(paused=True, paused_on=None) == ("missed", DUE, False)
+    # Recorded, but after the deadline; the chain keeps the deadline that
+    # the finding no longer shows.
+    chain = fd.Chain(root=False, due_on=DUE)
+    assert _close(
+        paused=True,
+        paused_on=after,
+        due=None,
+        chain=chain,
+        cause="reversed_by_person",
+        resolved=late,
+    ) == ("missed", DUE, False)
+    assert _open(paused=True, paused_on=after, due=None, chain=chain) == ("missed", DUE, False)
 
 
 def test_no_deadline_no_row() -> None:
     assert _close(due=None) is None
     assert _open(due=None) is None
-    # Not even with a chain's deadline: the finding has none now.
-    assert _open(due=None, chain=fd.Chain(root=False, due_on=DUE)) is None
+
+
+def test_a_chain_deadline_judges_whatever_the_finding_shows_now() -> None:
+    """Review L2: a chain with a deadline is judged on it even when the
+    finding has none now (a severity without a window, a secondary row)."""
+    chain = fd.Chain(root=False, due_on=DUE)
+    assert _open(due=None, chain=chain, cause="reversed_by_config") == ("missed", DUE, False)
+    assert _open(due=None, chain=chain, today=DUE) is None
+    assert _close(
+        "fixed_by_scan", due=None, chain=chain, cause="reversed_by_config", resolved=_at(DUE)
+    ) == ("met", DUE, False)
 
 
 def test_an_open_episode_is_missed_the_day_after_the_last_day() -> None:
@@ -269,6 +328,9 @@ def test_a_close_in_an_archived_project_is_not_judged(monkeypatch: pytest.Monkey
                 def all(self) -> list[object]:
                     return []
 
+                def scalars(self) -> list[object]:
+                    return []
+
             return Result()
 
     monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
@@ -279,17 +341,18 @@ def test_a_close_in_an_archived_project_is_not_judged(monkeypatch: pytest.Monkey
         check_type="sast",
         severity="high",
         due_on=date(2026, 12, 10),
-        paused=False,
+        paused_on=None,
         archived=True,
     )
     archived = Recording()
     fd.record_close_outcomes(archived, [closed], {closed.finding_id: state})  # type: ignore[arg-type]
-    assert archived.statements == ["SELECT"]
+    # The day, the pauses; no INSERT.
+    assert archived.statements == ["SELECT", "SELECT"]
     live = Recording()
     fd.record_close_outcomes(  # type: ignore[arg-type]
         live, [closed], {closed.finding_id: state._replace(archived=False)}
     )
-    assert live.statements == ["SELECT", "INSERT"]
+    assert live.statements == ["SELECT", "SELECT", "INSERT"]
 
 
 class _Rows:
@@ -312,7 +375,8 @@ class _Rows:
                     "episode_no",
                     "open_cause",
                     "measured_from",
-                    "reversed_at",
+                    "close_kind",
+                    "due_on_at_close",
                     "outcome",
                     "due_on",
                 )
@@ -333,12 +397,29 @@ class _Tuple(tuple):  # type: ignore[type-arg]
 def test_a_chain_links_reversals_with_the_same_start_and_keeps_the_first_deadline() -> None:
     finding = uuid.uuid4()
     start = datetime(2026, 11, 1, tzinfo=UTC)
-    back = datetime(2026, 12, 2, tzinfo=UTC)
     session = _Rows(
         [
-            (finding, 1, "first_detected", start, back, "met", date(2026, 12, 1)),
-            (finding, 2, "reversed_by_person", start, back, "met", date(2026, 12, 20)),
-            (finding, 3, "reversed_by_person", start, None, None, None),
+            (
+                finding,
+                1,
+                "first_detected",
+                start,
+                "fixed_by_person",
+                None,
+                "met",
+                date(2026, 12, 1),
+            ),
+            (
+                finding,
+                2,
+                "reversed_by_person",
+                start,
+                "fixed_by_person",
+                None,
+                "met",
+                date(2026, 12, 20),
+            ),
+            (finding, 3, "reversed_by_person", start, None, None, None, None),
         ]
     )
     episode = uuid.uuid4()
@@ -346,23 +427,58 @@ def test_a_chain_links_reversals_with_the_same_start_and_keeps_the_first_deadlin
     assert chains[episode] == fd.Chain(root=False, closed=False, due_on=date(2026, 12, 1))
 
 
-def test_a_chain_stops_where_no_reversal_links_the_episodes() -> None:
+def test_a_person_reopening_a_scan_fix_continues_its_chain() -> None:
+    """Review L3: the scan's fix is not reversed (no ``reversed_at``), but
+    the person's reopening carried its start on."""
+    finding = uuid.uuid4()
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    session = _Rows([(finding, 1, "first_detected", start, "fixed_by_scan", None, "met", DUE)])
+    episode = uuid.uuid4()
+    found = fd._chains(session, [(episode, finding, 2, "reversed_by_person", start)])  # type: ignore[arg-type]
+    assert found[episode] == fd.Chain(root=False, closed=False, due_on=DUE)
+
+
+def test_a_switch_close_gives_its_chain_the_deadline_in_force_at_the_close() -> None:
+    """Review H3: no row for the switch's close, its kept deadline instead."""
+    finding = uuid.uuid4()
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    session = _Rows([(finding, 1, "first_detected", start, "closed_by_config", DUE, None, None)])
+    episode = uuid.uuid4()
+    found = fd._chains(session, [(episode, finding, 2, "reversed_by_config", start)])  # type: ignore[arg-type]
+    assert found[episode] == fd.Chain(root=False, closed=False, due_on=DUE)
+    # An earlier written deadline comes first.
+    earlier = date(2026, 11, 20)
+    session = _Rows(
+        [
+            (finding, 1, "first_detected", start, "fixed_by_person", None, "met", earlier),
+            (finding, 2, "reversed_by_person", start, "closed_by_config", DUE, None, None),
+        ]
+    )
+    found = fd._chains(session, [(episode, finding, 3, "reversed_by_config", start)])  # type: ignore[arg-type]
+    assert found[episode].due_on == earlier
+
+
+def test_a_chain_stops_where_no_reopening_continues_the_episodes() -> None:
     finding = uuid.uuid4()
     start = datetime(2026, 11, 1, tzinfo=UTC)
     back = datetime(2026, 12, 2, tzinfo=UTC)
     episode = uuid.uuid4()
-    # The earlier episode was not reversed (a close the record did not see).
-    not_reversed = _Rows([(finding, 1, "seeded", None, None, "missed", date(2026, 12, 1))])
-    found = fd._chains(not_reversed, [(episode, finding, 2, "reversed_by_person", None)])  # type: ignore[arg-type]
+    # A close the record did not see, even from the same (unknown) start.
+    unseen = _Rows([(finding, 1, "seeded", None, "closed_unrecorded", None, "missed", DUE)])
+    found = fd._chains(unseen, [(episode, finding, 2, "reversed_by_person", None)])  # type: ignore[arg-type]
     assert found[episode] == fd.Chain()
-    # Reversed, but another start: not the same remediation.
-    other_start = _Rows([(finding, 1, "first_detected", start, back, "missed", date(2026, 12, 1))])
-    found = fd._chains(other_start, [(episode, finding, 2, "reversed_by_person", back)])  # type: ignore[arg-type]
+    # Still open (no close to continue).
+    still_open = _Rows([(finding, 1, "first_detected", start, None, None, "missed", DUE)])
+    found = fd._chains(still_open, [(episode, finding, 2, "reversed_by_person", start)])  # type: ignore[arg-type]
+    assert found[episode] == fd.Chain()
+    # Another start: not the same remediation.
+    other = _Rows([(finding, 1, "first_detected", start, "closed_by_person", None, "missed", DUE)])
+    found = fd._chains(other, [(episode, finding, 2, "reversed_by_person", back)])  # type: ignore[arg-type]
     assert found[episode] == fd.Chain()
     # The same with the link intact: the earlier miss closes the chain.
-    linked = _Rows([(finding, 1, "first_detected", start, back, "missed", date(2026, 12, 1))])
+    linked = _Rows([(finding, 1, "first_detected", start, "closed_by_person", None, "missed", DUE)])
     found = fd._chains(linked, [(episode, finding, 2, "reversed_by_person", start)])  # type: ignore[arg-type]
-    assert found[episode] == fd.Chain(root=False, closed=True, due_on=date(2026, 12, 1))
+    assert found[episode] == fd.Chain(root=False, closed=True, due_on=DUE)
 
 
 def test_no_query_for_an_episode_that_is_not_a_reversal() -> None:

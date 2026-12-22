@@ -118,42 +118,57 @@ episode.
 ## Deadline outcomes {#deadline-outcomes}
 
 Each episode also gets at most one deadline outcome, written once when it is
-known and never changed: the database refuses any change to it, so changing
-the SLA days, a finding's severity or approving an exception later leaves the
-outcomes already written as they are. Only the retention removes one.
+known and never changed: the database refuses any change to it. An outcome is
+fixed by the deadline in force when that deadline passed. A change that lands
+after it (an exception approved, more SLA days, another severity, a baseline
+source switch) does not move it: before such a change clears or moves a
+deadline that has already passed, the same transaction writes `missed` on the
+deadline still in force.
 
 | Outcome | When |
 |---|---|
 | `met` | The finding was fixed (by a scan or a person's `fixed`) on or before its deadline's last day. A resolution held for a person and released later counts by the time of the run that resolved it. |
 | `missed` | The deadline passed while the episode was open, or it closed after the deadline in any way. |
 | `closed_by_person` | A person closed it otherwise (`not_affected`, `false_positive`, ...) on or before the deadline. This is never counted as `met`. |
-| `paused` | It closed while an exception paused the remediation clock; there is no deadline to judge. |
+| `paused` | It closed while an exception paused the remediation clock, and the pause started on or before the deadline. A pause that starts after the deadline does not take it back. |
 
 The hourly `trustedoss.security_finding_sla_refresh` task (at minute 5)
 refreshes the deadlines and then writes `missed` for each open episode whose
-deadline passed. It leaves out an episode whose clock is paused, and one whose
-finding has a resolution held for a person in every scan target: such a
-finding is judged when the hold is released (by the time of the run that
-resolved it) or, when the hold is dismissed, by the next run. A close writes
-its outcome in the same transaction as the close.
+deadline passed. It judges only after a refresh that completed every project
+and check; a run that left one busy or failed judges nothing, and the next
+complete run does. A changed policy (SLA days, a severity) therefore takes
+effect at the first complete refresh after the change.
+
+The judging leaves out an episode whose clock a pause stopped in time, and a
+finding that waits for a held resolution: a scan target holds a resolution
+for a person and no target still shows the finding (a target where it is
+absent does not count as showing it). Such a finding is judged when the hold
+is released (by the time of the run that resolved it) or, when the hold is
+dismissed, by the next run. A close writes its outcome in the same transaction
+as the close.
 
 No outcome is written for a finding without a deadline (a severity without a
-remediation window, or a finding the remediation clock does not track), for a
-close by a baseline source switch (`closed_by_config`), for a close the record
-did not see (`closed_unrecorded`), or for a resolution the remediation time
-leaves out (`initial_calc`, `unit_retired_hold`, `superseded`,
-`advisory_withdrawn`).
+remediation window, or a finding the remediation clock does not track) unless
+its chain has one (below), for a close by a baseline source switch
+(`closed_by_config`), for a close the record did not see (`closed_unrecorded`),
+or for a resolution the remediation time leaves out (`initial_calc`,
+`unit_retired_hold`, `superseded`, `advisory_withdrawn`).
 
 An episode that opened as a recurrence or by the seeding when its deadline had
 already passed is `missed` with the mark `overdue_at_start`: no time to fix it
 was given, so the ratio leaves it out and shows it as a count.
 
-A reopened close and the episode after it count as one deadline, the first
-one:
+A reopening that carries the start of the episode before it (a person or a
+scan taking back a close, a person reopening a scan's fix, a baseline source
+switch back) continues that episode, and the two count as one deadline, the
+first one:
 
 - the reopened episode is judged against the deadline of the earliest episode
-  of the chain, not a new one from the time it was reopened, and is never
-  `overdue_at_start`;
+  of the chain, whatever the finding's own deadline is now, and is never
+  `overdue_at_start`. For a baseline source switch's close, that deadline is
+  the one in force when the switch closed the finding;
+- when that deadline has already passed, the reopening is `missed` on the day
+  it reopens;
 - when an earlier episode of the chain is already `missed`, that outcome
   stands and the later episodes get none;
 - an earlier `met`, `closed_by_person` or `paused` stays as written, but the
@@ -184,11 +199,14 @@ The daily `trustedoss.finding_episode_retention` task (04:35 UTC) removes:
 
 - closed episodes recorded before the retention;
 - open episodes of a deleted project, once the deletion is older than the
-  retention;
-- deadline outcomes written before the retention, counted from the day each
-  was written, and the outcome of any episode removed above.
+  retention.
 
-An open episode of a live project is never removed. The task runs whether the
+An episode's deadline outcome is removed with the episode and never alone.
+An episode that a later reopening continues (see
+[deadline outcomes](#deadline-outcomes)) stays until every episode of that
+chain is past the retention, so a `missed` outcome is never removed while the
+deadline it decided can still be judged again. An open episode of a live
+project is never removed. The task runs whether the
 switch is on or off, so rows written while it was on still age out after it is
 turned off.
 

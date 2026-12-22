@@ -355,7 +355,6 @@
       "UPDATE"
     ],
     "security_finding_deadline_outcomes": [
-      "DELETE",
       "INSERT",
       "SELECT"
     ],

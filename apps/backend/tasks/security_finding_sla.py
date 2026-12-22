@@ -13,7 +13,8 @@
     With ``FINDING_HISTORY_ENABLED`` on, the pass then writes ``missed`` for
     the open finding episodes whose deadline passed
     (:func:`services.finding_deadlines.judge_deadlines`, unit 5-01b), so the
-    judging reads the deadlines this pass refreshed.
+    judging reads the deadlines this pass refreshed; a pass that left a pair
+    busy or failed judges nothing, and the next complete one does.
 
 ``trustedoss.security_finding_sla_sweep``, daily at 03:05 UTC
     Refreshes first, then tells the people who can see a project when open
@@ -323,10 +324,20 @@ def security_finding_sla_refresh_task() -> dict[str, Any]:
     summary: dict[str, Any] = dict(refresh_all(today=today, cause="sla_refresh").as_dict())
     log.info("security_finding.sla_refresh.done", **summary)
     if finding_history_enabled():
-        with sync_session_scope() as session:
-            judged = judge_deadlines(session, today=today).as_dict()
-        log.info("finding_deadlines.judge.done", **judged)
-        summary["deadline_outcomes"] = judged
+        if summary["busy"] or summary["failed"]:
+            # Unit 5-01b: judge only on deadlines this run refreshed. A
+            # policy change takes effect at the first complete refresh.
+            log.warning(
+                "finding_deadlines.judge.skipped_stale",
+                busy=summary["busy"],
+                failed=summary["failed"],
+            )
+            summary["deadline_outcomes"] = {"skipped": "refresh_incomplete"}
+        else:
+            with sync_session_scope() as session:
+                judged = judge_deadlines(session, today=today).as_dict()
+            log.info("finding_deadlines.judge.done", **judged)
+            summary["deadline_outcomes"] = judged
     if summary["failed"]:
         raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")
     return {"enabled": True, **summary}

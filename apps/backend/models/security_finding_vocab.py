@@ -243,6 +243,8 @@ TARGET_STATE_VALUES: tuple[str, ...] = ("present", "absent", "held")
 #: The target state of a resolution waiting for a person. Retention keeps a
 #: finding with such a target.
 TARGET_STATE_HELD = "held"
+#: The target state where a verdict unit shows the finding.
+TARGET_STATE_PRESENT = "present"
 
 #: Why a resolution was held instead of recorded. Shared by
 #: ``security_finding_targets.hold_reason`` and ``security_finding_holds.reason``.
@@ -560,6 +562,7 @@ __all__ = [
     "RESOLVED_STATUS",
     "SLA_OPEN_STATUSES_BY_GATE",
     "TARGET_STATE_HELD",
+    "TARGET_STATE_PRESENT",
     "TARGET_STATE_VALUES",
     "UNIT_RETIRED_KIND_VALUES",
     "VERDICT_READ_CURRENT",

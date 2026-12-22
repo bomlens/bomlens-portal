@@ -42,11 +42,12 @@ Times:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Index,
     Integer,
@@ -125,6 +126,15 @@ EPISODE_CHECKS: dict[str, str] = {
 }
 
 
+#: CHECKs migration 0142 adds (unit 5-01b), held equal by
+#: ``tests/unit/test_finding_deadlines_contract.py``.
+EPISODE_CHECKS_0142: dict[str, str] = {
+    f"ck_{TABLE}_due_on_at_close": (
+        "due_on_at_close IS NULL OR close_kind IS NOT DISTINCT FROM 'closed_by_config'"
+    ),
+}
+
+
 class SecurityFindingEpisode(Base):
     """One time a finding was open (module docstring)."""
 
@@ -162,6 +172,10 @@ class SecurityFindingEpisode(Base):
     #: A person took the close back; the episode is left out of time to
     #: remediate and the next one carries its ``measured_from`` on.
     reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The deadline in force when a baseline source switch closed the
+    #: episode (``closed_by_config``), unit 5-01b: a switch back judges the
+    #: reopened episode on it. Written by the close only.
+    due_on_at_close: Mapped[date | None] = mapped_column(Date, nullable=True)
     #: Written by the group delete that removed the project.
     project_deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -172,6 +186,7 @@ class SecurityFindingEpisode(Base):
 
     __table_args__ = (
         *(CheckConstraint(condition, name=name) for name, condition in EPISODE_CHECKS.items()),
+        *(CheckConstraint(condition, name=name) for name, condition in EPISODE_CHECKS_0142.items()),
         UniqueConstraint("finding_id", "episode_no", name=f"uq_{TABLE}_finding_no"),
         # At most one open episode per finding; the seeding relies on it.
         Index(
@@ -190,4 +205,10 @@ class SecurityFindingEpisode(Base):
     )
 
 
-__all__ = ["EPISODE_CHECKS", "OPEN_CONDITION", "TABLE", "SecurityFindingEpisode"]
+__all__ = [
+    "EPISODE_CHECKS",
+    "EPISODE_CHECKS_0142",
+    "OPEN_CONDITION",
+    "TABLE",
+    "SecurityFindingEpisode",
+]

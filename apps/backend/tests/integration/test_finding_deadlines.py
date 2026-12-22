@@ -29,7 +29,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -301,7 +301,9 @@ async def test_a_close_while_paused_is_paused_without_a_deadline(
 async def test_a_finding_without_a_deadline_gets_no_row(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window(monkeypatch, 5)
+    # A window long enough that no deadline has passed when it is cleared
+    # (a deadline that passed is decided before it moves).
+    window(monkeypatch, 5000)
     await aupload(scene.project_id, CHECKOV, hours=0)
     # ``info`` has no window on any gate: the next refresh clears its deadline.
     lowered = gone_findings(scene.project_id)[0]
@@ -685,26 +687,38 @@ async def test_the_constraints_refuse_rows_no_writer_makes(
         session.rollback()
 
 
-def _episode(scene: Scene, *, closed_days_ago: int | None) -> uuid.UUID:
+_START = object()
+
+
+def _episode(
+    scene: Scene,
+    *,
+    closed_days_ago: int | None,
+    finding_id: uuid.UUID | None = None,
+    episode_no: int = 1,
+    cause: str = "first_detected",
+    measured_from: Any = _START,
+    close_kind: str = "fixed_by_scan",
+) -> uuid.UUID:
     """An episode written directly, open or closed that long ago (the
     trigger guards updates only)."""
-    opened = datetime.now(tz=UTC) - timedelta(days=1300)
+    opened = datetime.now(tz=UTC) - timedelta(days=1300 - episode_no)
     values: dict[str, Any] = {
-        "finding_id": uuid.uuid4(),
+        "finding_id": finding_id or uuid.uuid4(),
         "project_id": scene.project_id,
         "group_id": scene.group_id,
         "check_type": "iac",
-        "episode_no": 1,
+        "episode_no": episode_no,
         "opened_at": opened,
-        "open_cause": "first_detected",
-        "measured_from": opened,
+        "open_cause": cause,
+        "measured_from": opened if measured_from is _START else measured_from,
     }
     if closed_days_ago is not None:
         closed = datetime.now(tz=UTC) - timedelta(days=closed_days_ago)
         values.update(
             resolved_at=closed,
             recorded_at=closed,
-            close_kind="fixed_by_scan",
+            close_kind=close_kind,
             paused_days=0,
             severity_at_close="high",
         )
@@ -714,28 +728,34 @@ def _episode(scene: Scene, *, closed_days_ago: int | None) -> uuid.UUID:
     return uuid.UUID(str(found))
 
 
-def _outcome(scene: Scene, episode_id: uuid.UUID, decided_on: date) -> None:
+def _outcome(
+    scene: Scene, episode_id: uuid.UUID, decided_on: date, outcome: str = "missed"
+) -> uuid.UUID:
     with sync_session_scope() as session:
-        session.execute(
-            insert(O).values(
+        found = session.execute(
+            insert(O)
+            .values(
                 episode_id=episode_id,
                 project_id=scene.project_id,
                 group_id=scene.group_id,
                 check_type="iac",
                 severity="high",
                 due_on=date(2023, 1, 1),
-                outcome="missed",
+                outcome=outcome,
                 decided_on=decided_on,
             )
-        )
+            .returning(O.id)
+        ).scalar_one()
         session.commit()
+    return uuid.UUID(str(found))
 
 
-async def test_retention_removes_old_rows_and_an_old_episode_takes_its_row(
+async def test_retention_removes_a_row_only_with_its_episode(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """By ``decided_on`` past ``FINDING_HISTORY_RETENTION_DAYS``; and an
-    episode the episode retention removes takes its row with it."""
+    """Review H1: no row leaves by its own age; an episode the retention
+    removes takes its row (the cascade), and the app role cannot delete a
+    row by itself."""
     from tasks.finding_episodes import finding_episode_retention_task
 
     window(monkeypatch, 5)
@@ -743,22 +763,40 @@ async def test_retention_removes_old_rows_and_an_old_episode_takes_its_row(
     refresh_and_judge()
     judged = {row.episode_id for row, _, _ in rows(scene.project_id)}
     assert judged
-    # An old row on an episode that stays (open, live project).
+    # An old row on an episode that stays (open, live project): it stays.
     kept_episode = _episode(scene, closed_days_ago=None)
     _outcome(scene, kept_episode, today() - timedelta(days=1096))
-    # A row one day younger than the retention stays.
-    edge_episode = _episode(scene, closed_days_ago=None)
-    _outcome(scene, edge_episode, today() - timedelta(days=1095))
     # A young row on an episode closed long ago: it goes with the episode.
     gone_episode = _episode(scene, closed_days_ago=1200)
     _outcome(scene, gone_episode, today())
 
     result = finding_episode_retention_task.apply().get()
-    assert result["outcomes_deleted"] >= 1 and result["deleted"] >= 1
+    assert result["deleted"] >= 1 and "outcomes_deleted" not in result
     left = {row.episode_id for row, _, _ in rows(scene.project_id)}
-    assert left == judged | {edge_episode}
-    assert {e.id for e in episodes(project_id=scene.project_id)} >= {kept_episode, edge_episode}
+    assert left == judged | {kept_episode}
+    assert kept_episode in {e.id for e in episodes(project_id=scene.project_id)}
     assert gone_episode not in {e.id for e in episodes(project_id=scene.project_id)}
+
+    with sync_session_scope() as session:
+        granted = session.execute(
+            text(
+                "SELECT has_table_privilege('trustedoss_app', "
+                "'security_finding_episodes', 'DELETE') "
+                "FROM pg_roles WHERE rolname = 'trustedoss_app'"
+            )
+        ).scalar()
+    if not granted:
+        pytest.skip("no trustedoss_app grants in this database (single-role mode)")
+    with sync_session_scope() as session:
+        session.execute(text("SET LOCAL ROLE trustedoss_app"))
+        with pytest.raises(DBAPIError, match="permission denied"):
+            session.execute(delete(O).where(O.episode_id == kept_episode))
+        session.rollback()
+    with sync_session_scope() as session:
+        session.execute(text("SET LOCAL ROLE trustedoss_app"))
+        session.execute(delete(E).where(E.id == kept_episode))  # the cascade runs
+        session.commit()
+    assert kept_episode not in {row.episode_id for row, _, _ in rows(scene.project_id)}
 
 
 async def test_a_reopening_after_an_unrecorded_close_is_judged_on_its_own(
@@ -842,21 +880,16 @@ async def test_a_finding_held_in_one_target_and_shown_in_another_is_judged(
         assert row.outcome == "missed"
 
 
-async def test_an_exception_the_refresh_has_not_seen_yet_stops_the_judging(
-    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The judging reads the exception in force, not only the deadline the
-    refresh left: a pausing exception recorded on the finding with its
-    deadline still set (no refresh ran since) keeps the episode unjudged."""
-    window(monkeypatch, 5)
-    await aupload(scene.project_id, CHECKOV, hours=0)
-    target = with_deadline(scene.project_id)[0]
-    async with db_factory() as session:
+def _record_pause_without_refresh(scene: Scene, finding_id: uuid.UUID) -> None:
+    """A pausing exception set on the finding as an approval records it,
+    with no refresh after it: the finding keeps its deadline and no
+    ``sla_paused_on`` (the refresh lag the judging must not depend on)."""
+    with sync_session_scope() as session:
         exception = FindingException(
             scope_kind="finding",
             project_id=scene.project_id,
             check_type="iac",
-            security_finding_id=target.id,
+            security_finding_id=finding_id,
             justification="the resource is replaced next quarter by a managed one",
             decision_kind="accept",
             requested_by_user_id=scene.actor.id,
@@ -867,17 +900,428 @@ async def test_an_exception_the_refresh_has_not_seen_yet_stops_the_judging(
             expires_on=today() + timedelta(days=30),
         )
         session.add(exception)
-        await session.commit()
-        exception_id = exception.id
-    with sync_session_scope() as session:
+        session.flush()
         session.execute(
             update(SecurityFinding)
-            .where(SecurityFinding.id == target.id)
-            .values(active_exception_id=exception_id)
+            .where(SecurityFinding.id == finding_id)
+            .values(active_exception_id=exception.id)
         )
         session.commit()
-    assert next(f for f in findings_of(scene.project_id) if f.id == target.id).due_on is not None
+
+
+async def test_a_pause_the_refresh_has_not_seen_after_the_deadline_does_not_shield(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review M1: a pause that starts after the deadline does not take it
+    back, whether or not a refresh recorded it yet."""
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = with_deadline(scene.project_id)[0]
+    _record_pause_without_refresh(scene, target.id)
+    finding = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert (finding.due_on, finding.sla_paused_on) == (START + timedelta(days=5), None)
     judge_on(today())
-    found = by_finding(scene.project_id)
-    assert target.id not in found
-    assert found  # the others were judged
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on) == ("missed", START + timedelta(days=5))
+
+
+async def test_a_pause_in_time_the_refresh_has_not_seen_pauses_the_close(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review M1 (Codex), L1: the close reads the pause by the judging's own
+    rule (the exception in force), not by whether a refresh recorded it."""
+    window(monkeypatch, 5000)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = with_deadline(scene.project_id)[0]
+    _record_pause_without_refresh(scene, target.id)
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, target.id, "fixed")
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on) == ("paused", None)
+
+
+@pytest.mark.parametrize("change", ["exception", "sla_days", "severity"])
+async def test_a_deadline_that_passed_is_decided_before_it_moves(
+    scene: Scene,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Review M1 (coordinator principle): a change after the deadline (an
+    exception approved, more SLA days, another severity) clears or moves the
+    deadline only after the outcome on the deadline in force is written, in
+    the same transaction, whatever ran before."""
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = with_deadline(scene.project_id)[0]
+    passed = START + timedelta(days=5)
+    assert target.due_on == passed < today()
+    assert by_finding(scene.project_id) == {}  # nothing judged yet
+    if change == "exception":
+        await _pausing_exception(db_factory, scene, target.id)
+    else:
+        if change == "sla_days":
+            window(monkeypatch, 900)
+        else:
+            with sync_session_scope() as session:
+                session.execute(
+                    update(SecurityFinding)
+                    .where(SecurityFinding.id == target.id)
+                    .values(severity="info")
+                )
+                session.commit()
+        from services.security_finding_sla import refresh_all
+
+        assert refresh_all(today=today()).failed == 0  # the refresh alone
+    moved = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert moved.due_on is None or moved.due_on > today()
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on, row.decided_on) == ("missed", passed, today())
+
+
+@pytest.mark.parametrize("left", ["busy", "failed"])
+async def test_the_hourly_task_judges_only_after_a_complete_refresh(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """Review H4: a pass that left a pair busy or failed may read stale
+    deadlines, so it judges nothing; the next complete pass does."""
+    import tasks.security_finding_sla as task_module
+    from services.security_finding_sla import RefreshSummary
+
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    real = task_module.refresh_all  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        task_module,
+        "refresh_all",
+        lambda **kw: (real(**kw), RefreshSummary(pairs=1, **{left: 1}))[1],
+    )
+    from tasks.security_finding_sla import security_finding_sla_refresh_task
+
+    result = security_finding_sla_refresh_task.apply()
+    if left == "failed":
+        assert isinstance(result.result, RuntimeError)
+    else:
+        assert result.get()["deadline_outcomes"] == {"skipped": "refresh_incomplete"}
+    assert by_finding(scene.project_id) == {}
+    monkeypatch.setattr(task_module, "refresh_all", real)
+    assert refresh_and_judge()["deadline_outcomes"]["missed"] >= 1
+    assert by_finding(scene.project_id)
+
+
+async def test_a_finding_held_in_one_target_and_absent_in_the_other_waits(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H2: no target shows it (one holds a resolution, the other no
+    longer reports it), so whether it is fixed is not known yet."""
+    import asyncio
+
+    from models import SecurityFindingTarget
+    from tests._security_check_ingest import ingest_run, seed_upload
+
+    def upload_to(data: bytes, hours: float, target: str) -> None:
+        run_id = seed_upload(
+            scene.project_id,
+            data,
+            check_type="iac",
+            received_at=T0 + timedelta(hours=hours),
+            scan_target=target,
+        )
+        assert ingest_run(run_id)["status"] == "completed"
+
+    window(monkeypatch, 5)
+    await asyncio.to_thread(upload_to, CHECKOV, 0, "")
+    await asyncio.to_thread(upload_to, CHECKOV, 0.5, "second")
+    await asyncio.to_thread(
+        upload_to, _variant(fx.CHECKOV, _without_rule, _version("3.4.12")), 1, ""
+    )
+    await asyncio.to_thread(upload_to, WITHOUT, 1.5, "second")
+    gone = [f for f in gone_findings(scene.project_id) if f.due_on is not None]
+    assert gone
+    with sync_session_scope() as session:
+        states = {
+            (r.finding_id, r.state)
+            for r in session.execute(
+                select(SecurityFindingTarget).where(
+                    SecurityFindingTarget.finding_id.in_([f.id for f in gone])
+                )
+            ).scalars()
+        }
+    assert states == {(f.id, s) for f in gone for s in ("held", "absent")}
+    late = max(f.due_on for f in gone if f.due_on is not None) + timedelta(days=1)
+    judge_on(late)
+    assert {f.id for f in gone} & set(by_finding(scene.project_id)) == set()
+
+
+async def test_a_chain_deadline_judges_a_finding_that_has_none_now(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review L2: a false fixed taken back, then the finding loses its
+    deadline (another severity); the chain keeps the first one."""
+    window(monkeypatch, 30)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    first_due = START + timedelta(days=30)
+    assert first_due >= today()
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, target.id, "fixed")
+    await transition(db_factory, scene, target.id, "analyzing")  # taken back
+    with sync_session_scope() as session:
+        session.execute(
+            update(SecurityFinding).where(SecurityFinding.id == target.id).values(severity="info")
+        )
+        session.commit()
+    refresh_and_judge()
+    assert next(f for f in findings_of(scene.project_id) if f.id == target.id).due_on is None
+    judge_on(first_due + timedelta(days=1))
+    (_, met), (number, missed) = by_finding(scene.project_id)[target.id]
+    assert (met.outcome, number, missed.outcome, missed.due_on) == (
+        "met",
+        2,
+        "missed",
+        first_due,
+    )
+
+
+async def test_a_person_reopening_a_scan_fix_continues_its_chain(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review L3: the scan's fix was ``met``; a person reopens it (it carries
+    the start on), so the reopened episode is judged on the first deadline
+    and readers leave the ``met`` out."""
+    window(monkeypatch, 30)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(scene.project_id, WITHOUT, hours=1)  # the scan's fix, in time
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    first_due = START + timedelta(days=30)
+    [(_, met)] = by_finding(scene.project_id)[target.id]
+    assert met.outcome == "met"
+    await transition(db_factory, scene, target.id, "analyzing")  # a person reopens
+    one, two = episodes(finding_id=target.id)
+    assert (one.close_kind, one.reversed_at) == ("fixed_by_scan", None)
+    assert (two.open_cause, two.measured_from) == ("reversed_by_person", one.measured_from)
+    judge_on(first_due + timedelta(days=1))
+    (_, kept), (number, missed) = by_finding(scene.project_id)[target.id]
+    assert (kept, number, missed.outcome, missed.due_on) == (met, 2, "missed", first_due)
+    with sync_session_scope() as session:
+        both = O.id.in_([met.id, missed.id])
+        counted = set(session.execute(select(O.id).where(both, fd.counted_in_ratio())).scalars())
+        superseded = set(session.execute(select(O.id).where(both, fd.superseded())).scalars())
+    assert (counted, superseded) == ({missed.id}, {met.id})
+
+
+async def test_a_reversal_whose_chain_deadline_is_ahead_is_not_a_candidate(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review Info: the hourly candidates hold only chains past their
+    deadline; one still ahead is not read (nor counted as not written)."""
+    window(monkeypatch, 30)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, target.id, "fixed")
+    await transition(db_factory, scene, target.id, "analyzing")  # taken back
+    with sync_session_scope() as session:
+        found = session.execute(fd._candidates(today()).where(E.finding_id == target.id)).all()
+    assert found == []
+    judge_on(today())
+    assert [n for n, _ in by_finding(scene.project_id)[target.id]] == [1]  # the met only
+    with sync_session_scope() as session:
+        last_day = session.execute(
+            fd._candidates(START + timedelta(days=30)).where(E.finding_id == target.id)
+        ).all()
+    assert last_day == []  # the last day itself is in time
+    with sync_session_scope() as session:
+        found = session.execute(
+            fd._candidates(START + timedelta(days=31)).where(E.finding_id == target.id)
+        ).all()
+    assert len(found) == 1
+
+
+async def test_retention_keeps_a_chain_while_an_episode_of_it_stays(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H1: the chain's ``missed`` is not removed while its reopened
+    episode is open (it would be judged again without it); once the whole
+    chain is past the retention it goes, outcome and all."""
+    import tasks.finding_episodes as task_module
+
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    refresh_and_judge()
+    [(_, missed)] = by_finding(scene.project_id)[target.id]
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, target.id, "fixed")
+    await transition(db_factory, scene, target.id, "analyzing")  # taken back
+    # Every close is "older" than a retention that ends tomorrow.
+    monkeypatch.setattr(task_module, "finding_history_retention_days", lambda: -1)
+    task_module.finding_episode_retention_task.apply().get()
+    assert [e.episode_no for e in episodes(finding_id=target.id)] == [1, 2]
+    judge_on(today() + timedelta(days=400))
+    assert by_finding(scene.project_id)[target.id] == [(1, missed)]
+    await aupload(scene.project_id, WITHOUT, hours=24 * 19)  # the chain closes
+    task_module.finding_episode_retention_task.apply().get()
+    assert episodes(finding_id=target.id) == []
+    assert target.id not in by_finding(scene.project_id)
+
+
+async def test_a_switch_close_keeps_its_deadline_and_never_changes_it(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H3: ``due_on_at_close`` only on a switch's close, set by the
+    close and refused after it (0141's trigger guards the closed row)."""
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    episode = _episode(scene, closed_days_ago=None)
+    with sync_session_scope() as session, pytest.raises(IntegrityError):
+        session.execute(update(E).where(E.id == episode).values(due_on_at_close=date(2027, 1, 1)))
+        session.commit()
+    closed = _episode(scene, closed_days_ago=3)
+    with sync_session_scope() as session, pytest.raises(DBAPIError, match="not changed"):
+        session.execute(update(E).where(E.id == closed).values(due_on_at_close=date(2027, 1, 1)))
+        session.commit()
+
+
+async def test_a_reopening_past_its_chain_deadline_is_missed_that_day(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H3, L3: the scan's fix was in time; a person reopens it after
+    the deadline, and the reopening itself writes ``missed`` on the first
+    deadline, with no hourly run."""
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(scene.project_id, WITHOUT, hours=1)
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    first_due = START + timedelta(days=5)
+    assert first_due < today()
+    [(_, met)] = by_finding(scene.project_id)[target.id]
+    await transition(db_factory, scene, target.id, "analyzing")
+    (_, kept), (number, missed) = by_finding(scene.project_id)[target.id]
+    assert (kept, number) == (met, 2)
+    assert (missed.outcome, missed.due_on, missed.decided_on, missed.overdue_at_start) == (
+        "missed",
+        first_due,
+        today(),
+        False,
+    )
+
+
+async def test_the_policy_deadline_is_the_refreshed_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``policy_due_on`` (a switch's kept deadline) repeats the refresh's
+    formula: equal on every tracked row the refresh gave a deadline."""
+    from services.security_finding_sla import policy_due_on
+
+    window(monkeypatch, 17)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    with sync_session_scope() as session:
+        pairs = session.execute(
+            select(SecurityFinding.due_on, policy_due_on("iac")).where(
+                SecurityFinding.project_id == scene.project_id,
+                SecurityFinding.due_on.is_not(None),
+            )
+        ).all()
+    assert pairs
+    assert all(due == policy for due, policy in pairs)
+    assert {due for due, _ in pairs} == {START + timedelta(days=17)}
+
+
+async def test_retention_keeps_only_what_a_reopening_continues(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H1: an old episode stays for a later open one only when that
+    one continues it (a reversal from the same start); a seeded episode
+    from an unknown start, or a reopening from another start, does not keep
+    it."""
+    from services.finding_episodes import prune_episodes
+
+    old = 1200
+    unknown = uuid.uuid4()
+    first = _episode(
+        scene, closed_days_ago=old, finding_id=unknown, cause="seeded", measured_from=None
+    )
+    _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=unknown,
+        episode_no=2,
+        cause="seeded",
+        measured_from=None,
+    )
+    other = uuid.uuid4()
+    second = _episode(scene, closed_days_ago=old, finding_id=other)
+    _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=other,
+        episode_no=2,
+        cause="reversed_by_person",
+        measured_from=None,
+    )
+    linked = uuid.uuid4()
+    start = datetime.now(tz=UTC) - timedelta(days=1300)
+    third = _episode(
+        scene,
+        closed_days_ago=old,
+        finding_id=linked,
+        measured_from=start,
+        close_kind="closed_by_person",
+    )
+    _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=linked,
+        episode_no=2,
+        cause="reversed_by_person",
+        measured_from=start,
+    )
+    with sync_session_scope() as session:
+        prune_episodes(session)
+    left = {e.id for e in episodes(project_id=scene.project_id)}
+    assert (first in left, second in left, third in left) == (False, False, True)
+
+
+async def test_a_finding_without_target_rows_is_not_waiting_for_a_hold(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H2: only a held resolution makes a finding wait; one with no
+    target rows at all (none recorded) is judged."""
+    from models import SecurityFindingTarget
+
+    window(monkeypatch, 5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = with_deadline(scene.project_id)[0]
+    with sync_session_scope() as session:
+        session.execute(
+            delete(SecurityFindingTarget).where(SecurityFindingTarget.finding_id == target.id)
+        )
+        session.commit()
+    judge_on(today())
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert row.outcome == "missed"
+
+
+async def test_a_seeded_episode_after_another_does_not_supersede_it(scene: Scene) -> None:
+    """Review L3: readers leave out only a row a reopening continued; two
+    episodes from an unknown start, the later one not a reversal, keep the
+    earlier row counted."""
+    finding = uuid.uuid4()
+    first = _episode(
+        scene, closed_days_ago=3, finding_id=finding, cause="seeded", measured_from=None
+    )
+    _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=finding,
+        episode_no=2,
+        cause="seeded",
+        measured_from=None,
+    )
+    met = _outcome(scene, first, today(), outcome="met")
+    with sync_session_scope() as session:
+        superseded = session.execute(
+            select(func.count()).select_from(O).where(O.id == met, fd.superseded())
+        ).scalar_one()
+    assert superseded == 0

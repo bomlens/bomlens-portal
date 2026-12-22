@@ -5,7 +5,8 @@ Revises: 0141
 Create Date: 2026-12-22
 
 Phase: DevSecOps stage 5, unit 5-01b (D5-7, D5-8)
-Kind: schema (one new empty table and its trigger; no data migration)
+Kind: schema (one new empty table and its trigger, one new nullable column;
+no data migration)
 Forward-only: yes
 
 What:
@@ -26,13 +27,18 @@ What:
         created_at        TIMESTAMPTZ
 
   - Unique ``episode_id``; indexes on ``(project_id, decided_on)`` and
-    ``decided_on`` (organization periods and the retention prune).
+    ``decided_on`` (organization periods).
   - Trigger ``trg_security_finding_deadline_outcomes_immutable`` (BEFORE
-    UPDATE): every update is refused. DELETE stays allowed for the retention
-    prune. The function pins ``search_path`` to ``pg_catalog, public,
-    pg_temp`` (0080, 0082).
-  - GRANT SELECT, INSERT, DELETE to ``trustedoss_app``; no UPDATE, as no
-    writer changes a row.
+    UPDATE): every update is refused. The function pins ``search_path`` to
+    ``pg_catalog, public, pg_temp`` (0080, 0082).
+  - GRANT SELECT, INSERT to ``trustedoss_app``; no UPDATE and no DELETE: a
+    row leaves only with its episode (the foreign key's cascade).
+  - ``security_finding_episodes.due_on_at_close DATE NULL``: the deadline in
+    force when a baseline source switch closed the episode
+    (``closed_by_config``), which a switch back judges the reopened episode
+    on. CHECK ``ck_security_finding_episodes_due_on_at_close``: set only on
+    such a close. 0141's trigger compares a closed row as a whole, so the
+    column is written by the closing update and never after.
 
 Why:
   - Stage 5 units plan (2026-12-21), section 4 and D5-8: the SLA compliance
@@ -40,13 +46,15 @@ Why:
     exception change later, so each decision is written once.
 
 Notes:
-  - The foreign key's ``ON DELETE CASCADE`` lets the episode retention
-    remove an old episode with its row; the outcome retention, on the same
-    days, removes rows by ``decided_on`` first.
-  - Plain DDL inside the revision's transaction. The foreign key takes a
-    SHARE ROW EXCLUSIVE lock on ``security_finding_episodes`` for the
-    revision; ``lock_timeout`` is 10 seconds, as in 0141, so a busy record
-    fails the upgrade fast instead of queueing writers behind it.
+  - The foreign key's ``ON DELETE CASCADE`` removes a row with its episode
+    (the episode retention, which keeps a reversal chain whole); the cascade
+    runs as the table owner, so the app role needs no DELETE.
+  - Plain DDL inside the revision's transaction. The new column and its
+    CHECK take an ACCESS EXCLUSIVE lock on ``security_finding_episodes``
+    (the column has no default, so no rewrite; the CHECK reads a table
+    written only while the default-off switch is on); ``lock_timeout`` is
+    10 seconds, as in 0141, so a busy record fails the upgrade fast instead
+    of queueing writers behind it.
   - The vocabularies are frozen with this revision; a contract test holds
     them equal to ``models.security_finding_deadline_outcome``.
   - Audit: written by Core statements only; the finding's own audit rows
@@ -86,6 +94,22 @@ CHECKS: dict[str, str] = {
     f"ck_{T}_due_on": "(due_on IS NULL) = (outcome = 'paused')",
     f"ck_{T}_overdue_at_start": "NOT overdue_at_start OR outcome = 'missed'",
 }
+
+
+E = "security_finding_episodes"
+
+#: The CHECK this revision adds to ``security_finding_episodes``.
+EPISODE_CHECKS: dict[str, str] = {
+    f"ck_{E}_due_on_at_close": (
+        "due_on_at_close IS NULL OR close_kind IS NOT DISTINCT FROM 'closed_by_config'"
+    ),
+}
+
+
+def _add_episode_column() -> None:
+    op.add_column(E, sa.Column("due_on_at_close", sa.Date(), nullable=True))
+    for name, condition in EPISODE_CHECKS.items():
+        op.create_check_constraint(name, E, condition)
 
 
 def _create_table() -> None:
@@ -145,7 +169,7 @@ def _grant() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'trustedoss_app') THEN
-                GRANT SELECT, INSERT, DELETE
+                GRANT SELECT, INSERT
                     ON security_finding_deadline_outcomes TO trustedoss_app;
             ELSE
                 RAISE NOTICE 'trustedoss_app role not found - '
@@ -160,6 +184,7 @@ def _grant() -> None:
 def upgrade() -> None:
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
+    _add_episode_column()
     _create_table()
     op.execute(_IMMUTABLE_FUNCTION)
     op.execute(_IMMUTABLE_TRIGGER)

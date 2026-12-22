@@ -91,12 +91,26 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, NamedTuple
 
 import structlog
-from sqlalchemy import Integer, String, Table, and_, cast, column, delete, func, or_, select
+from sqlalchemy import (
+    Date,
+    Integer,
+    String,
+    Table,
+    and_,
+    cast,
+    column,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy import update as sql_update
 from sqlalchemy import values as sql_values
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from core.config import finding_history_enabled, finding_history_retention_days
 from models import Project, SecurityFinding
@@ -116,8 +130,14 @@ from models.security_finding_vocab import (
     PACKAGE_CHECK_TYPES,
     RESOLVED_STATUS,
 )
-from services.finding_deadlines import ClosedEpisode, FindingState, record_close_outcomes
-from services.security_finding_sla import is_open, open_condition
+from services.finding_deadlines import (
+    REVERSAL_CAUSES,
+    ClosedEpisode,
+    FindingState,
+    judge_findings,
+    record_close_outcomes,
+)
+from services.security_finding_sla import is_open, open_condition, pause_in_force, policy_due_on
 
 log = structlog.get_logger("finding_episodes")
 
@@ -214,7 +234,7 @@ class _After:
             check_type=self.check_type,
             severity=self.severity,
             due_on=self.due_on,
-            paused=self.sla_paused_on is not None,
+            paused_on=self.sla_paused_on,
             archived=self.archived,
         )
 
@@ -324,6 +344,28 @@ def _close_kind(event: EpisodeEvent, after: _After) -> str:
     return EPISODE_FIXED_BY_PERSON if after.status == RESOLVED_STATUS else EPISODE_CLOSED_BY_PERSON
 
 
+def _due_at_switch_close(
+    session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]
+) -> dict[uuid.UUID, date | None]:
+    """The deadline in force when a baseline source switch closes each
+    finding (unit 5-01b): its ``due_on``, or when a secondary source cleared
+    it, the deadline the policy gives it (:func:`policy_due_on`); none while
+    an exception pauses it."""
+    switch = [
+        after for event, after in closing if _close_kind(event, after) == EPISODE_CLOSED_BY_CONFIG
+    ]
+    found: dict[uuid.UUID, date | None] = {a.id: a.due_on for a in switch}
+    asking = [a for a in switch if a.due_on is None]
+    if not asking:
+        return found
+    today = _utc_day(session.execute(select(func.now())).scalar_one())
+    for after in asking:
+        found[after.id] = session.execute(
+            select(policy_due_on(after.check_type)).where(F.id == after.id, ~pause_in_force(today))
+        ).scalar_one_or_none()
+    return found
+
+
 def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> list[ClosedEpisode]:
     """Close the open episode of each finding, in one ``UPDATE ... FROM
     (VALUES ...)`` per batch; returns the closed episodes. A finding with no
@@ -332,19 +374,23 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
     table: Table = E.__table__  # type: ignore[assignment]
     c = table.c
     closed: list[ClosedEpisode] = []
+    kept_due = _due_at_switch_close(session, closing)
     for batch in _chunks(list(closing)):
         rows = []
         for event, after in batch:
             resolved_at = after.resolved_at or event.at
+            kind = _close_kind(event, after)
             rows.append(
                 (
                     after.id,
                     after.group_id,
                     resolved_at,
-                    _close_kind(event, after),
+                    kind,
                     after.resolution_context,
                     after.severity,
                     paused_days_through(after, _utc_day(resolved_at)),
+                    # Unit 5-01b: a switch back judges the reopening on it.
+                    kept_due.get(after.id) if kind == EPISODE_CLOSED_BY_CONFIG else None,
                 )
             )
         data = sql_values(
@@ -355,6 +401,7 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
             column("resolution_context", String(32)),
             column("severity", String(16)),
             column("paused_total", Integer),
+            column("due_on_at_close", Date),
             name="closing",
         ).data(rows)
         v = data.c
@@ -370,6 +417,7 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
                 resolution_context=cast(v.resolution_context, String(32)),
                 severity_at_close=cast(v.severity, c.severity_at_close.type),
                 paused_days=func.greatest(cast(v.paused_total, Integer) - c.paused_days_at_open, 0),
+                due_on_at_close=cast(v.due_on_at_close, Date),
             )
             .returning(
                 c.id,
@@ -432,9 +480,11 @@ def _close_unrecorded(
     return closed
 
 
-def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> tuple[int, int, int]:
+def _open(
+    session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]
+) -> tuple[int, int, int, list[uuid.UUID]]:
     """Open an episode for each finding; returns (opened, reversed,
-    unrecorded)."""
+    unrecorded, the findings reopened by a reversal)."""
     latest = _latest(session, [after.id for _, after in opening])
     inserts: list[dict[str, Any]] = []
     reversals: list[tuple[uuid.UUID, datetime]] = []
@@ -498,7 +548,8 @@ def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> t
     unrecorded = _close_unrecorded(session, stale) if stale else 0
     reversed_count = _reverse(session, reversals)
     opened = _insert(session, inserts)
-    return opened, reversed_count, unrecorded
+    reopened = [row["finding_id"] for row in inserts if row["open_cause"] in REVERSAL_CAUSES]
+    return opened, reversed_count, unrecorded, reopened
 
 
 def _reverse(session: Session, reversals: Sequence[tuple[uuid.UUID, datetime]]) -> int:
@@ -565,7 +616,11 @@ def record_episodes(session: Session, events: Sequence[EpisodeEvent]) -> Episode
             session, closed, {row.id: row.state() for _, row in closing}
         ).written
     if opening:
-        result.opened, result.reversed, result.unrecorded = _open(session, opening)
+        opened, result.reversed, result.unrecorded, reopened = _open(session, opening)
+        result.opened = opened
+        # Unit 5-01b: a reopening whose chain is already past its deadline is
+        # missed on the day it reopens, not at the next hourly run.
+        result.outcomes += judge_findings(session, reopened).written
     return result
 
 
@@ -842,10 +897,37 @@ def mark_projects_deleted(session: Session, project_ids: Sequence[uuid.UUID]) ->
     return marked
 
 
-def _prunable(cutoff: datetime) -> Any:
+def _past(episode: Any, cutoff: datetime) -> Any:
+    """Never NULL, so its negation holds for an open episode too."""
     return or_(
-        E.recorded_at < cutoff,
-        and_(E.recorded_at.is_(None), E.project_deleted_at < cutoff),
+        and_(episode.recorded_at.is_not(None), episode.recorded_at < cutoff),
+        and_(
+            episode.recorded_at.is_(None),
+            episode.project_deleted_at.is_not(None),
+            episode.project_deleted_at < cutoff,
+        ),
+    )
+
+
+def _prunable(cutoff: datetime) -> Any:
+    """Past the retention, and so is every later episode of the finding that
+    may continue it (a reopening from the same start, unit 5-01b): a
+    reversal chain leaves whole, so a chain's ``missed`` outcome never goes
+    while an episode that would be judged again without it stays."""
+    later = aliased(E)
+    return and_(
+        _past(E, cutoff),
+        ~exists(
+            select(literal(1))
+            .where(
+                later.finding_id == E.finding_id,
+                later.episode_no > E.episode_no,
+                later.open_cause.in_(REVERSAL_CAUSES),
+                later.measured_from.is_not_distinct_from(E.measured_from),
+                ~_past(later, cutoff),
+            )
+            .correlate(E)
+        ),
     )
 
 
@@ -854,7 +936,10 @@ def prune_episodes(
 ) -> int:
     """Remove episodes past ``FINDING_HISTORY_RETENTION_DAYS``: a closed one
     by when its close was recorded, an open one only once its project was
-    deleted that long ago. Commits after each batch; returns how many went."""
+    deleted that long ago, and a reversal chain only once all of it is
+    (:func:`_prunable`). An episode's deadline outcome goes with it (the
+    foreign key's cascade). Commits after each batch; returns how many
+    went."""
     days = finding_history_retention_days() if retention_days is None else retention_days
     removed = 0
     while True:
