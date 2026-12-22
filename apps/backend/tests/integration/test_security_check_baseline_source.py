@@ -1669,3 +1669,152 @@ async def test_a_switch_close_is_its_own_kind_and_its_reopening_carries_the_star
     assert one.reversed_at is not None and one.reversed_at == two.opened_at
     assert (two.open_cause, two.recorded_at) == ("reversed_by_config", None)
     assert two.measured_from == one.measured_from
+
+
+async def test_a_switch_close_and_its_reversal_cannot_avoid_a_missed_deadline(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unit 5-01b, rule 5 (open, close by config, revert, miss): a switch's
+    close writes no deadline outcome, and the episode the switch back reopens
+    is judged on the finding's first deadline, so switching back and forth
+    does not move it."""
+    from datetime import timedelta
+
+    from models.security_finding_deadline_outcome import SecurityFindingDeadlineOutcome as O
+    from services.finding_deadlines import judge_deadlines
+
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "100/minute")
+    project, admin = world.project, world.people["group_admin"]
+    third = "CVE-2024-21272-mysql-connector-python"
+    await portal_scanned(db_factory, project)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert (await put(client, admin, project.id, "sarif_upload")).status_code == 200
+    first_due = by_rule(project.id)[third].due_on
+    assert first_due is not None
+
+    def outcomes() -> list[Any]:
+        with sync_session_scope() as session:
+            found = list(session.execute(select(O).where(O.project_id == project.id)).scalars())
+            session.expunge_all()
+        return found
+
+    assert (await put(client, admin, project.id, "self_scan", reason="away")).status_code == 200
+    await asyncio.to_thread(upload, project.id, without(third), gate="sca", hours=1)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="b")).status_code == 200
+    mysql = by_rule(project.id)[third]
+    [one] = _episodes_of(mysql.id)
+    assert one.close_kind == "closed_by_config"
+    assert outcomes() == []  # a switch's close is not judged
+
+    assert (await put(client, admin, project.id, "self_scan", reason="again")).status_code == 200
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=2)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="c")).status_code == 200
+    one, two = _episodes_of(mysql.id)
+    assert (two.open_cause, two.recorded_at) == ("reversed_by_config", None)
+    assert by_rule(project.id)[third].due_on == first_due
+
+    with sync_session_scope() as session:
+        judge_deadlines(session, today=first_due)
+    assert [o for o in outcomes() if o.episode_id in (one.id, two.id)] == []
+    with sync_session_scope() as session:
+        judge_deadlines(session, today=first_due + timedelta(days=1))
+    [row] = [o for o in outcomes() if o.episode_id in (one.id, two.id)]
+    assert (row.episode_id, row.outcome, row.due_on, row.overdue_at_start) == (
+        two.id,
+        "missed",
+        first_due,
+        False,
+    )
+
+
+@pytest.mark.parametrize("passed", [False, True], ids=["ahead", "passed"])
+async def test_a_switch_back_is_judged_on_the_deadline_in_force_at_the_switch_close(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    passed: bool,
+) -> None:
+    """Unit 5-01b review H3: the switch's close keeps the deadline in force
+    (``due_on_at_close``; the secondary source had cleared ``due_on``).
+    Ahead: the windows grow while the finding is closed, and the reopened
+    episode is still judged on the kept deadline. Passed: the deadline is
+    over before the switch away, which writes ``missed`` before it clears
+    the deadline, and nothing later in the chain writes again."""
+    from datetime import UTC, timedelta
+
+    from models.security_finding_deadline_outcome import SecurityFindingDeadlineOutcome as O
+    from services.finding_deadlines import judge_deadlines
+    from services.security_finding_sla import refresh_all
+
+    def days(n: int) -> None:
+        for severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW"):
+            monkeypatch.setenv(f"SECURITY_FINDING_SLA_DAYS_SCA_{severity}", str(n))
+
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "100/minute")
+    project, admin = world.project, world.people["group_admin"]
+    third = "CVE-2024-21272-mysql-connector-python"
+    await portal_scanned(db_factory, project)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert (await put(client, admin, project.id, "sarif_upload")).status_code == 200
+    today = datetime.now(tz=UTC).date()
+    if passed:
+        # The clock started long ago (a row, not the time, is moved).
+        with sync_session_scope() as session:
+            session.execute(
+                update(SecurityFinding)
+                .where(SecurityFinding.id == by_rule(project.id)[third].id)
+                .values(sla_started_at=SecurityFinding.sla_started_at - timedelta(days=400))
+            )
+            session.commit()
+        assert refresh_all(today=today).failed == 0
+    first_due = by_rule(project.id)[third].due_on
+    assert first_due is not None and (first_due < today) is passed
+
+    def outcomes() -> list[Any]:
+        with sync_session_scope() as session:
+            found = list(session.execute(select(O).where(O.project_id == project.id)).scalars())
+            session.expunge_all()
+        return found
+
+    assert (await put(client, admin, project.id, "self_scan", reason="away")).status_code == 200
+    assert refresh_all(today=today).failed == 0
+    await asyncio.to_thread(upload, project.id, without(third), gate="sca", hours=1)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="b")).status_code == 200
+    mysql = by_rule(project.id)[third]
+    [one] = _episodes_of(mysql.id)
+    if not passed:
+        assert (one.close_kind, one.due_on_at_close) == ("closed_by_config", first_due)
+        days(900)
+        assert refresh_all(today=today).failed == 0
+
+    assert (await put(client, admin, project.id, "self_scan", reason="again")).status_code == 200
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=2)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="c")).status_code == 200
+    one, two = _episodes_of(mysql.id)
+    assert two.open_cause == "reversed_by_config"
+    mine = [o for o in outcomes() if o.episode_id in (one.id, two.id)]
+    if passed:
+        [row] = mine
+        assert (row.episode_id, row.outcome, row.due_on, row.decided_on) == (
+            one.id,
+            "missed",
+            first_due,
+            today,
+        )
+        with sync_session_scope() as session:
+            judge_deadlines(session, today=today + timedelta(days=1))
+        assert [o.id for o in outcomes() if o.episode_id in (one.id, two.id)] == [row.id]
+        return
+    assert mine == []
+    later = by_rule(project.id)[third].due_on
+    assert later is not None and later > first_due  # the finding's deadline moved
+    with sync_session_scope() as session:
+        judge_deadlines(session, today=first_due + timedelta(days=1))
+    [row] = [o for o in outcomes() if o.episode_id in (one.id, two.id)]
+    assert (row.episode_id, row.outcome, row.due_on) == (two.id, "missed", first_due)

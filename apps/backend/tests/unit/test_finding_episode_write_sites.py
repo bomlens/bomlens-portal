@@ -303,10 +303,15 @@ def test_the_three_writers_record_the_episode() -> None:
 
 def _statement_callers(source: str) -> dict[str, list[str]]:
     """Each function that calls ``_transition_statement`` itself (not in a
-    nested scope), with the lines of those calls the function's own record
-    call does not reach (the general check's rule)."""
+    nested function), with the lines of those calls the function's own record
+    call does not reach (the general check's rule). A call inside a lambda
+    counts for the function the lambda is in (``<module>`` outside any), and
+    only a record call inside that same lambda reaches it, as in the general
+    check: ``(lambda: s.execute(_transition_statement()))()`` in another
+    function is a second caller."""
     callers: dict[str, list[str]] = {}
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         lines = [
@@ -314,7 +319,27 @@ def _statement_callers(source: str) -> dict[str, list[str]]:
         ]
         if lines:
             callers[node.name] = [str(line) for line in _unreached_lines(node, lines)]
+    for owner, lam in _lambdas(tree, "<module>"):
+        own = list(_own_calls(lam))  # the body itself included when it is a call
+        calls = [call for call in own if _call_name(call) == "_transition_statement"]
+        if not calls:
+            continue
+        recorded = any(_call_name(call) == RECORD for call in own)
+        unreached = [] if recorded else [str(call.lineno) for call in calls]
+        callers[owner] = sorted({*callers.get(owner, []), *unreached}, key=int)
     return callers
+
+
+def _lambdas(node: ast.AST, owner: str) -> Iterator[tuple[str, ast.Lambda]]:
+    """Every lambda under ``node`` with the name of the nearest function
+    around it."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield from _lambdas(child, child.name)
+            continue
+        if isinstance(child, ast.Lambda):
+            yield owner, child
+        yield from _lambdas(child, owner)
 
 
 def test_the_transition_statement_has_one_caller_that_records() -> None:
@@ -341,6 +366,10 @@ def test_the_transition_statement_has_one_caller_that_records() -> None:
         "def write_finding_transitions(s, events):\n"
         "    s.execute(_transition_statement())\n"
         "    after = lambda: record_episodes(s, events)\n",
+        # The statement only inside a lambda, the record outside it.
+        "def write_finding_transitions(s, events):\n"
+        "    (lambda: s.execute(_transition_statement()))()\n"
+        "    record_episodes(s, events)\n",
     ],
 )
 def test_the_statement_caller_check_refuses_a_record_it_does_not_reach(body: str) -> None:
@@ -348,6 +377,63 @@ def test_the_statement_caller_check_refuses_a_record_it_does_not_reach(body: str
         str(n + 1) for n, text in enumerate(body.splitlines()) if "_transition_statement" in text
     ]
     assert _statement_callers(body) == {"write_finding_transitions": [line]}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        # Codex low of the 5-01a re-check: a lambda called at once in another
+        # function executes the statement without the record.
+        (
+            "def write_finding_transitions(s, events):\n"
+            "    s.execute(_transition_statement())\n"
+            "    record_episodes(s, events)\n"
+            "def elsewhere(s):\n"
+            "    (lambda: s.execute(_transition_statement()))()\n",
+            {"write_finding_transitions": [], "elsewhere": ["5"]},
+        ),
+        # The statement as the lambda's whole body.
+        (
+            "def elsewhere(s):\n    build = lambda: _transition_statement()\n",
+            {"elsewhere": ["2"]},
+        ),
+        # Outside any function.
+        (
+            "run = (lambda s: s.execute(_transition_statement()))\n",
+            {"<module>": ["1"]},
+        ),
+        # A lambda inside a nested function counts for that function.
+        (
+            "def outer(s):\n"
+            "    def inner():\n"
+            "        (lambda: s.execute(_transition_statement()))()\n",
+            {"inner": ["3"]},
+        ),
+        # A record call inside the same lambda reaches it.
+        (
+            "def elsewhere(s, events):\n"
+            "    (lambda: (s.execute(_transition_statement()), record_episodes(s, events)))()\n",
+            {"elsewhere": []},
+        ),
+    ],
+)
+def test_the_statement_caller_check_sees_a_call_in_a_lambda(
+    body: str, expected: dict[str, list[str]]
+) -> None:
+    assert _statement_callers(body) == expected
+
+
+def test_the_one_caller_check_fails_on_a_lambda_caller_added_to_the_ingest() -> None:
+    """Rule 7 on the real module: a function that executes the statement in
+    an immediately called lambda makes the one-caller check fail."""
+    source = (BACKEND / "services/security_finding_ingest.py").read_text(encoding="utf-8")
+    broken = source + (
+        "\n\ndef _sneaky(session, project_id, check_type, batch):\n"
+        "    (lambda: session.execute(_transition_statement(project_id, check_type, batch)))()\n"
+    )
+    callers = _statement_callers(broken)
+    assert callers.get("_sneaky") == [str(len(broken.splitlines()))]
+    assert callers != {"write_finding_transitions": []}
 
 
 def test_the_statement_caller_check_accepts_a_record_around_the_call() -> None:

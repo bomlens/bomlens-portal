@@ -205,6 +205,16 @@ EPISODE_REVERSIBLE_CLOSE_KINDS: tuple[str, ...] = (
     "closed_by_config",
 )
 
+#: How an episode ended against its remediation deadline
+#: (``security_finding_deadline_outcomes.outcome``, unit 5-01b): fixed by the
+#: deadline, still open or fixed after it, closed by a person by the
+#: deadline, or closed while an exception paused the clock (no deadline then).
+DEADLINE_OUTCOMES: tuple[str, ...] = ("met", "missed", "closed_by_person", "paused")
+DEADLINE_MET: Final = "met"
+DEADLINE_MISSED: Final = "missed"
+DEADLINE_CLOSED_BY_PERSON: Final = "closed_by_person"
+DEADLINE_PAUSED: Final = "paused"
+
 #: How a reader of a package finding's verdict reads it (stage 2b, plan 4.0,
 #: D2b-18), the required argument of :mod:`services.sca_verdict`:
 #:
@@ -233,6 +243,8 @@ TARGET_STATE_VALUES: tuple[str, ...] = ("present", "absent", "held")
 #: The target state of a resolution waiting for a person. Retention keeps a
 #: finding with such a target.
 TARGET_STATE_HELD = "held"
+#: The target state where a verdict unit shows the finding.
+TARGET_STATE_PRESENT = "present"
 
 #: Why a resolution was held instead of recorded. Shared by
 #: ``security_finding_targets.hold_reason`` and ``security_finding_holds.reason``.
@@ -492,6 +504,11 @@ __all__ = [
     "AUTO_RESOLVABLE_STATUSES",
     "EXCEPTION_ACTIVE_STATUS",
     "EXCEPTION_APPROVED_STATUSES",
+    "DEADLINE_CLOSED_BY_PERSON",
+    "DEADLINE_MET",
+    "DEADLINE_MISSED",
+    "DEADLINE_OUTCOMES",
+    "DEADLINE_PAUSED",
     "EXCEPTION_CLOSED_STATUSES",
     "EXCEPTION_DECISION_KIND_VALUES",
     "EXCEPTION_EFFECTIVE_STATUS",
@@ -545,6 +562,7 @@ __all__ = [
     "RESOLVED_STATUS",
     "SLA_OPEN_STATUSES_BY_GATE",
     "TARGET_STATE_HELD",
+    "TARGET_STATE_PRESENT",
     "TARGET_STATE_VALUES",
     "UNIT_RETIRED_KIND_VALUES",
     "VERDICT_READ_CURRENT",

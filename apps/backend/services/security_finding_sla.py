@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -92,7 +92,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from core.config import security_finding_sla_days
+from core.config import finding_history_enabled, security_finding_sla_days
 from models import FindingException, Project, SecurityCheckJudgmentState, SecurityFinding
 from models.security_finding_vocab import (
     OPEN_WHILE_UNRESOLVED_STATUSES,
@@ -246,6 +246,21 @@ def _window_days(check_type: str) -> ColumnElement[Any]:
     if not whens:  # pragma: no cover - every gate has a window for these four
         return cast(null(), Integer)
     return case(*whens, else_=cast(null(), Integer))
+
+
+def policy_due_on(check_type: str) -> ColumnElement[Any]:
+    """The deadline the policy gives the row now from its start, its window
+    and the pause days already counted: the formula of :func:`refresh_pair`
+    without its tracked and paused conditions (NULL without a start or a
+    window). Unit 5-01b reads it for a baseline source switch's close, where
+    the row's ``due_on`` may already be cleared (a secondary source keeps
+    no deadline)."""
+    package = check_type in PACKAGE_CHECK_TYPES
+    start = F.sla_started_at if package else func.coalesce(F.sla_started_at, F.first_detected_at)
+    computed = (
+        cast(func.timezone("UTC", start), Date) + _window_days(check_type) + F.sla_paused_days
+    )
+    return func.least(computed, F.committed_due_on) if package else computed
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +426,29 @@ def refresh_pair(
         )
         .cte("sla_refresh")
     )
+    # Unit 5-01b: a deadline that passed is decided before it moves. A
+    # finding whose past deadline this update would change in any direction
+    # or clear (an exception approved after it, other SLA days, another
+    # severity, a baseline source switch) is judged first, in this
+    # transaction, on the deadline still in force; a held one keeps it.
+    # Moving it earlier counts too: a held resolution made before the
+    # passed deadline must still be judged against it.
+    if finding_history_enabled():
+        from services.finding_deadlines import judge_before_move
+
+        moving = list(
+            session.execute(
+                select(desired.c.finding_id)
+                .join(F, F.id == desired.c.finding_id)
+                .where(
+                    F.due_on < today,
+                    desired.c.due_on.is_distinct_from(F.due_on),
+                )
+            ).scalars()
+        )
+        # Not guarded: when the miss cannot be recorded, the refresh fails
+        # and the deadline stays (unit 5-01b review).
+        judge_before_move(session, moving, today=today)
     statement = (
         update(F)
         .where(
@@ -475,6 +513,9 @@ class RefreshSummary:
     findings_changed: int = 0
     busy: int = 0
     failed: int = 0
+    #: The busy or failed pairs, whose deadlines this pass did not refresh
+    #: (unit 5-01b: the judging after it leaves them out).
+    left: list[tuple[uuid.UUID, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -506,6 +547,7 @@ def refresh_all(*, today: date, cause: str = "sla_refresh") -> RefreshSummary:
                 session.commit()
             log_pause_ends(changed, cause=cause)
         except Exception as exc:  # noqa: BLE001 - one pair must not stop the rest
+            summary.left.append((project_id, check_type))
             if is_busy(exc):
                 summary.busy += 1
                 log.warning(
@@ -547,6 +589,7 @@ __all__ = [
     "overdue_condition",
     "pairs_to_refresh",
     "pause_in_force",
+    "policy_due_on",
     "paused_condition",
     "refresh_pair",
     "sla_filter",

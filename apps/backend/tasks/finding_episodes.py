@@ -16,7 +16,9 @@ unit 5-01a, D5-7).
   it by hand. Does nothing while the switch is off.
 * ``trustedoss.finding_episode_retention`` (daily at 04:35 UTC): removes
   episodes past ``FINDING_HISTORY_RETENTION_DAYS``
-  (:func:`services.finding_episodes.prune_episodes`). Runs whatever the
+  (:func:`services.finding_episodes.prune_episodes`), a reversal chain
+  only whole; an episode's deadline outcome (unit 5-01b) goes with it and
+  never alone. Runs whatever the
   switch says, so rows written while it was on still age out after it is
   turned off; with no rows it deletes nothing. A group delete marks rows the
   same way (decision G of the 5-01a review, as 5-02).
