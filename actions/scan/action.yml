@@ -61,6 +61,31 @@ inputs:
     description: 'Seconds to sleep between scan-status polls. Default: 30.'
     required: false
     default: '30'
+  gate-mode:
+    description: >-
+      "exit-code" (the default) fails the step when the gate fails. "status"
+      asks BomLens Portal to judge the commit and post a commit status, and
+      fails the step only when that status could not be posted. Status mode
+      needs GATE_VERDICTS_ENABLED and COMMIT_PINNED_SCANS_ENABLED on the portal.
+    required: false
+    default: 'exit-code'
+  commit-sha:
+    description: >-
+      Commit to scan and judge in status mode, a full 40 or 64 character id.
+      Empty (the default) means the pull request's head commit, or the pushed
+      commit.
+    required: false
+    default: ''
+  pin-commit:
+    description: >-
+      If "true", an exit-code mode scan checks out exactly `commit-sha` (or its
+      default) instead of the ref. Status mode always does. Default: false.
+    required: false
+    default: 'false'
+  verdict-timeout-seconds:
+    description: 'Status mode: seconds to wait while a gate is still running. Default: 600.'
+    required: false
+    default: '600'
 
 # -----------------------------------------------------------------------------
 # Outputs
@@ -70,10 +95,10 @@ outputs:
     description: 'UUID of the scan that was enqueued and evaluated.'
     value: ${{ steps.trigger.outputs.scan_id }}
   gate:
-    description: 'Final gate verdict (pass | fail).'
-    value: ${{ steps.gate.outputs.gate }}
+    description: 'Final gate verdict (pass | fail). In status mode, the verdict the commit status was posted for.'
+    value: ${{ steps.gate.outputs.gate || steps.verdict.outputs.gate }}
   reason:
-    description: 'Human-readable reason for the gate verdict (null when pass).'
+    description: 'Human-readable reason for the gate verdict. Empty on a pass, unless scope-excluded components were left out of the verdict.'
     value: ${{ steps.gate.outputs.reason }}
   critical-cve-count:
     description: 'Number of open critical-severity findings on the evaluated scan.'
@@ -141,6 +166,25 @@ outputs:
       or `no_data` (none did, so the axis decided nothing at all). Empty on a
       portal too old to report it.
     value: ${{ steps.gate.outputs.epss_outcome }}
+  commit-status:
+    description: >-
+      Status mode: the commit status BomLens Portal posted (`success`,
+      `failure` or `error`), or `pending` when the wait ran out. Empty in
+      exit-code mode.
+    value: ${{ steps.verdict.outputs.commit_status }}
+  status-posted:
+    description: 'Status mode: `true` when the host accepted the commit status. Empty in exit-code mode.'
+    value: ${{ steps.verdict.outputs.status_posted }}
+  checks:
+    description: >-
+      Status mode: the per-gate results of the verdict as a JSON array (the
+      `checks` of POST gate-verdicts). Empty in exit-code mode.
+    value: ${{ steps.verdict.outputs.checks }}
+  verdict-url:
+    description: >-
+      Status mode: the verdict's page in the portal. Empty in exit-code mode
+      and when the portal has no https `PORTAL_PUBLIC_URL`.
+    value: ${{ steps.verdict.outputs.verdict_url }}
 
 # -----------------------------------------------------------------------------
 # Steps
@@ -185,6 +229,13 @@ runs:
         TOS_REF: ${{ github.ref }}
         TOS_PR_NUMBER: ${{ github.event.pull_request.number }}
         TOS_IMAGE_REF: ${{ inputs.image-ref }}
+        # Gate mode. Status is posted on the pull request's head commit (the
+        # merge ref commit is not where a status shows), else the pushed one.
+        TOS_GATE_MODE: ${{ inputs.gate-mode }}
+        TOS_PIN_COMMIT: ${{ inputs.pin-commit }}
+        TOS_COMMIT_SHA: ${{ inputs.commit-sha || github.event.pull_request.head.sha || github.sha }}
+        TOS_VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
+        TOS_POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
       run: |
         set -euo pipefail
         # Strip trailing slash so we never construct a URL with `//v1/...`.
@@ -197,6 +248,66 @@ runs:
           echo "::error::scan-kind is 'container' but image-ref is empty. Set image-ref to the image the portal should pull (e.g. ghcr.io/acme/api:1.4.0)."
           exit 1
         fi
+        # Every gate mode value is checked here, before any request.
+        case "${TOS_GATE_MODE:-exit-code}" in
+          exit-code) gate_mode=exit-code ;;
+          status) gate_mode=status ;;
+          *)
+            echo "::error::gate-mode must be exit-code or status."
+            exit 1
+            ;;
+        esac
+        verdict_sha=""
+        pin_sha=""
+        if [ "${gate_mode}" = "status" ] || [ "${TOS_PIN_COMMIT:-false}" = "true" ]; then
+          verdict_sha="${TOS_COMMIT_SHA:-}"
+          if ! [[ "${verdict_sha}" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]]; then
+            echo "::error::commit-sha is not a full commit id (40 or 64 hexadecimal characters), so the commit cannot be pinned."
+            exit 1
+          fi
+          # Only a source scan checks out a commit.
+          if [ "${TOS_SCAN_KIND}" = "source" ]; then
+            pin_sha="${verdict_sha}"
+          fi
+        fi
+        # Both reach shell arithmetic in the verdict step, which would
+        # evaluate anything but digits as an expression. Short, so the sums
+        # cannot wrap.
+        if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_VERDICT_TIMEOUT:-}" =~ ^[0-9]{1,5}$ ]]; then
+          echo "::error::verdict-timeout-seconds must be a number of seconds (at most 5 digits)."
+          exit 1
+        fi
+        if [ "${gate_mode}" = "status" ] && ! [[ "${TOS_POLL_INTERVAL:-}" =~ ^[0-9]{1,4}$ ]]; then
+          echo "::error::poll-interval-seconds must be a number of seconds (at most 4 digits)."
+          exit 1
+        fi
+        {
+          echo "gate_mode=${gate_mode}"
+          echo "verdict_sha=${verdict_sha}"
+          echo "pin_sha=${pin_sha}"
+        } >> "$GITHUB_OUTPUT"
+        # The key goes to curl on stdin as a config line, never on its
+        # command line, where other processes on the runner can read it. A
+        # portal key has only these characters.
+        case "${TOS_API_KEY}" in
+          *[!A-Za-z0-9._-]*) echo "::error::api-key has unexpected characters."; exit 1 ;;
+        esac
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
         # Body carries the source tag plus the ref (and PR number when present)
         # so the portal can apply DT-style ref-keyed retention. Empty values are
         # omitted so the portal falls back to its own defaults.
@@ -205,12 +316,13 @@ runs:
           --arg ref "$TOS_REF" \
           --arg pr "$TOS_PR_NUMBER" \
           --arg image "$TOS_IMAGE_REF" \
+          --arg sha "$pin_sha" \
           '{kind: $kind, metadata: (
               {source: "github-actions"}
               + (if $ref == "" then {} else {ref: $ref} end)
               + (if $pr  == "" then {} else {pull_request_number: ($pr | tonumber)} end)
               + (if $image == "" then {} else {image_ref: $image} end)
-          )}')
+          )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
         # `--fail-with-body` returns non-zero on 4xx/5xx but still prints the
         # response body so we can surface the RFC 7807 problem detail.
@@ -229,8 +341,8 @@ runs:
           attempt=$((attempt + 1))
           # `|| true` so a 4xx reaches the dispatch below instead of aborting
           # the step — the status code is what decides, not curl's exit.
-          response=$(curl --fail-with-body -sS -X POST \
-            -H "Authorization: Bearer ${TOS_API_KEY}" \
+          response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - --fail-with-body -sS -X POST \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
             -D "${headers}" \
@@ -243,39 +355,57 @@ runs:
 
           case "${http_code}" in
             200|202)
-              scan_id=$(echo "$json_body" | jq -er '.id')
+              scan_id=$(echo "$json_body" | jq -r '.id // empty' 2>/dev/null) || scan_id=""
+              # Without an id the loop would start scan after scan. It also
+              # goes into URLs and an output, so only id characters pass.
+              case "${scan_id}" in
+                '' | *[!A-Za-z0-9_-]*)
+                  echo "::error::The scan trigger answered HTTP ${http_code} without a usable scan id."
+                  exit 1
+                  ;;
+              esac
               echo "TrustedOSS scan enqueued: ${scan_id}"
               ;;
             409)
               # Someone is already scanning this ref. The usual cause is this
               # workflow's own previous run: cancel-in-progress kills the
               # runner, but the scan it started keeps going server-side.
-              scan_id=$(echo "$json_body" | jq -r '.active_scan_id // empty')
-              if [ -z "${scan_id}" ]; then
-                echo "::error::A scan is already active for this ref but the portal did not name it:"
-                echo "${json_body}"
-                exit 1
-              fi
+              scan_id=$(echo "$json_body" | jq -r '.active_scan_id // empty' 2>/dev/null) || scan_id=""
+              case "${scan_id}" in
+                '' | *[!A-Za-z0-9_-]*)
+                  echo "::error::A scan is already active for this ref but the portal did not name it: $(problem_text "${json_body}")"
+                  exit 1
+                  ;;
+              esac
               echo "::notice::Attaching to the scan already running for this ref: ${scan_id}"
               ;;
             429)
               if [ "${attempt}" -ge 4 ]; then
-                echo "::error::Still rate-limited after ${attempt} attempts:"
-                echo "${json_body}"
+                echo "::error::Still rate-limited after ${attempt} attempts: $(problem_text "${json_body}")"
                 exit 1
               fi
               # Retry-After is seconds by contract; fall back if it is absent
               # or non-numeric so a malformed header cannot wedge the loop.
-              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | tr -d '\r' | awk '{print $2}')
+              # With no header grep fails, and pipefail would end the step
+              # before the default applies.
+              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | cut -d: -f2- | tr -d ' \t\r' || true)
+              # As in the SARIF upload step: whole seconds without leading
+              # zeros, and at most 9999 of them.
+              while :; do
+                case "${wait_for}" in 0?*) wait_for="${wait_for#0}" ;; *) break ;; esac
+              done
               case "${wait_for}" in
-                ''|*[!0-9]*) wait_for=60 ;;
+                '' | *[!0-9]*) wait_for=60 ;;
+                ?????*) wait_for=9999 ;;
               esac
               echo "::warning::Rate-limited by the portal; retrying in ${wait_for}s"
               sleep "${wait_for}"
               ;;
             *)
-              echo "::error::Unexpected HTTP ${http_code} from scan trigger:"
-              echo "${json_body}"
+              echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from scan trigger: $(problem_text "${json_body}")"
+              if [ -n "${pin_sha}" ] && [ "${http_code}" = "422" ]; then
+                echo "The scan was pinned to commit ${pin_sha}. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
+              fi
               exit 1
               ;;
           esac
@@ -307,17 +437,32 @@ runs:
         # unreachable.
         consecutive_failures=0
         max_consecutive_failures=3
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
 
         while :; do
-          if ! response=$(curl --fail-with-body -sS \
-            -H "Authorization: Bearer ${TOS_API_KEY}" \
+          if ! response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - --fail-with-body -sS \
             -H "Accept: application/json" \
             -w "\n%{http_code}" \
             "${api}/v1/scans/${TOS_SCAN_ID}"); then
             consecutive_failures=$((consecutive_failures + 1))
             if [ "${consecutive_failures}" -ge "${max_consecutive_failures}" ]; then
-              echo "::error::GET /v1/scans/${TOS_SCAN_ID} failed ${consecutive_failures}x in a row:"
-              echo "${response}"
+              echo "::error::GET /v1/scans/${TOS_SCAN_ID} failed ${consecutive_failures}x in a row: $(problem_text "$(echo "${response}" | sed '$d')")"
               exit 1
             fi
             echo "::warning::Status poll failed (${consecutive_failures}/${max_consecutive_failures}); retrying"
@@ -329,8 +474,7 @@ runs:
           json_body=$(echo "$response" | sed '$d')
 
           if [ "$http_code" != "200" ]; then
-            echo "::error::Unexpected HTTP ${http_code} from scan status:"
-            echo "${json_body}"
+            echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from scan status: $(problem_text "${json_body}")"
             exit 1
           fi
           consecutive_failures=0
@@ -338,7 +482,7 @@ runs:
           scan_status=$(echo "$json_body" | jq -r '.status')
           progress=$(echo "$json_body" | jq -r '.progress_percent // 0')
           step=$(echo "$json_body" | jq -r '.current_step // "?"')
-          echo "[$(date -u +%H:%M:%S)] status=${scan_status} progress=${progress}% step=${step}"
+          echo "[$(date -u +%H:%M:%S)] status=$(one_line "${scan_status}") progress=$(one_line "${progress}")% step=$(one_line "${step}")"
 
           case "$scan_status" in
             succeeded)
@@ -349,7 +493,7 @@ runs:
               # Surface the error_message so failures are debuggable from the
               # workflow log without opening the portal.
               err=$(echo "$json_body" | jq -r '.error_message // "(no error message)"')
-              echo "::error::Scan ${TOS_SCAN_ID} ended with status=${scan_status}: ${err}"
+              echo "::error::Scan ${TOS_SCAN_ID} ended with status=${scan_status}: $(one_line "${err}")"
               echo "scan_status=${scan_status}" >> "$GITHUB_OUTPUT"
               exit 1
               ;;
@@ -357,12 +501,12 @@ runs:
               # Continue polling.
               ;;
             *)
-              echo "::warning::Unrecognized scan status '${scan_status}', continuing to poll"
+              echo "::warning::Unrecognized scan status '$(one_line "${scan_status}")', continuing to poll"
               ;;
           esac
 
           if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo "::error::Scan ${TOS_SCAN_ID} did not finish within ${POLL_TIMEOUT}s (last status=${scan_status})."
+            echo "::error::Scan ${TOS_SCAN_ID} did not finish within ${POLL_TIMEOUT}s (last status=$(one_line "${scan_status}"))."
             echo "::error::The portal is still running it — this step stopped waiting, it did not cancel the scan."
             echo "::error::Raise poll-timeout-seconds, or re-run once it finishes; a re-run started now would attach to it."
             exit 1
@@ -388,6 +532,7 @@ runs:
     # -------------------------------------------------------------------------
     - name: Evaluate build gate
       id: gate
+      if: steps.trigger.outputs.gate_mode != 'status'
       shell: bash
       env:
         TOS_API_URL: ${{ inputs.api-url }}
@@ -399,11 +544,27 @@ runs:
         set -euo pipefail
         api="${TOS_API_URL%/}"
 
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
+
         # --get + --data-urlencode rather than string concatenation: a ref like
         # `refs/heads/feature/oauth` carries slashes that must not be read as
         # extra path segments.
-        gate_args=(--fail-with-body -sS
-          -H "Authorization: Bearer ${TOS_API_KEY}"
+        gate_args=(-q -K - --fail-with-body -sS
           -H "Accept: application/json"
           -w "\n%{http_code}"
           --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result")
@@ -411,9 +572,8 @@ runs:
           gate_args+=(--data-urlencode "ref=${TOS_REF}")
         fi
 
-        response=$(curl "${gate_args[@]}") || {
-            echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result failed:"
-            echo "${response}"
+        response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${gate_args[@]}") || {
+            echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result failed: $(problem_text "$(echo "${response}" | sed '$d')")"
             exit 1
           }
 
@@ -421,8 +581,7 @@ runs:
         json_body=$(echo "$response" | sed '$d')
 
         if [ "$http_code" != "200" ]; then
-          echo "::error::Unexpected HTTP ${http_code} from gate-result:"
-          echo "${json_body}"
+          echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from gate-result: $(problem_text "${json_body}")"
           exit 1
         fi
 
@@ -430,8 +589,7 @@ runs:
         case "$gate" in
           pass|fail) ;;
           *)
-            echo "::error::Unexpected gate value from gate-result (expected pass or fail):"
-            echo "${json_body}"
+            echo "::error::Unexpected gate value from gate-result (expected pass or fail): $(printf '%s' "${gate}" | tr -cd 'a-z_' | cut -c1-40)"
             exit 1
             ;;
         esac
@@ -448,6 +606,22 @@ runs:
         eol_outcome=$(echo "$json_body" | jq -r '.eol_outcome // "not_configured"')
         epss_outcome=$(echo "$json_body" | jq -r '.epss_outcome // ""')
         epss_threshold=$(echo "$json_body" | jq -r '.epss_threshold // ""')
+        # A line break in any of these would set another output, `gate` among
+        # them. `gate` alone decides, so a count that is not a number is
+        # shown as unknown (and is an empty output) and changes no verdict.
+        count() { case "$1" in '' | *[!0-9]*) echo unknown ;; *) echo "$1" ;; esac; }
+        word() { case "$1" in *[!a-z_]*) echo "" ;; *) echo "$1" ;; esac; }
+        critical=$(count "${critical}")
+        forbidden=$(count "${forbidden}")
+        malicious=$(count "${malicious}")
+        epss=$(count "${epss}")
+        kev=$(count "${kev}")
+        eol=$(count "${eol}")
+        outcome=$(word "${outcome}")
+        kev_outcome=$(word "${kev_outcome}")
+        eol_outcome=$(word "${eol_outcome}")
+        epss_outcome=$(word "${epss_outcome}")
+        epss_threshold=$(one_line "${epss_threshold}")
 
         # SARIF export (ER29). Fetched with the same ref anchor as the verdict
         # above, so the document describes this branch rather than the
@@ -457,8 +631,7 @@ runs:
         # green would leave stale alerts standing forever.
         sarif_file=""
         if [ -n "${TOS_SARIF_FILE}" ]; then
-          sarif_args=(--fail-with-body -sS
-            -H "Authorization: Bearer ${TOS_API_KEY}"
+          sarif_args=(-q -K - --fail-with-body -sS
             -H "Accept: application/sarif+json"
             -w "\n%{http_code}"
             --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result/sarif")
@@ -466,17 +639,15 @@ runs:
             sarif_args+=(--data-urlencode "ref=${TOS_REF}")
           fi
 
-          sarif_response=$(curl "${sarif_args[@]}") || {
-              echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result/sarif failed:"
-              echo "${sarif_response}"
+          sarif_response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${sarif_args[@]}") || {
+              echo "::error::GET /v1/projects/${TOS_PROJECT_ID}/gate-result/sarif failed: $(problem_text "$(echo "${sarif_response}" | sed '$d')")"
               exit 1
             }
           sarif_code=$(echo "$sarif_response" | tail -n1)
           sarif_body=$(echo "$sarif_response" | sed '$d')
 
           if [ "$sarif_code" != "200" ]; then
-            echo "::error::Unexpected HTTP ${sarif_code} from gate-result/sarif:"
-            echo "${sarif_body}"
+            echo "::error::Unexpected HTTP $(printf '%s' "${sarif_code}" | tr -cd '0-9') from gate-result/sarif: $(problem_text "${sarif_body}")"
             exit 1
           fi
 
@@ -484,8 +655,7 @@ runs:
           # body fails the step here, where the message names the cause, rather
           # than inside upload-sarif where it reads as a schema error.
           if ! echo "$sarif_body" | jq -e '.version == "2.1.0" and (.runs | length) > 0' >/dev/null; then
-            echo "::error::gate-result/sarif returned a body that is not a SARIF 2.1.0 run:"
-            echo "${sarif_body}" | head -c 2000
+            echo "::error::gate-result/sarif returned a body that is not a SARIF 2.1.0 run."
             exit 1
           fi
 
@@ -495,21 +665,20 @@ runs:
           echo "wrote SARIF to ${TOS_SARIF_FILE} ($(echo "$sarif_body" | jq '.runs[0].results | length') results)"
         fi
 
-        # GITHUB_OUTPUT supports multi-line via heredoc, but reason is single
-        # line by contract — we still defensively strip newlines.
-        reason_oneline=$(printf '%s' "$reason" | tr -d '\r\n')
+        # The reason is a single line by contract.
+        reason_oneline=$(one_line "${reason}")
 
         {
           echo "gate=${gate}"
           echo "reason=${reason_oneline}"
-          echo "critical_cve_count=${critical}"
-          echo "forbidden_license_count=${forbidden}"
-          echo "malicious_component_count=${malicious}"
-          echo "epss_gate_count=${epss}"
+          echo "critical_cve_count=${critical#unknown}"
+          echo "forbidden_license_count=${forbidden#unknown}"
+          echo "malicious_component_count=${malicious#unknown}"
+          echo "epss_gate_count=${epss#unknown}"
           echo "component_outcome=${outcome}"
-          echo "kev_gate_count=${kev}"
+          echo "kev_gate_count=${kev#unknown}"
           echo "kev_outcome=${kev_outcome}"
-          echo "eol_gate_count=${eol}"
+          echo "eol_gate_count=${eol#unknown}"
           echo "eol_outcome=${eol_outcome}"
           echo "epss_outcome=${epss_outcome}"
           echo "sarif_file=${sarif_file}"
@@ -632,6 +801,235 @@ runs:
         esac
 
     # -------------------------------------------------------------------------
+    # 3b) Status mode: POST /v1/projects/{id}/gate-verdicts. BomLens Portal
+    #     judges the commit and posts the commit status itself. While a gate
+    #     it waits for is still running the verdict is pending, and this step
+    #     asks again until it is decided or verdict-timeout-seconds runs out.
+    #     It does not fail the step: "Apply commit status result" does that,
+    #     after the PR comment.
+    # -------------------------------------------------------------------------
+    - name: Post gate verdict
+      id: verdict
+      if: steps.trigger.outputs.gate_mode == 'status'
+      shell: bash
+      env:
+        TOS_API_URL: ${{ inputs.api-url }}
+        TOS_API_KEY: ${{ inputs.api-key }}
+        TOS_PROJECT_ID: ${{ inputs.project-id }}
+        TOS_SCAN_ID: ${{ steps.trigger.outputs.scan_id }}
+        TOS_VERDICT_SHA: ${{ steps.trigger.outputs.verdict_sha }}
+        TOS_PIN_SHA: ${{ steps.trigger.outputs.pin_sha }}
+        TOS_REPOSITORY: ${{ github.repository }}
+        VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
+        POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
+      run: |
+        set -euo pipefail
+        api="${TOS_API_URL%/}"
+        body=$(jq -nc \
+          --arg sha "$TOS_VERDICT_SHA" \
+          --arg scan "$TOS_SCAN_ID" \
+          --arg pinned "$TOS_PIN_SHA" \
+          --arg repo "$TOS_REPOSITORY" \
+          '{commit_sha: $sha}
+            + (if $pinned == "" then {} else {scan_id: $scan} end)
+            + (if $repo == "" then {} else {repository: $repo} end)')
+        headers="$(mktemp)"
+        trap 'rm -f "${headers}"' EXIT
+        # Checked in the trigger step; checked again here because this step
+        # puts them in shell arithmetic.
+        [[ "${VERDICT_TIMEOUT}" =~ ^[0-9]{1,5}$ ]] || { echo "::error::verdict-timeout-seconds must be a number of seconds."; exit 1; }
+        [[ "${POLL_INTERVAL}" =~ ^[0-9]{1,4}$ ]] || { echo "::error::poll-interval-seconds must be a number of seconds."; exit 1; }
+        deadline=$(( $(date +%s) + VERDICT_TIMEOUT ))
+        # Asking more rarely than every 5 minutes only delays the job.
+        interval="${POLL_INTERVAL}"
+        [ "${interval}" -le 300 ] || interval=300
+        # A refusal body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
+        failures=0
+        done_waiting=false
+        state=""
+        posted=false
+        reason=""
+        overall=""
+        description=""
+        checks=""
+        waiting_for="a decided verdict"
+        while :; do
+          : > "${headers}"
+          # A stalled answer must not outlast the wait limit.
+          budget=$(( deadline - $(date +%s) ))
+          [ "${budget}" -ge 1 ] || budget=1
+          [ "${budget}" -le 60 ] || budget=60
+          connect=10
+          [ "${budget}" -ge 10 ] || connect="${budget}"
+          # The key goes on stdin, not on a command line other processes
+          # can read.
+          response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+            curl -q -K - -sS -X POST \
+            --connect-timeout "${connect}" --max-time "${budget}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            -D "${headers}" \
+            -w "\n%{http_code}" \
+            "${api}/v1/projects/${TOS_PROJECT_ID}/gate-verdicts" \
+            -d "$body") || true
+          http_code=$(echo "$response" | tail -n1)
+          json_body=$(echo "$response" | sed '$d')
+          wait_for="${interval}"
+          case "${http_code}" in
+            201)
+              failures=0
+              if ! echo "$json_body" | jq -e 'type == "object"' >/dev/null 2>&1; then
+                echo "::error::gate-verdicts answered 201 with a body that is not a verdict."
+                exit 1
+              fi
+              state=$(echo "$json_body" | jq -r '.target_state // ""')
+              posted=$(echo "$json_body" | jq -r 'if .posted == true then "true" else "false" end')
+              reason=$(echo "$json_body" | jq -r '.reason // ""' | tr -cd 'a-z_')
+              overall=$(echo "$json_body" | jq -r '.overall // ""')
+              description=$(echo "$json_body" | jq -r '.description // ""')
+              description=$(one_line "${description}")
+              checks=$(echo "$json_body" | jq -c '.checks // []')
+              # The job log summary, written by the portal. A line a runner
+              # would read as a command, or a backtick, never gets through.
+              summary_lines=$(echo "$json_body" | jq -r '
+                (.summary_lines // []) | if type == "array" then .[] else empty end
+                | strings
+                | gsub("[[:cntrl:]]"; " ") | gsub("`"; "") | gsub("#+\\["; "#[")
+                | sub("^\\s*::+"; "")' 2>/dev/null) || summary_lines=""
+              verdict_url=$(echo "$json_body" | jq -r '.verdict_url // "" | strings' 2>/dev/null) || verdict_url=""
+              # Only an https link made of plain URL characters is printed.
+              case "${verdict_url}" in
+                https://*) [ -z "$(printf '%s' "${verdict_url}" | tr -d 'A-Za-z0-9._~:/%-')" ] || verdict_url="" ;;
+                *) verdict_url="" ;;
+              esac
+              case "${state}" in
+                success|failure|error)
+                  done_waiting=true
+                  break
+                  ;;
+                pending)
+                  waiting_for="a decided verdict"
+                  echo "[$(date -u +%H:%M:%S)] verdict pending: ${description}"
+                  ;;
+                *)
+                  echo "::error::Unexpected target_state from gate-verdicts: $(printf '%s' "${state}" | tr -cd 'a-z_' | cut -c1-40)"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            409)
+              failures=0
+              problem=$(echo "$json_body" | jq -r '.type // ""' 2>/dev/null) || problem=""
+              case "${problem}" in
+                *gate-verdict-verdict-busy|*gate-verdict-evidence-changed)
+                  waiting_for="the verdict write to go through"
+                  echo "::warning::The portal is writing another verdict for this commit; asking again"
+                  ;;
+                *)
+                  echo "::error::gate-verdicts refused the verdict (HTTP 409): $(problem_text "${json_body}")"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            429)
+              failures=0
+              waiting_for="the portal's verdict rate limit"
+              # No header is an answer too: grep then fails, and pipefail
+              # would stop the step before the default applies.
+              wait_for=$(grep -i '^retry-after:' "${headers}" | tail -n1 | tr -d '\r' | awk '{print $2}' || true)
+              case "${wait_for}" in
+                ''|*[!0-9]*) wait_for=60 ;;
+                ??????*) wait_for=99999 ;;
+              esac
+              echo "::warning::Rate-limited by the portal; asking again in ${wait_for}s"
+              ;;
+            404)
+              echo "::error::gate-verdicts answered 404. Either GATE_VERDICTS_ENABLED is off on the portal, or the project id and API key do not match."
+              exit 1
+              ;;
+            000)
+              failures=$((failures + 1))
+              waiting_for="an answer from BomLens Portal"
+              if [ "${failures}" -ge 3 ]; then
+                echo "::error::BomLens Portal could not be reached ${failures}x in a row, so no commit status was posted."
+                exit 1
+              fi
+              echo "::warning::gate-verdicts request failed (${failures}/3); retrying"
+              ;;
+            *)
+              echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from gate-verdicts: $(problem_text "${json_body}")"
+              exit 1
+              ;;
+          esac
+          # Ask once more at the limit rather than giving up early.
+          left=$(( deadline - $(date +%s) ))
+          if [ "${left}" -le 0 ]; then
+            break
+          fi
+          [ "${wait_for}" -le "${left}" ] || wait_for="${left}"
+          sleep "${wait_for}"
+        done
+        case "${overall}" in
+          pass|fail) ;;
+          *) overall="" ;;
+        esac
+        {
+          echo "gate=${overall}"
+          echo "commit_status=${state}"
+          echo "status_posted=${posted}"
+          echo "reason=${reason}"
+          echo "decided=${done_waiting}"
+          echo "waiting_for=${waiting_for}"
+          echo "description=${description}"
+          echo "checks=${checks}"
+          echo "verdict_url=${verdict_url:-}"
+        } >> "$GITHUB_OUTPUT"
+        {
+          echo "## BomLens Portal commit status"
+          echo ""
+          echo "> [!WARNING]"
+          echo "> In status mode this job passes even when the gate fails; the commit status carries the result."
+          echo "> If branch protection requires this job rather than the BomLens Portal status, failing gates no longer block merges."
+          echo ""
+          echo "| Field | Value |"
+          echo "|---|---|"
+          echo "| Verdict | **${overall:-unknown}** |"
+          echo "| Commit status | ${state:-not posted} |"
+          echo "| Posted | ${posted} |"
+          if [ -n "${description}" ]; then
+            echo "| Description | ${description} |"
+          fi
+          if [ -n "${verdict_url:-}" ]; then
+            echo "| Details | ${verdict_url} |"
+          fi
+          if [ -n "${summary_lines:-}" ]; then
+            echo ""
+            echo '```'
+            printf '%s\n' "${summary_lines}"
+            echo '```'
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "TrustedOSS verdict overall=${overall:-unknown} status=${state:-none} posted=${posted}"
+        if [ -n "${summary_lines:-}" ]; then
+          printf '%s\n' "${summary_lines}"
+        fi
+
+    # -------------------------------------------------------------------------
     # 4) Post PR comment — only on pull_request events, only when caller
     #    opted in. The endpoint is idempotent on the server side (it updates
     #    an existing comment for the same scan/PR pair instead of duplicating).
@@ -653,9 +1051,25 @@ runs:
           --arg repo "$REPO_FULL_NAME" \
           --argjson pr "$PR_NUMBER" \
           '{repo_full_name: $repo, pr_number: $pr, dry_run: false}')
+        # An error body goes to the job log. Only its problem title and
+        # detail are shown, on one line, cut short, with the API key masked
+        # in case a proxy echoed the request headers back. The line never
+        # starts with "::" and has no ##[, which the runner could read as a
+        # workflow command.
+        one_line() {
+          printf '%s' "$1" |
+            tr '\000-\037\\' ' ' |
+            awk 'BEGIN { k = ENVIRON["TOS_API_KEY"] }
+              { if (k != "") { o = ""; while ((i = index($0, k)) > 0) { o = o substr($0, 1, i - 1) "[masked]"; $0 = substr($0, i + length(k)) } $0 = o $0 } gsub(/#+\[/, "#["); sub(/ +$/, ""); print }' |
+            cut -c1-300 || true
+        }
+        problem_text() {
+          one_line "$(printf '%s' "$1" |
+            jq -r 'if type == "object" then [.title, .detail] | map(select(type == "string")) | join(": ") else "" end' 2>/dev/null || true)"
+        }
 
-        response=$(curl --fail-with-body -sS -X POST \
-          -H "Authorization: Bearer ${TOS_API_KEY}" \
+        response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" |
+          curl -q -K - --fail-with-body -sS -X POST \
           -H "Content-Type: application/json" \
           -H "Accept: application/json" \
           -w "\n%{http_code}" \
@@ -663,8 +1077,7 @@ runs:
           -d "$body") || {
             # Non-fatal: PR comments are advisory. Failing the whole gate
             # because GitHub.com had a 5xx blip would be a poor trade.
-            echo "::warning::POST /v1/scans/${TOS_SCAN_ID}/post-pr-comment failed:"
-            echo "${response}"
+            echo "::warning::POST /v1/scans/${TOS_SCAN_ID}/post-pr-comment failed: $(problem_text "$(echo "${response}" | sed '$d')")"
             exit 0
           }
 
@@ -672,13 +1085,14 @@ runs:
         json_body=$(echo "$response" | sed '$d')
 
         if [ "$http_code" != "200" ]; then
-          echo "::warning::Unexpected HTTP ${http_code} from post-pr-comment (advisory step, continuing):"
-          echo "${json_body}"
+          echo "::warning::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from post-pr-comment (advisory step, continuing): $(problem_text "${json_body}")"
           exit 0
         fi
 
         status_value=$(echo "$json_body" | jq -r '.status')
         url=$(echo "$json_body" | jq -r '.comment_url // ""')
+        status_value=$(one_line "${status_value}")
+        url=$(one_line "${url}")
         echo "PR comment ${status_value}${url:+ — $url}"
 
     # -------------------------------------------------------------------------
@@ -694,7 +1108,7 @@ runs:
         CRITICAL: ${{ steps.gate.outputs.critical_cve_count }}
         FORBIDDEN: ${{ steps.gate.outputs.forbidden_license_count }}
       run: |
-        verdict="TrustedOSS gate FAILED: critical_cve_count=${CRITICAL}, forbidden_license_count=${FORBIDDEN}. Reason: ${REASON:-(none)}"
+        verdict="TrustedOSS gate FAILED: critical_cve_count=${CRITICAL:-unknown}, forbidden_license_count=${FORBIDDEN:-unknown}. Reason: ${REASON:-(none)}"
         case "${FAIL_ON_GATE}" in
           [Ff][Aa][Ll][Ss][Ee])
             echo "::warning::${verdict}"
@@ -705,3 +1119,29 @@ runs:
             exit 1
             ;;
         esac
+
+    # -------------------------------------------------------------------------
+    # 5b) Status mode: the commit status decides the merge, so the step fails
+    #     only when no decided status was posted.
+    # -------------------------------------------------------------------------
+    - name: Apply commit status result
+      if: steps.trigger.outputs.gate_mode == 'status'
+      shell: bash
+      env:
+        DECIDED: ${{ steps.verdict.outputs.decided }}
+        POSTED: ${{ steps.verdict.outputs.status_posted }}
+        STATE: ${{ steps.verdict.outputs.commit_status }}
+        REASON: ${{ steps.verdict.outputs.reason }}
+        WAITING_FOR: ${{ steps.verdict.outputs.waiting_for }}
+        DESCRIPTION: ${{ steps.verdict.outputs.description }}
+        VERDICT_TIMEOUT: ${{ inputs.verdict-timeout-seconds }}
+      run: |
+        if [ "${DECIDED}" != "true" ]; then
+          echo "::error::Still waiting for ${WAITING_FOR} after ${VERDICT_TIMEOUT}s (verdict-timeout-seconds). The commit status is ${STATE:-not posted}. Raise verdict-timeout-seconds, or re-run the job once the gates have finished."
+          exit 1
+        fi
+        if [ "${POSTED}" != "true" ]; then
+          echo "::error::BomLens Portal stored the verdict (${STATE}) but did not post the commit status (reason: ${REASON:-unknown})."
+          exit 1
+        fi
+        echo "BomLens Portal posted the commit status: ${STATE}. ${DESCRIPTION}"

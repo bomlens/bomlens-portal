@@ -62,6 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import CurrentUser
 from models import Project, Scan, VulnerabilityFinding
+from models.scan import current_result_candidate
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from schemas.iso18974_evidence import (
     EvidenceLink,
@@ -245,6 +246,7 @@ async def load_facts(
             among(Scan.project_id, project_ids),
             cast(Scan.status, String) == "succeeded",
             Scan.superseded_at.is_(None),
+            current_result_candidate(),
         )
         release = Scan.scan_metadata["release"]
         label = func.btrim(release.astext)

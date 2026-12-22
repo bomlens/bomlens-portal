@@ -1280,7 +1280,9 @@ export function VulnerabilitiesTab({
         open={drawerOpen}
         findingId={drawerId}
         projectId={projectId}
-        projectRole={projectRole}
+        // The raw role: the drawer reads a missing one as `developer` for the
+        // triage buttons, but offers no exception request until it is known.
+        projectRole={overview.data?.current_user_role}
         readOnly={readOnly}
         onOpenChange={(open) => {
           if (!open) setDrawerVuln(null);

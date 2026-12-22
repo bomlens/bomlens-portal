@@ -258,8 +258,10 @@ check's [baseline source](../admin-guide/security-check-uploads.md#baseline-sour
 the project's vulnerabilities also appear in the
 [DevSecOps findings](./devsecops-findings.md) list, and a
 [finding exception](./devsecops-findings.md#exceptions) can cover them. An
-exception with a paused SLA stops the deadline shown here. The build gate
-does not read exceptions: an excepted finding counts as its status says.
+exception with a paused SLA stops the deadline shown here. Ask for one from the
+**Exception** section of the drawer or the CVE page. The exit code mode's `gate`
+field does not read exceptions: an excepted finding counts as its status says.
+The merge gates of [commit status mode](merge-gates.md#released) do read them.
 
 ### Set the default branch {#default-branch-hint}
 
@@ -666,16 +668,18 @@ overdue, sends no breach alert, and the build gate does not read it. The API
 returns it as `manual_due_on`, which is `null` whenever an SLA deadline
 applies (the person's date then takes part in that deadline).
 
-<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
 A package finding with no status never holds an SLA deadline, whatever date a
 person set on it:
 
-   ```sql
-   SELECT id FROM security_findings
-    WHERE check_type IN ('sca', 'container')
-      AND status IS NULL
-      AND due_on IS NOT NULL;
-   ```
+<!-- docs-uat: id=vulns-person-date-not-a-deadline kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+```sql
+-- 0 means none holds a deadline; -1 means there is no such finding to look at
+SELECT CASE WHEN count(*) = 0 THEN -1
+            ELSE count(*) FILTER (WHERE due_on IS NOT NULL) END
+  FROM security_findings
+ WHERE check_type IN ('sca', 'container')
+   AND status IS NULL;
+```
 
 What changes at the move: before it, a finding's deadline was its first
 detection, in any scan, plus the window, to the minute. After it, the window
@@ -1008,15 +1012,21 @@ After triaging:
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. The status badge updates immediately in the table.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records `target_table=vulnerability_findings&action=update` with `previous_status`, `new_status`, `justification` in the diff.
+2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
 
    ```sql
-   SELECT count(*) FROM audit_logs
-    WHERE target_table = 'vulnerability_findings'
-      AND action = 'update'
-      AND diff ? 'previous_status'
-      AND diff ? 'new_status'
-      AND created_at > now() - interval '1 hour';
+   -- replace the project, status and justification with those of your triage
+   SELECT count(*) FROM audit_logs a
+     JOIN security_findings f ON f.id::text = a.target_id
+     JOIN projects p ON p.id = f.project_id
+    WHERE a.target_table = 'security_findings'
+      AND a.action = 'update'
+      AND a.diff ->> 'reason' = 'sca_verdict'
+      AND a.diff ->> 'verdict_status' = 'analyzing'
+      AND a.diff -> 'previous' ? 'verdict_status'
+      AND a.diff ->> 'analysis_justification' = 'docs-uat triage assertion'
+      AND p.name = 'portal-web'
+      AND a.created_at > now() - interval '1 hour';
    ```
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->
 3. Excluded findings stop counting toward the project's risk score.

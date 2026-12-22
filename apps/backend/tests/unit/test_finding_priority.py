@@ -36,8 +36,11 @@ from models.security_finding_vocab import (
     PRIORITY_EXPOSURE_VALUES,
     PRIORITY_MODEL_VERSION,
     PRIORITY_RAISE_GROUPS,
+    PRIORITY_REASON_CODE_MODEL,
     PRIORITY_REASON_CODES,
     PRIORITY_RULES,
+    PRIORITY_RULES_BY_MODEL,
+    PRIORITY_RULES_P2,
     PRIORITY_SEVERITY_ORDER,
     PRIORITY_TIER_VALUES,
 )
@@ -93,7 +96,7 @@ def test_every_reason_code_has_exactly_one_condition() -> None:
 
 
 def test_rule_arguments_match_their_effect() -> None:
-    for code, effect, argument in PRIORITY_RULES:
+    for code, effect, argument in PRIORITY_RULES_P2:
         assert effect in PRIORITY_EFFECT_VALUES, code
         if effect == "floor":
             assert argument in PRIORITY_TIER_VALUES, code
@@ -101,9 +104,21 @@ def test_rule_arguments_match_their_effect() -> None:
             assert argument in PRIORITY_RAISE_GROUPS, code
         else:
             assert argument is None, code
-    assert {arg for _c, effect, arg in PRIORITY_RULES if effect == "raise"} == set(
+    assert {arg for _c, effect, arg in PRIORITY_RULES_P2 if effect == "raise"} == set(
         PRIORITY_RAISE_GROUPS
     )
+
+
+def test_model_p2_is_p1_plus_one_rule_after_the_environment_rules() -> None:
+    assert PRIORITY_RULES_BY_MODEL == {"p1": PRIORITY_RULES, "p2": PRIORITY_RULES_P2}
+    at = [code for code, _e, _a in PRIORITY_RULES].index("environment_unknown") + 1
+    assert PRIORITY_RULES_P2 == (
+        *PRIORITY_RULES[:at],
+        ("deployed_production", "raise", "deployment"),
+        *PRIORITY_RULES[at:],
+    )
+    assert PRIORITY_REASON_CODES == tuple(code for code, _e, _a in PRIORITY_RULES_P2)
+    assert PRIORITY_REASON_CODE_MODEL == {"deployed_production": "p2"}
 
 
 def test_the_severity_tables_cover_the_stored_severity_vocabulary() -> None:
@@ -167,7 +182,8 @@ def _documented_rule(row: list[str]) -> tuple[str, str, str | None]:
 def test_the_guide_rule_table_is_the_code_rule_table(guide: pathlib.Path) -> None:
     section = _section(guide)
     rows = _rows(_subsection(section, "{#priority-rules}"))
-    assert [_documented_rule(r) for r in rows] == list(PRIORITY_RULES)
+    # The guide documents model p2's table; its one extra row says "p2 only".
+    assert [_documented_rule(r) for r in rows] == list(PRIORITY_RULES_P2)
 
 
 @pytest.mark.parametrize("guide", GUIDES, ids=["en", "ko"])

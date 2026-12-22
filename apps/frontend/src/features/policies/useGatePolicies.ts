@@ -99,7 +99,11 @@ export function useUpsertTeamGatePolicy() {
       payload: GatePolicyUpsertIn;
       basis: GatePolicyBasis;
     }) => upsertTeamGatePolicy(teamId, payload, basis),
-    onSuccess: (_data, { teamId }) => {
+    onSuccess: (data, { teamId }) => {
+      if ("requested" in data) {
+        void client.invalidateQueries({ queryKey: ["change-requests"] });
+        return;
+      }
       // Both keys: the row changed, and so did what any project under this
       // team is judged by. Leaving the effective view stale would show the
       // editor's new value beside an old verdict.
@@ -114,7 +118,11 @@ export function useUpsertOrgGatePolicy(organizationId: string | null) {
   return useMutation({
     mutationFn: (payload: GatePolicyUpsertIn) =>
       upsertOrgGatePolicy(organizationId as string, payload),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if ("requested" in data) {
+        void client.invalidateQueries({ queryKey: ["change-requests"] });
+        return;
+      }
       // An organization change reaches every team that did not override the
       // field, so nothing under this prefix can be assumed still current.
       void client.invalidateQueries({ queryKey: ["gate-policies"] });
@@ -126,8 +134,10 @@ export function useDeleteTeamGatePolicy(teamId: string | null) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => deleteTeamGatePolicy(teamId as string),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["gate-policies"] });
+    onSuccess: (result) => {
+      void client.invalidateQueries({
+        queryKey: result.requested ? ["change-requests"] : ["gate-policies"],
+      });
     },
   });
 }

@@ -382,6 +382,8 @@ async def test_group_looser_than_organization_resolves_to_the_organization_per_f
         "block_severity": floored,
         "enforcement_mode": floored,
         "missing_run_mode": floored,
+        # Unit 4-23: no row decides it, so no priority threshold.
+        "block_priority": CheckFieldSource(origin="default"),
     }
 
 
@@ -667,6 +669,8 @@ _GATE_DEFAULTS: dict[str, Any] = {
     "eol_on_missing_data": "allow",
     "eol_outcome": "not_configured",
     "epss_gate_count": 0,
+    # Only counted while DEPENDENCY_SCOPE_EXCLUDED_ENABLED is on.
+    "excluded_component_count": None,
     "epss_on_missing_data": "allow",
     "epss_outcome": "not_configured",
     "epss_threshold": None,

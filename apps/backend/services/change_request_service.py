@@ -55,11 +55,14 @@ is now). Units 4-05a and later register theirs at import of their own module,
 which :func:`load_appliers` imports: ``check_policy`` and ``org_setting``
 (``services.check_policy_service``), ``gate_policy``
 (``services.gate_policy_service``), ``not_applicable`` and ``baseline_key``
-(``services.project_check_changes``). A policy row request names the group
-whose own row it changes (a reparent moves the group with its row and id),
-and an organization setting is organization-wide. A project's declaration or
-baseline key request follows the project's group (``current_group``); no
-write path moves a project between groups today.
+(``services.project_check_changes``), ``service_attribute``
+(``services.service_attribute_changes``). A policy row request names the
+group whose own row it changes (a reparent moves the group with its row and
+id), and an organization setting is organization-wide. A project's
+declaration or baseline key request follows the project's group
+(``current_group``); no write path moves a project between groups today. A
+service attribute request follows the service's owner group, which an owner
+move changes.
 
 The routes are behind ``CHANGE_REQUESTS_ENABLED`` (``api/v1/change_requests``);
 the writers check the same switch before they open a request, and the expiry
@@ -267,11 +270,14 @@ def load_appliers() -> None:
     The routes import them too; this makes a decision taken through this
     module alone (a test, a script) see the same registry. Units 4-05a
     (``check_policy``, ``org_setting``), 4-05b (``gate_policy``,
-    ``not_applicable``, ``baseline_key``) and later add their module here.
+    ``not_applicable``, ``baseline_key``) and D3-9 (``service_attribute``,
+    ``service_link``) add their module here.
     """
     import services.check_policy_service  # noqa: F401
     import services.gate_policy_service  # noqa: F401
     import services.project_check_changes  # noqa: F401
+    import services.service_attribute_changes  # noqa: F401
+    import services.service_link_changes  # noqa: F401
 
 
 # ---------------------------------------------------------------------------
@@ -637,6 +643,26 @@ async def _fresh_principal(
     return fresh
 
 
+async def _principal_after_target(
+    session: AsyncSession, actor: CurrentUser, request_id: uuid.UUID, moved: bool
+) -> CurrentUser:
+    """The caller read once every lock is held, the target's own included
+    (a target handler's ``current_group`` may lock it, as a service's does).
+
+    Neither the organization lock nor the request lock holds a membership
+    change back, so a principal read before the target's lock could keep a
+    role its owner no longer has on the group the target is in now. A
+    refusal keeps the stored group's move, as :func:`_recheck_after_lock`
+    does.
+    """
+    try:
+        return await _fresh_principal(session, actor, request_id)
+    except ChangeRequestError:
+        if moved:
+            await session.commit()
+        raise
+
+
 async def _refuse_decider_without_authority(
     session: AsyncSession, decider: CurrentUser, locked: ChangeRequest
 ) -> TargetHandler | None:
@@ -709,11 +735,11 @@ async def cancel_request(
         bind_audit_team(checked_group)
     try:
         await _lock_organization_first(session, row.organization_id)
-        canceller = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
         fresh_group, moved = await _follow_target(session, locked)
+        canceller = await _principal_after_target(session, actor, request_id, moved)
         await _recheck_after_lock(
             session,
             checked_group,
@@ -772,12 +798,12 @@ async def decide_request(
     )
     try:
         await _lock_organization_first(session, row.organization_id)
-        decider = await _fresh_principal(session, actor, request_id)
         locked = await approval_core.lock_request(
             session, ChangeRequest, request_id, lock_timeout_seconds=LOCK_TIMEOUT_SECONDS
         )
         # The group the target is in now, bound before anything is written.
         fresh_group, moved = await _follow_target(session, locked)
+        decider = await _principal_after_target(session, actor, request_id, moved)
         await _recheck_after_lock(
             session,
             checked_group,

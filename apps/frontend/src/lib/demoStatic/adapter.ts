@@ -56,6 +56,7 @@ import {
   listFor,
 } from "@/lib/demoStatic/lists/index";
 import { asksPriority, decorateWithPriority } from "@/lib/demoStatic/lists/priority";
+import { asksOneFindingsExceptions } from "@/lib/demoStatic/lists/securityFindings";
 import { demoRiskV2, type DemoOverview } from "@/lib/demoStatic/risk";
 import { shiftDates, shiftSince } from "@/lib/demoStatic/timeShift";
 import {
@@ -114,6 +115,20 @@ const HEALTH_BODY = {
 };
 
 const JSON_HEADERS = { "content-type": "application/json" };
+
+/**
+ * `GET /v1/admin/commit-status-hooks` as an installation with pending
+ * statuses off answers it: the demo posts no commit statuses, so the admin
+ * health panel has nothing to show and draws nothing.
+ */
+export const COMMIT_STATUS_HOOKS_OFF = {
+  enabled: false,
+  stale_total: 0,
+  stale: [],
+  truncated: false,
+  check_runs_refused_total: 0,
+  check_runs_refused: [],
+};
 const PROBLEM_HEADERS = { "content-type": "application/problem+json" };
 
 function problem(
@@ -494,7 +509,7 @@ export function createStaticDemoAdapter(
     if (stored.status !== 200 || !body) return stored;
     return {
       ...stored,
-      body: { ...body, features: { ...body.features, services: true, risk_v2: true } },
+      body: { ...body, features: { ...body.features, services: true, risk_v2: true, vcs_connections: false } },
     };
   }
 
@@ -561,9 +576,17 @@ export function createStaticDemoAdapter(
     if (!role) {
       return unauthorized(path);
     }
+    if (path === "/v1/admin/commit-status-hooks") {
+      // Super admin only, like the live route: the developer role gets 404.
+      return role === "explore"
+        ? { status: 200, headers: JSON_HEADERS, body: COMMIT_STATUS_HOOKS_OFF }
+        : problem(404, "Not Found", "Not Found", path);
+    }
     const key = canonicalRequestKey(method, pathAndQuery);
     const stored =
-      (asksPriority(pathAndQuery) ? null : await lookup(role, key)) ??
+      (asksPriority(pathAndQuery) || asksOneFindingsExceptions(pathAndQuery)
+        ? null
+        : await lookup(role, key)) ??
       (await fromList(role, pathAndQuery));
     if (stored) {
       const decorated =

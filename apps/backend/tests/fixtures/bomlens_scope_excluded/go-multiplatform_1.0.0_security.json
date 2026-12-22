@@ -1,0 +1,216 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.75.0"
+  },
+  "ReportID": "01a290a0-fbeb-7026-be04-b9db0ea29aef",
+  "CreatedAt": "2026-12-19T23:26:39.083011742Z",
+  "ArtifactName": "go-multiplatform_1.0.0_bom.json",
+  "ArtifactType": "cyclonedx",
+  "Results": [
+    {
+      "Target": "",
+      "Class": "lang-pkgs",
+      "Type": "gobinary",
+      "Packages": [
+        {
+          "ID": "github.com/google/uuid@v1.5.0",
+          "Name": "github.com/google/uuid",
+          "Identifier": {
+            "PURL": "pkg:golang/github.com/google/uuid@v1.5.0",
+            "UID": "7fc528e9381ae798",
+            "BOMRef": "pkg:golang/github.com/google/uuid@v1.5.0"
+          },
+          "Version": "v1.5.0",
+          "Licenses": [
+            "BSD-3-Clause"
+          ],
+          "Digest": "sha256:d69ebb918c1db578dbd202f404f88fd40bfdc2264fa3903ccf671691367e7b25"
+        },
+        {
+          "ID": "golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+          "Name": "golang.org/x/sys",
+          "Identifier": {
+            "PURL": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+            "UID": "ba46e01784cc31ef",
+            "BOMRef": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86"
+          },
+          "Version": "v0.0.0-20220315194320-039c03cc5b86",
+          "Digest": "sha256:03d8b4e1dc71ec2ae26ea6ecf237f71502e88242ff095d9837b863f4a5890a47"
+        }
+      ],
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2022-29526",
+          "VendorIDs": [
+            "GHSA-p782-xgp4-8hr8",
+            "GO-2022-0493"
+          ],
+          "PkgID": "golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+          "PkgName": "golang.org/x/sys",
+          "PkgIdentifier": {
+            "PURL": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+            "UID": "ba46e01784cc31ef",
+            "BOMRef": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86"
+          },
+          "InstalledVersion": "v0.0.0-20220315194320-039c03cc5b86",
+          "FixedVersion": "0.0.0-20220412211240-33da011f77ad",
+          "Status": "fixed",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2022-29526",
+          "DataSource": {
+            "ID": "govulndb",
+            "Name": "The Go Vulnerability Database",
+            "URL": "https://pkg.go.dev/vuln/"
+          },
+          "Fingerprint": "sha256:7218fff71c15a836bc176b2f898be62755e993071eb74ea1d270a3f1fce998da",
+          "Title": "golang: syscall: faccessat checks wrong group",
+          "Description": "Go before 1.17.10 and 1.18.x before 1.18.2 has Incorrect Privilege Assignment. When called with a non-zero flags parameter, the Faccessat function could incorrectly report that a file is accessible.",
+          "Severity": "MEDIUM",
+          "CweIDs": [
+            "CWE-269"
+          ],
+          "VendorSeverity": {
+            "amazon": 3,
+            "azure": 2,
+            "bitnami": 2,
+            "cbl-mariner": 2,
+            "nvd": 2,
+            "oracle-oval": 2,
+            "photon": 2,
+            "redhat": 2,
+            "rocky": 3,
+            "ubuntu": 2
+          },
+          "CVSS": {
+            "bitnami": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+              "V3Score": 5.3
+            },
+            "nvd": {
+              "V2Vector": "AV:N/AC:L/Au:N/C:P/I:N/A:N",
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+              "V2Score": 5,
+              "V3Score": 5.3
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 6.2
+            }
+          },
+          "References": [
+            "https://access.redhat.com/errata/RHSA-2022:5799",
+            "https://access.redhat.com/security/cve/CVE-2022-29526",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107342",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107371",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107374",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107376",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107383",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107386",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107388",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107390",
+            "https://bugzilla.redhat.com/show_bug.cgi?id=2107392",
+            "https://creativecommons.org/licenses/by/4.0/",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-1705",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-1962",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-24675",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-24921",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-28131",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-28327",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-29526",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30629",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30630",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30631",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30632",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30633",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-30635",
+            "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2022-32148",
+            "https://errata.rockylinux.org/RLSA-2022:5799",
+            "https://github.com/golang/go/commit/f66925e854e71e0c54b581885380a490d7afa30c",
+            "https://github.com/golang/go/issues/52313",
+            "https://go.dev/cl/399539",
+            "https://go.dev/cl/400074",
+            "https://go.dev/issue/52313",
+            "https://groups.google.com/g/golang-announce",
+            "https://groups.google.com/g/golang-announce/c/Y5qrqw_lWdU",
+            "https://linux.oracle.com/cve/CVE-2022-29526.html",
+            "https://linux.oracle.com/errata/ELSA-2022-5337.html",
+            "https://lists.fedoraproject.org/archives/list/package-announce@lists.fedoraproject.org/message/Q6GE5EQGE4L2KRVGW4T75QVIYAXCLO5X/",
+            "https://lists.fedoraproject.org/archives/list/package-announce@lists.fedoraproject.org/message/RQXU752ALW53OJAF5MG3WMR5CCZVLWW6/",
+            "https://lists.fedoraproject.org/archives/list/package-announce@lists.fedoraproject.org/message/Z55VUVGO7E5PJFXIOVAY373NZRHBNCI5/",
+            "https://lists.fedoraproject.org/archives/list/package-announce@lists.fedoraproject.org/message/ZY2SLWOQR4ZURQ7UBRZ7JIX6H6F5JHJR/",
+            "https://nvd.nist.gov/vuln/detail/CVE-2022-29526",
+            "https://pkg.go.dev/vuln/GO-2022-0493",
+            "https://security.gentoo.org/glsa/202208-02",
+            "https://security.netapp.com/advisory/ntap-20220729-0001/",
+            "https://ubuntu.com/security/notices/USN-6038-1",
+            "https://ubuntu.com/security/notices/USN-6038-2",
+            "https://www.cve.org/CVERecord?id=CVE-2022-29526"
+          ],
+          "PublishedDate": "2022-06-23T17:15:12.747Z",
+          "LastModifiedDate": "2026-06-17T04:40:22.153Z",
+          "introducedBy": []
+        },
+        {
+          "VulnerabilityID": "CVE-2026-39824",
+          "VendorIDs": [
+            "GO-2026-5024"
+          ],
+          "PkgID": "golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+          "PkgName": "golang.org/x/sys",
+          "PkgIdentifier": {
+            "PURL": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86",
+            "UID": "ba46e01784cc31ef",
+            "BOMRef": "pkg:golang/golang.org/x/sys@v0.0.0-20220315194320-039c03cc5b86"
+          },
+          "InstalledVersion": "v0.0.0-20220315194320-039c03cc5b86",
+          "FixedVersion": "0.44.0",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-39824",
+          "DataSource": {
+            "ID": "govulndb",
+            "Name": "The Go Vulnerability Database",
+            "URL": "https://pkg.go.dev/vuln/"
+          },
+          "Fingerprint": "sha256:7f7c42b65b0003d784f5f1270d70218ab936cc9bb1a801ddc525da37755098c0",
+          "Title": "golang.org/x/sys/windows: golang: golang.org/x/sys/windows: Data integrity issue due to string length overflow",
+          "Description": "NewNTUnicodeString does not check for string length overflow. When provided with a string that overflows the maximum size of a NTUnicodeString (a 16-bit number of bytes), it returns a truncated string rather than an error.",
+          "Severity": "LOW",
+          "CweIDs": [
+            "CWE-190"
+          ],
+          "VendorSeverity": {
+            "redhat": 1
+          },
+          "CVSS": {
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N",
+              "V3Score": 3.3
+            }
+          },
+          "References": [
+            "https://access.redhat.com/security/cve/CVE-2026-39824",
+            "https://advisory.echohq.com/cve/CVE-2026-39824",
+            "https://go.dev/cl/770080",
+            "https://go.dev/issue/78916",
+            "https://groups.google.com/g/golang-announce/c/6MMI8Lj-Atg",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-39824",
+            "https://pkg.go.dev/vuln/GO-2026-5024",
+            "https://www.cve.org/CVERecord?id=CVE-2026-39824"
+          ],
+          "PublishedDate": "2026-05-22T20:16:33.057Z",
+          "LastModifiedDate": "2026-07-23T16:10:00.137Z",
+          "introducedBy": []
+        }
+      ]
+    }
+  ],
+  "IntroducedBy": {
+    "State": "no-graph",
+    "Max": 3
+  },
+  "UncheckedComponents": {
+    "Count": 0,
+    "Components": []
+  }
+}

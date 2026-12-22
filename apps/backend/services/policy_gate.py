@@ -81,11 +81,12 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import structlog
-from sqlalchemy import String, and_, case, cast, func, select
+from sqlalchemy import String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Subquery
 
+from core.config import dependency_scope_excluded_enabled
 from models import (
     ComponentDependencyEdge,
     ComponentVersion,
@@ -104,6 +105,7 @@ from models import (
     Vulnerability as VulnerabilityModel,
 )
 from services import sbom_completeness, scan_outcome
+from services.dependency_scope import excluded_component_version_ids, not_excluded
 from services.epss_gate_outcome import (
     EPSS_MISSING_ALLOW,
     EPSS_NO_DATA,
@@ -125,7 +127,7 @@ from services.license_expression import evaluate_expression
 from services.license_policy_service import effective_category, get_effective_policy
 from services.malicious import malicious_catalog
 from services.sca_verdict import verdict_view
-from services.scan_resolution import latest_succeeded_scan_id
+from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
 
 log = structlog.get_logger("policy_gate.service")
 
@@ -169,6 +171,18 @@ def _open(verdict: Subquery) -> ColumnElement[bool]:
     kept because the two-branch condition evaluates the view's status twice
     and doubled the gate's query time on a 10,000-finding scan."""
     return cast(verdict.c.status, String).notin_(_CLOSED_FINDING_STATUSES)
+
+
+def gate_verdict_view() -> Subquery:
+    """:func:`_gate_verdict`, for the per-gate checks (``services.gate_checks``,
+    unit 4-08), so the SCA check counts the rows this gate counts and no
+    second definition of the gate's verdict can drift from this one."""
+    return _gate_verdict()
+
+
+def gate_open_condition(verdict: Subquery) -> ColumnElement[bool]:
+    """:func:`_open`, for the same reader as :func:`gate_verdict_view`."""
+    return _open(verdict)
 
 
 @dataclass(frozen=True)
@@ -257,6 +271,11 @@ class GateResult:
     incomplete_scan_outcome: str = AXIS_NOT_CONFIGURED
     incomplete_scan_basis: str | None = None
     incomplete_scan_on_unknown: str = ON_MISSING_ALLOW
+
+    #: Components with a judged finding or forbidden license that was left out
+    #: because the engine marked them ``scope: excluded``. ``None`` while
+    #: ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is off.
+    excluded_component_count: int | None = None
 
 
 # The latest-succeeded-scan resolver was PROMOTED to ``services.scan_resolution``
@@ -432,6 +451,7 @@ async def _verdict_counts(
         .join(vuln, vuln.id == finding.vulnerability_id)
         .where(finding.scan_id == scan_id)
         .where(_open(verdict))
+        .where(*not_excluded(finding.scan_id, finding.component_version_id))
     )
     if epss_threshold is None and not kev:
         stmt = stmt.where(is_critical)
@@ -653,6 +673,7 @@ async def _count_forbidden_license_components(
         .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
         .where(LicenseFinding.scan_id == scan_id)
         .where(cast(LicenseModel.category, String) == "forbidden")
+        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
     )
     result = await session.execute(stmt)
     return int(result.scalar_one())
@@ -1036,6 +1057,7 @@ async def load_scan_license_rows_batch(
             ComponentVersion.id == LicenseFinding.component_version_id,
         )
         .where(LicenseFinding.scan_id.in_(scan_ids))
+        .where(*not_excluded(LicenseFinding.scan_id, LicenseFinding.component_version_id))
         .distinct()
     )
     result = await session.execute(stmt)
@@ -1089,7 +1111,14 @@ async def _count_forbidden_license_components_dynamic(
     the reusable primitive (C3 SBOM profiles consume the same computation).
     """
     verdicts = await compute_component_policy_categories(session, scan_id, policy)
-    return sum(1 for v in verdicts.values() if v.category == "forbidden")
+    # Filtered here, not in the shared computation: the SBOM export profiles
+    # read it too and must keep judging excluded components.
+    excluded = await excluded_component_version_ids(session, scan_id)
+    return sum(
+        1
+        for cv_id, v in verdicts.items()
+        if v.category == "forbidden" and cv_id not in excluded
+    )
 
 
 async def _team_id_for_project(
@@ -1132,6 +1161,104 @@ async def _resolve_forbidden_license_count(
     return await _count_forbidden_license_components_dynamic(session, scan_id, policy)
 
 
+async def _count_left_out(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    epss_threshold: float | None,
+    kev: bool,
+    relaxation_applies: bool,
+) -> int:
+    """Components the exclusion actually took something away from.
+
+    Counts a component with an open finding one of the verdict conditions reads,
+    or a forbidden license under the same static or team policy.
+    """
+    excluded = await excluded_component_version_ids(session, scan_id)
+    if not excluded:
+        return 0
+    vuln = VulnerabilityModel
+    critical = cast(vuln.severity, String) == "critical"
+    if relaxation_applies:
+        critical = and_(critical, VulnerabilityFinding.reachable.isnot(False))
+    left_out = await left_out_component_version_ids(
+        session,
+        project_id=project_id,
+        scan_id=scan_id,
+        excluded=excluded,
+        epss_threshold=epss_threshold,
+        kev=kev,
+        also=(critical,),
+    )
+    return len(left_out)
+
+
+async def left_out_component_version_ids(
+    session: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    excluded: frozenset[uuid.UUID],
+    epss_threshold: float | None,
+    kev: bool,
+    also: tuple[ColumnElement[bool], ...] = (),
+) -> set[uuid.UUID]:
+    """Those of ``excluded`` with an open finding that meets the EPSS or KEV
+    condition (or one of ``also``), or a forbidden license.
+
+    Shared with the per-gate SCA check (``services.gate_checks``), which
+    replaces the severity clause and so passes no ``also``."""
+    verdict = _gate_verdict()
+    vuln = VulnerabilityModel
+    finding = VulnerabilityFinding
+    judged: list[ColumnElement[bool]] = list(also)
+    if epss_threshold is not None:
+        judged.append(vuln.epss_score >= epss_threshold)
+    if kev:
+        judged.append(vuln.kev.is_(True))
+    left_out: set[uuid.UUID] = set()
+    if judged:
+        rows = await session.execute(
+            select(finding.component_version_id)
+            .select_from(finding)
+            .join(verdict, verdict.c.vulnerability_finding_id == finding.id)
+            .join(vuln, vuln.id == finding.vulnerability_id)
+            .where(finding.scan_id == scan_id)
+            .where(_open(verdict))
+            .where(finding.component_version_id.in_(excluded))
+            .where(or_(*judged))
+            .distinct()
+        )
+        left_out.update(rows.scalars())
+
+    team_id = await _team_id_for_project(session, project_id)
+    policy = None if team_id is None else await get_effective_policy(session, team_id=team_id)
+    if policy is None:
+        rows = await session.execute(
+            select(LicenseFinding.component_version_id)
+            .join(LicenseModel, LicenseModel.id == LicenseFinding.license_id)
+            .where(LicenseFinding.scan_id == scan_id)
+            .where(LicenseFinding.component_version_id.in_(excluded))
+            .where(cast(LicenseModel.category, String) == "forbidden")
+        )
+        left_out.update(rows.scalars())
+    else:
+        verdicts = await compute_component_policy_categories(session, scan_id, policy)
+        left_out.update(
+            cv_id for cv_id in excluded & verdicts.keys() if verdicts[cv_id].category == "forbidden"
+        )
+    return left_out
+
+
+def critical_clause(critical_cve_count: int, reachable_critical_only: bool) -> str:
+    """The critical clause of ``reason``, which always comes first. Shared
+    with ``services.gate_checks.reflect_exceptions`` (unit 4-24), which
+    rewrites only this clause."""
+    noun = "reachable critical" if reachable_critical_only else "critical"
+    return f"{critical_cve_count} {noun} {'CVE' if critical_cve_count == 1 else 'CVEs'} detected"
+
+
 def _build_reason(
     critical_cve_count: int,
     forbidden_license_count: int,
@@ -1163,11 +1290,7 @@ def _build_reason(
     """
     parts: list[str] = []
     if critical_cve_count > 0:
-        noun = "reachable critical" if reachable_critical_only else "critical"
-        parts.append(
-            f"{critical_cve_count} {noun} "
-            f"{'CVE' if critical_cve_count == 1 else 'CVEs'} detected",
-        )
+        parts.append(critical_clause(critical_cve_count, reachable_critical_only))
     if forbidden_license_count > 0:
         parts.append(
             f"{forbidden_license_count} forbidden-licensed "
@@ -1263,6 +1386,10 @@ async def evaluate_gate(
     """
     if scan_id is None:
         scan_id = await _latest_succeeded_scan_id(session, project_id, ref=ref)
+        if scan_id is None and ref is not None:
+            # Unit 4-06: a ref whose only succeeded scans pin older commits is
+            # judged on the newest of them rather than passed with no signal.
+            scan_id = await gate_fallback_scan_id(session, project_id, ref)
     evaluated_at = datetime.now(tz=UTC)
 
     # Read the EPSS threshold once per evaluation (None when the gate is
@@ -1508,6 +1635,30 @@ async def evaluate_gate(
     )
     gate: GateOutcome = "fail" if reason is not None else "pass"
 
+    # Said on a pass too: that is where leaving something out changes the answer.
+    excluded_component_count: int | None = None
+    if dependency_scope_excluded_enabled():
+        excluded_component_count = await _count_left_out(
+            session,
+            project_id=project_id,
+            scan_id=scan_id,
+            epss_threshold=epss_threshold,
+            kev=kev_gate_enabled,
+            relaxation_applies=relaxation_applies,
+        )
+        if excluded_component_count:
+            log.info(
+                "policy_gate.scope_excluded",
+                scan_id=str(scan_id),
+                count=excluded_component_count,
+            )
+            note = (
+                f"{excluded_component_count} scope-excluded "
+                f"{'component' if excluded_component_count == 1 else 'components'} "
+                "left out of this verdict"
+            )
+            reason = note if reason is None else f"{reason}; {note}"
+
     # Read the scan's own record of what it found. A pass on a scan with zero
     # components is not a clean bill of health, and the CI consumer needs the
     # difference in the payload rather than having to infer it from counts that
@@ -1517,6 +1668,7 @@ async def evaluate_gate(
     result = GateResult(
         gate=gate,
         reason=reason,
+        excluded_component_count=excluded_component_count,
         # ``critical_cve_count`` reflects the count the gate ACTED ON so existing
         # consumers (SCA comment, CI) read a count consistent with the verdict.
         # The full population is recoverable as reachable + (the rest); the
@@ -1578,7 +1730,10 @@ async def evaluate_gate(
 __all__ = [
     "GateOutcome",
     "GateResult",
+    "critical_clause",
     "evaluate_gate",
+    "gate_open_condition",
+    "gate_verdict_view",
     "load_flagged_purls_batch",
     "load_scan_license_rows_batch",
 ]

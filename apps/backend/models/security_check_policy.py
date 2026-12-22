@@ -5,7 +5,7 @@
 One row says how one gate (``check_type``) is enforced for an organization
 (``group_id IS NULL``) or for one group within it. The SCA-only conditions of
 ``gate_policies`` stay where they are (decision D4-2); this table holds the
-three fields every gate shares.
+fields every gate shares (``block_priority`` since unit 4-23).
 
 Every policy column is nullable, and NULL means "not decided here, inherit",
 as in ``gate_policies``. ``services.security_check_policy`` resolves a
@@ -43,6 +43,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
 from .security_check_vocab import (
+    CHECK_POLICY_BLOCK_PRIORITY_VALUES,
     CHECK_POLICY_BLOCK_SEVERITY_VALUES,
     CHECK_POLICY_ENFORCEMENT_MODE_VALUES,
     CHECK_POLICY_MISSING_RUN_MODE_VALUES,
@@ -80,6 +81,10 @@ class SecurityCheckPolicy(Base):
     block_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
     enforcement_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
     missing_run_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: The stored finding priority at or above which a finding also counts
+    #: (unit 4-23, migration 0139). NULL is "not decided here", and with no
+    #: row deciding it the gate has no priority threshold.
+    block_priority: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -112,6 +117,10 @@ class SecurityCheckPolicy(Base):
         CheckConstraint(
             _nullable_in("missing_run_mode", CHECK_POLICY_MISSING_RUN_MODE_VALUES),
             name="ck_security_check_policies_missing_run_mode",
+        ),
+        CheckConstraint(
+            _nullable_in("block_priority", CHECK_POLICY_BLOCK_PRIORITY_VALUES),
+            name="ck_security_check_policies_block_priority",
         ),
         UniqueConstraint(
             "organization_id",

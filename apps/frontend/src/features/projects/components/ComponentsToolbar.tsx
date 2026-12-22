@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
+import { useDeploymentFeatures } from "@/features/about/api/useDeploymentFeatures";
 import { ActionList, ActionMenu } from "@primer/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -221,6 +222,12 @@ export function ComponentsToolbar({
       })),
   ];
 
+  // "Excluded" only where the server has it on.
+  const features = useDeploymentFeatures();
+  const usageOptions = features.dependency_scope_excluded
+    ? [...USAGE_OPTIONS, "excluded" as const]
+    : USAGE_OPTIONS;
+
   return (
     <div
       className={cn("border-b bg-background px-6 py-3", className)}
@@ -271,7 +278,7 @@ export function ComponentsToolbar({
                 size="small"
                 className="w-28"
                 label={t("components.toolbar.usage_label")}
-                options={USAGE_OPTIONS.map((opt) => ({
+                options={usageOptions.map((opt) => ({
                   value: opt,
                   label: t(`components.toolbar.usage.${opt}`),
                 }))}

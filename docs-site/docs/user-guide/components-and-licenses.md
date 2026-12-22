@@ -52,6 +52,30 @@ The filter bar above the table has a label to the left of every control, **View*
 
 Filters compose. The URL updates (`?direct=…`, `?dependency_scope=…`, …) so you can share a filtered view.
 
+### Excluded components {#excluded-scope}
+
+A CycloneDX SBOM can mark a component `scope: excluded`. BomLens 1.15.14 and later does this for Go modules that only another platform's build compiles in. By default the portal does not read the value: the component shows no **Usage** and is judged like any other.
+
+With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED=true` on the server, **Usage** shows **Excluded** for every such component, the filter gains an **Excluded** choice, and the table export and component drawer carry the same value. A component is shown as excluded only when every dependency path to it in the scan is marked `excluded`.
+
+The [build gate](./triage.md#gate-reach) leaves a component out only when all of these also hold:
+
+- The scan was run by the BomLens engine. An uploaded SBOM and a scan run by the built-in cdxgen pipeline are judged as before, whatever their `scope` says.
+- The component is a Go module (`pkg:golang/`).
+- The scan was stored by a portal version that has this setting. Earlier scans may have merged a required and an excluded entry into one, so scan the project again. Scans stored since then are covered as soon as you turn the setting on, including those stored while it was off.
+
+The engine decides `excluded` for the platform it built for, which is the `GOOS`/`GOARCH` of the BomLens runtime. If your project ships binaries for other platforms, leave the setting off: modules only those builds use would stop blocking.
+
+For such a component the gate does not count critical CVEs, EPSS or KEV matches, or a forbidden license. The same applies to the per-gate SCA check, including a lower `block_severity` and its excepted counts, and to the dashboard list of blocked builds. When something was left out, the gate result says how many components in `excluded_component_count` and in its reason, which the PR comment shows, even when the gate passes.
+
+The per-gate SCA result counts separately, because its `block_severity` and exceptions can differ. When the exclusion took something from it that would have counted, the gate's `reason_codes` hold `scope_excluded` and `excluded_component_count` says how many components were left out. The stored [gate verdict](../reference/gate-verdicts-api.md) keeps both, whether that gate passes or fails. The commit status names the number only when the SCA gate passes, and leaves it out when the host's length limit has no room for it.
+
+For an excluded Go module, the component drawer and the full component page also show under **Usage** the platforms BomLens names for it (the `bomlens:go-build-platforms` property, for example `windows/amd64`).
+
+The components and their findings stay listed. Component counts, the risk score, the NOTICE file, SARIF output and PR comment totals do not change. Known-malicious packages and end-of-life components still count.
+
+The component drawer and the full component page read the most recent successful scan that contains the component version. When the list is pinned to an older scan, the **Usage** they show can differ from the list's; the list is the one that matches the gate's scan.
+
 ### Runtime-scope filtering {#runtime-scope-filtering}
 
 The table shows the **deployable runtime set**, not everything the build

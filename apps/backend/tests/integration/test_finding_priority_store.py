@@ -60,6 +60,7 @@ from models import (
     VulnerabilityFinding,
 )
 from services import finding_priority_store as store
+from services import priority_debt
 from services.finding_priority import PriorityInputs, compute_priority
 from services.security_check_ingest_service import acquire_judgment_lock
 from tests._db_required import migrate_to_head
@@ -280,6 +281,15 @@ def _store_only(project_id: uuid.UUID, check_type: str, finding_id: uuid.UUID) -
     with sync_session_scope() as s:
         acquire_judgment_lock(s, project_id, check_type)
         store.recompute_pair(s, project_id, check_type, finding_ids=[finding_id])
+        s.commit()
+
+
+def _settle(project_id: uuid.UUID, check_type: str) -> None:
+    """The pair owes no computation of all its rows (unit 4-23): a writer
+    that computes its own has nothing to ask the task for."""
+    with sync_session_scope() as s:
+        debt = priority_debt.read(s, project_id, check_type)
+        priority_debt.settle(s, project_id, check_type, debt)
         s.commit()
 
 
@@ -571,6 +581,7 @@ async def test_a_status_write_stores_the_rows_it_moved(
     project_id, group_id, admin = _project()
     moved = _finding(project_id, check_type="sast", severity="high")
     other = _finding(project_id, check_type="sast", severity="low")
+    _settle(project_id, "sast")
     actor = principal_for(admin, team_ids=[group_id], role="group_admin")
 
     async with db_factory() as session:
@@ -1297,6 +1308,7 @@ async def test_a_baseline_source_switch_on_a_stored_pair_recomputes_its_moved_ro
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     anchor = _finding(project_id, ref=_cve())
     _store_only(project_id, "sca", anchor)
+    _settle(project_id, "sca")
     seen = _rows_seen_by(run_id)
     assert seen and all(_stored(f)[0] is None for f in seen)
 

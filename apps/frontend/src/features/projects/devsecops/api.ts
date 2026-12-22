@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
+import { requestedWrite, type PolicyWriteOut } from "@/lib/policyWrite";
 
 import type { CheckType, Trigger } from "./vocabulary";
 
@@ -255,52 +256,81 @@ function useInvalidate(projectId: string) {
   return () => client.invalidateQueries({ queryKey: key(projectId) });
 }
 
-export function useSetApplicability(projectId: string) {
+/**
+ * The writes below may answer 202 when the organization asks for a second
+ * person: nothing changed and a change request was opened. The dialogs stay
+ * open on `requested`; the project data is refetched either way.
+ */
+function useInvalidateWrite(projectId: string) {
+  const client = useQueryClient();
   const invalidate = useInvalidate(projectId);
+  return (result: { requested: PolicyWriteOut | null }) => {
+    if (result.requested) {
+      void client.invalidateQueries({ queryKey: ["change-requests"] });
+    }
+    return invalidate();
+  };
+}
+
+export function useSetApplicability(projectId: string) {
+  const invalidate = useInvalidateWrite(projectId);
   return useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       checkType: CheckType;
       not_applicable: boolean;
       reason: string;
-    }) =>
-      api.put(`${root(projectId)}/${input.checkType}/settings`, {
-        not_applicable: input.not_applicable,
-        reason: input.reason,
-      }),
+    }) => ({
+      requested: requestedWrite(
+        await api.put(`${root(projectId)}/${input.checkType}/settings`, {
+          not_applicable: input.not_applicable,
+          reason: input.reason,
+        }),
+      ),
+    }),
     onSuccess: invalidate,
   });
 }
 
 export function useDesignateKey(projectId: string) {
-  const invalidate = useInvalidate(projectId);
+  const invalidate = useInvalidateWrite(projectId);
   return useMutation({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       checkType: CheckType;
       api_key_id: string;
       declaration_note: string | null;
       replaces: string | null;
-    }) =>
-      api.post(`${root(projectId)}/${input.checkType}/baseline-keys`, {
-        api_key_id: input.api_key_id,
-        // The form submits only with all three boxes ticked.
-        declared_default_branch: true,
-        declared_full_scope: true,
-        declared_unfiltered: true,
-        declaration_note: input.declaration_note,
-        replaces: input.replaces,
-      }),
+    }) => ({
+      requested: requestedWrite(
+        await api.post(`${root(projectId)}/${input.checkType}/baseline-keys`, {
+          api_key_id: input.api_key_id,
+          // The form submits only with all three boxes ticked.
+          declared_default_branch: true,
+          declared_full_scope: true,
+          declared_unfiltered: true,
+          declaration_note: input.declaration_note,
+          replaces: input.replaces,
+        }),
+      ),
+    }),
     onSuccess: invalidate,
   });
 }
 
 export function useRevokeKey(projectId: string) {
-  const invalidate = useInvalidate(projectId);
+  const invalidate = useInvalidateWrite(projectId);
   return useMutation({
-    mutationFn: (input: { checkType: CheckType; id: string; reason: string }) =>
-      api.post(
-        `${root(projectId)}/${input.checkType}/baseline-keys/${input.id}/revoke`,
-        { reason: input.reason },
+    mutationFn: async (input: {
+      checkType: CheckType;
+      id: string;
+      reason: string;
+    }) => ({
+      requested: requestedWrite(
+        await api.post(
+          `${root(projectId)}/${input.checkType}/baseline-keys/${input.id}/revoke`,
+          { reason: input.reason },
+        ),
       ),
+    }),
     onSuccess: invalidate,
   });
 }

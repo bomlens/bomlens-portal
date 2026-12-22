@@ -71,6 +71,7 @@ from core.authz import assert_team_access
 from core.config import risk_v2_enabled
 from core.security import CurrentUser
 from models import Scan
+from models.scan import current_result_candidate
 from schemas.project_governance import (
     GovernanceGate,
     GovernanceKevSla,
@@ -114,6 +115,7 @@ async def _recent_succeeded_scans(
         select(Scan.id, Scan.created_at)
         .where(Scan.project_id == project_id)
         .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
         .order_by(Scan.created_at.desc(), Scan.id.desc())
         .limit(TREND_POINTS)
     )

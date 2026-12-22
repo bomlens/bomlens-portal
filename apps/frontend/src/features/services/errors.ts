@@ -19,10 +19,19 @@ const CONFLICTS: Record<string, string> = {
 
 export type ServiceCall = "create" | "update" | "link" | "unlink";
 
+/** ``reason`` tokens of a write the organization asks approval for (D3-9). */
+const APPROVAL_REASONS: Record<string, string> = {
+  attribute_change_alone: "attribute_change_alone",
+  already_open: "request_already_open",
+  change_requests_disabled: "change_requests_disabled",
+};
+
 export function serviceErrorToken(error: unknown, call: ServiceCall): string | null {
   if (!(error instanceof ProblemError)) return null;
   const slug = String(error.problem?.type ?? "").split("/").pop() ?? "";
   if (CONFLICTS[slug]) return CONFLICTS[slug];
+  const reason = String(error.problem?.reason ?? "");
+  if (call !== "create" && APPROVAL_REASONS[reason]) return APPROVAL_REASONS[reason];
   if (error.status === 403 && !error.problem?.demo_read_only) return "forbidden";
   if (error.status === 404) {
     if (call === "create") return "group_not_found";

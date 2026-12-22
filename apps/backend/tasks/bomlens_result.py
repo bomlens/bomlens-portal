@@ -51,7 +51,7 @@ from sqlalchemy.orm import Session
 from core.config import scancode_max_detections, scancode_max_result_bytes
 from core.db import sync_session_scope
 from integrations import scancode as scancode_adapter
-from integrations.bomlens import go_stdlib, records, stages
+from integrations.bomlens import go_stdlib, records, scan_target, stages
 from integrations.bomlens.contract import (
     ROLE_LICENSE_SCAN_SCANCODE,
     ROLE_SBOM_CYCLONEDX,
@@ -104,12 +104,6 @@ _UNKNOWN_VERSION: Final = "UNKNOWN"
 #: same thing (``tasks.scan_source._SCANOSS_SOURCE``).
 _IDENTIFIED_BY: Final = "bomlens:identifiedBy"
 _SCANOSS: Final = "scanoss"
-
-#: BomLens (1.15.13+) keeps the scanned image, binary or firmware as a
-#: component with this property under a root named after the product. It is what
-#: was scanned, not a dependency, and upstream leaves it out of its counts.
-_SCAN_TARGET: Final = "bomlens:scan-target"
-_SCAN_TARGET_TYPES: Final = ("container", "firmware", "file", "device", "platform")
 
 #: The only Trivy JSON report schema this reader accepts.
 _TRIVY_SCHEMA_VERSION: Final = 2
@@ -314,16 +308,6 @@ def _filter_components(
     return kept, dropped
 
 
-def _is_scan_target(component: Any) -> bool:
-    if not isinstance(component, dict) or component.get("type") not in _SCAN_TARGET_TYPES:
-        return False
-    properties = component.get("properties")
-    return isinstance(properties, list) and any(
-        isinstance(p, dict) and p.get("name") == _SCAN_TARGET and p.get("value") == "true"
-        for p in properties
-    )
-
-
 def _without_scan_targets(
     sbom: dict[str, Any], components: list[Any]
 ) -> tuple[list[Any], Any, int]:
@@ -333,11 +317,11 @@ def _without_scan_targets(
     no other parent. With both entries gone, the graph is the one the engine
     wrote before 1.15.13, so direct dependencies stay at depth 1.
     """
-    targets = [c for c in components if _is_scan_target(c)]
+    targets = [c for c in components if scan_target.is_scan_target(c)]
     dependencies = sbom.get("dependencies")
     if not targets:
         return components, dependencies, 0
-    kept = [c for c in components if not _is_scan_target(c)]
+    kept = [c for c in components if not scan_target.is_scan_target(c)]
     refs = {c.get("bom-ref") for c in targets if c.get("bom-ref")}
     if not isinstance(dependencies, list):
         return kept, dependencies, len(targets)
@@ -594,7 +578,13 @@ def apply_bomlens_result(
     persisted, left_out = sbom_for_persistence(sbom.document, container_image=container_image)
     detected_failed = False
     with sync_session_scope() as session:
-        persist_sbom_components(session, scan_uuid=scan_uuid, sbom=persisted, source_dir=source_dir)
+        persist_sbom_components(
+            session,
+            scan_uuid=scan_uuid,
+            sbom=persisted,
+            source_dir=source_dir,
+            engine_result=True,
+        )
         if license_scan.detections:
             detected_failed = _persist_detected_licenses_or_skip(
                 session,

@@ -144,6 +144,8 @@ name) **+ component purl** against your project's **latest succeeded** scan. A
 statement that resolves to no finding (the CVE isn't in this scan, or the purl
 doesn't match) is **skipped with a reason** — it never errors the whole import.
 
+With `BOMLENS_FORMAT_COMPAT_ENABLED=true` (off by default), a statement naming the Go standard library as `pkg:github/golang/go@go<version>` (BomLens 1.15.13 or later) also matches a finding stored as `pkg:golang/stdlib@<version>`. No other purl is rewritten.
+
 ### Status mapping (VEX → portal)
 
 The import reverse-maps each VEX status to a single canonical portal state:

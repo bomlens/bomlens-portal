@@ -29,7 +29,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 from starlette.types import Receive, Scope, Send
 
-from core.config import services_enabled
+from api.v1.policy_write_response import REQUESTED_RESPONSE, policy_problem, write_response
+from core.config import security_check_reported_service_enabled, services_enabled
 from core.db import get_db
 from core.errors import problem_response
 from core.pagination import Page, PageParams
@@ -39,11 +40,15 @@ from schemas.service import (
     ServiceDetailOut,
     ServiceHistoryEntryOut,
     ServiceLinkedProjectOut,
+    ServiceLinkSuggestionOut,
     ServiceOut,
     ServiceProjectLinkIn,
     ServiceUpdateIn,
 )
 from services import service_catalog as catalog
+from services import service_link_suggestions as suggestions
+from services.change_request_service import ChangeRequestError
+from services.check_policy_service import CheckPolicyError, WriteResult
 
 
 class _ServicesRoute(APIRoute):
@@ -84,6 +89,31 @@ class _ServicesRoute(APIRoute):
         await super().handle(scope, receive, send)
 
 
+class _ReportedServiceRoute(_ServicesRoute):
+    """A services route that is also not there while
+    ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED`` is off (unit 3-09): the same
+    three places, each reading both flags when it is asked.
+    ``core.openapi.install_openapi`` keys its cache on both."""
+
+    @property
+    def include_in_schema(self) -> bool:
+        return services_enabled() and security_check_reported_service_enabled()
+
+    @include_in_schema.setter
+    def include_in_schema(self, value: bool) -> None:
+        del value
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if not security_check_reported_service_enabled():
+            return Match.NONE, {}
+        return super().matches(scope)
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if not security_check_reported_service_enabled():
+            raise StarletteHTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        await super().handle(scope, receive, send)
+
+
 router = APIRouter(prefix="/v1/services", tags=["services"], route_class=_ServicesRoute)
 
 _NOT_FOUND = {
@@ -101,6 +131,7 @@ def _problem(request: Request, exc: catalog.ServiceCatalogError) -> Response:
         detail=str(exc),
         instance=request.url.path,
         type_=exc.type_,
+        **getattr(exc, "extensions", {}),
     )
 
 
@@ -219,11 +250,26 @@ async def get_service_endpoint(
     responses={
         403: _FORBIDDEN,
         404: _NOT_FOUND,
+        202: REQUESTED_RESPONSE,
         409: {
             "description": (
-                "Name taken, or a linked project would fall outside the new owner group."
+                "Name taken, a linked project would fall outside the new owner group, or "
+                "a move to another organization while the organization asks for approval "
+                "or a change request on the service waits "
+                "(``service-organization-move-refused``). "
+                "When the organization asks for approval of an exposure or environment "
+                "change: a change request on this service is already open (``reason``: "
+                "``already_open``), or change requests are switched off "
+                "(``change_requests_disabled``)."
             )
         },
+        422: {
+            "description": (
+                "An exposure or environment change that needs approval came with other "
+                "fields (``reason``: ``attribute_change_alone``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
     },
 )
 async def update_service_endpoint(
@@ -233,12 +279,20 @@ async def update_service_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response | ServiceOut:
-    changes = {name: getattr(payload, name) for name in payload.model_fields_set}
+    changes = {
+        name: getattr(payload, name) for name in payload.model_fields_set if name != "justification"
+    }
     try:
-        view = await catalog.update_service(session, actor, service_id, changes=changes)
+        result = await catalog.update_service(
+            session, actor, service_id, changes=changes, justification=payload.justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
-    return _out(view)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(result, WriteResult):
+        return write_response(result)
+    return _out(result)
 
 
 @router.get(
@@ -263,15 +317,71 @@ async def service_history_endpoint(
     return Page.of([_history_out(e) for e in entries], total=total, params=page)
 
 
+async def link_suggestions_endpoint(
+    request: Request,
+    service_id: uuid.UUID,
+    page: PageParams = Depends(),
+    session: AsyncSession = Depends(get_db),
+    actor: CurrentUser = Depends(require_role("viewer")),
+) -> Response | Page[ServiceLinkSuggestionOut]:
+    try:
+        rows, total = await suggestions.link_suggestions(
+            session, actor, service_id, limit=page.limit, offset=page.offset
+        )
+    except catalog.ServiceCatalogError as exc:
+        return _problem(request, exc)
+    items = [
+        ServiceLinkSuggestionOut(
+            project_id=r.project_id,
+            project_name=r.project_name,
+            project_slug=r.project_slug,
+            group_id=r.group_id,
+            reported_service=r.reported_service,
+            reported_environment=r.reported_environment,  # type: ignore[arg-type]
+            reported_at=r.reported_at,
+            run_id=r.run_id,
+            api_key_prefix=r.api_key_prefix,
+            uploaded_by_user_id=r.uploaded_by_user_id,
+        )
+        for r in rows
+    ]
+    return Page.of(items, total=total, params=page)
+
+
+# Added by hand: the decorators take no route class of their own.
+router.add_api_route(
+    "/{service_id}/link-suggestions",
+    link_suggestions_endpoint,
+    methods=["GET"],
+    response_model=Page[ServiceLinkSuggestionOut],
+    summary="Projects whose CI reported this service, for a Team Admin to link",
+    description=(
+        "Reported values: an upload key holder chose them. Listing a project "
+        "here links nothing and changes no priority, exposure or environment."
+    ),
+    responses={403: _FORBIDDEN, 404: _NOT_FOUND},
+    route_class_override=_ReportedServiceRoute,
+)
+
+
 @router.post(
     "/{service_id}/projects",
     status_code=status.HTTP_201_CREATED,
     response_model=ServiceLinkedProjectOut,
     summary="Link a project of the owner group's tree",
     responses={
+        202: REQUESTED_RESPONSE,
         403: _FORBIDDEN,
         404: _NOT_FOUND,
-        409: {"description": "The project is archived or already linked."},
+        409: {
+            "description": (
+                "The project is archived or already linked. When the organization asks "
+                "for approval and the link lowers the project's service tier: a change "
+                "request on this link is already open (``reason``: ``already_open``), or "
+                "change requests are switched off (``change_requests_disabled``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
     },
 )
 async def link_project_endpoint(
@@ -282,9 +392,15 @@ async def link_project_endpoint(
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response | ServiceLinkedProjectOut:
     try:
-        linked = await catalog.link_project(session, actor, service_id, payload.project_id)
+        linked = await catalog.link_project(
+            session, actor, service_id, payload.project_id, justification=payload.justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if isinstance(linked, WriteResult):
+        return write_response(linked)
     return _project_out(linked)
 
 
@@ -293,19 +409,46 @@ async def link_project_endpoint(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Unlink a project",
-    responses={403: _FORBIDDEN, 404: _NOT_FOUND},
+    responses={
+        202: REQUESTED_RESPONSE,
+        403: _FORBIDDEN,
+        404: _NOT_FOUND,
+        409: {
+            "description": (
+                "When the organization asks for approval and the unlink lowers the "
+                "project's service tier: a change request on this link is already open "
+                "(``reason``: ``already_open``), or change requests are switched off "
+                "(``change_requests_disabled``)."
+            )
+        },
+        503: {"description": "Another policy change holds the organization; try again."},
+    },
 )
 async def unlink_project_endpoint(
     request: Request,
     service_id: uuid.UUID,
     project_id: uuid.UUID,
+    justification: str | None = Query(
+        default=None,
+        max_length=2000,
+        description=(
+            "Why, recorded on the change request when the organization asks for "
+            "approval and the unlink lowers the project's service tier."
+        ),
+    ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
     try:
-        await catalog.unlink_project(session, actor, service_id, project_id)
+        result = await catalog.unlink_project(
+            session, actor, service_id, project_id, justification=justification
+        )
     except catalog.ServiceCatalogError as exc:
         return _problem(request, exc)
+    except (CheckPolicyError, ChangeRequestError) as exc:
+        return policy_problem(request, exc)
+    if result is not None:
+        return write_response(result)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

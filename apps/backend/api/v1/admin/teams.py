@@ -25,7 +25,7 @@ RFC 7807 Problem Details with snake_case extension fields.
 from __future__ import annotations
 
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response, status
@@ -43,6 +43,7 @@ from schemas.admin import (
     AdminTeamListPage,
     AdminTeamMemberAdd,
     AdminTeamUpdate,
+    GroupMovePreviewOut,
     PolicyLooseningPreviewOut,
 )
 from services.admin_team_service import (
@@ -346,11 +347,13 @@ async def reparent_group_endpoint(
     )
 
 
-def _preview_response(preview: _Preview) -> Response:
-    body = PolicyLooseningPreviewOut(
+def _preview_response(preview: _Preview, **service_tier: Any) -> Response:
+    model = GroupMovePreviewOut if service_tier else PolicyLooseningPreviewOut
+    body = model(
         affected_project_count=preview.affected_project_count,
         loosened_project_count=preview.loosened_project_count,
         loosened_project_ids=list(preview.loosened_project_ids),
+        **service_tier,
     )
     return Response(
         content=body.model_dump_json(),
@@ -361,7 +364,7 @@ def _preview_response(preview: _Preview) -> Response:
 
 @router.get(
     "/{group_id}/reparent-preview",
-    response_model=PolicyLooseningPreviewOut,
+    response_model=GroupMovePreviewOut,
     summary="Projects whose policy a group move would loosen (admin, read-only)",
 )
 async def reparent_preview_endpoint(
@@ -378,7 +381,15 @@ async def reparent_preview_endpoint(
         preview = await reparent_preview(session, group_id=group_id, new_parent_id=new_parent_id)
     except (AdminTeamError, GroupHierarchyError) as exc:
         return _problem_for_admin_team_error(request, exc)
-    return _preview_response(preview)
+    if not preview.approval_asked:
+        # ``off``: the response the endpoint gave before D3-9, field for field.
+        return _preview_response(preview.policy)
+    return _preview_response(
+        preview.policy,
+        service_tier_lowered_project_count=preview.service_tier_lowered_project_count,
+        service_tier_lowered_services=list(preview.service_tier_lowered_services),
+        refused=preview.refused,
+    )
 
 
 @router.get(

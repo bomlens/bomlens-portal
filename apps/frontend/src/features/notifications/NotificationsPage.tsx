@@ -97,6 +97,13 @@ const KIND_ICONS: Record<NotificationKind, Icon> = {
   security_check: ShieldIcon,
   // Stage 4 - the outcome of the reader's own policy change request.
   change_request_decided: ChecklistIcon,
+  // Stage 4 (4-14) - somebody else wrote a commit status under the project's
+  // name; the portal posted its own again.
+  commit_status_forged: ShieldXIcon,
+  // Stage 4 (4-22a) - a finding exception waits for the reader's decision,
+  // or the reader's own request was decided.
+  exception_requested: ChecklistIcon,
+  exception_decided: ChecklistIcon,
 };
 
 const KIND_TONE: Record<NotificationKind, string> = {
@@ -117,6 +124,9 @@ const KIND_TONE: Record<NotificationKind, string> = {
   account_security: "text-risk-high",
   security_check: "text-status-warning",
   change_request_decided: "text-status-info",
+  commit_status_forged: "text-status-danger",
+  exception_requested: "text-status-info",
+  exception_decided: "text-status-info",
 };
 
 function NotificationKindIcon({ kind }: { kind: NotificationKind }) {

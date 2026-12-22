@@ -386,6 +386,8 @@
       "dependency_scope": {
         "required": "필수",
         "optional": "선택",
+        "excluded": "제외",
+        "excluded_title": "SBOM에 제외(excluded)로 표시된 컴포넌트입니다. 빌드 게이트는 BomLens 엔진 스캔이 표시한 Go 모듈만 판정에서 뺍니다.",
         "unknown": "—",
         "aria_unknown": "이 스캔에 용도가 지정되지 않았습니다"
       }
@@ -403,6 +405,7 @@
       "usage": {
         "required": "필수",
         "optional": "선택",
+        "excluded": "제외",
         "unspecified": "지정 안 됨"
       },
       "eol_label": "지원 종료",
@@ -468,6 +471,7 @@
     "subtitle": "버전 {{version}}",
     "purl_label": "purl",
     "dependency_type_label": "유형",
+    "build_platforms": "빌드 대상 플랫폼: {{platforms}}",
     "usage_label": "용도",
     "eol_label": "지원 종료",
     "currency_label": "버전 최신성",
@@ -915,6 +919,12 @@
       "verdict_label": "사람의 판정",
       "verdict_marker": "사람의 판정: {{status}}",
       "past_scan": "지난 스캔에는 사람이 정한 상태가 보입니다. 기본 브랜치에서의 자동 해결과 재발 횟수는 현재 스캔에서만 보입니다."
+    },
+    "exception": {
+      "heading": "예외",
+      "unpaired": "이 취약점은 아직 예외를 요청할 보안 결과가 없어 여기서 요청할 수 없습니다. 스캔 행이 결과와 연결되지 않았거나(연결은 스캔을 처리하는 동안 이루어지므로 스캔이 끝난 뒤 이 화면을 다시 여세요), 업로드가 이 검사의 기준 출처인데 포털 자체 스캔만 본 경우입니다. 이 경우 업로드가 보고하면 결과가 됩니다.",
+      "load_failed": "이 취약점의 예외 상태를 불러오지 못했습니다.",
+      "secondary": "이 결과는 이 게이트에서 포털 자체 스캔이 대신하는 업로드에서 온 것이라 여기서 예외를 요청할 수 없습니다."
     }
   },
   "licenses": {
@@ -1359,6 +1369,28 @@
     "general": {
       "title": "일반",
       "help": "이름, 설명, 저장소, 그리고 포털이 이 프로젝트를 분류할 때 쓰는 정보입니다."
+    },
+    "status_publisher": {
+      "title": "커밋 상태 게시",
+      "connection": "{{url}}의 {{name}} 연결이 {{repo}}의 상태를 게시합니다.",
+      "app_installation": "GitHub App {{name}}이(가) {{repo}}의 상태를 게시합니다.",
+      "posts": "이 프로젝트의 커밋 상태를 게시합니다.",
+      "account": "게시 계정: {{account}}.",
+      "load_failed": "게시 연결을 불러오지 못했습니다.",
+      "hooks": {
+        "recent": "파이프라인 웹훅 전달이 도착하고 있습니다.",
+        "recent_at": "마지막 파이프라인 웹훅 전달: {{when}}.",
+        "stale": "24시간 넘게 파이프라인 웹훅 전달이 없습니다. 코드 호스트가 웹훅을 비활성화했을 수 있습니다.",
+        "stale_at": "{{when}} 이후 파이프라인 웹훅 전달이 없습니다. 코드 호스트가 웹훅을 비활성화했을 수 있습니다.",
+        "none": "아직 파이프라인 웹훅 전달이 도착하지 않아 대기 상태를 게시하지 않습니다."
+      },
+      "reason": {
+        "no_git_url": "커밋 상태를 게시하지 않습니다. 프로젝트에 Git 주소가 없습니다.",
+        "git_url_unsupported": "커밋 상태를 게시하지 않습니다. Git 주소가 호스트의 저장소 형식이 아닙니다.",
+        "no_binding": "커밋 상태를 게시하지 않습니다. 이 프로젝트의 그룹에 결합한 연결이 없습니다.",
+        "host_mismatch": "커밋 상태를 게시하지 않습니다. 결합한 연결이 다른 호스트나 주소를 가리킵니다.",
+        "namespace_not_allowed": "커밋 상태를 게시하지 않습니다. 저장소가 이 그룹에 허용한 네임스페이스 밖입니다."
+      }
     }
   },
   "releases": {

@@ -1,14 +1,14 @@
 ---
 id: approvals
 title: Approvals
-description: Component approval workflow for conditional licenses (Pending, Under review, Approved, Rejected) and how to integrate with legal review.
+description: Approve component approvals for conditional licenses, finding status changes and exceptions, and integrate with legal review.
 sidebar_label: Approvals
 sidebar_position: 6
 ---
 
 # Approvals
 
-Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the **Approvals** page until a reviewer with sufficient authority disposes it.
+The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
 Engineers requesting approval; legal / compliance reviewers and `team_admin` role members disposing requests.
@@ -158,8 +158,8 @@ you in one list. A row says its kind and, for a finding, its check:
   shape and a word, its advisory or rule, and its package or file.
 - the **release of a hold** of resolutions ([held resolutions](devsecops-findings.md#holds)),
 - a **finding exception** ([exceptions](devsecops-findings.md#exceptions)),
-  with its scope, decision and last day; a row says when the requester named
-  you to decide.
+  with its scope, its check, the advisory or rule and the package it names,
+  and its last day; a row says when the requester named you to decide.
 
 The link on a row opens the subject. A vulnerability (check SCA or
 Container) opens the project's **Vulnerabilities** tab with that
@@ -192,6 +192,32 @@ Vulnerabilities tab opens, null for a finding no scan row stands behind),
 `subject_ref`, `subject_package_purl`, `subject_location` and `severity`.
 The sidebar count and the project header count are component requests, not
 these status changes; the panel heading counts the rows it lists.
+
+## Change requests {#change-requests}
+
+Where change requests are on (`CHANGE_REQUESTS_ENABLED=true`), the page has a
+second tab, **Change requests**, with the number of pending ones. A request is a
+policy change that would weaken enforcement while the organization asks for a
+second person. Nothing has changed until it is approved.
+
+Each row shows the kind of change, its target, who asked, when, when it expires
+and whether the policy moved since the request (**Policy since request**). Open
+a row to read the reason given and every value before and after.
+
+An administrator of the group the change reaches, other than the requester, can
+**Approve** or **Reject** it, with an optional note. A change for the whole
+organization is decided by a super admin. The requester can **Withdraw** it.
+The portal shows why a decision was refused, for example:
+
+- you asked for the change, so another administrator has to decide it,
+- the policy changed after the request, so it was not applied; reject it or ask
+  again,
+- the change cannot be applied as it stands (a deployment setting or the target
+  changed); it stays pending until rejected, withdrawn or expired.
+
+The requester column shows a short id for somebody who is not a member of the
+group. The kinds and their rules are listed in the
+[change requests API](../reference/change-requests-api.md).
 
 ## Integration with external review systems
 

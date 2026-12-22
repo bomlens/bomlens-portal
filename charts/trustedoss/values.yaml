@@ -94,6 +94,61 @@ env:
   # CHECK_POLICIES_WRITE_ENABLED: the per-gate check policy API. Off by
   # default; while off every /v1/check-policies route answers 404.
   checkPoliciesWrite: false
+  # COMMIT_PINNED_SCANS_ENABLED: commit-pinned source scans. A scan request
+  # may name commit_sha; the worker checks out exactly that commit and fails
+  # the scan when it cannot. Off by default; off refuses commit_sha with 422.
+  commitPinnedScans: false
+  # COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS: how far back on its ref a pinned
+  # commit is looked for; a commit further back fails the scan.
+  commitPinnedScanMaxAncestryCommits: 10000
+  # GATE_CHECKS_ENABLED: per-gate checks on GET gate-result (checks, overall,
+  # excepted_count, commit_sha). Off by default; off answers as before.
+  gateChecks: false
+  # GATE_FIELD_REFLECTS_EXCEPTIONS: the gate field of GET gate-result (and the
+  # CI exit code) leaves out critical findings an exception released, as
+  # checks does. Off by default; the 0.32.0 release turns it on.
+  gateFieldReflectsExceptions: false
+  # DEPENDENCY_SCOPE_EXCLUDED_ENABLED: show CycloneDX scope "excluded" and
+  # leave Go modules a BomLens engine scan marks so out of the build gate.
+  # The mark is relative to the platform the engine built for (its GOOS/GOARCH):
+  # leave this off for a project that ships binaries for other platforms.
+  # Off by default.
+  dependencyScopeExcluded: false
+  # BLOCK_PRIORITY_ENABLED: a priority threshold (block_priority) on the
+  # per-gate check policies. Off by default; off counts by severity only.
+  blockPriority: false
+  # VCS_CONNECTIONS_ENABLED: code host connections (tokens a super_admin
+  # binds to groups) and the GitHub App commit-status switch. Off by default;
+  # off means those admin routes answer 404.
+  vcsConnections: false
+  # DEPLOYMENT_RECORDS_ENABLED: deployment records (which scan of a project a
+  # service runs) and priority model p2. Off by default; off means the
+  # deployment routes answer 404 and priorities stay on model p1.
+  deploymentRecords: false
+  # PORTAL_PUBLIC_URL: the https address of the portal, used in the links sent
+  # to a code host (merge request comment, commit status). Empty: no links.
+  portalPublicUrl: ""
+  # HOST_TEXT_LANGUAGE: language of the text written on a code host (commit
+  # status description, merge request comment, job log summary): en or ko.
+  hostTextLanguage: en
+  # GATE_VERDICTS_ENABLED: POST /v1/projects/{id}/gate-verdicts, which stores
+  # a commit's verdict and posts it as a commit status (needs vcsConnections
+  # to post). Off by default; off means the route answers 404.
+  gateVerdicts: false
+  # GATE_VERDICT_REPOST_WINDOW_DAYS: days a stored gate verdict may be
+  # reposted and keeps its scan and runs out of retention (1 to 3650).
+  gateVerdictRepostWindowDays: 30
+  # COMMIT_STATUS_PENDING_ENABLED: a pending status on each pipeline start
+  # (GitLab Pipeline Hook) or pull request update (GitHub App) until the
+  # verdict replaces it. Off by default; off means both routes answer 404.
+  commitStatusPending: false
+  # COMMIT_STATUS_FORGERY_CHECK_ENABLED: repost our status over one another
+  # account wrote under the gate's name, audited and told to group admins.
+  commitStatusForgeryCheck: false
+
+  # BOMLENS_FORMAT_COMPAT_ENABLED: read the SBOM shape of BomLens 1.15.13+ in
+  # uploaded SBOMs and imported VEX documents. Off by default.
+  bomlensFormatCompat: false
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing
@@ -103,6 +158,11 @@ env:
   # RISK_V2_ENABLED: risk_v2, the per-axis risk model on the overview and
   # governance responses. Off by default. Not supported before 0.32.0.
   riskV2: false
+
+  # SECURITY_CHECK_REPORTED_SERVICE_ENABLED: the optional service and
+  # environment upload fields, stored as reported values and shown only as
+  # service link suggestions. Off by default. Not supported before 0.31.0.
+  reportedService: false
 
   # ---- Anything the chart does not spell out ------------------------------
   #

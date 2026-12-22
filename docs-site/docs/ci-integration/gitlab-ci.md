@@ -31,6 +31,16 @@ Engineers maintaining a GitLab project that uses GitLab CI / CD. You need an API
 
 ## Quick start
 
+Start with exit code mode, the template's default: the job fails when the gate
+fails, and it works with every portal. Commit status mode, in which the portal
+posts a commit status instead, is available from the release that ships it, and
+the portal settings it needs are off by default.
+
+### Exit code mode {#quick-start-exit-code}
+
+The job fails when the gate fails. This is what the template does when
+`TRUSTEDOSS_GATE_MODE` is not set.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -49,6 +59,41 @@ The base template is hidden — extend it from one of your own jobs to materiali
 sca:
   extends: .trustedoss-sca
 ```
+
+### Commit status mode {#quick-start-status}
+
+Available from the release that ships it: the template of v0.30.1 does not have
+this setting, so it stays in exit code mode and posts no status. The portal must
+have `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED` on, and a code host
+connection that may post statuses for the repository; ask the portal
+administrator.
+
+With a template that has it, one more variable selects the mode:
+
+```yaml
+variables:
+  # For the whole pipeline, so the SARIF upload jobs record the same commit.
+  TRUSTEDOSS_GATE_MODE: status
+```
+
+BomLens Portal then posts a commit status on `CI_COMMIT_SHA`.
+
+A commit status mode job passes whatever the verdict, so until steps 1 to 3 are
+done it blocks nothing. Keep the exit code job, and change over in this order:
+
+1. In the project's merge settings, turn on **Pipelines must succeed** and turn off
+   **Skipped pipelines are considered successful**. Without the first, not even the
+   exit code job blocks a merge.
+2. Next to the exit code job, add the step that asks for a verdict
+   ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
+   pipeline posts the status and the exit code job still blocks.
+3. GitLab has no list of required statuses, so have the portal administrator set
+   up the pending status and its pipeline webhook. Without the pending status, a
+   pipeline that never asks for a verdict can be merged.
+4. Only then switch the job to commit status mode and remove the extra step.
+
+[Require the status on the host](../admin-guide/merge-gate-operations.md#require-gitlab)
+has the steps, and [Commit status mode](gate-mode.md) what the job does.
 
 ## Setup
 
@@ -90,6 +135,10 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 on gate fail. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | Max seconds to wait for terminal state. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
+| `TRUSTEDOSS_GATE_MODE` | no | `exit_code` | `exit_code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status on `CI_COMMIT_SHA` and exits 1 only when it could not. Set it for the whole pipeline. See [Commit status mode](gate-mode.md). |
+| `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true` makes an exit_code mode scan check out exactly `CI_COMMIT_SHA` instead of the branch. |
+| `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. Planned default from 0.32.0. See [SARIF upload](sarif-upload.md#gitlab-ci). |
+| `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 | `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | Reserved for the upcoming GitLab Notes API integration. In this release the request stages but the backend cannot deliver — see the warning above. |
 
 The gate result's `gate` is `pass` or `fail`. Any other value stops the job with a `FATAL:` line and exit code 1 before the verdict is recorded, even when `TRUSTEDOSS_FAIL_ON_GATE` is `false`, the same as an unexpected HTTP status from the gate endpoint: a verdict the template cannot read is never treated as a pass.

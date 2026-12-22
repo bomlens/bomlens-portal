@@ -1348,12 +1348,13 @@ def test_the_2b_09b_site_is_held_by_its_view_calls() -> None:
 
 
 def test_the_gate_path_does_not_read_the_applied_exception() -> None:
-    """D2b-13: the build gate, PR comment and SARIF filter do not read
-    ``security_findings.active_exception_id`` (an exception does not release
-    the gate before stage 4, and 2a-15 noted PR-only rows can match
-    exceptions whose ``location_uri`` the uploader controls). The gate
-    modules left the direct-read list in 2b-06, which held this flag for
-    them, so the gate path list holds it from here."""
+    """D2b-13: no module on the gate path reads
+    ``security_findings.active_exception_id`` itself (2a-15 noted PR-only rows
+    can match exceptions whose ``location_uri`` the uploader controls). The
+    gate modules left the direct-read list in 2b-06, which held this flag for
+    them, so the gate path list holds it from here. Since unit 4-08 the
+    per-gate checks read an exception, through the read service only, from
+    the functions ``test_active_exception_reader_guard`` names."""
     for module in sorted(PR_GATE_PATH_MODULES):
         assert not _module_reads_active_exception_id(BACKEND / module), module
 
@@ -1612,12 +1613,18 @@ ACCESSOR = "services/sca_verdict.py"
 ACCESSOR_MODULE = "services.sca_verdict"
 VIEW_FUNCTIONS = frozenset({"verdict_view", "verdict_select"})
 
-#: Modules on the PR gate path (build gate, PR comment, SARIF filter). Kept
-#: here rather than read from the direct-read list, so a module that stops
-#: reading the snapshot columns directly (unit 2b-06) is still held to
-#: ``scan_pinned`` when it calls the view (D2b-18).
+#: Modules on the PR gate path (build gate, PR comment, SARIF filter, and
+#: since unit 4-08 the per-gate checks). Kept here rather than read from the
+#: direct-read list, so a module that stops reading the snapshot columns
+#: directly (unit 2b-06) is still held to ``scan_pinned`` when it calls the
+#: view (D2b-18).
 PR_GATE_PATH_MODULES = frozenset(
-    {"api/v1/policy_gate.py", "services/policy_gate.py", "services/sca_comment.py"}
+    {
+        "api/v1/policy_gate.py",
+        "services/policy_gate.py",
+        "services/sca_comment.py",
+        "services/gate_checks.py",
+    }
 )
 
 
@@ -1806,16 +1813,39 @@ def priority_uses(source: str) -> list[str]:
     return found
 
 
+#: Unit 4-23 (plan row 4-23, D4-2: "the priority column is added in 4-23"):
+#: the per-gate checks count a finding against a policy's ``block_priority``
+#: by its stored tier, behind ``BLOCK_PRIORITY_ENABLED``. They may read the
+#: tier column and nothing else of the priority: not the key, the reasons or
+#: the model, and not the module that computes them.
+PRIORITY_THRESHOLD_READS: dict[str, frozenset[str]] = {
+    "services/gate_checks.py": frozenset({"priority_tier"}),
+}
+
+
 def test_the_gate_path_does_not_use_a_finding_priority() -> None:
     """Stage 3 revision 1 (D4-2): a priority tier is never a build gate
-    condition. A tier moves with the model and with EPSS, and a scan-pinned
-    gate result must not. Direct uses only: the gate path imports the
-    judgment modules that will recompute priorities (unit 3-06), so the
-    transitive closure would hold the priority module by design."""
+    condition of its own accord. A tier moves with the model and with EPSS,
+    and a scan-pinned gate result must not. Direct uses only: the gate path
+    imports the judgment modules that will recompute priorities (unit
+    3-06), so the transitive closure would hold the priority module by
+    design. The one exception is a policy's priority threshold (unit 4-23,
+    :data:`PRIORITY_THRESHOLD_READS`)."""
+    assert set(PRIORITY_THRESHOLD_READS) <= PRIORITY_FREE_GATE_MODULES
     for module in sorted(PRIORITY_FREE_GATE_MODULES):
         path = BACKEND / module
         assert path.is_file(), module
-        assert priority_uses(path.read_text(encoding="utf-8")) == [], module
+        uses = priority_uses(path.read_text(encoding="utf-8"))
+        allowed = PRIORITY_THRESHOLD_READS.get(module, frozenset())
+        assert set(uses) <= allowed, (module, uses)
+
+
+def test_the_threshold_reader_reads_the_tier() -> None:
+    """The exception is used, so a later change that drops it also drops the
+    allowance (and the allowance does not quietly grow into a habit)."""
+    for module, allowed in PRIORITY_THRESHOLD_READS.items():
+        uses = priority_uses((BACKEND / module).read_text(encoding="utf-8"))
+        assert set(uses) == allowed, module
 
 
 @pytest.mark.parametrize(

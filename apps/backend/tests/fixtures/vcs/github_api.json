@@ -1,0 +1,109 @@
+{
+  "_comment": "GitHub REST examples from the public documentation (commit statuses, branch protection, repositories, users), as published. GitHub was not measured in 4-00 (user decision 12-18).",
+  "post_status_201": {
+    "url": "https://api.github.com/repos/octocat/Hello-World/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+    "avatar_url": "https://github.com/images/error/hubot_happy.gif",
+    "id": 1,
+    "node_id": "MDY6U3RhdHVzMQ==",
+    "state": "success",
+    "description": "Build has completed successfully",
+    "target_url": "https://ci.example.com/1000/output",
+    "context": "continuous-integration/jenkins",
+    "created_at": "2012-07-20T01:19:13Z",
+    "updated_at": "2012-07-20T01:19:13Z",
+    "creator": {
+      "login": "octocat",
+      "id": 1,
+      "node_id": "MDQ6VXNlcjE=",
+      "type": "User",
+      "site_admin": false
+    }
+  },
+  "list_statuses": [
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "avatar_url": "https://github.com/images/error/hubot_happy.gif",
+      "id": 1,
+      "node_id": "MDY6U3RhdHVzMQ==",
+      "state": "success",
+      "description": "Build has completed successfully",
+      "target_url": "https://ci.example.com/1000/output",
+      "context": "continuous-integration/jenkins",
+      "created_at": "2012-07-20T01:19:13Z",
+      "updated_at": "2012-07-20T01:19:13Z",
+      "creator": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      }
+    },
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "avatar_url": "https://github.com/images/error/hubot_happy.gif",
+      "id": 2,
+      "node_id": "MDY6U3RhdHVzMQ==",
+      "state": "failure",
+      "description": "Build has completed successfully",
+      "target_url": "https://ci.example.com/1000/output",
+      "context": "bomlens-portal/hello",
+      "created_at": "2012-07-20T01:19:13Z",
+      "updated_at": "2012-07-20T01:19:13Z",
+      "creator": {
+        "login": "someone",
+        "id": 77
+      }
+    },
+    {
+      "url": "https://api.github.com/repos/octocat/Hello-World/statuses/6dcb09b5b57875f334f61aebed695e2e4193db5e",
+      "avatar_url": "https://github.com/images/error/hubot_happy.gif",
+      "id": 3,
+      "node_id": "MDY6U3RhdHVzMQ==",
+      "state": "error",
+      "description": "Build has completed successfully",
+      "target_url": "https://ci.example.com/1000/output",
+      "context": "other",
+      "created_at": "2012-07-20T01:19:13Z",
+      "updated_at": "2012-07-20T01:19:13Z",
+      "creator": {
+        "login": "octocat",
+        "id": 1,
+        "node_id": "MDQ6VXNlcjE=",
+        "type": "User",
+        "site_admin": false
+      }
+    }
+  ],
+  "user": {
+    "login": "octocat",
+    "id": 1,
+    "type": "User"
+  },
+  "repository": {
+    "id": 1296269,
+    "full_name": "octocat/Hello-World",
+    "default_branch": "main"
+  },
+  "required_status_checks": {
+    "url": "https://api.github.com/repos/octocat/Hello-World/branches/main/protection/required_status_checks",
+    "strict": true,
+    "contexts": [
+      "continuous-integration/travis-ci"
+    ],
+    "checks": [
+      {
+        "context": "continuous-integration/travis-ci",
+        "app_id": null
+      },
+      {
+        "context": "bomlens-portal/hello",
+        "app_id": null
+      }
+    ]
+  },
+  "branch_not_protected_404": {
+    "message": "Branch not protected",
+    "documentation_url": "https://docs.github.com/rest/branches/branch-protection#get-status-checks-protection"
+  }
+}

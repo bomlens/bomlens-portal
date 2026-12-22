@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Finding priority, model p1 (stage 3, unit 3-02, decisions D3-2 and D3-4).
+"""Finding priority, models p1 and p2 (stage 3, units 3-02 and 3-14,
+decisions D3-2, D3-4 and D3-11).
 
 One bundle of inputs in, one :class:`PriorityResult` out: a tier (``urgent``,
 ``high``, ``medium``, ``low``), a key that orders findings inside a tier, the
@@ -8,9 +9,13 @@ reason codes that explain both, and the model version. The module reads no
 database, no clock and no environment, so the same inputs always give the
 same result and a caller can recompute a priority wherever an input changes.
 
-The rules are data, :data:`models.security_finding_vocab.PRIORITY_RULES`.
-This module only says when each rule's condition holds (:data:`_CONDITIONS`)
-and applies the effects in one order:
+The rules are data, :data:`models.security_finding_vocab.PRIORITY_RULES`
+(model p1) and :data:`~models.security_finding_vocab.PRIORITY_RULES_P2`
+(model p2, p1 plus ``deployed_production``). The caller names the model;
+p1 is the default, so a caller that does not know about deployment records
+computes exactly what it computed before. This module only says when each
+rule's condition holds (:data:`_CONDITIONS`) and applies the effects in one
+order:
 
 1. the base tier from the severity
    (:data:`~models.security_finding_vocab.PRIORITY_BASE_TIER_BY_SEVERITY`);
@@ -34,7 +39,7 @@ computed when it is read (revision 1).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from models.security_check_vocab import CHECK_TYPE_VALUES
@@ -47,7 +52,7 @@ from models.security_finding_vocab import (
     PRIORITY_EPSS_PERCENTILE_THRESHOLD,
     PRIORITY_EXPOSURE_VALUES,
     PRIORITY_MODEL_VERSION,
-    PRIORITY_RULES,
+    PRIORITY_RULES_BY_MODEL,
     PRIORITY_SEVERITY_ORDER,
     PRIORITY_TIER_VALUES,
     PRIORITY_VULNERABILITY_CHECK_TYPES,
@@ -85,6 +90,10 @@ class PriorityInputs:
     fix_available: bool | None = None
     exposure: str = "unknown"
     environment: str = "unknown"
+    #: The finding is in the scan a deployment record reports as running in
+    #: production now (unit 3-14). Read by model p2 only; False when nobody
+    #: reported it, which never lowers anything.
+    deployed_production: bool = False
 
     def __post_init__(self) -> None:
         if self.check_type not in CHECK_TYPE_VALUES:
@@ -150,6 +159,7 @@ _CONDITIONS: dict[str, Callable[[PriorityInputs], bool]] = {
     "reachability_unknown": lambda i: i.names_a_vulnerability and i.reachable is None,
     "fix_available": lambda i: i.fix_available is True,
     "fix_unknown": lambda i: i.names_a_vulnerability and i.fix_available is None,
+    "deployed_production": lambda i: i.deployed_production,
 }
 
 
@@ -171,16 +181,23 @@ def _sort_key(i: PriorityInputs) -> tuple[int, int, int, int]:
     )
 
 
-def compute_priority(inputs: PriorityInputs) -> PriorityResult:
-    """The tier, in-tier sort key and reason codes of one finding."""
-    reasons = tuple(code for code, _effect, _arg in PRIORITY_RULES if _CONDITIONS[code](inputs))
+def compute_priority(
+    inputs: PriorityInputs, *, model: str = PRIORITY_MODEL_VERSION
+) -> PriorityResult:
+    """The tier, in-tier sort key and reason codes of one finding under
+    *model* (``p1`` unless the caller names another)."""
+    try:
+        rules = PRIORITY_RULES_BY_MODEL[model]
+    except KeyError:
+        raise ValueError(f"unknown priority model {model!r}") from None
+    reasons = tuple(code for code, _effect, _arg in rules if _CONDITIONS[code](inputs))
     # Positions in PRIORITY_TIER_VALUES: 0 is the most urgent.
     lowest = len(PRIORITY_TIER_VALUES) - 1
     position = PRIORITY_TIER_VALUES.index(PRIORITY_BASE_TIER_BY_SEVERITY[inputs.severity])
     raised_groups: set[str | None] = set()
     lowered = False
     floors: list[int] = []
-    for code, effect, argument in PRIORITY_RULES:
+    for code, effect, argument in rules:
         if code not in reasons:
             continue
         if effect == PRIORITY_EFFECT_RAISE:
@@ -199,7 +216,7 @@ def compute_priority(inputs: PriorityInputs) -> PriorityResult:
         tier=PRIORITY_TIER_VALUES[position],
         sort_key=_sort_key(inputs),
         reasons=reasons,
-        model=PRIORITY_MODEL_VERSION,
+        model=model,
     )
 
 
@@ -250,7 +267,65 @@ def service_change_lowers_priority(attribute: str, old: str, new: str) -> bool:
     return False
 
 
+#: A service context: ``(exposure, environment)``.
+ServiceContext = tuple[str, str]
+
+#: What a project with no linked service is read with: the stored tier,
+#: computed with both attributes unknown.
+NO_SERVICE_CONTEXT: ServiceContext = ("unknown", "unknown")
+
+
+def _most_urgent_position(check_type: str, severity: str, contexts: set[ServiceContext]) -> int:
+    return min(
+        PRIORITY_TIER_VALUES.index(
+            compute_priority(
+                PriorityInputs(
+                    check_type=check_type,
+                    severity=severity,
+                    exposure=exposure,
+                    environment=environment,
+                )
+            ).tier
+        )
+        for exposure, environment in contexts
+    )
+
+
+def service_set_change_lowers_priority(
+    before: Iterable[ServiceContext], after: Iterable[ServiceContext]
+) -> bool:
+    """Whether changing the services a project is linked to lowers a tier.
+
+    A project's effective service tier is the most urgent tier the priority
+    read shows for it: one per linked service
+    (:func:`services.finding_priority_read.item_fields`), or the stored tier,
+    computed with both attributes unknown, when no service is linked. The
+    change lowers priority when there is a finding, of any gate and severity,
+    whose effective tier with the *after* services is below the one with the
+    *before* services (D3-9, ``service_link``). Read off
+    :func:`compute_priority` like :func:`service_change_lowers_priority`.
+    """
+    old = set(before) or {NO_SERVICE_CONTEXT}
+    new = set(after) or {NO_SERVICE_CONTEXT}
+    for exposure, environment in old | new:
+        if exposure not in PRIORITY_EXPOSURE_VALUES:
+            raise ValueError(f"unknown exposure {exposure!r}")
+        if environment not in PRIORITY_ENVIRONMENT_VALUES:
+            raise ValueError(f"unknown environment {environment!r}")
+    if old == new:
+        return False
+    for check_type in CHECK_TYPE_VALUES:
+        for severity in PRIORITY_SEVERITY_ORDER:
+            if _most_urgent_position(check_type, severity, new) > _most_urgent_position(
+                check_type, severity, old
+            ):
+                return True
+    return False
+
+
 __all__ = [
+    "NO_SERVICE_CONTEXT",
+    "ServiceContext",
     "EPSS_GROUP_AT_OR_ABOVE_THRESHOLD",
     "EPSS_GROUP_BELOW_THRESHOLD",
     "EPSS_GROUP_MISSING",
@@ -259,4 +334,5 @@ __all__ = [
     "PriorityResult",
     "compute_priority",
     "service_change_lowers_priority",
+    "service_set_change_lowers_priority",
 ]

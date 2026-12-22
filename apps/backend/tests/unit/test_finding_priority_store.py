@@ -28,6 +28,7 @@ from sqlalchemy import CheckConstraint, Table
 from models import SecurityFinding
 from models.security_finding_vocab import (
     PRIORITY_REASON_CODES,
+    PRIORITY_RULES,
     PRIORITY_SEVERITY_ORDER,
     PRIORITY_TIER_VALUES,
 )
@@ -140,10 +141,24 @@ def _migration() -> ModuleType:
     return module
 
 
+def _migration_0133() -> Any:
+    path = BACKEND / "alembic" / "versions" / "0133_deployment_records.py"
+    spec = importlib.util.spec_from_file_location("migration_0133", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_0133_freezes_every_reason_code() -> None:
+    assert _migration_0133()._REASONS == PRIORITY_REASON_CODES
+
+
 def test_the_frozen_vocabularies_are_the_models() -> None:
     m = _migration()
     assert m._TIERS == PRIORITY_TIER_VALUES
-    assert m._REASONS == PRIORITY_REASON_CODES
+    # 0123 froze model p1's codes; 0133 replaced the CHECK with every code.
+    assert m._REASONS == tuple(code for code, _e, _a in PRIORITY_RULES)
     assert set(m._COLUMNS) == PRIORITY_COLUMNS
 
 
@@ -158,7 +173,11 @@ def test_the_migration_checks_are_the_models() -> None:
         and str(c.name).startswith("ck_security_findings_priority")
     }
     assert set(model_checks) == set(m.CHECKS)
+    later = _migration_0133()
     for name, condition in m.CHECKS.items():
+        if name == later.REASONS_CHECK:
+            # Replaced by 0133 with model p2's codes.
+            condition = later.REASONS_CONDITION
         assert " ".join(condition.split()) == " ".join(model_checks[name].split()), name
 
 
@@ -341,6 +360,18 @@ def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:
     assert entry["schedule"] == crontab(hour=3, minute=35)
     assert entry["options"] == {"expires": 24 * 3600}
     assert "tasks.finding_priority" in app.conf.include
+
+
+def test_the_catch_up_beat_runs_every_five_minutes_and_does_not_pile_up() -> None:
+    from datetime import timedelta
+
+    from tasks.celery_app import create_celery_app
+    from tasks.finding_priority import CATCH_UP_TASK_NAME
+
+    app = create_celery_app()
+    [entry] = [e for e in app.conf.beat_schedule.values() if e["task"] == CATCH_UP_TASK_NAME]
+    assert entry["schedule"].run_every == timedelta(minutes=5)
+    assert entry["options"] == {"expires": 5 * 60}
 
 
 # ---------------------------------------------------------------------------

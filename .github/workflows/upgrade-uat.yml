@@ -39,7 +39,24 @@ name: Upgrade UAT (previous release to HEAD)
 #      0117 drops are gone, and the verdict reads from the identity row.
 #      A previous release before 0.30.1 is refused: this tree cannot be
 #      installed over it. From 0.31.0 on there is nothing left to move, so
-#      step 9 is skipped; dispatch with from_tag=0.30.1 to run it.
+#      step 9 is skipped on that release line.
+#  10. stage 4 data (unit 4-21, scripts/ci/stage4-upgrade-smoke.sh). Before
+#      step 3, on the previous release: a group's gate_policies row, a check
+#      declared not applicable, a merge request comment posted with the
+#      environment variable GITLAB_TOKEN (to a stand-in GitLab on the runner,
+#      scripts/ci/fake_gitlab_notes.py) and the gate-result answer. After
+#      steps 6 and 7: all of it reads back, gate-result is the same field for
+#      field under default settings, and the same token updates the comment.
+#      Last: this checkout's GitLab template passes in exit_code mode with the
+#      API key made before the upgrade.
+#      These shapes exist in 0.30.x, so the previous release is seeded
+#      directly, not an intermediate revision: no 0.31.0 image exists yet.
+#
+# Every manual dispatch also runs a second leg from 0.30.1 directly to HEAD,
+# whatever from_tag (or the latest release) resolves to: an operator may stay on
+# the required stop and jump every later migration at once. The two are one leg
+# when both are 0.30.1. PR and scheduled runs keep the single leg from the
+# latest release.
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -79,6 +96,9 @@ on:
       - "scripts/ci/assert-engine-upgrade.sh"
       - "scripts/ci/security-findings-smoke.sh"
       - "scripts/ci/sca-cutover-smoke.sh"
+      - "scripts/ci/stage4-upgrade-smoke.sh"
+      - "scripts/ci/fake_gitlab_notes.py"
+      - "templates/gitlab-ci.yml"
       - "apps/backend/scripts/sca_verdict_cutover.py"
       - "scripts/restore.sh"
       - "docker-compose.yml"
@@ -107,8 +127,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
-      tag: ${{ steps.pick.outputs.tag }}
-      sca_contract: ${{ steps.pick.outputs.sca_contract }}
+      matrix: ${{ steps.pick.outputs.matrix }}
     steps:
       - name: Resolve tag
         id: pick
@@ -144,22 +163,33 @@ jobs:
             echo "::error::${tag} is older than the required stop 0.30.1; upgrade from 0.30.1 or later"
             exit 1
           fi
-          # Below 0.31.0 the verdicts are still to be finished on the old
-          # release; from 0.31.0 the contract is already applied.
-          if [ "$(oldest "${tag}" 0.31.0)" = "${tag}" ] && [ "${tag}" != "0.31.0" ]; then
-            sca_contract=true
-          else
-            sca_contract=false
+          # A dispatch always covers the direct path from the required stop.
+          tags="${tag}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${tag}" != "0.30.1" ]; then
+            tags="${tags} 0.30.1"
           fi
-          echo "sca contract steps: ${sca_contract}"
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "sca_contract=${sca_contract}" >> "$GITHUB_OUTPUT"
+          legs=""
+          for from in ${tags}; do
+            # Below 0.31.0 the verdicts are still to be finished on the old
+            # release; from 0.31.0 the contract is already applied.
+            if [ "$(oldest "${from}" 0.31.0)" = "${from}" ] && [ "${from}" != "0.31.0" ]; then
+              sca_contract=true
+            else
+              sca_contract=false
+            fi
+            echo "upgrade from ${from}, sca contract steps: ${sca_contract}"
+            legs="${legs:+${legs},}{\"tag\":\"${from}\",\"sca_contract\":\"${sca_contract}\"}"
+          done
+          echo "matrix={\"include\":[${legs}]}" >> "$GITHUB_OUTPUT"
 
   upgrade-uat:
-    name: upgrade ${{ needs.resolve-from-tag.outputs.tag }} to HEAD
+    name: upgrade ${{ matrix.tag }} to HEAD
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     needs: resolve-from-tag
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve-from-tag.outputs.matrix) }}
     env:
       # Mock scanning so the seed's scan finishes in seconds; the real
       # toolchain takes 5-60 minutes (CLAUDE.md core rule #3). Job-level so
@@ -196,6 +226,12 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://trustedoss:trustedoss@postgres:5432/trustedoss
       WORKER_CPU_LIMIT: "2.0"
       TRIVY_DB_BOOTSTRAP_ON_START: "false"
+      # The deployment default code host tokens, read by the portal from its
+      # environment. GITLAB_API_BASE (set below) points at the stand-in on
+      # this runner; GitHub's API address is fixed, so its token is only
+      # checked to reach the upgraded backend.
+      GITLAB_TOKEN: upgrade-uat-gitlab-token
+      TRUSTEDOSS_GITHUB_TOKEN: upgrade-uat-github-token
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -227,7 +263,7 @@ jobs:
       # volume, is the same for both.
       - name: Fetch the previous release's compose files and .env.example
         env:
-          PREVIOUS_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          PREVIOUS_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "refs/tags/v${PREVIOUS_TAG}:refs/tags/v${PREVIOUS_TAG}"
@@ -236,9 +272,19 @@ jobs:
           git show "v${PREVIOUS_TAG}:.env.example" > "${RUNNER_TEMP}/previous.env.example"
           grep -E 'image: .*(backend|frontend)' docker-compose.previous.yml | sort -u
 
+      - name: Start a stand-in GitLab for merge request comments
+        run: |
+          set -euo pipefail
+          # The default bridge gateway is the runner, reachable from the
+          # containers of every compose network.
+          gateway="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+          echo "GITLAB_API_BASE=http://${gateway}:18929/api/v4" >> "$GITHUB_ENV"
+          nohup python3 scripts/ci/fake_gitlab_notes.py 18929 "${RUNNER_TEMP}/gitlab-notes.json" \
+            > "${RUNNER_TEMP}/fake-gitlab.log" 2>&1 &
+
       - name: Boot the previous release
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml config \
@@ -253,7 +299,7 @@ jobs:
 
       - name: Wait for the previous release to be healthy
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
@@ -274,7 +320,7 @@ jobs:
 
       - name: Bootstrap the admin on the previous release
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml exec -T \
@@ -290,14 +336,14 @@ jobs:
       # package its SBOM does not list, so the step writes the finding with
       # SQL first. The last step reads the verdict back after the upgrade.
       - name: Give a vulnerability finding a person's verdict
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh judge http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       # Fail closed: the old --check refuses, and so does this tree's
       # upgrade.sh, before its backup and pull. Same environment as the
       # upgrade.sh runs in phase 3, and no .env yet.
       - name: Check that upgrade.sh refuses an unfinished SCA verdict move
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         env:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
           COMPOSE_FILE: docker-compose.yml
@@ -308,14 +354,19 @@ jobs:
       # What the 0.30.1 notes ask of an operator before the next release:
       # the move, --finalize, and --check until it exits 0.
       - name: Finish the SCA verdict move on the previous release
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         timeout-minutes: 10
         run: scripts/ci/sca-cutover-smoke.sh finish http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
+
+      - name: Seed the stage 4 data on the previous release
+        run: >-
+          scripts/ci/stage4-upgrade-smoke.sh seed http://localhost:8000
+          "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/gitlab-notes.json"
 
       - name: Record the pre-upgrade alembic revision
         id: before
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           rev="$(docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml exec -T postgres \
@@ -352,7 +403,7 @@ jobs:
       # subject of this test and must not be recreated.
       - name: Stop the previous release's app containers
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
@@ -412,12 +463,17 @@ jobs:
       - name: Verify the pre-upgrade data through the new code
         run: scripts/ci/upgrade-smoke.sh verify http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
+      - name: Verify the stage 4 data through the new code
+        run: >-
+          scripts/ci/stage4-upgrade-smoke.sh verify http://localhost:8000
+          "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/gitlab-notes.json"
+
       # ---------------------------------------------------------------------
       # Phase 3 - the operator's upgrade.sh, and the engine it has to provide
       # ---------------------------------------------------------------------
       - name: Build the worker and publish this checkout to a local registry
         env:
-          PREVIOUS_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          PREVIOUS_TAG: ${{ matrix.tag }}
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
         run: |
           set -euo pipefail
@@ -443,7 +499,7 @@ jobs:
 
       - name: Write the operator's .env and check there is no engine state yet
         env:
-          IMAGE_TAG: ${{ needs.resolve-from-tag.outputs.tag }}
+          IMAGE_TAG: ${{ matrix.tag }}
         run: |
           set -euo pipefail
           # The previous release's workers and frontend run again, so upgrade.sh
@@ -578,6 +634,20 @@ jobs:
             exit 1
           fi
 
+      # The same reads on the stack upgrade.sh built, with the .env it wrote:
+      # an operator's defaults, not the job's smoke overlay. Before the upload
+      # steps, which add their own data.
+      - name: Verify the stage 4 data after upgrade.sh
+        run: |
+          set -euo pipefail
+          scripts/ci/stage4-upgrade-smoke.sh verify "$(scripts/ci/stage4-upgrade-smoke.sh backend-url)" \
+            "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/gitlab-notes.json"
+          backend="$(docker ps -q --filter label=com.docker.compose.service=backend)"
+          if [ "$(docker exec "$backend" printenv TRUSTEDOSS_GITHUB_TOKEN)" != "${TRUSTEDOSS_GITHUB_TOKEN}" ]; then
+            echo "::error::the upgraded backend lost the environment variable GitHub token"
+            exit 1
+          fi
+
       # The security check volume did not exist before this upgrade.
       - name: Upload, process and back up a security check
         env:
@@ -595,14 +665,30 @@ jobs:
 
       # Migration 0117 ran over the finished database in phase 2.
       - name: Read the SCA verdicts back under the contract
-        if: needs.resolve-from-tag.outputs.sca_contract == 'true'
+        if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh contract "${RUNNER_TEMP}/upgrade-state.json"
+
+      # A pipeline run needs a scan, and no real engine scan belongs here, so
+      # the backend and scan worker go back to the mock in-process engine for
+      # it. Recreated by rm and up: docker-compose 1.29 cannot recreate a
+      # container in place. Last, because it changes the stack.
+      - name: Run the default exit_code pipeline against the upgraded stack
+        env:
+          IMAGE_REGISTRY: ${{ env.MIRROR_REGISTRY }}
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+        run: |
+          set -euo pipefail
+          docker-compose -f docker-compose.yml rm -fs backend worker-scan
+          docker-compose -f docker-compose.yml up -d --no-deps backend worker-scan
+          url="$(scripts/ci/stage4-upgrade-smoke.sh backend-url)"
+          scripts/ci/stage4-upgrade-smoke.sh pipeline "$url" "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
         if: failure()
         run: |
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml ps || true
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml logs --tail=300 || true
+          cat "${RUNNER_TEMP}/fake-gitlab.log" "${RUNNER_TEMP}/gitlab-notes.json" || true
 
       - name: Tear down
         if: always()

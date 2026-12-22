@@ -39,6 +39,8 @@ whether the job passed. One file holds the output of one tool.
 | `TRUSTEDOSS_API_KEY` | A read-write [API key](../admin-guide/api-keys.md), used by pull request and merge request jobs |
 | `TRUSTEDOSS_BASELINE_API_KEY` | The key whose uploads count as evidence. Keep it where pull request and merge request jobs cannot read it |
 | `TRUSTEDOSS_SCAN_TARGET` | Empty for a whole-repository scan. See [scanning in parts](#scan-target) |
+| `TRUSTEDOSS_SERVICE` | Optional. The service this pipeline deploys to. Sent only when set; a [reported value](../reference/sarif-upload-api.md#reported-service) that only suggests a service link |
+| `TRUSTEDOSS_ENVIRONMENT` | Optional. `production` or `non_production`. Sent only when set; it never changes a priority or a service's environment |
 
 The key's issuer, or its service account, needs the Developer role or higher on
 the project's team.
@@ -95,6 +97,15 @@ directory (`GIT_STRATEGY: empty`), so that files committed to the repository are
 never uploaded. An older runner checks the repository out anyway, and the job
 then skips the upload with a warning.
 
+Which commit a run is recorded for: in a merge request pipeline the upload job
+sends the source branch head (`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`), otherwise
+`CI_COMMIT_SHA`. In [commit status mode](./gate-mode.md#which-commit), or with
+`TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`, it sends `CI_COMMIT_SHA`, the commit
+the pipeline built, which in a merged results pipeline is the merge result
+commit. Set either for the whole pipeline (a project CI/CD variable or the
+top-level `variables:`). The templates of 0.32.0 are planned to send
+`CI_COMMIT_SHA` by default.
+
 Set the variables under **Settings, CI/CD, Variables**. The environment scopes
 below apply only to templates from 0.26.0 or later. With 0.25.0 or
 earlier, keep the scope of both keys at `*`, or the jobs receive no key and the
@@ -143,8 +154,12 @@ revision would report a commit that exists only on the build agent.
 
 - It does nothing, and says so, when the URL, project id or key is missing.
 - It never fails the job. A refused upload leaves a warning with the server's
-  `type` and `detail` in the log.
-- It retries 408, 429 and 503 up to three times, waiting for `Retry-After`.
+  `title` and `detail` in the log.
+- It reports an upload as accepted only when the server answered 200 or 202 with
+  a run id. Any other answer, such as a proxy page with status 200 or an answer
+  that broke off, leaves a warning that the upload was not accepted.
+- It retries 408, 429 and 503 up to three times, waiting for `Retry-After` when
+  that is a number of seconds, otherwise 10 seconds.
   Requests and waits for all files stay within `TRUSTEDOSS_UPLOAD_TIME_LIMIT`
   seconds (default 600). Sending the same run again does not create a second run.
 - It passes the API key to `curl` on standard input, so the key is not in the
@@ -158,6 +173,35 @@ revision would report a commit that exists only on the build agent.
 
 The request itself is described under
 [`POST /v1/projects/{project_id}/security-checks/sarif`](../reference/sarif-upload-api.md).
+
+## Reading the result per gate {#gate-checks}
+
+With `GATE_CHECKS_ENABLED=true` on the server, the build gate also answers
+for every gate on the commit the job built. Pass the same commit the upload
+step reported:
+
+<!-- docs-uat: id=sarif-upload-guide-gate-checks kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS --get \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+    --data-urlencode "ref=${CI_COMMIT_REF_NAME}" --data-urlencode "commit_sha=${CI_COMMIT_SHA}" |
+  jq '{gate, overall, checks: [.checks[] | {check_type, state, verdict, decides_overall}]}'
+```
+
+`overall` is `fail` when a gate whose enforcement mode is `block` fails,
+`pending` when one of them still waits for a result, and `pass` otherwise.
+Gates set to `warn` or `observe` are reported but never change it. A job
+that decides on `overall` passes only when it is exactly `pass`; on
+`pending` it asks again after a while and fails when its time limit is
+reached, and any other value or a missing field fails it
+([example](../reference/gate-result-checks.md#ci)). `gate` keeps its old
+meaning, so a job that already reads `gate` is not affected, but the two can
+disagree ([cases](../reference/gate-result-checks.md#disagree)). With the
+setting on, the server refuses a pinned scan that is neither the current
+result nor the newest scan of the given commit (422); this stops mistakes and
+is not a security boundary. The fields, the rules and the errors are
+described under [Per-gate checks on the build gate](../reference/gate-result-checks.md).
 
 ## Evidence uploads {#evidence}
 

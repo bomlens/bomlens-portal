@@ -364,3 +364,125 @@ async def test_queued_scan_fixture_is_seeded_for_dev_but_not_for_demo(
         # APP_ENV=dev, fixture present, exactly one row.
         monkeypatch.setenv("APP_ENV", "dev")
         await seed_demo._seed()
+
+
+async def test_every_demo_project_scan_records_its_commit(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """Unit 4-22a: a seeded project's current scan records a commit, so a
+    gate verdict for that commit and its re-evaluation find the same scan
+    without the scan being pinned by hand."""
+    from models import Project, Scan
+    from scripts import seed_demo
+    from services.gate_checks import newest_scan_of_commit
+
+    await seed_demo._seed(demo_only=True)
+    async with db_factory() as session:
+        rows = (
+            await session.execute(
+                select(
+                    Project.slug,
+                    Project.id,
+                    Scan.id,
+                    Scan.scanned_sha,
+                    Scan.sha_source,
+                    Scan.requested_sha,
+                )
+                .join(Scan, Scan.id == Project.latest_scan_id)
+                .where(Project.name.in_(_DEMO_PROJECT_NAMES))
+            )
+        ).all()
+        assert {r[0] for r in rows}, "the demo projects have a current scan"
+        for slug, project_id, scan_id, sha, source, requested in rows:
+            assert sha == seed_demo.demo_commit_sha(slug), slug
+            # What a worker stores for a scan nobody pinned.
+            assert (source, requested) == ("default_branch", None)
+            assert await newest_scan_of_commit(session, project_id, sha) == scan_id
+
+
+async def test_every_seeded_commit_is_one_a_worker_would_store(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """The baseline fixtures' scans too: unpinned, ``ref_head`` for a named
+    ref and ``default_branch`` for none (``tasks.scan_source``)."""
+    from models import Scan
+    from scripts import seed_demo
+
+    await seed_demo._seed()
+    async with db_factory() as session:
+        shas = [
+            seed_demo.demo_commit_sha(slug, which)
+            for slug in await _seeded_slugs(session)
+            for which in ("main", "retention-winner")
+        ]
+        rows = (
+            await session.execute(
+                select(Scan.ref, Scan.sha_source, Scan.requested_sha).where(
+                    Scan.scanned_sha.in_(shas)
+                )
+            )
+        ).all()
+    assert {ref for ref, _, _ in rows} == {None, "main"}
+    for ref, source, requested in rows:
+        assert (source, requested) == ("ref_head" if ref else "default_branch", None)
+
+
+async def _seeded_slugs(session: Any) -> list[str]:
+    from models import Project
+
+    return list((await session.execute(select(Project.slug))).scalars())
+
+
+async def test_the_static_demo_reads_answer_from_the_seeded_scans(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    """The static-demo-capture job: the reads that pick a project's current
+    scan found none once the seeded scans looked pinned. The dependency graph
+    answered 404 and the vulnerability searches of the capture plan no rows.
+    Asked through the API, as the capture does."""
+    import httpx
+
+    from main import app
+    from models import Project
+    from scripts import seed_demo
+    from scripts.demo_capture.plan import ACCOUNTS, SAMPLES
+
+    await seed_demo._seed(demo_only=True)
+    async with db_factory() as session:
+        projects = dict(
+            (
+                await session.execute(
+                    select(Project.slug, Project.id).where(Project.name.in_(_DEMO_PROJECT_NAMES))
+                )
+            ).all()
+        )
+    searches = [
+        sample
+        for sample in SAMPLES["project-vulnerabilities"]
+        # The other searches match the data the enrich step adds.
+        if sample.query.endswith(("search=LODASH", "search=cve-2024-9900"))
+    ]
+    assert [sample.min_items for sample in searches] == [1, 1]
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        signed_in = await http.post(
+            "/auth/login",
+            json={
+                "email": ACCOUNTS["explore"],
+                "password": seed_demo._resolve_demo_password(),
+            },
+        )
+        assert signed_in.status_code == 200, signed_in.text
+        headers = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
+        for slug, project_id in projects.items():
+            graph = await http.get(f"/v1/projects/{project_id}/dependency-graph", headers=headers)
+            assert graph.status_code == 200, (slug, graph.text)
+        for sample in searches:
+            totals = []
+            for project_id in projects.values():
+                found = await http.get(
+                    f"/v1/projects/{project_id}/vulnerabilities?{sample.query}", headers=headers
+                )
+                assert found.status_code == 200, found.text
+                totals.append(found.json()["total"])
+            assert sum(totals) >= sample.min_items, sample.query

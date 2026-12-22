@@ -14,6 +14,7 @@ import { Textarea } from "@/components/primer/Textarea";
 import { exceptionErrorKind, exceptionErrorMessage } from "./exceptionErrors";
 import {
   addDays,
+  isCalendarDay,
   DEFAULT_EXPIRY_DAYS,
   EXCEPTION_DECISION_KINDS,
   JUSTIFICATION_MAX,
@@ -101,6 +102,7 @@ export function ExceptionRequestForm({
     justificationHint: useId(),
     expires: useId(),
     expiresHint: useId(),
+    expiresError: useId(),
     approver: useId(),
     approverHint: useId(),
   };
@@ -121,7 +123,12 @@ export function ExceptionRequestForm({
   const ruleWithoutCheck =
     scope === "path_pattern" && rule.trim().length > 0 && check === "";
   const shortJustification = justification.trim().length < JUSTIFICATION_MIN;
-  const badExpiry = !/^\d{4}-\d{2}-\d{2}$/.test(expiresOn) || expiresOn <= today;
+  const expiryProblem: "invalid" | "past" | null = !isCalendarDay(expiresOn)
+    ? "invalid"
+    : expiresOn <= today
+      ? "past"
+      : null;
+  const badExpiry = expiryProblem !== null;
   const invalid =
     pathProblem !== null ||
     ruleMissing ||
@@ -360,18 +367,39 @@ export function ExceptionRequestForm({
           </label>
           <Input
             id={ids.expires}
-            type="date"
+            // A text field in ISO form, not the browser's date control: that
+            // control names its parts (year, month, day, open the calendar) in
+            // the browser's language, so an English page read in a Korean
+            // browser announced Korean. The label and hint follow the page.
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="YYYY-MM-DD"
+            maxLength={10}
             size="small"
             value={expiresOn}
-            min={addDays(today, 1)}
             aria-invalid={badExpiry}
-            aria-describedby={ids.expiresHint}
+            aria-describedby={
+              expiryProblem ? `${ids.expiresHint} ${ids.expiresError}` : ids.expiresHint
+            }
             onChange={(event) => setExpiresOn(event.target.value)}
             data-testid="exception-expires"
           />
           <p id={ids.expiresHint} className={hintClass}>
             {t("findings.exceptions.form.expires_hint")}
           </p>
+          <div aria-live="polite">
+            {expiryProblem ? (
+              <p
+                id={ids.expiresError}
+                className="text-xs text-status-danger-foreground"
+                data-testid="exception-expires-error"
+                data-error={expiryProblem}
+              >
+                {t(`findings.exceptions.form.expires_${expiryProblem}`)}
+              </p>
+            ) : null}
+          </div>
         </div>
         <div className="min-w-[16rem] flex-1 space-y-1">
           <label htmlFor={ids.approver} className={labelClass}>

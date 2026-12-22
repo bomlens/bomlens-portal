@@ -36,6 +36,15 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 
 ## 빠른 시작
 
+action의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
+릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
+
+### 종료 코드 모드 {#quick-start-exit-code}
+
+게이트가 실패하면 잡이 실패합니다. `gate-mode`를 설정하지 않았을 때 action이 이렇게
+동작합니다.
+
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
 # .github/workflows/sca.yml
@@ -71,6 +80,37 @@ jobs:
 3단계의 `ref`가 풀 리퀘스트의 판정을 그 브랜치의 것으로 지켜 줍니다. ref 없이 프로젝트의 게이트 결과를 물으면 포털은 메인 라인에서 가장 최근에 성공한 스캔으로 답합니다. 그래서 자기 스캔이 끝나기를 기다린 PR 빌드가 정작 `main` 기준으로 판정됩니다. 자기가 넣지도 않은 심각한 취약점 때문에 막히거나, 반대로 자기가 들여온 취약점을 안은 채 통과합니다. action은 스캔을 요청할 때 보낸 `github.ref`를 그대로 다시 보내고, 포털은 양쪽을 같은 규칙으로 정규화하므로(`refs/pull/12/merge`와 `pr-12`는 같은 키입니다) 판정은 언제나 실제로 스캔한 코드를 가리킵니다.
 
 성공한 스캔이 없는 ref는 다른 브랜치의 결과 대신 신호 없음(pass)을 돌려줍니다. 의도된 동작입니다. 브랜치를 지정했다면 그 브랜치이거나 아무것도 아니어야 합니다.
+
+### 커밋 상태 모드 {#quick-start-status}
+
+이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 action에는 이 설정이 없어 값을
+넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
+저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
+확인하십시오.
+
+이 기능이 있는 action 버전에서는 입력 하나로 모드를 고릅니다.
+
+```yaml
+        with:
+          gate-mode: status
+```
+
+그러면 BomLens Portal이 풀 리퀘스트의 헤드 커밋(또는 푸시한 커밋)에 커밋 상태를
+게시합니다.
+
+GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합을 막지 않습니다. 커밋 상태
+모드의 잡은 판정과 상관없이 통과하기 때문입니다. 그러므로 종료 코드 잡을 그대로 두고 다음
+순서로 바꾸십시오.
+
+1. 종료 코드 잡 옆에 판정을 요청하는 단계를 추가합니다([전환 절차 3번](../admin-guide/merge-gate-operations.md#rollout)).
+   그러면 모든 파이프라인이 상태를 게시합니다. 종료 코드 잡이 대상 브랜치의 필수 검사로
+   지정돼 있으면 병합은 이 잡이 계속 막습니다.
+2. 대상 브랜치의 필수 검사에 상태를 추가합니다. GitHub는 저장소에서 한 번이라도 보고된
+   상태 이름만 보여 줍니다.
+3. 그다음에 잡을 커밋 상태 모드로 바꾸고 추가했던 단계를 없앱니다.
+
+절차는 [호스트에서 상태를 필수로 지정하기](../admin-guide/merge-gate-operations.md#require-github)에,
+잡의 동작은 [커밋 상태 모드](gate-mode.md)에 있습니다.
 
 ## 셋업
 
@@ -112,13 +152,17 @@ jobs:
 | `sarif-file` | no | - | 스캔의 미해결 결과를 SARIF 2.1.0 문서로 쓸 경로입니다. 저장소의 Code scanning 탭에 올리는 데 씁니다. 비워 두면 아무것도 쓰지 않습니다. [코드 스캐닝에 결과 게시](#코드-스캐닝에-결과-게시)를 보세요. |
 | `poll-timeout-seconds` | no | `1800` | 스캔이 최종 상태에 도달할 때까지 기다리는 최대 초. |
 | `poll-interval-seconds` | no | `30` | 스캔 상태 폴링 간격(초). |
+| `gate-mode` | no | `exit-code` | `exit-code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
+| `commit-sha` | no | - | status 모드에서 스캔하고 판정할 커밋의 전체 id입니다. 비워 두면 풀 리퀘스트의 헤드 커밋이나 푸시한 커밋을 씁니다. |
+| `pin-commit` | no | `false` | `true`이면 exit-code 모드의 스캔도 ref 대신 그 커밋을 정확히 체크아웃합니다. |
+| `verdict-timeout-seconds` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
 
 ## 출력
 
 | 이름 | 설명 |
 |---|---|
 | `scan-id` | 큐에 넣고 평가한 스캔의 UUID. |
-| `gate` | `pass` 또는 `fail`. |
+| `gate` | `pass` 또는 `fail`. status 모드에서는 커밋 상태를 게시한 판정입니다. |
 | `reason` | `gate == 'fail'`일 때 사람이 읽는 사유, 그 외에는 빈 문자열. |
 | `critical-cve-count` | 평가된 스캔의 미해결 critical 발견 수. |
 | `forbidden-license-count` | 금지 분류 라이선스를 가진 고유 컴포넌트 수. |
@@ -131,6 +175,10 @@ jobs:
 | `eol-gate-count` | 평가한 스캔에서 지원 종료된 릴리스 라인을 쓰는 컴포넌트 수입니다. 지원 종료 축이 꺼져 있으면(기본) `0`입니다. |
 | `eol-outcome` | 지원 종료 축이 무엇을 판단할 수 있었는지이며 값 네 개는 같습니다. 여기서는 `partial`이 통상적인 상태입니다. 수명 카탈로그가 런타임과 프레임워크를 추린 목록이라 대부분의 애플리케이션 의존성에는 항목이 없습니다. |
 | `component-outcome` | 스캔의 SBOM에 무엇이 담겼는지입니다. `components_found`가 통상적인 경우입니다. `empty_no_manifests`와 `empty_with_manifests`는 둘 다 컴포넌트가 하나도 나오지 않았다는 뜻이라, 게이트 통과는 깨끗하다는 판정이 아니라 판단할 대상이 없었다는 뜻입니다. 앞은 BomLens Portal이 읽지 못하는 빌드 시스템에서 정상적으로 나오는 값이고, 뒤는 스캔이 실패했다는 신호입니다. 이 값을 보고하지 못하는 구버전 포털에서는 비어 있습니다. |
+| `commit-status` | status 모드에서 BomLens Portal이 게시한 커밋 상태(`success`, `failure`, `error`)이고, 기다리는 시간이 끝났으면 `pending`입니다. exit-code 모드에서는 비어 있습니다. |
+| `status-posted` | status 모드에서 코드 호스트가 커밋 상태를 받아들였으면 `true`입니다. exit-code 모드에서는 비어 있습니다. |
+| `checks` | status 모드에서 판정의 게이트별 결과를 담은 JSON 배열입니다. exit-code 모드에서는 비어 있습니다. |
+| `verdict-url` | status 모드에서 포털의 판정 화면 주소이며 커밋 상태의 링크와 같습니다. exit-code 모드이거나 포털의 `PORTAL_PUBLIC_URL`이 https 주소가 아니면 비어 있습니다. |
 
 후속 스텝에서 사용:
 

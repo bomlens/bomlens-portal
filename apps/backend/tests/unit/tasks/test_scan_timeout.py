@@ -215,6 +215,7 @@ def test_scan_source_softtimeout_marks_failed_and_cleans_workspace(
         # S8: scan_source_task also snapshots scan.ref before the pipeline
         # runs (unrelated to this timeout scenario, but read unconditionally).
         ref = None
+        requested_sha = None  # unit 4-06
 
     class _FakeProject:
         id = _FakeScan.project_id

@@ -335,15 +335,49 @@ a passing one. What it can change is where people look first.
 ### A lowered declaration hides urgency {#lowered-declaration}
 
 Declaring a service `internal` or `non_production` can lower the tier its
-findings have on that service's page and in `service_priorities`. One Team
-Admin can do this alone. The stored tier of a finding and the order of the
-findings list do not change.
+findings have on that service's page and in `service_priorities`. While the
+organization's `policy_change_approval` is `off`, the default in this
+release, one Team Admin can do this alone. The stored tier of a finding and
+the order of the findings list do not change.
 
 Defenses: only the owner group's Team Admin, the history marks the change as
-`lowered`, and the audit entry keeps the previous value.
+`lowered`, and the audit entry keeps the previous value. Under
+`loosening_only` or `all` the change becomes a `service_attribute`
+[change request](../reference/services-api.md#approval) that another Team
+Admin of the owner group, or a super admin, has to approve. So does a link
+or unlink that lowers a project's effective service tier (`service_link`),
+which closes the route of creating a low-ranked service, linking another
+service's projects to it and unlinking them there. A move to another
+organization, which would leave the approval behind, is refused while the
+organization asks for approval or a request on the service waits. So is a
+group move that would lower a project's effective tier by leaving a link
+outside its owner tree, or bringing a stale one back. An approved
+`service_attribute` request is applied only to the projects linked when it
+was opened (the request records their count and a hash).
 
-Accepted: no second person approves it in this release. Lowering exposure or
-environment is recorded in the audit log and shown in the service's history.
+Accepted: with `policy_change_approval` at `off` no second person approves
+it. Lowering exposure or environment is then recorded in the audit log and
+shown in the service's history.
+
+Operating notes: a `PATCH` that sets exposure or environment, or names an
+owner group, takes the organization's lock in every mode, so it can answer
+503 (`busy`) while another policy change holds the organization; clients
+retry. Every exposure or environment change applied directly raises the
+organization's `policy_revision`, which turns every request pending in the
+organization, whatever it is about, into a `revision_conflict` at approval;
+its requester asks again.
+
+What a member sees: the gate judges a project's effective tier over every
+service linked to it, the stored and authoritative tier, while the findings
+list shows only the services the reader can see. A member who cannot see some
+linked service may therefore see a lower tier for a project than the one the
+gate protects. That per-reader view is not protected by the gate: approval
+guards the tier over all services, and the hidden service's tier still holds
+there. An owner move that would lower a linked project's tier is refused like
+a group move, and changing `GROUP_CASCADE_ENABLED` can change tiers with no
+request, so operators change it deliberately. An unlink's justification travels as
+a query parameter of the `DELETE`, so access logs and proxies record it; it
+should not hold sensitive text.
 
 ### What a reported value cannot do {#reported-values}
 
@@ -369,9 +403,70 @@ A service shows only the linked projects the reader can see, filtered again on
 every read, and a finding's tier per service is computed only for services the
 reader can see ([Services API](../reference/services-api.md#visibility)).
 
+## Gate verdicts and commit statuses {#gate-verdicts}
+
+The merge gates add ways to write a result that a code host acts on. The aim is
+that nobody can turn a failing commit into a passing one through the portal, and
+that the ways around it on the host are known. See
+[Running merge gates](./merge-gate-operations.md).
+
+| Surface | Who can use it | What it can do |
+|---|---|---|
+| `POST /v1/projects/{id}/gate-verdicts` | A `developer` or a project API key | Store a verdict and post a status for any commit of the project, including `failed` (API value `failure`) |
+| Pipeline and app webhooks | A holder of the project's or app's webhook secret | Post `pending` on a commit of an eligible project, or have its stored verdict posted on a newer GitLab pipeline |
+| Posting account (connection token or GitHub App) | The portal; anyone who obtains the token | Write commit statuses on every repository the token reaches |
+| The status itself | Anyone allowed to write commit statuses on the repository | Post `success` under the gate's name |
+
+**Verdict endpoint.** The result is computed by the portal from its own policy
+and evidence; the request chooses only the commit, the scan and the pipeline.
+`scan_id` must be a succeeded scan that checked out that commit. A caller can
+block a commit (for example by naming one with no scan) but cannot make it pass.
+The uploaded results of the CI job are caller-reported, so the upload gates stay
+at `observe` on the status; a push-only actor cannot turn a status green with an
+empty report. `repository` is a consistency check, not a boundary: the project
+fixes where a status goes. Writes are rate limited per key or person and capped
+per project. Text taken from findings is stripped of control characters and CI
+command prefixes before it reaches a comment or a job log.
+
+**Webhooks.** They take no login and are checked before anything is read or
+written; the checks, replay handling and rate limits are described in
+[How the receivers check a delivery](./commit-status-guard.md#webhook-checks).
+A webhook cannot choose a result. It adds `pending`, which blocks, or, when a
+commit with a verdict runs in a newer GitLab pipeline, has that same verdict
+posted there. That verdict may be `success`, so the pipeline id in the hook is
+checked on GitLab first: it must be a pipeline of the project on that commit.
+
+**Posting accounts.** Only a super admin registers a connection or allows an app
+credential to post. Tokens are stored encrypted and never returned. The host's
+address is checked at storage and at use, redirects are not followed, and
+`allowed_namespaces` keeps a changed project Git address from writing to another
+team's repository. A token also lets its holder write statuses directly, so give
+the connection an account nobody else uses, with the narrowest access that posts.
+
+**Forged statuses.** The portal cannot prevent another actor with write access
+from posting under the gate's name. With
+`COMMIT_STATUS_FORGERY_CHECK_ENABLED` it judges a status by its author, posts
+its own again, records an audit entry and notifies the group admins
+([Forgery alerts](./commit-status-guard.md#forgery)). On GitHub a check run of
+the same name is reported but cannot be replaced; pin the expected source of the
+required check to the portal's app. Accepted: the forged status is visible until
+the next check, a merge in that window is possible, and the other
+[limits](./commit-status-guard.md#limits). Protect who may write statuses on the
+host, and use merge trains or merge queues to narrow the window.
+
+**Ways the gate stays open.** Each of these is a host or CI setting the portal
+cannot enforce: the status is not required on the host; on GitLab the verdict job
+is removed and no pending webhook exists, or GitLab has
+[disabled it](./commit-status-guard.md#webhook-disabled); the job passes by design in commit
+status mode; an administrator bypasses the rule. A policy can also be weakened
+without a second person while `policy_change_approval` is `off`, the default.
+A change to a result that sends no signal is corrected by the safety net later,
+so a status can lag behind an expired exception for a while.
+
 ## See also
 
 - [DevSecOps findings](../user-guide/devsecops-findings.md)
+- [Running merge gates](./merge-gate-operations.md)
 - [Security check uploads](./security-check-uploads.md)
 - [Upload security check results](../ci-integration/sarif-upload.md)
 - [Security findings API](../reference/security-findings-api.md)

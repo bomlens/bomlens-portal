@@ -42,12 +42,19 @@ from .auth import (  # noqa: E402,F401  (imported for metadata side effects)
 from .change_request import (  # noqa: E402,F401  (imported for metadata side effects)
     ChangeRequest,
 )
+from .commit_status_pending import (  # noqa: E402,F401  (imported for metadata side effects)
+    CommitStatusHookReceipt,
+    CommitStatusPending,
+)
 from .component_approval import (  # noqa: E402,F401  (imported for metadata side effects)
     ApprovalStatus,
     ComponentApproval,
 )
 from .component_intake import (  # noqa: E402,F401  (imported for metadata side effects)
     ComponentIntakeRequest,
+)
+from .deployment_record import (  # noqa: E402,F401  (imported for metadata side effects)
+    DeploymentRecord,
 )
 from .eol_sync_state import (  # noqa: E402,F401  (imported for metadata side effects)
     EolSyncState,
@@ -57,6 +64,10 @@ from .epss_sync_state import (  # noqa: E402,F401  (imported for metadata side e
 )
 from .gate_policy import (  # noqa: E402,F401  (imported for metadata side effects)
     GatePolicy,
+)
+from .gate_verdict import (  # noqa: E402,F401  (imported for metadata side effects)
+    GateVerdict,
+    GateVerdictStatusName,
 )
 from .github_app import (  # noqa: E402,F401  (imported for metadata side effects)
     GitHubAppCredential,
@@ -137,6 +148,9 @@ from .scan import (  # noqa: E402,F401  (imported for metadata side effects)
     VulnerabilityFinding,
     VulnerabilityFindingVerdictArchive,
 )
+from .scan_followup import (  # noqa: E402,F401  (imported for metadata side effects)
+    ScanFollowup,
+)
 from .scan_schedule import (  # noqa: E402,F401  (imported for metadata side effects)
     SCAN_SCHEDULE_CADENCE_VALUES,
     ScanSchedule,
@@ -180,6 +194,11 @@ from .transition_approval import (  # noqa: E402,F401  (imported for metadata si
 from .user_anonymisation_request import (  # noqa: E402,F401  (imported for metadata side effects)
     UserAnonymisationRequest,
 )
+from .vcs_connection import (  # noqa: E402,F401  (imported for metadata side effects)
+    VCS_HOST_KINDS,
+    VcsConnection,
+    VcsConnectionGroup,
+)
 
 __all__ = [
     "APIKey",
@@ -191,7 +210,12 @@ __all__ = [
     "ComponentApproval",
     "ComponentDependencyEdge",
     "ComponentVersion",
+    "CommitStatusHookReceipt",
+    "CommitStatusPending",
     "EolSyncState",
+    "DeploymentRecord",
+    "GateVerdict",
+    "GateVerdictStatusName",
     "MaliciousSyncState",
     "GitHubAppCredential",
     "GitHubAppInstallation",
@@ -202,6 +226,9 @@ __all__ = [
     "TaskRun",
     "TASK_RUN_OUTCOME_VALUES",
     "TicketCredential",
+    "VCS_HOST_KINDS",
+    "VcsConnection",
+    "VcsConnectionGroup",
     "DEFAULT_AUTH_SCHEME",
     "License",
     "LicenseFetchCache",
@@ -259,6 +286,7 @@ __all__ = [
     "Scan",
     "ScanArtifact",
     "ScanComponent",
+    "ScanFollowup",
     "ScanSchedule",
     "Team",
     "User",

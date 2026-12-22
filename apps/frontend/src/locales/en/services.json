@@ -10,6 +10,22 @@
     "restricted": "Restricted",
     "unknown": "Unknown"
   },
+  "deployments": {
+    "by_ci": "CI (key removed)",
+    "by_key": "CI, key {{prefix}}",
+    "by_person": "A person",
+    "empty": "No deployment reported for the projects you can see.",
+    "load_failed": "Could not load the deployments.",
+    "project": "Project",
+    "release": "Release {{label}}",
+    "reported_note": "Reported by a person or by CI. The portal shows what was reported and does not check that this is what runs.",
+    "reporter": "Reported by",
+    "scan": "Scan {{id}}",
+    "title": "Reported deployments",
+    "unresolved": "No matching scan",
+    "version": "Version",
+    "when": "Reported"
+  },
   "detail": {
     "back": "All services",
     "capped": "Checks and findings cover the first {{shown}} of {{total}} projects.",
@@ -30,6 +46,8 @@
   },
   "errors": {
     "already_linked": "This project is already linked.",
+    "attribute_change_alone": "This exposure or environment change needs approval. Save it on its own, without changing other fields.",
+    "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment.",
     "failed": {
       "create": "Could not create the service.",
       "link": "Could not link the project.",
@@ -42,7 +60,8 @@
     "name_taken": "The owner group already has a service with this name.",
     "not_found": "This was not found. It may have changed since the page loaded.",
     "project_archived": "This project is archived. Restore it first.",
-    "project_not_found": "That project cannot be linked: it is not in the owner group's tree."
+    "project_not_found": "That project cannot be linked: it is not in the owner group's tree.",
+    "request_already_open": "A change request for this service is already waiting for a decision."
   },
   "exposure": {
     "internal": "Internal",
@@ -76,8 +95,11 @@
     "create": "Create",
     "create_title": "New service",
     "edit_title": "Edit service",
+    "justification": "Reason (optional)",
+    "justification_help": "Your organization asks for approval of lowered exposure or environment. The reason goes on the change request for whoever decides it.",
     "owner_help": "You need Team Admin of this group. Its projects, and those of groups below it, can be linked.",
     "owner_placeholder": "Choose a group",
+    "requested": "Nothing was saved yet. A change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
     "save": "Save"
   },
   "history": {
@@ -96,6 +118,7 @@
     "action_named": "Link {{name}}",
     "description": "Only projects of the owner group or a group below it can be linked.",
     "empty": "No project to link.",
+    "requested": "Nothing was linked yet. Linking this project would lower its priority, so a change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
     "search": "Search projects",
     "search_failed": "Could not search projects.",
     "title": "Link a project"
@@ -116,6 +139,7 @@
     "summary": "Page {{page}} of {{pages}}"
   },
   "reason": {
+    "deployed_production": "Deployed to production",
     "environment_unknown": "Environment unknown",
     "epss_high": "High EPSS",
     "epss_unknown": "EPSS unknown",
@@ -142,6 +166,7 @@
   "unlink": {
     "confirm": "Unlink",
     "description": "Remove {{name}} from this service? The project itself is not changed.",
+    "requested": "Nothing was unlinked yet. Unlinking this project would lower its priority, so a change request was opened: another Team Admin of the owner group, or a super admin, has to approve it.",
     "title": "Unlink project"
   }
 }

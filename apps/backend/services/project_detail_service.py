@@ -54,6 +54,7 @@ import structlog
 from sqlalchemy import String, case, cast, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import dependency_scope_excluded_enabled
 from core.security import CurrentUser
 from core.sql_safety import escape_like
 from models import (
@@ -73,6 +74,7 @@ from models import (
 )
 from models.auth import Group
 from services import group_service, risk_score, scan_outcome
+from services.dependency_scope import EXCLUDED_SCOPE
 from services.project_service import (
     ProjectError,
     ProjectForbidden,
@@ -144,6 +146,9 @@ _SCOPE_RANK: dict[str, int] = {
 }
 
 _SCOPE_FROM_RANK: dict[int, str | None] = {
+    # Only produced with DEPENDENCY_SCOPE_EXCLUDED_ENABLED: below "no scope",
+    # so any other path of the component wins.
+    -1: EXCLUDED_SCOPE,
     0: None,
     1: "optional",
     2: "required",
@@ -154,6 +159,7 @@ _SCOPE_FROM_RANK: dict[int, str | None] = {
 # without conflating it with optional/required deps.
 _SCOPE_FILTER_VALUES: set[str] = {"required", "optional", "unspecified"}
 _SCOPE_FILTER_RANK: dict[str, int] = {
+    EXCLUDED_SCOPE: -1,
     "unspecified": 0,
     "optional": 1,
     "required": 2,
@@ -686,7 +692,10 @@ def _normalize_scope_filter(
     """
     if raw is None:
         return None
-    cleaned = [s for s in raw if s in _SCOPE_FILTER_VALUES]
+    accepted = set(_SCOPE_FILTER_VALUES)
+    if dependency_scope_excluded_enabled():
+        accepted.add(EXCLUDED_SCOPE)
+    cleaned = [s for s in raw if s in accepted]
     if not cleaned:
         return []
     return cleaned
@@ -764,6 +773,12 @@ async def list_components_for_project(
     sev_rank = _severity_rank_case()
     lic_rank = _license_rank_case()
 
+    excluded_rank = (
+        [(ScanComponent.dependency_scope == EXCLUDED_SCOPE, -1)]
+        if dependency_scope_excluded_enabled()
+        else []
+    )
+
     # CTE — one row per (component_version) in the latest scan with the
     # worst severity / license rank and the count of vuln findings + the
     # license name to display.
@@ -791,6 +806,7 @@ async def list_components_for_project(
                     case(
                         (ScanComponent.dependency_scope == "required", 2),
                         (ScanComponent.dependency_scope == "optional", 1),
+                        *excluded_rank,
                         else_=0,
                     )
                 ),
@@ -1139,6 +1155,9 @@ async def get_component_detail(
         # Anchor on SUCCEEDED scans only (not ``project.latest_scan_id``); the
         # most recent one containing this cv is the project's current view of it.
         .where(cast(Scan.status, String) == "succeeded")
+        # Deliberately no current_result_candidate(): this is "the latest scan
+        # that observed the component" (superseded scans included), so a
+        # component seen only in a pin of an older commit still opens.
         # Most recent (succeeded) scan first; within that, the SHALLOWEST path
         # (v2.2 2.2-a2) — ``depth ASC NULLS LAST`` — so the drawer reports the
         # most-direct way the project reaches this component when the same cv
@@ -1170,6 +1189,25 @@ async def get_component_detail(
             f"component {component_version_id} not found"
         ),
     )
+
+    usage = row.dependency_scope if row.dependency_scope in ("required", "optional") else None
+    if row.dependency_scope == EXCLUDED_SCOPE and dependency_scope_excluded_enabled():
+        # "excluded" only when every path says so, as the list and the gate
+        # read it; otherwise the most required of the other paths.
+        scopes = set(
+            (
+                await session.execute(
+                    select(ScanComponent.dependency_scope).where(
+                        ScanComponent.scan_id == row.scan_id,
+                        ScanComponent.component_version_id == component_version_id,
+                    )
+                )
+            ).scalars()
+        )
+        if scopes == {EXCLUDED_SCOPE}:
+            usage = EXCLUDED_SCOPE
+        else:
+            usage = next((s for s in ("required", "optional") if s in scopes), None)
 
     # Worst severity + worst license category for the cv inside this scan.
     sev_rank_stmt = (
@@ -1333,11 +1371,7 @@ async def get_component_detail(
         # ``optional`` / ``None`` reach the response: ``ScanComponent`` rows
         # written by cdxgen carry exactly the CycloneDX value (no normalisation),
         # so any other string would be a data bug we want to surface as "—".
-        "dependency_scope": (
-            row.dependency_scope
-            if row.dependency_scope in ("required", "optional")
-            else None
-        ),
+        "dependency_scope": usage,
         # Phase M — endoflife.date verdict (catalog columns). All None for an
         # untracked component; the drawer's EOL row renders "—" then.
         "eol_state": row.eol_state,

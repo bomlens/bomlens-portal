@@ -1,0 +1,515 @@
+[
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "POST",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments"
+      }
+    ],
+    "outcome": {
+      "body_preview": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n-...",
+      "comment_id": 5,
+      "comment_url": "https://github.com/acme/widgets/pull/7#issuecomment-5",
+      "status": "posted"
+    },
+    "scenario": "github-create"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/acme/widgets/issues/comments/5"
+      }
+    ],
+    "outcome": {
+      "body_preview": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n-...",
+      "comment_id": 5,
+      "comment_url": "https://github.com/acme/widgets/pull/7#issuecomment-5",
+      "status": "updated"
+    },
+    "scenario": "github-update"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=2"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/acme/widgets/issues/comments/6"
+      }
+    ],
+    "outcome": {
+      "body_preview": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n-...",
+      "comment_id": 6,
+      "comment_url": "https://github.com/acme/widgets/pull/7#issuecomment-6",
+      "status": "updated"
+    },
+    "scenario": "github-update-page-2"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentUnauthorized",
+      "message": "github rejected token while listing comments: 401",
+      "status_code": 502,
+      "title": "GitHub Authentication Failed"
+    },
+    "scenario": "github-401"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentUnauthorized",
+      "message": "github returned 404 listing comments \u2014 token lacks read access",
+      "status_code": 502,
+      "title": "GitHub Authentication Failed"
+    },
+    "scenario": "github-404"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "github returned 502 listing comments",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "github-500"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "POST",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "github returned unexpected 422 posting comment",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "github-create-422"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "PATCH",
+        "url": "https://api.github.com/repos/acme/widgets/issues/comments/5"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentUnauthorized",
+      "message": "github rejected token while updating comment: 403",
+      "status_code": 502,
+      "title": "GitHub Authentication Failed"
+    },
+    "scenario": "github-update-403"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "github comments response was not a list",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "github-not-a-list"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "github get-comments failed: connection refused",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "github-transport"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "application/vnd.github+json",
+          "authorization": "Bearer <token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)",
+          "x-github-api-version": "2022-11-28"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://api.github.com/repos/acme/widgets/issues/7/comments?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "github returned unexpected 302 listing comments",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "github-redirect"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "POST",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes"
+      }
+    ],
+    "outcome": {
+      "body_preview": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n-...",
+      "comment_id": 101,
+      "comment_url": "https://gitlab.example.com/acme/platform/api/-/merge_requests/42#note_101",
+      "status": "posted"
+    },
+    "scenario": "gitlab-create"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "PUT",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes/100"
+      }
+    ],
+    "outcome": {
+      "body_preview": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n-...",
+      "comment_id": 100,
+      "comment_url": "https://gitlab.example.com/acme/platform/api/-/merge_requests/42#note_100",
+      "status": "updated"
+    },
+    "scenario": "gitlab-update"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "gitlab returned 404 listing notes - token lacks read access, or the project path or merge request iid does not exist",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "gitlab-404"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentUnauthorized",
+      "message": "gitlab rejected token while listing notes: 401",
+      "status_code": 502,
+      "title": "GitHub Authentication Failed"
+    },
+    "scenario": "gitlab-401"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "PUT",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes/9"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "gitlab returned 500 updating note",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "gitlab-put-500"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      },
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": {
+          "body": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 2 critical CVEs detected\n\n**Components scanned**: 200\n\n### Vulnerabilities\n- [!] **Critical**: 2\n- [H] **High**: 5\n- [M] **Medium**: 12\n- [L] **Low**: 7\n\n### Licenses\n- Allowed: 145\n- Conditional: 8\n- Forbidden: 1\n\n[View full report](https://portal.example.com/projects/abc)\n"
+        },
+        "method": "POST",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "gitlab returned unexpected 302 posting note",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "gitlab-post-302"
+  },
+  {
+    "calls": [
+      {
+        "headers": {
+          "accept": "*/*",
+          "private-token": "<token>",
+          "user-agent": "BomLens-Portal/sca-comment (+https://github.com/bomlens/bomlens-portal)"
+        },
+        "json": null,
+        "method": "GET",
+        "url": "https://gitlab.com/api/v4/projects/acme%2Fplatform%2Fapi/merge_requests/42/notes?per_page=100&page=1"
+      }
+    ],
+    "outcome": {
+      "error": "SCACommentBadGateway",
+      "message": "gitlab get-notes failed: connection refused",
+      "status_code": 502,
+      "title": "Bad Gateway (GitHub)"
+    },
+    "scenario": "gitlab-transport"
+  }
+]

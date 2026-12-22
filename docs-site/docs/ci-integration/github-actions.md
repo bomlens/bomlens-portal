@@ -36,6 +36,16 @@ Three things must exist before the workflow below can run:
 
 ## Quick start
 
+Start with exit code mode, the action's default: the job fails when the gate
+fails, and it works with every portal. Commit status mode, in which the portal
+posts a commit status instead, is available from the release that ships it, and
+the portal settings it needs are off by default.
+
+### Exit code mode {#quick-start-exit-code}
+
+The job fails when the gate fails. This is what the action does when
+`gate-mode` is not set.
+
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
 # .github/workflows/sca.yml
@@ -71,6 +81,39 @@ That's the minimum. The action:
 The `ref` in step 3 is what keeps a pull request's verdict its own. Ask for a project's gate result without one and the portal answers with the newest succeeded scan of its **main line**, so a PR build that just waited out its own scan would be judged by `main` — blocked by a critical CVE it never introduced, or passed while carrying one of its own. The action sends the same `github.ref` it sent when triggering, and the portal normalizes both ends the same way (`refs/pull/12/merge` and `pr-12` are one key), so the verdict always describes the code that was scanned.
 
 A ref with no succeeded scan yields the no-signal `pass` rather than another branch's findings. That is deliberate: naming a branch means that branch or nothing.
+
+### Commit status mode {#quick-start-status}
+
+Available from the release that ships it: the action of v0.30.1 does not have
+this setting, so it stays in exit code mode and posts no status. The portal must
+have `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED` on, and a code host
+connection that may post statuses for the repository; ask the portal
+administrator.
+
+With an action version that has it, one more input selects the mode:
+
+```yaml
+        with:
+          gate-mode: status
+```
+
+BomLens Portal then posts a commit status on the pull request's head commit (or
+the pushed commit).
+
+While the status is not required on GitHub, nothing blocks: a commit status mode
+job passes whatever the verdict. So keep the exit code job, and change over in
+this order:
+
+1. Next to the exit code job, add the step that asks for a verdict
+   ([rollout step 3](../admin-guide/merge-gate-operations.md#rollout)), so every
+   pipeline posts the status. The exit code job still blocks, provided it is a
+   required check of the target branch.
+2. Add the status to the required checks of the target branch. GitHub offers a
+   status name there only after it was reported in the repository.
+3. Only then switch the job to commit status mode and remove the extra step.
+
+[Require the status on the host](../admin-guide/merge-gate-operations.md#require-github)
+has the steps, and [Commit status mode](gate-mode.md) what the job does.
 
 ## Setup
 
@@ -112,13 +155,17 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
 | `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
+| `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See [Commit status mode](gate-mode.md). |
+| `commit-sha` | no | - | Commit to scan and judge in status mode, a full commit id. Empty means the pull request's head commit, or the pushed commit. |
+| `pin-commit` | no | `false` | `true` makes an exit-code mode scan check out exactly that commit instead of the ref. |
+| `verdict-timeout-seconds` | no | `600` | Status mode: seconds to wait while a gate is still running. |
 
 ## Outputs
 
 | Name | Description |
 |---|---|
 | `scan-id` | UUID of the scan that was enqueued and evaluated. |
-| `gate` | `pass` or `fail`. |
+| `gate` | `pass` or `fail`. In status mode, the verdict the commit status was posted for. |
 | `reason` | Human-readable reason when `gate == 'fail'`; empty otherwise. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components carrying a forbidden-classification license. |
@@ -131,6 +178,10 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `eol-gate-count` | Components on the evaluated scan whose release line is past end of life. `0` when the end-of-life axis is off (the default). |
 | `eol-outcome` | What the end-of-life axis was able to judge, with the same four values. `partial` is the ordinary state: the lifecycle catalog covers a curated set of runtimes and frameworks, so most application dependencies have no entry. |
 | `component-outcome` | What the scan's SBOM ended up containing. `components_found` is the ordinary case. `empty_no_manifests` and `empty_with_manifests` both mean the scan produced no components, so a passing gate reflects the absence of anything to judge rather than a clean result: the first is expected for a build system BomLens Portal does not read, the second points at a scan failure. Empty on a portal too old to report it. |
+| `commit-status` | Status mode: the commit status BomLens Portal posted (`success`, `failure` or `error`), or `pending` when the wait ran out. Empty in exit-code mode. |
+| `status-posted` | Status mode: `true` when the code host accepted the commit status. Empty in exit-code mode. |
+| `checks` | Status mode: the per-gate results of the verdict as a JSON array. Empty in exit-code mode. |
+| `verdict-url` | Status mode: the verdict's page in the portal, the same link as the commit status. Empty in exit-code mode and when the portal has no https `PORTAL_PUBLIC_URL`. |
 
 Use them in subsequent steps:
 

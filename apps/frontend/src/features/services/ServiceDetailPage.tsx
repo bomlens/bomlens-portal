@@ -25,6 +25,7 @@ import {
   type ServiceDetail,
 } from "./api";
 import { ChecksMatrix } from "./ChecksMatrix";
+import { Deployments } from "./Deployments";
 import { serviceErrorMessage, serviceErrorToken } from "./errors";
 import { History } from "./History";
 import { LinkProjectDialog } from "./LinkProjectDialog";
@@ -96,7 +97,9 @@ export function ServiceDetailPage() {
 function Detail({ service }: { service: ServiceDetail }) {
   const { t } = useTranslation("services");
   const user = useAuthStore((s) => s.user);
-  const cascade = useDeploymentFeatures().group_cascade === true;
+  const features = useDeploymentFeatures();
+  const cascade = features.group_cascade === true;
+  const deployments = features.deployment_records === true;
   // Parents matter only for a Team Admin elsewhere with no role on the owner.
   const ancestors = useOwnerAncestors(
     service.owner_group_id,
@@ -114,6 +117,8 @@ function Detail({ service }: { service: ServiceDetail }) {
   const [linking, setLinking] = useState(false);
   const [unlinking, setUnlinking] = useState<LinkedProject | null>(null);
   const unlink = useUnlinkProject(service.id);
+  /** Set when the last unlink opened a change request instead of unlinking. */
+  const [unlinkRequested, setUnlinkRequested] = useState(false);
   const projects = service.projects;
   const shown = projects.slice(0, SECTION_PROJECT_CAP);
 
@@ -207,6 +212,7 @@ function Detail({ service }: { service: ServiceDetail }) {
                       aria-label={t("detail.unlink_named", { name: project.name })}
                       onClick={() => {
                         unlink.reset();
+                        setUnlinkRequested(false);
                         setUnlinking(project);
                       }}
                       data-testid="service-unlink"
@@ -234,6 +240,12 @@ function Detail({ service }: { service: ServiceDetail }) {
               <TopFindings serviceId={service.id} projects={shown} />
             </Section>
           </>
+        ) : null}
+
+        {deployments ? (
+          <Section title={t("deployments.title")} testId="service-deployments-section">
+            <Deployments serviceId={service.id} />
+          </Section>
         ) : null}
 
         <Section title={t("history.title")} testId="service-history-section">
@@ -264,6 +276,11 @@ function Detail({ service }: { service: ServiceDetail }) {
           testId="service-unlink-dialog"
         >
           <div className="space-y-3">
+            {unlinkRequested && !unlink.isError ? (
+              <Notice tone="info" data-testid="service-unlink-requested">
+                {t("unlink.requested")}
+              </Notice>
+            ) : null}
             {unlink.isError ? (
               <Notice tone="error" data-error={serviceErrorToken(unlink.error, "unlink") ?? "other"}>
                 {serviceErrorMessage(unlink.error, t, "unlink")}
@@ -278,9 +295,16 @@ function Detail({ service }: { service: ServiceDetail }) {
                 variant="destructive"
                 disabled={unlink.isPending}
                 data-testid="service-unlink-confirm"
-                onClick={() =>
-                  unlink.mutate(unlinking.id, { onSuccess: () => setUnlinking(null) })
-                }
+                onClick={() => {
+                  setUnlinkRequested(false);
+                  unlink.mutate(unlinking.id, {
+                    // A change request unlinks nothing: the dialog stays open.
+                    onSuccess: (result) =>
+                      result.outcome === "requested"
+                        ? setUnlinkRequested(true)
+                        : setUnlinking(null),
+                  });
+                }}
               >
                 {t("unlink.confirm")}
               </Button>

@@ -31,7 +31,10 @@ Absolute protections (never reclaimed):
   - the project's ``latest_scan_id``;
   - any scan carrying a non-blank string ``metadata.release`` label;
   - the ref-keyed live snapshot (succeeded + ref set + superseded_at NULL) —
-    excluded from the keep-last sweep because retire owns it.
+    excluded from the keep-last sweep because retire owns it;
+  - (unit 4-10) any scan a head gate verdict inside the repost window stands
+    on (``services.gate_verdict_retention.scan_pinned_by_verdict``), in both
+    reclaim steps, re-asserted in each DELETE.
 
 Audit (security review Critical): hard delete leaves no row in
 ``session.deleted`` (Core ``DELETE``) and the sync session installs no audit
@@ -56,7 +59,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import String, cast, delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, true, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -70,7 +73,10 @@ from models import (
     ScanComponent,
     VulnerabilityFinding,
 )
+from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
+from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
+from services.priority_debt import inputs_changed, pairs_read_from
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -402,6 +408,7 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             Scan.superseded_at.is_not(None),
             Scan.superseded_at < cutoff,
             _release_absent(),
+            ~scan_pinned_by_verdict(now),
         )
     ).all()
     if not pre:
@@ -417,12 +424,22 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
         ).all()
     }
 
-    deleted_ids = {
-        row[0]
-        for row in session.execute(
-            delete(Scan).where(Scan.id.in_(ids)).returning(Scan.id)
-        )
-    }
+    # Unit 4-10: delete only what is locked here, and check the pin again in
+    # the DELETE (a verdict committed after the read above is seen there).
+    locked_ids = lock_removable_scans(session, ids, now)
+    read_from_them = pairs_read_from(session, locked_ids)
+    deleted_ids = (
+        {
+            row[0]
+            for row in session.execute(
+                delete(Scan)
+                .where(Scan.id.in_(locked_ids), ~scan_pinned_by_verdict(now))
+                .returning(Scan.id)
+            )
+        }
+        if locked_ids
+        else set()
+    )
     for sid, ref, pid in pre:
         if sid not in deleted_ids:
             continue
@@ -435,6 +452,8 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             child_counts=counts.get(sid, {}),
         )
         log.info("scan_retention_reclaimed", scan_id=str(sid), reason="superseded")
+    if deleted_ids:
+        inputs_changed(session, read_from_them)
     session.commit()
     _recompute_priorities({pid for sid, _ref, pid in pre if sid in deleted_ids})
     return len(deleted_ids)
@@ -446,7 +465,9 @@ def _reclaim_aged(
     """Reclaim ref-less succeeded + all failed/cancelled scans by keep-last/age.
 
     Scope is everything retire does NOT manage: succeeded scans without a ref
-    (ad-hoc triggers), plus failed/cancelled scans of any ref. Per project the
+    (ad-hoc triggers), failed/cancelled scans of any ref, and pinned scans of
+    an older commit of a ref (``current_result_candidate`` false), which
+    retire never supersedes. Per project the
     newest ``keep_last`` such scans are always kept; among the remainder, those
     older than ``max_age_days`` are deleted.
 
@@ -463,11 +484,17 @@ def _reclaim_aged(
         Scan.superseded_at.is_(None),
         _release_absent(),
         # Exclude the ref-keyed live snapshot (succeeded + ref set) — retire owns
-        # it. What's left: ref-less succeeded scans + all failed/cancelled scans.
+        # it. What's left: ref-less succeeded scans + all failed/cancelled scans,
+        # and (unit 4-06) pinned scans of an older commit of a ref: retire never
+        # supersedes them (they are not the ref's current result), so without
+        # this a ref that is never scanned again would keep them forever.
         or_(
             cast(Scan.status, String) != "succeeded",
             Scan.ref.is_(None),
+            current_result_candidate().is_not(true()),
         ),
+        # Unit 4-10: the evidence of a live gate verdict.
+        ~scan_pinned_by_verdict(now),
     )
 
     project_ids = list(
@@ -494,7 +521,13 @@ def _reclaim_aged(
         if not stale_ids:
             continue
 
+        # Unit 4-10: only the scans locked here, verdict rows first.
+        stale_ids = lock_removable_scans(session, stale_ids, now)
+        if not stale_ids:
+            session.commit()
+            continue
         counts = _child_counts_bulk(session, stale_ids)
+        read_from_them = pairs_read_from(session, stale_ids)
         # Re-assert every protection atomically in the DELETE so a concurrent
         # trigger/finalize between the read above and here cannot lose a scan
         # that just became latest / live / release-labelled. latest_scan_id is
@@ -516,6 +549,7 @@ def _reclaim_aged(
                 _release_absent(),
                 cast(Scan.status, String).notin_(_ACTIVE_SCAN_STATES),
                 Scan.id.is_distinct_from(latest_sq),
+                ~scan_pinned_by_verdict(now),
             )
             .returning(Scan.id, Scan.ref)
         ).all()
@@ -534,6 +568,8 @@ def _reclaim_aged(
                 project_id=str(pid),
                 reason="aged",
             )
+        if deleted:
+            inputs_changed(session, read_from_them)
         session.commit()
         reclaimed += len(deleted)
         if deleted:

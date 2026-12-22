@@ -7,6 +7,54 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- Pending statuses and forgery alerts for commit status mode, both off by
+  default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
+  adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline
+  Hook) and `POST /v1/webhooks/github-app` (GitHub App `pull_request`); each
+  puts a `pending` status under the gate's name on the pipeline's commit until
+  the verdict replaces it, so a pipeline whose verdict job was removed stays
+  blocked. `COMMIT_STATUS_FORGERY_CHECK_ENABLED` (Helm
+  `env.commitStatusForgeryCheck`) reposts the gate's status every 5 minutes
+  where another account wrote one under its name, with the audit action
+  `commit_status.forged` and a notification to the group admins. Both need
+  `GATE_VERDICTS_ENABLED`. Migration 0136 adds a table and a nullable column.
+- With `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` on, the per-gate SCA result says
+  what it left out: reason code `scope_excluded` with
+  `excluded_component_count`, kept on the stored gate verdict and named in the
+  commit status of a passing SCA gate. The component drawer shows the Go build
+  platforms BomLens names for an excluded module. Verdicts are unchanged.
+- Commit status mode for the GitLab CI template (`TRUSTEDOSS_GATE_MODE: status`)
+  and the scan action (`gate-mode: status`). The job scans exactly the commit
+  it built, sends it to `POST gate-verdicts`, asks again while the verdict is
+  pending (`TRUSTEDOSS_VERDICT_TIMEOUT` / `verdict-timeout-seconds`, default
+  600 seconds), and exits 0 when the commit status is posted, whatever the
+  verdict. In this mode the GitLab SARIF upload job records `CI_COMMIT_SHA`,
+  the merge result commit in a merged results pipeline. Needs
+  `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED`. The default mode
+  is unchanged: the same requests, output and exit codes as before.
+- `TRUSTEDOSS_PIN_COMMIT` (GitLab, Jenkins) and `pin-commit` (action), off by
+  default, pin an exit code mode scan to the built commit.
+
+- `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
+  BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
+  leaves the scanned image out of the components and stores the Go standard
+  library as `pkg:golang/stdlib`, so its findings attach, and a VEX statement
+  naming `pkg:github/golang/go` also matches that purl.
+- **`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`** (Helm
+  `env.dependencyScopeExcluded`, off by default). On, components an SBOM marks
+  `scope: excluded` show as `Excluded` in the component list, filter, drawer
+  and export. The build gate stops counting the vulnerabilities and forbidden
+  licenses only of Go modules that a BomLens engine scan marks so; uploaded
+  SBOMs and built-in cdxgen scans are judged as before. The gate result and PR
+  comment say how many components were left out. Counts, risk score, NOTICE
+  and the malicious and end-of-life conditions do not change. Scans stored
+  before this version are not affected until they are scanned again.
+- API contract change while that setting is on: the gate result's `reason`
+  (and the scan action's `reason` output) can be set on a pass, saying how many
+  components were left out. Read `gate`, not the presence of `reason`.
+
 ### Changed
 
 - The BomLens scan engine is updated from 1.15.7 to 1.15.16. Results can

@@ -14,6 +14,8 @@ reach a state-derived 409:
 
   - scan delete   × active scan        → ScanNotFound  (not ScanDeleteConflict)
   - scan trigger  × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
+  - scan trigger with a commit × scan-in-progress (any pin, unit 4-06)
+                                       → ScanForbidden (not ScanInProgressConflict)
   - sbom-ingest   × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
   - sbom-ingest   × archived project   → ScanForbidden (not ScanArchivedConflict)
   - vuln status   × stale if_match     → VulnerabilityNotFound (not VulnerabilityConflict)
@@ -49,6 +51,10 @@ reach a state-derived 409:
                                           UploadRoleInsufficient (not
                                           UploadProjectArchived /
                                           UploadRunKeyConflict)
+  - gate verdict write × archived project, busy commit, no free status name,
+    evidence changed, write slots taken (unit 4-11)
+                                       → project 404 / role 403 (not the 409s or
+                                          the 429)
   - baseline key write × archived project, already designated, already revoked
                                        → ProjectNotVisible / RoleInsufficient (not
                                           DesignationProjectArchived /
@@ -198,6 +204,20 @@ reach a state-derived 409:
                                           ChangeRequestExpired /
                                           ChangeRequestRevisionConflict /
                                           ChangeRequestApplyUnavailable)
+  - build gate per-gate checks (4-09) × malformed commit, older scan,
+    older scan of another commit, missing scan, malformed scan_id, overlong
+    ref or release (FastAPI's validation 422, switch on only)
+                                       → Project Not Found 404 (stranger, a
+                                          key of another project) (not the
+                                          422 or the scan 404 a member or the
+                                          project's key gets)
+  - deployment report (3-14) × archived project, service not linked,
+    another project's scan, malformed body
+                                       → Project Not Found 404 (outsider, a
+                                          key of another project) /
+                                          403 (viewer, a read-only key of the
+                                          project) (not the 409 or 422 a
+                                          developer or the project's key gets)
   - policy change request cancel (4-03) × decided, expired
                                        → ChangeRequestNotFound (other subtree,
                                           other organization) /
@@ -230,6 +250,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -363,6 +384,37 @@ async def test_outsider_never_learns_the_active_scan_id(
 
     # Belt and braces: the denial carries no extensions at all, so no future
     # edit can leak the id by widening what ScanForbidden reports.
+    assert not isinstance(raised.value, ScanInProgressConflict)
+    assert getattr(raised.value, "extensions", {}) == {}
+
+
+@pytest.mark.parametrize("active_sha", [None, "a" * 40, "b" * 40])
+async def test_outsider_with_a_commit_never_learns_what_the_active_scan_pins(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    active_sha: str | None,
+) -> None:
+    """Unit 4-06 adds a 409 state (``active_scan_commit_differs``) that says
+    whether the busy scan pins the caller's commit. Comparing commits is a
+    peek at the project's state, so the permission denial fires first
+    whatever the active scan pins: never the 409 with or without the id."""
+    from schemas.scan import ScanCreate
+    from services.scan_service import ScanForbidden, ScanInProgressConflict, trigger_scan
+
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    actor, owning_team = await _outsider_and_resource_team(db_session)
+    project = await make_project(db_session, team=owning_team)
+    scan = await make_scan(db_session, project=project, status="running")
+    scan.requested_sha = active_sha
+    await db_session.commit()
+
+    with pytest.raises(ScanForbidden) as raised:
+        await trigger_scan(
+            db_session,
+            project_id=project.id,
+            payload=ScanCreate(kind="source", commit_sha="a" * 40),
+            actor=actor,
+        )
     assert not isinstance(raised.value, ScanInProgressConflict)
     assert getattr(raised.value, "extensions", {}) == {}
 
@@ -1357,6 +1409,198 @@ async def test_security_findings_read_hides_the_project_before_any_state(
     assert answers[member.id].status_code == member_status, answers[member.id].text
     if member_status == 404:
         assert answers[member.id].json()["title"] != "Project Not Found"
+
+
+# ---------------------------------------------------------------------------
+# build gate per-gate checks (4-09): a stranger or another project's key gets
+# the hidden project's 404 before the malformed-commit or unselectable-scan
+# 422 and the missing-scan 404 a member gets.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probe", "member_status", "member_title"),
+    [
+        ("bad-commit", 422, "Invalid Commit"),
+        ("older-scan", 422, "Scan Not Selectable"),
+        ("older-scan-other-commit", 422, "Scan Not Selectable"),
+        ("missing-scan", 404, "Scan Snapshot Not Found"),
+        ("bad-commit-missing-scan", 422, "Invalid Commit"),
+        ("malformed-scan", 422, "Validation Error"),
+        ("long-ref", 422, "Validation Error"),
+        ("long-release", 422, "Validation Error"),
+    ],
+)
+async def test_gate_checks_hide_the_project_before_any_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    member_status: int,
+    member_title: str,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.policy_gate import router
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", "true")
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    now = datetime.now(tz=UTC)
+    older = await make_scan(
+        db_session, project=project, status="succeeded", created_at=now - timedelta(days=1)
+    )
+    await make_scan(db_session, project=project, status="succeeded", created_at=now)
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, own_key = await issue_key(factory, issuer=member, project_id=project.id)
+    _, sibling_key = await issue_key(factory, issuer=member, project_id=sibling.id)
+    params = {
+        "bad-commit": {"commit_sha": "zz"},
+        "older-scan": {"scan_id": str(older.id)},
+        "older-scan-other-commit": {"scan_id": str(older.id), "commit_sha": "a" * 40},
+        "missing-scan": {"scan_id": str(uuid.uuid4())},
+        "bad-commit-missing-scan": {"commit_sha": "zz", "scan_id": str(uuid.uuid4())},
+        "malformed-scan": {"scan_id": "not-a-uuid"},
+        "long-ref": {"ref": "r" * 256},
+        "long-release": {"release": "v" * 101},
+    }[probe]
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": jwt_for(outsider),
+        "sibling-key": sibling_key,
+        "member": jwt_for(member),
+        "own-key": own_key,
+    }
+    answers = {}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for who, bearer in bearers.items():
+            answers[who] = await client.get(
+                f"/v1/projects/{project.id}/gate-result",
+                params=params,
+                headers={"authorization": f"Bearer {bearer}"},
+            )
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who in ("outsider", "sibling-key"):
+        assert answers[who].status_code == 404, (who, answers[who].text)
+        assert answers[who].json()["title"] == "Project Not Found"
+    # The state really answers differently for a caller who may read.
+    for who in ("member", "own-key"):
+        assert answers[who].status_code == member_status, (who, answers[who].text)
+        assert answers[who].json()["title"] == member_title
+
+
+# ---------------------------------------------------------------------------
+# deployment report (3-14): an outsider or another project's key gets the
+# hidden project's 404, a viewer or a read-only key the 403, before the
+# archived or not-linked 409 and the foreign-scan or body 422.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probe", "member_status"),
+    [("archived", 409), ("not-linked", 409), ("foreign-scan", 422), ("bad-body", 422)],
+)
+async def test_deployment_report_hides_the_project_before_any_state(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    probe: str,
+    member_status: int,
+) -> None:
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.deployments import router
+    from models.service import Service, ServiceProject
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    monkeypatch.setattr("services.finding_priority_store.request_recompute", lambda **_kw: None)
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    foreign = await make_scan(db_session, project=sibling, status="succeeded")
+    service = Service(organization_id=org.id, owner_group_id=team.id, name="svc")
+    db_session.add(service)
+    await db_session.flush()
+    if probe != "not-linked":
+        db_session.add(ServiceProject(service_id=service.id, project_id=project.id))
+    if probe == "archived":
+        project.archived_at = datetime.now(tz=UTC)
+    await db_session.commit()
+    people = {}
+    for name, group, role in (
+        ("developer", team, "developer"),
+        ("viewer", team, "viewer"),
+        ("outsider", elsewhere, "group_admin"),
+    ):
+        people[name] = await make_user(db_session)
+        await make_membership(db_session, user=people[name], team=group, role=role)
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, own_key = await issue_key(factory, issuer=people["developer"], project_id=project.id)
+    _, sibling_key = await issue_key(factory, issuer=people["developer"], project_id=sibling.id)
+    _, read_key = await issue_key(
+        factory, issuer=people["developer"], project_id=project.id, breadth="read_only"
+    )
+    body: dict[str, Any] = {
+        "service_id": str(service.id),
+        "environment": "production",
+        "release_label": "v1",
+    }
+    if probe == "foreign-scan":
+        body["scan_id"] = str(foreign.id)
+    if probe == "bad-body":
+        body["environment"] = "staging"
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": jwt_for(people["outsider"]),
+        "sibling-key": sibling_key,
+        "viewer": jwt_for(people["viewer"]),
+        "read-key": read_key,
+        "developer": jwt_for(people["developer"]),
+        "own-key": own_key,
+    }
+    answers = {}
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        for who, bearer in bearers.items():
+            answers[who] = await client.post(
+                f"/v1/projects/{project.id}/deployments",
+                json=body,
+                headers={"authorization": f"Bearer {bearer}"},
+            )
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who in ("outsider", "sibling-key"):
+        assert answers[who].status_code == 404, (who, answers[who].text)
+        assert answers[who].json()["title"] == "Project Not Found"
+    for who in ("viewer", "read-key"):
+        assert answers[who].status_code == 403, (who, answers[who].text)
+    # The state really answers differently for a caller who may write.
+    for who in ("developer", "own-key"):
+        assert answers[who].status_code == member_status, (who, answers[who].text)
 
 
 # ---------------------------------------------------------------------------
@@ -3480,7 +3724,7 @@ async def test_change_request_decision_answers_permission_before_state(
     db_session: AsyncSession, state: str
 ) -> None:
     from services import change_request_service as crs
-    from tests._change_requests import principal, registered
+    from tests._change_requests import principal, registered, unregistered
 
     world, row = await _change_request_in_state(db_session, state)
     state_error = {
@@ -3499,7 +3743,8 @@ async def test_change_request_decision_answers_permission_before_state(
         "approver": state_error,
     }
     kinds = () if state == "no_applier" else ("service_attribute",)
-    with registered(*kinds) as applier:
+    without = unregistered("service_attribute") if state == "no_applier" else nullcontext()
+    with without, registered(*kinds) as applier:
         for person, error in expected.items():
             actor = await principal(db_session, getattr(world, person))
             with pytest.raises(crs.ChangeRequestError) as raised:
@@ -3528,6 +3773,144 @@ async def test_change_request_cancel_answers_permission_before_state(
         with pytest.raises(crs.ChangeRequestError) as raised:
             await crs.cancel_request(db_session, actor, row.id)
         assert type(raised.value) is error, (person, state, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# service attribute writes (D3-9) × request open, requests off, mixed change
+# ---------------------------------------------------------------------------
+
+_SA_STATES = ("already_open", "requests_off", "mixed")
+
+
+async def _service_attribute_world(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, Any, uuid.UUID]:
+    """A policy world under ``loosening_only`` with a service owned by
+    ``child`` (internet, production) and a root administrator who is a
+    viewer of ``child``."""
+    from services import service_catalog as catalog
+    from tests._check_policies import principal, seed_policy_world, set_mode
+
+    monkeypatch.setenv("SERVICES_ENABLED", "true")
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    world = await seed_policy_world(db_session)
+    mixed = await make_user(db_session)
+    await make_membership(db_session, user=mixed, team=world.root, role="group_admin")
+    await make_membership(db_session, user=mixed, team=world.child, role="viewer")
+    view = await catalog.create_service(
+        db_session,
+        await principal(db_session, world.child_admin),
+        owner_group_id=world.child.id,
+        name=f"svc-{uuid.uuid4().hex[:8]}",
+        owner_team=None,
+        exposure="internet",
+        environment="production",
+        data_classification="unknown",
+    )
+    await set_mode(db_session, world.org.id, "loosening_only")
+    return world, mixed, view.service.id
+
+
+@pytest.mark.parametrize("state", _SA_STATES)
+async def test_service_attribute_write_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from services import change_request_service as crs
+    from services import service_catalog as catalog
+    from services.check_policy_service import CheckPolicyRequestsDisabled
+    from services.service_attribute_changes import ServiceAttributeChangeAlone
+    from tests._check_policies import principal
+
+    world, mixed, service_id = await _service_attribute_world(db_session, monkeypatch)
+    changes: dict[str, Any] = {"exposure": "internal"}
+    if state == "already_open":
+        await catalog.update_service(
+            db_session,
+            await principal(db_session, world.child_admin2),
+            service_id,
+            changes={"environment": "non_production"},
+        )
+    elif state == "requests_off":
+        monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
+    else:
+        changes["name"] = "renamed"
+    state_error = {
+        "already_open": crs.ChangeRequestAlreadyOpen,
+        "requests_off": CheckPolicyRequestsDisabled,
+        "mixed": ServiceAttributeChangeAlone,
+    }[state]
+    expected: dict[str, Any] = {
+        "outsider": catalog.ServiceNotFound,
+        "sibling_admin": catalog.ServiceNotFound,
+        "viewer": catalog.ServiceForbidden,
+        "developer": catalog.ServiceForbidden,
+        # A parent's administrator who is a direct viewer of the child.
+        "mixed": catalog.ServiceForbidden,
+        # The control: an administrator who may write meets the state.
+        "child_admin": state_error,
+    }
+    # Principals first: a rollback below expires the seeded rows.
+    actors = {
+        person: await principal(db_session, mixed if person == "mixed" else getattr(world, person))
+        for person in expected
+    }
+    for person, error in expected.items():
+        with pytest.raises(Exception) as raised:
+            await catalog.update_service(db_session, actors[person], service_id, changes=changes)
+        assert type(raised.value) is error, (person, state, type(raised.value))
+        await db_session.rollback()
+
+
+async def test_service_attribute_decision_answers_permission_before_state(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A decided request's next decision meets ``already_closed`` only for a
+    decider who may act; everyone else is answered by permission first. A
+    parent's administrator decides through the cascade, unless they are a
+    direct viewer of the owner group (nearest membership)."""
+    from services import change_request_service as crs
+    from services import service_catalog as catalog
+    from tests._check_policies import principal
+
+    world, mixed, service_id = await _service_attribute_world(db_session, monkeypatch)
+    result = await catalog.update_service(
+        db_session,
+        await principal(db_session, world.child_admin),
+        service_id,
+        changes={"exposure": "internal"},
+    )
+    request = result.change_request  # type: ignore[union-attr]
+    assert request is not None
+    expected: dict[str, Any] = {
+        "outsider": crs.ChangeRequestNotFound,
+        "sibling_admin": crs.ChangeRequestNotFound,
+        "viewer": crs.ChangeRequestForbidden,
+        "developer": crs.ChangeRequestForbidden,
+        "mixed": crs.ChangeRequestForbidden,
+        "child_admin": crs.ChangeRequestSelfDecision,
+    }
+
+    people = {**expected, "root_admin": None, "child_admin2": None}
+    # Principals first: a rollback below expires the seeded rows.
+    actors = {
+        person: await principal(db_session, mixed if person == "mixed" else getattr(world, person))
+        for person in people
+    }
+    request_id = request.id
+
+    async def refusals(closed: bool) -> None:
+        for person, error in expected.items():
+            with pytest.raises(crs.ChangeRequestError) as raised:
+                await crs.decide_request(db_session, actors[person], request_id, approve=True)
+            assert type(raised.value) is error, (person, closed, type(raised.value))
+            await db_session.rollback()
+
+    await refusals(closed=False)
+    applied = await crs.decide_request(db_session, actors["root_admin"], request_id, approve=True)
+    assert applied.state == "applied"
+    await refusals(closed=True)
+    with pytest.raises(crs.ChangeRequestClosed):
+        await crs.decide_request(db_session, actors["child_admin2"], request_id, approve=True)
 
 
 # ---------------------------------------------------------------------------
@@ -3917,3 +4300,217 @@ async def test_gate_policy_reach_is_answered_before_the_precondition(
                 precondition=WritePrecondition(if_match=(if_match,)),
             )
         assert type(raised.value) is error, (person, type(raised.value))
+
+
+# ---------------------------------------------------------------------------
+# service link suggestions x reported service (unit 3-09)
+# ---------------------------------------------------------------------------
+
+_SUGGESTION_STATES = ("reported", "not_reported")
+
+
+def _expected_suggestion_error(role: str) -> str | None:
+    """Visibility, then grade, and only then the reports: a 404 or 403 is the
+    same whether a project of the tree reported the service or not."""
+    if role in ("stranger", "outsider"):
+        return "ServiceNotFound"
+    if role in ("viewer", "developer"):
+        return "ServiceForbidden"
+    return None
+
+
+@pytest.mark.parametrize("state", _SUGGESTION_STATES)
+@pytest.mark.parametrize("role", _LINK_ROLES)
+async def test_service_link_suggestions_answer_visibility_then_grade(
+    db_session: AsyncSession, state: str, role: str
+) -> None:
+    from models import SecurityCheckRun
+    from services import service_catalog as catalog
+    from services import service_link_suggestions as suggestions
+
+    org = await make_organization(db_session)
+    owner = await make_team(db_session, organization=org)
+    child = await make_team(db_session, organization=org, parent=owner)
+    sibling = await make_team(db_session, organization=org)
+    other_org = await make_organization(db_session)
+    other_group = await make_team(db_session, organization=other_org)
+    project = await make_project(db_session, team=child)
+    memberships = {
+        "stranger": [(other_group, "group_admin")],
+        "outsider": [(sibling, "group_admin")],
+        "viewer": [(owner, "viewer")],
+        "developer": [(owner, "developer")],
+        "admin": [(owner, "group_admin")],
+        "admin_both": [(owner, "group_admin"), (sibling, "viewer"), (other_group, "viewer")],
+    }[role]
+    user = await make_user(db_session)
+    for group, grade in memberships:
+        await make_membership(db_session, user=user, team=group, role=grade)
+    actor = await principal_loaded_from_db(db_session, user=user)
+    root = CurrentUser(
+        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    )
+    name = f"svc-{uuid.uuid4().hex[:8]}"
+    view = await catalog.create_service(
+        db_session,
+        root,
+        owner_group_id=owner.id,
+        name=name,
+        owner_team=None,
+        exposure="unknown",
+        environment="unknown",
+        data_classification="unknown",
+    )
+    service_id, project_id = view.service.id, project.id
+    db_session.add(
+        SecurityCheckRun(
+            project_id=project_id,
+            check_type="sast",
+            source="sarif_upload",
+            processing_status="queued",
+            document_sha256="0" * 64,
+            document_bytes=2,
+            reported_service=name if state == "reported" else "another",
+            reported_environment="production",
+        )
+    )
+    await db_session.commit()
+
+    expected = _expected_suggestion_error(role)
+    if expected is None:
+        rows, total = await suggestions.link_suggestions(
+            db_session, actor, service_id, limit=50, offset=0
+        )
+        assert [r.project_id for r in rows] == ([project_id] if state == "reported" else [])
+        assert total == len(rows)
+        return
+    with pytest.raises(catalog.ServiceCatalogError) as caught:
+        await suggestions.link_suggestions(db_session, actor, service_id, limit=50, offset=0)
+    assert type(caught.value).__name__ == expected, caught.value
+    assert name not in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# gate verdicts (unit 4-11) x the four 409s
+#
+# POST /v1/projects/{id}/gate-verdicts answers project_archived,
+# verdict_busy, status_name_unavailable and evidence_changed with 409. Each
+# comes after the project's 404 (outsider, another project's key) and the
+# role's 403 (viewer). Archived and busy are produced by real state; the
+# other two are produced by the service function that raises them.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["archived", "busy", "status-name-unavailable", "evidence-changed", "too-many-writes"],
+)
+async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    from datetime import UTC, datetime
+
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import text, update
+
+    from api.v1.gate_verdicts import router
+    from models import Project
+    from services import gate_verdict_posting, gate_verdict_service
+    from services.gate_verdict_service import (
+        HEAD_LOCK_CLASS,
+        SLOT_LOCK_CLASS,
+        EvidenceMissing,
+        StatusNameUnavailable,
+        status_name_for,
+    )
+    from tests._security_check_upload import build_app, issue_key, jwt_for
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    monkeypatch.setenv("VCS_CONNECTIONS_ENABLED", "false")
+    monkeypatch.setattr(gate_verdict_service, "HEAD_LOCK_TIMEOUT_SECONDS", 1)
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    sibling = await make_project(db_session, team=team)
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="developer")
+    viewer = await make_user(db_session)
+    await make_membership(db_session, user=viewer, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    factory = async_sessionmaker(db_session.bind, expire_on_commit=False, class_=AsyncSession)
+    _, sibling_key = await issue_key(factory, issuer=member, project_id=sibling.id)
+    sha = "c" * 40
+    name = await status_name_for(db_session, project)
+    await db_session.commit()
+
+    if state == "archived":
+        await db_session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=datetime.now(UTC))
+        )
+        await db_session.commit()
+    elif state == "status-name-unavailable":
+
+        async def no_name(*_: Any, **__: Any) -> str:
+            raise StatusNameUnavailable()
+
+        monkeypatch.setattr(gate_verdict_posting, "status_name_for", no_name)
+    elif state == "evidence-changed":
+
+        async def gone(*_: Any, **__: Any) -> Any:
+            raise EvidenceMissing(True, ())
+
+        monkeypatch.setattr(gate_verdict_posting, "record_verdict", gone)
+
+    app = build_app()
+    app.include_router(router)
+    bearers = {
+        "outsider": (jwt_for(outsider), 404),
+        "sibling-key": (sibling_key, 404),
+        "viewer": (jwt_for(viewer), 403),
+        "member": (jwt_for(member), 429 if state == "too-many-writes" else 409),
+    }
+    answers = {}
+    async with factory() as holder:
+        if state == "busy":
+            await holder.execute(
+                text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+                {"c": HEAD_LOCK_CLASS, "k": f"{project.id}:{sha}:{name}"},
+            )
+        if state == "too-many-writes":
+            monkeypatch.setenv("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", "1")
+            await holder.execute(
+                text("SELECT pg_advisory_xact_lock(:c, hashtext(:k))"),
+                {"c": SLOT_LOCK_CLASS, "k": f"{project.id}:0"},
+            )
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            for who, (bearer, _) in bearers.items():
+                answers[who] = await client.post(
+                    f"/v1/projects/{project.id}/gate-verdicts",
+                    json={"commit_sha": sha},
+                    headers={"authorization": f"Bearer {bearer}"},
+                )
+        await holder.rollback()
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    for who, (_, expected) in bearers.items():
+        assert answers[who].status_code == expected, (who, answers[who].text)
+        if expected not in (409, 429):
+            # The problem's instance echoes the path, and a project id can
+            # contain "409" or "429" by chance.
+            text_ = answers[who].text.replace(str(project.id), "")
+            assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
+    slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
+    assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)

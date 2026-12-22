@@ -42,6 +42,7 @@ from models import (
     SecurityCheckRun,
     VulnerabilityFinding,
 )
+from models.scan import current_result_candidate
 from models.security_finding_vocab import SCA_VERDICT_CUTOVER_REFUSALS
 from services.baseline_scan import baseline_scan_condition, uploaded_archive_condition
 from services.sca_portal_judgment import TOOL_FAMILY
@@ -169,6 +170,7 @@ def baseline_whens(project_id: Any, check_type: Any) -> list[tuple[ColumnElement
         .where(
             _pair_scans(project_id, check_type, latest_scan),
             latest_scan.status == "succeeded",
+            current_result_candidate(latest_scan),
             latest_project.id == latest_scan.project_id,
         )
         .order_by(

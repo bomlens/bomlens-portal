@@ -80,6 +80,7 @@
     "service_account_id"
   ],
   "DELETE /v1/services/{service_id}/projects/{project_id}": [
+    "justification",
     "project_id",
     "service_id"
   ],
@@ -133,6 +134,7 @@
   "GET /v1/admin/backup/{name}/download": [
     "name"
   ],
+  "GET /v1/admin/commit-status-hooks": [],
   "GET /v1/admin/disk": [],
   "GET /v1/admin/eol/health": [],
   "GET /v1/admin/health": [],
@@ -259,6 +261,11 @@
   "GET /v1/gate-policies/epss-availability": [],
   "GET /v1/gate-policies/teams/{team_id}": [
     "team_id"
+  ],
+  "GET /v1/gate-verdicts/observation-counts": [
+    "days",
+    "group_id",
+    "organization_id"
   ],
   "GET /v1/github-app-credentials": [
     "include_revoked",
@@ -461,6 +468,7 @@
     "cursor",
     "limit",
     "project_id",
+    "security_finding_id",
     "status"
   ],
   "GET /v1/projects/{project_id}/finding-exceptions/{exception_id}": [
@@ -494,6 +502,7 @@
     "project_id"
   ],
   "GET /v1/projects/{project_id}/gate-result": [
+    "commit_sha",
     "project_id",
     "ref",
     "release",
@@ -504,6 +513,17 @@
     "ref",
     "release",
     "scan_id"
+  ],
+  "GET /v1/projects/{project_id}/gate-verdicts": [
+    "commit_sha",
+    "heads_only",
+    "page",
+    "page_size",
+    "project_id"
+  ],
+  "GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}": [
+    "project_id",
+    "verdict_id"
   ],
   "GET /v1/projects/{project_id}/governance": [
     "project_id"
@@ -945,6 +965,9 @@
   "POST /v1/projects/{project_id}/findings:bulk-transition": [
     "project_id"
   ],
+  "POST /v1/projects/{project_id}/gate-verdicts": [
+    "project_id"
+  ],
   "POST /v1/projects/{project_id}/remediation/npm/dry-run": [
     "project_id"
   ],
@@ -1027,9 +1050,11 @@
     "X-Hub-Signature-256"
   ],
   "POST /v1/webhooks/gitlab": [
+    "Idempotency-Key",
     "X-Gitlab-Event",
     "X-Gitlab-Token",
-    "X-Gitlab-Webhook-UUID"
+    "X-Gitlab-Webhook-UUID",
+    "webhook-id"
   ],
   "PUT /v1/admin/organizations/{organization_id}/registry-credentials": [
     "organization_id"

@@ -15,7 +15,11 @@ answers which question and links to the page that describes it.
 | Which project or check carries the most risk now? | Risk model v2: one score per check | `RISK_V2_ENABLED` | [Risk model v2](./projects.md#risk-model-v2) |
 
 All three are off by default. None of them changes a build gate result: the
-gate keeps its own conditions. An administrator turns them on as described in
+gate keeps its own conditions. The one exception is a check policy that sets
+a [priority threshold](../reference/check-policies-api.md#block-priority)
+(`block_priority`, behind its own setting `BLOCK_PRIORITY_ENABLED`): there a
+stored priority can make a gate fail, and one not computed yet makes it wait.
+An administrator turns them on as described in
 [Turning on prioritisation](../admin-guide/prioritisation.md).
 
 ## The path through the screens {#path}

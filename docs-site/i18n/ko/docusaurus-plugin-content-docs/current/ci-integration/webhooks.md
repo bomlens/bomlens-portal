@@ -179,6 +179,8 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 워커가 처리할 시점에 그 ref가 사라졌다면(스캔이 큐에서 대기하는 동안 풀 리퀘스트가 머지되거나 force-push된 경우) 스캔은 원격의 기본 브랜치로 넘어가고, 원하던 ref와 fetch 실패 사유를 `metadata.ref_fallback`에 기록합니다. 이렇게 넘어간 스캔의 판정은 요청한 것과 다른 코드를 설명하므로, 그 스캔을 풀 리퀘스트에 대한 판단으로 읽기 전에 이 필드를 확인하세요.
 
+[커밋 고정 스캔](../reference/commit-pinned-scans.md#webhooks)을 켜면 스캔은 대신 이벤트가 가리키는 커밋을 고정합니다. 풀 리퀘스트에서는 헤드 커밋(`pull_request.head.sha`)이므로, 커밋을 고정한 풀 리퀘스트 스캔은 요청의 헤드 커밋을 다루며 대상 브랜치에 머지한 결과를 다루지 않습니다. 고정 스캔은 기본 브랜치로 넘어가지 않고, 같은 ref의 다른 커밋을 스캔하는 동안 들어온 push는 더 새 커밋의 [후속 스캔](../reference/commit-pinned-scans.md#followup)을 남깁니다.
+
 ## 응답 status가 뜻하는 것
 
 | `status` | 뜻 |

@@ -376,6 +376,14 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
             "trustedoss.scan_source_engine",
             "trustedoss.scan_container_engine",
             "trustedoss.security_check_ingest",
+            # Unit 4-13: their own short pair, asserted in
+            # test_gate_verdict_reevaluation.py.
+            "trustedoss.gate_verdict_repost",
+            "trustedoss.gate_verdict_reevaluate",
+            # Unit 4-14: the same pair, asserted in
+            # test_commit_status_guard.py.
+            "trustedoss.commit_status_pending",
+            "trustedoss.commit_status_guard",
         }
     )
     others = [n for n in celery_app.tasks if n.startswith("trustedoss.") and n not in exceptions]

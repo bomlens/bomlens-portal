@@ -158,5 +158,71 @@
     "retry": "Retry",
     "conflict": "Someone else saved this team's build gate policy after you opened it, so your changes were not saved. Reload to see the current policy, then make your changes again.",
     "conflict_reload": "Reload policy"
+  },
+  "checks": {
+    "title": "Gate policy by check",
+    "description": "What each security check applies and where each value comes from.",
+    "scope": {
+      "label": "Policy scope",
+      "group": "Group",
+      "organization": "Organization",
+      "group_label": "Group"
+    },
+    "column": {
+      "check": "Check",
+      "actions": "Actions"
+    },
+    "field": {
+      "enforcement_mode": "Enforcement",
+      "block_severity": "Blocks at",
+      "missing_run_mode": "Missing run"
+    },
+    "enforcement": {
+      "observe": "Observe",
+      "warn": "Warn",
+      "block": "Block"
+    },
+    "missing": {
+      "pending": "Pending",
+      "failed": "Failed"
+    },
+    "source": {
+      "this_group": "This group",
+      "parent_group": "Parent group",
+      "organization": "Organization",
+      "default": "Default",
+      "floored": "Organization floor overrides the group"
+    },
+    "observation": {
+      "would_block": "Would have blocked {{blocked}} of {{observed}} commits ({{days}} days)",
+      "none": "No commits observed in {{days}} days",
+      "unavailable": "Observation counts unavailable"
+    },
+    "commit_status_observe": "Commit status observes only",
+    "edit": "Edit",
+    "edit_aria": "Edit the policy for {{check}}",
+    "edit_title": "{{check}} policy for {{scope}}",
+    "inherit_option": "Inherit ({{value}})",
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "saved": "{{check}} policy saved.",
+    "loosening": "This loosens the policy: {{fields}}.",
+    "loosening_approval": "A second person has to approve it before it applies.",
+    "justification": "Reason (optional)",
+    "load_failed": "Could not load the gate policies.",
+    "save_failed": "Could not save the policy."
+  },
+  "write": {
+    "requested": "Nothing changed yet. This needs a second person's approval, so a change request was opened.",
+    "view_requests": "View change requests",
+    "refusal": {
+      "already_open": "A change request on this policy is already waiting. Decide or withdraw it first.",
+      "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment.",
+      "busy": "Another policy change is being saved. Try again in a moment.",
+      "not_group_admin": "You do not administer every group this change reaches.",
+      "not_super_admin": "Only a super admin changes the organization policy.",
+      "not_set": "There is no policy here to remove."
+    }
   }
 }

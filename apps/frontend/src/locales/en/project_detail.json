@@ -386,6 +386,8 @@
       "dependency_scope": {
         "required": "Required",
         "optional": "Optional",
+        "excluded": "Excluded",
+        "excluded_title": "Marked excluded in the SBOM. The build gate leaves out only Go modules that a BomLens engine scan marked.",
         "unknown": "—",
         "aria_unknown": "Usage not specified by this scan"
       }
@@ -403,6 +405,7 @@
       "usage": {
         "required": "Required",
         "optional": "Optional",
+        "excluded": "Excluded",
         "unspecified": "Unspecified"
       },
       "eol_label": "End-of-life",
@@ -468,6 +471,7 @@
     "subtitle": "Version {{version}}",
     "purl_label": "purl",
     "dependency_type_label": "Type",
+    "build_platforms": "Built for: {{platforms}}",
     "usage_label": "Usage",
     "eol_label": "End-of-life",
     "currency_label": "Version currency",
@@ -915,6 +919,12 @@
       "verdict_label": "Person's verdict",
       "verdict_marker": "Person's verdict: {{status}}",
       "past_scan": "A past scan shows the status a person set. Automatic resolution on the default branch and how often a finding came back are shown on the current scan only."
+    },
+    "exception": {
+      "heading": "Exception",
+      "unpaired": "This vulnerability has no security finding to ask about yet, so an exception cannot be asked for here. Either its scan row is not paired with a finding (the pairing is made while a scan is processed, so open this view again after the scan has finished), or uploads are the baseline of this check and only the portal's own scan has seen it: it becomes a finding once an upload reports it.",
+      "load_failed": "The exception state of this vulnerability could not be loaded.",
+      "secondary": "This finding comes from an upload that the portal's own scan supersedes for this check, so an exception cannot be asked for here."
     }
   },
   "licenses": {
@@ -1359,6 +1369,28 @@
     "general": {
       "title": "General",
       "help": "Name, description, repository and the details the portal uses to classify this project."
+    },
+    "status_publisher": {
+      "title": "Commit status posting",
+      "connection": "{{name}} at {{url}} would post statuses for {{repo}}.",
+      "app_installation": "The GitHub App {{name}} would post statuses for {{repo}}.",
+      "posts": "Commit statuses would be posted for this project.",
+      "account": "Posting account: {{account}}.",
+      "load_failed": "The posting connection could not be loaded.",
+      "hooks": {
+        "recent": "Pipeline webhook deliveries arrive.",
+        "recent_at": "Last pipeline webhook delivery: {{when}}.",
+        "stale": "No pipeline webhook delivery for more than 24 hours; the code host may have disabled the webhook.",
+        "stale_at": "No pipeline webhook delivery since {{when}}; the code host may have disabled the webhook.",
+        "none": "No pipeline webhook delivery has arrived yet, so no pending status is posted."
+      },
+      "reason": {
+        "no_git_url": "No commit status would be posted: the project has no Git URL.",
+        "git_url_unsupported": "No commit status would be posted: the Git URL does not name a repository the host recognizes.",
+        "no_binding": "No commit status would be posted: no connection is bound to this project's group.",
+        "host_mismatch": "No commit status would be posted: the bound connections are for another host or address.",
+        "namespace_not_allowed": "No commit status would be posted: the repository is outside the namespaces allowed for this group."
+      }
     }
   },
   "releases": {

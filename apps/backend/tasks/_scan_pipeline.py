@@ -52,6 +52,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from core.config import deployment_priority_enabled
 from core.db import sync_session_scope
 from models import Membership, Project, Scan, User
 from services import scan_outcome
@@ -378,6 +379,40 @@ def _record_security_check_run(session: Session, scan: Scan) -> None:
         log.error("self_scan_run_not_recorded", scan_id=str(scan.id), exc_info=True)
 
 
+def replaces_ref_result(session: Session, scan: Scan) -> bool:
+    """Whether a succeeded scan becomes its ref's current result (unit 4-06).
+
+    Evaluates :func:`models.scan.current_result_candidate` on the stored row,
+    the same predicate every reader of the current result applies, so the
+    write side and the read side cannot disagree. An unpinned scan does, as
+    always; a pinned scan of an older commit of the ref (a re-run, a late CI
+    job) is that commit's result only.
+    """
+    from models.scan import current_result_candidate
+
+    return (
+        session.execute(
+            select(Scan.id).where(Scan.id == scan.id).where(current_result_candidate())
+        ).first()
+        is not None
+    )
+
+
+def _owe_priorities_if_deployed(session: Session, scan: Scan) -> None:
+    """A production deployment record names this scan's release label: from
+    now on the scan is one of those model p2 raises findings by (unit 3-14).
+    Its save computed the priorities before it had succeeded."""
+    from services.deployment_records import deployed_scan_ids
+    from services.finding_priority_store import request_recompute_after_commit
+    from services.priority_debt import deployment_inputs_changed
+
+    session.flush()
+    if scan.id not in deployed_scan_ids(session, scan.project_id):
+        return
+    deployment_inputs_changed(session, [scan.project_id])
+    request_recompute_after_commit(session, project_ids=[scan.project_id], cause="deployed_scan")
+
+
 def mark_succeeded(scan_uuid: uuid.UUID) -> None:
     with sync_session_scope() as session:
         scan = session.get(Scan, scan_uuid)
@@ -389,12 +424,23 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
         # ref, so prior succeeded same-ref scans (without an explicit release
         # label) are superseded in the same transaction. No-op when the scan
         # carries no ref — those are reclaimed by the keep-last/max-age sweep.
-        supersede_prior_ref_scans(
-            session,
-            project_id=scan.project_id,
-            winner_scan_id=scan.id,
-            ref=scan.ref,
-        )
+        # Without a ref there is nothing to supersede, so the predicate is
+        # only read for a scan that has one.
+        if scan.ref is not None and replaces_ref_result(session, scan):
+            supersede_prior_ref_scans(
+                session,
+                project_id=scan.project_id,
+                winner_scan_id=scan.id,
+                ref=scan.ref,
+            )
+        elif scan.ref is not None:
+            log.info(
+                "scan_supersede_skipped_older_commit",
+                scan_id=str(scan.id),
+                ref=scan.ref,
+                scanned_sha=scan.scanned_sha,
+                ref_tip_sha=scan.ref_tip_sha,
+            )
         # Layer 1b: if this scan names a version, it becomes the snapshot that
         # version resolves to — prior succeeded scans carrying the SAME label
         # step aside. Rescanning a shipped version is routine (failed first
@@ -409,6 +455,8 @@ def mark_succeeded(scan_uuid: uuid.UUID) -> None:
             winner_scan_id=scan.id,
             release=release_label if isinstance(release_label, str) else None,
         )
+        if release_label and deployment_priority_enabled():
+            _owe_priorities_if_deployed(session, scan)
         session.commit()
         _notify_schedule_completion(session, scan, kind="scan_completed")
     publish_progress(scan_uuid, step="succeeded", percent=100)

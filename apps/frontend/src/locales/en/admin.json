@@ -5,6 +5,7 @@
       "users": "Users",
       "teams": "Teams",
       "scans": "Scan queue",
+      "connections": "Code connections",
       "disk": "Disk",
       "audit": "Audit log",
       "health": "System health",
@@ -352,7 +353,8 @@
         "celery": "Celery worker",
         "disk": "Disk",
         "active_scans": "Active scans",
-        "last_24h_errors": "Errors (last 24h)"
+        "last_24h_errors": "Errors (last 24h)",
+        "gate_verdict_repost": "Gate verdict repost"
       },
       "status": {
         "ok": "Healthy",
@@ -380,6 +382,13 @@
         "last_24h_errors": {
           "count": "{{count}} failed scan in the last 24h",
           "count_other": "{{count}} failed scans in the last 24h"
+        },
+        "gate_verdict_repost": {
+          "last_run": "Last run {{count}} minute ago",
+          "last_run_other": "Last run {{count}} minutes ago",
+          "stale": "Stale: last run {{count}} minute ago",
+          "stale_other": "Stale: last run {{count}} minutes ago",
+          "never": "No run in the last day"
         }
       },
       "updated_at": "Updated {{when}}",
@@ -578,6 +587,23 @@
       "parties": "Requested by {{requester}}, approved by {{approver}}",
       "static_demo": "The static demo leaves this queue out. It lists people waiting for their data to be erased, so no copy of it is published. On your own installation this panel lists approved requests that still need the operator command."
     },
+    "commit_status_hooks": {
+      "title": "Pipeline webhooks",
+      "subtitle": "Whether the webhooks behind pending commit statuses still arrive.",
+      "source": "A code host disables a webhook that keeps failing; the pending statuses then stop without an error here.",
+      "limit": "Showing {{shown}} projects.",
+      "stale": {
+        "label": "Projects with no delivery for 24 hours",
+        "description": "These projects posted a verdict in the last 24 hours, so their pipelines ran, but no webhook delivery arrived. Check the webhook in the code host and send a test request.",
+        "row": "Last delivery {{when}}",
+        "row_never": "No delivery has arrived yet"
+      },
+      "check_runs": {
+        "label": "Projects whose check runs cannot be read",
+        "description": "The code host refused to list check runs, so a check run named like the gate is not detected. Give the GitHub App read access to checks.",
+        "row": "Refused {{when}}"
+      }
+    },
     "sca_cutover": {
       "title": "Vulnerability verdicts on the finding layer",
       "subtitle": "{{count}} project gate left",
@@ -655,6 +681,82 @@
           "unjudged_scans": "Default branch scans not judged",
           "untargeted_rows": "Findings without a judged target"
         }
+      }
+    },
+    "connections": {
+      "title": "Code host connections",
+      "subtitle": "Tokens the portal uses to post commit statuses on code hosts.",
+      "empty_title": "No code host connections",
+      "empty": "Add a connection and bind it to groups so their projects can post commit statuses.",
+      "action": {
+        "create": "Add connection",
+        "edit": "Edit",
+        "rotate": "Rotate token",
+        "delete": "Delete"
+      },
+      "column": {
+        "name": "Name",
+        "host": "Host",
+        "account": "Posting account",
+        "groups": "Groups and namespaces",
+        "created": "Created",
+        "actions": "Actions"
+      },
+      "host": {
+        "gitlab": "GitLab",
+        "github": "GitHub"
+      },
+      "token_set": "Token set",
+      "no_groups": "No groups bound",
+      "any_namespace": "(any namespace)",
+      "form": {
+        "create_title": "Add code host connection",
+        "edit_title": "Edit code host connection",
+        "host_kind": "Host kind",
+        "name": "Name",
+        "base_url": "Web address",
+        "base_url_help": "The address of the host, not of its API. A project uses the connection only when its Git URL is on this host.",
+        "base_url_fixed": "The address cannot be changed. Delete the connection and add a new one.",
+        "token": "Access token",
+        "token_help": "Stored encrypted and never shown again. The host is asked who the token belongs to before it is saved.",
+        "groups": "Groups",
+        "groups_help": "Projects of these groups may use the connection.",
+        "add_group": "Add a group",
+        "remove_group": "Remove {{name}}",
+        "namespaces": "Allowed namespaces",
+        "namespaces_placeholder": "One per line, such as platform/api. Empty means any repository the token reaches.",
+        "create": "Add connection",
+        "save": "Save",
+        "cancel": "Cancel"
+      },
+      "rotate": {
+        "title": "Rotate token of {{name}}",
+        "token": "New access token",
+        "submit": "Rotate token"
+      },
+      "delete": {
+        "title": "Delete connection",
+        "body": "Delete {{name}}? Projects that use it stop posting commit statuses.",
+        "submit": "Delete connection"
+      },
+      "toast": {
+        "created": "Connection added.",
+        "updated": "Connection saved.",
+        "rotated": "Token rotated.",
+        "deleted": "Connection deleted."
+      },
+      "errors": {
+        "load": "The connections could not be loaded.",
+        "failed": "The change could not be saved."
+      },
+      "app": {
+        "title": "GitHub App credentials",
+        "subtitle": "Allow a registered app to post commit statuses. New and re-keyed credentials start off.",
+        "post_statuses": "Post commit statuses",
+        "owner": "Owner group: {{group}}",
+        "namespaces": "Namespaces for account-wide installations",
+        "saved": "Saved.",
+        "empty": "No GitHub App credentials are registered."
       }
     }
   }

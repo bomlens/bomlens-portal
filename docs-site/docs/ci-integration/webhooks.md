@@ -181,6 +181,8 @@ Scans check out the ref that triggered them: the branch that was pushed, or the 
 
 If that ref no longer exists when the worker reaches it — a pull request merged or force-pushed while the scan sat in the queue — the scan falls back to the remote's default branch and records `metadata.ref_fallback` with the ref it wanted and why the fetch failed. A verdict from a fallback describes different code than the one requested, so check that field before reading such a scan as a statement about the pull request.
 
+With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned on, a scan pins the commit its delivery names instead. For a pull request that is the head commit (`pull_request.head.sha`), so a pinned pull request scan covers the head commit of the request, not the result of merging it into the target branch. A pinned scan never falls back, and a push that arrives while another commit of the same ref is being scanned leaves a [follow-up scan](../reference/commit-pinned-scans.md#followup) for the newer commit.
+
 ## What the response status means
 
 | `status` | Meaning |

@@ -191,6 +191,13 @@ const ADMIN_NAV: NavItem[] = [
     testId: "nav-admin-scans",
   },
   {
+    to: "/admin/connections",
+    labelKey: "nav.admin.connections",
+    icon: NAV_ICON["/admin/connections"],
+    testId: "nav-admin-connections",
+    feature: "vcs_connections",
+  },
+  {
     to: "/admin/disk",
     labelKey: "nav.admin.disk",
     icon: NAV_ICON["/admin/disk"],
@@ -390,7 +397,9 @@ function SidebarNav({
               </div>
             )}
             <ul className="space-y-1">
-              {ADMIN_NAV.map((item) => (
+              {ADMIN_NAV.filter(
+                (item) => item.feature === undefined || features[item.feature],
+              ).map((item) => (
                 <NavItemLink
                   key={item.to}
                   item={item}

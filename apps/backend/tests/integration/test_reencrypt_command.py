@@ -89,7 +89,12 @@ async def _only_this_test_s_ciphertext(session: AsyncSession) -> AsyncIterator[N
 
     #: Tables whose rows exist only to hold a credential, and whose ciphertext
     #: column is NOT NULL, so the row cannot outlive it.
-    delete_whole_row = {"github_app_credentials", "registry_credentials"}
+    delete_whole_row = {
+        "github_app_credentials",
+        "registry_credentials",
+        "ticket_credentials",
+        "vcs_connections",
+    }
 
     for table in sorted({c.table for c in ENCRYPTED_COLUMNS} & delete_whole_row):
         await session.execute(text(f"DELETE FROM {table}"))  # noqa: S608

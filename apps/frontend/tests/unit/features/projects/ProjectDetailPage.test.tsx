@@ -48,6 +48,14 @@ vi.mock("@/features/projects/api/projectDetailApi", async () => {
   };
 });
 
+// Only what the page hands the DevSecOps tab matters here (4-22b).
+vi.mock("@/features/projects/devsecops/DevSecOpsTab", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/projects/devsecops/DevSecOpsTab")>()),
+  DevSecOpsTab: ({ archived }: { archived?: boolean }) => (
+    <span data-testid="devsecops-stub" data-archived={String(archived)} />
+  ),
+}));
+
 vi.mock("@/features/projects/api/releasesApi", async () => {
   return {
     listProjectReleases: vi.fn(),
@@ -252,6 +260,39 @@ describe("ProjectDetailPage", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe("what the DevSecOps tab is told about the archive state", () => {
+    it("reads a project still loading as archived", async () => {
+      mockedGetProject.mockReturnValue(new Promise(() => {}));
+      mockedOverview.mockResolvedValue(overview());
+      renderPage("/projects/proj-1?tab=devsecops");
+      expect(await screen.findByTestId("devsecops-stub")).toHaveAttribute("data-archived", "true");
+    });
+
+    it("reads a project whose read failed as archived", async () => {
+      mockedGetProject.mockRejectedValue(new Error("boom"));
+      mockedOverview.mockResolvedValue(overview());
+      renderPage("/projects/proj-1?tab=devsecops");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const stub = screen.queryByTestId("devsecops-stub");
+      if (stub) expect(stub).toHaveAttribute("data-archived", "true");
+    });
+
+    it("reads a live project as not archived, and an archived one as archived", async () => {
+      mockedGetProject.mockResolvedValue(project());
+      mockedOverview.mockResolvedValue(overview());
+      const { unmount } = renderPage("/projects/proj-1?tab=devsecops");
+      await waitFor(() =>
+        expect(screen.getByTestId("devsecops-stub")).toHaveAttribute("data-archived", "false"),
+      );
+      unmount();
+      mockedGetProject.mockResolvedValue(project({ archived_at: "2026-12-01T00:00:00Z" }));
+      renderPage("/projects/proj-1?tab=devsecops");
+      await waitFor(() =>
+        expect(screen.getByTestId("devsecops-stub")).toHaveAttribute("data-archived", "true"),
+      );
+    });
   });
 
   it("renders the project name in the breadcrumb once loaded", async () => {

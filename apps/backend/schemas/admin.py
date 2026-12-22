@@ -499,6 +499,33 @@ class PolicyLooseningPreviewOut(BaseModel):
     )
 
 
+class GroupMovePreviewOut(PolicyLooseningPreviewOut):
+    """What a group move would do: the policy loosening (4-05b) and the
+    service tiers it lowers (D3-9). The move refuses those tiers (409
+    group-move-lowers-service-tier) while the organization asks for
+    approval; the preview says so before the admin confirms. Under ``off``
+    the three fields below are left out: the response is the
+    PolicyLooseningPreviewOut it was before."""
+
+    service_tier_lowered_project_count: int = Field(
+        default=0,
+        description="Live projects whose effective service tier "
+        "the move would lower (a link left outside, or brought back into, its "
+        "service's owner tree).",
+    )
+    service_tier_lowered_services: list[str] = Field(
+        default_factory=list,
+        description="The services whose links lower those tiers, by name.",
+    )
+    refused: bool = Field(
+        default=False,
+        description="The move would be refused (409 "
+        "group-move-lowers-service-tier) because the organization asks for "
+        "approval (policy_change_approval loosening_only or all) and a tier "
+        "would be lowered.",
+    )
+
+
 class AdminGroupCreateSubgroup(BaseModel):
     """Body for ``POST /v1/admin/teams/{parent_group_id}/subgroups``.
 
@@ -537,6 +564,7 @@ class AdminGroupCreateSubgroup(BaseModel):
 
 
 __all__ = [
+    "GroupMovePreviewOut",
     "PolicyLooseningPreviewOut",
     "AdminGroupCreateSubgroup",
     "AdminGroupReparentRequest",

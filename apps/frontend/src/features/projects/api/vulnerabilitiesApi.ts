@@ -475,6 +475,12 @@ export interface VulnerabilityDetail {
    * shows this as the status.
    */
   pinned_status?: VulnFindingStatus | null;
+  /**
+   * The security finding this row is paired with: what an exception request
+   * names. Null while the link has not paired the row; absent from an older
+   * server.
+   */
+  security_finding_id?: string | null;
   analysis_state: string | null;
   analysis_justification: string | null;
   /** Provenance of the current status (v2.1 A2): `vex_import` | `manual` | null. */

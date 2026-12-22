@@ -34,6 +34,7 @@ import {
   loadInitialVisibility,
   saveVisibility,
 } from "@/components/filters/ColumnsPicker";
+import { useDeploymentFeatures } from "@/features/about/api/useDeploymentFeatures";
 import type {
   ComponentSeverity,
   ComponentSortKey,
@@ -158,6 +159,7 @@ const VALID_LICENSE = new Set<LicenseCategoryName>([
 const VALID_SCOPE = new Set<DependencyScopeFilter>([
   "required",
   "optional",
+  "excluded",
   "unspecified",
 ]);
 
@@ -240,13 +242,23 @@ export function ComponentsTab({
   const [direct, setDirect] = useState<boolean | null>(() =>
     parseDirect(searchParams.get("direct")),
   );
-  const [dependencyScope, setDependencyScope] = useState<
+  const [selectedScope, setDependencyScope] = useState<
     DependencyScopeFilter[]
   >(() =>
     parseList<DependencyScopeFilter>(
       searchParams.get("dependency_scope"),
       VALID_SCOPE,
     ),
+  );
+  // Where the server does not list "excluded", a shared link naming it is read
+  // as if it did not: the value is dropped rather than matching nothing.
+  const excludedListed = useDeploymentFeatures().dependency_scope_excluded;
+  const dependencyScope = useMemo(
+    () =>
+      excludedListed
+        ? selectedScope
+        : selectedScope.filter((value) => value !== "excluded"),
+    [excludedListed, selectedScope],
   );
   // Phase M — EOL-only toggle. Boolean facet (`?eol=true` when on); the
   // "off" state means "no opinion" (both buckets), never `?eol=false`.

@@ -1,7 +1,7 @@
 {
   "approvals": {
-    "title": "Component approvals",
-    "subtitle": "Review and approve conditional-license components.",
+    "title": "Approvals",
+    "subtitle": "Review and decide component approvals, finding status changes and exceptions.",
     "filter": {
       "status_open": "Open (pending or under review)",
       "status_all": "All statuses",
@@ -159,5 +159,117 @@
     "open_exception": "Open the exception",
     "exception_pauses_sla": "Pauses the SLA while it applies.",
     "exception_sla_runs": "The SLA keeps running."
+  },
+  "changes": {
+    "tabs": {
+      "label": "Approval views",
+      "queue": "Approvals",
+      "changes": "Change requests"
+    },
+    "description": "Policy changes waiting for a second person. Nothing has changed until one approves.",
+    "empty_title": "No change requests waiting",
+    "empty_description": "A change that weakens a policy while approval is on appears here.",
+    "column": {
+      "kind": "Change",
+      "target": "Target",
+      "requester": "Requested by",
+      "created": "Requested",
+      "expires": "Expires",
+      "base": "Policy since request"
+    },
+    "kind": {
+      "check_policy": "Gate policy by check",
+      "gate_policy": "Build gate thresholds",
+      "not_applicable": "Check not applicable",
+      "baseline_key": "Baseline upload key",
+      "org_setting": "Organization policy setting",
+      "service_attribute": "Service exposure or environment",
+      "service_link": "Service project link"
+    },
+    "organization": "Organization",
+    "you": "You",
+    "other_user": "Another user ({{id}})",
+    "removed_account": "A removed account",
+    "revision": {
+      "current": "Unchanged",
+      "outdated": "Changed since",
+      "unknown": "Checked on approval"
+    },
+    "state": {
+      "pending": "Pending",
+      "applied": "Applied",
+      "rejected": "Rejected",
+      "cancelled": "Cancelled",
+      "expired": "Expired"
+    },
+    "drawer": {
+      "title": "Change request",
+      "state": "State",
+      "justification": "Reason given",
+      "decision_note": "Decision note",
+      "field": "Field",
+      "before": "Before",
+      "after": "After",
+      "loosens": "Loosens the policy",
+      "note": "Note (optional)",
+      "approve": "Approve",
+      "reject": "Reject",
+      "cancel": "Withdraw request",
+      "outdated": "Another policy change was applied after this was asked, so approving it would be refused. Reject it or ask the requester to make the change again.",
+      "loosened_projects_one": "{{count}} project is judged more loosely.",
+      "loosened_projects_other": "{{count}} projects are judged more loosely.",
+      "loosened_projects": "{{count}} project is judged more loosely."
+    },
+    "field": {
+      "enforcement_mode": "Enforcement",
+      "block_severity": "Blocking severity",
+      "block_priority": "Blocking priority",
+      "missing_run_mode": "When the run is missing",
+      "epss_threshold": "EPSS threshold",
+      "reachable_critical_only": "Count reachable criticals only",
+      "malicious_blocks": "Block malicious packages",
+      "approval_required_statuses": "Statuses needing a second person",
+      "policy_change_approval": "Approval of policy changes",
+      "gate_policy_floor": "Organization floor for gate policy",
+      "not_applicable": "Declared not applicable",
+      "reason": "Declared reason",
+      "api_key_id": "Baseline key",
+      "exposure": "Exposure",
+      "environment": "Environment",
+      "service_context": "Services of the project (exposure / environment)"
+    },
+    "value": {
+      "inherit": "Inherited",
+      "yes": "Yes",
+      "no": "No",
+      "none": "None",
+      "approval": {
+        "off": "Off",
+        "loosening_only": "Changes that loosen",
+        "all": "All changes"
+      }
+    },
+    "refusal": {
+      "not_group_admin": "You do not administer every group this change reaches.",
+      "self_decision": "You asked for this change. Another administrator has to decide it.",
+      "not_requester": "Only the person who asked can withdraw it.",
+      "already_closed": "This request is already closed.",
+      "expired": "This request expired before it was decided.",
+      "requester_gone": "The person who asked no longer has an account.",
+      "requester_not_authorized": "The requester no longer administers the groups this change reaches. It stays pending until withdrawn or expired.",
+      "revision_conflict": "The policy changed after this was asked, so it was not applied. Reject it, or ask for the change again.",
+      "apply_unavailable": "This change cannot be applied as it stands (the deployment settings or the target changed). It stays pending; reject it and ask again.",
+      "busy": "Another policy change is being saved. Try again in a moment."
+    },
+    "failed": {
+      "load": "Could not load the change requests.",
+      "decide": "Could not record the decision.",
+      "cancel": "Could not withdraw the request."
+    },
+    "toast": {
+      "applied": "Approved and applied.",
+      "rejected": "Rejected.",
+      "cancelled": "Request withdrawn."
+    }
   }
 }

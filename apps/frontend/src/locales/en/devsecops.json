@@ -4,7 +4,8 @@
     "posture": "Status",
     "findings": "Findings",
     "ci": "CI integration",
-    "evidence": "Evidence"
+    "evidence": "Evidence",
+    "verdicts": "Verdicts"
   },
   "load_failed": "Could not load the security checks.",
   "reported_note": "Results, commits and run times are the values CI reported. The last run is ordered by the time the portal received it.",
@@ -107,7 +108,8 @@
   "dialog": {
     "cancel": "Cancel",
     "reason": "Reason",
-    "failed": "Could not save the change."
+    "failed": "Could not save the change.",
+    "close": "Close"
   },
   "stage": {
     "title": "Where each check ran",
@@ -769,7 +771,9 @@
         "justification": "Why the risk is accepted",
         "justification_hint": "Write at least {{count}} characters. The approver judges from this text, and it is kept with the exception.",
         "expires": "Last day (UTC)",
-        "expires_hint": "After today and within the limit your organization set.",
+        "expires_hint": "Write it as YYYY-MM-DD. After today and within the limit your organization set.",
+        "expires_invalid": "Enter a real day written as YYYY-MM-DD, such as 2027-02-28.",
+        "expires_past": "The last day has to be after today.",
         "pauses_sla": "Pause the SLA while this exception applies",
         "approver": "Ask a Team Admin to decide (optional)",
         "approver_any": "Any Team Admin of the group",
@@ -815,7 +819,13 @@
         "open_group": "Open the group's exceptions",
         "pauses_sla": "SLA",
         "pauses_sla_yes": "Paused while it applies",
-        "pauses_sla_no": "Keeps running"
+        "pauses_sla_no": "Keeps running",
+        "advisory": "Advisory",
+        "package": "Package",
+        "location": "Location",
+        "covered_zero_requested": "Nothing applies before the request is approved, so it covers no finding yet.",
+        "covered_zero_approved": "No finding records it now. A finding of a source the check does not judge, or one in an archived project, records no exception.",
+        "covered_zero_closed": "It covers no finding, because it no longer applies."
       },
       "revoke": {
         "open": "Revoke",
@@ -832,7 +842,12 @@
         "sla_paused": "Its remediation deadline is paused.",
         "open": "Open the exception",
         "none": "No exception covers this finding.",
-        "request": "Ask for an exception"
+        "request": "Ask for an exception",
+        "pending": "A request for an exception waits for a Team Admin's decision. Nothing changes until it is approved.",
+        "open_pending": "Open the request",
+        "pending_expired": "This request's last day has passed, so it can no longer be approved, and it still blocks a new request. A Team Admin has to reject it first.",
+        "pending_failed": "The requests for this finding could not be loaded.",
+        "retry": "Try again"
       },
       "errors": {
         "wide_scope_needs_group_admin": "Only a Team Admin asks for an exception wider than one finding.",
@@ -857,6 +872,134 @@
         "revoke": "The exception could not be revoked.",
         "load": "The exceptions could not be loaded."
       }
+    }
+  },
+  "verdicts": {
+    "title": "Gate verdict",
+    "heading": "Verdict for commit {{sha}}",
+    "back": "Verdict history",
+    "unavailable": "This server does not record gate verdicts.",
+    "empty": {
+      "title": "No verdicts yet",
+      "text": "A CI job records a verdict for a commit when it calls the gate verdict API."
+    },
+    "page": "Page {{page}} of {{total}}",
+    "previous": "Previous",
+    "next": "Next",
+    "overall": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "pending": "Pending"
+    },
+    "column": {
+      "commit": "Commit",
+      "result": "Result",
+      "failed": "Failed gates",
+      "status": "Commit status",
+      "when": "Judged",
+      "gate": "Gate",
+      "policy": "Policy",
+      "findings": "Findings counted",
+      "links": "Look into it"
+    },
+    "superseded": "superseded",
+    "superseded_note": "A newer verdict for this commit replaced this one.",
+    "delivery": {
+      "none": "Not sent",
+      "unknown": "Not confirmed",
+      "posted": "Posted",
+      "failed": "Not posted"
+    },
+    "delivery_reason": {
+      "no_connection": "no code host connection",
+      "pipeline_id_required": "the job sent no pipeline id",
+      "host_unauthorized": "the host refused the credential",
+      "host_not_found": "the host did not find the repository or commit",
+      "host_unavailable": "the host was unavailable",
+      "host_refused": "the host refused the status",
+      "host_timeout": "the host did not answer in time",
+      "credential_unavailable": "the credential could not be used",
+      "earlier_post_unsettled": "an earlier post may still arrive"
+    },
+    "field": {
+      "commit": "Commit",
+      "status_name": "Status name",
+      "posted": "Commit status",
+      "description": "Status text",
+      "judged": "Judged",
+      "scan": "Scan"
+    },
+    "open_scan": "Open the scan",
+    "gates": "Results by gate",
+    "no_gates": "This verdict holds no gate results.",
+    "gate_state": {
+      "pass": "No findings at the blocking level",
+      "violation": "Findings at the blocking level",
+      "other_reason": "No findings left at the blocking level; another reason blocks",
+      "no_run": "No result for this commit",
+      "processing": "Still processing",
+      "not_applicable": "Declared not applicable",
+      "baseline_sha_mismatch": "The named scan does not record this commit"
+    },
+    "reason": {
+      "forbidden_license": "Forbidden license",
+      "epss": "Exploit probability (EPSS)",
+      "kev": "Known exploited vulnerability",
+      "eol": "End of life component",
+      "incomplete_scan": "Incomplete scan",
+      "malicious": "Malicious package",
+      "commit_unknown": "The commit is not known",
+      "runs_failed": "The runs failed",
+      "evidence_truncated": "Results were cut short",
+      "priority_pending": "Priority not computed yet",
+      "priority_unavailable": "No stored priority to judge",
+      "scope_excluded": "Scope-excluded components left out: {{excluded}}"
+    },
+    "mode": {
+      "observe": "Observe",
+      "warn": "Warn",
+      "block": "Block"
+    },
+    "blocks_at": "from {{severity}}",
+    "blocks_at_priority": "from priority {{priority}}",
+    "link": {
+      "vulnerabilities": "Open vulnerabilities",
+      "findings": "Open findings",
+      "licenses": "Open forbidden licenses",
+      "exceptions": "Open exceptions"
+    },
+    "history": "Verdicts of this commit",
+    "history_limited": "Showing the newest {{count}}.",
+    "excepted": "{{count}} released by exception",
+    "current": "this verdict",
+    "link_note": {
+      "vulnerabilities": "Latest scan, at these severities. Leaves out closed statuses only: findings released by an exception and unreachable criticals the gate may ignore are still listed.",
+      "findings": "Current findings of this gate at these severities. Leaves out closed findings and ones an exception covers today.",
+      "licenses": "Forbidden licenses of the latest scan. Nothing is left out.",
+      "exceptions": "All exceptions of the project, not only the ones this verdict used."
+    },
+    "not_deciding": {
+      "fail": "Failed, did not decide the result",
+      "pending": "Pending, did not decide the result"
+    },
+    "status_mode": "Commit status: {{mode}}",
+    "plain": {
+      "blocked": "Blocked by {{gates}}.",
+      "waiting": "Waiting for {{gates}}.",
+      "evidence_removed": "Blocked: the scan or runs this verdict was judged on were removed, so it can no longer be checked. The gate results below are the ones from before. Run the pipeline again.",
+      "passed": "Every deciding gate passed.",
+      "passed_released": "Every deciding gate passed; {{count}} result(s) released by exception.",
+      "gate": "{{gate}} ({{why}})",
+      "findings": "{{count}} finding(s) at or above {{severity}}",
+      "priority_findings": "{{count}} finding(s) at priority {{priority}} or above",
+      "priority_pending": "{{count}} finding(s) have no priority yet; it is being computed",
+      "priority_unavailable": "{{count}} finding(s) have no priority to judge; stored priorities are turned off",
+      "released": "{{count}} released by exception"
+    },
+    "reevaluation_note": {
+      "scan_commit_changed": "The last re-evaluation could not judge this verdict again: the scan it was judged on no longer records this commit. It does not pass, so the result above was kept. Run the pipeline again for a new verdict.",
+      "scan_appeared": "The last re-evaluation left this verdict: a scan of the commit appeared after it was judged without one. The next pipeline's verdict decides.",
+      "status_name_moved": "The last re-evaluation left this verdict: the project now posts under another status name."
     }
   }
 }

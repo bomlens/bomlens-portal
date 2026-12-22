@@ -801,6 +801,21 @@ def webhook_rate_limit() -> str:
     return os.getenv("WEBHOOK_RATE_LIMIT", "120/minute")
 
 
+def pipeline_webhook_rate_limit() -> str:
+    """slowapi limit string for the Pipeline Hook receiver of unit 4-14,
+    keyed on source IP.
+
+    A GitLab instance sends every project's hooks from its own address, and
+    a Pipeline Hook fires on each status change of each pipeline (created,
+    pending, running, success and so on), several per pipeline. The shared
+    ``WEBHOOK_RATE_LIMIT`` would answer 429 to a busy instance, and GitLab
+    disables a project webhook that fails four times in a row. So this route
+    has its own, higher budget. Each request still costs one indexed lookup
+    and one constant-time compare before anything is read.
+    """
+    return os.getenv("PIPELINE_WEBHOOK_RATE_LIMIT", "1200/minute")
+
+
 def placeholder_secret_reason(value: str) -> str | None:
     """Why ``value`` is unusable as key material, or ``None`` if it is fine.
 
@@ -1106,6 +1121,20 @@ def services_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def bomlens_format_compat_enabled() -> bool:
+    """``BOMLENS_FORMAT_COMPAT_ENABLED``: read the SBOM shape of BomLens
+    1.15.13+ in an uploaded SBOM and in an imported VEX document.
+
+    While it is on, an uploaded BomLens SBOM stores the Go standard library as
+    ``pkg:golang/stdlib`` and leaves the scan target out of the components,
+    and a VEX statement naming ``pkg:github/golang/go`` also matches the stored
+    purl. The BomLens scan result path does this regardless. Off by default;
+    only an explicit true token turns it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("BOMLENS_FORMAT_COMPAT_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def priority_storage_enabled() -> bool:
     """``PRIORITY_STORAGE_ENABLED``: stored finding priorities of DevSecOps
     stage 3 (unit 3-06).
@@ -1121,6 +1150,31 @@ def priority_storage_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def deployment_records_enabled() -> bool:
+    """``DEPLOYMENT_RECORDS_ENABLED``: deployment records of DevSecOps stage 3
+    (unit 3-14, D3-11).
+
+    Off by default. While it is off the deployment record routes answer 404
+    like a path that does not exist and are left out of the OpenAPI document,
+    nothing writes ``deployment_records``, and stored priorities are computed
+    with model p1 exactly as before. While it is on together with
+    ``SERVICES_ENABLED`` (and ``PRIORITY_STORAGE_ENABLED`` for stored
+    values) priorities are computed with model p2, which adds the reason code
+    ``deployed_production`` (:func:`deployment_priority_enabled`). The routes
+    also need ``SERVICES_ENABLED``. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it
+    on. Read at call time (rule #11).
+    """
+    raw = os.getenv("DEPLOYMENT_RECORDS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def deployment_priority_enabled() -> bool:
+    """Priority model p2 is in force (unit 3-14): ``DEPLOYMENT_RECORDS_ENABLED``
+    and ``SERVICES_ENABLED`` are both on. With services off no record can be
+    written or read and no link explains a raise, so the model stays p1."""
+    return deployment_records_enabled() and services_enabled()
+
+
 def risk_v2_enabled() -> bool:
     """``RISK_V2_ENABLED``: the per-axis risk model of DevSecOps stage 3 (unit
     3-08), ``risk_v2`` on the project overview and governance responses.
@@ -1131,6 +1185,22 @@ def risk_v2_enabled() -> bool:
     on; a typo leaves it off. Read at call time (rule #11).
     """
     raw = os.getenv("RISK_V2_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def security_check_reported_service_enabled() -> bool:
+    """``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``: the optional ``service``
+    and ``environment`` upload fields of DevSecOps stage 3 (unit 3-09).
+
+    Off by default until 0.31.0 is tagged. While it is off the upload treats
+    both names as unknown fields (listed in ``ignored_fields``, nothing
+    stored), as a server before 0.31 does, and the service link suggestions
+    route answers 404 like a path that does not exist. The reported values
+    are suggestions only: no priority, exposure or link reads them (D3-8).
+    Only an explicit true token turns it on; a typo leaves it off. Read at
+    call time (rule #11).
+    """
+    raw = os.getenv("SECURITY_CHECK_REPORTED_SERVICE_ENABLED", "false").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 
@@ -2767,6 +2837,317 @@ def check_policies_write_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def commit_pinned_scans_enabled() -> bool:
+    """``COMMIT_PINNED_SCANS_ENABLED``: commit-pinned source scans (stage 4,
+    unit 4-06).
+
+    Off by default until the release that turns it on: before 0.31.0 only code
+    that changes no behaviour may ship. While it is off a scan request that
+    names ``commit_sha`` is refused with 422 (the same answer as before the
+    field existed), webhooks send no commit, and the in-progress 409 names the
+    active scan as it always has. The worker records the checked-out commit
+    (``scans.scanned_sha``) either way: that is bookkeeping, not behaviour.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("COMMIT_PINNED_SCANS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def gate_checks_enabled() -> bool:
+    """``GATE_CHECKS_ENABLED``: per-gate checks on the build gate (stage 4,
+    unit 4-09).
+
+    Off by default until the release that turns it on. While it is off
+    ``GET /v1/projects/{id}/gate-result`` answers exactly as before: no
+    ``checks``, ``overall`` or ``excepted_count``, ``commit_sha`` is ignored
+    as any unknown parameter is, and a pinned ``scan_id`` or ``release`` may
+    name any succeeded scan of the project. While it is on the response adds
+    those fields and a pinned scan must be the current result or a scan of
+    the given commit. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on.
+    Read at call time (rule #11).
+    """
+    raw = os.getenv("GATE_CHECKS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def gate_field_reflects_exceptions_enabled() -> bool:
+    """``GATE_FIELD_REFLECTS_EXCEPTIONS``: the ``gate`` field of
+    ``GET /v1/projects/{id}/gate-result`` leaves out what an exception
+    released (stage 4, unit 4-24, decision D4-10).
+
+    Off by default until the 0.32.0 release turns it on. While it is off
+    ``gate``, ``critical_cve_count`` and ``reason`` count a critical finding
+    an approved exception released, exactly as before; only ``checks``
+    leaves it out. While it is on the critical clause of ``gate`` counts
+    what ``checks`` counts, so a build whose only blockers were released
+    passes, and the CI templates that read ``gate`` follow. It also logs a
+    deprecation warning at startup for a ``GITHUB_TOKEN`` or ``GITLAB_TOKEN``
+    whose host already has a stored connection. Only ``true`` / ``1`` /
+    ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def dependency_scope_excluded_enabled() -> bool:
+    """``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``: treat CycloneDX ``scope: excluded``.
+
+    Off by default. While it is off a component whose SBOM says ``excluded``
+    is shown with no usage value and judged like any other. While it is on the
+    component API, table export and screens show ``excluded``, and the build
+    gate leaves out the vulnerability and license-policy results of a Go module
+    whose every path in a BomLens engine scan is excluded (see
+    ``services.dependency_scope``). They stay listed.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("DEPENDENCY_SCOPE_EXCLUDED_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def vcs_connections_enabled() -> bool:
+    """``VCS_CONNECTIONS_ENABLED``: code host connections (stage 4, unit 4-07).
+
+    Off by default. While it is off the ``/v1/admin/vcs-connections`` routes
+    and the app credential commit-status switch answer 404 like a path that
+    does not exist and are left out of the OpenAPI document, and nothing
+    resolves a connection for a project. The PR comment endpoint goes through
+    the code host adapters either way, with the deployment default connection
+    (``GITHUB_TOKEN`` and ``GITLAB_TOKEN``), and its output does not change.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
+    """
+    raw = os.getenv("VCS_CONNECTIONS_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+_HOST_TEXT_LANGUAGES = ("en", "ko")
+_host_text_language_warned = False
+
+
+def host_text_language() -> str:
+    """``HOST_TEXT_LANGUAGE``: the language of the text the portal writes on a
+    code host (stage 4, unit 4-19): the commit status description, the merge
+    request comment and the job log summary.
+
+    ``en`` (default) or ``ko``; anything else is ``en`` and is warned about
+    once per process. One value for the deployment (a per-organisation
+    setting does not exist yet). Read at call time (rule #11).
+    """
+    global _host_text_language_warned
+    raw = (os.getenv("HOST_TEXT_LANGUAGE") or "").strip().lower()
+    if raw in _HOST_TEXT_LANGUAGES:
+        return raw
+    if raw and not _host_text_language_warned:
+        _host_text_language_warned = True
+        import structlog
+
+        structlog.get_logger("config").warning("config.host_text_language_invalid", fallback="en")
+    return "en"
+
+
+def gate_verdicts_enabled() -> bool:
+    """``GATE_VERDICTS_ENABLED``: the gate verdict endpoint (stage 4, unit
+    4-11).
+
+    Off by default. While it is off ``POST /v1/projects/{id}/gate-verdicts``
+    answers 404 like a path that does not exist and is left out of the
+    OpenAPI document, so nothing writes a verdict or posts a commit status.
+    While it is on the route stores a verdict for a commit and posts it as a
+    commit status through the project's code host connection, which also
+    needs ``VCS_CONNECTIONS_ENABLED`` (without it the verdict is stored and
+    answered with ``posted: false``). Only ``true`` / ``1`` / ``yes`` /
+    ``on`` turn it on. Read at call time (rule #11).
+
+    Not before unit 4-13: a post whose outcome is not known, or a failed
+    post of the newest verdict, is put right only by the periodic repost
+    (:data:`GATE_VERDICT_REPOST_TASK`). While the beat schedule has no such
+    entry the setting is treated as off and a configuration error is
+    logged (once per process), so turning it on early cannot leave a stale
+    status on the host for good.
+    """
+    raw = os.getenv("GATE_VERDICTS_ENABLED", "false").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if gate_verdict_repost_scheduled():
+        return True
+    global _gate_verdict_repost_missing_logged
+    if not _gate_verdict_repost_missing_logged:
+        _gate_verdict_repost_missing_logged = True
+        import structlog
+
+        structlog.get_logger("config").error(
+            "config.gate_verdicts_without_repost",
+            env_var="GATE_VERDICTS_ENABLED",
+            missing_task=GATE_VERDICT_REPOST_TASK,
+            effect="treated as off",
+        )
+    return False
+
+
+#: The periodic task that posts unsettled or failed newest verdicts again
+#: (unit 4-13). ``GATE_VERDICTS_ENABLED`` needs it in the beat schedule.
+GATE_VERDICT_REPOST_TASK = "trustedoss.gate_verdict_repost"
+_gate_verdict_repost_missing_logged = False
+
+
+def gate_verdict_repost_scheduled() -> bool:
+    """Whether the beat schedule fires :data:`GATE_VERDICT_REPOST_TASK`."""
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule or {}
+    return any(entry.get("task") == GATE_VERDICT_REPOST_TASK for entry in schedule.values())
+
+
+def gate_verdict_rate_limit() -> str:
+    """``GATE_VERDICT_RATE_LIMIT``: gate verdict writes per API key, or per
+    person for a user token (limits-library syntax, unit 4-11).
+
+    Each write holds a pooled database connection while it waits for the
+    commit's head lock and while it posts to the code host, so the limit
+    keeps one caller's retries from taking many connections. 60/minute is a
+    write per pipeline for about one pipeline a second. Keyed per actor via
+    ``_authenticated_user_key``. Read at call time (rule #11).
+    """
+    return os.getenv("GATE_VERDICT_RATE_LIMIT", "60/minute")
+
+
+def gate_verdict_max_concurrent_per_project() -> int:
+    """``GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT``: gate verdict writes of one
+    project in progress at once, over all backend processes (unit 4-11).
+
+    A write past it is refused with 429 at once instead of waiting for a
+    database connection. 4 covers a few pipelines of different commits
+    finishing together; writes of the same commit wait for each other on
+    the head lock and count here while they wait. Between 1 and 64. Read at
+    call time (rule #11).
+    """
+    return _int_env("GATE_VERDICT_MAX_CONCURRENT_PER_PROJECT", 4, minimum=1, maximum=64)
+
+
+def gate_verdict_repost_window_days() -> int:
+    """``GATE_VERDICT_REPOST_WINDOW_DAYS``: how long a stored gate verdict
+    stays live (stage 4, unit 4-10, D4-13).
+
+    Inside the window the portal may repost a head verdict's status (unit
+    4-13), and retention leaves alone the scan and security check runs it
+    stands on. Past it only the verdict's per-gate JSON is kept: its evidence
+    goes when retention would otherwise remove it, and the verdict keeps its
+    state. Default 30, at least 1, at most 3650. Read at call time (rule #11).
+    """
+    return _int_env("GATE_VERDICT_REPOST_WINDOW_DAYS", 30, minimum=1, maximum=3650)
+
+
+#: The periodic task of unit 4-14: posts the pendings still owed (queued,
+#: failed or unknown) and reads who wrote the statuses under the portal's
+#: names. The two 4-14 switches need it in the beat schedule.
+COMMIT_STATUS_GUARD_TASK = "trustedoss.commit_status_guard"
+#: The task a pipeline or pull request event sends to post one pending.
+COMMIT_STATUS_PENDING_TASK = "trustedoss.commit_status_pending"
+_commit_status_guard_missing_logged: set[str] = set()
+
+
+def commit_status_guard_scheduled() -> bool:
+    """Whether the beat schedule fires :data:`COMMIT_STATUS_GUARD_TASK`."""
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule or {}
+    return any(entry.get("task") == COMMIT_STATUS_GUARD_TASK for entry in schedule.values())
+
+
+def _commit_status_switch(env_var: str) -> bool:
+    raw = os.getenv(env_var, "false").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if not gate_verdicts_enabled():
+        return False
+    if commit_status_guard_scheduled():
+        return True
+    if env_var not in _commit_status_guard_missing_logged:
+        _commit_status_guard_missing_logged.add(env_var)
+        import structlog
+
+        structlog.get_logger("config").error(
+            "config.commit_status_guard_missing",
+            env_var=env_var,
+            missing_task=COMMIT_STATUS_GUARD_TASK,
+            effect="treated as off",
+        )
+    return False
+
+
+def commit_status_pending_enabled() -> bool:
+    """``COMMIT_STATUS_PENDING_ENABLED``: post a ``pending`` commit status
+    when a pipeline or a pull request starts (stage 4, unit 4-14, G5-5).
+
+    Off by default. While it is on, ``POST
+    /v1/webhooks/gitlab/projects/{id}/pipeline`` (a token host's Pipeline
+    Hook) and ``POST /v1/webhooks/github-app`` (an app installation's
+    ``pull_request`` event) exist, and each verified event leaves a pending
+    under the project's status name on the commit, for a project that
+    already posts verdicts there. While it is off both paths answer 404
+    like paths that do not exist.
+
+    Needs ``GATE_VERDICTS_ENABLED`` (treated as off without it) and
+    :data:`COMMIT_STATUS_GUARD_TASK` in the beat schedule (treated as off
+    without it, with a configuration error logged once): the beat posts a
+    pending whose first attempt did not go through. Only ``true`` / ``1``
+    / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    return _commit_status_switch("COMMIT_STATUS_PENDING_ENABLED")
+
+
+def commit_status_forgery_check_enabled() -> bool:
+    """``COMMIT_STATUS_FORGERY_CHECK_ENABLED``: read who wrote the statuses
+    under the portal's names and post ours again over another account's
+    (stage 4, unit 4-14, G5-5).
+
+    Off by default. While it is on the guard beat
+    (:data:`COMMIT_STATUS_GUARD_TASK`) lists the statuses of open head
+    verdicts and of posted pendings; a status under the project's name
+    written by an account other than the one the portal posts as is
+    replaced by the portal's own, written to the audit log and told to the
+    project's team admins. Same prerequisites as
+    :func:`commit_status_pending_enabled`, and independent of it. Read at
+    call time (rule #11).
+    """
+    return _commit_status_switch("COMMIT_STATUS_FORGERY_CHECK_ENABLED")
+
+
+def block_priority_enabled() -> bool:
+    """``BLOCK_PRIORITY_ENABLED``: a gate may block on a finding's stored
+    priority (stage 4, unit 4-23).
+
+    Off by default until the release that turns it on. While it is off the
+    per-gate checks count findings by severity only, whatever
+    ``security_check_policies.block_priority`` holds; the check policy API
+    refuses ``block_priority`` in a write (422) and leaves it out of every
+    answer, and a write keeps the value a row already has. While it is on a
+    finding counts against a gate when its severity is at or above
+    ``block_severity`` or its stored priority is at or above
+    ``block_priority``; while a finding has no stored priority such a gate
+    stays pending, or follows its ``missing_run_mode`` when
+    ``PRIORITY_STORAGE_ENABLED`` is off, instead of passing. Only ``true`` /
+    ``1`` / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("BLOCK_PRIORITY_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def commit_pinned_scan_max_ancestry_commits() -> int:
+    """``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``: how far back on its ref a
+    pinned commit is looked for (unit 4-06, PR #851 review L1).
+
+    The worker proves a pinned commit is on the scan's ref by fetching the
+    ref's history (commit objects only) until it finds the commit. This bounds
+    that search: a commit further back than this many commits fails the scan
+    with "not within N commits of the ref". Default 10000, at least 1, at most
+    1000000. Read at call time (rule #11).
+    """
+    return _int_env("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", 10000, minimum=1, maximum=1_000_000)
+
+
 def security_finding_api_lock_timeout_seconds() -> int:
     """Longest wait for the judgment lock in an API request on the findings layer.
 
@@ -3461,10 +3842,7 @@ def trivy_db_refresh_task_soft_time_limit_seconds() -> int:
 def trivy_db_refresh_task_time_limit_seconds() -> int:
     """Hard (SIGKILL) limit paired with
     :func:`trivy_db_refresh_task_soft_time_limit_seconds`."""
-    return (
-        trivy_db_refresh_task_soft_time_limit_seconds()
-        + DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS
-    )
+    return trivy_db_refresh_task_soft_time_limit_seconds() + DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS
 
 
 # ---------------------------------------------------------------------------

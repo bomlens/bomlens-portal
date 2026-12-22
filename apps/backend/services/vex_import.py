@@ -140,9 +140,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import bind_audit_team
-from core.config import security_finding_api_lock_timeout_seconds
+from core.config import (
+    bomlens_format_compat_enabled,
+    security_finding_api_lock_timeout_seconds,
+)
 from core.pii_mask import mask_git_url
 from core.security import CurrentUser
+from integrations.bomlens import go_stdlib
 from models import (
     ComponentVersion,
     Project,
@@ -1229,6 +1233,7 @@ async def import_vex(
 
     index = await _load_findings_index(session, project_id=project_id, scan_id=scan_id)
     known_cves = await _known_cve_ids(session, project_id=project_id, scan_id=scan_id)
+    format_compat = bomlens_format_compat_enabled()
 
     # Bind the project's team into the audit context: the accessor's audit
     # rows carry it. user_id / request_id are already bound by
@@ -1281,6 +1286,12 @@ async def import_vex(
         cve_known = st.vuln in known_cves
         for purl in st.products:
             found = index.get((st.vuln, purl), [])
+            if not found and format_compat:
+                # BomLens 1.15.13+ names the Go standard library differently
+                # from the purl the finding is stored under.
+                alias = go_stdlib.stored_purl_alias(purl)
+                if alias is not None:
+                    found = index.get((st.vuln, alias), [])
             if not found:
                 # Distinguish "CVE not in scan" from "CVE present, wrong purl".
                 if not cve_known:

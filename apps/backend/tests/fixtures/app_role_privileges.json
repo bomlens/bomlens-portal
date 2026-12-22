@@ -56,6 +56,11 @@
       "SELECT",
       "UPDATE"
     ],
+    "deployment_records": [
+      "DELETE",
+      "INSERT",
+      "SELECT"
+    ],
     "eol_sync_state": [
       "INSERT",
       "SELECT",
@@ -72,6 +77,29 @@
       "UPDATE"
     ],
     "gate_policies": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "gate_verdict_status_names": [
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "commit_status_hook_receipts": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "commit_status_pendings": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "gate_verdicts": [
       "DELETE",
       "INSERT",
       "SELECT",
@@ -269,6 +297,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "scan_followups": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "scan_schedules": [
       "DELETE",
       "INSERT",
@@ -375,6 +409,18 @@
       "UPDATE"
     ],
     "users": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "vcs_connection_groups": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "vcs_connections": [
       "DELETE",
       "INSERT",
       "SELECT",

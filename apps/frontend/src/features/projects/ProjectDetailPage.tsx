@@ -41,6 +41,10 @@ import { SnapshotBanner } from "@/features/projects/components/SnapshotBanner";
 import { SourceTab } from "@/features/projects/components/SourceTab";
 import { VulnerabilitiesTab } from "@/features/projects/components/VulnerabilitiesTab";
 import { DevSecOpsTab } from "@/features/projects/devsecops/DevSecOpsTab";
+import {
+  GATE_CHECK_PARAM,
+  GATE_SEVERITY_PARAM,
+} from "@/features/projects/devsecops/gateFilter";
 import { OverviewMaturityBand } from "@/features/projects/devsecops/MaturityBand";
 import { projectErrorMessageKey } from "@/features/projects/lib/projectErrorMessage";
 import { releaseLabel } from "@/features/projects/lib/releaseLabel";
@@ -389,6 +393,8 @@ export function ProjectDetailPage() {
         if (target !== "devsecops") {
           // The sub view of the DevSecOps tab.
           merged.delete("view");
+          merged.delete(GATE_CHECK_PARAM);
+          merged.delete(GATE_SEVERITY_PARAM);
         }
         if (target === "overview") {
           merged.delete("tab");
@@ -720,6 +726,9 @@ export function ProjectDetailPage() {
                 role={overview.data?.current_user_role}
                 defaultBranch={project?.default_branch ?? null}
                 groupId={project?.team_id ?? null}
+                // Not known (loading, or the read failed) reads as closed: the button
+                // appears once the project is known to be live.
+                archived={project === null || project.archived_at != null}
                 verdictCutover={project?.verdict_cutover ?? null}
               />
             </TabsContent>

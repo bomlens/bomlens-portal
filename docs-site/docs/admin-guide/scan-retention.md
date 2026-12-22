@@ -16,7 +16,7 @@ CI and webhook automation trigger a scan on every push, pull request, and merge 
 
 ## The retention model
 
-Every scan carries a **retention target** derived from its project and the **normalized ref** of the branch or PR it ran against. When a newer successful scan lands on the same target, the previous one is **superseded**.
+Every scan carries a **retention target** derived from its project and the **normalized ref** of the branch or PR it ran against. When a newer successful scan lands on the same target, the previous one is **superseded**. One exception: a [commit-pinned scan](../reference/commit-pinned-scans.md#current-result) of an older commit of the ref supersedes nothing, because it did not scan the ref's current code. Such a scan is never superseded either, so the keep-last and max-age sweep removes it like a ref-less scan.
 
 ```
 target = (project_id, normalized_ref)
@@ -170,6 +170,7 @@ Check, in order:
 - It carries a `metadata.release` label — release scans are permanent. Inspect the scan's metadata in the UI or API.
 - It is within the `SCAN_RETENTION_KEEP_LAST` floor — a ref-less or failed scan among the newest N per project is protected regardless of age.
 - The grace window has not elapsed — a superseded scan survives `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` before the sweep takes it.
+- A stored gate verdict stands on it. The head verdict of a commit keeps its scan for `GATE_VERDICT_REPOST_WINDOW_DAYS` (default 30) after the verdict was made; see [Data retention → Gate verdicts](./data-retention.md#gate-verdicts).
 
 ### Disk is filling faster than the sweep reclaims
 

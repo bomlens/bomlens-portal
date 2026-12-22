@@ -27,7 +27,10 @@
     "malicious_detected": "Malicious package",
     "account_security": "Account security",
     "security_check": "Security check",
-    "change_request_decided": "Change request"
+    "change_request_decided": "Change request",
+    "commit_status_forged": "Commit status overwritten",
+    "exception_requested": "Exception waiting",
+    "exception_decided": "Exception decided"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -148,15 +151,31 @@
     },
     "change_request_applied": {
       "title": "Change request applied",
-      "body": "Your {{target_kind}} change request was approved and applied."
+      "body": "Your {{target}} change request was approved and applied."
     },
     "change_request_rejected": {
       "title": "Change request rejected",
-      "body": "Your {{target_kind}} change request was rejected. The policy did not change."
+      "body": "Your {{target}} change request was rejected. {{unchanged}}"
     },
     "change_request_expired": {
       "title": "Change request expired",
-      "body": "Your {{target_kind}} change request was not decided in time and expired. The policy did not change."
+      "body": "Your {{target}} change request was not decided in time and expired. {{unchanged}}"
+    },
+    "commit_status_forged": {
+      "title": "Commit status overwritten in {{project_name}}",
+      "body": "{{author}} wrote {{state}} under {{status_name}} on commit {{commit}}. The portal posted its own status again."
+    },
+    "exception_requested": {
+      "title": "Exception waiting for your decision in {{place}}",
+      "body": "An exception for {{target}} was requested. Decide it in Approvals; until then nothing changes."
+    },
+    "exception_approved": {
+      "title": "Exception approved in {{place}}",
+      "body": "Your exception for {{target}} was approved. The gate verdicts it reaches are evaluated again; other blocking reasons still count."
+    },
+    "exception_rejected": {
+      "title": "Exception rejected in {{place}}",
+      "body": "Your exception for {{target}} was rejected. Nothing changed."
     }
   },
   "prefs": {
@@ -190,5 +209,35 @@
     "mark_all_failed": "Could not mark all as read.",
     "prefs_load_failed": "Could not load notification preferences.",
     "prefs_save_failed": "Could not save notification preferences."
+  },
+  "change_target": {
+    "check_policy": {
+      "name": "gate policy",
+      "unchanged": "The policy did not change."
+    },
+    "gate_policy": {
+      "name": "build gate",
+      "unchanged": "The policy did not change."
+    },
+    "not_applicable": {
+      "name": "not applicable",
+      "unchanged": "The declaration did not change."
+    },
+    "baseline_key": {
+      "name": "baseline key",
+      "unchanged": "The baseline key did not change."
+    },
+    "org_setting": {
+      "name": "organization setting",
+      "unchanged": "The setting did not change."
+    },
+    "service_attribute": {
+      "name": "service exposure or environment",
+      "unchanged": "The service did not change."
+    },
+    "service_link": {
+      "name": "service project link",
+      "unchanged": "The link did not change."
+    }
   }
 }

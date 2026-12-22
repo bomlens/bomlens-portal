@@ -38,7 +38,9 @@ from api.v1 import (
     components_router,
     dashboard_router,
     external_packages_router,
+    gate_observations_router,
     gate_policies_router,
+    gate_verdicts_router,
     github_app_router,
     groups_router,
     health_router,
@@ -72,8 +74,10 @@ from api.v1 import (
     vulnerabilities_router,
     webhooks_github_router,
     webhooks_gitlab_router,
+    webhooks_pending_router,
     ws_router,
 )
+from api.v1.deployments import router as deployments_router
 from api.v1.finding_exceptions import group_router as finding_exceptions_group_router
 from api.v1.finding_exceptions import project_router as finding_exceptions_project_router
 from api.v1.project_evidence import router as project_evidence_router
@@ -81,6 +85,7 @@ from api.v1.security_check_projects import router as security_check_projects_rou
 from api.v1.security_checks import router as security_checks_router
 from api.v1.security_findings import router as security_findings_router
 from api.v1.services import router as services_router
+from api.v1.status_publisher import router as status_publisher_router
 from core.audit import install_audit_listeners
 from core.config import (
     api_key_hmac_secret,
@@ -88,6 +93,7 @@ from core.config import (
     cors_allowed_origins,
     demo_allow_sandbox_scans,
     demo_read_only,
+    gate_verdicts_enabled,
     log_level,
     secret_key,
     validate_cors_origins,
@@ -106,6 +112,11 @@ from core.middleware import (
 )
 from core.openapi import install_openapi
 from core.ratelimit import limiter, rate_limit_exceeded_handler
+
+# Stage 4 (4-13): installs the session listener that asks for gate verdicts to
+# be re-evaluated when a request commits a policy, an exception or another row
+# the gates read. The worker and beat get it through tasks.celery_app.
+from services import gate_verdict_triggers as _gate_verdict_triggers  # noqa: F401
 
 
 @asynccontextmanager
@@ -132,6 +143,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # serving the sandbox with production defaults. No-op when the carve-out is
     # off (production, plain read-only demo). Raises RuntimeError on violation.
     validate_demo_sandbox_limits()
+
+    # The gate verdict switch is read per request; reading it once here puts
+    # its configuration error (on before the 4-13 repost task) in the boot log.
+    gate_verdicts_enabled()
 
     engine = build_engine()
     app.state.engine = engine
@@ -293,6 +308,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as _rotation_exc:  # noqa: BLE001 - must never fail the boot
         log.warning("key_rotation.census_failed", error=str(_rotation_exc)[:200])
 
+    # Unit 4-24: the deprecation notice for GITHUB_TOKEN and GITLAB_TOKEN,
+    # only while GATE_FIELD_REFLECTS_EXCEPTIONS is on and a stored connection
+    # exists for that host. Never fatal, like the censuses above.
+    try:
+        from services.deployment_token_notice import warn_deployment_default_tokens
+
+        async with session_factory() as _token_session:
+            await warn_deployment_default_tokens(_token_session)
+    except Exception as _token_exc:  # noqa: BLE001 - must never fail the boot
+        log.warning("vcs.deployment_default_token_check_failed", error=str(_token_exc)[:200])
+
     try:
         yield
     finally:
@@ -408,6 +434,7 @@ app.include_router(client_errors_router)
 app.include_router(oauth_router)
 app.include_router(admin_router)
 app.include_router(projects_router)
+app.include_router(status_publisher_router)
 # Group-hierarchy Phase 4 PR 4-A: the first non-admin read surface over
 # groups (list / detail / members). Existence-hide + accessible-set
 # filtering live in services.group_directory_service, not here.
@@ -462,6 +489,9 @@ app.include_router(change_requests_router)
 # Stage 4 (unit 4-05a): per-gate check policies. The routes match only while
 # CHECK_POLICIES_WRITE_ENABLED is on.
 app.include_router(check_policies_router)
+# Stage 4 (unit 4-15): observation period counts, only while
+# GATE_CHECKS_ENABLED is on.
+app.include_router(gate_observations_router)
 app.include_router(user_anonymisation_router)
 app.include_router(obligations_router)
 # W9-#58: Compliance unified grid (licenses × obligations in one view). The
@@ -485,6 +515,7 @@ app.include_router(security_findings_router)
 # Services (stage 3, unit 3-05). Off with SERVICES_ENABLED (the default),
 # when every route answers 404 like a path that is not there.
 app.include_router(services_router)
+app.include_router(deployments_router)
 # Their exceptions (unit 2a-11), off with the same flag.
 app.include_router(finding_exceptions_project_router)
 app.include_router(finding_exceptions_group_router)
@@ -516,9 +547,13 @@ app.include_router(api_keys_router)
 app.include_router(github_app_router)
 app.include_router(webhooks_github_router)
 app.include_router(webhooks_gitlab_router)
+# Stage 4 (4-14): Pipeline Hook and app pull_request receivers that leave a
+# pending commit status; absent while COMMIT_STATUS_PENDING_ENABLED is off.
+app.include_router(webhooks_pending_router)
 # Phase 5 PR #17: build-gate result + SCA PR-comment endpoints. Both routes
 # accept JWT or API-key bearer tokens so CI runners can call them.
 app.include_router(policy_gate_router)
+app.include_router(gate_verdicts_router)
 # Chore A2: in-app notification center + per-user notification preferences.
 # /v1/notifications and /v1/users/me/notification-prefs.
 app.include_router(notifications_router)

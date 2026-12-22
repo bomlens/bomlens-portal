@@ -85,6 +85,14 @@ DEFAULT_TRIGGER = "other"
 REPORTED_OUTCOME_VALUES: tuple[str, ...] = ("passed", "failed", "unknown")
 DEFAULT_REPORTED_OUTCOME = "unknown"
 
+#: CI-reported deployment environment (contract 1, optional ``environment``
+#: field, unit 3-09). The values a person can declare on a service
+#: (``models.security_finding_vocab.SERVICE_ENVIRONMENT_VALUES``) without
+#: ``unknown``: not sending the field says that. A suggestion only; the
+#: priority model never reads it (D3-8). Written out so the published contract
+#: and migration 0128 show the values; a contract test holds the three equal.
+REPORTED_ENVIRONMENT_VALUES: tuple[str, ...] = ("production", "non_production")
+
 #: What the run's rule list means (spec 6.9).
 RULES_LISTING_VALUES: tuple[str, ...] = ("full", "fired_only", "absent", "not_applicable")
 
@@ -192,6 +200,11 @@ CHECK_POLICY_ENFORCEMENT_MODE_VALUES: tuple[str, ...] = ("observe", "warn", "blo
 #: What a gate reports when the run it needs is missing (D4-4). There is no
 #: value that passes.
 CHECK_POLICY_MISSING_RUN_MODE_VALUES: tuple[str, ...] = ("pending", "failed")
+#: The stored finding priority (stage 3, unit 3-06) at or above which a finding
+#: counts against a gate (unit 4-23, migration 0139). The values are the
+#: priority tiers, loosest first: ``urgent`` blocks the fewest findings and
+#: ``low`` the most. NULL (no priority threshold) is looser than all of them.
+CHECK_POLICY_BLOCK_PRIORITY_VALUES: tuple[str, ...] = ("urgent", "high", "medium", "low")
 
 
 def sql_in_list(values: tuple[str, ...]) -> str:
@@ -225,6 +238,7 @@ __all__ = [
     "BASELINE_SOURCE_ORIGIN_VALUES",
     "BASELINE_SOURCE_VALUES",
     "BASELINE_STATE_VALUES",
+    "CHECK_POLICY_BLOCK_PRIORITY_VALUES",
     "CHECK_POLICY_BLOCK_SEVERITY_VALUES",
     "CHECK_POLICY_ENFORCEMENT_MODE_VALUES",
     "CHECK_POLICY_MISSING_RUN_MODE_VALUES",
@@ -239,6 +253,7 @@ __all__ = [
     "PROCESSING_FAILURE_DOCUMENT_CODES",
     "PROCESSING_FAILURE_SERVER_CODES",
     "PROCESSING_STATUS_VALUES",
+    "REPORTED_ENVIRONMENT_VALUES",
     "REPORTED_OUTCOME_VALUES",
     "RESULT_KIND_VALUES",
     "RULES_LISTING_VALUES",

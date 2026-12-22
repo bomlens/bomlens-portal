@@ -29,7 +29,7 @@ out next to their colour. The source says who reported the finding: **Upload**
 for a SARIF upload, **Portal scan** for the portal's own SCA and container
 scans, or both.
 
-<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-source kind=ui harness=devsecopsFindingsSource(portal-api) tier=nightly -->
 The filters above the list narrow it by check, status and severity, and the sort
 control orders it by severity, last seen or first seen. Source, assignee (anyone,
 you, or nobody) and exception (covered by one or not) are under **Add filter**. A
@@ -49,7 +49,9 @@ Findings that only pull request runs, or other runs that are not baseline
 runs, reported are in their own section below the list. Open it to see them.
 They have no status and there is nothing to resolve: they leave the section
 when a baseline run reports them after the pull request is merged, or when
-retention removes their runs.
+retention removes their runs. An exception can still be requested for one from
+its drawer ([Ask for an exception](#exceptions-request)), so a pull request
+that a finding blocks does not have to wait for the merge.
 
 ### Folded SCA and container uploads {#secondary}
 
@@ -364,12 +366,13 @@ conditions, and a change of priority does not change a gate result.
 The priority answers "what should be fixed first". Each finding gets one of
 four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
 that say which inputs moved it. The model is versioned; this page describes
-model `p1`. How priority relates to services and risk model v2 is in
+model `p1`, and model `p2`, which adds one rule for
+[reported deployments](#priority-deployments). How priority relates to services and risk model v2 is in
 [What to fix first](./prioritisation.md).
 
 ### Priority on the screens {#priority-screens}
 
-<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-web) tier=nightly -->
+<!-- docs-uat: id=devsecops-findings-priority kind=ui harness=devsecopsFindingsPriority(portal-api) tier=nightly -->
 Priority is shown only where `PRIORITY_STORAGE_ENABLED` is on. With it off, the
 findings list and the Vulnerabilities tab have no priority column, filter or sort.
 
@@ -421,6 +424,7 @@ A severity nobody could normalise is not treated as the lowest one.
 | `exposure_unknown` | No service declares the exposure | `+1`, group `context` |
 | `production` | The service is declared production | `+1`, group `context` |
 | `environment_unknown` | No service declares the environment | `+1`, group `context` |
+| `deployed_production` | Model `p2` only: a current deployment record reports the scan with this finding as running in production | `+1`, group `deployment` |
 | `unreachable` | Reachability analysis proved there is no call path | `-1` |
 | `severity_unknown` | The severity is `unknown` | None, the base tier already places it |
 | `kev_unknown` | An SCA or container finding whose KEV status is not known | None |
@@ -449,6 +453,30 @@ service declares, when the findings are read, and only for the services you
 can see. The [Security findings API](../reference/security-findings-api.md#priority)
 returns both.
 
+### Reported deployments, model p2 {#priority-deployments}
+
+With `DEPLOYMENT_RECORDS_ENABLED` and `SERVICES_ENABLED` both on,
+priorities are computed with model `p2`; otherwise they stay on model `p1`, and `p1` is what this page
+describes everywhere else. Model `p2` is `p1` plus one rule. A person or CI
+[reports which scan or release of a project a service runs](../reference/deployment-records-api.md).
+A finding that a scan of a current production record saw gets
+`deployed_production` and one tier up, in its own group, so among findings
+whose other inputs are the same the ones running in production come first.
+
+A deployment record is a reported value: the portal does not check that the
+scan is what runs. It only raises. A newer record that names another scan
+takes the raise away from findings that are not in that scan, and puts them
+back where model `p1` would put them, never lower. Only records of a
+service the project is still linked to count, by the rule every read uses.
+An unlink, applied directly or through a change request, and an owner move
+that removes links already outside the tree recompute the project at once,
+and the raise goes with the link. A link that a group move leaves outside
+the tree stops counting at the project's next recompute or the daily
+backfill. Turning the setting on or
+off changes the model; each stored value moves to the other model at its
+next recompute or the daily backfill, and until then its service tiers are
+not shown.
+
 ### Order inside a tier {#priority-order}
 
 Inside one tier, KEV findings come first. Then severity, in the order of the
@@ -470,7 +498,10 @@ when an input changes:
 - the check's baseline source changes;
 - the daily EPSS or KEV refresh changes a score or a listing;
 - reachability analysis finishes;
-- a scan is deleted, by hand or by scan retention, so the inputs it gave are gone.
+- a scan is deleted, by hand or by scan retention, so the inputs it gave are gone;
+- with deployment records on, a production deployment is reported, a scan of a
+  deployed release finishes, a service is linked or unlinked, or a group move
+  changes which production deployments count.
 
 A daily pass at 03:35 UTC computes every finding of every project that is not
 archived, which covers the first values after the setting is turned on and

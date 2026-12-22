@@ -134,11 +134,15 @@ sidebar_position: 8
 | `approval_pending` | 컴포넌트가 승인을 요구할 때 발송. 현재 릴리스에서는 조직의 **모든 super-admin**에게 전달됩니다(팀별 승인자 라우팅 없음). 지정 승인자(designated approver) 모델은 로드맵 항목입니다. |
 | `approval_state_changed` | 본인이 제출한 승인 요청의 상태가 바뀔 때(승인 / 거부 / 검토 전환) — 요청자에게 처리 결과를 알립니다. |
 | `policy_gate_failed` | CI 빌드 게이트가 실패(Critical CVE 또는 금지 라이선스가 빌드를 차단). |
-| `vuln_sla_breach` | 프로젝트 최신 성공 스캔의 미해결 결과가 직전 일일 sweep(02:45 UTC) 이후 조치 SLA 기한을 넘김. 놓친 실행은 다음 실행이 최대 7일 전까지 채웁니다. 알림은 프로젝트당 1건이며, 해당 프로젝트 Vulnerabilities 탭을 기한 초과로 미리 필터한 링크를 담습니다. 소유 팀의 활성 멤버 모두에게 전달됩니다. 아카이브된 프로젝트는 건너뜁니다. [조치 SLA와 경과시간 추적](./vulnerabilities.md#sla) 참고. |
+| `vuln_sla_breach` | 프로젝트 최신 성공 스캔의 미해결 결과가 직전 일일 sweep(02:45 UTC) 이후 조치 SLA 기한을 넘김. 놓친 실행은 다음 실행이 최대 7일 전까지 채웁니다. 알림은 프로젝트당 1건이며, 해당 프로젝트 취약점 탭을 기한 초과로 미리 필터한 링크를 담습니다. 소유 팀의 활성 멤버 모두에게 전달됩니다. 아카이브된 프로젝트는 건너뜁니다. [조치 SLA와 경과시간 추적](./vulnerabilities.md#sla) 참고. |
 | `malicious_detected` | 프로젝트 최신 성공 스캔에 이미 들어 있던 컴포넌트가 새로 나온 악성 패키지 권고에서 지목됨(주간 재확인, 일요일 02:40 UTC). 아무도 지난 릴리스를 다시 스캔하지 않으므로 스캔으로는 나오지 않는 결과입니다. 소유 팀의 모든 멤버에게 전달합니다. 버전 올리기로 끝낼 일이 아니라 사고로 다루십시오 — 배포된 산출물 자체가 공격이므로 해당 패키지를 제거하고 빌드가 접근할 수 있었던 자격 증명을 모두 교체해야 합니다. [악성 패키지](./components-and-licenses.md#known-malicious-packages) 참고. |
 | `security_check` | 보안 검사 업로드와 그 결과에 사람의 판단이 필요할 때 보냅니다. 근거 업로드 키가 곧 만료되거나 유효하지 않게 되었을 때, 해결이 보류되었을 때, 예외가 끝났을 때, 결과가 조치 기한을 넘겼을 때, 검사의 기준 출처가 바뀌었을 때입니다. 메시지별 내용과 받는 사람은 [보안 검사 알림](#security-check-notifications)에 있습니다. |
+| `exception_requested` | 누군가 [탐지 결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
+| `exception_decided` | 내가 요청한 탐지 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
 
-채널 선택은 전역입니다. **Preferences** 탭이 모든 트리거의 전달 채널을 결정합니다. 예외가 셋 있습니다. `vuln_sla_breach`, `malicious_detected`, `security_check`는 **인앱 채널로만** 전달되며(인앱 알림 설정은 그대로 존중), 이메일·Slack·Teams로는 나가지 않습니다.
+채널 선택은 전역입니다. **Preferences** 탭이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며(인앱 알림 설정은 그대로 존중), 이메일·Slack·Teams로는 나가지 않습니다.
+
+예외 관련 두 트리거는 `SECURITY_FINDING_STATES_ENABLED`와 `GATE_VERDICTS_ENABLED`가 모두 켜져 있을 때만 보냅니다. 게이트 판정이 꺼져 있으면 결정을 기다리는 병합이 없으므로, 승인자는 **승인** 화면을 직접 엽니다.
 
 ### 보안 검사 알림 {#security-check-notifications}
 

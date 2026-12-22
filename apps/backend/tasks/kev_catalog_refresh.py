@@ -100,6 +100,7 @@ from models.sync_state import (
     unexpected_reason,
 )
 from services.finding_priority_store import request_recompute
+from services.priority_debt import vulnerabilities_changed
 from services.vulnerability_ref_resolution import CVE_ID_PATTERN, resolve_vulnerability_ref
 from tasks.celery_app import celery_app
 
@@ -225,6 +226,7 @@ def _store_kev_list(
                     == any_(bindparam("removed", removed, type_=ARRAY(String())))
                 )
             )
+        vulnerabilities_changed(session, (entries.keys() - existing) | set(removed))
         session.commit()
     stored = len(existing | entries.keys()) - len(removed)
     return stored, len(entries.keys() - existing), len(removed)
@@ -461,10 +463,15 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
                 .all()
             )
             summary["matched"] = len(listed_rows)
+            # Unit 4-23: the pairs naming a CVE whose flag moved owe a
+            # priority computation from this commit on.
+            moved: set[str] = set()
             for row in listed_rows:
                 entry = catalog.get(row.external_id.upper())
                 if entry is None:  # pragma: no cover — IN clause guarantees hit
                     continue
+                if row.kev is not True:
+                    moved.add(row.external_id)
                 if _apply_listing(row, entry):
                     summary["listed"] += 1
 
@@ -485,9 +492,12 @@ def refresh_kev_catalog(self: Any) -> dict[str, Any]:
             for row in flagged_rows:
                 if row.external_id.upper() in catalog:
                     continue
+                moved.add(row.external_id)
                 if _apply_delisting(row):
                     summary["delisted"] += 1
 
+            session.flush()
+            vulnerabilities_changed(session, moved)
             session.commit()
 
         # Full list (unit 3-03), in its own transaction after the catalogue

@@ -210,6 +210,17 @@ def _problem_for_scan_error(request: Request, exc: ScanError) -> Response:
                 scan_already_in_progress=True,
                 active_scan_id=str(exc.active_scan_id),
             )
+        if exc.commit_differs:
+            # Unit 4-06: busy with another commit. No id to attach to; the
+            # caller waits and triggers again.
+            return problem_response(
+                status_code=exc.status_code,
+                title=exc.title,
+                detail=str(exc) or exc.title,
+                instance=request.url.path,
+                scan_already_in_progress=True,
+                active_scan_commit_differs=True,
+            )
         return problem_response(
             status_code=exc.status_code,
             title=exc.title,
@@ -770,7 +781,8 @@ async def list_project_components_endpoint(
         default=None,
         description=(
             "W2 #31 — commercial-SCA-style 'Usage' facet. Repeatable; accepted values: "
-            "``required``, ``optional``, ``unspecified`` (the NULL-scope "
+            "``required``, ``optional``, ``excluded`` (only with "
+            "``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope "
             "bucket — common for SBOMs that don't encode scope). Unknown "
             "values are dropped, so a query that filters only by unknown "
             "values returns an empty page (not a 422). Omit to include all."

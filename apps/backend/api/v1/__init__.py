@@ -19,7 +19,9 @@ from .component_intake import router as component_intake_router
 from .components import router as components_router
 from .dashboard import router as dashboard_router
 from .external_packages import router as external_packages_router
+from .gate_observations import router as gate_observations_router
 from .gate_policies import router as gate_policies_router
+from .gate_verdicts import router as gate_verdicts_router
 from .github_app import router as github_app_router
 from .groups import router as groups_router
 from .health import router as health_router
@@ -53,6 +55,7 @@ from .vex import router as vex_router
 from .vulnerabilities import router as vulnerabilities_router
 from .webhooks import github_router as webhooks_github_router
 from .webhooks import gitlab_router as webhooks_gitlab_router
+from .webhooks import pending_router as webhooks_pending_router
 from .ws import router as ws_router
 
 __all__ = [
@@ -70,6 +73,7 @@ __all__ = [
     "components_router",
     "dashboard_router",
     "external_packages_router",
+    "gate_observations_router",
     "github_app_router",
     "groups_router",
     "health_router",
@@ -86,6 +90,7 @@ __all__ = [
     "notifications_router",
     "oauth_router",
     "obligations_router",
+    "gate_verdicts_router",
     "policy_gate_router",
     "projects_router",
     "remediation_router",
@@ -104,5 +109,6 @@ __all__ = [
     "vulnerabilities_router",
     "webhooks_github_router",
     "webhooks_gitlab_router",
+    "webhooks_pending_router",
     "ws_router",
 ]

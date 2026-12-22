@@ -81,6 +81,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy.orm.attributes import set_committed_value
 
+from core.config import priority_storage_enabled
 from integrations.sarif.fingerprint import (
     BASIS_PACKAGE,
     PACKAGE_FINGERPRINT_VERSION,
@@ -100,6 +101,7 @@ from models import (
     VulnerabilityFinding,
 )
 from models.security_finding_vocab import OBSERVED_BY_PORTAL, OBSERVED_BY_SARIF
+from services.priority_debt import inputs_changed
 from services.purl_build import purl_without_qualifiers
 from services.security_check_baseline_source import portal_judged_condition
 from services.security_check_ingest_service import (
@@ -628,6 +630,7 @@ def link_scan_findings(
     defer_on_busy: bool = True,
     lock_timeout_seconds: int | None = None,
     observed_at: datetime | None = None,
+    priorities: bool = True,
 ) -> LinkResult:
     """Create the identity rows of a scan's snapshot rows and link them.
 
@@ -641,6 +644,9 @@ def link_scan_findings(
     the scan (the backfill of unit 2b-03): a new identity row is first seen
     then, and a row that a newer scan already saw keeps that scan as its
     last portal observation. A save leaves it out: now.
+
+    ``priorities=False`` for a caller that writes finding rows after the link:
+    it calls :func:`store_priorities` itself once it is done with them.
     """
     if lock is None:
         lock = acquire_pair_lock(
@@ -679,12 +685,8 @@ def link_scan_findings(
         result=result,
         observed_at=observed_at,
     )
-    # Stage 3-06: the portal's observation moved the pair's priority inputs
-    # (severity, the last scan's reachability and fixed version). Under the
-    # lock this save holds, in its transaction.
-    from services.finding_priority_store import recompute_in_transaction
-
-    recompute_in_transaction(session, project_id, check_type, cause="portal_scan")
+    if priorities:
+        store_priorities(session, project_id, check_type)
     log.info(
         "sca_identity_link.linked",
         scan_id=str(scan_uuid),
@@ -699,6 +701,19 @@ def link_scan_findings(
         },
     )
     return result
+
+
+def store_priorities(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+    """Stage 3-06: the portal's observation moved the pair's priority inputs
+    (severity, the last scan's reachability and fixed version). Under the lock
+    the save holds, in its transaction, and after its last write to a finding
+    row: this may lock the pair's state row (``services.priority_debt``)."""
+    from services.finding_priority_store import recompute_in_transaction
+
+    if priority_storage_enabled():
+        recompute_in_transaction(session, project_id, check_type, cause="portal_scan")
+    else:
+        inputs_changed(session, [(project_id, check_type)])
 
 
 def scan_link_state(session: Session, scan_uuid: uuid.UUID) -> tuple[int, int]:
@@ -728,4 +743,5 @@ __all__ = [
     "portal_identity",
     "reported_purl",
     "scan_link_state",
+    "store_priorities",
 ]

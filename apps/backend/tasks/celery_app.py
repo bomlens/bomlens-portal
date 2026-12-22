@@ -29,6 +29,9 @@ from celery.schedules import crontab
 from celery.schedules import schedule as _schedule
 
 from core.config import (
+    COMMIT_STATUS_GUARD_TASK,
+    COMMIT_STATUS_PENDING_TASK,
+    GATE_VERDICT_REPOST_TASK,
     backup_task_soft_time_limit_seconds,
     backup_task_time_limit_seconds,
     bomlens_engine_in_use,
@@ -47,6 +50,10 @@ from core.config import (
     trivy_db_refresh_task_time_limit_seconds,
 )
 from core.logging import configure_logging
+
+# Stage 4 (4-13): importing it also installs the session listener that asks for
+# gate verdicts to be re-evaluated, in every worker and beat process.
+from services.gate_verdict_triggers import REEVALUATE_TASK
 
 # Importing for the side effect: the module connects the three Celery signals
 # that carry ``request_id`` from the dispatching request into the worker and
@@ -181,6 +188,21 @@ _TASK_INCLUDES = [
     "tasks.auth_token_retention",
     "tasks.operational_retention",
     "tasks.audit_log_retention",
+    # Stage 4 (4-10): removes non-head gate verdict rows older than the audit
+    # log retention. Head rows and the evidence they pin are kept.
+    "tasks.gate_verdict_retention",
+    # Stage 4 (4-13): posts again the newest gate verdicts whose post is not
+    # known or failed, re-evaluates the oldest results (beat), and the
+    # re-evaluation a trigger sends. No-ops while GATE_VERDICTS_ENABLED is off.
+    "tasks.gate_verdict_repost",
+    # Stage 4 (4-14): posts the pending a pipeline or pull request event owes,
+    # and the beat that retries owed pendings and reads who wrote the statuses
+    # under the portal's names. No-ops while both 4-14 switches are off.
+    "tasks.commit_status_guard",
+    # Stage 3 (3-14): removes replaced deployment records older than the
+    # audit log retention. The current record of each service, project and
+    # environment is kept.
+    "tasks.deployment_record_retention",
     # S7 (concurrency-scaling-plan-2026-08-22.md §3.2/§4) - bounded, backed-
     # off retry for a webhook-triggered scan turned away by the team
     # concurrency cap or the disk guard, dispatched by
@@ -188,6 +210,10 @@ _TASK_INCLUDES = [
     # happens. Not a beat entry - each delivery schedules its own chain of
     # attempts via apply_async(countdown=...).
     "tasks.webhook_capacity_retry",
+    # Stage 4 (4-06): the follow-up scan for a newer pinned commit that a
+    # delivery left while another scan held its ref. Dispatched by
+    # services.scan_followup_service, not a beat entry.
+    "tasks.scan_followup",
     # #383 - global sweep for user_anonymisation_requests rows whose
     # approval window closed without anyone touching that subject again (the
     # service's lazy expiry only fires from open_request/approve, both
@@ -284,6 +310,7 @@ _SECURITY_CHECK_TASK_NAMES = (
     "trustedoss.sca_identity_backfill",
     "trustedoss.finding_priority_recompute",
     "trustedoss.finding_priority_backfill",
+    "trustedoss.finding_priority_catch_up",
     "trustedoss.backup.run",
     "trustedoss.backup.restore",
 )
@@ -360,6 +387,9 @@ class _FallbackTaskTimeLimit:
 # ceiling (TRIVY_DB_REFRESH_TIMEOUT_SECONDS, up to 3600s) can already exceed
 # the fallback's soft limit, which would let Celery kill it before its own
 # graceful WARN-and-keep-the-prior-DB timeout gets a chance to fire.
+#: Time limits of the two gate verdict tasks (unit 4-13), in seconds.
+GATE_VERDICT_TASK_TIME_LIMITS = {"time_limit": 270, "soft_time_limit": 240}
+
 _TASK_ANNOTATIONS = [
     {
         "trustedoss.scan_source": {
@@ -402,6 +432,13 @@ _TASK_ANNOTATIONS = [
             "time_limit": trivy_db_refresh_task_time_limit_seconds(),
             "soft_time_limit": trivy_db_refresh_task_soft_time_limit_seconds(),
         },
+        # Stage 4 (4-13): a run stops starting heads after 120 seconds and one
+        # head takes at most about 16 (lock wait and post), so a hung run is
+        # ended long before the next five-minute tick queues behind it.
+        GATE_VERDICT_REPOST_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        REEVALUATE_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        COMMIT_STATUS_GUARD_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
+        COMMIT_STATUS_PENDING_TASK: GATE_VERDICT_TASK_TIME_LIMITS,
     },
     _FallbackTaskTimeLimit(),
 ]
@@ -425,6 +462,10 @@ EOL_BEAT_ENTRY_NAME = "eol-catalog-refresh-weekly"
 # Same live-crontab derivation for the malicious panel's ``next_refresh_at``.
 MALICIOUS_BEAT_ENTRY_NAME = "malicious-catalog-refresh-weekly"
 
+# Stage 4 (4-13): the gate verdict repost beat entry.
+GATE_VERDICT_REPOST_BEAT_ENTRY_NAME = "gate-verdict-repost-five-minutely"
+COMMIT_STATUS_GUARD_BEAT_ENTRY_NAME = "commit-status-guard-five-minutely"
+
 
 def _build_beat_schedule() -> dict[str, dict[str, object]]:
     """
@@ -446,6 +487,7 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.sca_identity_backfill``        : every 15 minutes
       - ``trustedoss.sca_verdict_consistency``      : daily at 03:25 UTC
       - ``trustedoss.finding_priority_backfill``    : daily at 03:35 UTC
+      - ``trustedoss.finding_priority_catch_up``    : every 5 minutes
       - ``trustedoss.security_finding_exception_expiry`` : daily at 02:55 UTC
       - ``trustedoss.security_finding_sla_refresh`` : hourly at :05
       - ``trustedoss.security_finding_sla_sweep``  : daily at 03:05 UTC
@@ -462,6 +504,10 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.auth_token_retention``         : daily at 03:15 UTC
       - ``trustedoss.operational_retention``        : daily at 03:30 UTC
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
+      - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
+      - ``trustedoss.deployment_record_retention``  : daily at 04:25 UTC
+      - ``trustedoss.gate_verdict_repost``          : every 5 minutes
+      - ``trustedoss.commit_status_guard``          : every 5 minutes
 
     chore PR #4 wires a `celery-beat` sidecar in
     ``docker-compose.dev.yml`` so these schedules actually fire.
@@ -629,6 +675,15 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.finding_priority_backfill",
             "schedule": crontab(hour=3, minute=35),
             "options": {"expires": 24 * 3600},
+        },
+        # Stage 4-23: the pairs whose priorities are still behind an input, so
+        # a gate with a priority threshold does not wait for the daily pass
+        # when a request was lost or failed. Returns at once while
+        # BLOCK_PRIORITY_ENABLED or PRIORITY_STORAGE_ENABLED is off.
+        "finding-priority-catch-up-five-minutely": {
+            "task": "trustedoss.finding_priority_catch_up",
+            "schedule": _schedule(timedelta(minutes=5)),
+            "options": {"expires": 5 * 60},
         },
         # security_check (stage 2a, 2a-12): fill and refresh the findings'
         # deadlines, for what no write announces (a window changed in the
@@ -823,6 +878,36 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "anonymisation-expiry-sweep-daily": {
             "task": "trustedoss.anonymisation_expiry_sweep",
             "schedule": crontab(minute=0, hour=4),
+        },
+        # Stage 4 (4-10) - old non-head gate verdict rows, on the audit log
+        # retention (D4-13). 04:20 UTC: the hour of the anonymisation sweep,
+        # on a minute lane nothing else uses.
+        "gate-verdict-retention-daily": {
+            "task": "trustedoss.gate_verdict_retention",
+            "schedule": crontab(minute=20, hour=4),
+        },
+        # Stage 3 (3-14) - replaced deployment records, on the audit log
+        # retention like the gate verdicts. 04:25 UTC: the same hour, on a
+        # minute lane nothing else uses.
+        "deployment-record-retention-daily": {
+            "task": "trustedoss.deployment_record_retention",
+            "schedule": crontab(minute=25, hour=4),
+        },
+        # Stage 4 (4-13) - gate verdict reposts and the re-evaluation safety
+        # net. Five minutes is the settle window of a post whose outcome is
+        # not known, so such a post is tried again about when it may be.
+        # ``GATE_VERDICTS_ENABLED`` is treated as off without this entry
+        # (core.config.gate_verdicts_enabled).
+        GATE_VERDICT_REPOST_BEAT_ENTRY_NAME: {
+            "task": GATE_VERDICT_REPOST_TASK,
+            "schedule": _schedule(timedelta(minutes=5)),
+        },
+        # Stage 4 (4-14) - owed pending statuses and forgery detection. Both
+        # 4-14 switches are treated as off without this entry
+        # (core.config.commit_status_pending_enabled).
+        COMMIT_STATUS_GUARD_BEAT_ENTRY_NAME: {
+            "task": COMMIT_STATUS_GUARD_TASK,
+            "schedule": _schedule(timedelta(minutes=5)),
         },
     }
 

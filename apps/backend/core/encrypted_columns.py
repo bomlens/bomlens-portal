@@ -88,6 +88,9 @@ ENCRYPTED_COLUMNS: tuple[EncryptedColumn, ...] = (
     # above (a forge/service credential, not a personal second factor), so
     # it stays on the shared key rather than a derived subkey.
     EncryptedColumn("ticket_credentials", "api_token_encrypted"),
+    # A code host token (unit 4-07): the same class as the row above, so the
+    # shared key.
+    EncryptedColumn("vcs_connections", "token_encrypted"),
 )
 
 

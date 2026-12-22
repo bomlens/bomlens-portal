@@ -38,12 +38,17 @@ Design choices
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
 import httpx
 import structlog
 
 from core.product_identity import PRODUCT_NAME, user_agent
+from integrations.vcs import VcsCredential, VcsError, VcsUnauthorized, adapter_for
+from integrations.vcs.github import github_headers
+from integrations.vcs.gitlab import gitlab_headers
+from services.gate_checks import Violation
+from services.host_text import violation_lines, words
 from services.policy_gate import GateResult
 
 _USER_AGENT = user_agent("sca-comment")
@@ -73,18 +78,6 @@ def gitlab_api_base() -> str:
 
     return (os.getenv("GITLAB_API_BASE") or "https://gitlab.com/api/v4").rstrip("/")
 
-
-def _gitlab_project_path(repo_full_name: str) -> str:
-    """URL-encode the project path for GitLab's ``:id`` path segment.
-
-    GitLab addresses a project either by numeric id or by its full path with
-    the slashes percent-encoded. The schema has already checked the shape, so
-    this only has to encode; doing it here rather than at the call sites keeps
-    the three functions below from each having their own opinion about it.
-    """
-    from urllib.parse import quote
-
-    return quote(repo_full_name, safe="")
 
 # The marker is a literal HTML comment so it never renders, and it is unique
 # enough that a search for it across other bots' comments returns no false
@@ -148,6 +141,47 @@ class RecommendedUpgrade:
 
 
 @dataclass(frozen=True)
+class CommitStatusNote:
+    """The gate verdict of the scanned commit (stage 4, unit 4-19). Its text
+    is built by the portal from gate names, counts and status codes."""
+
+    #: ``gate_verdicts.target_state``: success, failure, pending or error.
+    target_state: str
+    description: str
+    #: ``gate_verdicts.delivery_state``.
+    delivery_state: str
+    verdict_url: str | None = None
+    #: The most severe findings against the failing gates, read when the
+    #: comment is written, and how many more there are.
+    violations: tuple[Violation, ...] = ()
+    remaining: int = 0
+    exception_url: str | None = None
+    exception_check: str | None = None
+
+
+def _commit_status_lines(note: CommitStatusNote, language: str) -> list[str]:
+    """The verdict line first (words, not colour or glyphs), then the worst
+    findings and the two next actions."""
+    t = words(language)
+    word = t.get(f"status_{note.target_state}", "UNKNOWN")
+    unposted = "" if note.delivery_state == "posted" else t["unconfirmed"]
+    lines = [f"**{t['commit_status']}**: **{word}**{unposted}. {note.description}".rstrip()]
+    listed = violation_lines(note.violations, note.remaining, language, code_spans=True)
+    if listed:
+        lines.extend(["", *listed, ""])
+    if note.verdict_url:
+        lines.append(f"[{t['details']}]({note.verdict_url})")
+    if note.exception_url:
+        label = t["exception"].format(check=note.exception_check)
+        # A second line of its own, so the two links do not run together.
+        if note.verdict_url:
+            lines[-1] += "  "
+        lines.append(f"[{label}]({note.exception_url})")
+    lines.append("")
+    return lines
+
+
+@dataclass(frozen=True)
 class CommentSummary:
     """Numbers the Markdown body needs beyond the gate result.
 
@@ -163,6 +197,11 @@ class CommentSummary:
     # scan, already sorted (most urgent first) and capped by the router. Empty
     # when no actionable upgrade was found; the comment then omits the section.
     recommended_upgrades: tuple[RecommendedUpgrade, ...] = ()
+    #: Set only while gate verdicts are on and the commit has one.
+    commit_status: CommitStatusNote | None = None
+    #: ``HOST_TEXT_LANGUAGE``: ``en`` or ``ko``. The gate reason and the
+    #: finding values stay as they are.
+    language: str = "en"
 
 
 def _format_severity_line(label: str, glyph: str, count: int) -> str:
@@ -177,7 +216,7 @@ def _gate_badge(gate: str) -> str:
     return "PASS"
 
 
-def _reachable_mode_advisory(gate_result: GateResult) -> str | None:
+def _reachable_mode_advisory(gate_result: GateResult, language: str = "en") -> str | None:
     """Advisory line surfacing the reachable-only critical mode (display only).
 
     Security-reviewer fix-first (Medium #2): when the opt-in
@@ -200,6 +239,17 @@ def _reachable_mode_advisory(gate_result: GateResult) -> str | None:
     """
     if not gate_result.reachable_gate_enforced:
         return None
+    if language == "ko":
+        if gate_result.reachable_relaxation_applied:
+            return (
+                "> 도달 가능한 치명 취약점만 막는 모드입니다. 도달 가능한 치명 "
+                f"{gate_result.reachable_critical_cve_count}건이며, 도달이 확인되지 않은 "
+                "치명 취약점은 게이트에 넣지 않았습니다."
+            )
+        return (
+            "> 도달 가능한 치명 취약점만 막는 모드를 요청했지만 이 스캔에는 도달 가능성 "
+            "분석이 없어 미해결 치명 취약점을 모두 평가했습니다."
+        )
     if gate_result.reachable_relaxation_applied:
         n = gate_result.reachable_critical_cve_count
         noun = "critical" if n == 1 else "criticals"
@@ -232,7 +282,21 @@ COMPONENT_OUTCOME_ADVISORIES: dict[str, str] = {
 }
 
 
-def _component_outcome_advisory(gate_result: GateResult) -> str | None:
+_COMPONENT_OUTCOME_ADVISORIES_KO: dict[str, str] = {
+    "empty_with_manifests": (
+        "> **경고: 컴포넌트를 찾지 못했습니다.** 소스에 의존성 파일이 있는데 이 스캔은 "
+        "컴포넌트를 만들지 않았습니다. 그래서 아래 건수가 모두 0이며, 통과라고 해도 "
+        "깨끗하다는 뜻이 아닙니다. 판정을 믿기 전에 스캔 로그를 확인하세요."
+    ),
+    "empty_no_manifests": (
+        "> **참고: 컴포넌트를 찾지 못했습니다.** BomLens Portal이 읽는 의존성 파일이 "
+        "소스에 없어 아무것도 스캔하지 않았습니다. 판정을 통과로 보기 전에 이 빌드 "
+        "시스템을 지원하는지 확인하세요."
+    ),
+}
+
+
+def _component_outcome_advisory(gate_result: GateResult, language: str = "en") -> str | None:
     """The warning for a scan that found nothing, or ``None`` for an ordinary scan.
 
     Display only: whether an empty scan fails the build is the
@@ -240,7 +304,8 @@ def _component_outcome_advisory(gate_result: GateResult) -> str | None:
     made by the time this runs. ``None`` also for a scan predating the
     capture, which is unknown rather than either answer.
     """
-    return COMPONENT_OUTCOME_ADVISORIES.get(gate_result.component_outcome or "")
+    table = _COMPONENT_OUTCOME_ADVISORIES_KO if language == "ko" else COMPONENT_OUTCOME_ADVISORIES
+    return table.get(gate_result.component_outcome or "")
 
 
 def build_pr_comment_markdown(
@@ -257,48 +322,51 @@ def build_pr_comment_markdown(
     sev = summary.severity_distribution
     lic = summary.license_distribution
 
+    language = summary.language
+    t = words(language)
     lines: list[str] = []
     lines.append(COMMENT_MARKER)
-    lines.append(f"## {PRODUCT_NAME} SCA Report")
+    lines.append(f"## {PRODUCT_NAME} {t['report_title']}")
     lines.append("")
-    lines.append(f"**Gate**: **{_gate_badge(gate_result.gate)}**")
+    if summary.commit_status is not None:
+        lines.extend(_commit_status_lines(summary.commit_status, language))
+    lines.append(f"**{t['gate']}**: **{_gate_badge(gate_result.gate)}**")
     if gate_result.reason:
-        lines.append(f"**Reason**: {gate_result.reason}")
-    advisory = _reachable_mode_advisory(gate_result)
+        lines.append(f"**{t['reason']}**: {gate_result.reason}")
+    advisory = _reachable_mode_advisory(gate_result, language)
     if advisory:
         lines.append(advisory)
-    empty_advisory = _component_outcome_advisory(gate_result)
+    empty_advisory = _component_outcome_advisory(gate_result, language)
     if empty_advisory:
         lines.append("")
         lines.append(empty_advisory)
     lines.append("")
 
-    lines.append(f"**Components scanned**: {summary.components_count}")
+    lines.append(f"**{t['components']}**: {summary.components_count}")
     lines.append("")
 
-    lines.append("### Vulnerabilities")
-    lines.append(_format_severity_line("Critical", "[!]", int(sev.get("critical", 0))))
-    lines.append(_format_severity_line("High", "[H]", int(sev.get("high", 0))))
-    lines.append(_format_severity_line("Medium", "[M]", int(sev.get("medium", 0))))
-    lines.append(_format_severity_line("Low", "[L]", int(sev.get("low", 0))))
+    lines.append(f"### {t['vulnerabilities']}")
+    for level, glyph in (("critical", "[!]"), ("high", "[H]"), ("medium", "[M]"), ("low", "[L]")):
+        lines.append(_format_severity_line(t[level], glyph, int(sev.get(level, 0))))
     lines.append("")
 
-    lines.append("### Licenses")
-    lines.append(f"- Allowed: {int(lic.get('allowed', 0))}")
-    lines.append(f"- Conditional: {int(lic.get('conditional', 0))}")
-    lines.append(f"- Forbidden: {int(lic.get('forbidden', 0))}")
+    lines.append(f"### {t['licenses']}")
+    for kind in ("allowed", "conditional", "forbidden"):
+        lines.append(f"- {t[kind]}: {int(lic.get(kind, 0))}")
     lines.append("")
 
     # v2.2 2.2-a3 — recommended upgrades ("finding → action"). Only rendered
     # when the engine found at least one actionable upgrade so a clean PR
     # doesn't carry an empty section.
     if summary.recommended_upgrades:
-        lines.append("### Recommended upgrades")
+        lines.append(f"### {t['upgrades']}")
         for rec in summary.recommended_upgrades:
-            marker = " (direct)" if rec.direct else ""
+            marker = t["direct"] if rec.direct else ""
             cve_note = ""
             if rec.cve_ids:
                 cve_note = f" — fixes {', '.join(rec.cve_ids)}"
+            if rec.cve_ids and language == "ko":
+                cve_note = f" (해결: {', '.join(rec.cve_ids)})"
             # `component current → recommended` with a severity tag. All values
             # are package/version/CVE-id tokens (no untrusted free text).
             lines.append(
@@ -311,7 +379,7 @@ def build_pr_comment_markdown(
     if summary.project_url:
         # Markdown auto-links bare URLs, but an explicit anchor reads better
         # in PR review tools that don't auto-link.
-        lines.append(f"[View full report]({summary.project_url})")
+        lines.append(f"[{t['full_report']}]({summary.project_url})")
         lines.append("")
 
     return "\n".join(lines)
@@ -330,307 +398,49 @@ def _preview(body: str, *, max_chars: int = 280) -> str:
 
 
 # ---------------------------------------------------------------------------
-# GitHub API client
+# Forge clients
 # ---------------------------------------------------------------------------
+#
+# The GitHub and GitLab clients moved to ``integrations.vcs`` in unit 4-07
+# (``GitHubAdapter`` and ``GitLabAdapter``, ``upsert_change_note``) without a
+# change to a URL, header, verb, timeout or message. The two forges still
+# differ in the auth header, in the verb an update uses, and in whether a
+# comment is addressed on its own or under the request it belongs to; those
+# differences now live in the adapters rather than in two code paths here.
+# This module keeps the comment body, the marker and the dispatch, and calls
+# the adapter with the deployment default connection (the environment
+# variable tokens), which behaves exactly as before.
 
 
 def _auth_headers(token: str) -> dict[str, str]:
     """Standard GitHub REST headers. Token is in-memory only."""
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": _USER_AGENT,
-    }
-
-
-async def _find_existing_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    pr_number: int,
-    token: str,
-) -> dict[str, Any] | None:
-    """Page through PR comments looking for one carrying our marker.
-
-    GitHub paginates issue comments at 100/page; for PRs with pathological
-    bot noise we cap at 5 pages (500 comments) — beyond that we fall back to
-    creating a new comment rather than scanning indefinitely.
-    """
-    for page in range(1, 6):
-        url = (
-            f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/{pr_number}/comments"
-            f"?per_page=100&page={page}"
-        )
-        try:
-            response = await client.get(url, headers=_auth_headers(token))
-        except httpx.HTTPError as exc:
-            raise SCACommentBadGateway(f"github get-comments failed: {exc}") from exc
-
-        if response.status_code in (401, 403):
-            raise SCACommentUnauthorized(
-                f"github rejected token while listing comments: {response.status_code}",
-            )
-        if response.status_code >= 500:
-            raise SCACommentBadGateway(
-                f"github returned {response.status_code} listing comments",
-            )
-        if response.status_code == 404:
-            # PR or repo not visible — propagate as unauthorized so the caller
-            # can surface a single "GitHub auth failed" message.
-            raise SCACommentUnauthorized(
-                "github returned 404 listing comments — token lacks read access",
-            )
-        if response.status_code != 200:
-            raise SCACommentBadGateway(
-                f"github returned unexpected {response.status_code} listing comments",
-            )
-
-        items = response.json()
-        if not isinstance(items, list):
-            raise SCACommentBadGateway("github comments response was not a list")
-        for entry in items:
-            body = (entry or {}).get("body") or ""
-            if isinstance(body, str) and body.startswith(COMMENT_MARKER):
-                return dict(entry)
-        if len(items) < 100:
-            return None
-    return None
-
-
-async def _create_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    pr_number: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/{pr_number}/comments"
-    try:
-        response = await client.post(
-            url,
-            headers=_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"github post-comment failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"github rejected token while posting comment: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"github returned {response.status_code} posting comment",
-        )
-    if response.status_code not in (200, 201):
-        raise SCACommentBadGateway(
-            f"github returned unexpected {response.status_code} posting comment",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("github post-comment response was not an object")
-    return payload
-
-
-async def _update_comment(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    comment_id: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/issues/comments/{comment_id}"
-    try:
-        response = await client.patch(
-            url,
-            headers=_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"github patch-comment failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"github rejected token while updating comment: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"github returned {response.status_code} updating comment",
-        )
-    if response.status_code != 200:
-        raise SCACommentBadGateway(
-            f"github returned unexpected {response.status_code} updating comment",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("github patch-comment response was not an object")
-    return payload
-
-
-# ---------------------------------------------------------------------------
-# GitLab Notes API
-# ---------------------------------------------------------------------------
-#
-# Written from the GitLab REST documentation for merge request notes
-# (docs.gitlab.com/api/notes/, "Merge requests" section) and not verified
-# against a live instance. The response fields below are what that page
-# documents; if you have run this against a real GitLab and confirmed them,
-# delete this paragraph rather than leaving it to imply doubt that is no
-# longer there.
-#
-# Three differences from the GitHub client above, and they are why this is a
-# second implementation rather than an interface over the first: the auth
-# header is a bare token rather than a bearer, an update is PUT where GitHub
-# uses PATCH, and notes are addressed under the merge request itself rather
-# than through a separate issue-comment namespace.
+    return github_headers(token, _USER_AGENT)
 
 
 def _gitlab_auth_headers(token: str) -> dict[str, str]:
     """GitLab REST headers. Token is in-memory only, never logged."""
-    return {
-        "PRIVATE-TOKEN": token,
-        "User-Agent": _USER_AGENT,
-    }
+    return gitlab_headers(token, _USER_AGENT)
 
 
-async def _find_existing_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    token: str,
-) -> dict[str, Any] | None:
-    """Page through MR notes looking for one carrying our marker.
+def deployment_default_credential(provider: str, token: str) -> VcsCredential:
+    """The environment variable token as a connection (plan row 4-07).
 
-    Same five-page cap as the GitHub side and for the same reason: past that
-    the comment thread is noise and posting a new note is better than reading
-    forever.
+    The API base is the one this module always used: the fixed public GitHub
+    API, or ``GITLAB_API_BASE`` read at call time.
     """
-    project = _gitlab_project_path(repo_full_name)
-    for page in range(1, 6):
-        url = (
-            f"{gitlab_api_base()}/projects/{project}/merge_requests/{mr_iid}/notes"
-            f"?per_page=100&page={page}"
+    if provider == "gitlab":
+        return VcsCredential(
+            host_kind="gitlab",
+            api_base_url=gitlab_api_base(),
+            token=token,
+            source="deployment_default",
         )
-        try:
-            response = await client.get(url, headers=_gitlab_auth_headers(token))
-        except httpx.HTTPError as exc:
-            raise SCACommentBadGateway(f"gitlab get-notes failed: {exc}") from exc
-
-        if response.status_code in (401, 403):
-            raise SCACommentUnauthorized(
-                f"gitlab rejected token while listing notes: {response.status_code}",
-            )
-        if response.status_code >= 500:
-            raise SCACommentBadGateway(
-                f"gitlab returned {response.status_code} listing notes",
-            )
-        if response.status_code == 404:
-            raise SCACommentBadGateway(
-                "gitlab returned 404 listing notes - token lacks read access, "
-                "or the project path or merge request iid does not exist",
-            )
-        if response.status_code != 200:
-            raise SCACommentBadGateway(
-                f"gitlab returned unexpected {response.status_code} listing notes",
-            )
-
-        notes = response.json()
-        if not isinstance(notes, list):
-            raise SCACommentBadGateway("gitlab notes response was not a list")
-        for note in notes:
-            if isinstance(note, dict) and COMMENT_MARKER in (note.get("body") or ""):
-                return note
-        if len(notes) < 100:
-            return None
-    return None
-
-
-async def _create_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    project = _gitlab_project_path(repo_full_name)
-    url = f"{gitlab_api_base()}/projects/{project}/merge_requests/{mr_iid}/notes"
-    try:
-        response = await client.post(
-            url,
-            headers=_gitlab_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"gitlab post-note failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"gitlab rejected token while posting note: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"gitlab returned {response.status_code} posting note",
-        )
-    if response.status_code not in (200, 201):
-        raise SCACommentBadGateway(
-            f"gitlab returned unexpected {response.status_code} posting note",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("gitlab post-note response was not an object")
-    return payload
-
-
-async def _update_note(
-    client: httpx.AsyncClient,
-    *,
-    repo_full_name: str,
-    mr_iid: int,
-    note_id: int,
-    body: str,
-    token: str,
-) -> dict[str, Any]:
-    """PUT, where the GitHub client PATCHes.
-
-    The note id alone is not enough to address it: GitLab scopes notes under
-    the merge request, so the path carries both. That is why this signature
-    takes ``mr_iid`` and the GitHub counterpart does not.
-    """
-    project = _gitlab_project_path(repo_full_name)
-    url = (
-        f"{gitlab_api_base()}/projects/{project}"
-        f"/merge_requests/{mr_iid}/notes/{note_id}"
+    return VcsCredential(
+        host_kind="github",
+        api_base_url=GITHUB_API_BASE,
+        token=token,
+        source="deployment_default",
     )
-    try:
-        response = await client.put(
-            url,
-            headers=_gitlab_auth_headers(token),
-            json={"body": body},
-        )
-    except httpx.HTTPError as exc:
-        raise SCACommentBadGateway(f"gitlab put-note failed: {exc}") from exc
-
-    if response.status_code in (401, 403):
-        raise SCACommentUnauthorized(
-            f"gitlab rejected token while updating note: {response.status_code}",
-        )
-    if response.status_code >= 500:
-        raise SCACommentBadGateway(
-            f"gitlab returned {response.status_code} updating note",
-        )
-    if response.status_code != 200:
-        raise SCACommentBadGateway(
-            f"gitlab returned unexpected {response.status_code} updating note",
-        )
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise SCACommentBadGateway("gitlab put-note response was not an object")
-    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -707,100 +517,45 @@ async def post_pr_comment(
         # required.
         raise SCACommentUnauthorized(f"{provider} token required for non-dry-run posts")
 
-    # The two forges differ in the auth header, in the verb an update uses, and
-    # in whether a comment is addressed on its own or under the request it
-    # belongs to. Those are the three places an interface over both would leak,
-    # so this dispatches to two implementations instead of unifying them. A
-    # third forge is the moment to look at what the two have in common; a
-    # framework built now would be shaped by one of them.
-    is_gitlab = provider == "gitlab"
-    #: GitHub calls it html_url, GitLab web_url. Both are the link a person
-    #: opens, and neither is guaranteed present.
-    url_field = "web_url" if is_gitlab else "html_url"
-
+    credential = deployment_default_credential(provider, github_token)
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=_HTTP_TIMEOUT_SECONDS)
     try:
-        if is_gitlab:
-            existing = await _find_existing_note(
-                client,
+        adapter = adapter_for(credential, http_client=client, agent="sca-comment")
+        try:
+            result = await adapter.upsert_change_note(
                 repo_full_name=repo_full_name,
-                mr_iid=pr_number,
-                token=github_token,
+                number=pr_number,
+                body=body,
+                marker=COMMENT_MARKER,
             )
-        else:
-            existing = await _find_existing_comment(
-                client,
-                repo_full_name=repo_full_name,
-                pr_number=pr_number,
-                token=github_token,
-            )
+        except VcsUnauthorized as exc:
+            raise SCACommentUnauthorized(str(exc)) from exc
+        except VcsError as exc:
+            raise SCACommentBadGateway(str(exc)) from exc
 
-        if existing is not None:
-            comment_id = int(existing["id"])
-            if is_gitlab:
-                updated = await _update_note(
-                    client,
-                    repo_full_name=repo_full_name,
-                    mr_iid=pr_number,
-                    note_id=comment_id,
-                    body=body,
-                    token=github_token,
-                )
-            else:
-                updated = await _update_comment(
-                    client,
-                    repo_full_name=repo_full_name,
-                    comment_id=comment_id,
-                    body=body,
-                    token=github_token,
-                )
+        if result.status == "updated":
             log.info(
                 "sca_comment.updated",
                 provider=provider,
                 repo_full_name=repo_full_name,
                 pr_number=pr_number,
-                comment_id=comment_id,
+                comment_id=result.note_id,
                 gate=gate_result.gate,
             )
-            return PostedComment(
-                status="updated",
-                comment_id=int(updated.get("id", comment_id)),
-                comment_url=str(
-                    updated.get(url_field) or existing.get(url_field) or ""
-                ),
-                body_preview=body_preview,
-            )
-
-        if is_gitlab:
-            created = await _create_note(
-                client,
-                repo_full_name=repo_full_name,
-                mr_iid=pr_number,
-                body=body,
-                token=github_token,
-            )
         else:
-            created = await _create_comment(
-                client,
+            log.info(
+                "sca_comment.posted",
+                provider=provider,
                 repo_full_name=repo_full_name,
                 pr_number=pr_number,
-                body=body,
-                token=github_token,
+                comment_id=result.note_id,
+                gate=gate_result.gate,
             )
-        log.info(
-            "sca_comment.posted",
-            provider=provider,
-            repo_full_name=repo_full_name,
-            pr_number=pr_number,
-            comment_id=created.get("id"),
-            gate=gate_result.gate,
-        )
-        new_id = created.get("id")
         return PostedComment(
-            status="posted",
-            comment_id=int(new_id) if isinstance(new_id, int) else None,
-            comment_url=str(created.get(url_field) or ""),
+            status=result.status,
+            comment_id=result.note_id,
+            comment_url=result.url,
             body_preview=body_preview,
         )
     finally:
@@ -818,5 +573,6 @@ __all__ = [
     "SCACommentError",
     "SCACommentUnauthorized",
     "build_pr_comment_markdown",
+    "deployment_default_credential",
     "post_pr_comment",
 ]

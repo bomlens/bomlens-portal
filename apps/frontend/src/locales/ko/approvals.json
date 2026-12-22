@@ -1,7 +1,7 @@
 {
   "approvals": {
-    "title": "컴포넌트 승인",
-    "subtitle": "조건부 라이선스 컴포넌트를 검토하고 승인합니다.",
+    "title": "승인",
+    "subtitle": "컴포넌트 승인, 결과 상태 변경, 예외를 검토하고 결정합니다.",
     "filter": {
       "status_open": "미결(대기 중 또는 검토 중)",
       "status_all": "전체 상태",
@@ -159,5 +159,117 @@
     "open_exception": "예외 열기",
     "exception_pauses_sla": "적용되는 동안 SLA를 멈춥니다.",
     "exception_sla_runs": "SLA는 계속 흐릅니다."
+  },
+  "changes": {
+    "tabs": {
+      "label": "승인 화면",
+      "queue": "승인",
+      "changes": "변경 요청"
+    },
+    "description": "두 번째 사람의 승인을 기다리는 정책 변경입니다. 승인되기 전에는 아무것도 바뀌지 않습니다.",
+    "empty_title": "대기 중인 변경 요청이 없습니다",
+    "empty_description": "승인이 켜진 상태에서 정책을 완화하는 변경을 하면 여기에 표시됩니다.",
+    "column": {
+      "kind": "변경",
+      "target": "대상",
+      "requester": "요청자",
+      "created": "요청 시각",
+      "expires": "만료",
+      "base": "요청 이후 정책"
+    },
+    "kind": {
+      "check_policy": "검사별 게이트 정책",
+      "gate_policy": "빌드 게이트 기준",
+      "not_applicable": "검사 해당 없음",
+      "baseline_key": "기준 업로드 키",
+      "org_setting": "조직 정책 설정",
+      "service_attribute": "서비스 노출 또는 환경",
+      "service_link": "서비스의 프로젝트 연결"
+    },
+    "organization": "조직",
+    "you": "나",
+    "other_user": "다른 사용자 ({{id}})",
+    "removed_account": "삭제된 계정",
+    "revision": {
+      "current": "변경 없음",
+      "outdated": "이후 변경됨",
+      "unknown": "승인 때 확인"
+    },
+    "state": {
+      "pending": "대기 중",
+      "applied": "적용됨",
+      "rejected": "거절됨",
+      "cancelled": "철회됨",
+      "expired": "만료됨"
+    },
+    "drawer": {
+      "title": "변경 요청",
+      "state": "상태",
+      "justification": "요청 사유",
+      "decision_note": "결정 의견",
+      "field": "항목",
+      "before": "변경 전",
+      "after": "변경 후",
+      "loosens": "정책을 완화합니다",
+      "note": "의견 (선택)",
+      "approve": "승인",
+      "reject": "거절",
+      "cancel": "요청 철회",
+      "outdated": "요청한 뒤 다른 정책 변경이 적용되었습니다. 그래서 지금 승인하면 거절됩니다. 거절하거나 요청자에게 다시 변경해 달라고 하세요.",
+      "loosened_projects_one": "프로젝트 {{count}}개가 더 느슨하게 판정됩니다.",
+      "loosened_projects_other": "프로젝트 {{count}}개가 더 느슨하게 판정됩니다.",
+      "loosened_projects": "프로젝트 {{count}}개가 더 느슨하게 판정됩니다."
+    },
+    "field": {
+      "enforcement_mode": "적용 방식",
+      "block_severity": "차단 심각도",
+      "block_priority": "차단 우선순위",
+      "missing_run_mode": "실행이 없을 때",
+      "epss_threshold": "EPSS 임곗값",
+      "reachable_critical_only": "도달 가능한 심각 취약점만 세기",
+      "malicious_blocks": "악성 패키지 차단",
+      "approval_required_statuses": "두 번째 사람이 필요한 상태",
+      "policy_change_approval": "정책 변경 승인",
+      "gate_policy_floor": "게이트 정책의 조직 하한",
+      "not_applicable": "해당 없음 선언",
+      "reason": "선언 사유",
+      "api_key_id": "기준 키",
+      "exposure": "노출",
+      "environment": "환경",
+      "service_context": "프로젝트의 서비스 (노출 / 환경)"
+    },
+    "value": {
+      "inherit": "상속",
+      "yes": "예",
+      "no": "아니요",
+      "none": "없음",
+      "approval": {
+        "off": "끔",
+        "loosening_only": "완화하는 변경",
+        "all": "모든 변경"
+      }
+    },
+    "refusal": {
+      "not_group_admin": "이 변경이 미치는 모든 그룹의 관리자가 아닙니다.",
+      "self_decision": "직접 요청한 변경입니다. 다른 관리자가 결정해야 합니다.",
+      "not_requester": "요청한 사람만 철회할 수 있습니다.",
+      "already_closed": "이미 종료된 요청입니다.",
+      "expired": "결정되기 전에 만료된 요청입니다.",
+      "requester_gone": "요청한 사람의 계정이 더 이상 없습니다.",
+      "requester_not_authorized": "요청자가 이 변경이 미치는 그룹을 더 이상 관리하지 않습니다. 철회하거나 만료될 때까지 대기 상태로 남습니다.",
+      "revision_conflict": "요청한 뒤 정책이 바뀌어 적용하지 않았습니다. 거절하거나 다시 요청하세요.",
+      "apply_unavailable": "지금 상태로는 적용할 수 없습니다(배포 설정이나 대상이 바뀌었습니다). 대기 상태로 남으니 거절하고 다시 요청하세요.",
+      "busy": "다른 정책 변경이 저장 중입니다. 잠시 뒤 다시 시도하세요."
+    },
+    "failed": {
+      "load": "변경 요청을 불러오지 못했습니다.",
+      "decide": "결정을 저장하지 못했습니다.",
+      "cancel": "요청을 철회하지 못했습니다."
+    },
+    "toast": {
+      "applied": "승인하여 적용했습니다.",
+      "rejected": "거절했습니다.",
+      "cancelled": "요청을 철회했습니다."
+    }
   }
 }

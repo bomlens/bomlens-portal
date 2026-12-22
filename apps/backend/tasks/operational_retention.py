@@ -26,6 +26,12 @@ rather than with anything the operator controls:
     annual compliance cycle, longer than the other two because it is the
     one of the three an auditor is likeliest to ask for by name.
 
+  - ``commit_status_pendings`` (unit 4-14): one row per pipeline or pull
+    request update that owed a pending status. The guard reads a row only
+    inside ``GATE_VERDICT_REPOST_WINDOW_DAYS`` (default 30); past it nothing
+    reads it again, so it goes then. ``ix_commit_status_pendings_created_at``
+    serves the predicate.
+
 All three cutoffs are occurrence-time (``created_at`` / ``received_at``), not
 export- or usage-gated: none of the three carries a downstream consumer with
 a cursor the way ``audit_logs`` does (see ``tasks.audit_log_retention``), so
@@ -56,8 +62,9 @@ import structlog
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
+from core.config import gate_verdict_repost_window_days
 from core.db import sync_session_scope
-from models import Notification, ReportDownload, TaskRun, WebhookDelivery
+from models import CommitStatusPending, Notification, ReportDownload, TaskRun, WebhookDelivery
 from services.task_run_recorder import task_run_retention_days
 from tasks.celery_app import celery_app
 
@@ -101,11 +108,13 @@ def operational_retention_task() -> dict[str, Any]:
     webhook_cutoff = now - timedelta(days=_webhook_delivery_retention_days())
     report_cutoff = now - timedelta(days=_report_download_retention_days())
     task_run_cutoff = now - timedelta(days=_task_run_retention_days())
+    pending_cutoff = now - timedelta(days=gate_verdict_repost_window_days())
 
     deleted_notifications = 0
     deleted_webhook_deliveries = 0
     deleted_report_downloads = 0
     deleted_task_runs = 0
+    deleted_commit_status_pendings = 0
     try:
         with sync_session_scope() as session:
             deleted_notifications = _delete_aged(
@@ -120,8 +129,10 @@ def operational_retention_task() -> dict[str, Any]:
                 session, ReportDownload, ReportDownload.created_at, report_cutoff
             )
         with sync_session_scope() as session:
-            deleted_task_runs = _delete_aged(
-                session, TaskRun, TaskRun.started_at, task_run_cutoff
+            deleted_task_runs = _delete_aged(session, TaskRun, TaskRun.started_at, task_run_cutoff)
+        with sync_session_scope() as session:
+            deleted_commit_status_pendings = _delete_aged(
+                session, CommitStatusPending, CommitStatusPending.created_at, pending_cutoff
             )
     finally:
         structlog.contextvars.unbind_contextvars("task_name")
@@ -132,12 +143,14 @@ def operational_retention_task() -> dict[str, Any]:
         deleted_webhook_deliveries=deleted_webhook_deliveries,
         deleted_report_downloads=deleted_report_downloads,
         deleted_task_runs=deleted_task_runs,
+        deleted_commit_status_pendings=deleted_commit_status_pendings,
     )
     return {
         "deleted_notifications": deleted_notifications,
         "deleted_webhook_deliveries": deleted_webhook_deliveries,
         "deleted_report_downloads": deleted_report_downloads,
         "deleted_task_runs": deleted_task_runs,
+        "deleted_commit_status_pendings": deleted_commit_status_pendings,
     }
 
 

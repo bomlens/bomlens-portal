@@ -45,6 +45,12 @@ def portal_purl(purl: str) -> str:
     return _OLD_PREFIX + purl[len(_NEW_PREFIX) :]
 
 
+def stored_purl_alias(purl: str) -> str | None:
+    """The purl BomLens Portal stores for ``purl`` when it names the standard
+    library in BomLens' new form, else ``None``."""
+    return portal_purl(purl) if purl.startswith(_NEW_PREFIX) else None
+
+
 def _walk(components: Any) -> Iterator[dict[str, Any]]:
     if not isinstance(components, list):
         return
@@ -104,7 +110,7 @@ def _portal_vulnerability(vuln: Any, refs: set[str], purls: set[str]) -> Any:
     }
 
 
-def _written_by_bomlens(document: dict[str, Any]) -> bool:
+def written_by_bomlens(document: dict[str, Any]) -> bool:
     metadata = document.get("metadata")
     tools = metadata.get("tools") if isinstance(metadata, dict) else None
     if isinstance(tools, dict):
@@ -132,7 +138,7 @@ def trivy_view(sbom_path: Path, *, workspace: Path) -> Path:
         if _NEW_PREFIX.encode() not in data:
             return sbom_path
         document = json.loads(data)
-        if not _written_by_bomlens(document):
+        if not written_by_bomlens(document):
             return sbom_path
         stdlib = [c for c in _walk(document.get("components")) if is_stdlib_component(c)]
         if not stdlib:
@@ -153,5 +159,7 @@ __all__ = [
     "is_stdlib_component",
     "portal_purl",
     "portal_trivy_report",
+    "stored_purl_alias",
     "trivy_view",
+    "written_by_bomlens",
 ]

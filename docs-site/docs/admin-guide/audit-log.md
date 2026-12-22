@@ -169,7 +169,7 @@ Filter: pick Y in **Actor** by their email, date range last 7 days. The actions 
 
 ### "Who suppressed CVE-2024-12345 across all projects?"
 
-Filter: `target_table=vulnerability_findings&action=update`, then expand each row's diff — the rows where `diff.new_state == "suppressed"` and the matching CVE ID are the answer. (A first-class CVE filter is on the roadmap.)
+Filter: `target_table=security_findings&action=update`, then expand each row's diff. The rows where `diff.verdict_status` is `suppressed` are suppressions. The diff does not name the CVE: the row's `target_id` is the finding, which you open in its project with `?finding=<target_id>` on the [findings list](../user-guide/devsecops-findings.md#drawer). Changes made before the project's verdicts moved to the findings layer are under `target_table=vulnerability_findings`, with `diff.status`. (A first-class CVE filter is on the roadmap.)
 
 ### "Trace one request end-to-end"
 
@@ -331,14 +331,28 @@ Capture the operator action separately (the trigger DDL itself does not emit an 
 
 ## Verify it worked
 
-After any privileged action:
+After any privileged action, for example creating a team on the demo stack:
+
+<!-- docs-uat: id=audit-verify-action kind=shell ctx=host expect=exit:0 tier=nightly -->
+```bash
+SLUG=audit-verify-probe-$(date +%s)
+TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@demo.trustedoss.dev","password":"DemoTest2026!"}' | jq -r .access_token)
+curl -fsS -X POST http://localhost:8000/v1/admin/teams \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"$SLUG\",\"slug\":\"$SLUG\"}"
+```
 
 <!-- docs-uat: id=audit-verify-new-row kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
 1. **/admin/audit** shows a new row at the top within ~1 second.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE created_at > now() - interval '1 hour';
+    WHERE target_table = 'groups'
+      AND action = 'create'
+      AND diff ->> 'slug' LIKE 'audit-verify-probe-%'
+      AND created_at > now() - interval '1 hour';
    ```
 
 <!-- docs-uat: id=audit-verify-request-id kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
@@ -354,12 +368,15 @@ After any privileged action:
 3. The `diff` matches your expectation. PII fields (email, password hash, API keys) appear masked.
 
    ```sql
-   -- credential columns must be masked to '***' on every fresh audit row
-   SELECT count(*) FROM audit_logs
+   -- credential columns must be masked to '***' on every fresh audit row.
+   -- 0 means all are masked; -1 means a sign-in left no row to look at.
+   SELECT CASE WHEN count(*) = 0 THEN -1
+               ELSE count(*) FILTER (WHERE diff ->> 'token_hash' IS DISTINCT FROM '***'
+                                        OR diff ->> 'jti' IS DISTINCT FROM '***') END
+     FROM audit_logs
     WHERE target_table = 'refresh_tokens'
       AND action = 'create'
-      AND created_at > now() - interval '1 hour'
-      AND (diff ->> 'token_hash' <> '***' OR diff ->> 'jti' <> '***');
+      AND created_at > now() - interval '1 hour';
    ```
 
 ## Troubleshooting

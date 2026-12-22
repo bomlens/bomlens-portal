@@ -50,6 +50,16 @@ def start_finalized(session: Session, project_id: uuid.UUID, check_type: str) ->
     marked it (False for another gate, or a pair marked before)."""
     if check_type not in PACKAGE_CHECK_TYPES:
         return False
+    # Read first: the upsert locks the pair's row even when its WHERE keeps it
+    # as it is, and every save would hold that row while it writes findings
+    # (lock order: services.priority_debt). Under the lock nobody else marks it.
+    marked = session.execute(
+        select(J.sca_verdict_cutover_at).where(
+            J.project_id == project_id, J.check_type == check_type
+        )
+    ).scalar_one_or_none()
+    if marked is not None:
+        return False
     started = session.execute(
         pg_insert(J)
         .values(

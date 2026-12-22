@@ -16,11 +16,11 @@ The functions compare EFFECTIVE values, never stored ones. A NULL column in a
 policy row means "not decided here, inherit", and that is not a value with a
 place in any order: a group row with NULL for a field is exactly as strict as
 whatever it inherits. Callers resolve the inheritance first (the resolver plus
-the deployment fallback in ``policy_gate``) and then compare. The one field
-whose effective value can still be ``None`` is ``epss_threshold``, where
-``None`` is a real setting (the EPSS condition is off), and it sorts as the
-loosest value. Passing any other field ``None`` raises, because that would be
-a caller comparing an unresolved row.
+the deployment fallback in ``policy_gate``) and then compare. The two fields
+whose effective value can still be ``None`` are ``epss_threshold`` and
+``block_priority``, where ``None`` is a real setting (the condition is off),
+and it sorts as the loosest value. Passing any other field ``None`` raises,
+because that would be a caller comparing an unresolved row.
 
 The per-gate policy resolver (``services.security_check_policy``, stage
 4-04) folds by ``stricter``; the change request work will call ``loosens``.
@@ -33,6 +33,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from models.scan import VULN_SEVERITY_VALUES
+from models.security_check_vocab import CHECK_POLICY_BLOCK_PRIORITY_VALUES
 
 
 class UnknownPolicyValue(ValueError):
@@ -41,11 +42,18 @@ class UnknownPolicyValue(ValueError):
 
 @dataclass(frozen=True)
 class RankedOrder:
-    """A finite domain listed from loosest to strictest."""
+    """A finite domain listed from loosest to strictest.
+
+    With ``nullable`` set, ``None`` is a real setting (the condition is off)
+    and ranks below every listed value, as ``epss_threshold``'s ``None`` does.
+    """
 
     loosest_first: tuple[object, ...]
+    nullable: bool = False
 
     def rank(self, field: str, value: object) -> int:
+        if value is None and self.nullable:
+            return -1
         # ``index`` compares with ``==``, so 1 would match True; booleans and
         # strings never share a domain here, but the type check keeps a stray
         # integer from passing as a boolean anyway.
@@ -103,7 +111,7 @@ GATE_POLICY_FIELDS: frozenset[str] = frozenset(
 #: ``security_check_policies`` columns (stage 4-04, migration 0121). Their
 #: CHECK vocabularies equal these domains (``test_security_check_policy_contract``).
 SECURITY_CHECK_POLICY_FIELDS: frozenset[str] = frozenset(
-    {"block_severity", "enforcement_mode", "missing_run_mode"}
+    {"block_severity", "enforcement_mode", "missing_run_mode", "block_priority"}
 )
 
 #: Organization settings whose weakening goes through a change request.
@@ -140,6 +148,10 @@ STRICTNESS: Mapping[str, Order] = {
     # required status back; failed is final while pending can still turn into
     # success. There is deliberately no "pass": a missing run never passes.
     "missing_run_mode": RankedOrder(("pending", "failed")),
+    # The stored finding priority at or above which a finding also counts
+    # (unit 4-23): ``urgent`` blocks the fewest, ``low`` the most. ``None``
+    # (no priority threshold) is a real effective value and the loosest.
+    "block_priority": RankedOrder(CHECK_POLICY_BLOCK_PRIORITY_VALUES, nullable=True),
     "policy_change_approval": RankedOrder(("off", "loosening_only", "all")),
     "gate_policy_floor": RankedOrder((False, True)),
 }
@@ -173,8 +185,9 @@ def stricter(field: str, a: object, b: object) -> object:
         return b if second < first else a
     if isinstance(order, SupersetOrder):
         return order.check(field, a) | order.check(field, b)
-    _not_none(field, a)
-    _not_none(field, b)
+    if not order.nullable:
+        _not_none(field, a)
+        _not_none(field, b)
     return b if order.rank(field, b) > order.rank(field, a) else a
 
 
@@ -195,8 +208,9 @@ def loosens(field: str, before: object, after: object) -> bool:
         return new > old
     if isinstance(order, SupersetOrder):
         return not order.check(field, after) >= order.check(field, before)
-    _not_none(field, before)
-    _not_none(field, after)
+    if not order.nullable:
+        _not_none(field, before)
+        _not_none(field, after)
     return order.rank(field, after) < order.rank(field, before)
 
 

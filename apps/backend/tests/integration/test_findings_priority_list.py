@@ -60,7 +60,11 @@ from core.db import sync_session_scope
 from core.security import CurrentUser, hash_password
 from models import SecurityFinding, User
 from models.security_check_vocab import CHECK_TYPE_VALUES
-from models.security_finding_vocab import PRIORITY_REASON_CODES, PRIORITY_TIER_VALUES
+from models.security_finding_vocab import (
+    PRIORITY_REASON_CODES,
+    PRIORITY_RULES,
+    PRIORITY_TIER_VALUES,
+)
 from schemas.security_finding_read import PRIORITY_ITEM_FIELDS, SecurityFindingItem
 from services import finding_priority_store as store
 from services import security_finding_read_service as reads
@@ -494,15 +498,33 @@ async def test_a_filter_value_outside_its_list_is_422(
     assert (error["type"], error["loc"]) == ("literal_error", ["query", name, 1])
 
 
+_P1_REASONS = tuple(code for code, _effect, _argument in PRIORITY_RULES)
+
+
 @pytest.mark.parametrize(
-    ("name", "values"),
-    [("priority_tier", PRIORITY_TIER_VALUES), ("priority_reason", PRIORITY_REASON_CODES)],
+    ("name", "values", "deployments"),
+    [
+        ("priority_tier", PRIORITY_TIER_VALUES, None),
+        ("priority_reason", _P1_REASONS, None),
+        # Unit 3-14: model p2's extra code raises the cap by one.
+        ("priority_reason", PRIORITY_REASON_CODES, "true"),
+    ],
 )
 async def test_a_filter_repeated_past_its_list_is_422(
-    client: AsyncClient, world: World, name: str, values: tuple[str, ...]
+    client: AsyncClient,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    values: tuple[str, ...],
+    deployments: str | None,
 ) -> None:
-    """One repeat per value of the closed list is the cap: every value at
-    once still answers, one more is refused as ``max_length`` refuses."""
+    """One repeat per value of the closed list in force is the cap: every
+    value at once still answers, one more is refused as ``max_length``
+    refuses."""
+    if deployments is None:
+        monkeypatch.delenv("DEPLOYMENT_RECORDS_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", deployments)
     every = [(name, v) for v in values]
     assert (await get(client, world, every)).status_code == 200
     response = await get(client, world, [*every, (name, values[0])])

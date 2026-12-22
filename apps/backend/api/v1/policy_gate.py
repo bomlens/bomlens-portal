@@ -36,20 +36,32 @@ from __future__ import annotations
 
 import json
 import os
+import typing
 import uuid
+from collections.abc import AsyncGenerator, Callable, Coroutine
+from contextlib import aclosing, nullcontext
+from dataclasses import replace
 from typing import Any
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Subquery
 
-from api.v1._snapshot_anchor import snapshot_anchor
+from api.v1._snapshot_anchor import _principal_for_anchor, snapshot_anchor
 from core.api_key_auth import get_api_key_principal
 from core.audit import bind_audit_team, get_audit_context, mask_sensitive_columns
 from core.authz import assert_team_access
-from core.config import slsa_builder_version
+from core.config import (
+    gate_checks_enabled,
+    gate_field_reflects_exceptions_enabled,
+    gate_verdicts_enabled,
+    host_text_language,
+    slsa_builder_version,
+)
 from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, get_optional_current_user
@@ -69,12 +81,29 @@ from models import (
 from models import (
     Vulnerability as VulnerabilityModel,
 )
+from models.gate_verdict import GateVerdict
 from schemas.policy_gate import (
+    GateCheck,
+    GateCheckCounts,
+    GateCheckPolicy,
+    GateCheckPolicySource,
     GateResultResponse,
     PostPRCommentRequest,
     PostPRCommentResponse,
 )
+from services.gate_checks import (
+    CheckResult,
+    SeverityCounts,
+    checks_snapshot,
+    evaluate_checks_in_snapshot,
+    newest_scan_of_commit,
+    normalize_commit_sha,
+    overall_verdict,
+    reflect_exceptions,
+    top_violations,
+)
 from services.gate_sarif import build_sarif
+from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
     _CLOSED_FINDING_STATUSES,
     GateResult,
@@ -83,12 +112,18 @@ from services.policy_gate import (
 from services.project_service import ProjectError, ProjectNotFound
 from services.sca_comment import (
     CommentSummary,
+    CommitStatusNote,
     RecommendedUpgrade,
     SCACommentError,
     post_pr_comment,
 )
 from services.sca_verdict import verdict_view
-from services.scan_resolution import SnapshotScanNotFound, resolve_snapshot_scan_id
+from services.scan_resolution import (
+    SnapshotScanNotFound,
+    gate_fallback_scan_id,
+    latest_succeeded_scan_id,
+    resolve_snapshot_scan_id,
+)
 from services.scan_service import normalize_ref
 from services.upgrade_recommendation import (
     FindingSignal,
@@ -217,6 +252,7 @@ def _build_response_body(result: GateResult) -> GateResultResponse:
     return GateResultResponse(
         gate=result.gate,
         reason=result.reason,
+        excluded_component_count=result.excluded_component_count,
         critical_cve_count=result.critical_cve_count,
         forbidden_license_count=result.forbidden_license_count,
         epss_gate_count=result.epss_gate_count,
@@ -248,15 +284,235 @@ def _build_response_body(result: GateResult) -> GateResultResponse:
 
 
 # ---------------------------------------------------------------------------
+# Per-gate checks (unit 4-09, behind GATE_CHECKS_ENABLED)
+# ---------------------------------------------------------------------------
+
+#: A ``commit_sha`` that is not a full hex commit id.
+INVALID_COMMIT_SHA_TYPE = "https://docs.trustedoss.io/errors/invalid-commit-sha"
+#: A pinned ``scan_id`` (or ``release``) that is neither the current result nor
+#: a scan of the given commit.
+GATE_SCAN_NOT_SELECTABLE_TYPE = "https://docs.trustedoss.io/errors/gate-scan-not-selectable"
+
+
+def _counts(counts: SeverityCounts) -> GateCheckCounts:
+    return GateCheckCounts(
+        critical=counts.critical,
+        high=counts.high,
+        medium=counts.medium,
+        low=counts.low,
+        info=counts.info,
+        unknown=counts.unknown,
+    )
+
+
+def _gate_check(check: CheckResult) -> GateCheck:
+    policy = check.policy
+    return GateCheck(
+        check_type=check.check_type,
+        state=check.state,
+        verdict=check.verdict,
+        decides_overall=policy.enforcement_mode == "block",
+        counts=_counts(check.counts),
+        excepted_counts=_counts(check.excepted_counts),
+        excepted_count=check.excepted_count,
+        blocking_count=check.blocking_count,
+        priority_blocking_count=check.priority_blocking_count,
+        priority_unjudged_count=check.priority_unjudged_count,
+        policy=GateCheckPolicy(
+            block_severity=policy.block_severity,
+            block_priority=policy.block_priority,
+            enforcement_mode=policy.enforcement_mode,  # type: ignore[arg-type]
+            missing_run_mode=policy.missing_run_mode,
+            commit_status_enforcement_mode=policy.commit_status_enforcement_mode,
+            commit_status_observe_reason=policy.commit_status_observe_reason,
+            sources={
+                name: GateCheckPolicySource(
+                    origin=source.origin,
+                    group_id=source.group_id,
+                    floored_group_id=source.floored_group_id,
+                )
+                for name, source in policy.sources.items()
+            },
+        ),
+        scan_id=check.scan_id,
+        run_ids=list(check.run_ids),
+        commit_sha=check.commit_sha,
+        sha_source=check.sha_source,
+        reason_codes=check.reason_codes,
+        excluded_component_count=check.excluded_component_count,
+    )
+
+
+async def _scan_selectable(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    scan_id: uuid.UUID,
+    *,
+    commit_sha: str | None,
+    ref: str | None,
+) -> bool:
+    """Whether a caller may pin ``scan_id`` (a succeeded scan of the project).
+
+    Only the current result (the project's, or the named ref's) or the
+    newest succeeded scan of the given commit, which is the scan the SCA
+    gate would judge that commit on. Any other succeeded scan is an older
+    result, and judging it would let a caller pick a past passing result
+    for today's build, including an older scan of the same commit.
+
+    This prevents mistakes; it is not a security boundary. A caller who may
+    read the project can read every scan of it anyway."""
+    if commit_sha is not None and scan_id == await newest_scan_of_commit(
+        session, project_id, commit_sha
+    ):
+        return True
+    if scan_id == await latest_succeeded_scan_id(session, project_id):
+        return True
+    return ref is not None and scan_id == await latest_succeeded_scan_id(
+        session, project_id, ref=ref
+    )
+
+
+async def _gate_result_with_checks(
+    request: Request,
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    scan_id: uuid.UUID | None,
+    ref: str | None,
+    commit_sha: str | None,
+) -> Response:
+    """The gate result with ``checks``, ``overall`` and ``excepted_count``.
+
+    Order of answers: the project check has already run (404 for a caller
+    who may not read it), then a malformed commit (422), then a pinned scan
+    that does not exist here (404, as before), then a pinned scan that may
+    not be chosen (422).
+
+    The scan resolution, the pin check, the legacy fields and ``checks``
+    all read one REPEATABLE READ snapshot, so a scan finishing meanwhile
+    cannot let a stale pin through or make ``gate`` and ``checks`` read
+    different scans. The legacy fields are computed by the same call as
+    without the switch (D4-10).
+
+    The access checks wrote nothing; the commit below ends their
+    transaction, and no statement runs between it and the snapshot, so
+    ``SnapshotNotFresh`` cannot be raised here (the snapshot test holds
+    that the session has no transaction when the snapshot starts)."""
+    try:
+        commit = normalize_commit_sha(commit_sha)
+    except ValueError:
+        return problem_response(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Invalid Commit",
+            detail="commit_sha must be a full 40 or 64 character hex commit id.",
+            instance=request.url.path,
+            type_=INVALID_COMMIT_SHA_TYPE,
+        )
+    await session.commit()
+    async with checks_snapshot(session):
+        try:
+            resolved_scan_id = await resolve_snapshot_scan_id(session, project_id, scan_id, ref=ref)
+        except SnapshotScanNotFound:
+            return _scan_snapshot_not_found(request)
+        if scan_id is not None and not await _scan_selectable(
+            session, project_id, scan_id, commit_sha=commit, ref=ref
+        ):
+            return problem_response(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                title="Scan Not Selectable",
+                detail=(
+                    "A pinned scan must be the project's current result, the current "
+                    "result of the given ref, or the newest scan of the given commit_sha."
+                ),
+                instance=request.url.path,
+                type_=GATE_SCAN_NOT_SELECTABLE_TYPE,
+            )
+        gate_result = await evaluate_gate(session, project_id, scan_id=resolved_scan_id, ref=ref)
+        if gate_field_reflects_exceptions_enabled():
+            gate_result = await reflect_exceptions(session, project_id, gate_result)
+        # The pinned scan was found in this snapshot by the same predicates,
+        # so evaluating it cannot raise ChecksScanNotFound.
+        evaluation = await evaluate_checks_in_snapshot(
+            session, project_id, commit_sha=commit, scan_id=scan_id, ref=ref
+        )
+
+    body = _build_response_body(gate_result)
+    body.checks = [_gate_check(c) for c in evaluation.checks]
+    body.overall = overall_verdict(evaluation.checks)
+    body.excepted_count = sum(c.excepted_count for c in evaluation.checks)
+    return Response(
+        content=body.model_dump_json(),
+        status_code=status.HTTP_200_OK,
+        media_type="application/json",
+    )
+
+
+def _scan_snapshot_not_found(request: Request) -> Response:
+    return problem_response(
+        status_code=status.HTTP_404_NOT_FOUND,
+        title="Scan Snapshot Not Found",
+        detail="No succeeded scan with that id exists for this project.",
+        instance=request.url.path,
+    )
+
+
+#: The fields only the per-gate checks add; left out of the body while
+#: ``GATE_CHECKS_ENABLED`` is off, so the answer is what it was before.
+_CHECKS_FIELDS = frozenset({"checks", "overall", "excepted_count"})
+
+
+# ---------------------------------------------------------------------------
 # GET /v1/projects/{project_id}/gate-result
 # ---------------------------------------------------------------------------
 
 
-@router.get(
-    "/projects/{project_id}/gate-result",
-    response_model=GateResultResponse,
-    summary="Evaluate the build-gate verdict for the project's current-state scan",
-)
+class _AccessBeforeValidationRoute(APIRoute):
+    """The gate-result route, answering access before parameter validation.
+
+    FastAPI refuses a malformed ``scan_id`` or an overlong ``ref`` or
+    ``release`` with 422 before the handler runs, so a caller who may not
+    read the project learned that its parameters were judged, not hidden.
+    While ``GATE_CHECKS_ENABLED`` is on, such a refusal first runs the
+    project check, and a caller it denies gets the project's 404 instead.
+    While it is off the 422 stays as it was (pre-existing behaviour)."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def access_first(request: Request) -> Response:
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                if not gate_checks_enabled():
+                    raise
+                hidden = await _project_hidden(request)
+                if hidden is not None:
+                    return hidden
+                raise
+
+        return access_first
+
+
+async def _project_hidden(request: Request) -> Response | None:
+    """The project's 404 for a caller who may not read it, else None."""
+    try:
+        project_id = uuid.UUID(str(request.path_params.get("project_id")))
+    except ValueError:
+        return None
+    # get_db is an async generator, typed as an iterator.
+    sessions = typing.cast(AsyncGenerator[AsyncSession, None], get_db(request))
+    async with aclosing(sessions):
+        session = await anext(sessions)
+        principal = await _principal_for_anchor(request, session)
+        if principal is None or not principal.is_active:
+            return None
+        try:
+            await _load_project_for_gate(session, project_id, principal)
+        except ProjectError as exc:
+            return _problem_for_project_error(request, exc)
+    return None
+
+
 async def get_gate_result_endpoint(
     request: Request,
     project_id: uuid.UUID,
@@ -273,6 +529,16 @@ async def get_gate_result_endpoint(
             "findings. Ignored when ``scan_id`` is given, which is more specific."
         ),
     ),
+    commit_sha: str | None = Query(
+        default=None,
+        description=(
+            "Optional commit the build is for: the full 40 or 64 character hex "
+            "id. ``checks`` then judges the SCA gate on the scan that checked out "
+            "exactly this commit and the upload gates on the SARIF runs reported "
+            "for it. A malformed value is a 422. Does not change ``gate`` or the "
+            "other legacy fields."
+        ),
+    ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(_principal_from_jwt_or_api_key),
 ) -> Response:
@@ -281,34 +547,61 @@ async def get_gate_result_endpoint(
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 
-    # Resolve the snapshot anchor AFTER the project access check so a cross-team
-    # caller is rejected by the project guard before any scan lookup. An invalid
-    # pinned scan_id (cross-project / non-succeeded / nonexistent) → existence-
-    # hide 404. ``None`` → latest succeeded (unchanged CI default).
-    try:
-        resolved_scan_id = await resolve_snapshot_scan_id(
-            session, project_id, scan_id, ref=normalize_ref(ref)
-        )
-    except SnapshotScanNotFound:
-        return problem_response(
-            status_code=status.HTTP_404_NOT_FOUND,
-            title="Scan Snapshot Not Found",
-            detail="No succeeded scan with that id exists for this project.",
-            instance=request.url.path,
+    if gate_checks_enabled():
+        return await _gate_result_with_checks(
+            request,
+            session,
+            project_id,
+            scan_id=scan_id,
+            ref=normalize_ref(ref),
+            commit_sha=commit_sha,
         )
 
-    # Pass the ref as well: `resolved_scan_id` is None both when nothing was
-    # pinned and when the named branch has no succeeded scan, and only the ref
-    # tells evaluate_gate which of the two it is.
-    gate_result = await evaluate_gate(
-        session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
-    )
+    # D4-10: the 0.32.0 switch. Off, ``gate`` counts what an exception
+    # released, as it always did. On, which scan is current, the counts and
+    # the exceptions have to come from one snapshot: a scan finishing between
+    # two reads could renew a path exception for a finding of this older scan.
+    reflects = gate_field_reflects_exceptions_enabled()
+    if reflects:
+        # Ends the access checks' transaction, which wrote nothing.
+        await session.commit()
+    async with checks_snapshot(session) if reflects else nullcontext():
+        # Resolve the snapshot anchor AFTER the project access check so a
+        # cross-team caller is rejected by the project guard before any scan
+        # lookup. An invalid pinned scan_id (cross-project / non-succeeded /
+        # nonexistent) → existence-hide 404. ``None`` → latest succeeded
+        # (unchanged CI default).
+        try:
+            resolved_scan_id = await resolve_snapshot_scan_id(
+                session, project_id, scan_id, ref=normalize_ref(ref)
+            )
+        except SnapshotScanNotFound:
+            return _scan_snapshot_not_found(request)
+
+        # Pass the ref as well: `resolved_scan_id` is None both when nothing was
+        # pinned and when the named branch has no succeeded scan, and only the ref
+        # tells evaluate_gate which of the two it is.
+        gate_result = await evaluate_gate(
+            session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
+        )
+        if reflects:
+            gate_result = await reflect_exceptions(session, project_id, gate_result)
     body = _build_response_body(gate_result)
     return Response(
-        content=body.model_dump_json(),
+        content=body.model_dump_json(exclude=set(_CHECKS_FIELDS)),
         status_code=status.HTTP_200_OK,
         media_type="application/json",
     )
+
+
+router.add_api_route(
+    "/projects/{project_id}/gate-result",
+    get_gate_result_endpoint,
+    methods=["GET"],
+    response_model=GateResultResponse,
+    summary="Evaluate the build-gate verdict for the project's current-state scan",
+    route_class_override=_AccessBeforeValidationRoute,
+)
 
 
 #: Finding statuses kept OUT of the SARIF document.
@@ -443,6 +736,11 @@ async def get_gate_result_sarif_endpoint(
     project = await session.get(Project, project_id)
     project_name = project.slug if project is not None else str(project_id)
 
+    named_ref = normalize_ref(ref)
+    if resolved_scan_id is None and scan_id is None and named_ref is not None:
+        # Same fallback as the gate result (services.policy_gate.evaluate_gate):
+        # the newest pinned scan of a ref that has no current result.
+        resolved_scan_id = await gate_fallback_scan_id(session, project_id, named_ref)
     findings: list[dict[str, Any]] = []
     if resolved_scan_id is not None:
         findings = await _open_findings_for_sarif(session, scan_id=resolved_scan_id)
@@ -459,6 +757,46 @@ async def get_gate_result_sarif_endpoint(
         # application/json; naming it correctly is what lets any other consumer
         # content-negotiate.
         media_type="application/sarif+json",
+    )
+
+
+async def _commit_status_note(
+    session: AsyncSession, project_id: uuid.UUID, commit_sha: str, scan_id: uuid.UUID
+) -> CommitStatusNote | None:
+    """The verdict in force for the commit, for the comment (unit 4-19).
+
+    The findings named are read now, from the caller's snapshot, so an
+    exception granted since the verdict was stored already releases them."""
+    verdict = (
+        await session.execute(
+            select(GateVerdict)
+            .where(
+                GateVerdict.project_id == project_id,
+                GateVerdict.commit_sha == commit_sha,
+                GateVerdict.is_head.is_(True),
+            )
+            .order_by(GateVerdict.created_at.desc(), GateVerdict.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if verdict is None:
+        return None
+    evaluation = await evaluate_checks_in_snapshot(
+        session, project_id, commit_sha=commit_sha, scan_id=scan_id
+    )
+    violations, remaining = await top_violations(
+        session, project_id, evaluation.checks, limit=TOP_VIOLATIONS
+    )
+    links = verdict_links(project_id, verdict.id, evaluation.checks, violations)
+    return CommitStatusNote(
+        target_state=verdict.target_state,
+        description=verdict.delivery_description or "",
+        delivery_state=verdict.delivery_state,
+        verdict_url=links.verdict,
+        violations=violations,
+        remaining=remaining,
+        exception_url=links.exception,
+        exception_check=links.exception_check,
     )
 
 
@@ -497,9 +835,7 @@ def _resolve_gitlab_token() -> str | None:
 
 
 def _resolve_comment_token(provider: str) -> str | None:
-    return (
-        _resolve_gitlab_token() if provider == "gitlab" else _resolve_github_token()
-    )
+    return _resolve_gitlab_token() if provider == "gitlab" else _resolve_github_token()
 
 
 async def _build_recommended_upgrades(
@@ -758,6 +1094,14 @@ async def post_pr_comment_endpoint(
         project_id=scan_row.project_id,
         scan_id=gate_result.scan_id,
     )
+    summary = replace(summary, language=host_text_language())
+    if gate_verdicts_enabled() and scan_row.status == "succeeded" and scan_row.scanned_sha:
+        summary = replace(
+            summary,
+            commit_status=await _commit_status_note(
+                session, scan_row.project_id, scan_row.scanned_sha, scan_row.id
+            ),
+        )
     # End the snapshot here: the forge call and the audit row below run in a
     # fresh transaction at the default isolation, not in one held open across
     # a network call. The rollback expires the loaded rows, so the team is

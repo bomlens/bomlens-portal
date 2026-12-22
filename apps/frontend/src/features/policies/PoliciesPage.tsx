@@ -35,6 +35,7 @@ import { Label } from "@/components/primer/Label";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
+import { CheckPolicySection } from "@/features/policies/CheckPolicySection";
 import { BuiltInRulesPanel } from "@/features/policies/BuiltInRulesPanel";
 import { GatePolicyPanel } from "@/features/policies/GatePolicyPanel";
 import {
@@ -46,6 +47,7 @@ import { listAdminTeams } from "@/features/admin/api/adminTeamsApi";
 import { listProjects } from "@/lib/projectsApi";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useAuthStore } from "@/stores/authStore";
 
 const DRAWER_PARAM = "policy";
 
@@ -152,6 +154,18 @@ export function PoliciesPage() {
     };
   }, [isSuperAdmin, adminTeamsQuery.data, myProjectsQuery.data, policies]);
 
+  // The reader's memberships name their own teams where the picker above has
+  // only an id.
+  const memberships = useAuthStore((s) => s.user?.teams);
+  const namedTeamOptions = useMemo(
+    () =>
+      teamOptions.map((opt) => {
+        const own = memberships?.find((team) => team.id === opt.id);
+        return own && !teamNameById.has(opt.id) ? { ...opt, label: own.name } : opt;
+      }),
+    [teamOptions, teamNameById, memberships],
+  );
+
   function openDrawer(target: DrawerTarget) {
     const next = new URLSearchParams(searchParams);
     next.set(DRAWER_PARAM, encodeDrawerParam(target));
@@ -254,6 +268,8 @@ export function PoliciesPage() {
       {/* The built-in rules are what applies before any team policy exists,
           so they are shown while no team is picked. */}
       {pickerTeamId ? null : <BuiltInRulesPanel />}
+
+      <CheckPolicySection groups={namedTeamOptions} />
 
       {/* Existing policies. List region. It always renders and carries `aria-busy`, so the
           harness has one node to wait on whether it ends up holding the

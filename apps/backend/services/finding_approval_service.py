@@ -1263,6 +1263,12 @@ async def decide_approval(
         raise
     await session.commit()
     await session.refresh(locked)
+    if kind == "exception":
+        from services.finding_exception_notify import notify as notify_exception
+
+        await notify_exception(
+            session, _subject_id(locked, kind), "approved" if approve else "rejected"
+        )
     log.info(
         "transition_approval_decided",
         approval_id=str(approval_id),
@@ -1309,6 +1315,9 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         .correlate(SecurityFinding)
         .scalar_subquery()
     )
+    # The finding a `finding` scope exception names: the queue shows it by its
+    # advisory or rule and its package, as it shows a status change.
+    excepted_finding = aliased(SecurityFinding)
     stmt = (
         select(
             TransitionApproval,
@@ -1323,11 +1332,15 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
             func.coalesce(
                 SecurityFinding.vulnerability_ref,
                 SecurityFinding.rule_id,
+                excepted_finding.vulnerability_ref,
+                excepted_finding.rule_id,
                 FindingException.rule_id,
             ),
-            SecurityFinding.package_purl,
-            SecurityFinding.location_uri,
-            sql_cast(SecurityFinding.severity, Text),
+            func.coalesce(SecurityFinding.package_purl, excepted_finding.package_purl),
+            func.coalesce(SecurityFinding.location_uri, excepted_finding.location_uri),
+            sql_cast(
+                func.coalesce(SecurityFinding.severity, excepted_finding.severity), Text
+            ),
         )
         .outerjoin(SecurityFinding, SecurityFinding.id == TransitionApproval.security_finding_id)
         .outerjoin(finding_project, finding_project.id == SecurityFinding.project_id)
@@ -1335,6 +1348,7 @@ async def list_pending(session: AsyncSession, actor: CurrentUser) -> list[Approv
         .outerjoin(hold_project, hold_project.id == SecurityFindingHold.project_id)
         .outerjoin(FindingException, FindingException.id == TransitionApproval.exception_id)
         .outerjoin(exception_project, exception_project.id == FindingException.project_id)
+        .outerjoin(excepted_finding, excepted_finding.id == FindingException.security_finding_id)
         .where(TransitionApproval.state == "pending")
     )
     if not security_finding_states_enabled():

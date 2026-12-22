@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from models import Scan, SecurityCheckRun, Vulnerability, VulnerabilityFinding
-from models.scan import VULN_SEVERITY_VALUES
+from models.scan import VULN_SEVERITY_VALUES, current_result_candidate
 from models.security_check_vocab import CHECK_TYPE_BY_SCAN_KIND
 from models.security_finding_vocab import VERDICT_READ_SCAN_PINNED
 from services.sca_verdict import open_condition, verdict_view
@@ -179,6 +179,7 @@ def _latest_succeeded_scan_ids(session: Session) -> list[uuid.UUID]:
         select(Scan.id)
         .where(
             Scan.status == "succeeded",
+            current_result_candidate(),
             cast(Scan.kind, String).in_(tuple(CHECK_TYPE_BY_SCAN_KIND)),
         )
         .distinct(Scan.project_id, check_type)

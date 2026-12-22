@@ -221,6 +221,7 @@ export function PostureView({
           )}
           submitting={applicability.isPending}
           error={applicability.error}
+          requested={Boolean(applicability.data?.requested)}
           onClose={closeDialog}
           onConfirm={(reason) =>
             applicability.mutate(
@@ -229,7 +230,11 @@ export function PostureView({
                 not_applicable: target.not_applicable == null,
                 reason,
               },
-              { onSuccess: closeDialog },
+              {
+                onSuccess: (result) => {
+                  if (!result.requested) closeDialog();
+                },
+              },
             )
           }
         />

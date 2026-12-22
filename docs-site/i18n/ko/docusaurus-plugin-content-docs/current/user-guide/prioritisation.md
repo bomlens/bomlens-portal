@@ -15,7 +15,10 @@ description: 결과 우선순위, 서비스, 리스크 모델 v2가 어떻게 �
 | 지금 어느 프로젝트의 어느 검사에 위험이 큰가 | 리스크 모델 v2: 검사마다 점수 하나 | `RISK_V2_ENABLED` | [리스크 모델 v2](./projects.md#risk-model-v2) |
 
 세 기능은 모두 기본적으로 꺼져 있습니다. 어느 것도 빌드 게이트 결과를 바꾸지 않으며,
-게이트는 자기 조건을 그대로 씁니다. 관리자는
+게이트는 자기 조건을 그대로 씁니다. 예외는 검사 정책에
+[우선순위 기준](../reference/check-policies-api.md#block-priority)(`block_priority`,
+별도 설정 `BLOCK_PRIORITY_ENABLED`로 켭니다)을 정한 경우뿐이며, 이때는 저장된
+우선순위로 게이트가 실패할 수 있고, 아직 계산되지 않았으면 게이트가 기다립니다. 관리자는
 [우선순위 기능 켜기](../admin-guide/prioritisation.md)에 따라 켭니다.
 
 ## 화면을 따라가는 순서 {#path}

@@ -26,13 +26,21 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import PlainTextResponse
 
 from core.config import (
+    change_requests_enabled,
+    check_policies_write_enabled,
+    dependency_scope_excluded_enabled,
+    deployment_records_enabled,
     external_package_lookup_enabled,
+    gate_checks_enabled,
+    gate_field_reflects_exceptions_enabled,
+    gate_verdicts_enabled,
     group_cascade_enabled,
     intake_requests_enabled,
     priority_storage_enabled,
     risk_v2_enabled,
     security_finding_states_enabled,
     services_enabled,
+    vcs_connections_enabled,
 )
 from core.errors import problem_response
 from core.security import CurrentUser, get_current_user
@@ -93,6 +101,37 @@ async def get_about(
             # The overview shows v1 beside `risk_v2`, and the dashboard lists
             # services by it, only while the responses carry it.
             "risk_v2": risk_v2_enabled(),
+            # The code host connection screens and the project notice exist
+            # only while their routes answer.
+            "vcs_connections": vcs_connections_enabled(),
+            # The policy screens read the per-gate policies and the change
+            # requests only while their routes answer (unit 4-16).
+            "check_policies": check_policies_write_enabled(),
+            "change_requests": change_requests_enabled(),
+            # The policy screen shows what a gate would have blocked only
+            # while the observation counts answer (unit 4-15).
+            "gate_checks": gate_checks_enabled(),
+            # The verdict pages and the history on the DevSecOps tab exist
+            # only while the verdict routes answer (unit 4-17).
+            "gate_verdicts": gate_verdicts_enabled(),
+            # The service page shows reported deployments only while the
+            # deployment routes answer (they also need `services`).
+            "deployment_records": services_enabled() and deployment_records_enabled(),
+            # The 0.32.0 switch (unit 4-24): `gate` leaves out what an
+            # exception released. Left out entirely while off, so the answer
+            # is what it was.
+            **(
+                {"gate_field_reflects_exceptions": True}
+                if gate_field_reflects_exceptions_enabled()
+                else {}
+            ),
+            # The components screen offers the "Excluded" usage filter. Left
+            # out entirely while off.
+            **(
+                {"dependency_scope_excluded": True}
+                if dependency_scope_excluded_enabled()
+                else {}
+            ),
         },
     )
 

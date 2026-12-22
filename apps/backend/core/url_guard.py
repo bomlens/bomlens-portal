@@ -67,6 +67,7 @@ before it ships is exactly the security review #385 requires before merge.
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -142,6 +143,10 @@ class TicketUrlValidationError(UrlValidationError):
     """Raised when a finding's ticket URL fails the SSRF guard (#385)."""
 
 
+class CodeHostValidationError(UrlValidationError):
+    """Raised when a code host connection's address fails the guard (4-07)."""
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -173,6 +178,40 @@ def _strip_scp_form(url: str) -> str | None:
     if ":" in host:
         return None
     return f"ssh://{userinfo}@{host}/{path}"
+
+
+#: What an SCP-style user part may hold. Narrow on purpose: no ``:``, ``/``,
+#: ``@``, brackets or spaces, so the URL splits into user, host and path the
+#: same way here as in ``git`` (see :func:`_scp_split_differs`).
+_SCP_USER_RE = re.compile(r"\A[A-Za-z0-9._~+-]+\Z")
+
+#: What an SCP-style host may hold: a DNS name or an IPv4 literal, letters,
+#: digits, ``.`` and ``-`` only (no ``#``, ``?``, spaces, brackets, ``/`` or
+#: ``@``). A trailing dot is refused separately.
+_SCP_HOST_RE = re.compile(r"\A[A-Za-z0-9.-]+\Z")
+
+
+def _scp_split_differs(url: str) -> bool:
+    """Whether ``git`` would split this SCP-style URL differently from us.
+
+    :func:`_strip_scp_form` takes the user part up to the first ``@`` and the
+    host up to the next ``:``. ``git`` takes everything before the first
+    ``:`` as ``user@host`` and reads a ``/`` before that colon as a local
+    path. The two agree only when the user part is plain and the host is a
+    plain name (:data:`_SCP_HOST_RE`, no trailing dot); any other SCP-style
+    string is refused rather than interpreted.
+    """
+    if _strip_scp_form(url) is None:
+        return False
+    userinfo, _, rest = url.partition("@")
+    host = rest.partition(":")[0]
+    git_host_part = url.partition(":")[0]
+    return (
+        not _SCP_USER_RE.match(userinfo)
+        or not _SCP_HOST_RE.match(host)
+        or host.endswith(".")
+        or git_host_part != f"{userinfo}@{host}"
+    )
 
 
 def _resolve_host_addresses(
@@ -276,9 +315,22 @@ def _validate_and_resolve(
     # urlsplit treats scp form as path-only, which would let internal hosts
     # slip past the scheme/host checks otherwise. Only git URLs are ever
     # written in this shorthand.
+    if strip_scp_form and _scp_split_differs(candidate):
+        raise error_cls(
+            f"{field_name} in SCP form must be user@host:path with a plain user "
+            "part (letters, digits, '.', '_', '~', '+' or '-') and a plain host "
+            "name (letters, digits, '.' or '-', no trailing dot); use an ssh:// "
+            "URL otherwise"
+        )
     parsed_input = (_strip_scp_form(candidate) if strip_scp_form else None) or candidate
 
-    parts = urlsplit(parsed_input)
+    try:
+        # urlsplit raises ValueError on a malformed bracketed host such as
+        # ``ssh://[git@host/x``; callers expect this module's error class.
+        parts = urlsplit(parsed_input)
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise error_cls(f"{field_name} is not a valid URL: {exc}") from exc
     scheme = (parts.scheme or "").lower()
     if scheme not in allowed_schemes:
         raise error_cls(
@@ -286,7 +338,7 @@ def _validate_and_resolve(
             f"use one of {sorted(allowed_schemes)}"
         )
 
-    host = (parts.hostname or "").lower()
+    host = (hostname or "").lower()
     if not host:
         raise error_cls(f"{field_name} is missing a host component")
 
@@ -386,11 +438,84 @@ def validate_git_url_with_ip(url: str) -> tuple[str, str]:
     return normalized, str(ip)
 
 
+def _is_never_a_code_host(ip: ipaddress._BaseAddress) -> bool:
+    """Addresses a code host connection may never reach.
+
+    Narrower than :func:`_is_dangerous_address` on purpose: RFC 1918 and CGNAT
+    addresses stay reachable, because a self-hosted GitLab on the company
+    network is the ordinary case for a token connection, and only a
+    super_admin can enter the address. Loopback, link-local (which covers the
+    cloud metadata address), multicast, reserved, unspecified and the listed
+    metadata addresses are refused, since no code host lives there and they
+    are where an SSRF would aim.
+    """
+    return bool(
+        ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or str(ip) in _METADATA_IPS
+    )
+
+
+def screen_code_host_name(host: str) -> str:
+    """The checks on a code host that need no DNS, returning the clean name.
+
+    Used on its own when an environment proxy carries the request
+    (``integrations.vcs.pinning.environment_proxy_for``): the proxy resolves
+    the name and owns egress policy, and the backend may not be able to
+    resolve it at all. Metadata names and ``localhost`` are still refused,
+    and an IP literal is screened like a resolved address.
+    """
+    name = (host or "").strip().lower()
+    if not name:
+        raise CodeHostValidationError("code host is missing")
+    if name in _METADATA_HOSTNAMES or name == "localhost" or name.endswith(".localhost"):
+        raise CodeHostValidationError(f"code host {name!r} is not allowed")
+    try:
+        literal = ipaddress.ip_address(name.strip("[]"))
+    except ValueError:
+        return name
+    if _is_never_a_code_host(literal):
+        raise CodeHostValidationError(
+            f"code host {name!r} resolves to a loopback, link-local or metadata address"
+        )
+    return name
+
+
+def screen_code_host(host: str) -> str:
+    """Resolve a code host, refuse it if any address is never a code host,
+    and return the address to dial.
+
+    Called when a connection is stored and again each time one is resolved
+    for an outbound call, so a host whose DNS later points somewhere refused
+    stops being used. The caller dials the returned address for the rest of
+    that use (``integrations.vcs.pinning``) and does not resolve the name
+    again, which closes the window a DNS rebinding would use. A literal IP is
+    screened without DNS and returned as is. Messages name the host, which is
+    not secret (the API returns it), and never a URL.
+    """
+    name = screen_code_host_name(host)
+    addresses = _resolve_host_addresses(
+        name, field_name="code host", error_cls=CodeHostValidationError
+    )
+    for ip in addresses:
+        if _is_never_a_code_host(ip):
+            raise CodeHostValidationError(
+                f"code host {name!r} resolves to a loopback, link-local or metadata address"
+            )
+    return str(addresses[0])
+
+
 __all__ = [
+    "CodeHostValidationError",
     "GitUrlValidationError",
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
     "validate_git_url_with_ip",
+    "screen_code_host",
+    "screen_code_host_name",
     "validate_http_url",
 ]

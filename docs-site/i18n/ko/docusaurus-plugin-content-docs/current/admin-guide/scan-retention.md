@@ -16,7 +16,7 @@ CI·웹훅 자동화는 push·pull request·merge request 마다 스캔을 트�
 
 ## 보존 모델 {#the-retention-model}
 
-모든 스캔은 자신의 프로젝트와 실행 대상 브랜치·PR의 **정규화된 ref**에서 파생된 **보존 타겟**을 가집니다. 동일한 타겟에 더 새로운 성공 스캔이 도착하면 이전 스캔은 **superseded** 됩니다.
+모든 스캔은 자신의 프로젝트와 실행 대상 브랜치·PR의 **정규화된 ref**에서 파생된 **보존 타겟**을 가집니다. 동일한 타겟에 더 새로운 성공 스캔이 도착하면 이전 스캔은 **superseded** 됩니다. 예외가 하나 있습니다. ref의 오래된 커밋을 고정한 [커밋 고정 스캔](../reference/commit-pinned-scans.md#current-result)은 ref의 현재 코드를 스캔하지 않았으므로 아무것도 대체하지 않습니다. 이런 스캔은 대체되지도 않으므로, 최근 N개 보존과 최대 보관 기간 정리가 ref가 없는 스캔처럼 지웁니다.
 
 ```
 target = (project_id, normalized_ref)
@@ -170,6 +170,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 - `metadata.release` 라벨이 붙어 있습니다 — release 스캔은 영구입니다. UI나 API에서 스캔 metadata를 확인하십시오.
 - `SCAN_RETENTION_KEEP_LAST` 하한 안에 있습니다 — 프로젝트당 최신 N개에 든 ref-less·실패 스캔은 나이와 무관하게 보호됩니다.
 - grace 윈도우가 아직 지나지 않았습니다 — superseded 스캔은 sweep이 가져가기 전 `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` 동안 생존합니다.
+- 저장된 게이트 판정의 근거입니다. 커밋의 머리 판정은 판정을 만든 뒤 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일) 동안 그 스캔을 남깁니다. [데이터 보존 → 게이트 판정](./data-retention.md#gate-verdicts)을 봅니다.
 
 ### sweep 회수보다 디스크가 더 빨리 참 {#disk-fills-faster-than-sweep}
 

@@ -695,10 +695,43 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/projects/{project_id}/security-checks/upload-keys": (
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),
+    "/v1/check-policies/organizations/{organization_id}": (
+        "Read by the services form for policy_change_approval; the demo runs "
+        "with approval off, and an unanswered read means off."
+    ),
+    "/v1/check-policies/groups/{group_id}": (
+        "Read only while features.check_policies is on; the demo runs with it off."
+    ),
+    "/v1/gate-verdicts/observation-counts": (
+        "Read only while features.gate_checks is on; the demo runs with it off."
+    ),
+    "/v1/projects/{project_id}/gate-verdicts": (
+        "Read only while features.gate_verdicts is on; the demo runs with it off."
+    ),
+    "/v1/projects/{project_id}/gate-verdicts/{verdict_id}": (
+        "Read only while features.gate_verdicts is on; the demo runs with it off."
+    ),
+    "/v1/change-requests": (
+        "Read only while features.change_requests is on; the demo runs with it off."
+    ),
+    "/v1/change-requests/{change_request_id}": (
+        "Read only while features.change_requests is on; the demo runs with it off."
+    ),
     "/v1/services": "Imitated by the static adapter (demoStatic/services.ts).",
+    "/v1/admin/vcs-connections": "The demo answers the features flag off, so no screen asks.",
+    "/v1/admin/github-app-credentials/commit-statuses": "Same: the connections screen is off.",
+    "/v1/projects/{project_id}/status-publisher": "Same: the project notice is off.",
+    "/v1/admin/commit-status-hooks": (
+        "Imitated by the static adapter (demoStatic/adapter.ts), which answers "
+        "pending statuses off, so the admin health panel draws nothing."
+    ),
     "/v1/services/{service_id}": "Imitated by the static adapter (demoStatic/services.ts).",
     "/v1/services/{service_id}/history": (
         "Imitated by the static adapter (demoStatic/services.ts)."
+    ),
+    "/v1/services/{service_id}/deployments": (
+        "Deployment records are off in the demo; the service page asks only "
+        "when /about reports them on."
     ),
 }
 
@@ -1045,6 +1078,11 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
     ),
     "project-exceptions": (
         Sample("limit=50&status=requested&status=approved", 0),
+        # The finding drawer's read of the one request that waits. The demo
+        # seed asks for none, so the answer is empty on both sides.
+        Sample(
+            "limit=50&security_finding_id=00000000-0000-0000-0000-000000000000&status=requested", 0
+        ),
         Sample("limit=50", 0),
         Sample("limit=50&status=rejected&status=expired&status=revoked", 0),
         Sample("limit=2", 0),

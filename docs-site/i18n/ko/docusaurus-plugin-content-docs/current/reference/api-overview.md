@@ -259,7 +259,10 @@ GET    /v1/projects/{id}/obligations/{obligation_id}
 PUT    /v1/projects/{id}/obligations/{obligation_id}/fulfilment   # If-Match optional
 DELETE /v1/projects/{id}/obligations/{obligation_id}/fulfilment
 GET    /v1/projects/{id}/obligation-fulfilments
-GET    /v1/projects/{id}/gate-result
+GET    /v1/projects/{id}/gate-result          GATE_CHECKS_ENABLED이면 ?commit_sha=와 checks[]
+POST   /v1/projects/{id}/gate-verdicts        GATE_VERDICTS_ENABLED이면 판정 저장과 커밋 상태 게시
+GET    /v1/projects/{id}/gate-verdicts        GATE_VERDICTS_ENABLED이면 저장한 판정 목록(최신순)
+GET    /v1/projects/{id}/gate-verdicts/{vid}  저장한 판정 하나
 
 GET    /v1/gate-policies/teams/{team_id}     ETag 반환
 PUT    /v1/gate-policies/teams/{team_id}     # If-Match / If-None-Match 선택, 불일치 시 409

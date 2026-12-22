@@ -71,6 +71,12 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
       "Wide evidence table under the shared DevSecOps header and sub " +
       "navigation, with the not-a-certification notice above it.",
   },
+  GateVerdictPage: {
+    exempt:
+      "Draws stored verdicts only, which the gates' seed cannot make while " +
+      "GATE_VERDICTS_ENABLED needs the repost task (unit 4-13); the templates " +
+      "(heading, definition list, plain tables) are guarded by other screens.",
+  },
   SearchPage: {
     exempt:
       "Tabs + inline filter bar + paginated rows — the same three templates " +
@@ -203,6 +209,11 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
     exempt:
       "Panels report feed freshness and DB timestamps that move between " +
       "runs; masking enough of it to be stable would leave little asserted.",
+  },
+  AdminConnectionsPage: {
+    exempt:
+      "Off by default (VCS_CONNECTIONS_ENABLED) and drawn from data a super " +
+      "admin entered. vcs_connections.spec.ts covers it on a stub, with axe.",
   },
   AdminBackupPage: { exempt: "Backup inventory is environment-dependent." },
   AdminNotFound: { exempt: "Existence-hide 404 stub, no layout of its own." },

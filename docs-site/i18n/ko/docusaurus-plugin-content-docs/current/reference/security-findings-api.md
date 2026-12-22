@@ -86,7 +86,7 @@ API는 다음 중 처음 해당하는 것으로 응답합니다. 인증(401), �
 | `sla` | `overdue`, `due_soon`, `paused`, `none` | 조치 기한에 따른 결과. [조치 기한](#sla)에서 설명합니다 |
 | `due_within_days` | 1~365, 기본값 7 | `sla=due_soon`의 기간 |
 | `priority_tier` | `urgent`, `high`, `medium`, `low` | 저장된 우선순위 등급이 이 가운데 하나인 결과. [우선순위 정렬](#priority)에서 설명합니다. 값은 최대 4개 |
-| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 15개 |
+| `priority_reason` | `kev`, `secret` 같은 [근거 코드](../user-guide/devsecops-findings.md#priority-rules) | 저장된 근거 코드에 이 가운데 하나라도 있는 결과. 값은 최대 15개. `DEPLOYMENT_RECORDS_ENABLED`가 켜져 있으면 16개이고, 이때만 `deployed_production`을 받음 |
 | `sort` | `severity`(기본값), `last_seen`, `first_seen`, `priority` | 정렬 순서. 아래에서 설명합니다 |
 | `limit` | 1~100, 기본값 50 | 한 페이지의 결과 수 |
 | `cursor` | 직전 페이지의 `next_cursor` | 다음 페이지 |
@@ -142,7 +142,7 @@ id 순으로 놓이고, 계산되면 앞으로 올라갑니다. 어떤 결과를
 |---|---|
 | `priority_tier` | 서비스 없이 계산해 저장한 등급. 포털이 처음 계산하기 전에는 null |
 | `priority_reasons` | 근거 코드. 규칙 순서입니다 |
-| `priority_model` | 계산한 모델. 예: `p1` |
+| `priority_model` | 계산한 모델. `p1`, [배포 기록](./deployment-records-api.md)이 켜져 있으면 `p2` |
 | `priority_computed_at` | 저장된 값이 마지막으로 바뀐 시각. 같은 값이 나온 계산은 이 시각을 바꾸지 않습니다 |
 | `service_priorities` | 프로젝트가 속한 서비스 가운데 내가 볼 수 있는 서비스마다, 서비스 이름 순으로 `service_id`, `service_name`, 서비스의 `exposure`와 `environment`, 그 서비스 기준의 `priority_tier`와 `priority_reasons`. 해당 서비스가 없으면 빈 목록이고, 결과에 현재 모델의 저장값이 없으면 null |
 
@@ -614,9 +614,18 @@ Developer가 요청하면 `reason`이 `wide_scope_needs_group_admin`인 403을 �
 그룹 및 상위 그룹의 그룹 규칙을 최신순으로 나열하며, 그룹 규칙에는
 `inherited: true`가 붙습니다. `GET /v1/groups/{group_id}/finding-exceptions`는 그룹과
 상위 그룹의 그룹 규칙을 나열합니다. 두 엔드포인트 모두 `status`(반복 가능),
-`limit`(1~100, 기본값 50), `cursor`를 받습니다. `covered_finding_count`는 지금 그
+`limit`(1~100, 기본값 50), `cursor`를 받고, 프로젝트 목록은 결과 하나의 예외만
+읽는 `security_finding_id`도 받습니다. `covered_finding_count`는 지금 그
 예외를 기록한 결과의 수이며, 프로젝트 목록에서는 그 프로젝트 안의 결과만 셉니다.
-읽으려면 Viewer 역할이 필요합니다.
+결과 하나의 예외에는 `subject_ref`(패키지 결과는 권고 ID, 그 밖의 결과는 규칙 ID),
+`subject_package_purl`, `subject_location`도 들어 있어 화면이 다시 조회하지 않고
+이름을 보여 줄 수 있습니다. 더 넓은 범위의 예외에서는 null입니다. 읽으려면 Viewer
+역할이 필요합니다.
+
+SCA API의 취약점(`GET /v1/vulnerability_findings/{finding_id}`)에는
+`security_finding_id`가 있고, 예외 요청이 가리키는 결과입니다. 그 행이 아직 결과와
+연결되지 않았거나, 업로드가 기준 출처인데 연결된 결과를 포털 자체 스캔만 본 경우에도
+null입니다. 이런 결과는 결과 API에 없어서 예외를 요청할 수 없습니다.
 
 ### 예외 철회 {#exceptions-revoke}
 

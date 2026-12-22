@@ -117,7 +117,11 @@ async def test_about_reports_the_findings_flag_at_request_time(
         ("services", "SERVICES_ENABLED"),
         ("finding_priority", "PRIORITY_STORAGE_ENABLED"),
         ("group_cascade", "GROUP_CASCADE_ENABLED"),
+        ("check_policies", "CHECK_POLICIES_WRITE_ENABLED"),
+        ("change_requests", "CHANGE_REQUESTS_ENABLED"),
+        ("gate_checks", "GATE_CHECKS_ENABLED"),
         ("risk_v2", "RISK_V2_ENABLED"),
+        ("vcs_connections", "VCS_CONNECTIONS_ENABLED"),
     ],
 )
 @pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
@@ -134,6 +138,40 @@ async def test_about_reports_the_services_screen_flags(
     features = (await client.get("/v1/about")).json()["features"]
 
     assert features[key] is expected
+
+
+@pytest.mark.parametrize(("value", "expected"), [("true", True), ("false", False)])
+async def test_about_reports_the_gate_verdict_screens(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+) -> None:
+    """The verdict history and pages; the switch also needs the repost task."""
+    from core.config import GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", value)
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    features = (await client.get("/v1/about")).json()["features"]
+
+    assert features["gate_verdicts"] is expected
+
+
+@pytest.mark.parametrize("value", ["false", "", "maybe"])
+async def test_about_leaves_out_the_gate_exception_switch_while_off(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Unit 4-24: the key exists only while the switch is on, so the answer
+    with it off is what it was."""
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", value)
+    features = (await client.get("/v1/about")).json()["features"]
+    assert "gate_field_reflects_exceptions" not in features
+
+    monkeypatch.setenv("GATE_FIELD_REFLECTS_EXCEPTIONS", "true")
+    features = (await client.get("/v1/about")).json()["features"]
+    assert features["gate_field_reflects_exceptions"] is True
 
 
 async def test_about_document_list_carries_sizes(client: AsyncClient) -> None:

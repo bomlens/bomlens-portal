@@ -31,7 +31,16 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+
+from core.config import block_priority_enabled
 
 GateOutcome = Literal["pass", "fail"]
 
@@ -39,6 +48,182 @@ GateOutcome = Literal["pass", "fail"]
 # ---------------------------------------------------------------------------
 # GET /v1/projects/{project_id}/gate-result
 # ---------------------------------------------------------------------------
+
+
+class GateCheckCounts(BaseModel):
+    """Findings by severity."""
+
+    critical: int = Field(ge=0)
+    high: int = Field(ge=0)
+    medium: int = Field(ge=0)
+    low: int = Field(ge=0)
+    info: int = Field(ge=0)
+    unknown: int = Field(ge=0)
+
+
+class GateCheckPolicySource(BaseModel):
+    """Where one effective policy value came from."""
+
+    origin: Literal["group", "organization", "default"]
+    group_id: uuid.UUID | None = Field(
+        default=None, description="The group whose row decided, for origin `group`."
+    )
+    floored_group_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Set when the nearest group set a looser value that the " "organization floor overrode."
+        ),
+    )
+
+
+#: The fields ``BLOCK_PRIORITY_ENABLED`` switches on a gate check (unit
+#: 4-23). While it is off the answer leaves them out, the policy source of
+#: ``block_priority`` included, so it is what it was before they existed.
+GATE_CHECK_PRIORITY_FIELDS: tuple[str, ...] = (
+    "block_priority",
+    "priority_blocking_count",
+    "priority_unjudged_count",
+)
+#: What the OpenAPI document says of ``GateCheck`` fields that exist either
+#: way but mean more while the switch is on. While it is off the document
+#: has the text from before unit 4-23 (``core.openapi.SWITCHED_DESCRIPTIONS``).
+BLOCKING_COUNT_OFF = "`counts` at or above the policy's `block_severity`."
+BLOCKING_COUNT_ON = (
+    "Findings that count against the gate: `counts` at or above the policy's "
+    "`block_severity`, plus `priority_blocking_count`."
+)
+REASON_CODES_PRIORITY = (
+    " With a `block_priority`, `priority_pending` (findings whose priority is not "
+    "computed yet; the state is `processing`) and `priority_unavailable` (stored "
+    "priorities are off; the state is `no_run`), see `priority_unjudged_count`."
+)
+
+
+class _SwitchedPriorityFields(BaseModel):
+    @model_serializer(mode="wrap")
+    def _without_switched_off_fields(  # type: ignore[no-untyped-def]
+        self, handler: SerializerFunctionWrapHandler
+    ):
+        data = handler(self)
+        if isinstance(data, dict) and not block_priority_enabled():
+            for name in GATE_CHECK_PRIORITY_FIELDS:
+                data.pop(name, None)
+            sources = data.get("sources")
+            if isinstance(sources, dict):
+                sources.pop("block_priority", None)
+        return data
+
+
+class GateCheckPolicy(_SwitchedPriorityFields):
+    """The gate's effective policy and where each value came from."""
+
+    block_severity: str
+    block_priority: str | None = Field(
+        default=None,
+        description=(
+            "The stored finding priority at or above which a finding also "
+            "counts, besides `block_severity`; null for no priority threshold. "
+            "Present only while BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
+    enforcement_mode: Literal["observe", "warn", "block"]
+    missing_run_mode: str
+    commit_status_enforcement_mode: str = Field(
+        description=(
+            "What a posted commit status would enforce: `enforcement_mode`, or "
+            "`observe` for a gate capped by `commit_status_observe_reason`."
+        )
+    )
+    commit_status_observe_reason: str | None = None
+    sources: dict[str, GateCheckPolicySource] = Field(
+        description="Per field (`block_severity`, `enforcement_mode`, `missing_run_mode`)."
+    )
+
+
+class GateCheck(_SwitchedPriorityFields):
+    """One gate's result for the commit or scan asked about."""
+
+    check_type: str
+    state: Literal[
+        "pass", "violation", "no_run", "processing", "not_applicable", "baseline_sha_mismatch"
+    ]
+    verdict: Literal["pass", "fail", "pending"] = Field(
+        description=(
+            "What the state means for a gate that blocks. `no_run` follows "
+            "the policy's `missing_run_mode`."
+        )
+    )
+    decides_overall: bool = Field(
+        description=(
+            "Whether this gate's verdict counts towards `overall` "
+            "(`enforcement_mode` is `block`)."
+        )
+    )
+    counts: GateCheckCounts = Field(
+        description="Open findings left after closed and excepted ones."
+    )
+    excepted_counts: GateCheckCounts = Field(description="Open findings an exception released.")
+    excepted_count: int = Field(ge=0)
+    blocking_count: int = Field(
+        ge=0,
+        description=BLOCKING_COUNT_ON,
+    )
+    priority_blocking_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Findings below `block_severity` whose stored priority is at or "
+            "above the policy's `block_priority`. Present only while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
+    priority_unjudged_count: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Findings below `block_severity` whose priority could not be read, so "
+            "`block_priority` could not judge them. While it is above 0 the gate "
+            "does not pass: nothing else blocking, it is `processing` with reason "
+            "`priority_pending`, or `no_run` with reason `priority_unavailable` "
+            "while stored priorities are off. Present only while "
+            "BLOCK_PRIORITY_ENABLED is on."
+        ),
+    )
+    policy: GateCheckPolicy
+    scan_id: uuid.UUID | None = Field(
+        default=None, description="The portal scan the SCA gate read; `null` for upload gates."
+    )
+    run_ids: list[uuid.UUID] = Field(
+        description="The SARIF upload runs an upload gate counted; empty for SCA."
+    )
+    commit_sha: str | None = None
+    sha_source: str | None = Field(
+        default=None,
+        description=(
+            "How the commit was established: the scan's own record for SCA, "
+            "`caller` for upload gates (the commit the CI reported)."
+        ),
+    )
+    reason_codes: list[str] = Field(
+        description=(
+            "Why the state is what it is, as codes: `commit_unknown`, "
+            "`runs_failed`, `evidence_truncated`, and for SCA the legacy "
+            "blockers other than the severity count (`forbidden_license`, "
+            "`epss`, `kev`, `eol`, `incomplete_scan`, `malicious`), and "
+            "`scope_excluded` (see `excluded_component_count`)."
+        )
+        + REASON_CODES_PRIORITY
+    )
+    excluded_component_count: int | None = Field(
+        default=None,
+        ge=1,
+        exclude_if=lambda value: value is None,
+        description=(
+            "SCA: components with a finding or forbidden license that would have "
+            "counted, left out because the BomLens engine marked them "
+            "`scope: excluded`. Absent when there is none."
+        ),
+    )
 
 
 class GateResultResponse(BaseModel):
@@ -53,7 +238,18 @@ class GateResultResponse(BaseModel):
     reason: str | None = Field(
         default=None,
         description="Human-readable explanation when ``gate == 'fail'``. ``null`` "
-        "for passing builds.",
+        "for passing builds, except when scope-excluded components were left "
+        "out (see ``excluded_component_count``).",
+    )
+    excluded_component_count: int | None = Field(
+        default=None,
+        ge=0,
+        # Left out of the body while the setting is off, so it is unchanged.
+        exclude_if=lambda value: value is None,
+        description="Components with a finding or forbidden license this verdict "
+        "left out because the BomLens engine marked them ``scope: excluded``. "
+        "Present only while ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED`` is on; when "
+        "above 0 ``reason`` says so, also on a pass.",
     )
     critical_cve_count: int = Field(
         ge=0,
@@ -285,6 +481,33 @@ class GateResultResponse(BaseModel):
     evaluated_at: datetime = Field(
         description="Server timestamp at which the verdict was computed (UTC, " "ISO-8601).",
     )
+    # Unit 4-09, only while ``GATE_CHECKS_ENABLED`` is on. The route leaves
+    # the three fields out of the body while it is off, and the OpenAPI
+    # document leaves them out too (``core.openapi.SWITCHED_FIELDS``).
+    checks: list[GateCheck] | None = Field(
+        default=None,
+        description=(
+            "One entry per gate, in this order: secret_detection, sast, sca, "
+            "container, iac, dast. Each is judged on its own evidence and "
+            "policy. Exceptions release findings here; they never change "
+            "`gate` or the other legacy fields during the patch releases."
+        ),
+    )
+    overall: Literal["pass", "fail", "pending"] | None = Field(
+        default=None,
+        description=(
+            "The build's answer from `checks`. Only gates whose "
+            "`enforcement_mode` is `block` decide: one with verdict `fail` "
+            "makes it `fail`, otherwise one with verdict `pending` makes it "
+            "`pending`, otherwise `pass`. A `warn` or `observe` gate never "
+            "changes it."
+        ),
+    )
+    excepted_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Findings an exception released, summed over `checks`.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -394,9 +617,7 @@ class PostPRCommentResponse(BaseModel):
     )
     comment_url: str | None = Field(
         default=None,
-        description=(
-            "Link to the comment: GitHub's `html_url`, or GitLab's `web_url`."
-        ),
+        description=("Link to the comment: GitHub's `html_url`, or GitLab's `web_url`."),
     )
     provider: Literal["github", "gitlab"] = Field(
         default="github",

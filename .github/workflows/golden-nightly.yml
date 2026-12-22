@@ -71,11 +71,11 @@ run-name: >-
 # degraded or failed). The golden-summary job reads every shard's records
 # against the committed baselines, so a case that never ran is listed as
 # missing, and puts one table in the job summary and the golden-summary
-# artifact. On a dispatch for a branch with an open PR, golden-pr-comment
-# posts that table as one PR comment, edited in place on later runs. It is
-# the only job with a write permission; it checks out nothing, runs no
-# engine, and posts only when the artifact names this run and the PR head is
-# still the commit this run scanned.
+# artifact. For a dispatched gate run of engine/bomlens-next,
+# golden-comment.yml (from the default branch) posts the outcome table as one
+# comment on the branch's open PR, edited in place on later runs. It posts only
+# while the scanned commit is still that PR's head and the engine-bump
+# workflow's own commit.
 #
 # Shadow run (dispatch with shadow=true): measures the BomLens scan engine
 # against the in-process one instead of diffing baselines. Each shard scans its

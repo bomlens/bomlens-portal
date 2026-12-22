@@ -80,6 +80,7 @@ _ROLE_FACTORIES = {
 _PROJECT_ROLE_DEPENDENCIES = {
     "require_security_check_uploader": "role_or_key>=developer",
     "require_security_check_reader": "role_or_key>=viewer",
+    "require_gate_verdict_poster": "role_or_key>=developer",
 }
 
 # Most specific first: a route carrying both an admin gate and the optional
@@ -194,6 +195,7 @@ def test_the_project_role_dependencies_state_the_service_floors() -> None:
     assert _PROJECT_ROLE_DEPENDENCIES == {
         "require_security_check_uploader": f"role_or_key>={UPLOAD_MIN_ROLE}",
         "require_security_check_reader": f"role_or_key>={READ_MIN_ROLE}",
+        "require_gate_verdict_poster": f"role_or_key>={UPLOAD_MIN_ROLE}",
     }
 
 

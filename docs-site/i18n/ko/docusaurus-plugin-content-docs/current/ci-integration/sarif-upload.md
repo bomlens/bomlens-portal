@@ -39,6 +39,8 @@ GitLab CI, Jenkins 템플릿으로 그 단계를 설정하는 방법을 설명�
 | `TRUSTEDOSS_API_KEY` | 읽기·쓰기 [API 키](../admin-guide/api-keys.md). PR·MR 잡이 사용합니다 |
 | `TRUSTEDOSS_BASELINE_API_KEY` | 업로드가 근거로 인정되는 키. PR·MR 잡이 읽을 수 없는 곳에 둡니다 |
 | `TRUSTEDOSS_SCAN_TARGET` | 저장소 전체를 검사하면 비워 둡니다. [나눠서 검사하기](#scan-target) 참고 |
+| `TRUSTEDOSS_SERVICE` | 선택. 이 파이프라인이 배포하는 서비스입니다. 값이 있을 때만 보냅니다. 서비스 연결을 제안하는 데만 쓰는 [보고된 값](../reference/sarif-upload-api.md#reported-service)입니다 |
+| `TRUSTEDOSS_ENVIRONMENT` | 선택. `production` 또는 `non_production`. 값이 있을 때만 보냅니다. 우선순위나 서비스의 환경을 바꾸지 않습니다 |
 
 키 발급자(서비스 계정 키는 서비스 계정)는 프로젝트 팀에서 Developer 이상의 역할이
 있어야 합니다.
@@ -93,6 +95,14 @@ rules를 지정합니다.
 않도록 빈 디렉터리에서 시작합니다(`GIT_STRATEGY: empty`). 그보다 낮은 버전의 Runner는
 저장소를 체크아웃하며, 이때 업로드 잡은 경고를 남기고 업로드를 건너뜁니다.
 
+실행을 어느 커밋으로 기록하는지는 다음과 같습니다. 머지 요청 파이프라인에서 업로드 잡은
+소스 브랜치 헤드(`CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`)를, 그 밖에는 `CI_COMMIT_SHA`를
+보냅니다. [커밋 상태 모드](./gate-mode.md#which-commit)이거나
+`TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`이면 파이프라인이 빌드한 커밋인 `CI_COMMIT_SHA`를
+보냅니다. 병합 결과 파이프라인에서는 병합 결과 커밋입니다. 둘 다 파이프라인 전체에
+설정합니다(프로젝트 CI/CD 변수나 최상위 `variables:`). 0.32.0 템플릿은 기본으로
+`CI_COMMIT_SHA`를 보낼 예정입니다.
+
 변수는 **Settings, CI/CD, Variables**에서 설정합니다. 아래 환경 범위(environment
 scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서는 두 키의 범위를
 `*`로 둡니다. 범위를 지정하면 잡이 키를 받지 못해 업로드를 건너뜁니다.
@@ -139,9 +149,13 @@ scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서�
 
 - URL, 프로젝트 id, 키 가운데 하나라도 없으면 아무것도 보내지 않고 그렇게
   알립니다.
-- 잡을 실패시키지 않습니다. 업로드가 거절되면 서버의 `type`과 `detail`을 담은
+- 잡을 실패시키지 않습니다. 업로드가 거절되면 서버의 `title`과 `detail`을 담은
   경고를 로그에 남깁니다.
-- 408, 429, 503은 `Retry-After`만큼 기다려 최대 세 번 다시 보냅니다. 모든 파일의 요청과
+- 서버가 200이나 202와 함께 실행 id를 답했을 때만 업로드가 받아들여졌다고 알립니다. 프록시가
+  상태 200으로 보낸 페이지나 중간에 끊긴 응답처럼 그 밖의 경우에는 업로드가 받아들여지지
+  않았다는 경고를 남깁니다.
+- 408, 429, 503은 최대 세 번 다시 보냅니다. `Retry-After`가 초 단위 숫자이면 그만큼, 아니면
+  10초를 기다립니다. 모든 파일의 요청과
   대기 시간은 합쳐서 `TRUSTEDOSS_UPLOAD_TIME_LIMIT`초(기본 600)를 넘지 않습니다. 같은 실행을
   다시 보내도 실행 기록이 하나 더 생기지 않습니다.
 - API 키를 `curl`의 표준 입력으로 넘기므로 키가 프로세스 인자나 로그에 남지
@@ -155,6 +169,31 @@ scope)는 0.26.0 이상의 템플릿에만 적용합니다. 0.25.0 이하에서�
 요청 자체는
 [`POST /v1/projects/{project_id}/security-checks/sarif`](../reference/sarif-upload-api.md)에서
 설명합니다.
+
+## 게이트별 결과 읽기 {#gate-checks}
+
+서버에서 `GATE_CHECKS_ENABLED=true`이면 빌드 게이트가 잡이 빌드한 커밋에 대해
+게이트마다 결과를 함께 돌려줍니다. 업로드 단계가 보고한 커밋을 그대로 넘깁니다.
+
+<!-- docs-uat: id=sarif-upload-guide-gate-checks kind=manual tier=manual -->
+```bash
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS --get \
+    "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result" \
+    --data-urlencode "ref=${CI_COMMIT_REF_NAME}" --data-urlencode "commit_sha=${CI_COMMIT_SHA}" |
+  jq '{gate, overall, checks: [.checks[] | {check_type, state, verdict, decides_overall}]}'
+```
+
+`overall`은 강제 모드가 `block`인 게이트가 실패하면 `fail`, 그중 결과를 아직 기다리는
+게이트가 있으면 `pending`, 그 밖에는 `pass`입니다. `warn`이나 `observe`로 둔 게이트는
+결과에 나오지만 `overall`을 바꾸지 않습니다. `overall`로 판정하는 잡은 값이 정확히
+`pass`일 때만 통과합니다. `pending`이면 잠시 뒤 다시 묻고 제한 시간이 다 되면 실패로
+끝내며, 그 밖의 값이나 필드가 없으면 실패로 끝냅니다([예시](../reference/gate-result-checks.md#ci)).
+`gate`의 뜻은 그대로이므로 이미 `gate`를 읽는 잡에는 영향이 없지만, 두 값은 다를 수
+있습니다([경우](../reference/gate-result-checks.md#disagree)). 설정을 켜면 서버는 현재
+결과도 아니고 주어진 커밋의 가장 새 스캔도 아닌 지정 스캔을 422로 거절합니다. 이
+제한은 실수를 막기 위한 것이며 보안 경계는 아닙니다. 필드, 규칙, 오류는
+[빌드 게이트의 게이트별 결과](../reference/gate-result-checks.md)에 있습니다.
 
 ## 근거로 인정되는 업로드 {#evidence}
 

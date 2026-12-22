@@ -9,11 +9,14 @@ against the built-in default.
 
 from __future__ import annotations
 
+import json
 import uuid
+from pathlib import Path
 
 import pytest
 
 from services.check_policy_service import RowValues, judge, validate_values
+from services.security_check_policy import fold_check_policy
 
 ROOT, CHILD, GRAND, EMPTY, SIBLING = (uuid.uuid4() for _ in range(5))
 #: Stored ``path`` (ancestors, root first) of each group.
@@ -193,3 +196,41 @@ def test_the_changed_groups_are_those_whose_value_moves() -> None:
     assert unchanged.changed_groups == ()
     organization = _judge({}, {None: RowValues(block_severity="low")}, None)
     assert set(organization.changed_groups) == {ROOT, CHILD, GRAND, EMPTY, SIBLING}
+
+
+# The editor's marker and its "inherit" value (apps/frontend
+# ``checkPolicyModel.ts``) read the same cases.
+_CASES = json.loads(
+    (Path(__file__).parents[1] / "fixtures" / "check_policy_loosening_cases.json").read_text()
+)
+
+
+@pytest.mark.parametrize("case", _CASES, ids=[case["name"] for case in _CASES])
+def test_the_editor_cases_match_the_server(case: dict) -> None:
+    def rows(values: dict[uuid.UUID | None, dict | None]) -> dict[uuid.UUID | None, RowValues]:
+        return {key: RowValues(**row) for key, row in values.items() if row is not None}
+
+    check = case["check_type"]
+    if case["scope"] == "organization":
+        before, after = rows({None: case["own"]}), rows({None: case["next"]})
+        judgment = judge(check, [], {}, before, after, target_group_id=None)
+        scope_id: uuid.UUID | None = None
+        chain: tuple[uuid.UUID, ...] = ()
+    else:
+        # ``ancestors`` is nearest first; a stored path is root first.
+        above = [uuid.uuid4() for _ in case["ancestors"]]
+        target = uuid.uuid4()
+        groups = [(group, above[i + 1 :][::-1]) for i, group in enumerate(above)]
+        groups.append((target, above[::-1]))
+        shared: dict[uuid.UUID | None, dict | None] = {None: case["organization"]}
+        shared.update(zip(above, case["ancestors"], strict=True))
+        before = rows({**shared, target: case["own"]})
+        after = rows({**shared, target: case["next"]})
+        judgment = judge(check, groups, {}, before, after, target_group_id=target)
+        scope_id, chain = target, (target, *above)
+    loosened = {item.field for item in judgment.loosened if item.group_id == scope_id}
+    assert loosened == set(case["loosened"])
+    without = {key: row for key, row in before.items() if key != scope_id}
+    group_rows = {key: row for key, row in without.items() if key is not None}
+    inherited = fold_check_policy(check, chain, group_rows, without.get(None))
+    assert {name: getattr(inherited, name) for name in case["inherit"]} == case["inherit"]

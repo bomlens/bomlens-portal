@@ -5,8 +5,9 @@ The effective per-gate policy of a project (stage 4-04).
 
 ``security_check_policies`` holds rows for an organization (``group_id``
 NULL) and for groups within it, one per gate. This module answers, for one
-project and one gate, which ``block_severity``, ``enforcement_mode`` and
-``missing_run_mode`` apply, and where each came from. It only reads.
+project and one gate, which ``block_severity``, ``enforcement_mode``,
+``missing_run_mode`` and ``block_priority`` apply, and where each came from.
+It only reads.
 
 Resolution, field by field:
 
@@ -17,7 +18,9 @@ Resolution, field by field:
    (``services.group_inheritance``), so the chain is the project's own group
    only.
 2. The floor is the organization row's value, or, where the organization
-   decided nothing, the built-in default below.
+   decided nothing, the built-in default below. ``block_priority`` has no
+   built-in default: with nothing decided the floor is None (no priority
+   threshold), which every tier is stricter than.
 3. The effective value is ``policy_strictness.stricter(group value, floor)``.
    A group may enforce more than its organization, never less (D4-5): a
    group admin who writes ``observe`` under an organization at ``block``
@@ -49,8 +52,8 @@ the worker confirmed. Whether an SCA verdict that rests on an uploaded
 baseline needs the same cap is for the verdict endpoint (4-11) to decide per
 run; this module does not see runs.
 
-No existing gate path calls this module (a guard test holds that until
-unit 4-08 wires it in), so adding it changes no verdict.
+``evaluate_gate`` does not call this module. Unit 4-08's per-gate checks
+(``services.gate_checks``) do; a guard test lists every importer.
 
 What callers must keep:
 
@@ -92,7 +95,12 @@ from services.group_inheritance import inherited_path
 from services.policy_strictness import SECURITY_CHECK_POLICY_FIELDS, stricter
 
 #: The policy columns, in a fixed order for results and tests.
-CHECK_POLICY_FIELDS: tuple[str, ...] = ("block_severity", "enforcement_mode", "missing_run_mode")
+CHECK_POLICY_FIELDS: tuple[str, ...] = (
+    "block_severity",
+    "enforcement_mode",
+    "missing_run_mode",
+    "block_priority",
+)
 
 if frozenset(CHECK_POLICY_FIELDS) != SECURITY_CHECK_POLICY_FIELDS:  # pragma: no cover
     raise RuntimeError("security_check_policies fields differ from policy_strictness")
@@ -103,6 +111,9 @@ class CheckPolicyValues:
     block_severity: str
     enforcement_mode: str
     missing_run_mode: str
+    #: No built-in priority threshold (unit 4-23): None is a real effective
+    #: value, and the loosest.
+    block_priority: str | None = None
 
 
 #: What a gate resolves to where no row decided a field (D4-12, D4-4).
@@ -162,6 +173,11 @@ class ResolvedCheckPolicy:
     #: The group chain walked, nearest first; empty when the project was not
     #: found. With the cascade off it is the project's own group only.
     chain: tuple[uuid.UUID, ...] = ()
+    #: The stored finding priority at or above which a finding also counts
+    #: (unit 4-23), or None for no priority threshold. Resolved whatever
+    #: ``BLOCK_PRIORITY_ENABLED`` says, so a write is judged on it either
+    #: way; only ``services.gate_checks`` with the switch on lets it block.
+    block_priority: str | None = None
 
 
 def _check_type(check_type: str) -> str:
@@ -184,7 +200,7 @@ def fold_check_policy(
     """
     _check_type(check_type)
     defaults = BUILT_IN_DEFAULTS[check_type]
-    values: dict[str, str] = {}
+    values: dict[str, str | None] = {}
     sources: dict[str, CheckFieldSource] = {}
     for name in CHECK_POLICY_FIELDS:
         group_value: str | None = None
@@ -197,14 +213,15 @@ def fold_check_policy(
                 break
 
         org_value = getattr(organization_row, name) if organization_row is not None else None
-        floor: str = org_value if org_value is not None else getattr(defaults, name)
+        floor: str | None = org_value if org_value is not None else getattr(defaults, name)
         floor_origin: Origin = "organization" if org_value is not None else "default"
 
         if group_value is None:
             values[name] = floor
             sources[name] = CheckFieldSource(origin=floor_origin)
             continue
-        effective = str(stricter(name, group_value, floor))
+        effective = stricter(name, group_value, floor)
+        assert effective is None or isinstance(effective, str)
         values[name] = effective
         if effective == group_value:
             sources[name] = CheckFieldSource(origin="group", group_id=group_id)
@@ -212,15 +229,17 @@ def fold_check_policy(
             sources[name] = CheckFieldSource(origin=floor_origin, floored_group_id=group_id)
 
     reason = COMMIT_STATUS_OBSERVE_ONLY.get(check_type)
+    enforcement_mode = str(values["enforcement_mode"])
     return ResolvedCheckPolicy(
         check_type=check_type,
-        block_severity=values["block_severity"],
-        enforcement_mode=values["enforcement_mode"],
-        missing_run_mode=values["missing_run_mode"],
-        commit_status_enforcement_mode="observe" if reason else values["enforcement_mode"],
+        block_severity=str(values["block_severity"]),
+        enforcement_mode=enforcement_mode,
+        missing_run_mode=str(values["missing_run_mode"]),
+        commit_status_enforcement_mode="observe" if reason else enforcement_mode,
         commit_status_observe_reason=reason,
         sources=sources,
         chain=tuple(chain),
+        block_priority=values["block_priority"],
     )
 
 
@@ -255,6 +274,7 @@ _ROW_COLUMNS = (
     _P.block_severity,
     _P.enforcement_mode,
     _P.missing_run_mode,
+    _P.block_priority,
 )
 
 

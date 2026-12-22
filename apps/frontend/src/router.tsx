@@ -29,6 +29,11 @@ const AdminAuditPage = lazy(() =>
     default: m.AdminAuditPage,
   })),
 );
+const AdminConnectionsPage = lazy(() =>
+  import("@/features/admin/connections/AdminConnectionsPage").then((m) => ({
+    default: m.AdminConnectionsPage,
+  })),
+);
 const AdminBackupPage = lazy(() =>
   import("@/features/admin/backup/AdminBackupPage").then((m) => ({
     default: m.AdminBackupPage,
@@ -129,6 +134,11 @@ const ServicesPage = lazy(() =>
 const ServiceDetailPage = lazy(() =>
   import("@/features/services/ServiceDetailPage").then((m) => ({
     default: m.ServiceDetailPage,
+  })),
+);
+const GateVerdictPage = lazy(() =>
+  import("@/features/verdicts/GateVerdictPage").then((m) => ({
+    default: m.GateVerdictPage,
   })),
 );
 const DevSecOpsEvidencePage = lazy(() =>
@@ -246,6 +256,12 @@ export function AppRoutes() {
           <Route path="groups/:groupId" element={<GroupDetailPage />} />
           <Route path="projects/:id" element={<ProjectDetailPage />} />
           <Route path="projects/:id/compare" element={<ComparePage />} />
+          {/* A stored gate verdict (GATE_VERDICTS_ENABLED); the page draws the
+              not-found screen while it is off. */}
+          <Route
+            path="projects/:id/gate-verdicts/:verdictId"
+            element={<GateVerdictPage />}
+          />
           {/*
            * W10-B: dedicated full-page surface for a single vulnerability
            * finding. Complements the existing drawer surface at
@@ -299,6 +315,7 @@ export function AppRoutes() {
             <Route path="users" element={<AdminUsersPage />} />
             <Route path="teams" element={<AdminTeamsPage />} />
             <Route path="scans" element={<AdminScansPage />} />
+            <Route path="connections" element={<AdminConnectionsPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
             <Route path="audit" element={<AdminAuditPage />} />
             <Route path="health" element={<AdminHealthPage />} />

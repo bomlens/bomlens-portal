@@ -461,10 +461,25 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.corsAllowedOrigins` | `""` | **프로덕션 필수.** 허용 브라우저 오리진(와일드카드 금지). |
 | `env.changeRequests` | `false` | 정책 변경 요청인 `CHANGE_REQUESTS_ENABLED`입니다. `false`인 동안 [변경 요청 API](../reference/change-requests-api.md)는 404로 응답하고 승인 대기열은 바뀌지 않습니다. |
 | `env.checkPoliciesWrite` | `false` | 게이트별 정책 API인 `CHECK_POLICIES_WRITE_ENABLED`입니다. `false`인 동안 [검사 정책 API](../reference/check-policies-api.md)는 404로 응답합니다. |
+| `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
+| `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
+| `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |
+| `env.gateFieldReflectsExceptions` | `false` | `GATE_FIELD_REFLECTS_EXCEPTIONS`입니다. `GET gate-result`의 `gate`와 이를 읽는 CI 종료 코드가 승인된 예외로 풀린 critical 결과를 세지 않습니다([자세히](../reference/gate-result-checks.md#exceptions-in-gate)). `false`인 동안 `gate`는 이전과 같습니다. 0.32.0 릴리스에서 켭니다. |
+| `env.dependencyScopeExcluded` | `false` | `DEPENDENCY_SCOPE_EXCLUDED_ENABLED`, [제외 컴포넌트](../user-guide/components-and-licenses.md#excluded-scope)를 `제외`로 표시합니다. BomLens 엔진 스캔이 그렇게 표시한 Go 모듈은 빌드 게이트 판정에서 뺍니다. |
+| `env.blockPriority` | `false` | 게이트별 검사 정책의 [우선순위 기준](../reference/check-policies-api.md#block-priority)인 `BLOCK_PRIORITY_ENABLED`입니다. `false`인 동안 검사는 심각도로만 세고, 검사 정책 API는 `block_priority`를 거절합니다. |
+| `env.vcsConnections` | `false` | [코드 호스트 연결](../admin-guide/vcs-connections.md)을 켜는 `VCS_CONNECTIONS_ENABLED`입니다. `false`이면 연결 관리 경로가 404를 응답합니다. |
+| `env.deploymentRecords` | `false` | [배포 기록](../reference/deployment-records-api.md)과 우선순위 모델 p2를 켜는 `DEPLOYMENT_RECORDS_ENABLED`입니다. 모델 p2는 `env.services`도 켜져 있어야 합니다. `false`이면 배포 경로가 404를 응답하고 우선순위는 모델 p1 그대로입니다. |
+| `env.gateVerdicts` | `false` | 커밋의 판정을 저장하고 커밋 상태로 게시하는 [게이트 판정 엔드포인트](../reference/gate-verdicts-api.md)를 켜는 `GATE_VERDICTS_ENABLED`입니다(게시하려면 `env.vcsConnections`도 켜야 합니다). `false`인 동안 이 경로는 404로 답합니다. |
+| `env.portalPublicUrl` | `""` | 코드 호스트에 보내는 링크에 쓰는 포털 주소인 `PORTAL_PUBLIC_URL`입니다. 커밋 상태 링크는 https 주소가 필요합니다. 비어 있으면 링크가 없습니다. |
+| `env.hostTextLanguage` | `en` | 코드 호스트에 쓰는 글의 언어인 `HOST_TEXT_LANGUAGE`입니다. `en` 또는 `ko`입니다. |
+| `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`입니다. 저장한 [게이트 판정](../admin-guide/data-retention.md#gate-verdicts)을 다시 게시할 수 있고 그 스캔과 실행을 보존 정리에서 빼는 기간(일)입니다. |
+| `env.commitStatusPending` | `false` | 파이프라인이 시작될 때 [대기 상태](../admin-guide/commit-status-guard.md)를 게시하는 `COMMIT_STATUS_PENDING_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. `false`이면 파이프라인 웹훅과 앱 웹훅 경로가 404로 답합니다. |
+| `env.commitStatusForgeryCheck` | `false` | 게이트 커밋 상태의 [위조 검사](../admin-guide/commit-status-guard.md#forgery)를 켜는 `COMMIT_STATUS_FORGERY_CHECK_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
 | `env.services` | `false` | [서비스 API](../reference/services-api.md)를 켜는 `SERVICES_ENABLED`입니다. 꺼져 있으면 `/v1/services` 아래 모든 경로가 404로 응답합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.priorityStorage` | `false` | [결과 우선순위](../user-guide/devsecops-findings.md#priority-storage) 저장을 켜는 `PRIORITY_STORAGE_ENABLED`입니다. 꺼져 있으면 아무것도 이 값을 쓰지 않습니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.riskV2` | `false` | 개요와 거버넌스 응답에 축별 [리스크 모델 v2](../user-guide/projects.md#risk-model-v2)를 싣는 `RISK_V2_ENABLED`입니다. 0.32.0 전에는 지원하지 않습니다. |
+| `env.reportedService` | `false` | 업로드의 선택 필드 [`service`, `environment`](../reference/sarif-upload-api.md#reported-service)를 받는 `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`입니다. 꺼져 있으면 업로드가 두 필드를 무시합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY`(≥32자). `existingSecret`이 없으면 필수. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET`(≥32자), 저장된 API 키 비밀을 해시하는 전용 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |
 | `env.secret.githubAppEncryptionKey` | `""` | `GITHUB_APP_ENCRYPTION_KEY`, 32바이트를 URL-safe base64로 인코딩한 값으로 저장된 자격증명을 암호화하는 키. `existingSecret`이 없으면 필수이며, `secretKey`와 같은 값을 쓰면 안 됩니다. |

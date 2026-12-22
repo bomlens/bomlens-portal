@@ -228,6 +228,10 @@ def test_run_columns_are_the_ones_the_normalizer_owns() -> None:
         "scan_starter",
         "scan_requester_id",
         "reported_outcome",
+        # 3-09 (0128): the CI-reported service and environment, set by
+        # the upload route from request fields, never by the normalizer.
+        "reported_service",
+        "reported_environment",
         "executed_at",
         "received_at",
         "baseline_designation_id",
@@ -243,6 +247,9 @@ def test_run_columns_are_the_ones_the_normalizer_owns() -> None:
         "document_bytes",
         "document_path",
         "cleaned_document_sha256",
+        # 4-10 (0131): set by the security check retention when it removes
+        # the run's content, never by the normalizer.
+        "content_pruned_at",
         "uploaded_by_user_id",
         "api_key_id",
         "created_at",

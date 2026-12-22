@@ -57,3 +57,8 @@ jobs:
           # Set to 'false' if you don't want PR comments — the gate check is
           # still posted as a workflow check independently.
           post-pr-comment: 'true'
+          # 'status' lets BomLens Portal post a commit status on the pull
+          # request's head commit instead of failing this job, and the branch
+          # protection rule then requires that status. See the commit status
+          # mode guide in the documentation.
+          # gate-mode: 'status'

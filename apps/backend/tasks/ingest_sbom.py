@@ -55,8 +55,13 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from core.config import scan_soft_time_limit_seconds, workspace_root
+from core.config import (
+    bomlens_format_compat_enabled,
+    scan_soft_time_limit_seconds,
+    workspace_root,
+)
 from core.db import sync_session_scope
+from integrations.bomlens import go_stdlib, scan_target
 from integrations.trivy import (
     TrivyError,
     TrivyFailed,
@@ -65,7 +70,7 @@ from integrations.trivy import (
     run_trivy_sbom,
 )
 from models import Project, SbomConformance, Scan
-from services import sbom_conformance, scan_inputs
+from services import sbom_component_walk, sbom_conformance, scan_inputs
 from services.sbom_convert import UnsupportedSbomFormat, to_cyclonedx
 from services.vulnerability_matching import persist_trivy_findings
 from tasks._progress import (
@@ -123,6 +128,10 @@ def _set_stage(scan_uuid: uuid.UUID, stage: str) -> None:
 # resolves it uniformly; the SBOM *export* endpoint rebuilds from DB rows and
 # does not depend on this artifact.
 _SBOM_ARTIFACT_KIND = "sbom_cyclonedx"
+
+#: ``scan_metadata`` key recording what BOMLENS_FORMAT_COMPAT_ENABLED changed
+#: in the components relative to the uploaded file.
+BOMLENS_FORMAT_COMPAT_KEY = "bomlens_format_compat"
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +211,13 @@ def ingest_sbom_task(self: Any, scan_id: str) -> None:
         # validation; this is a minimal defensive backstop.
         log.warning("ingest_sbom_aborted", error=str(exc))
         record_terminal_failure(scan_uuid, f"SBOM ingest aborted: {exc}")
+    except go_stdlib.GoStdlibRewriteError as exc:
+        log.error("ingest_sbom_stdlib_rewrite_failed", error=str(exc))
+        record_terminal_failure(
+            scan_uuid,
+            "could not prepare the copy of the SBOM that Trivy reads to match "
+            f"the Go standard library ({exc})",
+        )
     except TrivyNotInstalled as exc:
         log.error("ingest_sbom_trivy_not_installed", error=str(exc))
         record_terminal_failure(scan_uuid, f"Trivy binary missing: {exc}")
@@ -321,12 +337,19 @@ def _run_pipeline(
     # tree, so the Node lockfile predicate could not run anyway. Pinned by
     # tests/unit/tasks/test_ingest_sbom_no_scope_filter.py.
     _set_stage(scan_uuid, "components")
+    targets_removed, stdlib_renamed = _apply_bomlens_format_compat(sbom_dict)
     with sync_session_scope() as session:
         persist_sbom_components(
             session,
             scan_uuid=scan_uuid,
             sbom=sbom_dict,
             source_dir=None,
+        )
+        _record_bomlens_format_compat(
+            session,
+            scan_uuid=scan_uuid,
+            targets_removed=targets_removed,
+            stdlib_renamed=stdlib_renamed,
         )
         session.commit()
 
@@ -358,6 +381,11 @@ def _run_pipeline(
         scan_uuid=scan_uuid,
         line_callback=make_line_callback(scan_uuid, stage="trivy"),
     )
+    # Trivy does not match the new stdlib purl, so it reads a copy naming the
+    # one the components were stored under. A copy that cannot be written fails
+    # the scan rather than reading as "no stdlib findings".
+    if stdlib_renamed:
+        trivy_input = _bomlens_trivy_copy(trivy_input, workspace=workspace)
     trivy_result = run_trivy_sbom(
         sbom_path=trivy_input,
         output_dir=workspace / "trivy",
@@ -393,6 +421,91 @@ def _run_pipeline(
     # publishes the final frame — so a separate set_stage("finalize") would be a
     # redundant frame. We rely on it directly (matching the documented contract).
     mark_succeeded(scan_uuid)
+
+
+def _apply_bomlens_format_compat(sbom: dict[str, Any]) -> tuple[int, int]:
+    """Shape an uploaded BomLens 1.15.13+ SBOM as the engine's own result is
+    shaped, and return how many scan targets were left out and how many
+    standard library components were renamed.
+
+    ``sbom`` is this task's parsed copy and is changed in place; the uploaded
+    file is not. Only with ``BOMLENS_FORMAT_COMPAT_ENABLED`` and only for a
+    document whose ``metadata.tools`` names BomLens, the test the rematch beat
+    applies to the same files: another tool's component named ``stdlib`` is
+    its own.
+    """
+    if not bomlens_format_compat_enabled() or not go_stdlib.written_by_bomlens(sbom):
+        return 0, 0
+    return _reshape_bomlens_sbom(sbom)
+
+
+def _record_bomlens_format_compat(
+    session: Session,
+    *,
+    scan_uuid: uuid.UUID,
+    targets_removed: int,
+    stdlib_renamed: int,
+) -> None:
+    """Say on the scan how its components differ from the uploaded file.
+
+    Written only when something changed; an earlier run's record is removed
+    when this one changed nothing.
+    """
+    changed = bool(targets_removed or stdlib_renamed)
+    scan = session.get(Scan, scan_uuid)
+    if scan is None:
+        return
+    metadata = dict(scan.scan_metadata or {})
+    if not changed and BOMLENS_FORMAT_COMPAT_KEY not in metadata:
+        return
+    metadata.pop(BOMLENS_FORMAT_COMPAT_KEY, None)
+    if changed:
+        metadata[BOMLENS_FORMAT_COMPAT_KEY] = {
+            "scan_targets_removed": targets_removed,
+            "stdlib_renamed": stdlib_renamed,
+        }
+    scan.scan_metadata = metadata
+
+
+def _bomlens_trivy_copy(sbom_path: Path, *, workspace: Path) -> Path:
+    """A copy of Trivy's input, reshaped exactly as the persisted components.
+
+    One transform for both, so Trivy never reads a name that persistence did
+    not store. A copy that cannot be made raises
+    :class:`~integrations.bomlens.go_stdlib.GoStdlibRewriteError`: matching the
+    original would read as "no standard library findings".
+    """
+    try:
+        document = json.loads(sbom_path.read_bytes())
+        _reshape_bomlens_sbom(document)
+        target_dir = workspace / "bomlens-format"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / sbom_path.name
+        target.write_text(json.dumps(document), encoding="utf-8")
+    except (OSError, ValueError, AttributeError, RecursionError) as exc:
+        raise go_stdlib.GoStdlibRewriteError(type(exc).__name__) from exc
+    return target
+
+
+def _reshape_bomlens_sbom(sbom: dict[str, Any]) -> tuple[int, int]:
+    components = sbom.get("components")
+    if not isinstance(components, list):
+        return 0, 0
+    components, dependencies, targets = scan_target.without_uploaded_scan_targets(
+        sbom, components
+    )
+    if targets:
+        sbom["components"] = components
+        sbom["dependencies"] = dependencies
+    renamed = 0
+    # The walk persistence uses, so nothing deeper is visited here.
+    for component in sbom_component_walk.iter_components(components):
+        if go_stdlib.is_stdlib_component(component):
+            component["purl"] = go_stdlib.portal_purl(component["purl"])
+            renamed += 1
+    if targets or renamed:
+        log.info("ingest_sbom_bomlens_format", scan_targets=targets, stdlib=renamed)
+    return targets, renamed
 
 
 def _ai_subjects(raw: bytes) -> dict[str, Any] | None:

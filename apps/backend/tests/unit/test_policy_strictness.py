@@ -42,6 +42,15 @@ EXPECTED_RANKED: dict[str, tuple[object, ...]] = {
     "gate_policy_floor": (False, True),
 }
 
+#: Loosest first, where ``None`` (no threshold) is a real value and the
+#: loosest (unit 4-23).
+EXPECTED_NULLABLE_RANKED: dict[str, tuple[object, ...]] = {
+    "block_priority": (None, "urgent", "high", "medium", "low"),
+}
+
+#: Fields whose effective value may be ``None``.
+NONE_ALLOWED = frozenset({"epss_threshold", *EXPECTED_NULLABLE_RANKED})
+
 #: Loosest first; ``None`` (condition off) is loosest.
 EPSS_SAMPLES: tuple[float | None, ...] = (None, 1.0, 0.9, 0.5, 0.1, 0.0)
 
@@ -61,6 +70,8 @@ STATUS_SUBSETS = _subsets(APPROVABLE_STATUSES)
 def _domain(field: str) -> list[object]:
     if field in EXPECTED_RANKED:
         return list(EXPECTED_RANKED[field])
+    if field in EXPECTED_NULLABLE_RANKED:
+        return list(EXPECTED_NULLABLE_RANKED[field])
     if field == "epss_threshold":
         return list(EPSS_SAMPLES)
     if field == "approval_required_statuses":
@@ -70,8 +81,8 @@ def _domain(field: str) -> list[object]:
 
 def _expected_loosens(field: str, before: object, after: object) -> bool:
     """The intended answer, computed without the module."""
-    if field in EXPECTED_RANKED:
-        order = EXPECTED_RANKED[field]
+    if field in EXPECTED_RANKED or field in EXPECTED_NULLABLE_RANKED:
+        order = EXPECTED_RANKED.get(field) or EXPECTED_NULLABLE_RANKED[field]
         return order.index(after) < order.index(before)
     if field == "epss_threshold":
         return EPSS_SAMPLES.index(after) < EPSS_SAMPLES.index(before)  # type: ignore[arg-type]
@@ -129,6 +140,7 @@ def test_strictness_table_covers_exactly_the_declared_fields() -> None:
         "block_severity",
         "enforcement_mode",
         "missing_run_mode",
+        "block_priority",
     }
     assert ps.ORGANIZATION_SETTING_FIELDS == {"policy_change_approval", "gate_policy_floor"}
     # The three surfaces do not share a name, so a flat key is unambiguous.
@@ -147,6 +159,13 @@ def test_ranked_domains_match_the_module_exactly() -> None:
         order = ps.STRICTNESS[field]
         assert isinstance(order, ps.RankedOrder)
         assert set(order.loosest_first) == set(expected), field
+
+
+def test_nullable_domains_match_the_module_exactly() -> None:
+    for field, expected in EXPECTED_NULLABLE_RANKED.items():
+        order = ps.STRICTNESS[field]
+        assert isinstance(order, ps.RankedOrder) and order.nullable, field
+        assert (None, *order.loosest_first) == expected, field
 
 
 def test_block_severity_is_the_finding_scale_without_unknown() -> None:
@@ -170,7 +189,10 @@ def test_reversing_each_order_is_caught(field: str, monkeypatch: pytest.MonkeyPa
     """Hardening rule 7: the check above must fail when the order is flipped."""
     order = ps.STRICTNESS[field]
     if isinstance(order, ps.RankedOrder):
-        flipped: ps.Order = ps.RankedOrder(tuple(reversed(order.loosest_first)))
+        # ``None`` stays the loosest of a nullable order; the listed values flip.
+        flipped: ps.Order = dataclasses.replace(
+            order, loosest_first=tuple(reversed(order.loosest_first))
+        )
         monkeypatch.setitem(ps.STRICTNESS, field, flipped)  # type: ignore[arg-type]
     elif isinstance(order, ps.ThresholdOrder):
         real_loosens, real_stricter = ps.loosens, ps.stricter
@@ -248,7 +270,7 @@ def test_epss_between_samples() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("field", [f for f in ALL_FIELDS if f != "epss_threshold"])
+@pytest.mark.parametrize("field", [f for f in ALL_FIELDS if f not in NONE_ALLOWED])
 def test_none_is_refused_outside_epss(field: str) -> None:
     value = _domain(field)[0]
     for call in (ps.stricter, ps.loosens):
@@ -268,6 +290,9 @@ Call = Callable[[str, object, object], object]
         ("enforcement_mode", "enforce"),
         ("block_severity", "unknown"),
         ("missing_run_mode", "pass"),
+        ("block_priority", "critical"),
+        ("block_priority", "Urgent"),
+        ("block_priority", 0),
         ("policy_change_approval", "loosening"),
         # 1 == True in Python; the order must not accept an int as a boolean.
         ("malicious_blocks", 1),

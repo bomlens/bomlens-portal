@@ -122,6 +122,9 @@ _SENSITIVE_COLUMNS = frozenset(
         # ``ticket_credentials`` never copies the ciphertext into
         # ``audit_logs.diff``.
         "api_token_encrypted",
+        # Unit 4-07 - code host connection token (``vcs_connections``).
+        # Fernet ciphertext; masked for the same reason as the row above.
+        "token_encrypted",
     }
 )
 
@@ -435,6 +438,16 @@ def _soft_delete_action(instance: object, diff: dict[str, Any]) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+#: Columns a create or delete row leaves out while they are NULL, by table:
+#: columns added behind a switch that is off by default, so the audit trail
+#: of a write that does not use them reads as it did before they existed.
+#: ``security_check_policies.block_priority``: unit 4-23,
+#: ``BLOCK_PRIORITY_ENABLED`` (``test_existing_policy_writes_golden``).
+NULL_OMITTED_COLUMNS: dict[str, frozenset[str]] = {
+    "security_check_policies": frozenset({"block_priority"}),
+}
+
+
 def _column_dict(instance: object) -> dict[str, Any]:
     """Return {column_name: current_value} for a mapped instance."""
     state: InstanceState[Any] = inspect(instance)  # type: ignore[assignment]
@@ -585,6 +598,9 @@ def _build_audit_row(*, op: str, instance: object, ctx: dict[str, Any]) -> dict[
 
     else:
         diff = _column_dict(instance)
+        for name in NULL_OMITTED_COLUMNS.get(table, ()):
+            if diff.get(name) is None:
+                diff.pop(name, None)
     diff = _augment_one_shot_extras(instance, diff)
 
     diff = mask_sensitive_columns(diff)
@@ -759,6 +775,14 @@ __all__ = [
     "is_audited_table",
     "mask_sensitive_columns",
 ]
+
+
+def audit_listeners_installed(session_class: type[Session] = Session) -> bool:
+    """Whether :func:`install_audit_listeners` ran for ``session_class``
+    in this process. The API installs them at startup; a Celery worker does
+    not, so a service that writes from a task records its own row where it
+    must have one (unit 4-13)."""
+    return event.contains(session_class, "after_flush", _after_flush)
 
 
 def install_audit_listeners(session_factory: async_sessionmaker[Any]) -> None:

@@ -27,7 +27,10 @@
     "malicious_detected": "악성 패키지",
     "account_security": "계정 보안",
     "security_check": "보안 검사",
-    "change_request_decided": "변경 요청"
+    "change_request_decided": "변경 요청",
+    "commit_status_forged": "커밋 상태 덮어쓰기",
+    "exception_requested": "결정 대기 중인 예외",
+    "exception_decided": "예외 결정"
   },
   "message": {
     "scan_scheduled_completed": {
@@ -148,15 +151,31 @@
     },
     "change_request_applied": {
       "title": "변경 요청 적용됨",
-      "body": "{{target_kind}} 변경 요청이 승인되어 적용되었습니다."
+      "body": "{{target}} 변경 요청이 승인되어 적용되었습니다."
     },
     "change_request_rejected": {
       "title": "변경 요청 거절됨",
-      "body": "{{target_kind}} 변경 요청이 거절되었습니다. 정책은 바뀌지 않았습니다."
+      "body": "{{target}} 변경 요청이 거절되었습니다. {{unchanged}}"
     },
     "change_request_expired": {
       "title": "변경 요청 만료됨",
-      "body": "{{target_kind}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. 정책은 바뀌지 않았습니다."
+      "body": "{{target}} 변경 요청이 기한 안에 결정되지 않아 만료되었습니다. {{unchanged}}"
+    },
+    "commit_status_forged": {
+      "title": "커밋 상태 덮어쓰기: {{project_name}}",
+      "body": "{{author}} 계정이 커밋 {{commit}}에 {{status_name}} 이름으로 {{state}} 상태를 올렸습니다. 포털이 자기 상태를 다시 게시했습니다."
+    },
+    "exception_requested": {
+      "title": "결정할 예외 요청: {{place}}",
+      "body": "{{target}}에 대한 예외가 요청되었습니다. 승인 화면에서 결정하세요. 결정 전에는 아무것도 바뀌지 않습니다."
+    },
+    "exception_approved": {
+      "title": "예외 승인됨: {{place}}",
+      "body": "요청한 {{target}} 예외가 승인되었습니다. 이 예외가 닿는 게이트 판정을 다시 매깁니다. 다른 차단 사유는 그대로 남습니다."
+    },
+    "exception_rejected": {
+      "title": "예외 거절됨: {{place}}",
+      "body": "요청한 {{target}} 예외가 거절되었습니다. 바뀐 것은 없습니다."
     }
   },
   "prefs": {
@@ -190,5 +209,35 @@
     "mark_all_failed": "모두 읽음 표시하지 못했습니다.",
     "prefs_load_failed": "알림 설정을 불러오지 못했습니다.",
     "prefs_save_failed": "알림 설정을 저장하지 못했습니다."
+  },
+  "change_target": {
+    "check_policy": {
+      "name": "검사별 게이트 정책",
+      "unchanged": "정책은 바뀌지 않았습니다."
+    },
+    "gate_policy": {
+      "name": "빌드 게이트 기준",
+      "unchanged": "정책은 바뀌지 않았습니다."
+    },
+    "not_applicable": {
+      "name": "검사 해당 없음",
+      "unchanged": "선언은 바뀌지 않았습니다."
+    },
+    "baseline_key": {
+      "name": "기준 업로드 키",
+      "unchanged": "기준 키는 바뀌지 않았습니다."
+    },
+    "org_setting": {
+      "name": "조직 정책 설정",
+      "unchanged": "설정은 바뀌지 않았습니다."
+    },
+    "service_attribute": {
+      "name": "서비스 노출 또는 환경",
+      "unchanged": "서비스는 바뀌지 않았습니다."
+    },
+    "service_link": {
+      "name": "서비스의 프로젝트 연결",
+      "unchanged": "연결은 바뀌지 않았습니다."
+    }
   }
 }

@@ -979,6 +979,10 @@ class LockedPair:
                     sync, project_id, check_type, finding_ids=moved, cause="verdict_write"
                 )
             )
+            # Stage 4 (4-13): a verdict moves what the SCA gate counts.
+            from services.gate_verdict_triggers import request_reevaluation_after_commit
+
+            request_reevaluation_after_commit(self.session, [project_id], cause="verdict_write")
         return [
             VerdictWritten(
                 snapshot_id=row.snapshot_id,
