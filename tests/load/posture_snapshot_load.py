@@ -169,9 +169,11 @@ SELECT day, maturity_level, count(*) FROM posture_daily_snapshots
 
 
 def explain(conn: sa.Connection, sql: str, params: dict[str, Any]) -> dict[str, Any]:
-    plan = conn.execute(
-        sa.text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql), params
-    ).scalar_one()
+    # Every caller passes one of this file's constant statements; values are
+    # bound through ``params``.
+    # nosemgrep: avoid-sqlalchemy-text
+    statement = sa.text("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql)
+    plan = conn.execute(statement, params).scalar_one()
     top = plan[0]
     indexes: set[str] = set()
 
