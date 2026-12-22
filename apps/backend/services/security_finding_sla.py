@@ -66,7 +66,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -432,7 +432,7 @@ def refresh_pair(
     # baseline source switch) is judged first, in this transaction, on the
     # deadline still in force.
     if finding_history_enabled():
-        from services.finding_deadlines import judge_findings
+        from services.finding_deadlines import judge_before_move
 
         moving = list(
             session.execute(
@@ -444,7 +444,9 @@ def refresh_pair(
                 )
             ).scalars()
         )
-        judge_findings(session, moving, today=today)
+        # Not guarded: when the miss cannot be recorded, the refresh fails
+        # and the deadline stays (unit 5-01b review).
+        judge_before_move(session, moving, today=today)
     statement = (
         update(F)
         .where(
@@ -509,6 +511,9 @@ class RefreshSummary:
     findings_changed: int = 0
     busy: int = 0
     failed: int = 0
+    #: The busy or failed pairs, whose deadlines this pass did not refresh
+    #: (unit 5-01b: the judging after it leaves them out).
+    left: list[tuple[uuid.UUID, str]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -540,6 +545,7 @@ def refresh_all(*, today: date, cause: str = "sla_refresh") -> RefreshSummary:
                 session.commit()
             log_pause_ends(changed, cause=cause)
         except Exception as exc:  # noqa: BLE001 - one pair must not stop the rest
+            summary.left.append((project_id, check_type))
             if is_busy(exc):
                 summary.busy += 1
                 log.warning(

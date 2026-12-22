@@ -13,8 +13,8 @@
     With ``FINDING_HISTORY_ENABLED`` on, the pass then writes ``missed`` for
     the open finding episodes whose deadline passed
     (:func:`services.finding_deadlines.judge_deadlines`, unit 5-01b), so the
-    judging reads the deadlines this pass refreshed; a pass that left a pair
-    busy or failed judges nothing, and the next complete one does.
+    judging reads the deadlines this pass refreshed; the pairs it left busy
+    or failed are left out, and a later pass that refreshes them judges them.
 
 ``trustedoss.security_finding_sla_sweep``, daily at 03:05 UTC
     Refreshes first, then tells the people who can see a project when open
@@ -321,23 +321,26 @@ def security_finding_sla_refresh_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
         return {"enabled": False}
     today = datetime.now(tz=UTC).date()
-    summary: dict[str, Any] = dict(refresh_all(today=today, cause="sla_refresh").as_dict())
+    refreshed = refresh_all(today=today, cause="sla_refresh")
+    summary: dict[str, Any] = dict(refreshed.as_dict())
     log.info("security_finding.sla_refresh.done", **summary)
     if finding_history_enabled():
-        if summary["busy"] or summary["failed"]:
-            # Unit 5-01b: judge only on deadlines this run refreshed. A
-            # policy change takes effect at the first complete refresh.
+        # Unit 5-01b: judge only on deadlines this run refreshed. The pairs
+        # it left busy or failed are left out until a pass refreshes them; a
+        # policy change takes effect at the first refresh of its pair.
+        if refreshed.left:
             log.warning(
-                "finding_deadlines.judge.skipped_stale",
+                "finding_deadlines.judge.pairs_left_out",
                 busy=summary["busy"],
                 failed=summary["failed"],
             )
-            summary["deadline_outcomes"] = {"skipped": "refresh_incomplete"}
-        else:
-            with sync_session_scope() as session:
-                judged = judge_deadlines(session, today=today).as_dict()
-            log.info("finding_deadlines.judge.done", **judged)
-            summary["deadline_outcomes"] = judged
+        with sync_session_scope() as session:
+            judged: dict[str, Any] = dict(
+                judge_deadlines(session, today=today, leave_out=refreshed.left).as_dict()
+            )
+        judged["pairs_left_out"] = len(refreshed.left)
+        log.info("finding_deadlines.judge.done", **judged)
+        summary["deadline_outcomes"] = judged
     if summary["failed"]:
         raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")
     return {"enabled": True, **summary}

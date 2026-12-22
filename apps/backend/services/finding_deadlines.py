@@ -38,20 +38,27 @@ baseline source switch) does not move it.
   or a finding without a deadline (a severity with no window, a row the SLA
   does not track) and no chain deadline.
 
-* Before a deadline that passed moves (:func:`judge_findings`, called by
+* Before a deadline that passed moves (:func:`judge_before_move`, called by
   :func:`services.security_finding_sla.refresh_pair` before its update): a
   finding whose deadline is before today and would become NULL or later is
-  judged on the deadline still in force, in the refresh's transaction.
+  judged on the deadline still in force, in the refresh's transaction. A
+  finding waiting for a held resolution cannot be judged yet; its open
+  episode keeps that deadline (``security_finding_episodes.due_on_held``,
+  written once), and the episode's deadline is that one from then on.
+  When the miss cannot be recorded the refresh fails and the deadline
+  stays.
 
 * From the hourly deadline refresh (:func:`judge_deadlines`, after
-  :func:`services.security_finding_sla.refresh_all`, and only when that
-  refresh completed every pair): an open episode whose deadline passed is
-  ``missed``, unless a pause that started in time stops the clock or the
+  :func:`services.security_finding_sla.refresh_all`, leaving out the pairs
+  that refresh left busy or failed): an open episode whose deadline passed
+  is ``missed``, unless a pause that started in time stops the clock or the
   finding is waiting for a held resolution (:func:`pending_hold`: a target
   holds one and no target shows the finding; a target where it is absent
   does not count as open). Such a finding is not judged; when the hold is
-  released the close compares the run's ``resolved_at`` with the deadline,
-  and when it is dismissed the next run judges it.
+  released the close compares the run's ``resolved_at`` with the episode's
+  deadline, and when it is dismissed the next run judges it. The
+  candidates are read on the deadline the decision uses (the chain's, else
+  the episode's: :func:`_chain_due`).
 
 * At a reopening (:func:`judge_findings`, called by ``record_episodes``): a
   reversal whose chain deadline already passed is ``missed`` that day.
@@ -69,9 +76,10 @@ reversed close, and a person reopening a scan's fix alike. Such a chain has
 one deadline, its first one:
 
 * the new episode is judged against the deadline of the earliest episode of
-  the chain that has one: the ``due_on`` of its row, or for a switch's close
-  the deadline in force at that close
-  (``security_finding_episodes.due_on_at_close``); else the finding's own.
+  the chain that has one: the ``due_on`` of its row, else the deadline kept
+  for a held resolution (``due_on_held``), else for a switch's close the
+  deadline in force at that close (``due_on_at_close``); else the
+  episode's own.
   Never a fresh deadline from the reversal time, and whatever the finding's
   deadline is now. It is never ``overdue_at_start``: time was given;
 * when an earlier episode of the chain is ``missed``, that row stands and
@@ -120,7 +128,7 @@ from datetime import UTC, date, datetime
 from typing import Any, NamedTuple
 
 import structlog
-from sqlalchemy import and_, exists, func, literal, or_, select
+from sqlalchemy import and_, case, exists, func, literal, null, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -260,8 +268,19 @@ class _Link(NamedTuple):
     measured_from: datetime | None
     close_kind: str | None
     due_on_at_close: date | None
+    due_on_held: date | None
     outcome: str | None
     due_on: date | None
+
+    @property
+    def deadline(self) -> date | None:
+        """The deadline this episode gives its chain (the order of
+        :func:`_chain_due`): its row's, else the one kept for a held
+        resolution, else the one kept at a switch's close."""
+        for value in (self.due_on, self.due_on_held, self.due_on_at_close):
+            if value is not None:
+                return value
+        return None
 
 
 def continues(previous_close_kind: str | None, previous_from: Any, cause: str, from_: Any) -> bool:
@@ -299,6 +318,7 @@ def _chains(
                 E.measured_from,
                 E.close_kind,
                 E.due_on_at_close,
+                E.due_on_held,
                 O.outcome,
                 O.due_on,
             )
@@ -325,14 +345,7 @@ def _chains(
             )
         if not members:
             continue
-        earliest_due = next(
-            (
-                m.due_on if m.due_on is not None else m.due_on_at_close
-                for m in reversed(members)
-                if m.due_on is not None or m.due_on_at_close is not None
-            ),
-            None,
-        )
+        earliest_due = next((m.deadline for m in reversed(members) if m.deadline is not None), None)
         found[episode_id] = Chain(
             root=False,
             closed=any(m.outcome == DEADLINE_MISSED for m in members),
@@ -399,6 +412,9 @@ class ClosedEpisode(NamedTuple):
     close_kind: str
     resolution_context: str | None
     resolved_at: datetime
+    #: The deadline kept while a held resolution was pending
+    #: (``security_finding_episodes.due_on_held``).
+    due_on_held: date | None = None
 
 
 class FindingState(NamedTuple):
@@ -453,7 +469,8 @@ def record_close_outcomes(
             open_cause=episode.open_cause,
             opened_at=episode.opened_at,
             chain=chains[episode.id],
-            due_on=finding.due_on,
+            # A hold released after its deadline moved: the one kept.
+            due_on=episode.due_on_held if episode.due_on_held is not None else finding.due_on,
             paused=episode.finding_id in paused,
             paused_on=finding.paused_on,
             today=today,
@@ -506,62 +523,112 @@ def pending_hold() -> ColumnElement[bool]:
     return and_(held, ~shown)
 
 
-def _chain_due_passed(today: date) -> ColumnElement[bool]:
-    """An earlier episode of the finding, started where this one is measured
-    from, has a deadline before ``today``: a reversal whose chain may be
-    past its deadline. :func:`_chains` decides exactly; this only narrows
-    the candidates."""
-    P = aliased(E)  # noqa: N806 - an alias of the episode table
-    Q = aliased(O)  # noqa: N806 - an alias of the outcome table
-    return exists(
+def _chain_due() -> ColumnElement[Any]:
+    """The deadline of the episode's reversal chain, NULL without one: the
+    SQL of :func:`_chains` (same links, same order), so the hourly
+    candidates use the deadline the decision will. An earlier episode P is
+    in the chain when every episode from P up to this one starts where
+    this one is measured from, every one after P opened as a reversal, and
+    none from P up to the one before this one is open or closed
+    unrecorded, with no episode number missing between them."""
+    P = aliased(E)  # noqa: N806 - a member of the chain
+    B = aliased(E)  # noqa: N806 - an episode that would break it
+    Q = aliased(O)  # noqa: N806 - the member's row
+    between = and_(
+        B.finding_id == E.finding_id,
+        B.episode_no >= P.episode_no,
+        B.episode_no <= E.episode_no,
+    )
+    breaks = exists(
         select(literal(1))
+        .select_from(B)
+        .where(
+            between,
+            or_(
+                B.measured_from.is_distinct_from(E.measured_from),
+                and_(B.episode_no > P.episode_no, B.open_cause.not_in(REVERSAL_CAUSES)),
+                and_(
+                    B.episode_no < E.episode_no,
+                    or_(B.close_kind.is_(None), B.close_kind == EPISODE_CLOSED_UNRECORDED),
+                ),
+            ),
+        )
+        .correlate(E, P)
+    )
+    present = select(func.count()).select_from(B).where(between).correlate(E, P).scalar_subquery()
+    deadline = func.coalesce(Q.due_on, P.due_on_held, P.due_on_at_close)
+    return (
+        select(deadline)
         .select_from(P)
         .outerjoin(Q, Q.episode_id == P.id)
         .where(
             P.finding_id == E.finding_id,
             P.episode_no < E.episode_no,
-            P.measured_from.is_not_distinct_from(E.measured_from),
-            or_(P.due_on_at_close < today, Q.due_on < today),
+            deadline.is_not(None),
+            ~breaks,
+            present == E.episode_no - P.episode_no + 1,
         )
+        .order_by(P.episode_no)
+        .limit(1)
         .correlate(E)
+        .scalar_subquery()
     )
 
 
-def _candidates(today: date) -> Any:
-    """Open episodes without a row whose finding is open, not waiting for a
-    held resolution, in a live project, and past a deadline: the finding's,
-    or for a reversal its chain's (module docstring)."""
+def _due() -> ColumnElement[Any]:
+    """The finding's deadline for this episode: the one kept while a held
+    resolution was pending, else the finding's own."""
+    return func.coalesce(E.due_on_held, F.due_on)
+
+
+def _candidates(
+    today: date,
+    *,
+    waiting: bool = False,
+    leave_out: Sequence[tuple[uuid.UUID, str]] = (),
+) -> Any:
+    """Open episodes without a row whose finding is open, in a live project,
+    and past the deadline the decision will use: the chain's, else the
+    episode's (module docstring). Not waiting for a held resolution, unless
+    ``waiting`` (then the column ``held`` says which are). ``leave_out``:
+    ``(project_id, check_type)`` pairs whose deadlines this run did not
+    refresh."""
     no_row = ~exists(select(literal(1)).where(O.episode_id == E.id).correlate(E))
+    chain_due = case((E.open_cause.in_(REVERSAL_CAUSES), _chain_due()), else_=null())
+    columns: list[Any] = [
+        E.id,
+        E.finding_id,
+        E.episode_no,
+        E.open_cause,
+        E.measured_from,
+        E.opened_at,
+        F.project_id,
+        Project.group_id,
+        F.check_type,
+        F.severity,
+        _due().label("due_on"),
+        F.sla_paused_on,
+        pause_in_force(today).label("paused"),
+    ]
+    conditions: list[Any] = [
+        E.recorded_at.is_(None),
+        E.project_deleted_at.is_(None),
+        no_row,
+        open_condition(None),
+        Project.archived_at.is_(None),
+        func.coalesce(chain_due, _due()) < today,
+    ]
+    if waiting:
+        columns.append(pending_hold().label("held"))
+    else:
+        conditions.append(~pending_hold())
+    if leave_out:
+        conditions.append(tuple_(F.project_id, F.check_type).not_in(list(leave_out)))
     return (
-        select(
-            E.id,
-            E.finding_id,
-            E.episode_no,
-            E.open_cause,
-            E.measured_from,
-            E.opened_at,
-            F.project_id,
-            Project.group_id,
-            F.check_type,
-            F.severity,
-            F.due_on,
-            F.sla_paused_on,
-            pause_in_force(today).label("paused"),
-        )
+        select(*columns)
         .join(F, F.id == E.finding_id)
         .join(Project, Project.id == F.project_id)
-        .where(
-            E.recorded_at.is_(None),
-            E.project_deleted_at.is_(None),
-            no_row,
-            open_condition(None),
-            Project.archived_at.is_(None),
-            or_(
-                F.due_on < today,
-                and_(E.open_cause.in_(REVERSAL_CAUSES), _chain_due_passed(today)),
-            ),
-            ~pending_hold(),
-        )
+        .where(*conditions)
     )
 
 
@@ -616,9 +683,17 @@ def _lock(session: Session, candidates: Sequence[Any]) -> list[uuid.UUID]:
     return [r.id for r in candidates if r.finding_id in locked and r.project_id in live]
 
 
-def judge_deadlines(session: Session, *, today: date, batch_size: int = BATCH_SIZE) -> JudgeSummary:
+def judge_deadlines(
+    session: Session,
+    *,
+    today: date,
+    batch_size: int = BATCH_SIZE,
+    leave_out: Sequence[tuple[uuid.UUID, str]] = (),
+) -> JudgeSummary:
     """Write ``missed`` for the open episodes whose deadline passed (module
-    docstring). Nothing while the switch is off. One transaction per batch:
+    docstring). Nothing while the switch is off. ``leave_out``: the
+    ``(project_id, check_type)`` pairs the refresh before it left busy or
+    failed, whose deadlines may be stale. One transaction per batch:
     the findings are locked ``FOR UPDATE SKIP LOCKED``, then their projects
     ``FOR SHARE SKIP LOCKED`` and still live, and the candidates are read
     again under those locks before anything is decided."""
@@ -627,7 +702,7 @@ def judge_deadlines(session: Session, *, today: date, batch_size: int = BATCH_SI
         return summary
     last: uuid.UUID | None = None
     while True:
-        statement = _candidates(today).order_by(E.id).limit(batch_size)
+        statement = _candidates(today, leave_out=leave_out).order_by(E.id).limit(batch_size)
         if last is not None:
             statement = statement.where(E.id > last)
         candidates = session.execute(statement).all()
@@ -638,7 +713,11 @@ def judge_deadlines(session: Session, *, today: date, batch_size: int = BATCH_SI
         ids = _lock(session, candidates)
         summary.skipped_locked += len(candidates) - len(ids)
         # Read again under the locks: what was read before may have moved.
-        fresh = session.execute(_candidates(today).where(E.id.in_(ids))).all() if ids else []
+        fresh = (
+            session.execute(_candidates(today, leave_out=leave_out).where(E.id.in_(ids))).all()
+            if ids
+            else []
+        )
         tally = _judge(session, fresh, today)
         summary.missed += tally.missed
         summary.overdue_at_start += tally.overdue_at_start
@@ -650,29 +729,90 @@ def judge_deadlines(session: Session, *, today: date, batch_size: int = BATCH_SI
             return summary
 
 
+def _add(total: Tally, tally: Tally) -> Tally:
+    return Tally(*(a + b for a, b in zip(total, tally, strict=True)))
+
+
+def _lock_findings(session: Session, finding_ids: Sequence[uuid.UUID]) -> None:
+    session.execute(
+        select(F.id).where(F.id.in_(list(finding_ids))).order_by(F.id).with_for_update(of=F)
+    ).all()
+
+
 def judge_findings(
     session: Session, finding_ids: Sequence[uuid.UUID], *, today: date | None = None
 ) -> Tally:
     """Judge the open episodes of these findings now, in the caller's
     transaction, by the rules of the hourly judging: a reopening whose chain
-    is already past its deadline, and a deadline about to move
-    (:func:`services.security_finding_sla.refresh_pair` calls this before
-    its update, so the deadline in force when it passed decides). Locks the
-    findings ``FOR UPDATE`` in id order (the caller's own write takes the
-    same locks); does not commit. ``today`` None reads the database's day."""
+    is already past its deadline. Locks the findings ``FOR UPDATE`` in id
+    order (the caller's own write takes the same locks); does not commit.
+    ``today`` None reads the database's day."""
     if not finding_ids or not finding_history_enabled():
         return Tally(0, 0, 0)
     if today is None:
         today = _utc_day(session.execute(select(func.now())).scalar_one())
     total = Tally(0, 0, 0)
     for batch in _chunks(sorted(set(finding_ids))):
-        session.execute(
-            select(F.id).where(F.id.in_(list(batch))).order_by(F.id).with_for_update(of=F)
-        ).all()
+        _lock_findings(session, batch)
         rows = session.execute(_candidates(today).where(E.finding_id.in_(list(batch)))).all()
-        tally = _judge(session, rows, today)
-        total = Tally(*(a + b for a, b in zip(total, tally, strict=True)))
+        total = _add(total, _judge(session, rows, today))
     return total
+
+
+def judge_before_move(session: Session, finding_ids: Sequence[uuid.UUID], *, today: date) -> Tally:
+    """Decide the passed deadlines of these findings before
+    :func:`services.security_finding_sla.refresh_pair` moves them, in its
+    transaction, on the deadline still in force. A finding waiting for a
+    held resolution cannot be judged yet: its open episode keeps that
+    deadline instead (``due_on_held``, only the first time), and the
+    dismissal or release of the hold is judged on it. Locks the findings
+    ``FOR UPDATE`` in id order; does not commit. An error here fails the
+    refresh: a deadline whose miss cannot be recorded must not move."""
+    if not finding_ids or not finding_history_enabled():
+        return Tally(0, 0, 0)
+    total = Tally(0, 0, 0)
+    for batch in _chunks(sorted(set(finding_ids))):
+        _lock_findings(session, batch)
+        rows = session.execute(
+            _candidates(today, waiting=True).where(E.finding_id.in_(list(batch)))
+        ).all()
+        total = _add(total, _judge(session, [r for r in rows if not r.held], today))
+        _keep_held(session, [r for r in rows if r.held], today)
+    return total
+
+
+def _keep_held(session: Session, rows: Sequence[Any], today: date) -> int:
+    """Keep the passed deadline on the open episode of each waiting
+    finding, unless one is kept already (written once)."""
+    chains = _chains(
+        session,
+        [(r.id, r.finding_id, r.episode_no, r.open_cause, r.measured_from) for r in rows],
+    )
+    by_due: dict[date, list[uuid.UUID]] = {}
+    for r in rows:
+        decision = decide(
+            open_cause=r.open_cause,
+            opened_at=r.opened_at,
+            chain=chains[r.id],
+            due_on=r.due_on,
+            paused=bool(r.paused),
+            paused_on=r.sla_paused_on,
+            today=today,
+        )
+        if decision is not None and decision.due_on is not None:
+            by_due.setdefault(decision.due_on, []).append(r.id)
+    kept = 0
+    for due, ids in sorted(by_due.items()):
+        kept += len(
+            session.execute(
+                update(E)
+                .where(E.id.in_(ids), E.recorded_at.is_(None), E.due_on_held.is_(None))
+                .values(due_on_held=due)
+                .returning(E.id)
+                .execution_options(synchronize_session=False)
+            ).all()
+        )
+    return kept
 
 
 # ---------------------------------------------------------------------------
@@ -731,6 +871,7 @@ __all__ = [
     "counted_in_ratio",
     "decide",
     "judge_deadlines",
+    "judge_before_move",
     "judge_findings",
     "pending_hold",
     "record_close_outcomes",

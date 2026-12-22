@@ -67,6 +67,14 @@ def test_the_episode_column_check_is_the_models() -> None:
     m = _migration()
     assert m.EPISODE_CHECKS == EPISODE_CHECKS_0142
     assert SecurityFindingEpisode.__table__.c.due_on_at_close.nullable
+    assert SecurityFindingEpisode.__table__.c.due_on_held.nullable
+    text = MIGRATION.read_text()
+    # Re-check A: the kept deadline is written once, by a trigger the
+    # migration adds with its search path pinned.
+    assert "trg_security_finding_episodes_due_on_held_once" in m._HELD_ONCE_TRIGGER
+    assert "OLD.due_on_held IS NOT NULL" in m._HELD_ONCE_FUNCTION
+    assert "SET search_path = pg_catalog, public, pg_temp" in m._HELD_ONCE_FUNCTION
+    assert text.index("op.execute(_HELD_ONCE_TRIGGER)") > text.index("def upgrade")
 
 
 def test_the_migration_grants_no_delete_or_update() -> None:
@@ -359,7 +367,8 @@ class _Rows:
     """A session whose one query answers with the given episode rows."""
 
     def __init__(self, rows: list[tuple[object, ...]]) -> None:
-        self.rows = rows
+        # An 8-value row has no ``due_on_held``.
+        self.rows = [(*r[:6], None, *r[6:]) if len(r) == 8 else r for r in rows]
         self.sent = 0
 
     def execute(self, *_: object, **__: object) -> object:
@@ -377,6 +386,7 @@ class _Rows:
                     "measured_from",
                     "close_kind",
                     "due_on_at_close",
+                    "due_on_held",
                     "outcome",
                     "due_on",
                 )
@@ -456,6 +466,26 @@ def test_a_switch_close_gives_its_chain_the_deadline_in_force_at_the_close() -> 
     )
     found = fd._chains(session, [(episode, finding, 3, "reversed_by_config", start)])  # type: ignore[arg-type]
     assert found[episode].due_on == earlier
+
+
+def test_a_deadline_kept_for_a_hold_comes_after_a_row_and_before_a_switch_close() -> None:
+    """Re-check A: the deadline an episode kept while a held resolution was
+    pending is that episode's, after its row's and before the one a
+    switch's close kept."""
+    finding = uuid.uuid4()
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    held, later = date(2026, 11, 10), date(2026, 12, 30)
+    episode = uuid.uuid4()
+    session = _Rows(
+        [(finding, 1, "first_detected", start, "closed_by_config", later, held, None, None)]
+    )
+    found = fd._chains(session, [(episode, finding, 2, "reversed_by_config", start)])  # type: ignore[arg-type]
+    assert found[episode].due_on == held
+    session = _Rows(
+        [(finding, 1, "first_detected", start, "fixed_by_scan", None, held, "met", DUE)]
+    )
+    found = fd._chains(session, [(episode, finding, 2, "reversed_by_person", start)])  # type: ignore[arg-type]
+    assert found[episode].due_on == DUE
 
 
 def test_a_chain_stops_where_no_reopening_continues_the_episodes() -> None:

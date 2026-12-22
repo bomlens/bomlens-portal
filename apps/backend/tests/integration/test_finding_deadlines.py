@@ -34,7 +34,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from core.db import sync_session_scope
-from models import FindingException, Project, SecurityFinding
+from models import FindingException, Project, SecurityFinding, Team
 from models.security_finding_deadline_outcome import SecurityFindingDeadlineOutcome
 from models.security_finding_episode import SecurityFindingEpisode
 from services import finding_deadlines as fd
@@ -699,6 +699,7 @@ def _episode(
     cause: str = "first_detected",
     measured_from: Any = _START,
     close_kind: str = "fixed_by_scan",
+    **extra: Any,
 ) -> uuid.UUID:
     """An episode written directly, open or closed that long ago (the
     trigger guards updates only)."""
@@ -722,6 +723,7 @@ def _episode(
             paused_days=0,
             severity_at_close="high",
         )
+    values.update(extra)
     with sync_session_scope() as session:
         found = session.execute(insert(E).values(values).returning(E.id)).scalar_one()
         session.commit()
@@ -729,7 +731,11 @@ def _episode(
 
 
 def _outcome(
-    scene: Scene, episode_id: uuid.UUID, decided_on: date, outcome: str = "missed"
+    scene: Scene,
+    episode_id: uuid.UUID,
+    decided_on: date,
+    outcome: str = "missed",
+    due_on: date = date(2023, 1, 1),
 ) -> uuid.UUID:
     with sync_session_scope() as session:
         found = session.execute(
@@ -740,7 +746,7 @@ def _outcome(
                 group_id=scene.group_id,
                 check_type="iac",
                 severity="high",
-                due_on=date(2023, 1, 1),
+                due_on=due_on,
                 outcome=outcome,
                 decided_on=decided_on,
             )
@@ -980,32 +986,40 @@ async def test_a_deadline_that_passed_is_decided_before_it_moves(
 
 
 @pytest.mark.parametrize("left", ["busy", "failed"])
-async def test_the_hourly_task_judges_only_after_a_complete_refresh(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch, left: str
+async def test_the_hourly_task_leaves_out_only_the_pairs_it_did_not_refresh(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch, left: str
 ) -> None:
-    """Review H4: a pass that left a pair busy or failed may read stale
-    deadlines, so it judges nothing; the next complete pass does."""
+    """Review H4 and re-check D: a pair the pass left busy or failed may have
+    stale deadlines, so its findings are not judged; every other pair is.
+    The next pass that refreshes the pair judges it."""
     import tasks.security_finding_sla as task_module
     from services.security_finding_sla import RefreshSummary
 
     window(monkeypatch, 5)
+    async with db_factory() as session:
+        team = await session.get(Team, scene.group_id)
+        other = await make_project(session, team=team)
+        await session.commit()
     await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(other.id, CHECKOV, hours=0)
     real = task_module.refresh_all  # type: ignore[attr-defined]
-    monkeypatch.setattr(
-        task_module,
-        "refresh_all",
-        lambda **kw: (real(**kw), RefreshSummary(pairs=1, **{left: 1}))[1],
-    )
+
+    def stale_pair(**kw: Any) -> RefreshSummary:
+        real(**kw)
+        return RefreshSummary(pairs=1, left=[(scene.project_id, "iac")], **{left: 1})
+
+    monkeypatch.setattr(task_module, "refresh_all", stale_pair)
     from tasks.security_finding_sla import security_finding_sla_refresh_task
 
     result = security_finding_sla_refresh_task.apply()
     if left == "failed":
         assert isinstance(result.result, RuntimeError)
     else:
-        assert result.get()["deadline_outcomes"] == {"skipped": "refresh_incomplete"}
+        assert result.get()["deadline_outcomes"]["pairs_left_out"] == 1
     assert by_finding(scene.project_id) == {}
+    assert {row.outcome for row, _, _ in rows(other.id)} == {"missed"}
     monkeypatch.setattr(task_module, "refresh_all", real)
-    assert refresh_and_judge()["deadline_outcomes"]["missed"] >= 1
+    assert refresh_and_judge()["deadline_outcomes"]["pairs_left_out"] == 0
     assert by_finding(scene.project_id)
 
 
@@ -1325,3 +1339,467 @@ async def test_a_seeded_episode_after_another_does_not_supersede_it(scene: Scene
             select(func.count()).select_from(O).where(O.id == met, fd.superseded())
         ).scalar_one()
     assert superseded == 0
+
+
+# ---------------------------------------------------------------------------
+# Re-check of the review fixes (A to E)
+# ---------------------------------------------------------------------------
+
+
+def _open_hold(project_id: uuid.UUID) -> uuid.UUID:
+    from models import SecurityFindingHold
+
+    with sync_session_scope() as session:
+        found = session.execute(
+            select(SecurityFindingHold.id).where(
+                SecurityFindingHold.project_id == project_id,
+                SecurityFindingHold.status == "open",
+            )
+        ).scalar_one()
+    return uuid.UUID(str(found))
+
+
+def _decide_hold(project_id: uuid.UUID, actor_id: uuid.UUID, action: str) -> None:
+    """The hold service's own step (``dismiss_hold``, ``release_hold``)."""
+    from services import security_finding_holds as holds
+    from services.security_finding_ingest import AuditBatch
+
+    with sync_session_scope() as session:
+        decide_hold = holds.dismiss_hold if action == "dismiss" else holds.release_hold
+        decide_hold(
+            session,
+            _open_hold(project_id),
+            actor_id=actor_id,
+            justification="the reviewer checked the resource by hand",
+            audit=AuditBatch(None),
+        )
+        session.commit()
+
+
+def _kept(finding_id: uuid.UUID) -> date | None:
+    [episode] = [e for e in episodes(finding_id=finding_id) if e.recorded_at is None]
+    found: date | None = episode.due_on_held
+    return found
+
+
+async def _move_deadline(
+    change: str, scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: Any, target: Any
+) -> None:
+    from services.security_finding_sla import refresh_all
+
+    if change == "exception":
+        await _pausing_exception(db_factory, scene, target.id)
+        return
+    if change == "sla_days":
+        window(monkeypatch, 900)
+    else:
+        with sync_session_scope() as session:
+            session.execute(
+                update(SecurityFinding)
+                .where(SecurityFinding.id == target.id)
+                .values(severity="info")
+            )
+            session.commit()
+    assert refresh_all(today=today()).failed == 0
+
+
+@pytest.mark.parametrize("change", ["exception", "sla_days", "severity"])
+async def test_a_held_finding_keeps_its_passed_deadline_and_its_dismissal_is_missed(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Re-check A: a finding waiting for a held resolution cannot be judged
+    when its passed deadline moves, so its episode keeps that deadline; the
+    dismissed hold is then missed on it, not on the moved one."""
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(
+        scene.project_id, _variant(fx.CHECKOV, _without_rule, _version("3.4.12")), hours=1
+    )
+    target = [f for f in gone_findings(scene.project_id) if f.due_on == passed][0]
+    await _move_deadline(change, scene, db_factory, monkeypatch, target)
+    moved = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert moved.due_on is None or moved.due_on > today()
+    assert _kept(target.id) == passed
+    assert target.id not in by_finding(scene.project_id)  # still waiting
+    _decide_hold(scene.project_id, scene.admin.id, "dismiss")
+    refresh_and_judge()
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on, row.decided_on) == ("missed", passed, today())
+
+
+async def test_a_held_resolution_released_after_its_kept_deadline_is_missed(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check A: the release resolves at the held run's time, which is
+    after the deadline kept for it; more SLA days since then do not make
+    it ``met``."""
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(
+        scene.project_id, _variant(fx.CHECKOV, _without_rule, _version("3.4.12")), hours=24 * 6
+    )
+    held = [f for f in gone_findings(scene.project_id) if f.due_on == passed]
+    assert held
+    window(monkeypatch, 900)
+    from services.security_finding_sla import refresh_all
+
+    assert refresh_all(today=today()).failed == 0
+    assert {_kept(f.id) for f in held} == {passed}
+    _decide_hold(scene.project_id, scene.admin.id, "release")
+    found = by_finding(scene.project_id)
+    for finding in held:
+        [(_, row)] = found[finding.id]
+        assert (row.outcome, row.due_on) == ("missed", passed)
+
+
+async def test_the_kept_deadline_is_written_once(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check A: a second move keeps the first deadline, and the column
+    refuses a change once set (its trigger)."""
+    from services.security_finding_sla import refresh_all
+
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(
+        scene.project_id, _variant(fx.CHECKOV, _without_rule, _version("3.4.12")), hours=1
+    )
+    target = [f for f in gone_findings(scene.project_id) if f.due_on == passed][0]
+    window(monkeypatch, 900)
+    assert refresh_all(today=today()).failed == 0
+    window(monkeypatch, 5)  # back, earlier than today
+    assert refresh_all(today=today()).failed == 0
+    window(monkeypatch, 1000)  # and later again
+    assert refresh_all(today=today()).failed == 0
+    assert _kept(target.id) == passed
+    with (
+        sync_session_scope() as session,
+        pytest.raises(DBAPIError, match="the deadline kept for a held resolution is not changed"),
+    ):
+        session.execute(
+            update(E)
+            .where(E.finding_id == target.id, E.recorded_at.is_(None))
+            .values(due_on_held=passed + timedelta(days=1))
+        )
+    with sync_session_scope() as session:
+        session.execute(
+            update(E)
+            .where(E.finding_id == target.id, E.recorded_at.is_(None))
+            .values(due_on_held=passed)
+        )  # the same value is no change
+        session.rollback()
+
+
+async def test_a_chain_deadline_ahead_is_not_a_candidate_whatever_the_finding_shows(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check C: the candidates use the chain's deadline, as the decision
+    does. A reopened chain whose deadline is ahead is not read every hour
+    because the finding's own deadline is past."""
+    from services.security_finding_sla import refresh_all
+
+    window(monkeypatch, 30)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in gone_findings(scene.project_id) if f.due_on is not None][0]
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, target.id, "fixed")
+    await transition(db_factory, scene, target.id, "analyzing")  # taken back
+    window(monkeypatch, 5)  # the finding's own deadline is now past
+    assert refresh_all(today=today()).failed == 0
+    moved = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert moved.due_on is not None and moved.due_on < today()
+    with sync_session_scope() as session:
+        found = session.execute(fd._candidates(today()).where(E.finding_id == target.id)).all()
+    assert found == []
+    with sync_session_scope() as session:
+        found = session.execute(
+            fd._candidates(START + timedelta(days=31)).where(E.finding_id == target.id)
+        ).all()
+    assert len(found) == 1  # the chain's own deadline passed
+
+
+async def test_the_candidate_chain_deadline_stops_where_the_chain_does(scene: Scene) -> None:
+    """Re-check C: the SQL chain deadline follows :func:`fd._chains`: a
+    close the record did not see, another start, a missing episode number or
+    an opening that is not a reversal ends it."""
+    ahead, behind = today() + timedelta(days=10), today() - timedelta(days=10)
+
+    def chain_due(episode_id: uuid.UUID) -> Any:
+        with sync_session_scope() as session:
+            return session.execute(
+                select(fd._chain_due()).select_from(E).where(E.id == episode_id)
+            ).scalar_one()
+
+    def two(first_kind: str, second: dict[str, Any], *, number: int = 2) -> uuid.UUID:
+        finding = uuid.uuid4()
+        start = datetime.now(tz=UTC) - timedelta(days=100)
+        first = _episode(
+            scene,
+            closed_days_ago=50,
+            finding_id=finding,
+            measured_from=start,
+            close_kind=first_kind,
+        )
+        with sync_session_scope() as session:
+            session.execute(
+                insert(O).values(
+                    episode_id=first,
+                    project_id=scene.project_id,
+                    group_id=scene.group_id,
+                    check_type="iac",
+                    severity="high",
+                    due_on=ahead,
+                    outcome="met",
+                    decided_on=today(),
+                )
+            )
+            session.commit()
+        return _episode(
+            scene,
+            closed_days_ago=None,
+            finding_id=finding,
+            episode_no=number,
+            measured_from=second.get("measured_from", start),
+            cause=second.get("cause", "reversed_by_person"),
+        )
+
+    assert chain_due(two("fixed_by_scan", {})) == ahead
+    assert chain_due(two("closed_unrecorded", {})) is None
+    assert chain_due(two("fixed_by_scan", {"measured_from": None})) is None
+    assert chain_due(two("fixed_by_scan", {}, number=3)) is None  # number 2 is gone
+    assert chain_due(two("fixed_by_scan", {"cause": "recurred"})) is None
+    # The earliest member gives the deadline, and a member without a row
+    # gives the one kept for a hold before the one kept at a switch's close.
+    finding = uuid.uuid4()
+    start = datetime.now(tz=UTC) - timedelta(days=100)
+    for number, due in ((1, ahead), (2, behind)):
+        member = _episode(
+            scene,
+            closed_days_ago=60 - number,
+            finding_id=finding,
+            episode_no=number,
+            cause="first_detected" if number == 1 else "reversed_by_person",
+            measured_from=start,
+        )
+        _outcome(scene, member, today(), outcome="met", due_on=due)
+    last = _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=finding,
+        episode_no=3,
+        cause="reversed_by_person",
+        measured_from=start,
+    )
+    assert chain_due(last) == ahead
+    finding = uuid.uuid4()
+    _episode(
+        scene,
+        closed_days_ago=50,
+        finding_id=finding,
+        measured_from=start,
+        close_kind="closed_by_config",
+        due_on_at_close=ahead,
+        due_on_held=behind,
+    )
+    reopened = _episode(
+        scene,
+        closed_days_ago=None,
+        finding_id=finding,
+        episode_no=2,
+        cause="reversed_by_config",
+        measured_from=start,
+    )
+    assert chain_due(reopened) == behind
+
+
+async def test_retention_removes_a_chain_in_one_transaction(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check B: a run stopped after its first batch never leaves part of
+    an expired chain (the later episode would be judged again without the
+    earlier ``missed``)."""
+    import services.finding_episodes as fe
+
+    finding = uuid.uuid4()
+    first = _episode(scene, closed_days_ago=1200, finding_id=finding)
+    _outcome(scene, first, START)
+    _episode(
+        scene,
+        closed_days_ago=1150,
+        finding_id=finding,
+        episode_no=2,
+        cause="reversed_by_person",
+        measured_from=next(e for e in episodes(finding_id=finding)).measured_from,
+    )
+
+    class Stop(Exception):
+        pass
+
+    class StopAfterFirstBatch:
+        def __getattr__(self, name: str) -> Any:
+            import structlog
+
+            return getattr(structlog.get_logger("finding_episodes"), name)
+
+        def info(self, event: str, **_: Any) -> None:
+            if event == "finding_episodes.retention.batch":
+                raise Stop
+
+    monkeypatch.setattr(fe, "log", StopAfterFirstBatch())
+    # Other tests' expired episodes may come first: stop after every batch
+    # until this chain goes, and it is whole or gone at each stop.
+    for _ in range(1000):
+        with sync_session_scope() as session, pytest.raises(Stop):
+            fe.prune_episodes(session, retention_days=1095, batch_size=1)
+        left = len(episodes(finding_id=finding))
+        assert left in (0, 2)
+        if not left:
+            break
+    assert episodes(finding_id=finding) == []
+
+
+async def test_retention_leaves_a_chain_whole_while_another_transaction_holds_part(
+    scene: Scene,
+) -> None:
+    """Re-check B: one episode of the chain locked elsewhere, so none of the
+    finding goes this run; another finding does."""
+    import services.finding_episodes as fe
+
+    finding = uuid.uuid4()
+    first = _episode(scene, closed_days_ago=1200, finding_id=finding)
+    start = next(e for e in episodes(finding_id=finding)).measured_from
+    second = _episode(
+        scene,
+        closed_days_ago=1150,
+        finding_id=finding,
+        episode_no=2,
+        cause="reversed_by_person",
+        measured_from=start,
+    )
+    alone = _episode(scene, closed_days_ago=1200)
+    with sync_session_scope() as holder:
+        holder.execute(select(E.id).where(E.id == second).with_for_update()).all()
+        with sync_session_scope() as session:
+            fe.prune_episodes(session, retention_days=1095)
+        holder.rollback()
+    with sync_session_scope() as session:
+        left = set(session.execute(select(E.id).where(E.id.in_([first, second, alone]))).scalars())
+    assert left == {first, second}
+
+
+async def test_a_refresh_that_cannot_record_the_miss_does_not_move_the_deadline(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check E: the judging before a move is not guarded on purpose. If
+    the miss cannot be written, the refresh of the pair fails and the passed
+    deadline stays, so the next pass still decides on it. Catching the error
+    in ``refresh_pair`` would move the deadline with no outcome, which is
+    the loss the hook exists to prevent."""
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in findings_of(scene.project_id) if f.due_on == passed][0]
+
+    def broken(*_: Any, **__: Any) -> fd.Tally:
+        raise RuntimeError("the outcome table cannot be written")
+
+    from services.security_finding_sla import refresh_all, refresh_pair
+
+    working = fd.judge_before_move
+    monkeypatch.setattr(fd, "judge_before_move", broken)
+    window(monkeypatch, 900)
+    with sync_session_scope() as session, pytest.raises(RuntimeError, match="cannot be written"):
+        refresh_pair(session, scene.project_id, "iac", today=today())
+    stayed = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert stayed.due_on == passed
+    # The pass records the pair it could not refresh, so the judging after
+    # it leaves the pair out (re-check D).
+    summary = refresh_all(today=today())
+    assert (scene.project_id, "iac") in summary.left
+    assert len(summary.left) == summary.failed + summary.busy
+    # Only the hook goes back: undo() would also take back the switch the
+    # environment fixture turned on.
+    monkeypatch.setattr(fd, "judge_before_move", working)
+    assert refresh_all(today=today()).failed == 0
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on) == ("missed", passed)
+
+
+async def test_a_switch_close_keeps_a_deadline_a_late_pause_did_not_take_back(
+    scene: Scene,
+) -> None:
+    """Re-check E: at a switch's close with no deadline on the row, the
+    policy's deadline stands when the pause started after it; a pause that
+    started in time gives none. One statement for the check type, not one
+    per finding."""
+    from sqlalchemy import event
+
+    import services.finding_episodes as fe
+
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    late, early = [f for f in findings_of(scene.project_id) if f.due_on is not None][:2]
+    assert late.due_on is not None
+    with sync_session_scope() as session:
+        for finding, started in ((late, late.due_on + timedelta(days=1)), (early, START)):
+            session.execute(
+                update(SecurityFinding)
+                .where(SecurityFinding.id == finding.id)
+                .values(
+                    due_on=None,
+                    active_exception_id=await _exception_row(scene, finding.id),
+                    sla_paused_on=started,
+                    sla_paused_until=today() + timedelta(days=30),
+                )
+            )
+        session.commit()
+    import dataclasses
+
+    statements: list[Any] = []
+
+    def sent(state: Any) -> None:
+        statements.append(state)
+
+    with sync_session_scope() as session:
+        after = fe._load_after(session, [late.id, early.id])
+        event.listen(session, "do_orm_execute", sent)
+        switch = fe.EpisodeEvent(
+            finding_id=late.id, was_open=True, source=fe.SOURCE_SCAN, at=T0, by_config=True
+        )
+        kept = fe._due_at_switch_close(
+            session,
+            [
+                (switch, after[late.id]),
+                (dataclasses.replace(switch, finding_id=early.id), after[early.id]),
+            ],
+        )
+        event.remove(session, "do_orm_execute", sent)
+        session.rollback()
+    assert kept == {late.id: late.due_on, early.id: None}
+    assert len(statements) == 2  # the day, then one read for the check type
+
+
+async def _exception_row(scene: Scene, finding_id: uuid.UUID) -> uuid.UUID:
+    with sync_session_scope() as session:
+        found = session.execute(
+            insert(FindingException)
+            .values(
+                scope_kind="finding",
+                project_id=scene.project_id,
+                check_type="iac",
+                security_finding_id=finding_id,
+                justification="the resource is replaced next quarter by a managed one",
+                decision_kind="accept",
+                requested_by_user_id=scene.actor.id,
+                approver_user_id=scene.admin.id,
+                status="approved",
+                approved_at=datetime.now(tz=UTC),
+                pauses_sla=True,
+                expires_on=today() + timedelta(days=30),
+            )
+            .returning(FindingException.id)
+        ).scalar_one()
+        session.commit()
+    return uuid.UUID(str(found))

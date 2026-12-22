@@ -5,8 +5,8 @@ Revises: 0141
 Create Date: 2026-12-22
 
 Phase: DevSecOps stage 5, unit 5-01b (D5-7, D5-8)
-Kind: schema (one new empty table and its trigger, one new nullable column;
-no data migration)
+Kind: schema (one new empty table and its trigger, two new nullable columns
+and a trigger on the episodes; no data migration)
 Forward-only: yes
 
 What:
@@ -39,6 +39,13 @@ What:
     on. CHECK ``ck_security_finding_episodes_due_on_at_close``: set only on
     such a close. 0141's trigger compares a closed row as a whole, so the
     column is written by the closing update and never after.
+  - ``security_finding_episodes.due_on_held DATE NULL``: the deadline in
+    force when it passed while the finding waited for a held resolution and
+    a refresh was about to move it; the dismissal or release of the hold
+    judges the episode on it. Trigger
+    ``trg_security_finding_episodes_due_on_held_once`` (BEFORE UPDATE)
+    refuses to change it once set (written once, the first time); a closed
+    row is fixed by 0141's trigger.
 
 Why:
   - Stage 5 units plan (2026-12-21), section 4 and D5-8: the SLA compliance
@@ -108,6 +115,7 @@ EPISODE_CHECKS: dict[str, str] = {
 
 def _add_episode_column() -> None:
     op.add_column(E, sa.Column("due_on_at_close", sa.Date(), nullable=True))
+    op.add_column(E, sa.Column("due_on_held", sa.Date(), nullable=True))
     for name, condition in EPISODE_CHECKS.items():
         op.create_check_constraint(name, E, condition)
 
@@ -162,6 +170,26 @@ FOR EACH ROW EXECUTE FUNCTION security_finding_deadline_outcomes_immutable();
 """.strip()
 
 
+_HELD_ONCE_FUNCTION = """
+CREATE FUNCTION security_finding_episodes_due_on_held_once()
+RETURNS trigger AS $$
+BEGIN
+  IF OLD.due_on_held IS NOT NULL AND NEW.due_on_held IS DISTINCT FROM OLD.due_on_held THEN
+    RAISE EXCEPTION 'the deadline kept for a held resolution is not changed'
+      USING ERRCODE = 'check_violation', TABLE = 'security_finding_episodes';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp;
+""".strip()
+
+_HELD_ONCE_TRIGGER = """
+CREATE TRIGGER trg_security_finding_episodes_due_on_held_once
+BEFORE UPDATE ON security_finding_episodes
+FOR EACH ROW EXECUTE FUNCTION security_finding_episodes_due_on_held_once();
+""".strip()
+
+
 def _grant() -> None:
     # 0014's default privileges give SELECT and INSERT on new tables.
     op.execute(
@@ -188,6 +216,8 @@ def upgrade() -> None:
     _create_table()
     op.execute(_IMMUTABLE_FUNCTION)
     op.execute(_IMMUTABLE_TRIGGER)
+    op.execute(_HELD_ONCE_FUNCTION)
+    op.execute(_HELD_ONCE_TRIGGER)
     _grant()
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")

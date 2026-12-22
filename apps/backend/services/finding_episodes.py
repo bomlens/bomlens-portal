@@ -349,20 +349,31 @@ def _due_at_switch_close(
 ) -> dict[uuid.UUID, date | None]:
     """The deadline in force when a baseline source switch closes each
     finding (unit 5-01b): its ``due_on``, or when a secondary source cleared
-    it, the deadline the policy gives it (:func:`policy_due_on`); none while
-    an exception pauses it."""
+    it, the deadline the policy gives it (:func:`policy_due_on`). None while
+    an exception pauses it, unless the pause started after that deadline: a
+    pause that starts late does not take a deadline back. One statement per
+    check type."""
     switch = [
         after for event, after in closing if _close_kind(event, after) == EPISODE_CLOSED_BY_CONFIG
     ]
     found: dict[uuid.UUID, date | None] = {a.id: a.due_on for a in switch}
-    asking = [a for a in switch if a.due_on is None]
+    asking: dict[str, list[uuid.UUID]] = {}
+    for after in switch:
+        if after.due_on is None:
+            asking.setdefault(after.check_type, []).append(after.id)
     if not asking:
         return found
     today = _utc_day(session.execute(select(func.now())).scalar_one())
-    for after in asking:
-        found[after.id] = session.execute(
-            select(policy_due_on(after.check_type)).where(F.id == after.id, ~pause_in_force(today))
-        ).scalar_one_or_none()
+    started = func.coalesce(F.sla_paused_on, literal(today, Date))
+    for check_type, ids in sorted(asking.items()):
+        due = policy_due_on(check_type)
+        for batch in _chunks(sorted(ids)):
+            for row in session.execute(
+                select(F.id, due).where(
+                    F.id.in_(list(batch)), or_(~pause_in_force(today), started > due)
+                )
+            ).all():
+                found[row[0]] = row[1]
     return found
 
 
@@ -429,6 +440,7 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
                 c.close_kind,
                 c.resolution_context,
                 c.resolved_at,
+                c.due_on_held,
             )
         )
         closed.extend(ClosedEpisode(*row) for row in session.execute(statement).all())
@@ -938,35 +950,71 @@ def prune_episodes(
     by when its close was recorded, an open one only once its project was
     deleted that long ago, and a reversal chain only once all of it is
     (:func:`_prunable`). An episode's deadline outcome goes with it (the
-    foreign key's cascade). Commits after each batch; returns how many
-    went."""
+    foreign key's cascade).
+
+    By finding, ``batch_size`` findings a transaction: every prunable
+    episode of a finding goes in one statement, so a run stopped between
+    batches never leaves part of a chain (whose later episode would be
+    judged again without its earlier ``missed``). A finding one of whose
+    prunable episodes another transaction holds is left whole for the next
+    run. Returns how many episodes went."""
     days = finding_history_retention_days() if retention_days is None else retention_days
     removed = 0
+    last: uuid.UUID | None = None
     while True:
         now = session.execute(select(func.now())).scalar_one()
         cutoff = now - timedelta(days=days)
-        ids = list(
+        query = select(E.finding_id).where(_prunable(cutoff))
+        if last is not None:
+            query = query.where(E.finding_id > last)
+        findings = list(
             session.execute(
-                select(E.id)
-                .where(_prunable(cutoff))
-                .order_by(E.id)
-                .limit(batch_size)
-                .with_for_update(skip_locked=True)
+                query.group_by(E.finding_id).order_by(E.finding_id).limit(batch_size)
             ).scalars()
         )
-        if not ids:
+        if not findings:
             session.commit()
             return removed
-        deleted = len(
-            session.execute(
-                delete(E).where(E.id.in_(ids), _prunable(cutoff)).returning(E.id),
-                execution_options={"synchronize_session": False},
+        last = findings[-1]
+        mine = and_(E.finding_id.in_(findings), _prunable(cutoff))
+        locked = session.execute(
+            select(E.id, E.finding_id).where(mine).with_for_update(skip_locked=True)
+        ).all()
+        wanted = {
+            row[0]: row[1]
+            for row in session.execute(
+                select(E.finding_id, func.count()).where(mine).group_by(E.finding_id)
             ).all()
+        }
+        held: dict[uuid.UUID, int] = {}
+        for _, finding_id in locked:
+            held[finding_id] = held.get(finding_id, 0) + 1
+        whole = sorted(f for f, n in held.items() if wanted.get(f) == n)
+        deleted = (
+            len(
+                session.execute(
+                    delete(E)
+                    .where(
+                        E.id.in_([i for i, f in locked if f in set(whole)]),
+                        _prunable(cutoff),
+                    )
+                    .returning(E.id),
+                    execution_options={"synchronize_session": False},
+                ).all()
+            )
+            if whole
+            else 0
         )
         session.commit()
         removed += deleted
-        log.info("finding_episodes.retention.batch", deleted=deleted, retention_days=days)
-        if not deleted or len(ids) < batch_size:
+        log.info(
+            "finding_episodes.retention.batch",
+            deleted=deleted,
+            findings=len(whole),
+            left_locked=len(findings) - len(whole),
+            retention_days=days,
+        )
+        if len(findings) < batch_size:
             return removed
 
 

@@ -176,6 +176,11 @@ class SecurityFindingEpisode(Base):
     #: episode (``closed_by_config``), unit 5-01b: a switch back judges the
     #: reopened episode on it. Written by the close only.
     due_on_at_close: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: The deadline in force when it passed while the finding waited for a
+    #: held resolution and a refresh was about to move it (unit 5-01b): the
+    #: dismissal or release of the hold judges the episode on it. Written
+    #: once (trigger ``trg_security_finding_episodes_due_on_held_once``).
+    due_on_held: Mapped[date | None] = mapped_column(Date, nullable=True)
     #: Written by the group delete that removed the project.
     project_deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
