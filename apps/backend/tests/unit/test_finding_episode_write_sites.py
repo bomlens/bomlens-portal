@@ -188,24 +188,31 @@ class _EpisodeVisitor(_TokenVisitor):
         """The writes no record call of the function reaches."""
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             return []  # a lambda or the module: one expression, one block
-        statements: list[tuple[ast.stmt, tuple[int, ...]]] = []
-        _own_statements(node.body, (), statements)
-        call_blocks: set[int] = set()
-        for stmt, chain in statements:
-            if isinstance(stmt, _SCOPES):
+        missing = set(_unreached_lines(node, [hit.line for hit in hits]))
+        return [hit for hit in hits if hit.line in missing]
+
+
+def _unreached_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, lines: list[int]) -> list[int]:
+    """The lines of ``node`` no record call of its own reaches: none in the
+    block of the line or a block around it, outside nested scopes."""
+    statements: list[tuple[ast.stmt, tuple[int, ...]]] = []
+    _own_statements(node.body, (), statements)
+    call_blocks: set[int] = set()
+    for stmt, _chain in statements:
+        if isinstance(stmt, _SCOPES):
+            continue
+        for call in _own_calls(stmt):
+            if _call_name(call) != RECORD:
                 continue
-            for call in _own_calls(stmt):
-                if _call_name(call) != RECORD:
-                    continue
-                found = _innermost(statements, call.lineno, call.col_offset)
-                if found is not None:
-                    call_blocks.add(found[1][-1])
-        missing = []
-        for hit in hits:
-            found = _innermost(statements, hit.line)
-            if found is None or not call_blocks & set(found[1]):
-                missing.append(hit)
-        return missing
+            found = _innermost(statements, call.lineno, call.col_offset)
+            if found is not None:
+                call_blocks.add(found[1][-1])
+    missing = []
+    for line in lines:
+        found = _innermost(statements, line)
+        if found is None or not call_blocks & set(found[1]):
+            missing.append(line)
+    return missing
 
 
 def _scan(source: str, module: str) -> list[Gap]:
@@ -294,24 +301,63 @@ def test_the_three_writers_record_the_episode() -> None:
         )
 
 
+def _statement_callers(source: str) -> dict[str, list[str]]:
+    """Each function that calls ``_transition_statement`` itself (not in a
+    nested scope), with the lines of those calls the function's own record
+    call does not reach (the general check's rule)."""
+    callers: dict[str, list[str]] = {}
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        lines = [
+            call.lineno for call in _own_calls(node) if _call_name(call) == "_transition_statement"
+        ]
+        if lines:
+            callers[node.name] = [str(line) for line in _unreached_lines(node, lines)]
+    return callers
+
+
 def test_the_transition_statement_has_one_caller_that_records() -> None:
     """The exemption of ``_transition_statement`` holds only while the one
-    function that executes it also records the episodes."""
+    function that executes it also records the episodes, where the general
+    check would require it: not only in another branch, a nested function or
+    a lambda."""
     source = (BACKEND / "services/security_finding_ingest.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    callers: set[str] = set()
-    recorders: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            for inner in ast.walk(node):
-                if isinstance(inner, ast.Call):
-                    name = _call_name(inner)
-                    if name == "_transition_statement":
-                        callers.add(node.name)
-                    if name == RECORD:
-                        recorders.add(node.name)
-    assert callers == {"write_finding_transitions"}
-    assert "write_finding_transitions" in recorders
+    assert _statement_callers(source) == {"write_finding_transitions": []}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "def write_finding_transitions(s, events, ok):\n"
+        "    if ok:\n"
+        "        s.execute(_transition_statement())\n"
+        "    else:\n"
+        "        record_episodes(s, events)\n",
+        "def write_finding_transitions(s, events):\n"
+        "    def later():\n"
+        "        record_episodes(s, events)\n"
+        "    s.execute(_transition_statement())\n",
+        "def write_finding_transitions(s, events):\n"
+        "    s.execute(_transition_statement())\n"
+        "    after = lambda: record_episodes(s, events)\n",
+    ],
+)
+def test_the_statement_caller_check_refuses_a_record_it_does_not_reach(body: str) -> None:
+    [line] = [
+        str(n + 1) for n, text in enumerate(body.splitlines()) if "_transition_statement" in text
+    ]
+    assert _statement_callers(body) == {"write_finding_transitions": [line]}
+
+
+def test_the_statement_caller_check_accepts_a_record_around_the_call() -> None:
+    body = (
+        "def write_finding_transitions(s, chunks, events):\n"
+        "    for chunk in chunks:\n"
+        "        s.execute(_transition_statement(chunk))\n"
+        "    record_episodes(s, events)\n"
+    )
+    assert _statement_callers(body) == {"write_finding_transitions": []}
 
 
 def test_the_ownership_columns_hold_no_episode_column() -> None:

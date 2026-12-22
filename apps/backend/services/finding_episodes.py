@@ -338,7 +338,8 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
             .where(c.finding_id == v.finding_id, c.recorded_at.is_(None))
             .values(
                 group_id=v.group_id,
-                resolved_at=cast(v.resolved_at, c.resolved_at.type),
+                # Never before the opening (ck_..._resolved_after_open).
+                resolved_at=func.greatest(cast(v.resolved_at, c.resolved_at.type), c.opened_at),
                 recorded_at=func.now(),
                 close_kind=cast(v.close_kind, String(24)),
                 resolution_context=cast(v.resolution_context, String(32)),
@@ -630,20 +631,18 @@ def _eligible_open_findings() -> Any:
 
 
 def _nothing_to_seed(session: Session) -> bool:
-    """Every open finding the record could hold has its open episode: two
-    counts, no anti-join. After :func:`_reconcile` each open episode of a
-    live record belongs to a distinct open finding (the partial unique index),
-    so equal counts leave no candidate. Unequal counts (an archived project's
-    findings, a run just turned on) fall through to the full query."""
-    findings = session.execute(
-        select(func.count()).select_from(F).where(_eligible_open_findings())
-    ).scalar_one()
-    episodes = session.execute(
-        select(func.count())
-        .select_from(E)
-        .where(E.recorded_at.is_(None), E.project_deleted_at.is_(None))
-    ).scalar_one()
-    return bool(findings == episodes)
+    """No work of either kind is left: no open episode the reconciliation
+    would close (one it skipped as locked counts as work) and no seeding
+    candidate. One statement, each kind its own ``EXISTS``, so neither kind
+    can stand in for the other and no write between two reads can match
+    them up. Each ``EXISTS`` stops at its first row."""
+    work = select(
+        or_(
+            _stale_episodes().exists(),
+            _seed_candidates().exists(),
+        )
+    )
+    return not session.execute(work).scalar_one()
 
 
 def _seed_candidates() -> Any:
@@ -662,11 +661,13 @@ def seed_open_findings(session: Session, *, batch_size: int = BATCH_SIZE) -> See
     """Bring the record in line with the findings, idempotently. Nothing while
     the switch is off.
 
-    First the reconciliation (:func:`_reconcile`). Then, unless the counts
-    say there is nothing to do (:func:`_nothing_to_seed`), an episode for
+    First the reconciliation (:func:`_reconcile`). Then, unless nothing is
+    left to do (:func:`_nothing_to_seed`), an episode for
     every open finding of a live project that has none: the findings open
     when the record started, or that opened while it was off. Such an episode
-    opens now:
+    opens now, or at its previous episode's close if that is later (a close
+    committed after this transaction began, read under the finding's lock),
+    so no episode starts before the one it follows ends:
 
     * a finding with no episode yet is ``seeded``, measured from its start
       when it never came back (``reopened_count`` 0), else from nowhere
@@ -742,10 +743,13 @@ def _seed_batch(session: Session, rows_after: Sequence[_After], summary: SeedSum
         if previous is not None and previous.recorded_at is None:
             continue  # it has its open episode after all
         cause = EPISODE_SEEDED
+        opened_at = now
+        if previous is not None and previous.resolved_at is not None:
+            opened_at = max(now, previous.resolved_at)
         if previous is None:
             measured_from = measure_start(row) if row.reopened_count == 0 else None
         elif _reversible(previous):
-            reversals.append((previous.id, now))
+            reversals.append((previous.id, opened_at))
             measured_from = previous.measured_from
             cause = (
                 EPISODE_REVERSED_BY_CONFIG
@@ -761,11 +765,11 @@ def _seed_batch(session: Session, rows_after: Sequence[_After], summary: SeedSum
                 "group_id": row.group_id,
                 "check_type": row.check_type,
                 "episode_no": (previous.episode_no + 1) if previous is not None else 1,
-                "opened_at": now,
+                "opened_at": opened_at,
                 "open_cause": cause,
                 "opened_by_rematch": False,
                 "measured_from": measured_from,
-                "paused_days_at_open": paused_days_through(row, _utc_day(now)),
+                "paused_days_at_open": paused_days_through(row, _utc_day(opened_at)),
             }
         )
     summary.reversed += _reverse(session, reversals)

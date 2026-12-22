@@ -65,6 +65,7 @@ from .security_check_vocab import CHECK_TYPE_VALUES, sql_in_list
 from .security_finding_vocab import (
     EPISODE_CLOSE_KINDS,
     EPISODE_OPEN_CAUSES,
+    EPISODE_REVERSIBLE_CLOSE_KINDS,
     RESOLUTION_CONTEXT_VALUES,
 )
 
@@ -105,7 +106,14 @@ EPISODE_CHECKS: dict[str, str] = {
         "OR close_kind = 'closed_unrecorded') "
         "AND (resolution_context IS NULL OR recorded_at IS NOT NULL)"
     ),
-    f"ck_{TABLE}_reversed_after_close": "reversed_at IS NULL OR recorded_at IS NOT NULL",
+    # A close is never before its opening (a late event is clamped).
+    f"ck_{TABLE}_resolved_after_open": "resolved_at IS NULL OR resolved_at >= opened_at",
+    # Only a close a reopening takes back is reversed, and not before it.
+    f"ck_{TABLE}_reversed_after_close": (
+        "reversed_at IS NULL OR (recorded_at IS NOT NULL "
+        "AND " + _in("close_kind", EPISODE_REVERSIBLE_CLOSE_KINDS) + " "
+        "AND reversed_at >= resolved_at)"
+    ),
     # Only a seeded or a reversal episode may start where nobody knows.
     f"ck_{TABLE}_measured_from": (
         "measured_from IS NOT NULL "

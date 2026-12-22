@@ -12,7 +12,7 @@ unit 5-01a, D5-7).
   an open episode whose finding is no longer open or gone closes
   ``closed_unrecorded``, and a finding that opened meanwhile gets an episode
   (a reversal when its last close was a person's or a switch's). A run with
-  nothing to do stops after two counts. Idempotent; an operator may also send
+  nothing to do stops after one query of two ``EXISTS``. Idempotent; an operator may also send
   it by hand. Does nothing while the switch is off.
 * ``trustedoss.finding_episode_retention`` (daily at 04:35 UTC): removes
   episodes past ``FINDING_HISTORY_RETENTION_DAYS``

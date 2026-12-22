@@ -537,6 +537,9 @@ async def test_a_seeded_finding_that_came_back_before_has_no_start(
     for finding in gone_findings(scene.project_id):
         [row] = episodes(finding_id=finding.id)
         assert row.close_kind == "fixed_by_scan"
+        # The run was received before the seeding opened the episode: the
+        # close is clamped to the opening, never before it.
+        assert row.resolved_at == row.opened_at
 
 
 async def test_off_and_on_again_numbers_on_and_seeds_what_opened_while_off(
@@ -614,16 +617,17 @@ async def test_retention_removes_old_closed_rows_and_keeps_open_ones(
     still_open = [r for r in rows if r.recorded_at is None]
     assert len(closed) == 3 and len(still_open) == 18
     young_closed, young_closed_deleted = closed[0], closed[1]
-    old_deleted_open, live_open = still_open[0], still_open[1]
+    old_deleted_open = still_open[0]
     long_ago = datetime.now(tz=UTC) - timedelta(days=1096)
     # A closed row cannot be aged (the trigger keeps it as recorded): an old
     # one is written as such.
     old_closed = _insert_closed(project_id=scene.project_id, recorded_at=long_ago)
+    # Nor can an opening be moved: an open row opened long ago is written so.
+    live_open = _insert(project_id=scene.project_id, opened_at=long_ago, measured_from=long_ago)
     with sync_session_scope() as session:
         session.execute(
             update(E).where(E.id == old_deleted_open.id).values(project_deleted_at=long_ago)
         )
-        session.execute(update(E).where(E.id == live_open.id).values(opened_at=long_ago))
         # A closed row is aged by its close, whenever its project went.
         session.execute(
             update(E).where(E.id == young_closed_deleted.id).values(project_deleted_at=long_ago)
@@ -634,8 +638,8 @@ async def test_retention_removes_old_closed_rows_and_keeps_open_ones(
     assert result["retention_days"] == 1095
     left = {r.id for r in episodes(project_id=scene.project_id)}
     assert old_closed not in left and old_deleted_open.id not in left
-    assert {young_closed.id, live_open.id, young_closed_deleted.id} <= left
-    assert len(left) == 20
+    assert {young_closed.id, live_open, young_closed_deleted.id} <= left
+    assert len(left) == 21
     # The switch does not stop the prune (decision G of the 5-01a review).
     monkeypatch.setenv(SWITCH, "false")
     older = _insert_closed(project_id=scene.project_id, recorded_at=long_ago)
@@ -908,33 +912,175 @@ async def test_a_project_archived_after_the_candidates_were_read_is_left_alone(
     assert episodes(project_id=scene.project_id) == []
 
 
-def test_the_counts_check_never_hides_a_candidate() -> None:
-    """Item J: the seeding skips the anti-join only when the counts say every
-    open finding it could hold has its episode; then there is no candidate."""
-    from services.finding_episodes import _nothing_to_seed, _seed_candidates
-
-    _seed()
-    with sync_session_scope() as session:
-        if _nothing_to_seed(session):
-            assert session.execute(_seed_candidates().limit(1)).first() is None
-
-
-async def test_nothing_to_do_skips_the_candidates(
+async def test_after_a_run_nothing_is_left_to_do(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from services import finding_episodes as fe
+    """Item J, on the real query: work is seen, a run does it, then the check
+    says there is none and a second run reads no candidate."""
+    from services.finding_episodes import _nothing_to_seed
 
     monkeypatch.setenv(SWITCH, "false")
     await aupload(scene.project_id, CHECKOV, hours=0)
     monkeypatch.setenv(SWITCH, "true")
-    monkeypatch.setattr(fe, "_nothing_to_seed", lambda _session: True)
+    with sync_session_scope() as session:
+        assert _nothing_to_seed(session) is False
+    first = _seed()
+    assert first["seeded"] >= 21 and first["nothing_to_do"] is False
+    with sync_session_scope() as session:
+        assert _nothing_to_seed(session) is True
+    again = _seed()
+    assert (again["nothing_to_do"], again["batches"], again["seeded"]) == (True, 0, 0)
 
-    def refused() -> Any:
-        raise AssertionError("the candidates were read")
 
-    monkeypatch.setattr(fe, "_seed_candidates", refused)
-    assert _seed()["nothing_to_do"] is True
-    assert episodes(project_id=scene.project_id) == []
+def _open_counts() -> int:
+    """Eligible open findings minus open episodes of a live record: the two
+    numbers the old check compared, over the whole database."""
+    from services.finding_episodes import _eligible_open_findings
+
+    with sync_session_scope() as session:
+        findings = session.execute(
+            select(func.count()).select_from(SecurityFinding).where(_eligible_open_findings())
+        ).scalar_one()
+        open_episodes = session.execute(
+            select(func.count())
+            .select_from(E)
+            .where(E.recorded_at.is_(None), E.project_deleted_at.is_(None))
+        ).scalar_one()
+    return int(findings - open_episodes)
+
+
+async def test_a_locked_stale_episode_does_not_cancel_an_unseeded_finding(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item J of the re-review: stale episodes the reconciliation skips as
+    locked and open findings with no episode are two kinds of work, not a
+    match. The findings are seeded; the locked episodes are left for later.
+    The numbers are chosen so the two counts the old check compared come out
+    equal whatever other tests left in the database."""
+    from sqlalchemy import delete
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from services.finding_episodes import _nothing_to_seed
+
+    _seed()  # what other tests left
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(scene.project_id, WITHOUT, hours=1)  # three stale episodes
+    monkeypatch.setenv(SWITCH, "true")
+    # The reconciliation closes the three, skips the ``locked`` stale rows
+    # added below (their findings are gone, their rows held), and the
+    # ``unseeded`` findings lose their episode: the old difference becomes
+    # d + 3 - locked + unseeded, made 0 here.
+    d = _open_counts()
+    unseeded_count = max(1, -d - 2)
+    locked_count = d + 3 + unseeded_count
+    assert locked_count >= 1 and unseeded_count <= 17
+    still_open = [f for f in findings_of(scene.project_id) if f.rule_id != CHECKOV_RULE]
+    unseeded = still_open[:unseeded_count]
+    stale_rows = [
+        {
+            "finding_id": uuid.uuid4(),
+            "project_id": scene.project_id,
+            "group_id": scene.group_id,
+            "check_type": "iac",
+            "episode_no": 1,
+            "opened_at": T0,
+            "open_cause": "first_detected",
+            "measured_from": T0,
+        }
+        for _ in range(locked_count)
+    ]
+    with sync_session_scope() as session:
+        session.execute(delete(E).where(E.finding_id.in_([f.id for f in unseeded])))
+        locked = list(session.execute(pg_insert(E).values(stale_rows).returning(E.id)).scalars())
+        session.commit()
+    with sync_session_scope() as holder:
+        holder.execute(select(E.id).where(E.id.in_(locked)).with_for_update())
+        result = _seed()
+        holder.rollback()
+    assert result["nothing_to_do"] is False
+    assert result["skipped_locked"] >= locked_count
+    for finding in unseeded:
+        [row] = episodes(finding_id=finding.id)
+        assert row.open_cause == "seeded" and row.recorded_at is None
+    with sync_session_scope() as session:
+        rows = list(session.execute(select(E).where(E.id.in_(locked))).scalars())
+        assert {r.recorded_at for r in rows} == {None}
+        assert _nothing_to_seed(session) is False  # the locked ones are still work
+    _seed()
+    with sync_session_scope() as session:
+        kinds = set(session.execute(select(E.close_kind).where(E.id.in_(locked))).scalars())
+    assert kinds == {"closed_unrecorded"}
+
+
+def test_the_check_is_one_statement() -> None:
+    """Two reads could be matched up by a write between them; one statement
+    with an ``EXISTS`` per kind of work cannot."""
+    from sqlalchemy import event
+
+    from services.finding_episodes import _nothing_to_seed
+
+    statements: list[str] = []
+
+    def seen(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+        statements.append(statement)
+
+    with sync_session_scope() as session:
+        engine = session.get_bind()
+        event.listen(engine, "before_cursor_execute", seen)
+        try:
+            _nothing_to_seed(session)
+        finally:
+            event.remove(engine, "before_cursor_execute", seen)
+    [statement] = statements
+    assert statement.upper().count("EXISTS") >= 2
+    assert "count(" not in statement.lower()
+
+
+async def test_a_close_committed_after_the_seeding_began_bounds_its_opening(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item E on the seed path: the seeding's transaction began, then a person
+    set a finding ``fixed`` (recorded) and, with the record off, reopened it.
+    The seeding opens the reversal no earlier than that close."""
+    import threading
+
+    from models import Team
+    from services import finding_episodes as fe
+
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = gone_findings(scene.project_id)[0]
+    # Real work elsewhere, so the run goes past its check.
+    async with db_factory() as session:
+        team = await session.get(Team, scene.group_id)
+        other = await make_project(session, team=team)
+        await session.commit()
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(other.id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "true")
+
+    entered, release = threading.Event(), threading.Event()
+    real = fe._nothing_to_seed
+
+    def checked_then_paused(session: Any) -> bool:
+        answer = real(session)  # the transaction, and its now(), begin here
+        entered.set()
+        assert release.wait(30)
+        return answer
+
+    monkeypatch.setattr(fe, "_nothing_to_seed", checked_then_paused)
+    running = asyncio.create_task(asyncio.to_thread(_seed))
+    assert await asyncio.to_thread(entered.wait, 20)
+    await _persons_fixed(db_factory, scene, target.id)
+    monkeypatch.setenv(SWITCH, "false")
+    await transition(db_factory, scene, target.id, "analyzing")
+    monkeypatch.setenv(SWITCH, "true")
+    release.set()
+    await running
+    one, two = episodes(finding_id=target.id)
+    assert one.close_kind == "fixed_by_person"
+    assert two.open_cause == "reversed_by_person"
+    assert one.reversed_at == two.opened_at == one.resolved_at
 
 
 # ---------------------------------------------------------------------------
@@ -946,10 +1092,8 @@ async def test_nothing_to_do_skips_the_candidates(
     ("column", "value"),
     [
         ("resolved_at", T0 - timedelta(days=1)),
-        ("measured_from", T0 - timedelta(days=9)),
         ("close_kind", "closed_by_person"),
         ("recorded_at", T0 + timedelta(days=1)),
-        ("opened_at", T0 - timedelta(days=8)),
         ("severity_at_close", "low"),
         ("group_id", uuid.uuid4()),
     ],
@@ -966,11 +1110,63 @@ def test_a_closed_row_is_not_changed(column: str, value: Any) -> None:
         session.commit()
 
 
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("finding_id", uuid.uuid4()),
+        ("episode_no", 7),
+        ("opened_at", T0 - timedelta(days=8)),
+        ("open_cause", "recurred"),
+        ("measured_from", T0 - timedelta(days=9)),
+        ("paused_days_at_open", 3),
+    ],
+)
+def test_the_opening_is_not_changed(column: str, value: Any, closed: bool) -> None:
+    """Security re-review L1: open rows included."""
+    from sqlalchemy.exc import IntegrityError
+
+    episode_id = _insert_closed() if closed else _insert()
+    with (
+        pytest.raises(IntegrityError, match="the opening of a finding episode is not changed"),
+        sync_session_scope() as session,
+    ):
+        session.execute(update(E).where(E.id == episode_id).values({column: value}))
+        session.commit()
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"opened_at": T0 + timedelta(days=1)}, "resolved_after_open"),
+        ({"reversed_at": T0 + timedelta(days=1)}, "reversed_after_close"),  # fixed_by_scan
+        (
+            {"close_kind": "closed_unrecorded", "reversed_at": T0 + timedelta(days=1)},
+            "reversed_after_close",
+        ),
+        (
+            {"close_kind": "fixed_by_person", "reversed_at": T0 - timedelta(days=1)},
+            "reversed_after_close",
+        ),
+    ],
+)
+def test_the_checks_refuse_a_close_out_of_order(values: dict[str, Any], constraint: str) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    with pytest.raises(IntegrityError, match=f"ck_security_finding_episodes_{constraint}"):
+        _insert_closed(**values)
+
+
+def test_a_reversal_of_a_reversible_close_at_its_close_is_accepted() -> None:
+    for kind in ("fixed_by_person", "closed_by_person", "closed_by_config"):
+        _insert_closed(close_kind=kind, reversed_at=T0)
+
+
 def test_a_closed_row_takes_each_mark_once_and_may_go() -> None:
     from sqlalchemy import delete
     from sqlalchemy.exc import IntegrityError
 
-    episode_id = _insert_closed()
+    episode_id = _insert_closed(close_kind="fixed_by_person")
     with sync_session_scope() as session:
         session.execute(update(E).where(E.id == episode_id).values(reversed_at=func.now()))
         session.execute(update(E).where(E.id == episode_id).values(project_deleted_at=func.now()))

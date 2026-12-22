@@ -71,9 +71,11 @@ restored:
   keeps its start; otherwise the start is unknown. Its original start is never
   used again.
 
-When every open finding already has an episode, the run checks this with two
-counts and stops. Changes made while the switch was off are not recorded
-otherwise.
+A new episode never opens before the close of the one before it. When no
+episode is left to close and every open finding already has an episode, the
+run sees this in one query and stops; an episode it could not close because
+another change held the finding is left for the next run, not taken as done.
+Changes made while the switch was off are not recorded otherwise.
 
 ## When an episode opens and closes {#episodes}
 
@@ -99,8 +101,12 @@ The remediation measures count only `fixed_by_scan` and `fixed_by_person`
 episodes that are not reversed.
 
 A closed episode is kept as it was recorded: the database refuses any change
-to it except marking it reversed or its project deleted, each once. The
-retention can still remove it.
+to it except marking it reversed or its project deleted, each once. How an
+episode opened (its finding, number, opening time, cause, measuring start and
+paused days at opening) never changes, open or closed. An episode never
+closes before it opened, and only a close by a person or by a baseline source
+switch can be marked reversed, not before it closed. The retention can still
+remove a row.
 
 On SCA and container findings, `suppressed` stays open until a scan resolves
 the finding, as it does for the remediation clock.

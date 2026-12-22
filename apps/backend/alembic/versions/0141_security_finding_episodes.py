@@ -41,7 +41,10 @@ What:
     Indexes on ``(project_id, recorded_at)``, ``recorded_at`` (the retention
     prune and organization periods) and the rows of deleted projects.
   - Trigger ``security_finding_episodes_closed_immutable`` (BEFORE UPDATE):
-    once ``recorded_at`` is set, a row changes only by setting
+    the opening (``finding_id``, ``episode_no``, ``opened_at``,
+    ``open_cause``, ``measured_from``, ``paused_days_at_open``) never
+    changes, open row or closed; once ``recorded_at`` is set, a row changes
+    only by setting
     ``reversed_at`` or ``project_deleted_at`` where it was NULL. DELETE stays
     allowed for the retention prune. The function pins ``search_path`` to
     ``pg_catalog, public, pg_temp`` (0080, 0082).
@@ -100,6 +103,7 @@ _CLOSE_KINDS = (
     "closed_by_config",
     "closed_unrecorded",
 )
+_REVERSIBLE_CLOSE_KINDS = ("fixed_by_person", "closed_by_person", "closed_by_config")
 _RESOLUTION_CONTEXTS = (
     "general",
     "tool_version_changed",
@@ -134,7 +138,12 @@ CHECKS: dict[str, str] = {
         "OR close_kind = 'closed_unrecorded') "
         "AND (resolution_context IS NULL OR recorded_at IS NOT NULL)"
     ),
-    f"ck_{T}_reversed_after_close": "reversed_at IS NULL OR recorded_at IS NOT NULL",
+    f"ck_{T}_resolved_after_open": "resolved_at IS NULL OR resolved_at >= opened_at",
+    f"ck_{T}_reversed_after_close": (
+        "reversed_at IS NULL OR (recorded_at IS NOT NULL "
+        "AND " + _in("close_kind", _REVERSIBLE_CLOSE_KINDS) + " "
+        "AND reversed_at >= resolved_at)"
+    ),
     f"ck_{T}_measured_from": (
         "measured_from IS NOT NULL "
         "OR open_cause IN ('seeded', 'reversed_by_person', 'reversed_by_config')"
@@ -192,12 +201,22 @@ def _create_table() -> None:
     )
 
 
-#: The closed row's guard (Notes). Every column but the two marks is compared
+#: The row's guard (Notes). The opening is compared on every update; on a
+#: closed row every column but the two marks is compared
 #: as a whole row, so a column added later is guarded without a change here.
 _IMMUTABLE_FUNCTION = """
 CREATE FUNCTION security_finding_episodes_closed_immutable()
 RETURNS trigger AS $$
 BEGIN
+  IF NEW.finding_id IS DISTINCT FROM OLD.finding_id
+     OR NEW.episode_no IS DISTINCT FROM OLD.episode_no
+     OR NEW.opened_at IS DISTINCT FROM OLD.opened_at
+     OR NEW.open_cause IS DISTINCT FROM OLD.open_cause
+     OR NEW.measured_from IS DISTINCT FROM OLD.measured_from
+     OR NEW.paused_days_at_open IS DISTINCT FROM OLD.paused_days_at_open THEN
+    RAISE EXCEPTION 'the opening of a finding episode is not changed'
+      USING ERRCODE = 'check_violation', TABLE = 'security_finding_episodes';
+  END IF;
   IF OLD.recorded_at IS NULL THEN
     RETURN NEW;
   END IF;
