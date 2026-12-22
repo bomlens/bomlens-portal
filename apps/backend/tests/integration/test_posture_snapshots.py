@@ -18,7 +18,13 @@ or more per done criterion of the unit:
 * archive, restore and group delete (rule 5): an archived project gets no
   row from that day, a restored one gets them again, and deleting the group
   keeps the rows and marks them in the delete's transaction;
-* retention removes only the days past the setting.
+* retention removes only the days past the setting, and refuses a value
+  under the minimum;
+* the two writes that run with the switch off (group delete mark, retention)
+  change nothing on a portal where it was never on;
+* races: an archive and group delete during a measurement never leave an
+  unmarked row, a scan landing during one is in all values or none, and the
+  counts use the day of ``measured_at``.
 
 The beat measures every live project of the database. Tests that run the
 sweep directly narrow its list to their own projects by wrapping the real
@@ -276,6 +282,7 @@ async def except_(
     check_type: str,
     *,
     pauses_sla: bool = False,
+    expires_on: date | None = None,
 ) -> None:
     async with factory() as s:
         exception = FindingException(
@@ -295,6 +302,17 @@ async def except_(
         s.add(exception)
         await s.commit()
         exception_id = exception.id
+    if expires_on is not None:
+        # Requested and approved earlier, so an expiry in the past is valid.
+        earlier = datetime.combine(expires_on, time(), tzinfo=UTC) - timedelta(days=2)
+        await update_row(
+            factory,
+            FindingException,
+            exception_id,
+            requested_at=earlier,
+            approved_at=earlier,
+            expires_on=expires_on,
+        )
     await update_row(factory, SecurityFinding, finding_id, active_exception_id=exception_id)
 
 
@@ -530,18 +548,35 @@ async def test_runs_on_both_sides_of_midnight_write_two_days(
     ]
 
 
-async def test_one_run_across_midnight_dates_each_project_by_its_own_moment(
+async def test_one_run_across_midnight_counts_each_project_at_its_own_day(
     db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A run that starts at 23:59:59 UTC yesterday and reaches the second
+    project after midnight. Each project has a finding due yesterday and an
+    exception whose last day is yesterday: still on time and still excepted
+    on the first project's day, overdue and no longer excepted on the
+    second's. The counts follow ``measured_at``, not the clock of the
+    process, which is already today for both."""
     first = await scene(db_factory)
     second = await scene(db_factory)
+    day = today() - timedelta(days=1)
+    for scene_ in (first, second):
+        pid = scene_.project_id
+        await finding(db_factory, pid, check_type="sast", severity="high", status="new", due_on=day)
+        excepted = await finding(db_factory, pid, check_type="sast", severity="low", status="new")
+        await except_(db_factory, scene_, excepted, "sast", expires_on=day)
     only(monkeypatch, first.project_id, second.project_id)
-    day = today() - timedelta(days=7)
-    moments = iter([at(day, 23, 59, 58), at(day, 23, 59, 59), at(day + timedelta(days=1), 0, 0, 1)])
+    moments = iter([at(day, 23, 59, 58), at(day, 23, 59, 59), at(today(), 0, 0, 1)])
     await run_snapshot_sweep(engine_of(db_factory), clock=lambda: next(moments))
-    ordered = sorted([first.project_id, second.project_id])
-    assert [r.day for r in rows_of(ordered[0])] == [day]
-    assert [r.day for r in rows_of(ordered[1])] == [day + timedelta(days=1)]
+    before, after = sorted([first.project_id, second.project_id])
+    [late] = rows_of(before)
+    [early] = rows_of(after)
+    assert (late.day, early.day) == (day, today())
+    assert late.overdue_counts == {}
+    assert late.exception_counts == {"sast": {"low": 1}}
+    assert early.overdue_counts == {"sast": {"high": 1}}
+    assert early.exception_counts == {}
+    assert late.open_counts == early.open_counts == {"sast": {"high": 1, "low": 1}}
 
 
 async def test_the_table_refuses_a_day_that_is_not_the_utc_date(
@@ -852,6 +887,182 @@ async def test_a_project_archived_after_the_listing_is_skipped(
     assert rows_of(scene_.project_id) == []
 
 
+async def _measured_meanwhile(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch, scene_: Scene
+) -> None:
+    """Another run measures the project between this run's listing and its
+    write."""
+    real = snapshots._due_projects
+
+    async def then_measured(session: Any, day: date) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        due = [row for row in await real(session, day) if row[0] == scene_.project_id]
+        await _write(db_factory, scene_, at(day, 0, 30), _measurement(1, 3))
+        return due
+
+    monkeypatch.setattr(snapshots, "_due_projects", then_measured)
+
+
+async def test_a_success_that_changes_no_row_is_counted_as_kept(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene_ = await scene(db_factory)
+    await _measured_meanwhile(db_factory, monkeypatch, scene_)
+    day = today() - timedelta(days=2)
+    summary = await run_snapshot_sweep(engine_of(db_factory), clock=fixed(at(day, 1)))
+    assert (summary.measured, summary.kept, summary.failed) == (0, 1, 0)
+    assert row_of(scene_.project_id, day).measured_at == at(day, 0, 30)
+
+
+async def test_a_failure_that_changes_no_row_is_counted_as_kept(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene_ = await scene(db_factory)
+    await _measured_meanwhile(db_factory, monkeypatch, scene_)
+    _failing_for(monkeypatch, scene_.project_id)
+    day = today() - timedelta(days=2)
+    summary = await run_snapshot_sweep(engine_of(db_factory), clock=fixed(at(day, 1)))
+    assert (summary.measured, summary.kept, summary.failed) == (0, 1, 0)
+    assert summary.failed_project_ids == []
+    assert row_of(scene_.project_id, day).state == "measured"
+
+
+async def test_a_scan_landing_during_a_measurement_is_in_no_value(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first SAST run and its finding commit between the maturity read
+    and the counts read. One snapshot: the row shows SAST never ran and no
+    open finding, not a gate that never ran with a finding from it."""
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    from services.security_finding_read_service import posture_counts as real
+
+    async def scan_lands(session: Any, project_id: uuid.UUID, *, today: date) -> Any:
+        await run(db_factory, scene_.project_id, "sast", True)
+        await finding(
+            db_factory, scene_.project_id, check_type="sast", severity="high", status="new"
+        )
+        return await real(session, project_id, today=today)
+
+    monkeypatch.setattr(snapshots, "posture_counts", scan_lands)
+    await run_snapshot_sweep(engine_of(db_factory))
+    row = row_of(scene_.project_id, today())
+    assert row.check_states is not None and row.check_states["sast"] == "never"
+    assert row.open_counts == {}
+
+
+async def _archive_and_delete(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], scene_: Scene, root: User
+) -> int:
+    async with db_factory() as s:
+        await s.execute(
+            sa.update(Project)
+            .where(Project.id == scene_.project_id)
+            .values(archived_at=sa.func.now())
+        )
+        await s.commit()
+    response = await client.delete(f"/v1/admin/teams/{scene_.group.id}", headers=auth(root))
+    return response.status_code
+
+
+async def _waiting_for_a_lock(db_factory: async_sessionmaker[Any]) -> bool:
+    async with db_factory() as s:
+        waiting = await s.scalar(
+            sa.text(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+    return bool(waiting)
+
+
+def _racing(
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    scene_: Scene,
+    root: User,
+    *,
+    fail: bool,
+) -> list[asyncio.Task[int]]:
+    """While the project is being measured, another transaction archives it
+    and deletes its group. The measurement goes on (or raises, with
+    ``fail``) once the other side has finished or is waiting for a lock."""
+    real = snapshots.measure_project
+    started: list[asyncio.Task[int]] = []
+
+    async def raced(session: Any, pid: uuid.UUID, *, now: datetime) -> Measurement:
+        task = asyncio.create_task(_archive_and_delete(client, db_factory, scene_, root))
+        started.append(task)
+        for _ in range(200):
+            if task.done() or await _waiting_for_a_lock(db_factory):
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the archive and delete neither finished nor waited")
+        if fail:
+            raise RuntimeError("coverage read failed")
+        return await real(session, pid, now=now)
+
+    monkeypatch.setattr(snapshots, "measure_project", raced)
+    return started
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["measured", "failed"])
+async def test_an_archive_and_group_delete_during_a_measurement_leave_no_unmarked_row(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    fail: bool,
+) -> None:
+    """The two transactions interleaved. A success holds the project row, so
+    the archive waits for the row and the delete marks it. A failure lets the
+    archive through, and its ``failed`` row is not written for a project
+    that is archived or gone."""
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    async with db_factory() as s:
+        root = await make_user(s, is_superuser=True)
+    started = _racing(monkeypatch, client, db_factory, scene_, root, fail=fail)
+    summary = await run_snapshot_sweep(engine_of(db_factory))
+    [task] = started
+    assert await task == 204
+    async with db_factory() as s:
+        assert await s.get(Project, scene_.project_id) is None
+    rows = rows_of(scene_.project_id)
+    if fail:
+        assert rows == []
+        assert (summary.failed, summary.skipped) == (0, 1)
+    else:
+        assert len(rows) == 1 and rows[0].project_deleted_at is not None
+        assert summary.measured == 1
+
+
+async def test_an_archive_that_holds_the_project_first_leaves_no_row(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other order: the archive has the project row when the run gets
+    to it. The run waits, then cannot read the row in its snapshot, and the
+    ``failed`` write sees the archive and writes nothing."""
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    async with db_factory() as archive:
+        await archive.execute(
+            sa.update(Project)
+            .where(Project.id == scene_.project_id)
+            .values(archived_at=sa.func.now())
+        )
+        sweep = asyncio.create_task(run_snapshot_sweep(engine_of(db_factory)))
+        for _ in range(200):
+            if sweep.done() or await _waiting_for_a_lock(db_factory):
+                break
+            await asyncio.sleep(0.05)
+        assert not sweep.done()
+        await archive.commit()
+    summary = await sweep
+    assert (summary.measured, summary.failed, summary.skipped) == (0, 0, 1)
+    assert rows_of(scene_.project_id) == []
+
+
 async def test_the_group_delete_keeps_the_rows_and_marks_them(
     client: AsyncClient, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -958,6 +1169,106 @@ async def test_retention_runs_in_batches(
         removed = snapshots.prune_old_snapshots(s, retention_days=1095)
     assert removed >= 5
     assert rows_of(scene_.project_id) == []
+
+
+async def test_retention_refuses_a_direct_value_under_the_minimum(
+    db_factory: async_sessionmaker[Any],
+) -> None:
+    scene_ = await scene(db_factory)
+    await _write(db_factory, scene_, at(today() - timedelta(days=500)), None)
+    with sync_session_scope() as s, pytest.raises(ValueError, match="minimum of 400"):
+        snapshots.prune_old_snapshots(s, retention_days=399)
+    assert len(rows_of(scene_.project_id)) == 1
+    with sync_session_scope() as s:
+        snapshots.prune_old_snapshots(s, retention_days=400)
+    assert rows_of(scene_.project_id) == []
+
+
+# ---------------------------------------------------------------------------
+# What runs with the switch off
+# ---------------------------------------------------------------------------
+
+
+def _counted_marks(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    real = snapshots.mark_projects_deleted
+    marked: list[int] = []
+
+    async def counted(session: Any, ids: Any) -> int:
+        marked.append(await real(session, ids))
+        return marked[-1]
+
+    monkeypatch.setattr(snapshots, "mark_projects_deleted", counted)
+    return marked
+
+
+async def test_turned_off_the_group_delete_and_retention_still_keep_old_rows_right(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows written while the switch was on, then the switch off: the group
+    delete still marks them and retention still removes the expired one."""
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    await run_snapshot_sweep(engine_of(db_factory))
+    await _write(db_factory, scene_, at(today() - timedelta(days=1096)), None)
+    monkeypatch.setenv("POSTURE_SNAPSHOTS_ENABLED", "false")
+    marked = _counted_marks(monkeypatch)
+    from tasks.posture_snapshot import posture_snapshot_retention_task
+
+    await asyncio.to_thread(posture_snapshot_retention_task.run)
+    assert [r.day for r in rows_of(scene_.project_id)] == [today()]
+    await update_row(db_factory, Project, scene_.project_id, archived_at=datetime.now(tz=UTC))
+    async with db_factory() as s:
+        root = await make_user(s, is_superuser=True)
+    response = await client.delete(f"/v1/admin/teams/{scene_.group.id}", headers=auth(root))
+    assert response.status_code == 204, response.text
+    assert marked == [1]
+    assert all(r.project_deleted_at is not None for r in rows_of(scene_.project_id))
+
+
+async def test_never_on_the_group_delete_and_retention_change_nothing(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A portal where the switch was never on has an empty table. The group
+    delete touches no row, the retention deletes none, neither writes an
+    audit row of its own, and the response is the plain 204."""
+    monkeypatch.setenv("POSTURE_SNAPSHOTS_ENABLED", "false")
+    with sync_session_scope() as s:
+        s.execute(sa.delete(S))
+        s.commit()
+        audit_before = s.scalar(sa.select(sa.func.count()).select_from(AuditLog))
+    from tasks.posture_snapshot import posture_snapshot_retention_task
+
+    result = await asyncio.to_thread(posture_snapshot_retention_task.run)
+    assert result["deleted"] == 0
+    with sync_session_scope() as s:
+        assert s.scalar(sa.select(sa.func.count()).select_from(AuditLog)) == audit_before
+    scene_ = await scene(db_factory)
+    await update_row(db_factory, Project, scene_.project_id, archived_at=datetime.now(tz=UTC))
+    marked = _counted_marks(monkeypatch)
+    async with db_factory() as s:
+        root = await make_user(s, is_superuser=True)
+    response = await client.delete(f"/v1/admin/teams/{scene_.group.id}", headers=auth(root))
+    assert (response.status_code, response.content) == (204, b"")
+    assert marked == [0]
+    with sync_session_scope() as s:
+        assert s.scalar(sa.select(sa.func.count()).select_from(S)) == 0
+        tables = set(
+            s.scalars(
+                sa.select(AuditLog.target_table).where(
+                    AuditLog.created_at >= sa.func.now() - sa.text("interval '1 minute'")
+                )
+            )
+        )
+    assert "posture_daily_snapshots" not in tables
+
+
+async def test_the_api_description_names_no_snapshot(client: AsyncClient) -> None:
+    """Nothing of the unit is in the API: no route, schema or field."""
+    response = await client.get("/openapi.json")
+    assert response.status_code == 200
+    text = response.text
+    for name in ("posture_daily", "posture_snapshot", "project_deleted_at", "measured_at"):
+        assert name not in text, name
 
 
 # ---------------------------------------------------------------------------

@@ -39,6 +39,19 @@ the default schedule. While the setting is off the task returns before it
 reads anything and writes no row. Turning it off later stops new rows and
 keeps the existing ones.
 
+### What still runs while it is off {#while-off}
+
+Two writes do not follow the setting, so that rows recorded while it was on
+stay correct after it is turned off:
+
+- deleting a group sets `project_deleted_at` on its projects' rows;
+- the retention task removes rows past the retention.
+
+On a portal where the setting was never on the table is empty and neither
+does anything you can see: the group delete runs one more `UPDATE` on the
+table's primary key that changes no row, the retention task deletes nothing,
+neither writes an audit entry, and no response or API description changes.
+
 ## What a row holds {#row}
 
 One row per project and UTC day (`day`, `project_id`):
@@ -90,6 +103,15 @@ The table has no name, path or person in it.
 - Deleting a group removes its archived projects. Their snapshot rows are not
   removed: the delete sets `project_deleted_at` on them in the same
   transaction, so the organisation's past figures do not change.
+- A run that is reading a project while it is archived holds the project row
+  until it has written. The archive waits for that row, and a later group
+  delete marks it. Once an archive has committed, no row is written for the
+  project.
+- The counts of a row are read at the UTC day of `measured_at`: a run that
+  starts at 23:59:59 compares due dates and exception expiry with that day,
+  not the next. Maturity, gate states and counts come from one consistent
+  read, so a scan that lands during the measurement is either in all of them
+  or in none.
 
 ## Retention {#retention}
 
@@ -114,9 +136,11 @@ SELECT state, count(*) FROM posture_daily_snapshots
 ```
 
 The beat's log line `posture_snapshot.sweep_done` gives the counts of each run:
-`measured`, `failed`, `skipped` (archived or deleted while the run listed it),
-`remaining` (left for the next run) and `unrecorded` (a failure whose `failed`
-row could not be written either). A project that fails is logged with
+`measured` and `failed` (rows this run left in that state), `skipped`
+(archived or deleted while the run listed it), `kept` (the day was already
+`measured` by another run, so nothing changed), `remaining` (left for the next
+run) and `unrecorded` (a failure whose `failed` row could not be written
+either). A project that fails is logged with
 `posture_snapshot.measure_failed` and its id.
 
 ## Size {#size}

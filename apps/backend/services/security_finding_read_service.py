@@ -492,13 +492,15 @@ class FindingFilters:
     priority_reasons: Sequence[str] = ()
 
 
-def _excepted_now() -> ColumnElement[bool]:
-    """The recorded exception applies today (UTC); see :func:`_in_force`."""
+def _excepted_now(today: date | None = None) -> ColumnElement[bool]:
+    """The recorded exception applies ``today`` (default the UTC date); see
+    :func:`_in_force`."""
+    day = today if today is not None else datetime.now(tz=UTC).date()
     return exists(
         select(literal(1))
         .where(
             FindingException.id == F.active_exception_id,
-            FindingException.expires_on >= datetime.now(tz=UTC).date(),
+            FindingException.expires_on >= day,
         )
         .correlate(F)
     )
@@ -946,7 +948,9 @@ class PostureCounts:
     excepted: CountsByGate
 
 
-async def posture_counts(session: AsyncSession, project_id: uuid.UUID) -> PostureCounts:
+async def posture_counts(
+    session: AsyncSession, project_id: uuid.UUID, *, today: date
+) -> PostureCounts:
     """The findings the default list shows (no filter: the portal's own
     unjudged rows and the secondary source folded away), counted four ways in
     one statement, each by the predicate the list filter applies:
@@ -959,13 +963,15 @@ async def posture_counts(session: AsyncSession, project_id: uuid.UUID) -> Postur
 
     ``tests/integration/test_posture_snapshots.py`` holds each number equal
     to what ``GET /v1/projects/{id}/findings`` answers.
+
+    ``today`` is the day the overdue and exception conditions compare
+    against: the caller's measurement day, not the clock when this runs.
     """
-    today = datetime.now(tz=UTC).date()
     where = _conditions(project_id, None, FindingFilters())
     open_now = sla_service.open_condition(None)
     overdue = sla_service.sla_filter("overdue", today, sla_service.DUE_SOON_DAYS_DEFAULT)
     held = _held_in(project_id)
-    excepted = _excepted_now()
+    excepted = _excepted_now(today)
     rows = await session.execute(
         select(
             F.check_type,

@@ -33,6 +33,17 @@ Archived projects are not measured, from the day they are archived; their
 earlier rows stay. Deleting a group removes its archived projects, and
 :func:`mark_projects_deleted` writes ``project_deleted_at`` on their rows in
 that transaction.
+
+Every write, ``measured`` or ``failed``, first locks the project row
+``FOR SHARE`` and reads its archive state and group under that lock. An
+archive is an ``UPDATE`` of the project row and a group delete removes only
+archived projects, so either the archive waits for the row to commit (and the
+delete that follows marks it), or the write sees the archive and writes
+nothing. No row is written for a project after its archive commits.
+
+One project is measured in one ``REPEATABLE READ`` transaction: the maturity
+and the four counts come from the same snapshot, and every date in them is
+the UTC day of ``measured_at``.
 """
 
 from __future__ import annotations
@@ -47,11 +58,16 @@ from typing import Any
 import structlog
 from sqlalchemy import delete, exists, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.dml import Insert
 
-from core.config import posture_snapshot_retention_days, posture_snapshots_enabled
+from core.config import (
+    POSTURE_SNAPSHOT_RETENTION_MIN_DAYS,
+    posture_snapshot_retention_days,
+    posture_snapshots_enabled,
+)
 from models import Project
 from models.posture_snapshot import (
     POSTURE_SNAPSHOT_SCHEMA_VERSION,
@@ -100,9 +116,10 @@ class Measurement:
 async def measure_project(
     session: AsyncSession, project_id: uuid.UUID, *, now: datetime
 ) -> Measurement:
-    """The project's posture at ``now``, read through the screens' functions."""
+    """The project's posture at ``now``, read through the screens' functions.
+    Every date the counts compare against is the UTC day of ``now``."""
     coverage = (await coverage_for_projects(session, [project_id], now=now))[project_id]
-    counts = await posture_counts(session, project_id)
+    counts = await posture_counts(session, project_id, today=utc_day(now))
     return Measurement(
         maturity_level=coverage.maturity.level,
         check_states={c: coverage.gates[c].state for c in CHECK_TYPE_VALUES},
@@ -178,8 +195,11 @@ class SweepSummary:
     enabled: bool = True
     measured: int = 0
     failed: int = 0
-    #: Archived or deleted between the listing and the measurement.
+    #: Archived or deleted between the listing and the write.
     skipped: int = 0
+    #: The day already had a ``measured`` row (another run wrote it first):
+    #: this attempt changed no row.
+    kept: int = 0
     #: Left for the next run when the budget ran out.
     remaining: int = 0
     #: Failures whose ``failed`` row could not be written either.
@@ -194,6 +214,7 @@ class SweepSummary:
             "measured": self.measured,
             "failed": self.failed,
             "skipped": self.skipped,
+            "kept": self.kept,
             "remaining": self.remaining,
             "unrecorded": self.unrecorded,
         }
@@ -203,27 +224,74 @@ def _now() -> datetime:
     return datetime.now(tz=UTC)
 
 
-async def _measure_and_record(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> bool:
-    """Measure one project and write its row in one transaction. False when
-    the project is no longer live (nothing written)."""
-    async with AsyncSession(engine) as session, session.begin():
-        project = (
-            await session.execute(
-                select(Project.group_id, Project.archived_at).where(Project.id == project_id)
-            )
-        ).one_or_none()
-        if project is None or project.archived_at is not None:
-            return False
-        measurement = await measure_project(session, project_id, now=moment)
+#: The isolation of one project's measurement and write.
+MEASURE_ISOLATION = "REPEATABLE READ"
+
+# What one attempt did to the day's row.
+WRITTEN = "written"
+KEPT = "kept"
+GONE = "gone"
+
+
+async def _lock_live_project(session: AsyncSession, project_id: uuid.UUID) -> Row[Any] | None:
+    """The project's group, read ``FOR SHARE``; None when it is gone or
+    archived. The lock holds until the write commits, so an archive (and the
+    group delete after it) waits for the row instead of passing it."""
+    project = (
         await session.execute(
+            select(Project.group_id, Project.archived_at)
+            .where(Project.id == project_id)
+            .with_for_update(read=True)
+        )
+    ).one_or_none()
+    if project is None or project.archived_at is not None:
+        return None
+    return project
+
+
+async def _measure_and_record(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> str:
+    """Measure one project and write its ``measured`` row in one
+    ``REPEATABLE READ`` transaction."""
+    bind = engine.execution_options(isolation_level=MEASURE_ISOLATION)
+    async with AsyncSession(bind) as session, session.begin():
+        project = await _lock_live_project(session, project_id)
+        if project is None:
+            return GONE
+        measurement = await measure_project(session, project_id, now=moment)
+        written = await session.execute(
             record_statement(
                 project_id=project_id,
                 group_id=project.group_id,
                 measured_at=moment,
                 measurement=measurement,
-            )
+            ).returning(S.project_id)
         )
-    return True
+        return WRITTEN if written.first() is not None else KEPT
+
+
+async def _record_failure(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> str:
+    """Write the day's ``failed`` row, under the same lock as a success.
+    ``KEPT`` when the day already had a ``measured`` row."""
+    async with AsyncSession(engine) as session, session.begin():
+        project = await _lock_live_project(session, project_id)
+        if project is None:
+            return GONE
+        written = await session.execute(
+            record_statement(
+                project_id=project_id,
+                group_id=project.group_id,
+                measured_at=moment,
+                measurement=None,
+            ).returning(S.project_id)
+        )
+        if written.first() is not None:
+            return WRITTEN
+        state = (
+            await session.execute(
+                select(S.state).where(S.project_id == project_id, S.day == utc_day(moment))
+            )
+        ).scalar_one_or_none()
+        return KEPT if state == POSTURE_SNAPSHOT_STATE_MEASURED else WRITTEN
 
 
 async def run_snapshot_sweep(
@@ -233,64 +301,84 @@ async def run_snapshot_sweep(
     budget_seconds: float = SWEEP_BUDGET_SECONDS,
 ) -> SweepSummary:
     """One run of the beat. Returns before reading anything while
-    ``POSTURE_SNAPSHOTS_ENABLED`` is off."""
+    ``POSTURE_SNAPSHOTS_ENABLED`` is off.
+
+    The counters say what happened to the day's row: ``measured`` and
+    ``failed`` count rows that are ``measured`` or ``failed`` because of this
+    run, ``kept`` the attempts that found the day already measured.
+    """
     if not posture_snapshots_enabled():
         return SweepSummary(enabled=False)
     summary = SweepSummary()
     started = time.monotonic()
     async with AsyncSession(engine) as session:
         due = await _due_projects(session, utc_day(clock()))
-    for index, (project_id, group_id) in enumerate(due):
+    for index, (project_id, _group_id) in enumerate(due):
         if time.monotonic() - started > budget_seconds:
             summary.remaining = len(due) - index
             break
         moment = clock()
         try:
-            if await _measure_and_record(engine, project_id, moment):
+            outcome = await _measure_and_record(engine, project_id, moment)
+        except Exception:
+            log.exception("posture_snapshot.measure_failed", project_id=str(project_id))
+        else:
+            if outcome == WRITTEN:
                 summary.measured += 1
+            elif outcome == KEPT:
+                summary.kept += 1
             else:
                 summary.skipped += 1
             continue
-        except Exception:
-            log.exception("posture_snapshot.measure_failed", project_id=str(project_id))
-        summary.failed += 1
-        summary.failed_project_ids.append(str(project_id))
         try:
-            async with AsyncSession(engine) as session, session.begin():
-                await session.execute(
-                    record_statement(
-                        project_id=project_id,
-                        group_id=group_id,
-                        measured_at=moment,
-                        measurement=None,
-                    )
-                )
+            outcome = await _record_failure(engine, project_id, moment)
         except Exception:
+            summary.failed += 1
             summary.unrecorded += 1
+            summary.failed_project_ids.append(str(project_id))
             log.exception("posture_snapshot.failed_row_not_written", project_id=str(project_id))
+            continue
+        if outcome == WRITTEN:
+            summary.failed += 1
+            summary.failed_project_ids.append(str(project_id))
+        elif outcome == KEPT:
+            summary.kept += 1
+        else:
+            summary.skipped += 1
     log.info("posture_snapshot.sweep_done", **summary.as_dict())
     return summary
 
 
-async def mark_projects_deleted(session: AsyncSession, project_ids: Sequence[uuid.UUID]) -> None:
+async def mark_projects_deleted(session: AsyncSession, project_ids: Sequence[uuid.UUID]) -> int:
     """Write ``project_deleted_at`` on the rows of projects being deleted, in
-    the caller's transaction (the group delete). Rows already marked keep
-    their time. Runs whatever the switch says: rows written while it was on
-    must still say their project is gone."""
+    the caller's transaction (the group delete), and return how many rows it
+    marked. Rows already marked keep their time.
+
+    Runs whatever the switch says: rows written while it was on must still
+    say their project is gone after it is turned off. With no rows (the
+    switch never on) it is one ``UPDATE`` on the primary key's leading column
+    that changes nothing."""
     if not project_ids:
-        return
-    await session.execute(
+        return 0
+    result: Any = await session.execute(
         update(S)
         .where(S.project_id.in_(list(project_ids)), S.project_deleted_at.is_(None))
         .values(project_deleted_at=func.now()),
         execution_options={"synchronize_session": False},
     )
+    return int(result.rowcount or 0)
 
 
 def prune_old_snapshots(session: Session, *, retention_days: int | None = None) -> int:
     """Remove rows whose day is more than the retention before today (UTC).
-    Commits after each batch and returns how many rows went."""
+    Commits after each batch and returns how many rows went. Refuses a
+    retention under the minimum, whoever passes it."""
     days = posture_snapshot_retention_days() if retention_days is None else retention_days
+    if days < POSTURE_SNAPSHOT_RETENTION_MIN_DAYS:
+        raise ValueError(
+            f"posture snapshot retention {days} is under the minimum of "
+            f"{POSTURE_SNAPSHOT_RETENTION_MIN_DAYS} days"
+        )
     today = session.execute(select(func.timezone("UTC", func.now()))).scalar_one().date()
     cutoff = today - timedelta(days=days)
     removed = 0
