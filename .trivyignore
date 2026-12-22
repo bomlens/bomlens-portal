@@ -1292,3 +1292,17 @@ CVE-2026-140252 exp:2027-01-07
 # Re-evaluate: on the first cosign release built with compress >= 1.20.2, or at
 #   expiry.
 CVE-2026-116591 exp:2027-01-07
+
+# CVE-2026-133245 - parse5 7.3.0 -> 8.1.1 - HIGH
+#   Denial of service via malformed input.
+# Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/parse5.
+# No fix to take yet: parse5 is pulled in by cheerio 1.2.0, the latest cheerio,
+#   which requires parse5 ^7. parse5 8 is outside that range and ESM-only, and
+#   the matching tree adapter 8.x requires domhandler 6 where cheerio uses 5,
+#   so an in-place swap is not a safe patch. Category-2.
+# Reach: cdxgen calls cheerio only to read go.dev license pages while license
+#   fetching runs (FETCH_LICENSE, integrations/cdxgen.py) on Go projects. The
+#   parsed input is a go.dev response, not content from the scanned
+#   repository. Accepted for a short period only.
+# Re-evaluate: when a cdxgen release moves cheerio to parse5 8, or at expiry.
+CVE-2026-133245 exp:2027-01-07
