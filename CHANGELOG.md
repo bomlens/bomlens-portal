@@ -55,6 +55,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   (and the scan action's `reason` output) can be set on a pass, saying how many
   components were left out. Read `gate`, not the presence of `reason`.
 
+### Fixed
+
+- A re-run that fails before its vulnerability stage no longer leaves its
+  earlier findings counted in the open-findings metric, or in the package
+  details of a finding row. A VEX import now resolves its scan with the latest
+  succeeded scan, which also prefers the main-line scan and skips pinned
+  older-commit scans, so a project that scanned main and then `feature/x`
+  matches against main, as the VEX export does.
+
 ## [0.30.1] - 2026-12-18
 
 ### Upgrade notes
