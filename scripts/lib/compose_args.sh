@@ -30,9 +30,13 @@
 #
 # COMPOSE_FILE is read from .env when the environment does not already carry
 # it, because that is where an operator declares it and where docker-compose
-# itself looks. Unset (the single-file default) keeps the previous
-# behaviour. Must be called from the directory holding docker-compose.yml
+# itself looks. Must be called from the directory holding docker-compose.yml
 # and .env (every caller already `cd`s there first).
+#
+# With COMPOSE_FILE unset, the files are the ones docker-compose itself would
+# read with no -f at all: docker-compose.yml, plus docker-compose.override.yml
+# when it exists. Naming only the base file dropped the override, which is
+# where a deployment mounts its private CA and sets its proxy (#568).
 
 compose_args_from_env() {
   if [ -z "${COMPOSE_FILE:-}" ] && [ -f .env ]; then
@@ -41,7 +45,11 @@ compose_args_from_env() {
       export COMPOSE_FILE
     fi
   fi
-  COMPOSE_ARGS=(-f docker-compose.yml)
+  local _default_args=(-f docker-compose.yml)
+  if [ -f docker-compose.override.yml ]; then
+    _default_args+=(-f docker-compose.override.yml)
+  fi
+  COMPOSE_ARGS=("${_default_args[@]}")
   if [ -n "${COMPOSE_FILE:-}" ]; then
     COMPOSE_ARGS=()
     local _f _compose_files
@@ -50,7 +58,7 @@ compose_args_from_env() {
       [ -n "$_f" ] && COMPOSE_ARGS+=(-f "$_f")
     done
     if [ ${#COMPOSE_ARGS[@]} -eq 0 ]; then
-      COMPOSE_ARGS=(-f docker-compose.yml)
+      COMPOSE_ARGS=("${_default_args[@]}")
     fi
   fi
   # Explicit, unconditional success: the two guards above are `if` blocks

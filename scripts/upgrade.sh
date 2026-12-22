@@ -309,8 +309,11 @@ pg_cid="$(docker-compose "${COMPOSE_ARGS[@]}" ps -q postgres 2>/dev/null || true
 if [ -n "$pg_cid" ] && \
    [ "$(docker inspect -f '{{.State.Running}}' "$pg_cid" 2>/dev/null || echo false)" = "true" ]; then
   note "Running scripts/backup.sh — this is mandatory before pulling new images."
-  bash "$ROOT_DIR/scripts/backup.sh"
-  ok "backup complete"
+  # Named here so the rollback steps at the end can name it too: a scheduled
+  # backup taken after the upgrade would otherwise be the newest one.
+  pre_upgrade_backup="backups/$(date +%Y-%m-%d-%H%M%S)"
+  BACKUP_DIR="$pre_upgrade_backup" bash "$ROOT_DIR/scripts/backup.sh"
+  ok "backup complete: ${pre_upgrade_backup}"
 else
   warn "postgres is not running — skipping the pre-upgrade backup."
   note "There is no live database to dump. Continuing so a stack that is"
@@ -592,22 +595,49 @@ ok "broker drain complete (best-effort)"
 # `up` ("range of CPUs is from 0.01 to N") - so the stock 4.0 aborts the
 # recreate below on a 2-vCPU box, midway through, with services already
 # stopped.
+#
+# A value already in .env is the operator's and stays, unless it is more than
+# the host has, which is the one case `up` refuses. It used to be rewritten to
+# min(CPUs, 4) on every run, so a limit set on purpose was lost at each
+# upgrade (#568).
 title "Worker CPU limit"
 host_cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)
 case "$host_cpus" in ''|*[!0-9]*) host_cpus=4 ;; esac
-if [ "$host_cpus" -lt 4 ]; then worker_cpu_limit="$host_cpus"; else worker_cpu_limit="4"; fi
-python3 - "$worker_cpu_limit" <<'PYTHON'
+worker_cpu_result=$(python3 - "$host_cpus" <<'PYTHON'
 import re, sys
 from pathlib import Path
-val = sys.argv[1]
+host = int(sys.argv[1])
 env = Path(".env")
 text = env.read_text()
+pat = r"^WORKER_CPU_LIMIT=(.*)$"
+found = re.findall(pat, text, flags=re.M)
+current = found[-1].strip() if found else ""
+try:
+    number = float(current)
+except ValueError:
+    number = None
+if number is not None and 0 < number <= host:
+    print(f"kept {current}")
+    sys.exit(0)
+val = str(min(host, 4))
 line = f"WORKER_CPU_LIMIT={val}"
-pat = r"^WORKER_CPU_LIMIT=.*$"
-text = re.sub(pat, line, text, flags=re.M) if re.search(pat, text, flags=re.M) else text.rstrip() + f"\n{line}\n"
+text = re.sub(pat, line, text, flags=re.M) if found else text.rstrip() + f"\n{line}\n"
 env.write_text(text)
+print(f"set {val} {current}")
 PYTHON
-ok "WORKER_CPU_LIMIT=${worker_cpu_limit} (host has ${host_cpus} online CPU(s))"
+)
+case "$worker_cpu_result" in
+  kept\ *)
+    ok "WORKER_CPU_LIMIT=${worker_cpu_result#kept } kept (host has ${host_cpus} online CPU(s))"
+    ;;
+  *)
+    read -r _ worker_cpu_limit worker_cpu_previous <<<"$worker_cpu_result"
+    if [ -n "${worker_cpu_previous:-}" ]; then
+      warn "WORKER_CPU_LIMIT=${worker_cpu_previous} is not a CPU count this host can give (${host_cpus} online); set to ${worker_cpu_limit}."
+    fi
+    ok "WORKER_CPU_LIMIT=${worker_cpu_limit} (host has ${host_cpus} online CPU(s))"
+    ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 5. Recreate containers
@@ -661,15 +691,28 @@ fi
 # ---------------------------------------------------------------------------
 # 7. Health probe
 # ---------------------------------------------------------------------------
+# The way back. restore.sh starts the stack with the IMAGE_TAG in .env, which
+# now names this release: run as it is, the new backend's AUTO_MIGRATE would
+# migrate the restored database straight back to this release's schema. So
+# IMAGE_TAG goes back first, and the guide's Rollback section empties the
+# schema before the restore.
+print_rollback_steps() {
+  note "To go back to ${running_version:-the release you upgraded from}, restore the pre-upgrade backup on that release:"
+  note "  1. Set IMAGE_TAG=${running_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
+  note "     restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again."
+  note "  2. Follow \"Rollback\" in the upgrade guide with backup=${pre_upgrade_backup:-<the backup taken before this upgrade>}."
+}
+
 title "Post-upgrade health probe"
 for _ in $(seq 1 30); do
   if docker-compose "${COMPOSE_ARGS[@]}" exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
     ok "backend is healthy"
     title "Upgrade complete"
-    note "If something looks off, restore the pre-upgrade backup:"
-    note "  bash scripts/restore.sh \$(ls -td backups/* | head -1)"
+    note "If something looks off:"
+    print_rollback_steps
     exit 0
   fi
   sleep 2
 done
+print_rollback_steps
 fail "backend did not become healthy. Inspect: docker-compose ${COMPOSE_ARGS[*]} logs backend"

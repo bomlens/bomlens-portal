@@ -7,9 +7,13 @@
 #   bash scripts/restore.sh backups/2026-05-08-143000
 #
 # Steps:
+#   0. Check every artifact against the manifest's checksums, and that the
+#      archives read to the end, before anything is stopped or replaced.
 #   1. Stop application services (backend, frontend, the workers and beat).
 #      Postgres + Redis stay up — we restore in place.
-#   2. Restore PostgreSQL via pg_dump's clean-and-load output.
+#   2. Restore PostgreSQL via pg_dump's clean-and-load output, in one
+#      transaction that stops at the first error, so a dump that fails leaves
+#      the database as it was.
 #   3. Restore the workspace tar and the security check files (if present).
 #   4. Restart application services.
 #   5. Verify alembic head matches the manifest.
@@ -70,6 +74,69 @@ if [[ -f "$BACKUP_DIR/security-checks.tar.gz" ]]; then
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# 0. Verify the artifacts before anything is stopped
+# ---------------------------------------------------------------------------
+# The same rule as tasks/backup.py: a manifest with checksums must account for
+# every artifact present and match it; a manifest without them (older
+# backups) is accepted and the log says the check was skipped. Either way the
+# archives must read to the end, since a dump cut short would otherwise be
+# replayed as far as it goes.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+recorded_checksums=""
+if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
+  recorded_checksums=$(python3 - "$BACKUP_DIR/manifest.json" <<'PYTHON'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        manifest = json.load(fh)
+except (OSError, ValueError) as exc:
+    sys.exit(f"manifest.json cannot be read: {exc}")
+checksums = manifest.get("checksums") if isinstance(manifest, dict) else None
+if isinstance(checksums, dict):
+    for name, digest in checksums.items():
+        print(f"{name} {digest}")
+PYTHON
+  ) || fail "$BACKUP_DIR/manifest.json is damaged"
+fi
+for artifact in postgres.sql.gz workspace.tar.gz security-checks.tar.gz; do
+  [[ -f "$BACKUP_DIR/$artifact" ]] || continue
+  if [[ -n "$recorded_checksums" ]]; then
+    expected=$(awk -v n="$artifact" '$1 == n {print $2}' <<<"$recorded_checksums")
+    [[ -n "$expected" ]] \
+      || fail "no checksum recorded for $artifact: the manifest does not account for it, so its contents cannot be trusted"
+    actual=$(sha256_of "$BACKUP_DIR/$artifact")
+    [[ "$actual" == "$expected" ]] \
+      || fail "checksum mismatch on $artifact: expected=$expected actual=$actual"
+  fi
+  gzip -t "$BACKUP_DIR/$artifact" 2>/dev/null || fail "$artifact is damaged: it does not read to the end"
+done
+if [[ -n "$recorded_checksums" ]]; then
+  ok "artifacts match the checksums in manifest.json"
+else
+  warn "this backup records no checksums (an older backup): only checked that the archives read to the end"
+fi
+
+if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
+  # One top-level directory, named after the workspace path of the install
+  # that wrote it (`workspace` unless that path was changed). Its contents go
+  # into this install's workspace whatever the name was.
+  workspace_members=$(tar -tzf "$BACKUP_DIR/workspace.tar.gz") \
+    || fail "workspace.tar.gz is damaged"
+  if grep -qE '^/|(^|/)\.\.(/|$)' <<<"$workspace_members"; then
+    fail "workspace.tar.gz holds entries a backup does not write"
+  fi
+  workspace_tops=$(sed -E 's|^\./||; s|/.*$||' <<<"$workspace_members" | sort -u)
+  [[ $(wc -l <<<"$workspace_tops") -eq 1 && -n "$workspace_tops" && "$workspace_tops" != "." ]] \
+    || fail "workspace.tar.gz does not hold a single workspace directory"
+fi
+
 command -v docker-compose >/dev/null 2>&1 || fail "docker-compose (V1) is required."
 
 # Migration warning for operators still wired against the legacy env var.
@@ -81,7 +148,13 @@ fi
 [[ -f .env ]] || fail ".env not found — restore requires the same env that took the backup."
 # shellcheck disable=SC1091
 set -a; . ./.env; set +a
-WORKSPACE_HOST_PATH=${WORKSPACE_HOST_PATH:-/opt/trustedoss/workspace}
+
+# The same compose files upgrade.sh uses: COMPOSE_FILE, or docker-compose.yml
+# plus docker-compose.override.yml when there is one.
+# shellcheck source=scripts/lib/compose_args.sh
+source "$ROOT_DIR/scripts/lib/compose_args.sh"
+compose_args_from_env
+dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
 
 # Confirm with the operator before destructive ops. The ``--confirm``
 # flag skips the interactive prompt for automated callers (CI / Celery
@@ -89,7 +162,7 @@ WORKSPACE_HOST_PATH=${WORKSPACE_HOST_PATH:-/opt/trustedoss/workspace}
 title "About to restore from $BACKUP_DIR"
 warn "This will:"
 warn "  - REPLACE the current database content"
-warn "  - REPLACE $WORKSPACE_HOST_PATH (if workspace.tar.gz present)"
+warn "  - REPLACE the scan workspace (if workspace.tar.gz present)"
 if [[ $CONFIRM -eq 1 ]]; then
   ok "--confirm flag passed — skipping interactive prompt"
 else
@@ -102,28 +175,44 @@ fi
 # ---------------------------------------------------------------------------
 title "Stopping application containers"
 # S3: worker split into worker-scan / worker-default (concurrency-scaling-plan-2026-08-22.md §3.2/§4).
-docker-compose -f docker-compose.yml stop backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc stop backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
 # Removed too, so the `up -d` below creates them fresh: docker-compose 1.29
 # cannot recreate a container on Docker Engine 26 or later. Volumes stay.
-docker-compose -f docker-compose.yml rm -f backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc rm -f backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
 ok "application stopped"
 
 # ---------------------------------------------------------------------------
 # 2. PostgreSQL restore
 # ---------------------------------------------------------------------------
 title "Restoring PostgreSQL"
-gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
-  | docker-compose -f docker-compose.yml exec -T postgres psql -U trustedoss -d trustedoss
+# One transaction, stopped at the first error. The dump starts by dropping
+# every object (--clean), so without both a failure part way through left
+# those drops committed, and psql still exited 0. If the file stops reading
+# part way through, the lines after it end any COPY in progress and make an
+# error of their own, so what was read is rolled back instead of committed.
+if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
+        || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
+    | dc exec -T postgres \
+        psql -v ON_ERROR_STOP=1 --single-transaction -U trustedoss -d trustedoss; then
+  fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
+fi
 ok "database restored"
 
 # ---------------------------------------------------------------------------
 # 3. Workspace restore (optional)
 # ---------------------------------------------------------------------------
+# Into whatever compose mounts at /workspace (the `workspace` volume, or a host
+# directory an override file mounts there), through a one-off backend
+# container as root so the owners in the archive are kept. The directory
+# itself stays: it is a mount point.
 if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
   title "Restoring workspace"
-  rm -rf "${WORKSPACE_HOST_PATH:?must-be-set}"
-  mkdir -p "$(dirname "$WORKSPACE_HOST_PATH")"
-  tar -C "$(dirname "$WORKSPACE_HOST_PATH")" -xzf "$BACKUP_DIR/workspace.tar.gz"
+  dc run --rm --no-deps -T -u 0 --entrypoint sh backend -ec '
+    w="${WORKSPACE_HOST_PATH:-/workspace}"
+    mkdir -p "$w"
+    find "$w" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
+    tar -C "$w" --strip-components=1 --numeric-owner -xzf -
+  ' < "$BACKUP_DIR/workspace.tar.gz"
   ok "workspace restored"
 else
   warn "no workspace.tar.gz in backup — skipping workspace restore"
@@ -137,7 +226,7 @@ fi
 # as it is: it is never part of a backup.
 if [[ -f "$BACKUP_DIR/security-checks.tar.gz" ]]; then
   title "Restoring security check files"
-  docker-compose -f docker-compose.yml run --rm --no-deps -T --entrypoint sh backend -ec '
+  dc run --rm --no-deps -T --entrypoint sh backend -ec '
     cd "${SECURITY_CHECK_STORAGE_PATH:-/var/lib/trustedoss/security-checks}"
     find . -mindepth 1 -maxdepth 1 ! -name incoming ! -name lost+found -exec rm -rf {} +
     tar --no-overwrite-dir --no-same-owner -xzf -
@@ -153,7 +242,7 @@ fi
 # 4. Restart application
 # ---------------------------------------------------------------------------
 title "Restarting application"
-docker-compose -f docker-compose.yml up -d
+dc up -d
 ok "application restarted"
 
 # ---------------------------------------------------------------------------
@@ -164,18 +253,18 @@ if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
     | sed -E 's/.*"([^"]+)"$/\1/')
   # Wait for backend to be up before asking it.
   for _ in $(seq 1 30); do
-    if docker-compose -f docker-compose.yml exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+    if dc exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
       break
     fi
     sleep 2
   done
-  current=$(docker-compose -f docker-compose.yml exec -T backend alembic current 2>/dev/null \
+  current=$(dc exec -T backend alembic current 2>/dev/null \
     | tail -1 | awk '{print $1}' || echo "unknown")
   if [[ "$expected" == "$current" ]]; then
     ok "alembic head matches manifest ($current)"
   else
     warn "alembic head mismatch. expected=$expected current=$current"
-    warn "Run: docker-compose -f docker-compose.yml exec backend alembic upgrade head"
+    warn "Run: docker-compose ${COMPOSE_ARGS[*]} exec backend alembic upgrade head"
     # 0.31.0 drops the scan rows' SCA verdict columns (migration 0117) and
     # refuses a database whose verdicts were not moved on 0.30.1 first.
     if [[ "$expected" =~ ^[0-9]+$ ]] && (( 10#$expected < 117 )); then
@@ -199,7 +288,7 @@ fi
 # being accepted or a private registry that stops authenticating. This asks
 # the question here, while the person who did the restore is still watching.
 title "Checking encrypted columns against the configured keys"
-if unreadable=$(docker-compose -f docker-compose.yml exec -T backend \
+if unreadable=$(dc exec -T backend \
       env MODE=count python scripts/reencrypt_secrets.py 2>&1); then
   ok "every encrypted column opens with a configured key"
 else

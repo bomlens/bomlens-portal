@@ -598,7 +598,15 @@ jobs:
         run: |
           set -euo pipefail
           sed -i "s|^IMAGE_REGISTRY=.*|IMAGE_REGISTRY=${MIRROR_REGISTRY}|" .env
+          # An operator's own worker CPU limit, which upgrade.sh must keep (#568).
+          sed -i '/^WORKER_CPU_LIMIT=/d' .env
+          echo 'WORKER_CPU_LIMIT=1.5' >> .env
           bash scripts/upgrade.sh 2>&1 | tee "${RUNNER_TEMP}/upgrade-2.log"
+          cpu_limit="$(grep -E '^WORKER_CPU_LIMIT=' .env | tail -1 | cut -d= -f2-)"
+          if [ "$cpu_limit" != "1.5" ]; then
+            echo "::error::upgrade.sh changed the operator's WORKER_CPU_LIMIT to ${cpu_limit}"
+            exit 1
+          fi
           grep -F "IMAGE_REGISTRY=${MIRROR_REGISTRY} is not a default, so it is kept" "${RUNNER_TEMP}/upgrade-2.log"
           grep -F "all three images found in ${MIRROR_REGISTRY}" "${RUNNER_TEMP}/upgrade-2.log"
           kept="$(grep -E '^IMAGE_REGISTRY=' .env | tail -1 | cut -d= -f2-)"
@@ -667,6 +675,50 @@ jobs:
       - name: Read the SCA verdicts back under the contract
         if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh contract "${RUNNER_TEMP}/upgrade-state.json"
+
+      # backup.sh and restore.sh on the upgraded stack (#568): a file in the
+      # workspace volume reaches the backup and comes back, a file written
+      # after the backup is gone, and the full schema restores in one
+      # transaction that stops at the first error. IMAGE_TAG goes into .env, as
+      # an operator keeps it, because restore.sh starts the stack from .env.
+      - name: Back up and restore the upgraded stack with the scripts
+        env:
+          COMPOSE_FILE: docker-compose.yml
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: |
+          set -euo pipefail
+          in_backend() {
+            docker exec -u 0 "$(docker ps -q --filter label=com.docker.compose.service=backend)" "$@"
+          }
+          sed -i '/^IMAGE_TAG=/d' .env
+          echo "IMAGE_TAG=${UPGRADE_IMAGE_TAG}" >> .env
+          in_backend sh -c 'mkdir -p /workspace/uat-restore && echo before > /workspace/uat-restore/marker'
+          BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune
+          tar -tzf backups/uat-restore/workspace.tar.gz | grep -qx 'workspace/uat-restore/marker' \
+            || { echo "::error::the workspace file is not in the backup"; exit 1; }
+          grep -q '"has_workspace": true' backups/uat-restore/manifest.json \
+            || { echo "::error::manifest.json does not record the workspace"; exit 1; }
+          in_backend sh -c 'rm -rf /workspace/uat-restore && echo after > /workspace/uat-after-backup'
+          bash scripts/restore.sh --confirm backups/uat-restore 2>&1 | tee "${RUNNER_TEMP}/restore.log"
+          grep -F "artifacts match the checksums in manifest.json" "${RUNNER_TEMP}/restore.log"
+          grep -F "database restored" "${RUNNER_TEMP}/restore.log"
+          if [ "$(in_backend cat /workspace/uat-restore/marker)" != "before" ]; then
+            echo "::error::the workspace file did not come back"
+            exit 1
+          fi
+          if in_backend test -e /workspace/uat-after-backup; then
+            echo "::error::a file written after the backup survived the restore"
+            exit 1
+          fi
+          for _ in $(seq 1 30); do
+            if in_backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::the backend did not come back after restore.sh"
+          exit 1
 
       # A pipeline run needs a scan, and no real engine scan belongs here, so
       # the backend and scan worker go back to the mock in-process engine for

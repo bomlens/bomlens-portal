@@ -1,0 +1,375 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""
+scripts/backup.sh and scripts/restore.sh, run for real against a stand-in
+docker-compose (#568).
+
+Neither script had a test that executed it. Four defects lived there at once:
+backup.sh archived a host directory while compose keeps the workspace in a
+named volume, so every backup was DB-only; restore.sh replayed the dump with
+neither ON_ERROR_STOP nor --single-transaction, so a dump that failed after
+its DROP statements left an emptied database and exit 0; neither checked a
+checksum; and both named only docker-compose.yml, which drops
+docker-compose.override.yml.
+
+The stand-in docker-compose on PATH records every call and runs what the
+scripts ask a container to run on this host instead: ``exec``/``run`` on
+``postgres`` become the real pg_dump/psql against a scratch database on the
+test server, and ``sh`` on ``backend`` runs with WORKSPACE_HOST_PATH pointed at
+a temporary directory that plays the workspace volume. The shell under test is
+the real script, copied into a temporary install directory so its ``.env`` and
+``backups/`` stay out of the checkout.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy.engine import make_url
+
+from tests._db_required import require_database_url
+
+pytestmark = pytest.mark.integration
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SCRIPTS = REPO_ROOT / "scripts"
+
+FAKE_COMPOSE = """#!{python}
+import json, os, sys
+args = sys.argv[1:]
+files = []
+while args and args[0] in ("-f", "--file"):
+    files.append(args[1])
+    args = args[2:]
+with open(os.environ["FAKE_COMPOSE_LOG"], "a") as fh:
+    fh.write(json.dumps({{"files": files, "argv": args}}) + "\\n")
+sub, rest = args[0], args[1:]
+if sub in ("stop", "rm", "up", "pull"):
+    sys.exit(0)
+if sub not in ("exec", "run"):
+    sys.exit("fake docker-compose: unexpected subcommand " + sub)
+entrypoint = None
+while rest and rest[0].startswith("-"):
+    opt = rest.pop(0)
+    if opt in ("-u", "--user", "-e", "--entrypoint"):
+        value = rest.pop(0)
+        if opt == "--entrypoint":
+            entrypoint = value
+service = rest.pop(0)
+command = ([entrypoint] if entrypoint else []) + rest
+env = dict(os.environ)
+if service == "postgres":
+    # The connection comes from the PG* variables: drop the container's own
+    # user and database names.
+    argv, i = [], 0
+    while i < len(command):
+        if command[i] in ("-U", "-d"):
+            i += 2
+            continue
+        if command[i] != "trustedoss":
+            argv.append(command[i])
+        i += 1
+    os.execvpe(argv[0], argv, env)
+env["WORKSPACE_HOST_PATH"] = os.environ["FAKE_WORKSPACE"]
+env["SECURITY_CHECK_STORAGE_PATH"] = os.environ["FAKE_SECURITY_CHECKS"]
+if command[0] == "sh":
+    os.execvpe("sh", command, env)
+if command[:2] == ["alembic", "current"]:
+    print("0120 (head)")
+sys.exit(0)
+"""
+
+
+# The images run GNU tar. bsdtar (macOS) pads gzip output written to a pipe
+# with zeros, which gzip -t reports as trailing garbage, so on such a host the
+# compressing step is moved into gzip, the way GNU tar's output comes out.
+BSDTAR_SHIM = """#!/bin/bash
+set -o pipefail
+args=()
+compress=0
+for a in "$@"; do
+  if [ "$a" = "-czf" ]; then compress=1; args+=("-cf"); else args+=("$a"); fi
+done
+if [ $compress -eq 1 ]; then /usr/bin/tar "${args[@]}" | gzip -c; else exec /usr/bin/tar "$@"; fi
+"""
+
+
+def _host_tar_is_gnu() -> bool:
+    version = subprocess.run(["tar", "--version"], capture_output=True, text=True, timeout=10)
+    return "GNU tar" in version.stdout
+
+
+def _pg_client_dir() -> Path:
+    found = shutil.which("pg_dump")
+    if not found or not shutil.which("psql"):
+        pytest.skip("pg_dump/psql not on PATH: the script round trip needs postgresql-client")
+    return Path(found).parent
+
+
+def _psql(env: dict[str, str], database: str, sql: str) -> str:
+    result = subprocess.run(
+        ["psql", "-v", "ON_ERROR_STOP=1", "-d", database, "-tAc", sql],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def server_env() -> dict[str, str]:
+    url = make_url(require_database_url())
+    pg_dir = _pg_client_dir()
+    return {
+        "PATH": f"{pg_dir}:/usr/bin:/bin:/usr/sbin:/sbin",
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "PGHOST": url.host or "localhost",
+        "PGPORT": str(url.port or 5432),
+        "PGUSER": url.username or "",
+        "PGPASSWORD": url.password or "",
+        "PGGSSENCMODE": "disable",
+        "PGMAINTDB": url.database or "postgres",
+    }
+
+
+@pytest.fixture
+def scratch_databases(server_env: dict[str, str]) -> Iterator[list[str]]:
+    """Two throwaway databases: the install that is backed up and the empty
+    one it is restored into. A restore replays DROP statements, so it never
+    goes near the database the rest of the suite uses."""
+    names = [f"restore_script_{uuid.uuid4().hex[:10]}" for _ in range(2)]
+    for name in names:
+        _psql(server_env, server_env["PGMAINTDB"], f'CREATE DATABASE "{name}"')
+    yield names
+    for name in names:
+        _psql(server_env, server_env["PGMAINTDB"], f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+class Install:
+    """A directory that looks like a compose install to the scripts."""
+
+    def __init__(self, root: Path, database: str, server_env: dict[str, str]) -> None:
+        self.root = root
+        self.database = database
+        self.workspace = root / "volumes" / "workspace"
+        self.log = root / "compose-calls.jsonl"
+        (root / "scripts" / "lib").mkdir(parents=True)
+        for name in ("backup.sh", "restore.sh"):
+            shutil.copy(SCRIPTS / name, root / "scripts" / name)
+        for lib in (SCRIPTS / "lib").iterdir():
+            shutil.copy(lib, root / "scripts" / "lib" / lib.name)
+        (root / "docker-compose.yml").write_text("services: {}\n")
+        # Where .env.example points WORKSPACE_HOST_PATH. Nothing mounts it:
+        # compose keeps the workspace in a named volume.
+        (root / ".env").write_text(f"WORKSPACE_HOST_PATH={root / 'host' / 'workspace'}\n")
+        self.workspace.mkdir(parents=True)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "docker-compose"
+        fake.write_text(FAKE_COMPOSE.format(python=sys.executable))
+        fake.chmod(0o755)
+        if not _host_tar_is_gnu():
+            shim = bin_dir / "tar"
+            shim.write_text(BSDTAR_SHIM)
+            shim.chmod(0o755)
+        self.env = {
+            **server_env,
+            "PATH": f"{bin_dir}:{server_env['PATH']}",
+            "PGDATABASE": database,
+            "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_WORKSPACE": str(self.workspace),
+            "FAKE_SECURITY_CHECKS": str(root / "volumes" / "security-checks-absent"),
+        }
+
+    def run(self, script: str, *args: str, **extra_env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(self.root / "scripts" / script), *args],
+            cwd=self.root,
+            env={**self.env, **extra_env},
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+
+    def calls(self) -> list[dict[str, list[str]]]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def sql(self, statement: str) -> str:
+        return _psql(self.env, self.database, statement)
+
+
+@pytest.fixture
+def installs(
+    tmp_path: Path, scratch_databases: list[str], server_env: dict[str, str]
+) -> tuple[Install, Install]:
+    source = Install(tmp_path / "source", scratch_databases[0], server_env)
+    target = Install(tmp_path / "target", scratch_databases[1], server_env)
+    return source, target
+
+
+def _backup(install: Install, dest: Path) -> Path:
+    result = install.run("backup.sh", "--no-prune", BACKUP_DIR=str(dest))
+    assert result.returncode == 0, result.stdout + result.stderr
+    return dest
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _rewrite_checksum(backup: Path, artifact: str) -> None:
+    manifest = json.loads((backup / "manifest.json").read_text())
+    manifest["checksums"][artifact] = _sha256(backup / artifact)
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+
+
+def _seed(install: Install) -> None:
+    install.sql("CREATE TABLE restore_probe (note text)")
+    install.sql("INSERT INTO restore_probe VALUES ('from-backup')")
+    scan = install.workspace / "scan-1" / "source"
+    scan.mkdir(parents=True)
+    (scan / "main.c").write_text("int main(void) { return 0; }\n")
+    (install.workspace / "scan-1" / "scan.log").write_text("cloned\n")
+
+
+def test_workspace_files_come_back_on_an_empty_install(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "one")
+
+    manifest = json.loads((backup / "manifest.json").read_text())
+    assert manifest["has_workspace"] is True, (
+        "backup.sh recorded no workspace: it looked on the host instead of in "
+        "the volume compose mounts at /workspace"
+    )
+    assert "workspace.tar.gz" in manifest["checksums"]
+
+    # The target is a fresh install: an empty volume and a database with
+    # nothing in it, plus a leftover scan the restore must remove.
+    (target.workspace / "stale-scan").mkdir()
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    restored = target.workspace / "scan-1" / "source" / "main.c"
+    assert (
+        restored.read_text() == "int main(void) { return 0; }\n"
+    ), "the workspace file did not come back into the target's volume"
+    assert (target.workspace / "scan-1" / "scan.log").read_text() == "cloned\n"
+    assert not (target.workspace / "stale-scan").exists()
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+
+def test_a_backup_from_before_the_fix_still_restores(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """Older backups were tarred from the host path, so their one top-level
+    directory is named after that path, and their manifest may carry no
+    checksums. Their contents still go into the volume."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "legacy")
+    (backup / "workspace.tar.gz").unlink(missing_ok=True)
+    with tarfile.open(backup / "workspace.tar.gz", "w:gz") as tf:
+        body = b"legacy layout\n"
+        info = tarfile.TarInfo("trustedoss-workspace/scan-9/notes.txt")
+        info.size = len(body)
+        tf.addfile(info, io.BytesIO(body))
+    manifest = json.loads((backup / "manifest.json").read_text())
+    del manifest["checksums"]
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (target.workspace / "scan-9" / "notes.txt").read_text() == "legacy layout\n"
+    assert "records no checksums" in result.stdout
+
+
+def test_a_dump_that_fails_part_way_leaves_the_database_as_it_was(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """The dump's checksum matches, so only psql can catch this one: it drops
+    the table and then hits an error. Without ON_ERROR_STOP and a single
+    transaction, the drop stayed committed and the script said it succeeded."""
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "broken")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+
+    sql = gzip.decompress((backup / "postgres.sql.gz").read_bytes()).decode()
+    cut = sql.index("CREATE TABLE public.restore_probe")
+    assert "DROP TABLE IF EXISTS public.restore_probe" in sql[:cut]
+    (backup / "postgres.sql.gz").write_bytes(
+        gzip.compress((sql[:cut] + "CREATE TABLE broken (;\n" + sql[cut:]).encode())
+    )
+    _rewrite_checksum(backup, "postgres.sql.gz")
+
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0, "a dump that failed was reported as restored"
+    assert "rolled back" in result.stderr
+    assert source.sql("SELECT string_agg(note, ',' ORDER BY note) FROM restore_probe") == (
+        "after-backup,from-backup"
+    ), "the failed restore changed the database"
+
+
+@pytest.mark.parametrize("keep_checksums", [True, False], ids=["checksummed", "no-checksums"])
+def test_a_truncated_dump_is_refused_before_anything_stops(
+    installs: tuple[Install, Install], tmp_path: Path, keep_checksums: bool
+) -> None:
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "truncated")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+    dump = backup / "postgres.sql.gz"
+    dump.write_bytes(dump.read_bytes()[: dump.stat().st_size // 2])
+    if not keep_checksums:
+        manifest = json.loads((backup / "manifest.json").read_text())
+        del manifest["checksums"]
+        (backup / "manifest.json").write_text(json.dumps(manifest))
+    calls_before = len(source.calls())
+
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert source.calls()[calls_before:] == [], "the restore stopped or touched the stack first"
+    assert source.sql("SELECT count(*) FROM restore_probe") == "2"
+    expected = (
+        "checksum mismatch on postgres.sql.gz" if keep_checksums else "postgres.sql.gz is damaged"
+    )
+    assert expected in result.stderr, result.stdout + result.stderr
+
+
+def test_the_override_file_is_applied_to_every_call(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    for install in installs:
+        (install.root / "docker-compose.override.yml").write_text("services: {}\n")
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "override")
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    calls = source.calls() + target.calls()
+    wrong = [
+        c for c in calls if c["files"] != ["docker-compose.yml", "docker-compose.override.yml"]
+    ]
+    assert wrong == [], f"calls without the override file: {wrong}"
+    # Every kind of call the two scripts make was seen, so none escaped the check.
+    assert {c["argv"][0] for c in target.calls()} >= {"stop", "rm", "exec", "run", "up"}

@@ -59,19 +59,27 @@ Flow:
 
 1. **Pre-upgrade backup** — `bash scripts/backup.sh` (mandatory, no flag to skip).
 2. **`docker-compose pull`** — fetches the new images.
-3. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
-4. **`alembic upgrade head`** — applies any new migrations.
-5. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
-6. **Health probe**: polls `/health` for up to 60 seconds.
+3. **Worker CPU limit**: keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
+4. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
+5. **`alembic upgrade head`**: applies any new migrations.
+6. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
+7. **Health probe**: polls `/health` for up to 60 seconds.
 
-A successful run ends with:
+Every `docker-compose` call uses the deployment's own compose files: `COMPOSE_FILE` when it is set, otherwise `docker-compose.yml` plus `docker-compose.override.yml` when that exists.
+
+A successful run ends with the way back, naming the release you came from and the backup it took:
 
 ```text
 ✓ backend is healthy
 Upgrade complete
-  If something looks off, restore the pre-upgrade backup:
-  bash scripts/restore.sh $(ls -td backups/* | head -1)
+  If something looks off:
+  To go back to 0.30.1, restore the pre-upgrade backup on that release:
+    1. Set IMAGE_TAG=0.30.1 in .env (it names 0.31.0 now).
+       restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again.
+    2. Follow "Rollback" in the upgrade guide with backup=backups/2026-05-09-030000.
 ```
+
+If the backend does not become healthy, the script prints the same steps before it exits.
 
 ## Step 3 — Verify the upgrade
 
@@ -84,16 +92,18 @@ Upgrade complete
 
 Migrations are forward-only, so going back means running the previous release again with the database it had before the upgrade. `upgrade.sh` took that backup. Run the following, replacing `<previous-version>` with the release you came from, for example `0.23.1`. If a scheduled backup has run since the upgrade, set `backup` to the directory `upgrade.sh` printed instead of the newest one.
 
+Set `IMAGE_TAG` back before `restore.sh` runs, as below. `restore.sh` starts the stack with the tag in `.env`, and the newer backend, with `AUTO_MIGRATE=true`, would migrate the restored database straight back to the newer schema.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
-docker-compose -f docker-compose.yml stop
-docker-compose -f docker-compose.yml rm -f
+docker-compose stop
+docker-compose rm -f
 git checkout v<previous-version>
 sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<previous-version>/' .env
-docker-compose -f docker-compose.yml up -d postgres redis
+docker-compose up -d postgres redis
 sleep 15
-docker-compose -f docker-compose.yml exec -T postgres \
+docker-compose exec -T postgres \
   psql -U trustedoss -d trustedoss -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   -c 'CREATE SCHEMA public' \
@@ -101,19 +111,20 @@ docker-compose -f docker-compose.yml exec -T postgres \
 bash scripts/restore.sh "$backup"
 ```
 
-The schema has to be emptied first. A dump restored over a newer schema cannot drop the tables that newer ones depend on: `restore.sh` prints SQL errors, still reports success, and leaves a mix of both.
+The schema has to be emptied first. A dump restored over a newer schema cannot drop the tables that newer ones depend on: `restore.sh` stops at the first such error and rolls the whole restore back, so without this step it fails and the database stays on the newer schema.
 
 `scripts/restore.sh` will:
 
-1. Confirm the destructive action interactively (type **y**).
-2. Stop and remove the application containers. PostgreSQL and Redis stay up so the dump can stream straight in.
-3. Restore the PostgreSQL dump (`postgres.sql.gz`).
-4. Restore the workspace tarball (`workspace.tar.gz`) if present.
-5. Start the stack.
-6. Verify the Alembic head matches the backup's `manifest.json`.
+1. Check the backup's files against the checksums in `manifest.json`, before anything is stopped.
+2. Confirm the destructive action interactively (type **y**).
+3. Stop and remove the application containers. PostgreSQL and Redis stay up so the dump can stream straight in.
+4. Restore the PostgreSQL dump (`postgres.sql.gz`) in one transaction. If a statement fails, nothing is kept and the script exits non-zero.
+5. Restore the workspace tarball (`workspace.tar.gz`) into the workspace volume, if present.
+6. Start the stack.
+7. Verify the Alembic head matches the backup's `manifest.json`.
 
 :::warning Data loss
-These commands **replace** the live database content, and `restore.sh` also replaces the `WORKSPACE_HOST_PATH` directory when the backup has a workspace archive. Anything written after the backup is lost. Never add `-v` to `rm` or `down`; it deletes volumes.
+These commands **replace** the live database content, and `restore.sh` also replaces the scan workspace when the backup has a workspace archive. Anything written after the backup is lost. Never add `-v` to `rm` or `down`; it deletes volumes.
 :::
 
 ## Skipping versions

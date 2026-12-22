@@ -89,3 +89,24 @@ def test_a_compose_file_that_resolves_to_nothing_falls_back_to_the_base_file(
     all, silently falling through to compose's own default file discovery."""
     args = _compose_args(tmp_path, env={"PATH": "/usr/bin:/bin", "COMPOSE_FILE": ":::"})
     assert args == ["-f", "docker-compose.yml"]
+
+
+def test_an_override_file_next_to_the_base_file_is_included(tmp_path: Path) -> None:
+    """docker-compose reads docker-compose.override.yml by itself when given
+    no -f, and naming only the base file turned that off (#568): the private
+    CA and proxy settings the guides put there were dropped by every script."""
+    (tmp_path / "docker-compose.override.yml").write_text("services: {}\n")
+    assert _compose_args(tmp_path, env={"PATH": "/usr/bin:/bin"}) == [
+        "-f",
+        "docker-compose.yml",
+        "-f",
+        "docker-compose.override.yml",
+    ]
+
+
+def test_compose_file_still_decides_alone_when_an_override_exists(tmp_path: Path) -> None:
+    """With COMPOSE_FILE set, docker-compose itself reads only those files."""
+    (tmp_path / "docker-compose.override.yml").write_text("services: {}\n")
+    (tmp_path / ".env").write_text("COMPOSE_FILE=docker-compose.yml:docker-compose.demo.yml\n")
+    args = _compose_args(tmp_path, env={"PATH": "/usr/bin:/bin"})
+    assert args == ["-f", "docker-compose.yml", "-f", "docker-compose.demo.yml"]
