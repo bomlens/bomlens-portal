@@ -740,9 +740,14 @@ async def test_a_failure_is_retried_the_same_day_and_past_days_stay(
         _failing_for(broken, scene_.project_id)
         yesterday = await run_snapshot_sweep(engine, clock=fixed(at(day, 9)))
         morning = await run_snapshot_sweep(engine, clock=fixed(at(today(), 0, 48)))
+        again = await run_snapshot_sweep(engine, clock=fixed(at(today(), 0, 58)))
     # One project failing does not stop the other.
     assert (yesterday.failed, yesterday.measured) == (1, 1)
     assert (morning.failed, morning.measured) == (1, 1)
+    # Failing again on a day that is already failed changes no row.
+    assert (again.failed, again.unchanged, again.measured) == (0, 1, 0)
+    assert again.failed_project_ids == [str(scene_.project_id)]
+    assert row_of(scene_.project_id, today()).measured_at == at(today(), 0, 48)
     assert row_of(scene_.project_id, today()).state == "failed"
     noon = await run_snapshot_sweep(engine, clock=fixed(at(today(), 1, 48)))
     assert (noon.measured, noon.failed) == (1, 0)
@@ -950,10 +955,106 @@ async def test_a_scan_landing_during_a_measurement_is_in_no_value(
     assert row.open_counts == {}
 
 
+async def test_a_failure_committed_during_a_measurement_does_not_lose_the_success(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another run commits the day's ``failed`` row after this run's
+    snapshot. The write then hits a serialization failure; the project's
+    transaction starts again and its success replaces the failed row."""
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    from services.security_finding_read_service import posture_counts as real
+
+    day = today() - timedelta(days=2)
+    calls: list[int] = []
+
+    async def failure_lands(session: Any, project_id: uuid.UUID, *, today: date) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            await _write(db_factory, scene_, at(day, 0, 50), None)
+        return await real(session, project_id, today=today)
+
+    monkeypatch.setattr(snapshots, "posture_counts", failure_lands)
+    summary = await run_snapshot_sweep(engine_of(db_factory), clock=fixed(at(day, 1)))
+    assert len(calls) == 2
+    assert (summary.measured, summary.failed, summary.unchanged) == (1, 0, 0)
+    row = row_of(scene_.project_id, day)
+    assert (row.state, row.measured_at) == ("measured", at(day, 1))
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "attempts"),
+    [("40001", snapshots.MEASURE_ATTEMPTS), ("57014", 1)],
+    ids=["serialization", "other"],
+)
+async def test_only_a_serialization_failure_is_retried_and_only_so_often(
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    sqlstate: str,
+    attempts: int,
+) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    scene_ = await scene(db_factory)
+    only(monkeypatch, scene_.project_id)
+    calls: list[int] = []
+
+    async def refused(session: Any, project_id: uuid.UUID, *, now: datetime) -> Measurement:
+        calls.append(1)
+        raise DBAPIError("SELECT 1", {}, _PgError(sqlstate))
+
+    monkeypatch.setattr(snapshots, "measure_project", refused)
+    summary = await run_snapshot_sweep(engine_of(db_factory))
+    assert len(calls) == attempts
+    assert (summary.measured, summary.failed) == (0, 1)
+    assert row_of(scene_.project_id, today()).state == "failed"
+
+
+async def _backend_pid(session: Any) -> int:
+    return int(await session.scalar(sa.text("SELECT pg_backend_pid()")))
+
+
+async def _blocked_by(db_factory: async_sessionmaker[Any], waiter: int, holder: int) -> bool:
+    """Whether connection ``waiter`` is waiting for a lock that ``holder``
+    has: those two connections, not any lock wait in the database."""
+    async with db_factory() as s:
+        blockers = await s.scalar(sa.text("SELECT pg_blocking_pids(:pid)"), {"pid": waiter})
+    return holder in (blockers or [])
+
+
+async def _until_blocked(
+    db_factory: async_sessionmaker[Any],
+    waiter: Callable[[], int | None],
+    holder: int,
+    done: Callable[[], bool],
+) -> str:
+    """``blocked`` once ``waiter`` waits on ``holder``'s lock, ``done`` if
+    the other side finished without waiting; fails after ten seconds."""
+    for _ in range(200):
+        pid = waiter()
+        if pid is not None and await _blocked_by(db_factory, pid, holder):
+            return "blocked"
+        if done():
+            return "done"
+        await asyncio.sleep(0.05)
+    raise AssertionError("neither blocked nor finished")
+
+
 async def _archive_and_delete(
-    client: AsyncClient, db_factory: async_sessionmaker[Any], scene_: Scene, root: User
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    scene_: Scene,
+    root: User,
+    pids: list[int],
 ) -> int:
     async with db_factory() as s:
+        pids.append(await _backend_pid(s))
         await s.execute(
             sa.update(Project)
             .where(Project.id == scene_.project_id)
@@ -964,17 +1065,6 @@ async def _archive_and_delete(
     return response.status_code
 
 
-async def _waiting_for_a_lock(db_factory: async_sessionmaker[Any]) -> bool:
-    async with db_factory() as s:
-        waiting = await s.scalar(
-            sa.text(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
-        )
-    return bool(waiting)
-
-
 def _racing(
     monkeypatch: pytest.MonkeyPatch,
     client: AsyncClient,
@@ -983,28 +1073,31 @@ def _racing(
     root: User,
     *,
     fail: bool,
-) -> list[asyncio.Task[int]]:
+) -> tuple[list[asyncio.Task[int]], list[str]]:
     """While the project is being measured, another transaction archives it
     and deletes its group. The measurement goes on (or raises, with
-    ``fail``) once the other side has finished or is waiting for a lock."""
+    ``fail``) once that archive is blocked on the measurement's own
+    connection, or has finished without waiting. What happened is recorded
+    for the test to assert: a failure here would be swallowed by the
+    sweep."""
     real = snapshots.measure_project
     started: list[asyncio.Task[int]] = []
+    seen: list[str] = []
 
     async def raced(session: Any, pid: uuid.UUID, *, now: datetime) -> Measurement:
-        task = asyncio.create_task(_archive_and_delete(client, db_factory, scene_, root))
+        ours = await _backend_pid(session)
+        theirs: list[int] = []
+        task = asyncio.create_task(_archive_and_delete(client, db_factory, scene_, root, theirs))
         started.append(task)
-        for _ in range(200):
-            if task.done() or await _waiting_for_a_lock(db_factory):
-                break
-            await asyncio.sleep(0.05)
-        else:
-            raise AssertionError("the archive and delete neither finished nor waited")
+        seen.append(
+            await _until_blocked(db_factory, lambda: theirs[0] if theirs else None, ours, task.done)
+        )
         if fail:
             raise RuntimeError("coverage read failed")
         return await real(session, pid, now=now)
 
     monkeypatch.setattr(snapshots, "measure_project", raced)
-    return started
+    return started, seen
 
 
 @pytest.mark.parametrize("fail", [False, True], ids=["measured", "failed"])
@@ -1014,16 +1107,17 @@ async def test_an_archive_and_group_delete_during_a_measurement_leave_no_unmarke
     monkeypatch: pytest.MonkeyPatch,
     fail: bool,
 ) -> None:
-    """The two transactions interleaved. A success holds the project row, so
-    the archive waits for the row and the delete marks it. A failure lets the
-    archive through, and its ``failed`` row is not written for a project
-    that is archived or gone."""
+    """The two transactions interleaved. The measurement holds the project
+    row, so the archive waits on its connection. On success the delete that
+    follows marks the row; on failure the ``failed`` write sees the archive
+    and writes nothing."""
     scene_ = await scene(db_factory)
     only(monkeypatch, scene_.project_id)
     async with db_factory() as s:
         root = await make_user(s, is_superuser=True)
-    started = _racing(monkeypatch, client, db_factory, scene_, root, fail=fail)
+    started, seen = _racing(monkeypatch, client, db_factory, scene_, root, fail=fail)
     summary = await run_snapshot_sweep(engine_of(db_factory))
+    assert seen == ["blocked"]
     [task] = started
     assert await task == 204
     async with db_factory() as s:
@@ -1031,35 +1125,61 @@ async def test_an_archive_and_group_delete_during_a_measurement_leave_no_unmarke
     rows = rows_of(scene_.project_id)
     if fail:
         assert rows == []
-        assert (summary.failed, summary.skipped) == (0, 1)
+        assert (summary.measured, summary.failed, summary.skipped) == (0, 0, 1)
     else:
         assert len(rows) == 1 and rows[0].project_deleted_at is not None
-        assert summary.measured == 1
+        assert (summary.measured, summary.failed, summary.skipped) == (1, 0, 0)
 
 
 async def test_an_archive_that_holds_the_project_first_leaves_no_row(
     db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The other order: the archive has the project row when the run gets
-    to it. The run waits, then cannot read the row in its snapshot, and the
-    ``failed`` write sees the archive and writes nothing."""
+    to it. The run's connection waits on the archive's, then cannot read the
+    row in its snapshot; its transaction starts again, sees the archive and
+    writes nothing, without going through the ``failed`` write."""
     scene_ = await scene(db_factory)
     only(monkeypatch, scene_.project_id)
+    real_failure = snapshots._record_failure
+    failures: list[uuid.UUID] = []
+
+    async def counted(engine: Any, project_id: uuid.UUID, moment: datetime) -> str:
+        failures.append(project_id)
+        return await real_failure(engine, project_id, moment)
+
+    monkeypatch.setattr(snapshots, "_record_failure", counted)
+    sweep_pids: list[int] = []
+
     async with db_factory() as archive:
+        holder = await _backend_pid(archive)
         await archive.execute(
             sa.update(Project)
             .where(Project.id == scene_.project_id)
             .values(archived_at=sa.func.now())
         )
         sweep = asyncio.create_task(run_snapshot_sweep(engine_of(db_factory)))
+
+        async def waiting_on_us() -> None:
+            async with db_factory() as s:
+                rows = await s.scalars(
+                    sa.text(
+                        "SELECT pid FROM pg_stat_activity"
+                        " WHERE :holder = ANY(pg_blocking_pids(pid))"
+                    ),
+                    {"holder": holder},
+                )
+                sweep_pids[:] = list(rows)
+
         for _ in range(200):
-            if sweep.done() or await _waiting_for_a_lock(db_factory):
+            await waiting_on_us()
+            if sweep_pids or sweep.done():
                 break
             await asyncio.sleep(0.05)
-        assert not sweep.done()
+        assert sweep_pids and not sweep.done(), "the run never waited on the archive"
         await archive.commit()
     summary = await sweep
     assert (summary.measured, summary.failed, summary.skipped) == (0, 0, 1)
+    assert failures == []
     assert rows_of(scene_.project_id) == []
 
 

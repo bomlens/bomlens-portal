@@ -87,8 +87,9 @@ The table has no name, path or person in it.
 - The first `measured` row of a day stays. A later run that day does not read
   the project again.
 - When reading a project fails, its row is `failed` and the next hourly run
-  reads it again. The first success of the day replaces the `failed` row.
-  A failure never replaces a success.
+  reads it again. The first success of the day replaces the `failed` row,
+  also when another run wrote that row while this one was reading. A
+  failure never replaces a success.
 - A day is written only on that day. A day the beat did not run, or ran with
   the setting off, stays without a row, and a day that ended `failed` stays
   `failed`.
@@ -138,7 +139,9 @@ SELECT state, count(*) FROM posture_daily_snapshots
 The beat's log line `posture_snapshot.sweep_done` gives the counts of each run:
 `measured` and `failed` (rows this run left in that state), `skipped`
 (archived or deleted while the run listed it), `kept` (the day was already
-`measured` by another run, so nothing changed), `remaining` (left for the next
+`measured` by another run, so nothing changed), `unchanged` (the reading
+failed and the day was already `failed`, so the row stays as it was),
+`remaining` (left for the next
 run) and `unrecorded` (a failure whose `failed` row could not be written
 either). A project that fails is logged with
 `posture_snapshot.measure_failed` and its id.

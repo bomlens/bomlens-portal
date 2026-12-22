@@ -59,6 +59,7 @@ import structlog
 from sqlalchemy import delete, exists, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Row
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.dml import Insert
@@ -200,6 +201,9 @@ class SweepSummary:
     #: The day already had a ``measured`` row (another run wrote it first):
     #: this attempt changed no row.
     kept: int = 0
+    #: The measurement failed and the day's row was already ``failed``: the
+    #: row stays as it was.
+    unchanged: int = 0
     #: Left for the next run when the budget ran out.
     remaining: int = 0
     #: Failures whose ``failed`` row could not be written either.
@@ -215,6 +219,7 @@ class SweepSummary:
             "failed": self.failed,
             "skipped": self.skipped,
             "kept": self.kept,
+            "unchanged": self.unchanged,
             "remaining": self.remaining,
             "unrecorded": self.unrecorded,
         }
@@ -227,10 +232,24 @@ def _now() -> datetime:
 #: The isolation of one project's measurement and write.
 MEASURE_ISOLATION = "REPEATABLE READ"
 
+#: Attempts at one project's transaction when it hits a serialization
+#: failure: a concurrent run committed the day's ``failed`` row, or an archive
+#: the project row, after this transaction's snapshot.
+MEASURE_ATTEMPTS = 3
+_SERIALIZATION_FAILURE = "40001"
+
 # What one attempt did to the day's row.
 WRITTEN = "written"
 KEPT = "kept"
+UNCHANGED = "unchanged"
 GONE = "gone"
+
+
+def _is_serialization_failure(exc: BaseException) -> bool:
+    return (
+        isinstance(exc, DBAPIError)
+        and getattr(exc.orig, "sqlstate", None) == _SERIALIZATION_FAILURE
+    )
 
 
 async def _lock_live_project(session: AsyncSession, project_id: uuid.UUID) -> Row[Any] | None:
@@ -250,6 +269,23 @@ async def _lock_live_project(session: AsyncSession, project_id: uuid.UUID) -> Ro
 
 
 async def _measure_and_record(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> str:
+    """:func:`_measure_once`, started again with the same ``moment`` when it
+    hits a serialization failure, so a success still replaces a ``failed``
+    row that a concurrent run committed first. The last failure is raised."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return await _measure_once(engine, project_id, moment)
+        except DBAPIError as exc:
+            if attempt >= MEASURE_ATTEMPTS or not _is_serialization_failure(exc):
+                raise
+            log.info(
+                "posture_snapshot.measure_retried", project_id=str(project_id), attempt=attempt
+            )
+
+
+async def _measure_once(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> str:
     """Measure one project and write its ``measured`` row in one
     ``REPEATABLE READ`` transaction."""
     bind = engine.execution_options(isolation_level=MEASURE_ISOLATION)
@@ -271,7 +307,8 @@ async def _measure_and_record(engine: AsyncEngine, project_id: uuid.UUID, moment
 
 async def _record_failure(engine: AsyncEngine, project_id: uuid.UUID, moment: datetime) -> str:
     """Write the day's ``failed`` row, under the same lock as a success.
-    ``KEPT`` when the day already had a ``measured`` row."""
+    ``KEPT`` when the day already had a ``measured`` row, ``UNCHANGED`` when
+    it already had a ``failed`` one."""
     async with AsyncSession(engine) as session, session.begin():
         project = await _lock_live_project(session, project_id)
         if project is None:
@@ -291,7 +328,7 @@ async def _record_failure(engine: AsyncEngine, project_id: uuid.UUID, moment: da
                 select(S.state).where(S.project_id == project_id, S.day == utc_day(moment))
             )
         ).scalar_one_or_none()
-        return KEPT if state == POSTURE_SNAPSHOT_STATE_MEASURED else WRITTEN
+        return KEPT if state == POSTURE_SNAPSHOT_STATE_MEASURED else UNCHANGED
 
 
 async def run_snapshot_sweep(
@@ -304,8 +341,9 @@ async def run_snapshot_sweep(
     ``POSTURE_SNAPSHOTS_ENABLED`` is off.
 
     The counters say what happened to the day's row: ``measured`` and
-    ``failed`` count rows that are ``measured`` or ``failed`` because of this
-    run, ``kept`` the attempts that found the day already measured.
+    ``failed`` count rows this run wrote in that state, ``kept`` the
+    attempts that found the day already measured, ``unchanged`` the failures
+    that found it already failed.
     """
     if not posture_snapshots_enabled():
         return SweepSummary(enabled=False)
@@ -340,6 +378,9 @@ async def run_snapshot_sweep(
             continue
         if outcome == WRITTEN:
             summary.failed += 1
+            summary.failed_project_ids.append(str(project_id))
+        elif outcome == UNCHANGED:
+            summary.unchanged += 1
             summary.failed_project_ids.append(str(project_id))
         elif outcome == KEPT:
             summary.kept += 1

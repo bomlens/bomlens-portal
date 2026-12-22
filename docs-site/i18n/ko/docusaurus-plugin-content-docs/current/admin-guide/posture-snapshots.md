@@ -81,7 +81,8 @@ beat 작업 `trustedoss.posture_snapshot`은 매시 :48(UTC)에 돌며 기본 �
 - 그날 처음 `measured`가 된 행이 남습니다. 그날의 다음 실행은 그 프로젝트를 다시
   읽지 않습니다.
 - 프로젝트를 읽다가 실패하면 그 행은 `failed`가 되고, 다음 매시 실행이 다시 읽습니다.
-  그날 처음 성공하면 `failed` 행을 대신합니다. 실패가 성공을 대신하는 일은 없습니다.
+  그날 처음 성공하면 `failed` 행을 대신합니다. 이 실행이 읽는 동안 다른 실행이 그 행을 썼어도
+  마찬가지입니다. 실패가 성공을 대신하는 일은 없습니다.
 - 날짜는 그날에만 씁니다. beat가 돌지 않았거나 설정이 꺼진 채로 돈 날은 행이 없는
   채로 남고, `failed`로 끝난 날은 `failed`로 남습니다.
 - 한 번의 실행은 30분이 지나면 멈추고, 남은 프로젝트는 다음 시각의 실행이 읽습니다.
@@ -124,7 +125,7 @@ SELECT state, count(*) FROM posture_daily_snapshots
 beat 로그의 `posture_snapshot.sweep_done` 줄에 실행마다의 건수가 있습니다. `measured`와
 `failed`(이 실행으로 그 상태가 된 행), `skipped`(실행이 목록을 읽은 뒤 보관되거나 삭제된
 프로젝트), `kept`(다른 실행이 이미 그날을 `measured`로 써서 바뀐 것이 없는 경우),
-`remaining`(다음 실행으로 넘긴 프로젝트), `unrecorded`(실패했는데 `failed` 행도 쓰지 못한
+`unchanged`(읽기에 실패했는데 그날 행이 이미 `failed`여서 그대로 둔 경우), `remaining`(다음 실행으로 넘긴 프로젝트), `unrecorded`(실패했는데 `failed` 행도 쓰지 못한
 프로젝트)입니다.
 실패한 프로젝트는 `posture_snapshot.measure_failed`와 함께 id가 로그에 남습니다.
 
