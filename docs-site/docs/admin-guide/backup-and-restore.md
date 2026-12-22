@@ -26,15 +26,17 @@ Both formats hold the same files (`postgres.sql.gz`, `workspace.tar.gz`, `securi
 ```
 backups/2026-05-09-030000/
 ├── postgres.sql.gz     # pg_dump --clean --if-exists | gzip
-├── workspace.tar.gz    # tar -czf of $WORKSPACE_HOST_PATH
+├── workspace.tar.gz    # the scan workspace (/workspace in the containers)
 ├── security-checks.tar.gz  # cleaned copies of uploaded security checks
 └── manifest.json       # timestamp, alembic head, db size, workspace path
 ```
 
 - **`postgres.sql.gz`** — full logical dump with `--clean --if-exists`. Re-applying it drops + recreates objects, then re-inserts data.
-- **`workspace.tar.gz`** — the host directory mounted into the worker as `/workspace`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), and the cdxgen SBOM cache (`<scan_id>/cdxgen/`).
+- **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, or a host directory if an override file mounts one there. `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), and the cdxgen SBOM cache (`<scan_id>/cdxgen/`).
 - **`security-checks.tar.gz`**: the cleaned copies of [security check uploads](./security-check-uploads.md). The `incoming/` directory (uploads not processed yet, which can contain secrets) is never included. Backups started from the UI or the daily job run on `worker-security-check`.
-- **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`. The restore script validates `alembic_head` against the live state.
+- **`manifest.json`**: `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`, and a SHA-256 checksum for each file. The restore script checks the files against the checksums before it changes anything, and compares `alembic_head` with the live state afterwards.
+
+`backup.sh` writes its files readable by the owner only (mode `0600`, directories `0700`), since the dump holds every credential the portal stores.
 
 The portal does **not** back up `.env` (it contains secrets — store it via your existing secret-management tooling) and does **not** back up Traefik's ACME state (Let's Encrypt re-issues certificates within minutes).
 
@@ -60,6 +62,8 @@ Restoring this demo-scale database and bringing the full stack back up took **~3
 The [disaster-recovery runbook](#disaster-recovery-runbook) below adds host provisioning, DNS, and off-host download time on top of this restore step. Those depend on the operator's own infrastructure, and are not something this repository can measure generically; size them against your own provisioning and network-transfer times rather than treating any single figure as a guarantee.
 
 ## Take a manual backup
+
+The scripts use the same compose files as `docker-compose` with no `-f`: `docker-compose.yml`, plus `docker-compose.override.yml` when it exists (where [a private CA](./private-ca.md) is mounted). If `.env` or the shell sets `COMPOSE_FILE`, they use those files instead.
 
 <!-- docs-uat: id=backup-manual kind=shell ctx=host tier=nightly waiver=backup-restore-roundtrip-executed-by-install-uat -->
 ```bash
@@ -241,7 +245,7 @@ You will be prompted to confirm:
 About to restore from backups/2026-05-09-030000
 ! This will:
 !   - REPLACE the current database content
-!   - REPLACE /opt/trustedoss/workspace (if workspace.tar.gz present)
+!   - REPLACE the scan workspace (if workspace.tar.gz present)
 Continue? [y/N]
 ```
 
@@ -249,15 +253,22 @@ Type **`y`** to proceed.
 
 The script:
 
-1. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up.
-2. Restores `postgres.sql.gz` into the live database (`pg_dump --clean` drops objects first).
-3. Restores `workspace.tar.gz` into `WORKSPACE_HOST_PATH` (existing files are removed first), and `security-checks.tar.gz` into the security check volume. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
-4. Restarts the application containers.
-5. Verifies the live Alembic head matches `manifest.json` and warns if not.
+1. Checks every file against the checksums in `manifest.json` and checks that each archive reads to the end. A mismatch, a file the manifest does not list, a file the manifest records that is missing, or a damaged archive stops the restore here, before anything is stopped. So does a workspace archive with an entry that would land outside the workspace: an absolute or `..` path, a hard link, a symlink pointing outside it, or more than one top-level directory. A backup whose manifest has no checksums (taken by an older release) is still restored, and the script says the checksum check was skipped.
+
+   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore.
+2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up.
+3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
+4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
+5. Restarts the application containers.
+6. Verifies the live Alembic head matches `manifest.json` and warns if not.
+
+The containers start with the `IMAGE_TAG` in `.env`. When the backend starts with `AUTO_MIGRATE=true` (the default) on a newer release than the backup, it migrates the restored database to that release's schema. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
 
 A successful restore prints:
 
 ```text
+✓ artifacts match the checksums in manifest.json
+...
 ✓ database restored
 ✓ workspace restored
 ✓ application restarted
@@ -275,7 +286,7 @@ If the host is lost entirely:
 3. **Stop the stack** so you can swap state cleanly:
 
    ```bash
-   docker-compose -f docker-compose.yml stop backend frontend worker-scan worker-default worker-security-check beat
+   docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
    ```
 
 4. **Copy a backup** from off-host storage:
@@ -306,7 +317,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back** — `IMAGE_TAG` in `.env` to the version that produced the backup, then `docker-compose -f docker-compose.yml up -d`. The schema and code now match.
+1. **Roll the code back**: `IMAGE_TAG` in `.env` to the version that produced the backup, then `docker-compose up -d`. The schema and code now match.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.
@@ -397,13 +408,21 @@ The script runs `pg_dump` inside the postgres container — there should be no h
 
 <!-- docs-uat: id=backup-troubleshoot-roles kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
-docker-compose -f docker-compose.yml exec postgres \
+docker-compose exec postgres \
   psql -U postgres -c '\du'
 ```
 
+### Restore stops with "checksum mismatch" or "is damaged"
+
+A file in the backup directory is not the one the backup wrote, or was cut short when it was copied. Nothing was stopped or changed. Copy the backup again from off-host storage and re-run.
+
+### "the database restore failed and was rolled back"
+
+`psql` hit an error, so the whole restore was undone and the database is as it was before. The errors are printed above the message. The usual cause is restoring a backup over the newer schema of a later release; follow [Rollback](../installation/upgrade.md#rollback), which empties the schema first. The application containers are stopped; `docker-compose up -d` starts them again on the unchanged database.
+
 ### Restore aborts at workspace step
 
-The script runs `rm -rf "$WORKSPACE_HOST_PATH"` before extracting the tar. If the directory is on a read-only mount or is in use by another process, the rm fails. Free the mount and re-run.
+The database has already been restored at this point. The workspace is replaced through a one-off `backend` container, so the backend image must be on the host. Fix what the error names and re-run the restore; restoring the database again is harmless.
 
 ### "alembic head mismatch" warning
 
@@ -415,9 +434,9 @@ See [forward-only migrations and restore](#forward-only-migrations-and-restore).
 
 <!-- docs-uat: id=backup-troubleshoot-stop-worker kind=shell ctx=host tier=nightly waiver=production-compose-worker-pause -->
 ```bash
-docker-compose -f docker-compose.yml stop worker-security-check
+docker-compose stop worker-security-check
 bash scripts/backup.sh
-docker-compose -f docker-compose.yml start worker-security-check
+docker-compose start worker-security-check
 ```
 
 This trades a 30-second scan-pause window for a guaranteed-consistent workspace tar.

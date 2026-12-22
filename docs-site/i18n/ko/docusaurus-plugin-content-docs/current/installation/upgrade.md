@@ -59,19 +59,27 @@ bash scripts/upgrade.sh
 
 1. **사전 백업**: `bash scripts/backup.sh` (필수, 건너뛰는 플래그 없음).
 2. **`docker-compose pull`**: 새 이미지 가져오기.
-3. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
-4. **`alembic upgrade head`**: 새로운 마이그레이션 적용.
-5. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
-6. **Health 프로브**: `/health`를 최대 60초간 폴링.
+3. **워커 CPU 한도**: `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
+4. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
+5. **`alembic upgrade head`**: 새로운 마이그레이션 적용.
+6. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
+7. **Health 프로브**: `/health`를 최대 60초간 폴링.
 
-성공 시 출력:
+모든 `docker-compose` 호출은 그 설치의 compose 파일을 씁니다. `COMPOSE_FILE`이 있으면 그 파일들을, 없으면 `docker-compose.yml`에 `docker-compose.override.yml`(있을 때)을 더해 씁니다.
+
+성공하면 업그레이드 전 릴리스와 이번에 만든 백업을 밝혀 되돌아가는 절차를 출력합니다.
 
 ```text
 ✓ backend is healthy
 Upgrade complete
-  If something looks off, restore the pre-upgrade backup:
-  bash scripts/restore.sh $(ls -td backups/* | head -1)
+  If something looks off:
+  To go back to 0.30.1, restore the pre-upgrade backup on that release:
+    1. Set IMAGE_TAG=0.30.1 in .env (it names 0.31.0 now).
+       restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again.
+    2. Follow "Rollback" in the upgrade guide with backup=backups/2026-05-09-030000.
 ```
+
+backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 출력합니다.
 
 ## 3단계 — 업그레이드 검증
 
@@ -84,36 +92,44 @@ Upgrade complete
 
 마이그레이션은 forward-only이므로, 되돌리려면 업그레이드 전의 데이터베이스로 이전 릴리스를 다시 실행해야 합니다. 그 백업은 `upgrade.sh`가 만들어 둡니다. 아래 `<previous-version>`은 업그레이드 전에 쓰던 버전(예: `0.23.1`)으로 바꿔 실행합니다. 업그레이드 뒤에 예약 백업이 실행됐다면 `backup`에는 가장 최근 디렉터리 대신 `upgrade.sh`가 출력한 디렉터리를 지정합니다.
 
+아래처럼 `restore.sh`를 실행하기 전에 `IMAGE_TAG`를 되돌립니다. `restore.sh`는 `.env`의 태그로 스택을 시작하는데, 새 릴리스의 backend가 `AUTO_MIGRATE=true`로 뜨면 복원한 데이터베이스를 곧바로 새 스키마로 다시 마이그레이션합니다.
+
+복원은 `git checkout v<previous-version>`보다 먼저, 지금 떠나는 릴리스의 `restore.sh`로 실행합니다. 이 변경 이전의 `restore.sh`는 작업 공간 아카이브를 컨테이너가 쓰는 작업 공간 볼륨이 아니라 호스트의 `WORKSPACE_HOST_PATH`에 풀고, 데이터베이스를 바꾸기 전에 백업을 확인하지도 않습니다. 체크아웃은 그다음에 하고, 이전 릴리스의 compose 파일로 스택을 다시 만듭니다.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
-docker-compose -f docker-compose.yml stop
-docker-compose -f docker-compose.yml rm -f
-git checkout v<previous-version>
+docker-compose stop
+docker-compose rm -f
 sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<previous-version>/' .env
-docker-compose -f docker-compose.yml up -d postgres redis
+docker-compose up -d postgres redis
 sleep 15
-docker-compose -f docker-compose.yml exec -T postgres \
+docker-compose exec -T postgres \
   psql -U trustedoss -d trustedoss -v ON_ERROR_STOP=1 \
   -c 'DROP SCHEMA public CASCADE' \
   -c 'CREATE SCHEMA public' \
   -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
 bash scripts/restore.sh "$backup"
+git checkout v<previous-version>
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
-스키마를 먼저 비워야 합니다. 더 새로운 스키마 위에 덤프를 복원하면, 새 테이블이 참조하는 기존 테이블을 삭제하지 못합니다. 이때 `restore.sh`는 SQL 오류를 출력하면서도 성공으로 끝나고, 두 버전이 섞인 상태가 남습니다.
+스키마를 먼저 비워야 합니다. 더 새로운 스키마 위에 덤프를 복원하면, 새 테이블이 참조하는 기존 테이블을 삭제하지 못합니다. `restore.sh`는 그 첫 오류에서 멈추고 복원 전체를 롤백하므로, 이 단계를 빼면 복원이 실패하고 데이터베이스는 새 스키마에 그대로 남습니다.
 
 `scripts/restore.sh` 동작:
 
-1. 파괴적 작업을 대화형으로 확인합니다(**y** 입력).
-2. 애플리케이션 컨테이너를 중지하고 삭제합니다. 덤프를 바로 넣을 수 있도록 PostgreSQL과 Redis는 유지합니다.
-3. PostgreSQL 덤프(`postgres.sql.gz`)를 복원합니다.
-4. workspace tar(`workspace.tar.gz`)가 있으면 복원합니다.
-5. 스택을 시작합니다.
-6. Alembic head가 백업의 `manifest.json`과 일치하는지 확인합니다.
+1. 아무것도 멈추기 전에 백업 파일을 `manifest.json`의 체크섬과 대조합니다.
+2. 파괴적 작업을 대화형으로 확인합니다(**y** 입력).
+3. 애플리케이션 컨테이너를 중지하고 삭제합니다. 덤프를 바로 넣을 수 있도록 PostgreSQL과 Redis는 유지합니다.
+4. PostgreSQL 덤프(`postgres.sql.gz`)를 하나의 트랜잭션으로 복원합니다. 문장 하나라도 실패하면 아무것도 남기지 않고 0이 아닌 값으로 끝납니다.
+5. workspace tar(`workspace.tar.gz`)가 있으면 작업 공간 볼륨에 복원합니다.
+6. 스택을 시작합니다.
+7. Alembic head가 백업의 `manifest.json`과 일치하는지 확인합니다.
 
 :::warning 데이터 손실
-위 명령은 라이브 데이터베이스 내용을 **교체**하며, 백업에 workspace 압축 파일이 있으면 `restore.sh`가 `WORKSPACE_HOST_PATH` 디렉터리도 교체합니다. 백업 이후에 기록한 데이터는 사라집니다. `rm`이나 `down`에 `-v`를 붙이지 마세요. 볼륨이 삭제됩니다.
+위 명령은 라이브 데이터베이스 내용을 **교체**하며, 백업에 workspace 압축 파일이 있으면 `restore.sh`가 스캔 작업 공간도 교체합니다. 백업 이후에 기록한 데이터는 사라집니다. `rm`이나 `down`에 `-v`를 붙이지 마세요. 볼륨이 삭제됩니다.
 :::
 
 ## 버전 점프

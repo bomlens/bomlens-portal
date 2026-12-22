@@ -7,9 +7,13 @@
 #   bash scripts/restore.sh backups/2026-05-08-143000
 #
 # Steps:
+#   0. Check every artifact against the manifest's checksums, and that the
+#      archives read to the end, before anything is stopped or replaced.
 #   1. Stop application services (backend, frontend, the workers and beat).
 #      Postgres + Redis stay up — we restore in place.
-#   2. Restore PostgreSQL via pg_dump's clean-and-load output.
+#   2. Restore PostgreSQL via pg_dump's clean-and-load output, in one
+#      transaction that stops at the first error, so a dump that fails leaves
+#      the database as it was.
 #   3. Restore the workspace tar and the security check files (if present).
 #   4. Restart application services.
 #   5. Verify alembic head matches the manifest.
@@ -70,6 +74,134 @@ if [[ -f "$BACKUP_DIR/security-checks.tar.gz" ]]; then
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# 0. Verify the artifacts before anything is stopped
+# ---------------------------------------------------------------------------
+# The same rule as tasks/backup.py: a manifest with checksums must account for
+# every artifact present and match it; a manifest without them (older
+# backups) is accepted and the log says the check was skipped. Either way the
+# archives must read to the end, since a dump cut short would otherwise be
+# replayed as far as it goes. An artifact the manifest records (a checksum, or
+# has_workspace / has_security_checks) must be there: restoring without it
+# would leave that part of the installation as it is and still say "complete".
+#
+# The checksums detect damage, not tampering: whoever can write the backup
+# directory can rewrite manifest.json too. Write access to that directory is
+# the trust boundary.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+recorded_checksums=""
+if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
+  recorded_checksums=$(python3 - "$BACKUP_DIR/manifest.json" <<'PYTHON'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        manifest = json.load(fh)
+except (OSError, ValueError) as exc:
+    sys.exit(f"manifest.json cannot be read: {exc}")
+if not isinstance(manifest, dict):
+    sys.exit("manifest.json is not a JSON object")
+checksums = manifest.get("checksums")
+recorded = set()
+if isinstance(checksums, dict):
+    for name, digest in checksums.items():
+        print(f"checksum {name} {digest}")
+        recorded.add(name)
+if manifest.get("has_workspace") is True:
+    recorded.add("workspace.tar.gz")
+if manifest.get("has_security_checks") is True:
+    recorded.add("security-checks.tar.gz")
+for name in sorted(recorded):
+    print(f"recorded {name}")
+PYTHON
+  ) || fail "$BACKUP_DIR/manifest.json is damaged"
+fi
+while read -r kind artifact _; do
+  [[ "$kind" == "recorded" ]] || continue
+  [[ -f "$BACKUP_DIR/$artifact" ]] \
+    || fail "manifest.json records $artifact but it is not in $BACKUP_DIR: the backup is incomplete"
+done <<<"$recorded_checksums"
+recorded_checksums=$(awk '$1 == "checksum" {print $2, $3}' <<<"$recorded_checksums")
+for artifact in postgres.sql.gz workspace.tar.gz security-checks.tar.gz; do
+  [[ -f "$BACKUP_DIR/$artifact" ]] || continue
+  if [[ -n "$recorded_checksums" ]]; then
+    expected=$(awk -v n="$artifact" '$1 == n {print $2}' <<<"$recorded_checksums")
+    [[ -n "$expected" ]] \
+      || fail "no checksum recorded for $artifact: the manifest does not account for it, so its contents cannot be trusted"
+    actual=$(sha256_of "$BACKUP_DIR/$artifact")
+    [[ "$actual" == "$expected" ]] \
+      || fail "checksum mismatch on $artifact: expected=$expected actual=$actual"
+  fi
+  gzip -t "$BACKUP_DIR/$artifact" 2>/dev/null || fail "$artifact is damaged: it does not read to the end"
+done
+if [[ -n "$recorded_checksums" ]]; then
+  ok "artifacts match the checksums in manifest.json"
+else
+  warn "this backup records no checksums (an older backup): only checked that the archives read to the end"
+fi
+
+if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
+  # One top-level directory, named after the workspace path of the install
+  # that wrote it (`workspace` unless that path was changed). Its contents go
+  # into this install's workspace whatever the name was. It is extracted as
+  # root, so every entry has to stay inside that directory: no absolute or
+  # `..` names, no hard links, and no symlink that points outside it. A
+  # symlink to somewhere else inside the tree is kept; source trees have them
+  # (node_modules/.bin, for one), but nothing may sit below an archived
+  # symlink. Read by entry type with tarfile, since the
+  # `tar -tv` listing differs between tar implementations.
+  python3 - "$BACKUP_DIR/workspace.tar.gz" <<'PYTHON' || exit 1
+import posixpath, sys, tarfile
+
+def refuse(reason):
+    sys.exit(f"\033[0;31m✗\033[0m workspace.tar.gz {reason}")
+
+try:
+    with tarfile.open(sys.argv[1], "r:gz") as tf:
+        members = tf.getmembers()
+except (OSError, EOFError, tarfile.TarError) as exc:
+    refuse(f"is damaged: {exc}")
+def components(member):
+    return [p for p in member.name.split("/") if p not in ("", ".")]
+
+# A member below an archived symlink would be written through that link, so
+# its real location is not the one its name says. tar may or may not defer
+# symlinks until the end; extraction runs as root, so nothing relies on it.
+symlinks = {"/".join(components(m)) for m in members if m.issym()}
+tops = set()
+for m in members:
+    below = components(m)
+    for depth in range(1, len(below)):
+        if "/".join(below[:depth]) in symlinks:
+            refuse(f"holds an entry below a symlink in the archive: {m.name}")
+    name = m.name
+    if name.startswith("/") or ".." in name.split("/"):
+        refuse(f"holds an entry outside the workspace: {name}")
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if not parts:
+        continue
+    tops.add(parts[0])
+    if len(parts) > 1 and parts[1] == ".restore-staging":
+        refuse(f"holds an entry with a name the restore uses: {name}")
+    if m.islnk():
+        refuse(f"holds a hard link, which a backup does not write: {name}")
+    if m.issym():
+        target = m.linkname
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname("/".join(parts)), target))
+        if target.startswith("/") or not (resolved == parts[0] or resolved.startswith(parts[0] + "/")):
+            refuse(f"holds a symlink that points outside the workspace: {name} -> {target}")
+    if not (m.isfile() or m.isdir() or m.issym()):
+        refuse(f"holds a device or other special file: {name}")
+if len(tops) != 1:
+    refuse("does not hold a single workspace directory")
+PYTHON
+fi
+
 command -v docker-compose >/dev/null 2>&1 || fail "docker-compose (V1) is required."
 
 # Migration warning for operators still wired against the legacy env var.
@@ -81,7 +213,13 @@ fi
 [[ -f .env ]] || fail ".env not found — restore requires the same env that took the backup."
 # shellcheck disable=SC1091
 set -a; . ./.env; set +a
-WORKSPACE_HOST_PATH=${WORKSPACE_HOST_PATH:-/opt/trustedoss/workspace}
+
+# The same compose files upgrade.sh uses: COMPOSE_FILE, or docker-compose.yml
+# plus docker-compose.override.yml when there is one.
+# shellcheck source=scripts/lib/compose_args.sh
+source "$ROOT_DIR/scripts/lib/compose_args.sh"
+compose_args_from_env
+dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
 
 # Confirm with the operator before destructive ops. The ``--confirm``
 # flag skips the interactive prompt for automated callers (CI / Celery
@@ -89,7 +227,7 @@ WORKSPACE_HOST_PATH=${WORKSPACE_HOST_PATH:-/opt/trustedoss/workspace}
 title "About to restore from $BACKUP_DIR"
 warn "This will:"
 warn "  - REPLACE the current database content"
-warn "  - REPLACE $WORKSPACE_HOST_PATH (if workspace.tar.gz present)"
+warn "  - REPLACE the scan workspace (if workspace.tar.gz present)"
 if [[ $CONFIRM -eq 1 ]]; then
   ok "--confirm flag passed — skipping interactive prompt"
 else
@@ -102,28 +240,58 @@ fi
 # ---------------------------------------------------------------------------
 title "Stopping application containers"
 # S3: worker split into worker-scan / worker-default (concurrency-scaling-plan-2026-08-22.md §3.2/§4).
-docker-compose -f docker-compose.yml stop backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc stop backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
 # Removed too, so the `up -d` below creates them fresh: docker-compose 1.29
 # cannot recreate a container on Docker Engine 26 or later. Volumes stay.
-docker-compose -f docker-compose.yml rm -f backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc rm -f backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
 ok "application stopped"
 
 # ---------------------------------------------------------------------------
 # 2. PostgreSQL restore
 # ---------------------------------------------------------------------------
 title "Restoring PostgreSQL"
-gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
-  | docker-compose -f docker-compose.yml exec -T postgres psql -U trustedoss -d trustedoss
+# One transaction, stopped at the first error. The dump starts by dropping
+# every object (--clean), so without both a failure part way through left
+# those drops committed, and psql still exited 0. If the file stops reading
+# part way through, the lines after it end any COPY in progress and make an
+# error of their own, so what was read is rolled back instead of committed.
+if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
+        || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
+    | dc exec -T postgres \
+        psql -v ON_ERROR_STOP=1 --single-transaction -U trustedoss -d trustedoss; then
+  fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
+fi
 ok "database restored"
 
 # ---------------------------------------------------------------------------
 # 3. Workspace restore (optional)
 # ---------------------------------------------------------------------------
+# Into whatever compose mounts at /workspace (the `workspace` volume, or a host
+# directory an override file mounts there), through a one-off backend
+# container as root so the owners in the archive are kept. The directory
+# itself stays: it is a mount point. The archive is extracted into a staging
+# directory in the same volume first, and the old contents are replaced only
+# once that succeeded, so a failed extraction leaves the workspace as it was.
+# Set-user-ID and set-group-ID bits are cleared: nothing in a workspace needs
+# them, and the extraction runs as root.
 if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
   title "Restoring workspace"
-  rm -rf "${WORKSPACE_HOST_PATH:?must-be-set}"
-  mkdir -p "$(dirname "$WORKSPACE_HOST_PATH")"
-  tar -C "$(dirname "$WORKSPACE_HOST_PATH")" -xzf "$BACKUP_DIR/workspace.tar.gz"
+  dc run --rm --no-deps -T -u 0 --entrypoint sh backend -ec '
+    w="${WORKSPACE_HOST_PATH:-/workspace}"
+    s="$w/.restore-staging"
+    mkdir -p "$w"
+    rm -rf "$s"
+    mkdir "$s"
+    if ! tar -C "$s" --strip-components=1 --numeric-owner -xzf -; then
+      rm -rf "$s"
+      exit 1
+    fi
+    find "$s" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
+    find "$w" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .restore-staging -exec rm -rf {} +
+    find "$s" -mindepth 1 -maxdepth 1 -exec mv {} "$w"/ \;
+    rmdir "$s"
+  ' < "$BACKUP_DIR/workspace.tar.gz" \
+    || fail "the database is restored, but the workspace is not. Fix the error above and run the restore again; restoring the database a second time is harmless. The application containers are stopped until then."
   ok "workspace restored"
 else
   warn "no workspace.tar.gz in backup — skipping workspace restore"
@@ -137,7 +305,7 @@ fi
 # as it is: it is never part of a backup.
 if [[ -f "$BACKUP_DIR/security-checks.tar.gz" ]]; then
   title "Restoring security check files"
-  docker-compose -f docker-compose.yml run --rm --no-deps -T --entrypoint sh backend -ec '
+  dc run --rm --no-deps -T --entrypoint sh backend -ec '
     cd "${SECURITY_CHECK_STORAGE_PATH:-/var/lib/trustedoss/security-checks}"
     find . -mindepth 1 -maxdepth 1 ! -name incoming ! -name lost+found -exec rm -rf {} +
     tar --no-overwrite-dir --no-same-owner -xzf -
@@ -153,7 +321,7 @@ fi
 # 4. Restart application
 # ---------------------------------------------------------------------------
 title "Restarting application"
-docker-compose -f docker-compose.yml up -d
+dc up -d
 ok "application restarted"
 
 # ---------------------------------------------------------------------------
@@ -164,18 +332,18 @@ if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
     | sed -E 's/.*"([^"]+)"$/\1/')
   # Wait for backend to be up before asking it.
   for _ in $(seq 1 30); do
-    if docker-compose -f docker-compose.yml exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+    if dc exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
       break
     fi
     sleep 2
   done
-  current=$(docker-compose -f docker-compose.yml exec -T backend alembic current 2>/dev/null \
+  current=$(dc exec -T backend alembic current 2>/dev/null \
     | tail -1 | awk '{print $1}' || echo "unknown")
   if [[ "$expected" == "$current" ]]; then
     ok "alembic head matches manifest ($current)"
   else
     warn "alembic head mismatch. expected=$expected current=$current"
-    warn "Run: docker-compose -f docker-compose.yml exec backend alembic upgrade head"
+    warn "Run: docker-compose ${COMPOSE_ARGS[*]} exec backend alembic upgrade head"
     # 0.31.0 drops the scan rows' SCA verdict columns (migration 0117) and
     # refuses a database whose verdicts were not moved on 0.30.1 first.
     if [[ "$expected" =~ ^[0-9]+$ ]] && (( 10#$expected < 117 )); then
@@ -199,7 +367,7 @@ fi
 # being accepted or a private registry that stops authenticating. This asks
 # the question here, while the person who did the restore is still watching.
 title "Checking encrypted columns against the configured keys"
-if unreadable=$(docker-compose -f docker-compose.yml exec -T backend \
+if unreadable=$(dc exec -T backend \
       env MODE=count python scripts/reencrypt_secrets.py 2>&1); then
   ok "every encrypted column opens with a configured key"
 else

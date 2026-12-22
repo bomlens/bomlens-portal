@@ -74,6 +74,8 @@ def test_upgrade_removes_containers_before_it_starts_them_and_keeps_volumes() ->
 
 def test_restore_removes_the_stopped_application_containers() -> None:
     code = _code("restore.sh")
-    removal = code.index("docker-compose.yml rm -f backend")
-    assert removal < code.index("docker-compose.yml up -d")
+    # dc is the script's docker-compose with the install's own compose files.
+    assert 'dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }' in code
+    removal = code.index("\ndc rm -f backend")
+    assert removal < code.index("\ndc up -d")
     assert "postgres" not in code[removal : code.index("\n", removal)]
