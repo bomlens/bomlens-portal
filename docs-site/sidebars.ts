@@ -78,6 +78,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/prioritisation",
         "admin-guide/findings-workflow-threat-model",
         "admin-guide/data-retention",
+        "admin-guide/posture-snapshots",
         "admin-guide/postgres-tuning",
         "admin-guide/private-ca",
         "admin-guide/private-registries",

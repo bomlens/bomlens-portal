@@ -642,6 +642,10 @@ x-backend-env: &backend-env
   # Pending: the pipeline and app webhook routes answer 404 while off.
   COMMIT_STATUS_PENDING_ENABLED: ${COMMIT_STATUS_PENDING_ENABLED:-false}
   COMMIT_STATUS_FORGERY_CHECK_ENABLED: ${COMMIT_STATUS_FORGERY_CHECK_ENABLED:-false}
+  # Daily posture snapshots (stage 5, unit 5-02). Off until 0.31.1; off means
+  # the snapshot beat writes nothing. Rows are kept 1,095 days (at least 400).
+  POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED:-false}
+  POSTURE_SNAPSHOT_RETENTION_DAYS: ${POSTURE_SNAPSHOT_RETENTION_DAYS:-1095}
   # Stored gate verdicts (stage 4, unit 4-10): days a head verdict pins its
   # evidence against retention and may be reposted.
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}

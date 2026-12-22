@@ -754,11 +754,16 @@ async def delete_team(
     # Unit 4-10: the archived projects' gate verdicts go on CASCADE with no
     # row of their own in the audit log; one row per project counts them.
     from services.gate_verdict_service import record_project_deletion
+    from services.posture_snapshot_service import mark_projects_deleted
 
-    for project in (
-        await session.execute(select(Project).where(Project.team_id == team_id))
-    ).scalars():
+    removed_projects = list(
+        (await session.execute(select(Project).where(Project.team_id == team_id))).scalars()
+    )
+    for project in removed_projects:
         await record_project_deletion(session, project)
+    # Unit 5-02: the posture rows of these projects stay (no foreign key) and
+    # say from now on that their project is gone.
+    await mark_projects_deleted(session, [p.id for p in removed_projects])
     await session.delete(team)
     await session.commit()
     for member_id in member_ids:

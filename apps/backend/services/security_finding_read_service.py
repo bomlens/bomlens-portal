@@ -492,13 +492,15 @@ class FindingFilters:
     priority_reasons: Sequence[str] = ()
 
 
-def _excepted_now() -> ColumnElement[bool]:
-    """The recorded exception applies today (UTC); see :func:`_in_force`."""
+def _excepted_now(today: date | None = None) -> ColumnElement[bool]:
+    """The recorded exception applies ``today`` (default the UTC date); see
+    :func:`_in_force`."""
+    day = today if today is not None else datetime.now(tz=UTC).date()
     return exists(
         select(literal(1))
         .where(
             FindingException.id == F.active_exception_id,
-            FindingException.expires_on >= datetime.now(tz=UTC).date(),
+            FindingException.expires_on >= day,
         )
         .correlate(F)
     )
@@ -723,7 +725,7 @@ def _held_in(project_id: uuid.UUID, reasons: Sequence[str] = ()) -> ColumnElemen
 
 def _conditions(
     project_id: uuid.UUID,
-    actor: CurrentUser,
+    actor: CurrentUser | None,
     filters: FindingFilters,
 ) -> list[ColumnElement[bool]]:
     where: list[ColumnElement[bool]] = [
@@ -754,6 +756,8 @@ def _conditions(
     if filters.sources:
         where.append(F.observed_by.overlap(cast(list(filters.sources), F.observed_by.type)))
     if filters.assignee == "me":
+        if actor is None:
+            raise ValueError("assignee=me needs a caller")
         where.append(F.assignee_user_id == actor.id)
     elif filters.assignee == "none":
         where.append(F.assignee_user_id.is_(None))
@@ -927,6 +931,65 @@ async def list_findings(
             for g in sources
         ],
     )
+
+
+#: ``{check_type: {severity: count}}``; a pair with no finding is left out.
+CountsByGate = dict[str, dict[str, int]]
+
+
+@dataclass(frozen=True)
+class PostureCounts:
+    """What the findings list of one project counts today, by gate and
+    severity (unit 5-02, :mod:`services.posture_snapshot_service`)."""
+
+    open: CountsByGate
+    overdue: CountsByGate
+    held: CountsByGate
+    excepted: CountsByGate
+
+
+async def posture_counts(
+    session: AsyncSession, project_id: uuid.UUID, *, today: date
+) -> PostureCounts:
+    """The findings the default list shows (no filter: the portal's own
+    unjudged rows and the secondary source folded away), counted four ways in
+    one statement, each by the predicate the list filter applies:
+
+    * open: the SLA open set of the row's gate
+      (:func:`services.security_finding_sla.open_condition`);
+    * overdue: ``sla=overdue``;
+    * held: ``held=true``;
+    * excepted: ``excepted=true``.
+
+    ``tests/integration/test_posture_snapshots.py`` holds each number equal
+    to what ``GET /v1/projects/{id}/findings`` answers.
+
+    ``today`` is the day the overdue and exception conditions compare
+    against: the caller's measurement day, not the clock when this runs.
+    """
+    where = _conditions(project_id, None, FindingFilters())
+    open_now = sla_service.open_condition(None)
+    overdue = sla_service.sla_filter("overdue", today, sla_service.DUE_SOON_DAYS_DEFAULT)
+    held = _held_in(project_id)
+    excepted = _excepted_now(today)
+    rows = await session.execute(
+        select(
+            F.check_type,
+            cast(F.severity, String),
+            func.count().filter(open_now),
+            func.count().filter(overdue),
+            func.count().filter(held),
+            func.count().filter(excepted),
+        )
+        .where(*where)
+        .group_by(F.check_type, F.severity)
+    )
+    out: tuple[CountsByGate, ...] = ({}, {}, {}, {})
+    for check_type, severity, *counts in rows.all():
+        for target, count in zip(out, counts, strict=True):
+            if count:
+                target.setdefault(str(check_type), {})[str(severity)] = int(count)
+    return PostureCounts(open=out[0], overdue=out[1], held=out[2], excepted=out[3])
 
 
 # ---------------------------------------------------------------------------
@@ -1294,7 +1357,9 @@ __all__ = [
     "LIST_LIMIT_DEFAULT",
     "LIST_LIMIT_MAX",
     "OCCURRENCE_LIMIT",
+    "CountsByGate",
     "FindingFilters",
+    "PostureCounts",
     "decode_cursor",
     "encode_cursor",
     "finding_detail",
@@ -1305,5 +1370,6 @@ __all__ = [
     "gate_occurrence_released",
     "gate_occurrence_releasing_ids",
     "list_findings",
+    "posture_counts",
     "run_finding_changes",
 ]
