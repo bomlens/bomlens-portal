@@ -121,7 +121,7 @@ closed episode is kept, counted from when its closing was recorded. The value
 must be at least 400 and at most 3650; a lower value or one that is not a
 whole number uses the default.
 
-The daily `trustedoss.finding_episode_retention` task (04:30 UTC) removes:
+The daily `trustedoss.finding_episode_retention` task (04:35 UTC) removes:
 
 - closed episodes recorded before the retention;
 - open episodes of a deleted project, once the deletion is older than the

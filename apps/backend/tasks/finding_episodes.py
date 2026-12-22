@@ -14,7 +14,7 @@ unit 5-01a, D5-7).
   (a reversal when its last close was a person's or a switch's). A run with
   nothing to do stops after two counts. Idempotent; an operator may also send
   it by hand. Does nothing while the switch is off.
-* ``trustedoss.finding_episode_retention`` (daily at 04:30 UTC): removes
+* ``trustedoss.finding_episode_retention`` (daily at 04:35 UTC): removes
   episodes past ``FINDING_HISTORY_RETENTION_DAYS``
   (:func:`services.finding_episodes.prune_episodes`). Runs whatever the
   switch says, so rows written while it was on still age out after it is

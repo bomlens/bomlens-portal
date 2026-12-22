@@ -45,7 +45,7 @@ def test_the_migration_freezes_the_model_vocabularies() -> None:
     assert m._OPEN_CAUSES == EPISODE_OPEN_CAUSES
     assert m._CLOSE_KINDS == EPISODE_CLOSE_KINDS
     assert m._RESOLUTION_CONTEXTS == RESOLUTION_CONTEXT_VALUES
-    assert (m.revision, m.down_revision) == ("0141", "0139")
+    assert (m.revision, m.down_revision) == ("0141", "0140")
 
 
 def _normalized(sql: str) -> str:
@@ -261,11 +261,11 @@ def test_the_guide_states_the_minimum_and_the_beat_times() -> None:
     seed = schedule["finding-episode-seed-hourly"]
     assert retention["task"] == "trustedoss.finding_episode_retention"
     assert seed["task"] == "trustedoss.finding_episode_seed"
-    assert (retention["schedule"].hour, retention["schedule"].minute) == ({4}, {30})  # type: ignore[attr-defined]
+    assert (retention["schedule"].hour, retention["schedule"].minute) == ({4}, {35})  # type: ignore[attr-defined]
     assert seed["schedule"].minute == {50}  # type: ignore[attr-defined]
     for page, words in (
-        (REPO / "docs-site/docs/admin-guide/finding-history.md", ("04:30 UTC", "minute 50", "400")),
-        (KO / "admin-guide/finding-history.md", ("04:30 UTC", "매시 50분", "400")),
+        (REPO / "docs-site/docs/admin-guide/finding-history.md", ("04:35 UTC", "minute 50", "400")),
+        (KO / "admin-guide/finding-history.md", ("04:35 UTC", "매시 50분", "400")),
     ):
         text = page.read_text()
         for word in words:

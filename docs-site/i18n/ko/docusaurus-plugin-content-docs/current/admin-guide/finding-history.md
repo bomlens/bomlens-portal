@@ -111,7 +111,7 @@ SCA와 컨테이너 결과의 `suppressed`는 조치 기한과 마찬가지로 �
 정하며, 닫힘을 기록한 시점부터 셉니다. 값은 400 이상 3650 이하여야 하고, 더 작거나
 정수가 아닌 값은 기본값을 씁니다.
 
-매일 04:30 UTC에 도는 `trustedoss.finding_episode_retention` 작업이 다음을 지웁니다.
+매일 04:35 UTC에 도는 `trustedoss.finding_episode_retention` 작업이 다음을 지웁니다.
 
 - 보관 기간보다 먼저 닫힘이 기록된 구간
 - 삭제된 프로젝트의 열린 구간 가운데 삭제한 지 보관 기간이 지난 것

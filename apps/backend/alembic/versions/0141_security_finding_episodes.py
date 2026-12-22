@@ -1,7 +1,7 @@
 """security_finding_episodes (stage 5)
 
 Revision ID: 0141
-Revises: 0139
+Revises: 0140
 Create Date: 2026-12-22
 
 Phase: DevSecOps stage 5, unit 5-01a (D5-5, D5-6, D5-7)
@@ -75,7 +75,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0141"
-down_revision: str | None = "0139"
+down_revision: str | None = "0140"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
