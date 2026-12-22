@@ -783,7 +783,7 @@ async def test_an_import_matches_the_succeeded_scan_when_the_latest_attempt_fail
 ) -> None:
     project = world.project()
     report = load(NPM)
-    world.scan(project, report, "source")
+    succeeded = world.scan(project, report, "source")
     world.cut_over(project, "sca")
     # The newer attempt is the project's latest_scan_id, failed, and its
     # leftover rows lack lodash: matched against it, the lodash statement
@@ -795,6 +795,36 @@ async def test_an_import_matches_the_succeeded_scan_when_the_latest_attempt_fail
 
     assert response.status_code == 200, response.text
     assert response.json() == NPM_SUMMARY
+    # The verdicts landed on the identity rows the succeeded scan links to.
+    rows = world.rows(succeeded)
+    findings = world.findings(project)
+    for key, path in NPM_MOVES.items():
+        assert findings[rows[key].security_finding_id].verdict_status == path[-1], key
+
+
+async def test_an_import_matches_the_main_line_scan_not_a_newer_branch_scan(
+    world: World, client: AsyncClient
+) -> None:
+    """``latest_succeeded_scan_id`` prefers the main line, as the VEX export
+    does: after a scan of main and then one of feature/x, the import matches
+    against main, not against the project's newest scan."""
+    project = world.project()
+    report = load(NPM)
+    main = world.scan(project, report, "source")
+    world.cut_over(project, "sca")
+    # Newest scan, succeeded, on another branch, without lodash.
+    feature = world.scan(project, _without(report, "lodash"), "source")
+    world.s.execute(sa.update(Scan).where(Scan.id == feature).values(ref="feature/x"))
+    world.s.commit()
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == NPM_SUMMARY
+    rows = world.rows(main)
+    findings = world.findings(project)
+    for key, path in NPM_MOVES.items():
+        assert findings[rows[key].security_finding_id].verdict_status == path[-1], key
 
 
 # ---------------------------------------------------------------------------
