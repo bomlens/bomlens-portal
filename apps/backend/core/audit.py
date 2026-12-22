@@ -246,6 +246,11 @@ _EMAIL_ADDRESS = re.compile(
 # judgment audit rows record what happened; a Team Admin retiring a unit is
 # audited explicitly by that endpoint. Holds, exceptions and judgment states
 # are few and each change is a decision, so they stay audited automatically.
+#
+# ``posture_daily_snapshots`` (0141) holds derived values a beat writes, one
+# row per project and day: what the dashboard showed, not anything somebody
+# did. The group delete that marks its rows is audited on ``groups``, and the
+# retention prune logs its count.
 _NON_AUDITED_TABLES = frozenset(
     {
         "audit_logs",
@@ -258,6 +263,7 @@ _NON_AUDITED_TABLES = frozenset(
         "security_findings",
         "security_check_units",
         "security_finding_targets",
+        "posture_daily_snapshots",
     }
 )
 

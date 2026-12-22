@@ -153,6 +153,7 @@ def test_audit_exclusions_are_pinned() -> None:
         "security_findings",
         "security_check_units",
         "security_finding_targets",
+        "posture_daily_snapshots",
     }
 
 

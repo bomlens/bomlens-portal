@@ -72,6 +72,9 @@ data:
   # Pending statuses and the forgery check (stage 4). Off by default.
   COMMIT_STATUS_PENDING_ENABLED: {{ .Values.env.commitStatusPending | quote }}
   COMMIT_STATUS_FORGERY_CHECK_ENABLED: {{ .Values.env.commitStatusForgeryCheck | quote }}
+  # Daily posture snapshots (stage 5). Off by default: nothing is written.
+  POSTURE_SNAPSHOTS_ENABLED: {{ .Values.env.postureSnapshots | quote }}
+  POSTURE_SNAPSHOT_RETENTION_DAYS: {{ .Values.env.postureSnapshotRetentionDays | quote }}
 
   # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX. Read by the
   # backend and the workers. Off by default.

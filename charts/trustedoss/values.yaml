@@ -145,6 +145,12 @@ env:
   # COMMIT_STATUS_FORGERY_CHECK_ENABLED: repost our status over one another
   # account wrote under the gate's name, audited and told to group admins.
   commitStatusForgeryCheck: false
+  # POSTURE_SNAPSHOTS_ENABLED: the daily posture snapshot of every live
+  # project (stage 5). Off by default; off means nothing is written.
+  postureSnapshots: false
+  # POSTURE_SNAPSHOT_RETENTION_DAYS: days a posture snapshot is kept (at
+  # least 400, at most 3650).
+  postureSnapshotRetentionDays: 1095
 
   # BOMLENS_FORMAT_COMPAT_ENABLED: read the SBOM shape of BomLens 1.15.13+ in
   # uploaded SBOMs and imported VEX documents. Off by default.

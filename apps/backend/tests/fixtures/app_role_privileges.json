@@ -444,6 +444,12 @@
       "INSERT",
       "SELECT",
       "UPDATE"
+    ],
+    "posture_daily_snapshots": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
     ]
   }
 }

@@ -111,6 +111,9 @@ from .obligation_fulfilment import (  # noqa: E402,F401  (imported for metadata 
 from .organization_component_verdict import (  # noqa: E402,F401  (imported for metadata side effects)
     OrganizationComponentVerdict,
 )
+from .posture_snapshot import (  # noqa: E402,F401  (imported for metadata side effects)
+    PostureDailySnapshot,
+)
 from .registry_credential import (  # noqa: E402,F401  (imported for metadata side effects)
     RegistryCredential,
 )
@@ -217,6 +220,7 @@ __all__ = [
     "GateVerdict",
     "GateVerdictStatusName",
     "MaliciousSyncState",
+    "PostureDailySnapshot",
     "GitHubAppCredential",
     "GitHubAppInstallation",
     "EpssSyncState",
