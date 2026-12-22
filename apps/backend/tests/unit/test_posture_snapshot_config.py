@@ -7,7 +7,7 @@
 * ``POSTURE_SNAPSHOT_RETENTION_DAYS``: 1,095 by default, never fewer than 400
   days; a value below the minimum falls back to the default.
 * The two tasks are registered and scheduled as the module says.
-* The state vocabulary and the CHECKs of migration 0141 equal the model's
+* The state vocabulary and the CHECKs of migration 0140 equal the model's
   (rule 2).
 """
 
@@ -30,12 +30,12 @@ from models.posture_snapshot import POSTURE_SNAPSHOT_STATE_VALUES, PostureDailyS
 from tasks.celery_app import _TASK_INCLUDES, _build_beat_schedule
 
 MIGRATION = (
-    Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0141_posture_daily_snapshots.py"
+    Path(__file__).resolve().parents[2] / "alembic" / "versions" / "0140_posture_daily_snapshots.py"
 )
 
 
 def _migration() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("posture_daily_snapshots_0141", MIGRATION)
+    spec = importlib.util.spec_from_file_location("posture_daily_snapshots_0140", MIGRATION)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -133,4 +133,4 @@ def test_the_migration_s_vocabulary_is_the_model_s() -> None:
     assert set(module.CHECKS) == set(model_checks)
     for name, condition in module.CHECKS.items():
         assert " ".join(condition.split()) == " ".join(model_checks[name].split()), name
-    assert module.down_revision == "0139" and module.revision == "0141"
+    assert module.down_revision == "0139" and module.revision == "0140"

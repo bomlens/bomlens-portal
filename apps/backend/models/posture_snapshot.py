@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """Daily posture snapshots: one row per project per UTC day (stage 5, unit
-5-02, migration 0141).
+5-02, migration 0140).
 
 A row records what the DevSecOps dashboard and the findings list said about
 a project on that day: the maturity level, the state of each gate, and the
@@ -54,7 +54,7 @@ from .security_check_vocab import sql_in_list
 
 POSTURE_SNAPSHOT_STATE_MEASURED: Final = "measured"
 POSTURE_SNAPSHOT_STATE_FAILED: Final = "failed"
-#: ``posture_daily_snapshots.state``. Frozen in migration 0141.
+#: ``posture_daily_snapshots.state``. Frozen in migration 0140.
 POSTURE_SNAPSHOT_STATE_VALUES: tuple[str, ...] = (
     POSTURE_SNAPSHOT_STATE_MEASURED,
     POSTURE_SNAPSHOT_STATE_FAILED,

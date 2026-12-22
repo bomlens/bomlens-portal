@@ -1,6 +1,6 @@
 """posture_daily_snapshots (stage 5)
 
-Revision ID: 0141
+Revision ID: 0140
 Revises: 0139
 Create Date: 2026-12-22
 
@@ -52,8 +52,7 @@ Notes:
   - Audit: listed in ``core.audit._NON_AUDITED_TABLES``. The rows are
     derived values written by a beat, ten thousand a day on a large
     installation; the delete that marks them is audited on ``groups``.
-  - Revises 0139: unit 5-01a takes 0140 in parallel and whichever merges
-    second is chained after the other.
+  - Revises 0139.
 """
 
 from collections.abc import Sequence
@@ -63,7 +62,7 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0141"
+revision: str = "0140"
 down_revision: str | None = "0139"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
