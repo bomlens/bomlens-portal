@@ -156,6 +156,55 @@ SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
     for gate in CHECK_TYPE_VALUES
 }
 
+# Finding episodes (stage 5, unit 5-01a, migration 0141). An episode is one
+# stretch of time a finding was open (:data:`SLA_OPEN_STATUSES_BY_GATE`).
+
+#: Why an episode opened (``security_finding_episodes.open_cause``): a
+#: baseline run saw the finding for the first time, the finding came back
+#: after a resolution, a person's close was taken back (by the person or by a
+#: scan still showing the finding), a baseline source switch's close was taken
+#: back, or the record started with the finding already open.
+EPISODE_OPEN_CAUSES: tuple[str, ...] = (
+    "first_detected",
+    "recurred",
+    "reversed_by_person",
+    "reversed_by_config",
+    "seeded",
+)
+EPISODE_FIRST_DETECTED: Final = "first_detected"
+EPISODE_RECURRED: Final = "recurred"
+EPISODE_REVERSED_BY_PERSON: Final = "reversed_by_person"
+EPISODE_REVERSED_BY_CONFIG: Final = "reversed_by_config"
+EPISODE_SEEDED: Final = "seeded"
+
+#: How an episode closed (``security_finding_episodes.close_kind``): the
+#: scans no longer show it, a person chose ``fixed``, a person closed it with
+#: another status (``not_affected``, ``false_positive``, ``suppressed`` outside
+#: the package gates), a baseline source switch closed it, or the record found
+#: it no longer open after a time it was off (the close itself was not seen).
+EPISODE_CLOSE_KINDS: tuple[str, ...] = (
+    "fixed_by_scan",
+    "fixed_by_person",
+    "closed_by_person",
+    "closed_by_config",
+    "closed_unrecorded",
+)
+EPISODE_FIXED_BY_SCAN: Final = "fixed_by_scan"
+EPISODE_FIXED_BY_PERSON: Final = "fixed_by_person"
+EPISODE_CLOSED_BY_PERSON: Final = "closed_by_person"
+EPISODE_CLOSED_BY_CONFIG: Final = "closed_by_config"
+EPISODE_CLOSED_UNRECORDED: Final = "closed_unrecorded"
+
+#: The closes time to remediate counts (D5-5); every other close is left out.
+EPISODE_MTTR_CLOSE_KINDS: tuple[str, ...] = ("fixed_by_scan", "fixed_by_person")
+#: Closes a later opening takes back (a reversal): the next episode carries
+#: the start on and this one is marked ``reversed_at``.
+EPISODE_REVERSIBLE_CLOSE_KINDS: tuple[str, ...] = (
+    "fixed_by_person",
+    "closed_by_person",
+    "closed_by_config",
+)
+
 #: How a reader of a package finding's verdict reads it (stage 2b, plan 4.0,
 #: D2b-18), the required argument of :mod:`services.sca_verdict`:
 #:

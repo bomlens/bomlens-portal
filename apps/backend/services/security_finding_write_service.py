@@ -79,6 +79,7 @@ from models.security_finding_vocab import PACKAGE_CHECK_TYPES
 from schemas.security_finding_read import SecurityFindingDetail
 from services import security_finding_read_service as reads
 from services.assignee import is_assignable_to_team
+from services.finding_episodes import SOURCE_PERSON, EpisodeEvent, record_episodes
 from services.gate_policy_service import statuses_requiring_approval
 from services.sca_verdict import (
     VerdictChange,
@@ -117,6 +118,7 @@ from services.security_check_project_errors import (
     InvalidRef,
     SecurityFindingsDisabled,
 )
+from services.security_finding_sla import is_open
 from services.security_finding_transition import (
     MIN_JUSTIFICATION_LEN,
     SECRET_CHECK_TYPE,
@@ -558,6 +560,20 @@ async def write_transitions(
             f"security finding status changed under the lock ({written} of {expected} written)"
         )
     await _insert_audit(session, audit)
+    # Stage 5-01a: the episode record, in this transaction. ``rows`` hold the
+    # state read under the lock (the update above does not refresh them).
+    await session.run_sync(
+        record_episodes,
+        [
+            EpisodeEvent(
+                finding_id=row.id,
+                was_open=is_open(row.check_type, row.status, row.resolved_at),
+                source=SOURCE_PERSON,
+                at=now,
+            )
+            for row in rows
+        ],
+    )
     # Stage 3-06: the stage 2a gates' moved rows get their stored priority
     # now if they had none. A package gate's rows were recomputed in the
     # verdict accessor (write_held_verdicts above) and are skipped here; the

@@ -100,8 +100,16 @@ class _TokenVisitor(_WriteVisitor):
     """The status write scan with :data:`PERSON_OWNED_COLUMNS`, which also
     records, per function, whether it calls the bump."""
 
-    def __init__(self, module: str) -> None:
-        super().__init__(module, PERSON_OWNED_COLUMNS)
+    def __init__(
+        self,
+        module: str,
+        columns: frozenset[str] = PERSON_OWNED_COLUMNS,
+        required: frozenset[str] = frozenset({BUMP}),
+    ) -> None:
+        super().__init__(module, columns)
+        #: The names a writing function must call (another guard reuses the
+        #: visitor with its own: ``test_finding_episode_write_sites.py``).
+        self.required = required
         self.gaps: list[Gap] = []
         self._names: list[str] = ["<module>"]
         self._bumps: list[list[bool]] = []
@@ -247,7 +255,7 @@ class _TokenVisitor(_WriteVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-        if name == BUMP:
+        if name in self.required:
             self._bumps[-1][0] = True
         if name == "values" and isinstance(func, ast.Attribute) and self._writes_chain(func.value):
             # ``.values(**name)``, ``.values(**call())``, ``.values(name)``

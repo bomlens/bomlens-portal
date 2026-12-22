@@ -203,6 +203,8 @@ connections before alembic runs.
 | `env.postureSnapshots` | `false` | `POSTURE_SNAPSHOTS_ENABLED`: the daily posture snapshot of every live project (maturity, gate states, open, overdue, held and excepted findings). While `false` nothing is written. |
 | `env.postureSnapshotRetentionDays` | `1095` | `POSTURE_SNAPSHOT_RETENTION_DAYS`: days a posture snapshot is kept, at least 400. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
+| `env.findingHistory` | `false` | `FINDING_HISTORY_ENABLED`: the finding episode record, one row per opening and closing of a security check finding. While `false` no finding change is recorded (a group delete and the retention still act on rows already written). Turning it on later starts the record from the findings open at that time (see the finding history admin guide). |
+| `env.findingHistoryRetentionDays` | `1095` | `FINDING_HISTORY_RETENTION_DAYS`: how long a closed episode is kept, in days. At least 400; a lower value uses the default. |
 | `env.bomlensFormatCompat` | `false` | `BOMLENS_FORMAT_COMPAT_ENABLED`: read the SBOM shape of BomLens 1.15.13+ in uploaded SBOMs and imported VEX documents. |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |

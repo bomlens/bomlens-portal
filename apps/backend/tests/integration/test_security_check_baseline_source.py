@@ -1612,3 +1612,60 @@ async def test_the_table_refuses_what_the_service_never_writes(
             session.execute(insert(ProjectSecurityCheckSetting).values(**row))
         session.rollback()
     assert f'"ck_project_security_check_settings_{constraint}"' in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# The finding episode record across a switch (stage 5-01a, review decision B)
+# ---------------------------------------------------------------------------
+
+
+def _episodes_of(finding_id: uuid.UUID) -> list[Any]:
+    from models.security_finding_episode import SecurityFindingEpisode as E
+
+    with sync_session_scope() as session:
+        rows = list(
+            session.execute(
+                select(E).where(E.finding_id == finding_id).order_by(E.episode_no)
+            ).scalars()
+        )
+        session.expunge_all()
+    return rows
+
+
+async def test_a_switch_close_is_its_own_kind_and_its_reopening_carries_the_start(
+    client: AsyncClient,
+    world: World,
+    db_factory: async_sessionmaker[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A close a baseline source switch makes is ``closed_by_config``, which
+    time to remediate leaves out; the switch reopening it is a reversal that
+    carries the start on. The findings table is not changed for it."""
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    monkeypatch.setenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "100/minute")
+    project, admin = world.project, world.people["group_admin"]
+    third = "CVE-2024-21272-mysql-connector-python"
+    await portal_scanned(db_factory, project)
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=0)
+    assert (await put(client, admin, project.id, "sarif_upload")).status_code == 200
+    mysql = by_rule(project.id)[third]
+    [one] = _episodes_of(mysql.id)
+    assert (one.open_cause, one.measured_from) == ("first_detected", mysql.sla_started_at)
+
+    # Away, the finding goes while secondary, back: the switch closes it.
+    assert (await put(client, admin, project.id, "self_scan", reason="away")).status_code == 200
+    await asyncio.to_thread(upload, project.id, without(third), gate="sca", hours=1)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="b")).status_code == 200
+    assert by_rule(project.id)[third].status == "fixed"
+    [one] = _episodes_of(mysql.id)
+    assert (one.close_kind, one.reversed_at) == ("closed_by_config", None)
+
+    # Away, it comes back while secondary, back: the switch reopens it.
+    assert (await put(client, admin, project.id, "self_scan", reason="again")).status_code == 200
+    await asyncio.to_thread(upload, project.id, read(fx.GRYPE_CVE), gate="sca", hours=2)
+    assert (await put(client, admin, project.id, "sarif_upload", reason="c")).status_code == 200
+    assert by_rule(project.id)[third].status == "new"
+    one, two = _episodes_of(mysql.id)
+    assert one.reversed_at is not None and one.reversed_at == two.opened_at
+    assert (two.open_cause, two.recorded_at) == ("reversed_by_config", None)
+    assert two.measured_from == one.measured_from

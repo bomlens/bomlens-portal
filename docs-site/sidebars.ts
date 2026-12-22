@@ -76,6 +76,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/scan-retention",
         "admin-guide/security-check-uploads",
         "admin-guide/prioritisation",
+        "admin-guide/finding-history",
         "admin-guide/findings-workflow-threat-model",
         "admin-guide/data-retention",
         "admin-guide/posture-snapshots",

@@ -354,6 +354,12 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_finding_episodes": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "security_finding_holds": [
       "INSERT",
       "SELECT",

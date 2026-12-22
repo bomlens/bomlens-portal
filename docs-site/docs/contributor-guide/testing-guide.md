@@ -712,6 +712,39 @@ that calls the view keeps its row in `SITE_READ_MODES`, which the test holds
 to the module's view calls. The guarded column set must equal migration
 0117's `DROPPED_COLUMNS`.
 
+### One function writes the finding history {#finding-episode-write-sites}
+
+Every write of `security_findings.status` or `resolved_at` reports the change
+to `services/finding_episodes.record_episodes`, in the same transaction and in
+the same function as the write. The three writers today are the scan
+judgment (`write_finding_transitions` in `services/security_finding_ingest.py`,
+which the upload and portal judgments share), a person's change in
+`services/security_finding_write_service.py` and the package verdict write in
+`services/sca_verdict.py`. A caller passes, per finding, whether it was open
+before the write (the open set of `services/security_finding_sla.is_open`),
+whether a scan or a person moved it, and the time; `record_episodes` reads the
+finding after the write and decides itself whether an episode opens, closes,
+is reversed or nothing happens. It returns before any statement while
+`FINDING_HISTORY_ENABLED` is off.
+
+`tests/unit/test_finding_episode_write_sites.py` holds this with `ast`: a
+function that writes either column (the same write scan as
+[the verdict list](#judgment-read-sites)) must call `record_episodes`, directly
+or through `run_sync`, in its own body, where every write reaches it: in the
+block of the write or a block around it. A call only in another branch
+(`if`/`else`, `try`/`except`) or only in a nested function or lambda does not
+count. The test cannot see which findings the call reports: a call given a
+filtered event list, for example a comprehension with an `if` that drops some
+of the rows written, passes, and so does a `return` between the write and the
+call. The integration tests in `tests/integration/test_finding_episodes*.py`
+hold each writer to the rows it writes. The
+exemptions are listed in the test with a reason each (a statement builder
+whose only caller records, a write that cannot change the open state), and an
+exemption with no write left fails as stale. When the test fails on your
+change, call `record_episodes` in the writing function with the state you read
+before the write; do not add an exemption for a write that can open or close a
+finding.
+
 ### Two regression nets, on purpose
 
 `tests/verify-specs/` vendors the verification team's deterministic spec
