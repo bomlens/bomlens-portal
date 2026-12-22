@@ -148,7 +148,7 @@
       "tc": "TC-VULN-04-009-setup",
       "channel": "shell",
       "_expect": "거부 후 상태 무변경 가드: suppressed 유지",
-      "sql": "SELECT status FROM vulnerability_findings WHERE id='${F_SUP}';",
+      "sql": "SELECT sf.status FROM vulnerability_findings vf JOIN security_findings sf ON sf.id=vf.security_finding_id WHERE vf.id='${F_SUP}';",
       "expect": {
         "rowEquals": "suppressed"
       }
@@ -202,7 +202,7 @@
       "tc": "TC-VULN-04-012-setup",
       "channel": "shell",
       "_expect": "거부 후 상태 무변경 가드: analyzing 유지(04-010·04-012 공통)",
-      "sql": "SELECT status FROM vulnerability_findings WHERE id='${F_ANA}';",
+      "sql": "SELECT sf.status FROM vulnerability_findings vf JOIN security_findings sf ON sf.id=vf.security_finding_id WHERE vf.id='${F_ANA}';",
       "expect": {
         "rowEquals": "analyzing"
       }
