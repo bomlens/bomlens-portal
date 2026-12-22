@@ -32,17 +32,38 @@ row the caller just wrote. So the record follows what the finding layer
 holds, not what a caller meant to write:
 
 * open before, not open now: the open episode closes. A scan's close is
-  ``fixed_by_scan``; a person's ``fixed`` is ``fixed_by_person``; any other
-  person's close is ``closed_by_person``. ``resolved_at`` is the finding's
-  (a released hold keeps its run's time), or the event time when the finding
-  has none (a person's close); ``recorded_at`` is now.
-* not open before, open now: an episode opens. A scan gives the cause
-  (``first_detected`` or ``recurred``). A person reopening a finding is a
-  reversal: the last episode gets ``reversed_at`` and the new one carries its
-  ``measured_from`` on, so a false resolution cannot shorten the time to
-  remediate.
+  ``fixed_by_scan``, or ``closed_by_config`` when a baseline source switch
+  made it (``by_config``); a person's ``fixed`` is ``fixed_by_person``; any
+  other person's close is ``closed_by_person``. ``resolved_at`` is the
+  finding's (a released hold keeps its run's time), or the event time when
+  the finding has none (a person's close); ``recorded_at`` is now.
+* not open before, open now: an episode opens. A reversal takes back the
+  newest close when that close is a person's or a switch's
+  (:data:`~models.security_finding_vocab.EPISODE_REVERSIBLE_CLOSE_KINDS`)
+  and not taken back yet, whoever reopens it: a person, or a scan that still
+  shows a finding a person called ``fixed`` (D, review of 5-01a). The closed
+  episode gets ``reversed_at`` and the new one carries its ``measured_from``
+  on, so a false resolution cannot shorten the time to remediate; the cause
+  is ``reversed_by_config`` after a switch's close, else
+  ``reversed_by_person``. Any other opening is the scan's cause
+  (``first_detected`` or ``recurred``), and a person reopening a scan's
+  ``fixed`` carries the start on as well.
 * anything else (open to open, closed to closed, a person-closed finding a
   scan stops or starts showing again): nothing.
+
+An opening never starts before the previous episode's ``resolved_at``: a run
+received before a person's ``fixed`` and judged after it opens at that
+``fixed``, not at its receipt. The previous episode is read here, after the
+caller's write took the finding's row lock, so a concurrent close has
+committed or waits.
+
+An episode the record finds open for a finding that is not open (the record
+was off when it closed, or the finding is gone) is closed as
+``closed_unrecorded`` before anything else happens to that finding: inline
+when the finding opens again, and by the hourly seeding for the rest. Time to
+remediate leaves such a close out, as it does ``closed_by_person`` and
+``closed_by_config`` (D5-5,
+:data:`~models.security_finding_vocab.EPISODE_MTTR_CLOSE_KINDS`).
 
 Where the time is measured from (plan section 4): a package finding from its
 ``sla_started_at`` only, and without one no episode opens (a row a pull
@@ -53,8 +74,9 @@ recurrence. Paused SLA days are counted within the episode only.
 While ``FINDING_HISTORY_ENABLED`` is off :func:`record_episodes` returns
 before any statement, and :func:`seed_open_findings` does nothing. The
 group delete's :func:`mark_projects_deleted` and the retention prune run
-whatever the switch says: they only change rows that exist, and with the
-record never turned on there are none.
+whatever the switch says, so rows recorded while it was on stay correct
+after it is turned off (the decision 5-02 took for its snapshots); with the
+record never turned on there are no rows and they change nothing.
 """
 
 from __future__ import annotations
@@ -63,7 +85,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import structlog
 from sqlalchemy import Integer, String, Table, and_, cast, column, delete, func, or_, select
@@ -77,12 +99,16 @@ from core.config import finding_history_enabled, finding_history_retention_days
 from models import Project, SecurityFinding
 from models.security_finding_episode import SecurityFindingEpisode
 from models.security_finding_vocab import (
+    EPISODE_CLOSED_BY_CONFIG,
     EPISODE_CLOSED_BY_PERSON,
+    EPISODE_CLOSED_UNRECORDED,
     EPISODE_FIRST_DETECTED,
     EPISODE_FIXED_BY_PERSON,
     EPISODE_FIXED_BY_SCAN,
     EPISODE_RECURRED,
+    EPISODE_REVERSED_BY_CONFIG,
     EPISODE_REVERSED_BY_PERSON,
+    EPISODE_REVERSIBLE_CLOSE_KINDS,
     EPISODE_SEEDED,
     PACKAGE_CHECK_TYPES,
     RESOLVED_STATUS,
@@ -122,12 +148,17 @@ class EpisodeEvent:
     cause: str | None = None
     #: A rematch of a scan already judged opened it.
     opened_by_rematch: bool = False
+    #: A baseline source switch made the change, not what a scan observed:
+    #: its close is ``closed_by_config`` (left out of time to remediate).
+    by_config: bool = False
 
     def __post_init__(self) -> None:
         if self.source == SOURCE_SCAN and self.cause not in (None, *SCAN_OPEN_CAUSES):
             raise ValueError(f"a scan cannot open an episode as {self.cause!r}")
         if self.source == SOURCE_PERSON and self.cause is not None:
             raise ValueError("a person's opening is a reversal; it takes no cause")
+        if self.source == SOURCE_PERSON and self.by_config:
+            raise ValueError("only a scan's judgment follows a baseline source switch")
 
 
 @dataclass
@@ -135,11 +166,14 @@ class EpisodeResult:
     opened: int = 0
     closed: int = 0
     reversed: int = 0
+    #: Open episodes of findings that were not open, closed ``closed_unrecorded``.
+    unrecorded: int = 0
 
     def __iadd__(self, other: EpisodeResult) -> EpisodeResult:
         self.opened += other.opened
         self.closed += other.closed
         self.reversed += other.reversed
+        self.unrecorded += other.unrecorded
         return self
 
 
@@ -221,16 +255,33 @@ def _load_after(session: Session, finding_ids: Sequence[uuid.UUID]) -> dict[uuid
     return found
 
 
-def _latest(session: Session, finding_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Any]:
+class _Previous(NamedTuple):
+    """A finding's newest episode."""
+
+    finding_id: uuid.UUID
+    id: uuid.UUID
+    episode_no: int
+    opened_at: datetime
+    recorded_at: datetime | None
+    resolved_at: datetime | None
+    close_kind: str | None
+    reversed_at: datetime | None
+    measured_from: datetime | None
+
+
+def _latest(session: Session, finding_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, _Previous]:
     """The newest episode of each finding."""
-    found: dict[uuid.UUID, Any] = {}
+    found: dict[uuid.UUID, _Previous] = {}
     for batch in _chunks(sorted(set(finding_ids))):
         rows = session.execute(
             select(
                 E.finding_id,
                 E.id,
                 E.episode_no,
+                E.opened_at,
                 E.recorded_at,
+                E.resolved_at,
+                E.close_kind,
                 E.reversed_at,
                 E.measured_from,
             )
@@ -239,13 +290,13 @@ def _latest(session: Session, finding_ids: Sequence[uuid.UUID]) -> dict[uuid.UUI
             .distinct(E.finding_id)
         ).all()
         for row in rows:
-            found[row.finding_id] = row
+            found[row.finding_id] = _Previous(*row)
     return found
 
 
 def _close_kind(event: EpisodeEvent, after: _After) -> str:
     if event.source == SOURCE_SCAN:
-        return EPISODE_FIXED_BY_SCAN
+        return EPISODE_CLOSED_BY_CONFIG if event.by_config else EPISODE_FIXED_BY_SCAN
     return EPISODE_FIXED_BY_PERSON if after.status == RESOLVED_STATUS else EPISODE_CLOSED_BY_PERSON
 
 
@@ -300,33 +351,100 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
     return closed
 
 
-def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> tuple[int, int]:
-    """Open an episode for each finding; returns (opened, reversed)."""
+def _reversible(previous: _Previous | None) -> bool:
+    """The newest episode is a close a reopening takes back (module
+    docstring)."""
+    return (
+        previous is not None
+        and previous.recorded_at is not None
+        and previous.reversed_at is None
+        and previous.close_kind in EPISODE_REVERSIBLE_CLOSE_KINDS
+    )
+
+
+def _close_unrecorded(
+    session: Session, stale: Sequence[tuple[uuid.UUID, datetime, str | None]]
+) -> int:
+    """Close open episodes of findings that are not open, as
+    ``closed_unrecorded`` at the given time (id, time, severity). Only an
+    episode still open is changed."""
+    table: Table = E.__table__  # type: ignore[assignment]
+    c = table.c
+    closed = 0
+    for batch in _chunks(list(stale)):
+        data = sql_values(
+            column("id", PG_UUID(as_uuid=True)),
+            column("at", c.resolved_at.type),
+            column("severity", String(16)),
+            name="unrecorded",
+        ).data(list(batch))
+        v = data.c
+        closed += len(
+            session.execute(
+                sql_update(table)
+                .where(c.id == v.id, c.recorded_at.is_(None))
+                .values(
+                    resolved_at=func.greatest(cast(v.at, c.resolved_at.type), c.opened_at),
+                    recorded_at=func.now(),
+                    close_kind=EPISODE_CLOSED_UNRECORDED,
+                    severity_at_close=cast(v.severity, c.severity_at_close.type),
+                    paused_days=0,
+                )
+                .returning(c.id)
+            ).all()
+        )
+    return closed
+
+
+def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> tuple[int, int, int]:
+    """Open an episode for each finding; returns (opened, reversed,
+    unrecorded)."""
     latest = _latest(session, [after.id for _, after in opening])
     inserts: list[dict[str, Any]] = []
     reversals: list[tuple[uuid.UUID, datetime]] = []
+    stale: list[tuple[uuid.UUID, datetime, str | None]] = []
     for event, after in opening:
         start = measure_start(after)
         package = after.check_type in PACKAGE_CHECK_TYPES
         if package and after.sla_started_at is None:
             continue
         previous = latest.get(after.id)
+        opened_at = event.at
         if previous is not None and previous.recorded_at is None:
-            continue  # already open: the record and the caller disagree
-        if event.source == SOURCE_PERSON:
+            # The record says open, the finding was not: its close happened
+            # while the record was off. Close it unrecorded, then open anew.
+            opened_at = max(opened_at, previous.opened_at)
+            stale.append((previous.id, opened_at, after.severity))
+            previous = previous._replace(
+                recorded_at=opened_at,
+                resolved_at=opened_at,
+                close_kind=EPISODE_CLOSED_UNRECORDED,
+            )
+        if previous is not None and previous.resolved_at is not None:
+            # Never before the close it follows (a run received before a
+            # person's fixed and judged after it).
+            opened_at = max(opened_at, previous.resolved_at)
+        if previous is not None and _reversible(previous):
+            reversals.append((previous.id, opened_at))
+            measured_from = previous.measured_from
+            cause = (
+                EPISODE_REVERSED_BY_CONFIG
+                if previous.close_kind == EPISODE_CLOSED_BY_CONFIG and event.source == SOURCE_SCAN
+                else EPISODE_REVERSED_BY_PERSON
+            )
+        elif event.source == SOURCE_PERSON:
             cause = EPISODE_REVERSED_BY_PERSON
-            if previous is not None and previous.reversed_at is None:
-                reversals.append((previous.id, event.at))
-                measured_from = previous.measured_from
-            elif previous is None:
+            if previous is None:
                 # Its earlier episodes are older than the record: the start
                 # is known only if it never came back before.
                 measured_from = start if after.reopened_count == 0 else None
+            elif previous.close_kind == EPISODE_CLOSED_UNRECORDED:
+                measured_from = None
             else:
                 measured_from = previous.measured_from
         else:
             cause = event.cause or (EPISODE_RECURRED if previous else EPISODE_FIRST_DETECTED)
-            measured_from = (start or event.at) if cause == EPISODE_FIRST_DETECTED else event.at
+            measured_from = (start or opened_at) if cause == EPISODE_FIRST_DETECTED else opened_at
         inserts.append(
             {
                 "finding_id": after.id,
@@ -334,15 +452,22 @@ def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> t
                 "group_id": after.group_id,
                 "check_type": after.check_type,
                 "episode_no": (previous.episode_no + 1) if previous is not None else 1,
-                "opened_at": event.at,
+                "opened_at": opened_at,
                 "open_cause": cause,
                 "opened_by_rematch": event.opened_by_rematch,
                 "measured_from": measured_from,
-                "paused_days_at_open": paused_days_through(after, _utc_day(event.at)),
+                "paused_days_at_open": paused_days_through(after, _utc_day(opened_at)),
             }
         )
+    unrecorded = _close_unrecorded(session, stale) if stale else 0
+    reversed_count = _reverse(session, reversals)
+    opened = _insert(session, inserts)
+    return opened, reversed_count, unrecorded
+
+
+def _reverse(session: Session, reversals: Sequence[tuple[uuid.UUID, datetime]]) -> int:
     reversed_count = 0
-    for batch in _chunks(reversals):
+    for batch in _chunks(list(reversals)):
         data = sql_values(
             column("id", PG_UUID(as_uuid=True)),
             column("at", E.__table__.c.reversed_at.type),
@@ -357,14 +482,18 @@ def _open(session: Session, opening: Sequence[tuple[EpisodeEvent, _After]]) -> t
                 .execution_options(synchronize_session=False)
             ).all()
         )
+    return reversed_count
+
+
+def _insert(session: Session, rows: Sequence[dict[str, Any]]) -> int:
     opened = 0
-    for chunk in _chunks(inserts):
+    for chunk in _chunks(list(rows)):
         opened += len(
             session.execute(
                 pg_insert(E).values(list(chunk)).on_conflict_do_nothing().returning(E.id)
             ).all()
         )
-    return opened, reversed_count
+    return opened
 
 
 def record_episodes(session: Session, events: Sequence[EpisodeEvent]) -> EpisodeResult:
@@ -395,7 +524,7 @@ def record_episodes(session: Session, events: Sequence[EpisodeEvent]) -> Episode
     if closing:
         result.closed = _close(session, closing)
     if opening:
-        result.opened, result.reversed = _open(session, opening)
+        result.opened, result.reversed, result.unrecorded = _open(session, opening)
     return result
 
 
@@ -407,52 +536,160 @@ def record_episodes(session: Session, events: Sequence[EpisodeEvent]) -> Episode
 @dataclass
 class SeedSummary:
     seeded: int = 0
+    reversed: int = 0
+    unrecorded: int = 0
     skipped_locked: int = 0
     batches: int = 0
+    nothing_to_do: bool = False
 
-    def as_dict(self) -> dict[str, int]:
+    def as_dict(self) -> dict[str, int | bool]:
         return {
             "seeded": self.seeded,
+            "reversed": self.reversed,
+            "unrecorded": self.unrecorded,
             "skipped_locked": self.skipped_locked,
             "batches": self.batches,
+            "nothing_to_do": self.nothing_to_do,
         }
+
+
+def _finding_open() -> Any:
+    """The finding of the correlated episode exists and is open."""
+    return select(F.id).where(F.id == E.finding_id, open_condition(None)).correlate(E).exists()
+
+
+def _stale_episodes() -> Any:
+    """Open episodes of a live record whose finding is gone or not open."""
+    return select(E.id, E.finding_id).where(
+        E.recorded_at.is_(None), E.project_deleted_at.is_(None), ~_finding_open()
+    )
+
+
+def _reconcile(session: Session, summary: SeedSummary, batch_size: int) -> None:
+    """Close as ``closed_unrecorded``, at now, each open episode whose finding
+    is no longer open or no longer exists (module docstring). The finding row
+    is locked first, as every writer does, then the episode row, both ``SKIP
+    LOCKED``; the close re-reads the finding's state under those locks."""
+    last: uuid.UUID | None = None
+    while True:
+        statement = _stale_episodes().order_by(E.id).limit(batch_size)
+        if last is not None:
+            statement = statement.where(E.id > last)
+        candidates = session.execute(statement).all()
+        if not candidates:
+            session.commit()
+            return
+        last = candidates[-1].id
+        finding_ids = sorted({row.finding_id for row in candidates})
+        locked_findings = set(
+            session.execute(
+                select(F.id).where(F.id.in_(finding_ids)).with_for_update(of=F, skip_locked=True)
+            ).scalars()
+        )
+        present = set(session.execute(select(F.id).where(F.id.in_(finding_ids))).scalars())
+        # A finding another transaction holds is left for the next run.
+        usable = [
+            row.id
+            for row in candidates
+            if row.finding_id in locked_findings or row.finding_id not in present
+        ]
+        locked = list(
+            session.execute(
+                select(E.id)
+                .where(E.id.in_(usable), E.recorded_at.is_(None))
+                .with_for_update(of=E, skip_locked=True)
+            ).scalars()
+        )
+        summary.skipped_locked += len(candidates) - len(locked)
+        if locked:
+            severity = select(F.severity).where(F.id == E.finding_id).correlate(E).scalar_subquery()
+            summary.unrecorded += len(
+                session.execute(
+                    sql_update(E)
+                    .where(E.id.in_(locked), E.recorded_at.is_(None), ~_finding_open())
+                    .values(
+                        resolved_at=func.greatest(func.now(), E.opened_at),
+                        recorded_at=func.now(),
+                        close_kind=EPISODE_CLOSED_UNRECORDED,
+                        severity_at_close=severity,
+                        paused_days=0,
+                    )
+                    .returning(E.id)
+                    .execution_options(synchronize_session=False)
+                ).all()
+            )
+        session.commit()
+        if len(candidates) < batch_size:
+            return
+
+
+def _eligible_open_findings() -> Any:
+    package_start = and_(F.check_type.in_(PACKAGE_CHECK_TYPES), F.sla_started_at.is_not(None))
+    other = ~F.check_type.in_(PACKAGE_CHECK_TYPES)
+    return and_(open_condition(None), or_(package_start, other))
+
+
+def _nothing_to_seed(session: Session) -> bool:
+    """Every open finding the record could hold has its open episode: two
+    counts, no anti-join. After :func:`_reconcile` each open episode of a
+    live record belongs to a distinct open finding (the partial unique index),
+    so equal counts leave no candidate. Unequal counts (an archived project's
+    findings, a run just turned on) fall through to the full query."""
+    findings = session.execute(
+        select(func.count()).select_from(F).where(_eligible_open_findings())
+    ).scalar_one()
+    episodes = session.execute(
+        select(func.count())
+        .select_from(E)
+        .where(E.recorded_at.is_(None), E.project_deleted_at.is_(None))
+    ).scalar_one()
+    return bool(findings == episodes)
 
 
 def _seed_candidates() -> Any:
     """Open findings of live projects with no open episode."""
-    package_start = and_(F.check_type.in_(PACKAGE_CHECK_TYPES), F.sla_started_at.is_not(None))
-    other = ~F.check_type.in_(PACKAGE_CHECK_TYPES)
     no_open_episode = ~(
         select(E.id).where(E.finding_id == F.id, E.recorded_at.is_(None)).correlate(F).exists()
     )
     return (
         select(F.id)
         .join(Project, Project.id == F.project_id)
-        .where(
-            open_condition(None),
-            or_(package_start, other),
-            Project.archived_at.is_(None),
-            no_open_episode,
-        )
+        .where(_eligible_open_findings(), Project.archived_at.is_(None), no_open_episode)
     )
 
 
 def seed_open_findings(session: Session, *, batch_size: int = BATCH_SIZE) -> SeedSummary:
-    """Open a ``seeded`` episode for every open finding that has none: the
-    findings that were open when the record started, or that opened while it
-    was off. Idempotent: a finding with an open episode is passed over, and
-    the partial unique index refuses a second one.
+    """Bring the record in line with the findings, idempotently. Nothing while
+    the switch is off.
 
-    A finding whose start is known (it never came back, ``reopened_count``
-    0) is measured from it; any other is measured from nowhere (NULL) and
-    left out of time to remediate. A resolved finding gets nothing.
+    First the reconciliation (:func:`_reconcile`). Then, unless the counts
+    say there is nothing to do (:func:`_nothing_to_seed`), an episode for
+    every open finding of a live project that has none: the findings open
+    when the record started, or that opened while it was off. Such an episode
+    opens now:
 
-    One transaction per batch. Each batch locks its finding rows ``FOR UPDATE
-    SKIP LOCKED``: a finding a writer holds is left for the next run, and a
-    writer that comes after the lock waits for the commit and then closes
-    the seeded episode itself. Nothing while the switch is off."""
+    * a finding with no episode yet is ``seeded``, measured from its start
+      when it never came back (``reopened_count`` 0), else from nowhere
+      (NULL, left out of time to remediate);
+    * a finding whose newest episode is a close a reopening takes back (a
+      person's or a switch's, not reversed) is a reversal, as when a writer
+      reopens it: that episode gets ``reversed_at`` and the new one carries
+      its ``measured_from`` on;
+    * any other finding with earlier episodes is ``seeded`` from nowhere: it
+      came back while the record was off, and its start is not known.
+
+    A resolved finding gets nothing. One transaction per batch. Each batch
+    locks its finding rows ``FOR UPDATE SKIP LOCKED`` and then their projects
+    ``FOR SHARE SKIP LOCKED``, and inserts only for a project still not
+    archived under that lock: an archive (and so a group delete, which
+    removes only archived projects) waits for the commit, or is seen."""
     summary = SeedSummary()
     if not finding_history_enabled():
+        return summary
+    _reconcile(session, summary, batch_size)
+    if _nothing_to_seed(session):
+        session.commit()
+        summary.nothing_to_do = True
         return summary
     last: uuid.UUID | None = None
     while True:
@@ -471,35 +708,23 @@ def seed_open_findings(session: Session, *, batch_size: int = BATCH_SIZE) -> See
                 .with_for_update(of=F, skip_locked=True)
             ).scalars()
         )
-        summary.skipped_locked += len(candidates) - len(locked)
-        if locked:
-            now = session.execute(select(func.now())).scalar_one()
-            after = _load_after(session, locked)
-            rows = []
-            for finding_id in sorted(after):
-                row = after[finding_id]
-                start = measure_start(row)
-                rows.append(
-                    {
-                        "finding_id": row.id,
-                        "project_id": row.project_id,
-                        "group_id": row.group_id,
-                        "check_type": row.check_type,
-                        "episode_no": 1,
-                        "opened_at": now,
-                        "open_cause": EPISODE_SEEDED,
-                        "opened_by_rematch": False,
-                        "measured_from": start if row.reopened_count == 0 else None,
-                        "paused_days_at_open": paused_days_through(row, _utc_day(now)),
-                    }
-                )
-            _number_after_closed(session, rows)
-            for chunk in _chunks(rows):
-                summary.seeded += len(
-                    session.execute(
-                        pg_insert(E).values(list(chunk)).on_conflict_do_nothing().returning(E.id)
-                    ).all()
-                )
+        after = _load_after(session, locked) if locked else {}
+        project_ids = sorted({row.project_id for row in after.values()})
+        live = (
+            set(
+                session.execute(
+                    select(Project.id)
+                    .where(Project.id.in_(project_ids), Project.archived_at.is_(None))
+                    .with_for_update(read=True, skip_locked=True)
+                ).scalars()
+            )
+            if project_ids
+            else set()
+        )
+        rows_after = [after[i] for i in sorted(after) if after[i].project_id in live]
+        summary.skipped_locked += len(candidates) - len(rows_after)
+        if rows_after:
+            _seed_batch(session, rows_after, summary)
         session.commit()
         summary.batches += 1
         log.info("finding_episodes.seed.batch", seeded=summary.seeded, batch=summary.batches)
@@ -507,14 +732,44 @@ def seed_open_findings(session: Session, *, batch_size: int = BATCH_SIZE) -> See
             return summary
 
 
-def _number_after_closed(session: Session, rows: list[dict[str, Any]]) -> None:
-    """A finding with closed episodes (it opened again while the record was
-    off) gets the next number."""
-    latest = _latest(session, [row["finding_id"] for row in rows])
-    for row in rows:
-        previous = latest.get(row["finding_id"])
-        if previous is not None:
-            row["episode_no"] = previous.episode_no + 1
+def _seed_batch(session: Session, rows_after: Sequence[_After], summary: SeedSummary) -> None:
+    now = session.execute(select(func.now())).scalar_one()
+    latest = _latest(session, [row.id for row in rows_after])
+    inserts: list[dict[str, Any]] = []
+    reversals: list[tuple[uuid.UUID, datetime]] = []
+    for row in rows_after:
+        previous = latest.get(row.id)
+        if previous is not None and previous.recorded_at is None:
+            continue  # it has its open episode after all
+        cause = EPISODE_SEEDED
+        if previous is None:
+            measured_from = measure_start(row) if row.reopened_count == 0 else None
+        elif _reversible(previous):
+            reversals.append((previous.id, now))
+            measured_from = previous.measured_from
+            cause = (
+                EPISODE_REVERSED_BY_CONFIG
+                if previous.close_kind == EPISODE_CLOSED_BY_CONFIG
+                else EPISODE_REVERSED_BY_PERSON
+            )
+        else:
+            measured_from = None
+        inserts.append(
+            {
+                "finding_id": row.id,
+                "project_id": row.project_id,
+                "group_id": row.group_id,
+                "check_type": row.check_type,
+                "episode_no": (previous.episode_no + 1) if previous is not None else 1,
+                "opened_at": now,
+                "open_cause": cause,
+                "opened_by_rematch": False,
+                "measured_from": measured_from,
+                "paused_days_at_open": paused_days_through(row, _utc_day(now)),
+            }
+        )
+    summary.reversed += _reverse(session, reversals)
+    summary.seeded += _insert(session, inserts)
 
 
 # ---------------------------------------------------------------------------

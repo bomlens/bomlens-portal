@@ -932,6 +932,7 @@ def write_finding_transitions(
     context: Callable[[judgment.FindingTransition], dict[str, Any]],
     at: datetime | None = None,
     opened_by_rematch: bool = False,
+    by_config: bool = False,
 ) -> int:
     """Write every state column of each transition, ``None`` included, and one
     audit row per transition (``reason``, plus what ``context`` returns for
@@ -941,7 +942,8 @@ def write_finding_transitions(
     (:func:`services.finding_episodes.record_episodes`): ``at`` is when an
     opening happened (the run's receipt; now when None), a resolution keeps
     its own ``resolved_at``. ``opened_by_rematch`` marks what a rematch of a
-    judged scan opened."""
+    judged scan opened; ``by_config`` says a baseline source switch made the
+    transitions (its closes are left out of time to remediate)."""
     if not transitions:
         return 0
     rows: list[tuple[Any, ...]] = []
@@ -1006,6 +1008,7 @@ def write_finding_transitions(
                 at=opened_at,
                 cause=_EPISODE_CAUSE.get(item.kind),
                 opened_by_rematch=opened_by_rematch,
+                by_config=by_config,
             )
             for item in transitions
         ],

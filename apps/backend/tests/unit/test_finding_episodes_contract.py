@@ -127,13 +127,36 @@ def test_with_the_switch_off_the_seeding_sends_no_statement(
         episodes.seed_open_findings(Refusing())  # type: ignore[arg-type]
 
 
+def test_the_close_kinds_time_to_remediate_counts() -> None:
+    """D5-5 and the 5-01a review: only a fix counts; a person's other close,
+    a switch's close and a close the record did not see are left out. Only a
+    person's or a switch's close is taken back by a reopening."""
+    from models.security_finding_vocab import (
+        EPISODE_MTTR_CLOSE_KINDS,
+        EPISODE_REVERSIBLE_CLOSE_KINDS,
+    )
+
+    assert EPISODE_MTTR_CLOSE_KINDS == ("fixed_by_scan", "fixed_by_person")
+    assert set(EPISODE_REVERSIBLE_CLOSE_KINDS) == {
+        "fixed_by_person",
+        "closed_by_person",
+        "closed_by_config",
+    }
+    assert set(EPISODE_MTTR_CLOSE_KINDS) | set(EPISODE_REVERSIBLE_CLOSE_KINDS) | {
+        "closed_unrecorded"
+    } == set(EPISODE_CLOSE_KINDS)
+
+
 def test_an_event_names_a_cause_its_source_may_give() -> None:
     at = datetime.now(tz=UTC)
     with pytest.raises(ValueError, match="cannot open"):
         episodes.EpisodeEvent(uuid.uuid4(), False, "scan", at, cause="seeded")
     with pytest.raises(ValueError, match="reversal"):
         episodes.EpisodeEvent(uuid.uuid4(), False, "person", at, cause="recurred")
+    with pytest.raises(ValueError, match="baseline source switch"):
+        episodes.EpisodeEvent(uuid.uuid4(), False, "person", at, by_config=True)
     episodes.EpisodeEvent(uuid.uuid4(), False, "scan", at, cause="recurred")
+    episodes.EpisodeEvent(uuid.uuid4(), True, "scan", at, by_config=True)
 
 
 def _after(**values: object) -> episodes._After:

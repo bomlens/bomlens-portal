@@ -22,8 +22,10 @@ and recreating the backend services.
 `FINDING_HISTORY_ENABLED` turns the record on. It is off by default, and only
 `true`, `1`, `yes` or `on` turn it on. The 0.31.1 release turns it on.
 
-- While it is off, nothing is written: no scan, person or task adds or changes
-  a row.
+- While it is off, no scan, person or task adds a row or records a change of
+  a finding. Two tasks keep running on rows already written: a group delete
+  still marks the rows of its projects, and the retention still removes old
+  rows. A record that was never turned on has no rows, so nothing changes.
 - While it is on, a row is written in the same transaction as the change of
   the finding, so a finding change and its history are saved together or not
   at all.
@@ -55,9 +57,23 @@ remediate is measured from:
 An SCA or container finding without a remediation clock start (one only a
 pull request scan has seen) gets no episode.
 
-Later runs of the same task find what opened while the switch was off, for
-example after it was turned off and on again or a project was restored, and
-otherwise do nothing. Changes made while the switch was off are not recorded.
+Later runs of the same task catch up with what changed while the switch was
+off, for example after it was turned off and on again or a project was
+restored:
+
+- An episode still open for a finding that is no longer open, or no longer
+  exists, is closed as `closed_unrecorded` at the time of the run. Its close
+  time is not the real one, so the remediation measures leave it out. A scan
+  that reports the finding again first closes it the same way.
+- A finding that opened while the switch was off and already has episodes
+  gets a new one. If its last episode was a close by a person or by a
+  baseline source switch, that close is marked reversed and the new episode
+  keeps its start; otherwise the start is unknown. Its original start is never
+  used again.
+
+When every open finding already has an episode, the run checks this with two
+counts and stops. Changes made while the switch was off are not recorded
+otherwise.
 
 ## When an episode opens and closes {#episodes}
 
@@ -68,10 +84,23 @@ otherwise do nothing. Changes made while the switch was off are not recorded.
 | A scan reports it again | A new episode opens, measured from that scan. |
 | A person sets it to `fixed` | The episode closes as `fixed_by_person`. |
 | A person closes it otherwise (`not_affected`, `false_positive`, and `suppressed` outside SCA and container) | The episode closes as `closed_by_person`. |
-| A person reopens a finding they had closed | The closed episode is marked reversed and left out of the remediation time; a new episode opens with the same start. |
-| A scan stops or starts reporting a finding a person closed | Nothing. |
+| A person reopens a finding they had closed | The closed episode is marked reversed and left out of the remediation time; a new episode opens with the same start (`reversed_by_person`). |
+| A scan still reports a finding a person set to `fixed` | The finding reopens; as above, the person's close is marked reversed and the new episode keeps the start. |
+| A scan stops or starts reporting a finding a person closed otherwise | Nothing. |
+| A baseline source switch closes a finding | The episode closes as `closed_by_config`, which the remediation time leaves out. |
+| A baseline source switch reopens a finding it had closed | The close is marked reversed; a new episode opens with the same start (`reversed_by_config`). |
 | A resolution held for a tool version change or a large drop is released | The episode closes with the time of the run that resolved it; the record notes when it was written. |
 | Moving between open statuses (`new`, `analyzing`, `exploitable`) | Nothing. |
+
+A new episode never opens before the close it follows, even when the scan
+that reopens the finding was received before a person closed it.
+
+The remediation measures count only `fixed_by_scan` and `fixed_by_person`
+episodes that are not reversed.
+
+A closed episode is kept as it was recorded: the database refuses any change
+to it except marking it reversed or its project deleted, each once. The
+retention can still remove it.
 
 On SCA and container findings, `suppressed` stays open until a scan resolves
 the finding, as it does for the remediation clock.

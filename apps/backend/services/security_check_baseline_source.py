@@ -620,6 +620,7 @@ def rederive_findings(
         audit,
         reason=AUDIT_REASON_FINDING,
         context=lambda _item: context,
+        by_config=True,
     )
     opened = [t.finding_id for t in transitions if t.kind == judgment.TRANSITION_SOURCE_SWITCH]
     if opened:

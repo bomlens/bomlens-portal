@@ -22,19 +22,34 @@ columns: ``update()``/``insert()`` of the class or its table, a
 ``SecurityFinding(...)`` row, bulk mappings, an assignment to a row's
 column, SQL that sets it; a keyword, a dict key or a comprehension key in
 the same function, ``?`` for a key it cannot resolve. The unit is the
-function. Known limit, shared with those guards: a column name written by a
-helper in another function (``sca_verdict.lifecycle_resolution`` returns the
-``resolved_at`` its caller writes) is seen only through the caller's other
-columns (``status`` in the same statement).
+function, and in it the call must be where every write it covers reaches
+it: in the block of the write or a block around it, never only in another
+branch (``if``/``else``, ``try``/``except``) or in a nested function or
+lambda.
+
+What the guard cannot see:
+
+* a column name written by a helper in another function
+  (``sca_verdict.lifecycle_resolution`` returns the ``resolved_at`` its caller
+  writes) is seen only through the caller's other columns (``status`` in the
+  same statement);
+* which findings the call reports: a call given a filtered event list (only
+  some of the rows the function wrote) passes. The writers build the list
+  from the same rows they write, and the integration tests of
+  ``tests/integration/test_finding_episodes*.py`` hold each writer to it;
+* whether the call runs: a ``return`` between the write and the call, or a
+  condition inside the call's arguments, is not followed.
 """
 
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
-from tests.unit.test_judgment_read_sites import BACKEND, DYNAMIC, backend_modules
+from tests.unit.test_judgment_read_sites import BACKEND, DYNAMIC, _WriteVisitor, backend_modules
 from tests.unit.test_verdict_token_sites import Gap, _TokenVisitor
 
 #: The columns whose writes the episode record follows.
@@ -80,8 +95,121 @@ EXEMPT: dict[tuple[str, str], tuple[frozenset[str], str]] = {
 }
 
 
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+_BLOCK_FIELDS = ("body", "orelse", "finalbody", "handlers")
+
+
+def _own_statements(
+    block: list[ast.stmt], chain: tuple[int, ...], out: list[tuple[ast.stmt, tuple[int, ...]]]
+) -> None:
+    """Every statement of a function outside nested scopes, with the blocks
+    around it (outermost first, its own block last)."""
+    here = (*chain, id(block))
+    for stmt in block:
+        out.append((stmt, here))
+        if isinstance(stmt, _SCOPES):
+            continue
+        for field in _BLOCK_FIELDS:
+            inner = getattr(stmt, field, None)
+            if isinstance(inner, list) and inner and isinstance(inner[0], ast.stmt):
+                _own_statements(inner, here, out)
+            elif isinstance(inner, list):
+                for handler in inner:
+                    if isinstance(handler, ast.ExceptHandler):
+                        _own_statements(handler.body, here, out)
+        for case in getattr(stmt, "cases", []) or []:
+            _own_statements(case.body, here, out)
+
+
+def _innermost(statements: list[tuple[ast.stmt, tuple[int, ...]]], line: int, col: int = 0) -> Any:
+    best: tuple[ast.stmt, tuple[int, ...]] | None = None
+    for stmt, chain in statements:
+        start = (stmt.lineno, stmt.col_offset)
+        end = (stmt.end_lineno or stmt.lineno, stmt.end_col_offset or 10**6)
+        if start <= (line, col) <= end or stmt.lineno == line:
+            if (
+                best is None
+                or len(chain) > len(best[1])
+                or (len(chain) == len(best[1]) and stmt.lineno >= best[0].lineno)
+            ):
+                best = (stmt, chain)
+    return best
+
+
+def _own_calls(node: ast.AST) -> Iterator[ast.Call]:
+    """Calls in ``node`` outside nested scopes."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _SCOPES):
+            continue
+        if isinstance(child, ast.Call):
+            yield child
+        yield from _own_calls(child)
+
+
+class _EpisodeVisitor(_TokenVisitor):
+    """The token guard's scan, with the record required where the write
+    reaches it (module docstring)."""
+
+    def __init__(self, module: str) -> None:
+        super().__init__(module, EPISODE_COLUMNS, frozenset({RECORD}))
+        self._scope_nodes: list[ast.AST] = []
+
+    def _visit_scope(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
+        self._scope_nodes.append(node)
+        super()._visit_scope(node)
+        self._scope_nodes.pop()
+
+    visit_FunctionDef = _visit_scope
+    visit_AsyncFunctionDef = _visit_scope
+    visit_Lambda = _visit_scope
+
+    def _close_frame(self) -> None:
+        before = self._hits_before.pop()
+        _WriteVisitor._close_frame(self)
+        recorded = self._bumps.pop()[0]
+        mine = self.hits[before:]
+        del self.hits[before:]
+        if not mine:
+            return
+        node = self._scope_nodes[-1] if self._scope_nodes else None
+        missing = list(mine) if not recorded else self._unreached(node, mine)
+        if missing:
+            self.gaps.append(
+                Gap(
+                    self.module,
+                    ".".join(self._names[1:]) or "<module>",
+                    min(hit.line for hit in missing),
+                    tuple(sorted({hit.column for hit in missing})),
+                )
+            )
+
+    @staticmethod
+    def _unreached(node: ast.AST | None, hits: list[Any]) -> list[Any]:
+        """The writes no record call of the function reaches."""
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            return []  # a lambda or the module: one expression, one block
+        statements: list[tuple[ast.stmt, tuple[int, ...]]] = []
+        _own_statements(node.body, (), statements)
+        call_blocks: set[int] = set()
+        for stmt, chain in statements:
+            if isinstance(stmt, _SCOPES):
+                continue
+            for call in _own_calls(stmt):
+                if _call_name(call) != RECORD:
+                    continue
+                found = _innermost(statements, call.lineno, call.col_offset)
+                if found is not None:
+                    call_blocks.add(found[1][-1])
+        missing = []
+        for hit in hits:
+            found = _innermost(statements, hit.line)
+            if found is None or not call_blocks & set(found[1]):
+                missing.append(hit)
+        return missing
+
+
 def _scan(source: str, module: str) -> list[Gap]:
-    visitor = _TokenVisitor(module, EPISODE_COLUMNS, frozenset({RECORD}))
+    visitor = _EpisodeVisitor(module)
     tree = ast.parse(source, filename=module)
     # ``run_sync(record_episodes, ...)`` names the function without calling it.
     for node in ast.walk(tree):
@@ -282,5 +410,55 @@ def test_a_record_in_a_nested_function_does_not_count() -> None:
 def test_another_column_needs_no_record() -> None:
     source = _HEADER + (
         "def note(s, ids):\n    s.execute(update(F).values(verdict_status='fixed', due_on=None))\n"
+    )
+    assert _scan(source, "services/example.py") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The record only in the other branch.
+        "def close(s, ids, events, ok):\n"
+        "    if ok:\n"
+        "        s.execute(update(F).values(status='fixed'))\n"
+        "    else:\n"
+        "        record_episodes(s, events)\n",
+        # The record only in an except clause.
+        "def close(s, ids, events):\n"
+        "    try:\n"
+        "        s.execute(update(F).values(status='fixed'))\n"
+        "    except ValueError:\n"
+        "        record_episodes(s, events)\n",
+        # The record only inside a branch the write is outside of.
+        "def close(s, ids, events, ok):\n"
+        "    s.execute(update(F).values(status='fixed'))\n"
+        "    if ok:\n"
+        "        record_episodes(s, events)\n",
+        # The record only in a lambda.
+        "def close(s, ids, events):\n"
+        "    later = lambda: record_episodes(s, events)\n"
+        "    s.execute(update(F).values(status='fixed'))\n",
+        # The record only in a nested function handed to run_sync.
+        "async def close(s, ids, events):\n"
+        "    def inner(sync):\n"
+        "        record_episodes(sync, events)\n"
+        "    await s.execute(update(F).values(status='fixed'))\n"
+        "    await s.run_sync(inner)\n",
+    ],
+)
+def test_a_record_the_write_does_not_reach_is_a_gap(body: str) -> None:
+    gaps = _scan(_HEADER + body, "services/example.py")
+    assert [(g.function, g.columns) for g in gaps] == [("close", ("status",))]
+
+
+def test_a_record_around_the_write_closes_the_gap() -> None:
+    """A write inside a loop or a branch is reached by a record after it in
+    the enclosing block."""
+    source = _HEADER + (
+        "def close(s, batches, events, ok):\n"
+        "    for ids in batches:\n"
+        "        if ok:\n"
+        "            s.execute(update(F).where(F.id.in_(ids)).values(status='fixed'))\n"
+        "    record_episodes(s, events)\n"
     )
     assert _scan(source, "services/example.py") == []

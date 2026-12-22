@@ -1152,8 +1152,6 @@ def test_the_success_asks_for_the_lock_only_where_the_portal_may_judge(world: Wo
     world.s.rollback()
 
 
-
-
 async def test_a_verdict_write_waits_for_the_judgment_and_lands_on_it(
     world: World, db_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1545,3 +1543,55 @@ def test_what_a_rematch_finds_is_marked(world: World, monkeypatch: pytest.Monkey
     assert {(r.close_kind, r.resolution_context) for r in rows} == {
         ("fixed_by_scan", "advisory_withdrawn")
     }
+
+
+async def test_a_persons_package_fixed_the_portal_still_shows_is_a_reversal(
+    world: World, db_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review decision A on a package gate: a person's ``fixed`` verdict that
+    the next main line scan still shows reopens the finding (the portal
+    clears the verdict), and the record takes the fix back."""
+    from services import sca_verdict
+    from tests._helpers import make_user
+
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    async with db_factory() as s:
+        analyst = (await make_user(s)).id
+    world.cut_over("sca")
+    report = load(NPM)
+    first = await asyncio.to_thread(world.run, "source", report, ref="main")
+    minimist = of(findings(world.project.id), "minimist")
+    snapshot_ids = list(
+        world.s.execute(
+            select(VulnerabilityFinding.id).where(
+                VulnerabilityFinding.scan_id == first,
+                VulnerabilityFinding.security_finding_id.in_([r.id for r in minimist]),
+            )
+        ).scalars()
+    )
+    world.s.commit()
+    assert snapshot_ids
+    for target in ("analyzing", "fixed"):
+        async with db_factory() as session:
+            await sca_verdict.write_verdicts(
+                session,
+                project_id=world.project.id,
+                check_type="sca",
+                snapshot_ids=snapshot_ids,
+                change=sca_verdict.VerdictChange(target=target, analyst_id=analyst),
+            )
+            await session.commit()
+    rows = _episodes([r.id for r in minimist])
+    assert {r.close_kind for r in rows} == {"fixed_by_person"}
+
+    await asyncio.to_thread(world.run, "source", report, ref="main")
+    assert {r.status for r in of(findings(world.project.id), "minimist")} == {"new"}
+    rows = _episodes([r.id for r in minimist])
+    for finding in minimist:
+        one, two = [r for r in rows if r.finding_id == finding.id]
+        assert one.reversed_at is not None and one.reversed_at == two.opened_at
+        assert two.opened_at >= one.resolved_at
+        assert (two.open_cause, two.measured_from) == (
+            "reversed_by_person",
+            run_of(first).received_at,
+        )

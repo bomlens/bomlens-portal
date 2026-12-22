@@ -7,15 +7,19 @@ unit 5-01a, D5-7).
   episode for each open finding that has no open episode
   (:func:`services.finding_episodes.seed_open_findings`). The first run after
   ``FINDING_HISTORY_ENABLED`` is turned on does the real work: every finding
-  open at that moment. Later runs find what opened while the switch was off
-  (it was turned off and on again, a project was restored) and otherwise
-  nothing. Idempotent; an operator may also send it by hand. Does nothing
-  while the switch is off.
+  open at that moment. Later runs catch up with what changed while the
+  switch was off (it was turned off and on again, a project was restored):
+  an open episode whose finding is no longer open or gone closes
+  ``closed_unrecorded``, and a finding that opened meanwhile gets an episode
+  (a reversal when its last close was a person's or a switch's). A run with
+  nothing to do stops after two counts. Idempotent; an operator may also send
+  it by hand. Does nothing while the switch is off.
 * ``trustedoss.finding_episode_retention`` (daily at 04:30 UTC): removes
   episodes past ``FINDING_HISTORY_RETENTION_DAYS``
   (:func:`services.finding_episodes.prune_episodes`). Runs whatever the
   switch says, so rows written while it was on still age out after it is
-  turned off; with no rows it deletes nothing.
+  turned off; with no rows it deletes nothing. A group delete marks rows the
+  same way (decision G of the 5-01a review, as 5-02).
 
 CLAUDE.md compliance:
   - Core rule #3: runs in Celery, never on the request path.

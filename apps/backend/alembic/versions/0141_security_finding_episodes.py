@@ -5,7 +5,7 @@ Revises: 0139
 Create Date: 2026-12-22
 
 Phase: DevSecOps stage 5, unit 5-01a (D5-5, D5-6, D5-7)
-Kind: schema (one new empty table; no data migration)
+Kind: schema (one new empty table and its trigger; no data migration)
 Forward-only: yes
 
 What:
@@ -18,7 +18,8 @@ What:
         episode_no           SMALLINT        -- 1, 2, ... per finding
         opened_at            TIMESTAMPTZ
         open_cause           VARCHAR(24)     -- first_detected, recurred,
-                                             -- reversed_by_person, seeded
+                                             -- reversed_by_person,
+                                             -- reversed_by_config, seeded
         opened_by_rematch    BOOLEAN
         measured_from        TIMESTAMPTZ NULL
         paused_days_at_open  INTEGER
@@ -28,7 +29,9 @@ What:
         recorded_at          TIMESTAMPTZ NULL  -- NULL while open
         close_kind           VARCHAR(24) NULL  -- fixed_by_scan,
                                                -- fixed_by_person,
-                                               -- closed_by_person
+                                               -- closed_by_person,
+                                               -- closed_by_config,
+                                               -- closed_unrecorded
         resolution_context   VARCHAR(32) NULL
         reversed_at          TIMESTAMPTZ NULL
         project_deleted_at   TIMESTAMPTZ NULL
@@ -37,6 +40,11 @@ What:
     ``finding_id`` of the open rows (at most one open episode per finding).
     Indexes on ``(project_id, recorded_at)``, ``recorded_at`` (the retention
     prune and organization periods) and the rows of deleted projects.
+  - Trigger ``security_finding_episodes_closed_immutable`` (BEFORE UPDATE):
+    once ``recorded_at`` is set, a row changes only by setting
+    ``reversed_at`` or ``project_deleted_at`` where it was NULL. DELETE stays
+    allowed for the retention prune. The function pins ``search_path`` to
+    ``pg_catalog, public, pg_temp`` (0080, 0082).
   - GRANT SELECT, INSERT, UPDATE, DELETE to ``trustedoss_app``: a close and a
     reversal update the row, the group delete marks it, the retention beat
     (run as the app role) removes old rows.
@@ -78,8 +86,20 @@ T = "security_finding_episodes"
 
 # Frozen with this revision; a change is a new revision replacing the CHECK.
 _CHECK_TYPES = ("secret_detection", "sast", "sca", "container", "iac", "dast")
-_OPEN_CAUSES = ("first_detected", "recurred", "reversed_by_person", "seeded")
-_CLOSE_KINDS = ("fixed_by_scan", "fixed_by_person", "closed_by_person")
+_OPEN_CAUSES = (
+    "first_detected",
+    "recurred",
+    "reversed_by_person",
+    "reversed_by_config",
+    "seeded",
+)
+_CLOSE_KINDS = (
+    "fixed_by_scan",
+    "fixed_by_person",
+    "closed_by_person",
+    "closed_by_config",
+    "closed_unrecorded",
+)
 _RESOLUTION_CONTEXTS = (
     "general",
     "tool_version_changed",
@@ -109,12 +129,15 @@ CHECKS: dict[str, str] = {
         "(recorded_at IS NULL) = (resolved_at IS NULL) "
         "AND (recorded_at IS NULL) = (close_kind IS NULL) "
         "AND (recorded_at IS NULL) = (paused_days IS NULL) "
-        "AND (recorded_at IS NULL) = (severity_at_close IS NULL) "
+        "AND (severity_at_close IS NULL OR recorded_at IS NOT NULL) "
+        "AND (severity_at_close IS NOT NULL OR recorded_at IS NULL "
+        "OR close_kind = 'closed_unrecorded') "
         "AND (resolution_context IS NULL OR recorded_at IS NOT NULL)"
     ),
     f"ck_{T}_reversed_after_close": "reversed_at IS NULL OR recorded_at IS NOT NULL",
     f"ck_{T}_measured_from": (
-        "measured_from IS NOT NULL OR open_cause IN ('seeded', 'reversed_by_person')"
+        "measured_from IS NOT NULL "
+        "OR open_cause IN ('seeded', 'reversed_by_person', 'reversed_by_config')"
     ),
     f"ck_{T}_paused_days": (
         "paused_days_at_open >= 0 AND (paused_days IS NULL OR paused_days >= 0)"
@@ -169,6 +192,41 @@ def _create_table() -> None:
     )
 
 
+#: The closed row's guard (Notes). Every column but the two marks is compared
+#: as a whole row, so a column added later is guarded without a change here.
+_IMMUTABLE_FUNCTION = """
+CREATE FUNCTION security_finding_episodes_closed_immutable()
+RETURNS trigger AS $$
+BEGIN
+  IF OLD.recorded_at IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.reversed_at IS NOT NULL AND NEW.reversed_at IS DISTINCT FROM OLD.reversed_at THEN
+    RAISE EXCEPTION 'a closed finding episode is reversed once'
+      USING ERRCODE = 'check_violation', TABLE = 'security_finding_episodes';
+  END IF;
+  IF OLD.project_deleted_at IS NOT NULL
+     AND NEW.project_deleted_at IS DISTINCT FROM OLD.project_deleted_at THEN
+    RAISE EXCEPTION 'a closed finding episode is marked deleted once'
+      USING ERRCODE = 'check_violation', TABLE = 'security_finding_episodes';
+  END IF;
+  IF (to_jsonb(NEW) - 'reversed_at' - 'project_deleted_at')
+     IS DISTINCT FROM (to_jsonb(OLD) - 'reversed_at' - 'project_deleted_at') THEN
+    RAISE EXCEPTION 'a closed finding episode is not changed'
+      USING ERRCODE = 'check_violation', TABLE = 'security_finding_episodes';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp;
+""".strip()
+
+_IMMUTABLE_TRIGGER = """
+CREATE TRIGGER trg_security_finding_episodes_closed_immutable
+BEFORE UPDATE ON security_finding_episodes
+FOR EACH ROW EXECUTE FUNCTION security_finding_episodes_closed_immutable();
+""".strip()
+
+
 def _grant() -> None:
     # 0014's default privileges give SELECT and INSERT on new tables.
     op.execute(
@@ -192,6 +250,8 @@ def upgrade() -> None:
     # Fail fast rather than queue behind a running worker (see Notes).
     op.execute("SET LOCAL lock_timeout = '10s'")
     _create_table()
+    op.execute(_IMMUTABLE_FUNCTION)
+    op.execute(_IMMUTABLE_TRIGGER)
     _grant()
     # Later revisions in the same run keep the server's setting.
     op.execute("RESET lock_timeout")

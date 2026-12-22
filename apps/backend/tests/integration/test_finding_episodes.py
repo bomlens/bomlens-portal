@@ -157,6 +157,14 @@ async def aupload(project_id: uuid.UUID, data: bytes, *, hours: float) -> uuid.U
     return await asyncio.to_thread(upload, project_id, data, hours=hours)
 
 
+def every_row() -> list[dict[str, Any]]:
+    """The whole table, by id: a write, a change or a delete anywhere shows."""
+    with sync_session_scope() as session:
+        rows = list(session.execute(select(E).order_by(E.id)).scalars())
+        session.expunge_all()
+    return dump(rows)
+
+
 def episodes(
     *, project_id: uuid.UUID | None = None, finding_id: uuid.UUID | None = None
 ) -> list[Any]:
@@ -229,13 +237,16 @@ def dump(rows: list[Any]) -> list[dict[str, Any]]:
 async def test_with_the_switch_off_nothing_is_written(
     scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every writer runs, the seeding and the retention too: zero rows. The
-    same sequence with the switch on writes rows, so the zero is the
-    switch's (rule 7)."""
+    """A record never turned on: every writer, the seeding, the retention and
+    a group delete run, and the table does not change at all (no row added,
+    changed or removed). The same sequence with the switch on writes rows,
+    so the nothing is the switch's (rule 7)."""
+    from services.admin_team_service import delete_team
     from tasks.finding_episodes import finding_episode_retention_task, finding_episode_seed_task
 
+    finding_episode_retention_task.apply().get()  # what other tests left to prune
     monkeypatch.setenv(SWITCH, "false")
-    start = db_now()
+    before = every_row()
     await aupload(scene.project_id, CHECKOV, hours=0)
     await aupload(scene.project_id, WITHOUT, hours=1)
     await aupload(scene.project_id, CHECKOV, hours=2)
@@ -244,8 +255,8 @@ async def test_with_the_switch_off_nothing_is_written(
     await transition(db_factory, scene, target.id, "not_affected")
     await transition(db_factory, scene, target.id, "analyzing")
     assert finding_episode_seed_task.apply().get()["status"] == "skipped"
-    finding_episode_retention_task.apply().get()
-    assert written_since(start) == 0
+    assert finding_episode_retention_task.apply().get()["deleted"] == 0
+    assert every_row() == before
     assert episodes(project_id=scene.project_id) == []
 
     monkeypatch.setenv(SWITCH, "true")
@@ -253,6 +264,19 @@ async def test_with_the_switch_off_nothing_is_written(
     assert episodes(project_id=scene.project_id) == []  # opened while off: nothing to close
     assert finding_episode_seed_task.apply().get()["seeded"] > 0
     assert episodes(project_id=scene.project_id) != []
+
+    # Off again: rows recorded while it was on are still marked by a group
+    # delete (decision G of the 5-01a review, as 5-02 does).
+    monkeypatch.setenv(SWITCH, "false")
+    async with db_factory() as session:
+        await session.execute(
+            update(Project).where(Project.id == scene.project_id).values(archived_at=func.now())
+        )
+        await session.commit()
+    async with db_factory() as session:
+        await delete_team(session, actor=scene.admin, team_id=scene.group_id)
+    rows = episodes(project_id=scene.project_id)
+    assert rows and {r.project_deleted_at is not None for r in rows} == {True}
 
 
 # ---------------------------------------------------------------------------
@@ -589,11 +613,13 @@ async def test_retention_removes_old_closed_rows_and_keeps_open_ones(
     closed = [r for r in rows if r.recorded_at is not None]
     still_open = [r for r in rows if r.recorded_at is None]
     assert len(closed) == 3 and len(still_open) == 18
-    old_closed, young_closed, young_closed_deleted = closed
+    young_closed, young_closed_deleted = closed[0], closed[1]
     old_deleted_open, live_open = still_open[0], still_open[1]
     long_ago = datetime.now(tz=UTC) - timedelta(days=1096)
+    # A closed row cannot be aged (the trigger keeps it as recorded): an old
+    # one is written as such.
+    old_closed = _insert_closed(project_id=scene.project_id, recorded_at=long_ago)
     with sync_session_scope() as session:
-        session.execute(update(E).where(E.id == old_closed.id).values(recorded_at=long_ago))
         session.execute(
             update(E).where(E.id == old_deleted_open.id).values(project_deleted_at=long_ago)
         )
@@ -607,16 +633,14 @@ async def test_retention_removes_old_closed_rows_and_keeps_open_ones(
     result = finding_episode_retention_task.apply().get()
     assert result["retention_days"] == 1095
     left = {r.id for r in episodes(project_id=scene.project_id)}
-    assert old_closed.id not in left and old_deleted_open.id not in left
+    assert old_closed not in left and old_deleted_open.id not in left
     assert {young_closed.id, live_open.id, young_closed_deleted.id} <= left
-    assert len(left) == 19
-    # The switch does not stop the prune.
+    assert len(left) == 20
+    # The switch does not stop the prune (decision G of the 5-01a review).
     monkeypatch.setenv(SWITCH, "false")
-    with sync_session_scope() as session:
-        session.execute(update(E).where(E.id == young_closed.id).values(recorded_at=long_ago))
-        session.commit()
+    older = _insert_closed(project_id=scene.project_id, recorded_at=long_ago)
     assert finding_episode_retention_task.apply().get()["deleted"] >= 1
-    assert young_closed.id not in {r.id for r in episodes(project_id=scene.project_id)}
+    assert older not in {r.id for r in episodes(project_id=scene.project_id)}
 
 
 # ---------------------------------------------------------------------------
@@ -624,7 +648,7 @@ async def test_retention_removes_old_closed_rows_and_keeps_open_ones(
 # ---------------------------------------------------------------------------
 
 
-def _insert(**values: Any) -> None:
+def _insert(**values: Any) -> uuid.UUID:
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
     row: dict[str, Any] = {
@@ -639,8 +663,26 @@ def _insert(**values: Any) -> None:
     }
     row.update(values)
     with sync_session_scope() as session:
-        session.execute(pg_insert(E).values(**row))
+        inserted = session.execute(pg_insert(E).values(**row).returning(E.id)).scalar_one()
         session.commit()
+    return inserted
+
+
+def _insert_closed(**values: Any) -> uuid.UUID:
+    """A closed episode of a finding that does not exist."""
+    at = values.pop("recorded_at", T0)
+    row: dict[str, Any] = {
+        "opened_at": at - timedelta(days=3),
+        "measured_from": at - timedelta(days=3),
+        "resolved_at": at,
+        "recorded_at": at,
+        "close_kind": "fixed_by_scan",
+        "resolution_context": "general",
+        "severity_at_close": "high",
+        "paused_days": 0,
+    }
+    row.update(values)
+    return _insert(**row)
 
 
 def test_a_second_open_episode_of_a_finding_is_refused() -> None:
@@ -682,3 +724,301 @@ async def test_a_finding_with_an_open_episode_is_no_seeding_candidate(scene: Sce
             ).scalars()
         )
     assert found == set()
+
+
+# ---------------------------------------------------------------------------
+# The 5-01a review: reversals by a scan, races, off and on again
+# ---------------------------------------------------------------------------
+
+
+def upload_at(project_id: uuid.UUID, data: bytes, received_at: datetime) -> uuid.UUID:
+    run_id = seed_upload(project_id, data, check_type="iac", reasons=(), received_at=received_at)
+    assert ingest_run(run_id)["status"] == "completed"
+    return run_id
+
+
+async def _persons_fixed(
+    db_factory: async_sessionmaker[Any], scene: Scene, finding_id: uuid.UUID
+) -> None:
+    await transition(db_factory, scene, finding_id, "analyzing")
+    await transition(db_factory, scene, finding_id, "fixed")
+
+
+async def test_a_scan_still_showing_a_persons_fixed_reverses_it(
+    scene: Scene, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Decision A: a person's ``fixed`` the baseline still shows was not a
+    fix. The scan's reopening marks it reversed, and the time runs on from
+    where it started."""
+    first = await aupload(scene.project_id, CHECKOV, hours=0)
+    target = gone_findings(scene.project_id)[0]
+    await _persons_fixed(db_factory, scene, target.id)
+    [one] = episodes(finding_id=target.id)
+    assert one.close_kind == "fixed_by_person"
+
+    later = db_now() + timedelta(minutes=1)
+    await asyncio.to_thread(upload_at, scene.project_id, CHECKOV, later)
+    row = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert (row.status, row.reopened_count) == ("new", 1)
+    one, two = episodes(finding_id=target.id)
+    assert one.reversed_at == two.opened_at == later
+    assert (two.open_cause, two.recorded_at) == ("reversed_by_person", None)
+    assert two.measured_from == one.measured_from == get_run(first).received_at
+    # A scan's own fix that comes back is a recurrence, not a reversal.
+    other = gone_findings(scene.project_id)[1]
+    await asyncio.to_thread(upload_at, scene.project_id, WITHOUT, later + timedelta(minutes=1))
+    back = await asyncio.to_thread(
+        upload_at, scene.project_id, CHECKOV, later + timedelta(minutes=2)
+    )
+    a, b = episodes(finding_id=other.id)
+    assert (a.close_kind, a.reversed_at, b.open_cause) == ("fixed_by_scan", None, "recurred")
+    assert b.measured_from == get_run(back).received_at
+
+
+async def test_a_run_received_before_a_persons_fixed_opens_after_it(
+    scene: Scene, db_factory: async_sessionmaker[Any]
+) -> None:
+    """Item E of the review: the run was received, a person set ``fixed``,
+    then the run was judged. The reopening does not start before the fix it
+    takes back, so the two episodes do not overlap."""
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = gone_findings(scene.project_id)[0]
+    received = seed_upload(
+        scene.project_id,
+        CHECKOV,
+        check_type="iac",
+        reasons=(),
+        received_at=T0 + timedelta(hours=1),
+    )
+    await _persons_fixed(db_factory, scene, target.id)
+    assert (await asyncio.to_thread(ingest_run, received))["status"] == "completed"
+    one, two = episodes(finding_id=target.id)
+    assert get_run(received).received_at < one.resolved_at
+    assert two.opened_at == one.resolved_at == one.reversed_at
+    assert two.opened_at >= one.resolved_at
+
+
+async def test_a_fix_while_off_is_closed_unrecorded_when_it_comes_back(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision C, inline: open, switch off, the scan fixes it, switch on, it
+    recurs. The episode the record kept open closes ``closed_unrecorded`` and
+    the recurrence opens a new one, so the fixed time is not counted."""
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(scene.project_id, WITHOUT, hours=1)
+    monkeypatch.setenv(SWITCH, "true")
+    back = await aupload(scene.project_id, CHECKOV, hours=2)
+    for finding in gone_findings(scene.project_id):
+        one, two = episodes(finding_id=finding.id)
+        assert (one.close_kind, one.resolved_at) == ("closed_unrecorded", get_run(back).received_at)
+        assert one.severity_at_close == finding.severity and one.paused_days == 0
+        assert (two.episode_no, two.open_cause) == (2, "recurred")
+        assert two.opened_at == two.measured_from == get_run(back).received_at
+
+
+async def test_the_seeding_closes_what_closed_or_went_while_off(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision C, the beat: the seeding closes an open episode whose finding
+    is no longer open, or no longer exists, at the time it runs; a later
+    recurrence opens a new episode."""
+    from sqlalchemy import delete
+
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(scene.project_id, WITHOUT, hours=1)
+    still = [f for f in findings_of(scene.project_id) if f.rule_id != CHECKOV_RULE]
+    gone_row = still[0]
+    with sync_session_scope() as session:
+        session.execute(delete(SecurityFinding).where(SecurityFinding.id == gone_row.id))
+        session.commit()
+    monkeypatch.setenv(SWITCH, "true")
+    before = db_now()
+    result = _seed()
+    assert result["unrecorded"] >= 4
+    for finding in gone_findings(scene.project_id):
+        [one] = episodes(finding_id=finding.id)
+        assert one.close_kind == "closed_unrecorded" and one.resolved_at >= before
+    [lost] = episodes(finding_id=gone_row.id)
+    assert (lost.close_kind, lost.severity_at_close) == ("closed_unrecorded", None)
+    # Still open findings keep their episode.
+    [kept] = episodes(finding_id=still[1].id)
+    assert kept.recorded_at is None
+    await aupload(scene.project_id, CHECKOV, hours=2)
+    for finding in gone_findings(scene.project_id):
+        one, two = episodes(finding_id=finding.id)
+        assert two.open_cause == "recurred" and two.opened_at >= one.resolved_at
+
+
+async def test_a_persons_fixed_reverted_while_off_is_a_reversal_at_the_seeding(
+    scene: Scene, db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision D: the finding has an episode, so the seeding does not start
+    it again from its original start. Its fixed was taken back while the
+    record was off: a reversal, as rule A."""
+    first = await aupload(scene.project_id, CHECKOV, hours=0)
+    target, other = gone_findings(scene.project_id)[:2]
+    await _persons_fixed(db_factory, scene, target.id)
+    await aupload(scene.project_id, WITHOUT, hours=1)  # the other two: fixed by the scan
+    monkeypatch.setenv(SWITCH, "false")
+    await transition(db_factory, scene, target.id, "analyzing")
+    await transition(db_factory, scene, other.id, "analyzing")
+    monkeypatch.setenv(SWITCH, "true")
+    _seed()
+    one, two = episodes(finding_id=target.id)
+    assert one.reversed_at is not None and one.reversed_at == two.opened_at
+    assert (two.episode_no, two.open_cause) == (2, "reversed_by_person")
+    assert two.measured_from == one.measured_from == get_run(first).received_at
+    # A scan's fix taken back while off: the start is unknown.
+    a, b = episodes(finding_id=other.id)
+    assert (a.close_kind, a.reversed_at) == ("fixed_by_scan", None)
+    assert (b.open_cause, b.measured_from) == ("seeded", None)
+
+
+async def test_a_project_archived_after_the_candidates_were_read_is_left_alone(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Item F: the seeding read the candidates, then the project was
+    archived (and could be deleted next). The project is rechecked under its
+    lock, so nothing is inserted that the group delete would not mark."""
+    from services import finding_episodes as fe
+
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "true")
+    real = fe._load_after
+    archived: list[bool] = []
+
+    def archive_then_load(session: Any, ids: Any) -> Any:
+        if not archived:
+            with sync_session_scope() as other:
+                other.execute(
+                    update(Project)
+                    .where(Project.id == scene.project_id)
+                    .values(archived_at=func.now())
+                )
+                other.commit()
+            archived.append(True)
+        return real(session, ids)
+
+    monkeypatch.setattr(fe, "_load_after", archive_then_load)
+    _seed()
+    assert archived == [True]
+    assert episodes(project_id=scene.project_id) == []
+
+
+def test_the_counts_check_never_hides_a_candidate() -> None:
+    """Item J: the seeding skips the anti-join only when the counts say every
+    open finding it could hold has its episode; then there is no candidate."""
+    from services.finding_episodes import _nothing_to_seed, _seed_candidates
+
+    _seed()
+    with sync_session_scope() as session:
+        if _nothing_to_seed(session):
+            assert session.execute(_seed_candidates().limit(1)).first() is None
+
+
+async def test_nothing_to_do_skips_the_candidates(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import finding_episodes as fe
+
+    monkeypatch.setenv(SWITCH, "false")
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setattr(fe, "_nothing_to_seed", lambda _session: True)
+
+    def refused() -> Any:
+        raise AssertionError("the candidates were read")
+
+    monkeypatch.setattr(fe, "_seed_candidates", refused)
+    assert _seed()["nothing_to_do"] is True
+    assert episodes(project_id=scene.project_id) == []
+
+
+# ---------------------------------------------------------------------------
+# A closed row is kept as recorded (item H)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("resolved_at", T0 - timedelta(days=1)),
+        ("measured_from", T0 - timedelta(days=9)),
+        ("close_kind", "closed_by_person"),
+        ("recorded_at", T0 + timedelta(days=1)),
+        ("opened_at", T0 - timedelta(days=8)),
+        ("severity_at_close", "low"),
+        ("group_id", uuid.uuid4()),
+    ],
+)
+def test_a_closed_row_is_not_changed(column: str, value: Any) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    episode_id = _insert_closed()
+    with (
+        pytest.raises(IntegrityError, match="a closed finding episode is not changed"),
+        sync_session_scope() as session,
+    ):
+        session.execute(update(E).where(E.id == episode_id).values({column: value}))
+        session.commit()
+
+
+def test_a_closed_row_takes_each_mark_once_and_may_go() -> None:
+    from sqlalchemy import delete
+    from sqlalchemy.exc import IntegrityError
+
+    episode_id = _insert_closed()
+    with sync_session_scope() as session:
+        session.execute(update(E).where(E.id == episode_id).values(reversed_at=func.now()))
+        session.execute(update(E).where(E.id == episode_id).values(project_deleted_at=func.now()))
+        session.commit()
+    for column, message in (
+        ("reversed_at", "reversed once"),
+        ("project_deleted_at", "marked deleted once"),
+    ):
+        with (
+            pytest.raises(IntegrityError, match=message),
+            sync_session_scope() as session,
+        ):
+            session.execute(
+                update(E).where(E.id == episode_id).values({column: T0 + timedelta(days=2)})
+            )
+            session.commit()
+    with sync_session_scope() as session:
+        assert session.execute(delete(E).where(E.id == episode_id).returning(E.id)).all()
+        session.commit()
+
+
+def test_an_open_row_may_still_close() -> None:
+    episode_id = _insert()
+    with sync_session_scope() as session:
+        session.execute(
+            update(E)
+            .where(E.id == episode_id)
+            .values(
+                resolved_at=T0 + timedelta(days=1),
+                recorded_at=func.now(),
+                close_kind="fixed_by_scan",
+                severity_at_close="high",
+                paused_days=0,
+            )
+        )
+        session.commit()
+
+
+def test_the_trigger_function_pins_its_search_path() -> None:
+    """With ``pg_temp`` last, a temporary object cannot stand in for a name
+    the function uses."""
+    from sqlalchemy import text
+
+    with sync_session_scope() as session:
+        config = session.execute(
+            text(
+                "SELECT proconfig FROM pg_proc "
+                "WHERE proname = 'security_finding_episodes_closed_immutable'"
+            )
+        ).scalar_one()
+    assert config == ["search_path=pg_catalog, public, pg_temp"]

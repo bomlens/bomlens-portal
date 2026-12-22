@@ -8,8 +8,9 @@ The finding layer keeps only the current state: a recurrence clears
 from ``security_findings``. An episode row keeps it. A finding has one row per
 time it opened; the row is closed when the finding stops being open
 (:data:`models.security_finding_vocab.SLA_OPEN_STATUSES_BY_GATE`) and is not
-changed after that, except to mark it reversed (a person took back the
-``fixed`` or the close) or its project deleted.
+changed after that, except to mark it reversed (the close was taken back) or
+its project deleted: a trigger of migration 0141 refuses any other change to a
+closed row.
 
 Who writes: :func:`services.finding_episodes.record_episodes`, in the
 transaction of the finding write, behind ``FINDING_HISTORY_ENABLED``; the
@@ -93,18 +94,22 @@ EPISODE_CHECKS: dict[str, str] = {
         "resolution_context IS NULL OR " + _in("resolution_context", RESOLUTION_CONTEXT_VALUES)
     ),
     f"ck_{TABLE}_episode_no": "episode_no >= 1",
-    # A close writes these together, and only a close writes them.
+    # A close writes these together, and only a close writes them. A close
+    # the record did not see (the finding is gone) may lack the severity.
     f"ck_{TABLE}_closed_together": (
         "(recorded_at IS NULL) = (resolved_at IS NULL) "
         "AND (recorded_at IS NULL) = (close_kind IS NULL) "
         "AND (recorded_at IS NULL) = (paused_days IS NULL) "
-        "AND (recorded_at IS NULL) = (severity_at_close IS NULL) "
+        "AND (severity_at_close IS NULL OR recorded_at IS NOT NULL) "
+        "AND (severity_at_close IS NOT NULL OR recorded_at IS NULL "
+        "OR close_kind = 'closed_unrecorded') "
         "AND (resolution_context IS NULL OR recorded_at IS NOT NULL)"
     ),
     f"ck_{TABLE}_reversed_after_close": "reversed_at IS NULL OR recorded_at IS NOT NULL",
     # Only a seeded or a reversal episode may start where nobody knows.
     f"ck_{TABLE}_measured_from": (
-        "measured_from IS NOT NULL OR open_cause IN ('seeded', 'reversed_by_person')"
+        "measured_from IS NOT NULL "
+        "OR open_cause IN ('seeded', 'reversed_by_person', 'reversed_by_config')"
     ),
     f"ck_{TABLE}_paused_days": (
         "paused_days_at_open >= 0 AND (paused_days IS NULL OR paused_days >= 0)"

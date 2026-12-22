@@ -373,8 +373,14 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 `tests/unit/test_finding_episode_write_sites.py`가 `ast`로 이를 확인합니다.
 두 열 중 하나를 쓰는 함수([판정 목록](#judgment-read-sites)과 같은 쓰기 검사)는
-자기 본문 안에서 `record_episodes`를 직접 또는 `run_sync`로 호출해야 합니다.
-안쪽에 정의한 함수에서 부르는 것은 인정하지 않습니다. 예외는 테스트 안에 이유와
+자기 본문 안에서 `record_episodes`를 직접 또는 `run_sync`로 호출해야 하고, 그
+호출은 모든 쓰기가 거쳐 가는 자리, 즉 쓰기와 같은 블록이나 그 바깥 블록에 있어야
+합니다. 다른 분기(`if`/`else`, `try`/`except`)에만 있거나 안쪽에 정의한 함수나
+람다에서만 부르는 것은 인정하지 않습니다. 이 테스트는 호출이 어떤 결과를 알리는지는
+보지 못합니다. 쓴 행 일부를 `if`가 있는 컴프리헨션으로 걸러 낸 이벤트 목록을 넘겨도,
+쓰기와 호출 사이에 `return`이 있어도 통과합니다. 쓰는 곳마다 자기가 쓴 행을 모두
+알리는지는 `tests/integration/test_finding_episodes*.py`의 통합 테스트가 확인합니다.
+예외는 테스트 안에 이유와
 함께 적혀 있습니다(호출하는 쪽이 기록하는 SQL 문 생성 함수, 열린 상태를 바꿀 수
 없는 쓰기). 쓰기가 사라진 예외는 오래된 항목으로 실패합니다. 내 변경에서 테스트가
 실패하면 쓰기 전에 읽은 상태로 쓰는 함수 안에서 `record_episodes`를 부르십시오.

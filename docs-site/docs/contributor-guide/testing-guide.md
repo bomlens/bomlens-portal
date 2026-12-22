@@ -730,7 +730,14 @@ is reversed or nothing happens. It returns before any statement while
 `tests/unit/test_finding_episode_write_sites.py` holds this with `ast`: a
 function that writes either column (the same write scan as
 [the verdict list](#judgment-read-sites)) must call `record_episodes`, directly
-or through `run_sync`, in its own body. A nested function does not count. The
+or through `run_sync`, in its own body, where every write reaches it: in the
+block of the write or a block around it. A call only in another branch
+(`if`/`else`, `try`/`except`) or only in a nested function or lambda does not
+count. The test cannot see which findings the call reports: a call given a
+filtered event list, for example a comprehension with an `if` that drops some
+of the rows written, passes, and so does a `return` between the write and the
+call. The integration tests in `tests/integration/test_finding_episodes*.py`
+hold each writer to the rows it writes. The
 exemptions are listed in the test with a reason each (a statement builder
 whose only caller records, a write that cannot change the open state), and an
 exemption with no write left fails as stale. When the test fails on your
