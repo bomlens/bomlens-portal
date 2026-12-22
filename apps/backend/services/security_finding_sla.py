@@ -427,10 +427,12 @@ def refresh_pair(
         .cte("sla_refresh")
     )
     # Unit 5-01b: a deadline that passed is decided before it moves. A
-    # finding whose past deadline this update would clear or put later
-    # (an exception approved after it, more SLA days, another severity, a
-    # baseline source switch) is judged first, in this transaction, on the
-    # deadline still in force.
+    # finding whose past deadline this update would change in any direction
+    # or clear (an exception approved after it, other SLA days, another
+    # severity, a baseline source switch) is judged first, in this
+    # transaction, on the deadline still in force; a held one keeps it.
+    # Moving it earlier counts too: a held resolution made before the
+    # passed deadline must still be judged against it.
     if finding_history_enabled():
         from services.finding_deadlines import judge_before_move
 
@@ -440,7 +442,7 @@ def refresh_pair(
                 .join(F, F.id == desired.c.finding_id)
                 .where(
                     F.due_on < today,
-                    or_(desired.c.due_on.is_(None), desired.c.due_on > F.due_on),
+                    desired.c.due_on.is_distinct_from(F.due_on),
                 )
             ).scalars()
         )

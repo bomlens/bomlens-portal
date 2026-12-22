@@ -989,13 +989,13 @@ def prune_episodes(
         held: dict[uuid.UUID, int] = {}
         for _, finding_id in locked:
             held[finding_id] = held.get(finding_id, 0) + 1
-        whole = sorted(f for f, n in held.items() if wanted.get(f) == n)
+        whole = {f for f, n in held.items() if wanted.get(f) == n}
         deleted = (
             len(
                 session.execute(
                     delete(E)
                     .where(
-                        E.id.in_([i for i, f in locked if f in set(whole)]),
+                        E.id.in_([i for i, f in locked if f in whole]),
                         _prunable(cutoff),
                     )
                     .returning(E.id),

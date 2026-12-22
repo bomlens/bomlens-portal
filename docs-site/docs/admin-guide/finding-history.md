@@ -121,8 +121,8 @@ Each episode also gets at most one deadline outcome, written once when it is
 known and never changed: the database refuses any change to it. An outcome is
 fixed by the deadline in force when that deadline passed. A change that lands
 after it (an exception approved, more SLA days, another severity, a baseline
-source switch) does not move it: before such a change clears or moves a
-deadline that has already passed, the same transaction writes `missed` on the
+source switch) does not move it: before such a change clears a deadline
+that has already passed or moves it earlier or later, the same transaction writes `missed` on the
 deadline still in force. When that outcome cannot be written, the refresh of
 that project and check fails and the deadline stays as it was until a later
 run records it.
@@ -148,7 +148,7 @@ for a person and no target still shows the finding (a target where it is
 absent does not count as showing it). Such a finding is judged when the hold
 is released (by the time of the run that resolved it) or, when the hold is
 dismissed, by the next run. If its deadline passes and is then cleared or moved
-while it waits, the episode keeps the deadline that passed (only the first
+(earlier or later) while it waits, the episode keeps the deadline that passed (only the first
 time), and the release or dismissal is judged on that deadline. A close writes
 its outcome in the same transaction as the close.
 

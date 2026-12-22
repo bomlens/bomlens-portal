@@ -1454,6 +1454,57 @@ async def test_a_held_resolution_released_after_its_kept_deadline_is_missed(
         assert (row.outcome, row.due_on) == ("missed", passed)
 
 
+async def test_a_held_resolution_released_before_its_deadline_is_met_when_the_deadline_shortens(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check of bffe7e0c, A: a passed deadline that moves earlier is kept
+    too. Due on day 5, resolved (held) on day 4, then fewer SLA days put
+    the deadline on day 3: the release is ``met`` on day 5, not ``missed``
+    on day 3."""
+    from services.security_finding_sla import refresh_all
+
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    await aupload(
+        scene.project_id, _variant(fx.CHECKOV, _without_rule, _version("3.4.12")), hours=24 * 4
+    )
+    held = [f for f in gone_findings(scene.project_id) if f.due_on == passed]
+    assert held
+    window(monkeypatch, 3)
+    assert refresh_all(today=today()).failed == 0
+    moved = {f.id: f.due_on for f in findings_of(scene.project_id)}
+    assert {moved[f.id] for f in held} == {START + timedelta(days=3)}
+    assert {_kept(f.id) for f in held} == {passed}
+    _decide_hold(scene.project_id, scene.admin.id, "release")
+    found = by_finding(scene.project_id)
+    for finding in held:
+        [(_, row)] = found[finding.id]
+        assert (row.outcome, row.due_on) == ("met", passed)
+
+
+async def test_a_passed_deadline_moved_earlier_is_missed_on_the_deadline_in_force(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check of bffe7e0c, A: an open finding not held, due on day 5, is
+    judged before fewer SLA days move its deadline to day 3, so the miss
+    names day 5 and comes from the refresh itself."""
+    from services.security_finding_sla import refresh_all
+
+    window(monkeypatch, 5)
+    passed = START + timedelta(days=5)
+    await aupload(scene.project_id, CHECKOV, hours=0)
+    target = [f for f in findings_of(scene.project_id) if f.due_on == passed][0]
+    window(monkeypatch, 3)
+    assert refresh_all(today=today()).failed == 0
+    moved = next(f for f in findings_of(scene.project_id) if f.id == target.id)
+    assert moved.due_on == START + timedelta(days=3)
+    [(_, row)] = by_finding(scene.project_id)[target.id]
+    assert (row.outcome, row.due_on) == ("missed", passed)
+    refresh_and_judge()
+    assert len(by_finding(scene.project_id)[target.id]) == 1
+
+
 async def test_the_kept_deadline_is_written_once(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1659,6 +1710,32 @@ async def test_retention_removes_a_chain_in_one_transaction(
         if not left:
             break
     assert episodes(finding_id=finding) == []
+
+
+async def test_retention_builds_the_whole_findings_once_per_batch(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-check of bffe7e0c, Low: the findings removed whole are a set built
+    once per batch, not rebuilt for every locked episode (1,000 findings of
+    100 episodes would be 100,000 rebuilds)."""
+    import builtins
+
+    import services.finding_episodes as fe
+
+    finding = uuid.uuid4()
+    for no in range(1, 6):
+        _episode(scene, closed_days_ago=1200 - no, finding_id=finding, episode_no=no)
+    built: list[int] = []
+
+    def counting(*args: Any) -> set[Any]:
+        built.append(1)
+        return builtins.set(*args)
+
+    monkeypatch.setattr(fe, "set", counting, raising=False)
+    with sync_session_scope() as session:
+        fe.prune_episodes(session, retention_days=1095, batch_size=1000)
+    assert episodes(finding_id=finding) == []
+    assert len(built) <= 1
 
 
 async def test_retention_leaves_a_chain_whole_while_another_transaction_holds_part(
