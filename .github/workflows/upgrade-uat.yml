@@ -703,18 +703,37 @@ jobs:
             sed -i "/^${name}=/d" .env
             printf '%s=%s\n' "$name" "${!name}" >> .env
           done
-          in_backend sh -c 'mkdir -p /workspace/uat-restore && echo before > /workspace/uat-restore/marker'
+          in_backend sh -c 'mkdir -p /workspace/uat-restore/.git && echo before > /workspace/uat-restore/marker'
+          # A clone token in .git/config stays out of the backup, and a
+          # set-user-ID file comes back without the bit (the restore runs as root).
+          in_backend sh -c 'echo token > /workspace/uat-restore/.git/config'
+          in_backend sh -c 'echo x > /workspace/uat-restore/tool && chmod 6755 /workspace/uat-restore/tool'
           BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune
           tar -tzf backups/uat-restore/workspace.tar.gz | grep -qx 'workspace/uat-restore/marker' \
             || { echo "::error::the workspace file is not in the backup"; exit 1; }
           grep -q '"has_workspace": true' backups/uat-restore/manifest.json \
             || { echo "::error::manifest.json does not record the workspace"; exit 1; }
+          if tar -tzf backups/uat-restore/workspace.tar.gz | grep -q '/\.git/'; then
+            echo "::error::the workspace archive holds a .git directory"
+            exit 1
+          fi
+          tar -tvzf backups/uat-restore/workspace.tar.gz | grep -E 'workspace/uat-restore/tool$' | grep -q '^-rwsr-sr-x' \
+            || { echo "::error::the backup did not keep the set-user-ID file as written"; exit 1; }
+          perms="$(stat -c %a backups/uat-restore backups/uat-restore/postgres.sql.gz backups/uat-restore/workspace.tar.gz)"
+          if [ "$perms" != "$(printf '700\n600\n600')" ]; then
+            echo "::error::backup files are readable by others: ${perms}"
+            exit 1
+          fi
           in_backend sh -c 'rm -rf /workspace/uat-restore && echo after > /workspace/uat-after-backup'
           bash scripts/restore.sh --confirm backups/uat-restore 2>&1 | tee "${RUNNER_TEMP}/restore.log"
           grep -F "artifacts match the checksums in manifest.json" "${RUNNER_TEMP}/restore.log"
           grep -F "database restored" "${RUNNER_TEMP}/restore.log"
           if [ "$(in_backend cat /workspace/uat-restore/marker)" != "before" ]; then
             echo "::error::the workspace file did not come back"
+            exit 1
+          fi
+          if [ "$(in_backend stat -c %a /workspace/uat-restore/tool)" != "755" ]; then
+            echo "::error::the restored file kept its set-user-ID or set-group-ID bit"
             exit 1
           fi
           if in_backend test -e /workspace/uat-after-backup; then

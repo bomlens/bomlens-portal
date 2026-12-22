@@ -191,6 +191,8 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            # The images run Linux tar; keep macOS tar from adding ._ members.
+            "COPYFILE_DISABLE": "1",
             "FAKE_WORKSPACE": str(self.workspace),
             "FAKE_SECURITY_CHECKS": str(root / "volumes" / "security-checks-absent"),
         }
@@ -373,3 +375,174 @@ def test_the_override_file_is_applied_to_every_call(
     assert wrong == [], f"calls without the override file: {wrong}"
     # Every kind of call the two scripts make was seen, so none escaped the check.
     assert {c["argv"][0] for c in target.calls()} >= {"stop", "rm", "exec", "run", "up"}
+
+
+def test_the_backup_leaves_out_git_and_is_readable_by_the_owner_only(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """A scan in flight keeps its clone token in .git/config, and upgrade.sh
+    takes this backup before the broker is drained."""
+    source, _ = installs
+    _seed(source)
+    git = source.workspace / "scan-1" / "source" / ".git"
+    git.mkdir()
+    (git / "config").write_text("url = https://oauth2:glpat-secret@example.invalid/x.git\n")
+    backup = _backup(source, tmp_path / "backups" / "private")
+
+    with tarfile.open(backup / "workspace.tar.gz") as tf:
+        names = tf.getnames()
+    assert "workspace/scan-1/source/main.c" in names
+    assert [n for n in names if ".git" in n.split("/")] == [], "the archive holds a .git entry"
+    for path in [backup, *backup.iterdir()]:
+        mode = path.stat().st_mode & 0o777
+        assert mode & 0o077 == 0, f"{path.name} is readable by others: {oct(mode)}"
+
+
+def _member(name: str, kind: bytes = tarfile.REGTYPE, link: str = "") -> tarfile.TarInfo:
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.linkname = link
+    info.mode = 0o755 if kind == tarfile.DIRTYPE else 0o644
+    return info
+
+
+def _write_workspace(backup: Path, members: list[tarfile.TarInfo]) -> None:
+    with tarfile.open(backup / "workspace.tar.gz", "w:gz") as tf:
+        for info in members:
+            body = b"x\n" if info.type == tarfile.REGTYPE else b""
+            info.size = len(body)
+            tf.addfile(info, io.BytesIO(body) if body else None)
+    _rewrite_checksum(backup, "workspace.tar.gz")
+
+
+def _drop_workspace_checksum(backup: Path) -> None:
+    manifest = json.loads((backup / "manifest.json").read_text())
+    del manifest["checksums"]["workspace.tar.gz"]
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+
+
+def _remove_workspace_archive(backup: Path) -> None:
+    (backup / "workspace.tar.gz").unlink()
+
+
+def _remove_archive_and_its_checksum(backup: Path) -> None:
+    _remove_workspace_archive(backup)
+    _drop_workspace_checksum(backup)
+
+
+REFUSED_BACKUPS = {
+    "parent-path": (
+        lambda b: _write_workspace(b, [_member("workspace/a"), _member("workspace/../x")]),
+        "outside the workspace",
+    ),
+    "absolute-path": (
+        lambda b: _write_workspace(b, [_member("workspace/a"), _member("/etc/x")]),
+        "outside the workspace",
+    ),
+    "two-top-directories": (
+        lambda b: _write_workspace(b, [_member("workspace/a"), _member("other/b")]),
+        "single workspace directory",
+    ),
+    "hardlink": (
+        lambda b: _write_workspace(
+            b, [_member("workspace/a"), _member("workspace/b", tarfile.LNKTYPE, "workspace/a")]
+        ),
+        "hard link",
+    ),
+    "escaping-symlink": (
+        lambda b: _write_workspace(
+            b, [_member("workspace/a"), _member("workspace/s/l", tarfile.SYMTYPE, "../../x")]
+        ),
+        "symlink that points outside",
+    ),
+    "absolute-symlink": (
+        lambda b: _write_workspace(
+            b, [_member("workspace/a"), _member("workspace/l", tarfile.SYMTYPE, "/etc")]
+        ),
+        "symlink that points outside",
+    ),
+    "missing-checksum-entry": (_drop_workspace_checksum, "no checksum recorded"),
+    "recorded-archive-missing": (_remove_workspace_archive, "records workspace.tar.gz"),
+    "has-workspace-archive-missing": (
+        _remove_archive_and_its_checksum,
+        "records workspace.tar.gz",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REFUSED_BACKUPS))
+def test_a_backup_it_cannot_trust_is_refused_before_anything_stops(
+    installs: tuple[Install, Install], tmp_path: Path, case: str
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / case)
+    damage, reason = REFUSED_BACKUPS[case]
+    damage(backup)
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0, result.stdout
+    assert target.calls() == [], "restore.sh reached docker-compose first"
+    assert reason in result.stdout + result.stderr, result.stdout + result.stderr
+
+
+def test_links_inside_the_workspace_still_restore(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """Source trees carry relative symlinks (node_modules/.bin); refusing
+    every symlink with `..` in it would refuse real workspaces.
+
+    Clearing set-user-ID bits is checked in upgrade-uat, not here: tar run as
+    an ordinary user (GNU tar and bsdtar alike) drops those bits itself, so an
+    assertion here would pass with the clearing removed. The script's tar
+    runs as root in the container, where they are kept."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "links")
+    tool = _member("workspace/scan-1/pkg/cli.js")
+    _write_workspace(
+        backup,
+        [
+            _member("workspace/scan-1", tarfile.DIRTYPE),
+            _member("workspace/scan-1/pkg", tarfile.DIRTYPE),
+            tool,
+            _member("workspace/scan-1/bin", tarfile.DIRTYPE),
+            _member("workspace/scan-1/bin/cli", tarfile.SYMTYPE, "../pkg/cli.js"),
+        ],
+    )
+    (target.workspace / "old-scan").mkdir()
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    link = target.workspace / "scan-1" / "bin" / "cli"
+    assert os.readlink(link) == "../pkg/cli.js"
+    assert link.resolve() == (target.workspace / "scan-1" / "pkg" / "cli.js").resolve()
+    assert not (target.workspace / "old-scan").exists()
+    assert not (target.workspace / ".restore-staging").exists()
+
+
+def test_a_failed_workspace_extraction_leaves_the_workspace_and_says_so(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "extract-fails")
+    (target.workspace / "kept-scan").mkdir()
+    # The checks pass; the extraction itself then fails, as a full disk would.
+    shim = target.root / "bin" / "tar"
+    real = shutil.which("tar", path=target.env["PATH"])
+    if shim.exists():  # the bsdtar shim: keep it under the failing one
+        real = str(shim.rename(target.root / "bin" / "tar-inner"))
+    shim.write_text(
+        "#!/bin/sh\n"
+        'case " $* " in *" -xzf "*) echo "tar: write error" >&2; exit 2;; esac\n'
+        f'exec {real} "$@"\n'
+    )
+    shim.chmod(0o755)
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "the database is restored, but the workspace is not" in result.stderr
+    assert (target.workspace / "kept-scan").is_dir(), "the old workspace was removed"
+    assert not (target.workspace / ".restore-staging").exists()
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"

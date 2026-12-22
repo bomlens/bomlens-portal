@@ -32,9 +32,11 @@ backups/2026-05-09-030000/
 ```
 
 - **`postgres.sql.gz`** — `--clean --if-exists` 포함 전체 논리적 덤프. 재적용 시 객체를 drop+recreate한 후 데이터 재삽입.
-- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`)를 포함.
+- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`)를 포함.
 - **`security-checks.tar.gz`**: [보안 검사 결과 업로드](./security-check-uploads.md)의 정리본입니다. 아직 처리하지 않은 업로드가 있는 `incoming/` 디렉터리는 비밀 값이 들어 있을 수 있어 담지 않습니다. UI와 일일 작업에서 시작한 백업은 `worker-security-check`가 실행합니다.
 - **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
+
+`backup.sh`는 덤프에 포털이 저장한 모든 자격 증명이 들어 있으므로 파일을 소유자만 읽을 수 있게 씁니다(파일 `0600`, 디렉터리 `0700`).
 
 포털은 `.env`(비밀값 포함 — 별도 비밀 관리 도구로 보관)와 Traefik의 ACME 상태(Let's Encrypt가 몇 분 내 재발급)는 백업하지 **않습니다**.
 
@@ -247,10 +249,12 @@ Continue? [y/N]
 
 스크립트 동작:
 
-1. 모든 파일을 `manifest.json`의 체크섬과 대조하고, 각 아카이브를 끝까지 읽을 수 있는지 확인합니다. 체크섬이 다르거나, 매니페스트에 없는 파일이 있거나, 아카이브가 손상됐으면 아무것도 멈추기 전에 여기서 복원을 멈춥니다. 매니페스트에 체크섬이 없는 백업(이전 릴리스가 만든 백업)도 복원하며, 체크섬 확인을 건너뛰었다고 알립니다.
+1. 모든 파일을 `manifest.json`의 체크섬과 대조하고, 각 아카이브를 끝까지 읽을 수 있는지 확인합니다. 체크섬이 다르거나, 매니페스트에 없는 파일이 있거나, 매니페스트가 기록한 파일이 없거나, 아카이브가 손상됐으면 아무것도 멈추기 전에 여기서 복원을 멈춥니다. 작업 공간 아카이브에 작업 공간 밖으로 풀리는 항목이 있어도 멈춥니다. 절대 경로나 `..` 경로, 하드 링크, 작업 공간 밖을 가리키는 심볼릭 링크, 둘 이상의 최상위 디렉터리가 여기에 해당합니다. 매니페스트에 체크섬이 없는 백업(이전 릴리스가 만든 백업)도 복원하며, 체크섬 확인을 건너뛰었다고 알립니다.
+
+   체크섬은 손상을 찾을 뿐 변조를 막지 못합니다. 백업 디렉터리에 쓸 수 있는 사람은 `manifest.json`도 고쳐 쓸 수 있습니다. 백업 디렉터리의 쓰기 권한이 신뢰 경계이므로, 복원해도 되는 사람에게만 주십시오.
 2. `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat`(와 `worker-engine`) 중지. Postgres + Redis 유지.
 3. `postgres.sql.gz`를 라이브 데이터베이스로 복원합니다. 복원은 하나의 트랜잭션으로 실행되고 첫 오류에서 멈춥니다(`pg_dump --clean`이 객체 drop 선행). 문장 하나라도 실패하면 복원 전체가 롤백됩니다. 데이터베이스는 그대로 남고, 스크립트는 0이 아닌 값으로 끝나며, 애플리케이션 컨테이너는 `docker-compose up -d`를 실행할 때까지 멈춰 있습니다.
-4. `workspace.tar.gz`를 일회용 backend 컨테이너로 작업 공간 볼륨에 복원하고(기존 파일은 먼저 제거), `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 최상위 디렉터리 이름이 그 설치의 `WORKSPACE_HOST_PATH`를 따르는 이전 릴리스의 백업도 같은 방식으로 복원됩니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
+4. `workspace.tar.gz`를 일회용 backend 컨테이너로 작업 공간 볼륨에 복원합니다. 먼저 같은 볼륨의 임시 디렉터리에 풀고 setuid·setgid 비트를 지운 뒤에 기존 파일을 바꿉니다. 풀기에 실패하면 작업 공간은 그대로 남고, 스크립트는 데이터베이스는 복원됐지만 작업 공간은 복원되지 않았다고 알립니다. 이때는 복원을 다시 실행하세요. 이어서 `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 최상위 디렉터리 이름이 그 설치의 `WORKSPACE_HOST_PATH`를 따르는 이전 릴리스의 백업도 같은 방식으로 복원됩니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
 5. 애플리케이션 컨테이너 재시작.
 6. 라이브 Alembic head가 `manifest.json`과 일치하는지 검증, 불일치 시 경고.
 

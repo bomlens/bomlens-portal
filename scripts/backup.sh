@@ -20,6 +20,11 @@
 
 set -euo pipefail
 
+# The dump holds every credential the portal stores, and a scan still running
+# has its clone token in the workspace. Nothing this writes is for anyone but
+# the owner.
+umask 077
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -90,6 +95,8 @@ ok "wrote $out_dir/postgres.sql.gz ($(du -h "$out_dir/postgres.sql.gz" | cut -f1
 # container is the container's own WORKSPACE_HOST_PATH. Run as root so files
 # a scan container wrote under another user are read too. The archive keeps
 # the layout it always had: one top-level directory named after the path.
+# .git is left out: a scan in progress keeps its clone token in .git/config,
+# and a clone's history is of no use once restored.
 workspace_dir='${WORKSPACE_HOST_PATH:-/workspace}'
 has_workspace=false
 workspace_path=$(dc exec -T -u 0 backend \
@@ -100,7 +107,7 @@ case "$workspace_path" in
     # tar exits 1 when a file changed while it was read; the archive is usable.
     tar_status=0
     dc exec -T -u 0 backend \
-      sh -c 'tar -C "$(dirname "$1")" -czf - "$(basename "$1")"' tar "$workspace_path" \
+      sh -c 'tar -C "$(dirname "$1")" --exclude=.git -czf - "$(basename "$1")"' tar "$workspace_path" \
       > "$out_dir/workspace.tar.gz" || tar_status=$?
     [[ $tar_status -le 1 ]] || fail "could not archive the workspace (tar exit $tar_status)"
     gzip -t "$out_dir/workspace.tar.gz" || fail "the workspace archive is incomplete"

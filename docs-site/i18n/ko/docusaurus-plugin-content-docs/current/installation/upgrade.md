@@ -94,12 +94,13 @@ backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 
 
 아래처럼 `restore.sh`를 실행하기 전에 `IMAGE_TAG`를 되돌립니다. `restore.sh`는 `.env`의 태그로 스택을 시작하는데, 새 릴리스의 backend가 `AUTO_MIGRATE=true`로 뜨면 복원한 데이터베이스를 곧바로 새 스키마로 다시 마이그레이션합니다.
 
+복원은 `git checkout v<previous-version>`보다 먼저, 지금 떠나는 릴리스의 `restore.sh`로 실행합니다. 이 변경 이전의 `restore.sh`는 작업 공간 아카이브를 컨테이너가 쓰는 작업 공간 볼륨이 아니라 호스트의 `WORKSPACE_HOST_PATH`에 풀고, 데이터베이스를 바꾸기 전에 백업을 확인하지도 않습니다. 체크아웃은 그다음에 하고, 이전 릴리스의 compose 파일로 스택을 다시 만듭니다.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
 docker-compose stop
 docker-compose rm -f
-git checkout v<previous-version>
 sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<previous-version>/' .env
 docker-compose up -d postgres redis
 sleep 15
@@ -109,6 +110,10 @@ docker-compose exec -T postgres \
   -c 'CREATE SCHEMA public' \
   -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
 bash scripts/restore.sh "$backup"
+git checkout v<previous-version>
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
 스키마를 먼저 비워야 합니다. 더 새로운 스키마 위에 덤프를 복원하면, 새 테이블이 참조하는 기존 테이블을 삭제하지 못합니다. `restore.sh`는 그 첫 오류에서 멈추고 복원 전체를 롤백하므로, 이 단계를 빼면 복원이 실패하고 데이터베이스는 새 스키마에 그대로 남습니다.

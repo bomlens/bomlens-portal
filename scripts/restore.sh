@@ -81,7 +81,13 @@ fi
 # every artifact present and match it; a manifest without them (older
 # backups) is accepted and the log says the check was skipped. Either way the
 # archives must read to the end, since a dump cut short would otherwise be
-# replayed as far as it goes.
+# replayed as far as it goes. An artifact the manifest records (a checksum, or
+# has_workspace / has_security_checks) must be there: restoring without it
+# would leave that part of the installation as it is and still say "complete".
+#
+# The checksums detect damage, not tampering: whoever can write the backup
+# directory can rewrite manifest.json too. Write access to that directory is
+# the trust boundary.
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -98,13 +104,29 @@ try:
         manifest = json.load(fh)
 except (OSError, ValueError) as exc:
     sys.exit(f"manifest.json cannot be read: {exc}")
-checksums = manifest.get("checksums") if isinstance(manifest, dict) else None
+if not isinstance(manifest, dict):
+    sys.exit("manifest.json is not a JSON object")
+checksums = manifest.get("checksums")
+recorded = set()
 if isinstance(checksums, dict):
     for name, digest in checksums.items():
-        print(f"{name} {digest}")
+        print(f"checksum {name} {digest}")
+        recorded.add(name)
+if manifest.get("has_workspace") is True:
+    recorded.add("workspace.tar.gz")
+if manifest.get("has_security_checks") is True:
+    recorded.add("security-checks.tar.gz")
+for name in sorted(recorded):
+    print(f"recorded {name}")
 PYTHON
   ) || fail "$BACKUP_DIR/manifest.json is damaged"
 fi
+while read -r kind artifact _; do
+  [[ "$kind" == "recorded" ]] || continue
+  [[ -f "$BACKUP_DIR/$artifact" ]] \
+    || fail "manifest.json records $artifact but it is not in $BACKUP_DIR: the backup is incomplete"
+done <<<"$recorded_checksums"
+recorded_checksums=$(awk '$1 == "checksum" {print $2, $3}' <<<"$recorded_checksums")
 for artifact in postgres.sql.gz workspace.tar.gz security-checks.tar.gz; do
   [[ -f "$BACKUP_DIR/$artifact" ]] || continue
   if [[ -n "$recorded_checksums" ]]; then
@@ -126,15 +148,46 @@ fi
 if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
   # One top-level directory, named after the workspace path of the install
   # that wrote it (`workspace` unless that path was changed). Its contents go
-  # into this install's workspace whatever the name was.
-  workspace_members=$(tar -tzf "$BACKUP_DIR/workspace.tar.gz") \
-    || fail "workspace.tar.gz is damaged"
-  if grep -qE '^/|(^|/)\.\.(/|$)' <<<"$workspace_members"; then
-    fail "workspace.tar.gz holds entries a backup does not write"
-  fi
-  workspace_tops=$(sed -E 's|^\./||; s|/.*$||' <<<"$workspace_members" | sort -u)
-  [[ $(wc -l <<<"$workspace_tops") -eq 1 && -n "$workspace_tops" && "$workspace_tops" != "." ]] \
-    || fail "workspace.tar.gz does not hold a single workspace directory"
+  # into this install's workspace whatever the name was. It is extracted as
+  # root, so every entry has to stay inside that directory: no absolute or
+  # `..` names, no hard links, and no symlink that points outside it. A
+  # symlink to somewhere else inside the tree is kept; source trees have them
+  # (node_modules/.bin, for one). Read by entry type with tarfile, since the
+  # `tar -tv` listing differs between tar implementations.
+  python3 - "$BACKUP_DIR/workspace.tar.gz" <<'PYTHON' || exit 1
+import posixpath, sys, tarfile
+
+def refuse(reason):
+    sys.exit(f"\033[0;31m✗\033[0m workspace.tar.gz {reason}")
+
+try:
+    with tarfile.open(sys.argv[1], "r:gz") as tf:
+        members = tf.getmembers()
+except (OSError, EOFError, tarfile.TarError) as exc:
+    refuse(f"is damaged: {exc}")
+tops = set()
+for m in members:
+    name = m.name
+    if name.startswith("/") or ".." in name.split("/"):
+        refuse(f"holds an entry outside the workspace: {name}")
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if not parts:
+        continue
+    tops.add(parts[0])
+    if len(parts) > 1 and parts[1] == ".restore-staging":
+        refuse(f"holds an entry with a name the restore uses: {name}")
+    if m.islnk():
+        refuse(f"holds a hard link, which a backup does not write: {name}")
+    if m.issym():
+        target = m.linkname
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname("/".join(parts)), target))
+        if target.startswith("/") or not (resolved == parts[0] or resolved.startswith(parts[0] + "/")):
+            refuse(f"holds a symlink that points outside the workspace: {name} -> {target}")
+    if not (m.isfile() or m.isdir() or m.issym()):
+        refuse(f"holds a device or other special file: {name}")
+if len(tops) != 1:
+    refuse("does not hold a single workspace directory")
+PYTHON
 fi
 
 command -v docker-compose >/dev/null 2>&1 || fail "docker-compose (V1) is required."
@@ -204,15 +257,29 @@ ok "database restored"
 # Into whatever compose mounts at /workspace (the `workspace` volume, or a host
 # directory an override file mounts there), through a one-off backend
 # container as root so the owners in the archive are kept. The directory
-# itself stays: it is a mount point.
+# itself stays: it is a mount point. The archive is extracted into a staging
+# directory in the same volume first, and the old contents are replaced only
+# once that succeeded, so a failed extraction leaves the workspace as it was.
+# Set-user-ID and set-group-ID bits are cleared: nothing in a workspace needs
+# them, and the extraction runs as root.
 if [[ -f "$BACKUP_DIR/workspace.tar.gz" ]]; then
   title "Restoring workspace"
   dc run --rm --no-deps -T -u 0 --entrypoint sh backend -ec '
     w="${WORKSPACE_HOST_PATH:-/workspace}"
+    s="$w/.restore-staging"
     mkdir -p "$w"
-    find "$w" -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +
-    tar -C "$w" --strip-components=1 --numeric-owner -xzf -
-  ' < "$BACKUP_DIR/workspace.tar.gz"
+    rm -rf "$s"
+    mkdir "$s"
+    if ! tar -C "$s" --strip-components=1 --numeric-owner -xzf -; then
+      rm -rf "$s"
+      exit 1
+    fi
+    find "$s" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod ug-s {} +
+    find "$w" -mindepth 1 -maxdepth 1 ! -name lost+found ! -name .restore-staging -exec rm -rf {} +
+    find "$s" -mindepth 1 -maxdepth 1 -exec mv {} "$w"/ \;
+    rmdir "$s"
+  ' < "$BACKUP_DIR/workspace.tar.gz" \
+    || fail "the database is restored, but the workspace is not. Fix the error above and run the restore again; restoring the database a second time is harmless. The application containers are stopped until then."
   ok "workspace restored"
 else
   warn "no workspace.tar.gz in backup — skipping workspace restore"

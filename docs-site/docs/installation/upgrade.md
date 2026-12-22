@@ -94,12 +94,13 @@ Migrations are forward-only, so going back means running the previous release ag
 
 Set `IMAGE_TAG` back before `restore.sh` runs, as below. `restore.sh` starts the stack with the tag in `.env`, and the newer backend, with `AUTO_MIGRATE=true`, would migrate the restored database straight back to the newer schema.
 
+Run the restore with the `restore.sh` of the release you are leaving, before `git checkout v<previous-version>`. A `restore.sh` from before this change puts the workspace archive on the host's `WORKSPACE_HOST_PATH`, not in the workspace volume the containers use, and it does not check the backup before replacing the database. The checkout comes after, and the stack is created again from the previous release's compose files.
+
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
 backup="$(ls -td backups/* | head -1)"
 docker-compose stop
 docker-compose rm -f
-git checkout v<previous-version>
 sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=<previous-version>/' .env
 docker-compose up -d postgres redis
 sleep 15
@@ -109,6 +110,10 @@ docker-compose exec -T postgres \
   -c 'CREATE SCHEMA public' \
   -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
 bash scripts/restore.sh "$backup"
+git checkout v<previous-version>
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
 The schema has to be emptied first. A dump restored over a newer schema cannot drop the tables that newer ones depend on: `restore.sh` stops at the first such error and rolls the whole restore back, so without this step it fails and the database stays on the newer schema.
