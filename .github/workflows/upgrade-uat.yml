@@ -679,10 +679,14 @@ jobs:
       # backup.sh and restore.sh on the upgraded stack (#568): a file in the
       # workspace volume reaches the backup and comes back, a file written
       # after the backup is gone, and the full schema restores in one
-      # transaction that stops at the first error. IMAGE_TAG goes into .env, as
-      # an operator keeps it, because restore.sh starts the stack from .env.
+      # transaction that stops at the first error. restore.sh reads .env over
+      # the shell, as an operator's install has it, so the values this job
+      # keeps in its environment go into .env first. Otherwise its `up -d` sees
+      # another traefik and postgres config than upgrade.sh's and recreates
+      # them, which docker-compose 1.29 cannot do on this Docker Engine.
       - name: Back up and restore the upgraded stack with the scripts
         env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
           COMPOSE_FILE: docker-compose.yml
           SCAN_ENGINE: ""
           SCAN_CONTAINER_ENGINE: ""
@@ -691,8 +695,14 @@ jobs:
           in_backend() {
             docker exec -u 0 "$(docker ps -q --filter label=com.docker.compose.service=backend)" "$@"
           }
-          sed -i '/^IMAGE_TAG=/d' .env
-          echo "IMAGE_TAG=${UPGRADE_IMAGE_TAG}" >> .env
+          for name in IMAGE_TAG APP_ENV DOMAIN TLS_EMAIL TRAEFIK_LOG_LEVEL SECRET_KEY \
+            CORS_ALLOWED_ORIGINS POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DATABASE_URL \
+            TRUSTEDOSS_SCAN_BACKEND TRIVY_DB_BOOTSTRAP_ON_START GITLAB_TOKEN \
+            TRUSTEDOSS_GITHUB_TOKEN GITLAB_API_BASE; do
+            [ -n "${!name:-}" ] || continue
+            sed -i "/^${name}=/d" .env
+            printf '%s=%s\n' "$name" "${!name}" >> .env
+          done
           in_backend sh -c 'mkdir -p /workspace/uat-restore && echo before > /workspace/uat-restore/marker'
           BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune
           tar -tzf backups/uat-restore/workspace.tar.gz | grep -qx 'workspace/uat-restore/marker' \
