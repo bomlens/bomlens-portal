@@ -164,6 +164,7 @@ from services.sca_verdict import (
     verdict_view,
     write_verdicts,
 )
+from services.scan_resolution import latest_succeeded_scan_id
 from services.security_check_ingest_service import acquire_judgment_lock_async
 from services.security_check_project_errors import (
     FindingBusy,
@@ -1211,7 +1212,10 @@ async def import_vex(
 
     result = _Result()
 
-    scan_id = project.latest_scan_id
+    # The latest SUCCEEDED scan, not ``project.latest_scan_id`` (the last
+    # attempt): a re-run that failed before its Trivy stage leaves the earlier
+    # attempt's findings on the failed scan, which are not the current result.
+    scan_id = await latest_succeeded_scan_id(session, project_id)
     check_type = (
         await _gate_of_scan(session, project_id=project_id, scan_id=scan_id)
         if scan_id is not None

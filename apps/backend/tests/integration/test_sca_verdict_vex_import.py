@@ -746,6 +746,58 @@ async def test_import_rescan_rematch_reimport(world: World, client: AsyncClient)
 
 
 # ---------------------------------------------------------------------------
+# A re-run that failed before its Trivy stage keeps the earlier attempt's rows
+# ---------------------------------------------------------------------------
+
+
+def _fail_rerun(world: World, scan_id: uuid.UUID) -> None:
+    """The state a re-run that died before the Trivy stage leaves: the scan is
+    ``failed`` and still holds the findings of the attempt before it."""
+    world.s.execute(sa.update(Scan).where(Scan.id == scan_id).values(status="failed"))
+    world.s.commit()
+
+
+async def test_a_failed_rerun_with_leftover_findings_is_not_matched_against(
+    world: World, client: AsyncClient
+) -> None:
+    project = world.project()
+    scan_id = world.scan(project, load(NPM), "source")
+    world.cut_over(project, "sca")
+    _fail_rerun(world, scan_id)
+    assert world.rows(scan_id)  # the leftover rows are there
+    before = finding_state(world.findings(project))
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["matched"], body["applied"]) == (0, 0)
+    assert {e["detail"] for e in body["errors"]} == {
+        "project has no completed scan to match against"
+    }
+    assert finding_state(world.findings(project)) == before
+
+
+async def test_an_import_matches_the_succeeded_scan_when_the_latest_attempt_failed(
+    world: World, client: AsyncClient
+) -> None:
+    project = world.project()
+    report = load(NPM)
+    world.scan(project, report, "source")
+    world.cut_over(project, "sca")
+    # The newer attempt is the project's latest_scan_id, failed, and its
+    # leftover rows lack lodash: matched against it, the lodash statement
+    # would find nothing.
+    failed = world.scan(project, _without(report, "lodash"), "source")
+    _fail_rerun(world, failed)
+
+    response = await post(client, world.admin, project, document(NPM_OPENVEX))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == NPM_SUMMARY
+
+
+# ---------------------------------------------------------------------------
 # The 2a rules on the write: archived 409, lock 503, per-person 429
 # ---------------------------------------------------------------------------
 

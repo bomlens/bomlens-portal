@@ -38,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 
 import redis as _redis
 import structlog
-from sqlalchemy import Select, func, select, text
+from sqlalchemy import Select, String, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import (
@@ -92,7 +92,6 @@ def _block(
 
 async def _count(session: AsyncSession, stmt: Select[tuple[int]]) -> int:
     return int((await session.execute(stmt)).scalar_one())
-
 
 
 #: Window the task-run aggregates cover. A constant rather than a setting:
@@ -185,11 +184,8 @@ async def _task_run_last_recorded(session: AsyncSession) -> float:
     minutes to weekly, and which of them a given deployment enables is a local
     fact, so the judgement belongs to whatever scrapes this.
     """
-    newest = (
-        await session.execute(select(func.max(TaskRun.started_at)))
-    ).scalar_one_or_none()
+    newest = (await session.execute(select(func.max(TaskRun.started_at)))).scalar_one_or_none()
     return newest.timestamp() if newest else 0.0
-
 
 
 #: Window the scan-outcome aggregates (#496) cover, by ``scans.completed_at``.
@@ -378,13 +374,9 @@ async def render_metrics(session: AsyncSession) -> str:
     """
     projects = await _count(session, select(func.count()).select_from(Project))
 
-    scans_by_status = {
-        status: 0 for status in SCAN_STATUS_VALUES
-    }
+    scans_by_status = {status: 0 for status in SCAN_STATUS_VALUES}
     for status, count in (
-        await session.execute(
-            select(Scan.status, func.count()).group_by(Scan.status)
-        )
+        await session.execute(select(Scan.status, func.count()).group_by(Scan.status))
     ).all():
         # A status the enum does not know cannot appear, but if the enum grows
         # and this dict does not, the row is dropped rather than emitted under
@@ -400,6 +392,10 @@ async def render_metrics(session: AsyncSession) -> str:
     verdict = (
         verdict_select(VERDICT_READ_CURRENT)
         .add_columns(VulnerabilityFinding.vulnerability_id.label("vulnerability_id"))
+        # Only a succeeded scan holds a result: a re-run that failed before its
+        # Trivy stage keeps the earlier attempt's findings on a ``failed`` scan
+        # (they are reconciled, not deleted up front), and those are no work.
+        .where(cast(Scan.status, String) == "succeeded")
         .subquery("open_finding_verdicts")
     )
     for severity, count in (
@@ -453,10 +449,7 @@ async def render_metrics(session: AsyncSession) -> str:
             "bomlens_portal_vulnerability_findings_open",
             "Open vulnerability findings by severity, across every project.",
             "gauge",
-            [
-                ({"severity": severity}, count)
-                for severity, count in open_by_severity.items()
-            ],
+            [({"severity": severity}, count) for severity, count in open_by_severity.items()],
         ),
         _block(
             "bomlens_portal_component_approvals_pending",
@@ -533,8 +526,7 @@ async def render_metrics(session: AsyncSession) -> str:
         document.append(
             _block(
                 f"bomlens_portal_task_run_duration_seconds_{suffix}_24h",
-                f"Task duration in seconds, {suffix} over runs that finished "
-                f"in the last 24h.",
+                f"Task duration in seconds, {suffix} over runs that finished " f"in the last 24h.",
                 "gauge",
                 [
                     ({"task": task}, value)
@@ -544,9 +536,7 @@ async def render_metrics(session: AsyncSession) -> str:
             )
         )
 
-    vuln_db_last_update, vuln_db_interval_hours = await asyncio.to_thread(
-        _vuln_db_freshness
-    )
+    vuln_db_last_update, vuln_db_interval_hours = await asyncio.to_thread(_vuln_db_freshness)
     document.append(
         _block(
             "bomlens_portal_vuln_db_last_update_timestamp_seconds",
