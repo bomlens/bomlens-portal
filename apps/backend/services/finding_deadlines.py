@@ -1,0 +1,632 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The deadline outcome record (stage 5, unit 5-01b). Sync SQLAlchemy.
+
+Each finding episode (:mod:`services.finding_episodes`) gets at most one row
+in ``security_finding_deadline_outcomes``, written once, when its outcome is
+known, and never changed (a trigger refuses every ``UPDATE``). Nothing at all
+while ``FINDING_HISTORY_ENABLED`` is off.
+
+When a row is written
+---------------------
+* At the close of an episode, in the transaction of the finding write
+  (:func:`record_close_outcomes`, called by
+  :func:`services.finding_episodes.record_episodes`):
+
+  - a fix (``fixed_by_scan``, ``fixed_by_person``) on or before the
+    deadline's last day is ``met``;
+  - a person's other close on or before it is ``closed_by_person``, never
+    ``met`` (D5-8);
+  - any close after the deadline is ``missed``: the outcome does not depend
+    on whether the hourly judging ran before the close;
+  - a close while an exception pauses the clock is ``paused``, with no
+    deadline;
+  - a released hold closes with its run's time, so a resolution held past
+    the deadline but seen before it is ``met``.
+
+  No row for a switch's close (``closed_by_config``), a close the record did
+  not see (``closed_unrecorded``), a resolution context left out of time to
+  remediate
+  (:data:`~models.security_finding_vocab.RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR`),
+  or a finding without a deadline (a severity with no window, a row the SLA
+  does not track).
+
+* From the hourly deadline refresh (:func:`judge_deadlines`, after
+  :func:`services.security_finding_sla.refresh_all`): an open episode whose
+  deadline passed is ``missed``, unless the clock is paused or every target
+  of the finding is held (a resolution waits for a person). Such a finding
+  is not judged; when the hold is released the close compares the run's
+  ``resolved_at`` with the deadline, and when it is dismissed the next run
+  judges it.
+
+* ``overdue_at_start``: an episode that opened as a recurrence or by the
+  seeding of the record when its deadline had already passed. No time was
+  given, so it is ``missed`` and the flag sets it beside the ratio.
+
+Reversal chains
+---------------
+A reversal (``reversed_by_person``, ``reversed_by_config``) continues the
+episode it takes back: the reversed episode has ``reversed_at``, the new one
+opened with the same ``measured_from``. Such a chain has one deadline, its
+first one:
+
+* the new episode is judged against the deadline written for the earliest
+  episode of the chain (``due_on`` of its row), or the finding's own deadline
+  when none was written; never a fresh deadline from the reversal time. It is
+  never ``overdue_at_start``: time was given;
+* when an earlier episode of the chain is ``missed``, that row stands and
+  the new episode writes none;
+* an earlier ``met``, ``closed_by_person`` or ``paused`` row stays as written
+  (rows never change); readers leave it out (:func:`superseded`), and the new
+  episode writes its own.
+
+So a false ``fixed`` that a person or a scan takes back cannot avoid a miss,
+and neither can a baseline source switch closing a finding and switching
+back (a switch's close writes nothing, and the reopened episode is judged on
+the chain's deadline).
+
+Readers (unit 5-04)
+-------------------
+The SLA compliance ratio is ``met / (met + missed)`` over the rows
+:func:`counted_in_ratio` keeps, by ``decided_on`` (D5-8). Beside it, as
+counts: ``closed_by_person``, ``paused``, ``overdue_at_start``, the rows
+:func:`superseded` leaves out, and the open episodes waiting for a held
+resolution.
+
+Locks. Every decision runs with the finding's row locked: the writers hold it
+already, the hourly judging takes it ``FOR UPDATE SKIP LOCKED`` and then the
+project ``FOR SHARE SKIP LOCKED`` (the order of the seeding in 5-01a), and
+re-reads the archive under that lock. An archived project is not judged; when
+it is restored, the first hourly run after it writes the deadlines that
+passed meanwhile as ``missed``, on that day.
+
+One row per episode: the unique ``episode_id`` and ``ON CONFLICT DO
+NOTHING``, and the counters come from ``RETURNING``, so a second run or a
+close racing the judging writes and counts nothing twice.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, NamedTuple
+
+import structlog
+from sqlalchemy import and_, delete, exists, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
+
+from core.config import finding_history_enabled, finding_history_retention_days
+from models import Project, SecurityFinding, SecurityFindingTarget
+from models.security_finding_deadline_outcome import SecurityFindingDeadlineOutcome
+from models.security_finding_episode import SecurityFindingEpisode
+from models.security_finding_vocab import (
+    DEADLINE_CLOSED_BY_PERSON,
+    DEADLINE_MET,
+    DEADLINE_MISSED,
+    DEADLINE_PAUSED,
+    EPISODE_CLOSED_BY_PERSON,
+    EPISODE_FIXED_BY_PERSON,
+    EPISODE_FIXED_BY_SCAN,
+    EPISODE_RECURRED,
+    EPISODE_REVERSED_BY_CONFIG,
+    EPISODE_REVERSED_BY_PERSON,
+    EPISODE_SEEDED,
+    RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR,
+    TARGET_STATE_HELD,
+)
+from services.security_finding_sla import open_condition, pause_in_force
+
+log = structlog.get_logger("finding_deadlines")
+
+F = SecurityFinding
+E = SecurityFindingEpisode
+O = SecurityFindingDeadlineOutcome  # noqa: E741 - the table's one-letter alias
+T = SecurityFindingTarget
+
+#: Rows per statement.
+BATCH_SIZE = 1000
+
+#: Closes judged against the deadline; every other close writes no row.
+JUDGED_CLOSE_KINDS: tuple[str, ...] = (
+    EPISODE_FIXED_BY_SCAN,
+    EPISODE_FIXED_BY_PERSON,
+    EPISODE_CLOSED_BY_PERSON,
+)
+#: Openings that continue the episode they take back.
+REVERSAL_CAUSES: tuple[str, ...] = (EPISODE_REVERSED_BY_PERSON, EPISODE_REVERSED_BY_CONFIG)
+#: Openings that may find their deadline already passed (``overdue_at_start``).
+LATE_START_CAUSES: tuple[str, ...] = (EPISODE_RECURRED, EPISODE_SEEDED)
+
+
+def _chunks(items: Sequence[Any]) -> Iterable[Sequence[Any]]:
+    for start in range(0, len(items), BATCH_SIZE):
+        yield items[start : start + BATCH_SIZE]
+
+
+def _utc_day(at: datetime) -> date:
+    return at.astimezone(UTC).date()
+
+
+# ---------------------------------------------------------------------------
+# The decision
+# ---------------------------------------------------------------------------
+
+
+class Decision(NamedTuple):
+    outcome: str
+    due_on: date | None
+    overdue_at_start: bool
+
+
+@dataclass(frozen=True)
+class Chain:
+    """What the earlier episodes of a reversal chain decided."""
+
+    #: The episode starts its chain (no reversal links it to an earlier one).
+    root: bool = True
+    #: An earlier episode of the chain is ``missed``: nothing more is written.
+    closed: bool = False
+    #: The deadline written for the earliest episode of the chain that has one.
+    due_on: date | None = None
+
+
+def decide(
+    *,
+    open_cause: str,
+    opened_at: datetime,
+    chain: Chain,
+    due_on: date | None,
+    paused: bool,
+    today: date,
+    close_kind: str | None = None,
+    resolution_context: str | None = None,
+    resolved_at: datetime | None = None,
+) -> Decision | None:
+    """The row an episode gets now, or None (module docstring). ``due_on``
+    and ``paused`` are the finding's; ``close_kind`` None asks about an open
+    episode on ``today``."""
+    if chain.closed:
+        return None
+    closing = close_kind is not None
+    if closing:
+        if close_kind not in JUDGED_CLOSE_KINDS:
+            return None
+        if resolution_context in RESOLUTION_CONTEXTS_EXCLUDED_FROM_MTTR:
+            return None
+    if paused:
+        return Decision(DEADLINE_PAUSED, None, False) if closing else None
+    if due_on is None:
+        return None  # no deadline for this finding now
+    deadline = chain.due_on if chain.due_on is not None else due_on
+    # A reversal never starts late: it continues an episode that was given
+    # the time (a chain's later episodes all open as reversals).
+    late_start = open_cause in LATE_START_CAUSES and _utc_day(opened_at) > deadline
+    if not closing:
+        if deadline >= today:
+            return None
+        return Decision(DEADLINE_MISSED, deadline, late_start)
+    assert resolved_at is not None
+    if late_start or _utc_day(resolved_at) > deadline:
+        return Decision(DEADLINE_MISSED, deadline, late_start)
+    if close_kind == EPISODE_CLOSED_BY_PERSON:
+        return Decision(DEADLINE_CLOSED_BY_PERSON, deadline, False)
+    return Decision(DEADLINE_MET, deadline, False)
+
+
+class _Link(NamedTuple):
+    episode_no: int
+    open_cause: str
+    measured_from: datetime | None
+    reversed_at: datetime | None
+    outcome: str | None
+    due_on: date | None
+
+
+def _chains(
+    session: Session, episodes: Sequence[tuple[uuid.UUID, uuid.UUID, int, str, datetime | None]]
+) -> dict[uuid.UUID, Chain]:
+    """The chain of each episode ``(episode id, finding id, episode_no,
+    open_cause, measured_from)``. An episode opened otherwise than by a
+    reversal starts its chain; no statement is sent for it."""
+    found: dict[uuid.UUID, Chain] = {}
+    asking = [row for row in episodes if row[3] in REVERSAL_CAUSES]
+    for row in episodes:
+        found[row[0]] = Chain()
+    if not asking:
+        return found
+    links: dict[uuid.UUID, dict[int, _Link]] = {}
+    for batch in _chunks(sorted({row[1] for row in asking})):
+        rows = session.execute(
+            select(
+                E.finding_id,
+                E.episode_no,
+                E.open_cause,
+                E.measured_from,
+                E.reversed_at,
+                O.outcome,
+                O.due_on,
+            )
+            .outerjoin(O, O.episode_id == E.id)
+            .where(E.finding_id.in_(list(batch)))
+        ).all()
+        for r in rows:
+            links.setdefault(r.finding_id, {})[r.episode_no] = _Link(*r[1:])
+    for episode_id, finding_id, number, cause, measured_from in asking:
+        mine = links.get(finding_id, {})
+        members: list[_Link] = []
+        current_cause, current_from, n = cause, measured_from, number
+        while current_cause in REVERSAL_CAUSES:
+            previous = mine.get(n - 1)
+            if (
+                previous is None
+                or previous.reversed_at is None
+                or previous.measured_from != current_from
+            ):
+                break
+            members.append(previous)
+            current_cause, current_from, n = (
+                previous.open_cause,
+                previous.measured_from,
+                previous.episode_no,
+            )
+        if not members:
+            continue
+        earliest_due = next((m.due_on for m in reversed(members) if m.due_on is not None), None)
+        found[episode_id] = Chain(
+            root=False,
+            closed=any(m.outcome == DEADLINE_MISSED for m in members),
+            due_on=earliest_due,
+        )
+    return found
+
+
+class Tally(NamedTuple):
+    written: int
+    missed: int
+    overdue_at_start: int
+
+
+def _insert(session: Session, rows: Sequence[dict[str, Any]]) -> Tally:
+    written = missed = overdue = 0
+    for chunk in _chunks(list(rows)):
+        returned = session.execute(
+            pg_insert(O)
+            .values(list(chunk))
+            .on_conflict_do_nothing(index_elements=[O.episode_id])
+            .returning(O.outcome, O.overdue_at_start)
+        ).all()
+        written += len(returned)
+        missed += sum(1 for r in returned if r.outcome == DEADLINE_MISSED)
+        overdue += sum(1 for r in returned if r.overdue_at_start)
+    return Tally(written, missed, overdue)
+
+
+def _row(
+    episode_id: uuid.UUID,
+    finding: Any,
+    decision: Decision,
+    today: date,
+) -> dict[str, Any]:
+    return {
+        "episode_id": episode_id,
+        "project_id": finding.project_id,
+        "group_id": finding.group_id,
+        "check_type": finding.check_type,
+        "severity": finding.severity,
+        "due_on": decision.due_on,
+        "outcome": decision.outcome,
+        "overdue_at_start": decision.overdue_at_start,
+        "decided_on": today,
+    }
+
+
+# ---------------------------------------------------------------------------
+# At a close
+# ---------------------------------------------------------------------------
+
+
+class ClosedEpisode(NamedTuple):
+    """An episode :func:`services.finding_episodes.record_episodes` just
+    closed, as its ``UPDATE ... RETURNING`` gives it."""
+
+    id: uuid.UUID
+    finding_id: uuid.UUID
+    episode_no: int
+    opened_at: datetime
+    open_cause: str
+    measured_from: datetime | None
+    close_kind: str
+    resolution_context: str | None
+    resolved_at: datetime
+
+
+class FindingState(NamedTuple):
+    """The finding as the deciding transaction reads it."""
+
+    project_id: uuid.UUID
+    group_id: uuid.UUID
+    check_type: str
+    severity: str
+    due_on: date | None
+    #: An exception pauses the clock (``sla_paused_on`` is set).
+    paused: bool
+    archived: bool
+
+
+def record_close_outcomes(
+    session: Session,
+    closed: Sequence[ClosedEpisode],
+    findings: dict[uuid.UUID, FindingState],
+) -> Tally:
+    """Write the outcome of episodes closed in this transaction (module
+    docstring). The caller holds the findings' row locks; an archived
+    project is not judged."""
+    if not closed or not finding_history_enabled():
+        return Tally(0, 0, 0)
+    now = session.execute(select(func.now())).scalar_one()
+    today = _utc_day(now)
+    chains = _chains(
+        session,
+        [(c.id, c.finding_id, c.episode_no, c.open_cause, c.measured_from) for c in closed],
+    )
+    rows: list[dict[str, Any]] = []
+    for episode in closed:
+        finding = findings.get(episode.finding_id)
+        if finding is None or finding.archived:
+            continue
+        decision = decide(
+            open_cause=episode.open_cause,
+            opened_at=episode.opened_at,
+            chain=chains[episode.id],
+            due_on=finding.due_on,
+            paused=finding.paused,
+            today=today,
+            close_kind=episode.close_kind,
+            resolution_context=episode.resolution_context,
+            resolved_at=episode.resolved_at,
+        )
+        if decision is not None:
+            rows.append(_row(episode.id, finding, decision, today))
+    return _insert(session, rows) if rows else Tally(0, 0, 0)
+
+
+# ---------------------------------------------------------------------------
+# The hourly judging of open episodes
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class JudgeSummary:
+    missed: int = 0
+    overdue_at_start: int = 0
+    #: Candidates another transaction held, left for the next run.
+    skipped_locked: int = 0
+    #: Candidates the decision under the lock gave no row (a chain already
+    #: missed, the state moved since they were read).
+    not_written: int = 0
+    batches: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "missed": self.missed,
+            "overdue_at_start": self.overdue_at_start,
+            "skipped_locked": self.skipped_locked,
+            "not_written": self.not_written,
+            "batches": self.batches,
+        }
+
+
+def all_targets_held() -> ColumnElement[bool]:
+    """The finding has targets and every one of them holds a resolution for
+    a person: whether it is fixed is not known yet."""
+    held = exists(
+        select(literal(1)).where(T.finding_id == F.id, T.state == TARGET_STATE_HELD).correlate(F)
+    )
+    other = exists(
+        select(literal(1)).where(T.finding_id == F.id, T.state != TARGET_STATE_HELD).correlate(F)
+    )
+    return and_(held, ~other)
+
+
+def _candidates(today: date) -> Any:
+    """Open episodes without a row whose finding is open, tracked with a
+    deadline, not paused, not waiting for a held resolution, in a live
+    project, and past the deadline (a reversal: possibly, by its chain's)."""
+    no_row = ~exists(select(literal(1)).where(O.episode_id == E.id).correlate(E))
+    return (
+        select(
+            E.id,
+            E.finding_id,
+            E.episode_no,
+            E.open_cause,
+            E.measured_from,
+            E.opened_at,
+            F.project_id,
+            Project.group_id,
+            F.check_type,
+            F.severity,
+            F.due_on,
+        )
+        .join(F, F.id == E.finding_id)
+        .join(Project, Project.id == F.project_id)
+        .where(
+            E.recorded_at.is_(None),
+            E.project_deleted_at.is_(None),
+            no_row,
+            open_condition(None),
+            Project.archived_at.is_(None),
+            F.due_on.is_not(None),
+            ~pause_in_force(today),
+            or_(F.due_on < today, E.open_cause.in_(REVERSAL_CAUSES)),
+            ~all_targets_held(),
+        )
+    )
+
+
+def _lock(session: Session, candidates: Sequence[Any]) -> list[uuid.UUID]:
+    """Lock the candidates' findings ``FOR UPDATE SKIP LOCKED``, then their
+    projects ``FOR SHARE SKIP LOCKED``; returns the episodes both locks
+    cover. Until the commit no writer moves those findings and no archive
+    (so no group delete) moves those projects. Whether a project is still
+    live is read once, by the candidate query run again under these locks."""
+    finding_ids = sorted({row.finding_id for row in candidates})
+    locked = set(
+        session.execute(
+            select(F.id)
+            .where(F.id.in_(finding_ids))
+            .order_by(F.id)
+            .with_for_update(of=F, skip_locked=True)
+        ).scalars()
+    )
+    project_ids = sorted({row.project_id for row in candidates if row.finding_id in locked})
+    live = (
+        set(
+            session.execute(
+                select(Project.id)
+                .where(Project.id.in_(project_ids))
+                .with_for_update(read=True, skip_locked=True)
+            ).scalars()
+        )
+        if project_ids
+        else set()
+    )
+    return [r.id for r in candidates if r.finding_id in locked and r.project_id in live]
+
+
+def judge_deadlines(session: Session, *, today: date, batch_size: int = BATCH_SIZE) -> JudgeSummary:
+    """Write ``missed`` for the open episodes whose deadline passed (module
+    docstring). Nothing while the switch is off. One transaction per batch:
+    the findings are locked ``FOR UPDATE SKIP LOCKED``, then their projects
+    ``FOR SHARE SKIP LOCKED`` and still live, and the candidates are read
+    again under those locks before anything is decided."""
+    summary = JudgeSummary()
+    if not finding_history_enabled():
+        return summary
+    last: uuid.UUID | None = None
+    while True:
+        statement = _candidates(today).order_by(E.id).limit(batch_size)
+        if last is not None:
+            statement = statement.where(E.id > last)
+        candidates = session.execute(statement).all()
+        if not candidates:
+            session.commit()
+            return summary
+        last = candidates[-1].id
+        ids = _lock(session, candidates)
+        summary.skipped_locked += len(candidates) - len(ids)
+        # Read again under the locks: what was read before may have moved.
+        fresh = session.execute(_candidates(today).where(E.id.in_(ids))).all() if ids else []
+        chains = _chains(
+            session,
+            [(r.id, r.finding_id, r.episode_no, r.open_cause, r.measured_from) for r in fresh],
+        )
+        rows: list[dict[str, Any]] = []
+        for r in fresh:
+            decision = decide(
+                open_cause=r.open_cause,
+                opened_at=r.opened_at,
+                chain=chains[r.id],
+                due_on=r.due_on,
+                paused=False,
+                today=today,
+            )
+            if decision is not None:
+                rows.append(_row(r.id, r, decision, today))
+        tally = _insert(session, rows) if rows else Tally(0, 0, 0)
+        summary.missed += tally.missed
+        summary.overdue_at_start += tally.overdue_at_start
+        summary.not_written += len(ids) - tally.written
+        session.commit()
+        summary.batches += 1
+        log.info("finding_deadlines.judge.batch", batch=summary.batches, missed=summary.missed)
+        if len(candidates) < batch_size:
+            return summary
+
+
+# ---------------------------------------------------------------------------
+# Readers and retention
+# ---------------------------------------------------------------------------
+
+
+def superseded() -> ColumnElement[bool]:
+    """A row of an episode a reversal took back, other than ``missed``: the
+    chain is judged again on a later episode, so this row is left out
+    (module docstring). Correlated with the outcome row."""
+    return and_(
+        O.outcome != DEADLINE_MISSED,
+        exists(
+            select(literal(1)).where(E.id == O.episode_id, E.reversed_at.is_not(None)).correlate(O)
+        ),
+    )
+
+
+def counted_in_ratio() -> ColumnElement[bool]:
+    """The rows the SLA compliance ratio ``met / (met + missed)`` counts
+    (D5-8): ``met`` and ``missed``, not ``overdue_at_start``, not
+    :func:`superseded`."""
+    return and_(
+        O.outcome.in_((DEADLINE_MET, DEADLINE_MISSED)),
+        O.overdue_at_start.is_(False),
+        ~superseded(),
+    )
+
+
+def prune_outcomes(
+    session: Session, *, retention_days: int | None = None, batch_size: int = BATCH_SIZE
+) -> int:
+    """Remove rows decided before ``FINDING_HISTORY_RETENTION_DAYS`` (D5-7).
+    Runs whatever the switch says, as the episode retention does. Commits
+    after each batch; returns how many went."""
+    days = finding_history_retention_days() if retention_days is None else retention_days
+    removed = 0
+    while True:
+        now = session.execute(select(func.now())).scalar_one()
+        cutoff = _utc_day(now) - timedelta(days=days)
+        ids = list(
+            session.execute(
+                select(O.id)
+                .where(O.decided_on < cutoff)
+                .order_by(O.id)
+                .limit(batch_size)
+                .with_for_update(skip_locked=True)
+            ).scalars()
+        )
+        if not ids:
+            session.commit()
+            return removed
+        deleted = len(
+            session.execute(
+                delete(O).where(O.id.in_(ids), O.decided_on < cutoff).returning(O.id),
+                execution_options={"synchronize_session": False},
+            ).all()
+        )
+        session.commit()
+        removed += deleted
+        log.info("finding_deadlines.retention.batch", deleted=deleted, retention_days=days)
+        if not deleted or len(ids) < batch_size:
+            return removed
+
+
+__all__ = [
+    "BATCH_SIZE",
+    "JUDGED_CLOSE_KINDS",
+    "LATE_START_CAUSES",
+    "REVERSAL_CAUSES",
+    "Chain",
+    "ClosedEpisode",
+    "Decision",
+    "FindingState",
+    "JudgeSummary",
+    "Tally",
+    "all_targets_held",
+    "counted_in_ratio",
+    "decide",
+    "judge_deadlines",
+    "prune_outcomes",
+    "record_close_outcomes",
+    "superseded",
+]

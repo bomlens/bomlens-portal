@@ -71,6 +71,9 @@ request scan alone saw is not a first detection); any other gate from
 ``sla_started_at``, else ``first_detected_at``. A recurrence from the
 recurrence. Paused SLA days are counted within the episode only.
 
+A close also decides the episode's deadline outcome in the same transaction
+(:func:`services.finding_deadlines.record_close_outcomes`, unit 5-01b).
+
 While ``FINDING_HISTORY_ENABLED`` is off :func:`record_episodes` returns
 before any statement, and :func:`seed_open_findings` does nothing. The
 group delete's :func:`mark_projects_deleted` and the retention prune run
@@ -113,6 +116,7 @@ from models.security_finding_vocab import (
     PACKAGE_CHECK_TYPES,
     RESOLVED_STATUS,
 )
+from services.finding_deadlines import ClosedEpisode, FindingState, record_close_outcomes
 from services.security_finding_sla import is_open, open_condition
 
 log = structlog.get_logger("finding_episodes")
@@ -168,12 +172,15 @@ class EpisodeResult:
     reversed: int = 0
     #: Open episodes of findings that were not open, closed ``closed_unrecorded``.
     unrecorded: int = 0
+    #: Deadline outcomes written for the closes (unit 5-01b).
+    outcomes: int = 0
 
     def __iadd__(self, other: EpisodeResult) -> EpisodeResult:
         self.opened += other.opened
         self.closed += other.closed
         self.reversed += other.reversed
         self.unrecorded += other.unrecorded
+        self.outcomes += other.outcomes
         return self
 
 
@@ -195,6 +202,21 @@ class _After:
     sla_paused_days: int
     sla_paused_on: date | None
     sla_paused_until: date | None
+    #: The remediation deadline (``security_findings.due_on``), unit 5-01b.
+    due_on: date | None = None
+    archived: bool = False
+
+    def state(self) -> FindingState:
+        """What the deadline outcome decides by (:mod:`services.finding_deadlines`)."""
+        return FindingState(
+            project_id=self.project_id,
+            group_id=self.group_id,
+            check_type=self.check_type,
+            severity=self.severity,
+            due_on=self.due_on,
+            paused=self.sla_paused_on is not None,
+            archived=self.archived,
+        )
 
 
 def _chunks(items: Sequence[Any]) -> Iterable[Sequence[Any]]:
@@ -246,6 +268,8 @@ def _load_after(session: Session, finding_ids: Sequence[uuid.UUID]) -> dict[uuid
                 F.sla_paused_days,
                 F.sla_paused_on,
                 F.sla_paused_until,
+                F.due_on,
+                Project.archived_at.is_not(None),
             )
             .join(Project, Project.id == F.project_id)
             .where(F.id.in_(list(batch)))
@@ -300,13 +324,14 @@ def _close_kind(event: EpisodeEvent, after: _After) -> str:
     return EPISODE_FIXED_BY_PERSON if after.status == RESOLVED_STATUS else EPISODE_CLOSED_BY_PERSON
 
 
-def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> int:
+def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> list[ClosedEpisode]:
     """Close the open episode of each finding, in one ``UPDATE ... FROM
-    (VALUES ...)`` per batch. A finding with no open episode (it opened before
-    the record started and was not seeded yet) has nothing to close."""
+    (VALUES ...)`` per batch; returns the closed episodes. A finding with no
+    open episode (it opened before the record started and was not seeded
+    yet) has nothing to close."""
     table: Table = E.__table__  # type: ignore[assignment]
     c = table.c
-    closed = 0
+    closed: list[ClosedEpisode] = []
     for batch in _chunks(list(closing)):
         rows = []
         for event, after in batch:
@@ -346,9 +371,19 @@ def _close(session: Session, closing: Sequence[tuple[EpisodeEvent, _After]]) -> 
                 severity_at_close=cast(v.severity, c.severity_at_close.type),
                 paused_days=func.greatest(cast(v.paused_total, Integer) - c.paused_days_at_open, 0),
             )
-            .returning(c.id)
+            .returning(
+                c.id,
+                c.finding_id,
+                c.episode_no,
+                c.opened_at,
+                c.open_cause,
+                c.measured_from,
+                c.close_kind,
+                c.resolution_context,
+                c.resolved_at,
+            )
         )
-        closed += len(session.execute(statement).all())
+        closed.extend(ClosedEpisode(*row) for row in session.execute(statement).all())
     return closed
 
 
@@ -523,7 +558,12 @@ def record_episodes(session: Session, events: Sequence[EpisodeEvent]) -> Episode
         elif not event.was_open and open_now:
             opening.append((event, row))
     if closing:
-        result.closed = _close(session, closing)
+        closed = _close(session, closing)
+        result.closed = len(closed)
+        # Unit 5-01b: the deadline outcome of what closed, in this transaction.
+        result.outcomes = record_close_outcomes(
+            session, closed, {row.id: row.state() for _, row in closing}
+        ).written
     if opening:
         result.opened, result.reversed, result.unrecorded = _open(session, opening)
     return result

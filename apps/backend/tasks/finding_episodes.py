@@ -16,7 +16,9 @@ unit 5-01a, D5-7).
   it by hand. Does nothing while the switch is off.
 * ``trustedoss.finding_episode_retention`` (daily at 04:35 UTC): removes
   episodes past ``FINDING_HISTORY_RETENTION_DAYS``
-  (:func:`services.finding_episodes.prune_episodes`). Runs whatever the
+  (:func:`services.finding_episodes.prune_episodes`), and before them the
+  deadline outcomes decided before the same retention (unit 5-01b,
+  :func:`services.finding_deadlines.prune_outcomes`). Runs whatever the
   switch says, so rows written while it was on still age out after it is
   turned off; with no rows it deletes nothing. A group delete marks rows the
   same way (decision G of the 5-01a review, as 5-02).
@@ -36,6 +38,7 @@ import structlog
 
 from core.config import finding_history_enabled, finding_history_retention_days
 from core.db import sync_session_scope
+from services.finding_deadlines import prune_outcomes
 from services.finding_episodes import prune_episodes, seed_open_findings
 from tasks.celery_app import celery_app
 
@@ -68,11 +71,24 @@ def finding_episode_retention_task() -> dict[str, Any]:
     days = finding_history_retention_days()
     try:
         with sync_session_scope() as session:
+            # The outcomes first, by their own day; an episode removed after
+            # them takes any younger row with it (ON DELETE CASCADE).
+            outcomes = prune_outcomes(session, retention_days=days)
             deleted = prune_episodes(session, retention_days=days)
     finally:
         structlog.contextvars.unbind_contextvars("task_name")
-    log.info("finding_episode_retention_done", deleted=deleted, retention_days=days)
-    return {"status": "ran", "deleted": deleted, "retention_days": days}
+    log.info(
+        "finding_episode_retention_done",
+        deleted=deleted,
+        outcomes_deleted=outcomes,
+        retention_days=days,
+    )
+    return {
+        "status": "ran",
+        "deleted": deleted,
+        "outcomes_deleted": outcomes,
+        "retention_days": days,
+    }
 
 
 __all__ = [

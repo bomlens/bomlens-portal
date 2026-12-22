@@ -170,6 +170,9 @@ from .security_check import (  # noqa: E402,F401  (imported for metadata side ef
 from .security_check_policy import (  # noqa: E402,F401  (imported for metadata side effects)
     SecurityCheckPolicy,
 )
+from .security_finding_deadline_outcome import (  # noqa: E402,F401  (imported for metadata side effects)
+    SecurityFindingDeadlineOutcome,
+)
 from .security_finding_episode import (  # noqa: E402,F401  (imported for metadata side effects)
     SecurityFindingEpisode,
 )
@@ -223,6 +226,7 @@ __all__ = [
     "GateVerdict",
     "GateVerdictStatusName",
     "SecurityFindingEpisode",
+    "SecurityFindingDeadlineOutcome",
     "MaliciousSyncState",
     "PostureDailySnapshot",
     "GitHubAppCredential",

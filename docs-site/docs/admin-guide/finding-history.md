@@ -1,16 +1,17 @@
 ---
 id: finding-history
 title: Finding history
-description: The record of when each security check finding opened and closed, the switch that writes it, what it starts from and how long it is kept.
+description: The record of when each security check finding opened and closed and whether it met its remediation deadline, the switch that writes it, what it starts from and how long it is kept.
 sidebar_label: Finding history
 ---
 
 # Finding history
 
 The finding history records, for each security check finding, every period
-in which it was open: when it opened, when it closed and how. The time to
-remediate and the other remediation measures are computed from it. This
-release writes the record only; nothing on the screens reads it yet.
+in which it was open: when it opened, when it closed and how, and whether it
+met its remediation deadline. The time to remediate, the SLA compliance ratio
+and the other remediation measures are computed from it. This release writes
+the record only; nothing on the screens reads it yet.
 
 :::note Audience
 Super admins and operators of a deployment. Familiarity with `.env` editing
@@ -114,10 +115,62 @@ the finding, as it does for the remediation clock.
 Days for which an exception paused the remediation clock are counted per
 episode.
 
+## Deadline outcomes {#deadline-outcomes}
+
+Each episode also gets at most one deadline outcome, written once when it is
+known and never changed: the database refuses any change to it, so changing
+the SLA days, a finding's severity or approving an exception later leaves the
+outcomes already written as they are. Only the retention removes one.
+
+| Outcome | When |
+|---|---|
+| `met` | The finding was fixed (by a scan or a person's `fixed`) on or before its deadline's last day. A resolution held for a person and released later counts by the time of the run that resolved it. |
+| `missed` | The deadline passed while the episode was open, or it closed after the deadline in any way. |
+| `closed_by_person` | A person closed it otherwise (`not_affected`, `false_positive`, ...) on or before the deadline. This is never counted as `met`. |
+| `paused` | It closed while an exception paused the remediation clock; there is no deadline to judge. |
+
+The hourly `trustedoss.security_finding_sla_refresh` task (at minute 5)
+refreshes the deadlines and then writes `missed` for each open episode whose
+deadline passed. It leaves out an episode whose clock is paused, and one whose
+finding has a resolution held for a person in every scan target: such a
+finding is judged when the hold is released (by the time of the run that
+resolved it) or, when the hold is dismissed, by the next run. A close writes
+its outcome in the same transaction as the close.
+
+No outcome is written for a finding without a deadline (a severity without a
+remediation window, or a finding the remediation clock does not track), for a
+close by a baseline source switch (`closed_by_config`), for a close the record
+did not see (`closed_unrecorded`), or for a resolution the remediation time
+leaves out (`initial_calc`, `unit_retired_hold`, `superseded`,
+`advisory_withdrawn`).
+
+An episode that opened as a recurrence or by the seeding when its deadline had
+already passed is `missed` with the mark `overdue_at_start`: no time to fix it
+was given, so the ratio leaves it out and shows it as a count.
+
+A reopened close and the episode after it count as one deadline, the first
+one:
+
+- the reopened episode is judged against the deadline of the earliest episode
+  of the chain, not a new one from the time it was reopened, and is never
+  `overdue_at_start`;
+- when an earlier episode of the chain is already `missed`, that outcome
+  stands and the later episodes get none;
+- an earlier `met`, `closed_by_person` or `paused` stays as written, but the
+  measures leave it out and judge the later episode instead.
+
+So setting a finding to `fixed` and reopening it, or switching the baseline
+source away and back, cannot avoid a missed deadline. The SLA compliance ratio
+is `met / (met + missed)` by the day an outcome was written; `closed_by_person`,
+`paused`, `overdue_at_start`, the outcomes left out by a reopening and the
+episodes waiting for a held resolution are shown beside it as counts.
+
 ## Projects and groups {#projects}
 
 Archiving a project keeps its rows, and the seeding leaves archived projects
-alone. Deleting a group keeps the rows of its projects and marks each with the
+alone. The deadlines of an archived project are not judged; after it is
+restored, the next hourly run writes the deadlines that passed meanwhile as
+`missed`, on that day. Deleting a group keeps the rows of its projects and marks each with the
 time of the deletion; the measures can then leave them out.
 
 ## Retention {#retention}
@@ -131,7 +184,9 @@ The daily `trustedoss.finding_episode_retention` task (04:35 UTC) removes:
 
 - closed episodes recorded before the retention;
 - open episodes of a deleted project, once the deletion is older than the
-  retention.
+  retention;
+- deadline outcomes written before the retention, counted from the day each
+  was written, and the outcome of any episode removed above.
 
 An open episode of a live project is never removed. The task runs whether the
 switch is on or off, so rows written while it was on still age out after it is

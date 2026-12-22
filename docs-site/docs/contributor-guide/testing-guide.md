@@ -740,7 +740,10 @@ call. The integration tests in `tests/integration/test_finding_episodes*.py`
 hold each writer to the rows it writes. The
 exemptions are listed in the test with a reason each (a statement builder
 whose only caller records, a write that cannot change the open state), and an
-exemption with no write left fails as stale. When the test fails on your
+exemption with no write left fails as stale. The statement builder's exemption is
+checked on its callers with the same rule, and a call to it inside a lambda
+counts for the function around the lambda, so a second caller such as
+`(lambda: session.execute(_transition_statement(...)))()` fails the test. When the test fails on your
 change, call `record_episodes` in the writing function with the state you read
 before the write; do not add an exemption for a write that can open or close a
 finding.

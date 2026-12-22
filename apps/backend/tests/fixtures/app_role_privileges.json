@@ -354,6 +354,11 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_finding_deadline_outcomes": [
+      "DELETE",
+      "INSERT",
+      "SELECT"
+    ],
     "security_finding_episodes": [
       "DELETE",
       "INSERT",
