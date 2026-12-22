@@ -82,6 +82,13 @@ env:
   # value other than true turns it off. Turning it off and on again later is
   # not supported cleanly: see the upgrade notes in the Helm guide.
   securityFindingStates: true
+  # FINDING_HISTORY_ENABLED: the finding episode record (one row per opening
+  # and closing of a security check finding). Off by default; off writes
+  # nothing. Turning it on later starts the record from the open findings.
+  findingHistory: false
+  # FINDING_HISTORY_RETENTION_DAYS: how long a closed episode is kept, in
+  # days. At least 400; a lower value uses the default.
+  findingHistoryRetentionDays: 1095
 
   # SERVICES_ENABLED: the services API (deployable units that bundle a group's
   # projects, with exposure and environment). Off by default; off means every

@@ -156,6 +156,33 @@ SLA_OPEN_STATUSES_BY_GATE: dict[str, tuple[str, ...]] = {
     for gate in CHECK_TYPE_VALUES
 }
 
+# Finding episodes (stage 5, unit 5-01a, migration 0141). An episode is one
+# stretch of time a finding was open (:data:`SLA_OPEN_STATUSES_BY_GATE`).
+
+#: Why an episode opened (``security_finding_episodes.open_cause``): a
+#: baseline run saw the finding for the first time, the finding came back
+#: after a resolution, a person took back a ``fixed`` or a close, or the
+#: record started with the finding already open.
+EPISODE_OPEN_CAUSES: tuple[str, ...] = (
+    "first_detected",
+    "recurred",
+    "reversed_by_person",
+    "seeded",
+)
+EPISODE_FIRST_DETECTED: Final = "first_detected"
+EPISODE_RECURRED: Final = "recurred"
+EPISODE_REVERSED_BY_PERSON: Final = "reversed_by_person"
+EPISODE_SEEDED: Final = "seeded"
+
+#: How an episode closed (``security_finding_episodes.close_kind``): the
+#: scans no longer show it, a person chose ``fixed``, or a person closed it
+#: with another status (``not_affected``, ``false_positive``, ``suppressed``
+#: outside the package gates).
+EPISODE_CLOSE_KINDS: tuple[str, ...] = ("fixed_by_scan", "fixed_by_person", "closed_by_person")
+EPISODE_FIXED_BY_SCAN: Final = "fixed_by_scan"
+EPISODE_FIXED_BY_PERSON: Final = "fixed_by_person"
+EPISODE_CLOSED_BY_PERSON: Final = "closed_by_person"
+
 #: How a reader of a package finding's verdict reads it (stage 2b, plan 4.0,
 #: D2b-18), the required argument of :mod:`services.sca_verdict`:
 #:

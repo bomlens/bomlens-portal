@@ -499,6 +499,8 @@ The values you most often set:
 | `env.postureSnapshots` | `false` | `POSTURE_SNAPSHOTS_ENABLED`, the [daily posture snapshots](../admin-guide/posture-snapshots.md). While `false` nothing is written. |
 | `env.postureSnapshotRetentionDays` | `1095` | `POSTURE_SNAPSHOT_RETENTION_DAYS`, days a [posture snapshot](../admin-guide/posture-snapshots.md#retention) is kept, at least 400. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
+| `env.findingHistory` | `false` | `FINDING_HISTORY_ENABLED`, the finding episode record. While `false` nothing is written. See [Finding history](../admin-guide/finding-history.md) before you turn it on. |
+| `env.findingHistoryRetentionDays` | `1095` | `FINDING_HISTORY_RETENTION_DAYS`, how long a closed episode is kept, in days. At least 400; a lower value uses the default. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
 | `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |
 | `env.riskV2` | `false` | `RISK_V2_ENABLED`, the per-axis [risk model v2](../user-guide/projects.md#risk-model-v2) on the overview and governance responses. Not supported before 0.32.0. |

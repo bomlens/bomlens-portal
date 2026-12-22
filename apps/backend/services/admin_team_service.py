@@ -761,9 +761,16 @@ async def delete_team(
     )
     for project in removed_projects:
         await record_project_deletion(session, project)
+    deleted_project_ids = [p.id for p in removed_projects]
     # Unit 5-02: the posture rows of these projects stay (no foreign key) and
     # say from now on that their project is gone.
-    await mark_projects_deleted(session, [p.id for p in removed_projects])
+    await mark_projects_deleted(session, deleted_project_ids)
+    # Unit 5-01a: the finding episodes of those projects stay (no foreign
+    # key) and are stamped in this transaction, so the organization's past
+    # does not change when the group goes.
+    from services.finding_episodes import mark_projects_deleted as mark_episodes_deleted
+
+    await session.run_sync(mark_episodes_deleted, deleted_project_ids)
     await session.delete(team)
     await session.commit()
     for member_id in member_ids:

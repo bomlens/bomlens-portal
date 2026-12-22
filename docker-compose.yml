@@ -605,6 +605,10 @@ x-backend-env: &backend-env
   # `-`, not `:-`: an empty value in .env reaches the backend, which reads
   # it as off; only an unset variable takes the default.
   SECURITY_FINDING_STATES_ENABLED: ${SECURITY_FINDING_STATES_ENABLED-true}
+  # The finding episode record (stage 5, unit 5-01a). Off until 0.31.1; off
+  # means no episode row is written. Retention: 1095 days, at least 400.
+  FINDING_HISTORY_ENABLED: ${FINDING_HISTORY_ENABLED:-false}
+  FINDING_HISTORY_RETENTION_DAYS: ${FINDING_HISTORY_RETENTION_DAYS:-1095}
   # Services API (stage 3). Off until 0.31.0; off means every route is 404.
   SERVICES_ENABLED: ${SERVICES_ENABLED:-false}
   # Policy change requests (stage 4, unit 4-03). Off until the release that

@@ -2773,6 +2773,30 @@ def security_finding_resolved_retention_days() -> int:
     return _deletion_env("SECURITY_FINDING_RESOLVED_RETENTION_DAYS", 730, minimum=365, maximum=3650)
 
 
+def finding_history_enabled() -> bool:
+    """``FINDING_HISTORY_ENABLED``: the finding episode record of DevSecOps
+    stage 5 (unit 5-01a, ``security_finding_episodes``).
+
+    Off by default until the release that turns it on (D5-6). While it is off
+    nothing writes ``security_finding_episodes``: the writers of a finding's
+    status and resolution skip the record, and the seeding beat does nothing.
+    Nothing reads the table yet, so turning it on changes no answer. Only
+    ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
+    """
+    raw = os.getenv("FINDING_HISTORY_ENABLED", "false").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def finding_history_retention_days() -> int:
+    """``FINDING_HISTORY_RETENTION_DAYS``: age past which a closed finding
+    episode is removed (D5-7), counted from when its close was recorded, or
+    from the deletion of its project for an episode that never closed. An
+    open episode of a live project is never removed. Three years by default,
+    so two whole years can be compared; at least 400 days, a yearly review
+    and a margin. A value below the minimum uses the default."""
+    return _deletion_env("FINDING_HISTORY_RETENTION_DAYS", 1095, minimum=400, maximum=3650)
+
+
 def security_check_targets_warn() -> int:
     """``SECURITY_CHECK_TARGETS_WARN``: active verdict units of one project and
     check above which the portal warns that ``scan_target`` is unstable."""

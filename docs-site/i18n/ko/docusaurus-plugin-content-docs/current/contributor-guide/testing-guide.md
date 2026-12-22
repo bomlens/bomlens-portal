@@ -357,6 +357,29 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 변경 때문에 이 시험이 실패하면 `services/sca_verdict.py`를 거쳐 판정을 읽도록 바꿉니다. 스캔 행에는 그런 열이 없습니다. 선택식을 부르는 모듈은 `SITE_READ_MODES`에 줄을 두고, 시험이 그 줄을 모듈의 선택식 호출과 대조합니다. 시험이 감시하는 열 집합은 마이그레이션 0117의 `DROPPED_COLUMNS`와 같아야 합니다.
 
+### 결과 이력은 한 함수가 기록한다 {#finding-episode-write-sites}
+
+`security_findings.status`나 `resolved_at`을 쓰는 곳은 모두 그 변경을
+`services/finding_episodes.record_episodes`에 알립니다. 쓰기와 같은 트랜잭션,
+같은 함수 안에서 호출합니다. 지금 쓰는 곳은 셋입니다. 스캔 판정
+(`services/security_finding_ingest.py`의 `write_finding_transitions`, 업로드
+판정과 포털 판정이 함께 씁니다), `services/security_finding_write_service.py`의
+사람의 상태 변경, `services/sca_verdict.py`의 패키지 판정 쓰기입니다. 호출하는
+쪽은 결과마다 쓰기 전에 열려 있었는지(`services/security_finding_sla.is_open`의
+열린 상태 기준), 스캔이 바꿨는지 사람이 바꿨는지, 그리고 시각을 넘깁니다.
+`record_episodes`는 쓰기 뒤의 결과를 읽어 구간을 열지, 닫을지, 되돌림으로
+표시할지, 아무것도 하지 않을지를 스스로 정합니다. `FINDING_HISTORY_ENABLED`가
+꺼져 있으면 SQL 문을 하나도 보내지 않고 돌아갑니다.
+
+`tests/unit/test_finding_episode_write_sites.py`가 `ast`로 이를 확인합니다.
+두 열 중 하나를 쓰는 함수([판정 목록](#judgment-read-sites)과 같은 쓰기 검사)는
+자기 본문 안에서 `record_episodes`를 직접 또는 `run_sync`로 호출해야 합니다.
+안쪽에 정의한 함수에서 부르는 것은 인정하지 않습니다. 예외는 테스트 안에 이유와
+함께 적혀 있습니다(호출하는 쪽이 기록하는 SQL 문 생성 함수, 열린 상태를 바꿀 수
+없는 쓰기). 쓰기가 사라진 예외는 오래된 항목으로 실패합니다. 내 변경에서 테스트가
+실패하면 쓰기 전에 읽은 상태로 쓰는 함수 안에서 `record_episodes`를 부르십시오.
+결과를 열거나 닫을 수 있는 쓰기에 예외를 더하지 마십시오.
+
 ### 회귀망은 의도적으로 두 겹
 
 `tests/verify-specs/`는 검증팀의 결정적 스펙 모듈을 저장소에 포함한 것이고(동봉 `PROVENANCE.md` 참조) nightly(`verify-specs-nightly.yml`)가 신선하게 시드된 스택에 전수 실행합니다. 이 nightly는 우리 내부 회귀망입니다 — 검증팀의 독립 Tier-3 재검증을 대체하지 않으며, 후자의 가치는 오라클이 우리 것이 아니라는 데 있습니다.

@@ -1480,3 +1480,68 @@ def test_the_judgment_spends_the_same_statements_for_few_rows_and_many(
     assert _judgment_statements(world, few, statements) == _judgment_statements(
         world, many, statements
     )
+
+
+# ---------------------------------------------------------------------------
+# The finding episode record (stage 5, unit 5-01a)
+# ---------------------------------------------------------------------------
+
+
+def _episodes(finding_ids: list[uuid.UUID]) -> list[Any]:
+    from models.security_finding_episode import SecurityFindingEpisode as E
+
+    with sync_session_scope() as session:
+        rows = list(
+            session.execute(
+                select(E).where(E.finding_id.in_(finding_ids)).order_by(E.finding_id, E.episode_no)
+            ).scalars()
+        )
+        session.expunge_all()
+    return rows
+
+
+def test_the_portal_judgment_records_episodes(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The portal's own scans write the record through the same function:
+    removal by upgrade closes, the downgrade opens a second episode."""
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    world.cut_over("sca")
+    report = load(NPM)
+    first = world.run("source", report, ref="main")
+    second = world.run("source", without(report, "lodash"), ref="main")
+    third = world.run("source", report, ref="main")
+
+    lodash = of(findings(world.project.id), "lodash")
+    rows = _episodes([r.id for r in lodash])
+    assert len(rows) == 2 * len(lodash)
+    for finding in lodash:
+        one, two = [r for r in rows if r.finding_id == finding.id]
+        assert (one.open_cause, one.measured_from) == ("first_detected", run_of(first).received_at)
+        assert (one.close_kind, one.resolved_at) == ("fixed_by_scan", run_of(second).received_at)
+        assert (two.open_cause, two.opened_at) == ("recurred", run_of(third).received_at)
+        assert not one.opened_by_rematch and not two.opened_by_rematch
+
+
+def test_what_a_rematch_finds_is_marked(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true")
+    world.cut_over("sca")
+    report = load(NPM)
+    added = entries(report)[0][1]["VulnerabilityID"]
+    scan_id = world.run("source", without_ids(report, added))
+    before = {r.id for r in everything(findings(world.project.id))}
+
+    world.save(scan_id, report, "source")  # the rematch: a new advisory matches
+    new = [r for r in everything(findings(world.project.id)) if r.id not in before]
+    assert new
+    rows = _episodes([r.id for r in new])
+    assert {(r.open_cause, r.opened_by_rematch) for r in rows} == {("first_detected", True)}
+    old = _episodes(sorted(before))
+    assert {r.opened_by_rematch for r in old} == {False}
+
+    # The rematch that withdraws it again closes it as the scan's.
+    world.save(scan_id, without_ids(report, added), "source")
+    rows = _episodes([r.id for r in new])
+    assert {(r.close_kind, r.resolution_context) for r in rows} == {
+        ("fixed_by_scan", "advisory_withdrawn")
+    }

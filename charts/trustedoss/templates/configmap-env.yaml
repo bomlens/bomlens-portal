@@ -40,6 +40,9 @@ data:
   # The findings workflow (stage 2a). Read by backend, workers and beat alike:
   # processing, the API and the daily tasks have to agree.
   SECURITY_FINDING_STATES_ENABLED: {{ .Values.env.securityFindingStates | quote }}
+  # The finding episode record (stage 5). Off by default: nothing is written.
+  FINDING_HISTORY_ENABLED: {{ .Values.env.findingHistory | quote }}
+  FINDING_HISTORY_RETENTION_DAYS: {{ .Values.env.findingHistoryRetentionDays | quote }}
 
   # The services API (stage 3). Off by default: every route answers 404.
   SERVICES_ENABLED: {{ .Values.env.services | quote }}

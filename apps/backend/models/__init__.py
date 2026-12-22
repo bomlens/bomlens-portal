@@ -170,6 +170,9 @@ from .security_check import (  # noqa: E402,F401  (imported for metadata side ef
 from .security_check_policy import (  # noqa: E402,F401  (imported for metadata side effects)
     SecurityCheckPolicy,
 )
+from .security_finding_episode import (  # noqa: E402,F401  (imported for metadata side effects)
+    SecurityFindingEpisode,
+)
 from .security_finding_state import (  # noqa: E402,F401  (imported for metadata side effects)
     FindingException,
     ScaVerdictCutoverArming,
@@ -219,6 +222,7 @@ __all__ = [
     "DeploymentRecord",
     "GateVerdict",
     "GateVerdictStatusName",
+    "SecurityFindingEpisode",
     "MaliciousSyncState",
     "PostureDailySnapshot",
     "GitHubAppCredential",
