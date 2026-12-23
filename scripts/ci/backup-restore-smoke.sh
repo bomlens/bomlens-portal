@@ -103,19 +103,18 @@ YAML
     echo "compose_args_from_env: ${args}"
     [ "$args" = "-f docker-compose.yml -f docker-compose.override.yml" ] \
       || die "compose_args_from_env returned '${args}', not docker-compose.yml and docker-compose.override.yml"
-    # Applied as the guide says, with `docker-compose up -d` and no -f. The
-    # services it changes are removed first: docker-compose 1.29 cannot
-    # recreate a container on this Docker Engine.
-    for service in postgres redis traefik frontend docker-socket-proxy worker-security-check; do
-      id="$(container_of "$service")"
-      [ -n "$id" ] || continue
-      echo "diagnostic ${service}: running $(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$id")"
+    # Applied with `docker-compose` and no -f, which reads the override as
+    # the guide says. Every container is removed and created again first, as
+    # upgrade.sh does: with the override, docker-compose 1.29 sees a changed
+    # config on services the file does not name (postgres among them), and it
+    # cannot recreate a container on this Docker Engine. Volumes stay.
+    compose stop
+    compose rm -f
+    compose up -d
+    for _ in $(seq 1 60); do
+      docker exec "$(container_of backend)" curl -fsS http://localhost:8000/health >/dev/null 2>&1 && break
+      sleep 3
     done
-    echo "diagnostic: with .env read"; compose config --hash='*' || true
-    echo "diagnostic: job env only, base file"; docker-compose -f docker-compose.yml config --hash='*' || true
-    echo "diagnostic: job env only, both files"; docker-compose config --hash='*' || true
-    compose rm -fs "${CA_SERVICES[@]}"
-    compose up -d --no-recreate
     for service in "${CA_SERVICES[@]}"; do
       [ -n "$(container_of "$service")" ] || die "${service} is not running with the override applied"
     done
