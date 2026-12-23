@@ -120,6 +120,8 @@ make dev-reset-rebuild           # destroys volumes, rebuilds worker, seeds e2e 
 
 `scripts/dev-reset.sh` is project-scoped: it only prunes volumes labelled with this checkout's compose project (`COMPOSE_PROJECT_NAME`, or the checkout directory name when that is unset), leaving other Compose projects on the host untouched. Pass `--no-prompt` to skip the destructive-action confirmation in CI.
 
+The dev backend runs as uid 1000, like the workers. Volumes created by an older root backend keep root-owned directories and files, because Docker copies image ownership only into an empty volume. After rebuilding the backend, recreate the dev volumes (`docker-compose -f docker-compose.dev.yml down -v`) or chown them once as root (`docker-compose -f docker-compose.dev.yml run --rm --no-deps -u 0 backend chown -R 1000:1000 /var/lib/trustedoss/security-checks /opt/trustedoss/backups /tmp/trustedoss`).
+
 ## Run the tests
 
 ```bash
