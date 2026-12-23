@@ -44,6 +44,8 @@ from tests._db_required import require_database_url
 pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+# The owner role's password in each install's .env.
+PASSWORD = "owner-password-in-dot-env"
 SCRIPTS = REPO_ROOT / "scripts"
 
 FAKE_COMPOSE = """#!{python}
@@ -70,12 +72,12 @@ while rest and rest[0].startswith("-"):
 service = rest.pop(0)
 command = ([entrypoint] if entrypoint else []) + rest
 env = dict(os.environ)
-if service == "postgres":
+if service == "postgres" or command[:1] == ["psql"]:
     # The connection comes from the PG* variables: drop the container's own
-    # user and database names.
+    # host, user and database names.
     argv, i = [], 0
     while i < len(command):
-        if command[i] in ("-U", "-d"):
+        if command[i] in ("-h", "-U", "-d"):
             i += 2
             continue
         if command[i] != "trustedoss":
@@ -175,7 +177,9 @@ class Install:
         (root / "docker-compose.yml").write_text("services: {}\n")
         # Where .env.example points WORKSPACE_HOST_PATH. Nothing mounts it:
         # compose keeps the workspace in a named volume.
-        (root / ".env").write_text(f"WORKSPACE_HOST_PATH={root / 'host' / 'workspace'}\n")
+        (root / ".env").write_text(
+            f"WORKSPACE_HOST_PATH={root / 'host' / 'workspace'}\nPOSTGRES_PASSWORD={PASSWORD}\n"
+        )
         self.workspace.mkdir(parents=True)
         bin_dir = root / "bin"
         bin_dir.mkdir()
@@ -416,6 +420,44 @@ def test_the_override_file_is_applied_to_every_call(
     assert wrong == [], f"calls without the override file: {wrong}"
     # Every kind of call the two scripts make was seen, so none escaped the check.
     assert {c["argv"][0] for c in target.calls()} >= {"stop", "rm", "exec", "run", "up"}
+
+
+def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_environment(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """In-app backups come from the worker image's pg_dump, which starts a dump
+    with `\\restrict`; psql in the postgres image is older and refuses it. The
+    password must not show on a command line."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "worker-psql")
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    replays = [c["argv"] for c in target.calls() if "psql" in c["argv"]]
+    assert replays == [
+        [
+            "run", "--rm", "--no-deps", "-T", "-e", "PGPASSWORD", "worker-security-check",
+            "psql", "-v", "ON_ERROR_STOP=1", "--single-transaction",
+            "-h", "postgres", "-U", "trustedoss", "-d", "trustedoss",
+        ]
+    ], replays
+    assert PASSWORD not in json.dumps(target.calls())
+    assert PASSWORD not in result.stdout + result.stderr
+
+
+def test_restore_refuses_to_start_without_the_owner_password(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "no-password")
+    env_file = target.root / ".env"
+    env_file.write_text(env_file.read_text().replace(f"POSTGRES_PASSWORD={PASSWORD}\n", ""))
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert target.calls() == [], "the restore stopped or touched the stack first"
+    assert "POSTGRES_PASSWORD is not set" in result.stderr, result.stdout + result.stderr
 
 
 def test_the_backup_leaves_out_git_and_is_readable_by_the_owner_only(
