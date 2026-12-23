@@ -250,9 +250,10 @@ jobs:
   golden:
     name: golden (${{ matrix.shard }})
     needs: trivy-db-snapshot
-    # The snapshot job is skipped on every run but a refresh or reseed;
-    # skipped is fine, failed is not (the shards would read a stale pin).
-    # A reseed only fills the cache, so the gate runs after it as usual.
+    # The snapshot job runs on every run but a shadow run, where it is
+    # skipped; skipped is fine, failed is not (the shards would read a stale
+    # pin or find no cache entry). A reseed, asked for or after a miss, only
+    # fills the cache, so the gate runs after it as usual.
     if: ${{ !cancelled() && needs.trivy-db-snapshot.result != 'failure' }}
     runs-on: ubuntu-22.04
     # A shadow run scans every fixture twice; it and a BomLens run pull the
@@ -285,9 +286,12 @@ jobs:
       # Read by compose.trivy-db.yml: only a shadow run downloads the live
       # database; the gate and a baseline update read the pinned snapshot.
       GOLDEN_LIVE_TRIVY_DB: ${{ github.event.inputs.shadow == 'true' && 'true' || 'false' }}
-      # Set on a refresh or reseed dispatch; only a refresh (which also sets
-      # UPDATE_BASELINES) uses it instead of the lock file.
+      # Set whenever the snapshot job downloaded a database: a refresh, a
+      # reseed dispatch, or an automatic reseed after a cache miss. Only a
+      # refresh (REFRESH_TRIVY_DB) uses it instead of the lock file; a
+      # reseed's value is the lock's own sha256.
       TRIVY_DB_REFRESH_SHA256: ${{ needs.trivy-db-snapshot.outputs.sha256 }}
+      REFRESH_TRIVY_DB: ${{ github.event.inputs.refresh_trivy_db == 'true' && 'true' || 'false' }}
       TRUSTEDOSS_SCAN_BACKEND: real
       # Pin so the api and worker sign and verify the same JWTs.
       SECRET_KEY: golden-nightly-fixture-secret-key-for-workflow-runs
@@ -353,8 +357,9 @@ jobs:
         if: env.SHADOW != 'true'
         run: |
           set -euo pipefail
-          sha="${TRIVY_DB_REFRESH_SHA256:-}"
-          if [ -z "$sha" ] || [ "$UPDATE_BASELINES" != "true" ]; then
+          if [ "$REFRESH_TRIVY_DB" = "true" ]; then
+            sha="${TRIVY_DB_REFRESH_SHA256:-}"
+          else
             sha="$(jq -r .sha256 "$TRIVY_DB_LOCK")"
           fi
           if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -392,7 +397,7 @@ jobs:
           # The UpdatedAt the worker must report after the scans. On a
           # refresh the lock is the old one, so the new tarball is the source.
           updated="$(tar -xzOf "$TRIVY_DB_CACHE_PATH/db.tar.gz" metadata.json | jq -r .UpdatedAt)"
-          if [ "$UPDATE_BASELINES" != "true" ] || [ -z "${TRIVY_DB_REFRESH_SHA256:-}" ]; then
+          if [ "$REFRESH_TRIVY_DB" != "true" ]; then
             locked="$(jq -r .db_updated_at "$TRIVY_DB_LOCK")"
             if [ "$updated" != "$locked" ]; then
               echo "::error::database UpdatedAt $updated does not match the lock's db_updated_at ($locked)"
@@ -746,6 +751,8 @@ jobs:
       # Read by compose.trivy-db.yml: the gate never downloads a database.
       GOLDEN_LIVE_TRIVY_DB: "false"
       TRIVY_DB_REFRESH_SHA256: ${{ needs.trivy-db-snapshot.outputs.sha256 }}
+      # See the golden job.
+      REFRESH_TRIVY_DB: ${{ github.event.inputs.refresh_trivy_db == 'true' && 'true' || 'false' }}
       UPDATE_BASELINES: ${{ (github.event.inputs.update_baselines == 'true' || github.event.inputs.refresh_trivy_db == 'true') && 'true' || 'false' }}
       SHADOW: ${{ github.event.inputs.shadow || 'false' }}
       # Container baselines exist for this engine only (run_golden.py).
@@ -803,8 +810,9 @@ jobs:
         if: env.SHADOW != 'true'
         run: |
           set -euo pipefail
-          sha="${TRIVY_DB_REFRESH_SHA256:-}"
-          if [ -z "$sha" ] || [ "$UPDATE_BASELINES" != "true" ]; then
+          if [ "$REFRESH_TRIVY_DB" = "true" ]; then
+            sha="${TRIVY_DB_REFRESH_SHA256:-}"
+          else
             sha="$(jq -r .sha256 "$TRIVY_DB_LOCK")"
           fi
           if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -842,7 +850,7 @@ jobs:
           # The UpdatedAt the worker must report after the scans. On a
           # refresh the lock is the old one, so the new tarball is the source.
           updated="$(tar -xzOf "$TRIVY_DB_CACHE_PATH/db.tar.gz" metadata.json | jq -r .UpdatedAt)"
-          if [ "$UPDATE_BASELINES" != "true" ] || [ -z "${TRIVY_DB_REFRESH_SHA256:-}" ]; then
+          if [ "$REFRESH_TRIVY_DB" != "true" ]; then
             locked="$(jq -r .db_updated_at "$TRIVY_DB_LOCK")"
             if [ "$updated" != "$locked" ]; then
               echo "::error::database UpdatedAt $updated does not match the lock's db_updated_at ($locked)"

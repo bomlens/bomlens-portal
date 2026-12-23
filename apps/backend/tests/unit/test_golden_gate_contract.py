@@ -239,6 +239,27 @@ class TestPinnedTrivyDatabase:
         failed = next(s for s in alert["steps"] if "with" in s and "failed" in s["with"])
         assert "needs.trivy-db-snapshot.result == 'failure'" in failed["with"]["failed"]
 
+    def test_only_a_refresh_skips_the_locked_updated_at_check(self) -> None:
+        # The snapshot job's sha256 output is also set by an automatic reseed
+        # after a cache miss, so its being non-empty does not mean a refresh.
+        # Keyed on it, an update_baselines dispatch that hit a miss would skip
+        # the db_updated_at comparison against the lock.
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        for name in ("golden", "golden-containers"):
+            job = jobs[name]
+            assert job["env"]["REFRESH_TRIVY_DB"] == (
+                "${{ github.event.inputs.refresh_trivy_db == 'true' && 'true' || 'false' }}"
+            ), name
+            by_name = {s.get("name"): s for s in job["steps"]}
+            resolve = by_name["Resolve the pinned Trivy database"]["run"]
+            verify = by_name["Verify the pinned Trivy database"]["run"]
+            assert 'if [ "$REFRESH_TRIVY_DB" = "true" ]; then' in resolve, name
+            check = verify.index('if [ "$REFRESH_TRIVY_DB" != "true" ]; then')
+            assert check < verify.index(".db_updated_at"), name
+            for run in (resolve, verify):
+                assert '-z "${TRIVY_DB_REFRESH_SHA256' not in run, name
+                assert '-z "$sha"' not in run, name
+
     def test_the_worker_does_not_download_a_database_outside_a_shadow_run(self) -> None:
         job = _golden_job()
         compose_files = job["env"]["COMPOSE_FILE"].split(":")
