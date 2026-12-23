@@ -50,6 +50,15 @@ psql_value() {
     psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" -tAc "$1" | tr -d '[:space:]'
 }
 
+# docker-compose as an operator's shell runs it, and as the scripts do: with
+# .env read over this job's environment. Otherwise a value the job sets, such
+# as WORKER_CPU_LIMIT, differs from .env and compose recreates postgres, which
+# docker-compose 1.29 cannot do on this Docker Engine.
+compose() {
+  # shellcheck disable=SC1091
+  ( set -a; . ./.env; set +a; docker-compose "$@" )
+}
+
 project_id_from() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_id"])' "$1"
 }
@@ -97,8 +106,8 @@ YAML
     # Applied as the guide says, with `docker-compose up -d` and no -f. The
     # services it changes are removed first: docker-compose 1.29 cannot
     # recreate a container on this Docker Engine.
-    docker-compose rm -fs "${CA_SERVICES[@]}"
-    docker-compose up -d
+    compose rm -fs "${CA_SERVICES[@]}"
+    compose up -d
     for service in "${CA_SERVICES[@]}"; do
       [ -n "$(container_of "$service")" ] || die "${service} is not running with the override applied"
     done
@@ -239,7 +248,7 @@ PYTHON
     in_backend sh -c 'rm -rf /workspace/q106 && echo after > /workspace/legacy-after-backup'
     # A dump from an older release cannot drop the tables newer ones depend
     # on, so the schema is emptied first, as the upgrade guide's Rollback does.
-    docker-compose rm -fs backend frontend worker-scan worker-default worker-security-check beat worker-engine
+    compose rm -fs backend frontend worker-scan worker-default worker-security-check beat worker-engine
     docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
       -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
       -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
