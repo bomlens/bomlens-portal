@@ -151,11 +151,20 @@ jobs:
           sudo dpkg -i "$RUNNER_TEMP/trivy.deb"
           trivy --version
 
+      # One entry a day per branch. A key per run saved a new 110 MB entry on
+      # every run that nothing restored by exact key, and that churn pushes
+      # other entries (the golden nightly's pinned database among them) out
+      # of the repository's cache size limit. The fetch below still brings a
+      # restored database up to date.
+      - name: Date for the Trivy database cache key
+        id: trivy-cache-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - name: Cache the Trivy database
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: ${{ runner.temp }}/trivy-cache
-          key: static-demo-trivy-db-${{ runner.os }}-${{ github.run_id }}
+          key: static-demo-trivy-db-${{ runner.os }}-${{ steps.trivy-cache-day.outputs.day }}
           restore-keys: |
             static-demo-trivy-db-${{ runner.os }}-
 
