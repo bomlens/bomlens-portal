@@ -168,6 +168,16 @@ function renderPage(initialPath = "/policies") {
   );
 }
 
+// The panel renders the form as soon as the policy query settles, but seeds
+// its draft from the data in an effect, one render later. findByTestId on the
+// form can resolve in between, when the form still shows the empty draft, so
+// wait for a row of the fixture's category override as well. Every fixture
+// here keeps policyFixture's single override; the empty draft has none.
+async function findSeededEditor() {
+  await screen.findByTestId("policy-editor-form");
+  await screen.findAllByTestId("policy-override-row");
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -280,7 +290,7 @@ describe("PoliciesPage + editor", () => {
     mockedUpsertTeam.mockResolvedValue(policyFixture());
     renderPage(`/policies?policy=team:${TEAM_ID}`);
 
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     // Add a blank override row (fixture starts with 1 → becomes 2).
     await user.click(screen.getByTestId("policy-add-override"));
@@ -311,7 +321,7 @@ describe("PoliciesPage + editor", () => {
     const user = userEvent.setup();
     mockedUpsertTeam.mockResolvedValue(policyFixture());
     renderPage(`/policies?policy=team:${TEAM_ID}`);
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     // No exceptions in the fixture → empty state visible.
     expect(screen.getByTestId("policy-exceptions-empty")).toBeInTheDocument();
@@ -386,7 +396,7 @@ describe("PoliciesPage + editor", () => {
     const user = userEvent.setup();
     mockedUpsertTeam.mockResolvedValue(policyFixture());
     renderPage(`/policies?policy=team:${TEAM_ID}`);
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     // A single change event sets the whole new key (avoids char-by-char
     // closure churn) so the rename handler is covered deterministically.
@@ -411,7 +421,7 @@ describe("PoliciesPage + editor", () => {
       }),
     );
     renderPage(`/policies?policy=team:${TEAM_ID}`);
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     expect(screen.getAllByTestId("policy-exception-row")).toHaveLength(1);
     await user.click(screen.getByTestId("policy-remove-exception"));
@@ -424,7 +434,7 @@ describe("PoliciesPage + editor", () => {
     const user = userEvent.setup();
     mockedUpsertTeam.mockRejectedValue(problem(422));
     renderPage(`/policies?policy=team:${TEAM_ID}`);
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     await user.click(screen.getByTestId("policy-save"));
     const toast = await screen.findByTestId("admin-toast");
@@ -436,7 +446,7 @@ describe("PoliciesPage + editor", () => {
     const user = userEvent.setup();
     mockedDeleteTeam.mockResolvedValue(undefined);
     renderPage(`/policies?policy=team:${TEAM_ID}`);
-    await screen.findByTestId("policy-editor-form");
+    await findSeededEditor();
 
     await user.click(screen.getByTestId("policy-reset"));
     await waitFor(() => {
