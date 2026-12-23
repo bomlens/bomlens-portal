@@ -159,6 +159,44 @@ async def test_about_reports_the_gate_verdict_screens(
     assert features["gate_verdicts"] is expected
 
 
+@pytest.mark.parametrize(
+    ("pending", "forgery", "expected"),
+    [
+        ("false", "false", False),
+        ("true", "false", True),
+        ("false", "true", True),
+        ("true", "true", True),
+    ],
+)
+async def test_about_reports_the_commit_status_guard(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    pending: str,
+    forgery: str,
+    expected: bool,
+) -> None:
+    """True while either 4-14 switch is effectively on (audit action filter)."""
+    from core.config import COMMIT_STATUS_GUARD_TASK, GATE_VERDICT_REPOST_TASK
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setenv("GATE_VERDICTS_ENABLED", "true")
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "gate-verdict-repost",
+        {"task": GATE_VERDICT_REPOST_TASK, "schedule": 60.0},
+    )
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        "commit-status-guard",
+        {"task": COMMIT_STATUS_GUARD_TASK, "schedule": 60.0},
+    )
+    monkeypatch.setenv("COMMIT_STATUS_PENDING_ENABLED", pending)
+    monkeypatch.setenv("COMMIT_STATUS_FORGERY_CHECK_ENABLED", forgery)
+    features = (await client.get("/v1/about")).json()["features"]
+
+    assert features["commit_status_guard"] is expected
+
+
 @pytest.mark.parametrize("value", ["false", "", "maybe"])
 async def test_about_leaves_out_the_gate_exception_switch_while_off(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, value: str
