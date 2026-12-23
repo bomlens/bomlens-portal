@@ -55,7 +55,7 @@ name: Upgrade UAT (previous release to HEAD)
 #      Before step 3, the previous release's own backup.sh backs it up, with
 #      its workspace on a host directory. After step 8, with a private CA
 #      mounted the way the admin guide says: a workspace and database round
-#      trip, three damaged copies of that backup refused with the database
+#      trip, four damaged copies of that backup refused with the database
 #      kept, and every overridden service started by restore.sh trusting the
 #      CA. Last, the previous release's backup restores with this tree's
 #      restore.sh and its data and workspace file come back.
@@ -704,7 +704,7 @@ jobs:
       # another traefik and postgres config than upgrade.sh's and recreates
       # them, which docker-compose 1.29 cannot do on this Docker Engine.
       # COMPOSE_FILE stays unset: the stack runs with a private CA in
-      # docker-compose.override.yml, which the scripts have to pick up. Three
+      # docker-compose.override.yml, which the scripts have to pick up. Four
       # damaged copies of the backup are refused before the real restore.
       - name: Back up and restore the upgraded stack with the scripts
         env:

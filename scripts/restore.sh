@@ -139,6 +139,17 @@ for artifact in postgres.sql.gz workspace.tar.gz security-checks.tar.gz; do
   fi
   gzip -t "$BACKUP_DIR/$artifact" 2>/dev/null || fail "$artifact is damaged: it does not read to the end"
 done
+# pg_dump writes "-- PostgreSQL database dump complete" only when it finished.
+# A dump cut off at a line boundary (pg_dump stopped while the backup was
+# taken) is still a valid gzip, and psql would end its COPY there and commit
+# a partial database. After the line come only comment, blank and, from
+# pg_dump 16.10 and 17.6, `\unrestrict <key>` lines. Read as a stream.
+gunzip -c "$BACKUP_DIR/postgres.sql.gz" | awk '
+  $0 == "-- PostgreSQL database dump complete" { complete = 1; next }
+  complete && ($0 == "" || $0 == "--" || $0 ~ /^\\unrestrict [[:alnum:]]+$/) { next }
+  { complete = 0 }
+  END { exit complete ? 0 : 1 }
+' || fail "postgres.sql.gz does not end with pg_dump's closing line, so the dump was cut short when the backup was taken"
 if [[ -n "$recorded_checksums" ]]; then
   ok "artifacts match the checksums in manifest.json"
 else

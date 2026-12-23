@@ -21,8 +21,9 @@
 # damaged        restore.sh refuses a damaged copy of a good backup and keeps
 #                the database: a truncated dump the checksums catch, the same
 #                dump under a manifest with no checksums (gzip -t catches it),
-#                and a dump that reads to the end but stops in the middle of a
-#                COPY (psql fails part way and the transaction rolls back).
+#                a dump cut at a line boundary inside a COPY (it has no
+#                closing line from pg_dump), and a whole dump with one broken
+#                COPY row (psql fails part way and the transaction rolls back).
 # legacy-backup  Runs the previous release's own scripts/backup.sh against the
 #                previous release's running stack, with its workspace on a
 #                host directory as that release documented.
@@ -186,21 +187,34 @@ PYTHON
     [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
       || die "truncated-no-checksums: restore.sh stopped or replaced a container before refusing"
 
-    # 3 reads to the end, so restore.sh stops the app and replays it. The cut
-    # is half way into the first row of projects: psql fails there, after the
-    # dump's DROP statements ran, and the transaction has to undo them.
-    cp -r "$good" "$work/cut-mid-copy"
-    drop_checksums "$work/cut-mid-copy"
     gunzip -c "$good/postgres.sql.gz" > "$work/full.sql"
     line="$(grep -n '^COPY public\.projects ' "$work/full.sql" | head -1 | cut -d: -f1)"
     [ -n "$line" ] || die "the dump has no COPY for projects"
-    { head -n "$line" "$work/full.sql"; sed -n "$((line + 1))p" "$work/full.sql" | head -c 20; } \
-      | gzip > "$work/cut-mid-copy/postgres.sql.gz"
+
+    # 3 is what pg_dump leaves when it stops part way: a valid gzip that ends
+    # after a whole row. psql would end the COPY there and commit the rest.
+    cp -r "$good" "$work/cut-at-line-boundary"
+    drop_checksums "$work/cut-at-line-boundary"
+    head -n "$((line + 1))" "$work/full.sql" | gzip > "$work/cut-at-line-boundary/postgres.sql.gz"
+    expect_refused cut-at-line-boundary "$work/cut-at-line-boundary" \
+      "postgres.sql.gz does not end with pg_dump's closing line"
+    [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
+      || die "cut-at-line-boundary: restore.sh stopped or replaced a container before refusing"
+
+    # 4 is whole, so restore.sh stops the app and replays it. The first row of
+    # projects keeps only part of its first column: psql fails there, after
+    # the dump's DROP statements ran, and the transaction has to undo them.
+    cp -r "$good" "$work/bad-row-mid-copy"
+    drop_checksums "$work/bad-row-mid-copy"
+    { head -n "$line" "$work/full.sql"
+      sed -n "$((line + 1))p" "$work/full.sql" | cut -f1 | cut -c1-10
+      tail -n "+$((line + 2))" "$work/full.sql"; } \
+      | gzip > "$work/bad-row-mid-copy/postgres.sql.gz"
     rm -f "$work/full.sql"
-    expect_refused cut-mid-copy "$work/cut-mid-copy" "the database restore failed and was rolled back"
-    grep -qF "this backup records no checksums" "$work/cut-mid-copy.log" \
-      || die "cut-mid-copy: restore.sh did not warn that the manifest records no checksums"
-    echo "all three damaged backups were refused and the database was kept"
+    expect_refused bad-row-mid-copy "$work/bad-row-mid-copy" "the database restore failed and was rolled back"
+    grep -qF "this backup records no checksums" "$work/bad-row-mid-copy.log" \
+      || die "bad-row-mid-copy: restore.sh did not warn that the manifest records no checksums"
+    echo "all four damaged backups were refused and the database was kept"
     ;;
 
   legacy-backup)

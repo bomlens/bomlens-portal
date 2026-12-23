@@ -357,6 +357,41 @@ def test_a_truncated_dump_is_refused_before_anything_stops(
     assert expected in result.stderr, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("keep_checksums", [True, False], ids=["checksummed", "no-checksums"])
+def test_a_dump_cut_at_a_line_boundary_is_refused_before_anything_stops(
+    installs: tuple[Install, Install], tmp_path: Path, keep_checksums: bool
+) -> None:
+    """pg_dump stopped part way through a COPY while the backup was taken. The
+    file is a valid gzip and, when checksummed after that, it matches. psql
+    would end the COPY at the cut and commit the rows before it, so only the
+    line pg_dump writes when it finishes tells this dump from a whole one."""
+    source, _ = installs
+    _seed(source)
+    source.sql("INSERT INTO restore_probe VALUES ('second-row')")
+    backup = _backup(source, tmp_path / "backups" / "cut-at-a-line")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+
+    sql = gzip.decompress((backup / "postgres.sql.gz").read_bytes()).decode()
+    copy = sql.index("COPY public.restore_probe")
+    first_row_end = sql.index("\n", sql.index("\n", copy) + 1) + 1
+    (backup / "postgres.sql.gz").write_bytes(gzip.compress(sql[:first_row_end].encode()))
+    if keep_checksums:
+        _rewrite_checksum(backup, "postgres.sql.gz")
+    else:
+        manifest = json.loads((backup / "manifest.json").read_text())
+        del manifest["checksums"]
+        (backup / "manifest.json").write_text(json.dumps(manifest))
+    calls_before = len(source.calls())
+
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0, "a dump cut short was restored"
+    assert source.calls()[calls_before:] == [], "the restore stopped or touched the stack first"
+    assert source.sql("SELECT count(*) FROM restore_probe") == "3"
+    assert "does not end with pg_dump's closing line" in result.stderr, (
+        result.stdout + result.stderr
+    )
+
+
 def test_the_override_file_is_applied_to_every_call(
     installs: tuple[Install, Install], tmp_path: Path
 ) -> None:
