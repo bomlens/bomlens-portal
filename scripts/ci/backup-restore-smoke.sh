@@ -9,6 +9,7 @@
 #   scripts/ci/backup-restore-smoke.sh damaged    <backup-dir> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-backup  <previous-tag> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-restore <state-file>
+#   scripts/ci/backup-restore-smoke.sh in-app         <state-file>
 #
 # private-ca     Mounts a throwaway private CA the way the admin guide's
 #                private CA page says (docker-compose.override.yml next to
@@ -31,9 +32,13 @@
 # legacy-restore Restores that backup with this tree's restore.sh on the
 #                upgraded stack, after emptying the schema as the upgrade
 #                guide's Rollback does, and checks the data comes back.
+# in-app         Takes a backup through /v1/admin/backup (the worker image's
+#                pg_dump, which writes `\restrict`), downloads it as an
+#                operator would, restores it with restore.sh, and checks a
+#                change made after the backup is undone and the CA still holds.
 set -euo pipefail
 
-COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore> ...}"
+COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore|in-app> ...}"
 shift
 
 # The services the admin guide's override mounts the CA into, plus
@@ -329,6 +334,66 @@ PYTHON
     [ "$(psql_value 'select version_num from alembic_version')" = "$expected" ] \
       || die "the restored database was not migrated to this tree's head"
     echo "the previous release's backup restored with this tree's restore.sh"
+    ;;
+
+  in-app)
+    state="${1:?in-app needs the state file}"
+    : "${ADMIN_EMAIL:?}" "${ADMIN_PASSWORD:?}" "${DOMAIN:?}"
+    project="$(project_id_from "$state")"
+    work="${RUNNER_TEMP:?}/in-app"
+    mkdir -p "$work"
+    api=(curl -sS -f --insecure --resolve "${DOMAIN}:443:127.0.0.1")
+    base="https://${DOMAIN}"
+    body="$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' \
+      "$ADMIN_EMAIL" "$ADMIN_PASSWORD")"
+    token="$("${api[@]}" -X POST "${base}/auth/login" -H "Content-Type: application/json" -d "$body" \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+    echo "::add-mask::${token}"
+    auth=(-H "Authorization: Bearer ${token}")
+    complete_backups() {
+      "${api[@]}" "${auth[@]}" "${base}/v1/admin/backup" | python3 -c 'import json,sys
+for item in json.load(sys.stdin)["items"]:
+    if item["kind"] == "manual" and item["complete"]:
+        print(item["name"])'
+    }
+    before="$(complete_backups)"
+    "${api[@]}" "${auth[@]}" -X POST "${base}/v1/admin/backup" >/dev/null
+    name=""
+    for _ in $(seq 1 60); do
+      name="$(comm -13 <(sort <<<"$before") <(complete_backups | sort) | head -1)"
+      [ -n "$name" ] && break
+      sleep 5
+    done
+    [ -n "$name" ] || die "the in-app backup did not complete"
+    echo "in-app backup: ${name}"
+    # As the guide's runbook has it: downloaded from /admin/backup.
+    "${api[@]}" "${auth[@]}" -o "$work/backup.tar.gz" "${base}/v1/admin/backup/${name}/download"
+    tar -xzf "$work/backup.tar.gz" -C backups
+    # The case this covers: psql 17.2 in the postgres image stops at this line.
+    gunzip -c "backups/${name}/postgres.sql.gz" \
+      | awk 'NR <= 20 && /^\\restrict [A-Za-z0-9]+$/ { found = 1 } END { exit !found }' \
+      || die "the in-app dump does not start with \\restrict, so this case would not test the replay"
+    original="$(psql_value "select name from projects where id = '${project}'")"
+    changed="$(docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -v ON_ERROR_STOP=1 -c "update projects set name = 'renamed after the in-app backup' where id = '${project}'")"
+    # Exactly one row, or the check after the restore would pass without one.
+    [ "$changed" = "UPDATE 1" ] || die "renaming project ${project} after the backup changed '${changed}', not one row"
+    log="$work/restore.log"
+    bash scripts/restore.sh --confirm "backups/${name}" 2>&1 | tee "$log"
+    grep -qF "database restored" "$log" || die "restore.sh did not restore the in-app backup's database"
+    [ "$(psql_value "select name from projects where id = '${project}'")" = "$original" ] \
+      || die "a change made after the in-app backup survived the restore"
+    healthy=0
+    for _ in $(seq 1 60); do
+      if docker exec "$(container_of backend)" curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+        healthy=1
+        break
+      fi
+      sleep 3
+    done
+    [ "$healthy" = 1 ] || die "the backend did not come back after restoring the in-app backup"
+    check_ca "after restoring the in-app backup"
+    echo "the in-app backup restored with restore.sh"
     ;;
 
   *)

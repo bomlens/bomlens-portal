@@ -236,6 +236,16 @@ set -a; . ./.env; set +a
 source "$ROOT_DIR/scripts/lib/compose_args.sh"
 compose_args_from_env
 dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
+# psql connects to postgres over the network as the owner role, so it needs
+# that role's password. It goes in through the environment only.
+[[ -n "${POSTGRES_PASSWORD:-}" ]] || fail "POSTGRES_PASSWORD is not set in .env, so psql cannot sign in to postgres"
+# Signed in once before anything stops, so a password rotated in postgres but
+# not in .env is found while the application still runs.
+if ! signed_in="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD worker-security-check \
+    psql -h postgres -U trustedoss -d trustedoss -tAc 'select 1' 2>&1)" \
+    || [[ "$(tail -n 1 <<<"$signed_in" | tr -d '[:space:]')" != 1 ]]; then
+  fail "psql cannot sign in to postgres as trustedoss with POSTGRES_PASSWORD from .env; check it is the owner role's current password and postgres is running. psql said: ${signed_in}"
+fi
 
 # Confirm with the operator before destructive ops. The ``--confirm``
 # flag skips the interactive prompt for automated callers (CI / Celery
@@ -266,6 +276,12 @@ ok "application stopped"
 # 2. PostgreSQL restore
 # ---------------------------------------------------------------------------
 title "Restoring PostgreSQL"
+# The dump is replayed with psql from the worker image, the client that wrote
+# in-app backups: pg_dump 17.6 and later start a dump with `\restrict`, which
+# psql in the postgres image (17.2) does not know. A one-off container, so it
+# runs with the application containers stopped, and --no-deps starts nothing
+# else. The password reaches it as PGPASSWORD from this shell's environment,
+# never on a command line.
 # One transaction, stopped at the first error. The dump starts by dropping
 # every object (--clean), so without both a failure part way through left
 # those drops committed, and psql still exited 0. If the file stops reading
@@ -273,8 +289,8 @@ title "Restoring PostgreSQL"
 # error of their own, so what was read is rolled back instead of committed.
 if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
         || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
-    | dc exec -T postgres \
-        psql -v ON_ERROR_STOP=1 --single-transaction -U trustedoss -d trustedoss; then
+    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD worker-security-check \
+        psql -v ON_ERROR_STOP=1 --single-transaction -h postgres -U trustedoss -d trustedoss; then
   fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
 fi
 ok "database restored"
