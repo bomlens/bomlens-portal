@@ -63,15 +63,27 @@ if sub in ("stop", "rm", "up", "pull"):
 if sub not in ("exec", "run"):
     sys.exit("fake docker-compose: unexpected subcommand " + sub)
 entrypoint = None
+passed_env = []
 while rest and rest[0].startswith("-"):
     opt = rest.pop(0)
     if opt in ("-u", "--user", "-e", "--entrypoint"):
         value = rest.pop(0)
         if opt == "--entrypoint":
             entrypoint = value
+        if opt == "-e":
+            passed_env.append(value)
 service = rest.pop(0)
 command = ([entrypoint] if entrypoint else []) + rest
 env = dict(os.environ)
+if service != "postgres" and command[:1] == ["psql"]:
+    # Like docker-compose, `-e NAME` hands the container this shell's value.
+    # It must be the owner password from .env; the scratch server has its own.
+    given = os.environ.get("PGPASSWORD")
+    if "PGPASSWORD" not in passed_env or given != os.environ["FAKE_DOT_ENV_PASSWORD"]:
+        sys.exit("fake docker-compose: the owner password from .env did not reach psql")
+    env.pop("PGPASSWORD", None)
+    if os.environ.get("FAKE_SERVER_PGPASSWORD"):
+        env["PGPASSWORD"] = os.environ["FAKE_SERVER_PGPASSWORD"]
 if service == "postgres" or command[:1] == ["psql"]:
     # The connection comes from the PG* variables: drop the container's own
     # host, user and database names.
@@ -195,6 +207,8 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_DOT_ENV_PASSWORD": PASSWORD,
+            "FAKE_SERVER_PGPASSWORD": server_env.get("PGPASSWORD", ""),
             # The images run Linux tar; keep macOS tar from adding ._ members.
             "COPYFILE_DISABLE": "1",
             "FAKE_WORKSPACE": str(self.workspace),
@@ -397,9 +411,7 @@ def test_a_dump_cut_at_a_line_boundary_is_refused_before_anything_stops(
     assert result.returncode != 0, "a dump cut short was restored"
     assert source.calls()[calls_before:] == [], "the restore stopped or touched the stack first"
     assert source.sql("SELECT count(*) FROM restore_probe") == "3"
-    assert "are not pg_dump's closing block" in result.stderr, (
-        result.stdout + result.stderr
-    )
+    assert "are not pg_dump's closing block" in result.stderr, result.stdout + result.stderr
 
 
 def test_the_override_file_is_applied_to_every_call(
@@ -437,9 +449,23 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     replays = [c["argv"] for c in target.calls() if "psql" in c["argv"]]
     assert replays == [
         [
-            "run", "--rm", "--no-deps", "-T", "-e", "PGPASSWORD", "worker-security-check",
-            "psql", "-v", "ON_ERROR_STOP=1", "--single-transaction",
-            "-h", "postgres", "-U", "trustedoss", "-d", "trustedoss",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-e",
+            "PGPASSWORD",
+            "worker-security-check",
+            "psql",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "--single-transaction",
+            "-h",
+            "postgres",
+            "-U",
+            "trustedoss",
+            "-d",
+            "trustedoss",
         ]
     ], replays
     assert PASSWORD not in json.dumps(target.calls())
