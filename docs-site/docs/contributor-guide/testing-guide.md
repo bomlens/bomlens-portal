@@ -805,14 +805,17 @@ Dispatch on `main`. A cache entry is visible to runs on the branch that saved
 it and on branches based on it, so an entry saved from a feature branch is
 invisible to the nightly.
 
-A cache miss fails the shard with a message naming the missing key; there is
-no fallback to the live database. GitHub evicts an entry nobody has restored
-for 7 days. The nightly restores it daily, so this happens only after the
-nightly has stopped for a week or more. To recover the same database, dispatch
-on `main` with `-f reseed_trivy_db=true`. It downloads the upstream digest
-recorded in the lock, fails if the bytes no longer match the sha256, and saves
-them under the locked key, with no change to the baselines. If upstream no
-longer serves that digest, run a refresh instead.
+There is no fallback to the live database. GitHub evicts an entry nobody has
+restored for 7 days, and it also evicts the least recently used entries
+whenever the repository's caches pass their size limit, so the entry can be
+gone a day after the nightly last read it. The `trivy-db snapshot` job
+therefore checks the locked key on every gate run and, when it is missing,
+reseeds it: it downloads the upstream digest recorded in the lock, fails if
+the bytes no longer match the sha256, and saves them under the locked key,
+with no change to the baselines. A shard still fails, naming the key, if the
+entry is not there when it restores. A manual reseed is the same dispatch on
+`main` with `-f reseed_trivy_db=true`. If upstream no longer serves that
+digest, the snapshot job fails; run a refresh instead.
 
 After the change that introduced the pin is merged, run this once before
 the next nightly. The first lock and its cache entry were made on the
