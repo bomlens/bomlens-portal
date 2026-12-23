@@ -106,8 +106,16 @@ YAML
     # Applied as the guide says, with `docker-compose up -d` and no -f. The
     # services it changes are removed first: docker-compose 1.29 cannot
     # recreate a container on this Docker Engine.
+    for service in postgres redis traefik frontend docker-socket-proxy worker-security-check; do
+      id="$(container_of "$service")"
+      [ -n "$id" ] || continue
+      echo "diagnostic ${service}: running $(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$id")"
+    done
+    echo "diagnostic: with .env read"; compose config --hash='*' || true
+    echo "diagnostic: job env only, base file"; docker-compose -f docker-compose.yml config --hash='*' || true
+    echo "diagnostic: job env only, both files"; docker-compose config --hash='*' || true
     compose rm -fs "${CA_SERVICES[@]}"
-    compose up -d
+    compose up -d --no-recreate
     for service in "${CA_SERVICES[@]}"; do
       [ -n "$(container_of "$service")" ] || die "${service} is not running with the override applied"
     done
