@@ -48,11 +48,18 @@ run-name: >-
 # the seed step rewrites UpdatedAt in the seeded metadata.json to the time of
 # the run. The database file itself is the pinned one.
 #
-# A cache miss fails the shard; there is no fallback to the live database.
-# GitHub evicts a cache entry unused for 7 days; the nightly restores it every
-# day, so it only lapses after a pause of a week or more. Cache entries are
-# also scoped: a run on main cannot read an entry saved by a run on another
-# branch. Recovery, both dispatched on main:
+# There is no fallback to the live database. GitHub evicts a cache entry
+# unused for 7 days, and also evicts the least recently used entries whenever
+# the repository's caches pass their size limit. The size limit is the likely
+# reason the entry was gone a day or two after each reseed in December 2026,
+# although the nightly read it daily. So the trivy-db snapshot job runs
+# on every gate run too: it looks the locked key up and, when it is missing,
+# downloads the locked digest again, checks its sha256 against the lock and
+# saves it, as a reseed does. The shards then restore it by exact key as
+# before, and a shard still fails when the entry is not there. If upstream no
+# longer serves the locked bytes, the snapshot job fails and names the fix.
+# Cache entries are also scoped: a run on main cannot read an entry saved by
+# a run on another branch. Recovery, both dispatched on main:
 # - refresh_trivy_db=true downloads the current upstream database, saves it
 #   under its own key, and regenerates the selected engine's baselines
 #   against it. Commit the lock artifact and those baselines to a branch, then
@@ -129,13 +136,15 @@ env:
   TRIVY_DB_CACHE_PATH: /tmp/golden-trivy-db
 
 jobs:
-  # Dispatch with refresh_trivy_db=true or reseed_trivy_db=true only. Puts a
-  # database tarball into the Actions cache under golden-trivy-db-<sha256>.
-  # On a refresh it hands the new sha256 to the shards, which regenerate their
-  # baselines against it.
+  # Puts a database tarball into the Actions cache under
+  # golden-trivy-db-<sha256>. A refresh downloads the current upstream
+  # database and hands the new sha256 to the shards, which regenerate their
+  # baselines against it. A reseed downloads the locked digest. Every other
+  # run but a shadow run only checks that the locked entry exists, and
+  # reseeds it when it does not.
   trivy-db-snapshot:
     name: trivy-db snapshot
-    if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.refresh_trivy_db == 'true' || github.event.inputs.reseed_trivy_db == 'true') }}
+    if: ${{ github.event.inputs.shadow != 'true' || github.event.inputs.refresh_trivy_db == 'true' || github.event.inputs.reseed_trivy_db == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     outputs:
@@ -160,15 +169,35 @@ jobs:
         with:
           sparse-checkout: apps/backend/tests/e2e/golden
 
+      - name: Resolve the pinned Trivy database
+        id: locked
+        if: env.REFRESH != 'true' && env.RESEED != 'true'
+        run: echo "sha256=$(jq -r .sha256 "$TRIVY_DB_LOCK")" >> "$GITHUB_OUTPUT"
+
+      - name: Look up the pinned Trivy database
+        id: lookup
+        if: env.REFRESH != 'true' && env.RESEED != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TRIVY_DB_CACHE_PATH }}/db.tar.gz
+          key: golden-trivy-db-${{ steps.locked.outputs.sha256 }}
+          lookup-only: true
+
       - name: Set up ORAS
+        if: env.REFRESH == 'true' || env.RESEED == 'true' || steps.lookup.outputs.cache-hit != 'true'
         uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6  # v1.2.4
         with:
           version: 1.2.0
 
       - name: Download the database
         id: fetch
+        if: env.REFRESH == 'true' || env.RESEED == 'true' || steps.lookup.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
+          if [ "$REFRESH" != "true" ] && [ "$RESEED" != "true" ]; then
+            echo "::warning::No Actions cache entry golden-trivy-db-$(jq -r .sha256 "$TRIVY_DB_LOCK"); reseeding it from the locked digest."
+            RESEED=true
+          fi
           if [ "$RESEED" = "true" ]; then
             source_ref="$(jq -r .source "$TRIVY_DB_LOCK")"
             want="$(jq -r .sha256 "$TRIVY_DB_LOCK")"
@@ -204,6 +233,7 @@ jobs:
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Save the database in the Actions cache
+        if: steps.fetch.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: ${{ env.TRIVY_DB_CACHE_PATH }}/db.tar.gz
@@ -351,7 +381,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" != "true" ]; then
-            echo "::error::No Actions cache entry golden-trivy-db-$WANT. It was evicted (unused for 7 days) or saved on another branch. The gate does not fall back to the live database. Dispatch golden-nightly on main with reseed_trivy_db=true (same database, if upstream still serves it) or refresh_trivy_db=true (new database and baselines)."
+            echo "::error::No Actions cache entry golden-trivy-db-$WANT. It was evicted or saved on another branch, and the trivy-db snapshot job did not put it back. The gate does not fall back to the live database. Dispatch golden-nightly on main with reseed_trivy_db=true (same database, if upstream still serves it) or refresh_trivy_db=true (new database and baselines)."
             exit 1
           fi
           got="$(sha256sum "$TRIVY_DB_CACHE_PATH/db.tar.gz" | cut -d' ' -f1)"
@@ -801,7 +831,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" != "true" ]; then
-            echo "::error::No Actions cache entry golden-trivy-db-$WANT. It was evicted (unused for 7 days) or saved on another branch. The gate does not fall back to the live database. Dispatch golden-nightly on main with reseed_trivy_db=true (same database, if upstream still serves it) or refresh_trivy_db=true (new database and baselines)."
+            echo "::error::No Actions cache entry golden-trivy-db-$WANT. It was evicted or saved on another branch, and the trivy-db snapshot job did not put it back. The gate does not fall back to the live database. Dispatch golden-nightly on main with reseed_trivy_db=true (same database, if upstream still serves it) or refresh_trivy_db=true (new database and baselines)."
             exit 1
           fi
           got="$(sha256sum "$TRIVY_DB_CACHE_PATH/db.tar.gz" | cut -d' ' -f1)"
@@ -1214,7 +1244,7 @@ jobs:
   nightly-alert:
     name: nightly-alert
     if: ${{ always() && github.event_name == 'schedule' }}
-    needs: [golden, golden-containers, golden-summary]
+    needs: [trivy-db-snapshot, golden, golden-containers, golden-summary]
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:
@@ -1228,7 +1258,7 @@ jobs:
         with:
           label: ${{ github.event.schedule == '0 20 * * 6' && 'nightly-golden-inprocess' || 'nightly-golden' }}
           title: ${{ github.event.schedule == '0 20 * * 6' && 'Weekly golden-fixture gate (in-process engine) is failing' || 'Nightly golden-fixture gate is failing' }}
-          failed: ${{ (needs.golden.result == 'failure' || needs.golden-containers.result == 'failure' || needs.golden-summary.result != 'success') && 'true' || 'false' }}
+          failed: ${{ (needs.trivy-db-snapshot.result == 'failure' || needs.golden.result == 'failure' || needs.golden-containers.result == 'failure' || needs.golden-summary.result != 'success') && 'true' || 'false' }}
           details: |
             A golden shard or the golden-summary job failed (a case that was
             not the same, did not run or has no baseline). golden-summary lists each case as
@@ -1243,9 +1273,8 @@ jobs:
             Advisory data is pinned (trivy-db.lock.json), so a change in the
             vulnerability findings comes from the scan pipeline, not from a
             newly published advisory. Moving to a newer database is a
-            separate dispatch with refresh_trivy_db=true. A shard that stops
-            at "No Actions cache entry golden-trivy-db-..." lost its cached
-            database (unused for 7 days); dispatch on main with
-            reseed_trivy_db=true, or refresh_trivy_db=true if upstream no
-            longer serves the locked digest.
+            separate dispatch with refresh_trivy_db=true. The trivy-db
+            snapshot job reseeds an evicted database from the locked digest;
+            if it fails because upstream no longer serves that digest,
+            dispatch on main with refresh_trivy_db=true.
           token: ${{ secrets.GITHUB_TOKEN }}
