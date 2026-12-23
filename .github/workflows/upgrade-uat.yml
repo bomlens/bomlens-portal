@@ -773,6 +773,15 @@ jobs:
           echo "::error::the backend did not come back after restore.sh"
           exit 1
 
+      # A backup taken in the app, with the worker image's pg_dump, restored
+      # with restore.sh: psql in the postgres image cannot read its dump.
+      - name: Restore an in-app backup with restore.sh
+        env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: scripts/ci/backup-restore-smoke.sh in-app "${RUNNER_TEMP}/upgrade-state.json"
+
       # A pipeline run needs a scan, and no real engine scan belongs here, so
       # the backend and scan worker go back to the mock in-process engine for
       # it. Recreated by rm and up: docker-compose 1.29 cannot recreate a
