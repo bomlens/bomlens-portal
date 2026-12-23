@@ -40,6 +40,33 @@ shift
 CA_SERVICES=(backend worker-scan worker-default beat worker-engine)
 CA_NAME="BomLens UAT Private CA"
 CA_BUNDLE=/etc/ssl/corp/ca-bundle.pem
+# The override file and the commands that apply it are read from the guide,
+# so the job runs what an operator is told to run.
+CA_GUIDE=docs-site/docs/admin-guide/private-ca.md
+
+# Prints the fenced block of the guide that follows the docs-uat annotation
+# with this id, or, given `first-line:<text>`, the first block whose first line
+# is that text.
+guide_block() {
+  python3 - "$CA_GUIDE" "$1" <<'PYTHON'
+import sys
+lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
+key = sys.argv[2]
+start = None
+for i, line in enumerate(lines):
+    if key.startswith("first-line:"):
+        if line.startswith("```") and i + 1 < len(lines) and lines[i + 1] == key[len("first-line:"):]:
+            start = i + 1
+            break
+    elif line.startswith("<!-- docs-uat: id=" + key + " "):
+        start = next(j for j in range(i + 1, len(lines)) if lines[j].startswith("```")) + 1
+        break
+if start is None:
+    sys.exit(f"no block {key!r} in {sys.argv[1]}")
+end = next(j for j in range(start, len(lines)) if lines[j].startswith("```"))
+print("\n".join(lines[start:end]))
+PYTHON
+}
 
 die() { echo "::error::$*"; exit 1; }
 
@@ -84,35 +111,26 @@ case "$COMMAND" in
     sudo mkdir -p "$(dirname "$CA_BUNDLE")"
     cat "$work/ca.pem" /etc/ssl/certs/ca-certificates.crt | sudo tee "$CA_BUNDLE" >/dev/null
     sudo chmod 644 "$CA_BUNDLE"
+    # The guide's file as it is, plus worker-engine, which its next paragraph
+    # asks for when the BomLens engine runs (the default).
+    override="$(guide_block 'first-line:# docker-compose.override.yml')"
+    grep -qF -- "- ${CA_BUNDLE}:/etc/ssl/corp-ca.pem:ro" <<<"$override" \
+      || die "the guide's override no longer mounts ${CA_BUNDLE}"
     {
-      cat <<'YAML'
-# docker-compose.override.yml
-x-corp-ca-env: &corp-ca-env
-  SSL_CERT_FILE: /etc/ssl/corp-ca.pem
-  NODE_EXTRA_CA_CERTS: /etc/ssl/corp-ca.pem
-  REQUESTS_CA_BUNDLE: /etc/ssl/corp-ca.pem
-  GIT_SSL_CAINFO: /etc/ssl/corp-ca.pem
-
-services:
-YAML
-      for service in "${CA_SERVICES[@]}"; do
-        printf '  %s:\n    volumes:\n      - %s:/etc/ssl/corp-ca.pem:ro\n    environment: *corp-ca-env\n' \
-          "$service" "$CA_BUNDLE"
-      done
+      printf '%s\n' "$override"
+      printf '  worker-engine:\n    volumes:\n      - %s:/etc/ssl/corp-ca.pem:ro\n    environment: *corp-ca-env\n' "$CA_BUNDLE"
     } > docker-compose.override.yml
     cat docker-compose.override.yml
     args="$(resolved_compose_args)"
     echo "compose_args_from_env: ${args}"
     [ "$args" = "-f docker-compose.yml -f docker-compose.override.yml" ] \
       || die "compose_args_from_env returned '${args}', not docker-compose.yml and docker-compose.override.yml"
-    # Applied with `docker-compose` and no -f, which reads the override as
-    # the guide says. Every container is removed and created again first, as
-    # upgrade.sh does: with the override, docker-compose 1.29 sees a changed
-    # config on services the file does not name (postgres among them), and it
-    # cannot recreate a container on this Docker Engine. Volumes stay.
-    compose stop
-    compose rm -f
-    compose up -d
+    # Applied with the guide's own commands, run as they stand there: plain
+    # `docker-compose`, which reads the override, in a shell with .env read.
+    apply="$(guide_block private-ca-apply)"
+    printf 'from %s:\n%s\n' "$CA_GUIDE" "$apply"
+    # shellcheck disable=SC1091
+    ( set -a; . ./.env; set +a; bash -euo pipefail -c "$apply" )
     for _ in $(seq 1 60); do
       docker exec "$(container_of backend)" curl -fsS http://localhost:8000/health >/dev/null 2>&1 && break
       sleep 3
