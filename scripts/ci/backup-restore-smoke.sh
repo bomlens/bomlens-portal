@@ -13,7 +13,8 @@
 # private-ca     Mounts a throwaway private CA the way the admin guide's
 #                private CA page says (docker-compose.override.yml next to
 #                docker-compose.yml), checks that compose_args_from_env picks
-#                that file up, and applies it to the running stack.
+#                that file up, applies it with the guide's own commands, and
+#                checks every service the override names trusts the CA.
 # ca-check       After backup.sh and restore.sh ran with the override (the
 #                workflow runs both under set -e and pipefail, so an error
 #                fails the step): every service the override names, started
@@ -92,6 +93,24 @@ project_id_from() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_id"])' "$1"
 }
 
+# Every service the override names is running, has the CA in SSL_CERT_FILE,
+# and trusts it: Python's default context reads SSL_CERT_FILE, as the
+# portal's own outbound calls do, so the authority has to be in what it loaded.
+check_ca() {
+  local when="$1" service id names
+  for service in "${CA_SERVICES[@]}"; do
+    id="$(container_of "$service")"
+    [ -n "$id" ] || die "${service} is not running ${when}"
+    [ "$(docker exec "$id" printenv SSL_CERT_FILE)" = /etc/ssl/corp-ca.pem ] \
+      || die "${service} has no SSL_CERT_FILE from the override ${when}"
+    names="$(docker exec "$id" python3 -c 'import ssl
+for cert in ssl.create_default_context().get_ca_certs():
+    print(dict(part[0] for part in cert["subject"]).get("commonName", ""))')"
+    grep -qxF "$CA_NAME" <<<"$names" || die "${service} does not trust the private CA ${when}"
+    echo "${service} (${id:0:12}) trusts ${CA_NAME}"
+  done
+}
+
 # The compose files the scripts resolve, printed as one line.
 resolved_compose_args() {
   # shellcheck disable=SC2016 # expanded by the inner shell
@@ -128,32 +147,26 @@ case "$COMMAND" in
     # Applied with the guide's own commands, run as they stand there: plain
     # `docker-compose`, which reads the override, in a shell with .env read.
     apply="$(guide_block private-ca-apply)"
+    [ -n "$(tr -d '[:space:]' <<<"$apply")" ] || die "the guide's private-ca-apply block is empty"
     printf 'from %s:\n%s\n' "$CA_GUIDE" "$apply"
     # shellcheck disable=SC1091
     ( set -a; . ./.env; set +a; bash -euo pipefail -c "$apply" )
+    healthy=0
     for _ in $(seq 1 60); do
-      docker exec "$(container_of backend)" curl -fsS http://localhost:8000/health >/dev/null 2>&1 && break
+      if docker exec "$(container_of backend)" curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+        healthy=1
+        break
+      fi
       sleep 3
     done
-    for service in "${CA_SERVICES[@]}"; do
-      [ -n "$(container_of "$service")" ] || die "${service} is not running with the override applied"
-    done
+    [ "$healthy" = 1 ] || die "the backend did not become healthy after the guide's commands"
+    # The guide's commands must have put the CA in effect: if they recreated
+    # nothing, the containers still run without it.
+    check_ca "after the guide's commands"
     ;;
 
   ca-check)
-    for service in "${CA_SERVICES[@]}"; do
-      id="$(container_of "$service")"
-      [ -n "$id" ] || die "${service} is not running after restore.sh"
-      [ "$(docker exec "$id" printenv SSL_CERT_FILE)" = /etc/ssl/corp-ca.pem ] \
-        || die "${service} has no SSL_CERT_FILE from the override"
-      # Python's default context reads SSL_CERT_FILE, as the portal's own
-      # outbound calls do, so the authority has to be in what it loaded.
-      names="$(docker exec "$id" python3 -c 'import ssl
-for cert in ssl.create_default_context().get_ca_certs():
-    print(dict(part[0] for part in cert["subject"]).get("commonName", ""))')"
-      grep -qxF "$CA_NAME" <<<"$names" || die "${service} does not trust the private CA"
-      echo "${service} (${id:0:12}) trusts ${CA_NAME}"
-    done
+    check_ca "after restore.sh"
     ;;
 
   damaged)
