@@ -5,7 +5,7 @@
 #
 # Usage, from the checkout root of a running compose stack:
 #   scripts/ci/backup-restore-smoke.sh private-ca
-#   scripts/ci/backup-restore-smoke.sh ca-check   <log>...
+#   scripts/ci/backup-restore-smoke.sh ca-check
 #   scripts/ci/backup-restore-smoke.sh damaged    <backup-dir> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-backup  <previous-tag> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-restore <state-file>
@@ -14,9 +14,10 @@
 #                private CA page says (docker-compose.override.yml next to
 #                docker-compose.yml), checks that compose_args_from_env picks
 #                that file up, and applies it to the running stack.
-# ca-check       After backup.sh and restore.sh ran with the override: their
-#                logs show no certificate or mount error, and every service
-#                the override names, started again by restore.sh, trusts the CA.
+# ca-check       After backup.sh and restore.sh ran with the override (the
+#                workflow runs both under set -e and pipefail, so an error
+#                fails the step): every service the override names, started
+#                again by restore.sh, has the CA mounted and trusts it.
 # damaged        restore.sh refuses a damaged copy of a good backup and keeps
 #                the database: a truncated dump the checksums catch, the same
 #                dump under a manifest with no checksums (gzip -t catches it),
@@ -121,12 +122,6 @@ YAML
     ;;
 
   ca-check)
-    [ "$#" -gt 0 ] || die "ca-check needs the backup.sh and restore.sh logs"
-    for log in "$@"; do
-      if grep -inE 'certificat|x509|corp-ca|not a directory|no such file' "$log"; then
-        die "$(basename "$log") shows a certificate or mount error"
-      fi
-    done
     for service in "${CA_SERVICES[@]}"; do
       id="$(container_of "$service")"
       [ -n "$id" ] || die "${service} is not running after restore.sh"

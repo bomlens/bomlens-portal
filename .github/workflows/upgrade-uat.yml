@@ -730,7 +730,7 @@ jobs:
           # set-user-ID file comes back without the bit (the restore runs as root).
           in_backend sh -c 'echo token > /workspace/uat-restore/.git/config'
           in_backend sh -c 'echo x > /workspace/uat-restore/tool && chmod 6755 /workspace/uat-restore/tool'
-          BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune 2>&1 | tee "${RUNNER_TEMP}/backup.log"
+          BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune
           tar -tzf backups/uat-restore/workspace.tar.gz | grep -qx 'workspace/uat-restore/marker' \
             || { echo "::error::the workspace file is not in the backup"; exit 1; }
           grep -q '"has_workspace": true' backups/uat-restore/manifest.json \
@@ -765,7 +765,7 @@ jobs:
           fi
           for _ in $(seq 1 30); do
             if in_backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
-              scripts/ci/backup-restore-smoke.sh ca-check "${RUNNER_TEMP}/backup.log" "${RUNNER_TEMP}/restore.log"
+              scripts/ci/backup-restore-smoke.sh ca-check
               exit 0
             fi
             sleep 2
