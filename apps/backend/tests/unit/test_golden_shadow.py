@@ -138,8 +138,14 @@ class TestWorkflow:
         alert = _workflow()["jobs"]["nightly-alert"]
         assert alert["if"] == "${{ always() && github.event_name == 'schedule' }}"
         # The container images are part of the BomLens gate, so their job
-        # failing opens the issue too.
-        assert alert["needs"] == ["golden", "golden-containers", "golden-summary"]
+        # failing opens the issue too, and so does a failed reseed of the
+        # pinned Trivy database.
+        assert alert["needs"] == [
+            "trivy-db-snapshot",
+            "golden",
+            "golden-containers",
+            "golden-summary",
+        ]
         failed = alert["steps"][-1]["with"]["failed"]
         assert "needs.golden.result == 'failure'" in failed
         assert "needs.golden-containers.result == 'failure'" in failed
