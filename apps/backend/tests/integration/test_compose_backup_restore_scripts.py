@@ -358,23 +358,29 @@ def test_a_truncated_dump_is_refused_before_anything_stops(
 
 
 @pytest.mark.parametrize("keep_checksums", [True, False], ids=["checksummed", "no-checksums"])
+@pytest.mark.parametrize(
+    "last_row",
+    ["second-row", "-- PostgreSQL database dump complete"],
+    ids=["plain-row", "row-reading-like-the-closing-line"],
+)
 def test_a_dump_cut_at_a_line_boundary_is_refused_before_anything_stops(
-    installs: tuple[Install, Install], tmp_path: Path, keep_checksums: bool
+    installs: tuple[Install, Install], tmp_path: Path, keep_checksums: bool, last_row: str
 ) -> None:
     """pg_dump stopped part way through a COPY while the backup was taken. The
     file is a valid gzip and, when checksummed after that, it matches. psql
     would end the COPY at the cut and commit the rows before it, so only the
-    line pg_dump writes when it finishes tells this dump from a whole one."""
+    block pg_dump writes when it finishes tells this dump from a whole one,
+    even when the last row kept reads like the middle line of that block."""
     source, _ = installs
     _seed(source)
-    source.sql("INSERT INTO restore_probe VALUES ('second-row')")
+    source.sql(f"INSERT INTO restore_probe VALUES ('{last_row}')")
     backup = _backup(source, tmp_path / "backups" / "cut-at-a-line")
     source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
 
     sql = gzip.decompress((backup / "postgres.sql.gz").read_bytes()).decode()
     copy = sql.index("COPY public.restore_probe")
-    first_row_end = sql.index("\n", sql.index("\n", copy) + 1) + 1
-    (backup / "postgres.sql.gz").write_bytes(gzip.compress(sql[:first_row_end].encode()))
+    last_row_end = sql.index(f"\n{last_row}\n", copy) + len(last_row) + 2
+    (backup / "postgres.sql.gz").write_bytes(gzip.compress(sql[:last_row_end].encode()))
     if keep_checksums:
         _rewrite_checksum(backup, "postgres.sql.gz")
     else:
@@ -387,7 +393,7 @@ def test_a_dump_cut_at_a_line_boundary_is_refused_before_anything_stops(
     assert result.returncode != 0, "a dump cut short was restored"
     assert source.calls()[calls_before:] == [], "the restore stopped or touched the stack first"
     assert source.sql("SELECT count(*) FROM restore_probe") == "3"
-    assert "does not end with pg_dump's closing line" in result.stderr, (
+    assert "are not pg_dump's closing block" in result.stderr, (
         result.stdout + result.stderr
     )
 

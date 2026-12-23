@@ -22,7 +22,7 @@
 #                the database: a truncated dump the checksums catch, the same
 #                dump under a manifest with no checksums (gzip -t catches it),
 #                a dump cut at a line boundary inside a COPY (it has no
-#                closing line from pg_dump), and a whole dump with one broken
+#                closing block from pg_dump), and a whole dump with one broken
 #                COPY row (psql fails part way and the transaction rolls back).
 # legacy-backup  Runs the previous release's own scripts/backup.sh against the
 #                previous release's running stack, with its workspace on a
@@ -215,7 +215,7 @@ PYTHON
     drop_checksums "$work/cut-at-line-boundary"
     head -n "$((line + 1))" "$work/full.sql" | gzip > "$work/cut-at-line-boundary/postgres.sql.gz"
     expect_refused cut-at-line-boundary "$work/cut-at-line-boundary" \
-      "postgres.sql.gz does not end with pg_dump's closing line"
+      "are not pg_dump's closing block"
     [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
       || die "cut-at-line-boundary: restore.sh stopped or replaced a container before refusing"
 
