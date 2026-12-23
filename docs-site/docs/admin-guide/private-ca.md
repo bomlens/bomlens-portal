@@ -26,7 +26,7 @@ Neither works alone, and the second one is where a correct-looking setup can
 still be wrong, because the tools do not all read the same variable and the
 same variable does not mean the same thing to all of them.
 
-## Putting the certificate in
+## Putting the certificate in {#putting-the-certificate-in}
 
 Mount it read-only into the backend, both workers and beat, and set the
 variables that point the tools at it in the same place. With Docker Compose,
@@ -61,13 +61,27 @@ services:
 
 Compose reads `docker-compose.override.yml` automatically, so upgrades that
 replace `docker-compose.yml` leave your settings alone, and it adds these
-variables to each service's own environment rather than replacing it. Apply a
-change with `docker-compose up -d`. If you run the BomLens engine (the default under compose),
-add the same entries for `worker-engine`.
+variables to each service's own environment rather than replacing it. If you
+run the BomLens engine (the default under compose), add the same entries for
+`worker-engine`.
+
+Apply the file by creating every container again. Named volumes are kept, and
+`stop` lets a scan in progress finish first. A plain `docker-compose up -d` is
+not enough: docker-compose 1.29 sees the override as a change to services it
+does not name, such as postgres, and on Docker Engine 26 or later it cannot
+recreate a container (`KeyError: 'ContainerConfig'`).
+
+<!-- docs-uat: id=private-ca-apply kind=shell ctx=host tier=manual waiver=run-by-upgrade-uat-in-scripts-ci-backup-restore-smoke -->
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
 
 The file must hold your authority **and** the public roots, concatenated. The
 next section says why.
 
+<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
 ```bash
 cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
   > /etc/ssl/corp/ca-bundle.pem
@@ -77,6 +91,7 @@ cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
 
 Create the Secret yourself, then let the chart mount it and set the variables:
 
+<!-- docs-uat: id=private-ca-helm-secret kind=shell ctx=kind tier=manual waiver=needs-a-cluster-and-the-organisation-ca -->
 ```bash
 kubectl create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
 ```
@@ -177,8 +192,9 @@ because the tools do not agree on which one they read. `git clone` goes
 through libcurl, which ignores upper-case `HTTP_PROXY` and reads only
 `http_proxy`. Python, which means the portal's own calls, scancode and
 scanoss, prefers lower case. Trivy, cosign and the other Go tools prefer upper
-case. Changing this file does not change existing containers, so recreate them
-with `docker-compose up -d --force-recreate`.
+case. Changing this file does not change existing containers, so create them
+again with the three commands in [Putting the certificate in](#putting-the-certificate-in);
+`--force-recreate` fails the same way a plain `up -d` does.
 
 If you would rather keep the proxy with the deployment, set the same six
 names with explicit values in `docker-compose.override.yml`:
@@ -225,6 +241,7 @@ themselves. Every line this page is about carries the prefix `tls_trust`,
 which is what to filter on. A worker's own output is mostly scan progress, so
 the line is there and unfindable without it:
 
+<!-- docs-uat: id=private-ca-check-trust kind=shell ctx=host tier=manual waiver=output-depends-on-the-organisation-ca -->
 ```bash
 docker-compose logs backend worker-scan worker-default beat | grep tls_trust
 ```

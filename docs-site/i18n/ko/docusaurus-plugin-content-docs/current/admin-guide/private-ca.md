@@ -23,7 +23,7 @@ sidebar_position: 7
 하나만 해서는 동작하지 않습니다. 두 번째가 틀리기 쉬운 쪽인데, 도구마다 읽는
 변수가 다르고 같은 변수라도 도구마다 뜻이 다르기 때문입니다.
 
-## 인증서를 넣습니다
+## 인증서를 넣습니다 {#putting-the-certificate-in}
 
 backend, 두 워커, beat 컨테이너에 읽기 전용으로 마운트하고, 도구들이 그
 파일을 보게 하는 변수도 같은 곳에 설정합니다. Docker Compose는
@@ -58,13 +58,26 @@ services:
 
 Compose가 `docker-compose.override.yml`을 자동으로 읽으므로, 업그레이드가
 `docker-compose.yml`을 교체해도 이 설정은 그대로 남습니다. 이 변수들은 각
-서비스의 기존 환경에 더해지며, 기존 환경을 대체하지 않습니다. 바꾼 뒤에는
-`docker-compose up -d`로 반영합니다. BomLens 엔진을 쓴다면(compose의 기본값)
-`worker-engine`에도 같은 항목을 추가합니다.
+서비스의 기존 환경에 더해지며, 기존 환경을 대체하지 않습니다. BomLens 엔진을
+쓴다면(compose의 기본값) `worker-engine`에도 같은 항목을 추가합니다.
+
+파일을 반영할 때는 모든 컨테이너를 다시 만듭니다. 이름 있는 볼륨은 그대로
+남고, `stop`은 진행 중인 스캔이 끝나기를 기다립니다. `docker-compose up -d`만으로는
+부족합니다. docker-compose 1.29는 override 파일을 이 파일이 다루지 않는
+서비스(postgres 등)의 변경으로도 보고, Docker Engine 26 이상에서는 컨테이너를
+다시 만들지 못하기 때문입니다(`KeyError: 'ContainerConfig'`).
+
+<!-- docs-uat: id=private-ca-apply kind=shell ctx=host tier=manual waiver=run-by-upgrade-uat-in-scripts-ci-backup-restore-smoke -->
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
 
 이 파일에는 사내 인증기관과 공용 루트 인증서를 함께 이어 붙여 둡니다. 이유는
 다음 절에 있습니다.
 
+<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
 ```bash
 cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
   > /etc/ssl/corp/ca-bundle.pem
@@ -74,6 +87,7 @@ cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
 
 Secret을 직접 만들고, 차트가 그것을 마운트하고 변수를 설정하게 합니다.
 
+<!-- docs-uat: id=private-ca-helm-secret kind=shell ctx=kind tier=manual waiver=needs-a-cluster-and-the-organisation-ca -->
 ```bash
 kubectl create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
 ```
@@ -169,7 +183,9 @@ Compose는 이 값을 자기가 만드는 모든 컨테이너에 `HTTP_PROXY`, `
 libcurl은 대문자 `HTTP_PROXY`를 무시하고 `http_proxy`만 읽습니다. Python으로
 만든 포털 자신의 호출과 scancode, scanoss는 소문자를 먼저 봅니다. Trivy, cosign
 같은 Go 도구는 대문자를 먼저 봅니다. 이 파일을 바꿔도 이미 있는 컨테이너에는
-반영되지 않으므로 `docker-compose up -d --force-recreate`로 다시 만듭니다.
+반영되지 않으므로 [인증서를 넣습니다](#putting-the-certificate-in)의 세 명령으로
+컨테이너를 다시 만듭니다. `--force-recreate`도 `up -d`만 쓸 때와 같은 이유로
+실패합니다.
 
 프록시 설정을 배포 디렉터리에 함께 두고 싶다면 `docker-compose.override.yml`에
 같은 여섯 이름을 값과 함께 적습니다.
@@ -215,6 +231,7 @@ API와 각 워커와 beat가 각자 자기 신뢰 집합을 부팅할 때 남기
 그것으로 거릅니다. 워커 로그는 대부분 스캔 진행 출력이라, 거르지 않으면 줄이
 남아 있어도 찾지 못합니다.
 
+<!-- docs-uat: id=private-ca-check-trust kind=shell ctx=host tier=manual waiver=output-depends-on-the-organisation-ca -->
 ```bash
 docker-compose logs backend worker-scan worker-default beat | grep tls_trust
 ```
