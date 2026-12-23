@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+# BomLens Portal - backup.sh and restore.sh checks for upgrade-uat.yml (#568).
+#
+# Usage, from the checkout root of a running compose stack:
+#   scripts/ci/backup-restore-smoke.sh private-ca
+#   scripts/ci/backup-restore-smoke.sh ca-check   <log>...
+#   scripts/ci/backup-restore-smoke.sh damaged    <backup-dir> <state-file>
+#   scripts/ci/backup-restore-smoke.sh legacy-backup  <previous-tag> <state-file>
+#   scripts/ci/backup-restore-smoke.sh legacy-restore <state-file>
+#
+# private-ca     Mounts a throwaway private CA the way the admin guide's
+#                private CA page says (docker-compose.override.yml next to
+#                docker-compose.yml), checks that compose_args_from_env picks
+#                that file up, and applies it to the running stack.
+# ca-check       After backup.sh and restore.sh ran with the override: their
+#                logs show no certificate or mount error, and every service
+#                the override names, started again by restore.sh, trusts the CA.
+# damaged        restore.sh refuses a damaged copy of a good backup and keeps
+#                the database: a truncated dump the checksums catch, the same
+#                dump under a manifest with no checksums (gzip -t catches it),
+#                and a dump that reads to the end but stops in the middle of a
+#                COPY (psql fails part way and the transaction rolls back).
+# legacy-backup  Runs the previous release's own scripts/backup.sh against the
+#                previous release's running stack, with its workspace on a
+#                host directory as that release documented.
+# legacy-restore Restores that backup with this tree's restore.sh on the
+#                upgraded stack, after emptying the schema as the upgrade
+#                guide's Rollback does, and checks the data comes back.
+set -euo pipefail
+
+COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore> ...}"
+shift
+
+# The services the admin guide's override mounts the CA into, plus
+# worker-engine, which the guide asks for when the BomLens engine runs.
+CA_SERVICES=(backend worker-scan worker-default beat worker-engine)
+CA_NAME="BomLens UAT Private CA"
+CA_BUNDLE=/etc/ssl/corp/ca-bundle.pem
+
+die() { echo "::error::$*"; exit 1; }
+
+container_of() {
+  docker ps -q --filter "label=com.docker.compose.service=$1" | head -1
+}
+
+psql_value() {
+  docker exec "$(container_of postgres)" \
+    psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" -tAc "$1" | tr -d '[:space:]'
+}
+
+project_id_from() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_id"])' "$1"
+}
+
+# The compose files the scripts resolve, printed as one line.
+resolved_compose_args() {
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  env -u COMPOSE_FILE bash -c \
+    'source scripts/lib/compose_args.sh; compose_args_from_env; echo "${COMPOSE_ARGS[*]}"'
+}
+
+case "$COMMAND" in
+  private-ca)
+    [ -z "${COMPOSE_FILE:-}" ] || die "COMPOSE_FILE is set, so docker-compose would not read the override"
+    ! grep -qE '^COMPOSE_FILE=' .env || die ".env sets COMPOSE_FILE, so docker-compose would not read the override"
+    work="${RUNNER_TEMP:?}/private-ca"
+    mkdir -p "$work"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=${CA_NAME}" \
+      -keyout "$work/ca.key" -out "$work/ca.pem" 2>/dev/null
+    # The guide's bundle: the private authority and the public roots in one file.
+    sudo mkdir -p "$(dirname "$CA_BUNDLE")"
+    cat "$work/ca.pem" /etc/ssl/certs/ca-certificates.crt | sudo tee "$CA_BUNDLE" >/dev/null
+    sudo chmod 644 "$CA_BUNDLE"
+    {
+      cat <<'YAML'
+# docker-compose.override.yml
+x-corp-ca-env: &corp-ca-env
+  SSL_CERT_FILE: /etc/ssl/corp-ca.pem
+  NODE_EXTRA_CA_CERTS: /etc/ssl/corp-ca.pem
+  REQUESTS_CA_BUNDLE: /etc/ssl/corp-ca.pem
+  GIT_SSL_CAINFO: /etc/ssl/corp-ca.pem
+
+services:
+YAML
+      for service in "${CA_SERVICES[@]}"; do
+        printf '  %s:\n    volumes:\n      - %s:/etc/ssl/corp-ca.pem:ro\n    environment: *corp-ca-env\n' \
+          "$service" "$CA_BUNDLE"
+      done
+    } > docker-compose.override.yml
+    cat docker-compose.override.yml
+    args="$(resolved_compose_args)"
+    echo "compose_args_from_env: ${args}"
+    [ "$args" = "-f docker-compose.yml -f docker-compose.override.yml" ] \
+      || die "compose_args_from_env returned '${args}', not docker-compose.yml and docker-compose.override.yml"
+    # Applied as the guide says, with `docker-compose up -d` and no -f. The
+    # services it changes are removed first: docker-compose 1.29 cannot
+    # recreate a container on this Docker Engine.
+    docker-compose rm -fs "${CA_SERVICES[@]}"
+    docker-compose up -d
+    for service in "${CA_SERVICES[@]}"; do
+      [ -n "$(container_of "$service")" ] || die "${service} is not running with the override applied"
+    done
+    ;;
+
+  ca-check)
+    [ "$#" -gt 0 ] || die "ca-check needs the backup.sh and restore.sh logs"
+    for log in "$@"; do
+      if grep -inE 'certificat|x509|corp-ca|not a directory|no such file' "$log"; then
+        die "$(basename "$log") shows a certificate or mount error"
+      fi
+    done
+    for service in "${CA_SERVICES[@]}"; do
+      id="$(container_of "$service")"
+      [ -n "$id" ] || die "${service} is not running after restore.sh"
+      [ "$(docker exec "$id" printenv SSL_CERT_FILE)" = /etc/ssl/corp-ca.pem ] \
+        || die "${service} has no SSL_CERT_FILE from the override"
+      # Python's default context reads SSL_CERT_FILE, as the portal's own
+      # outbound calls do, so the authority has to be in what it loaded.
+      names="$(docker exec "$id" python3 -c 'import ssl
+for cert in ssl.create_default_context().get_ca_certs():
+    print(dict(part[0] for part in cert["subject"]).get("commonName", ""))')"
+      grep -qxF "$CA_NAME" <<<"$names" || die "${service} does not trust the private CA"
+      echo "${service} (${id:0:12}) trusts ${CA_NAME}"
+    done
+    ;;
+
+  damaged)
+    good="${1:?damaged needs a backup dir}"
+    state="${2:?damaged needs the state file}"
+    project="$(project_id_from "$state")"
+    work="${RUNNER_TEMP:?}/damaged"
+    rm -rf "$work"
+    mkdir -p "$work"
+    tables_before="$(psql_value "select count(*) from information_schema.tables where table_schema = 'public'")"
+    [ "$(psql_value "select count(*) from projects where id = '${project}'")" = 1 ] \
+      || die "the seeded project is not in the database before the damaged restores"
+
+    expect_refused() {
+      # $1 case name, $2 backup dir, $3 the message restore.sh must give.
+      local name="$1" dir="$2" message="$3" code=0 log="$work/$1.log"
+      bash scripts/restore.sh --confirm "$dir" >"$log" 2>&1 || code=$?
+      cat "$log"
+      [ "$code" -ne 0 ] || die "${name}: restore.sh exited 0 on a damaged backup"
+      grep -qF "$message" "$log" || die "${name}: restore.sh did not say '${message}'"
+      [ "$(psql_value "select count(*) from projects where id = '${project}'")" = 1 ] \
+        || die "${name}: the seeded project is gone after the refused restore"
+      [ "$(psql_value "select count(*) from information_schema.tables where table_schema = 'public'")" = "$tables_before" ] \
+        || die "${name}: the refused restore changed the schema"
+    }
+    drop_checksums() {
+      python3 - "$1/manifest.json" <<'PYTHON'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    manifest = json.load(fh)
+manifest.pop("checksums", None)
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=2)
+PYTHON
+    }
+
+    # 1 and 2 are refused before anything stops: same containers, same ids.
+    running_before="$(docker ps -q --no-trunc | sort)"
+    cp -r "$good" "$work/truncated"
+    head -c 2000 "$good/postgres.sql.gz" > "$work/truncated/postgres.sql.gz"
+    expect_refused truncated "$work/truncated" "checksum mismatch on postgres.sql.gz"
+    [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
+      || die "truncated: restore.sh stopped or replaced a container before refusing"
+
+    cp -r "$work/truncated" "$work/truncated-no-checksums"
+    drop_checksums "$work/truncated-no-checksums"
+    expect_refused truncated-no-checksums "$work/truncated-no-checksums" \
+      "postgres.sql.gz is damaged: it does not read to the end"
+    [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
+      || die "truncated-no-checksums: restore.sh stopped or replaced a container before refusing"
+
+    # 3 reads to the end, so restore.sh stops the app and replays it. The cut
+    # is half way into the first row of projects: psql fails there, after the
+    # dump's DROP statements ran, and the transaction has to undo them.
+    cp -r "$good" "$work/cut-mid-copy"
+    drop_checksums "$work/cut-mid-copy"
+    gunzip -c "$good/postgres.sql.gz" > "$work/full.sql"
+    line="$(grep -n '^COPY public\.projects ' "$work/full.sql" | head -1 | cut -d: -f1)"
+    [ -n "$line" ] || die "the dump has no COPY for projects"
+    { head -n "$line" "$work/full.sql"; sed -n "$((line + 1))p" "$work/full.sql" | head -c 20; } \
+      | gzip > "$work/cut-mid-copy/postgres.sql.gz"
+    rm -f "$work/full.sql"
+    expect_refused cut-mid-copy "$work/cut-mid-copy" "the database restore failed and was rolled back"
+    grep -qF "this backup records no checksums" "$work/cut-mid-copy.log" \
+      || die "cut-mid-copy: restore.sh did not warn that the manifest records no checksums"
+    echo "all three damaged backups were refused and the database was kept"
+    ;;
+
+  legacy-backup)
+    tag="${1:?legacy-backup needs the previous release tag}"
+    state="${2:?legacy-backup needs the state file}"
+    previous="${RUNNER_TEMP:?}/previous-release"
+    host_workspace="${RUNNER_TEMP}/legacy-workspace"
+    out="${RUNNER_TEMP}/legacy-backup"
+    project="$(project_id_from "$state")"
+    # The project name compose gave the running stack, so the old script's
+    # docker-compose calls from another directory reach the same containers.
+    compose_project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(container_of postgres)")"
+    git worktree add --detach "$previous" "v${tag}"
+    # That release's backup.sh archived WORKSPACE_HOST_PATH on the host. A
+    # file there is what a host-path install held.
+    mkdir -p "$host_workspace/q106"
+    echo before > "$host_workspace/q106/marker"
+    printf 'WORKSPACE_HOST_PATH=%s\n' "$host_workspace" > "$previous/.env"
+    (cd "$previous" && COMPOSE_PROJECT_NAME="$compose_project" BACKUP_DIR="$out" \
+      bash scripts/backup.sh --no-prune)
+    ls -la "$out"
+    tar -tzf "$out/workspace.tar.gz" | grep -qx 'legacy-workspace/q106/marker' \
+      || die "the previous release's backup does not hold the host workspace file"
+    [ -s "$out/postgres.sql.gz" ] || die "the previous release's backup has no dump"
+    name="$(psql_value "select name from projects where id = '${project}'")"
+    [ -n "$name" ] || die "the seeded project has no name"
+    python3 - "$state" "$name" <<'PYTHON'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    state = json.load(fh)
+state["legacy_backup_project_name"] = sys.argv[2]
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump(state, fh, indent=2)
+PYTHON
+    echo "previous release's backup written to ${out}"
+    ;;
+
+  legacy-restore)
+    state="${1:?legacy-restore needs the state file}"
+    backup="${RUNNER_TEMP:?}/legacy-backup"
+    project="$(project_id_from "$state")"
+    name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["legacy_backup_project_name"])' "$state")"
+    in_backend() { docker exec -u 0 "$(container_of backend)" "$@"; }
+    # Written after the backup: the restore has to undo both.
+    docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -v ON_ERROR_STOP=1 -c "update projects set name = 'renamed after the backup' where id = '${project}'"
+    in_backend sh -c 'rm -rf /workspace/q106 && echo after > /workspace/legacy-after-backup'
+    # A dump from an older release cannot drop the tables newer ones depend
+    # on, so the schema is emptied first, as the upgrade guide's Rollback does.
+    docker-compose rm -fs backend frontend worker-scan worker-default worker-security-check beat worker-engine
+    docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
+      -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'
+    log="${RUNNER_TEMP}/legacy-restore.log"
+    bash scripts/restore.sh --confirm "$backup" 2>&1 | tee "$log"
+    if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("checksums") else 1)' "$backup/manifest.json"; then
+      grep -qF "artifacts match the checksums in manifest.json" "$log" \
+        || die "restore.sh did not check the previous release's checksums"
+    else
+      grep -qF "this backup records no checksums" "$log" \
+        || die "restore.sh did not warn that the previous release's manifest records no checksums"
+    fi
+    grep -qF "database restored" "$log" || die "restore.sh did not restore the database"
+    grep -qF "workspace restored" "$log" || die "restore.sh did not restore the workspace"
+    # The backend migrates the restored schema forward on start.
+    for _ in $(seq 1 60); do
+      if in_backend curl -fsS http://localhost:8000/health/ready >/dev/null 2>&1; then
+        break
+      fi
+      sleep 5
+    done
+    in_backend curl -fsS http://localhost:8000/health/ready >/dev/null \
+      || die "the backend did not become ready on the restored database"
+    [ "$(in_backend cat /workspace/q106/marker)" = before ] \
+      || die "the host workspace file from the previous release's backup is not in the workspace volume"
+    ! in_backend test -e /workspace/legacy-after-backup \
+      || die "a file written after the previous release's backup survived the restore"
+    [ "$(psql_value "select name from projects where id = '${project}'")" = "$name" ] \
+      || die "the project does not have the name it had when the previous release took the backup"
+    expected="$(python3 scripts/ci/alembic_head.py apps/backend/alembic/versions)"
+    [ "$(psql_value 'select version_num from alembic_version')" = "$expected" ] \
+      || die "the restored database was not migrated to this tree's head"
+    echo "the previous release's backup restored with this tree's restore.sh"
+    ;;
+
+  *)
+    die "unknown command: ${COMMAND}"
+    ;;
+esac
