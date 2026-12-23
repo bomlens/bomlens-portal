@@ -38,7 +38,7 @@
 #                change made after the backup is undone and the CA still holds.
 set -euo pipefail
 
-COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore> ...}"
+COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore|in-app> ...}"
 shift
 
 # The services the admin guide's override mounts the CA into, plus
@@ -374,8 +374,10 @@ for item in json.load(sys.stdin)["items"]:
       | awk 'NR <= 20 && /^\\restrict [A-Za-z0-9]+$/ { found = 1 } END { exit !found }' \
       || die "the in-app dump does not start with \\restrict, so this case would not test the replay"
     original="$(psql_value "select name from projects where id = '${project}'")"
-    docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
-      -v ON_ERROR_STOP=1 -c "update projects set name = 'renamed after the in-app backup' where id = '${project}'"
+    changed="$(docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -v ON_ERROR_STOP=1 -c "update projects set name = 'renamed after the in-app backup' where id = '${project}'")"
+    # Exactly one row, or the check after the restore would pass without one.
+    [ "$changed" = "UPDATE 1" ] || die "renaming project ${project} after the backup changed '${changed}', not one row"
     log="$work/restore.log"
     bash scripts/restore.sh --confirm "backups/${name}" 2>&1 | tee "$log"
     grep -qF "database restored" "$log" || die "restore.sh did not restore the in-app backup's database"

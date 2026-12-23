@@ -239,6 +239,13 @@ dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
 # psql connects to postgres over the network as the owner role, so it needs
 # that role's password. It goes in through the environment only.
 [[ -n "${POSTGRES_PASSWORD:-}" ]] || fail "POSTGRES_PASSWORD is not set in .env, so psql cannot sign in to postgres"
+# Signed in once before anything stops, so a password rotated in postgres but
+# not in .env is found while the application still runs.
+if ! signed_in="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD worker-security-check \
+    psql -h postgres -U trustedoss -d trustedoss -tAc 'select 1' 2>&1)" \
+    || [[ "$(tail -n 1 <<<"$signed_in" | tr -d '[:space:]')" != 1 ]]; then
+  fail "psql cannot sign in to postgres as trustedoss with POSTGRES_PASSWORD from .env; check it is the owner role's current password and postgres is running. psql said: ${signed_in}"
+fi
 
 # Confirm with the operator before destructive ops. The ``--confirm``
 # flag skips the interactive prompt for automated callers (CI / Celery

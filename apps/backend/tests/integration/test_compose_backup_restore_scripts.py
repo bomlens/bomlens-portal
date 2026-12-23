@@ -77,10 +77,12 @@ command = ([entrypoint] if entrypoint else []) + rest
 env = dict(os.environ)
 if service != "postgres" and command[:1] == ["psql"]:
     # Like docker-compose, `-e NAME` hands the container this shell's value.
-    # It must be the owner password from .env; the scratch server has its own.
-    given = os.environ.get("PGPASSWORD")
-    if "PGPASSWORD" not in passed_env or given != os.environ["FAKE_DOT_ENV_PASSWORD"]:
+    # FAKE_DOT_ENV_PASSWORD stands for the owner role's current password; the
+    # scratch server has its own.
+    if "PGPASSWORD" not in passed_env or "PGPASSWORD" not in os.environ:
         sys.exit("fake docker-compose: the owner password from .env did not reach psql")
+    if os.environ["PGPASSWORD"] != os.environ["FAKE_DOT_ENV_PASSWORD"]:
+        sys.exit('psql: error: FATAL:  password authentication failed for user "trustedoss"')
     env.pop("PGPASSWORD", None)
     if os.environ.get("FAKE_SERVER_PGPASSWORD"):
         env["PGPASSWORD"] = os.environ["FAKE_SERVER_PGPASSWORD"]
@@ -446,7 +448,11 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     result = target.run("restore.sh", "--confirm", str(backup))
     assert result.returncode == 0, result.stdout + result.stderr
 
-    replays = [c["argv"] for c in target.calls() if "psql" in c["argv"]]
+    psql_calls = [c["argv"] for c in target.calls() if "psql" in c["argv"]]
+    worker_psql = ["run", "--rm", "--no-deps", "-T", "-e", "PGPASSWORD", "worker-security-check"]
+    connection = ["-h", "postgres", "-U", "trustedoss", "-d", "trustedoss"]
+    assert psql_calls[0] == [*worker_psql, "psql", *connection, "-tAc", "select 1"], psql_calls
+    replays = psql_calls[1:]
     assert replays == [
         [
             "run",
@@ -470,6 +476,24 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     ], replays
     assert PASSWORD not in json.dumps(target.calls())
     assert PASSWORD not in result.stdout + result.stderr
+
+
+def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """The owner password was changed in postgres with ALTER ROLE and not in
+    .env: the restore has to find out while the application still runs."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "stale-password")
+    env_file = target.root / ".env"
+    env_file.write_text(env_file.read_text().replace(PASSWORD, "an-old-password"))
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0, "a restore with a stale password went ahead"
+    touched = [c["argv"] for c in target.calls() if "select 1" not in c["argv"]]
+    assert touched == [], "the restore stopped or touched the stack first"
+    assert "POSTGRES_PASSWORD from .env" in result.stderr, result.stdout + result.stderr
+    assert "password authentication failed" in result.stderr, result.stdout + result.stderr
 
 
 def test_restore_refuses_to_start_without_the_owner_password(
