@@ -35,6 +35,14 @@ vi.mock("@/features/admin/audit/api/adminAuditApi", async () => {
   };
 });
 
+let mockFeatures: Record<string, boolean> = {};
+vi.mock("@/features/about/api/useDeploymentFeatures", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("@/features/about/api/useDeploymentFeatures")
+  >()),
+  useDeploymentFeatures: () => mockFeatures,
+}));
+
 vi.mock("@/features/admin/api/adminUsersApi", async () => {
   const actual = await vi.importActual<object>(
     "@/features/admin/api/adminUsersApi",
@@ -151,6 +159,7 @@ describe("AdminAuditPage", () => {
     mockedExport.mockReset();
     mockedListUsers.mockReset();
     mockedGetUser.mockReset();
+    mockFeatures = {};
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -571,7 +580,12 @@ describe("AdminAuditPage", () => {
         select.querySelectorAll("option"),
         (o) => o.getAttribute("value"),
       );
-      expect(values).toEqual(["all", ...AUDIT_ACTIONS]);
+      expect(values).toEqual([
+        "all",
+        ...AUDIT_ACTIONS.filter(
+          (a) => a !== "commit_status.forged" && a !== "service.moved_in",
+        ),
+      ]);
 
       await userEvent.selectOptions(select, "backup.restored");
       await waitFor(() => {
@@ -584,6 +598,48 @@ describe("AdminAuditPage", () => {
         expect(mockedSearch.mock.calls.at(-1)?.[0]).toMatchObject({
           action: null,
         });
+      });
+    });
+
+    async function actionValues(initial = "/admin/audit") {
+      mockedSearch.mockResolvedValue(pageResponse([]));
+      renderPage(initial);
+      if (!screen.queryByTestId("admin-audit-action")) await addFilter("action");
+      return Array.from(
+        screen.getByTestId("admin-audit-action").querySelectorAll("option"),
+        (o) => o.getAttribute("value"),
+      );
+    }
+
+    it("hides the actions of switched-off features", async () => {
+      const values = await actionValues();
+      expect(values).not.toContain("commit_status.forged");
+      expect(values).not.toContain("service.moved_in");
+      expect(values).toContain("backup.restored");
+    });
+
+    it("offers commit_status.forged while the commit status guard is on", async () => {
+      mockFeatures = { commit_status_guard: true };
+      const values = await actionValues();
+      expect(values).toContain("commit_status.forged");
+      expect(values).not.toContain("service.moved_in");
+    });
+
+    it("offers service.moved_in while services are on", async () => {
+      mockFeatures = { services: true };
+      const values = await actionValues();
+      expect(values).toContain("service.moved_in");
+      expect(values).not.toContain("commit_status.forged");
+    });
+
+    it("keeps a hidden action that the URL names selected and queried", async () => {
+      const values = await actionValues("/admin/audit?action=service.moved_in");
+      expect(values).toContain("service.moved_in");
+      expect(screen.getByTestId("admin-audit-action")).toHaveValue(
+        "service.moved_in",
+      );
+      expect(mockedSearch.mock.calls.at(-1)?.[0]).toMatchObject({
+        action: "service.moved_in",
       });
     });
 

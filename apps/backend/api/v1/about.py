@@ -28,6 +28,8 @@ from fastapi.responses import PlainTextResponse
 from core.config import (
     change_requests_enabled,
     check_policies_write_enabled,
+    commit_status_forgery_check_enabled,
+    commit_status_pending_enabled,
     dependency_scope_excluded_enabled,
     deployment_records_enabled,
     external_package_lookup_enabled,
@@ -117,6 +119,11 @@ async def get_about(
             # The service page shows reported deployments only while the
             # deployment routes answer (they also need `services`).
             "deployment_records": services_enabled() and deployment_records_enabled(),
+            # The audit action filter offers `commit_status.forged` only while
+            # the guard beat can write it: either 4-14 switch on.
+            "commit_status_guard": (
+                commit_status_pending_enabled() or commit_status_forgery_check_enabled()
+            ),
             # The 0.32.0 switch (unit 4-24): `gate` leaves out what an
             # exception released. Left out entirely while off, so the answer
             # is what it was.
