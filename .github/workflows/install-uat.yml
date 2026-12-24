@@ -336,6 +336,16 @@ jobs:
           cat /tmp/uat_scan_poll.json
           exit 1
 
+      # The organization install.sh made holds a loosening policy change for a
+      # second person, and the two switches it needs are on by default.
+      - name: Smoke - a loosening policy change needs a second person
+        env:
+          ADMIN_EMAIL: admin@uat.example.com
+          ADMIN_PASSWORD: UatAdminPassword123!
+          POSTGRES_USER: trustedoss
+          POSTGRES_DB: trustedoss
+        run: scripts/ci/policy-approval-smoke.sh fresh http://localhost:8000
+
       - name: Backup round-trip — backup.sh
         run: |
           set -euo pipefail

@@ -93,6 +93,10 @@ jobs:
       # view with data. Set here as well as by its default so a release
       # whose default differs still builds the same demo.
       SECURITY_FINDING_STATES_ENABLED: "true"
+      # The demo has no stored answers for these two APIs (demo_capture/plan.py
+      # lists their routes as not captured), so its screens stay hidden.
+      CHECK_POLICIES_WRITE_ENABLED: "false"
+      CHANGE_REQUESTS_ENABLED: "false"
     steps:
       # The calling run's own commit. No input chooses what is checked out:
       # a release is built from a run on its tag (demo-bundle.yml).

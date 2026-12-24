@@ -63,8 +63,9 @@ organization and compared the revision; the applier compares it again and
 refuses a malformed payload (409 ``apply_unavailable``) rather than guess.
 
 Every write goes through the ORM so the audit listener records it, with the
-row's group bound first (``bind_audit_team``). No gate reads these rows yet
-(unit 4-08), so nothing here changes a verdict.
+row's group bound first (``bind_audit_team``). The per-gate checks
+(``services.gate_checks``) read these rows, so an applied write can change a
+verdict.
 """
 
 from __future__ import annotations
@@ -829,7 +830,9 @@ def _refuse_unless_requests_enabled() -> None:
     if not change_requests_enabled():
         raise CheckPolicyRequestsDisabled(
             "this change needs a second person's approval, and change requests are "
-            "switched off (CHANGE_REQUESTS_ENABLED)"
+            "switched off on this deployment. Nothing changed. Ask the operator to set "
+            "CHANGE_REQUESTS_ENABLED=true (Helm env.changeRequests) and restart the "
+            "portal, then make the change again"
         )
 
 

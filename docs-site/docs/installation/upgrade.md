@@ -155,6 +155,46 @@ For major-version hops, follow the release-notes "Migration steps" section befor
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
 
+## Upgrading to 0.32.0: a loosening policy change needs approval in new organizations {#policy-change-approval}
+
+An organization created on 0.32.0 or later starts with
+`policy_change_approval` at `loosening_only`: a policy change that weakens
+enforcement becomes a [change request](../user-guide/approvals.md#change-requests)
+that a second person approves. Migration `0143` changes the default only.
+
+**Your existing organizations do not change.** Each keeps the value it has,
+`off` unless you changed it, and a loosening there still applies at once. What
+does change on an upgraded portal:
+
+- `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` are on by
+  default. **Policies** gains the **Gate policy by check** table and
+  **Approvals** gains the **Change requests** tab. No gate result changes until
+  somebody writes a policy. A `.env` that sets either to `false`, or to an
+  empty value, keeps it off, and `helm upgrade --reuse-values` keeps the
+  previous chart's `false`.
+- A person who signs up after the upgrade gets an organization of their own,
+  which is new and therefore `loosening_only`. They are its only
+  administrator, so a super admin decides their requests.
+
+To turn approval on for an existing organization, a super admin looks up its
+id with `GET /v1/admin/organizations` and changes
+[the setting](../reference/check-policies-api.md#settings):
+
+```http
+PUT /v1/check-policies/organizations/{organization_id}/settings
+Content-Type: application/json
+
+{"policy_change_approval": "loosening_only"}
+```
+
+To go back, send `"off"`. Lowering the setting is itself a loosening, so the
+answer is 202 and another super admin approves it. Setting
+`CHANGE_REQUESTS_ENABLED=false` does not go back: the changes that need
+approval are then refused (409 `change_requests_disabled`).
+
+A new installation has one super admin, who cannot approve their own request.
+See [a deployment with one administrator](../reference/change-requests-api.md#one-administrator).
+
 ## Upgrading to 0.31.0: the scan findings' verdict columns go {#sca-verdict-contract}
 
 0.31.0 removes the verdict, assignee, ticket and first detection columns of

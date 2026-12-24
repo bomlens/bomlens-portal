@@ -191,8 +191,8 @@ shown — the underlying read returns `403`, and the UI degrades gracefully.
 
 ## Gate policy by check {#gate-policy-by-check}
 
-Where the [check policies API](check-policies-api.md) is on
-(`CHECK_POLICIES_WRITE_ENABLED=true`), `/policies` has a **Gate policy by check**
+Where the [check policies API](check-policies-api.md) is on (the default;
+`CHECK_POLICIES_WRITE_ENABLED=false` turns it off), `/policies` has a **Gate policy by check**
 table for a group or for the organization. Each security check shows its
 enforcement, blocking severity and behavior on a missing run, and under each
 value where it comes from: this group, a parent group, the organization, or the

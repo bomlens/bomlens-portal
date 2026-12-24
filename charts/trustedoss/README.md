@@ -184,8 +184,8 @@ connections before alembic runs.
 | `env.appEnv` | `prod` | `APP_ENV`. |
 | `env.logLevel` | `INFO` | `LOG_LEVEL`. |
 | `env.corsAllowedOrigins` | `""` | `CORS_ALLOWED_ORIGINS` — **must** enumerate origins in prod (no wildcard). |
-| `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`: policy change requests, a policy change that waits for a second person's approval. While `false` the change request API answers 404 and the approvals queue is unchanged. |
-| `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`: the per-gate check policy API. While `false` every `/v1/check-policies` route answers 404. |
+| `env.changeRequests` | `true` | `CHANGE_REQUESTS_ENABLED`: policy change requests, a policy change that waits for a second person's approval. On by default since 0.32.0; while `false` the change request API answers 404, and a change an organization holds for approval is refused. |
+| `env.checkPoliciesWrite` | `true` | `CHECK_POLICIES_WRITE_ENABLED`: the per-gate check policy API. On by default since 0.32.0; while `false` every `/v1/check-policies` route answers 404. |
 | `env.commitPinnedScans` | `false` | `COMMIT_PINNED_SCANS_ENABLED`: commit-pinned source scans. A scan request may name `commit_sha` and the worker checks out exactly that commit. While `false` a request with `commit_sha` is refused with 422. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits. A commit further back fails the scan. |
 | `env.gateChecks` | `false` | `GATE_CHECKS_ENABLED`: per-gate checks on `GET gate-result` (`checks`, `overall`, `excepted_count`, `commit_sha`). While `false` the answer is exactly what it was. |

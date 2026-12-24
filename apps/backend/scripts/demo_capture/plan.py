@@ -696,8 +696,8 @@ EXCLUDED: Mapping[str, str] = {
         "Upload keys belong to the CI set-up view, which the read-only demo does not offer."
     ),
     "/v1/check-policies/organizations/{organization_id}": (
-        "Read by the services form for policy_change_approval; the demo runs "
-        "with approval off, and an unanswered read means off."
+        "Read by the services form for policy_change_approval; the capture runs "
+        "with the policy API off, and an unanswered read means off."
     ),
     "/v1/check-policies/groups/{group_id}": (
         "Read only while features.check_policies is on; the demo runs with it off."

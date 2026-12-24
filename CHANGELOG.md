@@ -7,6 +7,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- A new organization holds a policy change that weakens enforcement until a
+  second person approves it: `policy_change_approval` starts at
+  `loosening_only` (migration 0143). Existing organizations keep their value,
+  `off` unless somebody changed it, and changes there apply at once as before.
+  A new installation has one super admin, who cannot approve their own request;
+  add a second administrator before loosening a policy. The upgrade guide says
+  how to turn approval on or off for an organization.
+- `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` are on by default
+  (Helm `env.changeRequests` and `env.checkPoliciesWrite`), which adds the
+  **Gate policy by check** table and the **Change requests** tab. No gate
+  verdict changes until somebody writes a policy. A `.env` that sets either to
+  `false` or to an empty value keeps it off, and `helm upgrade --reuse-values`
+  keeps the previous chart's `false`. With change requests off, a change that
+  needs approval is refused, and the answer now names the setting to turn on.
+
 ### Added
 
 - Pending statuses and forgery alerts for commit status mode, both off by

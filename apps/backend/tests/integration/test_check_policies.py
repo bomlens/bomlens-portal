@@ -151,7 +151,7 @@ def _loosened_groups(body: dict[str, Any], field: str | None = None) -> set[str 
 async def test_switched_off_every_route_answers_as_an_unknown_path(
     client: AsyncClient, app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("CHECK_POLICIES_WRITE_ENABLED", raising=False)
+    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "false")
     monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
     world = await _world(client)
     unknown = await client.get("/v1/check-policies-nope", headers=_bearer(world.child_admin))
@@ -180,7 +180,7 @@ async def test_switched_off_every_route_answers_as_an_unknown_path(
     paths = app.openapi()["paths"]
     assert not [p for p in paths if p.startswith("/v1/check-policies")]
 
-    monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", "true")
+    monkeypatch.delenv("CHECK_POLICIES_WRITE_ENABLED", raising=False)
     paths = app.openapi()["paths"]
     assert "/v1/check-policies/groups/{group_id}/gates/{check_type}" in paths
     response = await client.get(
@@ -800,7 +800,7 @@ async def test_the_live_check_equals_the_approval_vocabulary(client: AsyncClient
         ).all()
     assert tuple(re.findall(r"'([^']*)'", definition)) == POLICY_CHANGE_APPROVAL_VALUES
     assert {name: str(default) for name, default in defaults} == {
-        "policy_change_approval": "'off'::character varying",
+        "policy_change_approval": "'loosening_only'::character varying",
         "gate_policy_floor": "false",
     }
 

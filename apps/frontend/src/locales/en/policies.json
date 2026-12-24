@@ -218,7 +218,7 @@
     "view_requests": "View change requests",
     "refusal": {
       "already_open": "A change request on this policy is already waiting. Decide or withdraw it first.",
-      "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment.",
+      "change_requests_disabled": "This change needs a second person's approval, and change requests are switched off on this deployment. Nothing changed. Ask the operator to turn on CHANGE_REQUESTS_ENABLED, then try again.",
       "busy": "Another policy change is being saved. Try again in a moment.",
       "not_group_admin": "You do not administer every group this change reaches.",
       "not_super_admin": "Only a super admin changes the organization policy.",

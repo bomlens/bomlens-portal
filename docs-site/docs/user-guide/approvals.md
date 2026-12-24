@@ -195,10 +195,11 @@ these status changes; the panel heading counts the rows it lists.
 
 ## Change requests {#change-requests}
 
-Where change requests are on (`CHANGE_REQUESTS_ENABLED=true`), the page has a
+Where change requests are on (the default since 0.32.0), the page has a
 second tab, **Change requests**, with the number of pending ones. A request is a
 policy change that would weaken enforcement while the organization asks for a
-second person. Nothing has changed until it is approved.
+second person, as an organization created on 0.32.0 or later does. Nothing has
+changed until it is approved.
 
 Each row shows the kind of change, its target, who asked, when, when it expires
 and whether the policy moved since the request (**Policy since request**). Open

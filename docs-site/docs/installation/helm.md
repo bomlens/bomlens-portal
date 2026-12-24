@@ -480,8 +480,8 @@ The values you most often set:
 | `image.tag` | `0.30.1` | Image tag for backend / worker / frontend (never `:latest`). |
 | `ingress.host` | `""` | **Required.** Public hostname. |
 | `env.corsAllowedOrigins` | `""` | **Required in prod.** Allowed browser origins (no wildcard). |
-| `env.changeRequests` | `false` | `CHANGE_REQUESTS_ENABLED`, policy change requests. While `false` the [change requests API](../reference/change-requests-api.md) answers 404 and the approvals queue is unchanged. |
-| `env.checkPoliciesWrite` | `false` | `CHECK_POLICIES_WRITE_ENABLED`, the per-gate policy API. While `false` the [check policies API](../reference/check-policies-api.md) answers 404. |
+| `env.changeRequests` | `true` | `CHANGE_REQUESTS_ENABLED`, policy change requests. On by default since 0.32.0. While `false` the [change requests API](../reference/change-requests-api.md) answers 404, and a change an organization holds for approval is refused. |
+| `env.checkPoliciesWrite` | `true` | `CHECK_POLICIES_WRITE_ENABLED`, the per-gate policy API. On by default since 0.32.0. While `false` the [check policies API](../reference/check-policies-api.md) answers 404. |
 | `env.commitPinnedScans` | `false` | `COMMIT_PINNED_SCANS_ENABLED`, [commit-pinned scans](../reference/commit-pinned-scans.md). While `false` a scan request that names `commit_sha` is refused with 422. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`: how far back on its ref a pinned commit is looked for, in commits ([commit-pinned scans](../reference/commit-pinned-scans.md#request)). |
 | `env.gateChecks` | `false` | `GATE_CHECKS_ENABLED`, [per-gate checks](../reference/gate-result-checks.md) on `GET gate-result`. While `false` the answer is exactly what it was. |

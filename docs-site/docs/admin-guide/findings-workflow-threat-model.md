@@ -336,8 +336,8 @@ a passing one. What it can change is where people look first.
 
 Declaring a service `internal` or `non_production` can lower the tier its
 findings have on that service's page and in `service_priorities`. While the
-organization's `policy_change_approval` is `off`, the default in this
-release, one Team Admin can do this alone. The stored tier of a finding and
+organization's `policy_change_approval` is `off`, as in an organization
+created before 0.32.0 that never changed it, one Team Admin can do this alone. The stored tier of a finding and
 the order of the findings list do not change.
 
 Defenses: only the owner group's Team Admin, the history marks the change as
@@ -459,7 +459,8 @@ cannot enforce: the status is not required on the host; on GitLab the verdict jo
 is removed and no pending webhook exists, or GitLab has
 [disabled it](./commit-status-guard.md#webhook-disabled); the job passes by design in commit
 status mode; an administrator bypasses the rule. A policy can also be weakened
-without a second person while `policy_change_approval` is `off`, the default.
+without a second person while `policy_change_approval` is `off`, the value of an
+organization created before 0.32.0 that never changed it.
 A change to a result that sends no signal is corrected by the safety net later,
 so a status can lag behind an expired exception for a while.
 

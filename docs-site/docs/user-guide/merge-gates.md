@@ -62,8 +62,9 @@ When the organization asks for approval (`policy_change_approval` is
 `loosening_only` or `all`), a change that would let more through does not take
 effect. It becomes a change request that another admin approves under
 **Approvals > Change requests**; see
-[Change requests](approvals.md#change-requests). The default in this release is
-`off`, where changes apply at once.
+[Change requests](approvals.md#change-requests). An organization created on
+0.32.0 or later starts at `loosening_only`. An older one keeps its value,
+usually `off`, where changes apply at once.
 
 ## Gate verdicts {#verdicts}
 

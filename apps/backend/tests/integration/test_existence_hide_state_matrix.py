@@ -3441,8 +3441,10 @@ async def test_service_link_answers_visibility_then_grade_then_state(
     for group, grade in memberships:
         await make_membership(db_session, user=user, team=group, role=grade)
     actor = await principal_loaded_from_db(db_session, user=user)
-    root = CurrentUser(
-        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    # A stored user: under the default approval setting the write path reads
+    # the caller again from the database.
+    root = await principal_loaded_from_db(
+        db_session, user=await make_user(db_session, is_superuser=True)
     )
     view = await catalog.create_service(
         db_session,
@@ -3529,8 +3531,10 @@ async def test_service_unlink_answers_visibility_then_grade_then_link(
     for group, grade in memberships:
         await make_membership(db_session, user=user, team=group, role=grade)
     actor = await principal_loaded_from_db(db_session, user=user)
-    root = CurrentUser(
-        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    # A stored user: under the default approval setting the write path reads
+    # the caller again from the database.
+    root = await principal_loaded_from_db(
+        db_session, user=await make_user(db_session, is_superuser=True)
     )
     view = await catalog.create_service(
         db_session,
@@ -3606,7 +3610,9 @@ async def test_service_tiers_name_only_services_the_reader_can_see(
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
     monkeypatch.setenv("SERVICES_ENABLED", "true")
-    org = await make_organization(db_session)
+    # Reading is the subject: under the default this link, which lowers the
+    # project's tier, would wait for approval and there would be no link.
+    org = await make_organization(db_session, policy_change_approval="off")
     owner = await make_team(db_session, organization=org)
     child = await make_team(db_session, organization=org, parent=owner)
     sibling = await make_team(db_session, organization=org)
@@ -3615,8 +3621,10 @@ async def test_service_tiers_name_only_services_the_reader_can_see(
     # Below the owner group by path, in another organization.
     foreign = await make_team(db_session, organization=other_org, parent=owner)
     project = await make_project(db_session, team=child)
-    root = CurrentUser(
-        id=uuid.uuid4(), email="r@example.com", role="super_admin", is_superuser=True
+    # A stored user: under the default approval setting the write path reads
+    # the caller again from the database.
+    root = await principal_loaded_from_db(
+        db_session, user=await make_user(db_session, is_superuser=True)
     )
     view = await catalog.create_service(
         db_session,
@@ -3785,14 +3793,14 @@ _SA_STATES = ("already_open", "requests_off", "mixed")
 async def _service_attribute_world(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Any, Any, uuid.UUID]:
-    """A policy world under ``loosening_only`` with a service owned by
+    """A policy world under the default (``loosening_only``) with a service owned by
     ``child`` (internet, production) and a root administrator who is a
     viewer of ``child``."""
     from services import service_catalog as catalog
-    from tests._check_policies import principal, seed_policy_world, set_mode
+    from tests._check_policies import assert_default_mode, principal, seed_policy_world
 
     monkeypatch.setenv("SERVICES_ENABLED", "true")
-    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     world = await seed_policy_world(db_session)
     mixed = await make_user(db_session)
     await make_membership(db_session, user=mixed, team=world.root, role="group_admin")
@@ -3807,7 +3815,7 @@ async def _service_attribute_world(
         environment="production",
         data_classification="unknown",
     )
-    await set_mode(db_session, world.org.id, "loosening_only")
+    await assert_default_mode(db_session, world.org.id)
     return world, mixed, view.service.id
 
 
@@ -3925,11 +3933,16 @@ async def _check_policy_in_state(
 ) -> Any:
     """A world whose next group write (by ``_CP_WRITE``) meets ``state``."""
     from services import check_policy_service as cps
-    from tests._check_policies import principal, put_row, seed_policy_world, set_mode
+    from tests._check_policies import (
+        assert_default_mode,
+        principal,
+        put_row,
+        seed_policy_world,
+    )
 
     world = await seed_policy_world(db_session)
-    await set_mode(db_session, world.org.id, "loosening_only")
-    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    await assert_default_mode(db_session, world.org.id)
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     if state in ("already_open", "requests_off"):
         await put_row(db_session, world.org.id, world.child.id, "sast", enforcement_mode="block")
         # warn, not block: a block floor would hide the group's loosening.
@@ -4030,7 +4043,7 @@ async def test_check_policy_settings_write_answers_permission_before_state(
 
     world = await seed_policy_world(db_session)
     await set_mode(db_session, world.org.id, "all")
-    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     if state == "already_open":
         await cps.write_settings(
             db_session,
@@ -4068,15 +4081,15 @@ _EPW_STATES = ("already_open", "requests_off")
 async def _existing_writes_world(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> SimpleNamespace:
-    """The 4-05a world under ``loosening_only``, ``sast`` floored to block,
+    """The 4-05a world under the default (``loosening_only``), ``sast`` floored to block,
     a root administrator who is a viewer of ``child``, a strict root gate
     policy row and an API key that may be a baseline key of ``p_grand``."""
     from models import GatePolicy
     from services.api_key_service import issue_api_key
-    from tests._check_policies import put_row, seed_policy_world, set_mode
+    from tests._check_policies import assert_default_mode, put_row, seed_policy_world
 
     world = await seed_policy_world(db_session)
-    await set_mode(db_session, world.org.id, "loosening_only")
+    await assert_default_mode(db_session, world.org.id)
     await put_row(db_session, world.org.id, None, "sast", enforcement_mode="block")
     mixed = await make_user(db_session)
     await make_membership(db_session, user=mixed, team=world.root, role="group_admin")
@@ -4114,7 +4127,7 @@ async def _existing_writes_world(
         )
     }
     people["root_admin_child_viewer"] = mixed
-    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     return SimpleNamespace(world=world, people=people, key_id=key.id)
 
 

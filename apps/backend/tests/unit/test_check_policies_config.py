@@ -2,8 +2,8 @@
 # Copyright 2026 BomLens Portal contributors
 """``CHECK_POLICIES_WRITE_ENABLED`` and the vocabularies of unit 4-05a.
 
-The switch is off by default in the code, in compose, in the Helm chart, in
-the template and in both references, and read on every call (rule #11). The
+The switch is on by default in the code, in both compose files, in the Helm
+chart, in the template and in both references, and read on every call (rule #11). The
 schema literals equal the model vocabularies and the strictness order.
 """
 
@@ -34,7 +34,7 @@ REPO = Path(__file__).resolve().parents[4]
 @pytest.mark.parametrize(
     ("raw", "on"),
     [
-        (None, False),
+        (None, True),
         ("", False),
         ("false", False),
         ("ture", False),
@@ -44,7 +44,7 @@ REPO = Path(__file__).resolve().parents[4]
         (" on ", True),
     ],
 )
-def test_only_an_explicit_yes_turns_it_on(
+def test_unset_is_on_and_anything_but_a_yes_is_off(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, on: bool
 ) -> None:
     if raw is None:
@@ -61,37 +61,39 @@ def test_it_is_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not check_policies_write_enabled()
 
 
-def test_compose_passes_it_off_by_default() -> None:
-    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.dev.yml"])
+def test_compose_passes_it_on_and_an_empty_value_through(name: str) -> None:
+    # `-`, not `:-`: an empty value in .env reaches the backend and reads as off.
+    compose = yaml.safe_load((REPO / name).read_text())
     assert compose["x-backend-env"]["CHECK_POLICIES_WRITE_ENABLED"] == (
-        "${CHECK_POLICIES_WRITE_ENABLED:-false}"
+        "${CHECK_POLICIES_WRITE_ENABLED-true}"
     )
 
 
-def test_the_helm_chart_passes_it_off_by_default() -> None:
+def test_the_helm_chart_passes_it_on_by_default() -> None:
     chart = REPO / "charts" / "trustedoss"
     values = yaml.safe_load((chart / "values.yaml").read_text())
-    assert values["env"]["checkPoliciesWrite"] is False
+    assert values["env"]["checkPoliciesWrite"] is True
     configmap = (chart / "templates" / "configmap-env.yaml").read_text()
     assert "CHECK_POLICIES_WRITE_ENABLED: {{ .Values.env.checkPoliciesWrite | quote }}" in configmap
 
 
-def test_the_template_and_both_references_document_it_off() -> None:
+def test_the_template_and_both_references_document_it_on() -> None:
     template = (REPO / ".env.example").read_text()
-    assert re.search(r"^# CHECK_POLICIES_WRITE_ENABLED=false$", template, re.M)
+    assert re.search(r"^# CHECK_POLICIES_WRITE_ENABLED=true$", template, re.M)
     ko = REPO / "docs-site" / "i18n" / "ko" / "docusaurus-plugin-content-docs" / "current"
     for reference in (
         REPO / "docs-site" / "docs" / "reference" / "env-variables.md",
         ko / "reference" / "env-variables.md",
     ):
         assert re.search(
-            r"^\| `CHECK_POLICIES_WRITE_ENABLED` \| `false` \|", reference.read_text(), re.M
+            r"^\| `CHECK_POLICIES_WRITE_ENABLED` \| `true` \|", reference.read_text(), re.M
         ), reference
     for page in (
         REPO / "docs-site" / "docs" / "reference" / "check-policies-api.md",
         ko / "reference" / "check-policies-api.md",
     ):
-        assert "CHECK_POLICIES_WRITE_ENABLED=true" in page.read_text(), page
+        assert "CHECK_POLICIES_WRITE_ENABLED=false" in page.read_text(), page
 
 
 def _literal(annotation: object) -> tuple[object, ...]:
@@ -116,6 +118,14 @@ def test_the_approval_order_is_the_vocabulary_loosest_first() -> None:
     order = STRICTNESS["policy_change_approval"]
     assert isinstance(order, RankedOrder)
     assert order.loosest_first == POLICY_CHANGE_APPROVAL_VALUES
+
+
+def test_a_new_organization_asks_for_approval_from_the_model_and_the_database() -> None:
+    from models import Organization
+
+    column = Organization.__table__.c.policy_change_approval
+    assert column.default.arg == "loosening_only"
+    assert str(column.server_default.arg) == "loosening_only"
 
 
 def test_the_migration_check_is_frozen_to_the_model_vocabulary() -> None:

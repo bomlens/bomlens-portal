@@ -155,6 +155,43 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 0.32.0으로 올릴 때: 새 조직에서는 정책 완화에 승인이 필요 {#policy-change-approval}
+
+0.32.0부터 새로 만드는 조직은 `policy_change_approval`이 `loosening_only`입니다. 적용을
+약하게 만드는 정책 변경은 두 번째 사람이 승인하는
+[변경 요청](../user-guide/approvals.md#change-requests)이 됩니다. 마이그레이션 `0143`은
+기본값만 바꿉니다.
+
+**기존 조직은 바뀌지 않습니다.** 조직마다 지금 값을 유지하며, 바꾼 적이 없으면
+`off`입니다. 이때 완화는 전처럼 바로 적용됩니다. 업그레이드한 포털에서 달라지는 점은
+다음과 같습니다.
+
+- `CHANGE_REQUESTS_ENABLED`와 `CHECK_POLICIES_WRITE_ENABLED`가 기본으로 켜집니다.
+  **정책** 화면에 **검사별 게이트 정책** 표가, **승인** 화면에 **변경 요청** 탭이
+  생깁니다. 정책을 새로 쓰기 전에는 게이트 결과가 바뀌지 않습니다. `.env`에 `false`나
+  빈 값을 적어 두었으면 꺼진 상태를 유지합니다. `helm upgrade --reuse-values`도 이전
+  차트의 `false`를 유지합니다.
+- 업그레이드 뒤에 가입한 사람은 자기 조직을 새로 받으므로 그 조직은
+  `loosening_only`입니다. 관리자가 본인뿐이라 요청은 super admin이 결정합니다.
+
+기존 조직에서 승인을 켜려면 super admin이 `GET /v1/admin/organizations`로 조직 id를
+확인하고 [설정](../reference/check-policies-api.md#settings)을 바꿉니다.
+
+```http
+PUT /v1/check-policies/organizations/{organization_id}/settings
+Content-Type: application/json
+
+{"policy_change_approval": "loosening_only"}
+```
+
+되돌리려면 `"off"`를 보냅니다. 이 설정을 낮추는 것도 완화이므로 202로 응답하고 다른
+super admin이 승인해야 합니다. `CHANGE_REQUESTS_ENABLED=false`로는 되돌아가지 않습니다.
+승인이 필요한 변경이 거절될 뿐입니다(409 `change_requests_disabled`).
+
+새로 설치한 포털에는 super admin이 한 명이고, 자기 요청은 승인할 수 없습니다.
+[관리자가 한 명인 배포](../reference/change-requests-api.md#one-administrator)를
+참고하십시오.
+
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
 0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션

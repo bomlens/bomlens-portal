@@ -8,8 +8,8 @@ sidebar_label: Check policies API
 # Check policies API
 
 :::note Switched by a setting
-The check policies API is off by default. `CHECK_POLICIES_WRITE_ENABLED=true`
-(`env.checkPoliciesWrite=true` for Helm) turns it on. While the setting is off,
+The check policies API is on by default since 0.32.0. `CHECK_POLICIES_WRITE_ENABLED=false`
+(`env.checkPoliciesWrite=false` for Helm) turns it off. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
 OpenAPI document (`/openapi.json`) leaves the paths out. These policies are
 read by the [per-gate checks](gate-result-checks.md) and the
@@ -214,13 +214,17 @@ The organization setting `policy_change_approval` decides what happens:
 
 | Value | A write that loosens | Any other write |
 |---|---|---|
-| `off` (default during 0.31.x) | applied | applied |
-| `loosening_only` | change request | applied |
+| `off` | applied | applied |
+| `loosening_only` (default of an organization created on 0.32.0 or later) | change request | applied |
 | `all` | change request | change request |
 
-Change requests need `CHANGE_REQUESTS_ENABLED=true`. While that setting is off,
-a write that needs a request answers 409 `change_requests_disabled` and
-changes nothing.
+An organization created before 0.32.0 keeps the value it had, `off` unless
+somebody changed it ([upgrade notes](../installation/upgrade.md#policy-change-approval)).
+
+Change requests need `CHANGE_REQUESTS_ENABLED`, which is on by default. While
+it is off, a write that needs a request answers 409 `change_requests_disabled`
+and changes nothing. Lowering `policy_change_approval` needs a request too, so
+the way out is to turn the setting on again and restart the portal.
 
 Every applied change, direct or approved, raises the organization's
 `policy_revision` by one. A request records the revision it was worked out

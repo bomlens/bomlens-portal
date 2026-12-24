@@ -52,13 +52,19 @@ async def make_organization(
     name: str | None = None,
     slug: str | None = None,
     is_personal: bool = False,
+    policy_change_approval: str | None = None,
 ) -> Organization:
+    """``policy_change_approval`` None leaves the product's default, under which
+    a loosening policy write opens a change request (202). A test of the direct
+    write passes ``"off"``."""
     suffix = unique_suffix()
     org = Organization(
         name=name or f"Org {suffix}",
         slug=slug or f"org-{suffix}",
         is_personal=is_personal,
     )
+    if policy_change_approval is not None:
+        org.policy_change_approval = policy_change_approval
     session.add(org)
     await session.commit()
     await session.refresh(org)

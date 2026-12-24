@@ -8,8 +8,8 @@ sidebar_label: 변경 요청 API
 # 변경 요청 API
 
 :::note 설정으로 켭니다
-변경 요청은 기본적으로 꺼져 있습니다. `CHANGE_REQUESTS_ENABLED=true`(Helm은
-`env.changeRequests=true`)로 켭니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
+변경 요청은 0.32.0부터 기본으로 켜져 있습니다. `CHANGE_REQUESTS_ENABLED=false`(Helm은
+`env.changeRequests=false`)로 끕니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
 똑같이 404로 응답하고, 승인 대기열(`GET /v1/transition-approvals`)에는
 `change_requests` 필드가 없습니다. OpenAPI 문서(`/openapi.json`)에도 이 경로와
 필드가 나오지 않습니다.
@@ -61,9 +61,20 @@ super admin이 볼 수 있습니다. 요청 그룹의 그룹 관리자와 super 
 그룹으로 옮겨지는 경우도 같습니다. 대상이 조직 전체로 옮겨진 요청에 대해 그룹 관리자는
 볼 수 없는 그룹의 요청과 같이 404를 받습니다.
 
-요청자는 super admin이라도 자기 요청을 결정할 수 없습니다. 그래서 관리자가 super
-admin 한 명뿐인 배포에서는 혼자서 정책을 완화할 수 없습니다. 그룹에 관리자를 한 명
-더 두거나 super admin을 한 명 더 두고, 그 사람이 결정하게 하십시오.
+### 관리자가 한 명인 배포 {#one-administrator}
+
+요청자는 super admin이라도 자기 요청을 결정할 수 없습니다(403 `self_decision`). 새로
+설치한 포털에는 super admin이 한 명이고 완화에 승인이 필요하므로, 혼자서는 정책을 완화할
+수 없습니다. 두 번째 사람이 결정하게 하십시오.
+
+- 그룹 정책이면 그룹에 팀 관리자를 한 명 더 두거나 super admin을 한 명 더 둡니다.
+- 조직 정책이나 조직의 승인 설정이면 super admin을 한 명 더 둡니다. **/admin/users**에서
+  승격하거나, 다른 사람의 `ADMIN_EMAIL`로
+  [`create_super_admin`](../installation/docker-compose.md)을 다시 실행합니다.
+
+요청은 14일 동안 기다리므로 요청을 연 뒤에 두 번째 사람을 추가해도 됩니다. 요청자가
+철회할 수도 있습니다. 승인을 끄는 것(`policy_change_approval`을 `off`로 변경)도 완화이므로
+마찬가지로 두 번째 super admin이 필요합니다.
 
 ## 결정하기 {#decide}
 

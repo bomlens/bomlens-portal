@@ -8,8 +8,8 @@ sidebar_label: Change requests API
 # Change requests API
 
 :::note Switched by a setting
-Change requests are off by default. `CHANGE_REQUESTS_ENABLED=true`
-(`env.changeRequests=true` for Helm) turns them on. While the setting is off,
+Change requests are on by default since 0.32.0. `CHANGE_REQUESTS_ENABLED=false`
+(`env.changeRequests=false` for Helm) turns them off. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
 approvals queue (`GET /v1/transition-approvals`) has no `change_requests`
 field. The OpenAPI document (`/openapi.json`) leaves out both the paths and the
@@ -68,10 +68,24 @@ group from then on. This holds for a move to or from organization-wide too: a
 group administrator gets 404 for a request whose target has become
 organization-wide, as for a request in a group they cannot see.
 
-The requester never decides their own request, a super admin included. A
-deployment whose only administrator is one super admin therefore cannot
-loosen a policy alone. Add a second administrator to the group, or a second
-super admin, and let that person decide.
+### A deployment with one administrator {#one-administrator}
+
+The requester never decides their own request, a super admin included (403
+`self_decision`). A new installation has one super admin and asks for approval
+of a loosening, so that person cannot loosen a policy alone. Let a second
+person decide:
+
+- For a group's policy, add a second Team Admin to the group, or a second super
+  admin.
+- For the organization's policy or its approval setting, add a second super
+  admin: promote somebody under **/admin/users**, or run
+  [`create_super_admin`](../installation/docker-compose.md) again with another
+  person's `ADMIN_EMAIL`.
+
+The request waits 14 days, so the second person can be added after it was
+opened. The requester can also withdraw it. Turning approval off
+(`policy_change_approval` `off`) is a loosening too and needs the same second
+super admin.
 
 ## Deciding {#decide}
 

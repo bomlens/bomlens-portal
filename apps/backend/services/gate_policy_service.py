@@ -382,7 +382,7 @@ def _union_approval_statuses(
 # ``policy_revision`` in the same transaction. What else happens depends on
 # ``organizations.policy_change_approval``:
 #
-# * ``off`` (the default during the 0.31.x series): nothing else. The
+# * ``off`` (organizations created before 0.32.0): nothing else. The
 #   response and the audit rows are the ones the path produced before.
 # * ``loosening_only``: the write is judged (``services.gate_policy_judgment``);
 #   one that loosens the build gate of any group it reaches opens a

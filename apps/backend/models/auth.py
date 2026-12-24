@@ -152,10 +152,15 @@ class Organization(Base):
         BigInteger, nullable=False, default=0, server_default="0"
     )
     #: Which per-gate policy writes wait for a second person (migration 0124,
-    #: unit 4-05a): ``off``, ``loosening_only`` or ``all``. ``off`` during the
-    #: 0.31.x patch series. Lowering it is itself a change request.
+    #: unit 4-05a): ``off``, ``loosening_only`` or ``all``. A new organization
+    #: starts at ``loosening_only`` (migration 0143); one created before that
+    #: migration kept its value, ``off`` unless somebody changed it. Lowering
+    #: it is itself a change request.
     policy_change_approval: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="off", server_default="off"
+        String(16),
+        nullable=False,
+        default="loosening_only",
+        server_default="loosening_only",
     )
     #: Whether the organization's ``gate_policies`` row is a floor groups
     #: cannot go below (D4-5, migration 0124). Stored only; turning it off is

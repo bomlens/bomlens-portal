@@ -459,8 +459,8 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `image.tag` | `0.30.1` | backend / worker / frontend 이미지 태그(절대 `:latest` 금지). |
 | `ingress.host` | `""` | **필수.** 공개 호스트명. |
 | `env.corsAllowedOrigins` | `""` | **프로덕션 필수.** 허용 브라우저 오리진(와일드카드 금지). |
-| `env.changeRequests` | `false` | 정책 변경 요청인 `CHANGE_REQUESTS_ENABLED`입니다. `false`인 동안 [변경 요청 API](../reference/change-requests-api.md)는 404로 응답하고 승인 대기열은 바뀌지 않습니다. |
-| `env.checkPoliciesWrite` | `false` | 게이트별 정책 API인 `CHECK_POLICIES_WRITE_ENABLED`입니다. `false`인 동안 [검사 정책 API](../reference/check-policies-api.md)는 404로 응답합니다. |
+| `env.changeRequests` | `true` | 정책 변경 요청인 `CHANGE_REQUESTS_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다. `false`인 동안 [변경 요청 API](../reference/change-requests-api.md)는 404로 응답하고, 조직이 승인을 요구하는 변경은 거절됩니다. |
+| `env.checkPoliciesWrite` | `true` | 게이트별 정책 API인 `CHECK_POLICIES_WRITE_ENABLED`입니다. 0.32.0부터 기본으로 켜져 있습니다. `false`인 동안 [검사 정책 API](../reference/check-policies-api.md)는 404로 응답합니다. |
 | `env.commitPinnedScans` | `false` | [커밋 고정 스캔](../reference/commit-pinned-scans.md)인 `COMMIT_PINNED_SCANS_ENABLED`입니다. `false`인 동안 `commit_sha`를 담은 스캔 요청은 422로 거절됩니다. |
 | `env.commitPinnedScanMaxAncestryCommits` | `10000` | `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`입니다. 고정한 커밋을 ref의 몇 커밋 전까지 찾을지 정합니다([커밋 고정 스캔](../reference/commit-pinned-scans.md#request)). |
 | `env.gateChecks` | `false` | `GET gate-result`의 [게이트별 결과](../reference/gate-result-checks.md)인 `GATE_CHECKS_ENABLED`입니다. `false`인 동안 응답은 이전과 똑같습니다. |

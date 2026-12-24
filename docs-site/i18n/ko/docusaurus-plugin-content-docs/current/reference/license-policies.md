@@ -180,8 +180,8 @@ UI가 우아하게 저하됩니다.
 
 ## 검사별 게이트 정책 {#gate-policy-by-check}
 
-[검사 정책 API](check-policies-api.md)가 켜진 배포
-(`CHECK_POLICIES_WRITE_ENABLED=true`)에서는 `/policies`에 그룹 또는 조직의
+[검사 정책 API](check-policies-api.md)가 켜진 배포(기본값이며
+`CHECK_POLICIES_WRITE_ENABLED=false`로 끕니다)에서는 `/policies`에 그룹 또는 조직의
 **검사별 게이트 정책** 표가 있습니다. 보안 검사마다 적용 방식, 차단 심각도, 실행이
 없을 때의 처리가 나오고, 값 아래에는 출처(이 그룹, 상위 그룹, 조직, 기본값)가
 표시됩니다. 조직 하한이 그룹 값보다 우선하면 그렇게 표시됩니다.

@@ -8,8 +8,8 @@ sidebar_label: 검사 정책 API
 # 검사 정책 API
 
 :::note 설정으로 켭니다
-검사 정책 API는 기본적으로 꺼져 있습니다. `CHECK_POLICIES_WRITE_ENABLED=true`
-(Helm은 `env.checkPoliciesWrite=true`)로 켭니다. 설정이 꺼져 있는 동안 아래 모든
+검사 정책 API는 0.32.0부터 기본으로 켜져 있습니다. `CHECK_POLICIES_WRITE_ENABLED=false`
+(Helm은 `env.checkPoliciesWrite=false`)로 끕니다. 설정이 꺼져 있는 동안 아래 모든
 경로는 없는 경로와 똑같이 404로 응답하고, OpenAPI 문서(`/openapi.json`)에서도
 빠집니다. 이 정책은 [게이트별 검사](gate-result-checks.md)와
 [게이트 판정](gate-verdicts-api.md)이 읽습니다. 종료 코드 방식의 CI 잡이 사용하는
@@ -197,12 +197,17 @@ super admin이 씁니다. 조직 행과 설정은 super admin이 씁니다. 그�
 
 | 값 | 완화하는 쓰기 | 그 밖의 쓰기 |
 |---|---|---|
-| `off`(0.31.x 동안 기본값) | 적용 | 적용 |
-| `loosening_only` | 변경 요청 | 적용 |
+| `off` | 적용 | 적용 |
+| `loosening_only`(0.32.0부터 만든 조직의 기본값) | 변경 요청 | 적용 |
 | `all` | 변경 요청 | 변경 요청 |
 
-변경 요청은 `CHANGE_REQUESTS_ENABLED=true`가 필요합니다. 이 설정이 꺼져 있으면 요청이
-필요한 쓰기는 409 `change_requests_disabled`로 응답하고 아무것도 바꾸지 않습니다.
+0.32.0 전에 만든 조직은 원래 값을 유지하며, 바꾼 적이 없으면 `off`입니다
+([업그레이드 안내](../installation/upgrade.md#policy-change-approval)).
+
+변경 요청에는 `CHANGE_REQUESTS_ENABLED`가 필요하며 기본으로 켜져 있습니다. 이 설정이 꺼져
+있으면 요청이 필요한 쓰기는 409 `change_requests_disabled`로 응답하고 아무것도 바꾸지
+않습니다. `policy_change_approval`을 낮추는 것도 요청이 필요하므로, 설정을 다시 켜고 포털을
+다시 시작해야 합니다.
 
 적용된 변경은 바로 적용했든 승인을 거쳤든 조직의 `policy_revision`을 1 올립니다.
 요청은 계산 기준이 된 리비전을 기록하므로, 승인 전에 다른 변경이 바로 적용되면 승인은
