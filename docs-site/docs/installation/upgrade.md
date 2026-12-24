@@ -177,15 +177,9 @@ does change on an upgraded portal:
   administrator, so a super admin decides their requests.
 
 To turn approval on for an existing organization, a super admin looks up its
-id with `GET /v1/admin/organizations` and changes
-[the setting](../reference/check-policies-api.md#settings):
-
-```http
-PUT /v1/check-policies/organizations/{organization_id}/settings
-Content-Type: application/json
-
-{"policy_change_approval": "loosening_only"}
-```
+id with `GET /v1/admin/organizations` and sends
+`{"policy_change_approval": "loosening_only"}` to
+[its settings](../reference/check-policies-api.md#settings).
 
 To go back, send `"off"`. Lowering the setting is itself a loosening, so the
 answer is 202 and another super admin approves it. Setting

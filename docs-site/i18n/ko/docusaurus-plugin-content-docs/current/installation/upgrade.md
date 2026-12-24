@@ -175,14 +175,8 @@ docker-compose up -d
   `loosening_only`입니다. 관리자가 본인뿐이라 요청은 super admin이 결정합니다.
 
 기존 조직에서 승인을 켜려면 super admin이 `GET /v1/admin/organizations`로 조직 id를
-확인하고 [설정](../reference/check-policies-api.md#settings)을 바꿉니다.
-
-```http
-PUT /v1/check-policies/organizations/{organization_id}/settings
-Content-Type: application/json
-
-{"policy_change_approval": "loosening_only"}
-```
+확인하고 [조직 설정](../reference/check-policies-api.md#settings)에
+`{"policy_change_approval": "loosening_only"}`를 보냅니다.
 
 되돌리려면 `"off"`를 보냅니다. 이 설정을 낮추는 것도 완화이므로 202로 응답하고 다른
 super admin이 승인해야 합니다. `CHANGE_REQUESTS_ENABLED=false`로는 되돌아가지 않습니다.
