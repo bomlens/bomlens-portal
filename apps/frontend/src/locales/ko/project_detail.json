@@ -1225,7 +1225,7 @@
     },
     "signature": {
       "title": "서명 및 검증",
-      "subtitle": "cosign으로 이 프로젝트의 서명된 SBOM을 오프라인에서 검증하는 데 필요한 모든 파일을 다운로드합니다.",
+      "subtitle": "이 프로젝트에서 가장 최근에 서명된 SBOM을 cosign으로 검증하는 데 필요한 파일을 내려받습니다. 이 화면에 보이는 스캔보다 이전 스캔의 서명일 수 있습니다.",
       "download_bundle": "서명 번들 다운로드 (.zip)",
       "downloading": "다운로드 중…",
       "individual_label": "개별 산출물",
@@ -1237,7 +1237,9 @@
         "attestation_certificate": "어테스테이션 인증서"
       },
       "not_applicable": "{{artifact}}은(는) keyless(sigstore) 서명에서만 제공됩니다. 키 기반 서명은 공개 키로 검증하세요.",
-      "unsigned": "최근 스캔에 내려받을 서명이 없습니다. SBOM 서명이 꺼져 있거나, 서명을 보관하지 않던 이전 버전에서 실행한 스캔입니다. 서명이 켜져 있다면 스캔을 새로 실행하십시오.",
+      "unsigned": "내려받을 서명이 없습니다. SBOM 서명이 꺼져 있거나, 서명된 스캔의 파일이 보관되지 않았습니다. 서명이 켜져 있다면 소스 스캔을 새로 실행하십시오.",
+      "signed_scan": "스캔 {{id}}의 서명입니다. 스캔 생성 시각: {{time}}",
+      "signed_scan_ref": "{{ref}}에서 실행한 스캔 {{id}}의 서명입니다. 스캔 생성 시각: {{time}}",
       "verify_hint": "번들에는 cosign verify-blob 단계별 안내가 담긴 VERIFY.md가 포함됩니다.",
       "verify_docs_link": "검증 가이드",
       "errors": {
@@ -1252,7 +1254,7 @@
         "policy_filtered": "정책 필터"
       },
       "hint": {
-        "default": "표준 SBOM입니다. cosign 서명이 붙는 유일한 내보내기입니다.",
+        "default": "표준 SBOM입니다. 서명된 파일은 서명 번들에 들어 있습니다.",
         "profiled": "팀의 라이선스 정책을 반영합니다. 프로파일 내보내기에는 서명이 붙지 않습니다."
       }
     }

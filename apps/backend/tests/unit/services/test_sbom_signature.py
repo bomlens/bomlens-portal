@@ -20,12 +20,15 @@ from __future__ import annotations
 
 import uuid
 import zipfile
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 import services.sbom_signature as sig
 
@@ -75,7 +78,12 @@ class _FakeSession:
 
 
 def _scan() -> Any:
-    return SimpleNamespace(id=uuid.uuid4(), status="succeeded")
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        status="succeeded",
+        created_at=datetime(2026, 12, 25, 3, 4, 5, tzinfo=UTC),
+        ref="release/1.x",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -355,14 +363,14 @@ def _seed_bundle_session(
     """Seed a fake session whose execute() queue matches build_signature_bundle.
 
     Call order inside build_signature_bundle:
-      1. _load_latest_succeeded_scan  (scalar)
-      2. get_signature_artifact(SIG):  scan(scalar) + artifact(first)
-      3. get_signature_artifact(SBOM): scan(scalar) + artifact(first)
-      4. get_signature_artifact(CERT): scan(scalar) + artifact(first)
-      5. get_signature_artifact(ATTESTATION): scan(scalar) + artifact(first)
-      6. get_signature_artifact(ATTEST_CERT): scan(scalar) + artifact(first)
+      1. the signed scan (scalar), once
+      2. SIG artifact (first)
+      3. SBOM artifact (first)
+      4. CERT artifact (first)
+      5. ATTESTATION artifact (first)
+      6. ATTEST_CERT artifact (first)
          — ONLY when an attestation was found (the service short-circuits).
-      7. the scan's own public key: scan(scalar) + artifact(first), always absent
+      7. the scan's own public key (first), always absent
          here, so the configured key applies.
 
     Artifact rows are 3-tuples ``(storage_path, sha256, byte_size)``.
@@ -384,22 +392,17 @@ def _seed_bundle_session(
 
     results = [
         _FakeResult(scalar=scan),  # 1. latest scan
-        _FakeResult(scalar=scan),  # 2a SIG scan
-        _FakeResult(first=(str(sigf), "deadbeef", sigf.stat().st_size)),  # 2b SIG artifact
-        _FakeResult(scalar=scan),  # 3a SBOM scan
-        _FakeResult(first=(str(sbom), None, sbom.stat().st_size)),  # 3b SBOM artifact
-        _FakeResult(scalar=scan),  # 4a CERT scan
-        _FakeResult(first=_row(cert, with_cert)),  # 4b CERT artifact
-        _FakeResult(scalar=scan),  # 5a ATTEST scan
-        _FakeResult(first=_row(attest, with_attestation)),  # 5b ATTEST
+        _FakeResult(first=(str(sigf), "deadbeef", sigf.stat().st_size)),  # 2. SIG artifact
+        _FakeResult(first=(str(sbom), None, sbom.stat().st_size)),  # 3. SBOM artifact
+        _FakeResult(first=_row(cert, with_cert)),  # 4. CERT artifact
+        _FakeResult(first=_row(attest, with_attestation)),  # 5. ATTEST
     ]
     # The service only fetches the attestation cert when an attestation exists.
     if with_attestation:
         results += [
-            _FakeResult(scalar=scan),  # 6a ATTEST_CERT scan
-            _FakeResult(first=_row(attest_cert, with_attest_cert)),  # 6b ATTEST_CERT
+            _FakeResult(first=_row(attest_cert, with_attest_cert)),  # 6. ATTEST_CERT
         ]
-    results += [_FakeResult(scalar=scan), _FakeResult(first=None)]  # 7. scan's public key
+    results += [_FakeResult(first=None)]  # 7. scan's public key
     return _FakeSession(results), _project()
 
 
@@ -419,6 +422,13 @@ async def test_build_bundle_minimal_sbom_and_signature(tmp_path, monkeypatch):
     assert "sbom-acme-portal.cdx.json" in names
     assert "sbom-acme-portal.cdx.json.sig" in names
     assert "VERIFY.md" in names
+    with zipfile.ZipFile(BytesIO(artifact.content)) as zf:
+        readme = zf.read("VERIFY.md").decode()
+    # Which scan was signed is in the archive and on the artifact.
+    assert artifact.scan is not None
+    assert f"id          {artifact.scan.id}" in readme
+    assert "created     2026-12-25T03:04:05+00:00" in readme
+    assert "branch/ref  release/1.x" in readme
     # No cosign key / cert configured -> keyless-style README, no public key.
     assert "cosign.pub" not in names
 
@@ -463,8 +473,7 @@ async def test_build_bundle_unsigned_scan_returns_none(tmp_path, monkeypatch):
     scan = _scan()
     session = _FakeSession(
         [
-            _FakeResult(scalar=scan),  # latest scan
-            _FakeResult(scalar=scan),  # SIG scan
+            _FakeResult(scalar=scan),  # the scan
             _FakeResult(first=None),  # SIG artifact ABSENT
         ]
     )
@@ -548,6 +557,40 @@ def test_read_public_key_refuses_non_public_material(tmp_path, monkeypatch):
     bad_pub = tmp_path / "cosign.pub"
     bad_pub.write_bytes(b"just some random bytes, no recognizable pem header")
     monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(bad_pub))
+    assert sig.read_public_key() is None
+
+
+def _private_pem() -> bytes:
+    key = ec.generate_private_key(ec.SECP256R1())
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+_PUBLIC_BLOCK = b"-----BEGIN PUBLIC KEY-----\nPUB\n-----END PUBLIC KEY-----\n"
+
+
+def test_read_public_key_refuses_a_private_key_after_the_first_kilobyte(tmp_path, monkeypatch):
+    pub = tmp_path / "cosign.pub"
+    pub.write_bytes(_PUBLIC_BLOCK + b"#" * 2000 + b"\n" + _private_pem())
+    monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(pub))
+    assert sig.read_public_key() is None
+
+
+def test_read_public_key_returns_only_the_public_blocks(tmp_path, monkeypatch):
+    certificate = _PUBLIC_BLOCK.replace(b"PUBLIC KEY", b"CERTIFICATE")
+    pub = tmp_path / "cosign.pub"
+    pub.write_bytes(b"password: hunter2\n" + _PUBLIC_BLOCK + b"# note\n" + certificate + b"tail")
+    monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(pub))
+    assert sig.read_public_key() == _PUBLIC_BLOCK + certificate
+
+
+def test_read_public_key_refuses_an_oversized_file(tmp_path, monkeypatch):
+    pub = tmp_path / "cosign.pub"
+    pub.write_bytes(_PUBLIC_BLOCK + b"#" * (64 * 1024))
+    monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(pub))
     assert sig.read_public_key() is None
 
 

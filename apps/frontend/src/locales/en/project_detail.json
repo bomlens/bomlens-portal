@@ -1225,7 +1225,7 @@
     },
     "signature": {
       "title": "Signature & verification",
-      "subtitle": "Download everything needed to verify this project's signed SBOM offline with cosign.",
+      "subtitle": "Download what cosign needs to verify this project's latest signed SBOM. It can be from an earlier scan than the one shown here.",
       "download_bundle": "Download signature bundle (.zip)",
       "downloading": "Downloading…",
       "individual_label": "Individual artifacts",
@@ -1237,7 +1237,9 @@
         "attestation_certificate": "Attestation certificate"
       },
       "not_applicable": "{{artifact}} is only available for keyless (sigstore) signing. For key-based signing, verify with the public key instead.",
-      "unsigned": "The latest scan has no signature to download. SBOM signing may be off, or an earlier version ran this scan and did not keep the signature. Run a new scan if signing is on.",
+      "unsigned": "There is no signature to download. SBOM signing may be off, or the signed scan's files were not kept. If signing is on, run a new source scan.",
+      "signed_scan": "Signature of scan {{id}}, created {{time}}.",
+      "signed_scan_ref": "Signature of scan {{id}} on {{ref}}, created {{time}}.",
       "verify_hint": "The bundle includes a VERIFY.md with step-by-step cosign verify-blob instructions.",
       "verify_docs_link": "Verification guide",
       "errors": {
@@ -1252,7 +1254,7 @@
         "policy_filtered": "Policy filtered"
       },
       "hint": {
-        "default": "The canonical SBOM. This is the only export that carries a cosign signature.",
+        "default": "The canonical SBOM. The signed file is in the signature bundle.",
         "profiled": "Applies your team's license policy. Profile exports are not signed."
       }
     }

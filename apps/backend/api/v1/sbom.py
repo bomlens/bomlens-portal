@@ -22,6 +22,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from typing import Any, Literal
+from urllib.parse import quote
 
 import structlog
 from fastapi import (
@@ -118,9 +119,10 @@ def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
     The SBOM endpoint hides existence: a non-team-member sees the same 404
     they'd see for an unknown project id. Inside the project domain a
     forbidden lookup raises :class:`ProjectForbidden`; we rewrite that to a
-    404 envelope here. ProjectNotFound already has status_code=404.
+    404 envelope here. An unknown id gets the very same body: a different
+    ``detail`` would tell the two apart.
     """
-    if isinstance(exc, ProjectForbidden):
+    if isinstance(exc, ProjectForbidden | ProjectNotFound):
         return problem_response(
             status_code=status.HTTP_404_NOT_FOUND,
             title="Project Not Found",
@@ -268,8 +270,8 @@ async def export_project_sbom_endpoint(
             "in place (CycloneDX properties / SPDX annotations); "
             "'policy-filtered' drops forbidden components (and their VEX "
             "entries), recording the excluded count on the document. Omit for "
-            "the canonical, cosign-signable default export. Profile exports are "
-            "NOT signed."
+            "the canonical default export. No export is signed: the signed SBOM is "
+            "in the signature bundle."
         ),
     ),
     session: AsyncSession = Depends(get_db),
@@ -431,6 +433,13 @@ def _download_response(artifact: SignatureArtifact) -> Response:
     unlike the SBOM export path we do not re-encode.
     """
     headers = {"content-disposition": f'attachment; filename="{artifact.filename}"'}
+    if artifact.scan is not None:
+        # Which scan was signed: it can differ from the one the SBOM export reads.
+        headers["x-signed-scan-id"] = str(artifact.scan.id)
+        headers["x-signed-scan-at"] = artifact.scan.created_at.isoformat(timespec="seconds")
+        if artifact.scan.ref:
+            # A git ref may hold characters a header cannot.
+            headers["x-signed-scan-ref"] = quote(artifact.scan.ref, safe="/")
     return Response(
         content=artifact.content,
         status_code=status.HTTP_200_OK,
@@ -459,9 +468,10 @@ def _files_missing_problem(request: Request) -> Response:
     return _not_found_problem(
         request,
         detail=(
-            "This project's latest succeeded scan was signed, but its signature files are "
-            "no longer stored. Earlier versions removed them when the scan finished. "
-            "Run a new scan to get a signed SBOM."
+            "This project's latest signed scan has no stored signature files. An earlier "
+            "version removed them when the scan finished, or they could not be kept, for "
+            "example because they are over the size limit. Run a new scan. If this happens "
+            "again, ask an administrator to check the worker log."
         ),
     )
 
@@ -549,8 +559,8 @@ async def download_sbom_signature_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No SBOM signature is available for this project's latest succeeded scan. "
-                "The scan may not have been signed (cosign signing is best-effort)."
+                "This project has no signed scan. Signing may be off, or it failed: "
+                "cosign signing is best-effort."
             ),
         )
     return _download_response(artifact)
@@ -634,7 +644,7 @@ async def download_sbom_attestation_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No SBOM attestation is available for this project's latest succeeded scan. "
+                "No SBOM attestation is available for this project's latest signed scan. "
                 "Attestation is best-effort and only runs after a successful signing."
             ),
         )
@@ -711,7 +721,7 @@ async def download_sbom_public_key_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
-    # The key is the one kept with the latest scan's signature, or the configured
+    # The key is the one kept with the signed scan's signature, or the configured
     # ``.pub`` when the scan has none. The PRIVATE key is never exposed: the
     # service refuses to serve anything with a private-key header.
     project = await _resolve_project_or_problem(
@@ -725,7 +735,7 @@ async def download_sbom_public_key_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No cosign public key is stored for this project's latest succeeded scan "
+                "No cosign public key is stored for this project's latest signed scan "
                 "or configured for this deployment. "
                 "If signing is keyless (sigstore Fulcio), verify using the certificate "
                 "from the certificate endpoint instead of a public key."
@@ -773,8 +783,8 @@ async def download_sbom_signature_bundle_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No signed SBOM is available for this project's latest succeeded scan, so a "
-                "verification bundle cannot be assembled. The scan may not have been signed."
+                "This project has no signed scan, so a verification bundle cannot be "
+                "assembled. Signing may be off, or it failed: cosign signing is best-effort."
             ),
         )
     return _download_response(artifact)

@@ -74,13 +74,15 @@ cosign version
 
 ## 3. 서명 산출물 다운로드
 
-서명 엔드포인트는 항상 프로젝트의 **가장 최근 성공 스캔(latest succeeded)**을 대상으로 합니다. [SBOM 내보내기](../user-guide/sbom.md)가 제공하는 스캔과 같습니다.
+서명 엔드포인트는 프로젝트의 **가장 최근 서명된 스캔**을 제공합니다. 고르는 규칙은 [SBOM 내보내기](../user-guide/sbom.md)와 같지만 서명된 스캔 중에서만 고릅니다. 기본 브랜치의 성공한 스캔이 다른 브랜치보다 먼저이고, 그다음은 최신순입니다. 따라서 풀 리퀘스트 스캔이 기본 브랜치의 서명을 대신하지 않습니다.
+
+내보내기와 프로젝트 화면에 나오는 스캔보다 이전 스캔일 수 있습니다. 컨테이너 스캔, 업로드한 SBOM, 서명에 실패한 스캔에는 서명이 없기 때문입니다. 내려받을 때마다 응답 헤더 `X-Signed-Scan-Id`, `X-Signed-Scan-At`(생성 시각), `X-Signed-Scan-Ref`(브랜치나 ref, 퍼센트 인코딩, 없으면 생략)에 어느 스캔의 서명인지 나옵니다. **SBOM** 탭도 내려받은 뒤에 같은 내용을 보여 주고, `VERIFY.md`에도 적혀 있습니다. 번들에는 항상 한 스캔의 파일만 들어 있습니다. 파일을 하나씩 받았다면 스캔 ID가 서로 같은지 확인하십시오.
 
 :::caution 검증할 SBOM은 번들에 든 파일입니다
 서명 대상은 스캔이 만든 SBOM 파일이고, 이 파일은 번들에만 들어 있습니다. [SBOM 내보내기](../user-guide/sbom.md#api에서-다운로드)는 `cyclonedx-json`을 포함한 모든 형식에서 스캔 결과로 새 문서를 만듭니다. 그래서 내보낸 파일로 `cosign verify-blob`을 실행하면 실패합니다.
 :::
 
-포털은 가장 최근 성공 스캔의 파일만 보관합니다. 새 스캔이 성공하면 그 스캔의 파일로 바뀌고, 스캔이나 프로젝트를 삭제하면 6시간마다 도는 다음 정리 작업에서 지워집니다. 이전 릴리스의 서명이 필요하면 번들을 릴리스와 함께 보관하십시오.
+포털은 그 스캔 하나의 파일만 보관합니다. 다른 스캔의 파일과 삭제한 스캔이나 프로젝트의 파일은 6시간마다 도는 다음 정리 작업에서 지워집니다. 같은 브랜치의 새 스캔으로 대체된 서명 스캔은 `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`(기본 7일)가 지나면 서명과 함께 삭제됩니다. 새 스캔에 서명이 없어도 마찬가지입니다. 이전 릴리스의 서명이 필요하면 번들을 릴리스와 함께 보관하십시오.
 
 ### 번들(권장)
 
@@ -114,7 +116,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 ### 개별 산출물
 
-파일 하나만 필요하면 각각 별도 엔드포인트로도 제공됩니다. 모두 동일한 Developer 접근 권한을 요구하며, 가장 최근 성공 스캔의 산출물을 반환합니다(없으면 `404`).
+파일 하나만 필요하면 각각 별도 엔드포인트로도 제공됩니다. 모두 동일한 Developer 접근 권한을 요구하며, 가장 최근 서명된 스캔의 산출물을 반환합니다(없으면 `404`).
 
 | 엔드포인트 | 반환 | 비고 |
 |---|---|---|
@@ -127,12 +129,16 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 서명된 SBOM만 내려받는 엔드포인트는 없습니다. 번들에서 꺼내 쓰십시오.
 
 :::note 공개 자료만 제공
-이 엔드포인트들은 **공개** 산출물만 제공합니다 — SBOM, 서명, Fulcio 인증서, attestation, cosign **공개** 키. 개인 서명 키와 그 비밀번호는 포털이 반환하거나 로깅하지 않습니다. 공개 키 엔드포인트는 개인 키처럼 보이는 것은 제공을 거부합니다.
+이 엔드포인트들은 **공개** 산출물만 제공합니다 — SBOM, 서명, Fulcio 인증서, attestation, cosign **공개** 키. 개인 서명 키와 그 비밀번호는 포털이 반환하거나 로깅하지 않습니다. 공개 키 엔드포인트는 키 파일의 `PUBLIC KEY`와 `CERTIFICATE` 블록만 제공하고, 파일 어디든 개인 키가 있으면 아무것도 제공하지 않습니다.
 :::
 
 ## 4. 검증
 
 번들의 압축을 풀고, 배포의 서명 모델에 맞는 명령을 실행합니다.
+
+:::warning 따로 받은 공개 키를 쓰십시오
+번들에 든 `cosign.pub`은 번들 안의 파일들이 서로 맞는다는 것만 보여 줍니다. 번들을 바꿔치기한 사람은 자기 키로 서명하고 그 키를 넣어 둘 수 있습니다. 누가 서명했는지 증명하려면 운영자에게서 다른 경로로 `cosign.pub`을 받아 보관하고, 아래 명령의 `--key`에 그 파일을 지정하십시오.
+:::
 
 ```bash
 unzip sbom-signature-<slug>.zip -d sbom-verify
@@ -143,7 +149,7 @@ cd sbom-verify
 
 ```bash
 cosign verify-blob \
-  --key cosign.pub \
+  --key <따로 받은 키의 경로>/cosign.pub \
   --signature sbom-<slug>.cdx.json.sig \
   sbom-<slug>.cdx.json
 ```
@@ -156,7 +162,7 @@ Verified OK
 
 #### 인터넷에 접속할 수 없는 환경 {#verify-offline}
 
-cosign은 기본적으로 Rekor 로그에서도 서명을 조회합니다. 인터넷에 접속할 수 없는 머신에서는 이 문서의 key-based 명령에 `--insecure-ignore-tlog=true`를 붙이십시오. 그러면 cosign은 `cosign.pub`만으로 서명을 확인하고, 로그 확인을 건너뛰었다는 경고를 출력합니다.
+cosign은 기본적으로 Rekor 로그에서도 서명을 조회합니다. 인터넷에 접속할 수 없는 머신에서는 이 문서의 key-based 명령에 `--insecure-ignore-tlog=true`를 붙이십시오. 그러면 cosign은 공개 키만으로 서명을 확인하고, 로그 확인을 건너뛰었다는 경고를 출력합니다.
 
 ### keyless(Fulcio)
 
@@ -177,7 +183,7 @@ cosign verify-blob \
 invalid signature when validating ASN.1 encoded signature
 ```
 
-`Verified OK`는 SBOM 바이트가 온전하며 **또한**이 배포의 서명 신원으로 서명되었음을 의미합니다.
+`Verified OK`는 SBOM이 바뀌지 않았고, 명령에 지정한 키나 신원으로 서명되었다는 뜻입니다.
 
 ### provenance attestation 확인
 
@@ -192,7 +198,7 @@ attestation을 (디코딩만이 아니라) 암호학적으로 검증하려면:
 ```bash
 # key-based
 cosign verify-blob-attestation \
-  --key cosign.pub \
+  --key <따로 받은 키의 경로>/cosign.pub \
   --type slsaprovenance1 \
   --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
@@ -222,6 +228,17 @@ cosign verify-blob-attestation \
 
 이 절은 포털을 배포하는 사람을 위한 것입니다. 한 가지 모델을 선택하십시오.
 
+:::warning 서명을 켜기 전에 읽으십시오
+키로 서명할 때도 cosign은 모든 서명을 **공개** Rekor 로그(`rekor.sigstore.dev`)에 기록합니다. BomLens Portal에는 이 기록을 끄는 설정이 없습니다.
+
+- 서명하는 소스 스캔마다 기록됩니다. SBOM 서명이 한 번, attestation이 한 번입니다.
+- 기록은 누구나 읽을 수 있습니다. 서명, 공개 키, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 보내지 않습니다.
+- **기록은 지울 수 없습니다.** 나중에 서명을 꺼도 남습니다.
+- 에어갭 망처럼 워커가 로그에 접속하지 못하는 곳에서는 서명이 실패하고 스캔은 서명되지 않은 채로 남습니다.
+
+공개 기록을 남길 수 없는 조직이라면 서명을 켜지 마십시오. `COSIGN_KEY_PATH`나 `COSIGN_KEYLESS=true`를 설정하기 전에는 꺼져 있습니다.
+:::
+
 ### key-based(기본)
 
 1. 번들된 헬퍼로 cosign 키페어를 생성합니다. `cosign.key`(암호화된 개인 키)와 `cosign.pub`(공개 키)를 쓰고 `.env` 배선을 출력합니다.
@@ -250,7 +267,7 @@ cosign verify-blob-attestation \
    COSIGN_KEYS_HOST_PATH=./secrets/cosign
    ```
 
-4. **`cosign.pub`을 검증자에게 배포하십시오** — 릴리스 옆에 게시하거나 신뢰할 수 있는 경로로 전달합니다. 검증자는 [공개 키 엔드포인트](#개별-산출물)에서도 받을 수 있지만, 대역 외 사본이 있으면 포털 접근 없이도 검증할 수 있습니다.
+4. **`cosign.pub`을 검증자에게 배포하십시오** — 릴리스 옆에 게시하거나 신뢰할 수 있는 경로로 전달합니다. 번들이나 [공개 키 엔드포인트](#개별-산출물)에 있는 사본으로 대신하지 마십시오. 검증할 파일과 같은 경로로 오는 키이기 때문입니다.
 
 :::warning 개인 키를 보호하십시오
 `cosign.key`는 배포의 서명 권한입니다. 버전 관리에서 제외하고(번들된 `.gitignore`가 `secrets/`를 제외), 워커에 **read-only**로 마운트하며, 안전하게 백업하십시오. 포털은 서명할 때 키 경로와 비밀번호를 cosign에 넘길 뿐, 둘 다 반환하거나 로깅하지 않습니다. 운영 도구도 그래야 합니다.
@@ -264,7 +281,7 @@ keyless 서명은 키페어가 **필요 없습니다**. cosign이 자체 OIDC �
 COSIGN_KEYLESS=true
 ```
 
-사설 Sigstore 배포의 경우 워커 환경에 `COSIGN_OIDC_ISSUER`, `SIGSTORE_FULCIO_URL`, `SIGSTORE_REKOR_URL`도 설정하십시오. 검증자가 `cosign verify-blob`에 `--certificate-identity` / `--certificate-oidc-issuer`를 전달할 수 있도록 **기대 신원**과 **OIDC 발급자**를 검증자에게 공개하십시오.
+서명에는 공개 Fulcio와 Rekor를 씁니다. cosign이 `SIGSTORE_FULCIO_URL`과 `SIGSTORE_REKOR_URL`을 무시하므로 지금은 사설 Sigstore 인스턴스를 쓸 수 없습니다. 검증자가 `cosign verify-blob`에 `--certificate-identity` / `--certificate-oidc-issuer`를 전달할 수 있도록 **기대 신원**과 **OIDC 발급자**를 검증자에게 공개하십시오.
 
 ### provenance 빌더 신원
 
@@ -298,13 +315,14 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 
 ### 서명 엔드포인트에서 `404` — 스캔이 서명되지 않음
 
-서명 엔드포인트는 프로젝트의 가장 최근 성공 스캔에 해당 종류의 산출물이 없을 때 `404`를 반환합니다. 흔한 원인:
+서명 엔드포인트는 프로젝트에 서명된 스캔이 없거나, 가장 최근 서명된 스캔에 해당 종류의 파일이 없을 때 `404`를 반환합니다. 흔한 원인:
 
 - **서명이 설정되지 않음** — 배포가 cosign 키 없이(`COSIGN_KEY_PATH` 미설정), `COSIGN_KEYLESS=false`로 실행됨. 키를 설정하고([5절](#5-운영자-키-설정)) 스캔을 다시 실행하십시오.
 - **워커에 cosign 바이너리 없음** — 워커 이미지만 cosign을 포함합니다. 커스텀 워커가 제거했을 수 있습니다. 워커 로그에서 `cosign_not_found` / 서명 경고를 확인하십시오.
-- **최근 스캔이 소스 스캔이 아님**: 컨테이너 스캔과 업로드한 SBOM은 서명하지 않습니다.
+- **소스 스캔이 없음**: 컨테이너 스캔과 업로드한 SBOM은 서명하지 않습니다.
 - **워커가 Rekor 로그에 접속하지 못함**: cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. [키로 서명할 때도 쓰는 Rekor 로그](#rekor)를 참고하십시오.
-- **0.30.1 이하에서 실행한 스캔**: 이 릴리스들은 스캔이 끝날 때 서명 파일을 지웠습니다. `detail`에 파일이 더 이상 저장되어 있지 않다고 나옵니다. 스캔을 새로 실행하십시오.
+- **0.30.1 이하에서 실행한 스캔**: 이 릴리스들은 스캔이 끝날 때 서명 파일을 지웠습니다. `detail`에 저장된 서명 파일이 없다고 나옵니다. 스캔을 새로 실행하십시오.
+- **파일을 보관하지 못함**: `detail`은 위와 같습니다. 파일을 합친 크기가 `SBOM_DOWNLOAD_MAX_BYTES`(기본 64 MiB)를 넘었거나 복사에 실패한 경우입니다. 워커 로그의 `signing_files_preserve_failed`에 이유가 나오고, 스캔의 **개요**에 SBOM 서명 실패로 표시됩니다.
 - **아직 성공 스캔 없음** — 스캔을 실행하고 `Completed`에 도달할 때까지 기다리십시오.
 
 `404` 본문은 RFC 7807 `application/problem+json` 봉투이며 `detail`이 조치 가능한 이유를 명시합니다.

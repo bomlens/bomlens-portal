@@ -17,20 +17,29 @@ import io
 import os
 import uuid
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from core.db import sync_session_scope
 from core.security import create_access_token
 from integrations.trivy import TrivyResult
 from models import Project, Scan, ScanArtifact, User
 from services.scan_outcome import STAGE_OUTCOMES_KEY
-from services.signature_preservation_service import signature_dir, signatures_root
+from services.signature_preservation_service import (
+    preserve_signing_files,
+    signature_dir,
+    signatures_root,
+)
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -109,18 +118,22 @@ def _bearer(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(subject=str(user.id), role=None)}"}
 
 
-def _add_scan(project_id: uuid.UUID, *, status: str = "queued") -> uuid.UUID:
+def _add_scan(
+    project_id: uuid.UUID, *, status: str = "queued", kind: str = "source", ref: str | None = None
+) -> uuid.UUID:
     with sync_session_scope() as session:
-        scan = Scan(project_id=project_id, kind="source", status=status, scan_metadata={})
+        scan = Scan(
+            project_id=project_id, kind=kind, status=status, ref=ref, scan_metadata={}
+        )
         session.add(scan)
         session.commit()
         return scan.id
 
 
-async def _run_scan(project_id: uuid.UUID) -> uuid.UUID:
+async def _run_scan(project_id: uuid.UUID, *, ref: str | None = None) -> uuid.UUID:
     from tasks.scan_source import scan_source_task
 
-    scan_id = _add_scan(project_id)
+    scan_id = _add_scan(project_id, ref=ref)
     result = await asyncio.to_thread(scan_source_task.apply, args=[str(scan_id)])
     assert result.successful(), result.traceback
     with sync_session_scope() as session:
@@ -176,7 +189,7 @@ async def test_signed_sbom_is_downloadable_after_cleanup(
     assert not any(b"PRIVATE-KEY" in data for data in kept)
 
 
-async def test_other_team_gets_the_unknown_project_answer(
+async def test_another_team_gets_the_same_answer_as_for_an_unknown_project(
     client: AsyncClient, workspace: Path
 ) -> None:
     project_id, headers, outsider = await _seed_project(client)
@@ -189,8 +202,12 @@ async def test_other_team_gets_the_unknown_project_answer(
         hidden = await client.get(f"/v1/projects/{project_id}/sbom/{name}", headers=outsider)
         absent = await client.get(f"/v1/projects/{unknown}/sbom/{name}", headers=outsider)
         assert hidden.status_code == absent.status_code == 404
-        assert hidden.json()["title"] == absent.json()["title"]
-        assert "sign" not in hidden.json()["detail"].lower()
+        # Everything but the path the caller sent.
+        assert {**hidden.json(), "instance": None} == {**absent.json(), "instance": None}
+    hidden = await client.get(f"/v1/projects/{project_id}/sbom", headers=outsider)
+    absent = await client.get(f"/v1/projects/{unknown}/sbom", headers=outsider)
+    assert hidden.status_code == absent.status_code == 404
+    assert {**hidden.json(), "instance": None} == {**absent.json(), "instance": None}
 
 
 async def test_only_the_served_scan_and_active_scans_are_kept(
@@ -262,7 +279,7 @@ async def test_a_signed_scan_without_its_files_says_so(
         response = await client.get(f"/v1/projects/{project_id}/sbom/{name}", headers=headers)
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/problem+json")
-        assert "no longer stored" in response.json()["detail"], name
+        assert "no stored signature files" in response.json()["detail"], name
 
 
 async def test_an_unsigned_scan_keeps_nothing_and_is_not_called_signed(
@@ -277,7 +294,7 @@ async def test_an_unsigned_scan_keeps_nothing_and_is_not_called_signed(
         f"/v1/projects/{project_id}/sbom/signature-bundle", headers=headers
     )
     assert response.status_code == 404
-    assert "may not have been signed" in response.json()["detail"]
+    assert "no signed scan" in response.json()["detail"]
 
 
 async def test_an_sbom_changed_after_signing_is_not_kept(
@@ -317,3 +334,240 @@ async def test_files_too_large_to_serve_are_not_kept(
     project_id, _, _ = await _seed_project(client)
     scan_id = await _run_scan(project_id)
     assert not signature_dir(project_id, scan_id).exists()
+
+
+async def _served(client: AsyncClient, project_id: uuid.UUID, headers: dict[str, str]) -> Any:
+    """The bundle response, after checking every download names the same scan."""
+    responses = [
+        await client.get(f"/v1/projects/{project_id}/sbom/{name}", headers=headers)
+        for name in ENDPOINTS
+    ]
+    assert [r.status_code for r in responses] == [200] * len(ENDPOINTS)
+    assert len({r.headers["x-signed-scan-id"] for r in responses}) == 1
+    return responses[-1]
+
+
+async def test_a_pull_request_scan_does_not_replace_the_main_line_signature(
+    client: AsyncClient, workspace: Path
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    main = await _run_scan(project_id, ref="main")
+    pull_request = await _run_scan(project_id, ref="pr-7/\uae30\ub2a5")
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(main)
+
+    _clean_up(workspace)
+
+    bundle = await _served(client, project_id, headers)
+    assert bundle.headers["x-signed-scan-id"] == str(main)
+    assert bundle.headers["x-signed-scan-ref"] == "main"
+    assert datetime.fromisoformat(bundle.headers["x-signed-scan-at"]).tzinfo is not None
+    with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
+        assert str(main) in zf.read("VERIFY.md").decode()
+    assert not signature_dir(project_id, pull_request).exists()
+
+
+async def test_a_ref_that_is_not_ascii_is_encoded_in_the_header(
+    client: AsyncClient, workspace: Path
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    await _run_scan(project_id, ref="pr-7/\uae30\ub2a5")
+    bundle = await _served(client, project_id, headers)
+    assert unquote(bundle.headers["x-signed-scan-ref"]) == "pr-7/\uae30\ub2a5"
+
+
+@pytest.mark.parametrize("kind", ["container", "source"])
+async def test_an_unsigned_scan_does_not_hide_an_earlier_signature(
+    client: AsyncClient, workspace: Path, kind: str
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    signed = await _run_scan(project_id, ref="main")
+    _add_scan(project_id, status="succeeded", kind=kind, ref="main")
+    _clean_up(workspace)
+    bundle = await _served(client, project_id, headers)
+    assert bundle.headers["x-signed-scan-id"] == str(signed)
+
+
+async def test_a_bundle_holds_one_scans_files_when_another_scan_succeeds_meanwhile(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import services.sbom_signature as sig
+
+    project_id, headers, _ = await _seed_project(client)
+    second = await _run_scan(project_id)
+    first = await _run_scan(project_id)
+    for scan_id, content in ((first, b"FIRST"), (second, b"SECOND")):
+        for path in signature_dir(project_id, scan_id).iterdir():
+            if path.name != "cosign.pub":
+                path.write_bytes(content)
+    original = sig._load_artifact_path
+
+    async def load_then_switch(*args: Any, **kwargs: Any) -> Any:
+        located = await original(*args, **kwargs)
+        with sync_session_scope() as session:
+            session.execute(
+                update(Scan).where(Scan.id == second).values(created_at=datetime.now(UTC))
+            )
+            session.commit()
+        return located
+
+    monkeypatch.setattr(sig, "_load_artifact_path", load_then_switch)
+    bundle = await client.get(f"/v1/projects/{project_id}/sbom/signature-bundle", headers=headers)
+    assert bundle.headers["x-signed-scan-id"] == str(first)
+    with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
+        contents = {
+            zf.read(n) for n in zf.namelist() if n not in ("VERIFY.md", "cosign.pub")
+        }
+    assert contents == {b"FIRST"}
+    after = await client.get(f"/v1/projects/{project_id}/sbom/signature", headers=headers)
+    assert after.headers["x-signed-scan-id"] == str(second)
+
+
+def _during_preserve(monkeypatch: pytest.MonkeyPatch, name: str, value: Any) -> None:
+    """Replace *name* in the pipeline module only while the files are kept."""
+    import tasks.scan_source as mod
+
+    original = mod._preserve_signing_files
+
+    def patched(**kwargs: Any) -> None:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(mod, name, value)
+            original(**kwargs)
+
+    monkeypatch.setattr(mod, "_preserve_signing_files", patched)
+
+
+async def test_a_failed_commit_keeps_no_files_and_says_why(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied: list[bool] = []
+
+    @contextmanager
+    def scope() -> Iterator[Any]:
+        with sync_session_scope() as session:
+
+            def fail() -> None:
+                copied.append(any(signatures_root().rglob("sbom.cdx.json.sig")))
+                raise SQLAlchemyError("commit failed")
+
+            session.commit = fail  # type: ignore[method-assign]
+            yield session
+
+    _during_preserve(monkeypatch, "sync_session_scope", scope)
+    project_id, headers, _ = await _seed_project(client)
+    scan_id = await _run_scan(project_id)
+
+    assert copied == [True]
+    assert not signature_dir(project_id, scan_id).exists()
+    with sync_session_scope() as session:
+        outcomes = (session.get_one(Scan, scan_id).scan_metadata or {})[STAGE_OUTCOMES_KEY]
+    assert outcomes["sign"]["reason"] == "failed"
+    response = await client.get(f"/v1/projects/{project_id}/sbom/signature", headers=headers)
+    assert response.status_code == 404
+    assert "no stored signature files" in response.json()["detail"]
+
+
+async def test_the_time_limit_ends_the_scan_and_leaves_no_files(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def copy_then_time_out(**kwargs: Any) -> None:
+        preserve_signing_files(**kwargs)
+        raise SoftTimeLimitExceeded
+
+    _during_preserve(monkeypatch, "preserve_signing_files", copy_then_time_out)
+    from tasks.scan_source import scan_source_task
+
+    project_id, _, _ = await _seed_project(client)
+    scan_id = _add_scan(project_id)
+    await asyncio.to_thread(scan_source_task.apply, args=[str(scan_id)])
+    with sync_session_scope() as session:
+        scan = session.get_one(Scan, scan_id)
+        assert scan.status == "failed"
+        assert "time limit" in (scan.error_message or "")
+    assert not signature_dir(project_id, scan_id).exists()
+
+
+async def test_a_scan_that_succeeds_during_the_sweep_keeps_its_files(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tasks.scan_source_cleaner as cleaner
+
+    project_id, _, _ = await _seed_project(client)
+    scan_id = await _run_scan(project_id)
+
+    def set_status(status: str) -> None:
+        with sync_session_scope() as session:
+            session.execute(update(Scan).where(Scan.id == scan_id).values(status=status))
+            session.commit()
+
+    set_status("running")
+    reads: list[str] = []
+
+    def succeed_before_the_second(name: str) -> None:
+        original = getattr(cleaner, name)
+
+        def read(*args: Any) -> Any:
+            reads.append(name)
+            if len(reads) == 2:
+                set_status("succeeded")
+            return original(*args)
+
+        monkeypatch.setattr(cleaner, name, read)
+
+    succeed_before_the_second("_active_scan_ids")
+    succeed_before_the_second("signed_scan_stmt")
+    cleaner._sweep_signing_files()
+    assert len(reads) == 2
+    assert signature_dir(project_id, scan_id).is_dir()
+
+
+def _orphan(root: Path) -> Path:
+    """Signing files of a project that does not exist."""
+    path = root / str(uuid.uuid4()) / str(uuid.uuid4())
+    path.mkdir(parents=True)
+    return path
+
+
+def test_a_failed_signature_sweep_stops_neither_the_rest_nor_the_sources(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tasks.scan_source_cleaner as cleaner
+
+    broken, other = _orphan(signatures_root()), _orphan(signatures_root())
+    source = workspace / "scan-sources" / str(uuid.uuid4()) / f"{uuid.uuid4()}.tar.gz"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"source")
+    original = cleaner._sweep_project_signing_files
+
+    def sweep(project_dir: Path, project_id: uuid.UUID) -> None:
+        if project_dir == broken.parent:
+            raise SQLAlchemyError("no connection")
+        original(project_dir, project_id)
+
+    monkeypatch.setattr(cleaner, "_sweep_project_signing_files", sweep)
+    cleaner.scan_source_cleaner_task()
+    assert broken.exists()
+    assert not other.exists()
+    assert not source.exists()
+
+
+@pytest.mark.parametrize("level", ["root", "project", "scan"])
+def test_the_sweep_does_not_follow_links(workspace: Path, tmp_path: Path, level: str) -> None:
+    import tasks.scan_source_cleaner as cleaner
+
+    outside = tmp_path / "outside"
+    target = _orphan(outside)
+    (target / "file").write_bytes(b"not ours")
+    root = signatures_root()
+    if level == "root":
+        root.symlink_to(outside)
+    elif level == "project":
+        root.mkdir()
+        (root / target.parent.name).symlink_to(target.parent)
+    else:
+        link = root / target.parent.name / target.name
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+    cleaner._sweep_signing_files()
+    assert (target / "file").read_bytes() == b"not ours"
+    if level == "scan":
+        assert not link.is_symlink()

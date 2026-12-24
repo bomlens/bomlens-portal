@@ -50,13 +50,14 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import scan_source_retention, workspace_root
 from core.db import sync_session_scope
 from models import Project, Scan
-from services.sbom_signature import latest_succeeded_scan_stmt
+from services.sbom_signature import signed_scan_stmt
 from services.signature_preservation_service import signatures_root
 from services.source_preservation_service import (
     _unlink_quietly,
@@ -140,36 +141,58 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     return {"scanned": scanned, "deleted": deleted, "reclaimed_bytes": reclaimed_bytes}
 
 
-def _sweep_signing_files() -> int:
-    """Remove every scan's signing files the download endpoints no longer serve."""
+def _sweep_signing_files() -> None:
+    """Remove every scan's signing files the download endpoints no longer serve.
+
+    A failure stops neither the other projects nor the source sweep.
+    """
     root = signatures_root()
-    if not root.is_dir():
-        return 0
-    deleted = 0
-    for project_dir in _iter_project_dirs(root):
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        project_dirs = _iter_project_dirs(root)
+    except OSError as exc:
+        log.warning("signing_files_sweep_failed", error=str(exc)[:300])
+        return
+    for project_dir in project_dirs:
         project_id = _parse_project_id(project_dir.name)
         if project_id is None:
             continue
-        # Listed before the queries: a scan that starts after them is not in
-        # ``keep``, and its files must not be in this list either.
-        scan_dirs = [child for child in project_dir.iterdir() if child.is_dir()]
-        with sync_session_scope() as session:
-            # Active scans first: one that succeeds between the two reads is
-            # then in the first set rather than in neither.
-            keep = _active_scan_ids(session, project_id)
-            served = session.scalars(latest_succeeded_scan_stmt(project_id)).first()
-            if served is not None:
-                keep.add(str(served.id))
-        for scan_dir in scan_dirs:
-            # A ``{scan_id}.{token}.tmp`` directory belongs to its scan too.
-            scan_id = scan_dir.name.split(".", 1)[0]
-            if _parse_project_id(scan_id) is None or scan_id in keep:
-                continue
-            shutil.rmtree(scan_dir, ignore_errors=True)
-            deleted += 1
-            log.info("signing_files_reclaimed", scan_id=scan_id)
-        _remove_dir_if_empty(project_dir)
-    return deleted
+        try:
+            _sweep_project_signing_files(project_dir, project_id)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the next project still gets its sweep
+            log.warning(
+                "signing_files_sweep_failed", project_id=str(project_id), error=str(exc)[:300]
+            )
+
+
+def _sweep_project_signing_files(project_dir: Path, project_id: uuid.UUID) -> None:
+    # Listed before the queries: a scan that starts after them is not in
+    # ``keep``, and its files must not be in this list either.
+    entries = list(project_dir.iterdir())
+    with sync_session_scope() as session:
+        # Active scans first: one that succeeds between the two reads is
+        # then in the first set rather than in neither.
+        keep = _active_scan_ids(session, project_id)
+        served = session.scalars(signed_scan_stmt(project_id)).first()
+        if served is not None:
+            keep.add(str(served.id))
+    for entry in entries:
+        # A ``{scan_id}.{token}.tmp`` directory belongs to its scan too.
+        scan_id = entry.name.split(".", 1)[0]
+        if _parse_project_id(scan_id) is None or scan_id in keep:
+            continue
+        if entry.is_symlink():
+            # The portal makes no links here. Drop the link, not its target.
+            entry.unlink()
+        elif entry.is_dir():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            continue
+        log.info("signing_files_reclaimed", scan_id=scan_id)
+    _remove_dir_if_empty(project_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +201,12 @@ def _sweep_signing_files() -> int:
 
 
 def _iter_project_dirs(sources_root: Path) -> list[Path]:
-    """Return the per-project subdirectories under ``scan-sources/``."""
-    return [child for child in sources_root.iterdir() if child.is_dir()]
+    """Return the per-project subdirectories, links left out."""
+    return [
+        child
+        for child in sources_root.iterdir()
+        if child.is_dir() and not child.is_symlink()
+    ]
 
 
 def _parse_project_id(name: str) -> uuid.UUID | None:

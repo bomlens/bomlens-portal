@@ -936,6 +936,18 @@ export interface SbomSignatureDownload {
   blob: Blob;
   filename: string;
   artifact: SbomSignatureArtifact;
+  /**
+   * The scan whose signature this is, from the `x-signed-scan-*` headers. It
+   * can differ from the scan the rest of the page shows: the backend serves the
+   * latest signed one. Null for a public key of a project with no signed scan.
+   */
+  signedScan: SignedScan | null;
+}
+
+export interface SignedScan {
+  id: string;
+  createdAt: string;
+  ref: string | null;
 }
 
 /** Backend route segment for each artifact, relative to `.../sbom`. */
@@ -984,5 +996,16 @@ export async function downloadSbomSignatureArtifact(
   const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)"?/i);
   const filename =
     match?.[1] ?? SBOM_SIGNATURE_FALLBACK_FILENAMES[artifact];
-  return { blob: response.data as Blob, filename, artifact };
+  const scanId = headers["x-signed-scan-id"];
+  const scanAt = headers["x-signed-scan-at"];
+  const scanRef = headers["x-signed-scan-ref"];
+  const signedScan =
+    scanId && scanAt
+      ? {
+          id: scanId,
+          createdAt: scanAt,
+          ref: scanRef ? decodeURIComponent(scanRef) : null,
+        }
+      : null;
+  return { blob: response.data as Blob, filename, artifact, signedScan };
 }

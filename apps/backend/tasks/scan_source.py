@@ -168,7 +168,10 @@ from services.sbom_signature import (
     KIND_SIGNATURE,
     read_public_key,
 )
-from services.signature_preservation_service import preserve_signing_files
+from services.signature_preservation_service import (
+    discard_signing_files,
+    preserve_signing_files,
+)
 from services.source_archive_service import (
     SourceArchiveError,
     delete_archive,
@@ -3251,11 +3254,24 @@ def _preserve_signing_files(*, scan_uuid: uuid.UUID, project_id: uuid.UUID) -> N
                 )
             session.commit()
         log.info("signing_files_preserved", scan_id=str(scan_uuid), files=len(kept))
+    except SoftTimeLimitExceeded:
+        # The scan is over its limit; the task's own handler ends it.
+        _discard_signing_files(scan_uuid=scan_uuid, project_id=project_id)
+        raise
     except Exception as exc:  # noqa: BLE001 - preservation must never fail a scan
+        # No row points at a copy made before the failure.
+        _discard_signing_files(scan_uuid=scan_uuid, project_id=project_id)
         log.warning(
             "signing_files_preserve_failed", scan_id=str(scan_uuid), error=str(exc)[:300]
         )
         record_stage_outcome(scan_uuid, "sign")
+
+
+def _discard_signing_files(*, scan_uuid: uuid.UUID, project_id: uuid.UUID) -> None:
+    try:
+        discard_signing_files(project_id=project_id, scan_id=scan_uuid)
+    except OSError as exc:
+        log.warning("signing_files_discard_failed", scan_id=str(scan_uuid), error=str(exc)[:300])
 
 
 # ---------------------------------------------------------------------------
