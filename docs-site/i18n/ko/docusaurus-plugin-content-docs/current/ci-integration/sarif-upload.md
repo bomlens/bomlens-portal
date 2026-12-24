@@ -14,6 +14,10 @@ GitLab CI, Jenkins 템플릿으로 그 단계를 설정하는 방법을 설명�
 
 업로드 API와 이 템플릿은 BomLens Portal 0.25.0부터 쓸 수 있습니다.
 
+이 문서는 BomLens Portal로 보내는 결과를 다룹니다. BomLens Portal이 자체 스캔으로 만드는
+SARIF 문서와 그 문서에 승인된 예외가 반영되는 방식은
+[코드 스캐닝에 결과 게시](./github-actions.md#sarif-exceptions)를 보세요.
+
 ## 스캐너가 쓰는 파일 {#result-files}
 
 스캐너마다 `trustedoss-sarif/`에 검사 이름의 파일 하나를 씁니다.

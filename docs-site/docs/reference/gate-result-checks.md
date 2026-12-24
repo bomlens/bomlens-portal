@@ -234,6 +234,13 @@ The CI templates and the scan action read `gate`, so in exit code mode the
 job passes where only released findings blocked it. In status mode nothing
 changes: the commit status already follows `overall`.
 
+The [PR comment](../ci-integration/gate-mode.md#exceptions) and the
+[SARIF document](../ci-integration/github-actions.md#sarif-exceptions)
+(`GET /v1/projects/{id}/gate-result/sarif`) state the same verdict as `gate`.
+Both leave out the critical findings `gate` does not count because of an
+exception, and both say how many. A released finding that the EPSS or KEV rule
+still blocks on stays in both. With the setting off, they are what they were.
+
 ## Pinning a scan {#pinning}
 
 With the setting on, a `scan_id` (or the scan a `release` label names) is

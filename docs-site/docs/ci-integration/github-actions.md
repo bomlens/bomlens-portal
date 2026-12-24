@@ -361,6 +361,27 @@ Three behaviours worth knowing:
   critical and high both arrive as `error`; the exact severity stays in the
   alert body, and the numeric `security-severity` is what GitHub sorts on.
 
+#### Approved exceptions {#sarif-exceptions}
+
+With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
+on in the portal, the document leaves out the critical findings the gate does
+not count because of an approved exception. It keeps a finding the EPSS or KEV
+rule still blocks on. The run's `properties` give the gate's verdict and the
+number left out, the same number as in the PR comment:
+
+```json
+"properties": { "gate": "pass", "releasedByException": 1 }
+```
+
+- GitHub closes the alert of a finding that is no longer in the upload and shows
+  it as **fixed**, not as excepted. It does not show the run's `properties`.
+  Look up exceptions, with their reasons and approvers, in BomLens Portal.
+- When the exception is revoked or expires, the finding is in the next document
+  again with the same fingerprint, and GitHub opens the alert again.
+- The results are left out rather than marked with SARIF `suppressions`, because
+  GitHub does not list that property among those it supports, so the alert would
+  stay open beside a passing gate.
+
 The document describes the branch the workflow is running on, resolved the same
 way as the gate verdict, so a pull request's alerts are its own rather than the
 main line's.
@@ -447,6 +468,8 @@ You do not configure anything for this — running the action on `push` and `pul
 The PR comment is posted **server-side by the portal**, not by your workflow. After the action uploads the SCA results, the portal evaluates the build gate and — if comment posting is enabled — calls `https://api.github.com` directly using a GitHub PAT stored in the portal's environment (`GITHUB_TOKEN` or `TRUSTEDOSS_GITHUB_TOKEN`). Your workflow never forwards `secrets.GITHUB_TOKEN` to the portal. A first-class GitHub App with portal-stored installation tokens is on the roadmap.
 
 The comment is idempotent: re-running the workflow on the same PR updates the existing comment in place. The portal finds it by the marker `<!-- trustedoss-sca-bot -->` in the comment body. It scans the PR's most recent 500 comments looking for that marker, so on a thread longer than that it posts a new comment instead of updating.
+
+How the comment treats findings an approved exception released is described under [Approved exceptions](gate-mode.md#exceptions).
 
 ## Branch protection
 

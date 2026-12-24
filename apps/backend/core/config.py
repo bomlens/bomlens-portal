@@ -2905,7 +2905,9 @@ def gate_field_reflects_exceptions_enabled() -> bool:
     an approved exception released, exactly as before; only ``checks``
     leaves it out. While it is on the critical clause of ``gate`` counts
     what ``checks`` counts, so a build whose only blockers were released
-    passes, and the CI templates that read ``gate`` follow. It also logs a
+    passes, and the CI templates that read ``gate`` follow. The PR comment
+    and ``GET gate-result/sarif`` state that same verdict and leave the same
+    findings out (unit Q1-13a). It also logs a
     deprecation warning at startup for a ``GITHUB_TOKEN`` or ``GITLAB_TOKEN``
     whose host already has a stored connection. Only ``true`` / ``1`` /
     ``yes`` / ``on`` turn it on. Read at call time (rule #11).

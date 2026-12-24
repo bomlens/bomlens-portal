@@ -355,6 +355,25 @@ steps:
   high가 모두 `error`로 갑니다. 정확한 심각도는 경보 본문에 남고, GitHub이 정렬에
   쓰는 것은 숫자 값인 `security-severity`입니다.
 
+#### 승인된 예외 {#sarif-exceptions}
+
+포털에서 [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)를
+켜면, 승인된 예외 때문에 게이트가 세지 않은 critical 결과가 문서에서 빠집니다. EPSS나 KEV
+규칙이 여전히 막는 결과는 남습니다. 실행(run)의 `properties`에는 게이트 판정과 뺀 건수가
+들어가며, 이 건수는 PR 코멘트의 건수와 같습니다.
+
+```json
+"properties": { "gate": "pass", "releasedByException": 1 }
+```
+
+- GitHub은 업로드에서 사라진 결과의 경보를 닫고, 예외가 아니라 **fixed**로 표시합니다.
+  실행의 `properties`는 화면에 나오지 않습니다. 예외 내역과 사유, 승인자는 BomLens Portal에서
+  확인하세요.
+- 예외가 철회되거나 만료되면 다음 문서에 같은 지문으로 결과가 다시 들어가고, GitHub은
+  그 경보를 다시 엽니다.
+- SARIF `suppressions`로 표시하지 않고 결과를 빼는 이유는, GitHub이 지원한다고 밝힌 속성에
+  이 항목이 없기 때문입니다. 표시만 하면 게이트는 통과했는데 경보는 열린 채로 남습니다.
+
 문서는 워크플로가 도는 브랜치를 기술하며 게이트 판정과 같은 방식으로 해석하므로,
 Pull Request의 경보는 main이 아니라 그 PR 자신의 것입니다.
 
@@ -436,6 +455,8 @@ EPSS는 모든 CVE에 점수를 매기지 않아 동기화가 정상이어도 �
 PR 코멘트는 워크플로가 아니라 **포털이 서버 측에서** 게시합니다. 액션이 SCA 결과를 업로드한 뒤, 포털이 빌드 게이트를 평가하고 코멘트 게시가 활성화되어 있다면 포털 환경에 저장된 GitHub PAT(`GITHUB_TOKEN` 또는 `TRUSTEDOSS_GITHUB_TOKEN`)를 사용해 `https://api.github.com`을 직접 호출합니다. 워크플로는 절대로 `secrets.GITHUB_TOKEN`을 포털로 전달하지 않습니다. 포털에 저장된 installation 토큰을 가진 정식 GitHub App은 로드맵에 있습니다.
 
 코멘트는 멱등합니다. 같은 PR에서 워크플로를 다시 실행하면 기존 코멘트가 그 자리에서 갱신됩니다. 포털은 코멘트 본문의 마커 `<!-- trustedoss-sca-bot -->`로 이를 찾습니다. 찾는 범위가 PR의 최근 코멘트 500개까지라, 그보다 긴 스레드에서는 갱신 대신 새 코멘트를 답니다.
+
+승인된 예외로 풀린 결과를 코멘트에 어떻게 적는지는 [승인된 예외](gate-mode.md#exceptions)에서 설명합니다.
 
 ## 브랜치 보호
 

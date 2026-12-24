@@ -9,6 +9,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- With `GATE_FIELD_REFLECTS_EXCEPTIONS` on (still off by default), the PR
+  comment and `GET /v1/projects/{id}/gate-result/sarif` state the same verdict
+  as `gate`: critical findings it does not count because of an approved
+  exception leave both, the comment gives their number, and the SARIF run's
+  `properties` carry `gate` and `releasedByException`. Findings the EPSS or KEV
+  rule still blocks on stay. GitHub shows the alerts of findings left out as
+  fixed. While it is off, both are unchanged.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

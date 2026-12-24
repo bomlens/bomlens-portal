@@ -120,6 +120,33 @@ same lines are added to the step summary.
 The text is written in `HOST_TEXT_LANGUAGE` (`en` or `ko`), as are the commit
 status description and the merge request comment.
 
+## Approved exceptions {#exceptions}
+
+With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
+on, `gate`, the pull request or merge request comment and the
+[SARIF document](./github-actions.md#sarif-exceptions) state one verdict. A
+critical finding that `gate` does not count because of an approved exception
+leaves the comment's critical count and its upgrade list, and the comment says
+how many there are:
+
+```text
+- Released by an approved exception, not counted above: 1
+```
+
+- The comment gives only the number. The reason and the approver are in
+  BomLens Portal, because everyone who can read the pull request reads the
+  comment.
+- Other blockers (forbidden licences, EPSS, KEV, end of life, incomplete scans,
+  malicious packages) still fail the gate. A finding the EPSS or KEV rule blocks
+  on stays counted, exception or not.
+- An excepted finding below critical stays counted: `gate` never blocked on it.
+- After an exception is revoked or its last day has passed, the next request
+  counts the finding again. A comment already posted changes when the pipeline
+  runs again.
+
+The setting is off by default until 0.32.0. While it is off, the comment and
+the document count released findings as before.
+
 ## Which commit {#which-commit}
 
 The status is posted on the commit the pipeline built, because that is where

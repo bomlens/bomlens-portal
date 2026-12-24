@@ -872,6 +872,39 @@ async def reflect_exceptions(
     )
 
 
+async def released_finding_ids(
+    session: AsyncSession, project_id: uuid.UUID, result: GateResult, reflected: GateResult
+) -> frozenset[uuid.UUID]:
+    """The findings ``reflected`` (:func:`reflect_exceptions` of ``result``)
+    stopped counting, for the surfaces that list findings beside the verdict:
+    the PR comment and the SARIF document (unit Q1-13a).
+
+    The rows and the exception rule are those of :func:`reflect_exceptions`,
+    so where it subtracted nothing nothing is named here. A released critical
+    the EPSS or KEV rule still fails the gate on is not named: no exception
+    releases those rules, and the list has to keep what blocks. Call it in
+    the snapshot the two results were read in."""
+    if reflected is result or result.scan_id is None:
+        return frozenset()
+    current = await latest_succeeded_scan_id(session, project_id)
+    identity = aliased(SecurityFinding, name="sca_identity")
+    stmt = _sca_open_rows(
+        select(VulnerabilityFinding.id),
+        result.scan_id,
+        identity,
+        result.reachable_relaxation_applied,
+    ).where(
+        cast(VulnerabilityModel.severity, String) == "critical",
+        gate_exception_in_force(identity, path_patterns=result.scan_id == current),
+    )
+    if result.epss_threshold is not None:
+        above = VulnerabilityModel.epss_score >= result.epss_threshold
+        stmt = stmt.where(func.coalesce(above, False).is_(False))
+    if result.kev_gate_enabled:
+        stmt = stmt.where(VulnerabilityModel.kev.is_(False))
+    return frozenset((await session.execute(stmt)).scalars())
+
+
 # ---------------------------------------------------------------------------
 # Upload gates
 # ---------------------------------------------------------------------------

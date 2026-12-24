@@ -44,10 +44,19 @@ decision that does not change the code's exposure; code scanning is asking
 "what should a reviewer look at", where re-raising something a team already
 triaged is how a scanner trains people to ignore it. The two answers differ on
 purpose, and `_CLOSED_FINDING_STATUSES` is the shared vocabulary for it.
+
+With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, a finding the gate does not count
+because of an approved exception is left out too, not marked with
+``suppressions``. GitHub's list of supported SARIF properties does not have
+that one and says others are ignored, so a marked result would stay an open
+alert next to a gate that passes. GitLab skips such results, so there both
+ways read the same. What was left out is not hidden: the run's ``properties``
+give the gate's verdict and the number (:class:`SarifVerdict`).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Final
 
 from core.product_identity import PRODUCT_NAME, PRODUCT_URL
@@ -80,6 +89,16 @@ _SEVERITY_TO_LEVEL: Final[dict[str, str]] = {
     "low": _LEVEL_NOTE,
     "unknown": _LEVEL_NOTE,
 }
+
+
+@dataclass(frozen=True)
+class SarifVerdict:
+    """What the run says about the gate. Code scanning is read by everyone
+    with access to the repository, so there is no reason, approver or
+    finding id of an exception here."""
+
+    gate: str
+    released_count: int
 
 
 def severity_to_level(severity: str | None) -> str:
@@ -140,6 +159,7 @@ def build_sarif(
     findings: list[dict[str, Any]],
     project_name: str,
     tool_version: str,
+    verdict: SarifVerdict | None = None,
 ) -> dict[str, Any]:
     """Build the SARIF document for one scan's open findings.
 
@@ -149,6 +169,8 @@ def build_sarif(
     with an empty ``results`` list, which is the correct thing to upload: it is
     what clears previously-reported alerts on the branch. Returning nothing, or
     skipping the upload, would leave fixed alerts showing forever.
+
+    ``verdict`` adds the run's ``properties``; without it the document has none.
     """
     rules: list[dict[str, Any]] = []
     rule_index: dict[str, int] = {}
@@ -214,6 +236,12 @@ def build_sarif(
             }
         )
 
+    properties: dict[str, Any] = {}
+    if verdict is not None:
+        properties["properties"] = {
+            "gate": verdict.gate,
+            "releasedByException": verdict.released_count,
+        }
     return {
         "$schema": SARIF_SCHEMA,
         "version": SARIF_VERSION,
@@ -228,6 +256,7 @@ def build_sarif(
                     }
                 },
                 "results": results,
+                **properties,
             }
         ],
     }
@@ -236,6 +265,7 @@ def build_sarif(
 __all__ = [
     "SARIF_SCHEMA",
     "SARIF_VERSION",
+    "SarifVerdict",
     "build_sarif",
     "severity_to_level",
 ]

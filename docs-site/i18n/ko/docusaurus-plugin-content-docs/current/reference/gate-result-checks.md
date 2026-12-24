@@ -221,6 +221,12 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에서는 풀린 결과만 막던 잡이
 통과합니다. 커밋 상태 모드는 바뀌지 않습니다. 커밋 상태는 이미 `overall`을 따릅니다.
 
+[PR 코멘트](../ci-integration/gate-mode.md#exceptions)와
+[SARIF 문서](../ci-integration/github-actions.md#sarif-exceptions)(`GET /v1/projects/{id}/gate-result/sarif`)도
+`gate`와 같은 판정을 알립니다. 예외 때문에 `gate`가 세지 않은 critical 결과를 둘 다 빼고,
+뺀 건수를 적습니다. 풀린 결과라도 EPSS나 KEV 규칙이 여전히 막으면 둘 다에 남습니다.
+설정이 꺼져 있으면 둘 다 이전과 같습니다.
+
 ## 스캔 지정 {#pinning}
 
 설정을 켜면 `scan_id`(또는 `release` 레이블이 가리키는 스캔)는 다음 중 하나일 때만

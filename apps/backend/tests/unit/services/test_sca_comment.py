@@ -160,6 +160,26 @@ def test_markdown_has_no_empty_scan_warning_on_an_ordinary_scan(outcome: str | N
     assert "no components found" not in body
 
 
+@pytest.mark.parametrize(
+    ("language", "line"),
+    [
+        ("en", "- Released by an approved exception, not counted above: 2"),
+        ("ko", "- 승인된 예외로 해제되어 위 건수에서 뺀 결과: 2건"),
+    ],
+)
+def test_markdown_says_how_many_findings_an_exception_left_out(language: str, line: str) -> None:
+    """The one line is the whole difference, and none is written for zero."""
+    with_two = build_pr_comment_markdown(
+        gate_result=_make_gate_result(),
+        summary=_make_summary(language=language, released_count=2),
+    )
+    without = build_pr_comment_markdown(
+        gate_result=_make_gate_result(), summary=_make_summary(language=language)
+    )
+    assert [x for x in with_two.splitlines() if x not in without.splitlines()] == [line]
+    assert with_two.replace(f"{line}\n", "") == without
+
+
 def test_markdown_skips_view_link_when_project_url_missing() -> None:
     body = build_pr_comment_markdown(
         gate_result=_make_gate_result(),
