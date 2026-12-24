@@ -125,10 +125,9 @@ def read_original(path: str, digest: str) -> bytes:
 
 def _components(api: str, token: str, pid: str) -> list[dict]:
     items: list[dict] = []
-    page = 1
     while True:
         s, b, _ = rg._req(
-            "GET", f"{api}/v1/projects/{pid}/components?size=100&page={page}", token=token
+            "GET", f"{api}/v1/projects/{pid}/components?limit=500&offset={len(items)}", token=token
         )
         if s != 200:
             raise RuntimeError(f"components failed {s}: {b[:160]!r}")
@@ -137,7 +136,6 @@ def _components(api: str, token: str, pid: str) -> list[dict]:
         items += got
         if not got or len(items) >= (body.get("total") or 0):
             return items
-        page += 1
 
 
 def _key(component: dict) -> str:
