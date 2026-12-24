@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+#
+# The worker's cosign, signing without an entry in the public transparency log.
+# An entry cannot be deleted, and this key and these SBOMs belong to one test
+# run. compose.offline-signing.yml puts it before the real one on the path.
+#
+# cosign 3.1.4 leaves --tlog-upload out of its --help and calls it deprecated,
+# but takes it. It has no environment variable for this.
+calls=${COSIGN_CALLS:-/tmp/cosign-calls.log}
+case "$1" in
+  sign-blob | attest-blob) ;;
+  *)
+    echo "cosign-offline: only sign-blob and attest-blob are expected, not '$1'" >&2
+    exit 64
+    ;;
+esac
+command=$1
+shift
+echo "call $command --tlog-upload=false $*" >> "$calls"
+"${REAL_COSIGN:-/usr/local/bin/cosign}" "$command" --tlog-upload=false "$@" 2>> "$calls"
+code=$?
+echo "exit $code" >> "$calls"
+exit "$code"

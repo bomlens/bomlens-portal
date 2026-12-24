@@ -13,6 +13,8 @@ import base64
 import gzip
 import importlib.util
 import io
+import os
+import subprocess
 import sys
 import tarfile
 import threading
@@ -26,6 +28,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 FOLDER = Path(__file__).resolve().parents[4] / "tests" / "e2e" / "engine-registry"
 USER, PASSWORD = "scan-user", uuid.uuid4().hex
@@ -132,3 +135,104 @@ def test_only_the_repositorys_own_pom_names_the_transitive_library(tmp_path: Pat
         project(tmp_path / kind, "http://r/")
         text = "".join(p.read_text() for p in (tmp_path / kind).rglob("*") if p.is_file())
         assert case.DIRECT in text and case.TRANSITIVE not in text
+
+
+# --------------------------------------------------------------------------
+# Signing without an entry in the public transparency log
+# --------------------------------------------------------------------------
+
+ROOT = FOLDER.parents[2]
+OVERRIDE = "tests/e2e/engine-registry/compose.offline-signing.yml"
+
+
+@pytest.fixture
+def compose_check(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    monkeypatch.setenv("GOLDEN_API", "http://localhost")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    return _load("check_compose")
+
+
+def _sign(tmp_path: Path, *args: str, code: int = 0) -> tuple[int, str, str]:
+    """Run the wrapper around a cosign that says what it was given."""
+    real, calls = tmp_path / "real", tmp_path / "calls.log"
+    real.write_text(f'#!/bin/sh\nfor a in "$@"; do echo "<$a>"; done\necho said >&2\nexit {code}\n')
+    real.chmod(0o755)
+    done = subprocess.run(
+        [str(FOLDER / "cosign-offline" / "cosign"), *args],
+        env={**os.environ, "REAL_COSIGN": str(real), "COSIGN_CALLS": str(calls)},
+        capture_output=True, text=True, check=False,
+    )
+    return done.returncode, done.stdout, calls.read_text() if calls.exists() else ""
+
+
+@pytest.mark.parametrize("command", ["sign-blob", "attest-blob"])
+def test_the_wrapper_turns_the_upload_off_and_changes_nothing_else(
+    tmp_path: Path, command: str
+) -> None:
+    code, out, calls = _sign(tmp_path, command, "--yes", "--key", "a key", "--", "sbom", code=3)
+    assert code == 3
+    assert out.split("\n")[:-1] == [
+        f"<{command}>", "<--tlog-upload=false>", "<--yes>", "<--key>", "<a key>", "<-->", "<sbom>"
+    ]
+    assert calls.splitlines()[1:] == ["said", "exit 3"]
+
+
+def test_the_wrapper_refuses_a_command_it_does_not_know(tmp_path: Path) -> None:
+    assert _sign(tmp_path, "sign", "image") == (64, "", "")
+
+
+def test_only_calls_that_were_kept_offline_pass(compose_check: ModuleType) -> None:
+    def calls(*lines: str) -> list[str]:
+        return compose_check.signed_offline("\n".join(lines))
+
+    sign = "call sign-blob --tlog-upload=false --yes"
+    attest = "call attest-blob --tlog-upload=false --yes"
+    assert calls(sign, "exit 0", attest, "Signing artifact...", "exit 0") == []
+    assert calls() != []
+    assert calls(sign, "exit 0") != []
+    assert calls(attest, "exit 0") != []
+    assert calls(sign, "exit 0", attest, "exit 1") != []
+    assert calls(sign, "exit 0", attest) != []
+    assert calls(sign, "exit 0", attest, "exit 0", "call sign-blob --yes", "exit 0") != []
+    said = "tlog entry created with index: 1"
+    assert calls(sign, said, "exit 0", attest, "exit 0") != []
+
+
+@pytest.mark.parametrize(
+    ("said", "passes"),
+    [
+        ("/opt/cosign-offline/cosign\n127.0.0.1  rekor.sigstore.dev\n", True),
+        ("/usr/local/bin/cosign\n127.0.0.1  rekor.sigstore.dev\n", False),
+        ("/opt/cosign-offline/cosign\n203.0.113.9  rekor.sigstore.dev\n", False),
+        ("", False),
+    ],
+)
+def test_nothing_is_scanned_when_a_signature_could_be_published(
+    compose_check: ModuleType, monkeypatch: pytest.MonkeyPatch, said: str, passes: bool
+) -> None:
+    monkeypatch.setattr(compose_check, "output", lambda *_argv: said.encode())
+    if passes:
+        compose_check.require_offline_signing()
+    else:
+        with pytest.raises(SystemExit, match="could publish"):
+            compose_check.require_offline_signing()
+
+
+def test_every_workflow_step_with_a_signing_key_signs_offline() -> None:
+    """A key in a workflow's stack would publish an entry on every run."""
+    with_key = []
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for job in (yaml.safe_load(path.read_text()).get("jobs") or {}).values():
+            for step in job.get("steps") or []:
+                if "COSIGN_KEY_PATH=" in step.get("run", "") or "COSIGN_KEY" in str(
+                    step.get("env", "")
+                ):
+                    with_key.append(step["name"])
+                    assert step["env"]["COMPOSE_FILE"].split(":")[-1] == OVERRIDE
+                    assert 'echo "PATH=/opt/cosign-offline:$WORKER_PATH"' in step["run"]
+    assert with_key == ["Repositories that need a login (real engine)"]
+    worker = yaml.safe_load((ROOT / OVERRIDE).read_text())["services"]["worker-engine"]
+    source, target, mode = worker["volumes"][0].split(":")
+    assert (target, mode) == ("/opt/cosign-offline", "ro")
+    assert os.access(ROOT / source / "cosign", os.X_OK)
+    assert worker["extra_hosts"] == ["rekor.sigstore.dev:127.0.0.1"]

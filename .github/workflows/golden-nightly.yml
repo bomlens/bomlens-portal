@@ -610,7 +610,7 @@ jobs:
       - name: Repositories that need a login (real engine)
         if: matrix.shard == 'jvm' && env.GOLDEN_ENGINE == 'bomlens' && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
         env:
-          COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.scancode.yml:apps/backend/tests/e2e/golden/compose.trivy-db.yml:apps/backend/tests/e2e/golden/compose.bomlens.yml
+          COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.scancode.yml:apps/backend/tests/e2e/golden/compose.trivy-db.yml:apps/backend/tests/e2e/golden/compose.bomlens.yml:tests/e2e/engine-registry/compose.offline-signing.yml
           COMPOSE_PROFILES: bomlens-engine
           SCAN_ENGINE: bomlens
           GOLDEN_API: http://localhost:8000
@@ -633,7 +633,13 @@ jobs:
           chmod 777 secrets/cosign
           docker-compose run --rm --no-deps -T -e COSIGN_PASSWORD= -v "$PWD/secrets/cosign:/out" \
             -w /out --entrypoint cosign celery-worker generate-key-pair
-          echo "COSIGN_KEY_PATH=/cosign/cosign.key" >> "$GOLDEN_ENGINE_ENV_FILE"
+          # Signed without an entry in the public transparency log: see
+          # tests/e2e/engine-registry/compose.offline-signing.yml.
+          WORKER_PATH=$(docker-compose exec -T celery-worker printenv PATH)
+          {
+            echo "COSIGN_KEY_PATH=/cosign/cosign.key"
+            echo "PATH=/opt/cosign-offline:$WORKER_PATH"
+          } >> "$GOLDEN_ENGINE_ENV_FILE"
 
           # The files are there when the worker starts, for the start warning.
           python - "$URL" <<'PY'

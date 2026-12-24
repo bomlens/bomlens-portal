@@ -13,6 +13,7 @@ folder and a signing key.
   runs, the workspace while and after, logs, the database (audit log and scan
   metadata), SBOM downloads and the signature bundle. Each place is also
   checked for something that has to be there, so an empty capture fails.
+* What is signed gets no entry in the public transparency log.
 
 The password is made by the workflow for the run and is never printed.
 """
@@ -272,6 +273,30 @@ def go_scan(token: str, work: Path, volume: Path) -> None:
     check(names == ["scan.log"], f"go: only the scan's log is left {names}")
 
 
+def require_offline_signing() -> None:
+    """Stop before the first scan unless nothing it signs can be published."""
+    found = output(
+        "docker-compose", "exec", "-T", "worker-engine", "sh", "-c",
+        "command -v cosign; getent hosts rekor.sigstore.dev",
+    ).decode().split()
+    if found[:2] != ["/opt/cosign-offline/cosign", "127.0.0.1"]:
+        raise SystemExit(f"FAIL  the engine worker could publish what it signs: {found}")
+    print("ok    signing is offline", found, flush=True)
+
+
+def signed_offline(calls: str) -> list[str]:
+    """What is wrong with the calls ``cosign-offline/cosign`` wrote down."""
+    lines = calls.splitlines()
+    made = [line for line in lines if line.startswith("call ")]
+    wrong = [f"no {c}" for c in ("sign-blob", "attest-blob")
+             if not any(line.startswith(f"call {c} ") for line in made)]
+    wrong += [line for line in made if " --tlog-upload=false " not in line]
+    wrong += [line for line in lines if "tlog entry created" in line or "rekor" in line.lower()]
+    if [line for line in lines if line.startswith("exit ")] != ["exit 0"] * len(made):
+        wrong.append("a call failed")
+    return wrong
+
+
 def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> None:
     print("\n== the installation, after the scans", flush=True)
     after = work / "after"
@@ -296,6 +321,13 @@ def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> N
         check(expected in dump, f"the database dump has {expected.decode()}")
     search("the database", {"dump": dump}, needles)
 
+    calls = output(
+        "docker-compose", "exec", "-T", "worker-engine", "cat", "/tmp/cosign-calls.log"  # noqa: S108
+    ).decode()
+    wrong = signed_offline(calls)
+    made = sum(line.startswith("call ") for line in calls.splitlines())
+    check(not wrong, f"{made} signature(s), none in the public log {wrong}")
+
     logs = {}
     for service in ("worker-engine", "backend", "celery-worker", "docker-socket-proxy"):
         logs[service] = output("docker-compose", "logs", "--no-color", service)
@@ -317,6 +349,7 @@ def main() -> int:
     user, password = os.environ["REGISTRY_USER"], os.environ["REGISTRY_PASSWORD"]
     needles = case.forms(user, password)
     args.work.mkdir(parents=True)
+    require_offline_signing()
     token = golden.login(API)
     for login in (True, False):
         # Read again for each scan, so the worker is not restarted in between.
