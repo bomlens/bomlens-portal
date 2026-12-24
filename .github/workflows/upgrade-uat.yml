@@ -814,6 +814,10 @@ jobs:
       - name: Dump compose logs on failure
         if: failure()
         run: |
+          # Traefik has failed to bind :443 on a fresh runner: name the owner.
+          sudo ss -Htanp '( sport = :80 or sport = :443 )' || true
+          docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}' || true
+          docker version --format '{{.Server.Version}}' || true
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml ps || true
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml logs --tail=300 || true
           cat "${RUNNER_TEMP}/fake-gitlab.log" "${RUNNER_TEMP}/gitlab-notes.json" || true
