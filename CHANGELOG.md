@@ -62,10 +62,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   standard library as `pkg:golang/stdlib` and leaves the scanned image out of
   the components, as the engine's own scans do, and a VEX statement naming
   `pkg:github/golang/go` matches it. Only `false`, `0`, `no` or `off` turn it
-  off. An installation whose `.env` holds `BOMLENS_FORMAT_COMPAT_ENABLED=false`
-  (copied from the 0.31.0 example by `upgrade.sh`), or whose Helm values still
-  say `false` under `--reuse-values`, stays off until that value is removed or
-  set to `true`.
+  off. A `BOMLENS_FORMAT_COMPAT_ENABLED=false` that you wrote in `.env`, or the
+  `false` that a Helm release installed from the 0.31.0 chart keeps under
+  `--reuse-values`, stays off until you remove it or set `true`.
 - The BomLens scan engine is updated from 1.15.7 to 1.16.0. Results can
   differ from earlier scans of the same target: the engine lists Go modules
   for one target platform, leaves some Maven, Android and Ruby build-only

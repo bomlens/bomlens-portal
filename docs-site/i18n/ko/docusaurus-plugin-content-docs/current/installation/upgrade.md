@@ -219,11 +219,11 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 `BOMLENS_FORMAT_COMPAT_ENABLED`의 기본값이 켜짐이므로, 업로드한 BomLens SBOM과 가져온
 VEX 문서를 엔진이 직접 수행한 스캔과 같은 방식으로 읽습니다
 ([BomLens 1.15.13 이상이 작성한 SBOM](../ci-integration/sbom-upload.md#bomlens-format)).
-기본값은 이 설정이 어디에도 적혀 있지 않을 때만 적용됩니다. 0.31.0 이하에서 올린 설치는
-`upgrade.sh`가 예시 파일의 줄을 `.env`에 복사하므로 `.env`에
-`BOMLENS_FORMAT_COMPAT_ENABLED=false`가 남아 있을 수 있고, `--reuse-values`로 올린 Helm
-릴리스는 `env.bomlensFormatCompat: false`를 그대로 유지합니다. 둘 중 하나라도 있으면 그
-줄을 지우거나 `true`로 바꿀 때까지 꺼진 채로 남습니다.
+기본값은 이 설정이 어디에도 적혀 있지 않을 때만 적용됩니다. 다음 두 값이 있으면 꺼진 채로
+남습니다. 하나는 `.env`에 직접 적은 `BOMLENS_FORMAT_COMPAT_ENABLED=false`이고, 다른 하나는
+0.31.0 차트로 설치한 Helm 릴리스를 `--reuse-values`로 올릴 때 유지되는
+`env.bomlensFormatCompat: false`입니다. 그 줄을 지우거나 `true`로 바꾸면 켜집니다.
+`.env.example`의 줄은 주석이므로 `upgrade.sh`가 `.env`에 아무것도 더하지 않습니다.
 
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 

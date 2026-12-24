@@ -225,12 +225,12 @@ or on 0.30.1, and finalized there before upgrading
 `BOMLENS_FORMAT_COMPAT_ENABLED` defaults to on, so an uploaded BomLens SBOM
 and an imported VEX document are read as the engine's own scans are
 ([SBOMs written by BomLens 1.15.13 or later](../ci-integration/sbom-upload.md#bomlens-format)).
-The default applies only where the setting is not written down. An
-installation upgraded from 0.31.0 or earlier may hold
-`BOMLENS_FORMAT_COMPAT_ENABLED=false` in `.env`, because `upgrade.sh` copies
-the example's line into it, and a Helm release upgraded with `--reuse-values`
-keeps `env.bomlensFormatCompat: false`. Either one keeps the setting off until
-you remove the line or set `true`.
+The default applies only where the setting is not written down. Two values
+keep it off: a `BOMLENS_FORMAT_COMPAT_ENABLED=false` that you wrote in `.env`,
+and the `env.bomlensFormatCompat: false` that a Helm release installed from the
+0.31.0 chart keeps when you upgrade with `--reuse-values`. Remove the line, or
+set `true`, to turn it on. The `.env.example` line is a comment, so
+`upgrade.sh` adds nothing to `.env`.
 
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 

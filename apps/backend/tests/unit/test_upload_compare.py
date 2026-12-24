@@ -52,7 +52,7 @@ def _engine(original: dict[str, Any]) -> list[dict[str, Any]]:
     for c in original["components"]:
         if not _is_package(c) or uc._is_target(c):
             continue
-        purl = c["purl"].split("?", 1)[0].replace(NEW_STDLIB, STDLIB)
+        purl = (c.get("purl") or "").split("?", 1)[0].replace(NEW_STDLIB, STDLIB) or None
         out.append({"name": c["name"], "version": c.get("version"), "purl": purl})
     return out
 
@@ -67,7 +67,7 @@ def _upload(original: dict[str, Any]) -> list[dict[str, Any]]:
         if not _is_package(c):
             out.append({"name": c["name"], "version": c.get("version"), "purl": "0a1b2c3d4e5f6071"})
             continue
-        purl = c["purl"].replace(NEW_STDLIB, STDLIB)
+        purl = (c.get("purl") or "").replace(NEW_STDLIB, STDLIB) or None
         out.append({"name": c["name"], "version": c.get("version"), "purl": purl})
     return out
 
@@ -127,6 +127,27 @@ def test_a_component_without_a_purl_that_the_engine_path_stores_is_compared(
 ) -> None:
     up = _upload(original) + [{"name": "odd", "purl": None}]
     assert uc.compare(original, _engine(original), up) == ["only in the upload: name:odd"]
+
+
+def test_only_a_file_or_operating_system_component_without_a_purl_is_left_out(
+    original: dict[str, Any],
+) -> None:
+    # A library with no purl, and a file that has one, are packages the engine
+    # path stores; neither may be treated as a component an upload alone keeps.
+    original["components"] += [
+        {"type": "library", "name": "no-purl-library", "version": "1"},
+        {"type": "file", "name": "/opt/with-purl", "purl": "pkg:generic/with-purl@1"},
+    ]
+    names = uc.excluded_names(original)
+    assert "no-purl-library" not in names and "/opt/with-purl" not in names
+    assert {"alpine", "/bin/busybox"} <= names
+    # The library is stored by both paths, so both lists have it and match.
+    assert uc.compare(original, _engine(original), _upload(original)) == []
+    # Dropped on one side, it is a difference: it is compared by its name.
+    up = [c for c in _upload(original) if c["name"] != "no-purl-library"]
+    assert uc.compare(original, _engine(original), up) == [
+        "only in the engine scan: name:no-purl-library"
+    ]
 
 
 def test_a_comparison_with_nothing_to_compare_fails() -> None:
