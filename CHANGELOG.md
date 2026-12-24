@@ -20,8 +20,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   address into package data, the address stays in the stored SBOM, the
   signature bundle and a component's `raw_data`. The four SBOM downloads leave
   those fields out, but the PURL of a Cargo crate from another registry than
-  crates.io holds the index address there too. `docker-compose.yml` now gives `MVN_ARGS`,
-  `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` to `worker-scan` only.
+  crates.io holds the index address, there and in the VEX files and the Excel
+  report. `docker-compose.yml` now gives `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`
+  and `PIP_CONFIG_FILE` to `worker-scan` only.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline
