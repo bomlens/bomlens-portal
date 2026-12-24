@@ -183,7 +183,8 @@ def test_the_wrapper_refuses_a_command_it_does_not_know(tmp_path: Path) -> None:
 
 def test_only_calls_that_were_kept_offline_pass(compose_check: ModuleType) -> None:
     def calls(*lines: str) -> list[str]:
-        return compose_check.signed_offline("\n".join(lines))
+        wrong: list[str] = compose_check.signed_offline("\n".join(lines))
+        return wrong
 
     sign = "call sign-blob --tlog-upload=false --yes"
     attest = "call attest-blob --tlog-upload=false --yes"
