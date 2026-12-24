@@ -20,9 +20,19 @@ import pytest
 
 #: Released as active lines in 0.30.1 or earlier, so installs already have them.
 #: Turning one of these on by default needs an upgrade notice as well.
-_ALREADY_RELEASED = {"INTAKE_REQUESTS_ENABLED", "SCANOSS_ENABLED"}
+_ALREADY_RELEASED = {"INTAKE_REQUESTS_ENABLED", "SCANOSS_ENABLED", "COSIGN_KEYLESS"}
 
-_ACTIVE_OFF = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*_ENABLED)=false\s*$", re.MULTILINE)
+#: Any key set to an off word, and an `_ENABLED` key set to 0 or left empty. Not
+#: every switch is called `_ENABLED` (GATE_FIELD_REFLECTS_EXCEPTIONS is not).
+_ACTIVE_OFF = re.compile(
+    r"""^[ \t]*(?:([A-Za-z_]\w*)=["']?(?:false|no|off)["']?"""
+    r"""|(\w+_ENABLED)=["']?0?["']?)[ \t]*(?:\#.*)?$""",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def _pinned_off(text: str) -> set[str]:
+    return {a or b for a, b in _ACTIVE_OFF.findall(text)}
 
 
 def _repo_root() -> Path:
@@ -33,16 +43,35 @@ def _repo_root() -> Path:
     raise AssertionError("unreachable")
 
 
+@pytest.mark.parametrize(
+    ("line", "pinned"),
+    [
+        ("GATE_FIELD_REFLECTS_EXCEPTIONS=false", True),
+        ("X_ENABLED=False", True),
+        ('X_ENABLED="false"', True),
+        ("X_ENABLED=off  # note", True),
+        ("X_ENABLED=0", True),
+        ("X_ENABLED=", True),
+        ("# X_ENABLED=false", False),
+        ("X_ENABLED=true", False),
+        ("SMTP_USER=", False),
+        ("RETRIES=0", False),
+    ],
+)
+def test_what_counts_as_pinned_off(line: str, pinned: bool) -> None:
+    assert bool(_pinned_off(f"A=1\n{line}\nB=2\n")) is pinned
+
+
 def test_no_new_switch_is_pinned_off() -> None:
     text = (_repo_root() / ".env.example").read_text(encoding="utf-8")
-    assert set(_ACTIVE_OFF.findall(text)) == _ALREADY_RELEASED
+    assert _pinned_off(text) == _ALREADY_RELEASED
 
 
 def test_an_upgrade_does_not_pin_a_switch_off(tmp_path: Path) -> None:
     """Run the real sync against a `.env` that knows none of the switches."""
     root = _repo_root()
     env = tmp_path / ".env"
-    env.write_text("INTAKE_REQUESTS_ENABLED=false\nSCANOSS_ENABLED=false\n", encoding="utf-8")
+    env.write_text("".join(f"{k}=false\n" for k in sorted(_ALREADY_RELEASED)), encoding="utf-8")
     subprocess.run(
         [
             "bash",
@@ -59,4 +88,4 @@ def test_an_upgrade_does_not_pin_a_switch_off(tmp_path: Path) -> None:
     synced = env.read_text(encoding="utf-8")
     # The sync ran: a key with an active line in the example was appended.
     assert re.search(r"^DATABASE_URL=", synced, re.MULTILINE)
-    assert set(_ACTIVE_OFF.findall(synced)) == _ALREADY_RELEASED
+    assert _pinned_off(synced) == _ALREADY_RELEASED
