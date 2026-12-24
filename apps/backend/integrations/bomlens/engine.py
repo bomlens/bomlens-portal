@@ -402,8 +402,8 @@ def build_policy(
 def _engine_gid(options: DockerOptions | KubernetesOptions) -> int:
     """The group the engine's containers read the workspace with.
 
-    On Kubernetes the Pods' ``fsGroup``: on storage that maps root to nobody,
-    the group is all stage 1 has. On Docker stage 1 is root.
+    On Kubernetes the Pods' ``fsGroup``, which the cluster may set to another
+    group than the worker's. On Docker, the worker's own.
     """
     if isinstance(options, KubernetesOptions) and options.fs_group is not None:
         return int(options.fs_group)

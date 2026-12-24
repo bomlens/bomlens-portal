@@ -492,7 +492,7 @@ worker:
         readOnly: true
 ```
 
-Open the way to the repository with `networkPolicy.engineJobs.extraEgress`, as for a mirror above. If you set `worker.engine.jobs.fsGroup`, it has to be a group the engine worker is in; otherwise source scans fail with an error that names the setting.
+Open the way to the repository with `networkPolicy.engineJobs.extraEgress`, as for a mirror above. If you set `worker.engine.jobs.fsGroup`, it has to be a group the engine worker is in; otherwise source scans fail with an error that names the setting. The workspace volume must not map root to another user (NFS `root_squash`). In a test on such an export the engine's source scan failed even without these files, and a Pod could not read a copy.
 
 To check a login, scan a project that needs the repository and look for a dependency of the internal package in the SBOM, not for the package itself: a build that failed to log in still lists what the project's own files name.
 

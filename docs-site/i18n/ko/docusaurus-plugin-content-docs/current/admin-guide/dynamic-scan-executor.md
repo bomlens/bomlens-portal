@@ -491,7 +491,7 @@ worker:
         readOnly: true
 ```
 
-저장소로 가는 경로는 위의 미러와 같이 `networkPolicy.engineJobs.extraEgress`로 엽니다. `worker.engine.jobs.fsGroup`을 설정했다면 엔진 워커가 속한 그룹이어야 합니다. 그렇지 않으면 이 설정의 이름이 담긴 오류와 함께 소스 스캔이 실패합니다.
+저장소로 가는 경로는 위의 미러와 같이 `networkPolicy.engineJobs.extraEgress`로 엽니다. `worker.engine.jobs.fsGroup`을 설정했다면 엔진 워커가 속한 그룹이어야 합니다. 그렇지 않으면 이 설정의 이름이 담긴 오류와 함께 소스 스캔이 실패합니다. 워크스페이스 볼륨은 root를 다른 사용자로 바꾸지 않아야 합니다(NFS의 `root_squash`). 이렇게 설정한 NFS에서 시험했을 때, 이 파일들이 없어도 엔진의 소스 스캔이 실패했고 Pod는 복사본을 읽지 못했습니다.
 
 로그인이 되는지 확인하려면 그 저장소가 필요한 프로젝트를 스캔한 뒤, 사내 패키지 자체가 아니라 그 패키지가 의존하는 패키지가 SBOM에 있는지 보십시오. 로그인에 실패한 빌드도 프로젝트 파일에 적힌 패키지는 목록에 올립니다.
 
