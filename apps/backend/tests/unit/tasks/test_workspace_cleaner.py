@@ -26,6 +26,8 @@ from typing import Any
 
 import pytest
 
+from tests._bomlens_engine import RootsFolder
+
 
 def _age_dir(path: Path, seconds: int) -> None:
     """Backdate a directory's mtime so it looks ``seconds`` old."""
@@ -287,7 +289,7 @@ def test_a_registry_copy_the_cleaner_cannot_remove_stays_findable(
     home = workspace / "bomlens" / "tmp-1-stage1" / "sbomhome"
     home.mkdir(parents=True)
     (home / "gradle.properties").write_text("x")
-    home.chmod(0o555)
+    home_of_root = RootsFolder(monkeypatch, home)
     _age_dir(workspace, 9999)
 
     @contextmanager
@@ -307,14 +309,33 @@ def test_a_registry_copy_the_cleaner_cannot_remove_stays_findable(
     assert sorted(p.name for p in workspace.iterdir()) == [".registry", "bomlens"]
     assert list((workspace / ".registry").iterdir()) == []
 
-    home.chmod(0o755)
+    home_of_root.hand_over()
     _age_dir(workspace, 9999)
     assert mod.workspace_cleaner_task.run()["reclaimed"] == [str(scan_id)]
     assert not workspace.exists()
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
-def test_a_workspace_without_copies_that_stays_is_logged_too(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mark", [True, False])
+def test_folders_their_owner_cannot_write_to_are_reclaimed(tmp_path: Path, mark: bool) -> None:
+    """A Go module cache is read-only, with and without registry copies."""
+    import tasks.workspace_cleaner as mod
+
+    workspace = tmp_path / str(uuid.uuid4())
+    module = workspace / "bomlens" / "tmp-1-stage1" / "mod"
+    module.mkdir(parents=True)
+    (module / "go.mod").write_text("x")
+    module.chmod(0o555)
+    if mark:
+        (workspace / ".registry").mkdir()
+    assert mod._reclaim(workspace) is True
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_workspace_without_copies_that_stays_is_logged_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import structlog
 
     import tasks.workspace_cleaner as mod
@@ -322,11 +343,12 @@ def test_a_workspace_without_copies_that_stays_is_logged_too(tmp_path: Path) -> 
     locked = tmp_path / str(uuid.uuid4()) / "bomlens"
     locked.mkdir(parents=True)
     (locked / "file").write_text("x")
-    locked.chmod(0o555)
+    of_root = RootsFolder(monkeypatch, locked)
     with structlog.testing.capture_logs() as logs:
         assert mod._reclaim(locked.parent) is False
     assert [(e["event"], e["scan_id"]) for e in logs] == [
         ("workspace_cleaner_left_behind", locked.parent.name)
     ]
-    locked.chmod(0o755)
+    # Its mode is as it was: the owner may change it, and that is enough.
+    of_root.hand_over()
     assert mod._reclaim(locked.parent) is True

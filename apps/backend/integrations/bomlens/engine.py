@@ -27,6 +27,7 @@ Nothing here reads a result: :mod:`integrations.bomlens.contract` and
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import uuid
 from collections import deque
@@ -888,8 +889,13 @@ def take_ownership(scan_dir: Path, scan_id: str, backend: Any | None = None) -> 
     The runner does this at the end of a source scan. A killed worker never got
     there, and cannot remove what stage 1 wrote as root. Same container as the
     runner's: the engine image, no network, a read-only root, the one folder.
+    It also gives the owner every right on the folders, as a build can take the
+    owner's own away. ``chmod -R`` does not follow a link it finds.
+
     It carries the scan's label, so a second reclaim leaves the scan alone
-    while it runs. Only for a scan none of whose containers is left.
+    while it runs, and the reaper keeps it until its deadline. Its name is its
+    own: a start that fails removes the container of the same name. Only for a
+    scan none of whose other containers is left.
 
     ``False`` when there is nothing to do it on: Kubernetes, where a Pod's
     ``/tmp`` is not in the workspace and ``fsGroup`` decides, and a worker that
@@ -908,12 +914,15 @@ def take_ownership(scan_dir: Path, scan_id: str, backend: Any | None = None) -> 
         raise BomLensEngineError("the scan's folder is not in the engine's workspace") from None
     component = "engine-chown"
     spec = ContainerSpec(
-        name=f"bomlens-{scan_id}-reclaim",
+        name=f"bomlens-{scan_id}-reclaim-{secrets.token_hex(4)}",
         component=component,
         image=policy.images.engine.run_ref,
         user="0:0",
-        entrypoint=("chown",),
-        args=("-R", "-h", f"{policy.uid}:{policy.gid}", "/w/engine"),
+        entrypoint=("sh",),
+        args=(
+            "-c",
+            f"chown -R -h {policy.uid}:{policy.gid} /w/engine && chmod -R u+rwX /w/engine",
+        ),
         workdir=None,
         env={},
         mounts=(MountSpec("/w/engine", VOLUME_WORKSPACE, subpath, False),),

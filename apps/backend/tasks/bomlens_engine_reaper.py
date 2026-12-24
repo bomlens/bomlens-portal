@@ -83,6 +83,11 @@ def _scan_statuses(scan_hexes: set[str]) -> dict[str, str]:
         return {scan_id.hex: str(status) for scan_id, status in rows}
 
 
+#: The component of a container that hands a scan's files to the worker, the
+#: runner's and the one :func:`reclaim_registry_copies` starts.
+_HAND_OVER = "engine-chown"
+
+
 def _reap_reason(
     container: engine.EngineContainer, statuses: dict[str, str], now: float
 ) -> str | None:
@@ -97,6 +102,10 @@ def _reap_reason(
         return "unlabelled"
     if container.deadline < now:
         return "past_deadline"
+    if container.component == _HAND_OVER:
+        # Its scan has ended, or a worker still ends it. Cut short, root's
+        # files stay where the worker cannot remove them.
+        return None
     status = statuses.get(container.scan_id)
     if status is None:
         return None
@@ -216,6 +225,9 @@ def reap_engine_containers(
 #: of the scan is listed.
 _COPIES_GRACE = timedelta(minutes=10)
 
+#: The longest time between two containers started for the same scan's copies.
+_MAX_WAIT_SECONDS = 24 * 3600
+
 
 def _scan_dirs_with_copies(root: Path) -> dict[str, Path]:
     """``{scan hex: folder}`` for the workspaces that hold registry copies."""
@@ -234,10 +246,11 @@ def _scan_dirs_with_copies(root: Path) -> dict[str, Path]:
     return found
 
 
-def _ended_scans(held: dict[str, Path], now: datetime) -> set[str]:
+def _ended_scans(held: dict[str, Path], now: datetime) -> dict[str, float]:
     """Of these scans, the ones that ended before the grace, and the ones this
     database does not know whose copies are as old as the workspace cleaner
-    asks of such a folder."""
+    asks of such a folder. With the time each ended; for an unknown one, the
+    time its workspace last changed."""
     with sync_session_scope() as session:
         rows = session.execute(
             select(Scan.id, Scan.status, Scan.completed_at).where(
@@ -246,7 +259,7 @@ def _ended_scans(held: dict[str, Path], now: datetime) -> set[str]:
         ).all()
     known = {scan_id.hex for scan_id, _, _ in rows}
     ended = {
-        scan_id.hex
+        scan_id.hex: completed_at.timestamp()
         for scan_id, status, completed_at in rows
         if status in _TERMINAL_STATUSES
         and completed_at is not None
@@ -256,18 +269,39 @@ def _ended_scans(held: dict[str, Path], now: datetime) -> set[str]:
     for scan_hex in set(held) - known:
         try:
             if (held[scan_hex] / registry_files.COPY_DIR_NAME).lstat().st_mtime < oldest:
-                ended.add(scan_hex)
+                ended[scan_hex] = held[scan_hex].lstat().st_mtime
         except OSError:
             continue
     return ended
 
 
-def _remove_copies(scan_hex: str, folder: Path, backend: Any | None) -> bool:
+def _claim_attempt(folder: Path, ended: float, now: float) -> bool:
+    """Whether to start a container for this scan now; records that it is.
+
+    What one container could not hand over, the next one five minutes later
+    will not either. The wait is as long as the scan had been over at the last
+    attempt, so it doubles, up to a day. That time is kept as the modification
+    time of the copies' folder: it outlives a restart and goes with the folder.
+    """
+    mark = folder / registry_files.COPY_DIR_NAME
+    last = mark.lstat().st_mtime
+    # One in the future is from a clock that was wrong.
+    if last <= now < last + min(last - ended, _MAX_WAIT_SECONDS):
+        return False
+    os.utime(mark, (now, now), follow_symlinks=False)
+    return True
+
+
+def _remove_copies(
+    scan_hex: str, folder: Path, backend: Any | None, *, ended: float, now: float
+) -> bool:
     """Remove the copies of a scan with no container left; whether they are gone."""
     if registry_files.remove(folder):
         return True
     # Root's files, from a stage 1 that was killed: handed over, then removed.
     try:
+        if not _claim_attempt(folder, ended, now):
+            return False
         if not engine.take_ownership(folder, scan_hex, backend):
             return False
     except Exception:  # noqa: BLE001 - the other scans are still to be looked at
@@ -288,7 +322,8 @@ def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None 
     held = _scan_dirs_with_copies(Path(workspace_root()))
     if not held:
         return 0
-    ended = _ended_scans(held, now or datetime.now(UTC))
+    moment = now or datetime.now(UTC)
+    ended = _ended_scans(held, moment)
     if not ended:
         return 0
     try:
@@ -301,9 +336,11 @@ def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None 
         # Whose it is cannot be told; the reaper removes it first.
         return 0
     removed = 0
-    for scan_hex in sorted(ended - {c.scan_id for c in listed}):
+    for scan_hex in sorted(ended.keys() - {c.scan_id for c in listed}):
         # A copy that stays is logged, and found again by the next run.
-        if _remove_copies(scan_hex, held[scan_hex], client):
+        if _remove_copies(
+            scan_hex, held[scan_hex], client, ended=ended[scan_hex], now=moment.timestamp()
+        ):
             removed += 1
             log.warning("bomlens_registry_copies_reclaimed", scan_id=scan_hex)
     return removed

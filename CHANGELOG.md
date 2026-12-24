@@ -102,6 +102,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- A scan's workspace is removed when a build left read-only folders in it, as Go
+  does with its module cache. Such folders stayed on the disk until now.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

@@ -10,6 +10,7 @@ import os
 import subprocess
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ from integrations.bomlens.engine import EngineContainer
 from models import Scan
 from tasks import bomlens_engine_reaper
 from tasks.bomlens_engine_reaper import reap_engine_containers, reclaim_registry_copies
-from tests._bomlens_engine import Behaviour, FakeBackend
+from tests._bomlens_engine import Behaviour, FakeBackend, RootsFolder
 from tests.integration.scan.test_bomlens_result import _seed_running_source_scan
 
 pytestmark = pytest.mark.integration
@@ -343,13 +344,14 @@ def docker_settings(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:
     monkeypatch.setenv("SCAN_TRIVY_CACHE_VOLUME", "trustedoss_trivy")
 
 
-def _killed_stage1(folder: Path) -> Path:
-    """A login in a folder the worker cannot empty: root's on an installation."""
+def _killed_stage1(monkeypatch: pytest.MonkeyPatch, folder: Path) -> RootsFolder:
+    """A login in a folder of root's, which the worker cannot empty."""
     home = folder.parent / "bomlens" / "tmp-1-stage1" / "sbomhome"
     home.mkdir()
     (home / "gradle.properties").write_text("x")
-    home.chmod(0o555)
-    return home
+    # Copied when the scan started, so before it ended.
+    os.utime(folder, (time.time() - 2 * 3600,) * 2)
+    return RootsFolder(monkeypatch, home)
 
 
 not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
@@ -357,35 +359,42 @@ not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove ever
 
 @not_as_root
 def test_what_a_killed_container_left_is_handed_over_and_removed(
-    workspace: Path, sync_session: Session, docker_settings: None
+    workspace: Path,
+    sync_session: Session,
+    docker_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scan_id = _seed_running_source_scan()
     _end(sync_session, scan_id, "failed", _LONG_AGO)
     folder = _copies(workspace, scan_id)
-    home = _killed_stage1(folder)
+    home = _killed_stage1(monkeypatch, folder)
     backend = FakeBackend(workspace=workspace)
 
     def chown(run: Any) -> None:
         assert run.host("/w/engine") == folder.parent / "bomlens"
-        home.chmod(0o755)
+        home.hand_over()
 
     backend.behave("chown", Behaviour(effect=chown))
     assert reclaim_registry_copies(backend) == 1
     assert len(backend.runs) == 1
-    assert not folder.exists() and not home.exists()
+    assert not folder.exists() and not home.folder.exists()
 
 
 @not_as_root
 @pytest.mark.parametrize("how", ["exit", "stuck"])
 def test_a_scan_that_cannot_be_cleaned_is_found_again_and_does_not_stop_the_others(
-    workspace: Path, sync_session: Session, docker_settings: None, how: str
+    workspace: Path,
+    sync_session: Session,
+    docker_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
 ) -> None:
     # The one that fails is looked at first.
     bad, good = sorted((_seed_running_source_scan(), _seed_running_source_scan()))
     folders = {scan_id: _copies(workspace, scan_id) for scan_id in (bad, good)}
     for scan_id in folders:
         _end(sync_session, scan_id, "failed", _LONG_AGO)
-    home = _killed_stage1(folders[bad])
+    home = _killed_stage1(monkeypatch, folders[bad])
     backend = FakeBackend(workspace=workspace)
     backend.behave("chown", Behaviour(exit_code=1, stuck=how == "stuck"))
     with structlog.testing.capture_logs() as logs:
@@ -395,23 +404,110 @@ def test_a_scan_that_cannot_be_cleaned_is_found_again_and_does_not_stop_the_othe
     assert events.count("bomlens_registry_copies_reclaimed") == 1
     assert ("bomlens_registry_copies_not_handed_over" in events) is (how == "stuck")
 
-    backend.behave("chown", Behaviour(effect=lambda _run: home.chmod(0o755)))
-    assert reclaim_registry_copies(backend) == 1
-    assert not folders[bad].exists() and not home.exists()
+    backend.behave("chown", Behaviour(effect=lambda _run: home.hand_over()))
+    later = datetime.now(UTC) + timedelta(days=1)
+    assert reclaim_registry_copies(backend, now=later) == 1
+    assert not folders[bad].exists() and not home.folder.exists()
 
 
 @not_as_root
-def test_nothing_is_handed_over_while_a_container_of_the_scan_is_left(
+def test_a_folder_its_owner_cannot_write_to_needs_no_container(
     workspace: Path, sync_session: Session, docker_settings: None
 ) -> None:
     scan_id = _seed_running_source_scan()
     _end(sync_session, scan_id, "failed", _LONG_AGO)
-    home = _killed_stage1(_copies(workspace, scan_id))
+    folder = _copies(workspace, scan_id)
+    module = folder.parent / "bomlens" / "tmp-1-stage1" / "mod"
+    module.mkdir()
+    (module / "go.mod").write_text("x")
+    module.chmod(0o555)
+    backend = FakeBackend(workspace=workspace)
+    assert reclaim_registry_copies(backend) == 1
+    assert backend.runs == [] and not folder.exists()
+
+
+@not_as_root
+@pytest.mark.parametrize("known", [True, False])
+def test_a_scan_that_stays_gets_containers_ever_further_apart(
+    workspace: Path,
+    sync_session: Session,
+    docker_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
+    known: bool,
+) -> None:
+    start = datetime.now(UTC)
+    if known:
+        scan_id = _seed_running_source_scan()
+        _end(sync_session, scan_id, "failed", timedelta(0))
+    else:
+        scan_id = uuid.uuid4()
+    folder = _copies(workspace, scan_id)
+    _killed_stage1(monkeypatch, folder)
+    backend = FakeBackend(workspace=workspace)
+    backend.behave("chown", Behaviour(exit_code=1))
+    started: list[int] = []
+    with structlog.testing.capture_logs() as logs:
+        for minute in range(0, 5 * 24 * 60, 5):
+            before = len(backend.runs)
+            reclaim_registry_copies(backend, now=start + timedelta(minutes=minute))
+            started += [minute] * (len(backend.runs) - before)
+    waits = [b - a for a, b in zip(started, started[1:], strict=False)]
+    assert 6 <= len(started) <= 14
+    assert waits == sorted(waits) and waits[0] < 60
+    # Never further apart than a day, so it is not given up.
+    assert waits[-1] == 24 * 60
+    # Each look says so all the same.
+    said = [e for e in logs if e["event"] == "bomlens_registry_files_left_behind"]
+    assert len(said) > 5 * len(started)
+
+
+@not_as_root
+def test_an_attempt_in_the_future_does_not_stop_the_next(
+    workspace: Path,
+    sync_session: Session,
+    docker_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    folder = _copies(workspace, scan_id)
+    home = _killed_stage1(monkeypatch, folder)
+    os.utime(folder, (time.time() + 10**7,) * 2)
+    backend = FakeBackend(workspace=workspace)
+    backend.behave("chown", Behaviour(effect=lambda _run: home.hand_over()))
+    assert reclaim_registry_copies(backend) == 1
+
+
+def test_a_container_that_hands_files_over_is_kept_until_its_deadline(
+    sync_session: Session,
+) -> None:
+    ended = _seed_running_source_scan()
+    _set_status(sync_session, ended, "failed")
+    now = int(time.time())
+    backend = FakeBackend()
+    backend.engine_list = [
+        replace(_c("working", ended.hex, now + 300), component="engine-chown"),
+        replace(_c("late", ended.hex, now - 1), component="engine-chown"),
+        _c("stage1", ended.hex, now + 300),
+    ]
+    reap_engine_containers(backend)
+    assert sorted(backend.removed_engine) == ["late", "stage1"]
+
+
+@not_as_root
+def test_nothing_is_handed_over_while_a_container_of_the_scan_is_left(
+    workspace: Path,
+    sync_session: Session,
+    docker_settings: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    home = _killed_stage1(monkeypatch, _copies(workspace, scan_id))
     backend = FakeBackend(workspace=workspace)
     backend.engine_list = [_c("stage1", scan_id.hex, int(time.time()) + 600)]
     assert reclaim_registry_copies(backend) == 0
-    assert backend.runs == [] and home.is_dir()
-    home.chmod(0o755)
+    assert backend.runs == [] and home.folder.is_dir()
 
 
 def test_an_old_copy_of_a_scan_this_database_does_not_know_is_removed(

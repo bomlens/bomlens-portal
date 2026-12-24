@@ -18,6 +18,7 @@ real.
 from __future__ import annotations
 
 import importlib
+import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -82,6 +83,20 @@ def test_the_mark_and_the_engine_folder_stay_when_registry_copies_were_left(
     assert sorted(p.name for p in workspace.iterdir()) == [".registry", "bomlens"]
 
     (workspace / ".registry").rmdir()
+    progress.remove_scan_workspace(workspace.name, workspace)
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_folders_their_owner_cannot_write_to_go_at_the_scans_end(
+    progress: Any, tmp_path: Path
+) -> None:
+    """Go leaves its module cache read-only, also when no registry file is used."""
+    workspace = tmp_path / str(uuid.uuid4())
+    module = workspace / "bomlens" / "tmp-1-stage1" / "mod"
+    module.mkdir(parents=True)
+    (module / "go.mod").write_text("x")
+    module.chmod(0o555)
     progress.remove_scan_workspace(workspace.name, workspace)
     assert not workspace.exists()
 

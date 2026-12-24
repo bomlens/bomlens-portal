@@ -80,7 +80,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import threading
 import uuid
 from collections.abc import Callable
@@ -288,7 +287,7 @@ def remove_all_but(workspace: Path, keep: set[str]) -> None:
             elif not entry.is_dir():
                 entry.unlink(missing_ok=True)
             else:
-                shutil.rmtree(entry, ignore_errors=True)
+                registry_files.remove_tree(entry)
         except OSError as exc:
             log.warning(
                 "scan_workspace_entry_remove_failed",

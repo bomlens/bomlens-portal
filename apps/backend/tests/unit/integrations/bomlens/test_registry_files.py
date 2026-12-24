@@ -33,6 +33,7 @@ from integrations.bomlens import engine, registry_files
 from integrations.bomlens.engine_util import BomLensEngineError
 from integrations.bomlens.registry_files import COPY_DIR_NAME, FILE_MAX_BYTES, FILE_ROLES
 from tasks import engine_registry_boot
+from tests._bomlens_engine import RootsFolder
 
 PASSWORD = uuid.uuid4().hex
 
@@ -327,17 +328,12 @@ def test_what_cannot_be_removed_is_logged_without_its_content(
     assert PASSWORD not in repr(logs)
 
 
-def _killed_stage1(scan_dir: Path) -> Path:
-    """What a killed stage 1 leaves: a login in a folder the worker cannot empty.
-
-    Root's folder on a real installation, a read-only one here; to a worker
-    that is not root both answer the same.
-    """
+def _killed_stage1(monkeypatch: pytest.MonkeyPatch, scan_dir: Path) -> RootsFolder:
+    """What a killed stage 1 leaves: a login in a folder the worker cannot empty."""
     home = scan_dir / "bomlens" / "tmp-2-stage1" / "sbomhome" / ".gradle"
     home.mkdir(parents=True)
     (home / "gradle.properties").write_text(PASSWORD)
-    home.chmod(0o555)
-    return home
+    return RootsFolder(monkeypatch, home)
 
 
 not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
@@ -345,11 +341,12 @@ not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove ever
 
 @not_as_root
 def test_a_container_file_that_stays_leaves_the_mark_the_reaper_looks_for(
-    mounted: Path, scan_dir: Path
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fill(mounted)
     registry_files.copy_for_scan(scan_dir, os.getgid())
-    home = _killed_stage1(scan_dir)
+    os.utime(scan_dir / COPY_DIR_NAME, (1000, 1000))
+    home = _killed_stage1(monkeypatch, scan_dir)
     with structlog.testing.capture_logs() as logs:
         assert registry_files.remove(scan_dir) is False
     # The worker's own copies are gone at once, their folder is the mark.
@@ -359,15 +356,61 @@ def test_a_container_file_that_stays_leaves_the_mark_the_reaper_looks_for(
     ]
     # Still so the next time, and done once the files can be removed.
     assert registry_files.remove(scan_dir) is False
-    home.chmod(0o755)
+    # The reaper's own: when it last had the files handed over.
+    assert (scan_dir / COPY_DIR_NAME).stat().st_mtime == 1000
+    home.hand_over()
     assert registry_files.remove(scan_dir) is True
-    assert not (scan_dir / COPY_DIR_NAME).exists() and not home.exists()
+    assert not (scan_dir / COPY_DIR_NAME).exists() and not home.folder.exists()
+
+
+def _go_module_cache(scan_dir: Path) -> Path:
+    """A Go module cache as Go leaves it: every folder read-only, its owner's too."""
+    module = scan_dir / "bomlens" / "tmp-2-stage1" / "sbomhome" / "go/pkg/mod/rsc.io/quote@v1.5.2"
+    (module / "buggy").mkdir(parents=True)
+    for folder in (module / "buggy", module):
+        (folder / "go.mod").write_text("module x")
+        (folder / "go.mod").chmod(0o444)
+        folder.chmod(0o555)
+    return module
 
 
 @not_as_root
-def test_container_folders_that_cannot_be_listed_do_not_read_as_none(scan_dir: Path) -> None:
+def test_folders_their_owner_cannot_write_to_are_removed_with_the_copies(
+    mounted: Path, scan_dir: Path
+) -> None:
+    _fill(mounted)
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    _go_module_cache(scan_dir)
+    with structlog.testing.capture_logs() as logs:
+        assert registry_files.remove(scan_dir) is True
+    assert logs == []
+    assert list((scan_dir / "bomlens").iterdir()) == []
+
+
+@not_as_root
+@pytest.mark.parametrize("mode", [0o555, 0o333, 0o000])
+def test_a_link_in_such_a_folder_is_removed_and_what_it_names_is_left(
+    tmp_path: Path, mode: int
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("x")
+    outside.chmod(0o500)
+    folder = tmp_path / "left" / "inner"
+    folder.mkdir(parents=True)
+    (folder / "link").symlink_to(outside)
+    folder.chmod(mode)
+    assert registry_files.remove_tree(tmp_path / "left") is True
+    assert not (tmp_path / "left").exists()
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o500 and (outside / "file").is_file()
+
+
+@not_as_root
+def test_container_folders_that_cannot_be_listed_do_not_read_as_none(
+    scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (scan_dir / COPY_DIR_NAME).mkdir()
-    _killed_stage1(scan_dir)
+    _killed_stage1(monkeypatch, scan_dir)
     (scan_dir / "bomlens").chmod(0o000)
     try:
         assert registry_files.remove(scan_dir) is False
@@ -378,11 +421,11 @@ def test_container_folders_that_cannot_be_listed_do_not_read_as_none(scan_dir: P
 
 @not_as_root
 def test_a_new_run_is_refused_while_an_earlier_login_is_left(
-    mounted: Path, scan_dir: Path
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fill(mounted)
     (scan_dir / COPY_DIR_NAME).mkdir()
-    _killed_stage1(scan_dir)
+    _killed_stage1(monkeypatch, scan_dir)
     with pytest.raises(BomLensEngineError, match="earlier copy"):
         registry_files.copy_for_scan(scan_dir, os.getgid())
     assert list((scan_dir / COPY_DIR_NAME).iterdir()) == []
@@ -604,10 +647,7 @@ def test_the_container_that_hands_files_over_gets_one_folder_and_no_network(
     platform, scan_id = _Platform(), uuid.UUID(scan_dir.name).hex
     assert engine.take_ownership(scan_dir, scan_id, platform) is True
     (spec,) = platform.specs
-    assert (spec.entrypoint, spec.args) == (
-        ("chown",),
-        ("-R", "-h", f"{os.getuid()}:{os.getgid()}", "/w/engine"),
-    )
+    assert (spec.entrypoint, spec.args[0]) == (("sh",), "-c")
     assert [(m.volume, m.subpath, m.target) for m in spec.mounts] == [
         ("workspace", f"{scan_dir.name}/bomlens", "/w/engine")
     ]
@@ -619,6 +659,34 @@ def test_the_container_that_hands_files_over_gets_one_folder_and_no_network(
     argv, _ = DockerBackend(engine.build_policy(deep_license=False, include_non_shipped=False)[1])\
         .create_argv(spec)
     assert argv[argv.index("--network") + 1] == "none"
+
+
+def test_what_is_handed_over_can_be_written_by_its_owner_and_no_link_is_followed(
+    scan_dir: Path, tmp_path: Path
+) -> None:
+    module = _go_module_cache(scan_dir)
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o500)
+    (scan_dir / "bomlens" / "link").symlink_to(outside)
+    platform = _Platform()
+    assert engine.take_ownership(scan_dir, "a", platform) is True
+    script = platform.specs[0].args[1]
+    owner = f"{os.getuid()}:{os.getgid()}"
+    assert f"chown -R -h {owner} /w/engine" in script
+    # Run here, where the files are the test's own already.
+    here = script.replace("/w/engine", str(scan_dir / "bomlens"))
+    subprocess.run(["sh", "-c", here], check=True)
+    assert {stat.S_IMODE(p.stat().st_mode) & 0o700 for p in (module, module / "buggy")} == {0o700}
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o500
+
+
+def test_two_containers_for_one_scan_do_not_share_a_name(scan_dir: Path) -> None:
+    # A start that fails removes the container that has the name.
+    (scan_dir / "bomlens").mkdir()
+    platform = _Platform()
+    for _ in range(2):
+        engine.take_ownership(scan_dir, "a", platform)
+    assert len({spec.name for spec in platform.specs}) == 2
 
 
 def test_a_failed_hand_over_says_so(scan_dir: Path) -> None:

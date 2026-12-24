@@ -50,7 +50,6 @@ time, never cached at import.
 from __future__ import annotations
 
 import os
-import shutil
 import time
 import uuid
 from dataclasses import dataclass
@@ -254,15 +253,14 @@ def _scan_id_states(
 
 
 def _reclaim(path: Path) -> bool:
-    """Best-effort recursive delete. ``ignore_errors`` matches the worker's own
-    cleanup contract (user policy forbids ``rm`` shell calls).
+    """Best-effort recursive delete, like the worker's own cleanup.
 
     The copies of the engine's registry files go first. When something of them
     stays, their folder stays too: the engine worker's reaper finds the scan by
     it, and it can remove files that belong to root. Whether ``path`` is gone;
     logged when it is not."""
     if registry_files.remove(path):
-        shutil.rmtree(path, ignore_errors=True)
+        registry_files.remove_tree(path)
     else:
         remove_all_but(path, {registry_files.COPY_DIR_NAME})
     if not os.path.lexists(path):

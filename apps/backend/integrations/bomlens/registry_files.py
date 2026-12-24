@@ -23,6 +23,7 @@ only the file and role names.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import stat
@@ -168,11 +169,33 @@ def _container_tmp(scan_dir: Path) -> list[Path]:
         return []
 
 
-def _remove_tree(path: Path) -> bool:
+def _open_folders(path: Path) -> None:
+    """Give the owner every right on the folder ``path`` and those in it.
+
+    Links are left alone. A folder that is not the worker's stays as it is.
+    """
+    folders = [path]
+    while folders:
+        folder = folders.pop()
+        with contextlib.suppress(OSError):
+            folder.chmod(stat.S_IMODE(folder.lstat().st_mode) | stat.S_IRWXU)
+        with contextlib.suppress(OSError), os.scandir(folder) as entries:
+            folders += [Path(e.path) for e in entries if e.is_dir(follow_symlinks=False)]
+
+
+def remove_tree(path: Path) -> bool:
+    """Remove ``path``, a link itself and not what it names; whether it is gone.
+
+    A folder can refuse its own owner: Go makes its module cache read-only, so
+    nothing in it can be deleted before that is changed.
+    """
     if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)
     else:
         shutil.rmtree(path, ignore_errors=True)
+        if os.path.lexists(path):
+            _open_folders(path)
+            shutil.rmtree(path, ignore_errors=True)
     return not os.path.lexists(path)
 
 
@@ -195,16 +218,22 @@ def remove(scan_dir: Path) -> bool:
         return True
     copies = scratch = False
     try:
-        copies = folder.is_symlink() or all([_remove_tree(p) for p in list(folder.iterdir())])
+        if folder.is_symlink():
+            copies = True
+        else:
+            before = folder.lstat()
+            copies = all([remove_tree(p) for p in list(folder.iterdir())])
+            # The reaper keeps the time of its last attempt there.
+            os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
     except OSError:
         pass
     try:
-        scratch = all([_remove_tree(p) for p in _container_tmp(scan_dir)])
+        scratch = all([remove_tree(p) for p in _container_tmp(scan_dir)])
     except OSError:
         pass
     try:
         if scratch:
-            if _remove_tree(folder):
+            if remove_tree(folder):
                 return True
             copies = False
     except OSError:
@@ -227,4 +256,5 @@ __all__ = [
     "present_files",
     "present_roles",
     "remove",
+    "remove_tree",
 ]
