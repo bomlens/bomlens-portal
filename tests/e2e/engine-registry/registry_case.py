@@ -108,8 +108,13 @@ def _write(path: Path, text: str) -> None:
 
 
 def internal_components(document: dict) -> set[str]:
-    """Names of the internal libraries a CycloneDX document lists."""
-    return {c.get("name", "") for c in document.get("components") or [] if c.get("group") == GROUP}
+    """Names of the internal libraries a CycloneDX document lists.
+
+    By PURL: the portal's export writes no ``group``.
+    """
+    prefix = f"pkg:maven/{GROUP}/"
+    purls = [c.get("purl") or "" for c in document.get("components") or []]
+    return {p[len(prefix) :].split("@")[0].split("?")[0] for p in purls if p.startswith(prefix)}
 
 
 # -- the search --------------------------------------------------------------

@@ -52,6 +52,26 @@ def output(*argv: str) -> bytes:
     return subprocess.run(argv, capture_output=True, check=True).stdout  # noqa: S603
 
 
+# Hard links to the signed files, which are there for about a tenth of a second
+# before the scan's end removes them. A link keeps the file, also while it is
+# still being written. Runs as root until its standard input closes.
+KEEP_SIGNED = """
+import os, pathlib, select, sys
+volume, kept = map(pathlib.Path, sys.argv[1:])
+while not select.select([sys.stdin], [], [], 0.005)[0]:
+    for scan in volume.iterdir():
+        for name in ("cosign", "bomlens-verified"):
+            try:
+                for entry in os.scandir(scan / name):
+                    link = kept / scan.name / name / entry.name
+                    if entry.is_file(follow_symlinks=False) and not link.exists():
+                        link.parent.mkdir(parents=True, exist_ok=True)
+                        os.link(entry.path, link)
+            except OSError:
+                pass
+"""
+
+
 class Watch:
     """Containers' settings and copies of the workspace, taken while a scan runs."""
 
@@ -91,6 +111,12 @@ class Watch:
 
     def __enter__(self) -> Watch:
         self.out.mkdir(parents=True)
+        # Beside the volume's own folder: a hard link cannot leave the disk.
+        self.links = self.volume.parent / f"signed-{self.out.parent.name}"
+        self._keeper = subprocess.Popen(  # noqa: S603
+            ["sudo", "python3", "-c", KEEP_SIGNED, str(self.volume), str(self.links)],
+            stdin=subprocess.PIPE,
+        )
         for thread in self._threads:
             thread.start()
         return self
@@ -99,6 +125,10 @@ class Watch:
         self._stop.set()
         for thread in self._threads:
             thread.join()
+        self._keeper.communicate()
+        subprocess.run(  # noqa: S603
+            ["sudo", "rsync", "-a", f"{self.links}/", f"{self.out}/"], check=False
+        )
 
 
 def files_under(folder: Path) -> dict[str, bytes]:
@@ -192,12 +222,14 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
         status, downloads[name] = get(token, f"/v1/projects/{pid}/sbom?format={name}")
         check(status == 200 and case.TRANSITIVE.encode() in downloads[name], f"{label}: {name}")
     search(f"{label}: SBOM downloads", downloads, needles)
-    status, bundle = get(token, f"/v1/projects/{pid}/sbom/signature-bundle")
-    check(
-        status == 200 and any(case.find(bundle, {"x": case.TRANSITIVE.encode()})),
-        f"{label}: the signature bundle holds the SBOM (HTTP {status})",
-    )
-    search(f"{label}: signature bundle", {"bundle": bundle}, needles)
+    # The bundle's members, from the workspace: a scan's end removes them there,
+    # and the download answers 404 from then on.
+    signed = {n: d for n, d in during.items() if "/cosign/" in n or "/bomlens-verified/" in n}
+    for end, inside in (("_bom.json", True), (".sig", False), (".intoto.jsonl", True)):
+        member = [d for n, d in signed.items() if n.endswith(end)]
+        held_there = any(True for d in member for _ in case.find(d, case.forms("", case.TRANSITIVE)))
+        check(bool(member) and (held_there or not inside), f"{label}: signature bundle: {end}")
+    search(f"{label}: signature bundle", signed, needles)
     status, text = get(token, f"/v1/scans/{sid}/log")
     check(status == 200 and len(text) > 0, f"{label}: the scan log (HTTP {status})")
     search(f"{label}: scan log", {"log": text}, needles)
