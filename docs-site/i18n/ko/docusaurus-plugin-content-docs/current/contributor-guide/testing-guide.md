@@ -357,6 +357,38 @@ SCA 판정(`status`, `analysis_*` 열, `vex_origin`, `analyst_user_id`, `analyze
 
 변경 때문에 이 시험이 실패하면 `services/sca_verdict.py`를 거쳐 판정을 읽도록 바꿉니다. 스캔 행에는 그런 열이 없습니다. 선택식을 부르는 모듈은 `SITE_READ_MODES`에 줄을 두고, 시험이 그 줄을 모듈의 선택식 호출과 대조합니다. 시험이 감시하는 열 집합은 마이그레이션 0117의 `DROPPED_COLUMNS`와 같아야 합니다.
 
+### 결과 이력은 한 함수가 기록한다 {#finding-episode-write-sites}
+
+`security_findings.status`나 `resolved_at`을 쓰는 곳은 모두 그 변경을
+`services/finding_episodes.record_episodes`에 알립니다. 쓰기와 같은 트랜잭션,
+같은 함수 안에서 호출합니다. 지금 쓰는 곳은 셋입니다. 스캔 판정
+(`services/security_finding_ingest.py`의 `write_finding_transitions`, 업로드
+판정과 포털 판정이 함께 씁니다), `services/security_finding_write_service.py`의
+사람의 상태 변경, `services/sca_verdict.py`의 패키지 판정 쓰기입니다. 호출하는
+쪽은 결과마다 쓰기 전에 열려 있었는지(`services/security_finding_sla.is_open`의
+열린 상태 기준), 스캔이 바꿨는지 사람이 바꿨는지, 그리고 시각을 넘깁니다.
+`record_episodes`는 쓰기 뒤의 결과를 읽어 구간을 열지, 닫을지, 되돌림으로
+표시할지, 아무것도 하지 않을지를 스스로 정합니다. `FINDING_HISTORY_ENABLED`가
+꺼져 있으면 SQL 문을 하나도 보내지 않고 돌아갑니다.
+
+`tests/unit/test_finding_episode_write_sites.py`가 `ast`로 이를 확인합니다.
+두 열 중 하나를 쓰는 함수([판정 목록](#judgment-read-sites)과 같은 쓰기 검사)는
+자기 본문 안에서 `record_episodes`를 직접 또는 `run_sync`로 호출해야 하고, 그
+호출은 모든 쓰기가 거쳐 가는 자리, 즉 쓰기와 같은 블록이나 그 바깥 블록에 있어야
+합니다. 다른 분기(`if`/`else`, `try`/`except`)에만 있거나 안쪽에 정의한 함수나
+람다에서만 부르는 것은 인정하지 않습니다. 이 테스트는 호출이 어떤 결과를 알리는지는
+보지 못합니다. 쓴 행 일부를 `if`가 있는 컴프리헨션으로 걸러 낸 이벤트 목록을 넘겨도,
+쓰기와 호출 사이에 `return`이 있어도 통과합니다. 쓰는 곳마다 자기가 쓴 행을 모두
+알리는지는 `tests/integration/test_finding_episodes*.py`의 통합 테스트가 확인합니다.
+예외는 테스트 안에 이유와
+함께 적혀 있습니다(호출하는 쪽이 기록하는 SQL 문 생성 함수, 열린 상태를 바꿀 수
+없는 쓰기). 쓰기가 사라진 예외는 오래된 항목으로 실패합니다. SQL 문 생성 함수의 예외는 그 함수를
+부르는 곳에 같은 규칙을 적용해 확인하며, 람다 안에서 부른 것은 그 람다를 둘러싼
+함수의 호출로 셉니다. 그래서 `(lambda: session.execute(_transition_statement(...)))()`
+같은 두 번째 호출 위치가 생기면 테스트가 실패합니다. 내 변경에서 테스트가
+실패하면 쓰기 전에 읽은 상태로 쓰는 함수 안에서 `record_episodes`를 부르십시오.
+결과를 열거나 닫을 수 있는 쓰기에 예외를 더하지 마십시오.
+
 ### 회귀망은 의도적으로 두 겹
 
 `tests/verify-specs/`는 검증팀의 결정적 스펙 모듈을 저장소에 포함한 것이고(동봉 `PROVENANCE.md` 참조) nightly(`verify-specs-nightly.yml`)가 신선하게 시드된 스택에 전수 실행합니다. 이 nightly는 우리 내부 회귀망입니다 — 검증팀의 독립 Tier-3 재검증을 대체하지 않으며, 후자의 가치는 오라클이 우리 것이 아니라는 데 있습니다.
@@ -377,7 +409,7 @@ gh workflow run golden-nightly.yml --ref main -f refresh_trivy_db=true
 
 실행은 `main`에서 합니다. 캐시 항목은 그것을 저장한 브랜치와 그 브랜치에서 갈라진 브랜치의 실행에서만 보이므로, 기능 브랜치에서 저장한 항목은 nightly가 읽지 못합니다.
 
-캐시에 항목이 없으면 샤드는 없는 키를 알려 주며 실패하고, 최신 DB로 대신 실행하지 않습니다. GitHub은 7일 동안 복원되지 않은 항목을 지웁니다. nightly가 매일 복원하므로 이 일은 nightly가 일주일 넘게 멈췄을 때만 생깁니다. 같은 DB를 되살리려면 `main`에서 `-f reseed_trivy_db=true`로 실행합니다. lock에 적힌 상류 다이제스트를 다시 내려받아 sha256이 다르면 실패하고, 같으면 baseline은 바꾸지 않고 그 키로 저장합니다. 상류가 그 다이제스트를 더 이상 제공하지 않으면 대신 갱신(refresh)을 실행합니다.
+최신 DB로 대신 실행하는 경로는 없습니다. GitHub은 7일 동안 복원되지 않은 항목을 지우고, 저장소의 캐시가 용량 한도를 넘으면 가장 오래 쓰이지 않은 항목부터 지웁니다. 그래서 nightly가 전날 읽은 항목도 사라질 수 있습니다. 이 때문에 `trivy-db snapshot` 작업이 매 게이트 실행마다 lock의 키를 확인하고, 항목이 없으면 다시 채웁니다(reseed). lock에 적힌 상류 다이제스트를 다시 내려받아 sha256이 다르면 실패하고, 같으면 baseline은 바꾸지 않고 그 키로 저장합니다. 샤드가 복원할 때 항목이 없으면 샤드는 여전히 없는 키를 알려 주며 실패합니다. 직접 되살리려면 `main`에서 `-f reseed_trivy_db=true`로 실행합니다. 상류가 그 다이제스트를 더 이상 제공하지 않으면 snapshot 작업이 실패하므로 대신 갱신(refresh)을 실행합니다.
 
 DB 고정을 도입한 변경이 머지되면 다음 nightly 전에 한 번 아래 명령을 실행합니다. 첫 lock과 캐시 항목은 기능 브랜치에서 만들었으므로 `main`에는 아직 항목이 없습니다.
 

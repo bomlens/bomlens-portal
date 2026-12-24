@@ -78,22 +78,27 @@ COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /licenses/
 
 COPY . /app
 
-# BACKUPS_ROOT in the dev compose stack, backed by the `backups-data` named
-# volume. A named volume takes its ownership from the image directory it
-# covers, and whichever service starts first is the one that sets it — so this
-# image has to agree with the worker (uid 1000) even though it runs as root
-# itself. Without it, a backend-first boot leaves the volume root-owned and the
-# worker cannot write the backups it is the one that creates.
-RUN mkdir -p /opt/trustedoss/backups /var/lib/trustedoss/security-checks \
-    && chown 1000:1000 /opt/trustedoss/backups /var/lib/trustedoss/security-checks
+# The dev backend runs as uid/gid 1000, the same as the worker images. The two
+# services share the security-checks, backups and scan-workspace volumes, and a
+# file the backend writes (security_check_files.FILE_MODE is 0o640, which this
+# change leaves alone) is unreadable by a different uid. A root backend left
+# root:root 0640 SARIF files that the worker's backup task then failed to tar.
+#
+# The named volumes take their ownership from the image directory they cover,
+# and whichever service starts first sets it, so the directories the worker
+# image creates (Dockerfile.worker) are created here with the same owner.
+RUN addgroup --system --gid 1000 trustedoss \
+    && adduser --system --uid 1000 --gid 1000 --home /home/trustedoss trustedoss \
+    && mkdir -p /opt/trustedoss/backups /var/lib/trustedoss/security-checks /tmp/trustedoss \
+    && chown -R 1000:1000 /home/trustedoss /opt/trustedoss/backups \
+        /var/lib/trustedoss/security-checks /tmp/trustedoss
 
 EXPOSE 8000
 
-# nosemgrep: dockerfile.security.missing-user.missing-user — dev image only.
-# uvicorn --reload watches the bind-mounted source tree, which requires
-# matching uid/gid with the host. Production uses Dockerfile.prod which
-# pins `USER trustedoss` (see Dockerfile.prod:61).
-#
+# uvicorn --reload watches the bind-mounted source tree. The source is only
+# read, never written (PYTHONDONTWRITEBYTECODE=1), so any uid works.
+USER trustedoss
+
 # v2.1 dev parity — route CMD through docker-entrypoint.sh so the dev backend
 # runs `alembic upgrade head` on start (AUTO_MIGRATE, default true), exactly like
 # the production image (Dockerfile.prod:98). Without this ENTRYPOINT the
@@ -101,7 +106,7 @@ EXPOSE 8000
 # /health/ready stayed 503, and the backend never went healthy — so worker /
 # beat (depends_on backend: service_healthy) never started and install.sh's
 # `up -d` failed with "backend unhealthy". No tini here (not installed in the
-# slim dev image; dev runs uvicorn --reload as root for bind-mount uid parity):
+# slim dev image):
 # the script `exec`s CMD so uvicorn replaces the shell and owns its own SIGTERM
 # graceful shutdown — no signal-handling regression vs. running uvicorn as PID 1
 # directly. CMD is unchanged; the entrypoint runs it via `exec "$@"`.

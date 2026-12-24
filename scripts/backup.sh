@@ -5,17 +5,25 @@
 #
 # Output: backups/YYYY-MM-DD-HHMMSS/
 #   - postgres.sql.gz       (pg_dump --clean --if-exists | gzip)
-#   - workspace.tar.gz      (tar.gz of the host workspace mount)
+#   - workspace.tar.gz      (tar.gz of the scan workspace, read through the
+#                            backend container from whatever compose mounts at
+#                            /workspace: the `workspace` volume, or a host
+#                            directory an override file mounts there)
 #   - security-checks.tar.gz (cleaned copies of uploaded security check
 #                            documents; incoming/ is never included)
 #   - manifest.json         (timestamp, alembic head, db size, workspace path,
-#                            has_workspace — false when the workspace mount was
-#                            absent and only the DB was captured)
+#                            has_workspace: false when the backend was not
+#                            running and only the DB was captured)
 #
 # Retention: backups older than ${BACKUP_RETENTION_DAYS:-7} days are removed
 # at the end (skipped if --no-prune is passed).
 
 set -euo pipefail
+
+# The dump holds every credential the portal stores, and a scan still running
+# has its clone token in the workspace. Nothing this writes is for anyone but
+# the owner.
+umask 077
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -39,12 +47,16 @@ done
 
 command -v docker-compose >/dev/null 2>&1 || fail "docker-compose (V1) is required."
 
-# Source .env so we know WORKSPACE_HOST_PATH.
 [[ -f .env ]] || fail ".env not found — run scripts/install.sh first."
 # shellcheck disable=SC1091
 set -a; . ./.env; set +a
 
-WORKSPACE_HOST_PATH=${WORKSPACE_HOST_PATH:-/opt/trustedoss/workspace}
+# The same compose files upgrade.sh uses: COMPOSE_FILE, or docker-compose.yml
+# plus docker-compose.override.yml when there is one.
+# shellcheck source=scripts/lib/compose_args.sh
+source "$ROOT_DIR/scripts/lib/compose_args.sh"
+compose_args_from_env
+dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
 
 stamp=$(date +%Y-%m-%d-%H%M%S)
 # Allow Celery / programmatic callers to pin the destination via BACKUP_DIR.
@@ -67,7 +79,7 @@ sha256_of() {
 # ---------------------------------------------------------------------------
 # 1. PostgreSQL dump
 # ---------------------------------------------------------------------------
-docker-compose -f docker-compose.yml exec -T postgres \
+dc exec -T postgres \
   pg_dump --clean --if-exists -U trustedoss trustedoss \
   | gzip > "$out_dir/postgres.sql.gz"
 ok "wrote $out_dir/postgres.sql.gz ($(du -h "$out_dir/postgres.sql.gz" | cut -f1))"
@@ -75,14 +87,42 @@ ok "wrote $out_dir/postgres.sql.gz ($(du -h "$out_dir/postgres.sql.gz" | cut -f1
 # ---------------------------------------------------------------------------
 # 2. Workspace tar
 # ---------------------------------------------------------------------------
-if [[ -d "$WORKSPACE_HOST_PATH" ]]; then
-  tar -C "$(dirname "$WORKSPACE_HOST_PATH")" -czf "$out_dir/workspace.tar.gz" "$(basename "$WORKSPACE_HOST_PATH")"
-  ok "wrote $out_dir/workspace.tar.gz ($(du -h "$out_dir/workspace.tar.gz" | cut -f1))"
-  has_workspace=true
-else
-  has_workspace=false
-  warn "workspace not present at $WORKSPACE_HOST_PATH — this backup is DB-only (no workspace.tar.gz). Restoring it will NOT recover scan workspaces. has_workspace=false is recorded in manifest.json."
-fi
+# Read through the backend container, not from the host: compose mounts the
+# `workspace` named volume at /workspace, so WORKSPACE_HOST_PATH on the host
+# named a directory nothing wrote to and every backup came out DB-only (#568).
+# Going through compose finds the volume whatever the project is called, and
+# a host directory an override file mounts there instead. The path inside the
+# container is the container's own WORKSPACE_HOST_PATH. Run as root so files
+# a scan container wrote under another user are read too. The archive keeps
+# the layout it always had: one top-level directory named after the path.
+# .git is left out: a scan in progress keeps its clone token in .git/config,
+# and a clone's history is of no use once restored.
+workspace_dir='${WORKSPACE_HOST_PATH:-/workspace}'
+has_workspace=false
+workspace_path=$(dc exec -T -u 0 backend \
+  sh -c "if test -d \"$workspace_dir\"; then printf '%s' \"$workspace_dir\"; else echo absent; fi" 2>/dev/null) \
+  || workspace_path=unreachable
+case "$workspace_path" in
+  /*)
+    # tar exits 1 when a file changed while it was read; the archive is usable.
+    tar_status=0
+    dc exec -T -u 0 backend \
+      sh -c 'tar -C "$(dirname "$1")" --exclude=.git -czf - "$(basename "$1")"' tar "$workspace_path" \
+      > "$out_dir/workspace.tar.gz" || tar_status=$?
+    [[ $tar_status -le 1 ]] || fail "could not archive the workspace (tar exit $tar_status)"
+    gzip -t "$out_dir/workspace.tar.gz" || fail "the workspace archive is incomplete"
+    ok "wrote $out_dir/workspace.tar.gz ($(du -h "$out_dir/workspace.tar.gz" | cut -f1))"
+    has_workspace=true
+    ;;
+  absent)
+    workspace_path=""
+    ok "no workspace in this installation yet - nothing to archive"
+    ;;
+  *)
+    workspace_path=""
+    warn "the backend is not running, so this backup is DB-only (no workspace.tar.gz). Restoring it will NOT recover scan workspaces. has_workspace=false is recorded in manifest.json."
+    ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 2b. Security check files
@@ -93,14 +133,14 @@ fi
 SECURITY_CHECK_EXCLUDES=(--exclude=./incoming --exclude=./lost+found --exclude='*.tmp')
 security_check_dir='${SECURITY_CHECK_STORAGE_PATH:-/var/lib/trustedoss/security-checks}'
 has_security_checks=false
-state=$(docker-compose -f docker-compose.yml exec -T backend \
+state=$(dc exec -T backend \
   sh -c "if test -d \"$security_check_dir\"; then echo present; else echo absent; fi" 2>/dev/null \
   | tr -d '[:space:]') || state=unreachable
 case "$state" in
   present)
     # tar exits 1 when a file changed while it was read; the archive is usable.
     tar_status=0
-    docker-compose -f docker-compose.yml exec -T backend \
+    dc exec -T backend \
       sh -c "tar -C \"$security_check_dir\" \"\$@\" -czf - ." tar "${SECURITY_CHECK_EXCLUDES[@]}" \
       > "$out_dir/security-checks.tar.gz" || tar_status=$?
     [[ $tar_status -le 1 ]] || fail "could not archive the security check files (tar exit $tar_status)"
@@ -120,9 +160,9 @@ esac
 # ---------------------------------------------------------------------------
 # 3. Manifest
 # ---------------------------------------------------------------------------
-alembic_head=$(docker-compose -f docker-compose.yml exec -T backend alembic current 2>/dev/null \
+alembic_head=$(dc exec -T backend alembic current 2>/dev/null \
   | tail -1 | awk '{print $1}' || echo "unknown")
-db_size=$(docker-compose -f docker-compose.yml exec -T postgres \
+db_size=$(dc exec -T postgres \
   psql -U trustedoss -d trustedoss -tAc \
   "SELECT pg_size_pretty(pg_database_size('trustedoss'));" 2>/dev/null \
   | tr -d '[:space:]' || echo "unknown")
@@ -147,7 +187,7 @@ cat > "$out_dir/manifest.json" <<JSON
   "timestamp": "$stamp",
   "alembic_head": "$alembic_head",
   "db_size": "$db_size",
-  "workspace_path": "$WORKSPACE_HOST_PATH",
+  "workspace_path": "${workspace_path:-/workspace}",
   "has_workspace": $has_workspace,
   "has_security_checks": $has_security_checks,
   "checksums": {

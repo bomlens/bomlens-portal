@@ -38,7 +38,7 @@ from datetime import UTC, datetime, timedelta
 
 import redis as _redis
 import structlog
-from sqlalchemy import Select, func, select, text
+from sqlalchemy import Select, String, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import (
@@ -400,6 +400,10 @@ async def render_metrics(session: AsyncSession) -> str:
     verdict = (
         verdict_select(VERDICT_READ_CURRENT)
         .add_columns(VulnerabilityFinding.vulnerability_id.label("vulnerability_id"))
+        # Only a succeeded scan holds a result: a re-run that failed before its
+        # Trivy stage keeps the earlier attempt's findings on a ``failed`` scan
+        # (they are reconciled, not deleted up front), and those are no work.
+        .where(cast(Scan.status, String) == "succeeded")
         .subquery("open_finding_verdicts")
     )
     for severity, count in (

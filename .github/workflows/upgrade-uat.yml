@@ -51,6 +51,14 @@ name: Upgrade UAT (previous release to HEAD)
 #      API key made before the upgrade.
 #      These shapes exist in 0.30.x, so the previous release is seeded
 #      directly, not an intermediate revision: no 0.31.0 image exists yet.
+#  11. backup.sh and restore.sh (#568, scripts/ci/backup-restore-smoke.sh).
+#      Before step 3, the previous release's own backup.sh backs it up, with
+#      its workspace on a host directory. After step 8, with a private CA
+#      mounted the way the admin guide says: a workspace and database round
+#      trip, four damaged copies of that backup refused with the database
+#      kept, and every overridden service started by restore.sh trusting the
+#      CA. Last, the previous release's backup restores with this tree's
+#      restore.sh and its data and workspace file come back.
 #
 # Every manual dispatch also runs a second leg from 0.30.1 directly to HEAD,
 # whatever from_tag (or the latest release) resolves to: an operator may stay on
@@ -100,7 +108,9 @@ on:
       - "scripts/ci/fake_gitlab_notes.py"
       - "templates/gitlab-ci.yml"
       - "apps/backend/scripts/sca_verdict_cutover.py"
+      - "scripts/backup.sh"
       - "scripts/restore.sh"
+      - "scripts/ci/backup-restore-smoke.sh"
       - "docker-compose.yml"
       - "docker-compose.smoke.yml"
       - ".github/workflows/upgrade-uat.yml"
@@ -379,6 +389,15 @@ jobs:
           echo "pre-upgrade revision: ${rev}"
           echo "revision=${rev}" >> "$GITHUB_OUTPUT"
 
+      # That release's own backup.sh, run from its tag, as an operator who
+      # backed up before upgrading has it. Restored last, with this tree's
+      # restore.sh.
+      - name: Back up the previous release with its own backup.sh
+        env:
+          IMAGE_TAG: ${{ matrix.tag }}
+          PREVIOUS_TAG: ${{ matrix.tag }}
+        run: scripts/ci/backup-restore-smoke.sh legacy-backup "${PREVIOUS_TAG}" "${RUNNER_TEMP}/upgrade-state.json"
+
       # ---------------------------------------------------------------------
       # Phase 2 - upgrade the backend onto the same volume
       # ---------------------------------------------------------------------
@@ -598,7 +617,15 @@ jobs:
         run: |
           set -euo pipefail
           sed -i "s|^IMAGE_REGISTRY=.*|IMAGE_REGISTRY=${MIRROR_REGISTRY}|" .env
+          # An operator's own worker CPU limit, which upgrade.sh must keep (#568).
+          sed -i '/^WORKER_CPU_LIMIT=/d' .env
+          echo 'WORKER_CPU_LIMIT=1.5' >> .env
           bash scripts/upgrade.sh 2>&1 | tee "${RUNNER_TEMP}/upgrade-2.log"
+          cpu_limit="$(grep -E '^WORKER_CPU_LIMIT=' .env | tail -1 | cut -d= -f2-)"
+          if [ "$cpu_limit" != "1.5" ]; then
+            echo "::error::upgrade.sh changed the operator's WORKER_CPU_LIMIT to ${cpu_limit}"
+            exit 1
+          fi
           grep -F "IMAGE_REGISTRY=${MIRROR_REGISTRY} is not a default, so it is kept" "${RUNNER_TEMP}/upgrade-2.log"
           grep -F "all three images found in ${MIRROR_REGISTRY}" "${RUNNER_TEMP}/upgrade-2.log"
           kept="$(grep -E '^IMAGE_REGISTRY=' .env | tail -1 | cut -d= -f2-)"
@@ -668,6 +695,93 @@ jobs:
         if: matrix.sca_contract == 'true'
         run: scripts/ci/sca-cutover-smoke.sh contract "${RUNNER_TEMP}/upgrade-state.json"
 
+      # backup.sh and restore.sh on the upgraded stack (#568): a file in the
+      # workspace volume reaches the backup and comes back, a file written
+      # after the backup is gone, and the full schema restores in one
+      # transaction that stops at the first error. restore.sh reads .env over
+      # the shell, as an operator's install has it, so the values this job
+      # keeps in its environment go into .env first. Otherwise its `up -d` sees
+      # another traefik and postgres config than upgrade.sh's and recreates
+      # them, which docker-compose 1.29 cannot do on this Docker Engine.
+      # COMPOSE_FILE stays unset: the stack runs with a private CA in
+      # docker-compose.override.yml, which the scripts have to pick up. Four
+      # damaged copies of the backup are refused before the real restore.
+      - name: Back up and restore the upgraded stack with the scripts
+        env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: |
+          set -euo pipefail
+          in_backend() {
+            docker exec -u 0 "$(docker ps -q --filter label=com.docker.compose.service=backend)" "$@"
+          }
+          for name in IMAGE_TAG APP_ENV DOMAIN TLS_EMAIL TRAEFIK_LOG_LEVEL SECRET_KEY \
+            CORS_ALLOWED_ORIGINS POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DATABASE_URL \
+            TRUSTEDOSS_SCAN_BACKEND TRIVY_DB_BOOTSTRAP_ON_START GITLAB_TOKEN \
+            TRUSTEDOSS_GITHUB_TOKEN GITLAB_API_BASE; do
+            [ -n "${!name:-}" ] || continue
+            sed -i "/^${name}=/d" .env
+            printf '%s=%s\n' "$name" "${!name}" >> .env
+          done
+          scripts/ci/backup-restore-smoke.sh private-ca
+          in_backend sh -c 'mkdir -p /workspace/uat-restore/.git && echo before > /workspace/uat-restore/marker'
+          # A clone token in .git/config stays out of the backup, and a
+          # set-user-ID file comes back without the bit (the restore runs as root).
+          in_backend sh -c 'echo token > /workspace/uat-restore/.git/config'
+          in_backend sh -c 'echo x > /workspace/uat-restore/tool && chmod 6755 /workspace/uat-restore/tool'
+          BACKUP_DIR=backups/uat-restore bash scripts/backup.sh --no-prune
+          tar -tzf backups/uat-restore/workspace.tar.gz | grep -qx 'workspace/uat-restore/marker' \
+            || { echo "::error::the workspace file is not in the backup"; exit 1; }
+          grep -q '"has_workspace": true' backups/uat-restore/manifest.json \
+            || { echo "::error::manifest.json does not record the workspace"; exit 1; }
+          if tar -tzf backups/uat-restore/workspace.tar.gz | grep -q '/\.git/'; then
+            echo "::error::the workspace archive holds a .git directory"
+            exit 1
+          fi
+          tar -tvzf backups/uat-restore/workspace.tar.gz | grep -E 'workspace/uat-restore/tool$' | grep -q '^-rwsr-sr-x' \
+            || { echo "::error::the backup did not keep the set-user-ID file as written"; exit 1; }
+          perms="$(stat -c %a backups/uat-restore backups/uat-restore/postgres.sql.gz backups/uat-restore/workspace.tar.gz)"
+          if [ "$perms" != "$(printf '700\n600\n600')" ]; then
+            echo "::error::backup files are readable by others: ${perms}"
+            exit 1
+          fi
+          in_backend sh -c 'rm -rf /workspace/uat-restore && echo after > /workspace/uat-after-backup'
+          scripts/ci/backup-restore-smoke.sh damaged backups/uat-restore "${RUNNER_TEMP}/upgrade-state.json"
+          bash scripts/restore.sh --confirm backups/uat-restore 2>&1 | tee "${RUNNER_TEMP}/restore.log"
+          grep -F "artifacts match the checksums in manifest.json" "${RUNNER_TEMP}/restore.log"
+          grep -F "database restored" "${RUNNER_TEMP}/restore.log"
+          if [ "$(in_backend cat /workspace/uat-restore/marker)" != "before" ]; then
+            echo "::error::the workspace file did not come back"
+            exit 1
+          fi
+          if [ "$(in_backend stat -c %a /workspace/uat-restore/tool)" != "755" ]; then
+            echo "::error::the restored file kept its set-user-ID or set-group-ID bit"
+            exit 1
+          fi
+          if in_backend test -e /workspace/uat-after-backup; then
+            echo "::error::a file written after the backup survived the restore"
+            exit 1
+          fi
+          for _ in $(seq 1 30); do
+            if in_backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+              scripts/ci/backup-restore-smoke.sh ca-check
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::the backend did not come back after restore.sh"
+          exit 1
+
+      # A backup taken in the app, with the worker image's pg_dump, restored
+      # with restore.sh: psql in the postgres image cannot read its dump.
+      - name: Restore an in-app backup with restore.sh
+        env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: scripts/ci/backup-restore-smoke.sh in-app "${RUNNER_TEMP}/upgrade-state.json"
+
       # A pipeline run needs a scan, and no real engine scan belongs here, so
       # the backend and scan worker go back to the mock in-process engine for
       # it. Recreated by rm and up: docker-compose 1.29 cannot recreate a
@@ -682,6 +796,15 @@ jobs:
           docker-compose -f docker-compose.yml up -d --no-deps backend worker-scan
           url="$(scripts/ci/stage4-upgrade-smoke.sh backend-url)"
           scripts/ci/stage4-upgrade-smoke.sh pipeline "$url" "${RUNNER_TEMP}/upgrade-state.json"
+
+      # Last, because it replaces the database: the previous release's
+      # backup, restored with this tree's restore.sh on the upgraded stack.
+      - name: Restore the previous release's backup with this tree's restore.sh
+        env:
+          IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: scripts/ci/backup-restore-smoke.sh legacy-restore "${RUNNER_TEMP}/upgrade-state.json"
 
       - name: Dump compose logs on failure
         if: failure()

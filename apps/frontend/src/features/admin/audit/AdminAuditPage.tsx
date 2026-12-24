@@ -57,6 +57,7 @@ import {
   type AuditLogItem,
   type AuditTargetTable,
 } from "@/features/admin/audit/api/adminAuditApi";
+import { useDeploymentFeatures } from "@/features/about/api/useDeploymentFeatures";
 import { useAdminAudit } from "@/features/admin/audit/api/useAdminAudit";
 import { useToast } from "@/components/primer/toast";
 import {
@@ -72,6 +73,13 @@ const EXTRA_PARAM: Record<ExtraFilterId, string> = {
   action: "action",
   from: "from",
   to: "to",
+};
+
+// Actions whose only writer is a switched-off feature. The option is offered
+// while the `/v1/about` feature key is on; a URL that names one still works.
+const FEATURE_GATED_ACTIONS: Readonly<Record<string, string>> = {
+  "commit_status.forged": "commit_status_guard",
+  "service.moved_in": "services",
 };
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
@@ -186,16 +194,20 @@ export function AdminAuditPage() {
     [updateFilterParam],
   );
 
-  // A hand-edited or older link can name an action this build does not
-  // list. Keep it selectable rather than silently showing "All actions"
-  // over a filtered table.
-  const actionOptions = useMemo<readonly string[]>(
-    () =>
-      actionParam && !(AUDIT_ACTIONS as readonly string[]).includes(actionParam)
-        ? [...AUDIT_ACTIONS, actionParam]
-        : AUDIT_ACTIONS,
-    [actionParam],
-  );
+  // Two actions are written only by features that are off by default. Offer
+  // them while the feature is on. A hand-edited, older or shared link can
+  // still name one, or any action this build does not list: keep it
+  // selectable rather than silently showing "All actions" over a filtered
+  // table.
+  const features = useDeploymentFeatures();
+  const actionOptions = useMemo<readonly string[]>(() => {
+    const offered: string[] = AUDIT_ACTIONS.filter((value) => {
+      const feature = FEATURE_GATED_ACTIONS[value];
+      return !feature || features[feature] === true;
+    });
+    if (actionParam && !offered.includes(actionParam)) offered.push(actionParam);
+    return offered;
+  }, [actionParam, features]);
   const commitQ = useCallback(
     (next: string | null) => updateFilterParam("q", next),
     [updateFilterParam],

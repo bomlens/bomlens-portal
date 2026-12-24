@@ -10,6 +10,12 @@
     exception whose last day passed before its expiry sweep ran. Safe to
     rerun: unchanged inputs write nothing.
 
+    With ``FINDING_HISTORY_ENABLED`` on, the pass then writes ``missed`` for
+    the open finding episodes whose deadline passed
+    (:func:`services.finding_deadlines.judge_deadlines`, unit 5-01b), so the
+    judging reads the deadlines this pass refreshed; the pairs it left busy
+    or failed are left out, and a later pass that refreshes them judges them.
+
 ``trustedoss.security_finding_sla_sweep``, daily at 03:05 UTC
     Refreshes first, then tells the people who can see a project when open
     findings of its baseline gates crossed their deadline since the previous
@@ -72,12 +78,13 @@ import structlog
 from sqlalchemy import DateTime, and_, case, cast, func, select
 from sqlalchemy.orm import Session
 
-from core.config import security_finding_states_enabled
+from core.config import finding_history_enabled, security_finding_states_enabled
 from core.db import sync_session_scope
 from models import Membership, Organization, Project, SecurityFinding, Team, User
 from models.sync_state import SYNC_SKIPPED_DISABLED, unexpected_reason
 from models.task_run import TaskRun
 from services import group_inheritance
+from services.finding_deadlines import judge_deadlines
 from services.group_service import effective_role_at
 from services.security_check_alerts import KIND, SLA_BREACH
 from services.security_check_baseline_source import (
@@ -313,8 +320,27 @@ def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
 def security_finding_sla_refresh_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
         return {"enabled": False}
-    summary = refresh_all(today=datetime.now(tz=UTC).date(), cause="sla_refresh").as_dict()
+    today = datetime.now(tz=UTC).date()
+    refreshed = refresh_all(today=today, cause="sla_refresh")
+    summary: dict[str, Any] = dict(refreshed.as_dict())
     log.info("security_finding.sla_refresh.done", **summary)
+    if finding_history_enabled():
+        # Unit 5-01b: judge only on deadlines this run refreshed. The pairs
+        # it left busy or failed are left out until a pass refreshes them; a
+        # policy change takes effect at the first refresh of its pair.
+        if refreshed.left:
+            log.warning(
+                "finding_deadlines.judge.pairs_left_out",
+                busy=summary["busy"],
+                failed=summary["failed"],
+            )
+        with sync_session_scope() as session:
+            judged: dict[str, Any] = dict(
+                judge_deadlines(session, today=today, leave_out=refreshed.left).as_dict()
+            )
+        judged["pairs_left_out"] = len(refreshed.left)
+        log.info("finding_deadlines.judge.done", **judged)
+        summary["deadline_outcomes"] = judged
     if summary["failed"]:
         raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")
     return {"enabled": True, **summary}

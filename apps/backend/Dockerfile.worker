@@ -341,6 +341,18 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
         -C /usr/lib/node_modules/npm/node_modules/undici \
     && rm -f /tmp/undici-6.29.1.tgz \
     && node -e "const p=require('/usr/lib/node_modules/npm/node_modules/undici/package.json');if(p.version!=='6.29.1'){throw new Error('undici override failed: '+p.version)}" \
+    # http-cache-semantics under npm's OWN node_modules (CVE-2026-93750 HIGH;
+    # npm 11.18.0 bundles 4.2.0, fixed in 4.3.0). Same build-time-only
+    # reasoning as the swaps above. 4.3.0 is a minor on the same major with
+    # no dependencies, so a verbatim extract needs no re-resolution.
+    # Path-specific: cdxgen's tree already resolves a fixed copy.
+    && npm pack http-cache-semantics@4.3.0 --pack-destination /tmp \
+    && rm -rf /usr/lib/node_modules/npm/node_modules/http-cache-semantics \
+    && mkdir -p /usr/lib/node_modules/npm/node_modules/http-cache-semantics \
+    && tar -xzf /tmp/http-cache-semantics-4.3.0.tgz --strip-components=1 \
+        -C /usr/lib/node_modules/npm/node_modules/http-cache-semantics \
+    && rm -f /tmp/http-cache-semantics-4.3.0.tgz \
+    && node -e "const d='/usr/lib/node_modules/npm/node_modules/http-cache-semantics';const p=require(d+'/package.json');if(p.version!=='4.3.0'){throw new Error('http-cache-semantics override failed: '+p.version)};require(d)" \
     && node --version \
     && npm --version
 

@@ -37,7 +37,12 @@ interface Props {
 export function FindingPackageDetails({ projectId, finding, id }: Props) {
   const { t, i18n } = useTranslation("devsecops");
   const detail = useFindingDetail(projectId, finding.id);
-  const newest = detail.data?.observations?.[0] ?? null;
+  // The newest observation of a SUCCEEDED scan: a re-run that failed before its
+  // vulnerability stage keeps the earlier attempt's rows on the failed scan,
+  // and those are not the package's current state.
+  const newest =
+    detail.data?.observations?.find((o) => o.scan_status === "succeeded") ??
+    null;
   const verdict = verdictBesideStatus(finding);
   const versionValue = (value: string | null | undefined, empty: string) =>
     detail.isLoading ? (

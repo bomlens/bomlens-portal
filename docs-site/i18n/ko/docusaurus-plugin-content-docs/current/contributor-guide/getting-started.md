@@ -119,6 +119,8 @@ make dev-reset-rebuild           # 볼륨 삭제 + worker 재빌드 + e2e 사용
 
 `scripts/dev-reset.sh`는 프로젝트 범위입니다. 이 체크아웃의 compose 프로젝트(`COMPOSE_PROJECT_NAME`, 비어 있으면 체크아웃 디렉터리 이름) 라벨이 붙은 볼륨만 prune 하므로 동일 호스트의 다른 Compose 프로젝트는 영향받지 않습니다. CI에서는 `--no-prompt`로 확인 프롬프트를 건너뛸 수 있습니다.
 
+개발용 backend는 worker와 같은 uid 1000으로 실행됩니다. 이전 root backend가 만든 볼륨은 root 소유 디렉터리와 파일을 그대로 가지고 있습니다. Docker가 이미지 소유권을 빈 볼륨에만 복사하기 때문입니다. backend를 다시 빌드한 뒤에는 개발용 볼륨을 다시 만들거나(`docker-compose -f docker-compose.dev.yml down -v`) root로 한 번 chown 하십시오(`docker-compose -f docker-compose.dev.yml run --rm --no-deps -u 0 backend chown -R 1000:1000 /var/lib/trustedoss/security-checks /opt/trustedoss/backups /tmp/trustedoss`).
+
 ## 테스트 실행
 
 ```bash

@@ -772,6 +772,41 @@ describe("SCA findings in the list (unit 2b-16)", () => {
     );
   });
 
+  it("takes the versions and the link from the newest succeeded scan, not a failed re-run", async () => {
+    const failed = {
+      ...OBSERVATION,
+      vulnerability_finding_id: "vf-failed",
+      scan_id: "scan-failed",
+      scan_status: "failed",
+      installed_version: "9.9.9",
+      fixed_version: "9.9.10",
+    };
+    scaWorld([scaItem()], {
+      s1: detail({ ...scaItem(), observations: [failed, OBSERVATION], observation_total: 2 }),
+    });
+    renderTab();
+    const details = await expand("s1");
+    expect(await within(details).findByText("0.21.0")).toBeInTheDocument();
+    expect(within(details).getByTestId("finding-package-fixed")).toHaveTextContent("0.21.1");
+    expect(details).not.toHaveTextContent("9.9.9");
+    expect(within(details).getByTestId("finding-package-open-vulnerability")).toHaveAttribute(
+      "href",
+      "/projects/p1?tab=vulnerabilities&vuln=vf9",
+    );
+  });
+
+  it("shows no versions and no link when only a failed scan saw the finding", async () => {
+    const failed = { ...OBSERVATION, scan_status: "failed", installed_version: "9.9.9" };
+    scaWorld([scaItem()], {
+      s1: detail({ ...scaItem(), observations: [failed], observation_total: 1 }),
+    });
+    renderTab();
+    const details = await expand("s1");
+    expect(await within(details).findByText(/the Vulnerabilities tab has no row/)).toBeInTheDocument();
+    expect(details).not.toHaveTextContent("9.9.9");
+    expect(within(details).queryByTestId("finding-package-open-vulnerability")).toBeNull();
+  });
+
   it("shows a person's date without an SLA with its own label and no overdue mark (unit 3-01)", async () => {
     const untracked = scaItem({
       status: null,

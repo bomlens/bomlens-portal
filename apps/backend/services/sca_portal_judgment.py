@@ -695,6 +695,8 @@ def _judge(
         audit,
         reason=AUDIT_REASON,
         context=lambda _item: dict(context),
+        at=run.received_at,
+        opened_by_rematch=outcome.rejudged,
     )
     # R10, on a new baseline run only: a rematch never clears a person's
     # ``fixed`` (2b-09a review S1).

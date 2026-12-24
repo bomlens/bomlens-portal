@@ -191,6 +191,10 @@ _TASK_INCLUDES = [
     # Stage 4 (4-10): removes non-head gate verdict rows older than the audit
     # log retention. Head rows and the evidence they pin are kept.
     "tasks.gate_verdict_retention",
+    # Stage 5 (5-02): daily posture snapshots (hourly, so a failed row is
+    # retried the same day) and their retention. The snapshot beat no-ops
+    # while POSTURE_SNAPSHOTS_ENABLED is off.
+    "tasks.posture_snapshot",
     # Stage 4 (4-13): posts again the newest gate verdicts whose post is not
     # known or failed, re-evaluates the oldest results (beat), and the
     # re-evaluation a trigger sends. No-ops while GATE_VERDICTS_ENABLED is off.
@@ -203,6 +207,10 @@ _TASK_INCLUDES = [
     # audit log retention. The current record of each service, project and
     # environment is kept.
     "tasks.deployment_record_retention",
+    # Stage 5 (5-01a): seeds the finding episode record when
+    # FINDING_HISTORY_ENABLED is turned on (no-op while off), and removes
+    # episodes past FINDING_HISTORY_RETENTION_DAYS.
+    "tasks.finding_episodes",
     # S7 (concurrency-scaling-plan-2026-08-22.md §3.2/§4) - bounded, backed-
     # off retry for a webhook-triggered scan turned away by the team
     # concurrency cap or the disk guard, dispatched by
@@ -506,6 +514,10 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
       - ``trustedoss.audit_log_retention_report``   : daily at 03:45 UTC
       - ``trustedoss.gate_verdict_retention``       : daily at 04:20 UTC
       - ``trustedoss.deployment_record_retention``  : daily at 04:25 UTC
+      - ``trustedoss.posture_snapshot``             : hourly at :48
+      - ``trustedoss.posture_snapshot_retention``   : daily at 04:30 UTC
+      - ``trustedoss.finding_episode_retention``    : daily at 04:35 UTC
+      - ``trustedoss.finding_episode_seed``         : hourly at :50
       - ``trustedoss.gate_verdict_repost``          : every 5 minutes
       - ``trustedoss.commit_status_guard``          : every 5 minutes
 
@@ -892,6 +904,35 @@ def _base_beat_schedule() -> dict[str, dict[str, object]]:
         "deployment-record-retention-daily": {
             "task": "trustedoss.deployment_record_retention",
             "schedule": crontab(minute=25, hour=4),
+        },
+        # Stage 5 (5-02) - one posture row per live project per UTC day. Hourly
+        # so a project whose measurement failed is measured again the same
+        # day; a project measured already is not read again. :48 follows the
+        # hourly deadline refresh at :05, on a minute lane nothing else uses.
+        "posture-snapshot-hourly": {
+            "task": "trustedoss.posture_snapshot",
+            "schedule": crontab(minute=48),
+            "options": {"expires": 3600},
+        },
+        # Stage 5 (5-02) - posture rows past POSTURE_SNAPSHOT_RETENTION_DAYS.
+        # 04:30 UTC: after the other retention beats of that hour.
+        "posture-snapshot-retention-daily": {
+            "task": "trustedoss.posture_snapshot_retention",
+            "schedule": crontab(minute=30, hour=4),
+        },
+        # Stage 5 (5-01a) - finding episodes past their retention. 04:35 UTC:
+        # after the posture retention, on a minute lane nothing else uses at 04.
+        "finding-episode-retention-daily": {
+            "task": "trustedoss.finding_episode_retention",
+            "schedule": crontab(minute=35, hour=4),
+        },
+        # Stage 5 (5-01a) - the seeding of the finding episode record. Its
+        # first run after FINDING_HISTORY_ENABLED is turned on records the
+        # findings already open; later runs find almost nothing. Hourly at
+        # :50, a lane no hourly entry uses; a no-op while the switch is off.
+        "finding-episode-seed-hourly": {
+            "task": "trustedoss.finding_episode_seed",
+            "schedule": crontab(minute=50),
         },
         # Stage 4 (4-13) - gate verdict reposts and the re-evaluation safety
         # net. Five minutes is the settle window of a post whose outcome is

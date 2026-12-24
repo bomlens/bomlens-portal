@@ -743,6 +743,14 @@ fi
 # .github/workflows/install-uat.yml (install-uat-l1 job).
 title "Bringing up the stack (staged: schema before the runtime fleet)"
 
+# The same compose files upgrade.sh uses: COMPOSE_FILE, or docker-compose.yml
+# plus docker-compose.override.yml when there is one. Naming only the base file
+# dropped the override, where a private CA is mounted (#568).
+# shellcheck source=scripts/lib/compose_args.sh
+source "$ROOT_DIR/scripts/lib/compose_args.sh"
+compose_args_from_env
+note "compose files: ${COMPOSE_ARGS[*]}"
+
 if [[ -n "$OFFLINE_BUNDLE" ]]; then
   note "offline install (--offline) - skipping '$DC pull' (images were docker-loaded from the bundle in step 1b)"
 
@@ -758,10 +766,10 @@ if [[ -n "$OFFLINE_BUNDLE" ]]; then
     # pre-chowned to uid 1000 in the image (Dockerfile.worker), which is
     # also the account this command runs as.
     # shellcheck disable=SC2086
-    $DC -f docker-compose.yml run --rm --no-deps \
+    $DC "${COMPOSE_ARGS[@]}" run --rm --no-deps \
       -v "$OFFLINE_EXTRACT_DIR/trivy-db:/mnt/offline-trivy-db:ro" \
       worker-scan sh -c "mkdir -p /var/lib/trivy && cp -a /mnt/offline-trivy-db/. /var/lib/trivy/" \
-      || fail "failed to seed the trivy-cache volume from the bundle's trivy-db/. Retry manually: $DC -f docker-compose.yml run --rm --no-deps -v \"$OFFLINE_EXTRACT_DIR/trivy-db:/mnt/offline-trivy-db:ro\" worker-scan sh -c 'mkdir -p /var/lib/trivy && cp -a /mnt/offline-trivy-db/. /var/lib/trivy/'"
+      || fail "failed to seed the trivy-cache volume from the bundle's trivy-db/. Retry manually: $DC ${COMPOSE_ARGS[*]} run --rm --no-deps -v \"$OFFLINE_EXTRACT_DIR/trivy-db:/mnt/offline-trivy-db:ro\" worker-scan sh -c 'mkdir -p /var/lib/trivy && cp -a /mnt/offline-trivy-db/. /var/lib/trivy/'"
     ok "trivy-cache volume seeded from bundle"
 
     # The bundle already carries a DB snapshot - disable the worker's own
@@ -785,7 +793,7 @@ PYTHON
   fi
 else
   # shellcheck disable=SC2086  # $DC may be "docker compose" (two words) - intentional word-split.
-  $DC -f docker-compose.yml pull
+  $DC "${COMPOSE_ARGS[@]}" pull
 fi
 
 # Preflight: evaluate every core/config.py accessor against the .env just
@@ -799,7 +807,7 @@ fi
 # check_config ever runs.
 title "Checking configuration"
 # shellcheck disable=SC2086
-if ! $DC -f docker-compose.yml run --rm --no-deps -e AUTO_MIGRATE=false backend python -m scripts.check_config; then
+if ! $DC "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=false backend python -m scripts.check_config; then
   fail "configuration check failed; fix the value(s) above in .env and re-run install.sh"
 fi
 ok "configuration OK"
@@ -807,7 +815,7 @@ ok "configuration OK"
 # Stage 1 — backend + its data deps ONLY. worker / beat / frontend are held
 # back until the schema is in place (Stage 3).
 # shellcheck disable=SC2086
-$DC -f docker-compose.yml up -d postgres redis backend
+$DC "${COMPOSE_ARGS[@]}" up -d postgres redis backend
 ok "postgres + redis + backend started"
 
 # Wait for backend LIVENESS. Probe /health (NOT /health/ready): under L1 the
@@ -816,13 +824,13 @@ ok "postgres + redis + backend started"
 note "waiting for backend liveness (/health, 60s timeout)..."
 for i in $(seq 1 30); do
   # shellcheck disable=SC2086
-  if $DC -f docker-compose.yml exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
+  if $DC "${COMPOSE_ARGS[@]}" exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
     ok "backend is live"
     break
   fi
   sleep 2
   if [[ $i -eq 30 ]]; then
-    fail "backend did not answer /health. Run: $DC -f docker-compose.yml logs backend"
+    fail "backend did not answer /health. Run: $DC ${COMPOSE_ARGS[*]} logs backend"
   fi
 done
 
@@ -844,7 +852,7 @@ if [[ -z "$owner_url" ]]; then
   owner_url=$(grep -E "^DATABASE_URL=" .env | head -1 | cut -d= -f2-)
 fi
 # shellcheck disable=SC2086
-$DC -f docker-compose.yml exec -T \
+$DC "${COMPOSE_ARGS[@]}" exec -T \
   -e DATABASE_URL="$owner_url" \
   backend alembic upgrade head
 ok "schema is at HEAD"
@@ -856,13 +864,13 @@ ok "schema is at HEAD"
 note "waiting for backend readiness (/health/ready, 60s timeout)..."
 for i in $(seq 1 30); do
   # shellcheck disable=SC2086
-  if $DC -f docker-compose.yml exec -T backend curl -fsS http://localhost:8000/health/ready >/dev/null 2>&1; then
+  if $DC "${COMPOSE_ARGS[@]}" exec -T backend curl -fsS http://localhost:8000/health/ready >/dev/null 2>&1; then
     ok "backend is ready (schema visible to the runtime role)"
     break
   fi
   sleep 2
   if [[ $i -eq 30 ]]; then
-    fail "backend /health/ready never turned 200. Run: $DC -f docker-compose.yml logs backend"
+    fail "backend /health/ready never turned 200. Run: $DC ${COMPOSE_ARGS[*]} logs backend"
   fi
 done
 
@@ -871,7 +879,7 @@ done
 # their `depends_on backend: service_healthy` gate is satisfied.
 title "Starting the runtime fleet (workers, beat, frontend)"
 # shellcheck disable=SC2086
-$DC -f docker-compose.yml up -d
+$DC "${COMPOSE_ARGS[@]}" up -d
 ok "all containers started"
 
 # ---------------------------------------------------------------------------
@@ -915,7 +923,7 @@ fi
 
 # We pipe the password via env to avoid showing it in `ps -ef`.
 # shellcheck disable=SC2086
-$DC -f docker-compose.yml exec -T \
+$DC "${COMPOSE_ARGS[@]}" exec -T \
   -e ADMIN_EMAIL="$admin_email" \
   -e ADMIN_PASSWORD="$admin_pwd" \
   backend python -m scripts.create_super_admin

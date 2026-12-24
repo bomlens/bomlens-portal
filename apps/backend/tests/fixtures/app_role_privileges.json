@@ -354,6 +354,16 @@
       "SELECT",
       "UPDATE"
     ],
+    "security_finding_deadline_outcomes": [
+      "INSERT",
+      "SELECT"
+    ],
+    "security_finding_episodes": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
     "security_finding_holds": [
       "INSERT",
       "SELECT",
@@ -440,6 +450,12 @@
       "UPDATE"
     ],
     "webhook_deliveries": [
+      "DELETE",
+      "INSERT",
+      "SELECT",
+      "UPDATE"
+    ],
+    "posture_daily_snapshots": [
       "DELETE",
       "INSERT",
       "SELECT",

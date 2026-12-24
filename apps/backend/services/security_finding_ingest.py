@@ -72,10 +72,13 @@ from models import (
     SecurityFindingTarget,
     TransitionApproval,
 )
+from models.security_finding_vocab import EPISODE_FIRST_DETECTED, EPISODE_RECURRED
 from services import finding_exception_apply as exception_apply
 from services import security_check_baseline_source as baseline_source
 from services import security_finding_judgment as judgment
+from services.finding_episodes import SOURCE_SCAN, EpisodeEvent, record_episodes
 from services.security_check_units import BaselineRun, select_current
+from services.security_finding_sla import is_open
 
 #: Rows written or read per statement.
 BATCH_SIZE = 1000
@@ -913,6 +916,7 @@ def write_transitions(
         audit,
         reason="security_finding_judged",
         context=lambda _item: context,
+        at=run.received_at,
     )
 
 
@@ -926,10 +930,20 @@ def write_finding_transitions(
     *,
     reason: str,
     context: Callable[[judgment.FindingTransition], dict[str, Any]],
+    at: datetime | None = None,
+    opened_by_rematch: bool = False,
+    by_config: bool = False,
 ) -> int:
     """Write every state column of each transition, ``None`` included, and one
     audit row per transition (``reason``, plus what ``context`` returns for
-    it). Raises when a row changed under the lock."""
+    it). Raises when a row changed under the lock.
+
+    The finding episode record follows in the same transaction
+    (:func:`services.finding_episodes.record_episodes`): ``at`` is when an
+    opening happened (the run's receipt; now when None), a resolution keeps
+    its own ``resolved_at``. ``opened_by_rematch`` marks what a rematch of a
+    judged scan opened; ``by_config`` says a baseline source switch made the
+    transitions (its closes are left out of time to remediate)."""
     if not transitions:
         return 0
     rows: list[tuple[Any, ...]] = []
@@ -979,7 +993,37 @@ def write_finding_transitions(
                 f"({returned} of {len(batch)} written)"
             )
         written += returned
+    opened_at = at if at is not None else datetime.now(tz=UTC)
+    record_episodes(
+        session,
+        [
+            EpisodeEvent(
+                finding_id=item.finding_id,
+                was_open=is_open(
+                    check_type,
+                    findings[item.finding_id].status,
+                    findings[item.finding_id].resolved_at,
+                ),
+                source=SOURCE_SCAN,
+                at=opened_at,
+                cause=_EPISODE_CAUSE.get(item.kind),
+                opened_by_rematch=opened_by_rematch,
+                by_config=by_config,
+            )
+            for item in transitions
+        ],
+    )
     return written
+
+
+#: The episode a transition opens, if it opens one
+#: (:mod:`services.finding_episodes`).
+_EPISODE_CAUSE: dict[str, str] = {
+    judgment.TRANSITION_NEW: EPISODE_FIRST_DETECTED,
+    judgment.TRANSITION_SOURCE_SWITCH: EPISODE_FIRST_DETECTED,
+    judgment.TRANSITION_REOPEN: EPISODE_RECURRED,
+    judgment.TRANSITION_CLOSED_REOPEN: EPISODE_RECURRED,
+}
 
 
 # ---------------------------------------------------------------------------

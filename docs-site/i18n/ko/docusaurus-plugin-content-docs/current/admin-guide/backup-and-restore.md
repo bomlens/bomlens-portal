@@ -26,15 +26,17 @@ v0.10.0 에는 두 디렉터리 명명 형식이 공존합니다.
 ```
 backups/2026-05-09-030000/
 ├── postgres.sql.gz     # pg_dump --clean --if-exists | gzip
-├── workspace.tar.gz    # $WORKSPACE_HOST_PATH의 tar -czf
+├── workspace.tar.gz    # 스캔 작업 공간(컨테이너의 /workspace)
 ├── security-checks.tar.gz  # 업로드한 보안 검사 결과의 정리본
 └── manifest.json       # 타임스탬프, alembic head, db 크기, workspace 경로
 ```
 
 - **`postgres.sql.gz`** — `--clean --if-exists` 포함 전체 논리적 덤프. 재적용 시 객체를 drop+recreate한 후 데이터 재삽입.
-- **`workspace.tar.gz`** — 워커에 `/workspace`로 마운트된 호스트 디렉터리. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`)를 포함.
+- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`)를 포함.
 - **`security-checks.tar.gz`**: [보안 검사 결과 업로드](./security-check-uploads.md)의 정리본입니다. 아직 처리하지 않은 업로드가 있는 `incoming/` 디렉터리는 비밀 값이 들어 있을 수 있어 담지 않습니다. UI와 일일 작업에서 시작한 백업은 `worker-security-check`가 실행합니다.
-- **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`. 복원 스크립트가 라이브 상태와 `alembic_head`를 검증.
+- **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
+
+`backup.sh`는 덤프에 포털이 저장한 모든 자격 증명이 들어 있으므로 파일을 소유자만 읽을 수 있게 씁니다(파일 `0600`, 디렉터리 `0700`).
 
 포털은 `.env`(비밀값 포함 — 별도 비밀 관리 도구로 보관)와 Traefik의 ACME 상태(Let's Encrypt가 몇 분 내 재발급)는 백업하지 **않습니다**.
 
@@ -60,6 +62,8 @@ backups/2026-05-09-030000/
 아래 [재해 복구 런북](#재해-복구-런북)은 이 복원 단계 위에 호스트 프로비저닝, DNS, 호스트 외부 저장소 다운로드 시간을 더합니다. 이 부분은 운영자 자신의 인프라와 네트워크에 달려 있어 이 저장소가 일반적으로 잴 수 있는 값이 아닙니다 — 어떤 고정된 수치를 보장으로 받아들이기보다 자신의 실제 프로비저닝·전송 시간에 맞춰 예산을 잡으세요.
 
 ## 수동 백업 실행
+
+스크립트는 `-f` 없이 실행한 `docker-compose`와 같은 compose 파일을 씁니다. `docker-compose.yml`에, 있으면 `docker-compose.override.yml`([사설 CA](./private-ca.md)를 마운트하는 곳)을 더합니다. `.env`나 셸에 `COMPOSE_FILE`이 있으면 그 파일들을 씁니다.
 
 <!-- docs-uat: id=backup-manual kind=shell ctx=host tier=nightly waiver=backup-restore-roundtrip-executed-by-install-uat -->
 ```bash
@@ -237,7 +241,7 @@ bash scripts/restore.sh backups/2026-05-09-030000
 About to restore from backups/2026-05-09-030000
 ! This will:
 !   - REPLACE the current database content
-!   - REPLACE /opt/trustedoss/workspace (if workspace.tar.gz present)
+!   - REPLACE the scan workspace (if workspace.tar.gz present)
 Continue? [y/N]
 ```
 
@@ -245,15 +249,22 @@ Continue? [y/N]
 
 스크립트 동작:
 
-1. `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat`(와 `worker-engine`) 중지. Postgres + Redis 유지.
-2. `postgres.sql.gz`를 라이브 데이터베이스로 복원(`pg_dump --clean`이 객체 drop 선행).
-3. `workspace.tar.gz`를 `WORKSPACE_HOST_PATH`로 복원하고(기존 파일은 먼저 제거), `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
-4. 애플리케이션 컨테이너 재시작.
-5. 라이브 Alembic head가 `manifest.json`과 일치하는지 검증, 불일치 시 경고.
+1. 모든 파일을 `manifest.json`의 체크섬과 대조하고, 각 아카이브를 끝까지 읽을 수 있는지 확인합니다. 체크섬이 다르거나, 매니페스트에 없는 파일이 있거나, 매니페스트가 기록한 파일이 없거나, 아카이브가 손상됐으면 아무것도 멈추기 전에 여기서 복원을 멈춥니다. 작업 공간 아카이브에 작업 공간 밖으로 풀리는 항목이 있어도 멈춥니다. 절대 경로나 `..` 경로, 하드 링크, 작업 공간 밖을 가리키는 심볼릭 링크, 둘 이상의 최상위 디렉터리가 여기에 해당합니다. 데이터베이스 덤프가 pg_dump가 덤프를 마칠 때 쓰는 줄(`-- PostgreSQL database dump complete`)로 끝나지 않으면, 도중에 끊긴 덤프가 일부만 복원되지 않도록 체크섬 유무와 관계없이 멈춥니다. 매니페스트에 체크섬이 없는 백업(이전 릴리스가 만든 백업)도 복원하며, 체크섬 확인을 건너뛰었다고 알립니다.
+
+   체크섬은 손상을 찾을 뿐 변조를 막지 못합니다. 백업 디렉터리에 쓸 수 있는 사람은 `manifest.json`도 고쳐 쓸 수 있습니다. 백업 디렉터리의 쓰기 권한이 신뢰 경계이므로, 복원해도 되는 사람에게만 주십시오.
+2. `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat`(와 `worker-engine`) 중지. Postgres + Redis 유지.
+3. `postgres.sql.gz`를 라이브 데이터베이스로 복원합니다. 복원은 하나의 트랜잭션으로 실행되고 첫 오류에서 멈춥니다(`pg_dump --clean`이 객체 drop 선행). 문장 하나라도 실패하면 복원 전체가 롤백됩니다. 데이터베이스는 그대로 남고, 스크립트는 0이 아닌 값으로 끝나며, 애플리케이션 컨테이너는 `docker-compose up -d`를 실행할 때까지 멈춰 있습니다.
+4. `workspace.tar.gz`를 일회용 backend 컨테이너로 작업 공간 볼륨에 복원합니다. 먼저 같은 볼륨의 임시 디렉터리에 풀고 setuid·setgid 비트를 지운 뒤에 기존 파일을 바꿉니다. 풀기에 실패하면 작업 공간은 그대로 남고, 스크립트는 데이터베이스는 복원됐지만 작업 공간은 복원되지 않았다고 알립니다. 이때는 복원을 다시 실행하세요. 이어서 `security-checks.tar.gz`를 보안 검사 볼륨으로 복원합니다. 최상위 디렉터리 이름이 그 설치의 `WORKSPACE_HOST_PATH`를 따르는 이전 릴리스의 백업도 같은 방식으로 복원됩니다. 백업 시점에 처리를 기다리던 업로드는 원본이 없으므로 해당 실행은 실패로 끝나고 CI 작업이 다시 업로드해야 합니다. 이 파일이 없는 백업을 복원하면 볼륨은 그대로 둡니다.
+5. 애플리케이션 컨테이너 재시작.
+6. 라이브 Alembic head가 `manifest.json`과 일치하는지 검증, 불일치 시 경고.
+
+컨테이너는 `.env`의 `IMAGE_TAG`로 시작합니다. 백업보다 새 릴리스의 backend가 `AUTO_MIGRATE=true`(기본값)로 시작하면, 복원한 데이터베이스를 그 릴리스의 스키마로 마이그레이션합니다. 이전 릴리스로 돌아가려면 먼저 `IMAGE_TAG`를 바꿉니다. [롤백](../installation/upgrade.md#롤백)을 참고하세요.
 
 성공 시 출력:
 
 ```text
+✓ artifacts match the checksums in manifest.json
+...
 ✓ database restored
 ✓ workspace restored
 ✓ application restarted
@@ -271,7 +282,7 @@ Restore complete
 3. 상태를 깔끔히 교체하기 위해 **스택 중지**:
 
    ```bash
-   docker-compose -f docker-compose.yml stop backend frontend worker-scan worker-default worker-security-check beat
+   docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
    ```
 
 4. 호스트 외부 저장소에서 **백업 복사**:
@@ -302,7 +313,7 @@ Restore complete
 
 해결: 복원된 데이터베이스는 **이전** head이고 현재 컨테이너 코드는 **새** head입니다. 두 옵션:
 
-1. **코드를 롤백** — `.env`의 `IMAGE_TAG`를 백업을 만든 버전으로 변경 후 `docker-compose -f docker-compose.yml up -d`. 스키마와 코드가 일치합니다.
+1. **코드를 롤백** — `.env`의 `IMAGE_TAG`를 백업을 만든 버전으로 변경 후 `docker-compose up -d`. 스키마와 코드가 일치합니다.
 2. **Forward 마이그레이션 재적용** — 복원된 데이터베이스에서 `alembic upgrade head`. Forward-only 데이터 마이그레이션은 멱등이라 깔끔히 재실행되어야 합니다. **스테이징에서 먼저 테스트하세요.**
 
 사고 복구 시 옵션 (1) 권장, 의도된 계획 단계에서만 옵션 (2) 권장.
@@ -393,13 +404,21 @@ sudo systemctl enable --now trustedoss-backup.timer
 
 <!-- docs-uat: id=backup-troubleshoot-roles kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
-docker-compose -f docker-compose.yml exec postgres \
+docker-compose exec postgres \
   psql -U postgres -c '\du'
 ```
 
+### 복원이 "checksum mismatch"나 "is damaged"로 멈출 때
+
+백업 디렉터리의 파일이 백업이 쓴 파일과 다르거나, 복사하다 잘렸습니다. 아무것도 멈추거나 바뀌지 않았습니다. 호스트 외부 저장소에서 백업을 다시 복사한 뒤 재실행하세요.
+
+### "the database restore failed and was rolled back"
+
+`psql`이 오류를 만나 복원 전체를 되돌렸으므로 데이터베이스는 복원 전 그대로입니다. 오류 내용은 이 메시지 위에 출력됩니다. 흔한 원인은 이후 릴리스의 새 스키마 위에 백업을 복원한 경우입니다. 스키마를 먼저 비우는 [롤백](../installation/upgrade.md#롤백) 절차를 따르세요. 애플리케이션 컨테이너는 멈춰 있으며, `docker-compose up -d`를 실행하면 바뀌지 않은 데이터베이스로 다시 시작합니다.
+
 ### Workspace 단계에서 복원 중단
 
-스크립트는 tar 추출 전에 `rm -rf "$WORKSPACE_HOST_PATH"`를 실행합니다. 디렉터리가 read-only 마운트이거나 다른 프로세스가 사용 중이면 rm이 실패합니다. 마운트를 풀고 재실행하세요.
+이 시점에는 데이터베이스 복원이 이미 끝났습니다. 작업 공간은 일회용 `backend` 컨테이너로 교체하므로 호스트에 backend 이미지가 있어야 합니다. 오류가 가리키는 문제를 고친 뒤 복원을 다시 실행하세요. 데이터베이스를 한 번 더 복원해도 문제없습니다.
 
 ### "alembic head mismatch" 경고
 
@@ -411,9 +430,9 @@ docker-compose -f docker-compose.yml exec postgres \
 
 <!-- docs-uat: id=backup-troubleshoot-stop-worker kind=shell ctx=host tier=nightly waiver=production-compose-worker-pause -->
 ```bash
-docker-compose -f docker-compose.yml stop worker-security-check
+docker-compose stop worker-security-check
 bash scripts/backup.sh
-docker-compose -f docker-compose.yml start worker-security-check
+docker-compose start worker-security-check
 ```
 
 이는 30초 스캔-일시 정지 윈도와 일관성 보장된 workspace tar를 교환합니다.

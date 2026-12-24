@@ -712,6 +712,42 @@ that calls the view keeps its row in `SITE_READ_MODES`, which the test holds
 to the module's view calls. The guarded column set must equal migration
 0117's `DROPPED_COLUMNS`.
 
+### One function writes the finding history {#finding-episode-write-sites}
+
+Every write of `security_findings.status` or `resolved_at` reports the change
+to `services/finding_episodes.record_episodes`, in the same transaction and in
+the same function as the write. The three writers today are the scan
+judgment (`write_finding_transitions` in `services/security_finding_ingest.py`,
+which the upload and portal judgments share), a person's change in
+`services/security_finding_write_service.py` and the package verdict write in
+`services/sca_verdict.py`. A caller passes, per finding, whether it was open
+before the write (the open set of `services/security_finding_sla.is_open`),
+whether a scan or a person moved it, and the time; `record_episodes` reads the
+finding after the write and decides itself whether an episode opens, closes,
+is reversed or nothing happens. It returns before any statement while
+`FINDING_HISTORY_ENABLED` is off.
+
+`tests/unit/test_finding_episode_write_sites.py` holds this with `ast`: a
+function that writes either column (the same write scan as
+[the verdict list](#judgment-read-sites)) must call `record_episodes`, directly
+or through `run_sync`, in its own body, where every write reaches it: in the
+block of the write or a block around it. A call only in another branch
+(`if`/`else`, `try`/`except`) or only in a nested function or lambda does not
+count. The test cannot see which findings the call reports: a call given a
+filtered event list, for example a comprehension with an `if` that drops some
+of the rows written, passes, and so does a `return` between the write and the
+call. The integration tests in `tests/integration/test_finding_episodes*.py`
+hold each writer to the rows it writes. The
+exemptions are listed in the test with a reason each (a statement builder
+whose only caller records, a write that cannot change the open state), and an
+exemption with no write left fails as stale. The statement builder's exemption is
+checked on its callers with the same rule, and a call to it inside a lambda
+counts for the function around the lambda, so a second caller such as
+`(lambda: session.execute(_transition_statement(...)))()` fails the test. When the test fails on your
+change, call `record_episodes` in the writing function with the state you read
+before the write; do not add an exemption for a write that can open or close a
+finding.
+
 ### Two regression nets, on purpose
 
 `tests/verify-specs/` vendors the verification team's deterministic spec
@@ -769,14 +805,17 @@ Dispatch on `main`. A cache entry is visible to runs on the branch that saved
 it and on branches based on it, so an entry saved from a feature branch is
 invisible to the nightly.
 
-A cache miss fails the shard with a message naming the missing key; there is
-no fallback to the live database. GitHub evicts an entry nobody has restored
-for 7 days. The nightly restores it daily, so this happens only after the
-nightly has stopped for a week or more. To recover the same database, dispatch
-on `main` with `-f reseed_trivy_db=true`. It downloads the upstream digest
-recorded in the lock, fails if the bytes no longer match the sha256, and saves
-them under the locked key, with no change to the baselines. If upstream no
-longer serves that digest, run a refresh instead.
+There is no fallback to the live database. GitHub evicts an entry nobody has
+restored for 7 days, and it also evicts the least recently used entries
+whenever the repository's caches pass their size limit, so the entry can be
+gone a day after the nightly last read it. The `trivy-db snapshot` job
+therefore checks the locked key on every gate run and, when it is missing,
+reseeds it: it downloads the upstream digest recorded in the lock, fails if
+the bytes no longer match the sha256, and saves them under the locked key,
+with no change to the baselines. A shard still fails, naming the key, if the
+entry is not there when it restores. A manual reseed is the same dispatch on
+`main` with `-f reseed_trivy_db=true`. If upstream no longer serves that
+digest, the snapshot job fails; run a refresh instead.
 
 After the change that introduced the pin is merged, run this once before
 the next nightly. The first lock and its cache entry were made on the

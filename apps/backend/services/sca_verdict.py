@@ -786,6 +786,9 @@ class LockedRow:
     #: date a person committed to on both layers (``committed_due_on`` on the
     #: identity row).
     ownership: dict[str, Any]
+    #: The identity row's ``resolved_at``: with ``status``, whether it was
+    #: open before a write (the finding episode record, unit 5-01a).
+    resolved_at: datetime | None = None
 
 
 class LockedPair:
@@ -860,6 +863,7 @@ class LockedPair:
                 select(
                     F.id,
                     F.status,
+                    F.resolved_at,
                     F.verdict_status,
                     F.verdict_changed_at,
                     *(
@@ -886,6 +890,7 @@ class LockedPair:
                 verdict_status=row.verdict_status,
                 token=row.verdict_changed_at,
                 ownership={name: getattr(row, name) for name in OWNERSHIP_COLUMNS},
+                resolved_at=row.resolved_at,
             )
             for row in found
         }
@@ -947,6 +952,25 @@ class LockedPair:
             )
             if result.rowcount != len(group):
                 raise RuntimeError("a locked finding changed under the judgment lock")
+        # Stage 5-01a: the episode record of the rows whose lifecycle moved,
+        # in this transaction.
+        from services.finding_episodes import SOURCE_PERSON, EpisodeEvent, record_episodes
+        from services.security_finding_sla import is_open as sla_is_open
+
+        check_type, now = self.check_type, self.now
+        await self.session.run_sync(
+            record_episodes,
+            [
+                EpisodeEvent(
+                    finding_id=row.row_id,
+                    was_open=sla_is_open(check_type, row.status, row.resolved_at),
+                    source=SOURCE_PERSON,
+                    at=now,
+                )
+                for row in moving
+                if row.row_id in with_lifecycle
+            ],
+        )
 
         audit = [
             _audit_row(
@@ -1298,6 +1322,7 @@ async def write_held_verdicts(
             verdict_status=finding.verdict_status,
             token=finding.verdict_changed_at,
             ownership={},
+            resolved_at=finding.resolved_at,
         )
         for finding in findings
     ]
