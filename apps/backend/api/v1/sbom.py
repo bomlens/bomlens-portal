@@ -468,10 +468,12 @@ def _files_missing_problem(request: Request) -> Response:
     return _not_found_problem(
         request,
         detail=(
-            "This project's latest signed scan has no stored signature files. An earlier "
-            "version removed them when the scan finished, or they could not be kept, for "
-            "example because they are over the size limit. Run a new scan. If this happens "
-            "again, ask an administrator to check the worker log."
+            "This project has signed scans, but no signature files are stored. They are kept "
+            "for one signed scan per project, and are gone if that scan was deleted, if a "
+            "backup was restored without them, or if an earlier version ran the scan. They "
+            "can also have failed to be kept, for example because they are over the size "
+            "limit. Run a new scan. If this happens again, ask an administrator to check the "
+            "worker log."
         ),
     )
 
@@ -644,7 +646,7 @@ async def download_sbom_attestation_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No SBOM attestation is available for this project's latest signed scan. "
+                "No SBOM attestation is available for the signed scan this project has files of. "
                 "Attestation is best-effort and only runs after a successful signing."
             ),
         )
@@ -735,7 +737,7 @@ async def download_sbom_public_key_endpoint(
         return _not_found_problem(
             request,
             detail=(
-                "No cosign public key is stored for this project's latest signed scan "
+                "No cosign public key is stored for the signed scan this project has files of "
                 "or configured for this deployment. "
                 "If signing is keyless (sigstore Fulcio), verify using the certificate "
                 "from the certificate endpoint instead of a public key."

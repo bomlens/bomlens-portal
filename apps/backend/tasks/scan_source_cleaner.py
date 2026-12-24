@@ -174,15 +174,16 @@ def _sweep_project_signing_files(project_dir: Path, project_id: uuid.UUID) -> No
     entries = list(project_dir.iterdir())
     with sync_session_scope() as session:
         # Active scans first: one that succeeds between the two reads is
-        # then in the first set rather than in neither.
-        keep = _active_scan_ids(session, project_id)
+        # then in the first set rather than in neither. The rows of a scan
+        # stay when its files go: what is stored is read from the disk.
+        active = _active_scan_ids(session, project_id)
         served = session.scalars(signed_scan_stmt(project_id)).first()
-        if served is not None:
-            keep.add(str(served.id))
+    keep = active if served is None else active | {str(served.id)}
     for entry in entries:
-        # A ``{scan_id}.{token}.tmp`` directory belongs to its scan too.
-        scan_id = entry.name.split(".", 1)[0]
-        if _parse_project_id(scan_id) is None or scan_id in keep:
+        # ``{scan_id}.{token}.tmp`` is a copy in progress. It is a leftover once
+        # its scan is not active, also when that scan is the served one.
+        scan_id, _, unfinished = entry.name.partition(".")
+        if _parse_project_id(scan_id) is None or scan_id in (active if unfinished else keep):
             continue
         if entry.is_symlink():
             # The portal makes no links here. Drop the link, not its target.

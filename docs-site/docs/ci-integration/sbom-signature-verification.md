@@ -74,15 +74,15 @@ See the [cosign installation guide](https://docs.sigstore.dev/cosign/installatio
 
 ## 3. Download the signing artifacts
 
-The signature endpoints serve the project's **latest signed scan**. They choose it the way the [SBOM export](../user-guide/sbom.md) chooses its scan, but only among signed scans: a succeeded scan of the default branch comes before one of any other branch, then the newest wins. A pull request scan therefore does not replace the signature of the default branch.
+The signature endpoints serve the project's **latest signed scan whose files are stored**. They choose it the way the [SBOM export](../user-guide/sbom.md) chooses its scan, but only among those scans: a succeeded scan of the default branch comes before one of any other branch, then the newest wins. A pull request scan therefore does not replace the signature of the default branch.
 
-It can be an older scan than the one the export and the project pages show, because container scans, uploaded SBOMs and failed signings leave no signature. Every download names its scan in the response headers `X-Signed-Scan-Id`, `X-Signed-Scan-At` (creation time) and `X-Signed-Scan-Ref` (branch or ref, percent-encoded, left out when there is none). The **SBOM** tab shows the same after a download, and so does `VERIFY.md`. The bundle always holds files of one scan; if you download files one by one, check that their scan ids match.
+It can be an older scan than the one the export and the project pages show, because container scans, uploaded SBOMs and failed signings leave no signature, and a signed scan whose files could not be kept is passed over. Every download names its scan in the response headers `X-Signed-Scan-Id`, `X-Signed-Scan-At` (creation time) and `X-Signed-Scan-Ref` (branch or ref, percent-encoded, left out when there is none). The **SBOM** tab shows the same after a download, and so does `VERIFY.md`. The bundle always holds files of one scan; if you download files one by one, check that their scan ids match.
 
 :::caution The SBOM you verify is the one in the bundle
 The signature covers the SBOM file the scan produced, which only the bundle contains. The [SBOM export](../user-guide/sbom.md#download-from-the-api) writes a new document from the scan's results in every format, `cyclonedx-json` included, so `cosign verify-blob` fails on an exported file.
 :::
 
-The portal keeps these files for that one scan only. Files of other scans, and those of a deleted scan or project, are removed at the next cleanup, which runs every 6 hours. A signed scan that a newer scan of the same branch superseded is itself deleted after `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` (default 7), signature included, even if the newer scan was not signed. If you need the signature of an older release, keep its bundle with the release.
+The portal keeps these files for that one scan only. After you change the default branch, it goes on serving the scan it has until a signed scan of the new branch succeeds. Files of other scans, and those of a deleted scan or project, are removed at the next cleanup, which runs every 6 hours. A signed scan that a newer scan of the same branch superseded is itself deleted after `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` (default 7), signature included, even if the newer scan was not signed. If you need the signature of an older release, keep its bundle with the release.
 
 ### The bundle (recommended)
 
@@ -116,7 +116,7 @@ Each bundle ships a `VERIFY.md` whose commands name the **exact** files in *that
 
 ### Individual artifacts
 
-If you only need one file, each is also a discrete endpoint. All require the same Developer access and return the latest signed scan's artifact (or `404` if it does not exist).
+If you only need one file, each is also a discrete endpoint. All require the same Developer access and return the artifact of the same scan as the bundle (or `404` if it does not exist).
 
 | Endpoint | Returns | Notes |
 |---|---|---|
@@ -315,14 +315,14 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 
 ### `404` on a signature endpoint — the scan was not signed
 
-The signature endpoints return `404` when the project has no signed scan, or its latest signed scan has no file of that kind. The usual causes:
+The signature endpoints return `404` when the project has no signed scan with stored files, or that scan has no file of that kind. The usual causes:
 
 - **Signing was never configured** — the deployment ran with no cosign key (`COSIGN_KEY_PATH` unset) and `COSIGN_KEYLESS=false`. Configure a key ([section 5](#5-operator-key-setup)) and re-run the scan.
 - **The worker has no cosign binary** — only the worker image ships cosign; a custom worker may have dropped it. Check the worker logs for a `cosign_not_found` / signing warning.
 - **The project has no source scan**: container scans and uploaded SBOMs are not signed.
 - **The worker could not reach the Rekor log**: cosign fails and the scan is left unsigned. See [Signing uses a Rekor log](#rekor).
-- **The scan ran on 0.30.1 or earlier**: those releases removed the signature files when the scan finished. The `detail` says there are no stored signature files. Run a new scan.
-- **The files could not be kept**: the same `detail`. The files may be larger than `SBOM_DOWNLOAD_MAX_BYTES` in total (default 64 MiB), or the copy failed. The worker logs `signing_files_preserve_failed` with the reason, and the scan's **Overview** lists SBOM signing as failed.
+- **No signature files are stored**: the `detail` says so. Run a new scan. The files are gone if the scan ran on 0.30.1 or earlier, which removed them when the scan finished, if the scan they belonged to was deleted, or if a backup was restored without the workspace.
+- **The files could not be kept**: the same `detail`, when no earlier scan has its files. The files may be larger than `SBOM_DOWNLOAD_MAX_BYTES` in total (default 64 MiB), or the copy failed. The worker logs `signing_files_preserve_failed` with the reason, and the scan's **Overview** lists SBOM signing as failed.
 - **No succeeded scan yet** — run a scan and wait for it to reach `Completed`.
 
 The `404` body is an RFC 7807 `application/problem+json` envelope whose `detail` names the actionable reason.

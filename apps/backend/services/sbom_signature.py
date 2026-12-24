@@ -21,7 +21,7 @@ before that copy existed, or whose copy failed: :class:`SBOMSignatureFilesMissin
 
 This service is the read side: it locates those artifacts for a project's *signed
 scan* (:func:`signed_scan_stmt`: the current-state rule of the SBOM export, among
-the scans that were signed), reads their bytes off disk under a strict trust
+the signed scans whose files are stored), reads their bytes off disk under a strict trust
 boundary, and also exposes the cosign **public key** so an external consumer can verify the
 signature with ``cosign verify-blob --key cosign.pub`` without ever touching the
 portal's private key.
@@ -126,6 +126,58 @@ KIND_PUBLIC_KEY = "cosign_public_key"
 
 
 # ---------------------------------------------------------------------------
+# Where a scan's signing files are kept (written by
+# ``services.signature_preservation_service``)
+# ---------------------------------------------------------------------------
+
+SIGNATURES_DIRNAME = "sbom-signatures"
+
+#: File name per ``ScanArtifact.kind`` inside a scan's directory.
+SIGNING_FILE_NAMES: dict[str, str] = {
+    KIND_SBOM: "sbom.cdx.json",
+    KIND_SIGNATURE: "sbom.cdx.json.sig",
+    KIND_CERTIFICATE: "sbom.cdx.json.cert.pem",
+    KIND_ATTESTATION: "sbom.intoto.jsonl",
+    KIND_ATTEST_CERT: "sbom.attest.cert.pem",
+    KIND_PUBLIC_KEY: "cosign.pub",
+}
+
+
+def signatures_root() -> Path:
+    return Path(workspace_root()) / SIGNATURES_DIRNAME
+
+
+def signature_dir(project_id: uuid.UUID, scan_id: uuid.UUID) -> Path:
+    """Directory holding one scan's signing files."""
+    return signatures_root() / str(project_id) / str(scan_id)
+
+
+def scans_with_stored_files(project_id: uuid.UUID) -> set[uuid.UUID]:
+    """The project's scans whose signed SBOM and signature are on disk.
+
+    Read from the directory, not from the rows: a scan keeps its rows when its
+    copy failed, when the cleanup removed its files, when a version that kept
+    none ran it, and when a restore did not bring the files back.
+
+    Raises:
+        OSError: the directory cannot be read. That is not "no files": the
+            sweep would remove the ones that are there.
+    """
+    found: set[uuid.UUID] = set()
+    try:
+        for entry in (signatures_root() / str(project_id)).iterdir():
+            try:
+                scan_id = uuid.UUID(entry.name)
+            except ValueError:  # an unfinished copy, ``{scan_id}.{token}.tmp``
+                continue
+            files = [entry / SIGNING_FILE_NAMES[kind] for kind in (KIND_SBOM, KIND_SIGNATURE)]
+            if not entry.is_symlink() and all(f.is_file() and not f.is_symlink() for f in files):
+                found.add(scan_id)
+    except FileNotFoundError:  # nothing was ever kept, or all of it is gone
+        pass
+    return found
+
+# ---------------------------------------------------------------------------
 # Artifact descriptor
 # ---------------------------------------------------------------------------
 
@@ -183,8 +235,15 @@ async def _load_project(session: AsyncSession, project_id: uuid.UUID) -> Project
 
 
 def signed_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
-    """The scan whose signature the endpoints serve and the sweep keeps."""
-    return current_scan_with_artifact_stmt(project_id, KIND_SIGNATURE)
+    """The scan whose signature the endpoints serve and the sweep keeps.
+
+    A signed scan with stored files always comes before one without, or the
+    endpoints would answer 404 and the sweep would remove the files that are
+    there. One without is chosen only to say that its files are missing.
+    """
+    return current_scan_with_artifact_stmt(
+        project_id, KIND_SIGNATURE, prefer=scans_with_stored_files(project_id)
+    )
 
 
 async def _load_signed_scan(session: AsyncSession, *, project_id: uuid.UUID) -> Scan | None:
@@ -331,7 +390,8 @@ async def _load_artifact(
             f"artifact is {byte_size} bytes, exceeding the {max_bytes}-byte cap"
         )
 
-    content = _read_within_workspace(storage_path, max_bytes=max_bytes)
+    path = _stored_path(scan, kind, storage_path)
+    content = _read_within_workspace(path, max_bytes=max_bytes)
     if content is None:
         raise SBOMSignatureFilesMissing(f"scan {scan.id} has no stored {kind} file")
 
@@ -343,6 +403,15 @@ async def _load_artifact(
         sha256=sha256,
         scan=_signed_scan(scan),
     )
+
+
+def _stored_path(scan: Scan, kind: str, recorded: str) -> str:
+    """The kept copy, or the *recorded* path when there is none.
+
+    The row holds an absolute path, which is wrong once the workspace moved.
+    """
+    kept = signature_dir(scan.project_id, scan.id) / SIGNING_FILE_NAMES[kind]
+    return str(kept) if kept.is_file() else recorded
 
 
 def _signed_scan(scan: Scan) -> SignedScan:
@@ -462,8 +531,9 @@ async def _read_scan_public_key(session: AsyncSession, *, scan: Scan) -> bytes |
     located = await _load_artifact_path(session, scan_id=scan.id, kind=KIND_PUBLIC_KEY)
     if located is None:
         return None
-    content = _read_within_workspace(located[0], max_bytes=sbom_download_max_bytes())
-    return None if content is None else _public_material(content, Path(located[0]))
+    path = _stored_path(scan, KIND_PUBLIC_KEY, located[0])
+    content = _read_within_workspace(path, max_bytes=sbom_download_max_bytes())
+    return None if content is None else _public_material(content, Path(path))
 
 
 # ---------------------------------------------------------------------------
@@ -504,8 +574,8 @@ def _verification_readme(
         f"  created     {scan.created_at.isoformat(timespec='seconds')}",
         f"  branch/ref  {_sanitize_inline(scan.ref) if scan.ref else '(none)'}",
         "",
-        "This is the latest signed scan. An SBOM export or a page of the project can",
-        "show a newer scan that was not signed.",
+        "This is the signed scan whose files the portal stores. An SBOM export or a",
+        "page of the project can show another scan.",
         "",
         "Files:",
         "  sbom-*.cdx.json        the CycloneDX SBOM (the signed bytes)",
@@ -717,6 +787,8 @@ __all__ = [
     "SBOMArtifactTooLarge",
     "SBOMSignatureError",
     "SBOMSignatureFilesMissing",
+    "SIGNATURES_DIRNAME",
+    "SIGNING_FILE_NAMES",
     "SBOMSignatureNotFound",
     "SignatureArtifact",
     "SignedScan",
@@ -724,5 +796,8 @@ __all__ = [
     "get_public_key",
     "get_signature_artifact",
     "read_public_key",
+    "scans_with_stored_files",
+    "signature_dir",
+    "signatures_root",
     "signed_scan_stmt",
 ]

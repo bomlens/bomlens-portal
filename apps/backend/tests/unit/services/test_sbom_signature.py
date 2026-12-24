@@ -80,10 +80,68 @@ class _FakeSession:
 def _scan() -> Any:
     return SimpleNamespace(
         id=uuid.uuid4(),
+        project_id=uuid.uuid4(),
         status="succeeded",
         created_at=datetime(2026, 12, 25, 3, 4, 5, tzinfo=UTC),
         ref="release/1.x",
     )
+
+
+# ---------------------------------------------------------------------------
+# Which scans have their files
+# ---------------------------------------------------------------------------
+
+
+def _store(project_id: uuid.UUID, name: str, *kinds: str) -> Any:
+    directory = sig.signatures_root() / str(project_id) / name
+    directory.mkdir(parents=True)
+    for kind in kinds:
+        (directory / sig.SIGNING_FILE_NAMES[kind]).write_bytes(b"x")
+    return directory
+
+
+def test_only_a_whole_set_counts_as_stored(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    project_id, whole = uuid.uuid4(), uuid.uuid4()
+    assert sig.scans_with_stored_files(project_id) == set()
+
+    both = (sig.KIND_SBOM, sig.KIND_SIGNATURE)
+    directory = _store(project_id, str(whole), *both)
+    _store(project_id, f"{uuid.uuid4()}.abc.tmp", *both)
+    _store(project_id, str(uuid.uuid4()), sig.KIND_SBOM)
+    _store(project_id, str(uuid.uuid4()), sig.KIND_SIGNATURE)
+    _store(uuid.uuid4(), str(uuid.uuid4()), *both)
+    (directory.parent / str(uuid.uuid4())).symlink_to(directory)
+    linked = _store(project_id, str(uuid.uuid4()), sig.KIND_SBOM)
+    signature = sig.SIGNING_FILE_NAMES[sig.KIND_SIGNATURE]
+    (linked / signature).symlink_to(directory / signature)
+
+    assert sig.scans_with_stored_files(project_id) == {whole}
+
+
+def test_an_unreadable_directory_is_not_an_empty_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+
+    def denied(_self):  # noqa: ANN001
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(sig.Path, "iterdir", denied)
+    with pytest.raises(PermissionError):
+        sig.scans_with_stored_files(uuid.uuid4())
+
+
+async def test_the_kept_copy_is_read_wherever_the_workspace_is_now(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    scan = _scan()
+    _store(scan.project_id, str(scan.id), sig.KIND_SIGNATURE)
+    old_path = "/old/workspace/sbom.cdx.json.sig"
+    session = _FakeSession([_FakeResult(scalar=scan), _FakeResult(first=(old_path, "d", 1))])
+    artifact = await sig.get_signature_artifact(
+        session,  # type: ignore[arg-type]
+        project=SimpleNamespace(id=scan.project_id, slug="p"),  # type: ignore[arg-type]
+        kind=sig.KIND_SIGNATURE,
+    )
+    assert artifact is not None and artifact.content == b"x"
 
 
 # ---------------------------------------------------------------------------

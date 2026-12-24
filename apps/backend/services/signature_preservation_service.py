@@ -29,41 +29,19 @@ from pathlib import Path
 
 from core.config import sbom_download_max_bytes, workspace_root
 from services.sbom_signature import (
-    KIND_ATTEST_CERT,
-    KIND_ATTESTATION,
-    KIND_CERTIFICATE,
     KIND_PUBLIC_KEY,
     KIND_SBOM,
-    KIND_SIGNATURE,
+    SIGNING_FILE_NAMES,
+    signature_dir,
+    signatures_root,
 )
 
-SIGNATURES_DIRNAME = "sbom-signatures"
-
-#: File name per ``ScanArtifact.kind`` inside a scan's directory.
-SIGNING_FILE_NAMES: dict[str, str] = {
-    KIND_SBOM: "sbom.cdx.json",
-    KIND_SIGNATURE: "sbom.cdx.json.sig",
-    KIND_CERTIFICATE: "sbom.cdx.json.cert.pem",
-    KIND_ATTESTATION: "sbom.intoto.jsonl",
-    KIND_ATTEST_CERT: "sbom.attest.cert.pem",
-    KIND_PUBLIC_KEY: "cosign.pub",
-}
-
-#: A private key in PEM form. The words alone may stand in an SBOM's text.
+#: A private key in PEM form.
 _PRIVATE_KEY_PEM = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 
 
 class SignaturePreservationError(Exception):
     """The signing files could not be kept. The scan itself is unaffected."""
-
-
-def signatures_root() -> Path:
-    return Path(workspace_root()) / SIGNATURES_DIRNAME
-
-
-def signature_dir(project_id: uuid.UUID, scan_id: uuid.UUID) -> Path:
-    """Directory holding one scan's signing files."""
-    return signatures_root() / str(project_id) / str(scan_id)
 
 
 def _read_scan_file(path: Path, *, base: Path, limit: int) -> bytes:
@@ -119,8 +97,8 @@ def preserve_signing_files(
 
     Raises:
         SignaturePreservationError: a file is not a regular file of this scan's
-            workspace or holds a private key, the SBOM does not have the digest
-            that was signed, or the set is larger than the endpoints serve.
+            workspace, one other than the SBOM holds a private key, the SBOM
+            does not have the digest that was signed, or the set is larger than the endpoints serve.
         OSError: a file could not be read or written, or its path has a link.
     """
     base = Path(workspace_root()) / str(scan_id)
@@ -128,7 +106,9 @@ def preserve_signing_files(
     contents: dict[str, bytes] = {}
     for kind, source in files.items():
         content = _read_scan_file(source, base=base, limit=max(remaining, 0))
-        if _PRIVATE_KEY_PEM.search(content):
+        # Not in the SBOM: a component's text may quote an example key, and the
+        # digest below shows that it is the file that was signed.
+        if kind != KIND_SBOM and _PRIVATE_KEY_PEM.search(content):
             raise SignaturePreservationError(f"the {kind} file holds a private key")
         remaining -= len(content)
         contents[kind] = content
@@ -163,7 +143,6 @@ def discard_signing_files(*, project_id: uuid.UUID, scan_id: uuid.UUID) -> None:
 
 
 __all__ = [
-    "SIGNATURES_DIRNAME",
     "SIGNING_FILE_NAMES",
     "SignaturePreservationError",
     "discard_signing_files",

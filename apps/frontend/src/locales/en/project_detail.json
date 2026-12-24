@@ -1225,7 +1225,7 @@
     },
     "signature": {
       "title": "Signature & verification",
-      "subtitle": "Download what cosign needs to verify this project's latest signed SBOM. It can be from an earlier scan than the one shown here.",
+      "subtitle": "Download what cosign needs to verify the signed SBOM stored for this project. It can be from another scan than the one shown here.",
       "download_bundle": "Download signature bundle (.zip)",
       "downloading": "Downloading…",
       "individual_label": "Individual artifacts",
@@ -1237,7 +1237,7 @@
         "attestation_certificate": "Attestation certificate"
       },
       "not_applicable": "{{artifact}} is only available for keyless (sigstore) signing. For key-based signing, verify with the public key instead.",
-      "unsigned": "There is no signature to download. SBOM signing may be off, or the signed scan's files were not kept. If signing is on, run a new source scan.",
+      "unsigned": "There is no signature to download. SBOM signing may be off, or no signature files are stored for this project. If signing is on, run a new source scan.",
       "signed_scan": "Signature of scan {{id}}, created {{time}}.",
       "signed_scan_ref": "Signature of scan {{id}} on {{ref}}, created {{time}}.",
       "verify_hint": "The bundle includes a VERIFY.md with step-by-step cosign verify-blob instructions.",

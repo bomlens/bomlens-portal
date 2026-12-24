@@ -37,6 +37,7 @@ CLAUDE.md compliance:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -90,7 +91,9 @@ class SnapshotScanNotFound(Exception):
     """
 
 
-def _current_state_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
+def _current_state_scan_stmt(
+    project_id: uuid.UUID, *, prefer: Collection[uuid.UUID] = ()
+) -> Select[tuple[Scan]]:
     """The project's current-state scan; see :func:`latest_succeeded_scan_id`."""
     return (
         select(Scan)
@@ -99,6 +102,7 @@ def _current_state_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
         .where(cast(Scan.status, String) == "succeeded")
         .where(current_result_candidate())
         .order_by(
+            *([Scan.id.in_(prefer).desc()] if prefer else []),
             _on_main_line().desc(),
             Scan.created_at.desc(),
             Scan.completed_at.desc(),
@@ -108,15 +112,19 @@ def _current_state_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
     )
 
 
-def current_scan_with_artifact_stmt(project_id: uuid.UUID, kind: str) -> Select[tuple[Scan]]:
+def current_scan_with_artifact_stmt(
+    project_id: uuid.UUID, kind: str, *, prefer: Collection[uuid.UUID] = ()
+) -> Select[tuple[Scan]]:
     """The current-state rule, among the scans that have a *kind* artifact.
+
+    One of the scans in *prefer* comes before any other, whatever its branch.
 
     The SBOM signature surface and the sweep of its files both use this. Not
     every scan is signed (container scans and uploaded SBOMs never are), and
     one that is not must not hide the signature of an earlier scan. The scan
     can therefore differ from the one :func:`latest_succeeded_scan_id` returns.
     """
-    return _current_state_scan_stmt(project_id).where(
+    return _current_state_scan_stmt(project_id, prefer=prefer).where(
         select(ScanArtifact.id)
         .where(ScanArtifact.scan_id == Scan.id, ScanArtifact.kind == kind)
         .exists()
