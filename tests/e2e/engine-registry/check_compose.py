@@ -225,10 +225,12 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
     # The bundle's members, from the workspace: a scan's end removes them there,
     # and the download answers 404 from then on.
     signed = {n: d for n, d in during.items() if "/cosign/" in n or "/bomlens-verified/" in n}
-    for end, inside in (("_bom.json", True), (".sig", False), (".intoto.jsonl", True)):
+    # What each member is known to say, so the search below reads its real content:
+    # the attestation names the scan, base64 in its envelope. A signature is bytes.
+    for end, says in (("_bom.json", case.TRANSITIVE), (".sig", ""), (".intoto.jsonl", str(sid))):
         member = [d for n, d in signed.items() if n.endswith(end)]
-        held_there = any(True for d in member for _ in case.find(d, case.forms("", case.TRANSITIVE)))
-        check(bool(member) and (held_there or not inside), f"{label}: signature bundle: {end}")
+        read = any(True for d in member for _ in case.find(d, case.forms("", says)))
+        check(read, f"{label}: signature bundle: {end}")
     search(f"{label}: signature bundle", signed, needles)
     status, text = get(token, f"/v1/scans/{sid}/log")
     check(status == 200 and len(text) > 0, f"{label}: the scan log (HTTP {status})")
