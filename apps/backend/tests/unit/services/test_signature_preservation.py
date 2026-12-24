@@ -130,22 +130,28 @@ def test_something_other_than_a_file_is_refused(scan: Scan, kind: str) -> None:
     assert scan.kept() == []
 
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_a_private_key_is_refused(scan: Scan, kind: str) -> None:
+def _with_a_private_key() -> bytes:
     pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
-    scan.files[kind].write_bytes(b"x" * 5000 + b"\n" + pem)
+    return b"x" * 5000 + b"\n" + pem
+
+
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != KIND_SBOM])
+def test_a_private_key_is_refused(scan: Scan, kind: str) -> None:
+    scan.files[kind].write_bytes(_with_a_private_key())
     with pytest.raises(mod.SignaturePreservationError, match="private key"):
-        scan.preserve(digest=scan._sbom_digest())
+        scan.preserve()
     assert scan.kept() == []
 
 
-def test_the_words_private_key_in_an_sbom_are_not_a_key(scan: Scan) -> None:
-    scan.files[KIND_SBOM].write_bytes(b'{"description": "Parses a PRIVATE KEY"}')
+def test_an_sbom_that_quotes_an_example_key_is_kept(scan: Scan) -> None:
+    scan.files[KIND_SBOM].write_bytes(_with_a_private_key())
     assert scan.preserve(digest=scan._sbom_digest())
+    with pytest.raises(mod.SignaturePreservationError, match="signed"):
+        scan.preserve(digest="0" * 64)
 
 
 def test_a_file_that_reports_no_size_is_measured_by_reading() -> None:

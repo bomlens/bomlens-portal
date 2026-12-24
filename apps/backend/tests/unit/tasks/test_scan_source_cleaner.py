@@ -23,8 +23,10 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -286,3 +288,28 @@ def test_sbom_only_keeps_the_same_one_per_project_shape(
     assert latest_path.exists()
     assert not old_path.exists()
     assert result["deleted"] == 1
+
+
+def test_a_cut_short_copy_goes_even_when_its_scan_is_served(
+    _workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-run of the scan succeeded; the first run's half copy stayed."""
+    from tasks import scan_source_cleaner as mod
+
+    pid, served, active = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    class _Session:
+        def scalars(self, _stmt: object) -> SimpleNamespace:
+            return SimpleNamespace(first=lambda: SimpleNamespace(id=served))
+
+    @contextmanager
+    def scope() -> Iterator[_Session]:
+        yield _Session()
+
+    monkeypatch.setattr(mod, "sync_session_scope", scope)
+    monkeypatch.setattr(mod, "_active_scan_ids", lambda _s, _p: {str(active)})
+    project_dir = _workspace / "sbom-signatures" / str(pid)
+    for name in (f"{served}", f"{served}.abc.tmp", f"{active}.def.tmp"):
+        (project_dir / name).mkdir(parents=True)
+    mod._sweep_signing_files()
+    assert {p.name for p in project_dir.iterdir()} == {f"{served}", f"{active}.def.tmp"}

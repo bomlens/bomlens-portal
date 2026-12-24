@@ -15,6 +15,7 @@ import asyncio
 import hashlib
 import io
 import os
+import shutil
 import uuid
 import zipfile
 from collections.abc import AsyncIterator, Iterator
@@ -220,8 +221,9 @@ async def test_only_the_served_scan_and_active_scans_are_kept(
     failed = _add_scan(project_id, status="failed")
     for scan_id in (running, failed):
         signature_dir(project_id, scan_id).mkdir()
-    leftover = signature_dir(project_id, first).with_name(f"{first}.abc.tmp")
-    leftover.mkdir()
+    # Of a copy that was cut short. The second scan's own re-run succeeded.
+    for scan_id in (first, second):
+        signature_dir(project_id, scan_id).with_name(f"{scan_id}.abc.tmp").mkdir()
 
     _clean_up(workspace)
 
@@ -264,22 +266,17 @@ async def test_nothing_is_left_after_the_project_is_deleted(
 async def test_a_signed_scan_without_its_files_says_so(
     client: AsyncClient, workspace: Path
 ) -> None:
-    """Scans from versions that did not keep the files have only the rows."""
+    """Scans from versions that did not keep the files have only the rows, and
+    so do all of them after a restore that did not bring the files back."""
     project_id, headers, _ = await _seed_project(client)
     scan_id = await _run_scan(project_id)
-    with sync_session_scope() as session:
-        session.execute(
-            update(ScanArtifact)
-            .where(ScanArtifact.scan_id == scan_id)
-            .values(storage_path=str(workspace / str(scan_id) / "cosign" / "gone"))
-        )
-        session.commit()
+    shutil.rmtree(signature_dir(project_id, scan_id))
 
     for name in ("signature", "attestation", "signature-bundle"):
         response = await client.get(f"/v1/projects/{project_id}/sbom/{name}", headers=headers)
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/problem+json")
-        assert "no stored signature files" in response.json()["detail"], name
+        assert "no signature files are stored" in response.json()["detail"], name
 
 
 async def test_an_unsigned_scan_keeps_nothing_and_is_not_called_signed(
@@ -364,6 +361,89 @@ async def test_a_pull_request_scan_does_not_replace_the_main_line_signature(
     with zipfile.ZipFile(io.BytesIO(bundle.content)) as zf:
         assert str(main) in zf.read("VERIFY.md").decode()
     assert not signature_dir(project_id, pull_request).exists()
+
+
+async def test_a_failed_copy_does_not_replace_the_kept_signature(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    kept = await _run_scan(project_id, ref="main")
+
+    def disk_full(**_kwargs: Any) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr("tasks.scan_source.preserve_signing_files", disk_full)
+    await _run_scan(project_id, ref="main")
+
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(kept)
+    _clean_up(workspace)
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(kept)
+
+
+async def test_a_new_scan_helps_when_an_earlier_version_kept_no_files(
+    client: AsyncClient, workspace: Path
+) -> None:
+    """The old scan is on the default branch, the new one has no ref."""
+    project_id, headers, _ = await _seed_project(client)
+    old = await _run_scan(project_id, ref="main")
+    shutil.rmtree(signature_dir(project_id, old))
+    assert (await _statuses(client, project_id, headers))["signature"] == 404
+
+    new = await _run_scan(project_id)
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(new)
+    _clean_up(workspace)
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(new)
+
+
+async def test_changing_the_default_branch_keeps_the_stored_signature(
+    client: AsyncClient, workspace: Path
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    await _run_scan(project_id, ref="develop")
+    main = await _run_scan(project_id, ref="main")
+    _clean_up(workspace)
+    with sync_session_scope() as session:
+        session.execute(
+            update(Project).where(Project.id == project_id).values(default_branch="develop")
+        )
+        session.commit()
+
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(main)
+    _clean_up(workspace)
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(main)
+
+    develop = await _run_scan(project_id, ref="develop")
+    bundle = await _served(client, project_id, headers)
+    assert bundle.headers["x-signed-scan-id"] == str(develop)
+
+
+async def test_deleting_the_served_scan_says_why_nothing_is_left(
+    client: AsyncClient, workspace: Path
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    await _run_scan(project_id, ref="main")
+    served = await _run_scan(project_id, ref="main")
+    _clean_up(workspace)
+    response = await client.delete(f"/v1/scans/{served}", headers=headers)
+    assert response.status_code == 204, response.text
+
+    response = await client.get(f"/v1/projects/{project_id}/sbom/signature", headers=headers)
+    assert response.status_code == 404
+    assert "if that scan was deleted" in response.json()["detail"]
+
+
+async def test_a_workspace_that_moved_still_serves_its_signature(
+    client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rows hold absolute paths, and a restore can change the root."""
+    project_id, headers, _ = await _seed_project(client)
+    scan_id = await _run_scan(project_id)
+    moved = workspace.rename(workspace.with_name("moved"))
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(moved))
+    for _ in range(2):
+        bundle = await _served(client, project_id, headers)
+        assert bundle.headers["x-signed-scan-id"] == str(scan_id)
+        _clean_up(moved)
 
 
 async def test_a_ref_that_is_not_ascii_is_encoded_in_the_header(
@@ -463,7 +543,7 @@ async def test_a_failed_commit_keeps_no_files_and_says_why(
     assert outcomes["sign"]["reason"] == "failed"
     response = await client.get(f"/v1/projects/{project_id}/sbom/signature", headers=headers)
     assert response.status_code == 404
-    assert "no stored signature files" in response.json()["detail"]
+    assert "no signature files are stored" in response.json()["detail"]
 
 
 async def test_the_time_limit_ends_the_scan_and_leaves_no_files(
