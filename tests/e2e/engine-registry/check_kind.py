@@ -80,6 +80,8 @@ def main() -> int:
         }
         if expected == "present":
             checks["the run succeeded"] = status in ("succeeded", "succeeded_degraded")
+        else:
+            checks["the run failed or is degraded"] = status in ("failed", "succeeded_degraded")
         if password:
             needles = case.forms("", password)
             text = "\n".join([*lines, json.dumps(metadata)]).encode()

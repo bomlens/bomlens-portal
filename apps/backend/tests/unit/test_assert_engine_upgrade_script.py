@@ -133,6 +133,7 @@ def test_a_healthy_upgrade_passes(tmp_path: Path) -> None:
             "mounts the in-process pipeline's registry files",
         ),
         (
+            # former-name-allow: the in-process files' mount path before 0.27.0
             {"ENGINE_MOUNTS": "/etc/trusca/registry /etc/bomlens-portal/engine-registry"},
             "mounts the in-process pipeline's registry files",
         ),

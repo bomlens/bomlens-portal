@@ -55,6 +55,7 @@ registry_files() {
   got="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$engine")"
   printf '%s\n' "$got" | grep -Fx /etc/bomlens-portal/engine-registry >/dev/null ||
     die "worker-engine has no engine-registry mount"
+  # former-name-allow: the in-process files' mount path before 0.27.0
   if printf '%s\n' "$got" | grep -Ex '/etc/(bomlens-portal|trusca)/registry' >/dev/null; then
     die "worker-engine mounts the in-process pipeline's registry files"
   fi
