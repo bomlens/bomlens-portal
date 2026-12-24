@@ -557,6 +557,8 @@ docker-compose stop worker-engine docker-socket-proxy
 docker-compose rm -f worker-engine docker-socket-proxy
 ```
 
+복사본을 지우려던 시도가 실패하면 정리 작업은 다음 시도까지 기다립니다. 처음에는 10분이고, 길게는 하루까지 늘어납니다. 그동안에는 명령을 다시 실행해도 아무 일도 하지 않습니다.
+
 이미 엔진 큐에 들어간 스캔은 엔진 워커가 다시 실행될 때까지 대기 상태로 남습니다. 취소하거나, 두 서비스를 한 번 더 시작해 끝까지 처리하십시오.
 
 ### 실행 확인 {#engine-verify}

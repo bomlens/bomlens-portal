@@ -559,6 +559,8 @@ docker-compose stop worker-engine docker-socket-proxy
 docker-compose rm -f worker-engine docker-socket-proxy
 ```
 
+If an attempt to remove the copies has failed, the reaper waits before the next one, ten minutes at first and up to a day later on. Until then, running the command again does nothing.
+
 Scans already queued for the engine stay queued until the engine worker runs again; cancel them, or start the two services once more to let them finish.
 
 ### Check that it ran {#engine-verify}
