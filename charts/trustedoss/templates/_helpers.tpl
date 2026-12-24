@@ -477,3 +477,13 @@ claim are inherited from workspace.persistence when unset, like the backups.
   emptyDir: {}
   {{- end }}
 {{- end -}}
+
+{{/*
+An env switch that is on by default: `true` when the key is missing or null,
+else the value as given. `helm upgrade --reuse-values` from a chart without the
+key leaves it missing. Not `default true`: that turns an explicit `false` on.
+*/}}
+{{- define "trustedoss.onUnlessSet" -}}
+{{- $value := index .env .key -}}
+{{- if kindIs "invalid" $value }}true{{ else }}{{ $value }}{{ end -}}
+{{- end }}

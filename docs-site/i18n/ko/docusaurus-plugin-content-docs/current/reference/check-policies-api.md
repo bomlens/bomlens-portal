@@ -206,10 +206,12 @@ super admin이 씁니다. 조직 행과 설정은 super admin이 씁니다. 그�
 
 변경 요청에는 `CHANGE_REQUESTS_ENABLED`가 필요하며 기본으로 켜져 있습니다. 이 설정이 꺼져
 있으면 요청이 필요한 쓰기는 409 `change_requests_disabled`로 응답하고 아무것도 바꾸지
-않습니다. `policy_change_approval`을 낮추는 것도 요청이 필요하므로, 설정을 다시 켜고 포털을
-다시 시작해야 합니다.
+않습니다. `policy_change_approval`을 낮추는 것도 요청이 필요하고 이 API를 거치므로,
+`CHANGE_REQUESTS_ENABLED`와 `CHECK_POLICIES_WRITE_ENABLED`가 모두 켜져 있어야 합니다. 두 설정을
+다시 켜고 포털을 다시 시작하십시오.
 
-적용된 변경은 바로 적용했든 승인을 거쳤든 조직의 `policy_revision`을 1 올립니다.
+적용된 변경은 바로 적용했든 승인을 거쳤든 조직의 `policy_revision`을 1 올립니다. 바로
+적용한 쓰기가 아무 값도 바꾸지 않았으면 올리지 않습니다.
 요청은 계산 기준이 된 리비전을 기록하므로, 승인 전에 다른 변경이 바로 적용되면 승인은
 409 `revision_conflict`로 응답합니다. 그룹을 다른 상위 그룹 아래로 옮겨도 리비전이
 오릅니다. 그 그룹 프로젝트들이 정책을 정하는 경로가 바뀌기 때문입니다.
@@ -242,7 +244,8 @@ Content-Type: application/json
 
 `policy_change_approval`은 기존의 쓰기 세 가지에도 적용됩니다. `off`에서는 지금까지와
 똑같이 응답합니다. `loosening_only`나 `all`에서는 위 표를 따르고, 검사 정책 쓰기와 같은
-200 또는 202 본문으로 응답하며, 바로 적용된 쓰기는 모두 `policy_revision`을 1 올립니다.
+200 또는 202 본문으로 응답하며, 바로 적용되어 무언가를 바꾼 쓰기는 `policy_revision`을 1
+올립니다(빌드 게이트 정책은 이름이 바뀌어도 올립니다).
 202 응답에는 `ETag`가 없습니다. 행이 바뀌지 않았기 때문입니다.
 
 - 빌드 게이트 정책(`PUT`·`DELETE /v1/gate-policies/teams/{team_id}`,

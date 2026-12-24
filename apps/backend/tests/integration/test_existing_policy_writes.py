@@ -463,6 +463,65 @@ async def test_off_applies_a_loosening_write_and_raises_the_revision(
     assert await _requests_of(client, x) == []
 
 
+async def _gate_audits(client: AsyncClient, x: WritesWorld) -> list[str]:
+    async with factory_of(client)() as session:
+        rows = await session.execute(
+            select(AuditLog.action)
+            .where(
+                AuditLog.target_table == "gate_policies",
+                AuditLog.actor_user_id == x.w.child_admin.id,
+            )
+            .order_by(AuditLog.created_at)
+        )
+        return list(rows.scalars())
+
+
+@pytest.mark.parametrize("mode", ["off", "loosening_only"])
+async def test_a_gate_policy_write_that_changes_nothing_leaves_the_revision(
+    client: AsyncClient, requests_on: None, mode: str
+) -> None:
+    """The answer and the audit row are those of any save; the revision, which
+    would refuse the approvals waiting on it, stays."""
+    x = await seed_writes_world(client, mode=mode)
+    admin, group = x.w.child_admin, x.w.child
+    values = {"epss_threshold": 0.5, "approval_required_statuses": ["not_affected"]}
+    start = await org_revision(client, x)
+    first = await gate_put(client, admin, group, name="n", **values)
+    assert first.status_code == 200, first.text
+    assert await org_revision(client, x) == start + 1
+
+    again = await gate_put(client, admin, group, name="n", **values)
+    assert again.status_code == 200, again.text
+    assert again.json() == {**first.json(), "updated_at": again.json()["updated_at"]}
+    assert again.headers["ETag"] != first.headers["ETag"]
+    assert await org_revision(client, x) == start + 1
+    assert await _gate_audits(client, x) == ["create", "update"]
+
+    # Each part that does change moves it, the name included: an approved
+    # request writes the name it was made with.
+    changes: list[dict[str, Any]] = [{"name": "m"}, {"epss_threshold": 0.4}]
+    if mode == "off":
+        changes.append({"approval_required_statuses": None})
+    body: dict[str, Any] = {"name": "n", **values}
+    for count, change in enumerate(changes, start=2):
+        body.update(change)
+        assert (await gate_put(client, admin, group, **body)).status_code == 200
+        assert await org_revision(client, x) == start + count, change
+
+
+async def test_an_empty_gate_policy_row_made_and_removed_leaves_the_revision(
+    client: AsyncClient, requests_on: None
+) -> None:
+    x = await seed_writes_world(client, mode="off")
+    start = await org_revision(client, x)
+    assert (await gate_put(client, x.w.child_admin, x.w.child)).status_code == 200
+    assert await gate_row(client, x.w.org.id, x.w.child.id) == (None, None, None, None)
+    assert (await gate_delete(client, x.w.child_admin, x.w.child)).status_code == 204
+    assert await gate_row(client, x.w.org.id, x.w.child.id) is None
+    assert await org_revision(client, x) == start
+    assert await _gate_audits(client, x) == ["create", "delete"]
+
+
 @pytest.mark.parametrize("path", PATHS, ids=str)
 async def test_with_change_requests_off_a_loosening_write_is_refused(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, path: Path

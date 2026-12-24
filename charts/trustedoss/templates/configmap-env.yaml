@@ -47,10 +47,11 @@ data:
   # The services API (stage 3). Off by default: every route answers 404.
   SERVICES_ENABLED: {{ .Values.env.services | quote }}
   # Policy change requests (stage 4). Read by backend and beat: the API and
-  # the expiry sweep have to agree.
-  CHANGE_REQUESTS_ENABLED: {{ .Values.env.changeRequests | quote }}
-  # Per-gate check policy API (stage 4). Off by default: every route is 404.
-  CHECK_POLICIES_WRITE_ENABLED: {{ .Values.env.checkPoliciesWrite | quote }}
+  # the expiry sweep have to agree. On unless the values say otherwise.
+  CHANGE_REQUESTS_ENABLED: {{ include "trustedoss.onUnlessSet" (dict "env" .Values.env "key" "changeRequests") | quote }}
+  # Per-gate check policy API (stage 4). On unless the values say otherwise;
+  # off means every route is 404.
+  CHECK_POLICIES_WRITE_ENABLED: {{ include "trustedoss.onUnlessSet" (dict "env" .Values.env "key" "checkPoliciesWrite") | quote }}
   # Commit-pinned source scans (stage 4). Read by backend and workers: the
   # API accepts commit_sha and the worker checks it out.
   COMMIT_PINNED_SCANS_ENABLED: {{ .Values.env.commitPinnedScans | quote }}

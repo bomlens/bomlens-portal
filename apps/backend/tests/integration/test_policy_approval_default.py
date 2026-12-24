@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -94,30 +95,6 @@ async def _decide(client: AsyncClient, user: User, request_id: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-async def test_the_bootstrap_script_leaves_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    from scripts import create_super_admin
-
-    added: list[Any] = []
-
-    class _Empty:
-        def scalar_one_or_none(self) -> None:
-            return None
-
-    class _Session:
-        async def execute(self, _stmt: Any) -> _Empty:
-            return _Empty()
-
-        def add(self, row: Any) -> None:
-            added.append(row)
-
-        async def commit(self) -> None:
-            return None
-
-    await create_super_admin._ensure_organization(_Session())  # type: ignore[arg-type]
-    # None: the model's default decides at the INSERT.
-    assert [row.policy_change_approval for row in added] == [None]
-
-
 async def test_sql_that_names_no_value_gets_the_default(client: AsyncClient) -> None:
     async with _factory(client)() as session:
         suffix = unique_suffix()
@@ -131,7 +108,7 @@ async def test_sql_that_names_no_value_gets_the_default(client: AsyncClient) -> 
         await assert_default_mode(session, org_id)
 
 
-def test_migration_0143_changes_the_default_and_no_row() -> None:
+def test_migration_0143_changes_the_default_no_row_and_the_bootstrap_uses_it() -> None:
     from core.config import database_url_sync
 
     url = make_url(database_url_sync())
@@ -192,6 +169,31 @@ def test_migration_0143_changes_the_default_and_no_row() -> None:
                 )
             ).scalar_one()
         assert made == "loosening_only"
+
+        # The installer's bootstrap makes the platform organization when none
+        # exists, which only a database of its own can show.
+        upgrade("head")
+        with engine.begin() as conn:
+            conn.execute(sa.text("DELETE FROM organizations"))
+        done = subprocess.run(
+            [sys.executable, "-m", "scripts.create_super_admin"],
+            cwd=BACKEND_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                **env,
+                "ADMIN_EMAIL": "first@example.com",
+                "ADMIN_PASSWORD": "First-Admin-Password-1",
+            },
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        with engine.begin() as conn:
+            stored = conn.execute(
+                sa.text("SELECT is_personal, policy_change_approval FROM organizations")
+            ).all()
+        assert [tuple(row) for row in stored] == [(False, "loosening_only")]
     finally:
         engine.dispose()
         with admin.connect() as conn:
@@ -304,6 +306,10 @@ async def test_requests_switched_off_refuse_and_name_the_setting_to_turn_on(
     assert "Nothing changed" in detail
     assert "CHANGE_REQUESTS_ENABLED=true" in detail
     assert "env.changeRequests" in detail
+    # Lowering the setting goes through the check policy API, which has a
+    # switch of its own.
+    assert "CHECK_POLICIES_WRITE_ENABLED=true" in detail
+    assert "env.checkPoliciesWrite" in detail
     # Following it works.
     monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
     held = await client.put(
@@ -341,3 +347,33 @@ async def test_the_write_switch_does_not_change_how_a_gate_is_judged(
     # answers that ignore it.
     sast = next(c for c in answers[0]["checks"] if c["check_type"] == "sast")
     assert sast["policy"]["enforcement_mode"] == "block"
+
+
+async def test_the_write_switch_does_not_change_the_commit_status(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.gate_checks import evaluate_checks
+    from services.gate_verdict_posting import enforced_overall, plan_status
+
+    async def verdict() -> tuple[Any, ...]:
+        # What a verdict posts and stores, worked out as submit_verdict does.
+        async with _factory(client)() as session:
+            checks = (await evaluate_checks(session, world.p_grand.id)).checks
+        plan = plan_status(checks)
+        return plan.target_state, plan.description, enforced_overall(checks)
+
+    async with _factory(client)() as session:
+        world = await seed_policy_world(session)
+    without_a_row = await verdict()
+    async with _factory(client)() as session:
+        # SCA is the gate a commit status enforces without further setup, and
+        # with no scan its built-in default fails. The row says otherwise.
+        await put_row(session, world.org.id, None, "sca", enforcement_mode="observe")
+    answers = []
+    for value in ("false", "true"):
+        monkeypatch.setenv("CHECK_POLICIES_WRITE_ENABLED", value)
+        answers.append(await verdict())
+    assert answers[0] == answers[1]
+    # The stored row decided in both.
+    assert (without_a_row[0], without_a_row[2]) == ("failure", "fail")
+    assert (answers[0][0], answers[0][2]) == ("success", "pass")

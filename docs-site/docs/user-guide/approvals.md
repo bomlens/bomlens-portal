@@ -199,7 +199,8 @@ Where change requests are on (the default since 0.32.0), the page has a
 second tab, **Change requests**, with the number of pending ones. A request is a
 policy change that would weaken enforcement while the organization asks for a
 second person, as an organization created on 0.32.0 or later does. Nothing has
-changed until it is approved.
+changed until it is approved. License policies and group moves do not wait
+([the full list](../reference/change-requests-api.md#what-waits)).
 
 Each row shows the kind of change, its target, who asked, when, when it expires
 and whether the policy moved since the request (**Policy since request**). Open

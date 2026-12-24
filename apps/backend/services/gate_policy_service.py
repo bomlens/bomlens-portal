@@ -378,9 +378,10 @@ def _union_approval_statuses(
 # ---------------------------------------------------------------------------
 #
 # Stage 4 (unit 4-05b). Every write takes the organization row first
-# (``policy_change_gate.lock_organization``) and raises its
-# ``policy_revision`` in the same transaction. What else happens depends on
-# ``organizations.policy_change_approval``:
+# (``policy_change_gate.lock_organization``) and, when it changes a value or
+# the row's name, raises its ``policy_revision`` in the same transaction: a
+# save that changes neither leaves the approvals waiting on that revision
+# valid. What else happens depends on ``organizations.policy_change_approval``:
 #
 # * ``off`` (organizations created before 0.32.0): nothing else. The
 #   response and the audit rows are the ones the path produced before.
@@ -634,6 +635,12 @@ async def _request_if_asked(
     )
 
 
+def _content(row: GatePolicy | None) -> tuple[str | None, GateRowValues]:
+    """What a row says: its name and its values. No row says what a row that
+    names nothing and inherits everything says."""
+    return (row.name, GateRowValues.of(row)) if row is not None else (None, GateRowValues())
+
+
 def _write_values(row: GatePolicy, name: str | None, values: GateRowValues) -> None:
     stamp = datetime.now(UTC)
     if row.updated_at is not None and stamp <= row.updated_at:
@@ -718,11 +725,13 @@ async def _upsert(
                 if requested is not None:
                     return requested
 
+            before = _content(existing)
             if existing is None:
                 existing = GatePolicy(organization_id=organization_id, team_id=team_id)
                 session.add(existing)
             _write_values(existing, payload.name, values_of(payload))
-            await raise_revision(session, organization_id)
+            if _content(existing) != before:
+                await raise_revision(session, organization_id)
             await session.commit()
         except IntegrityError:
             await session.rollback()
@@ -799,8 +808,10 @@ async def delete_team_policy(
             )
             if requested is not None:
                 return requested
+        changed = _content(row) != _content(None)
         await session.delete(row)
-        await raise_revision(session, organization_id)
+        if changed:
+            await raise_revision(session, organization_id)
         await session.commit()
     except DBAPIError as exc:
         await session.rollback()

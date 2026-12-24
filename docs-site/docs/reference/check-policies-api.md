@@ -223,11 +223,14 @@ somebody changed it ([upgrade notes](../installation/upgrade.md#policy-change-ap
 
 Change requests need `CHANGE_REQUESTS_ENABLED`, which is on by default. While
 it is off, a write that needs a request answers 409 `change_requests_disabled`
-and changes nothing. Lowering `policy_change_approval` needs a request too, so
-the way out is to turn the setting on again and restart the portal.
+and changes nothing. Lowering `policy_change_approval` needs a request too, and
+goes through this API, so both `CHANGE_REQUESTS_ENABLED` and
+`CHECK_POLICIES_WRITE_ENABLED` have to be on for it. The way out is to turn them
+on again and restart the portal.
 
 Every applied change, direct or approved, raises the organization's
-`policy_revision` by one. A request records the revision it was worked out
+`policy_revision` by one. A direct write that leaves every value as it was does
+not. A request records the revision it was worked out
 against, so a direct change that lands before the approval makes the approval
 answer 409 `revision_conflict`. Moving a group under another parent raises the
 revision too, because it changes the chain its projects resolve along.
@@ -264,7 +267,8 @@ the setting as it is before the write.
 `policy_change_approval` also governs three older writes. Under `off` they
 answer exactly as they always have. Under `loosening_only` or `all` they follow
 the table above, answer with the same 200 or 202 body as a check policy write,
-and every write that applies directly raises `policy_revision` by one. A 202
+and every write that applies directly and changes something (for a build gate
+policy, its name counts) raises `policy_revision` by one. A 202
 answer carries no `ETag`, because the row has not changed.
 
 - Build gate policies (`PUT` and `DELETE /v1/gate-policies/teams/{team_id}`,

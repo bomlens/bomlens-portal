@@ -1,7 +1,7 @@
 {
   "policies": {
-    "title": "License policies",
-    "subtitle": "Override how SPDX licenses map to allowed, conditional, and forbidden for your team or organization.",
+    "title": "Policies",
+    "subtitle": "How licenses are classified and what each gate blocks, for a team or the whole organization.",
     "empty": "No license policies yet",
     "no_name": "Unnamed policy",
     "toolbar": {
@@ -14,7 +14,7 @@
     },
     "builtin": {
       "heading": "Built-in rules in effect",
-      "description": "These apply to every team until a policy overrides them. Examples only; the full catalog is longer. Pick a team below to override them.",
+      "description": "These apply to every team until a policy overrides them. Examples only; the full catalog is longer. Pick a team above to override them.",
       "allowed_effect": "Passes",
       "allowed_examples": "MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Unlicense, CC0-1.0",
       "conditional_effect": "Needs legal review and approval",

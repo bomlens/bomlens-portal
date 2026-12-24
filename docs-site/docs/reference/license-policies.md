@@ -203,7 +203,9 @@ value from above. When an edit would weaken the policy, the dialog names the
 fields. If the organization asks for a second person, saving opens a
 [change request](../user-guide/approvals.md#change-requests) and the dialog says
 that nothing has changed yet. The build gate thresholds of a team behave the
-same way.
+same way. License policies do not: a category override, a license exception or a
+`malicious_exceptions` entry applies as soon as it is saved, also when it weakens
+the gate. See [what waits for approval](change-requests-api.md#what-waits).
 
 ## Dynamic gate evaluation
 

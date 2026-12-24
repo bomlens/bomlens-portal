@@ -66,7 +66,9 @@ def test_the_helm_chart_passes_it_on_by_default() -> None:
     values = yaml.safe_load((chart / "values.yaml").read_text())
     assert values["env"]["changeRequests"] is True
     configmap = (chart / "templates" / "configmap-env.yaml").read_text()
-    assert "CHANGE_REQUESTS_ENABLED: {{ .Values.env.changeRequests | quote }}" in configmap
+    # test_helm_policy_switches.py renders it.
+    line = next(row for row in configmap.splitlines() if "CHANGE_REQUESTS_ENABLED:" in row)
+    assert "trustedoss.onUnlessSet" in line and '"changeRequests"' in line
 
 
 def test_the_template_and_both_references_document_it_on() -> None:

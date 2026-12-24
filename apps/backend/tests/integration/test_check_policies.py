@@ -194,6 +194,46 @@ async def test_switched_off_every_route_answers_as_an_unknown_path(
 # ---------------------------------------------------------------------------
 
 
+async def test_a_write_that_changes_no_value_leaves_the_revision(
+    client: AsyncClient, enabled: None
+) -> None:
+    """Saving a policy as it is must not refuse the approvals waiting on the
+    revision, and the answer keeps its shape."""
+    world = await _world(client)
+    path, headers = _group_path(world.child, "sast"), _bearer(world.child_admin)
+    block = {"enforcement_mode": "block"}
+    first = (await client.put(path, json=block, headers=headers)).json()
+    held = await client.put(path, json={"enforcement_mode": "observe"}, headers=headers)
+    assert held.status_code == 202, held.text
+    before = await _revision(client, world.org.id)
+
+    again = await client.put(path, json=block, headers=headers)
+    assert (again.status_code, again.json()) == (200, first)
+    # A row that only inherits says what no row says, made or removed.
+    other = _group_path(world.child, "secret_detection")
+    made = await client.put(other, json={}, headers=headers)
+    assert (made.status_code, made.json()["policy_revision"]) == (200, before)
+    assert await _row(client, world.org.id, world.child, "secret_detection") is not None
+    gone = await client.delete(other, headers=headers)
+    assert (gone.status_code, gone.json()["policy_revision"]) == (200, before)
+    assert await _row(client, world.org.id, world.child, "secret_detection") is None
+    async with _factory(client)() as session:
+        audited = (
+            await session.execute(
+                select(AuditLog.action).where(
+                    AuditLog.target_table == "security_check_policies",
+                    AuditLog.target_id == made.json()["policy"]["id"],
+                )
+            )
+        ).scalars()
+        assert sorted(audited) == ["create", "delete"]
+
+    # The waiting request was worked out against a policy that still stands.
+    assert await _revision(client, world.org.id) == before
+    approved = await _decide(client, world.super_admin, held.json()["change_request_id"])
+    assert (approved.status_code, approved.json()["state"]) == (200, "applied"), approved.text
+
+
 async def test_tightening_applies_at_once_and_raises_the_revision_once(
     client: AsyncClient, enabled: None
 ) -> None:

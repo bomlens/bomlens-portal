@@ -16,10 +16,10 @@ field. The OpenAPI document (`/openapi.json`) leaves out both the paths and the
 field too.
 :::
 
-A change request is a policy change that waits for a second person. When a
-change would weaken enforcement, the policy write records a request instead of
-changing the policy, and an administrator other than the requester applies or
-rejects it. The [check policies API](check-policies-api.md) opens requests
+A change request is a policy change that waits for a second person. When one of
+the [changes below](#what-waits) would weaken enforcement, the write records a
+request instead of changing the policy, and an administrator other than the
+requester applies or rejects it. The [check policies API](check-policies-api.md) opens requests
 for per-gate policies and the organization's change settings, and the build
 gate policy, not applicable and baseline key writes open them too
 ([details](check-policies-api.md#other-writes)), and so does lowering a
@@ -36,6 +36,29 @@ POST  /v1/change-requests/{change_request_id}/cancel
 
 Every endpoint needs a signed-in user. Errors are Problem Details
 (`application/problem+json`) with a `reason` token.
+
+## What waits for approval, and what does not {#what-waits}
+
+While the organization asks for approval
+([`policy_change_approval`](check-policies-api.md#approval)), these wait when
+they weaken enforcement:
+
+- the per-gate check policies of a group or the organization;
+- the build gate policy of a group or the organization;
+- declaring a check not applicable, and designating, replacing or revoking a
+  baseline key, where that gate blocks;
+- lowering a service's exposure or environment, and linking or unlinking a
+  project in a way that lowers its service tier;
+- the approval setting itself.
+
+These apply at once, whatever the setting says:
+
+- [license policies](license-policies.md): category overrides, license
+  exceptions and `malicious_exceptions`. One can let a build pass that failed
+  before;
+- moving a group under another parent. The audit entry of the move names the
+  projects whose policy it loosens. A move that would lower a service tier is
+  refused instead.
 
 ## What a request records {#fields}
 
@@ -71,7 +94,8 @@ organization-wide, as for a request in a group they cannot see.
 ### A deployment with one administrator {#one-administrator}
 
 The requester never decides their own request, a super admin included (403
-`self_decision`). A new installation has one super admin and asks for approval
+`self_decision`). The rule tells accounts apart, not people: it does not notice
+one person using two accounts. A new installation has one super admin and asks for approval
 of a loosening, so that person cannot loosen a policy alone. Let a second
 person decide:
 
@@ -83,9 +107,11 @@ person decide:
   person's `ADMIN_EMAIL`.
 
 The request waits 14 days, so the second person can be added after it was
-opened. The requester can also withdraw it. Turning approval off
-(`policy_change_approval` `off`) is a loosening too and needs the same second
-super admin.
+opened. If another policy of the organization changes in the meantime, approving
+it answers 409 `revision_conflict` and the change has to be requested again. The
+requester can also withdraw it. Turning approval off (`policy_change_approval`
+`off`) is a loosening too: it needs the same second super admin, and both
+`CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` on.
 
 ## Deciding {#decide}
 

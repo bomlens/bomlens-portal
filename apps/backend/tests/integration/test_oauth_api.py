@@ -445,17 +445,61 @@ async def test_callback_creates_own_organization_not_the_seeded_one(
     assert org_a != org_b
 
 
-# The team-slug-collision retry branch in _create_user_with_personal_team is
-# not covered by an integration test here: Team's uniqueness is scoped
-# (organization_id, slug), and every signup now gets its own freshly-created
-# Organization (this PR), so a real collision would need a pre-seeded row
-# under an Organization whose id is a server-generated UUID this test has no
-# way to predict in advance. Forcing the branch would need mocking
-# AsyncSession.flush at exactly the Team insert, which the ASGI-transport
-# fixtures this file uses do not expose a clean seam for. The duplicate
-# session.add(team)/flush() this branch previously carried (dead code, not a
-# behavioural bug) was removed in the same change that added Organization
-# creation here.
+@pytest.mark.parametrize("slug_taken", [False, True], ids=["first_try", "slug_collision"])
+async def test_callback_organization_asks_for_approval_of_a_loosening(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    patch_async_client: Callable[[Callable[[httpx.Request], httpx.Response]], None],
+    slug_taken: bool,
+) -> None:
+    """Both places that create the organization leave the stored value at the
+    default. The retry runs when the team's slug is taken in the new
+    organization, so a listener takes it on the same connection just before
+    the team's own INSERT, and the unique constraint does the rest."""
+    from sqlalchemy import event, text
+
+    from models import Membership, Organization, Team, User
+
+    refused: list[str] = []
+
+    def take_the_slug(_mapper: Any, connection: Any, team: Any) -> None:
+        if not refused:
+            refused.append(team.slug)
+            connection.execute(
+                text("INSERT INTO groups (organization_id, name, slug) VALUES (:org, 'x', :slug)"),
+                {"org": team.organization_id, "slug": team.slug},
+            )
+
+    email = f"oauthmode-{uuid.uuid4().hex[:8]}@example.com"
+    patch_async_client(
+        _github_handler(user_id=uuid.uuid4().int % 10**9, email=email, name="OAuth Mode")
+    )
+    state = await _mint_state("github", "/dashboard")
+    if slug_taken:
+        event.listen(Team, "before_insert", take_the_slug)
+    try:
+        response = await client.get(
+            "/auth/oauth/github/callback", params={"code": "abc", "state": state}
+        )
+    finally:
+        if slug_taken:
+            event.remove(Team, "before_insert", take_the_slug)
+    assert response.headers["location"].endswith("/dashboard"), response.headers["location"]
+
+    async with db_factory() as session:
+        slug, mode = (
+            await session.execute(
+                select(Team.slug, Organization.policy_change_approval)
+                .join(Organization, Organization.id == Team.organization_id)
+                .join(Membership, Membership.team_id == Team.id)
+                .join(User, User.id == Membership.user_id)
+                .where(User.email == email)
+            )
+        ).one()
+    assert mode == "loosening_only"
+    # The retry draws another slug, so this is the branch that ran.
+    assert len(refused) == int(slug_taken)
+    assert slug not in refused
 
 
 # ---------------------------------------------------------------------------

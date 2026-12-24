@@ -832,7 +832,9 @@ def _refuse_unless_requests_enabled() -> None:
             "this change needs a second person's approval, and change requests are "
             "switched off on this deployment. Nothing changed. Ask the operator to set "
             "CHANGE_REQUESTS_ENABLED=true (Helm env.changeRequests) and restart the "
-            "portal, then make the change again"
+            "portal, then make the change again. To lower the approval setting itself, "
+            "CHECK_POLICIES_WRITE_ENABLED=true (Helm env.checkPoliciesWrite) has to be "
+            "on as well"
         )
 
 
@@ -987,7 +989,10 @@ async def _write_policy(
             values=values,
             created_by_user_id=actor.id,
         )
-        if not unchanged:
+        # A write that leaves every value as it was moves no policy, so the
+        # approvals waiting on this revision stay valid. A row that only
+        # inherits says what no row says.
+        if (values or RowValues()) != (previous or RowValues()):
             revision += 1
             organization.policy_revision = revision
         await session.flush()

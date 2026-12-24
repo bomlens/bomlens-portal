@@ -1,7 +1,7 @@
 {
   "policies": {
-    "title": "라이선스 정책",
-    "subtitle": "SPDX 라이선스를 허용·조건부·금지로 분류하는 방식을 팀 또는 조직 단위로 다시 정합니다.",
+    "title": "정책",
+    "subtitle": "라이선스를 어떻게 분류하고 게이트마다 무엇을 차단할지 팀이나 조직 단위로 정합니다.",
     "empty": "아직 라이선스 정책이 없습니다",
     "no_name": "이름 없는 정책",
     "toolbar": {
@@ -14,7 +14,7 @@
     },
     "builtin": {
       "heading": "적용 중인 기본 규칙",
-      "description": "정책으로 바꾸기 전까지 모든 팀에 적용됩니다. 예시이며 전체 목록은 더 깁니다. 바꾸려면 아래에서 팀을 고르세요.",
+      "description": "정책으로 바꾸기 전까지 모든 팀에 적용됩니다. 예시이며 전체 목록은 더 깁니다. 바꾸려면 위에서 팀을 고르세요.",
       "allowed_effect": "통과",
       "allowed_examples": "MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Unlicense, CC0-1.0",
       "conditional_effect": "법무 검토와 승인 필요",
