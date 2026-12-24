@@ -18,6 +18,8 @@ Security-focused coverage:
 
 from __future__ import annotations
 
+import json
+import os
 import uuid
 import zipfile
 from datetime import UTC, datetime
@@ -27,6 +29,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import structlog
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -128,6 +131,66 @@ def test_an_unreadable_directory_is_not_an_empty_one(tmp_path, monkeypatch):
     monkeypatch.setattr(sig.Path, "iterdir", denied)
     with pytest.raises(PermissionError):
         sig.scans_with_stored_files(uuid.uuid4())
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "download_sbom_signature_endpoint",
+        "download_sbom_certificate_endpoint",
+        "download_sbom_attestation_endpoint",
+        "download_sbom_attestation_certificate_endpoint",
+        "download_sbom_public_key_endpoint",
+        "download_sbom_signature_bundle_endpoint",
+    ],
+)
+async def test_an_unreadable_directory_is_a_503_without_its_path(tmp_path, monkeypatch, endpoint):
+    from api.v1 import sbom as router
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    project = SimpleNamespace(id=uuid.uuid4(), slug="p", name="p")
+
+    async def resolved(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        return project
+
+    monkeypatch.setattr(router, "_resolve_project_or_problem", resolved)
+    directory = _store(project.id, str(uuid.uuid4()), sig.KIND_SBOM, sig.KIND_SIGNATURE)
+    request = SimpleNamespace(url=SimpleNamespace(path="/v1/x"))
+    directory.chmod(0)
+    try:
+        if os.geteuid() == 0:
+            pytest.skip("root reads any directory")
+        with structlog.testing.capture_logs() as logs:
+            response = await getattr(router, endpoint)(
+                request=request, project_id=project.id, session=_FakeSession([]), actor=None
+            )
+    finally:
+        directory.chmod(0o700)
+
+    assert response.status_code == 503
+    assert response.media_type == "application/problem+json"
+    body = json.loads(response.body)
+    assert body["title"] == "SBOM Storage Unavailable"
+    assert "cannot read the stored signature files" in body["detail"]
+    assert str(tmp_path) not in response.body.decode()
+    (event,) = [e for e in logs if e["event"] == "sbom_signature_storage_unreadable"]
+    assert event["log_level"] == "error"
+    assert event["project_id"] == str(project.id)
+    assert "Permission denied" in event["error"]
+
+
+async def test_a_database_failure_is_not_reported_as_storage(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+
+    class Unreachable:
+        async def execute(self, _stmt):  # noqa: ANN001
+            raise ConnectionRefusedError("database")
+
+    with pytest.raises(ConnectionRefusedError):
+        await sig.get_public_key(
+            Unreachable(),  # type: ignore[arg-type]
+            project=SimpleNamespace(id=uuid.uuid4()),  # type: ignore[arg-type]
+        )
 
 
 async def test_the_kept_copy_is_read_wherever_the_workspace_is_now(tmp_path, monkeypatch):

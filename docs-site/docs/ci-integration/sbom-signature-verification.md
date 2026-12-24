@@ -76,6 +76,8 @@ See the [cosign installation guide](https://docs.sigstore.dev/cosign/installatio
 
 The signature endpoints serve the project's **latest signed scan whose files are stored**. They choose it the way the [SBOM export](../user-guide/sbom.md) chooses its scan, but only among those scans: a succeeded scan of the default branch comes before one of any other branch, then the newest wins. A pull request scan therefore does not replace the signature of the default branch.
 
+If no scan of the default branch has stored files, you get the signature of another branch or of a pull request scan. Check `X-Signed-Scan-Ref` before you use a signature as the one of your default branch.
+
 It can be an older scan than the one the export and the project pages show, because container scans, uploaded SBOMs and failed signings leave no signature, and a signed scan whose files could not be kept is passed over. Every download names its scan in the response headers `X-Signed-Scan-Id`, `X-Signed-Scan-At` (creation time) and `X-Signed-Scan-Ref` (branch or ref, percent-encoded, left out when there is none). The **SBOM** tab shows the same after a download, and so does `VERIFY.md`. The bundle always holds files of one scan; if you download files one by one, check that their scan ids match.
 
 :::caution The SBOM you verify is the one in the bundle
@@ -324,6 +326,8 @@ The signature endpoints return `404` when the project has no signed scan with st
 - **No signature files are stored**: the `detail` says so. Run a new scan. The files are gone if the scan ran on 0.30.1 or earlier, which removed them when the scan finished, if the scan they belonged to was deleted, or if a backup was restored without the workspace.
 - **The files could not be kept**: the same `detail`, when no earlier scan has its files. The files may be larger than `SBOM_DOWNLOAD_MAX_BYTES` in total (default 64 MiB), or the copy failed. The worker logs `signing_files_preserve_failed` with the reason, and the scan's **Overview** lists SBOM signing as failed.
 - **No succeeded scan yet** — run a scan and wait for it to reach `Completed`.
+
+A `503` means that the server cannot read the stored files. The server log has the reason under `sbom_signature_storage_unreadable`.
 
 The `404` body is an RFC 7807 `application/problem+json` envelope whose `detail` names the actionable reason.
 

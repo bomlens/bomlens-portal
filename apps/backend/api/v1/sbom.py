@@ -86,6 +86,7 @@ from services.sbom_signature import (
     KIND_SIGNATURE,
     SBOMArtifactTooLarge,
     SBOMSignatureFilesMissing,
+    SBOMSignatureStorageUnavailable,
     SignatureArtifact,
     build_signature_bundle,
     get_public_key,
@@ -463,6 +464,21 @@ def _not_found_problem(request: Request, *, detail: str) -> Response:
     )
 
 
+def _storage_unavailable_problem(
+    request: Request, exc: SBOMSignatureStorageUnavailable
+) -> Response:
+    """RFC 7807 503 when the signature directory cannot be read. No path in it."""
+    return problem_response(
+        status_code=exc.status_code,
+        title=exc.title,
+        detail=(
+            "The server cannot read the stored signature files. Try again later. If this "
+            "happens again, ask an administrator to check the server log."
+        ),
+        instance=request.url.path,
+    )
+
+
 def _files_missing_problem(request: Request) -> Response:
     """RFC 7807 404 for a signed scan whose signing files are not on disk."""
     return _not_found_problem(
@@ -537,6 +553,7 @@ def _too_large_problem(request: Request, exc: SBOMArtifactTooLarge) -> Response:
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or the SBOM was not signed"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_signature_endpoint(
@@ -557,6 +574,8 @@ async def download_sbom_signature_endpoint(
         return _too_large_problem(request, exc)
     except SBOMSignatureFilesMissing:
         return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -579,6 +598,7 @@ async def download_sbom_signature_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no keyless certificate exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_certificate_endpoint(
@@ -599,6 +619,8 @@ async def download_sbom_certificate_endpoint(
         return _too_large_problem(request, exc)
     except SBOMSignatureFilesMissing:
         return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -622,6 +644,7 @@ async def download_sbom_certificate_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no attestation exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_attestation_endpoint(
@@ -642,6 +665,8 @@ async def download_sbom_attestation_endpoint(
         return _too_large_problem(request, exc)
     except SBOMSignatureFilesMissing:
         return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -664,6 +689,7 @@ async def download_sbom_attestation_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no attestation certificate exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_attestation_certificate_endpoint(
@@ -692,6 +718,8 @@ async def download_sbom_attestation_certificate_endpoint(
         return _too_large_problem(request, exc)
     except SBOMSignatureFilesMissing:
         return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -715,6 +743,7 @@ async def download_sbom_attestation_certificate_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no public key is configured"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_public_key_endpoint(
@@ -732,7 +761,10 @@ async def download_sbom_public_key_endpoint(
     if isinstance(project, Response):
         return project
 
-    artifact = await get_public_key(session, project=project)
+    try:
+        artifact = await get_public_key(session, project=project)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -757,6 +789,7 @@ async def download_sbom_public_key_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or the SBOM was not signed"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_signature_bundle_endpoint(
@@ -781,6 +814,8 @@ async def download_sbom_signature_bundle_endpoint(
         return _too_large_problem(request, exc)
     except SBOMSignatureFilesMissing:
         return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,

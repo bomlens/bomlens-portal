@@ -98,6 +98,17 @@ class SBOMSignatureFilesMissing(SBOMSignatureNotFound):
     """The scan was signed, but the file the row names is not on disk."""
 
 
+class SBOMSignatureStorageUnavailable(SBOMSignatureError):
+    """The directory of the signing files cannot be read.
+
+    503, as for ``SbomIngestStorageError``: a fault of the server's storage, not
+    of the request, and not "there is no signature", which a 404 would say.
+    """
+
+    status_code = 503
+    title = "SBOM Storage Unavailable"
+
+
 class SBOMArtifactTooLarge(SBOMSignatureError):
     """A signing artifact (or the bundle total) exceeds the configured size cap.
 
@@ -247,7 +258,16 @@ def signed_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
 
 
 async def _load_signed_scan(session: AsyncSession, *, project_id: uuid.UUID) -> Scan | None:
-    return (await session.execute(signed_scan_stmt(project_id))).scalar_one_or_none()
+    try:
+        stmt = signed_scan_stmt(project_id)
+    except OSError as exc:
+        # The path is in the log only. The query stays outside: asyncpg reports
+        # an unreachable database as an OSError too.
+        log.error(
+            "sbom_signature_storage_unreadable", project_id=str(project_id), error=str(exc)[:300]
+        )
+        raise SBOMSignatureStorageUnavailable("the signing files cannot be read") from exc
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def _load_artifact_path(
@@ -790,6 +810,7 @@ __all__ = [
     "SIGNATURES_DIRNAME",
     "SIGNING_FILE_NAMES",
     "SBOMSignatureNotFound",
+    "SBOMSignatureStorageUnavailable",
     "SignatureArtifact",
     "SignedScan",
     "build_signature_bundle",
