@@ -11,7 +11,7 @@ test stack. Nothing here writes a run row by hand:
    :func:`services.security_check_self_scan.record_self_scan_run`, the link a
    scan that really ran goes through.
 2. "Not applicable" declarations go through
-   :func:`services.security_check_settings_service.set_applicability`, and an
+   :func:`services.security_check_settings_service.write_applicability`, and an
    evidence key through ``issue_api_key`` and ``designate``.
 3. Each run is a recorded tool output from ``tests/fixtures/sarif`` (provenance
    in that folder's README), validated with ``validate_upload_fields``, read
@@ -245,23 +245,37 @@ async def _record_self_scan(session: AsyncSession, project: Project) -> int:
 async def _declare(
     session: AsyncSession, actor: CurrentUser, project: Project, reasons: Mapping[str, str]
 ) -> int:
-    from models import ProjectSecurityCheckSetting
-    from schemas.security_check_read import SecurityCheckSettingUpdate
-    from services.security_check_settings_service import set_applicability
+    """Write the declarations through the service's own writer, not the route's
+    ``set_applicability``: they are set-up data, so an organization that asks
+    for approval of loosening changes must not hold them or refuse the actor."""
+    from sqlalchemy import select
 
+    from models import Project as ProjectModel
+    from models import ProjectSecurityCheckSetting
+    from services.security_check_settings_service import write_applicability
+
+    if not reasons:
+        return 0
+    locked = (
+        await session.execute(
+            select(ProjectModel).where(ProjectModel.id == project.id).with_for_update()
+        )
+    ).scalar_one()
     made = 0
     for check_type, reason in reasons.items():
         row = await session.get(ProjectSecurityCheckSetting, (project.id, check_type))
         if row is not None and row.not_applicable:
             continue
-        await set_applicability(
+        await write_applicability(
             session,
-            actor,
-            project,
+            locked,
             check_type,
-            SecurityCheckSettingUpdate(not_applicable=True, reason=reason),
+            not_applicable=True,
+            reason=reason,
+            by_user_id=actor.id,
         )
         made += 1
+    await session.commit()
     return made
 
 
