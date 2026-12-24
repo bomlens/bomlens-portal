@@ -519,8 +519,9 @@ async def test_another_blocker_fails_all_three(
 async def test_released_and_still_blocked_criticals_are_told_apart(
     world, db_factory, client, bodies, monkeypatch
 ) -> None:
-    """Four criticals: released, blocked by EPSS, blocked by KEV and by both
-    rules. ``reason`` names each group once and the numbers add up."""
+    """Four excepted criticals: released, blocked by EPSS, by KEV and by both
+    rules; and one KEV lists that has no exception. ``reason`` names each
+    group once and the numbers add up."""
     monkeypatch.setenv(SWITCH, "true")
     monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.9")
     monkeypatch.setenv("GATE_KEV_ENABLED", "true")
@@ -534,14 +535,17 @@ async def test_released_and_still_blocked_criticals_are_told_apart(
         world.set_vulnerability(key[0], severity="critical", **values)
         world.set_snapshot(rows[key], reachable=True)
         grant(world, links[key])
+    plain = keys_of(rows, AXIOS)[3]
+    world.set_vulnerability(plain[0], severity="critical", kev=True)
     said = await ask(client, s, bodies)
     assert said.verdicts == ("fail",) * 4
+    assert said.lists(plain[0])
     assert all(said.lists(key[0]) for key in held) and not said.lists(world.cve(CRITICAL))
-    assert said.criticals == said.gate["critical_cve_count"] == 3
+    assert said.criticals == said.gate["critical_cve_count"] == 4
     assert said.gate["reachable_critical_cve_count"] == 3
     assert said.released == (1, 1)
     reason = said.gate["reason"]
-    assert reason.startswith("3 critical CVEs detected; ")
+    assert reason.startswith("4 critical CVEs detected; ")
     assert reason.endswith(
         f"; {RELEASED_NOTE}; " "3 critical CVEs have an exception but EPSS or KEV still blocks them"
     )
@@ -581,7 +585,7 @@ async def test_midnight_during_a_request_moves_no_surface_apart(
 
     class Tomorrow(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
+        def now(cls, tz: Any = None) -> Any:
             return tomorrow
 
     real = getattr(gate_checks, midnight_before)
@@ -622,6 +626,12 @@ async def test_a_finding_the_other_rule_does_not_block_on_is_left_out(
         monkeypatch.setenv("GATE_KEV_ENABLED", "true")
         world.set_vulnerability(world.cve(CRITICAL), kev=False)
         said = await ask(client, s, bodies)
+        assert not said.lists(world.cve(CRITICAL)) and said.released == (1, 1)
+        # Listed by KEV, but the rule is off: it blocks nothing.
+        monkeypatch.setenv("GATE_KEV_ENABLED", "false")
+        world.set_vulnerability(world.cve(CRITICAL), kev=True)
+        said = await ask(client, s, bodies)
+        assert said.verdicts == ("pass",) * 4
         assert not said.lists(world.cve(CRITICAL)) and said.released == (1, 1)
 
 
