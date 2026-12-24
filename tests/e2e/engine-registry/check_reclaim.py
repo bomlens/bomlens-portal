@@ -124,6 +124,9 @@ def main() -> int:
         f"now() - interval '1 hour' WHERE id = '{scan_id}'\"",
     )
     compose.check(b"UPDATE 1" in aged, "killed: the scan's end was moved back")
+    # The copies were made before that, and their folder's time is read as the
+    # reaper's last attempt.
+    compose.output("sudo", "touch", "-d", "2 hours ago", str(folder / compose.COPIES))
     # The guide's command. It runs in the worker, whose log says who removed it.
     compose.output(
         "docker-compose", "exec", "-T", "worker-engine",
