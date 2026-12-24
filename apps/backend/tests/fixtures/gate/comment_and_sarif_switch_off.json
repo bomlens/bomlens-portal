@@ -58,5 +58,32 @@
     "status": 200,
     "body": "{\"status\":\"dry_run\",\"comment_id\":null,\"comment_url\":null,\"provider\":\"github\",\"provider_assumed\":true,\"body_preview\":\"<!-- trustedoss-sca-bot -->\\n## BomLens Portal SCA Report\\n\\n**Gate**: **FAIL**\\n**Reason**: 1 critical CVE detected\\n\\n**Components scanned**: 3\\n\\n### Vulnerabilities\\n- [!] **Critical**: 1\\n- [H] **High**: 15\\n- [M] **Medium**: 17\\n- [L] **Low**: 1\\n\\n### Licenses\\n- Allowed: 0\\n-...\",\"gate\":\"fail\"}",
     "comment": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 1 critical CVE detected\n\n**Components scanned**: 3\n\n### Vulnerabilities\n- [!] **Critical**: 1\n- [H] **High**: 15\n- [M] **Medium**: 17\n- [L] **Low**: 1\n\n### Licenses\n- Allowed: 0\n- Conditional: 0\n- Forbidden: 0\n\n### Recommended upgrades\n- `minimist` 1.2.0 \u2192 **1.2.6** [critical] (direct) \u2014 fixes CVE-2020-7598-<suffix>, CVE-2021-44906-<suffix>\n- `axios` 0.21.0 \u2192 **1.18.0** [high] (direct) \u2014 fixes CVE-2020-28168-<suffix>, CVE-2021-3749-<suffix>, CVE-2023-45857-<suffix>, CVE-2025-27152-<suffix>, CVE-2025-62718-<suffix>\n"
+  },
+  "kev-sarif": {
+    "status": 200,
+    "body": "<the body of sarif>"
+  },
+  "kev-comment": {
+    "status": 200,
+    "body": "{\"status\":\"dry_run\",\"comment_id\":null,\"comment_url\":null,\"provider\":\"github\",\"provider_assumed\":true,\"body_preview\":\"<!-- trustedoss-sca-bot -->\\n## BomLens Portal SCA Report\\n\\n**Gate**: **FAIL**\\n**Reason**: 1 critical CVE detected; 1 open CVE listed as known-exploited (CISA KEV)\\n\\n**Components scanned**: 3\\n\\n### Vulnerabilities\\n- [!] **Critical**: 1\\n- [H] **High**: 15\\n- [M] **Medium**: 17\\n- [L]...\",\"gate\":\"fail\"}",
+    "comment": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 1 critical CVE detected; 1 open CVE listed as known-exploited (CISA KEV)\n\n**Components scanned**: 3\n\n### Vulnerabilities\n- [!] **Critical**: 1\n- [H] **High**: 15\n- [M] **Medium**: 17\n- [L] **Low**: 1\n\n### Licenses\n- Allowed: 0\n- Conditional: 0\n- Forbidden: 0\n\n### Recommended upgrades\n- `minimist` 1.2.0 \u2192 **1.2.6** [critical] (direct) \u2014 fixes CVE-2020-7598-<suffix>, CVE-2021-44906-<suffix>\n- `axios` 0.21.0 \u2192 **1.18.0** [high] (direct) \u2014 fixes CVE-2020-28168-<suffix>, CVE-2021-3749-<suffix>, CVE-2023-45857-<suffix>, CVE-2025-27152-<suffix>, CVE-2025-62718-<suffix>\n"
+  },
+  "epss-sarif": {
+    "status": 200,
+    "body": "<the body of sarif>"
+  },
+  "epss-comment": {
+    "status": 200,
+    "body": "{\"status\":\"dry_run\",\"comment_id\":null,\"comment_url\":null,\"provider\":\"github\",\"provider_assumed\":true,\"body_preview\":\"<!-- trustedoss-sca-bot -->\\n## BomLens Portal SCA Report\\n\\n**Gate**: **FAIL**\\n**Reason**: 1 critical CVE detected; 1 open CVE with EPSS >= 0.9\\n\\n**Components scanned**: 3\\n\\n### Vulnerabilities\\n- [!] **Critical**: 1\\n- [H] **High**: 15\\n- [M] **Medium**: 17\\n- [L] **Low**: 1\\n\\n###...\",\"gate\":\"fail\"}",
+    "comment": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 1 critical CVE detected; 1 open CVE with EPSS >= 0.9\n\n**Components scanned**: 3\n\n### Vulnerabilities\n- [!] **Critical**: 1\n- [H] **High**: 15\n- [M] **Medium**: 17\n- [L] **Low**: 1\n\n### Licenses\n- Allowed: 0\n- Conditional: 0\n- Forbidden: 0\n\n### Recommended upgrades\n- `minimist` 1.2.0 \u2192 **1.2.6** [critical] (direct) \u2014 fixes CVE-2020-7598-<suffix>, CVE-2021-44906-<suffix>\n- `axios` 0.21.0 \u2192 **1.18.0** [high] (direct) \u2014 fixes CVE-2020-28168-<suffix>, CVE-2021-3749-<suffix>, CVE-2023-45857-<suffix>, CVE-2025-27152-<suffix>, CVE-2025-62718-<suffix>\n"
+  },
+  "license-sarif": {
+    "status": 200,
+    "body": "<the body of sarif>"
+  },
+  "license-comment": {
+    "status": 200,
+    "body": "{\"status\":\"dry_run\",\"comment_id\":null,\"comment_url\":null,\"provider\":\"github\",\"provider_assumed\":true,\"body_preview\":\"<!-- trustedoss-sca-bot -->\\n## BomLens Portal SCA Report\\n\\n**Gate**: **FAIL**\\n**Reason**: 1 critical CVE detected; 1 forbidden-licensed component detected\\n\\n**Components scanned**: 3\\n\\n### Vulnerabilities\\n- [!] **Critical**: 1\\n- [H] **High**: 15\\n- [M] **Medium**: 17\\n- [L] **Low**:...\",\"gate\":\"fail\"}",
+    "comment": "<!-- trustedoss-sca-bot -->\n## BomLens Portal SCA Report\n\n**Gate**: **FAIL**\n**Reason**: 1 critical CVE detected; 1 forbidden-licensed component detected\n\n**Components scanned**: 3\n\n### Vulnerabilities\n- [!] **Critical**: 1\n- [H] **High**: 15\n- [M] **Medium**: 17\n- [L] **Low**: 1\n\n### Licenses\n- Allowed: 0\n- Conditional: 0\n- Forbidden: 1\n\n### Recommended upgrades\n- `minimist` 1.2.0 \u2192 **1.2.6** [critical] (direct) \u2014 fixes CVE-2020-7598-<suffix>, CVE-2021-44906-<suffix>\n- `axios` 0.21.0 \u2192 **1.18.0** [high] (direct) \u2014 fixes CVE-2020-28168-<suffix>, CVE-2021-3749-<suffix>, CVE-2023-45857-<suffix>, CVE-2025-27152-<suffix>, CVE-2025-62718-<suffix>\n"
   }
 }

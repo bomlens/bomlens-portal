@@ -137,8 +137,9 @@ how many there are:
   BomLens Portal, because everyone who can read the pull request reads the
   comment.
 - Other blockers (forbidden licences, EPSS, KEV, end of life, incomplete scans,
-  malicious packages) still fail the gate. A finding the EPSS or KEV rule blocks
-  on stays counted, exception or not.
+  malicious packages) still fail the gate. A critical finding the EPSS or KEV
+  rule blocks on is not released: it stays in the counts and the document, and
+  the reason says `1 critical CVE has an exception but EPSS or KEV still blocks it`.
 - An excepted finding below critical stays counted: `gate` never blocked on it.
 - After an exception is revoked or its last day has passed, the next request
   counts the finding again. A comment already posted changes when the pipeline

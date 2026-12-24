@@ -14,8 +14,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   as `gate`: critical findings it does not count because of an approved
   exception leave both, the comment gives their number, and the SARIF run's
   `properties` carry `gate` and `releasedByException`. Findings the EPSS or KEV
-  rule still blocks on stay. GitHub shows the alerts of findings left out as
-  fixed. While it is off, both are unchanged.
+  rule still blocks on stay in both and in `critical_cve_count`, and `reason`
+  says so. While it is off, all three are unchanged.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

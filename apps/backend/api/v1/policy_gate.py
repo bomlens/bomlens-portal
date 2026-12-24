@@ -41,6 +41,7 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -271,16 +272,18 @@ async def _gate_verdict_of(
     """The one verdict ``gate-result``, its SARIF document and the PR comment
     state. With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on it leaves out what an
     approved exception released (and with ``listed`` names those findings);
-    off, it is ``evaluate_gate``'s. On, call it inside one snapshot."""
+    off, it is ``evaluate_gate``'s. On, call it inside one snapshot; the date
+    exceptions are judged on is read once too, so midnight between the two
+    reads cannot release a finding in the one and not in the other."""
     result = await evaluate_gate(session, project_id, scan_id=scan_id, ref=ref)
     if not gate_field_reflects_exceptions_enabled():
         return _StatedVerdict(result)
-    reflected = await reflect_exceptions(session, project_id, result)
+    today = datetime.now(tz=UTC).date()
+    reflected = await reflect_exceptions(session, project_id, result, today=today)
     if not listed:
         return _StatedVerdict(reflected)
-    return _StatedVerdict(
-        reflected, await released_finding_ids(session, project_id, result, reflected)
-    )
+    left_out = await released_finding_ids(session, project_id, result, reflected, today=today)
+    return _StatedVerdict(reflected, left_out)
 
 
 def _build_response_body(result: GateResult) -> GateResultResponse:
@@ -756,7 +759,9 @@ async def get_gate_result_sarif_endpoint(
 
     With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, findings the gate does not
     count because of an approved exception are left out, and the run's
-    ``properties`` carry the gate's verdict and how many were left out.
+    ``properties`` carry the gate's verdict and how many critical findings it
+    does not count for that reason. That can be more than the document lost:
+    a suppressed finding was never in it, but the gate counts it.
     """
     try:
         await _load_project_for_gate(session, project_id, actor)

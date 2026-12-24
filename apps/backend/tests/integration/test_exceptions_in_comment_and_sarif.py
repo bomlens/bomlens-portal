@@ -43,6 +43,8 @@ GOLDEN = (
 )
 FINGERPRINT = "bomlensPortalFindingId"
 RELEASED_LINE = "- Released by an approved exception, not counted above: "
+RELEASED_NOTE = "1 critical CVE released by an exception"
+HELD_NOTE = "; 1 critical CVE has an exception but EPSS or KEV still blocks it"
 COMMENT = {"repo_full_name": "bomlens/portal", "pr_number": 7, "dry_run": True}
 
 
@@ -128,6 +130,39 @@ def _normalised_document(s: Scene, response: Response) -> str:
     return text
 
 
+def _forbid_a_license(world: World, scan_id: uuid.UUID) -> None:
+    row = License(
+        spdx_id=f"LicenseRef-F-{world.suffix}", name=f"F {world.suffix}", category="forbidden"
+    )
+    world.s.add(row)
+    world.s.flush()
+    version = world.s.execute(
+        sa.select(ScanComponent.component_version_id)
+        .where(ScanComponent.scan_id == scan_id)
+        .limit(1)
+    ).scalar_one()
+    world.s.add(
+        LicenseFinding(
+            scan_id=scan_id, component_version_id=version, license_id=row.id, kind="concluded"
+        )
+    )
+    world.s.commit()
+
+
+def _block_too(world: World, scan_id: uuid.UUID, rule: str, monkeypatch: Any) -> None:
+    """Make ``rule`` fail the gate; EPSS and KEV on the excepted critical."""
+    if rule == "license":
+        _forbid_a_license(world, scan_id)
+    elif rule == "epss":
+        # Exactly the threshold: the gate's comparison is "at or above".
+        monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.9")
+        world.set_vulnerability(world.cve(CRITICAL), epss_score=0.9)
+    else:
+        assert rule == "kev"
+        monkeypatch.setenv("GATE_KEV_ENABLED", "true")
+        world.set_vulnerability(world.cve(CRITICAL), kev=True)
+
+
 async def _recorded(
     world: World, factory: Any, client: AsyncClient, bodies: list[str], monkeypatch: Any
 ) -> dict[str, Any]:
@@ -167,6 +202,25 @@ async def _recorded(
             "body": _normalised(s, response.text),
             "comment": _normalised(s, bodies[-1]),
         }
+    # The excepted critical with another rule failing the gate, each in a
+    # world of its own.
+    monkeypatch.setenv("HOST_TEXT_LANGUAGE", "en")
+    for rule in ("kev", "epss", "license"):
+        with monkeypatch.context() as env:
+            s = await scene(World(world.s), factory)
+            _block_too(s.world, s.current, rule, env)
+            sarif = await client.get(f"{s.url}/sarif", headers=s.member())
+            document = _normalised_document(s, sarif)
+            comment = await post_comment(client, s.current, s.member())
+        out[f"{rule}-sarif"] = {
+            "status": sarif.status_code,
+            "body": "<the body of sarif>" if document == whole else document,
+        }
+        out[f"{rule}-comment"] = {
+            "status": comment.status_code,
+            "body": _normalised(s, comment.text),
+            "comment": _normalised(s, bodies[-1]),
+        }
     return out
 
 
@@ -185,6 +239,9 @@ async def test_off_the_comment_and_the_document_are_the_recorded_ones(
     # The scene has an exception, and the recording counted its finding.
     assert CRITICAL in golden["sarif"]["body"]
     assert "**Critical**: 1" in golden["comment"]["comment"]
+    for rule, reason in (("kev", "KEV"), ("epss", "EPSS"), ("license", "forbidden")):
+        recorded = golden[f"{rule}-comment"]["comment"]
+        assert "**Reason**: 1 critical CVE detected; " in recorded and reason in recorded
     assert seen == golden
 
 
@@ -408,25 +465,6 @@ async def test_when_the_gate_refuses_to_subtract_nothing_is_left_out(
 # ---------------------------------------------------------------------------
 
 
-def _forbid_a_license(world: World, scan_id: uuid.UUID) -> None:
-    row = License(
-        spdx_id=f"LicenseRef-F-{world.suffix}", name=f"F {world.suffix}", category="forbidden"
-    )
-    world.s.add(row)
-    world.s.flush()
-    version = world.s.execute(
-        sa.select(ScanComponent.component_version_id)
-        .where(ScanComponent.scan_id == scan_id)
-        .limit(1)
-    ).scalar_one()
-    world.s.add(
-        LicenseFinding(
-            scan_id=scan_id, component_version_id=version, license_id=row.id, kind="concluded"
-        )
-    )
-    world.s.commit()
-
-
 def _set_malicious(world: World, scan_id: uuid.UUID, state: str | None) -> None:
     """The catalog rows are shared by every test on this database."""
     world.s.execute(
@@ -455,29 +493,114 @@ async def test_another_blocker_fails_all_three(
     monkeypatch.setenv(SWITCH, "true")
     s = await scene(world, db_factory)
     critical = world.cve(CRITICAL)
-    if blocker == "license":
-        _forbid_a_license(world, s.current)
-    elif blocker == "malicious":
+    if blocker == "malicious":
         _set_malicious(world, s.current, "flagged")
     elif blocker == "incomplete":
         monkeypatch.setenv("GATE_INCOMPLETE_SCAN_ENABLED", "true")
         monkeypatch.setenv("GATE_INCOMPLETE_SCAN_ON_UNKNOWN", "block")
-    elif blocker == "epss":
-        # Exactly the threshold: the gate's comparison is "at or above".
-        monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.9")
-        world.set_vulnerability(critical, epss_score=0.9)
     else:
-        monkeypatch.setenv("GATE_KEV_ENABLED", "true")
-        world.set_vulnerability(critical, kev=True)
+        _block_too(world, s.current, blocker, monkeypatch)
     try:
         said = await ask(client, s, bodies)
     finally:
         _set_malicious(world, s.current, None)
     stays = blocker in ("epss", "kev")
     assert said.verdicts == ("fail",) * 4
-    assert said.gate["critical_cve_count"] == 0
     assert said.lists(critical) is stays
-    assert (said.criticals, said.released) == ((1, (0, 0)) if stays else (0, (1, 1)))
+    # One number everywhere: the count, the comment's line and the document.
+    assert said.criticals == said.gate["critical_cve_count"] == (1 if stays else 0)
+    assert said.released == ((0, 0) if stays else (1, 1))
+    reason = said.gate["reason"]
+    assert (RELEASED_NOTE in reason, reason.endswith(HELD_NOTE)) == (not stays, stays)
+    assert reason.startswith("1 critical CVE detected; ") is stays
+    assert f"**Reason**: {reason}\n" in said.comment
+
+
+async def test_released_and_still_blocked_criticals_are_told_apart(
+    world, db_factory, client, bodies, monkeypatch
+) -> None:
+    """Four criticals: released, blocked by EPSS, blocked by KEV and by both
+    rules. ``reason`` names each group once and the numbers add up."""
+    monkeypatch.setenv(SWITCH, "true")
+    monkeypatch.setenv("GATE_EPSS_THRESHOLD", "0.9")
+    monkeypatch.setenv("GATE_KEV_ENABLED", "true")
+    s = await scene(world, db_factory)
+    rows = world.rows(s.current)
+    links = world.link(rows)
+    held = keys_of(rows, AXIOS)[:3]
+    for key, values in zip(
+        held, ({"epss_score": 0.95}, {"kev": True}, {"epss_score": 1, "kev": True}), strict=True
+    ):
+        world.set_vulnerability(key[0], severity="critical", **values)
+        world.set_snapshot(rows[key], reachable=True)
+        grant(world, links[key])
+    said = await ask(client, s, bodies)
+    assert said.verdicts == ("fail",) * 4
+    assert all(said.lists(key[0]) for key in held) and not said.lists(world.cve(CRITICAL))
+    assert said.criticals == said.gate["critical_cve_count"] == 3
+    assert said.gate["reachable_critical_cve_count"] == 3
+    assert said.released == (1, 1)
+    reason = said.gate["reason"]
+    assert reason.startswith("3 critical CVEs detected; ")
+    assert reason.endswith(
+        f"; {RELEASED_NOTE}; " "3 critical CVEs have an exception but EPSS or KEV still blocks them"
+    )
+
+
+async def test_a_suppressed_excepted_critical_is_in_the_number_only(
+    world, db_factory, client, bodies, monkeypatch
+) -> None:
+    """The gate counts a suppressed finding and the document never lists it,
+    so ``releasedByException`` is not the number of results that left."""
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory, excepted=False)
+    target = critical_of(s)
+    world.set_finding(target, verdict_status="suppressed")
+    before = await ask(client, s, bodies)
+    assert before.verdicts == ("fail",) * 4 and not before.lists(world.cve(CRITICAL))
+    grant(world, target)
+    after = await ask(client, s, bodies)
+    assert after.verdicts == ("pass",) * 4
+    assert after.fingerprints == before.fingerprints
+    assert (after.criticals, after.released) == (0, (1, 1))
+
+
+@pytest.mark.parametrize("midnight_before", ["reflect_exceptions", "released_finding_ids"])
+async def test_midnight_during_a_request_moves_no_surface_apart(
+    world, db_factory, client, bodies, monkeypatch, midnight_before: str
+) -> None:
+    """The exception's last day is today, and the day ends right before one of
+    the two reads. Both judge it on the day the request read first."""
+    import api.v1.policy_gate as route
+    from services import gate_checks, security_finding_read_service
+
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory, excepted=False)
+    grant(world, critical_of(s), days=0)
+    tomorrow = datetime.now(tz=UTC) + timedelta(days=1)
+
+    class Tomorrow(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return tomorrow
+
+    real = getattr(gate_checks, midnight_before)
+    passed = 0
+
+    async def after_midnight(*args: Any, **kwargs: Any) -> Any:
+        nonlocal passed
+        passed += 1
+        with monkeypatch.context() as clock:
+            for module in (route, gate_checks, security_finding_read_service):
+                clock.setattr(module, "datetime", Tomorrow)
+            return await real(*args, **kwargs)
+
+    monkeypatch.setattr(route, midnight_before, after_midnight)
+    said = await ask(client, s, bodies)
+    assert passed == (3 if midnight_before == "reflect_exceptions" else 2)
+    assert said.verdicts == ("pass",) * 4
+    assert (said.criticals, said.released) == (0, (1, 1))
+    assert not said.lists(world.cve(CRITICAL))
 
 
 @pytest.mark.parametrize("rule", ["epss", "kev"])

@@ -98,6 +98,8 @@ class SarifVerdict:
     finding id of an exception here."""
 
     gate: str
+    #: Critical findings the gate does not count because of an exception, a
+    #: suppressed one, which this document never lists, included.
     released_count: int
 
 

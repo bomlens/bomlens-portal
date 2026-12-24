@@ -366,18 +366,23 @@ Three behaviours worth knowing:
 With [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)
 on in the portal, the document leaves out the critical findings the gate does
 not count because of an approved exception. It keeps a finding the EPSS or KEV
-rule still blocks on. The run's `properties` give the gate's verdict and the
-number left out, the same number as in the PR comment:
+rule still blocks on. The run's `properties` give the gate's verdict and,
+as `releasedByException`, the number of critical findings the gate does not
+count because of an exception. It is the number in the PR comment. It can be
+higher than the number of results that left the document, because the gate also
+counts suppressed findings, which the document never lists.
 
 ```json
 "properties": { "gate": "pass", "releasedByException": 1 }
 ```
 
-- GitHub closes the alert of a finding that is no longer in the upload and shows
-  it as **fixed**, not as excepted. It does not show the run's `properties`.
-  Look up exceptions, with their reasons and approvers, in BomLens Portal.
 - When the exception is revoked or expires, the finding is in the next document
-  again with the same fingerprint, and GitHub opens the alert again.
+  again with the same fingerprint. That is what BomLens Portal guarantees.
+- What GitHub does with it is expected from its documentation and was not
+  checked with a real upload: it closes the alert of a finding that is no longer
+  in the upload and shows it as **fixed**, not as excepted, opens it again when
+  the finding returns, and does not show the run's `properties`. Look up
+  exceptions, with their reasons and approvers, in BomLens Portal.
 - The results are left out rather than marked with SARIF `suppressions`, because
   GitHub does not list that property among those it supports, so the alert would
   stay open beside a passing gate.

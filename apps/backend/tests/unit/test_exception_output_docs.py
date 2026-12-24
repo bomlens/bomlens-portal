@@ -37,6 +37,17 @@ def test_the_guide_quotes_the_comment_line(language: str) -> None:
 
 
 @pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_guides_quote_the_still_blocked_reason(language: str) -> None:
+    """The texts ``test_exceptions_in_comment_and_sarif`` reads off the gate."""
+    one = "`1 critical CVE has an exception but EPSS or KEV still blocks it`"
+    more = "`N critical CVEs have an exception but EPSS or KEV still blocks them`"
+    assert one in _section(GUIDES[language] / "gate-mode.md", "exceptions")
+    reference = GUIDES[language].parent / "reference" / "gate-result-checks.md"
+    section = _section(reference, "exceptions-in-gate")
+    assert one in section and more in section
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
 def test_the_guide_quotes_the_run_properties(language: str) -> None:
     section = _section(GUIDES[language] / "github-actions.md", "sarif-exceptions")
     (quoted,) = re.findall(r"```json\n(.*?)\n```", section, re.S)

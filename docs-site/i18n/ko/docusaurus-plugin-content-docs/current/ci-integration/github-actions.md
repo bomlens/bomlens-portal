@@ -359,18 +359,21 @@ steps:
 
 포털에서 [`GATE_FIELD_REFLECTS_EXCEPTIONS`](../reference/gate-result-checks.md#exceptions-in-gate)를
 켜면, 승인된 예외 때문에 게이트가 세지 않은 critical 결과가 문서에서 빠집니다. EPSS나 KEV
-규칙이 여전히 막는 결과는 남습니다. 실행(run)의 `properties`에는 게이트 판정과 뺀 건수가
-들어가며, 이 건수는 PR 코멘트의 건수와 같습니다.
+규칙이 여전히 막는 결과는 남습니다. 실행(run)의 `properties`에는 게이트 판정과,
+예외 때문에 게이트가 세지 않은 critical 결과의 수(`releasedByException`)가 들어갑니다.
+PR 코멘트에 적히는 건수와 같습니다. 게이트는 suppressed 결과도 세지만 문서에는 원래
+싣지 않으므로, 이 수는 문서에서 빠진 결과 수보다 클 수 있습니다.
 
 ```json
 "properties": { "gate": "pass", "releasedByException": 1 }
 ```
 
-- GitHub은 업로드에서 사라진 결과의 경보를 닫고, 예외가 아니라 **fixed**로 표시합니다.
-  실행의 `properties`는 화면에 나오지 않습니다. 예외 내역과 사유, 승인자는 BomLens Portal에서
-  확인하세요.
-- 예외가 철회되거나 만료되면 다음 문서에 같은 지문으로 결과가 다시 들어가고, GitHub은
-  그 경보를 다시 엽니다.
+- 예외가 철회되거나 만료되면 다음 문서에 같은 지문으로 결과가 다시 들어갑니다. BomLens
+  Portal이 보장하는 것은 여기까지입니다.
+- GitHub의 동작은 GitHub 문서를 근거로 예상한 것이며 실제 업로드로 확인하지 않았습니다.
+  업로드에서 사라진 결과의 경보는 닫히면서 예외가 아니라 **fixed**로 표시되고, 결과가 다시
+  나오면 다시 열리며, 실행의 `properties`는 화면에 나오지 않을 것으로 봅니다. 예외 내역과
+  사유, 승인자는 BomLens Portal에서 확인하세요.
 - SARIF `suppressions`로 표시하지 않고 결과를 빼는 이유는, GitHub이 지원한다고 밝힌 속성에
   이 항목이 없기 때문입니다. 표시만 하면 게이트는 통과했는데 경보는 열린 채로 남습니다.
 
