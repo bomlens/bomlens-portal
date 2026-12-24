@@ -20,8 +20,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 import services.signature_preservation_service as mod
+from services.sbom_signature import KIND_PUBLIC_KEY, KIND_SBOM
 
-KINDS = sorted(set(mod.SIGNING_FILE_NAMES) - {mod.KIND_PUBLIC_KEY})
+KINDS = sorted(set(mod.SIGNING_FILE_NAMES) - {KIND_PUBLIC_KEY})
 SECRET = b"only the worker may read this"
 
 
@@ -41,7 +42,7 @@ class Scan:
         self.digest = self._sbom_digest()
 
     def _sbom_digest(self) -> str:
-        return hashlib.sha256(self.files[mod.KIND_SBOM].read_bytes()).hexdigest()
+        return hashlib.sha256(self.files[KIND_SBOM].read_bytes()).hexdigest()
 
     def preserve(self, *, digest: str | None = None) -> dict[str, Path]:
         return mod.preserve_signing_files(
@@ -69,7 +70,7 @@ def test_every_file_is_copied(scan: Scan) -> None:
     kept = scan.preserve()
     assert {k: p.read_bytes() for k, p in kept.items()} == {
         **{kind: f"content of {kind}".encode() for kind in KINDS},
-        mod.KIND_PUBLIC_KEY: b"PUB",
+        KIND_PUBLIC_KEY: b"PUB",
     }
 
 
@@ -143,7 +144,7 @@ def test_a_private_key_is_refused(scan: Scan, kind: str) -> None:
 
 
 def test_the_words_private_key_in_an_sbom_are_not_a_key(scan: Scan) -> None:
-    scan.files[mod.KIND_SBOM].write_bytes(b'{"description": "Parses a PRIVATE KEY"}')
+    scan.files[KIND_SBOM].write_bytes(b'{"description": "Parses a PRIVATE KEY"}')
     assert scan.preserve(digest=scan._sbom_digest())
 
 
@@ -176,7 +177,7 @@ def test_the_checked_bytes_are_the_copied_bytes(
 
     monkeypatch.setattr(mod, "_read_scan_file", read_then_change)
     kept = scan.preserve()
-    assert kept[mod.KIND_SBOM].read_bytes() == f"content of {mod.KIND_SBOM}".encode()
+    assert kept[KIND_SBOM].read_bytes() == f"content of {KIND_SBOM}".encode()
 
 
 def test_an_interrupted_copy_leaves_nothing(scan: Scan, monkeypatch: pytest.MonkeyPatch) -> None:
