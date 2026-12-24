@@ -53,6 +53,17 @@ def test_base64_is_found_wherever_the_password_starts(before: int, after: int) -
     assert list(case.find(base64.urlsafe_b64encode(text), NEEDLES))
 
 
+@pytest.mark.parametrize("between", ["\n", "\r\n", "\\n", "\n2026-01-01T00:00:00Z [x/stdout] "])
+@pytest.mark.parametrize("before", range(0, 90, 7))
+@pytest.mark.parametrize("width", [64, 76])
+def test_base64_in_lines_is_found_wherever_a_line_ends(
+    width: int, before: int, between: str
+) -> None:
+    text = base64.b64encode(b"\xff" * before + PASSWORD.encode() + b"\xfe" * 90).decode()
+    lines = between.join(text[i : i + width] for i in range(0, len(text), width))
+    assert list(case.find(lines.encode(), NEEDLES))
+
+
 def test_the_other_forms_are_found_and_other_text_is_not() -> None:
     login = f"{USER}:{PASSWORD}"
     for text in (PASSWORD, base64.b64encode(login.encode()).decode(), PASSWORD.encode().hex()):

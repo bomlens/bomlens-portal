@@ -125,7 +125,9 @@ def forms(user: str, password: str) -> dict[str, bytes]:
 
     Base64 depends on where in the encoded text the password starts, so there is
     one form for each of the three positions, without the characters its
-    neighbours decide.
+    neighbours decide. Encoded text is often printed in lines, with a line end
+    or a log's time stamp in the middle of the password. One of its halves is
+    then still whole, so each is a form too.
     """
     secret = password.encode()
     found = {"plain": secret, "url": urllib.parse.quote(password, safe="").encode()}
@@ -140,6 +142,11 @@ def forms(user: str, password: str) -> dict[str, bytes]:
     found["login"] = base64.b64encode(f"{user}:{password}".encode()).rstrip(b"=")[:-1]
     # A bytea column in a database dump.
     found["hex"] = secret.hex().encode()
+    # A half of something shorter would match by chance.
+    for form, text in list(found.items()):
+        if form not in ("plain", "url") and len(text) >= 32:
+            found[f"{form}, first half"] = text[: len(text) // 2]
+            found[f"{form}, last half"] = text[-(len(text) // 2) :]
     return found
 
 

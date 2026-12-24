@@ -659,6 +659,11 @@ jobs:
           python tests/e2e/engine-registry/check_compose.py --url "$URL" \
             --settings secrets/engine-registry --volume "$VOLUME" --work "$RUNNER_TEMP/registry-check"
 
+          # The same login, left by an engine worker and a container that were
+          # killed: the reaper has to remove what the worker alone cannot.
+          python tests/e2e/engine-registry/check_reclaim.py --url "$URL" \
+            --settings secrets/engine-registry --volume "$VOLUME" --work "$RUNNER_TEMP/registry-check"
+
       - name: Regenerate baselines (review the diff before committing)
         if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
         env:

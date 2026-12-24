@@ -159,23 +159,27 @@ def get(token: str, path: str) -> tuple[int, bytes]:
     return status, body
 
 
+def uploaded(token: str, name: str, project: Path) -> tuple[str, dict]:
+    """A new project with ``project`` uploaded; its id and the body of a scan."""
+    pid = golden._create_project(API, token, golden._team(API, token), name)
+    body, ctype = golden._multipart_zip("upload", "p.zip", golden._zip_dir(project))
+    status, answer, _ = golden._req(
+        "POST", f"{API}/v1/projects/{pid}/source-archive", token=token, raw_body=body, ctype=ctype
+    )
+    assert status in (200, 201), answer
+    request = {"source_type": "upload", "archive_id": json.loads(answer)["archive_id"]}
+    return pid, {"kind": "source", "metadata": request}
+
+
 def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
          needles: dict[str, bytes]) -> None:
     label = f"{kind}, {'with' if login else 'without'} the login"
     print(f"\n== {label}", flush=True)
     folder = work / f"{kind}-{login}"
     case.PROJECTS[kind](folder / "project", url)
-    pid = golden._create_project(API, token, golden._team(API, token), f"registry-{kind}")
-    body, ctype = golden._multipart_zip("upload", "p.zip", golden._zip_dir(folder / "project"))
-    status, answer, _ = golden._req(
-        "POST", f"{API}/v1/projects/{pid}/source-archive", token=token, raw_body=body, ctype=ctype
-    )
-    assert status in (200, 201), answer
-    request = {"source_type": "upload", "archive_id": json.loads(answer)["archive_id"]}
+    pid, body = uploaded(token, f"registry-{kind}", folder / "project")
     with Watch(volume, folder / "during") as watch:
-        sid, ended, row, _ = golden._run_scan(
-            API, token, pid, {"kind": "source", "metadata": request}
-        )
+        sid, ended, row, _ = golden._run_scan(API, token, pid, body)
     metadata = row.get("metadata") or row.get("scan_metadata") or {}
     run = metadata.get("scan_engine_run") or {}
     print("status", ended, "| run", (metadata.get("scan_engine") or {}).get("run_status"),
@@ -247,8 +251,11 @@ def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> N
     check(bool(files), "the workspace volume was copied")
     left = sorted(str(p.relative_to(after)) for p in after.rglob(COPIES))
     check(not left, f"no copy of the settings files is left {left}")
-    kept = [n for n in files if n.endswith((".zip", ".tar.gz", ".tgz", ".tar"))]
-    check(bool(kept), f"the workspace holds a kept source archive {kept[:3]}")
+    # An uploaded archive is in the workspace too, and is not the kept source.
+    kept = {n: d for n, d in files.items() if n.startswith("scan-sources/")}
+    read = any(True for d in kept.values() for _ in case.find(d, {"text": case.DIRECT.encode()}))
+    check(read, f"the kept sources are there and can be read {sorted(kept)[:3]}")
+    search("the kept sources", kept, needles)
     search("the workspace after the scans", files, needles)
 
     dump = output(
