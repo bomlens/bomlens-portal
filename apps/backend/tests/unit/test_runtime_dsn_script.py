@@ -79,5 +79,5 @@ def test_restore_removes_the_stopped_application_containers() -> None:
     assert 'dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }' in code
     assert code.index('\ndc rm -f "${APP_SERVICES[@]}"') < code.index("\ndc up -d")
     lists = re.findall(r"APP_SERVICES=\(([^)]*)\)", code)
-    assert len(lists) == 2
+    assert lists, "no list of application services found"
     assert all("postgres" not in names.split() for names in lists)

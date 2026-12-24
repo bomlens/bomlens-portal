@@ -60,9 +60,8 @@ with open(os.environ["FAKE_COMPOSE_LOG"], "a") as fh:
     fh.write(json.dumps({{"files": files, "argv": args}}) + "\\n")
 sub, rest = args[0], args[1:]
 services = os.environ["FAKE_SERVICES"].split()
-if [sub, *rest] == ["config", "--services"]:
-    print("\\n".join(services))
-    sys.exit(0)
+if sub == "stop" and os.environ.get("FAKE_STOP_ERROR"):
+    sys.exit(os.environ["FAKE_STOP_ERROR"])
 if sub in ("stop", "rm", "up", "pull"):
     # Like docker-compose, one unknown name and nothing is done at all.
     for name in rest:
@@ -495,49 +494,76 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     assert PASSWORD not in result.stdout + result.stderr
 
 
+INFRASTRUCTURE = {"traefik", "postgres", "redis", "docker-socket-proxy"}
+
+
 @pytest.mark.parametrize(
-    ("compose_file", "worker"),
+    ("services", "worker"),
     [
-        ("docker-compose.yml", "worker-security-check"),
-        ("docker-compose.dev.yml", "celery-worker"),
+        pytest.param(_services("docker-compose.yml"), "worker-security-check", id="production"),
+        pytest.param(_services("docker-compose.dev.yml"), "celery-worker", id="development"),
+        pytest.param(
+            [*_services("docker-compose.dev.yml"), "worker-engine"],
+            "celery-worker",
+            id="development-with-engine",
+        ),
+        pytest.param(
+            [s for s in _services("docker-compose.yml") if s not in ("worker-engine", "frontend")],
+            "worker-security-check",
+            id="trimmed",
+        ),
     ],
 )
-def test_restore_uses_the_services_its_compose_file_has(
-    installs: tuple[Install, Install], tmp_path: Path, compose_file: str, worker: str
+def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
+    installs: tuple[Install, Install], tmp_path: Path, services: list[str], worker: str
 ) -> None:
-    """The development file has one celery-worker and no worker-security-check.
-    Every service that writes to the database has to stop before the replay."""
+    """docker-compose stops nothing when one name is unknown to it, so a fixed
+    list left the application running through the replay."""
     source, target = installs
     _seed(source)
     backup = _backup(source, tmp_path / "backups" / "services")
-    services = _services(compose_file)
     result = target.run("restore.sh", "--confirm", str(backup), FAKE_SERVICES=" ".join(services))
     assert result.returncode == 0, result.stdout + result.stderr
     assert target.sql("SELECT note FROM restore_probe") == "from-backup"
 
     calls = [c["argv"] for c in target.calls()]
-    assert all(worker in argv for argv in calls if "psql" in argv), calls
-    [stop] = [argv for argv in calls if argv[0] == "stop"]
-    [removal] = [argv for argv in calls if argv[0] == "rm"]
-    infrastructure = {"traefik", "postgres", "redis", "docker-socket-proxy"}
-    assert set(stop[1:]) == set(services) - infrastructure
-    assert removal == ["rm", "-f", *stop[1:]]
-    replay = next(i for i, argv in enumerate(calls) if "--single-transaction" in argv)
-    assert calls.index(removal) < replay
+    # The last stop is the one docker-compose accepted.
+    stop = max(i for i, argv in enumerate(calls) if argv[0] == "stop")
+    [removal] = [i for i, argv in enumerate(calls) if argv[0] == "rm"]
+    [replay] = [i for i, argv in enumerate(calls) if "--single-transaction" in argv]
+    assert worker in calls[replay]
+    assert set(calls[stop][1:]) == set(services) - INFRASTRUCTURE
+    assert calls[removal] == ["rm", "-f", *calls[stop][1:]]
+    assert stop < removal < replay
 
 
-def test_restore_refuses_compose_files_without_a_worker(
-    installs: tuple[Install, Install], tmp_path: Path
+@pytest.mark.parametrize(
+    ("extra_env", "message"),
+    [
+        pytest.param(
+            {"FAKE_STOP_ERROR": "Cannot connect to the Docker daemon"},
+            "Cannot connect to the Docker daemon",
+            id="stop-fails",
+        ),
+        pytest.param(
+            {"FAKE_SERVICES": "postgres redis backend"},
+            "neither worker-security-check nor celery-worker",
+            id="no-worker",
+        ),
+    ],
+)
+def test_nothing_is_replayed_unless_the_application_stopped(
+    installs: tuple[Install, Install], tmp_path: Path, extra_env: dict[str, str], message: str
 ) -> None:
     source, target = installs
     _seed(source)
-    backup = _backup(source, tmp_path / "backups" / "no-worker")
-    result = target.run(
-        "restore.sh", "--confirm", str(backup), FAKE_SERVICES="postgres redis backend"
-    )
-    assert result.returncode != 0, "a restore without a worker service went ahead"
-    assert "no worker service" in result.stderr, result.stdout + result.stderr
-    assert [c["argv"] for c in target.calls()] == [["config", "--services"]]
+    backup = _backup(source, tmp_path / "backups" / "not-stopped")
+    result = target.run("restore.sh", "--confirm", str(backup), **extra_env)
+    assert result.returncode != 0, "the restore went ahead"
+    assert message in result.stderr, result.stdout + result.stderr
+    assert "application stopped" not in result.stdout
+    calls = [c["argv"] for c in target.calls()]
+    assert not [a for a in calls if "--single-transaction" in a or a[0] in ("rm", "up")], calls
 
 
 def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
@@ -552,11 +578,7 @@ def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
     env_file.write_text(env_file.read_text().replace(PASSWORD, "an-old-password"))
     result = target.run("restore.sh", "--confirm", str(backup))
     assert result.returncode != 0, "a restore with a stale password went ahead"
-    touched = [
-        c["argv"]
-        for c in target.calls()
-        if "select 1" not in c["argv"] and c["argv"] != ["config", "--services"]
-    ]
+    touched = [c["argv"] for c in target.calls() if "select 1" not in c["argv"]]
     assert touched == [], "the restore stopped or touched the stack first"
     assert "POSTGRES_PASSWORD from .env" in result.stderr, result.stdout + result.stderr
     assert "password authentication failed" in result.stderr, result.stdout + result.stderr
