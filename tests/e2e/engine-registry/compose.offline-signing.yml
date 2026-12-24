@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+#
+# Layered over compose.bomlens.yml by the one golden-nightly.yml step that gives
+# the engine worker a signing key. The product signs as it always does; here
+# nothing it signs may reach the public transparency log.
+#
+# The step puts /opt/cosign-offline first on the worker's PATH. Should that ever
+# be missed, the log's name leads nowhere: signing fails, and so does the check.
+services:
+  worker-engine:
+    volumes:
+      - ./tests/e2e/engine-registry/cosign-offline:/opt/cosign-offline:ro
+    extra_hosts:
+      - "rekor.sigstore.dev:127.0.0.1"

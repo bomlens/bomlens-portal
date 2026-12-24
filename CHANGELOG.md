@@ -9,6 +9,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- The BomLens engine takes Maven and Gradle logins from settings files
+  (`settings.xml`, `settings-security.xml`, `gradle.properties`) in a folder
+  only the engine worker mounts: `ENGINE_REGISTRY_CONFIG_HOST_PATH` in compose,
+  `worker.engine.extraVolumes` in Helm. A file that is there is used by every
+  source scan on the engine, and the build of every scanned project can read
+  it, a pull request from a fork included, so use a read-only account made for
+  scans. Read the scan engine guide before adding one. The folder of the in-process pipeline is not used, so an
+  upgrade changes nothing by itself. Backups leave the scans' copies out.
 - The BomLens engine takes package registry addresses for stage 1 from the
   engine worker's environment (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`,
   `GOPRIVATE` and others; see the scan engine guide). A value in the wrong
@@ -94,6 +102,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- A scan's workspace is removed when a build left read-only folders in it, as Go
+  does with its module cache. Such folders stayed on the disk until now.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

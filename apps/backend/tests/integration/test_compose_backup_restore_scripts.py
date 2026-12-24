@@ -37,6 +37,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from sqlalchemy.engine import make_url
 
 from tests._db_required import require_database_url
@@ -58,7 +59,19 @@ while args and args[0] in ("-f", "--file"):
 with open(os.environ["FAKE_COMPOSE_LOG"], "a") as fh:
     fh.write(json.dumps({{"files": files, "argv": args}}) + "\\n")
 sub, rest = args[0], args[1:]
-if sub in ("stop", "rm", "up", "pull"):
+services = os.environ["FAKE_SERVICES"].split()
+if sub == "stop" and os.environ.get("FAKE_STOP_ERROR"):
+    sys.exit(os.environ["FAKE_STOP_ERROR"])
+if sub in ("stop", "rm", "up", "pull", "ps"):
+    # Like docker-compose, one unknown name and nothing is done at all.
+    for name in rest:
+        if not name.startswith("-") and name not in services:
+            sys.exit("No such service: " + name)
+    if sub == "ps":
+        # docker-compose warns on stderr on every call for some compose files.
+        print("Some networks were defined but are not used", file=sys.stderr)
+        print(os.environ.get("FAKE_CONTAINERS_LEFT", ""), end="")
+        sys.exit(int(os.environ.get("FAKE_PS_EXIT", "0")))
     sys.exit(0)
 if sub not in ("exec", "run"):
     sys.exit("fake docker-compose: unexpected subcommand " + sub)
@@ -73,6 +86,8 @@ while rest and rest[0].startswith("-"):
         if opt == "-e":
             passed_env.append(value)
 service = rest.pop(0)
+if service not in services:
+    sys.exit("No such service: " + service)
 command = ([entrypoint] if entrypoint else []) + rest
 env = dict(os.environ)
 if service != "postgres" and command[:1] == ["psql"]:
@@ -120,6 +135,11 @@ for a in "$@"; do
 done
 if [ $compress -eq 1 ]; then /usr/bin/tar "${args[@]}" | gzip -c; else exec /usr/bin/tar "$@"; fi
 """
+
+
+def _services(compose_file: str) -> list[str]:
+    """The service names a compose file in this repository really has."""
+    return list(yaml.safe_load((REPO_ROOT / compose_file).read_text())["services"])
 
 
 def _host_tar_is_gnu() -> bool:
@@ -209,6 +229,7 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_SERVICES": " ".join(_services("docker-compose.yml")),
             "FAKE_DOT_ENV_PASSWORD": PASSWORD,
             "FAKE_SERVER_PGPASSWORD": server_env.get("PGPASSWORD", ""),
             # The images run Linux tar; keep macOS tar from adding ._ members.
@@ -478,6 +499,91 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     assert PASSWORD not in result.stdout + result.stderr
 
 
+INFRASTRUCTURE = {"traefik", "postgres", "redis", "docker-socket-proxy"}
+
+
+@pytest.mark.parametrize(
+    ("services", "worker"),
+    [
+        pytest.param(_services("docker-compose.yml"), "worker-security-check", id="production"),
+        pytest.param(_services("docker-compose.dev.yml"), "celery-worker", id="development"),
+        pytest.param(
+            [*_services("docker-compose.dev.yml"), "worker-engine"],
+            "celery-worker",
+            id="development-with-engine",
+        ),
+        pytest.param(
+            [s for s in _services("docker-compose.yml") if s not in ("worker-engine", "frontend")],
+            "worker-security-check",
+            id="trimmed",
+        ),
+    ],
+)
+def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
+    installs: tuple[Install, Install], tmp_path: Path, services: list[str], worker: str
+) -> None:
+    """docker-compose stops nothing when one name is unknown to it, so a fixed
+    list left the application running through the replay."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "services")
+    result = target.run("restore.sh", "--confirm", str(backup), FAKE_SERVICES=" ".join(services))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+    calls = [c["argv"] for c in target.calls()]
+    # The last stop is the one docker-compose accepted.
+    stop = max(i for i, argv in enumerate(calls) if argv[0] == "stop")
+    [removal] = [i for i, argv in enumerate(calls) if argv[0] == "rm"]
+    [replay] = [i for i, argv in enumerate(calls) if "--single-transaction" in argv]
+    assert worker in calls[replay]
+    assert set(calls[stop][1:]) == set(services) - INFRASTRUCTURE
+    assert calls[removal] == ["rm", "-f", *calls[stop][1:]]
+    assert stop < removal < replay
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "message"),
+    [
+        pytest.param(
+            {"FAKE_STOP_ERROR": "Cannot connect to the Docker daemon"},
+            "Cannot connect to the Docker daemon",
+            id="stop-fails",
+        ),
+        pytest.param(
+            # docker-compose 1.29 reports a stop that Docker refused and exits 0.
+            {"FAKE_CONTAINERS_LEFT": "3f2a9c\n77b01d\n"},
+            "still there, so nothing was restored: 3f2a9c 77b01d. Remove them",
+            id="stop-exits-0-and-the-container-stays",
+        ),
+        pytest.param(
+            {"FAKE_PS_EXIT": "1"},
+            "could not say whether the application stopped",
+            id="ps-fails",
+        ),
+        pytest.param(
+            {"FAKE_SERVICES": "postgres redis backend"},
+            "neither worker-security-check nor celery-worker",
+            id="no-worker",
+        ),
+    ],
+)
+def test_nothing_is_replayed_unless_the_application_stopped(
+    installs: tuple[Install, Install], tmp_path: Path, extra_env: dict[str, str], message: str
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "not-stopped")
+    result = target.run("restore.sh", "--confirm", str(backup), **extra_env)
+    assert result.returncode != 0, "the restore went ahead"
+    assert message in result.stderr, result.stdout + result.stderr
+    assert "application stopped" not in result.stdout
+    calls = [c["argv"] for c in target.calls()]
+    assert not [a for a in calls if "--single-transaction" in a or a[0] == "up"], calls
+    if "FAKE_SERVICES" in extra_env:
+        assert not [a for a in calls if a[0] in ("stop", "rm")], calls
+
+
 def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
     installs: tuple[Install, Install], tmp_path: Path
 ) -> None:
@@ -508,6 +614,24 @@ def test_restore_refuses_to_start_without_the_owner_password(
     assert result.returncode != 0
     assert target.calls() == [], "the restore stopped or touched the stack first"
     assert "POSTGRES_PASSWORD is not set" in result.stderr, result.stdout + result.stderr
+
+
+def test_the_backup_leaves_out_a_running_scans_registry_files(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, _ = installs
+    _seed(source)
+    scan = source.workspace / "scan-1"
+    kept = ["source/app/.registry/x", "source/bomlens/tmp-1/x", "bomlens/out/x"]
+    for name in [*kept, ".registry/settings.xml", "bomlens/tmp-1-stage1/gradle.properties"]:
+        (scan / name).parent.mkdir(parents=True, exist_ok=True)
+        (scan / name).write_text("x")
+    backup = _backup(source, tmp_path / "backups" / "registry")
+
+    with tarfile.open(backup / "workspace.tar.gz") as tf:
+        names = {n.removeprefix("workspace/scan-1/") for n in tf.getnames()}
+    assert set(kept) <= names
+    assert [n for n in names if n.startswith((".registry", "bomlens/tmp-"))] == []
 
 
 def test_the_backup_leaves_out_git_and_is_readable_by_the_owner_only(

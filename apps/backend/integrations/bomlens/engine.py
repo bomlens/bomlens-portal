@@ -27,11 +27,12 @@ Nothing here reads a result: :mod:`integrations.bomlens.contract` and
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import uuid
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -41,6 +42,7 @@ from bomlens_runner import (
     BomLensError as PackageError,
 )
 from bomlens_runner import (
+    ContainerStillRunning,
     EngineContainer,
     Images,
     RunnerPolicy,
@@ -53,6 +55,17 @@ from bomlens_runner import (
 )
 from bomlens_runner import (
     EngineWroteNoResult as PackageWroteNoResult,
+)
+from bomlens_runner.backend import (
+    LABEL_COMPONENT,
+    LABEL_NETWORK,
+    LABEL_PART_OF,
+    LABEL_SCAN,
+    NETWORK_NONE,
+    PART_OF,
+    VOLUME_WORKSPACE,
+    ContainerSpec,
+    MountSpec,
 )
 from bomlens_runner.docker import DockerBackend, DockerOptions
 from bomlens_runner.kubernetes import KubeApi, KubernetesBackend, KubernetesOptions
@@ -81,7 +94,7 @@ from core.config import (
     scan_engine_backend,
     workspace_root,
 )
-from integrations.bomlens import contract, registry_env
+from integrations.bomlens import contract, registry_env, registry_files
 from integrations.bomlens.engine_util import (
     ERROR_TAIL_LINE_CHARS,
     ERROR_TAIL_LINES,
@@ -397,6 +410,17 @@ def build_policy(
     except PackageError as exc:
         raise BomLensEngineError(_message(exc)) from None
     return policy, options
+
+
+def _engine_gid(options: DockerOptions | KubernetesOptions) -> int:
+    """The group the engine's containers read the workspace with.
+
+    On Kubernetes the Pods' ``fsGroup``, which the cluster may set to another
+    group than the worker's. On Docker, the worker's own.
+    """
+    if isinstance(options, KubernetesOptions) and options.fs_group is not None:
+        return int(options.fs_group)
+    return os.getgid()
 
 
 # --------------------------------------------------------------------------
@@ -756,11 +780,16 @@ def run_source(
     image = policy.stage2_image
     record = RunRecord(image.ref, image.digest)
     result: Any = None
+    mounts: dict[str, Path] = {}
+    still_running = False
     try:
         backend = _recording_backend(options)
         try:
+            # Copied last, so nothing between here and the removal below can
+            # leave a copy behind but a killed worker (the reaper's case).
+            mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
             result = run_source_scan(
-                policy,
+                replace(policy, caller_mounts=mounts),
                 backend,
                 scan_id=scan_uuid.hex,
                 project=project,
@@ -773,12 +802,22 @@ def run_source(
                 cancel=_cancel_poll(is_cancelled),
             )
         except PackageError as exc:
+            still_running = isinstance(exc, ContainerStillRunning)
             raise _failure(exc, output) from None
         finally:
+            # The runner has returned and starts nothing more, the restore run
+            # after a killed stage 1 included. All its containers are gone,
+            # unless it says one would not stop: that one still has the copies
+            # mounted, so they are left to the reaper, which waits for it.
+            if not still_running:
+                registry_files.remove(scan_dir)
+            elif mounts:
+                log.warning("bomlens_registry_files_kept_for_container", scan_dir=scan_dir.name)
             record.metadata = {
                 **_run_metadata(backend.stages, result, image=False),
                 # Names only, never a value.
                 "registry_env": registry_env.passed_names(policy.stage1_env),
+                "registry_files": sorted(mounts),
             }
         _check_stage1(backend.stages)
         return EngineRun(
@@ -842,6 +881,70 @@ def run_image(
         )
     finally:
         _finish(on_finish, record)
+
+
+def take_ownership(scan_dir: Path, scan_id: str, backend: Any | None = None) -> bool:
+    """Give what a scan's containers left in its engine folder to the worker.
+
+    The runner does this at the end of a source scan. A killed worker never got
+    there, and cannot remove what stage 1 wrote as root. Same container as the
+    runner's: the engine image, no network, a read-only root, the one folder.
+    It also gives the owner every right on the folders, as a build can take the
+    owner's own away. ``chmod -R`` does not follow a link it finds.
+
+    It carries the scan's label, so a second reclaim leaves the scan alone
+    while it runs, and the reaper keeps it until its deadline. Its name is its
+    own: a start that fails removes the container of the same name. Only for a
+    scan none of whose other containers is left.
+
+    ``False`` when there is nothing to do it on: Kubernetes, where a Pod's
+    ``/tmp`` is not in the workspace and ``fsGroup`` decides, and a worker that
+    is root itself.
+    """
+    policy, options = build_policy(deep_license=False, include_non_shipped=False)
+    client = backend or _make_backend(options)
+    if not getattr(client, "reset_ownership", False) or not policy.uid:
+        return False
+    folder = scan_dir / "bomlens"
+    if scan_dir.is_symlink() or folder.is_symlink() or not folder.is_dir():
+        return False
+    try:
+        subpath = folder.relative_to(policy.workspace.local_root).as_posix()
+    except ValueError:
+        raise BomLensEngineError("the scan's folder is not in the engine's workspace") from None
+    component = "engine-chown"
+    spec = ContainerSpec(
+        name=f"bomlens-{scan_id}-reclaim-{secrets.token_hex(4)}",
+        component=component,
+        image=policy.images.engine.run_ref,
+        user="0:0",
+        entrypoint=("sh",),
+        args=(
+            "-c",
+            f"chown -R -h {policy.uid}:{policy.gid} /w/engine && chmod -R u+rwX /w/engine",
+        ),
+        workdir=None,
+        env={},
+        mounts=(MountSpec("/w/engine", VOLUME_WORKSPACE, subpath, False),),
+        network=NETWORK_NONE,
+        read_only_root=True,
+        capabilities=tuple(policy.root_capabilities),
+        limits=policy.limits,
+        timeout=policy.timeouts.chown,
+        labels={
+            **policy.labels,
+            LABEL_PART_OF: PART_OF,
+            LABEL_COMPONENT: component,
+            LABEL_SCAN: scan_id,
+            LABEL_NETWORK: NETWORK_NONE,
+        },
+        pull_timeout=policy.timeouts.pull,
+    )
+    try:
+        outcome = client.run(spec, lambda _line: None, lambda: False)
+    except PackageError as exc:
+        raise BomLensEngineError(_message(exc)) from None
+    return bool(outcome.exit_code == 0)
 
 
 def _finish(on_finish: Callable[[RunRecord], None] | None, record: RunRecord) -> None:

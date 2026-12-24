@@ -142,6 +142,7 @@ spec:
               mountPath: {{ .Values.env.trivy.dbCacheDir }}
               readOnly: true
             {{- include "trustedoss.extraVolumeMounts" . | nindent 12 }}
+            {{- include "trustedoss.workerEngine.extraVolumeMounts" . | nindent 12 }}
           # `celery inspect ping` needs remote control, which is off: check
           # that the worker process is alive instead.
           livenessProbe:
@@ -170,6 +171,7 @@ spec:
             claimName: {{ include "trustedoss.trivyClaim" . }}
             readOnly: true
         {{- include "trustedoss.extraVolumes" . | nindent 8 }}
+        {{- include "trustedoss.workerEngine.extraVolumes" . | nindent 8 }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

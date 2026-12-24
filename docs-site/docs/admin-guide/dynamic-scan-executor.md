@@ -374,7 +374,7 @@ Stage 1 resolves the scanned project's dependencies, from the public registries 
 | `GOPRIVATE`, `GONOSUMDB`, `GONOPROXY` | Go module path patterns | Private Go modules, next to `GOPROXY` and `GOSUMDB` |
 | `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` | address | Where cdxgen looks up licences when `CDXGEN_FETCH_LICENSE` is on. cdxgen appends the package name to the address, so end it as cdxgen's default does (`https://registry.npmjs.org/`). |
 
-**Do not put a secret in an address**, a token in its path included. Stage 1 runs the scanned project's build, so its code can read every value here, and the address stays readable in the engine container's settings or the Kubernetes Job. In the scan log and in error messages BomLens Portal hides an address where it is printed as you wrote it, and its path on its own from 8 characters up, but a tool may print it in another form, and nothing hides it from that code. The host and port can stay in the log, where they help you see which registry a build could not reach. Registries that need a login are not supported on the engine yet.
+**Do not put a secret in an address**, a token in its path included. Stage 1 runs the scanned project's build, so its code can read every value here, and the address stays readable in the engine container's settings or the Kubernetes Job. In the scan log and in error messages BomLens Portal hides an address where it is printed as you wrote it, and its path on its own from 8 characters up, but a tool may print it in another form, and nothing hides it from that code. The host and port can stay in the log, where they help you see which registry a build could not reach. For a Maven or Gradle repository that needs a login, use a [settings file](#engine-registry-files).
 
 **The address can also end up in stored scan results.** A company mirror usually rewrites the download addresses in package data to its own, and the engine records them. The mirror's address, path included, is then in the SBOM BomLens Portal stores for the scan, in the [signature bundle](../ci-integration/sbom-signature-verification.md) (`sbom/signature-bundle`), and in `raw_data` of the component detail API. BomLens Portal does not remove it, because the signature covers the SBOM as the engine wrote it. The four SBOM downloads (CycloneDX JSON and XML, SPDX JSON and Tag-Value) leave these fields out but keep each package's PURL as the engine wrote it. For a Cargo crate from a registry other than crates.io, the PURL carries the index address (`?repository_url=`), so every export that lists PURLs contains it too: the SBOM downloads, the VEX files and the Excel report. Such a crate also counts as a different component from the crates.io one, so after you change the registry's address, approvals and triage start again for it. In test scans, the PURLs of npm and Go packages did not carry the address; other ecosystems have not been checked. Before you give a signature bundle or one of these exports to someone outside, remember that it can show internal host names.
 
@@ -438,6 +438,75 @@ These stay behind even when `worker-engine` has them. Except for `GITHUB_API_URL
 | `GITHUB_API_URL` | BomLens Portal's own setting for the GitHub App and pull request comments has the same name and always has a value under compose. The engine keeps using `https://api.github.com`. |
 | `CARGO_REGISTRIES_…` with any other ending or a lower-case name | Cargo tokens are credentials, and the engine takes the two forms above only. |
 
+### Maven and Gradle repositories that need a login {#engine-registry-files}
+
+A Maven or Gradle repository takes its login from a settings file. Put the file, under exactly one of these names, in a folder that only `worker-engine` mounts:
+
+| File | Used for |
+|---|---|
+| `settings.xml` | Maven: servers, mirrors, proxies |
+| `settings-security.xml` | The master password for encrypted passwords in `settings.xml` |
+| `gradle.properties` | Gradle: `<repository name>Username` and `<repository name>Password` |
+
+**A file that is there is used.** Every source scan on the engine gets it, and there is no other switch. Container scans get none of it. When the worker starts with a file in place it logs one warning, `bomlens_registry_files_in_use`, with the files' roles, and the scan's metadata lists the roles under `registry_files` in `scan_engine_run`. Neither holds any content.
+
+#### Who can read the login {#engine-registry-files-threat}
+
+Stage 1 runs the scanned project's own build, and that build can read these files. In practice you give the login to **every project the engine scans, whichever team it belongs to**, and with it to:
+
+- everyone who can push code to one of them or upload a source archive for it
+- everyone who can open a pull request or merge request from a fork, **without any right to push**: the [webhook](../ci-integration/webhooks.md#events-that-trigger-a-scan) starts a scan of it like of any other
+- whoever publishes the packages and build plugins these projects use: every source scan gets the files, whatever its language, and resolving dependencies can run a package's own code
+
+A build script can send the login anywhere the engine's network reaches. The in-process pipeline is no different in this.
+
+BomLens Portal does not write the login to its own logs, scan metadata, Job specs or backups. A build can: if it prints the login or writes it into the source tree, the login can end up in the scan log, in the kept source, and in the backups made from them. If that happens, change the password. Deleting the scan does not reach the backups you already have.
+
+So before you add a file:
+
+- Use an account made for scans, with read access to one proxy or group repository and to nothing else. Never a person's account or one that can publish.
+- Use a token you can rotate, and rotate it when a project or a person you no longer trust could have read it. The next scan reads the new file; no restart is needed.
+- Put no login in an address. Addresses are still refused in the [variables above](#engine-registries), and one in these files can end up in logs and SBOMs.
+- If a repository takes pull requests or merge requests from forks, turn those events off in its webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), and start a scan of such a request by hand only after you have read the change. That does not stop a CI job that starts the scan itself, such as a Jenkins multibranch job that builds pull requests from forks: keep such a job from building them, or from scanning in those builds. There is no setting that scans it without the login.
+- If not every team may see the repository's content, do not add a file. There is no setting per project or team.
+
+While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. On Docker, what a killed container left belongs to root, so the reaper first runs a short container from the engine image, without a network, that hands those files to the worker. If that does not help, it tries again after ten minutes and then waits twice as long each time, up to a day. As long as something is left, every run of the reaper logs `bomlens_registry_files_left_behind`. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
+
+#### What the files do and do not limit {#engine-registry-files-limits}
+
+- **`settings.xml`**: Maven sends a login to whatever address a project gives a repository with the same `<id>`. A `<mirror>` with `<mirrorOf>*</mirrorOf>` sends all requests to your repository instead, so a login does not go to another host by accident. It does not stop a build that reads the file. See [the example](./private-registries.md#settingsxml-maven).
+- **`gradle.properties`**: Gradle has nothing like a mirror. If a project declares a repository named `corp` with `credentials(PasswordCredentials)`, Gradle sends `corpUsername` and `corpPassword` to the address that project wrote down. Choose a name other projects do not use by chance.
+- **Gradle wrapper**: do not set `systemProp.gradle.wrapperUser` and `systemProp.gradle.wrapperPassword`. The wrapper sends them to whatever host the project's `distributionUrl` names.
+- **`settings-security.xml`**: it lies next to `settings.xml`, so whoever can read one can decrypt the other. It lets you reuse files you already have and protects nothing here.
+- Gradle init scripts, a prepared local Maven repository, and logins for npm, pip and other tools are not taken.
+
+A file that cannot be used fails every source scan before a container starts, with an error that names the file and the reason: a link that leads out of the folder or nowhere, anything but a regular file, a file over 1 MiB, or one the worker cannot read.
+
+#### Set it up {#engine-registry-files-setup}
+
+With compose, put the files in `./secrets/engine-registry`, or in the folder `ENGINE_REGISTRY_CONFIG_HOST_PATH` names. The worker runs as user 1000 and has to be able to read them. The folder of the in-process pipeline (`./secrets/registry`) is never used by the engine, so an upgrade does not start handing out files you already have there.
+
+If you are changing over from the in-process engine, let its running source scans finish before you add a file. They run the scanned project's build on the same workspace and as the same user, so such a build could read the copies made for a scan on the engine.
+
+With Helm, create a Secret and mount it on the engine worker alone:
+
+```yaml
+worker:
+  engine:
+    extraVolumes:
+      - name: engine-registry
+        secret:
+          secretName: engine-registry      # keys: settings.xml, gradle.properties
+    extraVolumeMounts:
+      - name: engine-registry
+        mountPath: /etc/bomlens-portal/engine-registry
+        readOnly: true
+```
+
+Open the way to the repository with `networkPolicy.engineJobs.extraEgress`, as for a mirror above. If you set `worker.engine.jobs.fsGroup`, it has to be a group the engine worker is in; otherwise source scans fail with an error that names the setting. The workspace volume must not map root to another user (NFS `root_squash`). In a test on such an export the engine's source scan failed even without these files, and a Pod could not read a copy.
+
+To check a login, scan a project that needs the repository and look for a dependency of the internal package in the SBOM, not for the package itself: a build that failed to log in still lists what the project's own files name.
+
 ### Licences of the engine images {#engine-image-licences}
 
 The engine images are not part of BomLens Portal's images, Helm chart or offline bundle. The engine worker pulls them when a scan needs them and runs each as a separate container. Each image carries its own licence terms, which are summarised in section 4 of `THIRD_PARTY_NOTICES.md`.
@@ -472,6 +541,13 @@ SCAN_CONTAINER_ENGINE=inprocess
 
 docker-compose up -d    # the API, beat and workers read both settings again
 
+# Only if you use the settings files for Maven and Gradle repositories: the
+# reaper is no longer scheduled now. Ten minutes after the last engine scan has
+# ended, look for copies a killed worker left; as long as one is listed, run the
+# second command and look again
+docker-compose exec worker-engine find /workspace -maxdepth 2 -name .registry
+docker-compose exec worker-engine celery -A tasks.celery_app call trustedoss.bomlens_engine_reaper
+
 # Once the engine worker is idle: remove engine containers still left (a scan
 # in flight when the worker stops leaves its container behind). <instance> is
 # BOMLENS_PORTAL_INSTANCE_ID, "default" unless you set it. Run it a second time
@@ -483,6 +559,8 @@ docker-compose stop worker-engine docker-socket-proxy
 docker-compose rm -f worker-engine docker-socket-proxy
 ```
 
+If an attempt to remove the copies has failed, the reaper waits before the next one, ten minutes at first and up to a day later on. Until then, running the command again does nothing.
+
 Scans already queued for the engine stay queued until the engine worker runs again; cancel them, or start the two services once more to let them finish.
 
 ### Check that it ran {#engine-verify}
@@ -491,12 +569,12 @@ Scans already queued for the engine stay queued until the engine worker runs aga
 - The `worker-engine` log shows `bomlens_engine_start`, then a `bomlens_container_start` and a `bomlens_container_exit` for each container, the exit with its exit code.
 
 <!-- docs-uat: id=dynamic-scan-executor-engine-verify-metadata kind=manual tier=manual -->
-- The scan's metadata carries `scan_engine` (the BomLens version, image digest and each step's status) and `scan_engine_run` (the plan status, stage 1's exit code, whether it was killed, whether the source was restored and which registry settings it was given). For a container scan, `scan_engine.input_kind` is `image` and `scan_engine_run` holds `mode` `image`, the reference the engine received and its exit code.
+- The scan's metadata carries `scan_engine` (the BomLens version, image digest and each step's status) and `scan_engine_run` (the plan status, stage 1's exit code, whether it was killed, whether the source was restored, and which registry settings and settings files it was given). For a container scan, `scan_engine.input_kind` is `image` and `scan_engine_run` holds `mode` `image`, the reference the engine received and its exit code.
 
 ### Not in this preview {#engine-not-yet}
 
 - Reusing the SBOM of an earlier scan with an unchanged dependency set: a BomLens scan always runs the engine.
-- Package registries that need a login for stage 1 (the `/etc/bomlens-portal/registry` files the in-process pipeline reads), and the SCANOSS step.
+- Logins for npm, pip, Go, Cargo and other package registries in stage 1 ([Maven and Gradle](#engine-registry-files) are supported), and the SCANOSS step.
 - Private container registries for image scans: an image whose registry has a stored credential is refused (see [Container image scans on the engine](#engine-container-scans)).
 - A proxy that inspects container-create requests, and running the engine's containers under a separate runtime.
 

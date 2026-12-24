@@ -18,6 +18,7 @@ real.
 from __future__ import annotations
 
 import importlib
+import os
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -69,6 +70,35 @@ def test_remove_scan_workspace_keeps_scan_log_and_removes_everything_else(
     assert (outside / "keep.txt").exists()
     # The cached handle was closed, so a later write re-opens the file.
     assert str(scan_id) not in progress._log_files
+
+
+def test_the_mark_and_the_engine_folder_stay_when_registry_copies_were_left(
+    progress: Any, tmp_path: Path
+) -> None:
+    """The engine could not remove them; the reaper finds the scan by the mark."""
+    workspace = tmp_path / str(uuid.uuid4())
+    for name in (".registry", "bomlens", "source"):
+        (workspace / name).mkdir(parents=True)
+    progress.remove_scan_workspace(workspace.name, workspace)
+    assert sorted(p.name for p in workspace.iterdir()) == [".registry", "bomlens"]
+
+    (workspace / ".registry").rmdir()
+    progress.remove_scan_workspace(workspace.name, workspace)
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_folders_their_owner_cannot_write_to_go_at_the_scans_end(
+    progress: Any, tmp_path: Path
+) -> None:
+    """Go leaves its module cache read-only, also when no registry file is used."""
+    workspace = tmp_path / str(uuid.uuid4())
+    module = workspace / "bomlens" / "tmp-1-stage1" / "mod"
+    module.mkdir(parents=True)
+    (module / "go.mod").write_text("x")
+    module.chmod(0o555)
+    progress.remove_scan_workspace(workspace.name, workspace)
+    assert not workspace.exists()
 
 
 def test_remove_scan_workspace_removes_a_workspace_without_a_log(

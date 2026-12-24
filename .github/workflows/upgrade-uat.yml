@@ -540,6 +540,11 @@ jobs:
           # script copies .env.example to .env, so the line is the example's.
           grep -E '^IMAGE_REGISTRY=' "${RUNNER_TEMP}/previous.env.example" | tail -1 >> .env
           grep -E '^IMAGE_REGISTRY=' .env || { echo "::error::the previous .env.example sets no IMAGE_REGISTRY"; exit 1; }
+          # Files the previous release's worker used for the in-process
+          # pipeline. The engine must not start using them by the upgrade.
+          for name in settings.xml gradle.properties; do
+            echo "left-from-before" > "secrets/registry/${name}"
+          done
           scripts/ci/assert-engine-upgrade.sh before
 
       # The first run meets the .env above. When it holds the pre-move default,
@@ -809,6 +814,10 @@ jobs:
       - name: Dump compose logs on failure
         if: failure()
         run: |
+          # Traefik has failed to bind :443 on a fresh runner: name the owner.
+          sudo ss -Htanp '( sport = :80 or sport = :443 )' || true
+          docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}' || true
+          docker version --format '{{.Server.Version}}' || true
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml ps || true
           docker-compose -f docker-compose.yml -f docker-compose.smoke.yml logs --tail=300 || true
           cat "${RUNNER_TEMP}/fake-gitlab.log" "${RUNNER_TEMP}/gitlab-notes.json" || true

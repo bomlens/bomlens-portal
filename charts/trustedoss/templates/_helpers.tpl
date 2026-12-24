@@ -223,6 +223,24 @@ comment for the worked example.
 {{- end }}
 {{- end -}}
 
+{{/*
+Extra volumes / mounts for worker-engine ONLY: the Maven and Gradle settings
+files the engine's stage 1 uses. The worker hands them to every source scan,
+so no other workload gets the mount. See values.yaml's
+worker.engine.extraVolumes comment.
+*/}}
+{{- define "trustedoss.workerEngine.extraVolumes" -}}
+{{- with .Values.worker.engine.extraVolumes }}
+{{- toYaml . }}
+{{- end }}
+{{- end -}}
+
+{{- define "trustedoss.workerEngine.extraVolumeMounts" -}}
+{{- with .Values.worker.engine.extraVolumeMounts }}
+{{- toYaml . }}
+{{- end }}
+{{- end -}}
+
 {{- define "trustedoss.runtimeSecretEnv" -}}
 {{- $secretName := include "trustedoss.secretName" . -}}
 - name: DATABASE_URL_APP

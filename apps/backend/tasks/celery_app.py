@@ -168,6 +168,9 @@ _TASK_INCLUDES = [
     # so the signal handlers register; without this line the worker, which is
     # where the scanners reach the network, says nothing.
     "tasks.tls_trust_boot",
+    # Worker boot hook, NOT a task: the engine worker says that it has
+    # registry settings files, which every scanned project can read.
+    "tasks.engine_registry_boot",
     # ER61: worker boot hook, NOT a task. Stops a worker that registered none
     # of our tasks, which can otherwise consume and discard the work it cannot
     # run. Listed here for the same reason as the hooks above, and this one

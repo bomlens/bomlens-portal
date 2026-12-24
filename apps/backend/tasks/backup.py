@@ -80,6 +80,7 @@ import structlog
 
 from core.config import backup_subprocess_timeout_seconds, database_url
 from core.db import sync_session_scope
+from integrations.bomlens import registry_files
 from models import AuditLog
 from services.backup_service import (
     _REQUIRED_ARTIFACTS,
@@ -722,6 +723,19 @@ _MAX_MEMBER_BYTES = 5 * 1024**3
 _MAX_TOTAL_BYTES = 50 * 1024**3
 
 
+def _holds_registry_files(member: str) -> bool:
+    """Whether a workspace member is one a running scan keeps credentials in.
+
+    ``<workspace>/<scan>/.registry`` holds the copies of the operator's Maven
+    and Gradle settings, and ``bomlens/tmp-*`` is the engine containers'
+    ``/tmp``, where Gradle's is copied again. Neither is of use once restored.
+    """
+    parts = member.split("/")
+    return parts[2:3] == [registry_files.COPY_DIR_NAME] or (
+        parts[2:3] == ["bomlens"] and len(parts) > 3 and parts[3].startswith("tmp-")
+    )
+
+
 def _create_workspace_archive(
     target_tar_gz: Path, *, clock: Callable[[], float] = time.monotonic
 ) -> bool:
@@ -757,16 +771,16 @@ def _create_workspace_archive(
     timeout = backup_subprocess_timeout_seconds()
     deadline = clock() + timeout
 
-    def _stop_when_out_of_time(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    def _member(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if clock() > deadline:
             raise BackupTaskError(f"workspace tar timed out after {timeout}s")
-        return info
+        return None if _holds_registry_files(info.name) else info
 
     # Use a deterministic arcname (= the workspace dir's basename) so the
     # restore mirrors the legacy script's ``tar -C parent -xzf …`` layout.
     arcname = workspace.name
     with tarfile.open(target_tar_gz, "w:gz") as tf:
-        tf.add(str(workspace), arcname=arcname, filter=_stop_when_out_of_time)
+        tf.add(str(workspace), arcname=arcname, filter=_member)
     return True
 
 
