@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import socket
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ TOKENS = {
     "explore@demo.trustedoss.dev": "tok-explore-0123456789",
     "dev@demo.trustedoss.dev": "tok-dev-0123456789",
 }
+FIXTURE_HOST_NAME = "fixture-host-name"
 USERS = {"tok-explore-0123456789": "u-explore", "tok-dev-0123456789": "u-dev"}
 
 SOURCES = {
@@ -147,6 +149,10 @@ def server(monkeypatch: pytest.MonkeyPatch) -> FakeServer:
     monkeypatch.setattr(cli, "SAMPLES", {})
     monkeypatch.setattr(capture, "CAPTURED_PROJECT_SLUGS", frozenset({"web"}))
     monkeypatch.setattr(capture, "SEED_GROUP_SLUGS", frozenset({"team"}))
+    # The run searches the bundle for the machine's host name, and a name
+    # shorter than MIN_KNOWN_VALUE_LENGTH is refused; pin one so the tests do
+    # not depend on the computer they run on.
+    monkeypatch.setattr(socket, "gethostname", lambda: FIXTURE_HOST_NAME)
     monkeypatch.setenv("FAKE_SECRET", "fake-signing-secret-abcdef")
     monkeypatch.setenv("FAKE_DB_URL", "postgresql://u:fake-db-password-xyz@db:5432/x")
     return FakeServer()
@@ -407,6 +413,20 @@ def test_a_planted_value_the_check_misses_stops_the_run(
 ) -> None:
     monkeypatch.setattr(leak_check, "self_test", lambda sample, known: ["JWT in JSON"])
     with pytest.raises(CaptureError, match="did not catch a planted JWT in JSON"):
+        _run(server, tmp_path / "bundle")
+
+
+def test_the_fixture_host_name_is_long_enough_to_be_searched_for() -> None:
+    assert len(FIXTURE_HOST_NAME) >= leak_check.MIN_KNOWN_VALUE_LENGTH
+
+
+def test_a_host_name_too_short_to_search_for_stops_the_run(
+    server: FakeServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Why the fixture pins the name: a short real one (a four-letter computer
+    # name) must be refused, not skipped.
+    monkeypatch.setattr(socket, "gethostname", lambda: "User")
+    with pytest.raises(ValueError, match="host name"):
         _run(server, tmp_path / "bundle")
 
 
