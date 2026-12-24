@@ -22,6 +22,7 @@ compares two results of one run with each other.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -49,53 +50,77 @@ def _container(service: str) -> str | None:
     return out[0] if len(out) == 1 else None
 
 
-def artifact_path(scan_id: str) -> str:
-    """``storage_path`` of the scan's ``sbom_cyclonedx`` artifact row."""
+KEEP_DIR = "/tmp/golden-keep"
+# Copies every kept SBOM it sees to KEEP_DIR, every 0.2 s for up to 40 minutes.
+# The scan task removes its workspace when it ends, and a container scan's
+# kept SBOM is gone by the time the API reports the scan, so the file has to be
+# taken while the task is still running.
+_SNIFFER = (
+    f"mkdir -p {KEEP_DIR}; i=0; while [ $i -lt 12000 ]; do "
+    "for f in /tmp/trustedoss/*/bomlens-verified/*_bom.json; do "
+    f'[ -f "$f" ] && cp "$f" {KEEP_DIR}/$(basename "$f") 2>/dev/null; done; '
+    "sleep 0.2; i=$((i+1)); done"
+)
+
+
+def start_sniffers() -> list[str]:
+    """Start the copy loop in every worker container; returns the services reached."""
+    started = []
+    for service in CANDIDATE_SERVICES:
+        cid = _container(service)
+        if cid:
+            subprocess.run(["docker", "exec", "-d", cid, "sh", "-c", _SNIFFER], check=True)
+            started.append(service)
+    return started
+
+
+def artifact_row(scan_id: str) -> tuple[str, str]:
+    """``storage_path`` and ``sha256`` of the scan's ``sbom_cyclonedx`` artifact row."""
     pg = _container("postgres")
     if not pg:
         raise RuntimeError("no single running postgres container")
     query = (
-        "select storage_path from scan_artifacts "
+        "select storage_path || '|' || coalesce(sha256, '') from scan_artifacts "
         f"where scan_id = '{uuid.UUID(scan_id)}' and kind = 'sbom_cyclonedx'"
     )
     out = subprocess.run(
         [
-            "docker",
-            "exec",
-            pg,
-            "psql",
-            "-U",
-            os.getenv("POSTGRES_USER", "trustedoss"),
-            "-d",
-            os.getenv("POSTGRES_DB", "trustedoss"),
-            "-tAc",
-            query,
+            "docker", "exec", pg, "psql",
+            "-U", os.getenv("POSTGRES_USER", "trustedoss"),
+            "-d", os.getenv("POSTGRES_DB", "trustedoss"),
+            "-tAc", query,
         ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
     rows = [r for r in out.stdout.split("\n") if r.strip()]
     if out.returncode != 0 or len(rows) != 1:
         raise RuntimeError(
             "no single sbom_cyclonedx artifact row: "
             f"rc={out.returncode} {out.stderr[:200]!r} {rows}"
         )
-    return rows[0].strip()
+    path, _, digest = rows[0].strip().partition("|")
+    return path, digest
 
 
-def read_original(path: str) -> bytes:
+def read_original(path: str, digest: str) -> bytes:
+    """The kept SBOM the copy loop took, checked against the artifact row's sha256."""
+    name = Path(path).name
     problems = []
     for service in CANDIDATE_SERVICES:
         cid = _container(service)
         if not cid:
             problems.append(f"{service}: no container")
             continue
-        out = subprocess.run(["docker", "exec", cid, "cat", path], capture_output=True, check=False)
-        if out.returncode == 0 and out.stdout:
+        out = subprocess.run(
+            ["docker", "exec", cid, "cat", f"{KEEP_DIR}/{name}"], capture_output=True, check=False
+        )
+        if out.returncode != 0 or not out.stdout:
+            problems.append(f"{service}: no copy ({out.returncode})")
+        elif digest and hashlib.sha256(out.stdout).hexdigest() != digest:
+            problems.append(f"{service}: copy does not match sha256 {digest[:12]}")
+        else:
             return out.stdout
-        problems.append(f"{service}: rc={out.returncode} {out.stderr[:120]!r}")
-    raise RuntimeError(f"cannot read {path}: {'; '.join(problems)}")
+    raise RuntimeError(f"cannot read the kept SBOM {name}: {'; '.join(problems)}")
 
 
 def _components(api: str, token: str, pid: str) -> list[dict]:
@@ -216,6 +241,7 @@ def main() -> int:
     token = rg.login(args.api)
     team = rg._team(args.api, token)
     name = "upload-compare"
+    print(f"copy loop started in: {start_sniffers()}")
     pid = rg._create_project(args.api, token, team, name)
     sid, status, scan, _ = rg._run_scan(
         args.api, token, pid, {"kind": "container", "metadata": {"image_ref": args.image}}
@@ -224,8 +250,8 @@ def main() -> int:
         print(f"FAIL engine scan {status}: {scan.get('error_message')}")
         return 1
     engine = _components(args.api, token, pid)
-    path = artifact_path(sid)
-    data = read_original(path)
+    path, digest = artifact_row(sid)
+    data = read_original(path, digest)
     (out / "engine-original-bom.json").write_bytes(data)
     original = json.loads(data)
 
