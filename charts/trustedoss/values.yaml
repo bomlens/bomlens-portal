@@ -160,8 +160,8 @@ env:
   postureSnapshotRetentionDays: 1095
 
   # BOMLENS_FORMAT_COMPAT_ENABLED: read the SBOM shape of BomLens 1.15.13+ in
-  # uploaded SBOMs and imported VEX documents. Off by default.
-  bomlensFormatCompat: false
+  # uploaded SBOMs and imported VEX documents. On by default.
+  bomlensFormatCompat: true
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
   # input changes and backfilled daily. Off by default; off means nothing

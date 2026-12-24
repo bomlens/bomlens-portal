@@ -346,7 +346,7 @@ def test_helm_passes_it_with_the_default() -> None:
 
 def test_env_example_offers_it_off() -> None:
     lines = (REPO / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert "PRIORITY_STORAGE_ENABLED=false" in lines
+    assert "# PRIORITY_STORAGE_ENABLED=false" in lines
 
 
 def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:

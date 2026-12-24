@@ -10,6 +10,7 @@ keep the pieces in place on every pull request.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -76,6 +77,7 @@ def test_restore_removes_the_stopped_application_containers() -> None:
     code = _code("restore.sh")
     # dc is the script's docker-compose with the install's own compose files.
     assert 'dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }' in code
-    removal = code.index("\ndc rm -f backend")
-    assert removal < code.index("\ndc up -d")
-    assert "postgres" not in code[removal : code.index("\n", removal)]
+    assert code.index('\ndc rm -f "${APP_SERVICES[@]}"') < code.index("\ndc up -d")
+    lists = re.findall(r"APP_SERVICES=\(([^)]*)\)", code)
+    assert lists, "no list of application services found"
+    assert all("postgres" not in names.split() for names in lists)

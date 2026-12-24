@@ -947,7 +947,7 @@ async def test_import_new_stdlib_purl_applies_to_the_stored_finding(
 async def test_import_new_stdlib_purl_is_not_matched_with_the_setting_off(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("BOMLENS_FORMAT_COMPAT_ENABLED", raising=False)
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "false")
     _, user, project, scan = await _seed_project(client)
     cve = f"CVE-2099-{unique_suffix()}"
     await _seed_purl_finding(client, scan_id=scan.id, cve_id=cve, purl=_STORED_STDLIB)

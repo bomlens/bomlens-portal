@@ -214,6 +214,17 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## BomLens 업로드 형식 호환은 기본으로 켜집니다 {#format-compat-default}
+
+`BOMLENS_FORMAT_COMPAT_ENABLED`의 기본값이 켜짐이므로, 업로드한 BomLens SBOM과 가져온
+VEX 문서를 엔진이 직접 수행한 스캔과 같은 방식으로 읽습니다
+([BomLens 1.15.13 이상이 작성한 SBOM](../ci-integration/sbom-upload.md#bomlens-format)).
+기본값은 이 설정이 어디에도 적혀 있지 않을 때만 적용됩니다. 다음 두 값이 있으면 꺼진 채로
+남습니다. 하나는 `.env`에 직접 적은 `BOMLENS_FORMAT_COMPAT_ENABLED=false`이고, 다른 하나는
+0.31.0 차트로 설치한 Helm 릴리스를 `--reuse-values`로 올릴 때 유지되는
+`env.bomlensFormatCompat: false`입니다. 그 줄을 지우거나 `true`로 바꾸면 켜집니다.
+`.env.example`의 줄은 주석이므로 `upgrade.sh`가 `.env`에 아무것도 더하지 않습니다.
+
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
 마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스

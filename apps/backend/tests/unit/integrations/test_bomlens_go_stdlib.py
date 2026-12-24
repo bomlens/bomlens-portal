@@ -144,9 +144,9 @@ def test_only_the_standard_librarys_new_purl_has_a_stored_alias(
 
 @pytest.mark.parametrize(
     ("value", "enabled"),
-    [(None, False), ("false", False), ("yess", False), ("TRUE", True), ("1", True)],
+    [(None, True), ("false", False), ("OFF", False), ("0", False), ("yess", True), ("TRUE", True)],
 )
-def test_the_format_setting_is_off_unless_clearly_on(
+def test_the_format_setting_is_on_unless_clearly_off(
     monkeypatch: pytest.MonkeyPatch, value: str | None, enabled: bool
 ) -> None:
     from core.config import bomlens_format_compat_enabled

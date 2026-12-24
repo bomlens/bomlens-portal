@@ -654,8 +654,8 @@ x-backend-env: &backend-env
   # evidence against retention and may be reposted.
   GATE_VERDICT_REPOST_WINDOW_DAYS: ${GATE_VERDICT_REPOST_WINDOW_DAYS:-30}
   # BomLens 1.15.13+ SBOM shape in uploaded SBOMs and imported VEX (backend
-  # and workers). Off by default.
-  BOMLENS_FORMAT_COMPAT_ENABLED: ${BOMLENS_FORMAT_COMPAT_ENABLED:-false}
+  # and workers). On unless .env or the environment says false.
+  BOMLENS_FORMAT_COMPAT_ENABLED: ${BOMLENS_FORMAT_COMPAT_ENABLED:-true}
   # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   # Per-axis risk model (stage 3, unit 3-08). Off by default; off means the
