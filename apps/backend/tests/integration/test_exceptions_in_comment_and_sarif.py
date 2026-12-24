@@ -355,6 +355,54 @@ async def test_one_critical_left_fails_all_three(
     assert (said.criticals, said.released) == (1, (1, 1))
 
 
+async def test_on_an_older_scan_only_the_finding_exception_names_a_finding(
+    world, db_factory, client, bodies, monkeypatch
+) -> None:
+    """Two criticals on an older scan, one with a finding exception and one
+    with a path exception, which releases only on the current scan. The
+    gate subtracts one, so the lists leave out that one and not both."""
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory)
+    rows = world.rows(s.older)
+    by_path = keys_of(rows, AXIOS)[0]
+    world.set_vulnerability(by_path[0], severity="critical")
+    row = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
+    target = world.link(rows)[by_path]
+    world.set_finding(target, sla_started_at=datetime.now(tz=UTC))
+    record_exception(world, target, row)
+    older = await ask(client, s, bodies, s.older)
+    assert older.verdicts == ("fail",) * 4
+    assert older.lists(by_path[0]) and not older.lists(world.cve(CRITICAL))
+    assert (older.criticals, older.released) == (1, (1, 1))
+    current = await ask(client, s, bodies)
+    assert current.verdicts == ("pass",) * 4
+    assert not current.lists(by_path[0]) and current.released == (2, 2)
+
+
+async def test_when_the_gate_refuses_to_subtract_nothing_is_left_out(
+    world, db_factory, client, bodies, monkeypatch
+) -> None:
+    """``reflect_exceptions`` keeps the result when its count of open
+    criticals is not the gate's. The lists then keep the finding too."""
+    import dataclasses
+
+    from api.v1 import policy_gate as route
+    from services.policy_gate import evaluate_gate
+
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory)
+
+    async def one_more(*args: Any, **kwargs: Any) -> Any:
+        result = await evaluate_gate(*args, **kwargs)
+        return dataclasses.replace(result, critical_cve_count=result.critical_cve_count + 1)
+
+    monkeypatch.setattr(route, "evaluate_gate", one_more)
+    said = await ask(client, s, bodies)
+    assert said.verdicts == ("fail",) * 4
+    assert said.lists(world.cve(CRITICAL))
+    assert said.released == (0, 0)
+
+
 # ---------------------------------------------------------------------------
 # On: what no exception releases
 # ---------------------------------------------------------------------------
