@@ -108,6 +108,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   scan. Scans signed before the upgrade need a new scan.
 - The attestation file is now the signed envelope, which
   `cosign verify-blob-attestation` accepts. It held the unsigned statement.
+- The license policy list on **Policies** keeps its height below the **Gate
+  policy by check** table: the page now scrolls as one area.
+- Fixed table headers no longer paint over an open dialog. They could cover its
+  buttons, for example **Save** when editing a service.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

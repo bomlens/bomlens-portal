@@ -24,6 +24,8 @@ describe("TableFrame", () => {
     expect(frame.className).toContain("overflow-auto");
     expect(frame.className).not.toContain("overflow-x-clip");
     expect(frame.className).toContain("rounded-md");
+    // Its fixed cells must not paint over an open dialog.
+    expect(frame.className.split(" ")).toContain("isolate");
   });
 
   it("scrolls sideways when the first column is fixed, or when it has a height", () => {

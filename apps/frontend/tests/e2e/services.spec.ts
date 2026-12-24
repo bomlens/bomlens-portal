@@ -10,6 +10,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
+import { PolicyChangesHarness } from "../_harness/PolicyChangesHarness";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { ServicesHarness, type ServicesStub } from "../_harness/ServicesHarness";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
@@ -68,9 +69,11 @@ test.describe("@services services screen", () => {
   test("on the real API a Team Admin writes and a viewer only reads", async ({
     page,
   }) => {
+    test.setTimeout(90_000); // four sign-ins
     // No skip: a stack that cannot seed or has services off must fail here.
     const seed = seedE2eUser({
       projectNames: ["services-real"],
+      superAdmin: true,
       extraMembers: 2,
       extraTeamAdmin: true,
       extraViewer: true,
@@ -91,7 +94,24 @@ test.describe("@services services screen", () => {
       environment: "production",
     });
     await services.linkProject(projectId);
-    await services.editExposure("internal");
+    // The seeded organization is new, so lowering the exposure waits for a
+    // second person; the primary user, a super admin, approves it.
+    await services.editExposureHeld("internal");
+    const changes = new PolicyChangesHarness(page);
+    const superToken = await changes.apiLogin(seed.email, seed.password);
+    const requestId = await changes.apiPendingRequestId(superToken, seed.team_id);
+    await auth.clearAuthState();
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+    await changes.openChangeRequest(requestId);
+    await changes.approve();
+    await changes.expectState("applied");
+
+    await auth.clearAuthState();
+    await auth.gotoLogin();
+    await auth.login(admin.email, seed.password);
+    await services.openFromSidebar();
+    await services.open(id);
     await services.expectLoweredHistory();
     await services.open();
     await services.expectRow(id);

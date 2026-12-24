@@ -14,6 +14,10 @@ import { cn } from "@/lib/utils";
  * as well; `stickyFirstColumn` keeps the first column in view when the table
  * is wider than the frame.
  *
+ * The frame is its own stacking context (`isolate`). Without it the fixed
+ * cells' z-index is compared with the dialog layer's and they paint over an
+ * open dialog, covering its buttons.
+ *
  * It used to clip sideways unless a column was fixed, so that the header
  * could stick to the page instead. On the scans and users lists that hid the
  * right-hand columns on a phone with no way to reach them, which the
@@ -40,7 +44,7 @@ export function TableFrame({
   return (
     <div
       className={cn(
-        "relative overflow-auto rounded-md border",
+        "relative isolate overflow-auto rounded-md border",
         stickyHeader && "table-sticky-head",
         stickyFirstColumn && "table-sticky-first",
         className,
