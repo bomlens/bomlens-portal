@@ -37,6 +37,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 from sqlalchemy.engine import make_url
 
 from tests._db_required import require_database_url
@@ -58,7 +59,15 @@ while args and args[0] in ("-f", "--file"):
 with open(os.environ["FAKE_COMPOSE_LOG"], "a") as fh:
     fh.write(json.dumps({{"files": files, "argv": args}}) + "\\n")
 sub, rest = args[0], args[1:]
+services = os.environ["FAKE_SERVICES"].split()
+if [sub, *rest] == ["config", "--services"]:
+    print("\\n".join(services))
+    sys.exit(0)
 if sub in ("stop", "rm", "up", "pull"):
+    # Like docker-compose, one unknown name and nothing is done at all.
+    for name in rest:
+        if not name.startswith("-") and name not in services:
+            sys.exit("No such service: " + name)
     sys.exit(0)
 if sub not in ("exec", "run"):
     sys.exit("fake docker-compose: unexpected subcommand " + sub)
@@ -73,6 +82,8 @@ while rest and rest[0].startswith("-"):
         if opt == "-e":
             passed_env.append(value)
 service = rest.pop(0)
+if service not in services:
+    sys.exit("No such service: " + service)
 command = ([entrypoint] if entrypoint else []) + rest
 env = dict(os.environ)
 if service != "postgres" and command[:1] == ["psql"]:
@@ -120,6 +131,11 @@ for a in "$@"; do
 done
 if [ $compress -eq 1 ]; then /usr/bin/tar "${args[@]}" | gzip -c; else exec /usr/bin/tar "$@"; fi
 """
+
+
+def _services(compose_file: str) -> list[str]:
+    """The service names a compose file in this repository really has."""
+    return list(yaml.safe_load((REPO_ROOT / compose_file).read_text())["services"])
 
 
 def _host_tar_is_gnu() -> bool:
@@ -209,6 +225,7 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_SERVICES": " ".join(_services("docker-compose.yml")),
             "FAKE_DOT_ENV_PASSWORD": PASSWORD,
             "FAKE_SERVER_PGPASSWORD": server_env.get("PGPASSWORD", ""),
             # The images run Linux tar; keep macOS tar from adding ._ members.
@@ -478,6 +495,51 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     assert PASSWORD not in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    ("compose_file", "worker"),
+    [
+        ("docker-compose.yml", "worker-security-check"),
+        ("docker-compose.dev.yml", "celery-worker"),
+    ],
+)
+def test_restore_uses_the_services_its_compose_file_has(
+    installs: tuple[Install, Install], tmp_path: Path, compose_file: str, worker: str
+) -> None:
+    """The development file has one celery-worker and no worker-security-check.
+    Every service that writes to the database has to stop before the replay."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "services")
+    services = _services(compose_file)
+    result = target.run("restore.sh", "--confirm", str(backup), FAKE_SERVICES=" ".join(services))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
+
+    calls = [c["argv"] for c in target.calls()]
+    assert all(worker in argv for argv in calls if "psql" in argv), calls
+    [stop] = [argv for argv in calls if argv[0] == "stop"]
+    [removal] = [argv for argv in calls if argv[0] == "rm"]
+    infrastructure = {"traefik", "postgres", "redis", "docker-socket-proxy"}
+    assert set(stop[1:]) == set(services) - infrastructure
+    assert removal == ["rm", "-f", *stop[1:]]
+    replay = next(i for i, argv in enumerate(calls) if "--single-transaction" in argv)
+    assert calls.index(removal) < replay
+
+
+def test_restore_refuses_compose_files_without_a_worker(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "no-worker")
+    result = target.run(
+        "restore.sh", "--confirm", str(backup), FAKE_SERVICES="postgres redis backend"
+    )
+    assert result.returncode != 0, "a restore without a worker service went ahead"
+    assert "no worker service" in result.stderr, result.stdout + result.stderr
+    assert [c["argv"] for c in target.calls()] == [["config", "--services"]]
+
+
 def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
     installs: tuple[Install, Install], tmp_path: Path
 ) -> None:
@@ -490,7 +552,11 @@ def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
     env_file.write_text(env_file.read_text().replace(PASSWORD, "an-old-password"))
     result = target.run("restore.sh", "--confirm", str(backup))
     assert result.returncode != 0, "a restore with a stale password went ahead"
-    touched = [c["argv"] for c in target.calls() if "select 1" not in c["argv"]]
+    touched = [
+        c["argv"]
+        for c in target.calls()
+        if "select 1" not in c["argv"] and c["argv"] != ["config", "--services"]
+    ]
     assert touched == [], "the restore stopped or touched the stack first"
     assert "POSTGRES_PASSWORD from .env" in result.stderr, result.stdout + result.stderr
     assert "password authentication failed" in result.stderr, result.stdout + result.stderr

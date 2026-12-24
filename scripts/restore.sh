@@ -239,9 +239,23 @@ dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }
 # psql connects to postgres over the network as the owner role, so it needs
 # that role's password. It goes in through the environment only.
 [[ -n "${POSTGRES_PASSWORD:-}" ]] || fail "POSTGRES_PASSWORD is not set in .env, so psql cannot sign in to postgres"
+# The worker image carries the psql this script needs. docker-compose.yml runs
+# that image as worker-security-check and more; docker-compose.dev.yml has one
+# celery-worker instead. docker-compose does nothing at all for a list that
+# names a service the files do not have, so the stop below needs the right one.
+services="$(dc config --services)" || fail "docker-compose could not read ${COMPOSE_ARGS[*]}"
+if grep -qx worker-security-check <<<"$services"; then
+  PSQL_SERVICE=worker-security-check
+  APP_SERVICES=(backend frontend worker-scan worker-default worker-security-check beat worker-engine)
+elif grep -qx celery-worker <<<"$services"; then
+  PSQL_SERVICE=celery-worker
+  APP_SERVICES=(backend frontend celery-worker celery-beat)
+else
+  fail "no worker service (worker-security-check or celery-worker) in ${COMPOSE_ARGS[*]}, so there is no psql to restore with"
+fi
 # Signed in once before anything stops, so a password rotated in postgres but
 # not in .env is found while the application still runs.
-if ! signed_in="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD worker-security-check \
+if ! signed_in="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
     psql -h postgres -U trustedoss -d trustedoss -tAc 'select 1' 2>&1)" \
     || [[ "$(tail -n 1 <<<"$signed_in" | tr -d '[:space:]')" != 1 ]]; then
   fail "psql cannot sign in to postgres as trustedoss with POSTGRES_PASSWORD from .env; check it is the owner role's current password and postgres is running. psql said: ${signed_in}"
@@ -265,11 +279,10 @@ fi
 # 1. Stop application services (DB + Redis remain up)
 # ---------------------------------------------------------------------------
 title "Stopping application containers"
-# S3: worker split into worker-scan / worker-default (concurrency-scaling-plan-2026-08-22.md §3.2/§4).
-dc stop backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc stop "${APP_SERVICES[@]}" 2>/dev/null || true
 # Removed too, so the `up -d` below creates them fresh: docker-compose 1.29
 # cannot recreate a container on Docker Engine 26 or later. Volumes stay.
-dc rm -f backend frontend worker-scan worker-default worker-security-check beat worker-engine 2>/dev/null || true
+dc rm -f "${APP_SERVICES[@]}" 2>/dev/null || true
 ok "application stopped"
 
 # ---------------------------------------------------------------------------
@@ -289,7 +302,7 @@ title "Restoring PostgreSQL"
 # error of their own, so what was read is rolled back instead of committed.
 if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
         || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
-    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD worker-security-check \
+    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
         psql -v ON_ERROR_STOP=1 --single-transaction -h postgres -U trustedoss -d trustedoss; then
   fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
 fi
