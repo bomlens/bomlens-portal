@@ -23,6 +23,11 @@ page. That one (ER3) authenticates **Trivy pulling a container image** for a
 project's dependencies** for a **source** scan. The two credentials are
 stored differently and used by different tools.
 
+It applies to the in-process engine, whose scans run on `worker-scan`. The
+BomLens engine reads none of these files; it takes mirror addresses without a
+login, as described in
+[Package registries for stage 1](./dynamic-scan-executor.md#engine-registries).
+
 ## The convention
 
 Put whichever of these four files you need under one directory:

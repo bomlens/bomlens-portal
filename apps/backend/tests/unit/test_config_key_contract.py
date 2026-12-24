@@ -653,9 +653,15 @@ def _dockerfile_env_keys() -> set[str]:
 
 def _anchor_defaults() -> dict[str, str | None]:
     """Anchor keys written `${KEY:-default}` or `${KEY-default}` (the default)
-    or `${KEY}` (None)."""
+    or `${KEY}` (None). worker-scan's own keys, the registry file pointers only
+    cdxgen's worker gets, are read with them."""
+    document = _compose(COMPOSE_PROD)
+    entries = {
+        **document["x-backend-env"],
+        **document["services"]["worker-scan"]["environment"],
+    }
     found: dict[str, str | None] = {}
-    for key, raw in (_compose(COMPOSE_PROD).get("x-backend-env") or {}).items():
+    for key, raw in entries.items():
         match = _COMPOSE_DEFAULT.match(str(raw))
         if match and match.group("key") == key:
             found[key] = match.group("default") if match.group("op") else None

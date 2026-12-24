@@ -176,7 +176,7 @@ The plan is output of a container that read the scanned source, so the worker tr
 - **Read-only root filesystem**, with a scratch `/tmp` from the workspace. Stage 1 can be given a writable root with `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT=false` (see the table below).
 - **The sidecar hardening above**: `--cap-drop ALL` with the minimal set added back, `no-new-privileges`, and the `SCAN_SIDECAR_PIDS_LIMIT`, `SCAN_SIDECAR_MEMORY` and `SCAN_SIDECAR_CPUS` limits, with no swap.
 - **No network**, except stage 1, which joins `SCAN_BOMLENS_NETWORK`. The worker refuses `host`, `none`, `bridge` and `default` (on the default bridge, containers reach each other), the compose networks `trustedoss` and `trustedoss-docker-api`, an ID in place of a name, any network the worker itself is on (by name or ID), and refuses to run stage 1 at all when it cannot read its own networks. Create a network of your own for `SCAN_BOMLENS_NETWORK`, as described below; a value of `bridge` that worked on an earlier release is now refused. Stage 2 reads the worker's Trivy database read-only instead of downloading one, so the vulnerability data matches what the rest of BomLens Portal uses.
-- **Only allow-listed environment variables**, never the worker's environment. Pass-through names such as `GOPROXY`, `GOSUMDB` and, for stage 1 only, `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (either case) are copied from the engine worker's environment when set. A proxy on the worker's own loopback address (`127.0.0.1`, `localhost`, `::1`) is not passed on, because inside the container that address is the container itself. A proxy URL with credentials in it reaches the build that runs the scanned project's code, so give the build credentials that are scoped to reading packages. The worker hands the values to the Docker CLI in a file only its own user can read, removed as soon as the container is created, so the values appear neither on a command line nor in a process listing. They do stay in the engine container's environment, where `docker inspect` on that container shows them until the container is removed.
+- **Only allow-listed environment variables**, never the worker's environment. Pass-through names such as `GOPROXY`, `GOSUMDB`, the [package registry addresses](#engine-registries) and, for stage 1 only, `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (either case) are copied from the engine worker's environment when set. A proxy on the worker's own loopback address (`127.0.0.1`, `localhost`, `::1`) is not passed on, because inside the container that address is the container itself. A proxy URL with credentials in it reaches the build that runs the scanned project's code, so give the build credentials that are scoped to reading packages. The worker hands the values to the Docker CLI in a file only its own user can read, removed as soon as the container is created, so the values appear neither on a command line nor in a process listing. They do stay in the engine container's environment, where `docker inspect` on that container shows them until the container is removed.
 - **A deadline.** Every engine container carries labels with its scan and the time it must be gone. The engine worker removes it (through the same runner package that started it) when its scan is no longer running or the deadline has passed: every five minutes, and right away when a scan is cancelled. A container left behind by a worker that was killed is therefore removed within minutes.
 
 ### Which worker runs what {#engine-workers}
@@ -358,6 +358,80 @@ The Jobs' own settings are under `worker.engine.jobs` (pull secrets, node select
 <!-- docs-uat: id=dynamic-scan-executor-engine-helm-verify kind=manual tier=manual -->
 To check it on a cluster: `kubectl -n <namespace> get deployment <release>-trustedoss-worker-engine`, run a scan, and watch `kubectl -n <namespace> get jobs -l app.kubernetes.io/part-of=bomlens-engine`: each engine container appears as a Job and is gone within about ten minutes of ending. The `engine-kind` workflow in the repository does this on a throwaway cluster, with a source scan, an image scan, and checks of the network and the token.
 
+### Package registries for stage 1 {#engine-registries}
+
+Stage 1 resolves the scanned project's dependencies, from the public registries unless you tell it otherwise. To send it to a mirror, set the variable the tool itself reads in the environment of `worker-engine`. BomLens Portal checks the value and hands it to stage 1 of source scans. A name you leave out changes nothing.
+
+| Variable | Value | Used for |
+|---|---|---|
+| `PIP_INDEX_URL`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX` | address | Python packages |
+| `NPM_CONFIG_REGISTRY` (or `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER` | address | npm and Yarn packages |
+| `MVNW_REPOURL` | address | The Maven download of a project's Maven wrapper. Maven's own repositories are not set by a variable. |
+| `CARGO_REGISTRIES_<NAME>_INDEX` | address, also as `sparse+https://` | A Cargo registry's index |
+| `CARGO_REGISTRIES_<NAME>_PROTOCOL` | `git` or `sparse` | How that index is read |
+| `CARGO_REGISTRY_DEFAULT` | registry name (`a-z`, `0-9`, `-`, `_`) | The default Cargo registry |
+| `BUNDLE_MIRROR__RUBYGEMS__ORG` | address | Mirror of rubygems.org |
+| `GOPRIVATE`, `GONOSUMDB`, `GONOPROXY` | Go module path patterns | Private Go modules, next to `GOPROXY` and `GOSUMDB` |
+| `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` | address | Where cdxgen looks up licences when `CDXGEN_FETCH_LICENSE` is on. cdxgen appends the package name to the address, so end it as cdxgen's default does (`https://registry.npmjs.org/`). |
+
+**Do not put a secret in an address**, a token in its path included. Stage 1 runs the scanned project's build, so its code can read every value here, and the address stays readable in the engine container's settings or the Kubernetes Job. BomLens Portal hides the addresses it handed on in the scan log and in error messages, but it cannot hide them from that code. Registries that need a login are not supported on the engine yet.
+
+A value in the wrong form fails the source scan before any container starts, with an error that names the variable and the rule but not the value. Left out quietly, it would send the build to the public registry and leave a wrong SBOM behind. Container scans do not read these settings. An address is refused when it:
+
+- holds a user name or password: any `@` or `%40`, in the path too;
+- is not exactly one address that starts with `https://` or `http://`, or names no valid host and port. `http://` is accepted with a warning in the worker's log;
+- has a query (`?`), a fragment (`#`) or a backslash;
+- names the machine itself (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`), which inside the container is the container;
+- is longer than 1024 characters or holds a space, a line break or a character outside ASCII.
+
+`GOPRIVATE` and `GONOSUMDB` are refused when a pattern's host has only wildcards (`*`, `*.*`), because that would switch checksum verification off for every module; `GONOPROXY=*` is accepted. A `GOSUMDB` with `@` or `%40` in it is refused too.
+
+With compose, set the variables in `docker-compose.override.yml`, because `docker-compose.yml` does not pass these names on from `.env`. Apply the file as described in [Private CA](./private-ca.md).
+
+```yaml
+# docker-compose.override.yml
+services:
+  worker-engine:
+    environment:
+      PIP_INDEX_URL: https://nexus.example.com/repository/pypi/simple
+      NPM_CONFIG_REGISTRY: https://nexus.example.com/repository/npm/
+      GOPROXY: https://nexus.example.com/repository/go/
+      GOPRIVATE: git.example.com
+```
+
+With Helm, use `worker.engine.extraEnv`, which reaches the engine worker alone. If `networkPolicy.enabled` is on, the engine's Jobs reach public addresses on ports 443 and 80 only, so open the way to an internal mirror as well. Name its address and port, not a whole range:
+
+```yaml
+worker:
+  engine:
+    extraEnv:
+      PIP_INDEX_URL: https://nexus.example.com:8081/repository/pypi/simple
+      NPM_CONFIG_REGISTRY: https://nexus.example.com:8081/repository/npm/
+networkPolicy:
+  engineJobs:
+    extraEgress:
+      - to:
+          - ipBlock:
+              cidr: 10.30.0.10/32      # the package mirror
+        ports:
+          - port: 8081
+            protocol: TCP
+```
+
+The scan's metadata lists the names that were passed, without values, under `registry_env` in `scan_engine_run`.
+
+#### Names that are not passed {#engine-registries-not-passed}
+
+These stay behind even when `worker-engine` has them. Except for `GITHUB_API_URL`, the worker logs `bomlens_registry_env_not_passed` with the name, and the scan goes on.
+
+| Variable | Why |
+|---|---|
+| `PIP_EXTRA_INDEX_URL` | pip takes the highest version from either index, so a public package can take the place of an internal one with the same name. Give `PIP_INDEX_URL` one index that covers both. A project's own files can still add an index. |
+| `PIP_TRUSTED_HOST`, `GOINSECURE` | They switch TLS or checksum verification off. |
+| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | They name files on `worker-scan` for the in-process pipeline (see [Private registries](./private-registries.md)). With Helm, set them under `worker.scan.extraEnv`, not `env.extraEnv`. |
+| `GITHUB_API_URL` | BomLens Portal's own setting for the GitHub App and pull request comments has the same name and always has a value under compose. The engine keeps using `https://api.github.com`. |
+| `CARGO_REGISTRIES_…` with any other ending or a lower-case name | Cargo tokens are credentials, and the engine takes the two forms above only. |
+
 ### Licences of the engine images {#engine-image-licences}
 
 The engine images are not part of BomLens Portal's images, Helm chart or offline bundle. The engine worker pulls them when a scan needs them and runs each as a separate container. Each image carries its own licence terms, which are summarised in section 4 of `THIRD_PARTY_NOTICES.md`.
@@ -411,12 +485,12 @@ Scans already queued for the engine stay queued until the engine worker runs aga
 - The `worker-engine` log shows `bomlens_engine_start`, then a `bomlens_container_start` and a `bomlens_container_exit` for each container, the exit with its exit code.
 
 <!-- docs-uat: id=dynamic-scan-executor-engine-verify-metadata kind=manual tier=manual -->
-- The scan's metadata carries `scan_engine` (the BomLens version, image digest and each step's status) and `scan_engine_run` (the plan status, stage 1's exit code, whether it was killed and whether the source was restored). For a container scan, `scan_engine.input_kind` is `image` and `scan_engine_run` holds `mode` `image`, the reference the engine received and its exit code.
+- The scan's metadata carries `scan_engine` (the BomLens version, image digest and each step's status) and `scan_engine_run` (the plan status, stage 1's exit code, whether it was killed, whether the source was restored and which registry settings it was given). For a container scan, `scan_engine.input_kind` is `image` and `scan_engine_run` holds `mode` `image`, the reference the engine received and its exit code.
 
 ### Not in this preview {#engine-not-yet}
 
 - Reusing the SBOM of an earlier scan with an unchanged dependency set: a BomLens scan always runs the engine.
-- Private package-registry credentials for stage 1 (the `/etc/bomlens-portal/registry` files the in-process pipeline reads), and the SCANOSS step.
+- Package registries that need a login for stage 1 (the `/etc/bomlens-portal/registry` files the in-process pipeline reads), and the SCANOSS step.
 - Private container registries for image scans: an image whose registry has a stored credential is refused (see [Container image scans on the engine](#engine-container-scans)).
 - A proxy that inspects container-create requests, and running the engine's containers under a separate runtime.
 

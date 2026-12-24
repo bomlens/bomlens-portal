@@ -116,7 +116,7 @@ beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-e
 바깥으로 나가지 않는 frontend와 Redis에는 붙지 않습니다.
 
 엔진의 컨테이너는 따로 봐야 합니다. 엔진 워커는 Job에 프록시 변수, `GOPROXY`,
-`GOSUMDB`, BomLens 빌드 설정만 넘기고, 스캔 워크스페이스와 Trivy 데이터베이스만
+`GOSUMDB`, [패키지 저장소 주소](./dynamic-scan-executor.md#engine-registries), BomLens 빌드 설정만 넘기고, 스캔 워크스페이스와 Trivy 데이터베이스만
 마운트합니다. 따라서 인증서 파일과 위의 변수는 Job에 전달되지 않습니다. 사설
 인증기관 뒤에 있는 레지스트리나 패키지 소스는 엔진 이미지 자체의 신뢰 저장소에
 그 인증기관이 있어야 하며, BomLens Portal은 이를 바꾸지 않습니다.

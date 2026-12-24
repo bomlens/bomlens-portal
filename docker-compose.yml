@@ -270,34 +270,6 @@ x-backend-env: &backend-env
   COSIGN_KEY_PATH: ${COSIGN_KEY_PATH:-}
   COSIGN_KEY_PASSWORD_ENCRYPTED: ${COSIGN_KEY_PASSWORD_ENCRYPTED:-}
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
-  # #400 - private package-registry auth for source-scan dependency
-  # resolution (Maven / npm / pip). Empty by default: a public registry
-  # needs none of this. Each variable only has an effect once BOTH (a) the
-  # matching config file exists under the /etc/bomlens-portal/registry mount (see
-  # worker-scan's volumes below, driven by REGISTRY_CONFIG_HOST_PATH) and
-  # (b) integrations/_subprocess_env.py's cdxgen allowlist forwards the
-  # variable name into the cdxgen subprocess env - setting it here alone
-  # does not make cdxgen see it. MVN_ARGS is cdxgen's OWN mechanism for
-  # extra `mvn` arguments (verified in @cyclonedx/cdxgen's
-  # lib/cli/index.js and lib/helpers/utils.js: cdxgen splits MVN_ARGS on
-  # spaces and appends it to the `mvn` invocation, and its own console
-  # guidance for a discovered settings.xml is literally
-  # `MVN_ARGS='--settings <path>'`). There is no such thing as a
-  # `MAVEN_SETTINGS` environment variable - Maven itself only reads
-  # `~/.m2/settings.xml` or a `-s`/`--settings` CLI flag, so a settings.xml
-  # under the mount has no effect unless MVN_ARGS points `mvn` at it.
-  # NPM_CONFIG_USERCONFIG and PIP_CONFIG_FILE are npm's / pip's own
-  # documented environment variables for an alternate config file path,
-  # cdxgen does nothing special for these beyond inheriting the env when it
-  # shells out to `npm install` / `pip install`, so this is standard
-  # npm/pip behaviour, not a cdxgen feature. `.netrc` (generic HTTP/Git
-  # basic-auth, e.g. private Go-module VCS hosts) has no such pointer
-  # variable - every tool that honours it reads `$HOME/.netrc`
-  # unconditionally, so see the commented-out volume line on worker-scan
-  # below to actually put it there.
-  MVN_ARGS: ${MVN_ARGS:-}
-  NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
-  PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
   # compose-env-var wiring audit: OAuth / OIDC social login + GitHub App PR
   # comments. Documented in .env.example but never listed in this anchor, so
   # setting any of them in .env had no effect on the running container
@@ -1062,6 +1034,36 @@ services:
     stop_grace_period: 4200s
     environment:
       <<: *backend-env
+      # #400 - private package-registry auth for source-scan dependency
+      # resolution (Maven / npm / pip). Empty by default: a public registry
+      # needs none of this. Each variable only has an effect once BOTH (a) the
+      # matching config file exists under the /etc/bomlens-portal/registry mount (see
+      # volumes below, driven by REGISTRY_CONFIG_HOST_PATH) and
+      # (b) integrations/_subprocess_env.py's cdxgen allowlist forwards the
+      # variable name into the cdxgen subprocess env - setting it here alone
+      # does not make cdxgen see it. MVN_ARGS is cdxgen's OWN mechanism for
+      # extra `mvn` arguments (verified in @cyclonedx/cdxgen's
+      # lib/cli/index.js and lib/helpers/utils.js: cdxgen splits MVN_ARGS on
+      # spaces and appends it to the `mvn` invocation, and its own console
+      # guidance for a discovered settings.xml is literally
+      # `MVN_ARGS='--settings <path>'`). There is no such thing as a
+      # `MAVEN_SETTINGS` environment variable - Maven itself only reads
+      # `~/.m2/settings.xml` or a `-s`/`--settings` CLI flag, so a settings.xml
+      # under the mount has no effect unless MVN_ARGS points `mvn` at it.
+      # NPM_CONFIG_USERCONFIG and PIP_CONFIG_FILE are npm's / pip's own
+      # documented environment variables for an alternate config file path,
+      # cdxgen does nothing special for these beyond inheriting the env when it
+      # shells out to `npm install` / `pip install`, so this is standard
+      # npm/pip behaviour, not a cdxgen feature. `.netrc` (generic HTTP/Git
+      # basic-auth, e.g. private Go-module VCS hosts) has no such pointer
+      # variable - every tool that honours it reads `$HOME/.netrc`
+      # unconditionally, so see the commented-out volume line below
+      # to actually put it there.
+      # Only on this worker, which runs cdxgen: the engine worker has neither
+      # the mount nor a use for these names.
+      MVN_ARGS: ${MVN_ARGS:-}
+      NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-}
+      PIP_CONFIG_FILE: ${PIP_CONFIG_FILE:-}
     volumes:
       - workspace:/workspace
       # v2.3-s1 — cosign signing keys (read-only). COSIGN_KEYS_HOST_PATH points
