@@ -180,12 +180,16 @@ def test_the_checked_bytes_are_the_copied_bytes(
     assert kept[KIND_SBOM].read_bytes() == f"content of {KIND_SBOM}".encode()
 
 
-def test_an_interrupted_copy_leaves_nothing(scan: Scan, monkeypatch: pytest.MonkeyPatch) -> None:
+# SystemExit: the worker is told to stop. It is not an ``Exception``.
+@pytest.mark.parametrize("reason", [SoftTimeLimitExceeded, SystemExit])
+def test_an_interrupted_copy_leaves_nothing(
+    scan: Scan, monkeypatch: pytest.MonkeyPatch, reason: type[BaseException]
+) -> None:
     def interrupted(**_kwargs: object) -> None:
-        raise SoftTimeLimitExceeded
+        raise reason
 
     monkeypatch.setattr(mod, "discard_signing_files", interrupted)
-    with pytest.raises(SoftTimeLimitExceeded):
+    with pytest.raises(reason):
         scan.preserve()
     assert list((mod.signatures_root() / str(scan.project_id)).iterdir()) == []
 
