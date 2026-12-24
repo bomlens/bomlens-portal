@@ -348,7 +348,8 @@ def build_policy(
 
     ``registry_settings`` checks the worker's package registry settings and
     hands them to stage 1. Only a source scan asks for it: an image scan has no
-    stage 1, so a wrong address must not fail it.
+    stage 1, so a wrong address there must not fail it. ``GOPROXY`` is in the
+    policy of both, as before, and a login the runner finds in it fails both.
     """
     prefix = stage1_image_prefix(bomlens_stage1_image_prefix())
     getuid, getgid = getattr(os, "getuid", None), getattr(os, "getgid", None)

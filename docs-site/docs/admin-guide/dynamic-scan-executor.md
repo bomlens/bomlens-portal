@@ -374,9 +374,9 @@ Stage 1 resolves the scanned project's dependencies, from the public registries 
 | `GOPRIVATE`, `GONOSUMDB`, `GONOPROXY` | Go module path patterns | Private Go modules, next to `GOPROXY` and `GOSUMDB` |
 | `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` | address | Where cdxgen looks up licences when `CDXGEN_FETCH_LICENSE` is on. cdxgen appends the package name to the address, so end it as cdxgen's default does (`https://registry.npmjs.org/`). |
 
-**Do not put a secret in an address**, a token in its path included. Stage 1 runs the scanned project's build, so its code can read every value here, and the address stays readable in the engine container's settings or the Kubernetes Job. BomLens Portal hides the addresses it handed on in the scan log and in error messages, but it cannot hide them from that code. Registries that need a login are not supported on the engine yet.
+**Do not put a secret in an address**, a token in its path included. Stage 1 runs the scanned project's build, so its code can read every value here, and the address stays readable in the engine container's settings or the Kubernetes Job. In the scan log and in error messages BomLens Portal hides an address where it is printed as you wrote it, and its path on its own from 8 characters up, but a tool may print it in another form, and nothing hides it from that code. Registries that need a login are not supported on the engine yet.
 
-A value in the wrong form fails the source scan before any container starts, with an error that names the variable and the rule but not the value. Left out quietly, it would send the build to the public registry and leave a wrong SBOM behind. Container scans do not read these settings. An address is refused when it:
+A value in the wrong form fails the source scan before any container starts, with an error that names the variable and the rule but not the value. Left out quietly, it would send the build to the public registry and leave a wrong SBOM behind. Container scans do not read these settings, with one exception: they carry `GOPROXY` as before, so a login in it (`https://user:password@...`) fails them as well. An address is refused when it:
 
 - holds a user name or password: any `@` or `%40`, in the path too;
 - is not exactly one address that starts with `https://` or `http://`, or names no valid host and port. `http://` is accepted with a warning in the worker's log;
@@ -384,7 +384,11 @@ A value in the wrong form fails the source scan before any container starts, wit
 - names the machine itself (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`), which inside the container is the container;
 - is longer than 1024 characters or holds a space, a line break or a character outside ASCII.
 
-`GOPRIVATE` and `GONOSUMDB` are refused when a pattern's host has only wildcards (`*`, `*.*`), because that would switch checksum verification off for every module; `GONOPROXY=*` is accepted. A `GOSUMDB` with `@` or `%40` in it is refused too.
+In `GOPRIVATE` and `GONOSUMDB`, the host of each pattern needs at least one part without a wildcard, so `*`, `*.*` and `git*` are refused: they would switch checksum verification off for modules that are not yours. Use your own domain (`*.corp.example`). A pattern such as `*.com` is accepted, but it covers most public modules too. `GONOPROXY=*` is accepted.
+
+`GOPROXY` and `GOSUMDB` are refused with `@` or `%40` anywhere in them. The other values of `GOPROXY` (`direct`, `off`, lists with `,` or `|`) work as before.
+
+**Before you upgrade**, check whether `worker-engine` already has any of the variables above. Earlier releases ignored them on the engine, or passed `GOPROXY` and `GOSUMDB` on with fewer checks; now they take effect, and a value that breaks a rule fails every source scan.
 
 With compose, set the variables in `docker-compose.override.yml`, because `docker-compose.yml` does not pass these names on from `.env`. Apply the file as described in [Private CA](./private-ca.md).
 

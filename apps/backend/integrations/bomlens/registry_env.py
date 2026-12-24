@@ -264,10 +264,12 @@ def _refused(name: str, rule: str) -> BomLensEngineError:
 def registry_env(stage1_env: Mapping[str, object]) -> dict[str, str]:
     """The registry settings the worker's environment holds, checked, for stage 1.
 
-    ``stage1_env`` is what stage 1 gets already, ``GOSUMDB`` included.
+    ``stage1_env`` is what stage 1 gets already, ``GOPROXY`` and ``GOSUMDB`` included.
 
     Raises :class:`BomLensEngineError` for a value in the wrong form. Read per
-    call. For source scans only: an image scan resolves no dependencies.
+    call. For source scans only: an image scan resolves no dependencies. Its
+    policy still carries ``GOPROXY``, so the runner's own refusal of a login
+    there (``https://user:password@...``) fails an image scan as well.
     """
     env: dict[str, str] = {}
     for name, value in sorted(os.environ.items()):
@@ -286,10 +288,11 @@ def registry_env(stage1_env: Mapping[str, object]) -> dict[str, str]:
         if value.startswith("http://"):
             log.warning("bomlens_registry_env_plain_http", name=name)
         env[name] = value
-    # The runner checks GOPROXY for a login, not GOSUMDB, whose optional
-    # address follows the database's name.
-    if _holds_login(str(stage1_env.get("GOSUMDB", ""))):
-        raise _refused("GOSUMDB", _LOGIN)
+    # The runner looks for a login in GOPROXY only behind ``://``, and not at
+    # all in GOSUMDB, whose optional address follows the database's name.
+    for name in _GO_ADDRESS_NAMES:
+        if _holds_login(str(stage1_env.get(name, ""))):
+            raise _refused(name, _LOGIN)
     return env
 
 
@@ -298,28 +301,69 @@ def passed_names(stage1_env: Mapping[str, object]) -> list[str]:
     return sorted(n for n in stage1_env if _form_of(n) is not None or n in _GO_ADDRESS_NAMES)
 
 
+#: ``scheme://host[:port][/path]``, read loosely: Go takes a ``GOPROXY`` entry
+#: with no scheme, and one written wrong is still printed by the tool.
+_ADDRESS_PARTS: Final = re.compile(
+    r"(?P<head>(?:[a-z][a-z0-9+.-]*:[/\\]*)?)(?P<host>[^/\\]*)(?P<path>.*)", re.I | re.S
+)
+_DEFAULT_PORTS: Final[Mapping[str, str]] = {"https:": ":443", "http:": ":80"}
+
+#: A path shorter than this is not hidden on its own: ``/simple`` is in too
+#: many other lines, and too short for a token.
+_PATH_MIN_CHARS: Final = 8
+
+
+def _addresses_in(name: str, value: str) -> list[str]:
+    tokens = [t for t in re.split(r"[\s,|]+", value) if t]
+    if name == "GOSUMDB":
+        # The first field is the database's name and key, not an address.
+        return [t for i, t in enumerate(tokens) if i or "://" in t]
+    if name == "GOPROXY":
+        return [t for t in tokens if t not in ("direct", "off")]
+    return tokens if _form_of(name) in (ADDRESS, CARGO_INDEX) else []
+
+
+def _address_patterns(address: str) -> list[str]:
+    match = _ADDRESS_PARTS.fullmatch(address)
+    assert match is not None  # noqa: S101 - every part may be empty
+    head, host, path = match.group("head", "host", "path")
+    port = _DEFAULT_PORTS.get(head.rstrip("/\\").lower())
+    whole = re.escape(head + (host.removesuffix(port) if port else host))
+    if port and (host.endswith(port) or ":" not in host.rpartition("]")[2]):
+        whole += f"(?:{port})?"
+    if not path:
+        # Up to the end of the host: http://nexus is not http://nexus-other.
+        # A full stop that ends a sentence is not part of a host.
+        return [whole + r"(?![a-z0-9_-]|\.[a-z0-9_]|:[0-9])"]
+    # No such end after a path, where a token may be: a tool that appends a
+    # package name without a ``/`` would then print the token.
+    patterns = [whole + re.escape(path)]
+    if len(path) >= _PATH_MIN_CHARS:
+        patterns.append(re.escape(path))
+    return patterns
+
+
 def output_mask(stage1_env: Mapping[str, object]) -> Callable[[str], str]:
     """A function that hides the handed-on addresses in a line of output.
 
     Some registries put a token in the path of the address, which no pattern
     can tell from a folder name, so the whole address goes. It is matched
     without its final ``/`` and Cargo's ``sparse+``, which tools add and drop,
-    and in either case, since tools lower the host.
+    with and without the scheme's own port, and in either case, since tools
+    lower the host. The path goes on its own too: urllib3 prints host, port
+    and path apart. Another spelling (percent-encoded, say) is not found.
     """
-    addresses: set[str] = set()
-    for name in passed_names(stage1_env):
-        value = stage1_env[name]
-        if not isinstance(value, str):
-            continue
-        for token in re.split(r"[\s,|]+", value):
-            address = token.removeprefix("sparse+").rstrip("/")
-            if "://" in address:
-                addresses.add(address)
+    addresses = {
+        token.removeprefix("sparse+").rstrip("/")
+        for name in passed_names(stage1_env)
+        if isinstance(value := stage1_env[name], str)
+        for token in _addresses_in(name, value)
+    } - {""}
     if not addresses:
         return lambda line: line
     # Longest first, so an address that starts with another one goes whole.
     ordered = sorted(addresses, key=lambda a: (-len(a), a))
-    pattern = re.compile("|".join(re.escape(a) for a in ordered), re.IGNORECASE)
+    pattern = re.compile("|".join(p for a in ordered for p in _address_patterns(a)), re.IGNORECASE)
     return lambda line: pattern.sub("***", line)
 
 

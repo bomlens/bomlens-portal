@@ -360,7 +360,7 @@ def test_the_other_cargo_settings_have_their_own_form(form: str, value: str) -> 
 @pytest.mark.parametrize(
     "value", ["*", "?*", "*.*", "[a-z]*.[a-z]*", "*/x", "git.corp.example,*", "*o*", "*."]
 )
-def test_a_pattern_that_covers_every_host_cannot_switch_checksums_off(value: str) -> None:
+def test_a_pattern_with_no_fixed_part_of_the_host_cannot_switch_checksums_off(value: str) -> None:
     for name in ("GOPRIVATE", "GONOSUMDB"):
         problem = registry_env.problem_with(ENGINE_REGISTRY_ENV[name], value)
         assert problem is not None and "checksum" in problem
@@ -418,10 +418,45 @@ def test_the_other_checksum_settings_go_through(
     assert _source_policy().stage1_env["GOSUMDB"] == value
 
 
-def test_a_login_in_goproxy_is_refused_by_the_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GOPROXY", "https://u:p@goproxy.example,direct")
-    with pytest.raises(engine.BomLensEngineError, match="GOPROXY") as caught:
+GOPROXY_LOGINS = [
+    "https://u:p@goproxy.example,direct",
+    "https:/u:p@goproxy.example",
+    "https:\\\\u:p@goproxy.example",
+    "https:u:p@goproxy.example",
+    "https:///u:p@goproxy.example",
+    "https://u%3Ap%40goproxy.example/",
+    "direct|https:/u:p@goproxy.example",
+]
+
+
+@pytest.mark.parametrize("value", GOPROXY_LOGINS)
+def test_a_login_in_goproxy_is_refused_in_any_shape(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GOPROXY", value)
+    with pytest.raises(engine.BomLensEngineError, match="GOPROXY.*user name or password") as caught:
         _source_policy()
+    assert "goproxy.example" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["direct", "off", "https://a.example|https://b.example,direct", "goproxy.example/x,off"],
+)
+def test_the_rest_of_goproxy_goes_through_as_before(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GOPROXY", value)
+    assert _source_policy().stage1_env["GOPROXY"] == value
+
+
+def test_a_login_the_runner_finds_in_goproxy_fails_an_image_scan_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As the guide says; the image scan's policy is the one it had before."""
+    monkeypatch.setenv("GOPROXY", GOPROXY_LOGINS[0])
+    with pytest.raises(engine.BomLensEngineError, match="GOPROXY") as caught:
+        engine.build_policy(deep_license=False, include_non_shipped=False)
     assert "goproxy.example" not in str(caught.value)
 
 
@@ -466,6 +501,7 @@ def _given(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(CARGO_INDEX, f"sparse+https://cargo.example/{TOKEN}/")
     monkeypatch.setenv("GOPROXY", f"https://go.example/{TOKEN},direct")
     monkeypatch.setenv("GOSUMDB", f"sum.example+a+k https://sum.example/{TOKEN}")
+    monkeypatch.setenv("UV_INDEX_URL", f"https://uv.example:443/{TOKEN}/uv")
     monkeypatch.setattr(engine, "DockerBackend", lambda options, cli=None: object())
 
 
@@ -476,6 +512,9 @@ LINES = [
     f"Updating https://cargo.example/{TOKEN}/config.json",
     f"go: https://go.example/{TOKEN}/x/@v/list: 404",
     f"verifying: https://sum.example/{TOKEN}/lookup/x",
+    f"error: https://uv.example/{TOKEN}/uv/flask/",
+    "HTTPSConnectionPool(host='nexus.example.com', port=8443): "
+    f"Max retries exceeded with url: /{TOKEN}/simple/flask/",
 ]
 
 
@@ -534,7 +573,13 @@ def test_the_metadata_names_what_was_passed_and_holds_no_value(
         assert fails
     metadata = records[0].metadata
     assert metadata is not None
-    assert metadata["registry_env"] == [CARGO_INDEX, "GOPROXY", "GOSUMDB", "PIP_INDEX_URL"]
+    assert metadata["registry_env"] == [
+        CARGO_INDEX,
+        "GOPROXY",
+        "GOSUMDB",
+        "PIP_INDEX_URL",
+        "UV_INDEX_URL",
+    ]
     assert TOKEN not in json.dumps(metadata)
 
 
@@ -551,6 +596,62 @@ def test_an_address_that_starts_with_another_is_hidden_whole() -> None:
         }
     )
     assert mask(f"GET https://h.example/a/{TOKEN}/x") == "GET ***/x"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("GET http://nexus/x", "GET ***/x"),
+        ("GET http://nexus:80/x", "GET ***/x"),
+        ("cannot reach http://nexus.", "cannot reach ***."),
+        ("(http://nexus)", "(***)"),
+        ("GET http://nexus-other/x", "GET http://nexus-other/x"),
+        ("GET http://nexus.example.com/x", "GET http://nexus.example.com/x"),
+        ("GET http://nexus:8081/x", "GET http://nexus:8081/x"),
+        ("GET http://nexus2/x", "GET http://nexus2/x"),
+    ],
+)
+def test_a_host_is_hidden_up_to_its_end(line: str, expected: str) -> None:
+    assert registry_env.output_mask({"NPM_URL": "http://nexus/"})(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "line"),
+    [
+        ("NPM_URL", "https://h.example:443", "GET https://h.example/x"),
+        ("NPM_URL", "https://h.example:443", "GET https://h.example:443/x"),
+        ("CARGO_REGISTRIES_CORP_INDEX", "sparse+https://h.example/", "GET https://h.example/x"),
+        ("NPM_URL", "https://H.Example/", "GET https://h.example/x"),
+    ],
+)
+def test_the_whole_address_goes_in_the_spelling_a_tool_prints(
+    name: str, value: str, line: str
+) -> None:
+    """With no path, so hiding a path on its own cannot stand in for this."""
+    assert registry_env.output_mask({name: value})(line) == "GET ***/x"
+
+
+def test_a_name_appended_to_a_path_without_a_slash_does_not_show_the_token() -> None:
+    mask = registry_env.output_mask({"NPM_URL": f"https://h.example/{TOKEN}"})
+    assert mask(f"GET https://h.example/{TOKEN}lodash") == "GET ***lodash"
+
+
+def test_a_short_path_alone_is_left_in_place() -> None:
+    mask = registry_env.output_mask({"PIP_INDEX_URL": "https://h.example/simple"})
+    assert mask("url: /simple/flask, https://h.example/simple/x") == "url: /simple/flask, ***/x"
+
+
+@pytest.mark.parametrize("scheme", ["", "https:/", "https:"])
+def test_a_goproxy_entry_without_a_full_scheme_is_hidden_too(scheme: str) -> None:
+    mask = registry_env.output_mask({"GOPROXY": f"direct,{scheme}go.example/{TOKEN}|off"})
+    line = mask(f"go: {scheme}go.example/{TOKEN}/x: direct off")
+    assert line == "go: ***/x: direct off"
+
+
+def test_the_checksum_databases_name_and_go_patterns_are_not_hidden() -> None:
+    given = {"GOSUMDB": "sum.golang.org", "GOPRIVATE": "git.example.com"}
+    line = "sum.golang.org git.example.com"
+    assert registry_env.output_mask(given)(line) == line
 
 
 # --------------------------------------------------------------------------
