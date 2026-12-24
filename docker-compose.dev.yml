@@ -152,14 +152,14 @@ x-backend-env: &backend-env
   GATE_FIELD_REFLECTS_EXCEPTIONS: ${GATE_FIELD_REFLECTS_EXCEPTIONS:-false}
   # The gate verdict endpoint, off unless .env says so.
   GATE_VERDICTS_ENABLED: ${GATE_VERDICTS_ENABLED:-false}
-  # The finding episode record, off unless .env says so.
-  FINDING_HISTORY_ENABLED: ${FINDING_HISTORY_ENABLED:-false}
+  # The finding episode record, on unless .env says so (an empty value is off).
+  FINDING_HISTORY_ENABLED: ${FINDING_HISTORY_ENABLED-true}
   FINDING_HISTORY_RETENTION_DAYS: ${FINDING_HISTORY_RETENTION_DAYS:-1095}
   # Pending statuses on pipeline start and the forgery check, off unless .env says so.
   COMMIT_STATUS_PENDING_ENABLED: ${COMMIT_STATUS_PENDING_ENABLED:-false}
   COMMIT_STATUS_FORGERY_CHECK_ENABLED: ${COMMIT_STATUS_FORGERY_CHECK_ENABLED:-false}
-  # Daily posture snapshots, off unless .env says so.
-  POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED:-false}
+  # Daily posture snapshots, on unless .env says so (an empty value is off).
+  POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED-true}
   # Excluded-scope components shown as such and left out of the gate.
   DEPENDENCY_SCOPE_EXCLUDED_ENABLED: ${DEPENDENCY_SCOPE_EXCLUDED_ENABLED:-false}
   # Priority threshold on the check policies, off unless .env says so.

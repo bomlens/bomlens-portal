@@ -7,6 +7,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- `FINDING_HISTORY_ENABLED` and `POSTURE_SNAPSHOTS_ENABLED` are on by default
+  (Helm `env.findingHistory` and `env.postureSnapshots`). A portal that
+  upgrades now records an episode for each finding that opens or closes, with
+  its deadline outcome, and one posture snapshot per live project and UTC day.
+  The first hourly pass opens an episode for each finding that is open at that
+  time, and history starts there; nothing reads the rows yet, so no screen or
+  API answer changes. Set either to `false` (or an empty value) to keep the
+  old behaviour. On Helm, `helm upgrade --reuse-values` keeps the previous
+  release's values, so `env.findingHistory` and `env.postureSnapshots` stay
+  off (a 0.30.1 chart has no such keys, a 0.31.0 chart has `false`); set them
+  to `true` or upgrade with `--reset-then-reuse-values`.
+
 ### Added
 
 - Pending statuses and forgery alerts for commit status mode, both off by

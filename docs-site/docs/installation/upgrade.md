@@ -220,6 +220,16 @@ A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## Upgrading to 0.31.1: record switches on by default {#record-switches}
+
+`FINDING_HISTORY_ENABLED` and `POSTURE_SNAPSHOTS_ENABLED` are on by default
+from 0.31.1. The first hourly pass opens an episode for each finding that is
+open then, and the first snapshot is written the day you upgrade; nothing
+reads either yet. To keep them off, set the variable to `false` (or an empty
+value) in `.env`. With Helm, `helm upgrade --reuse-values` keeps
+the previous release's values, so `env.findingHistory` and `env.postureSnapshots`
+stay off; set them to `true` or upgrade with `--reset-then-reuse-values` or your values file.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to

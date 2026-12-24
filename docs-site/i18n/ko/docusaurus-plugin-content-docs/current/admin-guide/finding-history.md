@@ -18,8 +18,8 @@ sidebar_label: 결과 이력
 
 ## 설정 {#switch}
 
-`FINDING_HISTORY_ENABLED`가 기록을 켭니다. 기본값은 꺼짐이며 `true`, `1`, `yes`,
-`on`만 켭니다. 0.31.1 릴리스에서 켭니다.
+`FINDING_HISTORY_ENABLED`가 기록을 켭니다. 0.31.1부터 기본값은 켜짐이며 `true`,
+`1`, `yes`, `on`만 켜진 값으로 봅니다. 끄려면 `false`로 정합니다.
 
 - 꺼져 있는 동안에는 스캔도, 사람의 변경도, 예약 작업도 행을 더하거나 결과의 변경을
   기록하지 않습니다. 이미 쓴 행에는 두 작업이 계속 돕니다. 그룹을 삭제하면 그
@@ -30,7 +30,7 @@ sidebar_label: 결과 이력
 
 <!-- docs-uat: id=finding-history-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
-# In the portal's .env
+# In the portal's .env (this is the default; set false to switch it off)
 FINDING_HISTORY_ENABLED=true
 FINDING_HISTORY_RETENTION_DAYS=1095
 ```

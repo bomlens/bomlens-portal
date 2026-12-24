@@ -2777,13 +2777,14 @@ def finding_history_enabled() -> bool:
     """``FINDING_HISTORY_ENABLED``: the finding episode record of DevSecOps
     stage 5 (unit 5-01a, ``security_finding_episodes``).
 
-    Off by default until the release that turns it on (D5-6). While it is off
-    nothing writes ``security_finding_episodes``: the writers of a finding's
-    status and resolution skip the record, and the seeding beat does nothing.
+    On by default since 0.31.1 (D5-6). Set it to ``false`` to switch it off.
+    While it is off nothing writes ``security_finding_episodes``: the writers
+    of a finding's status and resolution skip the record, and the seeding beat
+    does nothing.
     Nothing reads the table yet, so turning it on changes no answer. Only
     ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time (rule #11).
     """
-    raw = os.getenv("FINDING_HISTORY_ENABLED", "false").strip().lower()
+    raw = os.getenv("FINDING_HISTORY_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 
@@ -5453,13 +5454,14 @@ def posture_snapshots_enabled() -> bool:
     """``POSTURE_SNAPSHOTS_ENABLED``: the daily posture snapshots of DevSecOps
     stage 5 (unit 5-02, D5-6).
 
-    Off by default until 0.31.1. While it is off the snapshot beat returns
-    before it reads anything and nothing writes ``posture_daily_snapshots``.
-    While it is on the beat records each live project's posture once per UTC
-    day. Nothing reads the rows yet. Only ``true`` / ``1`` / ``yes`` / ``on``
-    turn it on. Read at call time (rule #11).
+    On by default since 0.31.1; set it to ``false`` to switch it off. While
+    it is off the snapshot beat returns before it reads anything and nothing
+    writes ``posture_daily_snapshots``. While it is on the beat records each
+    live project's posture once per UTC day. Nothing reads the rows yet.
+    Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on. Read at call time
+    (rule #11).
     """
-    return os.getenv("POSTURE_SNAPSHOTS_ENABLED", "false").strip().lower() in (
+    return os.getenv("POSTURE_SNAPSHOTS_ENABLED", "true").strip().lower() in (
         "1",
         "true",
         "yes",

@@ -214,6 +214,15 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## 0.31.1로 올릴 때: 기록 스위치 기본 켬 {#record-switches}
+
+`FINDING_HISTORY_ENABLED`와 `POSTURE_SNAPSHOTS_ENABLED`는 0.31.1부터 기본으로
+켜집니다. 처음 도는 매시 작업이 그때 열려 있는 결과마다 회차를 열고, 첫 스냅샷은 올린
+날 기록합니다. 아직 이 기록을 읽는 곳은 없습니다. 계속 꺼 두려면 `.env`에서 변수를
+`false`(또는 빈 값)로 정하십시오. Helm에서 `helm upgrade --reuse-values`는
+이전 릴리스의 values를 그대로 쓰므로 `env.findingHistory`와 `env.postureSnapshots`는
+꺼진 채 남습니다. `true`로 정하거나 `--reset-then-reuse-values` 또는 values 파일로 업그레이드하십시오.
+
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
 마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스

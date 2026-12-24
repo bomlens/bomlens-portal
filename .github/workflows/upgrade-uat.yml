@@ -51,6 +51,9 @@ name: Upgrade UAT (previous release to HEAD)
 #      API key made before the upgrade.
 #      These shapes exist in 0.30.x, so the previous release is seeded
 #      directly, not an intermediate revision: no 0.31.0 image exists yet.
+#  10b. the record switches (Q1-10, scripts/ci/record-switches-smoke.sh). After
+#      step 8, with no setting for them: episodes for the uploaded findings,
+#      a deadline outcome after a person closes one, and a daily snapshot row.
 #  11. backup.sh and restore.sh (#568, scripts/ci/backup-restore-smoke.sh).
 #      Before step 3, the previous release's own backup.sh backs it up, with
 #      its workspace on a host directory. After step 8, with a private CA
@@ -103,6 +106,7 @@ on:
       - "scripts/ci/upgrade-smoke.sh"
       - "scripts/ci/assert-engine-upgrade.sh"
       - "scripts/ci/security-findings-smoke.sh"
+      - "scripts/ci/record-switches-smoke.sh"
       - "scripts/ci/sca-cutover-smoke.sh"
       - "scripts/ci/stage4-upgrade-smoke.sh"
       - "scripts/ci/fake_gitlab_notes.py"
@@ -689,6 +693,13 @@ jobs:
       # upgraded stack judges a baseline upload and reads its findings back.
       - name: Upload SARIF with a baseline key and read the findings
         run: scripts/ci/security-findings-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
+
+      # FINDING_HISTORY_ENABLED and POSTURE_SNAPSHOTS_ENABLED are on by
+      # default (0.31.1) and nothing here sets them: the findings above have
+      # episodes, a person's close has a deadline outcome, and the snapshot
+      # task writes a row. Turning a default off fails this step.
+      - name: Episodes, deadline outcomes and snapshots from the defaults
+        run: scripts/ci/record-switches-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
 
       # Migration 0117 ran over the finished database in phase 2.
       - name: Read the SCA verdicts back under the contract

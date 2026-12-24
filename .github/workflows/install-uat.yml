@@ -336,6 +336,25 @@ jobs:
           cat /tmp/uat_scan_poll.json
           exit 1
 
+      # FINDING_HISTORY_ENABLED and POSTURE_SNAPSHOTS_ENABLED are on by default
+      # (0.31.1) and nothing in this job sets them: a baseline SARIF upload
+      # opens episodes, a person's close writes a deadline outcome, and the
+      # snapshot task writes a measured row.
+      - name: Smoke - episodes, deadline outcome and snapshot from the defaults
+        env:
+          SMOKE_BASE_URL: http://localhost:8000
+          ADMIN_EMAIL: admin@uat.example.com
+          ADMIN_PASSWORD: UatAdminPassword123!
+          DOMAIN: localhost
+          POSTGRES_USER: trustedoss
+          POSTGRES_DB: trustedoss
+        run: |
+          set -euo pipefail
+          state="${RUNNER_TEMP}/install-state.json"
+          printf '{"project_id": "%s"}' "$UAT_PROJECT_ID" > "$state"
+          scripts/ci/security-findings-smoke.sh "$state"
+          scripts/ci/record-switches-smoke.sh "$state"
+
       - name: Backup round-trip — backup.sh
         run: |
           set -euo pipefail
