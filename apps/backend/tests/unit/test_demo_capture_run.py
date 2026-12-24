@@ -390,6 +390,15 @@ def test_a_refresh_cookie_in_a_response_fails_the_run(server: FakeServer, tmp_pa
         _run(server, tmp_path / "bundle")
 
 
+def test_the_host_name_in_a_response_fails_the_run(server: FakeServer, tmp_path: Path) -> None:
+    server.extra["/v1/projects/p1"] = lambda user: httpx.Response(
+        200, json={"echo": FIXTURE_HOST_NAME}
+    )
+    with pytest.raises(CaptureError, match="known value host name"):
+        _run(server, tmp_path / "bundle")
+    assert not (tmp_path / "bundle").exists()
+
+
 def test_two_roles_signed_in_as_one_user_fail_the_run(server: FakeServer, tmp_path: Path) -> None:
     server.same_user = True
     with pytest.raises(CaptureError) as exc:
@@ -423,9 +432,9 @@ def test_the_fixture_host_name_is_long_enough_to_be_searched_for() -> None:
 def test_a_host_name_too_short_to_search_for_stops_the_run(
     server: FakeServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Why the fixture pins the name: a short real one (a four-letter computer
+    # Why the fixture pins the name: a short real one (a computer
     # name) must be refused, not skipped.
-    monkeypatch.setattr(socket, "gethostname", lambda: "User")
+    monkeypatch.setattr(socket, "gethostname", lambda: "abc")
     with pytest.raises(ValueError, match="host name"):
         _run(server, tmp_path / "bundle")
 
