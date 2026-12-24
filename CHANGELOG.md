@@ -14,8 +14,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   only the engine worker mounts: `ENGINE_REGISTRY_CONFIG_HOST_PATH` in compose,
   `worker.engine.extraVolumes` in Helm. A file that is there is used by every
   source scan on the engine, and the build of every scanned project can read
-  it, so use a read-only account made for scans. Read the scan engine guide
-  before adding one. The folder of the in-process pipeline is not used, so an
+  it, a pull request from a fork included, so use a read-only account made for
+  scans. Read the scan engine guide before adding one. The folder of the in-process pipeline is not used, so an
   upgrade changes nothing by itself. Backups leave the scans' copies out.
 - The BomLens engine takes package registry addresses for stage 1 from the
   engine worker's environment (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`,

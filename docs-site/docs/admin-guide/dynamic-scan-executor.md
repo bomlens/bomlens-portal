@@ -452,16 +452,25 @@ A Maven or Gradle repository takes its login from a settings file. Put the file,
 
 #### Who can read the login {#engine-registry-files-threat}
 
-Stage 1 runs the scanned project's own build, and that build can read these files. In practice you give the login to **every project the engine scans, whichever team it belongs to, and to everyone who can push code to one of them**. A build script can send it anywhere the engine's network reaches. The in-process pipeline is no different in this. BomLens Portal keeps the login out of its own logs, scan metadata, Job specs and backups, but it cannot keep it from that code.
+Stage 1 runs the scanned project's own build, and that build can read these files. In practice you give the login to **every project the engine scans, whichever team it belongs to**, and with it to:
+
+- everyone who can push code to one of them or upload a source archive for it
+- everyone who can open a pull request or merge request from a fork, **without any right to push**: the [webhook](../ci-integration/webhooks.md#events-that-trigger-a-scan) starts a scan of it like of any other
+- whoever publishes the packages and build plugins these projects use: every source scan gets the files, whatever its language, and resolving dependencies can run a package's own code
+
+A build script can send the login anywhere the engine's network reaches. The in-process pipeline is no different in this.
+
+BomLens Portal does not write the login to its own logs, scan metadata, Job specs or backups. A build can: if it prints the login or writes it into the source tree, the login can end up in the scan log, in the kept source, and in the backups made from them. If that happens, change the password. Deleting the scan does not reach the backups you already have.
 
 So before you add a file:
 
 - Use an account made for scans, with read access to one proxy or group repository and to nothing else. Never a person's account or one that can publish.
 - Use a token you can rotate, and rotate it when a project or a person you no longer trust could have read it. The next scan reads the new file; no restart is needed.
 - Put no login in an address. Addresses are still refused in the [variables above](#engine-registries), and one in these files can end up in logs and SBOMs.
+- If a repository takes pull requests or merge requests from forks, turn those events off in its webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), and start a scan of such a request by hand only after you have read the change. There is no setting that scans it without the login.
 - If not every team may see the repository's content, do not add a file. There is no setting per project or team.
 
-While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
+While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. On Docker, what a killed container left belongs to root, so the reaper first runs a short container from the engine image, without a network, that hands those files to the worker. As long as something is left, each attempt logs `bomlens_registry_files_left_behind`. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
 
 #### What the files do and do not limit {#engine-registry-files-limits}
 
@@ -476,6 +485,8 @@ A file that cannot be used fails every source scan before a container starts, wi
 #### Set it up {#engine-registry-files-setup}
 
 With compose, put the files in `./secrets/engine-registry`, or in the folder `ENGINE_REGISTRY_CONFIG_HOST_PATH` names. The worker runs as user 1000 and has to be able to read them. The folder of the in-process pipeline (`./secrets/registry`) is never used by the engine, so an upgrade does not start handing out files you already have there.
+
+If you are changing over from the in-process engine, let its running source scans finish before you add a file. They run the scanned project's build on the same workspace and as the same user, so such a build could read the copies made for a scan on the engine.
 
 With Helm, create a Secret and mount it on the engine worker alone:
 
