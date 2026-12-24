@@ -298,6 +298,50 @@ CVE-2026-4800 exp:2027-01-30
 # Re-evaluate: 2026-12-14 or when cdxgen ships a minimist≥1.2.6 tree.
 CVE-2021-44906 exp:2027-01-30
 
+# ----------------------------------------------------------------------------
+# cdxgen Node node-pkg dependency CVEs (domutils).
+#
+# domutils 3.2.2 sits in cdxgen's tree (usr/lib/node_modules/@cyclonedx/
+# cdxgen/node_modules/domutils) as a dependency of cheerio 1.2.0 (pinned
+# ^3.2.2) and htmlparser2 10.1.0. Both advisories are fixed only in 4.1.0.
+# The tree was not bumped because domutils 4.x is ESM-only and moves to
+# domhandler 6 / dom-serializer 3 / domelementtype 3, while cheerio,
+# htmlparser2 and css-select in the tree still load domutils 3 through
+# CommonJS require() and share domhandler 5 node objects. A mixed tree cannot
+# be verified without building and running the image, so the swap used for tar
+# and jsonata is not applied here.
+#
+# Reach: cdxgen imports cheerio in one place (lib/helpers/utils.js), in
+# getGoPkgLicense() and getGoPkgVCSUrl(). Both parse the HTML body that
+# pkg.go.dev returns for a Go module, with FETCH_LICENSE=true (set in
+# apps/backend/integrations/cdxgen.py). cheerio's traversal then calls
+# domutils.uniqueSort() on a few selector results. No repository file (HTML,
+# XML, pom) is parsed by cheerio or htmlparser2, but a scanned go.mod chooses
+# which module pages are fetched, so the input is third-party content picked
+# by the scanned repository. Treat the path as REACHABLE in principle, with
+# a low likelihood: the consequence is denial of service of one scan task,
+# not code execution or data exposure.
+# Mitigation: the worker container is capped at 6G memory (docker-compose.yml)
+# and cdxgen runs under a 30 minute per-stage timeout (CdxgenTimeout), then
+# the Celery scan time limits end the task.
+# ----------------------------------------------------------------------------
+
+# CVE-2026-145164 - domutils 3.2.2 -> 4.1.0 - HIGH
+# Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/domutils
+# CVSS: HIGH (memory exhaustion, domutils 2.8.0 up to 4.1.0).
+# Reach: see block above. Only pkg.go.dev response bodies reach cheerio.
+#   Outcome if triggered is exhaustion of one worker's memory limit.
+# Re-evaluate: 2027-01-30 or when cdxgen ships a cheerio/domutils>=4.1 tree.
+CVE-2026-145164 exp:2027-01-30
+
+# CVE-2026-145165 - domutils 3.2.2 -> 4.1.0 - HIGH
+# Target: usr/lib/node_modules/@cyclonedx/cdxgen/node_modules/domutils
+# CVSS: HIGH (inefficient algorithm in removeSubsets family, domutils 1.3.0
+#   up to 4.1.0, CPU and memory cost on large node sets).
+# Reach: same as CVE-2026-145164; bounded by the timeout and memory limit.
+# Re-evaluate: 2027-01-30 or when cdxgen ships a cheerio/domutils>=4.1 tree.
+CVE-2026-145165 exp:2027-01-30
+
 # ---------------------------------------------------------------------------
 # Maven 3.9.x bundle (chore PR #4 worker image): JARs vendored alongside
 # the `mvn` binary so we can run `mvn dependency:tree` for the Java
