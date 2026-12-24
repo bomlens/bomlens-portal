@@ -138,8 +138,18 @@ def _components(api: str, token: str, pid: str) -> list[dict]:
             return items
 
 
-def _key(component: dict) -> str:
-    return component.get("purl") or f"name:{component.get('name')}"
+def _key(component: dict) -> str | None:
+    """The purl without qualifiers, or ``None`` for a component that has no purl.
+
+    The engine path stores purls without qualifiers (``?arch=...&distro=...``)
+    and does not store file or operating-system components; an upload keeps
+    all of them. That difference is older than, and unrelated to, the format
+    setting, so it is counted in the summary and not compared.
+    """
+    purl = component.get("purl")
+    if isinstance(purl, str) and purl.startswith("pkg:"):
+        return purl.split("?", 1)[0]
+    return None
 
 
 def _walk(components: list) -> list[dict]:
@@ -210,14 +220,14 @@ def compare(original: dict, engine: list[dict], upload: list[dict]) -> list[str]
         )
     if not targets:
         problems.append("precondition: the engine's SBOM has no bomlens:scan-target component")
-    e_keys = {_key(c) for c in engine}
-    u_keys = {_key(c) for c in upload}
+    e_keys = {k for k in map(_key, engine) if k}
+    u_keys = {k for k in map(_key, upload) if k}
     if not any(k.startswith(STDLIB_PREFIX) for k in u_keys):
         problems.append("upload: no pkg:golang/stdlib component stored")
     for k in sorted(k for k in u_keys if k.startswith(NEW_STDLIB_PREFIX)):
         problems.append(f"upload: stores the Go standard library as {k}")
     for t in targets:
-        for tk in (t.get("purl"), f"name:{t.get('name')}"):
+        for tk in (_key(t),):
             if tk and tk in u_keys:
                 problems.append(f"upload: stores the scan target {tk} as a component")
     for k in sorted(e_keys - u_keys):
@@ -267,6 +277,10 @@ def main() -> int:
         "engine_components": len(engine),
         "upload_components": len(upload),
         "format_compat_record": (scan2.get("metadata") or {}).get("bomlens_format_compat"),
+        "not_compared": {
+            "engine": sum(1 for c in engine if _key(c) is None),
+            "upload": sum(1 for c in upload if _key(c) is None),
+        },
         "differences": problems,
     }
     (out / "summary.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
@@ -275,7 +289,8 @@ def main() -> int:
         f"### Upload path comparison: {args.image}",
         "",
         f"engine scan {len(engine)} components, upload {len(upload)} components, "
-        f"upload record {record['format_compat_record']}",
+        f"upload record {record['format_compat_record']}; without a purl, not compared: "
+        f"engine {record['not_compared']['engine']}, upload {record['not_compared']['upload']}",
         "",
     ]
     lines += [f"- {p}" for p in problems] or ["Same components."]

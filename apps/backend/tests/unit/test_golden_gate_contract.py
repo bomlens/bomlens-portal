@@ -503,3 +503,15 @@ def test_the_containers_job_runs_the_upload_comparison_outside_the_gate_names() 
     assert "@sha256:" in step["env"]["GOLDEN_UPLOAD_COMPARE_IMAGE"]
     # Not a gate case: the image list the gate diffs against baselines does not name it.
     assert step["env"]["GOLDEN_UPLOAD_COMPARE_IMAGE"] not in {i["ref"] for i in rg.load_images()}
+
+
+def test_upload_comparison_ignores_qualifiers_and_components_without_a_purl() -> None:
+    uc = _upload_compare()
+    engine = [{"purl": "pkg:golang/stdlib@1.23.0"}, {"purl": "pkg:apk/alpine/musl@1.2.5-r0"}]
+    upload = [
+        {"purl": "pkg:golang/stdlib@1.23.0"},
+        {"purl": "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=3.20.3"},
+        {"name": "/bin/busybox"},
+        {"purl": "os:alpine@3.20.3"},
+    ]
+    assert uc.compare(_sbom(), engine, upload) == []
