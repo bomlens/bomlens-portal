@@ -60,6 +60,15 @@ def in_worker(code: str) -> str:
     return text.decode().strip().splitlines()[-1]
 
 
+def reclaimed(scan_id: str) -> int:
+    """How often the engine worker's log says it reclaimed this scan's copies."""
+    log = compose.output("docker-compose", "logs", "--no-color", "worker-engine").decode()
+    return sum(
+        "bomlens_registry_copies_reclaimed" in line and uuid.UUID(scan_id).hex in line
+        for line in log.splitlines()
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
@@ -115,13 +124,13 @@ def main() -> int:
         f"now() - interval '1 hour' WHERE id = '{scan_id}'\"",
     )
     compose.check(b"UPDATE 1" in aged, "killed: the scan's end was moved back")
-    print(in_worker(
-        "from tasks.bomlens_engine_reaper import bomlens_engine_reaper_task as t; print(t.run())"
-    ))
-    # The worker's own reaper may be at it; this run then leaves the scan to it.
-    deadline = time.time() + 120
-    while time.time() < deadline and (engine_containers(scan_id) or holding(folder, password)):
-        time.sleep(5)
+    # The guide's command. It runs in the worker, whose log says who removed it.
+    compose.output(
+        "docker-compose", "exec", "-T", "worker-engine",
+        "celery", "-A", "tasks.celery_app", "call", "trustedoss.bomlens_engine_reaper",
+    )
+    wait_for("the reaper to say that it removed the copies", 180, lambda: reclaimed(scan_id))
+    compose.check(reclaimed(scan_id) == 1, "killed: the reaper removed the copies, once")
     compose.check(not engine_containers(scan_id), "killed: no container of the scan is left")
     compose.check(holding(folder, password) == [], "killed: the login is gone")
     listed = compose.output("sudo", "find", str(folder), "-maxdepth", "2").decode()

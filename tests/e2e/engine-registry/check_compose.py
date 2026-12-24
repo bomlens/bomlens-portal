@@ -8,6 +8,7 @@ folder and a signing key.
 
 * With the login in the files, the library only the repository's own POM names
   is in the SBOM. Without it, the same scan does not find it.
+* A Go project, whose module cache is read-only, leaves nothing behind either.
 * The password is nowhere it should not be: container settings while a scan
   runs, the workspace while and after, logs, the database (audit log and scan
   metadata), SBOM downloads and the signature bundle. Each place is also
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -242,6 +244,34 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
     search(f"{label}: the scan's row in the API", {"row": json.dumps(row).encode()}, needles)
 
 
+def go_scan(token: str, work: Path, volume: Path) -> None:
+    """Go makes its module cache read-only; the worker has to remove it alone."""
+    print("\n== go, with the login", flush=True)
+    folder = work / "go"
+    shutil.copytree(Path(golden.__file__).parent / "fixtures" / "go", folder / "project")
+    pid, body = uploaded(token, "registry-go", folder / "project")
+    with Watch(volume, folder / "during"):
+        sid, ended, row, _ = golden._run_scan(API, token, pid, body)
+    check(ended == "succeeded", f"go: the scan succeeded ({ended})")
+    metadata = row.get("metadata") or row.get("scan_metadata") or {}
+    run = metadata.get("scan_engine_run") or {}
+    check(run.get("registry_files") == ROLES, "go: the scan had the files")
+    cache = output(
+        "sudo", "find", str(folder / "during" / sid / "bomlens"), "-path", "*/tmp-*/pkg/mod/*",
+        "-type", "d", "!", "-perm", "-200",
+    ).decode().splitlines()
+    check(bool(cache), f"go: read-only folders were in the containers' /tmp ({len(cache)})")
+    # The task ends a moment after the scan does.
+    deadline = time.time() + 30
+    while True:
+        left = output("sudo", "find", str(volume / sid), "-mindepth", "1", "-maxdepth", "1")
+        names = sorted(Path(p).name for p in left.decode().splitlines())
+        if names == ["scan.log"] or time.time() > deadline:
+            break
+        time.sleep(1)
+    check(names == ["scan.log"], f"go: only the scan's log is left {names}")
+
+
 def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> None:
     print("\n== the installation, after the scans", flush=True)
     after = work / "after"
@@ -293,6 +323,8 @@ def main() -> int:
         case.settings_files(args.settings, args.url, user, password if login else None)
         for kind in case.PROJECTS:
             scan(token, kind, args.url, args.work, args.volume, login, needles)
+        if login:
+            go_scan(token, args.work, args.volume)
     time.sleep(3)
     whole_installation(args.work, args.volume, needles)
     print(f"\n{len(failures)} failure(s)")
