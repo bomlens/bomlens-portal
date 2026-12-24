@@ -897,7 +897,9 @@ worker:
       limits:
         cpu: "1"
         memory: 1Gi
-    # Variables for the engine worker only, as name: value pairs.
+    # Variables for the engine worker only, as name: value pairs. Package
+    # registry addresses for stage 1 (PIP_INDEX_URL, ...) go here; an internal
+    # mirror also needs networkPolicy.engineJobs.extraEgress. No secrets.
     extraEnv: {}
     # Pod settings of the engine's Jobs (SCAN_ENGINE_K8S_*).
     jobs:

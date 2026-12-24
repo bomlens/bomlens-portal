@@ -176,7 +176,7 @@ SCAN_ANDROID_IMAGE_TAG=v1.0.0                            # semver 또는 sha256:
 - **읽기 전용 루트 파일시스템.** `/tmp`만 워크스페이스의 임시 폴더로 씁니다. 1단계는 `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT=false`로 쓰기 가능한 루트를 줄 수 있습니다(아래 표 참고).
 - **위의 사이드카와 같은 격리.** `--cap-drop ALL` 뒤에 최소한의 권한만 다시 추가하고, `no-new-privileges`를 켜고, `SCAN_SIDECAR_PIDS_LIMIT`, `SCAN_SIDECAR_MEMORY`, `SCAN_SIDECAR_CPUS` 제한을 적용하며 스왑은 쓰지 않습니다.
 - **네트워크 없음.** 1단계만 `SCAN_BOMLENS_NETWORK`에 연결합니다. 워커는 `host`, `none`, `bridge`, `default`(기본 브리지에서는 컨테이너끼리 서로 접근할 수 있습니다), compose 네트워크인 `trustedoss`와 `trustedoss-docker-api`, 이름 대신 쓴 ID, 워커 자신이 연결된 네트워크(이름과 ID 모두 비교)를 거부합니다. `SCAN_BOMLENS_NETWORK`에는 아래 설명대로 별도 네트워크를 만들어 지정하십시오. 이전 릴리스에서 쓰던 `bridge` 값은 이제 거부됩니다. 워커가 자기 네트워크를 읽지 못하면 1단계를 아예 실행하지 않습니다. 2단계는 Trivy 데이터베이스를 내려받지 않고 워커의 데이터베이스를 읽기 전용으로 읽으므로, BomLens Portal의 다른 기능과 같은 취약점 데이터를 씁니다.
-- **허용 목록에 있는 환경변수만 전달.** 워커의 환경변수는 넘기지 않습니다. `GOPROXY`, `GOSUMDB`, 그리고 1단계에만 넘기는 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`(대소문자 모두) 같은 전달 대상 이름은 엔진 워커에 설정되어 있을 때 그 값을 그대로 넘깁니다. 워커 자신의 루프백 주소(`127.0.0.1`, `localhost`, `::1`)를 가리키는 프록시는 넘기지 않습니다. 컨테이너 안에서 그 주소는 컨테이너 자신이기 때문입니다. 프록시 URL에 인증 정보가 들어 있으면 스캔 대상 프로젝트의 코드를 실행하는 빌드에 그대로 전달되므로, 패키지 읽기 권한만 있는 인증 정보를 쓰십시오. 워커는 값을 소유자만 읽을 수 있는 파일로 Docker CLI에 넘기고, 컨테이너가 생성되는 즉시 그 파일을 지웁니다. 그래서 값이 명령줄에도 프로세스 목록에도 나타나지 않습니다. 다만 값은 엔진 컨테이너의 환경변수에 남아, 컨테이너가 지워질 때까지 그 컨테이너에 `docker inspect`를 실행하면 보입니다.
+- **허용 목록에 있는 환경변수만 전달.** 워커의 환경변수는 넘기지 않습니다. `GOPROXY`, `GOSUMDB`, [패키지 저장소 주소](#engine-registries), 그리고 1단계에만 넘기는 `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`(대소문자 모두) 같은 전달 대상 이름은 엔진 워커에 설정되어 있을 때 그 값을 그대로 넘깁니다. 워커 자신의 루프백 주소(`127.0.0.1`, `localhost`, `::1`)를 가리키는 프록시는 넘기지 않습니다. 컨테이너 안에서 그 주소는 컨테이너 자신이기 때문입니다. 프록시 URL에 인증 정보가 들어 있으면 스캔 대상 프로젝트의 코드를 실행하는 빌드에 그대로 전달되므로, 패키지 읽기 권한만 있는 인증 정보를 쓰십시오. 워커는 값을 소유자만 읽을 수 있는 파일로 Docker CLI에 넘기고, 컨테이너가 생성되는 즉시 그 파일을 지웁니다. 그래서 값이 명령줄에도 프로세스 목록에도 나타나지 않습니다. 다만 값은 엔진 컨테이너의 환경변수에 남아, 컨테이너가 지워질 때까지 그 컨테이너에 `docker inspect`를 실행하면 보입니다.
 - **종료 기한.** 엔진 컨테이너마다 스캔 ID와 종료 기한을 레이블로 붙입니다. 스캔이 더 이상 실행 중이 아니거나 기한이 지나면 엔진 워커가 컨테이너를 제거합니다(컨테이너를 시작한 것과 같은 러너 패키지로 제거합니다). 5분마다 확인하고, 스캔을 취소하면 바로 확인합니다. 그래서 워커가 강제 종료되어 남은 컨테이너도 몇 분 안에 제거됩니다.
 
 ### 워커별 실행 범위 {#engine-workers}
@@ -357,6 +357,86 @@ Job의 설정은 `worker.engine.jobs`(pull secret, 노드 선택자, 우선순�
 <!-- docs-uat: id=dynamic-scan-executor-engine-helm-verify kind=manual tier=manual -->
 클러스터에서 확인하려면 `kubectl -n <네임스페이스> get deployment <릴리스>-trustedoss-worker-engine`으로 Deployment를 확인하고, 스캔을 실행하면서 `kubectl -n <네임스페이스> get jobs -l app.kubernetes.io/part-of=bomlens-engine`를 보십시오. 엔진 컨테이너마다 Job이 하나씩 나타나고, 끝나고 약 10분 안에 사라집니다. 저장소의 `engine-kind` 워크플로가 이를 임시 클러스터에서 소스 스캔, 이미지 스캔, 네트워크와 토큰 확인으로 수행합니다.
 
+### 1단계의 패키지 저장소 {#engine-registries}
+
+1단계는 스캔 대상 프로젝트의 의존성을 받아 옵니다. 따로 정하지 않으면 공용 저장소를 씁니다. 미러를 쓰게 하려면 각 도구가 읽는 환경변수를 `worker-engine`의 환경에 설정합니다. BomLens Portal은 값을 검사한 뒤 소스 스캔의 1단계에 넘깁니다. 설정하지 않은 이름은 아무 영향이 없습니다.
+
+| 환경변수 | 값 | 용도 |
+|---|---|---|
+| `PIP_INDEX_URL`, `UV_INDEX_URL`, `UV_DEFAULT_INDEX` | 주소 | Python 패키지 |
+| `NPM_CONFIG_REGISTRY`(또는 `npm_config_registry`), `YARN_NPM_REGISTRY_SERVER` | 주소 | npm과 Yarn 패키지 |
+| `MVNW_REPOURL` | 주소 | 프로젝트의 Maven 래퍼가 Maven을 내려받는 곳. Maven이 쓰는 저장소 자체는 환경변수로 정할 수 없습니다. |
+| `CARGO_REGISTRIES_<NAME>_INDEX` | 주소(`sparse+https://`도 가능) | Cargo 저장소의 색인 |
+| `CARGO_REGISTRIES_<NAME>_PROTOCOL` | `git` 또는 `sparse` | 그 색인을 읽는 방식 |
+| `CARGO_REGISTRY_DEFAULT` | 저장소 이름(`a-z`, `0-9`, `-`, `_`) | 기본 Cargo 저장소 |
+| `BUNDLE_MIRROR__RUBYGEMS__ORG` | 주소 | rubygems.org의 미러 |
+| `GOPRIVATE`, `GONOSUMDB`, `GONOPROXY` | Go 모듈 경로 패턴 | 사설 Go 모듈. `GOPROXY`, `GOSUMDB`와 함께 씁니다. |
+| `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` | 주소 | `CDXGEN_FETCH_LICENSE`를 켰을 때 cdxgen이 라이선스를 조회하는 곳. cdxgen은 이 주소 뒤에 패키지 이름을 붙이므로 cdxgen의 기본값(`https://registry.npmjs.org/`)과 같은 모양으로 끝내십시오. |
+
+**주소에는 비밀을 넣지 마십시오.** 경로에 토큰을 넣는 방식도 마찬가지입니다. 1단계는 스캔 대상 프로젝트의 빌드를 실행하므로 그 프로젝트의 코드가 여기 있는 값을 모두 읽을 수 있습니다. 주소는 엔진 컨테이너의 설정이나 Kubernetes Job에도 읽을 수 있는 상태로 남습니다. BomLens Portal은 스캔 로그와 오류 메시지에서 주소가 적은 그대로 찍힌 곳을 가리고, 8자 이상인 경로는 경로만 찍혀도 가립니다. 하지만 도구가 다른 형태로 찍을 수 있고, 스캔 대상 코드가 읽는 것은 막지 못합니다. 호스트와 포트는 로그에 남을 수 있으며, 빌드가 어느 저장소에 연결하지 못했는지 확인할 때 쓸 수 있습니다. 로그인이 필요한 저장소는 아직 엔진에서 지원하지 않습니다.
+
+**주소는 저장된 스캔 결과에도 남을 수 있습니다.** 사내 미러는 보통 패키지 정보의 내려받기 주소를 자기 주소로 바꾸고, 엔진은 그 주소를 기록합니다. 그러면 미러의 주소가 경로까지 BomLens Portal이 저장한 스캔 SBOM, [서명 번들](../ci-integration/sbom-signature-verification.md)(`sbom/signature-bundle`), 컴포넌트 상세 API의 `raw_data`에 남습니다. 서명은 엔진이 만든 SBOM 원본에 대한 것이므로 BomLens Portal은 이 주소를 지우지 않습니다. 내려받는 SBOM 네 가지(CycloneDX JSON과 XML, SPDX JSON과 Tag-Value)에는 이 필드들이 없지만, 각 패키지의 PURL은 엔진이 쓴 그대로 들어갑니다. crates.io가 아닌 레지스트리에서 받은 Cargo 크레이트는 PURL에 색인 주소가 붙으므로(`?repository_url=`) PURL을 싣는 모든 내보내기(SBOM, VEX, Excel 보고서)에도 주소가 남습니다. 이런 크레이트는 crates.io의 크레이트와 다른 컴포넌트로 다루므로, 레지스트리 주소를 바꾸면 승인과 취약점 검토를 처음부터 다시 하게 됩니다. 시험 스캔에서 npm과 Go 패키지의 PURL에는 주소가 없었고, 다른 생태계는 확인하지 않았습니다. 서명 번들이나 내보낸 파일을 외부에 전달하면 사내 호스트 이름이 드러날 수 있으니 전달하기 전에 확인하십시오.
+
+값의 형식이 틀리면 컨테이너를 시작하기 전에 소스 스캔이 실패합니다. 오류에는 변수 이름과 어긴 규칙만 나오고 값은 나오지 않습니다. 틀린 값을 조용히 빼면 빌드가 공용 저장소로 가고 틀린 SBOM이 남기 때문입니다. 컨테이너 스캔은 이 설정을 읽지 않습니다. 다만 `GOPROXY`는 전과 같이 함께 전달되므로, 여기에 로그인 정보(`https://user:password@...`)가 있으면 컨테이너 스캔도 실패합니다. 다음과 같은 주소는 거부합니다.
+
+- 사용자 이름이나 비밀번호가 든 주소. 경로를 포함해 어디든 `@`나 `%40`이 있으면 거부합니다.
+- `https://`나 `http://`로 시작하는 주소 하나가 아니거나, 호스트와 포트가 올바르지 않은 주소. `http://`는 받지만 워커 로그에 경고를 남깁니다.
+- 쿼리(`?`), 조각(`#`), 백슬래시가 있는 주소.
+- 자기 자신을 가리키는 주소(`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`). 컨테이너 안에서는 컨테이너 자신을 뜻합니다.
+- 1024자를 넘거나, 공백, 줄바꿈, ASCII가 아닌 문자가 든 주소.
+
+`GOPRIVATE`와 `GONOSUMDB`에서는 각 패턴에 와일드카드 없는 호스트 부분이 하나 이상 있어야 합니다. 그래서 `*`, `*.*`, `git*`는 거부합니다. 자기 것이 아닌 모듈의 체크섬 검증까지 꺼지기 때문입니다. 자기 도메인을 쓰십시오(`*.corp.example`). `*.com` 같은 패턴은 받지만 공용 모듈도 대부분 포함합니다. `GONOPROXY=*`는 받습니다.
+
+`GOPROXY`와 `GOSUMDB`는 어디든 `@`나 `%40`이 있으면 거부합니다. `GOPROXY`의 다른 값(`direct`, `off`, `,`나 `|`로 나눈 목록)은 전과 같이 동작합니다.
+
+**업그레이드하기 전에** 위의 환경변수가 `worker-engine`에 이미 있는지 확인하십시오. 이전 릴리스의 엔진은 이 변수들을 무시했고, `GOPROXY`와 `GOSUMDB`는 더 느슨하게 검사해 넘겼습니다. 이제는 값이 적용되며, 규칙에 어긋나는 값이 있으면 모든 소스 스캔이 실패합니다.
+
+compose에서는 `docker-compose.override.yml`에 설정합니다. `docker-compose.yml`은 이 이름들을 `.env`에서 넘기지 않습니다. 파일을 반영하는 방법은 [사설 인증기관](./private-ca.md)에 있습니다.
+
+```yaml
+# docker-compose.override.yml
+services:
+  worker-engine:
+    environment:
+      PIP_INDEX_URL: https://nexus.example.com/repository/pypi/simple
+      NPM_CONFIG_REGISTRY: https://nexus.example.com/repository/npm/
+      GOPROXY: https://nexus.example.com/repository/go/
+      GOPRIVATE: git.example.com
+```
+
+Helm에서는 엔진 워커에만 적용되는 `worker.engine.extraEnv`를 씁니다. `networkPolicy.enabled`를 켰다면 엔진의 Job은 공용 주소의 443, 80 포트에만 접속할 수 있으므로, 사내 미러로 가는 경로도 열어야 합니다. 대역 전체가 아니라 미러의 주소와 포트만 적으십시오.
+
+```yaml
+worker:
+  engine:
+    extraEnv:
+      PIP_INDEX_URL: https://nexus.example.com:8081/repository/pypi/simple
+      NPM_CONFIG_REGISTRY: https://nexus.example.com:8081/repository/npm/
+networkPolicy:
+  engineJobs:
+    extraEgress:
+      - to:
+          - ipBlock:
+              cidr: 10.30.0.10/32      # 패키지 미러
+        ports:
+          - port: 8081
+            protocol: TCP
+```
+
+스캔 메타데이터의 `scan_engine_run`에는 넘긴 이름의 목록이 값 없이 `registry_env`로 기록됩니다.
+
+#### 넘기지 않는 이름 {#engine-registries-not-passed}
+
+다음 이름은 `worker-engine`에 있어도 넘기지 않습니다. `GITHUB_API_URL`을 뺀 나머지는 워커가 이름과 함께 `bomlens_registry_env_not_passed`를 로그에 남기고 스캔을 계속합니다.
+
+| 환경변수 | 이유 |
+|---|---|
+| `PIP_EXTRA_INDEX_URL` | pip은 두 색인 가운데 높은 버전을 고르므로, 공용 패키지가 이름이 같은 사내 패키지를 대신할 수 있습니다. 둘을 묶은 색인 하나를 `PIP_INDEX_URL`로 지정하십시오. 프로젝트에 든 설정 파일은 여전히 색인을 더할 수 있습니다. |
+| `PIP_TRUSTED_HOST`, `GOINSECURE` | TLS 검증이나 체크섬 검증을 끕니다. |
+| `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` | 기존 파이프라인이 쓰는 `worker-scan`의 파일을 가리킵니다([사설 레지스트리](./private-registries.md) 참고). Helm에서는 `env.extraEnv`가 아니라 `worker.scan.extraEnv`에 설정하십시오. |
+| `GITHUB_API_URL` | GitHub App과 PR 댓글에 쓰는 BomLens Portal 설정과 이름이 같고, compose에서는 항상 값이 있습니다. 엔진은 계속 `https://api.github.com`을 씁니다. |
+| 끝이 다르거나 이름이 소문자인 `CARGO_REGISTRIES_…` | Cargo 토큰은 인증 정보이며, 엔진은 위의 두 형식만 받습니다. |
+
 ### 엔진 이미지의 라이선스 {#engine-image-licences}
 
 엔진 이미지는 BomLens Portal 이미지, Helm 차트, 오프라인 번들 어디에도 들어 있지 않습니다. 엔진 워커가 스캔에 필요할 때 이미지를 받아 각각 별도 컨테이너로 실행합니다. 이미지마다 라이선스 조건이 따로 있으며, 요약은 `THIRD_PARTY_NOTICES.md` 4절에 있습니다.
@@ -410,12 +490,12 @@ docker-compose rm -f worker-engine docker-socket-proxy
 - `worker-engine` 로그에 `bomlens_engine_start`가 남고, 이어서 컨테이너마다 `bomlens_container_start`와 종료 코드가 담긴 `bomlens_container_exit`가 남습니다.
 
 <!-- docs-uat: id=dynamic-scan-executor-engine-verify-metadata kind=manual tier=manual -->
-- 스캔 메타데이터에 `scan_engine`(BomLens 버전, 이미지 다이제스트, 단계별 상태)과 `scan_engine_run`(계획 상태, 1단계 종료 코드, 강제 종료 여부, 소스 복원 여부)이 기록됩니다. 컨테이너 스캔이면 `scan_engine.input_kind`가 `image`이고, `scan_engine_run`에는 `mode` `image`, 엔진이 받은 참조, 종료 코드가 기록됩니다.
+- 스캔 메타데이터에 `scan_engine`(BomLens 버전, 이미지 다이제스트, 단계별 상태)과 `scan_engine_run`(계획 상태, 1단계 종료 코드, 강제 종료 여부, 소스 복원 여부, 넘긴 저장소 설정의 이름)이 기록됩니다. 컨테이너 스캔이면 `scan_engine.input_kind`가 `image`이고, `scan_engine_run`에는 `mode` `image`, 엔진이 받은 참조, 종료 코드가 기록됩니다.
 
 ### 이번 미리 보기에 없는 것 {#engine-not-yet}
 
 - 의존성이 바뀌지 않은 경우 이전 스캔의 SBOM을 재사용하는 기능. BomLens 스캔은 항상 엔진을 실행합니다.
-- 1단계의 사설 패키지 레지스트리 인증 정보(기존 파이프라인이 읽는 `/etc/bomlens-portal/registry` 파일)와 SCANOSS 단계.
+- 로그인이 필요한 1단계 패키지 저장소(기존 파이프라인이 읽는 `/etc/bomlens-portal/registry` 파일)와 SCANOSS 단계.
 - 이미지 스캔의 사설 컨테이너 레지스트리. 인증 정보가 저장된 레지스트리의 이미지는 거부합니다([엔진으로 실행하는 컨테이너 이미지 스캔](#engine-container-scans) 참고).
 - 컨테이너 생성 요청을 검사하는 프록시, 엔진 컨테이너를 별도 런타임으로 격리하는 기능.
 

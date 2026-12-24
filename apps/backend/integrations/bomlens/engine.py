@@ -81,7 +81,7 @@ from core.config import (
     scan_engine_backend,
     workspace_root,
 )
-from integrations.bomlens import contract
+from integrations.bomlens import contract, registry_env
 from integrations.bomlens.engine_util import (
     ERROR_TAIL_LINE_CHARS,
     ERROR_TAIL_LINES,
@@ -121,7 +121,8 @@ _TAIL_LINES_KEPT: Final = 60
 _TAIL_LINE_MAX_CHARS: Final = 4096
 
 #: Names the stage 1 container may take from the worker's environment, when the
-#: worker has them set: the proxy, the Go module proxy and the build knobs.
+#: worker has them set: the proxy, the Go module proxy and the build knobs. The
+#: other package registry settings are in :mod:`integrations.bomlens.registry_env`.
 STAGE1_WORKER_ENV: Final = frozenset(
     {
         "BOMLENS_KEEP_BUILD_OUTPUT",
@@ -341,9 +342,15 @@ def _volumes(
 
 
 def build_policy(
-    *, deep_license: bool, include_non_shipped: bool
+    *, deep_license: bool, include_non_shipped: bool, registry_settings: bool = False
 ) -> tuple[RunnerPolicy, DockerOptions | KubernetesOptions]:
-    """The package's policy and backend options from BomLens Portal's settings, read per call."""
+    """The package's policy and backend options from BomLens Portal's settings, read per call.
+
+    ``registry_settings`` checks the worker's package registry settings and
+    hands them to stage 1. Only a source scan asks for it: an image scan has no
+    stage 1, so a wrong address there must not fail it. ``GOPROXY`` is in the
+    policy of both, as before, and a login the runner finds in it fails both.
+    """
     prefix = stage1_image_prefix(bomlens_stage1_image_prefix())
     getuid, getgid = getattr(os, "getuid", None), getattr(os, "getgid", None)
     if getuid is None or getgid is None:
@@ -352,6 +359,8 @@ def build_policy(
     on_kubernetes = isinstance(options, KubernetesOptions)
     secret_store = engine_k8s_secret_name() if on_kubernetes else _WORKER_SECRETS
     stage1_env = _worker_env(STAGE1_WORKER_ENV | frozenset(_PROXY_ENV), secret_store)
+    if registry_settings:
+        stage1_env.update(registry_env.registry_env(stage1_env))
     stage2_env: dict[str, object] = {"BOMLENS_TRIVY_DB_MAX_AGE_DAYS": str(trivy_db_max_age_days())}
     if include_non_shipped:
         stage1_env["BOMLENS_INCLUDE_NON_SHIPPED"] = "true"
@@ -404,8 +413,12 @@ class _Output:
     callbacks: dict[str, Callable[[str, str], None]] = field(default_factory=dict)
     #: The stage that printed last: the one a run with no result is about.
     last_stage: str | None = None
+    #: Hides the registry addresses the run was given. Applied to the whole
+    #: line, before anything cuts it: a cut address would no longer match.
+    mask: Callable[[str], str] = lambda line: line
 
     def __call__(self, stage: str, line: str) -> None:
+        line = self.mask(line)
         self.last_stage = stage
         tail = self.tails.setdefault(stage, deque(maxlen=_TAIL_LINES_KEPT))
         tail.append(line[:_TAIL_LINE_MAX_CHARS])
@@ -735,9 +748,11 @@ def run_source(
     ``on_finish`` is called once, also when the run raised.
     """
     policy, options = build_policy(
-        deep_license=deep_license, include_non_shipped=include_non_shipped
+        deep_license=deep_license,
+        include_non_shipped=include_non_shipped,
+        registry_settings=True,
     )
-    output = _Output(line_sink)
+    output = _Output(line_sink, mask=registry_env.output_mask(policy.stage1_env))
     image = policy.stage2_image
     record = RunRecord(image.ref, image.digest)
     result: Any = None
@@ -760,7 +775,11 @@ def run_source(
         except PackageError as exc:
             raise _failure(exc, output) from None
         finally:
-            record.metadata = _run_metadata(backend.stages, result, image=False)
+            record.metadata = {
+                **_run_metadata(backend.stages, result, image=False),
+                # Names only, never a value.
+                "registry_env": registry_env.passed_names(policy.stage1_env),
+            }
         _check_stage1(backend.stages)
         return EngineRun(
             output_dir=result.output_dir,

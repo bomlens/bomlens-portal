@@ -186,7 +186,7 @@ x-backend-env: &backend-env
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
   # #400 - private package-registry auth for source-scan dependency
   # resolution (Maven / npm / pip). Empty by default; mirrors
-  # docker-compose.yml's block of the same name - see that file for the
+  # the block on docker-compose.yml's worker-scan - see that file for the
   # full rationale (cdxgen's MVN_ARGS mechanism, why there is no
   # MAVEN_SETTINGS variable, why NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE
   # are plain npm/pip behaviour). The config-file directory is mounted on

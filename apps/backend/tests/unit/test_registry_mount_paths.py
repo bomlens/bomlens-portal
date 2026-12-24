@@ -38,3 +38,23 @@ def test_both_registry_paths_are_mounted_from_one_host_directory(
 def test_the_paths_are_the_ones_the_guides_name() -> None:
     assert REGISTRY_CONFIG_DIR == "/etc/bomlens-portal/registry"
     assert LEGACY_REGISTRY_CONFIG_DIR == "/etc/trusca/registry"
+
+
+POINTERS = ("MVN_ARGS", "NPM_CONFIG_USERCONFIG", "PIP_CONFIG_FILE")
+
+
+def test_only_the_worker_with_the_files_gets_the_names_that_point_at_them() -> None:
+    """worker-scan runs cdxgen and has the mount, and gets each name as before
+    (empty when .env leaves it out). No other service does: on worker-engine a
+    value would name a file that is not there."""
+    services = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))[
+        "services"
+    ]
+    given = {
+        name: {k: v for k, v in (service.get("environment") or {}).items() if k in POINTERS}
+        for name, service in services.items()
+        if isinstance(service.get("environment"), dict)
+    }
+    assert "worker-engine" in given
+    assert given.pop("worker-scan") == {name: f"${{{name}:-}}" for name in POINTERS}
+    assert not any(given.values()), given
