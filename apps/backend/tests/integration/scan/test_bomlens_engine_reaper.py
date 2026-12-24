@@ -6,6 +6,7 @@ real database, so the reaper's query is what decides.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import time
 import uuid
@@ -22,7 +23,7 @@ from integrations.bomlens.engine import EngineContainer
 from models import Scan
 from tasks import bomlens_engine_reaper
 from tasks.bomlens_engine_reaper import reap_engine_containers, reclaim_registry_copies
-from tests._bomlens_engine import FakeBackend
+from tests._bomlens_engine import Behaviour, FakeBackend
 from tests.integration.scan.test_bomlens_result import _seed_running_source_scan
 
 pytestmark = pytest.mark.integration
@@ -331,6 +332,97 @@ def test_nothing_is_removed_when_what_runs_is_not_known(
     unlabelled.engine_list = [_c("whose", None, None)]
     assert reclaim_registry_copies(unlabelled) == 0
     assert folder.is_dir()
+
+
+@pytest.fixture
+def docker_settings(monkeypatch: pytest.MonkeyPatch, workspace: Path) -> None:
+    monkeypatch.setenv("SCAN_ENGINE_BACKEND", "docker")
+    monkeypatch.setenv("SCAN_DOCKER_VOLUME_STRATEGY", "named")
+    monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "trustedoss_workspace")
+    monkeypatch.setenv("SCAN_WORKSPACE_MOUNT", str(workspace))
+    monkeypatch.setenv("SCAN_TRIVY_CACHE_VOLUME", "trustedoss_trivy")
+
+
+def _killed_stage1(folder: Path) -> Path:
+    """A login in a folder the worker cannot empty: root's on an installation."""
+    home = folder.parent / "bomlens" / "tmp-1-stage1" / "sbomhome"
+    home.mkdir()
+    (home / "gradle.properties").write_text("x")
+    home.chmod(0o555)
+    return home
+
+
+not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+
+
+@not_as_root
+def test_what_a_killed_container_left_is_handed_over_and_removed(
+    workspace: Path, sync_session: Session, docker_settings: None
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    folder = _copies(workspace, scan_id)
+    home = _killed_stage1(folder)
+    backend = FakeBackend(workspace=workspace)
+
+    def chown(run: Any) -> None:
+        assert run.host("/w/engine") == folder.parent / "bomlens"
+        home.chmod(0o755)
+
+    backend.behave("chown", Behaviour(effect=chown))
+    assert reclaim_registry_copies(backend) == 1
+    assert len(backend.runs) == 1
+    assert not folder.exists() and not home.exists()
+
+
+@not_as_root
+@pytest.mark.parametrize("how", ["exit", "stuck"])
+def test_a_scan_that_cannot_be_cleaned_is_found_again_and_does_not_stop_the_others(
+    workspace: Path, sync_session: Session, docker_settings: None, how: str
+) -> None:
+    # The one that fails is looked at first.
+    bad, good = sorted((_seed_running_source_scan(), _seed_running_source_scan()))
+    folders = {scan_id: _copies(workspace, scan_id) for scan_id in (bad, good)}
+    for scan_id in folders:
+        _end(sync_session, scan_id, "failed", _LONG_AGO)
+    home = _killed_stage1(folders[bad])
+    backend = FakeBackend(workspace=workspace)
+    backend.behave("chown", Behaviour(exit_code=1, stuck=how == "stuck"))
+    with structlog.testing.capture_logs() as logs:
+        assert reclaim_registry_copies(backend) == 1
+    assert folders[bad].is_dir() and not folders[good].exists()
+    events = [e["event"] for e in logs]
+    assert events.count("bomlens_registry_copies_reclaimed") == 1
+    assert ("bomlens_registry_copies_not_handed_over" in events) is (how == "stuck")
+
+    backend.behave("chown", Behaviour(effect=lambda _run: home.chmod(0o755)))
+    assert reclaim_registry_copies(backend) == 1
+    assert not folders[bad].exists() and not home.exists()
+
+
+@not_as_root
+def test_nothing_is_handed_over_while_a_container_of_the_scan_is_left(
+    workspace: Path, sync_session: Session, docker_settings: None
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    home = _killed_stage1(_copies(workspace, scan_id))
+    backend = FakeBackend(workspace=workspace)
+    backend.engine_list = [_c("stage1", scan_id.hex, int(time.time()) + 600)]
+    assert reclaim_registry_copies(backend) == 0
+    assert backend.runs == [] and home.is_dir()
+    home.chmod(0o755)
+
+
+def test_an_old_copy_of_a_scan_this_database_does_not_know_is_removed(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WORKSPACE_ORPHAN_MAX_AGE_SECONDS", "900")
+    young, old = (_copies(workspace, uuid.uuid4()) for _ in range(2))
+    for folder, age in ((young, 1700), (old, 1900)):
+        os.utime(folder, (time.time() - age,) * 2)
+    assert reclaim_registry_copies(FakeBackend()) == 1
+    assert young.is_dir() and not old.exists()
 
 
 def test_a_scan_this_database_does_not_know_and_other_folders_are_left(workspace: Path) -> None:

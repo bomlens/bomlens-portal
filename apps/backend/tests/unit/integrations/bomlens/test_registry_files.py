@@ -20,7 +20,13 @@ from typing import Any
 
 import pytest
 import structlog
-from bomlens_runner import BomLensError, ContainerStillRunning, ScanCancelled
+from bomlens_runner import (
+    BomLensError,
+    ContainerOutcome,
+    ContainerStillRunning,
+    ScanCancelled,
+)
+from bomlens_runner.docker import DockerBackend
 from bomlens_runner.plan import CALLER_ROLES
 
 from integrations.bomlens import engine, registry_files
@@ -321,6 +327,67 @@ def test_what_cannot_be_removed_is_logged_without_its_content(
     assert PASSWORD not in repr(logs)
 
 
+def _killed_stage1(scan_dir: Path) -> Path:
+    """What a killed stage 1 leaves: a login in a folder the worker cannot empty.
+
+    Root's folder on a real installation, a read-only one here; to a worker
+    that is not root both answer the same.
+    """
+    home = scan_dir / "bomlens" / "tmp-2-stage1" / "sbomhome" / ".gradle"
+    home.mkdir(parents=True)
+    (home / "gradle.properties").write_text(PASSWORD)
+    home.chmod(0o555)
+    return home
+
+
+not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+
+
+@not_as_root
+def test_a_container_file_that_stays_leaves_the_mark_the_reaper_looks_for(
+    mounted: Path, scan_dir: Path
+) -> None:
+    _fill(mounted)
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    home = _killed_stage1(scan_dir)
+    with structlog.testing.capture_logs() as logs:
+        assert registry_files.remove(scan_dir) is False
+    # The worker's own copies are gone at once, their folder is the mark.
+    assert list((scan_dir / COPY_DIR_NAME).iterdir()) == []
+    assert [(e["event"], e["copies"], e["container_tmp"]) for e in logs] == [
+        ("bomlens_registry_files_left_behind", False, True)
+    ]
+    # Still so the next time, and done once the files can be removed.
+    assert registry_files.remove(scan_dir) is False
+    home.chmod(0o755)
+    assert registry_files.remove(scan_dir) is True
+    assert not (scan_dir / COPY_DIR_NAME).exists() and not home.exists()
+
+
+@not_as_root
+def test_container_folders_that_cannot_be_listed_do_not_read_as_none(scan_dir: Path) -> None:
+    (scan_dir / COPY_DIR_NAME).mkdir()
+    _killed_stage1(scan_dir)
+    (scan_dir / "bomlens").chmod(0o000)
+    try:
+        assert registry_files.remove(scan_dir) is False
+    finally:
+        (scan_dir / "bomlens").chmod(0o755)
+    assert (scan_dir / COPY_DIR_NAME).is_dir()
+
+
+@not_as_root
+def test_a_new_run_is_refused_while_an_earlier_login_is_left(
+    mounted: Path, scan_dir: Path
+) -> None:
+    _fill(mounted)
+    (scan_dir / COPY_DIR_NAME).mkdir()
+    _killed_stage1(scan_dir)
+    with pytest.raises(BomLensEngineError, match="earlier copy"):
+        registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert list((scan_dir / COPY_DIR_NAME).iterdir()) == []
+
+
 # --------------------------------------------------------------------------
 # The engine
 # --------------------------------------------------------------------------
@@ -370,7 +437,7 @@ def test_a_source_scan_hands_the_copies_to_the_runner_and_removes_them(
     assert PASSWORD not in repr(done.metadata) + repr(logs)
 
 
-@pytest.mark.parametrize("end", ["error", "cancel", "timeout", "unexpected"])
+@pytest.mark.parametrize("end", ["error", "cancel", "unexpected"])
 def test_the_copies_go_however_the_run_ends(
     mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch, end: str
 ) -> None:
@@ -378,7 +445,6 @@ def test_the_copies_go_however_the_run_ends(
     errors: dict[str, BaseException] = {
         "error": BomLensError("stage 1 failed"),
         "cancel": ScanCancelled("cancelled"),
-        "timeout": ContainerStillRunning("still running"),
         "unexpected": SystemExit(1),
     }
 
@@ -392,6 +458,22 @@ def test_the_copies_go_however_the_run_ends(
     with pytest.raises(BaseException):  # noqa: B017, PT011 - which one is not the point
         _run(scan_dir, on_finish=seen.append)
     assert not (scan_dir / COPY_DIR_NAME).exists()
+
+
+def test_a_container_that_would_not_stop_keeps_its_copies(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It still has them mounted; the reaper removes them after it."""
+    _fill(mounted)
+
+    def run(*_a: Any, **_k: Any) -> Any:
+        raise ContainerStillRunning("still running")
+
+    monkeypatch.setattr(engine, "run_source_scan", run)
+    with structlog.testing.capture_logs() as logs, pytest.raises(BomLensEngineError):
+        _run(scan_dir)
+    assert sorted(p.name for p in (scan_dir / COPY_DIR_NAME).iterdir()) == sorted(FILE_ROLES)
+    assert "bomlens_registry_files_kept_for_container" in [e["event"] for e in logs]
 
 
 def test_a_file_that_cannot_be_used_fails_the_scan_before_a_container(
@@ -494,3 +576,78 @@ def test_the_boot_hook_is_connected_by_the_celery_app_itself() -> None:
         check=False,
     )
     assert done.returncode == 0, done.stderr[-2000:]
+
+
+# --------------------------------------------------------------------------
+# Handing a killed container's files to the worker
+# --------------------------------------------------------------------------
+
+
+class _Platform:
+    reset_ownership = True
+
+    def __init__(self, exit_code: int | None = 0, error: Exception | None = None) -> None:
+        self.specs: list[Any] = []
+        self._exit_code, self._error = exit_code, error
+
+    def run(self, spec: Any, _on_line: Any, _cancelled: Any) -> Any:
+        self.specs.append(spec)
+        if self._error is not None:
+            raise self._error
+        return ContainerOutcome(started=True, exit_code=self._exit_code)
+
+
+def test_the_container_that_hands_files_over_gets_one_folder_and_no_network(
+    scan_dir: Path,
+) -> None:
+    (scan_dir / "bomlens").mkdir()
+    platform, scan_id = _Platform(), uuid.UUID(scan_dir.name).hex
+    assert engine.take_ownership(scan_dir, scan_id, platform) is True
+    (spec,) = platform.specs
+    assert (spec.entrypoint, spec.args) == (
+        ("chown",),
+        ("-R", "-h", f"{os.getuid()}:{os.getgid()}", "/w/engine"),
+    )
+    assert [(m.volume, m.subpath, m.target) for m in spec.mounts] == [
+        ("workspace", f"{scan_dir.name}/bomlens", "/w/engine")
+    ]
+    assert spec.network == "none" and spec.read_only_root and spec.env == {}
+    # The reaper and a second reclaim tell by these whose container it is.
+    assert spec.labels["app.kubernetes.io/part-of"] == "bomlens-engine"
+    assert scan_id in spec.labels.values()
+    # The real backend takes it as it is.
+    argv, _ = DockerBackend(engine.build_policy(deep_license=False, include_non_shipped=False)[1])\
+        .create_argv(spec)
+    assert argv[argv.index("--network") + 1] == "none"
+
+
+def test_a_failed_hand_over_says_so(scan_dir: Path) -> None:
+    (scan_dir / "bomlens").mkdir()
+    assert engine.take_ownership(scan_dir, "a", _Platform(exit_code=1)) is False
+    assert engine.take_ownership(scan_dir, "a", _Platform(exit_code=None)) is False
+    with pytest.raises(BomLensEngineError, match="still running"):
+        stuck = _Platform(error=ContainerStillRunning("still running"))
+        engine.take_ownership(scan_dir, "a", stuck)
+
+
+def test_no_container_is_started_where_there_is_nothing_to_hand_over(
+    scan_dir: Path, tmp_path: Path
+) -> None:
+    platform = _Platform()
+    assert engine.take_ownership(scan_dir, "a", platform) is False
+    (tmp_path / "elsewhere").mkdir()
+    (scan_dir / "bomlens").symlink_to(tmp_path / "elsewhere")
+    assert engine.take_ownership(scan_dir, "a", platform) is False
+    (scan_dir / "bomlens").unlink()
+    (scan_dir / "bomlens").mkdir()
+    platform.reset_ownership = False
+    assert engine.take_ownership(scan_dir, "a", platform) is False
+    assert platform.specs == []
+
+
+def test_a_folder_outside_the_workspace_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "other" / "bomlens").mkdir(parents=True)
+    platform = _Platform()
+    with pytest.raises(BomLensEngineError, match="workspace"):
+        engine.take_ownership(tmp_path / "other", "a", platform)
+    assert platform.specs == []

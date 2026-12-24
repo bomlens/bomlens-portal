@@ -47,7 +47,9 @@ FILE_ROLES: Final[Mapping[str, str]] = {
     "gradle.properties": "gradle-properties",
 }
 
-#: The folder in a scan's workspace that holds its copies.
+#: The folder in a scan's workspace that holds its copies. While it is there,
+#: something of them may be: it goes last (:func:`remove`), and it is what the
+#: reaper looks for.
 COPY_DIR_NAME: Final = ".registry"
 
 FILE_MAX_BYTES: Final = 1024 * 1024
@@ -156,8 +158,18 @@ def copy_for_scan(scan_dir: Path, gid: int) -> dict[str, Path]:
     return mounts
 
 
+def _container_tmp(scan_dir: Path) -> list[Path]:
+    """The folders the scan's containers had as ``/tmp``. Raises ``OSError``
+    when they cannot be listed: none found would read as none left."""
+    try:
+        with os.scandir(scan_dir / "bomlens") as entries:
+            return [Path(e.path) for e in entries if e.name.startswith("tmp-")]
+    except FileNotFoundError:
+        return []
+
+
 def _remove_tree(path: Path) -> bool:
-    if path.is_symlink():
+    if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)
     else:
         shutil.rmtree(path, ignore_errors=True)
@@ -165,33 +177,45 @@ def _remove_tree(path: Path) -> bool:
 
 
 def remove(scan_dir: Path) -> bool:
-    """Remove the scan's copies; whether none is left. Logs what stays behind.
+    """Remove the scan's copies; whether nothing of them is left. Logs it if not.
 
     Only when no engine container of the scan runs or will run: the runner's
     restore run mounts the same files as the stage 1 it follows.
 
     On Docker the containers' ``/tmp`` is a folder in the workspace too, and
     the engine copies ``gradle.properties`` into the Gradle home there. It takes
-    its copy away itself unless it is killed, so those folders go as well. They
-    are the containers' own and may hold files the worker cannot remove.
+    its copy away itself unless it is killed, so those folders go as well. A
+    killed container's files belong to root and the worker cannot remove them.
+    The copies' own folder then stays, empty, so the reaper finds the scan
+    again and can have the files handed over first
+    (``tasks.bomlens_engine_reaper.reclaim_registry_copies``).
     """
     folder = scan_dir / COPY_DIR_NAME
     if not os.path.lexists(folder):
         return True
-    gone = False
+    copies = scratch = False
     try:
-        gone = _remove_tree(folder)
-        scratch = [_remove_tree(p) for p in (scan_dir / "bomlens").glob("tmp-*")]
+        copies = folder.is_symlink() or all([_remove_tree(p) for p in list(folder.iterdir())])
     except OSError:
-        scratch = [False]
-    if not gone or not all(scratch):
-        log.warning(
-            "bomlens_registry_files_left_behind",
-            scan_dir=scan_dir.name,
-            copies=not gone,
-            container_tmp=not all(scratch),
-        )
-    return gone
+        pass
+    try:
+        scratch = all([_remove_tree(p) for p in _container_tmp(scan_dir)])
+    except OSError:
+        pass
+    try:
+        if scratch:
+            if _remove_tree(folder):
+                return True
+            copies = False
+    except OSError:
+        copies = False
+    log.warning(
+        "bomlens_registry_files_left_behind",
+        scan_dir=scan_dir.name,
+        copies=not copies,
+        container_tmp=not scratch,
+    )
+    return False
 
 
 __all__ = [

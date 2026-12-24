@@ -49,6 +49,7 @@ time, never cached at import.
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 import uuid
@@ -64,6 +65,7 @@ from core.config import workspace_orphan_max_age_seconds, workspace_root
 from core.db import sync_session_scope
 from integrations.bomlens import registry_files
 from models import Scan
+from tasks._progress import remove_all_but
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.workspace_cleaner")
@@ -145,7 +147,9 @@ def workspace_cleaner_task() -> dict[str, Any]:
                     )
                     continue
             # Terminal row (aged past max_age) OR no row aged past orphan grace.
-            _reclaim(path)
+            if not _reclaim(path):
+                skipped += 1
+                continue
             reclaimed.append(str(scan_uuid))
             log.warning(
                 "workspace_reclaimed",
@@ -249,14 +253,22 @@ def _scan_id_states(
     return active, present
 
 
-def _reclaim(path: Path) -> None:
+def _reclaim(path: Path) -> bool:
     """Best-effort recursive delete. ``ignore_errors`` matches the worker's own
     cleanup contract (user policy forbids ``rm`` shell calls).
 
-    The copies of the engine's registry files go first; one that stays holds a
-    credential, so it is logged."""
-    registry_files.remove(path)
-    shutil.rmtree(path, ignore_errors=True)
+    The copies of the engine's registry files go first. When something of them
+    stays, their folder stays too: the engine worker's reaper finds the scan by
+    it, and it can remove files that belong to root. Whether ``path`` is gone;
+    logged when it is not."""
+    if registry_files.remove(path):
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        remove_all_but(path, {registry_files.COPY_DIR_NAME})
+    if not os.path.lexists(path):
+        return True
+    log.warning("workspace_cleaner_left_behind", scan_id=path.name)
+    return False
 
 
 __all__ = ["workspace_cleaner_task"]

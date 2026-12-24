@@ -53,7 +53,12 @@ from typing import Any
 import structlog
 from sqlalchemy import select
 
-from core.config import portal_instance_id, scan_engine_backend, workspace_root
+from core.config import (
+    portal_instance_id,
+    scan_engine_backend,
+    workspace_orphan_max_age_seconds,
+    workspace_root,
+)
 from core.db import sync_session_scope
 from integrations.bomlens import engine, registry_files
 from models import Scan
@@ -229,17 +234,46 @@ def _scan_dirs_with_copies(root: Path) -> dict[str, Path]:
     return found
 
 
-def _ended_scans(scan_hexes: set[str], before: datetime) -> set[str]:
-    """Of these scans, the ones in a final state since ``before``."""
+def _ended_scans(held: dict[str, Path], now: datetime) -> set[str]:
+    """Of these scans, the ones that ended before the grace, and the ones this
+    database does not know whose copies are as old as the workspace cleaner
+    asks of such a folder."""
     with sync_session_scope() as session:
         rows = session.execute(
-            select(Scan.id).where(
-                Scan.id.in_([uuid.UUID(hex=h) for h in scan_hexes]),
-                Scan.status.in_(sorted(_TERMINAL_STATUSES)),
-                Scan.completed_at < before,
+            select(Scan.id, Scan.status, Scan.completed_at).where(
+                Scan.id.in_([uuid.UUID(hex=h) for h in held])
             )
-        ).scalars()
-        return {scan_id.hex for scan_id in rows}
+        ).all()
+    known = {scan_id.hex for scan_id, _, _ in rows}
+    ended = {
+        scan_id.hex
+        for scan_id, status, completed_at in rows
+        if status in _TERMINAL_STATUSES
+        and completed_at is not None
+        and completed_at < now - _COPIES_GRACE
+    }
+    oldest = now.timestamp() - 2 * workspace_orphan_max_age_seconds()
+    for scan_hex in set(held) - known:
+        try:
+            if (held[scan_hex] / registry_files.COPY_DIR_NAME).lstat().st_mtime < oldest:
+                ended.add(scan_hex)
+        except OSError:
+            continue
+    return ended
+
+
+def _remove_copies(scan_hex: str, folder: Path, backend: Any | None) -> bool:
+    """Remove the copies of a scan with no container left; whether they are gone."""
+    if registry_files.remove(folder):
+        return True
+    # Root's files, from a stage 1 that was killed: handed over, then removed.
+    try:
+        if not engine.take_ownership(folder, scan_hex, backend):
+            return False
+    except Exception:  # noqa: BLE001 - the other scans are still to be looked at
+        log.warning("bomlens_registry_copies_not_handed_over", scan_id=scan_hex, exc_info=True)
+        return False
+    return registry_files.remove(folder)
 
 
 def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None = None) -> int:
@@ -248,19 +282,18 @@ def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None 
     A run removes its own copies. One whose worker was killed cannot, and the
     workspace cleaner takes the folder only hours later. A copy goes here when
     its scan ended a while ago and no engine container of it is left. The age
-    of the folder says nothing: a restore run may still need it. A scan this
-    database does not know is left to the workspace cleaner.
+    of the folder says nothing about a scan this database knows: a restore run
+    may still need it.
     """
     held = _scan_dirs_with_copies(Path(workspace_root()))
     if not held:
         return 0
-    ended = _ended_scans(set(held), (now or datetime.now(UTC)) - _COPIES_GRACE)
+    ended = _ended_scans(held, now or datetime.now(UTC))
     if not ended:
         return 0
     try:
-        listed = (backend or engine.engine_backend()).list_engine_containers(
-            engine.instance_labels()
-        )
+        client = backend or engine.engine_backend()
+        listed = client.list_engine_containers(engine.instance_labels())
     except Exception:  # noqa: BLE001 - not knowing what runs, nothing is removed
         log.warning("bomlens_registry_copies_not_checked", exc_info=True)
         return 0
@@ -269,8 +302,8 @@ def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None 
         return 0
     removed = 0
     for scan_hex in sorted(ended - {c.scan_id for c in listed}):
-        # A copy that stays is logged there.
-        if registry_files.remove(held[scan_hex]):
+        # A copy that stays is logged, and found again by the next run.
+        if _remove_copies(scan_hex, held[scan_hex], client):
             removed += 1
             log.warning("bomlens_registry_copies_reclaimed", scan_id=scan_hex)
     return removed

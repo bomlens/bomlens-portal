@@ -18,9 +18,9 @@ Safety invariants under test:
 from __future__ import annotations
 
 import os
-import shutil
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -269,16 +269,64 @@ def test_cleaner_reclaims_old_no_row_dir(
     assert not no_row_dir.exists()
 
 
-def test_a_registry_copy_the_cleaner_cannot_remove_is_logged(
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_registry_copy_the_cleaner_cannot_remove_stays_findable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import structlog
 
     import tasks.workspace_cleaner as mod
 
-    workspace = tmp_path / str(uuid.uuid4())
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    scan_id = uuid.uuid4()
+    workspace = tmp_path / str(scan_id)
     (workspace / ".registry").mkdir(parents=True)
-    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)
+    (workspace / ".registry" / "settings.xml").write_text("x")
+    (workspace / "source").mkdir()
+    (workspace / "scan.log").write_text("x")
+    home = workspace / "bomlens" / "tmp-1-stage1" / "sbomhome"
+    home.mkdir(parents=True)
+    (home / "gradle.properties").write_text("x")
+    home.chmod(0o555)
+    _age_dir(workspace, 9999)
+
+    @contextmanager
+    def fake_scope() -> Any:
+        yield object()
+
+    monkeypatch.setattr(mod, "sync_session_scope", fake_scope)
+    monkeypatch.setattr(mod, "_scan_id_states", lambda session, ids: (set(), set(ids)))
     with structlog.testing.capture_logs() as logs:
-        mod._reclaim(workspace)
-    assert "bomlens_registry_files_left_behind" in [e["event"] for e in logs]
+        result = mod.workspace_cleaner_task.run()
+    assert (result["reclaimed"], result["skipped"]) == ([], 1)
+    events = [e["event"] for e in logs]
+    assert "bomlens_registry_files_left_behind" in events
+    assert "workspace_cleaner_left_behind" in events
+    assert "workspace_reclaimed" not in events
+    # The mark for the reaper is there, the login's copy and the rest are not.
+    assert sorted(p.name for p in workspace.iterdir()) == [".registry", "bomlens"]
+    assert list((workspace / ".registry").iterdir()) == []
+
+    home.chmod(0o755)
+    _age_dir(workspace, 9999)
+    assert mod.workspace_cleaner_task.run()["reclaimed"] == [str(scan_id)]
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_workspace_without_copies_that_stays_is_logged_too(tmp_path: Path) -> None:
+    import structlog
+
+    import tasks.workspace_cleaner as mod
+
+    locked = tmp_path / str(uuid.uuid4()) / "bomlens"
+    locked.mkdir(parents=True)
+    (locked / "file").write_text("x")
+    locked.chmod(0o555)
+    with structlog.testing.capture_logs() as logs:
+        assert mod._reclaim(locked.parent) is False
+    assert [(e["event"], e["scan_id"]) for e in logs] == [
+        ("workspace_cleaner_left_behind", locked.parent.name)
+    ]
+    locked.chmod(0o755)
+    assert mod._reclaim(locked.parent) is True
