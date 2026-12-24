@@ -139,7 +139,7 @@ x-backend-env: &backend-env
   CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
   # Code host connections (stage 4, unit 4-07), off unless .env says so.
   VCS_CONNECTIONS_ENABLED: ${VCS_CONNECTIONS_ENABLED:-false}
-  # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX, off unless .env says so.
+  # BomLens 1.15.13+ shape in uploaded SBOMs and imported VEX, on unless .env says false.
   BOMLENS_FORMAT_COMPAT_ENABLED: ${BOMLENS_FORMAT_COMPAT_ENABLED:-true}
   # Deployment records (stage 3, unit 3-14), off unless .env says so.
   DEPLOYMENT_RECORDS_ENABLED: ${DEPLOYMENT_RECORDS_ENABLED:-false}

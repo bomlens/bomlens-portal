@@ -220,6 +220,18 @@ A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## BomLens upload format compatibility is on by default {#format-compat-default}
+
+`BOMLENS_FORMAT_COMPAT_ENABLED` defaults to on, so an uploaded BomLens SBOM
+and an imported VEX document are read as the engine's own scans are
+([SBOMs written by BomLens 1.15.13 or later](../ci-integration/sbom-upload.md#bomlens-format)).
+The default applies only where the setting is not written down. An
+installation upgraded from 0.31.0 or earlier may hold
+`BOMLENS_FORMAT_COMPAT_ENABLED=false` in `.env`, because `upgrade.sh` copies
+the example's line into it, and a Helm release upgraded with `--reuse-values`
+keeps `env.bomlensFormatCompat: false`. Either one keeps the setting off until
+you remove the line or set `true`.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to
