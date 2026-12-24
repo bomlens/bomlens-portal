@@ -552,8 +552,8 @@ def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
         ),
         pytest.param(
             # docker-compose 1.29 reports a stop that Docker refused and exits 0.
-            {"FAKE_CONTAINERS_LEFT": "3f2a9c\\n"},
-            "still there, so nothing was restored: 3f2a9c",
+            {"FAKE_CONTAINERS_LEFT": "3f2a9c\n77b01d\n"},
+            "still there, so nothing was restored: 3f2a9c 77b01d. Remove them",
             id="stop-exits-0-and-the-container-stays",
         ),
         pytest.param(

@@ -300,7 +300,7 @@ restart_hint="To start the application again on the unchanged database: docker-c
 left="$(dc ps -q "${APP_SERVICES[@]}")" \
   || fail "docker-compose could not say whether the application stopped, so nothing was restored. ${restart_hint}"
 [[ -z "$left" ]] \
-  || fail "these application containers are still there, so nothing was restored: ${left//$'\n'/ }. ${restart_hint}"
+  || fail "these application containers are still there, so nothing was restored: ${left//$'\n'/ }. Remove them with docker rm -f and run the restore again. ${restart_hint}"
 ok "application stopped"
 
 # ---------------------------------------------------------------------------
