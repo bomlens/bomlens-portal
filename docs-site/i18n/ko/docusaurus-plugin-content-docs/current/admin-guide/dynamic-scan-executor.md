@@ -466,10 +466,10 @@ BomLens Portal은 자신의 로그, 스캔 메타데이터, Job 명세, 백업�
 - 스캔 전용 계정을 만들고, 프록시 저장소나 그룹 저장소 하나의 읽기 권한만 줍니다. 개인 계정이나 배포 권한이 있는 계정은 쓰지 않습니다.
 - 교체할 수 있는 토큰을 씁니다. 더는 신뢰하지 않는 프로젝트나 사람이 읽었을 수 있으면 토큰을 교체합니다. 다음 스캔부터 새 파일을 읽으므로 다시 시작할 필요는 없습니다.
 - 주소에는 로그인 정보를 넣지 않습니다. [위의 환경변수](#engine-registries)에서는 이런 주소를 계속 거부하며, 설정 파일에 넣은 주소는 로그와 SBOM에 남을 수 있습니다.
-- 포크에서 보낸 풀 리퀘스트나 머지 리퀘스트를 받는 저장소라면 Webhook에서 그 이벤트를 끕니다(GitHub은 **Pull requests**, GitLab은 **Merge request events**). 이런 요청은 변경 내용을 읽어 본 뒤에만 직접 스캔을 시작합니다. 로그인 정보 없이 스캔하게 하는 설정은 없습니다.
+- 포크에서 보낸 풀 리퀘스트나 머지 리퀘스트를 받는 저장소라면 Webhook에서 그 이벤트를 끕니다(GitHub은 **Pull requests**, GitLab은 **Merge request events**). 이런 요청은 변경 내용을 읽어 본 뒤에만 직접 스캔을 시작합니다. 포크의 풀 리퀘스트를 빌드하는 Jenkins 멀티브랜치 작업처럼 CI가 직접 스캔을 시작하는 경우에는 Webhook을 꺼도 막을 수 없습니다. 이런 CI 작업에서는 포크의 요청을 빌드하지 않게 하거나, 그 빌드에서 스캔을 빼십시오. 로그인 정보 없이 스캔하게 하는 설정은 없습니다.
 - 저장소의 내용을 모든 팀이 보아도 되는 경우가 아니면 파일을 두지 않습니다. 프로젝트나 팀별로 나누는 설정은 없습니다.
 
-스캔하는 동안에는 스캔 워크스페이스에 복사본이 있으며, 워커의 사용자와 엔진 컨테이너만 읽을 수 있습니다. 복사본은 엔진이 끝나면 SBOM에 서명하기 전에 바로 지웁니다. 워커가 강제로 종료되어 복사본이 남으면, 스캔이 끝난 지 10분쯤 지나고 그 스캔의 컨테이너가 하나도 없을 때 정리 작업이 지웁니다. Docker에서는 강제로 종료된 컨테이너가 남긴 파일의 소유자가 root이므로, 정리 작업이 먼저 엔진 이미지로 네트워크 없는 컨테이너를 잠깐 실행해 소유자를 워커로 바꿉니다. 지우지 못한 것이 있으면 시도할 때마다 `bomlens_registry_files_left_behind`를 로그에 남깁니다. `backend`, `worker-scan`, `worker-default`, `worker-security-check`도 같은 워크스페이스를 마운트합니다. BomLens Portal의 백업에는 복사본이 들어가지 않지만, 스캔 중에 뜬 볼륨 스냅샷에는 들어갑니다.
+스캔하는 동안에는 스캔 워크스페이스에 복사본이 있으며, 워커의 사용자와 엔진 컨테이너만 읽을 수 있습니다. 복사본은 엔진이 끝나면 SBOM에 서명하기 전에 바로 지웁니다. 워커가 강제로 종료되어 복사본이 남으면, 스캔이 끝난 지 10분쯤 지나고 그 스캔의 컨테이너가 하나도 없을 때 정리 작업이 지웁니다. Docker에서는 강제로 종료된 컨테이너가 남긴 파일의 소유자가 root이므로, 정리 작업이 먼저 엔진 이미지로 네트워크 없는 컨테이너를 잠깐 실행해 소유자를 워커로 바꿉니다. 그래도 지우지 못하면 10분 뒤에 다시 시도하고, 그다음부터는 간격을 두 배씩 최대 하루까지 늘립니다. 남은 것이 있는 동안에는 정리 작업이 실행될 때마다 `bomlens_registry_files_left_behind`를 로그에 남깁니다. `backend`, `worker-scan`, `worker-default`, `worker-security-check`도 같은 워크스페이스를 마운트합니다. BomLens Portal의 백업에는 복사본이 들어가지 않지만, 스캔 중에 뜬 볼륨 스냅샷에는 들어갑니다.
 
 #### 파일로 막을 수 있는 것과 없는 것 {#engine-registry-files-limits}
 
@@ -539,6 +539,12 @@ SCAN_ENGINE=inprocess
 SCAN_CONTAINER_ENGINE=inprocess
 
 docker-compose up -d    # API, beat, 워커가 두 설정을 다시 읽음
+
+# Maven과 Gradle 저장소용 설정 파일을 쓰는 경우에만: 이제 정리 작업이 예약
+# 실행되지 않음. 마지막 엔진 스캔이 끝나고 10분이 지난 뒤, 강제로 종료된 워커가
+# 남긴 복사본이 있는지 확인. 목록에 나오는 동안에는 두 번째 명령을 실행하고 다시 확인
+docker-compose exec worker-engine find /workspace -maxdepth 2 -name .registry
+docker-compose exec worker-engine celery -A tasks.celery_app call trustedoss.bomlens_engine_reaper
 
 # 엔진 워커가 작업을 마친 뒤: 남은 엔진 컨테이너 제거(워커가 멈출 때 처리 중이던
 # 스캔의 컨테이너가 남을 수 있음). <instance>는 BOMLENS_PORTAL_INSTANCE_ID이며,

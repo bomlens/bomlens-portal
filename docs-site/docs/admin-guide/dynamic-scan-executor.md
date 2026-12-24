@@ -467,10 +467,10 @@ So before you add a file:
 - Use an account made for scans, with read access to one proxy or group repository and to nothing else. Never a person's account or one that can publish.
 - Use a token you can rotate, and rotate it when a project or a person you no longer trust could have read it. The next scan reads the new file; no restart is needed.
 - Put no login in an address. Addresses are still refused in the [variables above](#engine-registries), and one in these files can end up in logs and SBOMs.
-- If a repository takes pull requests or merge requests from forks, turn those events off in its webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), and start a scan of such a request by hand only after you have read the change. There is no setting that scans it without the login.
+- If a repository takes pull requests or merge requests from forks, turn those events off in its webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), and start a scan of such a request by hand only after you have read the change. That does not stop a CI job that starts the scan itself, such as a Jenkins multibranch job that builds pull requests from forks: keep such a job from building them, or from scanning in those builds. There is no setting that scans it without the login.
 - If not every team may see the repository's content, do not add a file. There is no setting per project or team.
 
-While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. On Docker, what a killed container left belongs to root, so the reaper first runs a short container from the engine image, without a network, that hands those files to the worker. As long as something is left, each attempt logs `bomlens_registry_files_left_behind`. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
+While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. On Docker, what a killed container left belongs to root, so the reaper first runs a short container from the engine image, without a network, that hands those files to the worker. If that does not help, it tries again after ten minutes and then waits twice as long each time, up to a day. As long as something is left, every run of the reaper logs `bomlens_registry_files_left_behind`. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
 
 #### What the files do and do not limit {#engine-registry-files-limits}
 
@@ -540,6 +540,13 @@ SCAN_ENGINE=inprocess
 SCAN_CONTAINER_ENGINE=inprocess
 
 docker-compose up -d    # the API, beat and workers read both settings again
+
+# Only if you use the settings files for Maven and Gradle repositories: the
+# reaper is no longer scheduled now. Ten minutes after the last engine scan has
+# ended, look for copies a killed worker left; as long as one is listed, run the
+# second command and look again
+docker-compose exec worker-engine find /workspace -maxdepth 2 -name .registry
+docker-compose exec worker-engine celery -A tasks.celery_app call trustedoss.bomlens_engine_reaper
 
 # Once the engine worker is idle: remove engine containers still left (a scan
 # in flight when the worker stops leaves its container behind). <instance> is
