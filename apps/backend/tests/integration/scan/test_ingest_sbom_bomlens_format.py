@@ -278,7 +278,7 @@ def test_trivys_copy_skips_what_the_persist_walk_skips(
 def test_with_the_setting_off_the_upload_is_read_as_it_is(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session
 ) -> None:
-    monkeypatch.delenv("BOMLENS_FORMAT_COMPAT_ENABLED", raising=False)
+    monkeypatch.setenv("BOMLENS_FORMAT_COMPAT_ENABLED", "false")
     seen = _stub_trivy(monkeypatch)
 
     scan_id, ingested = _ingest(tmp_path, NEW_SBOM)

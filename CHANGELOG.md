@@ -37,11 +37,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `TRUSTEDOSS_PIN_COMMIT` (GitLab, Jenkins) and `pin-commit` (action), off by
   default, pin an exit code mode scan to the built commit.
 
-- `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
-  BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
-  leaves the scanned image out of the components and stores the Go standard
-  library as `pkg:golang/stdlib`, so its findings attach, and a VEX statement
-  naming `pkg:github/golang/go` also matches that purl.
+- `BOMLENS_FORMAT_COMPAT_ENABLED` (on by default, `false` turns it off) reads
+  the SBOM shape of BomLens 1.15.13+ outside the engine's own scans. An
+  uploaded BomLens SBOM leaves the scanned image out of the components and
+  stores the Go standard library as `pkg:golang/stdlib`, so its findings
+  attach, and a VEX statement naming `pkg:github/golang/go` also matches that
+  purl.
 - **`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`** (Helm
   `env.dependencyScopeExcluded`, off by default). On, components an SBOM marks
   `scope: excluded` show as `Excluded` in the component list, filter, drawer

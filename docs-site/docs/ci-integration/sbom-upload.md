@@ -223,7 +223,7 @@ If you need detected licenses, signing, or source preservation, run a source sca
 
 ## SBOMs written by BomLens 1.15.13 or later {#bomlens-format}
 
-BomLens 1.15.13 lists the scanned image, binary or firmware as a component of its own, and names the Go standard library `pkg:github/golang/go@go<version>`, which Trivy does not match. With `BOMLENS_FORMAT_COMPAT_ENABLED=true` (off by default, see [Environment variables](../reference/env-variables.md)), an uploaded CycloneDX document whose `metadata.tools` names BomLens is read as BomLens Portal reads the engine's own scans:
+BomLens 1.15.13 lists the scanned image, binary or firmware as a component of its own, and names the Go standard library `pkg:github/golang/go@go<version>`, which Trivy does not match. With `BOMLENS_FORMAT_COMPAT_ENABLED` on (the default; `false` turns it off, see [Environment variables](../reference/env-variables.md)), an uploaded CycloneDX document whose `metadata.tools` names BomLens is read as BomLens Portal reads the engine's own scans:
 
 - The scanned artifact is left out of the components and the dependency graph. It is the `bomlens:scan-target` component that the document's `metadata.component` depends on (the first component when there is no dependency graph); components it contains are kept, and a mark anywhere else is ignored.
 - The standard library is stored as `pkg:golang/stdlib@<version>`, and Trivy reads a copy that uses the same name, so its findings attach.
