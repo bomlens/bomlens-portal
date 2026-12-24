@@ -88,6 +88,8 @@ cosign version
 
 `<slug>`는 프로젝트의 URL slug이며, zip 자체의 이름은 `sbom-signature-<slug>.zip`입니다.
 
+번들의 SBOM에는 스캔이 패키지를 받은 사내 저장소의 주소가 들어 있을 수 있으므로([자세한 설명](../admin-guide/dynamic-scan-executor.md#engine-registries)), 조직 밖으로 보내기 전에 확인하십시오.
+
 API에서 내려받습니다(플레이스홀더 치환):
 
 ```bash

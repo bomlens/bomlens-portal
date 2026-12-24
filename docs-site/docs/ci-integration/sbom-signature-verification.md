@@ -88,6 +88,8 @@ The **signature bundle** is a single zip containing everything needed to verify 
 
 `<slug>` is the project's URL slug; the zip itself is named `sbom-signature-<slug>.zip`.
 
+The SBOM in the bundle can contain the address of an internal package registry the scan resolved from ([details](../admin-guide/dynamic-scan-executor.md#engine-registries)), so check it before you send the bundle outside your organization.
+
 Download it from the API (replace the placeholders):
 
 ```bash

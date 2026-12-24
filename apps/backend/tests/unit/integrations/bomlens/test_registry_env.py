@@ -636,6 +636,24 @@ def test_a_name_appended_to_a_path_without_a_slash_does_not_show_the_token() -> 
     assert mask(f"GET https://h.example/{TOKEN}lodash") == "GET ***lodash"
 
 
+def test_a_path_that_starts_with_another_is_hidden_whole() -> None:
+    """The shorter path belongs to the longer address, so the addresses' order is not enough."""
+    mask = registry_env.output_mask(
+        {
+            "NPM_URL": "https://very-long-host.corp.example.com/repository",
+            "PIP_INDEX_URL": "https://h.ex/repository/tok3nABC",
+        }
+    )
+    assert mask("url: /repository/tok3nABC/flask") == "url: ***/flask"
+    assert mask("GET https://h.ex/repository/tok3nABC/flask") == "GET ***/flask"
+
+
+@pytest.mark.parametrize("line", ["https://h.example/aa/k/x", "https://h.example:443/aa/k/x"])
+def test_a_written_default_port_does_not_count_as_length(line: str) -> None:
+    given = {"NPM_URL": "https://h.example:443/aa", "PIP_INDEX_URL": "https://h.example/aa/k"}
+    assert registry_env.output_mask(given)(f"GET {line}") == "GET ***/x"
+
+
 def test_the_host_stays_where_npm_hides_the_path_itself() -> None:
     """As npm printed it in a real scan; the guide says the host can stay."""
     mask = registry_env.output_mask({"NPM_CONFIG_REGISTRY": f"http://h.example:8931/{TOKEN}/"})

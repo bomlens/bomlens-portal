@@ -323,24 +323,24 @@ def _addresses_in(name: str, value: str) -> list[str]:
     return tokens if _form_of(name) in (ADDRESS, CARGO_INDEX) else []
 
 
-def _address_patterns(address: str) -> list[str]:
+def _address_pattern(address: str) -> tuple[int, str, str]:
+    """The length without the scheme's own port, the pattern, and the path."""
     match = _ADDRESS_PARTS.fullmatch(address)
     assert match is not None  # noqa: S101 - every part may be empty
     head, host, path = match.group("head", "host", "path")
     port = _DEFAULT_PORTS.get(head.rstrip("/\\").lower())
-    whole = re.escape(head + (host.removesuffix(port) if port else host))
+    start = head + (host.removesuffix(port) if port else host)
+    whole = re.escape(start)
     if port and (host.endswith(port) or ":" not in host.rpartition("]")[2]):
         whole += f"(?:{port})?"
+    length = len(start) + len(path)
     if not path:
         # Up to the end of the host: http://nexus is not http://nexus-other.
         # A full stop that ends a sentence is not part of a host.
-        return [whole + r"(?![a-z0-9_-]|\.[a-z0-9_]|:[0-9])"]
+        return length, whole + r"(?![a-z0-9_-]|\.[a-z0-9_]|:[0-9])", path
     # No such end after a path, where a token may be: a tool that appends a
     # package name without a ``/`` would then print the token.
-    patterns = [whole + re.escape(path)]
-    if len(path) >= _PATH_MIN_CHARS:
-        patterns.append(re.escape(path))
-    return patterns
+    return length, whole + re.escape(path), path
 
 
 def output_mask(stage1_env: Mapping[str, object]) -> Callable[[str], str]:
@@ -361,9 +361,13 @@ def output_mask(stage1_env: Mapping[str, object]) -> Callable[[str], str]:
     } - {""}
     if not addresses:
         return lambda line: line
-    # Longest first, so an address that starts with another one goes whole.
-    ordered = sorted(addresses, key=lambda a: (-len(a), a))
-    pattern = re.compile("|".join(p for a in ordered for p in _address_patterns(a)), re.IGNORECASE)
+    # Longest first, so an address that starts with another one goes whole; the
+    # paths in an order of their own, since a long host can carry a short path.
+    found = sorted((_address_pattern(a) for a in addresses), key=lambda f: (-f[0], f[1]))
+    paths = {path for _, _, path in found if len(path) >= _PATH_MIN_CHARS}
+    alternatives = [whole for _, whole, _ in found]
+    alternatives += [re.escape(p) for p in sorted(paths, key=lambda p: (-len(p), p))]
+    pattern = re.compile("|".join(alternatives), re.IGNORECASE)
     return lambda line: pattern.sub("***", line)
 
 
