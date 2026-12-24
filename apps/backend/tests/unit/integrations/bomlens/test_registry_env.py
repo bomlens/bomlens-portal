@@ -636,6 +636,13 @@ def test_a_name_appended_to_a_path_without_a_slash_does_not_show_the_token() -> 
     assert mask(f"GET https://h.example/{TOKEN}lodash") == "GET ***lodash"
 
 
+def test_the_host_stays_where_npm_hides_the_path_itself() -> None:
+    """As npm printed it in a real scan; the guide says the host can stay."""
+    mask = registry_env.output_mask({"NPM_CONFIG_REGISTRY": f"http://h.example:8931/{TOKEN}/"})
+    line = "npm error 404 Not Found - GET http://h.example:8931/***/*** - Not found"
+    assert mask(line) == line
+
+
 def test_a_short_path_alone_is_left_in_place() -> None:
     mask = registry_env.output_mask({"PIP_INDEX_URL": "https://h.example/simple"})
     assert mask("url: /simple/flask, https://h.example/simple/x") == "url: /simple/flask, ***/x"

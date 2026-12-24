@@ -16,7 +16,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   container starts. Before upgrading, check whether `worker-engine` already
   has one of these variables: the engine ignored them until now, and a wrong
   value, or a login in `GOPROXY` or `GOSUMDB`, now fails every source scan.
-  `docker-compose.yml` now gives `MVN_ARGS`,
+  Do not put a secret in an address or its path: where a mirror writes its own
+  address into package data, the address stays in the stored SBOM, the
+  signature bundle and a component's `raw_data`, though not in the four SBOM
+  downloads. `docker-compose.yml` now gives `MVN_ARGS`,
   `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` to `worker-scan` only.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
