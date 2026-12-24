@@ -213,6 +213,7 @@ def run_bomlens_pipeline(
         scancode_json_path=None,
         sbom_path=applied.sbom_path,
     )
+    pipeline._preserve_signing_files(scan_uuid=scan_uuid, project_id=project_id)
     # The engine's own "declared dependencies but resolved none" finding
     # decides an empty result here, which the in-process count alone cannot.
     _record_component_outcome(

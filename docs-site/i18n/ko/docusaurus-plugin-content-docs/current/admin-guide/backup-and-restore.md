@@ -32,7 +32,7 @@ backups/2026-05-09-030000/
 ```
 
 - **`postgres.sql.gz`** — `--clean --if-exists` 포함 전체 논리적 덤프. 재적용 시 객체를 drop+recreate한 후 데이터 재삽입.
-- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`)를 포함.
+- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`), 프로젝트별 최근 성공 스캔의 서명된 SBOM과 서명(`sbom-signatures/`)을 포함.
 - **`security-checks.tar.gz`**: [보안 검사 결과 업로드](./security-check-uploads.md)의 정리본입니다. 아직 처리하지 않은 업로드가 있는 `incoming/` 디렉터리는 비밀 값이 들어 있을 수 있어 담지 않습니다. UI와 일일 작업에서 시작한 백업은 `worker-security-check`가 실행합니다.
 - **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
 

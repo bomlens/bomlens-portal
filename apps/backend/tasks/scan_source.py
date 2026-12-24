@@ -159,6 +159,16 @@ from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_name
 from services.malicious import malicious_catalog
 from services.sbom_conformance import sanitize_jsonb_text
+from services.sbom_signature import (
+    KIND_ATTEST_CERT,
+    KIND_ATTESTATION,
+    KIND_CERTIFICATE,
+    KIND_PUBLIC_KEY,
+    KIND_SBOM,
+    KIND_SIGNATURE,
+    read_public_key,
+)
+from services.signature_preservation_service import preserve_signing_files
 from services.source_archive_service import (
     SourceArchiveError,
     delete_archive,
@@ -869,6 +879,7 @@ def _run_pipeline(
         scancode_json_path=scancode_json_path,
         sbom_path=cdxgen_result.sbom_path,
     )
+    _preserve_signing_files(scan_uuid=scan_uuid, project_id=project_id)
 
     # S8: stamp the fingerprint computed above onto the scan row NOW. A scan
     # that does not reach this point (any terminal failure) keeps
@@ -3186,6 +3197,65 @@ def _preserve_source_tree(
             error=str(exc)[:300],
         )
         record_stage_outcome(scan_uuid, "preserve")
+
+
+def _preserve_signing_files(*, scan_uuid: uuid.UUID, project_id: uuid.UUID) -> None:
+    """Keep the signed SBOM and its signature past the end of the scan.
+
+    The download endpoints serve these exact bytes, and the workspace they were
+    written to is emptied when the task returns. The artifact rows are pointed
+    at the kept copies. An unsigned scan keeps nothing. Best-effort like the
+    source tarball: a failure is recorded on the ``sign`` stage and the scan
+    still succeeds.
+    """
+    try:
+        with sync_session_scope() as session:
+            rows = {
+                row.kind: row
+                for row in session.scalars(
+                    select(ScanArtifact).where(
+                        ScanArtifact.scan_id == scan_uuid,
+                        ScanArtifact.kind.in_(
+                            (
+                                KIND_SBOM,
+                                KIND_SIGNATURE,
+                                KIND_CERTIFICATE,
+                                KIND_ATTESTATION,
+                                KIND_ATTEST_CERT,
+                            )
+                        ),
+                    )
+                )
+            }
+            if KIND_SIGNATURE not in rows:
+                return
+            # A keyless signature is verified with its certificate instead.
+            public_key = None if KIND_CERTIFICATE in rows else read_public_key()
+            kept = preserve_signing_files(
+                project_id=project_id,
+                scan_id=scan_uuid,
+                files={kind: Path(row.storage_path) for kind, row in rows.items()},
+                sbom_sha256=rows[KIND_SIGNATURE].sha256,
+                public_key=public_key,
+            )
+            for kind, row in rows.items():
+                row.storage_path = str(kept[kind])
+            if public_key is not None:
+                session.add(
+                    ScanArtifact(
+                        scan_id=scan_uuid,
+                        kind=KIND_PUBLIC_KEY,
+                        storage_path=str(kept[KIND_PUBLIC_KEY]),
+                        byte_size=len(public_key),
+                    )
+                )
+            session.commit()
+        log.info("signing_files_preserved", scan_id=str(scan_uuid), files=len(kept))
+    except Exception as exc:  # noqa: BLE001 - preservation must never fail a scan
+        log.warning(
+            "signing_files_preserve_failed", scan_id=str(scan_uuid), error=str(exc)[:300]
+        )
+        record_stage_outcome(scan_uuid, "sign")
 
 
 # ---------------------------------------------------------------------------

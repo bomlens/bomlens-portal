@@ -8,7 +8,7 @@ sidebar_position: 10
 
 # SBOM 서명 검증 (cosign)
 
-모든 소스 스캔은 CycloneDX SBOM을 [cosign](https://docs.sigstore.dev/cosign/overview/)으로 서명하고 in-toto / SLSA provenance attestation을 생성합니다. 이 문서는 소비자가 서명 산출물을 내려받아 포털 **외부**에서 검증하는 방법과, 운영자가 서명 키를 설정하는 방법을 설명합니다.
+서명 키를 설정하면 모든 소스 스캔이 CycloneDX SBOM을 [cosign](https://docs.sigstore.dev/cosign/overview/)으로 서명하고 in-toto / SLSA provenance attestation을 생성합니다. 컨테이너 스캔과 업로드한 SBOM은 서명하지 않습니다. 이 문서는 소비자가 서명 산출물을 내려받아 포털 **외부**에서 검증하는 방법과, 운영자가 서명 키를 설정하는 방법을 설명합니다.
 
 :::note 대상 독자
 두 부류입니다.
@@ -36,14 +36,18 @@ sidebar_position: 10
 
 ### key-based vs keyless
 
-cosign은 두 가지 신뢰 모델을 지원합니다. BomLens Portal은 둘 다 지원하며, 자체 호스팅, 온프레미스, 에어갭 배포에서는 **key-based가 기본값**입니다.
+cosign은 두 가지 신뢰 모델을 지원합니다. BomLens Portal은 둘 다 지원하며, 자체 호스팅과 온프레미스 배포에서는 **key-based가 기본값**입니다. 키를 설정하거나 keyless를 켜기 전에는 서명하지 않습니다.
 
 | 모델 | 배포가 서명하는 방식 | 검증자에게 필요한 것 | 사용 시점 |
 |---|---|---|---|
-| **key-based**(기본) | cosign 키페어. 개인 키가 서명하고 공개 키를 배포 | `cosign.pub`(공개 키) | 자체 호스팅·온프레미스·에어갭 — 인터넷 의존성 없음 |
+| **key-based**(기본) | cosign 키페어. 개인 키가 서명하고 공개 키를 배포 | `cosign.pub`(공개 키) | 자체 호스팅·온프레미스. OIDC 공급자는 필요 없지만 서명할 때 공개 [Rekor 로그](#rekor)에 접속해야 합니다 |
 | **keyless**(옵트인) | OIDC 신원에 바인딩된 단기 [Fulcio](https://docs.sigstore.dev/certificate_authority/overview/) 인증서. 서명은 [Rekor](https://docs.sigstore.dev/logging/overview/)에 기록 | Fulcio **인증서** + 기대 **신원** + **OIDC 발급자** | OIDC 공급자와 Sigstore 인스턴스로의 아웃바운드 접근이 있는 CI 기반 배포 |
 
 검증 명령은 두 모델이 다릅니다 — 둘 다 [4절](#4-검증)에서 다룹니다.
+
+#### 키로 서명할 때도 쓰는 Rekor 로그 {#rekor}
+
+두 모델 모두 cosign은 서명하면서 그 서명을 공개 Rekor 투명성 로그(`rekor.sigstore.dev`)에 기록합니다. 기록에는 서명, 공개 키 또는 인증서, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 들어가지 않습니다. 워커가 로그에 접속하지 못하면 cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. 에어갭 배포에서는 키를 설정해도 마찬가지입니다.
 
 :::info best-effort 서명
 서명은 best-effort입니다. 워커에 cosign 바이너리가 없거나, 키가 설정되지 않았거나, cosign이 실패하면 스캔은 그래도 **성공**하지만 SBOM은 서명되지 않은 채로 남습니다(구조화된 경고가 로깅됩니다). 서명되지 않은 스캔에는 서명 산출물이 없으므로 다운로드 엔드포인트는 `404`를 반환합니다 — [트러블슈팅](#트러블슈팅) 참고.
@@ -51,7 +55,7 @@ cosign은 두 가지 신뢰 모델을 지원합니다. BomLens Portal은 둘 다
 
 ## 2. cosign 설치
 
-검증을 수행하는 머신에 cosign을 설치합니다. cosign **v2.x**를 권장합니다(아래 명령은 v2 CLI를 가정합니다).
+검증을 수행하는 머신에 cosign을 설치합니다. 아래 명령은 cosign v2.6과 v3.1에서 동작합니다. v3은 `--signature`가 곧 없어진다는 안내를 함께 출력합니다.
 
 ```bash
 # macOS (Homebrew)
@@ -70,17 +74,23 @@ cosign version
 
 ## 3. 서명 산출물 다운로드
 
-서명 표면은 항상 프로젝트의 **가장 최근 성공 스캔(latest succeeded)**을 기술합니다 — [SBOM 내보내기](../user-guide/sbom.md)가 제공하는 스캔과 동일하므로 서명된 바이트와 내보낸 SBOM이 정확히 일치합니다.
+서명 엔드포인트는 항상 프로젝트의 **가장 최근 성공 스캔(latest succeeded)**을 대상으로 합니다. [SBOM 내보내기](../user-guide/sbom.md)가 제공하는 스캔과 같습니다.
+
+:::caution 검증할 SBOM은 번들에 든 파일입니다
+서명 대상은 스캔이 만든 SBOM 파일이고, 이 파일은 번들에만 들어 있습니다. [SBOM 내보내기](../user-guide/sbom.md#api에서-다운로드)는 `cyclonedx-json`을 포함한 모든 형식에서 스캔 결과로 새 문서를 만듭니다. 그래서 내보낸 파일로 `cosign verify-blob`을 실행하면 실패합니다.
+:::
+
+포털은 가장 최근 성공 스캔의 파일만 보관합니다. 새 스캔이 성공하면 그 스캔의 파일로 바뀌고, 스캔이나 프로젝트를 삭제하면 6시간마다 도는 다음 정리 작업에서 지워집니다. 이전 릴리스의 서명이 필요하면 번들을 릴리스와 함께 보관하십시오.
 
 ### 번들(권장)
 
-**서명 번들**은 오프라인 검증에 필요한 모든 것을 담은 단일 zip이므로 개별 파일보다 권장합니다. zip은 다음을 포함합니다.
+**서명 번들**은 검증에 필요한 모든 것을 담은 단일 zip이므로 개별 파일보다 권장합니다. zip은 다음을 포함합니다.
 
 | 파일 | 항상 포함? | 용도 |
 |---|---|---|
-| `sbom-<slug>.cdx.json` | 예 | CycloneDX SBOM — 서명된 바이트 |
+| `sbom-<slug>.cdx.json` | 예 | 스캔이 만든 CycloneDX SBOM. 서명 대상 파일입니다 |
 | `sbom-<slug>.cdx.json.sig` | 예 | SBOM에 대한 detached cosign 서명 |
-| `cosign.pub` | key-based만 | cosign 공개 키(key-based 검증) |
+| `cosign.pub` | key-based만 | 그 스캔을 서명한 키의 공개 키 |
 | `sbom-<slug>.cdx.json.cert.pem` | keyless만 | Fulcio 서명 인증서(keyless 검증) |
 | `sbom-<slug>.intoto.jsonl` | attestation 성공 시 | in-toto / SLSA provenance attestation |
 | `sbom-<slug>.attest.cert.pem` | keyless + attestation | attestation용 Fulcio 인증서 |
@@ -114,10 +124,10 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 | `GET /v1/projects/{project_id}/sbom/attestation` | `sbom-<slug>.intoto.jsonl` | SLSA provenance attestation |
 | `GET /v1/projects/{project_id}/sbom/attestation-certificate` | `sbom-<slug>.attest.cert.pem` | keyless attestation 전용 |
 
-SBOM 자체는 기존 [SBOM 내보내기 엔드포인트](../user-guide/sbom.md#api에서-다운로드)(`GET /v1/projects/{project_id}/sbom?format=cyclonedx-json`)에서 가져옵니다.
+서명된 SBOM만 내려받는 엔드포인트는 없습니다. 번들에서 꺼내 쓰십시오.
 
 :::note 공개 자료만 제공
-이 엔드포인트들은 **공개** 산출물만 제공합니다 — SBOM, 서명, Fulcio 인증서, attestation, cosign **공개** 키. 개인 서명 키와 그 비밀번호는 포털이 읽거나 반환하거나 로깅하지 않습니다. 공개 키 엔드포인트는 개인 키처럼 보이는 것은 제공을 거부합니다.
+이 엔드포인트들은 **공개** 산출물만 제공합니다 — SBOM, 서명, Fulcio 인증서, attestation, cosign **공개** 키. 개인 서명 키와 그 비밀번호는 포털이 반환하거나 로깅하지 않습니다. 공개 키 엔드포인트는 개인 키처럼 보이는 것은 제공을 거부합니다.
 :::
 
 ## 4. 검증
@@ -144,6 +154,10 @@ cosign verify-blob \
 Verified OK
 ```
 
+#### 인터넷에 접속할 수 없는 환경 {#verify-offline}
+
+cosign은 기본적으로 Rekor 로그에서도 서명을 조회합니다. 인터넷에 접속할 수 없는 머신에서는 이 문서의 key-based 명령에 `--insecure-ignore-tlog=true`를 붙이십시오. 그러면 cosign은 `cosign.pub`만으로 서명을 확인하고, 로그 확인을 건너뛰었다는 경고를 출력합니다.
+
 ### keyless(Fulcio)
 
 keyless 검증은 서명자의 **신원**과 **OIDC 발급자**를 추가로 고정합니다 — 운영자가 공개한 값(예: CI 워크플로 신원과 발급자 URL)으로 치환하십시오.
@@ -157,10 +171,10 @@ cosign verify-blob \
   sbom-<slug>.cdx.json
 ```
 
-성공 시 `Verified OK`를 출력합니다. 불일치 — SBOM 바이트 변조, 잘못된 키/인증서, 일치하지 않는 신원 — 시 0이 아닌 코드로 종료하며 다음과 같은 오류를 냅니다.
+성공 시 `Verified OK`를 출력합니다. SBOM이 바뀌었거나, 키나 인증서가 틀리거나, 신원이 일치하지 않으면 0이 아닌 코드로 종료하며 오류에 다음 문구가 나옵니다.
 
 ```
-Error: verifying blob: invalid signature when validating ASN.1 encoded signature
+invalid signature when validating ASN.1 encoded signature
 ```
 
 `Verified OK`는 SBOM 바이트가 온전하며 **또한**이 배포의 서명 신원으로 서명되었음을 의미합니다.
@@ -179,7 +193,8 @@ attestation을 (디코딩만이 아니라) 암호학적으로 검증하려면:
 # key-based
 cosign verify-blob-attestation \
   --key cosign.pub \
-  --bundle sbom-<slug>.intoto.jsonl \
+  --type slsaprovenance1 \
+  --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
 
 # keyless
@@ -187,19 +202,20 @@ cosign verify-blob-attestation \
   --certificate sbom-<slug>.attest.cert.pem \
   --certificate-identity <expected-identity> \
   --certificate-oidc-issuer <expected-issuer> \
-  --bundle sbom-<slug>.intoto.jsonl \
+  --type slsaprovenance1 \
+  --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
 ```
 
 ### 검증 확인
 
 - `cosign verify-blob`이 `Verified OK`를 출력하고 `0`으로 종료합니다.
-- `jq`가 attestation 페이로드를 디코딩하고 `predicate.builder.id`가 운영자가 설정한 빌더(`SLSA_BUILDER_ID`)와 일치합니다.
-- SBOM을 다시 내려받으면 byte-identical 파일이 생성되므로(내보내기는 byte-stable) 동일 서명으로 다시 검증됩니다.
+- `jq`가 attestation 페이로드를 디코딩하고 `predicate.runDetails.builder.id`가 운영자가 설정한 빌더(`SLSA_BUILDER_ID`)와 일치합니다.
+- 번들에 든 SBOM의 다이제스트가 attestation의 subject 다이제스트와 같습니다.
 
   ```bash
   sha256sum sbom-<slug>.cdx.json
-  # → verify-blob 중 cosign이 보고한 digest와 일치
+  jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -r '.subject[0].digest.sha256'
   ```
 
 ## 5. 운영자 키 설정
@@ -237,7 +253,7 @@ cosign verify-blob-attestation \
 4. **`cosign.pub`을 검증자에게 배포하십시오** — 릴리스 옆에 게시하거나 신뢰할 수 있는 경로로 전달합니다. 검증자는 [공개 키 엔드포인트](#개별-산출물)에서도 받을 수 있지만, 대역 외 사본이 있으면 포털 접근 없이도 검증할 수 있습니다.
 
 :::warning 개인 키를 보호하십시오
-`cosign.key`는 배포의 서명 권한입니다. 버전 관리에서 제외하고(번들된 `.gitignore`가 `secrets/`를 제외), 워커에 **read-only**로 마운트하며, 안전하게 백업하십시오. 포털은 개인 키나 그 비밀번호를 읽거나 반환하거나 로깅하지 않습니다 — 운영 도구도 그래야 합니다.
+`cosign.key`는 배포의 서명 권한입니다. 버전 관리에서 제외하고(번들된 `.gitignore`가 `secrets/`를 제외), 워커에 **read-only**로 마운트하며, 안전하게 백업하십시오. 포털은 서명할 때 키 경로와 비밀번호를 cosign에 넘길 뿐, 둘 다 반환하거나 로깅하지 않습니다. 운영 도구도 그래야 합니다.
 :::
 
 ### keyless(옵트인)
@@ -286,6 +302,9 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 
 - **서명이 설정되지 않음** — 배포가 cosign 키 없이(`COSIGN_KEY_PATH` 미설정), `COSIGN_KEYLESS=false`로 실행됨. 키를 설정하고([5절](#5-운영자-키-설정)) 스캔을 다시 실행하십시오.
 - **워커에 cosign 바이너리 없음** — 워커 이미지만 cosign을 포함합니다. 커스텀 워커가 제거했을 수 있습니다. 워커 로그에서 `cosign_not_found` / 서명 경고를 확인하십시오.
+- **최근 스캔이 소스 스캔이 아님**: 컨테이너 스캔과 업로드한 SBOM은 서명하지 않습니다.
+- **워커가 Rekor 로그에 접속하지 못함**: cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. [키로 서명할 때도 쓰는 Rekor 로그](#rekor)를 참고하십시오.
+- **0.30.1 이하에서 실행한 스캔**: 이 릴리스들은 스캔이 끝날 때 서명 파일을 지웠습니다. `detail`에 파일이 더 이상 저장되어 있지 않다고 나옵니다. 스캔을 새로 실행하십시오.
 - **아직 성공 스캔 없음** — 스캔을 실행하고 `Completed`에 도달할 때까지 기다리십시오.
 
 `404` 본문은 RFC 7807 `application/problem+json` 봉투이며 `detail`이 조치 가능한 이유를 명시합니다.
@@ -301,7 +320,7 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 
 ### `cosign verify-blob`이 "invalid signature"로 실패
 
-SBOM 바이트가 서명과 맞지 않습니다. 둘 다 **같은** 번들에서 다시 내려받고(새로 내보낸 SBOM과 오래된 서명을 섞지 마십시오), SBOM을 재포맷·재저장하지 않았는지 확인하십시오(내보내기는 byte-stable이라 어떤 편집도 서명을 깨뜨립니다). keyless에서는 `--certificate-identity` / `--certificate-oidc-issuer`가 운영자가 공개한 값과 일치하는지도 확인하십시오.
+SBOM 바이트가 서명과 맞지 않습니다. SBOM과 서명은 **같은** 번들에 든 것을 쓰십시오. 내보내기 엔드포인트나 화면의 **SBOM 다운로드** 버튼으로 받은 SBOM은 다른 문서라서 서명과 맞지 않습니다. 파일을 다시 포맷하거나 저장하지 않았는지도 확인하십시오. 조금이라도 고치면 서명이 맞지 않습니다. keyless에서는 `--certificate-identity` / `--certificate-oidc-issuer`가 운영자가 공개한 값과 일치하는지도 확인하십시오.
 
 ### 다운로드에서 `413`
 
@@ -309,7 +328,7 @@ SBOM 바이트가 서명과 맞지 않습니다. 둘 다 **같은** 번들에서
 
 ## 참고
 
-- [SBOM](../user-guide/sbom.md) — 서명 대상 SBOM 내보내기
+- [SBOM](../user-guide/sbom.md): 내보내기 형식. 내보낸 파일에는 서명이 없습니다
 - [용어집](../reference/glossary.md) — SBOM, SCA, VEX, RBAC 역할 정의
 - [환경 변수](../reference/env-variables.md) — `COSIGN_*` 및 `SLSA_*` 키
 - [API 레퍼런스 (Redoc)](pathname:///reference/api) — 생성된 엔드포인트 계약

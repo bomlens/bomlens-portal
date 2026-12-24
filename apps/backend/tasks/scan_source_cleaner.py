@@ -30,6 +30,10 @@ avoid that data loss we KEEP the newest-mtime tarball as a fallback whenever the
 ``latest_scan_id`` tarball is absent. The result is still "at most one retained
 tarball per project" while never deleting the last good one.
 
+The same task sweeps ``sbom-signatures/{project_id}/{scan_id}/``, the signed SBOM
+and signature of a scan (``services.signature_preservation_service``). It keeps
+the scan the signature endpoints serve and any queued or running scan.
+
 CLAUDE.md compliance:
   - Core rule #3: runs in Celery, never on the request path.
   - Core rule #11: every limit / setting is read via ``os.getenv`` at call time.
@@ -40,6 +44,7 @@ CLAUDE.md compliance:
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any
@@ -51,6 +56,8 @@ from sqlalchemy.orm import Session
 from core.config import scan_source_retention, workspace_root
 from core.db import sync_session_scope
 from models import Project, Scan
+from services.sbom_signature import latest_succeeded_scan_stmt
+from services.signature_preservation_service import signatures_root
 from services.source_preservation_service import (
     _unlink_quietly,
     scan_sources_dir_for_project,
@@ -83,6 +90,7 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     reclaimed_bytes = 0
 
     try:
+        _sweep_signing_files()
         if not sources_root.is_dir():
             log.info("scan_source_cleaner_no_root", root=str(sources_root))
             return {"scanned": 0, "deleted": 0, "reclaimed_bytes": 0}
@@ -130,6 +138,38 @@ def scan_source_cleaner_task() -> dict[str, Any]:
         reclaimed_bytes=reclaimed_bytes,
     )
     return {"scanned": scanned, "deleted": deleted, "reclaimed_bytes": reclaimed_bytes}
+
+
+def _sweep_signing_files() -> int:
+    """Remove every scan's signing files the download endpoints no longer serve."""
+    root = signatures_root()
+    if not root.is_dir():
+        return 0
+    deleted = 0
+    for project_dir in _iter_project_dirs(root):
+        project_id = _parse_project_id(project_dir.name)
+        if project_id is None:
+            continue
+        # Listed before the queries: a scan that starts after them is not in
+        # ``keep``, and its files must not be in this list either.
+        scan_dirs = [child for child in project_dir.iterdir() if child.is_dir()]
+        with sync_session_scope() as session:
+            # Active scans first: one that succeeds between the two reads is
+            # then in the first set rather than in neither.
+            keep = _active_scan_ids(session, project_id)
+            served = session.scalars(latest_succeeded_scan_stmt(project_id)).first()
+            if served is not None:
+                keep.add(str(served.id))
+        for scan_dir in scan_dirs:
+            # A ``{scan_id}.{token}.tmp`` directory belongs to its scan too.
+            scan_id = scan_dir.name.split(".", 1)[0]
+            if _parse_project_id(scan_id) is None or scan_id in keep:
+                continue
+            shutil.rmtree(scan_dir, ignore_errors=True)
+            deleted += 1
+            log.info("signing_files_reclaimed", scan_id=scan_id)
+        _remove_dir_if_empty(project_dir)
+    return deleted
 
 
 # ---------------------------------------------------------------------------

@@ -1237,7 +1237,7 @@
         "attestation_certificate": "Attestation certificate"
       },
       "not_applicable": "{{artifact}} is only available for keyless (sigstore) signing. For key-based signing, verify with the public key instead.",
-      "unsigned": "The latest scan has no signature. SBOM signing may be disabled, or this scan was not signed.",
+      "unsigned": "The latest scan has no signature to download. SBOM signing may be off, or an earlier version ran this scan and did not keep the signature. Run a new scan if signing is on.",
       "verify_hint": "The bundle includes a VERIFY.md with step-by-step cosign verify-blob instructions.",
       "verify_docs_link": "Verification guide",
       "errors": {

@@ -1237,7 +1237,7 @@
         "attestation_certificate": "어테스테이션 인증서"
       },
       "not_applicable": "{{artifact}}은(는) keyless(sigstore) 서명에서만 제공됩니다. 키 기반 서명은 공개 키로 검증하세요.",
-      "unsigned": "최근 스캔에 서명이 없습니다. SBOM 서명이 비활성화되었거나 이 스캔이 서명되지 않았습니다.",
+      "unsigned": "최근 스캔에 내려받을 서명이 없습니다. SBOM 서명이 꺼져 있거나, 서명을 보관하지 않던 이전 버전에서 실행한 스캔입니다. 서명이 켜져 있다면 스캔을 새로 실행하십시오.",
       "verify_hint": "번들에는 cosign verify-blob 단계별 안내가 담긴 VERIFY.md가 포함됩니다.",
       "verify_docs_link": "검증 가이드",
       "errors": {

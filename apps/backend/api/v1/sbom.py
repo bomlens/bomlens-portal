@@ -84,6 +84,7 @@ from services.sbom_signature import (
     KIND_CERTIFICATE,
     KIND_SIGNATURE,
     SBOMArtifactTooLarge,
+    SBOMSignatureFilesMissing,
     SignatureArtifact,
     build_signature_bundle,
     get_public_key,
@@ -453,6 +454,18 @@ def _not_found_problem(request: Request, *, detail: str) -> Response:
     )
 
 
+def _files_missing_problem(request: Request) -> Response:
+    """RFC 7807 404 for a signed scan whose signing files are not on disk."""
+    return _not_found_problem(
+        request,
+        detail=(
+            "This project's latest succeeded scan was signed, but its signature files are "
+            "no longer stored. Earlier versions removed them when the scan finished. "
+            "Run a new scan to get a signed SBOM."
+        ),
+    )
+
+
 def _ai_assessment_for(row: Any, project: Any) -> AiRiskAssessmentOut | None:
     """Judge the row's stored document facts against the project's scenario (#28).
 
@@ -530,6 +543,8 @@ async def download_sbom_signature_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_SIGNATURE)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -570,6 +585,8 @@ async def download_sbom_certificate_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_CERTIFICATE)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -611,6 +628,8 @@ async def download_sbom_attestation_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_ATTESTATION)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -659,6 +678,8 @@ async def download_sbom_attestation_certificate_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_ATTEST_CERT)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -690,22 +711,22 @@ async def download_sbom_public_key_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
-    # The public key is deployment-global, but we still scope by project so the
-    # auth/IDOR shape matches the rest of the signature surface (a caller must be
-    # able to see the project to learn its verification material). The PRIVATE
-    # key is never exposed — the service reads only the configured ``.pub``.
+    # The key is the one kept with the latest scan's signature, or the configured
+    # ``.pub`` when the scan has none. The PRIVATE key is never exposed: the
+    # service refuses to serve anything with a private-key header.
     project = await _resolve_project_or_problem(
         request, project_id=project_id, session=session, actor=actor, resource="sbom_public_key"
     )
     if isinstance(project, Response):
         return project
 
-    artifact = get_public_key(project=project)
+    artifact = await get_public_key(session, project=project)
     if artifact is None:
         return _not_found_problem(
             request,
             detail=(
-                "No cosign public key is configured for this deployment. "
+                "No cosign public key is stored for this project's latest succeeded scan "
+                "or configured for this deployment. "
                 "If signing is keyless (sigstore Fulcio), verify using the certificate "
                 "from the certificate endpoint instead of a public key."
             ),
@@ -746,6 +767,8 @@ async def download_sbom_signature_bundle_endpoint(
         artifact = await build_signature_bundle(session, project=project)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
     if artifact is None:
         return _not_found_problem(
             request,

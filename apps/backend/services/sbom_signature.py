@@ -12,6 +12,12 @@ persists each artifact as a ``ScanArtifact`` row (``apps/backend/tasks/scan_sour
   - ``sbom_cyclonedx_cert``  — (keyless only) the Fulcio signing certificate
   - ``sbom_attestation``     — the in-toto / DSSE SLSA provenance attestation
   - ``sbom_attest_cert``     — (keyless only) the attestation Fulcio certificate
+  - ``cosign_public_key``    (key-based only) the public key it was signed with
+
+A scan's workspace is emptied when the scan ends, so a succeeded scan's files are
+copied to ``sbom-signatures/`` first (``services.signature_preservation_service``)
+and the rows point there. A row whose file is gone belongs to a scan that ran
+before that copy existed, or whose copy failed: :class:`SBOMSignatureFilesMissing`.
 
 This service is the read side: it locates those artifacts for a project's *latest
 succeeded scan*, reads their bytes off disk under a strict trust boundary, and
@@ -56,7 +62,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import cosign_public_key_path, sbom_download_max_bytes, workspace_root
@@ -85,6 +91,10 @@ class SBOMSignatureNotFound(SBOMSignatureError):
     title = "Signature Artifact Not Found"
 
 
+class SBOMSignatureFilesMissing(SBOMSignatureNotFound):
+    """The latest scan was signed, but the file the row names is not on disk."""
+
+
 class SBOMArtifactTooLarge(SBOMSignatureError):
     """A signing artifact (or the bundle total) exceeds the configured size cap.
 
@@ -109,6 +119,7 @@ KIND_SIGNATURE = "sbom_cyclonedx_sig"
 KIND_CERTIFICATE = "sbom_cyclonedx_cert"
 KIND_ATTESTATION = "sbom_attestation"
 KIND_ATTEST_CERT = "sbom_attest_cert"
+KIND_PUBLIC_KEY = "cosign_public_key"
 
 
 # ---------------------------------------------------------------------------
@@ -157,16 +168,12 @@ async def _load_project(session: AsyncSession, project_id: uuid.UUID) -> Project
     return result.scalar_one_or_none()
 
 
-async def _load_latest_succeeded_scan(
-    session: AsyncSession, *, project_id: uuid.UUID
-) -> Scan | None:
-    """Return the most recent ``status='succeeded'`` scan for the project, or None.
+def latest_succeeded_scan_stmt(project_id: uuid.UUID) -> Select[tuple[Scan]]:
+    """The scan the signature endpoints describe.
 
-    Mirrors ``services.sbom_export._load_latest_succeeded_scan`` so the signature
-    surface and the SBOM surface always agree on *which* scan they describe — the
-    signature must be over the same SBOM the export endpoint serves.
+    Also read by the retention sweep, which keeps this scan's files.
     """
-    stmt = (
+    return (
         select(Scan)
         .where(Scan.project_id == project_id)
         .where(Scan.status == "succeeded")
@@ -174,7 +181,17 @@ async def _load_latest_succeeded_scan(
         .order_by(Scan.created_at.desc(), Scan.id.desc())
         .limit(1)
     )
-    result = await session.execute(stmt)
+
+
+async def _load_latest_succeeded_scan(
+    session: AsyncSession, *, project_id: uuid.UUID
+) -> Scan | None:
+    """Return the most recent ``status='succeeded'`` scan for the project, or None.
+
+    Mirrors ``services.sbom_export._load_latest_succeeded_scan`` so the signature
+    surface and the SBOM surface always agree on *which* scan they describe.
+    """
+    result = await session.execute(latest_succeeded_scan_stmt(project_id))
     return result.scalar_one_or_none()
 
 
@@ -282,9 +299,10 @@ async def get_signature_artifact(
 ) -> SignatureArtifact | None:
     """Resolve a single signing artifact (by kind) for the project's latest scan.
 
-    Returns ``None`` when the project has no succeeded scan, no artifact row of
-    the requested kind, or the file is missing / outside the workspace. The
-    router maps ``None`` to a 404 RFC 7807 envelope.
+    Returns ``None`` when the project has no succeeded scan or no artifact row of
+    the requested kind. Raises :class:`SBOMSignatureFilesMissing` when the row
+    exists but its file is missing / outside the workspace. The router maps both
+    to a 404 RFC 7807 envelope, with a different reason.
     """
     if kind not in _DOWNLOAD_META:  # pragma: no cover - guarded by the router enum
         raise SBOMSignatureNotFound(f"unknown signing artifact kind {kind!r}")
@@ -315,7 +333,7 @@ async def get_signature_artifact(
 
     content = _read_within_workspace(storage_path, max_bytes=max_bytes)
     if content is None:
-        return None
+        raise SBOMSignatureFilesMissing(f"scan {scan.id} has no stored {kind} file")
 
     ext, media_type = _DOWNLOAD_META[kind]
     return SignatureArtifact(
@@ -342,7 +360,7 @@ _PUBLIC_KEY_MARKERS: tuple[bytes, ...] = (
 _PEM_HEADER_SNIFF_BYTES = 1024
 
 
-def _read_public_key() -> bytes | None:
+def read_public_key() -> bytes | None:
     """Read the cosign PUBLIC key bytes, or ``None`` when unavailable / unsafe.
 
     Resolves the path via :func:`core.config.cosign_public_key_path` (an explicit
@@ -379,6 +397,10 @@ def _read_public_key() -> bytes | None:
     except OSError:
         return None
 
+    return content if _is_public_material(content, path) else None
+
+
+def _is_public_material(content: bytes, path: Path) -> bool:
     head = content[:_PEM_HEADER_SNIFF_BYTES].upper()
 
     if any(marker in head for marker in _PRIVATE_KEY_MARKERS):
@@ -388,7 +410,7 @@ def _read_public_key() -> bytes | None:
             "sbom_public_key_is_private_key_refused",
             resolved=str(path.resolve()) if _safe_resolve(path) else str(path),
         )
-        return None
+        return False
 
     if not any(marker in head for marker in _PUBLIC_KEY_MARKERS):
         # Not recognisably public material (PUBLIC KEY / CERTIFICATE). Refuse
@@ -397,9 +419,9 @@ def _read_public_key() -> bytes | None:
             "sbom_public_key_not_public_material_refused",
             resolved=str(path.resolve()) if _safe_resolve(path) else str(path),
         )
-        return None
+        return False
 
-    return content
+    return True
 
 
 def _safe_resolve(path: Path) -> bool:
@@ -411,16 +433,18 @@ def _safe_resolve(path: Path) -> bool:
     return True
 
 
-def get_public_key(*, project: Project) -> SignatureArtifact | None:
+async def get_public_key(
+    session: AsyncSession, *, project: Project
+) -> SignatureArtifact | None:
     """Resolve the cosign public key as a downloadable artifact, or ``None``.
 
-    The public key is deployment-global (one cosign key signs every project's
-    SBOMs), so it does not depend on a scan — but we still take ``project`` so
-    the download filename is project-scoped and the router can keep a uniform
-    auth/IDOR shape across the signature surface. ``None`` (no key configured /
-    keyless) maps to a 404 with a "use certificate verification" hint.
+    The key kept with the latest scan's signature comes first: it is the one
+    that signed it, also after a key rotation, and the API service does not
+    mount the key directory in the compose file. The configured key is the
+    fallback. ``None`` (no key / keyless) maps to a 404 with a "use certificate
+    verification" hint.
     """
-    content = _read_public_key()
+    content = await _read_scan_public_key(session, project=project) or read_public_key()
     if content is None:
         return None
     return SignatureArtifact(
@@ -428,6 +452,19 @@ def get_public_key(*, project: Project) -> SignatureArtifact | None:
         filename="cosign.pub",
         media_type=_PUBLIC_KEY_MEDIA_TYPE,
     )
+
+
+async def _read_scan_public_key(session: AsyncSession, *, project: Project) -> bytes | None:
+    scan = await _load_latest_succeeded_scan(session, project_id=project.id)
+    if scan is None:
+        return None
+    located = await _load_artifact_path(session, scan_id=scan.id, kind=KIND_PUBLIC_KEY)
+    if located is None:
+        return None
+    content = _read_within_workspace(located[0], max_bytes=sbom_download_max_bytes())
+    if content is None or not _is_public_material(content, Path(located[0])):
+        return None
+    return content
 
 
 # ---------------------------------------------------------------------------
@@ -504,6 +541,12 @@ def _verification_readme(*, project: Project, has_public_key: bool, has_attestat
             "      sbom-*.cdx.json",
             "",
         ]
+    if has_public_key:
+        lines += [
+            "cosign also looks the signature up in the Rekor log. Without internet access,",
+            "add --insecure-ignore-tlog=true to check it against cosign.pub alone.",
+            "",
+        ]
     if has_attestation:
         lines += [
             "## Inspect the provenance attestation",
@@ -520,7 +563,8 @@ def _verification_readme(*, project: Project, has_public_key: bool, has_attestat
                 "",
                 "    cosign verify-blob-attestation \\",
                 "      --key cosign.pub \\",
-                "      --bundle sbom-*.intoto.jsonl \\",
+                "      --type slsaprovenance1 \\",
+                "      --signature sbom-*.intoto.jsonl \\",
                 "      sbom-*.cdx.json",
                 "",
             ]
@@ -532,7 +576,8 @@ def _verification_readme(*, project: Project, has_public_key: bool, has_attestat
                 "      --certificate sbom-*.attest.cert.pem \\",
                 "      --certificate-identity <expected-identity> \\",
                 "      --certificate-oidc-issuer <expected-issuer> \\",
-                "      --bundle sbom-*.intoto.jsonl \\",
+                "      --type slsaprovenance1 \\",
+                "      --signature sbom-*.intoto.jsonl \\",
                 "      sbom-*.cdx.json",
                 "",
             ]
@@ -567,10 +612,14 @@ async def build_signature_bundle(
     if scan is None:
         return None
 
-    # The two mandatory members. Without both, a bundle cannot be verified.
-    sbom = await get_signature_artifact(session, project=project, kind=KIND_SBOM)
+    # The two mandatory members. Without both, a bundle cannot be verified. The
+    # signature comes first: an unsigned scan's SBOM file is not kept either, and
+    # the reason to report for it is the missing signature.
     signature = await get_signature_artifact(session, project=project, kind=KIND_SIGNATURE)
-    if sbom is None or signature is None:
+    if signature is None:
+        return None
+    sbom = await get_signature_artifact(session, project=project, kind=KIND_SBOM)
+    if sbom is None:
         return None
 
     certificate = await get_signature_artifact(session, project=project, kind=KIND_CERTIFICATE)
@@ -584,7 +633,7 @@ async def build_signature_bundle(
         if attestation is not None
         else None
     )
-    public_key = get_public_key(project=project)
+    public_key = await get_public_key(session, project=project)
 
     readme = _verification_readme(
         project=project,
@@ -646,13 +695,17 @@ __all__ = [
     "KIND_ATTESTATION",
     "KIND_ATTEST_CERT",
     "KIND_CERTIFICATE",
+    "KIND_PUBLIC_KEY",
     "KIND_SBOM",
     "KIND_SIGNATURE",
     "SBOMArtifactTooLarge",
     "SBOMSignatureError",
+    "SBOMSignatureFilesMissing",
     "SBOMSignatureNotFound",
     "SignatureArtifact",
     "build_signature_bundle",
     "get_public_key",
     "get_signature_artifact",
+    "latest_succeeded_scan_stmt",
+    "read_public_key",
 ]

@@ -57,6 +57,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- A scan's SBOM signature, attestation and signature bundle can be downloaded
+  after the scan. The files were removed when the scan finished, so the
+  endpoints answered 404 for every signed scan. The portal now keeps them,
+  with the public key, for each project's latest succeeded scan. Scans signed
+  before the upgrade need a new scan.
+- The attestation file is now the signed envelope, which
+  `cosign verify-blob-attestation` accepts. It held the unsigned statement.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest
