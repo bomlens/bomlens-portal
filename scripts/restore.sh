@@ -287,13 +287,20 @@ until stopped="$(dc stop "${APP_SERVICES[@]}" 2>&1)"; do
   done
   # An empty list would stop postgres too, so it never reaches docker-compose.
   if [[ ${#known[@]} -eq ${#APP_SERVICES[@]} || ${#known[@]} -eq 0 ]]; then
-    fail "the application could not be stopped, so nothing was restored. docker-compose said: ${stopped}"
+    fail "the application could not be stopped, so nothing was restored. docker-compose said: ${stopped}. To start what did stop: docker-compose ${COMPOSE_ARGS[*]} up -d"
   fi
   APP_SERVICES=("${known[@]}")
 done
 # Removed too, so the `up -d` below creates them fresh: docker-compose 1.29
 # cannot recreate a container on Docker Engine 26 or later. Volumes stay.
 dc rm -f "${APP_SERVICES[@]}" 2>/dev/null || true
+# Asked for, not assumed: docker-compose 1.29 exits 0 from a stop that Docker
+# refused, and rm leaves a running container alone.
+restart_hint="To start the application again on the unchanged database: docker-compose ${COMPOSE_ARGS[*]} up -d"
+left="$(dc ps -q "${APP_SERVICES[@]}")" \
+  || fail "docker-compose could not say whether the application stopped, so nothing was restored. ${restart_hint}"
+[[ -z "$left" ]] \
+  || fail "these application containers are still there, so nothing was restored: ${left//$'\n'/ }. ${restart_hint}"
 ok "application stopped"
 
 # ---------------------------------------------------------------------------

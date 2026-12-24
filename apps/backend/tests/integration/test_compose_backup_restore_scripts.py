@@ -62,11 +62,16 @@ sub, rest = args[0], args[1:]
 services = os.environ["FAKE_SERVICES"].split()
 if sub == "stop" and os.environ.get("FAKE_STOP_ERROR"):
     sys.exit(os.environ["FAKE_STOP_ERROR"])
-if sub in ("stop", "rm", "up", "pull"):
+if sub in ("stop", "rm", "up", "pull", "ps"):
     # Like docker-compose, one unknown name and nothing is done at all.
     for name in rest:
         if not name.startswith("-") and name not in services:
             sys.exit("No such service: " + name)
+    if sub == "ps":
+        # docker-compose warns on stderr on every call for some compose files.
+        print("Some networks were defined but are not used", file=sys.stderr)
+        print(os.environ.get("FAKE_CONTAINERS_LEFT", ""), end="")
+        sys.exit(int(os.environ.get("FAKE_PS_EXIT", "0")))
     sys.exit(0)
 if sub not in ("exec", "run"):
     sys.exit("fake docker-compose: unexpected subcommand " + sub)
@@ -546,6 +551,17 @@ def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
             id="stop-fails",
         ),
         pytest.param(
+            # docker-compose 1.29 reports a stop that Docker refused and exits 0.
+            {"FAKE_CONTAINERS_LEFT": "3f2a9c\\n"},
+            "still there, so nothing was restored: 3f2a9c",
+            id="stop-exits-0-and-the-container-stays",
+        ),
+        pytest.param(
+            {"FAKE_PS_EXIT": "1"},
+            "could not say whether the application stopped",
+            id="ps-fails",
+        ),
+        pytest.param(
             {"FAKE_SERVICES": "postgres redis backend"},
             "neither worker-security-check nor celery-worker",
             id="no-worker",
@@ -563,7 +579,9 @@ def test_nothing_is_replayed_unless_the_application_stopped(
     assert message in result.stderr, result.stdout + result.stderr
     assert "application stopped" not in result.stdout
     calls = [c["argv"] for c in target.calls()]
-    assert not [a for a in calls if "--single-transaction" in a or a[0] in ("rm", "up")], calls
+    assert not [a for a in calls if "--single-transaction" in a or a[0] == "up"], calls
+    if "FAKE_SERVICES" in extra_env:
+        assert not [a for a in calls if a[0] in ("stop", "rm")], calls
 
 
 def test_a_stale_owner_password_is_refused_before_the_stack_is_touched(
