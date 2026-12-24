@@ -21,8 +21,9 @@ sidebar_position: 7.5
 때 인증하는 방법을 다룹니다. 두 자격증명은 저장 방식도, 쓰이는 도구도 다릅니다.
 
 이 문서는 `worker-scan`에서 실행하는 기존 엔진(in-process)에 적용됩니다. BomLens
-엔진은 이 파일들을 읽지 않으며, 로그인이 필요 없는 미러 주소만 받습니다. 방법은
-[1단계의 패키지 저장소](./dynamic-scan-executor.md#engine-registries)에 있습니다.
+엔진은 이 파일들을 읽지 않습니다. [Maven과 Gradle의 로그인 정보](./dynamic-scan-executor.md#engine-registry-files)는
+별도 폴더에서 읽고, 나머지는 [로그인이 필요 없는 미러 주소](./dynamic-scan-executor.md#engine-registries)만
+받습니다.
 
 ## 규칙
 

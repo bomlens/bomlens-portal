@@ -31,7 +31,7 @@ import shutil
 import uuid
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -81,7 +81,7 @@ from core.config import (
     scan_engine_backend,
     workspace_root,
 )
-from integrations.bomlens import contract, registry_env
+from integrations.bomlens import contract, registry_env, registry_files
 from integrations.bomlens.engine_util import (
     ERROR_TAIL_LINE_CHARS,
     ERROR_TAIL_LINES,
@@ -397,6 +397,17 @@ def build_policy(
     except PackageError as exc:
         raise BomLensEngineError(_message(exc)) from None
     return policy, options
+
+
+def _engine_gid(options: DockerOptions | KubernetesOptions) -> int:
+    """The group the engine's containers read the workspace with.
+
+    On Kubernetes the Pods' ``fsGroup``: on storage that maps root to nobody,
+    the group is all stage 1 has. On Docker stage 1 is root.
+    """
+    if isinstance(options, KubernetesOptions) and options.fs_group is not None:
+        return int(options.fs_group)
+    return os.getgid()
 
 
 # --------------------------------------------------------------------------
@@ -756,11 +767,15 @@ def run_source(
     image = policy.stage2_image
     record = RunRecord(image.ref, image.digest)
     result: Any = None
+    mounts: dict[str, Path] = {}
     try:
         backend = _recording_backend(options)
         try:
+            # Copied last, so nothing between here and the removal below can
+            # leave a copy behind but a killed worker (the reaper's case).
+            mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
             result = run_source_scan(
-                policy,
+                replace(policy, caller_mounts=mounts),
                 backend,
                 scan_id=scan_uuid.hex,
                 project=project,
@@ -775,10 +790,14 @@ def run_source(
         except PackageError as exc:
             raise _failure(exc, output) from None
         finally:
+            # The runner has returned: no container will mount the copies
+            # again, the restore run after a killed stage 1 included.
+            registry_files.remove(scan_dir)
             record.metadata = {
                 **_run_metadata(backend.stages, result, image=False),
                 # Names only, never a value.
                 "registry_env": registry_env.passed_names(policy.stage1_env),
+                "registry_files": sorted(mounts),
             }
         _check_stage1(backend.stages)
         return EngineRun(

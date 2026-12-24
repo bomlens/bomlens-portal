@@ -728,3 +728,23 @@ def test_run_pg_dump_streams_output_through_gzip(
     with _gz.open(target, "rb") as fh:
         roundtrip = fh.read()
     assert roundtrip == payload
+
+
+def test_a_running_scans_registry_files_are_not_archived(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "workspace"
+    scan = workspace / "0b0f7c1e-0000-4000-8000-000000000001"
+    kept = ["source/app/.registry/x", "source/bomlens/tmp-1/x", "bomlens/out/x", "tmp-1/x"]
+    left_out = [".registry/settings.xml", "bomlens/tmp-1-stage1/sbomhome/.gradle/gradle.properties"]
+    for name in kept + left_out:
+        (scan / name).parent.mkdir(parents=True, exist_ok=True)
+        (scan / name).write_text("x")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(workspace))
+    target = tmp_path / "workspace.tar.gz"
+    import tasks.backup as backup_module
+
+    assert backup_module._create_workspace_archive(target) is True
+    with tarfile.open(target) as tf:
+        files = {m.name.split("/", 2)[2] for m in tf.getmembers() if m.isfile()}
+    assert files == set(kept)

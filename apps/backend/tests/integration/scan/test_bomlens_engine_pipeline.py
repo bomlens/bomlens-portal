@@ -24,6 +24,7 @@ import pytest
 from bomlens_runner.docker import DockerBackend
 from sqlalchemy.orm import Session
 
+from integrations.bomlens import registry_files
 from models import Scan
 from services import scan_outcome as so
 from tests._bomlens_engine import (
@@ -146,6 +147,79 @@ def test_oom_restore_fallback_then_the_scan_is_persisted_as_degraded(
     assert "generate" in {entry["stage"] for entry in so.degraded_stages(meta)}
     assert meta["scan_engine"]["run_status"] == "succeeded_degraded"
     assert _component_count(sync_session, scan_id) > 0
+
+
+# ---------------------------------------------------------------------------
+# Maven and Gradle settings files: which containers get them, and until when
+# ---------------------------------------------------------------------------
+
+_SETTINGS_TARGETS = {
+    "/bomlens-settings/m2/settings.xml",
+    "/bomlens-settings/m2/settings-security.xml",
+    "/bomlens-settings/gradle/gradle.properties",
+}
+
+
+@pytest.fixture
+def _registry_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
+    folder = tmp_path / "engine-registry"
+    folder.mkdir()
+    password = uuid.uuid4().hex
+    for name in registry_files.FILE_ROLES:
+        (folder / name).write_text(password)
+    monkeypatch.setattr(registry_files, "ENGINE_REGISTRY_DIR", str(folder))
+    return password
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_stage_1_and_its_restore_read_the_settings_files_and_nothing_else_does(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    _registry_files: str,
+    sync_session: Session,
+    killed: bool,
+) -> None:
+    read: list[str] = []
+
+    def stage(run: Any) -> None:
+        for target in sorted(_SETTINGS_TARGETS):
+            assert run.mounts[target]["readonly"] == "true"
+            assert run.host(target).read_text() == _registry_files
+        read.append(run.label)
+        # What the engine leaves in /tmp when it is killed.
+        home = _engine_env / run.spec.scratch_subpath / "sbomhome" / ".gradle"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "gradle.properties").write_text(_registry_files)
+        if not killed:
+            write_sbom("app_1.0_bom.json")(run)
+
+    docker = (
+        FakeBackend()
+        .behave("plan", Behaviour(effect=write_plan("node-ok")))
+        .behave("stage1", Behaviour(effect=stage, oom=killed))
+        .behave("restore", Behaviour(effect=stage))
+        .behave("stage2", Behaviour(effect=write_result("source-ok")))
+    )
+    _install(monkeypatch, docker)
+    scan_id = _seed_running_source_scan()
+
+    _run_pipeline(_engine_env, scan_id)
+
+    assert read == (["stage1", "restore"] if killed else ["stage1"])
+    for run in docker.runs:
+        if run.label not in read:
+            assert not _SETTINGS_TARGETS & set(run.mounts), run.label
+        assert _registry_files not in repr(run.spec)
+    # The whole workspace, once the scan is over.
+    left = [
+        p
+        for p in (_engine_env / str(scan_id)).rglob("*")
+        if p.is_file() and _registry_files.encode() in p.read_bytes()
+    ]
+    assert left == []
+    meta = _metadata(sync_session, scan_id)
+    assert meta["scan_engine_run"]["registry_files"] == sorted(registry_files.FILE_ROLES.values())
+    assert _registry_files not in repr(meta)
 
 
 # ---------------------------------------------------------------------------

@@ -24,9 +24,10 @@ project's dependencies** for a **source** scan. The two credentials are
 stored differently and used by different tools.
 
 It applies to the in-process engine, whose scans run on `worker-scan`. The
-BomLens engine reads none of these files; it takes mirror addresses without a
-login, as described in
-[Package registries for stage 1](./dynamic-scan-executor.md#engine-registries).
+BomLens engine reads none of these files. It has a folder of its own for
+[Maven and Gradle logins](./dynamic-scan-executor.md#engine-registry-files) and
+takes [mirror addresses without a login](./dynamic-scan-executor.md#engine-registries)
+for the rest.
 
 ## The convention
 

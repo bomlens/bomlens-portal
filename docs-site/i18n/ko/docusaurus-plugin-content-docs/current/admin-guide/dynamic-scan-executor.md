@@ -373,7 +373,7 @@ Job의 설정은 `worker.engine.jobs`(pull secret, 노드 선택자, 우선순�
 | `GOPRIVATE`, `GONOSUMDB`, `GONOPROXY` | Go 모듈 경로 패턴 | 사설 Go 모듈. `GOPROXY`, `GOSUMDB`와 함께 씁니다. |
 | `NPM_URL`, `PYPI_URL`, `MAVEN_CENTRAL_URL`, `RUST_CRATES_URL`, `RUBYGEMS_V1_URL`, `NUGET_URL`, `GO_PKG_URL`, `PUB_DEV_URL` | 주소 | `CDXGEN_FETCH_LICENSE`를 켰을 때 cdxgen이 라이선스를 조회하는 곳. cdxgen은 이 주소 뒤에 패키지 이름을 붙이므로 cdxgen의 기본값(`https://registry.npmjs.org/`)과 같은 모양으로 끝내십시오. |
 
-**주소에는 비밀을 넣지 마십시오.** 경로에 토큰을 넣는 방식도 마찬가지입니다. 1단계는 스캔 대상 프로젝트의 빌드를 실행하므로 그 프로젝트의 코드가 여기 있는 값을 모두 읽을 수 있습니다. 주소는 엔진 컨테이너의 설정이나 Kubernetes Job에도 읽을 수 있는 상태로 남습니다. BomLens Portal은 스캔 로그와 오류 메시지에서 주소가 적은 그대로 찍힌 곳을 가리고, 8자 이상인 경로는 경로만 찍혀도 가립니다. 하지만 도구가 다른 형태로 찍을 수 있고, 스캔 대상 코드가 읽는 것은 막지 못합니다. 호스트와 포트는 로그에 남을 수 있으며, 빌드가 어느 저장소에 연결하지 못했는지 확인할 때 쓸 수 있습니다. 로그인이 필요한 저장소는 아직 엔진에서 지원하지 않습니다.
+**주소에는 비밀을 넣지 마십시오.** 경로에 토큰을 넣는 방식도 마찬가지입니다. 1단계는 스캔 대상 프로젝트의 빌드를 실행하므로 그 프로젝트의 코드가 여기 있는 값을 모두 읽을 수 있습니다. 주소는 엔진 컨테이너의 설정이나 Kubernetes Job에도 읽을 수 있는 상태로 남습니다. BomLens Portal은 스캔 로그와 오류 메시지에서 주소가 적은 그대로 찍힌 곳을 가리고, 8자 이상인 경로는 경로만 찍혀도 가립니다. 하지만 도구가 다른 형태로 찍을 수 있고, 스캔 대상 코드가 읽는 것은 막지 못합니다. 호스트와 포트는 로그에 남을 수 있으며, 빌드가 어느 저장소에 연결하지 못했는지 확인할 때 쓸 수 있습니다. 로그인이 필요한 Maven·Gradle 저장소는 [설정 파일](#engine-registry-files)로 지정하십시오.
 
 **주소는 저장된 스캔 결과에도 남을 수 있습니다.** 사내 미러는 보통 패키지 정보의 내려받기 주소를 자기 주소로 바꾸고, 엔진은 그 주소를 기록합니다. 그러면 미러의 주소가 경로까지 BomLens Portal이 저장한 스캔 SBOM, [서명 번들](../ci-integration/sbom-signature-verification.md)(`sbom/signature-bundle`), 컴포넌트 상세 API의 `raw_data`에 남습니다. 서명은 엔진이 만든 SBOM 원본에 대한 것이므로 BomLens Portal은 이 주소를 지우지 않습니다. 내려받는 SBOM 네 가지(CycloneDX JSON과 XML, SPDX JSON과 Tag-Value)에는 이 필드들이 없지만, 각 패키지의 PURL은 엔진이 쓴 그대로 들어갑니다. crates.io가 아닌 레지스트리에서 받은 Cargo 크레이트는 PURL에 색인 주소가 붙으므로(`?repository_url=`) PURL을 싣는 모든 내보내기(SBOM, VEX, Excel 보고서)에도 주소가 남습니다. 이런 크레이트는 crates.io의 크레이트와 다른 컴포넌트로 다루므로, 레지스트리 주소를 바꾸면 승인과 취약점 검토를 처음부터 다시 하게 됩니다. 시험 스캔에서 npm과 Go 패키지의 PURL에는 주소가 없었고, 다른 생태계는 확인하지 않았습니다. 서명 번들이나 내보낸 파일을 외부에 전달하면 사내 호스트 이름이 드러날 수 있으니 전달하기 전에 확인하십시오.
 
@@ -437,6 +437,64 @@ networkPolicy:
 | `GITHUB_API_URL` | GitHub App과 PR 댓글에 쓰는 BomLens Portal 설정과 이름이 같고, compose에서는 항상 값이 있습니다. 엔진은 계속 `https://api.github.com`을 씁니다. |
 | 끝이 다르거나 이름이 소문자인 `CARGO_REGISTRIES_…` | Cargo 토큰은 인증 정보이며, 엔진은 위의 두 형식만 받습니다. |
 
+### 로그인이 필요한 Maven·Gradle 저장소 {#engine-registry-files}
+
+Maven과 Gradle은 저장소의 로그인 정보를 설정 파일에서 읽습니다. `worker-engine`만 마운트하는 폴더에 다음 이름 그대로 파일을 둡니다.
+
+| 파일 | 용도 |
+|---|---|
+| `settings.xml` | Maven의 서버, 미러, 프록시 설정 |
+| `settings-security.xml` | `settings.xml`에 암호화해 넣은 비밀번호를 푸는 마스터 비밀번호 |
+| `gradle.properties` | Gradle의 `<저장소 이름>Username`과 `<저장소 이름>Password` |
+
+**파일이 있으면 바로 쓰입니다.** 엔진의 모든 소스 스캔에 전달되며, 따로 켜는 설정은 없습니다. 컨테이너 스캔에는 전달하지 않습니다. 파일이 있는 상태로 워커가 시작되면 파일의 역할 이름을 담은 경고 `bomlens_registry_files_in_use`를 한 번 남깁니다. 스캔 메타데이터의 `scan_engine_run`에도 역할 이름이 `registry_files`로 기록됩니다. 파일 내용은 어디에도 남기지 않습니다.
+
+#### 로그인 정보를 읽을 수 있는 사람 {#engine-registry-files-threat}
+
+1단계는 스캔 대상 프로젝트의 빌드를 그대로 실행하고, 그 빌드는 이 파일들을 읽을 수 있습니다. 따라서 로그인 정보는 **팀과 관계없이 엔진이 스캔하는 모든 프로젝트와, 그중 한 곳에라도 코드를 푸시할 수 있는 모든 사람**에게 공개된다고 보아야 합니다. 빌드 스크립트는 엔진의 네트워크가 닿는 곳이면 어디로든 이 정보를 보낼 수 있습니다. 기존 파이프라인(in-process)도 이 점은 같습니다. BomLens Portal은 자신의 로그, 스캔 메타데이터, Job 명세, 백업에 로그인 정보가 남지 않게 하지만, 스캔 대상 코드가 읽는 것은 막지 못합니다.
+
+파일을 두기 전에 다음을 지키십시오.
+
+- 스캔 전용 계정을 만들고, 프록시 저장소나 그룹 저장소 하나의 읽기 권한만 줍니다. 개인 계정이나 배포 권한이 있는 계정은 쓰지 않습니다.
+- 교체할 수 있는 토큰을 씁니다. 더는 신뢰하지 않는 프로젝트나 사람이 읽었을 수 있으면 토큰을 교체합니다. 다음 스캔부터 새 파일을 읽으므로 다시 시작할 필요는 없습니다.
+- 주소에는 로그인 정보를 넣지 않습니다. [위의 환경변수](#engine-registries)에서는 이런 주소를 계속 거부하며, 설정 파일에 넣은 주소는 로그와 SBOM에 남을 수 있습니다.
+- 저장소의 내용을 모든 팀이 보아도 되는 경우가 아니면 파일을 두지 않습니다. 프로젝트나 팀별로 나누는 설정은 없습니다.
+
+스캔하는 동안에는 스캔 워크스페이스에 복사본이 있으며, 워커의 사용자와 엔진 컨테이너만 읽을 수 있습니다. 복사본은 엔진이 끝나면 SBOM에 서명하기 전에 바로 지웁니다. 워커가 강제로 종료되어 복사본이 남으면, 스캔이 끝난 지 10분쯤 지나고 그 스캔의 컨테이너가 하나도 없을 때 정리 작업이 지웁니다. `backend`, `worker-scan`, `worker-default`, `worker-security-check`도 같은 워크스페이스를 마운트합니다. BomLens Portal의 백업에는 복사본이 들어가지 않지만, 스캔 중에 뜬 볼륨 스냅샷에는 들어갑니다.
+
+#### 파일로 막을 수 있는 것과 없는 것 {#engine-registry-files-limits}
+
+- **`settings.xml`**: Maven은 `<id>`가 같으면 프로젝트가 적은 주소로 로그인 정보를 보냅니다. `<mirrorOf>*</mirrorOf>`인 `<mirror>`를 두면 모든 요청이 지정한 저장소로 가므로, 로그인 정보가 실수로 다른 호스트에 가지 않습니다. 파일을 직접 읽는 빌드는 막지 못합니다. [예시](./private-registries.md#settingsxml-maven)를 참고하십시오.
+- **`gradle.properties`**: Gradle에는 미러에 해당하는 기능이 없습니다. 프로젝트가 이름이 `corp`인 저장소를 `credentials(PasswordCredentials)`로 선언하면, Gradle은 `corpUsername`과 `corpPassword`를 그 프로젝트가 적은 주소로 보냅니다. 다른 프로젝트가 우연히 쓸 만한 이름은 피하십시오.
+- **Gradle 래퍼**: `systemProp.gradle.wrapperUser`와 `systemProp.gradle.wrapperPassword`를 설정하지 마십시오. 래퍼는 프로젝트의 `distributionUrl`에 적힌 호스트가 어디든 이 값을 보냅니다.
+- **`settings-security.xml`**: `settings.xml` 바로 옆에 있으므로 한쪽을 읽을 수 있으면 다른 쪽도 풀 수 있습니다. 이미 쓰던 파일을 그대로 쓸 수 있게 할 뿐, 여기서는 아무것도 보호하지 않습니다.
+- Gradle 초기화 스크립트, 미리 만들어 둔 로컬 Maven 저장소, npm이나 pip 같은 다른 도구의 로그인 정보는 받지 않습니다.
+
+쓸 수 없는 파일이 있으면 컨테이너를 시작하기 전에 모든 소스 스캔이 실패하고, 오류에 파일 이름과 이유가 나옵니다. 폴더 밖을 가리키거나 대상이 없는 링크, 일반 파일이 아닌 것, 1MiB가 넘는 파일, 워커가 읽을 수 없는 파일이 여기에 해당합니다.
+
+#### 설정 방법 {#engine-registry-files-setup}
+
+compose에서는 `./secrets/engine-registry`나 `ENGINE_REGISTRY_CONFIG_HOST_PATH`로 지정한 폴더에 파일을 둡니다. 워커는 사용자 1000으로 실행되므로 이 사용자가 파일을 읽을 수 있어야 합니다. 엔진은 기존 파이프라인의 폴더(`./secrets/registry`)를 쓰지 않으므로, 업그레이드했다고 해서 그곳에 있던 파일이 엔진에 전달되지는 않습니다.
+
+Helm에서는 Secret을 만들어 엔진 워커에만 마운트합니다.
+
+```yaml
+worker:
+  engine:
+    extraVolumes:
+      - name: engine-registry
+        secret:
+          secretName: engine-registry      # 키: settings.xml, gradle.properties
+    extraVolumeMounts:
+      - name: engine-registry
+        mountPath: /etc/bomlens-portal/engine-registry
+        readOnly: true
+```
+
+저장소로 가는 경로는 위의 미러와 같이 `networkPolicy.engineJobs.extraEgress`로 엽니다. `worker.engine.jobs.fsGroup`을 설정했다면 엔진 워커가 속한 그룹이어야 합니다. 그렇지 않으면 이 설정의 이름이 담긴 오류와 함께 소스 스캔이 실패합니다.
+
+로그인이 되는지 확인하려면 그 저장소가 필요한 프로젝트를 스캔한 뒤, 사내 패키지 자체가 아니라 그 패키지가 의존하는 패키지가 SBOM에 있는지 보십시오. 로그인에 실패한 빌드도 프로젝트 파일에 적힌 패키지는 목록에 올립니다.
+
 ### 엔진 이미지의 라이선스 {#engine-image-licences}
 
 엔진 이미지는 BomLens Portal 이미지, Helm 차트, 오프라인 번들 어디에도 들어 있지 않습니다. 엔진 워커가 스캔에 필요할 때 이미지를 받아 각각 별도 컨테이너로 실행합니다. 이미지마다 라이선스 조건이 따로 있으며, 요약은 `THIRD_PARTY_NOTICES.md` 4절에 있습니다.
@@ -490,12 +548,12 @@ docker-compose rm -f worker-engine docker-socket-proxy
 - `worker-engine` 로그에 `bomlens_engine_start`가 남고, 이어서 컨테이너마다 `bomlens_container_start`와 종료 코드가 담긴 `bomlens_container_exit`가 남습니다.
 
 <!-- docs-uat: id=dynamic-scan-executor-engine-verify-metadata kind=manual tier=manual -->
-- 스캔 메타데이터에 `scan_engine`(BomLens 버전, 이미지 다이제스트, 단계별 상태)과 `scan_engine_run`(계획 상태, 1단계 종료 코드, 강제 종료 여부, 소스 복원 여부, 넘긴 저장소 설정의 이름)이 기록됩니다. 컨테이너 스캔이면 `scan_engine.input_kind`가 `image`이고, `scan_engine_run`에는 `mode` `image`, 엔진이 받은 참조, 종료 코드가 기록됩니다.
+- 스캔 메타데이터에 `scan_engine`(BomLens 버전, 이미지 다이제스트, 단계별 상태)과 `scan_engine_run`(계획 상태, 1단계 종료 코드, 강제 종료 여부, 소스 복원 여부, 넘긴 저장소 설정의 이름과 설정 파일의 역할)이 기록됩니다. 컨테이너 스캔이면 `scan_engine.input_kind`가 `image`이고, `scan_engine_run`에는 `mode` `image`, 엔진이 받은 참조, 종료 코드가 기록됩니다.
 
 ### 이번 미리 보기에 없는 것 {#engine-not-yet}
 
 - 의존성이 바뀌지 않은 경우 이전 스캔의 SBOM을 재사용하는 기능. BomLens 스캔은 항상 엔진을 실행합니다.
-- 로그인이 필요한 1단계 패키지 저장소(기존 파이프라인이 읽는 `/etc/bomlens-portal/registry` 파일)와 SCANOSS 단계.
+- 1단계에서 npm, pip, Go, Cargo 같은 다른 패키지 저장소에 로그인하는 기능([Maven과 Gradle](#engine-registry-files)은 지원합니다)과 SCANOSS 단계.
 - 이미지 스캔의 사설 컨테이너 레지스트리. 인증 정보가 저장된 레지스트리의 이미지는 거부합니다([엔진으로 실행하는 컨테이너 이미지 스캔](#engine-container-scans) 참고).
 - 컨테이너 생성 요청을 검사하는 프록시, 엔진 컨테이너를 별도 런타임으로 격리하는 기능.
 

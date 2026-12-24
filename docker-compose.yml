@@ -1428,6 +1428,12 @@ services:
       # backup task (its only queue is trustedoss.engine).
       # The engine path signs and attests the SBOM, as worker-scan does.
       - ${COSIGN_KEYS_HOST_PATH:-./secrets/cosign}:/cosign:ro
+      # settings.xml, settings-security.xml and gradle.properties for the
+      # engine's stage 1, on this worker alone. A file that is there is used
+      # and is readable by every scanned project's build; empty by default.
+      # Not worker-scan's registry folder: files put there for the in-process
+      # pipeline must not reach the engine by an upgrade.
+      - ${ENGINE_REGISTRY_CONFIG_HOST_PATH:-./secrets/engine-registry}:/etc/bomlens-portal/engine-registry:ro
     depends_on:
       postgres:
         condition: service_healthy

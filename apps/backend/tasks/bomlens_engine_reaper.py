@@ -30,6 +30,10 @@ API: every five minutes from beat when the BomLens engine is in use, and right
 away when a scan is cancelled. It never touches a container without the
 engine label.
 
+It also removes the copies of the Maven and Gradle settings files a killed
+worker left in a scan's workspace (:func:`reclaim_registry_copies`): only the
+engine worker can tell that no container still needs them.
+
 Before the package, the runner started containers labelled
 ``trusca.role=bomlens-engine``. Those of this installation are removed too
 (:func:`remove_legacy_containers`), so an upgrade does not leave one behind.
@@ -38,19 +42,23 @@ That path can go once no installation upgrades from such a release.
 
 from __future__ import annotations
 
+import os
 import subprocess  # noqa: S404 - the docker CLI, fixed arguments
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import structlog
 from sqlalchemy import select
 
-from core.config import portal_instance_id, scan_engine_backend
+from core.config import portal_instance_id, scan_engine_backend, workspace_root
 from core.db import sync_session_scope
-from integrations.bomlens import engine
+from integrations.bomlens import engine, registry_files
 from models import Scan
 from tasks.celery_app import celery_app
+from tasks.workspace_cleaner import _TERMINAL_STATUSES
 
 log = structlog.get_logger("tasks.bomlens_engine_reaper")
 
@@ -136,8 +144,19 @@ def _reap_listed(client: Any, containers: list[Any], moment: float, label: str) 
         reason = _reap_reason(container, statuses, moment)
         if reason is None:
             continue
-        # The backend refuses a name outside this installation's scope.
-        if client.remove_engine_container(container.name):
+        try:
+            # The backend refuses a name outside this installation's scope.
+            gone = client.remove_engine_container(container.name)
+        except Exception:  # noqa: BLE001 - the others are still to be removed
+            log.warning(
+                "bomlens_reaper_remove_failed",
+                container=container.name,
+                scan_id=container.scan_id,
+                reason=reason,
+                exc_info=True,
+            )
+            continue
+        if gone:
             removed += 1
             log.warning(
                 "bomlens_reaper_removed",
@@ -186,6 +205,77 @@ def reap_engine_containers(
     return {"seen": seen, "removed": removed}
 
 
+#: How long a scan must have ended before its registry copies count as left
+#: behind. A cancelled scan's worker still runs: it stops stage 1 and starts
+#: the restore run, which mounts the copies, and between the two no container
+#: of the scan is listed.
+_COPIES_GRACE = timedelta(minutes=10)
+
+
+def _scan_dirs_with_copies(root: Path) -> dict[str, Path]:
+    """``{scan hex: folder}`` for the workspaces that hold registry copies."""
+    found: dict[str, Path] = {}
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return {}
+    for child in children:
+        try:
+            scan_hex = uuid.UUID(child.name).hex
+        except ValueError:
+            continue
+        if not child.is_symlink() and os.path.lexists(child / registry_files.COPY_DIR_NAME):
+            found[scan_hex] = child
+    return found
+
+
+def _ended_scans(scan_hexes: set[str], before: datetime) -> set[str]:
+    """Of these scans, the ones in a final state since ``before``."""
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(Scan.id).where(
+                Scan.id.in_([uuid.UUID(hex=h) for h in scan_hexes]),
+                Scan.status.in_(sorted(_TERMINAL_STATUSES)),
+                Scan.completed_at < before,
+            )
+        ).scalars()
+        return {scan_id.hex for scan_id in rows}
+
+
+def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None = None) -> int:
+    """Remove the registry file copies a killed worker left; the count removed.
+
+    A run removes its own copies. One whose worker was killed cannot, and the
+    workspace cleaner takes the folder only hours later. A copy goes here when
+    its scan ended a while ago and no engine container of it is left. The age
+    of the folder says nothing: a restore run may still need it. A scan this
+    database does not know is left to the workspace cleaner.
+    """
+    held = _scan_dirs_with_copies(Path(workspace_root()))
+    if not held:
+        return 0
+    ended = _ended_scans(set(held), (now or datetime.now(UTC)) - _COPIES_GRACE)
+    if not ended:
+        return 0
+    try:
+        listed = (backend or engine.engine_backend()).list_engine_containers(
+            engine.instance_labels()
+        )
+    except Exception:  # noqa: BLE001 - not knowing what runs, nothing is removed
+        log.warning("bomlens_registry_copies_not_checked", exc_info=True)
+        return 0
+    if any(c.scan_id is None for c in listed):
+        # Whose it is cannot be told; the reaper removes it first.
+        return 0
+    removed = 0
+    for scan_hex in sorted(ended - {c.scan_id for c in listed}):
+        # A copy that stays is logged there.
+        if registry_files.remove(held[scan_hex]):
+            removed += 1
+            log.warning("bomlens_registry_copies_reclaimed", scan_id=scan_hex)
+    return removed
+
+
 @celery_app.task(  # type: ignore[misc]
     name="trustedoss.bomlens_engine_reaper",
 )
@@ -194,7 +284,8 @@ def bomlens_engine_reaper_task() -> dict[str, Any]:
     counts = reap_engine_containers()
     # The containers of the runner before the package were Docker containers.
     legacy = remove_legacy_containers() if scan_engine_backend() == "docker" else 0
-    return {**(counts or {}), "legacy_removed": legacy}
+    copies = reclaim_registry_copies()
+    return {**(counts or {}), "legacy_removed": legacy, "registry_copies_removed": copies}
 
 
 def enqueue_reap(app: Any | None = None) -> None:
@@ -209,5 +300,6 @@ __all__ = [
     "bomlens_engine_reaper_task",
     "enqueue_reap",
     "reap_engine_containers",
+    "reclaim_registry_copies",
     "remove_legacy_containers",
 ]

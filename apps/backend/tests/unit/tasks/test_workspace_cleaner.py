@@ -18,6 +18,7 @@ Safety invariants under test:
 from __future__ import annotations
 
 import os
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -266,3 +267,18 @@ def test_cleaner_reclaims_old_no_row_dir(
     result = mod.workspace_cleaner_task.run()
     assert result["reclaimed"] == [str(no_row_uuid)]
     assert not no_row_dir.exists()
+
+
+def test_a_registry_copy_the_cleaner_cannot_remove_is_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import structlog
+
+    import tasks.workspace_cleaner as mod
+
+    workspace = tmp_path / str(uuid.uuid4())
+    (workspace / ".registry").mkdir(parents=True)
+    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)
+    with structlog.testing.capture_logs() as logs:
+        mod._reclaim(workspace)
+    assert "bomlens_registry_files_left_behind" in [e["event"] for e in logs]

@@ -52,6 +52,11 @@ secrets/registry/.npmrc
 secrets/registry/pip.conf
 secrets/registry/.netrc
 
+# The same for the BomLens engine's own folder (default
+# ENGINE_REGISTRY_CONFIG_HOST_PATH): everything in it but the placeholder.
+secrets/engine-registry/*
+!secrets/engine-registry/.gitkeep
+
 # Editor / OS
 .idea/
 .vscode/

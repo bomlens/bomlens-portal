@@ -1,0 +1,496 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""Maven and Gradle settings files handed to the engine's stage 1
+(``integrations/bomlens/registry_files.py`` and its use in ``engine.py``).
+
+The passwords are made for each run. Nothing here is a real credential.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+import structlog
+from bomlens_runner import BomLensError, ContainerStillRunning, ScanCancelled
+from bomlens_runner.plan import CALLER_ROLES
+
+from integrations.bomlens import engine, registry_files
+from integrations.bomlens.engine_util import BomLensEngineError
+from integrations.bomlens.registry_files import COPY_DIR_NAME, FILE_MAX_BYTES, FILE_ROLES
+from tasks import engine_registry_boot
+
+PASSWORD = uuid.uuid4().hex
+
+
+@pytest.fixture
+def mounted(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    folder = tmp_path / "engine-registry"
+    folder.mkdir()
+    monkeypatch.setattr(registry_files, "ENGINE_REGISTRY_DIR", str(folder))
+    return folder
+
+
+@pytest.fixture
+def scan_dir(tmp_path: Path) -> Path:
+    folder = tmp_path / "workspace" / str(uuid.uuid4())
+    (folder / "source").mkdir(parents=True)
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def _engine_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for name in list(os.environ):
+        if name.startswith("SCAN_BOMLENS_") or name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("SCAN_ENGINE_BACKEND", "docker")
+    monkeypatch.setenv("SCAN_DOCKER_VOLUME_STRATEGY", "named")
+    monkeypatch.setenv("SCAN_WORKSPACE_VOLUME", "trustedoss_workspace")
+    monkeypatch.setenv("SCAN_WORKSPACE_MOUNT", str(tmp_path / "workspace"))
+    monkeypatch.setenv("SCAN_TRIVY_CACHE_VOLUME", "trustedoss_trivy")
+
+
+def _fill(folder: Path, *names: str) -> None:
+    for name in names or tuple(FILE_ROLES):
+        (folder / name).write_text(f"{name} {PASSWORD}")
+
+
+def _refusal(scan_dir: Path) -> str:
+    with pytest.raises(BomLensEngineError) as caught:
+        registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+    return str(caught.value)
+
+
+# --------------------------------------------------------------------------
+# The folder and the names
+# --------------------------------------------------------------------------
+
+
+def test_the_folder_is_not_the_in_process_pipelines() -> None:
+    from integrations import _subprocess_env as in_process
+
+    ours = registry_files.ENGINE_REGISTRY_DIR
+    assert ours == "/etc/bomlens-portal/engine-registry"
+    assert ours not in (in_process.REGISTRY_CONFIG_DIR, in_process.LEGACY_REGISTRY_CONFIG_DIR)
+
+
+def test_the_pinned_runner_takes_every_role() -> None:
+    assert set(FILE_ROLES.values()) <= set(CALLER_ROLES)
+
+
+def test_only_the_three_names_are_looked_at(mounted: Path, scan_dir: Path) -> None:
+    for name in (".npmrc", "pip.conf", ".netrc", "init.gradle", "Settings.xml"):
+        (mounted / name).write_text(PASSWORD)
+    assert registry_files.present_roles() == []
+    assert registry_files.copy_for_scan(scan_dir, os.getgid()) == {}
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+
+
+def test_a_folder_that_is_not_mounted_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scan_dir: Path
+) -> None:
+    monkeypatch.setattr(registry_files, "ENGINE_REGISTRY_DIR", str(tmp_path / "absent"))
+    assert registry_files.present_roles() == []
+    assert registry_files.copy_for_scan(scan_dir, os.getgid()) == {}
+
+
+# --------------------------------------------------------------------------
+# The copy
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o077, 0o000])
+def test_the_copies_are_beside_the_source_and_closed_to_others(
+    mounted: Path, scan_dir: Path, umask: int
+) -> None:
+    _fill(mounted)
+    before = os.umask(umask)
+    try:
+        mounts = registry_files.copy_for_scan(scan_dir, os.getgid())
+    finally:
+        os.umask(before)
+    assert mounts == {role: scan_dir / COPY_DIR_NAME / name for name, role in FILE_ROLES.items()}
+    assert stat.S_IMODE((scan_dir / COPY_DIR_NAME).stat().st_mode) == 0o700
+    for name, role in FILE_ROLES.items():
+        assert stat.S_IMODE(mounts[role].stat().st_mode) == 0o440
+        assert mounts[role].stat().st_gid == os.getgid()
+        assert mounts[role].read_text() == f"{name} {PASSWORD}"
+    assert list((scan_dir / "source").iterdir()) == []
+
+
+def test_a_copy_is_never_readable_by_others_not_even_while_it_is_written(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    modes: list[int] = []
+    real = os.fchmod
+
+    def spy(fd: int, mode: int) -> None:
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        real(fd, mode)
+
+    monkeypatch.setattr(os, "fchmod", spy)
+    before = os.umask(0)
+    try:
+        registry_files.copy_for_scan(scan_dir, os.getgid())
+    finally:
+        os.umask(before)
+    assert modes == [0o440]
+
+
+def test_the_copy_goes_to_the_group_of_the_engine_pods(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    asked: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "fchown", lambda _fd, u, g: asked.append((u, g)))
+    registry_files.copy_for_scan(scan_dir, os.getgid() + 12345)
+    assert asked == [(-1, os.getgid() + 12345)]
+
+
+def test_a_group_the_worker_is_not_in_fails_the_scan_and_says_which_setting(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+
+    def refused(*_a: Any) -> None:
+        raise PermissionError("no")
+
+    monkeypatch.setattr(os, "fchown", refused)
+    with pytest.raises(BomLensEngineError, match="worker.engine.jobs.fsGroup"):
+        registry_files.copy_for_scan(scan_dir, os.getgid() + 12345)
+
+
+def test_a_copy_an_earlier_run_left_is_replaced_and_a_link_is_not_followed(
+    mounted: Path, scan_dir: Path, tmp_path: Path
+) -> None:
+    _fill(mounted, "settings.xml")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep").write_text("x")
+    (scan_dir / COPY_DIR_NAME).symlink_to(elsewhere)
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert not (scan_dir / COPY_DIR_NAME).is_symlink()
+    assert sorted(p.name for p in elsewhere.iterdir()) == ["keep"]
+
+    (scan_dir / COPY_DIR_NAME / "stale").write_text("x")
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert [p.name for p in (scan_dir / COPY_DIR_NAME).iterdir()] == ["settings.xml"]
+
+
+# --------------------------------------------------------------------------
+# What is refused
+# --------------------------------------------------------------------------
+
+
+def test_the_links_of_a_secret_volume_are_followed_inside_the_folder(
+    mounted: Path, scan_dir: Path
+) -> None:
+    (mounted / "..2026_12_24").mkdir()
+    _fill(mounted / "..2026_12_24", "settings.xml")
+    (mounted / "..data").symlink_to("..2026_12_24")
+    (mounted / "settings.xml").symlink_to("..data/settings.xml")
+    mounts = registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert PASSWORD in mounts["maven-settings"].read_text()
+    assert not mounts["maven-settings"].is_symlink()
+
+
+@pytest.mark.parametrize("sibling", ["elsewhere", "engine-registry-other"])
+def test_a_link_that_leaves_the_folder_is_refused(
+    mounted: Path, scan_dir: Path, tmp_path: Path, sibling: str
+) -> None:
+    (tmp_path / sibling).mkdir()
+    _fill(tmp_path / sibling, "settings.xml")
+    (mounted / "settings.xml").symlink_to(tmp_path / sibling / "settings.xml")
+    message = _refusal(scan_dir)
+    assert "a link to a file outside" in message
+    assert sibling not in message.replace(registry_files.ENGINE_REGISTRY_DIR, "")
+
+
+def test_a_name_that_becomes_a_link_after_it_was_resolved_is_not_followed(
+    mounted: Path, scan_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path is resolved, then opened: a link put there between the two."""
+    _fill(tmp_path, "settings.xml")
+    (mounted / "settings.xml").symlink_to(tmp_path / "settings.xml")
+    monkeypatch.setattr(os.path, "realpath", lambda p: str(p))
+    assert "cannot read it" in _refusal(scan_dir)
+
+
+def test_a_dangling_link_is_refused_not_taken_for_an_absent_file(
+    mounted: Path, scan_dir: Path
+) -> None:
+    (mounted / "gradle.properties").symlink_to("..data/gradle.properties")
+    assert "does not exist" in _refusal(scan_dir)
+
+
+def test_a_secret_replaced_while_it_is_read_is_read_again(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    real, calls = os.open, []
+
+    def flaky(path: Any, flags: int, *rest: Any, **kw: Any) -> int:
+        if str(path).startswith(str(mounted)):
+            calls.append(path)
+            if len(calls) == 1:
+                raise FileNotFoundError(path)
+        return real(path, flags, *rest, **kw)
+
+    monkeypatch.setattr(os, "open", flaky)
+    assert "maven-settings" in registry_files.copy_for_scan(scan_dir, os.getgid())
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("kind", ["directory", "fifo"])
+def test_anything_but_a_regular_file_is_refused(mounted: Path, scan_dir: Path, kind: str) -> None:
+    # A bind mount of a file the host does not have makes a directory.
+    (os.mkdir if kind == "directory" else os.mkfifo)(mounted / "settings.xml")
+    assert "not a regular file" in _refusal(scan_dir)
+
+
+def test_the_size_limit_is_exact(mounted: Path, scan_dir: Path) -> None:
+    (mounted / "settings.xml").write_bytes(b"x" * FILE_MAX_BYTES)
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    registry_files.remove(scan_dir)
+    (mounted / "settings.xml").write_bytes(b"x" * (FILE_MAX_BYTES + 1))
+    assert "larger than" in _refusal(scan_dir)
+
+
+def test_a_file_the_worker_cannot_read_is_refused(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    real = os.open
+
+    def denied(path: Any, flags: int, *rest: Any, **kw: Any) -> int:
+        if str(path).startswith(str(mounted)):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path, flags, *rest, **kw)
+
+    monkeypatch.setattr(os, "open", denied)
+    assert "cannot read it" in _refusal(scan_dir)
+
+
+def test_one_unusable_file_stops_the_others_too(mounted: Path, scan_dir: Path) -> None:
+    _fill(mounted, "settings.xml")
+    (mounted / "gradle.properties").mkdir()
+    message = _refusal(scan_dir)
+    assert message.startswith("gradle.properties") and PASSWORD not in message
+
+
+# --------------------------------------------------------------------------
+# Removal
+# --------------------------------------------------------------------------
+
+
+def test_removal_takes_the_containers_tmp_only_when_there_were_copies(scan_dir: Path) -> None:
+    scratch = scan_dir / "bomlens" / "tmp-1-stage1" / "sbomhome" / ".gradle"
+    scratch.mkdir(parents=True)
+    (scratch / "gradle.properties").write_text(PASSWORD)
+    (scan_dir / "bomlens" / "out").mkdir()
+    assert registry_files.remove(scan_dir) is True
+    assert scratch.is_dir()
+
+    (scan_dir / COPY_DIR_NAME).mkdir()
+    assert registry_files.remove(scan_dir) is True
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+    assert [p.name for p in (scan_dir / "bomlens").iterdir()] == ["out"]
+
+
+def test_what_cannot_be_removed_is_logged_without_its_content(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    registry_files.copy_for_scan(scan_dir, os.getgid())
+    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)
+    with structlog.testing.capture_logs() as logs:
+        assert registry_files.remove(scan_dir) is False
+    assert [(e["event"], e["log_level"], e["copies"]) for e in logs] == [
+        ("bomlens_registry_files_left_behind", "warning", True)
+    ]
+    assert PASSWORD not in repr(logs)
+
+
+# --------------------------------------------------------------------------
+# The engine
+# --------------------------------------------------------------------------
+
+
+def _result() -> Any:
+    return SimpleNamespace(
+        output_dir=Path("/x/out"),
+        manifest=SimpleNamespace(run_status="succeeded"),
+        plan_status="ok",
+        plan_reason=None,
+        detected_ecosystem="java",
+        source_restored=None,
+    )
+
+
+def _run(scan_dir: Path, **overrides: Any) -> engine.EngineRun:
+    args: dict[str, Any] = {
+        "scan_uuid": uuid.uuid4(),
+        "scan_dir": scan_dir,
+        "source": scan_dir / "source",
+        "project": "p",
+        "version": "1",
+        "fetch_license": False,
+        "deep_license": False,
+        "include_non_shipped": False,
+    }
+    return engine.run_source(**{**args, **overrides})
+
+
+def test_a_source_scan_hands_the_copies_to_the_runner_and_removes_them(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted)
+    seen: dict[str, str] = {}
+
+    def run(policy: Any, backend: Any, **_k: Any) -> Any:  # noqa: ARG001
+        seen.update({role: path.read_text() for role, path in policy.caller_mounts.items()})
+        return _result()
+
+    monkeypatch.setattr(engine, "run_source_scan", run)
+    with structlog.testing.capture_logs() as logs:
+        done = _run(scan_dir)
+    assert seen == {role: f"{name} {PASSWORD}" for name, role in FILE_ROLES.items()}
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+    assert done.metadata["registry_files"] == sorted(FILE_ROLES.values())
+    assert PASSWORD not in repr(done.metadata) + repr(logs)
+
+
+@pytest.mark.parametrize("end", ["error", "cancel", "timeout", "unexpected"])
+def test_the_copies_go_however_the_run_ends(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    _fill(mounted)
+    errors: dict[str, BaseException] = {
+        "error": BomLensError("stage 1 failed"),
+        "cancel": ScanCancelled("cancelled"),
+        "timeout": ContainerStillRunning("still running"),
+        "unexpected": SystemExit(1),
+    }
+
+    def run(policy: Any, backend: Any, **_k: Any) -> Any:  # noqa: ARG001
+        assert all(p.is_file() for p in policy.caller_mounts.values())
+        assert len(policy.caller_mounts) == len(FILE_ROLES)
+        raise errors[end]
+
+    monkeypatch.setattr(engine, "run_source_scan", run)
+    seen: list[Any] = []
+    with pytest.raises(BaseException):  # noqa: B017, PT011 - which one is not the point
+        _run(scan_dir, on_finish=seen.append)
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+
+
+def test_a_file_that_cannot_be_used_fails_the_scan_before_a_container(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted, "settings.xml")
+    (mounted / "gradle.properties").mkdir()
+
+    def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a container would have started")
+
+    monkeypatch.setattr(engine, "run_source_scan", never)
+    with pytest.raises(BomLensEngineError, match="gradle.properties .* not a regular file"):
+        _run(scan_dir)
+    assert not (scan_dir / COPY_DIR_NAME).exists()
+
+
+def test_without_files_the_policy_and_the_metadata_say_so(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policies: list[Any] = []
+
+    def run(policy: Any, backend: Any, **_k: Any) -> Any:  # noqa: ARG001
+        policies.append(policy)
+        return _result()
+
+    monkeypatch.setattr(engine, "run_source_scan", run)
+    assert _run(scan_dir).metadata["registry_files"] == []
+    assert dict(policies[0].caller_mounts) == {}
+
+
+def test_an_image_scan_gets_no_file(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted)
+    policies: list[Any] = []
+
+    def image(policy: Any, backend: Any, **_k: Any) -> Any:  # noqa: ARG001
+        policies.append(policy)
+        assert not (scan_dir / COPY_DIR_NAME).exists()
+        return _result()
+
+    monkeypatch.setattr(engine, "run_image_scan", image)
+    done = engine.run_image(
+        scan_uuid=uuid.uuid4(),
+        scan_dir=scan_dir,
+        target="alpine:3.20@sha256:" + "a" * 64,
+        project="p",
+        version="1",
+    )
+    assert dict(policies[0].caller_mounts) == {}
+    assert "registry_files" not in done.metadata
+
+
+def test_the_group_is_the_pods_on_kubernetes_and_the_workers_on_docker() -> None:
+    from bomlens_runner.docker import DockerOptions
+    from bomlens_runner.kubernetes import KubernetesOptions
+
+    pods = object.__new__(KubernetesOptions)
+    object.__setattr__(pods, "fs_group", 4321)
+    assert engine._engine_gid(pods) == 4321
+    object.__setattr__(pods, "fs_group", None)
+    assert engine._engine_gid(pods) == os.getgid()
+    assert engine._engine_gid(object.__new__(DockerOptions)) == os.getgid()
+
+
+# --------------------------------------------------------------------------
+# The warning at start
+# --------------------------------------------------------------------------
+
+
+def test_the_worker_says_once_which_files_it_has_and_not_what_is_in_them(mounted: Path) -> None:
+    with structlog.testing.capture_logs() as logs:
+        engine_registry_boot._on_worker_ready()
+    assert logs == []
+    _fill(mounted, "settings.xml", "gradle.properties")
+    with structlog.testing.capture_logs() as logs:
+        engine_registry_boot._on_worker_ready()
+    assert [(e["event"], e["log_level"], e["roles"]) for e in logs] == [
+        ("bomlens_registry_files_in_use", "warning", ["maven-settings", "gradle-properties"])
+    ]
+    assert PASSWORD not in repr(logs)
+
+
+def test_the_boot_hook_is_connected_by_the_celery_app_itself() -> None:
+    """In a fresh process: importing the module in a test would connect it."""
+    code = (
+        "from tasks.celery_app import celery_app\n"
+        "celery_app.loader.import_default_modules()\n"
+        "from celery.signals import worker_ready\n"
+        "names = [getattr(r[1]() if callable(r[1]) else r[1], '__module__', '') "
+        "for r in worker_ready.receivers]\n"
+        "assert 'tasks.engine_registry_boot' in names, names\n"
+    )
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[4],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]

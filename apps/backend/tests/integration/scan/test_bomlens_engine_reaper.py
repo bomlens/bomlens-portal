@@ -9,16 +9,19 @@ from __future__ import annotations
 import subprocess
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 from sqlalchemy.orm import Session
 
-from integrations.bomlens import engine
+from integrations.bomlens import engine, registry_files
 from integrations.bomlens.engine import EngineContainer
 from models import Scan
 from tasks import bomlens_engine_reaper
-from tasks.bomlens_engine_reaper import reap_engine_containers
+from tasks.bomlens_engine_reaper import reap_engine_containers, reclaim_registry_copies
 from tests._bomlens_engine import FakeBackend
 from tests.integration.scan.test_bomlens_result import _seed_running_source_scan
 
@@ -209,3 +212,143 @@ def test_a_daemon_that_cannot_be_asked_leaves_the_legacy_containers_alone(
 
     monkeypatch.setattr("tasks.bomlens_engine_reaper.subprocess.run", missing)
     assert bomlens_engine_reaper.remove_legacy_containers() == 0
+
+
+def test_a_container_that_will_not_go_does_not_stop_the_others(sync_session: Session) -> None:
+    cancelled = _seed_running_source_scan()
+    _set_status(sync_session, cancelled, "cancelled")
+    soon = int(time.time()) + 600
+
+    class Stuck(FakeBackend):
+        def remove_engine_container(self, name: str) -> bool:
+            if name == "stuck":
+                raise RuntimeError("still running")
+            return super().remove_engine_container(name)
+
+    backend = Stuck()
+    backend.engine_list = [_c("stuck", cancelled.hex, soon), _c("next", cancelled.hex, soon)]
+    with structlog.testing.capture_logs() as logs:
+        assert reap_engine_containers(backend) == {"seen": 2, "removed": 1}
+    assert backend.removed_engine == ["next"]
+    warned = [e for e in logs if e["event"] == "bomlens_reaper_remove_failed"]
+    assert [(e["log_level"], e["container"]) for e in warned] == [("warning", "stuck")]
+
+
+# ---------------------------------------------------------------------------
+# Registry file copies a killed worker left
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    return tmp_path
+
+
+def _copies(workspace: Path, scan_id: uuid.UUID) -> Path:
+    folder = workspace / str(scan_id) / registry_files.COPY_DIR_NAME
+    folder.mkdir(parents=True)
+    (folder / "settings.xml").write_text("x")
+    (folder.parent / "bomlens" / "tmp-1-stage1").mkdir(parents=True)
+    return folder
+
+
+def _end(session: Session, scan_id: uuid.UUID, status: str, ago: timedelta) -> None:
+    scan = session.get(Scan, scan_id)
+    assert scan is not None
+    scan.status = status
+    scan.completed_at = datetime.now(UTC) - ago
+    session.commit()
+
+
+_LONG_AGO = timedelta(hours=1)
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed", "cancelled"])
+def test_the_copies_of_an_ended_scan_are_removed(
+    workspace: Path, sync_session: Session, status: str
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, status, _LONG_AGO)
+    folder = _copies(workspace, scan_id)
+    assert reclaim_registry_copies(FakeBackend()) == 1
+    assert not folder.exists()
+    assert not (folder.parent / "bomlens" / "tmp-1-stage1").exists()
+    assert folder.parent.is_dir()
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+def test_the_copies_of_a_scan_that_has_not_ended_stay_however_old(
+    workspace: Path, sync_session: Session, status: str
+) -> None:
+    scan_id = _seed_running_source_scan()
+    # An end time without a final state decides nothing.
+    _end(sync_session, scan_id, status, timedelta(days=30))
+    folder = _copies(workspace, scan_id)
+    assert reclaim_registry_copies(FakeBackend()) == 0
+    assert folder.is_dir()
+
+
+def test_a_scan_that_just_ended_may_still_start_its_restore_run(
+    workspace: Path, sync_session: Session
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "cancelled", timedelta(seconds=30))
+    folder = _copies(workspace, scan_id)
+    assert reclaim_registry_copies(FakeBackend()) == 0
+    assert folder.is_dir()
+
+
+def test_a_scan_with_a_container_left_keeps_its_copies(
+    workspace: Path, sync_session: Session
+) -> None:
+    mine, other = _seed_running_source_scan(), _seed_running_source_scan()
+    kept, removed = _copies(workspace, mine), _copies(workspace, other)
+    for scan_id in (mine, other):
+        _end(sync_session, scan_id, "cancelled", _LONG_AGO)
+    backend = FakeBackend()
+    # An exited container counts: the restore run comes after it.
+    backend.engine_list = [_c("restore", mine.hex, int(time.time()) + 600, running=False)]
+    assert reclaim_registry_copies(backend) == 1
+    assert kept.is_dir() and not removed.exists()
+
+
+def test_nothing_is_removed_when_what_runs_is_not_known(
+    workspace: Path, sync_session: Session
+) -> None:
+    class Broken(FakeBackend):
+        def list_engine_containers(self, labels: Any = None) -> list[Any]:
+            raise RuntimeError("cannot list")
+
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    folder = _copies(workspace, scan_id)
+    with structlog.testing.capture_logs() as logs:
+        assert reclaim_registry_copies(Broken()) == 0
+    assert [e["event"] for e in logs] == ["bomlens_registry_copies_not_checked"]
+
+    unlabelled = FakeBackend()
+    unlabelled.engine_list = [_c("whose", None, None)]
+    assert reclaim_registry_copies(unlabelled) == 0
+    assert folder.is_dir()
+
+
+def test_a_scan_this_database_does_not_know_and_other_folders_are_left(workspace: Path) -> None:
+    unknown = _copies(workspace, uuid.uuid4())
+    named = workspace / "not-a-scan" / registry_files.COPY_DIR_NAME
+    named.mkdir(parents=True)
+    assert reclaim_registry_copies(FakeBackend()) == 0
+    assert unknown.is_dir() and named.is_dir()
+
+
+def test_the_reaper_task_reclaims_the_copies(
+    workspace: Path, sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = _seed_running_source_scan()
+    _end(sync_session, scan_id, "failed", _LONG_AGO)
+    folder = _copies(workspace, scan_id)
+    monkeypatch.setattr(engine, "engine_backend", lambda *_a, **_k: FakeBackend())
+    monkeypatch.setattr(bomlens_engine_reaper, "remove_legacy_containers", lambda: 0)
+    result = bomlens_engine_reaper.bomlens_engine_reaper_task.run()
+    assert result["registry_copies_removed"] == 1
+    assert not folder.exists()

@@ -62,6 +62,7 @@ from sqlalchemy.orm import Session
 
 from core.config import workspace_orphan_max_age_seconds, workspace_root
 from core.db import sync_session_scope
+from integrations.bomlens import registry_files
 from models import Scan
 from tasks.celery_app import celery_app
 
@@ -250,7 +251,11 @@ def _scan_id_states(
 
 def _reclaim(path: Path) -> None:
     """Best-effort recursive delete. ``ignore_errors`` matches the worker's own
-    cleanup contract (user policy forbids ``rm`` shell calls)."""
+    cleanup contract (user policy forbids ``rm`` shell calls).
+
+    The copies of the engine's registry files go first; one that stays holds a
+    credential, so it is logged."""
+    registry_files.remove(path)
     shutil.rmtree(path, ignore_errors=True)
 
 

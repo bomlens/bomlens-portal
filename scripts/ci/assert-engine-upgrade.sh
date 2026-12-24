@@ -42,6 +42,32 @@ mounted_volume() {
     "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Name}}{{end}}{{end}}" "$1"
 }
 
+# The Maven and Gradle settings an operator kept for the in-process pipeline
+# stay with worker-scan. The engine has a folder of its own, which an upgrade
+# leaves empty: what is in it reaches the build of every scanned project.
+registry_files() {
+  local engine="$1" scan="$2" name got
+  for name in settings.xml gradle.properties; do
+    # There to be found, or the checks below show nothing.
+    docker exec "$scan" test -s "/etc/bomlens-portal/registry/${name}" ||
+      die "worker-scan does not see the ${name} of the install before the upgrade"
+  done
+  got="$(docker inspect --format '{{range .Mounts}}{{println .Destination}}{{end}}' "$engine")"
+  printf '%s\n' "$got" | grep -Fx /etc/bomlens-portal/engine-registry >/dev/null ||
+    die "worker-engine has no engine-registry mount"
+  if printf '%s\n' "$got" | grep -Ex '/etc/(bomlens-portal|trusca)/registry' >/dev/null; then
+    die "worker-engine mounts the in-process pipeline's registry files"
+  fi
+  got="$(docker exec "$engine" python -c \
+    'from integrations.bomlens.registry_files import present_roles; print("roles:", *present_roles())')" ||
+    die "worker-engine could not say which registry files it has"
+  [ "$got" = "roles:" ] || die "after the upgrade the engine takes registry files (${got})"
+  if docker logs "$engine" 2>&1 | grep bomlens_registry_files_in_use >/dev/null; then
+    die "worker-engine reports registry files in use after the upgrade"
+  fi
+  echo "the in-process pipeline's registry files stay with worker-scan"
+}
+
 before() {
   local key service
   for key in SCAN_WORKSPACE_VOLUME SCAN_TRIVY_CACHE_VOLUME; do
@@ -113,6 +139,8 @@ after() {
     grep -E '^SCAN_(WORKSPACE|TRIVY_CACHE)_VOLUME=' | sort | tr '\n' ' ')"
   [ "$got" = "SCAN_TRIVY_CACHE_VOLUME=${trivy} SCAN_WORKSPACE_VOLUME=${workspace} " ] ||
     die "worker-engine was started with other volume names: ${got}"
+
+  registry_files "$engine" "$scan"
 
   echo "engine volumes ${workspace}, ${trivy}; network ${NETWORK}; worker-engine and docker-socket-proxy running"
 }

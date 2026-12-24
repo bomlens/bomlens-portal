@@ -601,6 +601,64 @@ jobs:
         # drives the published API at localhost:8000.
         run: cd apps/backend && python -m pytest -m golden tests/e2e/golden -q -rs
 
+      # ---- Maven and Gradle repositories that need a login ----------------
+      # On the stack the gate just used: a repository on the runner that asks
+      # for a login, reached at the engine network's gateway, and a Maven and a
+      # Gradle project whose dependency is only there. The login is made here,
+      # masked, and kept in this step's environment and the engine worker's
+      # folder. tests/e2e/engine-registry/check_compose.py says what is checked.
+      - name: Repositories that need a login (real engine)
+        if: matrix.shard == 'jvm' && env.GOLDEN_ENGINE == 'bomlens' && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        env:
+          COMPOSE_FILE: docker-compose.dev.yml:apps/backend/tests/e2e/golden/compose.scancode.yml:apps/backend/tests/e2e/golden/compose.trivy-db.yml:apps/backend/tests/e2e/golden/compose.bomlens.yml
+          COMPOSE_PROFILES: bomlens-engine
+          SCAN_ENGINE: bomlens
+          GOLDEN_API: http://localhost:8000
+          GOLDEN_EMAIL: admin@demo.trustedoss.dev
+          GOLDEN_PASSWORD: DemoTest2026!
+          GOLDEN_POLL_TIMEOUT: "1200"
+        run: |
+          REGISTRY_USER="scan-$(openssl rand -hex 4)"
+          REGISTRY_PASSWORD="$(openssl rand -hex 20)"
+          echo "::add-mask::$REGISTRY_PASSWORD"
+          export REGISTRY_USER REGISTRY_PASSWORD
+          python tests/e2e/engine-registry/maven_server.py 8081 > /tmp/maven-server.log 2>&1 &
+          SERVER=$!
+          trap 'kill $SERVER; sort /tmp/maven-server.log | uniq -c' EXIT
+          GATEWAY=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' trustedoss-scan-egress)
+          URL="http://$GATEWAY:8081/repository/maven/"
+
+          # A signing key, so the signature bundle is there to be searched. The
+          # worker's own user makes it and reads it back.
+          chmod 777 secrets/cosign
+          docker-compose run --rm --no-deps -T -e COSIGN_PASSWORD= -v "$PWD/secrets/cosign:/out" \
+            -w /out --entrypoint cosign celery-worker generate-key-pair
+          echo "COSIGN_KEY_PATH=/cosign/cosign.key" >> "$GOLDEN_ENGINE_ENV_FILE"
+
+          # The files are there when the worker starts, for the start warning.
+          python - "$URL" <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, "tests/e2e/engine-registry")
+          import registry_case
+          registry_case.settings_files(
+              pathlib.Path("secrets/engine-registry"), sys.argv[1],
+              os.environ["REGISTRY_USER"], os.environ["REGISTRY_PASSWORD"])
+          PY
+          docker-compose rm -fs worker-engine
+          docker-compose up -d --no-deps worker-engine
+          for _ in $(seq 1 36); do
+            # Not grep -q: under pipefail its early exit fails the pipeline.
+            if docker-compose logs --no-color worker-engine | grep " ready\." >/dev/null; then
+              break
+            fi
+            sleep 5
+          done
+          docker-compose logs --no-color worker-engine | grep " ready\."
+
+          VOLUME=$(docker volume inspect --format '{{.Mountpoint}}' "$SCAN_WORKSPACE_VOLUME")
+          python tests/e2e/engine-registry/check_compose.py --url "$URL" \
+            --settings secrets/engine-registry --volume "$VOLUME" --work "$RUNNER_TEMP/registry-check"
+
       - name: Regenerate baselines (review the diff before committing)
         if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
         env:

@@ -510,6 +510,24 @@ def test_restore_refuses_to_start_without_the_owner_password(
     assert "POSTGRES_PASSWORD is not set" in result.stderr, result.stdout + result.stderr
 
 
+def test_the_backup_leaves_out_a_running_scans_registry_files(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, _ = installs
+    _seed(source)
+    scan = source.workspace / "scan-1"
+    kept = ["source/app/.registry/x", "source/bomlens/tmp-1/x", "bomlens/out/x"]
+    for name in [*kept, ".registry/settings.xml", "bomlens/tmp-1-stage1/gradle.properties"]:
+        (scan / name).parent.mkdir(parents=True, exist_ok=True)
+        (scan / name).write_text("x")
+    backup = _backup(source, tmp_path / "backups" / "registry")
+
+    with tarfile.open(backup / "workspace.tar.gz") as tf:
+        names = {n.removeprefix("workspace/scan-1/") for n in tf.getnames()}
+    assert set(kept) <= names
+    assert [n for n in names if n.startswith((".registry", "bomlens/tmp-"))] == []
+
+
 def test_the_backup_leaves_out_git_and_is_readable_by_the_owner_only(
     installs: tuple[Install, Install], tmp_path: Path
 ) -> None:

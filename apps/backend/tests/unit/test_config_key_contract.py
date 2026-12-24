@@ -342,6 +342,7 @@ NOT_PASSED_TO_CONTAINERS: dict[str, str] = {
     "CELERY_DEFAULT_CONCURRENCY": "compose",
     "COSIGN_KEYS_HOST_PATH": "compose",
     "DOMAIN": "compose",
+    "ENGINE_REGISTRY_CONFIG_HOST_PATH": "compose",
     "IMAGE_REGISTRY": "compose",
     "IMAGE_TAG": "compose",
     "LOG_MAX_FILE": "compose",
