@@ -166,9 +166,9 @@ env:
   bomlensFormatCompat: false
 
   # PRIORITY_STORAGE_ENABLED: stored finding priorities, recomputed when an
-  # input changes and backfilled daily. Off by default; off means nothing
-  # writes them. Not supported before 0.31.0.
-  priorityStorage: false
+  # input changes and backfilled daily. On by default since 0.31.1; false
+  # means nothing writes them. Not supported before 0.31.0.
+  priorityStorage: true
 
   # RISK_V2_ENABLED: risk_v2, the per-axis risk model on the overview and
   # governance responses. Off by default. Not supported before 0.32.0.

@@ -488,7 +488,7 @@ a low one.
 
 ### When the priority is computed {#priority-storage}
 
-With `PRIORITY_STORAGE_ENABLED` on (off by default, see
+With `PRIORITY_STORAGE_ENABLED` on (the default since 0.31.1, see
 [Environment variables](../reference/env-variables.md)), each finding keeps
 its tier, its order and its reason codes, and the portal computes them again
 when an input changes:

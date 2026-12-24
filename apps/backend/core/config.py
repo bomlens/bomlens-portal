@@ -1139,14 +1139,14 @@ def priority_storage_enabled() -> bool:
     """``PRIORITY_STORAGE_ENABLED``: stored finding priorities of DevSecOps
     stage 3 (unit 3-06).
 
-    Off by default until 0.31.0 is tagged: before that only code that changes
-    no behaviour may ship. While it is off no hook recomputes a priority, the
-    recompute task and the daily backfill beat return at once, and the
-    ``priority_*`` columns of ``security_findings`` are not written. Only an
-    explicit true token turns it on; a typo leaves it off. Read at call time
+    On by default since 0.31.1; set it to ``false`` to switch it off. While
+    it is off no hook recomputes a priority, the recompute task and the daily
+    backfill beat return at once, and the ``priority_*`` columns of
+    ``security_findings`` are not written. Only an explicit true token counts
+    as on; a typo switches it off. Read at call time
     (rule #11) so a test can flip it around a single call.
     """
-    raw = os.getenv("PRIORITY_STORAGE_ENABLED", "false").strip().lower()
+    raw = os.getenv("PRIORITY_STORAGE_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 

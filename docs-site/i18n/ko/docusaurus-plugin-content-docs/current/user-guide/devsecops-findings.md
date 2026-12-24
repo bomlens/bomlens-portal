@@ -432,7 +432,7 @@ Vulnerabilities 탭에 우선순위 열, 필터, 정렬이 없습니다.
 
 ### 우선순위를 계산하는 때 {#priority-storage}
 
-`PRIORITY_STORAGE_ENABLED`를 켜면(기본값은 꺼짐, [환경 변수](../reference/env-variables.md)
+`PRIORITY_STORAGE_ENABLED`를 켜면(0.31.1부터 기본값은 켜짐, [환경 변수](../reference/env-variables.md)
 참고) 결과마다 등급, 순서, 근거 코드를 저장해 두고, 입력이 바뀔 때 다시 계산합니다.
 
 - 그 검사의 업로드를 처리하거나 프로젝트의 포털 스캔을 저장했을 때

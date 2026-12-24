@@ -470,10 +470,10 @@ To go back later, change the engine values first and upgrade again. Do not use
 with no consumer.
 :::
 
-:::note Record switches and `--reuse-values`
+:::note Record and priority switches and `--reuse-values`
 `helm upgrade --reuse-values` keeps the values of the release you upgrade
-from, so `env.findingHistory` and `env.postureSnapshots` stay off there (the
-0.30.1 chart has no such keys, the 0.31.0 chart sets them to `false`). Set them to `true` with `--set`, or upgrade with `--reset-then-reuse-values`
+from, so `env.findingHistory`, `env.postureSnapshots` and `env.priorityStorage` stay
+off there (the 0.30.1 chart has no such keys, the 0.31.0 chart sets them to `false`). Set them to `true` with `--set`, or upgrade with `--reset-then-reuse-values`
 or your values file, to get the 0.31.1 defaults.
 :::
 
@@ -509,7 +509,7 @@ The values you most often set:
 | `env.findingHistory` | `true` | `FINDING_HISTORY_ENABLED`, the finding episode record. On by default since 0.31.1; while `false` no finding change is recorded (a group delete and the retention still act on rows already written). See [Finding history](../admin-guide/finding-history.md). |
 | `env.findingHistoryRetentionDays` | `1095` | `FINDING_HISTORY_RETENTION_DAYS`, how long a closed episode is kept, in days. At least 400; a lower value uses the default. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
-| `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |
+| `env.priorityStorage` | `true` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). On by default since 0.31.1; `false` means nothing writes them. Not supported before 0.31.0. |
 | `env.riskV2` | `false` | `RISK_V2_ENABLED`, the per-axis [risk model v2](../user-guide/projects.md#risk-model-v2) on the overview and governance responses. Not supported before 0.32.0. |
 | `env.reportedService` | `false` | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`, the optional [`service` and `environment` upload fields](../reference/sarif-upload-api.md#reported-service). Off means the upload ignores them. Not supported before 0.31.0. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (≥32 chars). Required unless `existingSecret`. |

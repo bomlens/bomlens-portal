@@ -143,8 +143,9 @@ x-backend-env: &backend-env
   BOMLENS_FORMAT_COMPAT_ENABLED: ${BOMLENS_FORMAT_COMPAT_ENABLED:-false}
   # Deployment records (stage 3, unit 3-14), off unless .env says so.
   DEPLOYMENT_RECORDS_ENABLED: ${DEPLOYMENT_RECORDS_ENABLED:-false}
-  # Stored finding priorities and risk model v2, both off unless .env says so.
-  PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
+  # Stored finding priorities, on unless .env says so (an empty value is off).
+  PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED-true}
+  # Risk model v2, off unless .env says so.
   RISK_V2_ENABLED: ${RISK_V2_ENABLED:-false}
   # Per-gate checks on GET gate-result, off unless .env says so.
   GATE_CHECKS_ENABLED: ${GATE_CHECKS_ENABLED:-false}

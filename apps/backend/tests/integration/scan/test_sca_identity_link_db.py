@@ -937,7 +937,11 @@ def _count_statements(session: Session, scan_id: uuid.UUID) -> int:
     return len(statements)
 
 
-def test_the_link_spends_the_same_statements_for_few_rows_and_many(world: World) -> None:
+@pytest.mark.parametrize(("priority", "expected"), [("false", 14), ("true", 24)])
+def test_the_link_spends_the_same_statements_for_few_rows_and_many(
+    world: World, monkeypatch: pytest.MonkeyPatch, priority: str, expected: int
+) -> None:
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", priority)
     small = load(CENTOS)
     large = load(NPM)
     a, b = world.scan("sbom"), world.scan("source")
@@ -954,8 +958,9 @@ def test_the_link_spends_the_same_statements_for_few_rows_and_many(world: World)
     # lock_timeout read, the lock (timeout, lock), the pair state, one upsert,
     # one link, the timeout restored, the priority debt of the pair (unit 4-23,
     # one UPDATE while stored priorities are off), RELEASE. The reconciler passes its rows
-    # and spends one fewer.
-    assert budget == 14
+    # and spends one fewer. With stored priorities on (the default since 0.31.1)
+    # the priority hook adds 10.
+    assert budget == expected
 
 
 # ---------------------------------------------------------------------------

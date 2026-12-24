@@ -14,7 +14,7 @@ Super admins and operators of a deployment. What users see is described in
 
 | Setting | Helm value | Default | What turning it on does | Supported from |
 |---|---|---|---|---|
-| `PRIORITY_STORAGE_ENABLED` | `env.priorityStorage` | `false` | Every finding keeps a tier and reason codes. The findings list takes the priority sort and filters | 0.31.0 |
+| `PRIORITY_STORAGE_ENABLED` | `env.priorityStorage` | `true` | Every finding keeps a tier and reason codes. The findings list takes the priority sort and filters. On by default since 0.31.1 | 0.31.0 |
 | `SERVICES_ENABLED` | `env.services` | `false` | The [services API](../reference/services-api.md) and the **Services** screens appear | 0.31.0 |
 | `RISK_V2_ENABLED` | `env.riskV2` | `false` | The project overview and governance responses carry `risk_v2`, and the Overview tab shows it | 0.32.0 |
 
@@ -35,8 +35,10 @@ With the default settings, `GET /v1/services` answers 404.
 
 1. Upgrade the portal. The migrations add the tables and columns and compute
    nothing ([upgrade note](../installation/upgrade.md#priority-columns)).
-2. Turn on `PRIORITY_STORAGE_ENABLED` and compute the first values
-   ([below](#first-computation)).
+2. `PRIORITY_STORAGE_ENABLED` is on by default since 0.31.1. Compute the first
+   values ([below](#first-computation)). The 0.31.0 `.env.example` carries the
+   line only as a comment, so a `.env` written from it follows the default; one
+   that sets `PRIORITY_STORAGE_ENABLED=false` stays off until you change it.
 3. Turn on `SERVICES_ENABLED`. Team Admins then create services, link projects
    and declare exposure and environment. The service page lists findings only
    while priority storage is on.

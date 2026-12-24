@@ -207,7 +207,7 @@ connections before alembic runs.
 | `env.findingHistoryRetentionDays` | `1095` | `FINDING_HISTORY_RETENTION_DAYS`: how long a closed episode is kept, in days. At least 400; a lower value uses the default. |
 | `env.bomlensFormatCompat` | `false` | `BOMLENS_FORMAT_COMPAT_ENABLED`: read the SBOM shape of BomLens 1.15.13+ in uploaded SBOMs and imported VEX documents. |
 | `env.services` | `false` | `SERVICES_ENABLED`: the services API (`/v1/services`). Off means every route answers 404. Not supported before 0.31.0. |
-| `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. Off means nothing writes them. Not supported before 0.31.0. |
+| `env.priorityStorage` | `true` | `PRIORITY_STORAGE_ENABLED`: stored finding priorities, recomputed when an input changes and backfilled daily. On by default since 0.31.1; `false` means nothing writes them. Not supported before 0.31.0. |
 | `env.riskV2` | `false` | `RISK_V2_ENABLED`: `risk_v2`, the per-axis risk model, on the project overview and governance responses. Not supported before 0.32.0. |
 | `env.reportedService` | `false` | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`: the optional `service` and `environment` upload fields, stored as reported values and shown only as service link suggestions. Not supported before 0.31.0. |
 | `env.accessTokenExpireMinutes` | `30` | JWT access TTL. |

@@ -118,7 +118,7 @@ API 스키마에서 반복 가능으로 표시된 매개변수(`check_type`, `st
 ### 우선순위 정렬 {#priority}
 
 `sort=priority`, `priority_tier`, `priority_reason`과 결과의 우선순위 필드는
-`PRIORITY_STORAGE_ENABLED`가 켜져 있을 때만 있습니다(기본값은 꺼짐.
+`PRIORITY_STORAGE_ENABLED`가 켜져 있을 때만 있습니다(0.31.1부터 기본값은 켜짐.
 [환경 변수](./env-variables.md) 참고). 꺼져 있으면 `sort=priority`는 목록에 없는 값과
 같은 422를 받고, 두 필터는 모르는 매개변수처럼 무시되며, 목록과 상세와 변경 응답
 어디에도 아래 필드가 없습니다.

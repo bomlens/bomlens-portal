@@ -369,7 +369,7 @@ def test_run_requests_no_priority_while_the_setting_is_off(
 ) -> None:
     """Stage 3-06: with PRIORITY_STORAGE_ENABLED off the hook returns before
     it calls anything."""
-    monkeypatch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     scan_id = _patch_full_path(monkeypatch, tmp_path)
     requested: list[dict[str, object]] = []
     monkeypatch.setattr(

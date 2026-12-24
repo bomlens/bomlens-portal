@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 /**
- * Priority values for the static demo (stage 3, unit 3-11). The capture runs
- * with PRIORITY_STORAGE_ENABLED off, so the adapter gives the captured
+ * Priority values for the static demo (stage 3, unit 3-11). The captured
+ * rows carry no stored priority, so the adapter gives the captured
  * findings a tier and reason codes worked out from the fields each row has,
  * following model p1 without a service (exposure and environment unknown).
  * A row that already carries stored values keeps them.

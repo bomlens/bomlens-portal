@@ -207,7 +207,7 @@ def world(tmp_path_factory: pytest.TempPathFactory) -> Iterator[World]:
         patch.setenv("SECURITY_CHECK_STORAGE_PATH", str(root / "security-checks"))
         patch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
         patch.setenv("SERVICES_ENABLED", "true")
-        patch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+        patch.setenv("PRIORITY_STORAGE_ENABLED", "false")
         patch.setattr("tests._helpers.hash_password", lambda _plain: _one_password_hash())
         made = asyncio.run(_people_projects_services())
         pid = made["project"]

@@ -14,7 +14,7 @@ description: 결과 우선순위, 서비스, 리스크 모델 v2의 설정, 켜�
 
 | 설정 | Helm 값 | 기본값 | 켜면 달라지는 것 | 지원 시작 |
 |---|---|---|---|---|
-| `PRIORITY_STORAGE_ENABLED` | `env.priorityStorage` | `false` | 결과마다 등급과 근거 코드를 저장합니다. 결과 목록에서 우선순위 정렬과 필터를 쓸 수 있습니다 | 0.31.0 |
+| `PRIORITY_STORAGE_ENABLED` | `env.priorityStorage` | `true` | 결과마다 등급과 근거 코드를 저장합니다. 결과 목록에서 우선순위 정렬과 필터를 쓸 수 있습니다. 0.31.1부터 기본값은 켜짐입니다 | 0.31.0 |
 | `SERVICES_ENABLED` | `env.services` | `false` | [서비스 API](../reference/services-api.md)와 **서비스** 화면이 나타납니다 | 0.31.0 |
 | `RISK_V2_ENABLED` | `env.riskV2` | `false` | 프로젝트 개요와 거버넌스 응답에 `risk_v2`가 실리고, 개요 탭에 표시됩니다 | 0.32.0 |
 
@@ -34,7 +34,9 @@ description: 결과 우선순위, 서비스, 리스크 모델 v2의 설정, 켜�
 
 1. 포털을 업그레이드합니다. 마이그레이션은 표와 열만 더하고 아무것도 계산하지 않습니다
    ([업그레이드 안내](../installation/upgrade.md#priority-columns)).
-2. `PRIORITY_STORAGE_ENABLED`를 켜고 첫 값을 계산합니다([아래](#first-computation)).
+2. `PRIORITY_STORAGE_ENABLED`는 0.31.1부터 기본으로 켜져 있습니다. 첫 값을 계산합니다([아래](#first-computation)).
+   0.31.0의 `.env.example`에는 이 줄이 주석으로만 있어 그 파일로 만든 `.env`는 기본값을 따릅니다.
+   `PRIORITY_STORAGE_ENABLED=false`를 직접 적어 둔 `.env`는 바꿀 때까지 꺼져 있습니다.
 3. `SERVICES_ENABLED`를 켭니다. 그다음 팀 관리자가 서비스를 만들고 프로젝트를 연결하고
    노출과 환경을 선언합니다. 서비스 화면은 우선순위 저장이 켜져 있을 때만 결과를 보여
    줍니다.

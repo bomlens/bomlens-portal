@@ -14,7 +14,7 @@ answers which question and links to the page that describes it.
 | Which finding matters most for what we run? | Services: projects grouped with their exposure and environment | `SERVICES_ENABLED` | [Services](./services.md) |
 | Which project or check carries the most risk now? | Risk model v2: one score per check | `RISK_V2_ENABLED` | [Risk model v2](./projects.md#risk-model-v2) |
 
-All three are off by default. None of them changes a build gate result: the
+Finding priority is on by default since 0.31.1; services and risk model v2 are off. None of them changes a build gate result: the
 gate keeps its own conditions. The one exception is a check policy that sets
 a [priority threshold](../reference/check-policies-api.md#block-priority)
 (`block_priority`, behind its own setting `BLOCK_PRIORITY_ENABLED`): there a

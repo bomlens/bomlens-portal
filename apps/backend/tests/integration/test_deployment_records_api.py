@@ -73,6 +73,9 @@ def on(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Both switches on; the recompute requests the write sends."""
     monkeypatch.setenv("SERVICES_ENABLED", "true")
     monkeypatch.setenv("DEPLOYMENT_RECORDS_ENABLED", "true")
+    # The requests under test are the record's own; the world's service links
+    # would add theirs while stored priorities are on.
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     sent: list[dict[str, Any]] = []
     import services.finding_priority_store as store
 

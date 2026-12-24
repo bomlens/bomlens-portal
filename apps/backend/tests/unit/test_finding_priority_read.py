@@ -266,7 +266,7 @@ def _finding_item() -> SecurityFindingItem:
 
 def test_the_finding_fields_follow_the_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     item = _finding_item()
-    monkeypatch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     off = json.loads(item.model_dump_json())
     assert not set(PRIORITY_ITEM_FIELDS) & set(off)
     assert set(off) == set(SecurityFindingItem.model_fields) - set(PRIORITY_ITEM_FIELDS)
@@ -294,7 +294,7 @@ def test_the_vulnerability_fields_follow_the_switch(monkeypatch: pytest.MonkeyPa
         priority_model="p1",
         priority_computed_at=datetime(2026, 12, 19, tzinfo=UTC),
     )
-    monkeypatch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     off = json.loads(item.model_dump_json())
     assert not set(VULNERABILITY_PRIORITY_FIELDS) & set(off)
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")

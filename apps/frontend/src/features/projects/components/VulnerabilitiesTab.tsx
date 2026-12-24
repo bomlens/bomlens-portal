@@ -15,7 +15,11 @@ import { Virtuoso } from "react-virtuoso";
 
 import { EmptyState } from "@/components/EmptyState";
 import { PriorityCell, PriorityDetails } from "@/features/priority/Priority";
-import { usePriorityEnabled } from "@/features/priority/usePriorityEnabled";
+import {
+  usePriorityAnswered,
+  usePriorityAnsweredOff,
+  usePriorityEnabled,
+} from "@/features/priority/usePriorityEnabled";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Checkbox } from "@/components/primer/Checkbox";
@@ -489,7 +493,11 @@ export function VulnerabilitiesTab({
       return next;
     });
   }
+  // The columns follow the priority switch, so the table is not drawn until
+  // `/v1/about` has answered (a failed request counts, as off).
   const priorityOn = usePriorityEnabled();
+  const priorityAnsweredOff = usePriorityAnsweredOff();
+  const switchSettled = usePriorityAnswered();
   const offeredColumns = useMemo(
     () =>
       priorityOn
@@ -716,6 +724,7 @@ export function VulnerabilitiesTab({
   const vulnerabilities = useVulnerabilities(projectId, filters, {
     enabled: groupBy === "flat",
   });
+  const listLoading = vulnerabilities.isLoading || !switchSettled;
   const upgradeClusters = useUpgradeClusters(projectId, {
     scanId,
     enabled: groupBy === "upgrade",
@@ -948,6 +957,7 @@ export function VulnerabilitiesTab({
         onMountExtraFilter={mountExtraFilter}
         onUnmountExtraFilter={unmountExtraFilter}
         columnsCatalog={offeredColumns}
+        columnsDisabled={!switchSettled}
         visibleColumns={chosenColumns}
         onVisibleColumnsChange={(next) => {
           notePicked(chosenColumns, next);
@@ -955,7 +965,12 @@ export function VulnerabilitiesTab({
           // While the switch is off the menu has no Priority entry, so it is
           // not stored as chosen: it would later push a table the reader had
           // sized without it past the pane. A choice made while on is kept.
-          if (!priorityOn && !(hasStoredColumns && storedColumns.has("priority"))) {
+          // Only an answer of "off" counts: while the answer is unknown the
+          // selection keeps Priority, so a late "on" shows the column.
+          if (
+            priorityAnsweredOff &&
+            !(hasStoredColumns && storedColumns.has("priority"))
+          ) {
             saved.delete("priority");
           }
           saveVisibility(VULN_COLUMNS_STORAGE_KEY, saved);
@@ -1068,10 +1083,11 @@ export function VulnerabilitiesTab({
         </div>
       ) : null}
 
-      {vulnerabilities.isLoading ? (
+      {listLoading && !vulnerabilities.isError ? (
         <div
           className="flex flex-col gap-2 px-4 py-3"
           data-testid="vulnerabilities-loading"
+          aria-busy="true"
         >
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-10 w-full" />
@@ -1079,7 +1095,7 @@ export function VulnerabilitiesTab({
         </div>
       ) : null}
 
-      {!vulnerabilities.isLoading &&
+      {!listLoading &&
       !vulnerabilities.isError &&
       items.length === 0 ? (
         <EmptyState
@@ -1140,7 +1156,7 @@ export function VulnerabilitiesTab({
         />
       ) : null}
 
-      {!vulnerabilities.isLoading &&
+      {!listLoading &&
       !vulnerabilities.isError &&
       items.length > 0 ? (
         // User-test follow-up — the row needs a pinned inner width to render
