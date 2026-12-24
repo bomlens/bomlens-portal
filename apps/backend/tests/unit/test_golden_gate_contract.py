@@ -265,9 +265,7 @@ class TestPinnedTrivyDatabase:
         compose_files = job["env"]["COMPOSE_FILE"].split(":")
         assert (REPO / compose_files[-1]) == TRIVY_DB_OVERRIDE
         override = yaml.safe_load(TRIVY_DB_OVERRIDE.read_text())
-        value = override["services"]["celery-worker"]["environment"][
-            "TRIVY_DB_BOOTSTRAP_ON_START"
-        ]
+        value = override["services"]["celery-worker"]["environment"]["TRIVY_DB_BOOTSTRAP_ON_START"]
         # Unset means pinned: the gate never depends on the flag being passed.
         assert value == "${GOLDEN_LIVE_TRIVY_DB:-false}"
         live = job["env"]["GOLDEN_LIVE_TRIVY_DB"]
@@ -363,10 +361,18 @@ class TestVulnerabilityFindings:
 
     def test_rows_normalise_sorted_with_severity(self) -> None:
         rows = [
-            {"cve_id": "CVE-2", "affected_component_name": "b",
-             "affected_component_version": "2", "severity": "high"},
-            {"cve_id": "CVE-1", "affected_component_name": "a",
-             "affected_component_version": "1", "severity": "critical"},
+            {
+                "cve_id": "CVE-2",
+                "affected_component_name": "b",
+                "affected_component_version": "2",
+                "severity": "high",
+            },
+            {
+                "cve_id": "CVE-1",
+                "affected_component_name": "a",
+                "affected_component_version": "1",
+                "severity": "critical",
+            },
         ]
         assert rg.vulnerability_findings(rows) == ["CVE-1|a@1|critical", "CVE-2|b@2|high"]
 
@@ -434,3 +440,66 @@ class TestStrict:
     def test_unset_is_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("GOLDEN_STRICT", raising=False)
         assert rg.strict_from_env() is False
+
+
+# --- upload path comparison (upload_compare.py) ---------------------------
+def _upload_compare():
+    import importlib
+
+    return importlib.import_module("upload_compare")
+
+
+def _sbom() -> dict:
+    return {
+        "components": [
+            {
+                "type": "container",
+                "name": "img",
+                "purl": "pkg:oci/img@sha256:1",
+                "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+            },
+            {"type": "library", "name": "stdlib", "purl": "pkg:github/golang/go@go1.23.0"},
+            {"type": "library", "name": "x", "purl": "pkg:golang/example.com/x@v1.0.0"},
+        ]
+    }
+
+
+def test_upload_comparison_passes_when_the_projects_match() -> None:
+    uc = _upload_compare()
+    stored = [{"purl": "pkg:golang/stdlib@1.23.0"}, {"purl": "pkg:golang/example.com/x@v1.0.0"}]
+    assert uc.compare(_sbom(), stored, list(stored)) == []
+
+
+def test_upload_comparison_names_each_difference() -> None:
+    uc = _upload_compare()
+    engine = [{"purl": "pkg:golang/stdlib@1.23.0"}, {"purl": "pkg:golang/example.com/x@v1.0.0"}]
+    upload = [
+        {"purl": "pkg:github/golang/go@go1.23.0"},
+        {"purl": "pkg:oci/img@sha256:1"},
+        {"purl": "pkg:golang/example.com/x@v1.0.0"},
+    ]
+    text = "\n".join(uc.compare(_sbom(), engine, upload))
+    assert "upload: no pkg:golang/stdlib component stored" in text
+    assert "stores the Go standard library as pkg:github/golang/go@go1.23.0" in text
+    assert "stores the scan target pkg:oci/img@sha256:1" in text
+    assert "only in the engine scan: pkg:golang/stdlib@1.23.0" in text
+
+
+def test_upload_comparison_needs_something_to_compare() -> None:
+    uc = _upload_compare()
+    problems = uc.compare({"components": []}, [], [])
+    assert any(p.startswith("precondition: the engine's SBOM names no") for p in problems)
+    assert any("no bomlens:scan-target" in p for p in problems)
+
+
+def test_the_containers_job_runs_the_upload_comparison_outside_the_gate_names() -> None:
+    steps = {
+        s.get("name", ""): s
+        for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["golden-containers"]["steps"]
+    }
+    step = steps["Upload path comparison (engine scan vs uploaded engine SBOM)"]
+    assert "upload_compare.py" in step["run"]
+    assert step["if"] == "env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'"
+    assert "@sha256:" in step["env"]["GOLDEN_UPLOAD_COMPARE_IMAGE"]
+    # Not a gate case: the image list the gate diffs against baselines does not name it.
+    assert step["env"]["GOLDEN_UPLOAD_COMPARE_IMAGE"] not in {i["ref"] for i in rg.load_images()}
