@@ -285,6 +285,24 @@ class VcsAdapter:
     """Shared request plumbing. Subclasses implement the four operations."""
 
     host_kind: str = ""
+    #: The refs this host keeps a change request's code under, its number as
+    #: the one group. The code is the author's, who may be working in a fork.
+    change_request_ref: re.Pattern[str] = re.compile(r"(?!)")
+
+    @classmethod
+    def change_request_number(cls, ref: str) -> int | None:
+        """The change request ``ref`` belongs to, or ``None`` for any other ref."""
+        match = cls.change_request_ref.fullmatch(ref)
+        return int(match.group(1)) if match else None
+
+    @staticmethod
+    def confirmed_change_request(payload: dict[str, Any]) -> int | None:
+        """The change request of a webhook delivery, if it is the repository's own.
+
+        ``None`` when the source is a fork, and just as much when the delivery
+        does not say, or is not about a change request.
+        """
+        raise NotImplementedError
 
     def __init__(
         self,
@@ -497,6 +515,15 @@ class VcsAdapter:
         self, *, repo_full_name: str
     ) -> MergeSettings:  # pragma: no cover - subclasses
         raise NotImplementedError
+
+
+def same_id(left: Any, right: Any) -> bool:
+    """Whether two ids from a delivery are both there and equal.
+
+    Two missing ones are not: ``None == None`` would confirm a fork whose
+    delivery lost both.
+    """
+    return type(left) is int and type(right) is int and left > 0 and left == right
 
 
 def author_from(payload: Any, *, id_key: str = "id", name_key: str) -> StatusAuthor:

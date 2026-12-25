@@ -210,6 +210,7 @@
       "reason_unavailable": "data unavailable",
       "reason_budget_exhausted": "work limit reached",
       "reason_no_components": "dependencies declared but none found",
+      "reason_login_withheld": "package registry login not passed",
       "engine_detail_label": "Scan engine says:",
       "merged_title": "This scan did not do all of its work"
     },

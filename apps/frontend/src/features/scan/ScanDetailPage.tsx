@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 BomLens Portal contributors
 import {
+  AlertIcon,
   ChevronLeftIcon,
   DownloadIcon,
   SearchIcon,
@@ -17,7 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/EmptyState";
-import { Alert, AlertDescription } from "@/components/primer/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
@@ -373,6 +374,23 @@ export function ScanDetailPage() {
 
         {scan ? (
           <>
+            {scan.registry_login_withheld ? (
+              <Alert
+                variant="warning"
+                data-testid="scan-login-withheld"
+                data-reason={scan.registry_login_withheld}
+              >
+                <AlertIcon size={16} aria-hidden="true" />
+                <AlertTitle>{t("detail.login_withheld.title")}</AlertTitle>
+                <AlertDescription>
+                  {t(
+                    `detail.login_withheld.reason_${scan.registry_login_withheld}`,
+                  )}{" "}
+                  {t("detail.login_withheld.effect")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <section
               className="rounded-md border bg-card p-4 shadow-sm"
               data-testid="scan-detail-page-progress"

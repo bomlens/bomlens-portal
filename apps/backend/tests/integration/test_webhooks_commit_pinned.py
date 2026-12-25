@@ -30,6 +30,7 @@ from sqlalchemy import select
 
 from core.crypto import encrypt_secret
 from models import Scan
+from services.engine_login import CHANGE_REQUEST_KEY
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team, unique_suffix
 
@@ -235,7 +236,8 @@ async def test_a_value_that_is_not_a_commit_pins_nothing(
 async def test_switch_off_leaves_the_scan_as_before(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    """Golden: the metadata keys a webhook scan carried before unit 4-06."""
+    """Golden: the metadata keys a webhook scan carried before unit 4-06, and
+    the origin of a change request (``services.engine_login``)."""
     monkeypatch.delenv("COMMIT_PINNED_SCANS_ENABLED", raising=False)
     scan = await _deliver(client, case, _PUSHED)
     assert scan.requested_sha is None
@@ -247,6 +249,7 @@ async def test_switch_off_leaves_the_scan_as_before(
         "delivery_id",
         "ref",
         "vcs_sender",
+        CHANGE_REQUEST_KEY,
     }
     assert {"trigger", "source", "provider", "event_type", "delivery_id", "ref"} <= set(
         scan.scan_metadata

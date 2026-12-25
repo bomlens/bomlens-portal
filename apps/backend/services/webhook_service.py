@@ -59,6 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.crypto import SecretDecryptionError, decrypt_secret
 from core.pii_mask import mask_git_url
 from models import Project, WebhookDelivery
+from services.engine_login import change_request_record
 from services.scan_service import (
     capacity_guard_reason,
     enqueue_system_triggered_scan_async,
@@ -814,6 +815,7 @@ async def process_github_webhook(
         "event_type": event_type,
         "delivery_id": delivery_id,
         "ref": _github_ref(payload, event_type),
+        **change_request_record("github", payload),
     }
     _add_commit_sha(scan_metadata, _github_commit_sha(payload, event_type))
     sender = _github_sender(payload)
@@ -1159,6 +1161,7 @@ async def process_gitlab_webhook(
         "event_type": event_header,
         "delivery_id": delivery_id,
         "ref": _gitlab_ref(payload, event_header),
+        **change_request_record("gitlab", payload),
     }
     _add_commit_sha(scan_metadata, _gitlab_commit_sha(payload, event_header))
     sender = _gitlab_sender(payload)

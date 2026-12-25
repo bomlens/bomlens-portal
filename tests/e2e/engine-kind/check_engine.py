@@ -46,6 +46,7 @@ def source_scan() -> None:
         fetch_license=False,
         deep_license=False,
         include_non_shipped=False,
+        withhold_login=lambda: None,
         on_stage=stages.append,
     )
     result = _read(run)

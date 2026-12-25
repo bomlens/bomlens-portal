@@ -172,7 +172,8 @@ export interface ProjectOverviewResponse {
       | "fallback"
       | "unavailable"
       | "budget_exhausted"
-      | "no_components";
+      | "no_components"
+      | "login_withheld";
     /**
      * The scan engine's own sentence on why the step degraded (for example
      * `manifests found: build.gradle`). Plain text from the scanned tree:

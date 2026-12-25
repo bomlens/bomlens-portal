@@ -86,6 +86,7 @@ def _run_source(tmp_path: Path, **overrides: Any) -> engine.EngineRun:
         "fetch_license": False,
         "deep_license": False,
         "include_non_shipped": False,
+        "withhold_login": lambda: None,
     }
     return engine.run_source(**{**args, **overrides})
 

@@ -761,6 +761,7 @@ def run_source(
     fetch_license: bool,
     deep_license: bool,
     include_non_shipped: bool,
+    withhold_login: Callable[[], str | None],
     on_stage: Callable[[str], None] | None = None,
     line_sink: Callable[[str], Callable[[str, str], None]] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
@@ -768,6 +769,9 @@ def run_source(
 ) -> EngineRun:
     """Run the engine on a source tree. Every container is gone when this returns.
 
+    ``withhold_login`` says why this scan must not get the registry files, or
+    ``None`` when it may. It is asked right before they would be copied, and
+    only when there are any. It has no default: a caller has to decide.
     ``on_stage`` is told ``prep``, ``cdxgen`` and ``scancode`` before each step.
     ``on_finish`` is called once, also when the run raised.
     """
@@ -781,13 +785,17 @@ def run_source(
     record = RunRecord(image.ref, image.digest)
     result: Any = None
     mounts: dict[str, Path] = {}
+    withheld: str | None = None
     still_running = False
     try:
         backend = _recording_backend(options)
         try:
             # Copied last, so nothing between here and the removal below can
             # leave a copy behind but a killed worker (the reaper's case).
-            mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
+            if registry_files.present_files():
+                withheld = withhold_login()
+                if withheld is None:
+                    mounts = registry_files.copy_for_scan(scan_dir, _engine_gid(options))
             result = run_source_scan(
                 replace(policy, caller_mounts=mounts),
                 backend,
@@ -818,6 +826,7 @@ def run_source(
                 # Names only, never a value.
                 "registry_env": registry_env.passed_names(policy.stage1_env),
                 "registry_files": sorted(mounts),
+                "registry_files_withheld": withheld,
             }
         _check_stage1(backend.stages)
         return EngineRun(

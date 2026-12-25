@@ -47,6 +47,7 @@ from models import (
 )
 from schemas.scan import ScanCreate
 from services.dependency_scope import SCOPE_RULE_KEY
+from services.engine_login import SERVER_KEYS as ENGINE_LOGIN_KEYS
 from services.source_archive_service import (
     SourceArchiveError,
     resolve_existing_archive,
@@ -978,6 +979,10 @@ async def trigger_scan(
     safe_metadata = mask_pii(dict(payload.metadata))
     # The persist step owns this key (services.dependency_scope).
     safe_metadata.pop(SCOPE_RULE_KEY, None)
+    # What decides whether the scan gets the registry login is the server's
+    # own record, never the caller's word.
+    for key in ENGINE_LOGIN_KEYS:
+        safe_metadata.pop(key, None)
 
     scan = Scan(
         project_id=project_id_value,
