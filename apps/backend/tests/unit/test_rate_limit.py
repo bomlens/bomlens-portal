@@ -8,6 +8,7 @@ that the 429 handler returns RFC 7807 + Retry-After.
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from slowapi import Limiter
@@ -72,6 +73,40 @@ def test_client_ip_helper_prefers_x_forwarded_for():
     req = MagicMock()
     req.headers = {"x-forwarded-for": "203.0.113.7, 10.0.0.1"}
     assert _client_ip_for_limit(req) == "203.0.113.7"
+
+
+@pytest.mark.parametrize(
+    ("forwarded", "expected"),
+    [
+        # The port is not part of the key.
+        ("203.0.113.7:51234", "203.0.113.7"),
+        ("[2001:db8::7]:443", "2001:db8::7"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+        # Not an address: the peer, not one bucket shared by everyone.
+        ("unknown", "198.51.100.42"),
+        ("", "198.51.100.42"),
+    ],
+)
+def test_client_ip_helper_keys_on_the_address_alone(forwarded: str, expected: str) -> None:
+    from unittest.mock import MagicMock
+
+    from core.ratelimit import _client_ip_for_limit
+
+    req = MagicMock()
+    req.headers = {"x-forwarded-for": forwarded}
+    req.client.host = "198.51.100.42"
+    assert _client_ip_for_limit(req) == expected
+
+
+def test_client_ip_helper_keeps_a_peer_that_is_not_an_address() -> None:
+    from unittest.mock import MagicMock
+
+    from core.ratelimit import _client_ip_for_limit
+
+    req = MagicMock()
+    req.headers = {}
+    req.client.host = "testclient"
+    assert _client_ip_for_limit(req) == "testclient"
 
 
 def test_client_ip_helper_falls_back_to_remote_address():

@@ -63,6 +63,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   classifier, RPM arch) are now compared as sets: a change is one left on each
   side with the same purl qualifiers, or one left on each side overall;
   anything else is listed as added and removed.
+- An `X-Forwarded-For` entry that carries a port is read as its IP address in
+  rate limits, the audit log and the report download history.
 - The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
   fire: it matched an outcome that is not published. Copy
   `bomlens-portal-alerts.rules.yml` again if you use it.
