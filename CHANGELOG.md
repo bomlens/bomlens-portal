@@ -68,6 +68,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   classifier, RPM arch) are now compared as sets: a change is one left on each
   side with the same purl qualifiers, or one left on each side overall;
   anything else is listed as added and removed.
+- Sign-in and other writes no longer fail, and report downloads are no longer
+  missing from the history, when a proxy sends an `X-Forwarded-For` entry with a
+  port. Rate limits, the audit log and the history read it as its IP address.
+- The audit log no longer records connection account names, sign-in picture
+  links and ids, or a credential in an evidence link in plain text. Rows
+  already written do not change; see
+  [Audit log](docs-site/docs/admin-guide/audit-log.md#account-names).
+- A write no longer fails on an over-long `X-Request-ID` or `User-Agent`. An
+  `X-Request-ID` that is not 1 to 64 printable ASCII characters is replaced.
 - The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
   fire: it matched an outcome that is not published. Copy
   `bomlens-portal-alerts.rules.yml` again if you use it.
@@ -131,6 +140,34 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   succeeded scan, which also prefers the main-line scan and skips pinned
   older-commit scans, so a project that scanned main and then `feature/x`
   matches against main, as the VEX export does.
+
+## [0.30.2] - 2026-12-25
+
+### Upgrade notes
+
+- **Replace some repository tokens after the upgrade.** The upgrade does not
+  take back a token that was already exposed, including one written in the
+  Git URL. See
+  [v0.30.2](docs-site/docs/release-notes/v0.30.2.md#replace-tokens) for which
+  projects are affected and how to find them.
+- No database migration and no new setting. Upgrading from 0.30.1 needs only
+  the new images. 0.30.2 contains everything in 0.30.1, so it also counts as
+  the required stop before the next release.
+
+### Security
+
+- A project's build can no longer read the repository token from the source
+  checkout. The checkout's remote is set to the plain repository URL before
+  the scan's tools run, and a scan whose remote cannot be reset fails.
+- A git fetch that times out no longer writes the repository token to the
+  scan's error message, the worker log and the failure notification.
+- The worker image takes the fixed `libexpat1` (CVE-2026-113351) and
+  `http-cache-semantics` 4.3.0 (CVE-2026-93750).
+
+### Changed
+
+- A build that runs `git fetch` against its own private repository during a
+  scan now fails, because the checkout no longer holds a login.
 
 ## [0.30.1] - 2026-12-18
 

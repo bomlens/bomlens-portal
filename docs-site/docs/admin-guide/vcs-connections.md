@@ -216,8 +216,8 @@ the app installation is used.
 Creating, changing, rotating and deleting a connection, binding or unbinding
 a group, changing a namespace list, and turning the app switch on or off or
 changing its namespaces each write an audit row. The token column appears in
-the audit diff as `***`. Log lines name the connection id and host, never the
-token. An error from the host is reported by its status code, and a network
+the audit diff as `***` and the token's account name as a hash. Log lines name
+the connection id and host, never the token. An error from the host is reported by its status code, and a network
 error by its type only.
 
 ## Outbound calls {#outbound}

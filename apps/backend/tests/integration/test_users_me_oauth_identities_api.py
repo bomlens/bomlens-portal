@@ -79,6 +79,7 @@ async def _make_identity(
     provider: str = "github",
     email: str | None = None,
     provider_user_id: str | None = None,
+    avatar_url: str | None = None,
 ):
     from models import OAuthIdentity
 
@@ -88,6 +89,7 @@ async def _make_identity(
             provider=provider,
             provider_user_id=provider_user_id or uuid.uuid4().hex,
             email=email or f"{uuid.uuid4().hex}@example.com",
+            avatar_url=avatar_url,
         )
         session.add(row)
         await session.commit()
@@ -404,6 +406,8 @@ async def test_delete_writes_audit_row_with_hashed_provider_user_id(
         user_id=user.id,
         provider="google",
         provider_user_id=pid,
+        # A picture link can hold the id, so a plain hash of it is not enough.
+        avatar_url=f"https://avatars.example.test/u/{pid}",
     )
     await _make_identity(factory, user_id=user.id, provider="github")
 
@@ -429,3 +433,18 @@ async def test_delete_writes_audit_row_with_hashed_provider_user_id(
     assert audit.diff["provider_user_id_hash"] == expected_hash
     # The raw provider_user_id is never persisted in the explicit row.
     assert "provider_user_id" not in audit.diff
+
+    # Nor in the rows the listener writes for the same identity.
+    async with factory() as session:
+        diffs = (
+            await session.execute(
+                select(AuditLog.diff)
+                .where(AuditLog.target_table == "oauth_identities")
+                .where(AuditLog.target_id == str(target.id))
+                .where(AuditLog.action.in_(("create", "delete")))
+            )
+        ).scalars().all()
+    assert diffs
+    assert {d["provider_user_id"] for d in diffs} == {"***"}
+    assert {d["avatar_url"] for d in diffs} == {"***"}
+    assert pid not in str(diffs)

@@ -240,6 +240,10 @@ Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detect
 
 Only the newest upload of each branch or tag is matched, so an older one with a release label is not. You do not have to upload these again. Migration 0143 adds two nullable columns to `scans`.
 
+## Upgrading to 0.31.0: account names already in the audit log {#audit-plaintext-rows}
+
+From 0.31.0 the audit log masks the account names of registry, ticket tracker and code host connections, the picture links and provider ids of social sign-ins, and credentials in evidence links (except a password with an unescaped `/`). The upgrade does not change rows written before it: audit rows cannot be edited, and `AUDIT_LOG_RETENTION_DAYS` does not delete them on its own. They stay until you [purge exported rows by hand](../admin-guide/audit-log.md#retention). [Account names and links](../admin-guide/audit-log.md#account-names) has a query that counts them. Revoke a token that was recorded this way.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to
@@ -388,7 +392,8 @@ still names a scan finding, and its `upgrade.sh` and Helm upgrade run
 ([Upgrading to 0.31.0](#sca-verdict-contract)). 0.30.0 alone is not enough: upgrade to 0.30.1, let the
 move and the finalize finish, and continue only when `--check` prints
 `pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. Do not skip
-0.30.1, even in a single `upgrade.sh` run over several versions.
+0.30.1, even in a single `upgrade.sh` run over several versions. 0.30.2
+contains all of 0.30.1 and can take its place.
 
 Projects and checks that nothing can move are finalized: 0.30.1 adds
 `python -m scripts.sca_verdict_cutover --finalize`, which moves their

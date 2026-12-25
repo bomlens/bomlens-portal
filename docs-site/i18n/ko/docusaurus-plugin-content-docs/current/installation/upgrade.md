@@ -234,6 +234,10 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 
 브랜치나 태그마다 가장 최근에 업로드한 SBOM만 재매칭하므로, 릴리스 라벨이 있어도 예전 업로드는 제외합니다. 이 SBOM들은 다시 업로드하지 않아도 됩니다. 마이그레이션 0143은 `scans`에 NULL을 허용하는 열 두 개를 추가합니다.
 
+## 0.31.0으로 올릴 때: 감사 로그에 이미 남은 계정 이름 {#audit-plaintext-rows}
+
+0.31.0부터 감사 로그는 레지스트리, 티켓 시스템, 코드 호스트 연결의 계정 이름과 소셜 로그인의 프로필 사진 링크, 제공자 ID, 증빙 링크에 든 자격 증명을 가려서 기록합니다. 비밀번호에 인코딩하지 않은 `/`가 있으면 가리지 못합니다. 업그레이드 전에 기록된 행은 바뀌지 않습니다. 감사 행은 수정할 수 없고, `AUDIT_LOG_RETENTION_DAYS`만으로는 삭제되지도 않습니다. [내보낸 행을 직접 정리](../admin-guide/audit-log.md#retention)할 때까지 남아 있습니다. 이런 행이 몇 개인지 세는 쿼리는 [계정 이름과 주소](../admin-guide/audit-log.md#account-names)에 있습니다. 이렇게 기록된 토큰은 폐기하세요.
+
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
 마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스
@@ -372,7 +376,8 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 1이면 멈춥니다([0.31.0으로 올릴 때](#sca-verdict-contract)). 0.30.0만으로는 부족합니다. 0.30.1로 올리고
 옮기기와 마감이 끝나 `--check`가 `pairs_left: 0`과 `approvals_left_finding_id: 0`을
 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오. 여러 버전을 한 번의 `upgrade.sh`로
-건너뛸 때도 0.30.1을 빠뜨리지 마십시오.
+건너뛸 때도 0.30.1을 빠뜨리지 마십시오. 0.30.2는 0.30.1의 내용을 모두 담고 있어
+대신 쓸 수 있습니다.
 
 아무것도 옮길 수 없는 프로젝트와 검사는 마감합니다. 0.30.1의
 `python -m scripts.sca_verdict_cutover --finalize`는 첫 해결과 기한 없이 판정을
