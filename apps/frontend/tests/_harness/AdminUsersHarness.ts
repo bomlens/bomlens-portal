@@ -110,6 +110,23 @@ export class AdminUsersHarness {
     await this.expectMounted();
   }
 
+  async filterByActivity(
+    value: "all" | "30" | "90" | "180" | "never",
+  ): Promise<void> {
+    await this.page
+      .getByTestId("admin-users-activity-filter")
+      .selectOption(value);
+    await this.expectMounted();
+  }
+
+  /** The filter is in the address, and the page says it is an estimate. */
+  async expectActivityFilter(query: string): Promise<void> {
+    await expect(this.page).toHaveURL(new RegExp(query));
+    await expect(
+      this.page.getByTestId("admin-users-activity-note"),
+    ).toBeVisible();
+  }
+
   async filterByActive(value: AdminUsersActiveFilter): Promise<void> {
     // Toolbar uses the values "all" | "active" | "inactive" — translate the
     // public verb's "active_only" / "inactive_only" to the SPA's tokens so

@@ -101,6 +101,32 @@ test.describe("@critical admin users & teams", () => {
     await users.expectUserRowRole(target.email, "developer");
   });
 
+  test("5) the activity filter finds accounts that never signed in", async ({
+    page,
+  }, testInfo) => {
+    const seed = tryAcquireSeed(testInfo, {
+      projectNames: ["admin-e2e-activity"],
+      superAdmin: true,
+      extraMembers: 1,
+    });
+    if (seed === null) return;
+    const idle = seed.extra_members![0];
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+
+    const users = await new PortalPage(page).gotoAdminUsers();
+    await users.searchByEmail(idle.email);
+    await users.filterByActivity("never");
+    await users.expectActivityFilter("activity=never");
+    await users.expectUserRow(idle.email);
+
+    // The administrator has just signed in, so is neither.
+    await users.searchByEmail(seed.email);
+    await expect(page.getByTestId("admin-users-empty")).toBeVisible();
+  });
+
   test("2) non-super-admin hitting /admin/* sees the existence-hide page", async ({
     page,
   }, testInfo) => {

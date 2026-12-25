@@ -91,6 +91,8 @@ export interface VerifyInput {
   full: (role: string, path: string) => Row | null;
   /** The signed-in user id of `role`. */
   userId: (role: string) => string | null;
+  /** `captured_at` from the bundle's manifest (`ListContext.capturedAt`). */
+  capturedAt?: string;
   entries?: readonly ListEntry[];
 }
 
@@ -122,6 +124,7 @@ export function verifySamples(input: VerifyInput): VerifyResult {
     try {
       body = answerList(entry, full, record.query, {
         userId: input.userId(record.role),
+        capturedAt: input.capturedAt,
       });
     } catch (err) {
       const reason =

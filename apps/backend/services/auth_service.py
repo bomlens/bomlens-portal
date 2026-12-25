@@ -29,6 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import audit_context, get_audit_context
 from core.config import self_registration_enabled
 from core.security import (
     TOKEN_TYPE_REFRESH,
@@ -519,6 +520,13 @@ async def rotate_refresh(
     user = (await session.execute(select(User).where(User.id == row.user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
         raise InvalidRefreshToken("user inactive")
+
+    # The person is the actor of the rows this rotation writes, so it has to be
+    # bound before the commit that flushes them. Every refusal is above, so a
+    # refused request is never recorded as the person's activity.
+    ctx = get_audit_context()
+    ctx["user_id"] = str(user.id)
+    audit_context.set(ctx)
 
     # Mark current row revoked, mint new pair pointing back via parent_jti.
     row.revoked_at = now

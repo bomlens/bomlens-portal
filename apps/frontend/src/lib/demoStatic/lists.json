@@ -100,6 +100,18 @@
       "fixed": "unread_only=false"
     },
     {
+      "name": "api-keys",
+      "path": "/v1/api-keys",
+      "source": null,
+      "paging": {
+        "style": "page",
+        "page": "page",
+        "size": "page_size",
+        "max": 200
+      },
+      "fixed": ""
+    },
+    {
       "name": "admin-users",
       "path": "/v1/admin/users",
       "source": null,

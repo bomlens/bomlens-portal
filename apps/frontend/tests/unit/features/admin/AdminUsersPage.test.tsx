@@ -289,3 +289,93 @@ describe("AdminUsersPage", () => {
     );
   });
 });
+
+describe("AdminUsersPage activity filter", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedGet.mockReset();
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+
+  it.each([
+    ["30", { activity: "unused", unused_days: 30 }],
+    ["180", { activity: "unused", unused_days: 180 }],
+    ["never", { activity: "never", unused_days: null }],
+  ])("sends what the menu entry %s means", async (value, expected) => {
+    renderPage();
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(1));
+    expect(lastParams()).toMatchObject({ activity: null, unused_days: null });
+    await userEvent.selectOptions(
+      screen.getByTestId("admin-users-activity-filter"),
+      value,
+    );
+    await waitFor(() => expect(lastParams()).toMatchObject(expected));
+    expect(screen.getByTestId("admin-users-activity-note")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["?activity=unused&unused_days=180", "180", 180],
+    // A period the menu does not offer falls back to 90.
+    ["?activity=unused&unused_days=45", "90", 90],
+    ["?activity=unused", "90", 90],
+  ])("reads %s back from the address", async (query, selected, days) => {
+    renderPage({ initialUrl: `/admin/users${query}` });
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: days }),
+    );
+    expect(screen.getByTestId("admin-users-activity-filter")).toHaveValue(
+      selected,
+    );
+  });
+
+  it("removing the chip clears both halves of the filter", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=unused&unused_days=30" });
+    await waitFor(() => expect(mockedList).toHaveBeenCalled());
+    await userEvent.click(
+      screen.getByRole("button", { name: /Unused for 30\+ days/ }),
+    );
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ activity: null, unused_days: null }),
+    );
+  });
+
+  it("shows the last activity next to the last sign-in", async () => {
+    mockedList.mockResolvedValue(
+      listResponse([
+        { ...user("a@example.com"), last_activity_at: "2026-05-05T00:00:00Z" },
+        { ...user("b@example.com"), last_activity_at: null },
+      ]),
+    );
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("admin-users-last-activity")).toHaveLength(2),
+    );
+    const cells = screen.getAllByTestId("admin-users-last-activity");
+    expect(cells[0]).not.toHaveTextContent("No record");
+    expect(cells[1]).toHaveTextContent("No record");
+    expect(screen.queryByRole("columnheader", { name: "Created" })).toBeNull();
+  });
+
+  it("adds the creation date when listing accounts with no record", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=never" });
+    await waitFor(() =>
+      expect(screen.getByRole("columnheader", { name: "Created" })).toBeVisible(),
+    );
+  });
+
+  it.each([
+    ["?activity=never", "Every account has some activity on record."],
+    [
+      "?activity=unused&unused_days=180",
+      "No account has been unused for 180 days or more.",
+    ],
+  ])("says what an empty result of %s means", async (query, text) => {
+    mockedList.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: `/admin/users${query}` });
+    expect(await screen.findByTestId("admin-users-empty")).toHaveTextContent(
+      text,
+    );
+  });
+});

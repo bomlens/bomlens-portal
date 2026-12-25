@@ -328,7 +328,7 @@ async def test_callback_creates_new_user_and_personal_team(
     seed_organization: None,
     patch_async_client: Callable[[Callable[[httpx.Request], httpx.Response]], None],
 ) -> None:
-    from models import Membership, OAuthIdentity, Team, User
+    from models import AuditLog, Membership, OAuthIdentity, Team, User
 
     email = f"newoauth-{uuid.uuid4().hex[:8]}@example.com"
     user_id = abs(hash(email)) % (10**9)
@@ -382,6 +382,14 @@ async def test_callback_creates_new_user_and_personal_team(
         assert email not in team.name
         assert "OAuth Newbie" not in team.name
         assert team.description is None
+        # The sign-in's session row names the person, which is what the last
+        # activity of the account is read from.
+        written = (
+            await session.execute(
+                select(AuditLog.target_table).where(AuditLog.actor_user_id == user.id)
+            )
+        ).scalars()
+        assert "refresh_tokens" in set(written)
 
 
 async def test_callback_creates_own_organization_not_the_seeded_one(

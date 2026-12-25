@@ -23,7 +23,9 @@
         "active": "Status",
         "last_login_at": "Last sign-in",
         "team_count": "Teams",
-        "actions": "Actions"
+        "actions": "Actions",
+        "last_activity_at": "Last activity",
+        "created_at": "Created"
       },
       "filter": {
         "role_all": "All roles",
@@ -75,7 +77,8 @@
         "never": "Never",
         "mfa": "Second factor",
         "mfa_on": "Required",
-        "mfa_off": "Not set up"
+        "mfa_off": "Not set up",
+        "last_activity_at": "Last activity"
       },
       "toast": {
         "role_updated": "Role updated.",
@@ -134,7 +137,19 @@
         "action": "Export",
         "failed": "Could not export the roster."
       },
-      "empty_title": "No users found"
+      "empty_title": "No users found",
+      "activity": {
+        "label": "Activity",
+        "all": "Any activity",
+        "unused_for": "Unused for {{days}}+ days",
+        "never": "No activity on record",
+        "applied": "Activity: {{value}}",
+        "no_record": "No record",
+        "hint": "Latest sign-in, session refresh, change or API key use on record. An estimate: refreshes are recorded from this version on.",
+        "note": "Estimated from records. Session refreshes are recorded from this version on, and purging the audit log removes older activity.",
+        "empty_unused": "No account has been unused for {{days}} days or more.",
+        "empty_never": "Every account has some activity on record."
+      }
     },
     "teams": {
       "title": "Teams",

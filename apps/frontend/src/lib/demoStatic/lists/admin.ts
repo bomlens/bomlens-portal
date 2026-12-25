@@ -20,9 +20,14 @@ import {
   type Query,
   type Row,
 } from "@/lib/demoStatic/lists/core";
-import type { ListHandler } from "@/lib/demoStatic/lists/types";
+import type {
+  ListContext,
+  ListHandler,
+} from "@/lib/demoStatic/lists/types";
 
 const PAGE_MAX = 1_000_000;
+/** `instant()` counts microseconds. */
+const MICROSECONDS_PER_DAY = 86_400 * 1_000_000;
 
 function paging(query: Query, size = 50): { page: number; pageSize: number } {
   return {
@@ -51,8 +56,16 @@ function searchTerm(query: Query, key: string): string | undefined {
   return term.length > 0 ? term : undefined;
 }
 
-function users(full: Row, query: Query): Row {
-  onlyParams(query, ["page", "page_size", "role", "active", "search"]);
+function users(full: Row, query: Query, ctx: ListContext): Row {
+  onlyParams(query, [
+    "page",
+    "page_size",
+    "role",
+    "active",
+    "search",
+    "activity",
+    "unused_days",
+  ]);
   const { page, pageSize } = paging(query);
   const role = enumParam(query, "role", [
     "super_admin",
@@ -66,7 +79,23 @@ function users(full: Row, query: Query): Row {
     throw new Unsupported(`role=${role}`);
   const active = boolParam(query, "active");
   const term = searchTerm(query, "search");
+  const activity = enumParam(query, "activity", ["unused", "never"]);
+  // The server answers 422 for a period without `activity=unused`.
+  if (query.get("unused_days") !== undefined && activity !== "unused")
+    throw new Unsupported("unused_days");
   let rows = (full.items as Row[]) ?? [];
+  // A bundle from before the field cannot answer either filter.
+  if (activity && rows.some((r) => !("last_activity_at" in r)))
+    throw new Unsupported("activity");
+  if (activity === "never")
+    rows = rows.filter((r) => r.last_activity_at === null);
+  if (activity === "unused") {
+    const cutoff = unusedCutoff(query, ctx);
+    rows = rows.filter((r) => {
+      const at = instant(r.last_activity_at);
+      return at !== null && at < cutoff;
+    });
+  }
   if (active !== undefined) rows = rows.filter((r) => r.is_active === active);
   if (role === "super_admin")
     rows = rows.filter((r) => r.is_superuser === true);
@@ -74,13 +103,28 @@ function users(full: Row, query: Query): Row {
     rows = rows.filter(
       (r) => ilikeContains(r.email, term) || ilikeContains(r.full_name, term),
     );
-  const sorted = newestFirst(rows, (r) => r.created_at);
+  // `unused` lists the longest unused first.
+  const sorted =
+    activity === "unused"
+      ? sortRows(rows, [
+          { value: (r) => r.last_activity_at, compare: byInstant },
+          { value: (r) => r.id, compare: byText },
+        ])
+      : newestFirst(rows, (r) => r.created_at);
   return {
     items: slice(sorted, page, pageSize),
     total: sorted.length,
     page,
     page_size: pageSize,
   };
+}
+
+/** The instant before which a record counts as unused, in `instant()` units. */
+export function unusedCutoff(query: Query, ctx: ListContext): number {
+  const days = intParam(query, "unused_days", 90, { min: 1, max: 3650 });
+  const captured = ctx.capturedAt ? instant(ctx.capturedAt) : null;
+  if (captured === null) throw new Unsupported("unused_days");
+  return captured - days * MICROSECONDS_PER_DAY;
 }
 
 function teams(full: Row, query: Query): Row {
@@ -194,7 +238,7 @@ function scans(full: Row, query: Query): Row {
 
 export const adminUsers: ListHandler = {
   name: "admin-users",
-  answer: (f, q) => users(f, q),
+  answer: (f, q, ctx) => users(f, q, ctx),
 };
 export const adminTeams: ListHandler = {
   name: "admin-teams",

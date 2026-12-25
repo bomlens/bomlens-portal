@@ -36,8 +36,10 @@ import { AdminUserImportDialog } from "@/features/admin/users/AdminUserImportDia
 import {
   AdminUsersToolbar,
   type UsersActiveFilter,
+  type UsersActivityFilter,
 } from "@/features/admin/users/AdminUsersToolbar";
 import RelativeTime from "@/components/RelativeTime";
+import { DEFAULT_UNUSED_DAYS, parseUnusedDays } from "@/lib/unusedDays";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
@@ -68,6 +70,16 @@ function parseActiveParam(v: string | null): UsersActiveFilter {
     ? (v as UsersActiveFilter)
     : "all";
 }
+// `?activity=unused&unused_days=N` or `?activity=never`, the same pair the
+// request sends. A period the menu does not offer falls back to the default.
+function parseActivityParam(
+  activity: string | null,
+  days: string | null,
+): UsersActivityFilter {
+  if (activity === "never") return "never";
+  if (activity !== "unused") return "all";
+  return parseUnusedDays(days) ?? DEFAULT_UNUSED_DAYS;
+}
 function parsePageParam(v: string | null): number {
   if (!v) return 1;
   const n = Number.parseInt(v, 10);
@@ -92,6 +104,10 @@ export function AdminUsersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const roleFilter = parseRoleParam(searchParams.get("role"));
   const activeFilter = parseActiveParam(searchParams.get("active"));
+  const activityFilter = parseActivityParam(
+    searchParams.get("activity"),
+    searchParams.get("unused_days"),
+  );
   const page = parsePageParam(searchParams.get("page"));
   const pageSize = parsePageSizeParam(searchParams.get("page_size"));
 
@@ -129,6 +145,25 @@ export function AdminUsersPage() {
     (next: UsersActiveFilter) =>
       updateFilterParam("active", next === "all" ? null : next),
     [updateFilterParam],
+  );
+  const setActivityFilter = useCallback(
+    (next: UsersActivityFilter) =>
+      setSearchParams(
+        (prev) => {
+          const out = new URLSearchParams(prev);
+          out.delete("activity");
+          out.delete("unused_days");
+          out.delete("page");
+          if (next === "never") out.set("activity", "never");
+          else if (next !== "all") {
+            out.set("activity", "unused");
+            out.set("unused_days", String(next));
+          }
+          return out;
+        },
+        { replace: false },
+      ),
+    [setSearchParams],
   );
   const setPage = useCallback(
     (next: number) => {
@@ -199,8 +234,15 @@ export function AdminUsersPage() {
       active:
         activeFilter === "all" ? null : activeFilter === "active" ? true : false,
       search: searchDebounced.trim() || null,
+      activity:
+        activityFilter === "all"
+          ? null
+          : activityFilter === "never"
+            ? ("never" as const)
+            : ("unused" as const),
+      unused_days: typeof activityFilter === "number" ? activityFilter : null,
     }),
-    [page, pageSize, roleFilter, activeFilter, searchDebounced],
+    [page, pageSize, roleFilter, activeFilter, activityFilter, searchDebounced],
   );
 
   const [importOpen, setImportOpen] = useState(false);
@@ -266,12 +308,16 @@ export function AdminUsersPage() {
         onRoleChange={setRoleFilter}
         active={activeFilter}
         onActiveChange={setActiveFilter}
+        activity={activityFilter}
+        onActivityChange={setActivityFilter}
         onClearAll={() =>
           setSearchParams(
             (prev) => {
               const out = new URLSearchParams(prev);
               out.delete("role");
               out.delete("active");
+              out.delete("activity");
+              out.delete("unused_days");
               out.delete("page");
               return out;
             },
@@ -310,11 +356,28 @@ export function AdminUsersPage() {
           </div>
         ) : null}
 
+        {activityFilter !== "all" ? (
+          <p
+            className="pb-2 text-xs text-muted-foreground"
+            data-testid="admin-users-activity-note"
+          >
+            {t("admin.users.activity.note")}
+          </p>
+        ) : null}
+
         {isEmpty ? (
           <EmptyState
             icon={<PeopleIcon size={24} />}
             title={t("admin.users.empty_title")}
-            description={t("admin.users.empty")}
+            description={
+              activityFilter === "never"
+                ? t("admin.users.activity.empty_never")
+                : typeof activityFilter === "number"
+                  ? t("admin.users.activity.empty_unused", {
+                      days: activityFilter,
+                    })
+                  : t("admin.users.empty")
+            }
             data-testid="admin-users-empty"
           />
         ) : (
@@ -329,6 +392,17 @@ export function AdminUsersPage() {
               <th className="px-3 py-2">
                 {t("admin.users.column.last_login_at")}
               </th>
+              <th
+                className="px-3 py-2"
+                title={t("admin.users.activity.hint")}
+              >
+                {t("admin.users.column.last_activity_at")}
+              </th>
+              {activityFilter === "never" ? (
+                <th className="px-3 py-2">
+                  {t("admin.users.column.created_at")}
+                </th>
+              ) : null}
               <th className="py-2 pl-3 pr-4 text-right">
                 {t("admin.users.column.team_count")}
               </th>
@@ -339,7 +413,16 @@ export function AdminUsersPage() {
               ? (
                   <TableRowsSkeleton
                     rows={6}
-                    columns={["w-48", "w-32", "w-20", "w-12", "w-24", "w-8"]}
+                    columns={[
+                      "w-48",
+                      "w-32",
+                      "w-20",
+                      "w-12",
+                      "w-24",
+                      "w-24",
+                      ...(activityFilter === "never" ? ["w-24"] : []),
+                      "w-8",
+                    ]}
                   />
                 )
               : items.map((u) => (
@@ -389,6 +472,27 @@ export function AdminUsersPage() {
                         t("admin.users.drawer.never")
                       )}
                     </td>
+                    <td
+                      className="px-3 text-xs text-muted-foreground"
+                      data-testid="admin-users-last-activity"
+                    >
+                      {u.last_activity_at ? (
+                        <RelativeTime
+                          value={u.last_activity_at}
+                          locale={i18n.resolvedLanguage}
+                        />
+                      ) : (
+                        t("admin.users.activity.no_record")
+                      )}
+                    </td>
+                    {activityFilter === "never" ? (
+                      <td className="px-3 text-xs text-muted-foreground">
+                        <RelativeTime
+                          value={u.created_at}
+                          locale={i18n.resolvedLanguage}
+                        />
+                      </td>
+                    ) : null}
                     <td
                       className="pl-3 pr-4 text-right text-xs tabular-nums text-muted-foreground"
                       data-testid="admin-users-team-count"

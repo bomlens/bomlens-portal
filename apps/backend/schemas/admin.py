@@ -79,6 +79,14 @@ class AdminUserListItem(BaseModel):
     role: Literal["super_admin", "group_admin", "developer", "viewer"] = "developer"
     team_count: int = 0
     last_login_at: datetime | None = None
+    last_activity_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Latest of the last sign-in, session refresh, audit-logged change "
+            "by this person and use of an API key they issued, as far as "
+            "records go. Null when there is no record."
+        ),
+    )
     created_at: datetime
 
 
@@ -215,6 +223,14 @@ class AdminUserDetail(BaseModel):
     is_active: bool
     is_superuser: bool
     last_login_at: datetime | None = None
+    last_activity_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Latest of the last sign-in, session refresh, audit-logged change "
+            "by this person and use of an API key they issued, as far as "
+            "records go. Null when there is no record."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
     scan_count: int = 0

@@ -20,14 +20,17 @@ import {
   PlusIcon,
   TrashIcon,
 } from "@primer/octicons-react";
+import { Select } from "@primer/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router-dom";
 
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
+import { FilterField } from "@/components/primer/FilterField";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
 import { KeyUploadInfo } from "@/features/integrations/KeyUploadInfo";
@@ -47,6 +50,7 @@ import { writeToClipboard } from "@/lib/clipboard";
 import { problemMessage } from "@/lib/problemMessage";
 import RelativeTime from "@/components/RelativeTime";
 import { ABSENT } from "@/lib/format";
+import { parseUnusedDays, UNUSED_DAY_CHOICES } from "@/lib/unusedDays";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
 import type {
@@ -194,7 +198,24 @@ export function IntegrationsPage() {
   const [revokeTarget, setRevokeTarget] = useState<APIKeyListItem | null>(null);
   const { toast } = useToast();
 
-  const params = { page, page_size: PAGE_SIZE };
+  // "Unused for N days", in the URL like the page number.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const unusedDays = parseUnusedDays(searchParams.get("unused_days"));
+  function setUnusedDays(value: string) {
+    setSearchParams((prev) => {
+      const out = new URLSearchParams(prev);
+      out.delete("page");
+      if (parseUnusedDays(value) === null) out.delete("unused_days");
+      else out.set("unused_days", value);
+      return out;
+    });
+  }
+
+  const params = {
+    page,
+    page_size: PAGE_SIZE,
+    unused_days: unusedDays ?? undefined,
+  };
   const keysQuery = useApiKeys(params);
   const items = keysQuery.data?.items ?? [];
   const total = keysQuery.data?.total ?? 0;
@@ -334,6 +355,40 @@ export function IntegrationsPage() {
             }
           />
 
+          {/* Hidden while there is nothing to narrow: with no keys and no
+              filter in force it would sit above an empty row. */}
+          {total > 0 || unusedDays !== null ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <FilterField
+                label={t("api_keys.unused.label")}
+                htmlFor="integrations-unused-filter"
+              >
+                <Select
+                  id="integrations-unused-filter"
+                  size="small"
+                  data-testid="integrations-unused-filter"
+                  value={unusedDays === null ? "all" : String(unusedDays)}
+                  onChange={(e) => setUnusedDays(e.target.value)}
+                >
+                  <option value="all">{t("api_keys.unused.all")}</option>
+                  {UNUSED_DAY_CHOICES.map((days) => (
+                    <option key={days} value={days}>
+                      {t("api_keys.unused.days", { days })}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+              {unusedDays !== null ? (
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-testid="integrations-unused-note"
+                >
+                  {t("api_keys.unused.note")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
           {keysQuery.isError ? (
             <Alert variant="destructive" data-testid="integrations-keys-error">
               <AlertDescription>{t("api_keys.error")}</AlertDescription>
@@ -365,12 +420,18 @@ export function IntegrationsPage() {
                 data-testid="integrations-keys-empty"
               >
                 <KeyIcon size={16} className="shrink-0 self-center text-muted-foreground" aria-hidden="true" />
-                <span className="font-semibold">{t("api_keys.empty")}</span>
-                <span className="text-muted-foreground">
-                  {canIssueAnyKey
-                    ? t("api_keys.empty_hint_can_create")
-                    : t("api_keys.empty_hint_cannot_create")}
+                <span className="font-semibold">
+                  {unusedDays === null
+                    ? t("api_keys.empty")
+                    : t("api_keys.unused.empty", { days: unusedDays })}
                 </span>
+                {unusedDays === null ? (
+                  <span className="text-muted-foreground">
+                    {canIssueAnyKey
+                      ? t("api_keys.empty_hint_can_create")
+                      : t("api_keys.empty_hint_cannot_create")}
+                  </span>
+                ) : null}
               </p>
             ) : (
               <table

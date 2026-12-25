@@ -249,3 +249,42 @@ describe("static demo adapter: lists", () => {
     expect(res.data.items[0].created_at).toBe("2026-12-03T00:00:00Z");
   });
 });
+
+describe("static demo adapter: unused accounts", () => {
+  it("counts from the capture and moves last activity with the other dates", async () => {
+    const user = (id: string, last: string) => ({
+      id,
+      is_active: true,
+      is_superuser: false,
+      created_at: "2026-01-01T00:00:00Z",
+      last_activity_at: last,
+    });
+    await setup({
+      ...BASE,
+      [fullListRequest("/v1/admin/users")]: {
+        status: 200,
+        headers: JSON_HEADERS,
+        body: {
+          // 89 days before the capture, 91 days before today.
+          items: [
+            user("inside", "2026-09-12T00:00:00Z"),
+            user("outside", "2026-09-01T00:00:00Z"),
+          ],
+          total: 2,
+          page: 1,
+          page_size: 50,
+        },
+      },
+    });
+    const res = await client.get("/v1/admin/users", {
+      params: { activity: "unused", unused_days: 90, page: 1, page_size: 50 },
+    });
+    expect(res.data.items).toHaveLength(1);
+    expect(res.data.items[0]).toMatchObject({
+      id: "outside",
+      // Two days have passed since the capture.
+      last_activity_at: "2026-09-03T00:00:00Z",
+    });
+    expect(reportMissing).not.toHaveBeenCalled();
+  });
+});

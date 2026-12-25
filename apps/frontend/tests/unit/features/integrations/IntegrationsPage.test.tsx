@@ -1051,3 +1051,58 @@ describe("IntegrationsPage", () => {
   });
 
 });
+
+describe("IntegrationsPage unused-key filter", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedListServiceAccounts.mockResolvedValue([] as never);
+    loginAs(authUser());
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+
+  it("sends unused_days once picked and drops it again", async () => {
+    mockedList.mockResolvedValue(page([key("ci")]));
+    renderPage();
+    const select = await screen.findByTestId("integrations-unused-filter");
+    expect(lastParams()?.unused_days).toBeUndefined();
+    expect(screen.queryByTestId("integrations-unused-note")).toBeNull();
+    await userEvent.selectOptions(select, "180");
+    await waitFor(() => expect(lastParams()?.unused_days).toBe(180));
+    expect(screen.getByTestId("integrations-unused-note")).toBeInTheDocument();
+    // Back to the unfiltered list, which is answered from the cache.
+    await userEvent.selectOptions(select, "all");
+    await waitFor(() =>
+      expect(screen.queryByTestId("integrations-unused-note")).toBeNull(),
+    );
+    expect(select).toHaveValue("all");
+  });
+
+  it("goes back to page 1 when the period changes", async () => {
+    mockedList.mockResolvedValue({ ...page([key("ci")]), total: 100 });
+    renderPage("/integrations?page=3");
+    const select = await screen.findByTestId("integrations-unused-filter");
+    await userEvent.selectOptions(select, "30");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ page: 1, unused_days: 30 }),
+    );
+  });
+
+  it("says what an empty filtered list means, not that there are no keys", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage("/integrations?unused_days=90");
+    const empty = await screen.findByTestId("integrations-keys-empty");
+    expect(empty).toHaveTextContent(
+      "No key has been unused for 90 days or more.",
+    );
+    expect(empty).not.toHaveTextContent("No API keys yet");
+    expect(screen.getByTestId("integrations-unused-filter")).toHaveValue("90");
+  });
+
+  it("offers no filter while there is nothing to narrow", async () => {
+    mockedList.mockResolvedValue(page([]));
+    renderPage();
+    await screen.findByTestId("integrations-keys-empty");
+    expect(screen.queryByTestId("integrations-unused-filter")).toBeNull();
+  });
+});

@@ -6,6 +6,12 @@ import type { Query, Row } from "@/lib/demoStatic/lists/core";
 export interface ListContext {
   /** The signed-in role's user id (`assignee=me`, own-row flags). */
   userId: string | null;
+  /**
+   * When the bundle was captured (ISO). A filter relative to today is applied
+   * to the captured values, so it counts from here: the answer's dates are
+   * moved to today afterwards (`timeShift.ts`).
+   */
+  capturedAt?: string;
 }
 
 /**
