@@ -57,6 +57,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The empty SLA cell's help text no longer says the severity has no SLA when the
+  deadline has not been calculated yet. The demo seed gives its findings SLA
+  deadlines.
 - The release comparison (`GET /v1/projects/{id}/diff`) kept one version per
   package, so a scan with two versions of a package lost one of them, and an
   unchanged package could show as downgraded. Versions and artifacts (Maven

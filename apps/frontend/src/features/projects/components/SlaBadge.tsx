@@ -124,12 +124,13 @@ export function SlaBadge({
       <visuals.Icon size={12} aria-hidden className={cn("shrink-0", visuals.icon)} />
       <span className={visuals.word}>{t(`vulnerabilities.sla.state.${status}`)}</span>
       {showDueDate && date != null ? (
-        <span
+        <time
+          dateTime={date}
           className="font-mono text-xs tabular-nums text-muted-foreground"
           data-testid="sla-badge-due-date"
         >
           {bareDueDate ? date : t("vulnerabilities.sla.due", { date })}
-        </span>
+        </time>
       ) : null}
       {manual ? (
         <span

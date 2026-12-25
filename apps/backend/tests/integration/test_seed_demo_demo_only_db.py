@@ -92,6 +92,22 @@ async def _demo_project_names(
         return set(rows)
 
 
+async def _demo_deadlines(db_factory: async_sessionmaker[Any]) -> list[Any]:
+    from models import Project, SecurityFinding
+
+    async with db_factory() as session:
+        rows = await session.execute(
+            select(SecurityFinding.due_on)
+            .join(Project, Project.id == SecurityFinding.project_id)
+            .where(
+                Project.name == "portal-web",
+                SecurityFinding.check_type == "sca",
+                SecurityFinding.due_on.is_not(None),
+            )
+        )
+        return list(rows.scalars())
+
+
 async def test_demo_only_seed_creates_exactly_the_documented_projects(
     db_factory: async_sessionmaker[Any],
 ) -> None:
@@ -132,6 +148,9 @@ async def test_demo_only_seed_creates_exactly_the_documented_projects(
         # the documented 5-project demo list is unchanged.
         assert "Demo Sandbox" not in names
         assert summary["demo_sandbox"] is None
+
+        # The seeded findings carry SLA deadlines.
+        assert await _demo_deadlines(db_factory)
 
         # Short-circuit path (already seeded): --demo-only must NOT top up
         # the baseline the way the default re-seed does.

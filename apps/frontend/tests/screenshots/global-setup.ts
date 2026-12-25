@@ -104,6 +104,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     // Security check runs from recorded tool outputs, so the DevSecOps tab
     // and the /devsecops screens show real states rather than "No runs".
     withSecurityChecks: true,
+    // SLA deadlines on the findings, so the SLA column is not all dashes.
+    withSlaDeadlines: true,
   });
 
   const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:5173";

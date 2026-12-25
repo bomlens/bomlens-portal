@@ -90,6 +90,9 @@ describe("SlaBadge", () => {
       <SlaBadge status="imminent" dueDate="2026-07-05T12:34:56Z" showDueDate />,
     );
     const due = screen.getByTestId("sla-badge-due-date");
+    // A <time>, so the visual gate masks the date, which moves every day.
+    expect(due.tagName).toBe("TIME");
+    expect(due.getAttribute("datetime")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(due.textContent).toContain("2026-07-05");
     // Never the raw time — deadlines are communicated at date granularity.
     expect(due.textContent).not.toContain("12:34");

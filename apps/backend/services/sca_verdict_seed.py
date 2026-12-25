@@ -19,17 +19,19 @@ change goes through :mod:`services.sca_verdict`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session
 
 from models import SecurityFinding, VulnerabilityFinding
+from models.security_finding_vocab import INITIAL_STATUS
 from services.sca_identity_link import acquire_pair_lock, link_scan_findings
 from services.sca_verdict import FINDING_COLUMN_OF, MOVED_SNAPSHOT_COLUMNS, verdict_token_bump
 from services.sca_verdict_new_pair import start_finalized
+from services.security_finding_sla import refresh_pair
 
 #: The verdict columns a seed may set, by the names the SCA API uses.
 SEEDABLE: frozenset[str] = frozenset(MOVED_SNAPSHOT_COLUMNS)
@@ -70,6 +72,40 @@ def link_unlinked_scans(session: Session) -> int:
     for scan_id in scan_ids:
         link_seeded_scan(session, scan_id)
     return len(scan_ids)
+
+
+def seed_sla_deadlines(session: Session, scan_ids: Sequence[uuid.UUID]) -> int:
+    """Give the identity rows of ``scan_ids`` the SLA deadline a judged finding
+    has, and return how many rows changed. A real scan's rows get it from the
+    state calculation; without this the SLA cell of a seeded finding is empty.
+
+    The state is the row's verdict, so what the screens show as its status does
+    not change. Call after the seeded verdicts; the rows must be linked. The
+    caller commits.
+    """
+    linked = select(VulnerabilityFinding.security_finding_id).where(
+        VulnerabilityFinding.scan_id.in_(list(scan_ids))
+    )
+    pairs = session.execute(
+        update(SecurityFinding)
+        .where(SecurityFinding.id.in_(linked), SecurityFinding.status.is_(None))
+        .values(
+            status=func.coalesce(
+                SecurityFinding.verdict_status,
+                literal(INITIAL_STATUS, SecurityFinding.status.type),
+            ),
+            sla_started_at=func.coalesce(
+                SecurityFinding.first_detected_at, SecurityFinding.first_seen_at
+            ),
+        )
+        .returning(SecurityFinding.project_id, SecurityFinding.check_type)
+        .execution_options(synchronize_session=False)
+    ).all()
+    today = datetime.now(tz=UTC).date()
+    changed = 0
+    for project_id, check_type in sorted({(row[0], row[1]) for row in pairs}, key=str):
+        changed += len(refresh_pair(session, project_id, check_type, today=today))
+    return changed
 
 
 def set_seeded_statuses(session: Session, statuses: Mapping[uuid.UUID, str]) -> None:

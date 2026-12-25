@@ -188,6 +188,8 @@ export interface SeedOptions {
    * `withSbom`. The count comes back as `SeedSummary.g7_check_count`.
    */
   withG7?: boolean;
+  /** Give the seeded findings SLA deadlines (`--with-sla-deadlines`). */
+  withSlaDeadlines?: boolean;
   /**
    * Number of components to attach to the first project's scan. Implies
    * `withScan`. Default: 0 (no components seeded). Phase 3 PR #10
@@ -401,6 +403,9 @@ export function seedE2eUser(opts: SeedOptions): SeedSummary {
   }
   if (opts.withG7) {
     scriptArgs.push("--with-g7");
+  }
+  if (opts.withSlaDeadlines) {
+    scriptArgs.push("--with-sla-deadlines");
   }
   if ((opts.componentCount ?? 0) > 0) {
     scriptArgs.push("--component-count", String(opts.componentCount));
