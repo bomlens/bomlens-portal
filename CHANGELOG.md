@@ -57,6 +57,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The deadline refresh after a large upload no longer takes minutes. For a
+  project's first upload, 15,645 findings took over six minutes in it.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

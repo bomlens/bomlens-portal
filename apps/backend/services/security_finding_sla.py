@@ -449,13 +449,14 @@ def refresh_pair(
         # Not guarded: when the miss cannot be recorded, the refresh fails
         # and the deadline stays (unit 5-01b review).
         judge_before_move(session, moving, today=today)
+    # Joined on the id alone: ``desired`` already holds only this pair's rows.
+    # The rows of a first upload are refreshed in the transaction that inserted
+    # them, so no statistics cover them and the planner expects one row. With
+    # the pair repeated here it then read the whole pair once per row (15,645
+    # findings took six minutes); by id, the primary key is the only way in.
     statement = (
         update(F)
-        .where(
-            F.id == desired.c.finding_id,
-            F.project_id == project_id,
-            F.check_type == check_type,
-        )
+        .where(F.id == desired.c.finding_id)
         .values(
             due_on=desired.c.due_on,
             sla_paused_on=desired.c.paused_on,
