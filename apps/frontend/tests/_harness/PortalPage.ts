@@ -21,6 +21,7 @@ import { AdminDiskHarness } from "./AdminDiskHarness";
 import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
+import { AdminUsageHarness } from "./AdminUsageHarness";
 import { AdminUsersHarness } from "./AdminUsersHarness";
 
 // We deliberately re-declare the supported-language tuple here instead of
@@ -2360,6 +2361,13 @@ export class PortalPage {
   /** Navigate to ``/admin/disk`` and return the {@link AdminDiskHarness}. */
   async gotoAdminDisk(): Promise<AdminDiskHarness> {
     const harness = new AdminDiskHarness(this.page, this.baseUrl);
+    await harness.goto();
+    return harness;
+  }
+
+  /** Navigate to ``/admin/usage`` and return the {@link AdminUsageHarness}. */
+  async gotoAdminUsage(): Promise<AdminUsageHarness> {
+    const harness = new AdminUsageHarness(this.page, this.baseUrl);
     await harness.goto();
     return harness;
   }

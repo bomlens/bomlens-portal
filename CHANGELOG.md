@@ -9,6 +9,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Admin usage screen (`/admin/usage`, `GET /v1/admin/usage`, super admin
+  only): scans per month with failure rate and waiting and running time, stage
+  durations, and the projects with the largest scan artifacts. The audit event
+  of a deleted scan now keeps its status, kind and times so deleted scans are
+  still counted; scans deleted earlier are shown as unverifiable where their
+  outcome is unknown.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

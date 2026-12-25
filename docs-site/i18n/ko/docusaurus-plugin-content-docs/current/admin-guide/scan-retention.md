@@ -76,7 +76,7 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 2. **ref 없는 성공 스캔과 모든 실패/취소 스캔** 중 프로젝트당 최신 `SCAN_RETENTION_KEEP_LAST`개를 보존하고, 나머지 중 `SCAN_RETENTION_MAX_AGE_DAYS`보다 오래된 것을 회수합니다.
 3. **ref의 live 스냅샷**(sweep이 아니라 retire가 관리)과 `metadata.release` 라벨이 붙은 스캔은 절대 건드리지 않습니다.
 
-스캔 회수는 그 workspace 아티팩트(소스 클론, cdxgen SBOM, scancode 출력)와 DB 행(컴포넌트·라이선스·결과)을 삭제합니다. 감사 로그는 회수된 스캔마다 사유 — `superseded`(1단계) 또는 `aged`(2단계) — 와 함께 `scans` `delete` 이벤트를 기록합니다.
+스캔 회수는 그 workspace 아티팩트(소스 클론, cdxgen SBOM, scancode 출력)와 DB 행(컴포넌트·라이선스·결과)을 삭제합니다. 감사 로그는 회수된 스캔마다 사유 — `superseded`(1단계) 또는 `aged`(2단계) — 와 함께 `scans` `delete` 이벤트를 기록합니다. 이 이벤트에는 스캔의 `status`, `kind`, `created_at`, `started_at`, `completed_at`도 남으며, 사람이 삭제한 스캔의 이벤트도 같습니다. [스캔 사용량](./usage.md)은 이 값으로 삭제된 스캔을 셉니다.
 
 ## 스캔을 영구 보존하는 법 (release 라벨) {#keep-a-scan-forever-release-label}
 

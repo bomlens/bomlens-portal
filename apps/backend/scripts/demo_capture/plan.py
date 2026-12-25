@@ -649,6 +649,8 @@ CAPTURES: tuple[Capture, ...] = (
     # Administration.
     Capture("/v1/admin/health", ADMIN),
     Capture("/v1/admin/disk", ADMIN, blank=("path",)),
+    # The three periods the usage screen offers.
+    Capture("/v1/admin/usage", ADMIN, queries=("months=6", "months=3", "months=12")),
     Capture("/v1/admin/trivy/health", ADMIN, blank=("cache_dir",)),
     Capture("/v1/admin/kev/health", ADMIN),
     Capture("/v1/admin/eol/health", ADMIN),
