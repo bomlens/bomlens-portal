@@ -15,7 +15,7 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 :::
 
 :::note 액션 출처
-모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.30.1`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
+모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.30.2`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
 :::
 
 ## 시작 전 준비
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+        uses: bomlens/bomlens-portal/actions/scan@v0.30.2
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -185,7 +185,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -206,7 +206,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 정책을 시드하는 동안 PR을 차단하지 않으려는 경우에 유용합니다.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -219,7 +219,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ### 컨테이너 스캔
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -238,7 +238,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -246,7 +246,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -264,7 +264,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 `main`에서만 게이트를 적용하고 PR에서는 advisory:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -281,7 +281,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 |---|---|
 | `GATE_KEV_ENABLED=true` | CVE가 [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) 목록에 있는 미해결 결과입니다. 점수가 얼마든 지금 실제로 악용되고 있다는 뜻입니다. |
 | `GATE_EOL_ENABLED=true` | 지원이 끝난 컴포넌트입니다. 앞으로 고쳐지지 않을 결함은 아직 발견되지 않은 것들이라, CVE 개수가 위험을 실제보다 작게 보이게 합니다. |
-| `GATE_INCOMPLETE_SCAN_ENABLED=true` | 불완전한 것으로 확인된 스캔입니다. 빌드 준비나 CocoaPods 보완이 열화됐거나, 소스가 의존성 매니페스트를 선언했는데 아무것도 찾지 못한 경우입니다. 이런 스캔은 다른 개수도 같은 이유로 작아지므로 다른 축을 모두 통과합니다. 판정은 [SBOM 내보내기가 밝히는 것](../user-guide/sbom.md#completeness)과 같습니다. |
+| `GATE_INCOMPLETE_SCAN_ENABLED=true` | 불완전한 것으로 확인된 스캔입니다. 빌드 준비나 CocoaPods 보완이 열화됐거나, 배포판 패키지를 [대조에서 뺐거나](./sbom-upload.md#several-distributions), 소스가 의존성 매니페스트를 선언했는데 아무것도 찾지 못한 경우입니다. 이런 스캔은 다른 개수도 같은 이유로 작아지므로 다른 축을 모두 통과합니다. 판정은 [SBOM 내보내기가 밝히는 것](../user-guide/sbom.md#completeness)과 같습니다. 다만 대조에서 뺀 패키지는 게이트만 봅니다. 내보낸 문서의 컴포넌트 목록과 의존성 그래프에는 빠진 것이 없기 때문입니다. |
 
 셋 다 기본은 꺼져 있습니다. 켜면 실패하는 빌드가 달라지므로 운영자가 정할 일입니다.
 
@@ -418,7 +418,7 @@ EPSS는 모든 CVE에 점수를 매기지 않아 동기화가 정상이어도 �
 재현성이 필요하면 커밋 자체에 고정하세요.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1334bec191be9a5a09f31d1be6bb814ad3afbae7  # v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.30.2
 ```
 
 ## ref가 하는 일 {#how-the-ref-becomes-a-retention-key}

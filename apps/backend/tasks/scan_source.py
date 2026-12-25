@@ -66,6 +66,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -204,7 +205,7 @@ from tasks._scan_pipeline import (
     run_save_step,
     set_stage,
 )
-from tasks._trivy_input import prepare_trivy_sbom
+from tasks._trivy_input import prepare_trivy_sbom, save_left_out
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_source")
@@ -834,6 +835,7 @@ def _run_pipeline(
         workspace=workspace,
         scan_uuid=scan_uuid,
         line_callback=_make_line_callback(scan_uuid, stage="trivy"),
+        on_left_out=partial(save_left_out, scan_uuid),
     )
     trivy_result = run_trivy_sbom(
         sbom_path=trivy_input,
@@ -1448,10 +1450,12 @@ def run_git_fetch_commands(
             credential=credential,
             source_dir=source_dir,
         )
+        forget_remote_credential(target, clone_url=clone_url, credential=credential)
         confirm_checkout(
             scan_uuid=scan_uuid, target=target, pinned_sha=None, sha_source="ref_fallback"
         )
         return source_dir
+    forget_remote_credential(target, clone_url=clone_url, credential=credential)
     confirm_checkout(
         scan_uuid=scan_uuid,
         target=target,
@@ -1459,6 +1463,50 @@ def run_git_fetch_commands(
         sha_source="default_branch" if ref is None else "ref_head",
     )
     return source_dir
+
+
+def _without_userinfo(url: str) -> str:
+    """*url* without ``user:password@``. Other schemes (``git@host``) stay as they are."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def forget_remote_credential(target: Path, *, clone_url: str, credential: str | None) -> None:
+    """Take the clone URL's credential out of the checkout, before anything reads it.
+
+    git writes the remote's URL to ``.git/config``, and the scan's tools and the
+    project's own build run on this tree. Nothing fetches from it again. A
+    checkout whose credential cannot be removed fails the scan.
+    """
+    clean = _without_userinfo(clone_url)
+    if clean == clone_url:
+        return
+    completed = run_git(
+        ["git", "-C", str(target), "remote", "set-url", "origin", clean],
+        timeout=60,
+        credential=credential,
+    )
+    urls = run_git(
+        ["git", "-C", str(target), "config", "--local", "--get-all", "remote.origin.url"],
+        timeout=60,
+        credential=credential,
+    )
+    userinfo = urlsplit(clone_url).netloc.rpartition("@")[0]
+    try:
+        config = (target / ".git" / "config").read_text(errors="replace")
+    except OSError:
+        config = None
+    # The clean URL is taken out first: a user name can also be a word in it.
+    left = (
+        completed.returncode != 0
+        or urls.stdout.splitlines() != [clean]
+        or config is None
+        or f"{userinfo}@" in config.replace(clean, "")
+    )
+    if left:
+        raise _FetchAborted("the checkout could not be prepared: its remote was not reset")
 
 
 class GitResult(NamedTuple):
@@ -1794,10 +1842,13 @@ def fetch_pinned_commit(
         finally:
             # It holds the clone URL (with any credential) in its config.
             shutil.rmtree(probe, ignore_errors=True)
+        if probe.exists():
+            raise _FetchAborted("the ref's history could not be removed after the check")
     checkout = ["git", "-C", str(target), "checkout", "--quiet", "--detach", pinned_sha]
     completed = run_git(checkout, timeout=600, credential=credential)
     if completed.returncode != 0:
         raise _FetchAborted(f"git checkout exited {completed.returncode}: {completed.stderr}")
+    forget_remote_credential(target, clone_url=clone_url, credential=credential)
     # The ref's tip goes on the row: a scan of an older commit of the ref is
     # that commit's result but does not replace the ref's current one
     # (tasks._scan_pipeline.mark_succeeded).

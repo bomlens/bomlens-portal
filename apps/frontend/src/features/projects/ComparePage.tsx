@@ -711,7 +711,8 @@ function ComponentsSection({ diff }: { diff: ProjectDiff }) {
           empty={t("compare.components.changed_empty")}
           items={changed}
           renderItem={(c) => <ChangedRow change={c} />}
-          keyOf={(c) => c.purl}
+          // Two artifacts of one package can change to the same versions.
+          keyOf={(c, index) => `${c.purl}#${index}`}
         />
       </CardContent>
     </Card>
@@ -725,7 +726,7 @@ interface ComponentGroupProps<T> {
   empty: string;
   items: T[];
   renderItem: (item: T) => ReactNode;
-  keyOf: (item: T) => string;
+  keyOf: (item: T, index: number) => string;
 }
 
 const GROUP_HEADER_TONE: Record<"removed" | "added" | "changed", string> = {
@@ -757,9 +758,9 @@ function ComponentGroup<T>({
         </p>
       ) : (
         <ul className="mt-2 divide-y rounded-md border">
-          {items.map((item) => (
+          {items.map((item, index) => (
             <li
-              key={keyOf(item)}
+              key={keyOf(item, index)}
               className="flex items-center gap-2 px-3 py-2"
               style={{ minHeight: "var(--table-row)" }}
               data-testid={`${testid}-row`}

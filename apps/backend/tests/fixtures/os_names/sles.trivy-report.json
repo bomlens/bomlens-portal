@@ -1,0 +1,233 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.72.0"
+ },
+ "ReportID": "01a2ac72-6152-7c84-8570-7a1e7106112c",
+ "CreatedAt": "2026-12-25T09:05:06.898820859Z",
+ "ArtifactName": "/in/new-sles.json",
+ "ArtifactType": "cyclonedx",
+ "Metadata": {
+  "OS": {
+   "Family": "sles",
+   "Name": "15.5",
+   "EOSL": true
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/new-sles.json (sles 15.5)",
+   "Class": "os-pkgs",
+   "Type": "sles",
+   "Packages": [
+    {
+     "ID": "bash@4.4-150400.27.3.2",
+     "Name": "bash",
+     "Identifier": {
+      "PURL": "pkg:rpm/suse/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&upstream=bash-4.4-150400.27.3.2.src.rpm",
+      "UID": "7202663c430c2549",
+      "BOMRef": "pkg:rpm/sles/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&package-id=13e354827d45c8d0&upstream=bash-4.4-150400.27.3.2.src.rpm"
+     },
+     "Version": "4.4",
+     "Release": "150400.27.3.2",
+     "Arch": "x86_64",
+     "SrcName": "bash",
+     "SrcVersion": "4.4",
+     "SrcRelease": "150400.27.3.2",
+     "Licenses": [
+      "GPL-3.0-or-later"
+     ],
+     "DependsOn": [
+      "glibc@2.31-150300.89.2"
+     ]
+    },
+    {
+     "ID": "glibc@2.31-150300.89.2",
+     "Name": "glibc",
+     "Identifier": {
+      "PURL": "pkg:rpm/suse/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+      "UID": "5e0f9a3494ba390a",
+      "BOMRef": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm"
+     },
+     "Version": "2.31",
+     "Release": "150300.89.2",
+     "Arch": "x86_64",
+     "SrcName": "glibc",
+     "SrcVersion": "2.31",
+     "SrcRelease": "150300.89.2",
+     "Licenses": [
+      "LGPL-2.1-or-later AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND GPL-2.0-or-later"
+     ]
+    },
+    {
+     "ID": "libopenssl1_1@1.1.1l-150500.17.37.1",
+     "Name": "libopenssl1_1",
+     "Identifier": {
+      "PURL": "pkg:rpm/suse/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+      "UID": "7413148a3370a257",
+      "BOMRef": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&package-id=7f56ebb6c4b5486a&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm"
+     },
+     "Version": "1.1.1l",
+     "Release": "150500.17.37.1",
+     "Arch": "x86_64",
+     "SrcName": "libopenssl1_1",
+     "SrcVersion": "1.1.1l",
+     "SrcRelease": "150500.17.37.1",
+     "Licenses": [
+      "OpenSSL"
+     ],
+     "DependsOn": [
+      "glibc@2.31-150300.89.2"
+     ]
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "SUSE-SU-2025:01784-1",
+     "PkgID": "glibc@2.31-150300.89.2",
+     "PkgName": "glibc",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+      "UID": "5e0f9a3494ba390a",
+      "BOMRef": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm"
+     },
+     "InstalledVersion": "2.31-150300.89.2",
+     "FixedVersion": "2.31-150300.95.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:6f743d0f5617fcb9f284d57d01cf7d2784fc45d24edec9200a276f439a5aeaad",
+     "Title": "Security update for glibc",
+     "Description": "This update for glibc fixes the following issues:\n\nSecurity issues fixed:\n\n- CVE-2025-4802: possible execution of attacker controlled code when statically linked setuid binaries using dlopen\n  search for libraries to load in LD_LIBRARY_PATH (bsc#1243317).\n\nOther issues fixed:\n\n- Multi-threaded application hang due to deadlock when `pthread_cond_signal` fails to wake up `pthread_cond_wait`\n  as a consequence of a bug related to stealing of signals (bsc#1234128).\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1234128",
+      "https://bugzilla.suse.com/1243317",
+      "https://lists.suse.com/pipermail/sle-updates/2025-May/039476.html",
+      "https://www.suse.com/security/cve/CVE-2025-4802/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2025/suse-su-202501784-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2026:0896-1",
+     "PkgID": "glibc@2.31-150300.89.2",
+     "PkgName": "glibc",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+      "UID": "5e0f9a3494ba390a",
+      "BOMRef": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm"
+     },
+     "InstalledVersion": "2.31-150300.89.2",
+     "FixedVersion": "2.31-150300.98.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:fd9f1898404271656269fc729cf22bf96baaeb00974fedd5e532c912f62443c1",
+     "Title": "Security update for glibc",
+     "Description": "This update for glibc fixes the following issues:\n\n- CVE-2026-0861: memalign: reinstate alignment overflow check (bsc#1256766)\n- CVE-2026-0915: resolv: Fix NSS DNS backend for getnetbyaddr (bsc#1256822)\n- CVE-2025-15281: posix: Reset wordexp_t fields with WRDE_REUSE (bsc#1257005)\n- CVE-2025-8058: posix: Fix double-free after allocation failure in regcomp (bsc#1246965)\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1246965",
+      "https://bugzilla.suse.com/1256766",
+      "https://bugzilla.suse.com/1256822",
+      "https://bugzilla.suse.com/1257005",
+      "https://lists.suse.com/pipermail/sle-security-updates/2026-March/024696.html",
+      "https://www.suse.com/security/cve/CVE-2025-15281/",
+      "https://www.suse.com/security/cve/CVE-2025-8058/",
+      "https://www.suse.com/security/cve/CVE-2026-0861/",
+      "https://www.suse.com/security/cve/CVE-2026-0915/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2026/suse-su-20260896-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2025:03438-1",
+     "PkgID": "libopenssl1_1@1.1.1l-150500.17.37.1",
+     "PkgName": "libopenssl1_1",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+      "UID": "7413148a3370a257",
+      "BOMRef": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&package-id=7f56ebb6c4b5486a&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm"
+     },
+     "InstalledVersion": "1.1.1l-150500.17.37.1",
+     "FixedVersion": "1.1.1l-150500.17.43.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:3e8714ac66eda72046b7f1935f08f72ac83b9007d0838c9100a601dc819be8f1",
+     "Title": "Security update for openssl-1_1",
+     "Description": "This update for openssl-1_1 fixes the following issues:\n\n- CVE-2025-9230: incorrect check of key size can lead to out-of-bounds read and write in RFC 3211 KEK unwrap\n  (bsc#1250232).\n  ",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1250232",
+      "https://lists.suse.com/pipermail/sle-updates/2025-September/041981.html",
+      "https://www.suse.com/security/cve/CVE-2025-9230/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2025/suse-su-202503438-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2026:1290-1",
+     "PkgID": "libopenssl1_1@1.1.1l-150500.17.37.1",
+     "PkgName": "libopenssl1_1",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+      "UID": "7413148a3370a257",
+      "BOMRef": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&package-id=7f56ebb6c4b5486a&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm"
+     },
+     "InstalledVersion": "1.1.1l-150500.17.37.1",
+     "FixedVersion": "1.1.1l-150500.17.51.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:733363a115bae9c02b8f11a136694e9abfb90fc8d0e5689a500a1328f6791f9c",
+     "Title": "Security update for openssl-1_1",
+     "Description": "This update for openssl-1_1 fixes the following issues:\n\n- CVE-2026-28387: Potential use-after-free in DANE client code (bsc#1260441).\n- CVE-2026-28388: NULL Pointer Dereference When Processing a Delta CRL (bsc#1260442).\n- CVE-2026-28389: Possible NULL dereference when processing CMS KeyAgreeRecipientInfo (bsc#1260443).\n- CVE-2026-31789: Heap buffer overflow in hexadecimal conversion (bsc#1260444).\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1260441",
+      "https://bugzilla.suse.com/1260442",
+      "https://bugzilla.suse.com/1260443",
+      "https://bugzilla.suse.com/1260444",
+      "https://lists.suse.com/pipermail/sle-security-updates/2026-April/025312.html",
+      "https://www.suse.com/security/cve/CVE-2026-28387/",
+      "https://www.suse.com/security/cve/CVE-2026-28388/",
+      "https://www.suse.com/security/cve/CVE-2026-28389/",
+      "https://www.suse.com/security/cve/CVE-2026-31789/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2026/suse-su-20261290-1/"
+     ]
+    }
+   ]
+  }
+ ]
+}

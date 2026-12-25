@@ -444,3 +444,53 @@ def test_the_source_scan_gives_trivy_the_copy_with_readable_types(
 
     assert result.successful(), f"task failed: {result.traceback}"
     assert seen == ["library"]
+
+
+def test_a_finding_on_a_nested_component_is_attached_to_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_session: Session,
+) -> None:
+    """Real cyclonedx-npm output and Trivy's real report on the flattened copy."""
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "mock")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    fixtures = Path(__file__).resolve().parents[2] / "fixtures" / "sbom_ingest"
+    source = (fixtures / "nested-cyclonedx-npm.cdx.json").read_text()
+    report = json.loads(
+        (fixtures.parent / "trivy" / "nested-cyclonedx-npm-sbom.json").read_text()
+    )
+
+    def _cdxgen(*, source_dir: Path, output_dir: Path, **_kwargs: object) -> CdxgenResult:
+        result = _make_cdxgen_fixture(output_dir.parent)
+        result.sbom_path.write_text(source, encoding="utf-8")
+        return CdxgenResult(sbom_path=result.sbom_path, sbom=json.loads(source))
+
+    handed: list[int] = []
+
+    def _trivy(sbom_path: Path, output_dir: Path, **_kwargs: object) -> TrivyResult:
+        handed.append(len(json.loads(sbom_path.read_text())["components"]))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.scan_source.cdxgen_adapter.run_cdxgen", _cdxgen)
+    monkeypatch.setattr("tasks.scan_source.run_trivy_sbom", _trivy)
+    scan_id, _ = _seed_queued_scan(sync_session)
+
+    from tasks.scan_source import scan_source_task
+
+    result = scan_source_task.apply(args=[str(scan_id)])
+
+    assert result.successful(), f"task failed: {result.traceback}"
+    assert handed == [3]
+    sync_session.expire_all()
+    found = sync_session.execute(
+        select(ComponentVersion.purl_with_version)
+        .join(
+            VulnerabilityFinding,
+            VulnerabilityFinding.component_version_id == ComponentVersion.id,
+        )
+        .where(VulnerabilityFinding.scan_id == scan_id)
+    ).scalars()
+    assert set(found) == {"pkg:npm/minimist@0.0.8", "pkg:npm/minimist@1.2.5"}

@@ -136,8 +136,13 @@ def redact_url_userinfo(url: str) -> str:
     if not parts.username and not parts.password:
         return url
     netloc = parts.hostname or ""
-    if parts.port:
-        netloc = f"{netloc}:{parts.port}"
+    try:
+        # Parsed on access, and raises for a port that is not a number.
+        port = parts.port
+    except ValueError:
+        return "***invalid_url***"
+    if port:
+        netloc = f"{netloc}:{port}"
     netloc = f"***@{netloc}" if netloc else "***@"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 

@@ -55,6 +55,19 @@ check(
   isWatched("tools/em-dash/lint.mjs"),
   false,
 );
+check(
+  "skips the vendored verification specs",
+  isWatched("tests/verify-specs/specs/a.json"),
+  false,
+);
+for (const ours of [
+  "tests/verify-specs/excluded.json",
+  "tests/verify-specs/PROVENANCE.md",
+  "tests/verify-specs/run-modules.mjs",
+  "tests/contracts/a.json",
+]) {
+  check(`still watches ${ours}`, isWatched(ours), true);
+}
 
 // --- the placeholder exemption ----------------------------------------------
 

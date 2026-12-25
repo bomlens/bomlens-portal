@@ -77,7 +77,7 @@ PostgreSQL is the single source of truth. Significant tables:
 | `obligations`, `obligation_kinds` | License obligations per component. |
 | `approvals` | Conditional-license approval workflow. |
 | `audit_log` | Append-only write history. CHECK-constrained immutable. |
-| `webhook_deliveries` | `(source, delivery_id)` for idempotency. |
+| `webhook_deliveries` | `(provider, project, delivery_id)` for idempotency. |
 | `notifications` | Outbound notification log + dedup keys. |
 | `backups` | Backup manifest history (read-only by application). |
 

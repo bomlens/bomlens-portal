@@ -163,7 +163,8 @@ export interface ProjectOverviewResponse {
       | "approvals"
       | "scanoss"
       | "preserve"
-      | "reachability";
+      | "reachability"
+      | "matching";
     reason:
       | "failed"
       | "timeout"
@@ -172,7 +173,8 @@ export interface ProjectOverviewResponse {
       | "fallback"
       | "unavailable"
       | "budget_exhausted"
-      | "no_components";
+      | "no_components"
+      | "unmatched_distribution";
     /**
      * The scan engine's own sentence on why the step degraded (for example
      * `manifests found: build.gradle`). Plain text from the scanned tree:
@@ -180,6 +182,11 @@ export interface ProjectOverviewResponse {
      * omits it.
      */
     engine_detail?: string | null;
+    /**
+     * For the `matching` step: distribution packages left out of
+     * vulnerability matching, by kind (`rpm`, `deb`, `apk`).
+     */
+    left_out?: Record<string, number> | null;
   }[];
   /**
    * The requesting user's effective role within this project's owning team.

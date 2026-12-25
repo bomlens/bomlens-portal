@@ -18,8 +18,9 @@ on its own:
   * a finding is attached to a persisted ``ComponentVersion`` by PURL, so one
     reported for a component that was never persisted has nowhere to go.
 
-Persisting nested entries does not get them matched: Trivy 0.72.0 does not
-match a component nested inside another one.
+Persisting nested entries does not by itself get them matched: Trivy 0.72.0
+does not match a component nested inside another one, so its copy of the
+document lists them at the top level (services/trivy_component_tree).
 
 Walking is depth-bounded and identity-guarded: the input is an
 attacker-controllable document, and an unbounded walk over a self-referential

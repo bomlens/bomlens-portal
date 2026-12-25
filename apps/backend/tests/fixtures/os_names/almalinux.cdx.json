@@ -1,0 +1,324 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:f22c7028-a8a9-497b-93a0-2f493bd4b36e",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-25T18:04:11+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.57.2"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "949d79cccfdba675",
+   "type": "container",
+   "name": "docker.io/library/almalinux",
+   "version": "sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:rpm/almalinux/bash@5.1.8-9.el9?arch=x86_64&distro=almalinux-9.9&package-id=b2b7b67ba771b248&upstream=bash-5.1.8-9.el9.src.rpm",
+   "type": "library",
+   "publisher": "AlmaLinux",
+   "name": "bash",
+   "version": "5.1.8-9.el9",
+   "licenses": [
+    {
+     "license": {
+      "name": "GPLv3+"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:almalinux:bash:5.1.8-9.el9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/almalinux/bash@5.1.8-9.el9?arch=x86_64&distro=almalinux-9.9&upstream=bash-5.1.8-9.el9.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:1abc8020bacbcc35335b2e74e5189553eb64ae81336bce283a140d0e96af7524"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "9.el9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "7738730"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bash-5.1.8-9.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/almalinux/krb5-libs@1.21.1-10.el9_8.1?arch=x86_64&distro=almalinux-9.9&package-id=fe7d582a98a42b20&upstream=krb5-1.21.1-10.el9_8.1.src.rpm",
+   "type": "library",
+   "publisher": "AlmaLinux",
+   "name": "krb5-libs",
+   "version": "1.21.1-10.el9_8.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:almalinux:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/almalinux/krb5-libs@1.21.1-10.el9_8.1?arch=x86_64&distro=almalinux-9.9&upstream=krb5-1.21.1-10.el9_8.1.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/almalinux/krb5@1.21.1-10.el9_8.1?arch=src&distro=almalinux-9.9",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:almalinux:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5-libs:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5-libs:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5_libs:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5_libs:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:krb5:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:1abc8020bacbcc35335b2e74e5189553eb64ae81336bce283a140d0e96af7524"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "10.el9_8.1"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "2503250"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "krb5-1.21.1-10.el9_8.1.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/almalinux/openssl-libs@3.5.9-1.el9_9?arch=x86_64&distro=almalinux-9.9&epoch=1&package-id=3edb3dde90a81a03&upstream=openssl-3.5.9-1.el9_9.src.rpm",
+   "type": "library",
+   "publisher": "AlmaLinux",
+   "name": "openssl-libs",
+   "version": "1:3.5.9-1.el9_9",
+   "licenses": [
+    {
+     "license": {
+      "id": "Apache-2.0"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:openssl-libs:openssl-libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/almalinux/openssl-libs@3.5.9-1.el9_9?arch=x86_64&distro=almalinux-9.9&epoch=1&upstream=openssl-3.5.9-1.el9_9.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/almalinux/openssl@3.5.9-1.el9_9?arch=src&distro=almalinux-9.9&epoch=1",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl-libs:openssl_libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl_libs:openssl-libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl_libs:openssl_libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:almalinux:openssl-libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:almalinux:openssl_libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl:openssl-libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl:openssl_libs:1\\:3.5.9-1.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:1abc8020bacbcc35335b2e74e5189553eb64ae81336bce283a140d0e96af7524"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:epoch",
+     "value": "1"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "1.el9_9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "7499411"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "openssl-3.5.9-1.el9_9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "os:almalinux@9.9",
+   "type": "operating-system",
+   "name": "almalinux",
+   "version": "9.9",
+   "description": "AlmaLinux 9.9 (Chartreuse Bobcat)",
+   "cpe": "cpe:2.3:o:almalinux:almalinux:9:*:baseos:*:*:*:*:*",
+   "swid": {
+    "tagId": "almalinux",
+    "name": "almalinux",
+    "version": "9.9"
+   },
+   "externalReferences": [
+    {
+     "url": "https://bugs.almalinux.org/",
+     "type": "issue-tracker"
+    },
+    {
+     "url": "https://almalinux.org/",
+     "type": "website"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "almalinux"
+    },
+    {
+     "name": "syft:distro:idLike:0",
+     "value": "rhel"
+    },
+    {
+     "name": "syft:distro:idLike:1",
+     "value": "centos"
+    },
+    {
+     "name": "syft:distro:idLike:2",
+     "value": "fedora"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "AlmaLinux 9.9 (Chartreuse Bobcat)"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "9.9"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:rpm/almalinux/bash@5.1.8-9.el9?arch=x86_64&distro=almalinux-9.9&package-id=b2b7b67ba771b248&upstream=bash-5.1.8-9.el9.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/almalinux/krb5-libs@1.21.1-10.el9_8.1?arch=x86_64&distro=almalinux-9.9&package-id=fe7d582a98a42b20&upstream=krb5-1.21.1-10.el9_8.1.src.rpm",
+   "dependsOn": [
+    "pkg:rpm/almalinux/bash@5.1.8-9.el9?arch=x86_64&distro=almalinux-9.9&package-id=b2b7b67ba771b248&upstream=bash-5.1.8-9.el9.src.rpm",
+    "pkg:rpm/almalinux/openssl-libs@3.5.9-1.el9_9?arch=x86_64&distro=almalinux-9.9&epoch=1&package-id=3edb3dde90a81a03&upstream=openssl-3.5.9-1.el9_9.src.rpm"
+   ]
+  },
+  {
+   "ref": "pkg:rpm/almalinux/openssl-libs@3.5.9-1.el9_9?arch=x86_64&distro=almalinux-9.9&epoch=1&package-id=3edb3dde90a81a03&upstream=openssl-3.5.9-1.el9_9.src.rpm",
+   "dependsOn": []
+  }
+ ]
+}

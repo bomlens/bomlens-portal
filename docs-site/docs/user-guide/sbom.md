@@ -72,6 +72,8 @@ They also state how complete the document is, with CycloneDX `compositions`: one
 | `incomplete` | SBOM generation fell back to a simpler method, build preparation or the CocoaPods fill-in degraded, the scan found nothing although manifests were present, or the `policy-filtered` profile removed components. | `stage_degraded:<stage>`, `empty_with_manifests`, `profile_filter` |
 | `unknown` | The scan predates the stage record (rescan to get a verdict), the source declared no manifest, the document was uploaded rather than generated, or components were listed with no graph (the graph statement only). | `not_recorded`, `no_manifests`, `ingested_document`, `no_graph` |
 
+These statements are about the component list and the graph. Packages that vulnerability matching [left out](../ci-integration/sbom-upload.md#several-distributions) do not change them, though the [build gate](../ci-integration/github-actions.md#gate-axes) counts such a scan as incomplete.
+
 The stages behind `incomplete` are the ones the Overview tab lists under [When a scan skips part of its work](./scans.md#scan-gaps).
 
 ## Byte-stable output
@@ -103,15 +105,18 @@ The API serves the SBOM in CycloneDX JSON:
 <!-- docs-uat: id=sbom-spdx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=spdx-json expect=status:200 tier=nightly -->
 …and in SPDX JSON (same endpoint, different `format`):
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
@@ -150,9 +155,12 @@ the built-in classification catalog, so a forbidden GPL is still flagged.
 
 Select the profile on the SBOM tab, or pass `profile` on the API:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=sbom-profile-annotated-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated expect=status:200 tier=nightly -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
@@ -228,14 +236,17 @@ The output is byte-stable across exports for a given scan and format — diffabl
 - **UI:** Project → **Compliance** tab → the **NOTICE file** group at the right end of the toolbar → pick a format (**Text** or **HTML**) → **Download**. The **NOTICE** card on the **Reports** tab downloads the same file. The browser saves `NOTICE-<project>.<ext>`. The markdown variant is available from the API.
 - **API:**
 
+  API keys are not accepted here. Send the access token that `POST /auth/login`
+  returns (valid for 30 minutes).
+
   ```bash
   # Plain text (default)
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```

@@ -391,6 +391,25 @@ describe("OverviewTab", () => {
     ).toBeNull();
   });
 
+  it("counts, by kind, the packages vulnerability matching left out", async () => {
+    mockedGet.mockResolvedValueOnce(
+      overview({
+        degraded_stages: [
+          {
+            stage: "matching",
+            reason: "unmatched_distribution",
+            left_out: { rpm: 3, apk: 5 },
+          },
+        ],
+      }),
+    );
+    renderTab();
+    const alert = await screen.findByTestId("overview-degraded-stages");
+    const [item] = Array.from(alert.querySelectorAll("li"));
+    expect(item.textContent).toContain("no operating system they can be matched under");
+    expect(item.textContent).toContain("Not matched: rpm 3, apk 5");
+  });
+
   it("draws neither scan-gap notice when nothing was skipped", async () => {
     // The empty-scan notice is the marker that the data has rendered: absence is
     // only asserted after something that comes from the same response appears.

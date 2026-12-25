@@ -184,3 +184,18 @@ def test_an_export_with_no_scan_carries_neither_graph_nor_composition() -> None:
         now=datetime(2026, 9, 21, tzinfo=UTC),
     )
     assert "dependencies" not in doc and "compositions" not in doc
+
+
+def test_packages_left_unmatched_change_the_gate_reading_and_not_the_export() -> None:
+    metadata: dict[str, Any] = {"stage_timings": {}, "component_outcome": "components_found"}
+    metadata = so.set_matching_gap(metadata, {"deb": 2})
+    counts = {"scan_kind": "source", "metadata": metadata, "component_count": 1, "edge_count": 0}
+
+    exported = sc.assess(**counts)
+    filtered = sc.assess(**counts, excluded_count=3)
+
+    assert exported.assemblies == "complete"
+    gate = sc.with_matching_gap(exported, metadata)
+    assert (gate.assemblies, gate.basis) == ("incomplete", "stage_degraded:matching")
+    # A reason the export already gives is not replaced by this one.
+    assert sc.with_matching_gap(filtered, metadata).basis == "profile_filter"

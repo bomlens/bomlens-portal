@@ -310,7 +310,7 @@ This is separate from under-reporting. A project with a `package.json` and no co
 
 Two stages are best-effort: looking up licenses for components the SBOM did not describe, and detecting licenses in the project's own source files with `scancode`. When either does not finish, the scan still succeeds, and the project's Overview tab shows a warning saying what was skipped. Nothing is shown when both ran, or when an administrator turned `scancode` off on purpose.
 
-Other optional steps are reported the same way, in one warning titled **Some scan steps did not complete** that lists each step with its cause (failed, timed out, tool not installed, or input too large): build preparation, the CocoaPods fill-in, the runtime scope filter, SBOM document metadata, signing, attestation, saving detected licenses, the approval queue, vendored code identification, source preservation, and reachability analysis. With the preview BomLens scan engine (`SCAN_ENGINE`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#scan-engine)) three more can appear, SBOM generation, license and identifier normalization, and identifier and license enrichment, with four more causes: a simpler method was used (for example, a manifest-only reader that lists direct dependencies only), the data the step reads was unavailable, the step reached its work limit, or the source declares dependencies (a manifest or lock file lists some) but SBOM generation produced no component. That last case is reported by the default engine too, as SBOM generation with the cause "dependencies declared but none found". When the engine recorded its own explanation, such as `manifests found: build.gradle`, it is shown as plain text under the step. A step that ran normally leaves nothing, so the list is never drawn on a clean scan. The scan record also keeps when each step that actually ran started and ended (`stage_timings` in the scan metadata); a step announced without doing any work, as when an unchanged dependency set reuses the previous SBOM, has no entry.
+Other optional steps are reported the same way, in one warning titled **Some scan steps did not complete** that lists each step with its cause (failed, timed out, tool not installed, or input too large): build preparation, the CocoaPods fill-in, the runtime scope filter, SBOM document metadata, signing, attestation, saving detected licenses, the approval queue, vendored code identification, source preservation, and reachability analysis. With the preview BomLens scan engine (`SCAN_ENGINE`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#scan-engine)) three more can appear, SBOM generation, license and identifier normalization, and identifier and license enrichment, with four more causes: a simpler method was used (for example, a manifest-only reader that lists direct dependencies only), the data the step reads was unavailable, the step reached its work limit, or the source declares dependencies (a manifest or lock file lists some) but SBOM generation produced no component. That last case is reported by the default engine too, as SBOM generation with the cause "dependencies declared but none found". When the engine recorded its own explanation, such as `manifests found: build.gradle`, it is shown as plain text under the step. The list also includes vulnerability matching when distribution packages were [left out of it](../ci-integration/sbom-upload.md#several-distributions), with the count of each kind. A step that ran normally leaves nothing, so the list is never drawn on a clean scan. The scan record also keeps when each step that actually ran started and ended (`stage_timings` in the scan metadata); a step announced without doing any work, as when an unchanged dependency set reuses the previous SBOM, has no entry.
 
 | Warning | What it means | What to do |
 |---|---|---|
@@ -379,9 +379,12 @@ A scan that already reached a terminal state (`succeeded`, `failed`, or `cancell
 
 ### From the API
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=scans-api-cancel kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   "https://trustedoss.example.com/v1/scans/${SCAN_ID}/cancel" \
   | jq .

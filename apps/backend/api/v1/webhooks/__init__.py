@@ -19,7 +19,7 @@ comparison and never surfaced):
             compared.
 
 Idempotency is enforced via the unique index on ``webhook_deliveries
-(provider, delivery_id)``.
+(provider, project_id, delivery_id)``.
 """
 
 from __future__ import annotations

@@ -32,7 +32,10 @@ Trailing slashes are normalized — both `/projects` and `/projects/` work.
 
 ## Authentication
 
-Two auth schemes are accepted on every protected endpoint. **Both use the `Bearer` scheme** — there is no separate `ApiKey` scheme.
+Both kinds of credential use the `Bearer` scheme; there is no separate `ApiKey`
+scheme. Every protected endpoint takes a user's access token. An API key is
+accepted only on the [endpoints listed below](#api-key-endpoints) and gets `401`
+everywhere else.
 
 ### Bearer JWT (interactive sessions)
 
@@ -40,7 +43,7 @@ Two auth schemes are accepted on every protected endpoint. **Both use the `Beare
 Authorization: Bearer <access_token>
 ```
 
-Issued by `POST /v1/auth/login`. 30-minute lifetime by default. Refresh via the rotation cookie returned at login.
+Issued by `POST /auth/login`. 30-minute lifetime by default. Refresh via the rotation cookie returned at login.
 
 ### API key (machine clients)
 
@@ -50,19 +53,43 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 The portal recognizes the `tos_` prefix and routes the bearer to the API-key validator. See [API keys](../admin-guide/api-keys.md).
 
+### Endpoints that accept an API key {#api-key-endpoints}
+
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/v1/projects/{project_id}/scans` | Trigger a scan |
+| `GET` | `/v1/scans/{scan_id}` | Scan status |
+| `GET` | `/v1/scans/{scan_id}/provenance` | How a scan was produced |
+| `POST` | `/v1/scans/{scan_id}/post-pr-comment` | Post the pull request comment |
+| `POST` | `/v1/projects/{project_id}/sbom-ingest` | Upload an SBOM |
+| `GET` | `/v1/projects/{project_id}/scans/{scan_id}/conformance` | Conformance of an uploaded SBOM |
+| `POST` | `/v1/projects/{project_id}/security-checks/sarif` | Upload SARIF |
+| `GET` | `/v1/security-check-runs/{run_id}` | Result of an upload |
+| `GET` | `/v1/projects/{project_id}/gate-result` | Gate result |
+| `GET` | `/v1/projects/{project_id}/gate-result/sarif` | Gate result as SARIF |
+| `POST` | `/v1/projects/{project_id}/gate-verdicts` | Store a verdict and post a commit status |
+| `POST` | `/v1/projects/{project_id}/deployments` | Record a deployment |
+
+A read-only key is refused every request that changes something (`403`), so only
+the `GET` rows work with it. A project key reaches its own project only. With a
+key, `GET /v1/security-check-runs/{run_id}` shows only the runs that key
+uploaded; any other run is `404`. Some of
+these endpoints also need a feature setting to be on. Everything else, including
+the SBOM, VEX, NOTICE and report downloads, takes an access token.
+
 ### Anonymous endpoints
 
 The following do **not** require a JWT:
 
 - `GET /health` (backend liveness)
 - `GET /healthz` (frontend container liveness; not a v1 surface)
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/refresh`
-- `POST /v1/auth/forgot-password`
-- `POST /v1/auth/reset-password`
-- `GET  /v1/auth/oauth/{provider}/authorize`
-- `GET  /v1/auth/oauth/{provider}/callback`
+- `POST /auth/register`
+- `POST /auth/login`
+- `POST /auth/refresh`
+- `POST /auth/forgot-password`
+- `POST /auth/reset-password`
+- `GET  /auth/oauth/{provider}/authorize`
+- `GET  /auth/oauth/{provider}/callback`
 - `POST /v1/webhooks/github` (HMAC-authenticated)
 - `POST /v1/webhooks/gitlab` (token-authenticated)
 
@@ -250,7 +277,7 @@ GET    /v1/projects/{id}
 PATCH  /v1/projects/{id}
 DELETE /v1/projects/{id}
 GET    /v1/projects/{id}/sbom?format=…
-GET    /v1/projects/{id}/vex?format=…       openvex | cyclonedx; VEX from finding triage
+GET    /v1/projects/{id}/vex?format=…       openvex | cyclonedx; VEX from finding triage (?release=, ?scan_id=)
 POST   /v1/projects/{id}/vex/import         consume a VEX doc (team_admin); multipart upload
 GET    /v1/projects/{id}/notice
 GET    /v1/projects/{id}/components
@@ -458,7 +485,7 @@ Regular users do not cancel scans directly. Operators cancel via `POST /v1/admin
 
 ## Observability
 
-Set `X-Request-ID` on outbound calls; the portal echoes it in the response and logs it on every line for that request. Without the header, the portal generates a UUIDv7 and returns it.
+Set `X-Request-ID` on outbound calls; the portal echoes it in the response and logs it on every line for that request. Use 1 to 64 printable ASCII characters; any other value is replaced with a new one. Without the header, the portal generates a UUID and returns it.
 
 ## Versioning
 

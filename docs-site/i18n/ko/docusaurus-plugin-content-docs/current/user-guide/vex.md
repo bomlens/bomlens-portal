@@ -35,9 +35,16 @@ Exploitability eXchange) 문서는 다운스트림 소비자에게 *어떤 CVE�
 | **OpenVEX 0.2.0** | `openvex` | `application/json` | 최소한의 벤더 중립 OpenVEX 스키마. 기본값. |
 | **CycloneDX 1.5 VEX** | `cyclonedx` | `application/json` | `vulnerabilities[]` + 분석만 담은 CycloneDX BOM — CycloneDX SBOM과 짝을 이룹니다. |
 
-문서는 **가장 최근에 성공한(latest succeeded)** 스캔의 결과로부터 만들어집니다.
+문서는 기본으로 **가장 최근에 성공한(latest succeeded)** 스캔의 결과로부터 만들어집니다.
 성공한 스캔이 없거나(또는 결과가 없는) 프로젝트라도 다운스트림 도구가 파싱할 수
 있도록 유효한 빈 VEX 문서(HTTP 200)를 내보냅니다.
+
+릴리스 하나를 내보내려면
+`release=<라벨>`(또는 `scan_id=<id>`, 둘 다 주면 `scan_id`가 우선)을 붙입니다.
+SBOM 내보내기와 같은 방식이며, 없는 라벨은 `404`를 반환합니다. 화면의 **VEX**
+메뉴는 지금 보고 있는 릴리스를 내보냅니다. 문서 id(OpenVEX `@id`, CycloneDX
+`serialNumber`)는 스냅샷마다 다르고, 스냅샷을 지정한 파일 이름에는 스캔 id의
+앞 여덟 자가 붙습니다. 판정은 아래 설명대로 내보내는 스캔 기준으로 읽습니다.
 
 ### 상태 매핑
 
@@ -79,29 +86,31 @@ SBOM 내보내기와 마찬가지로 VEX 내보내기는 **바이트 안정(byte
 ### API에서 다운로드
 
 <!-- docs-uat: id=vulns-vex-export-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vex?format=openvex expect=status:200 tier=nightly -->
-VEX 문서를 API로 내보냅니다:
+VEX 문서를 API로 내보냅니다. 이 주소는 API 키를 받지 않으므로
+`POST /auth/login`이 돌려주는 액세스 토큰(유효 시간 30분)을 보냅니다:
 
 <!-- docs-uat: id=vulns-api-vex-export kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # OpenVEX (기본값)
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=openvex"
 
 # CycloneDX VEX
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
 ```
 
 `format`은 `openvex` 또는 `cyclonedx`를 받습니다. 파일명은
-`vex-<project-slug>.<ext>`.
+`vex-<project-slug>.<ext>`이고, `release`나 `scan_id`를 주면
+`vex-<project-slug>-<scan-id-prefix>.<ext>`입니다.
 
 | 상태 | 의미 |
 |---|---|
 | `200` | VEX 문서 다운로드. |
 | `401` | 미인증 — 유효한 토큰을 제공하세요. |
-| `404` | 프로젝트가 없거나, 호출자가 해당 팀의 멤버가 아님(existence-hide, SBOM 내보내기와 동일한 정책). |
+| `404` | 프로젝트가 없거나, 호출자가 해당 팀의 멤버가 아님(existence-hide, SBOM 내보내기와 동일한 정책). 없는 `release` 라벨이나 사용할 수 없는 `scan_id`도 같습니다. |
 | `422` | 알 수 없는 `format` — `openvex` 또는 `cyclonedx`를 사용하세요. |
 
 :::note 접근 권한
@@ -189,9 +198,11 @@ import는 프로젝트의 결과를 잡은 채로 쓰고, 30초가 넘게 걸리
 
 ### API에서 import
 
+가져오기도 API 키를 받지 않으므로 액세스 토큰을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-vex-import kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   -F "upload=@vex.openvex.json;type=application/json" \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex/import"

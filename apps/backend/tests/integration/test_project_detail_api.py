@@ -213,8 +213,8 @@ async def test_overview_lists_degraded_stages_but_not_scancode(client) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["degraded_stages"] == [
-        {"stage": "prep", "reason": "timeout", "engine_detail": None},
-        {"stage": "sign", "reason": "failed", "engine_detail": None},
+        {"stage": "prep", "reason": "timeout", "engine_detail": None, "left_out": None},
+        {"stage": "sign", "reason": "failed", "engine_detail": None, "left_out": None},
     ]
     assert body["scancode_skipped_reason"] == "timeout"
 
@@ -246,7 +246,12 @@ async def test_overview_carries_the_engine_detail_of_an_empty_generation(client)
     body = response.json()
     assert body["component_outcome"] == "empty_with_manifests"
     assert body["degraded_stages"] == [
-        {"stage": "generate", "reason": "no_components", "engine_detail": detail}
+        {
+            "stage": "generate",
+            "reason": "no_components",
+            "engine_detail": detail,
+            "left_out": None,
+        }
     ]
 
 

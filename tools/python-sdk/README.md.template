@@ -68,7 +68,7 @@ with bomlens_portal_client.ApiClient(configuration) as api_client:
         print(f"SBOM not ready yet (or another error): {exc}")
 ```
 
-An API key (`tos_<prefix>_<secret>`, see [API keys](https://bomlens.github.io/bomlens-portal/docs/admin-guide/api-keys)) works the same way as a JWT: set `configuration.access_token` to the raw key instead of calling `login_auth_login_post`.
+An API key (`tos_<prefix>_<secret>`, see [API keys](https://bomlens.github.io/bomlens-portal/docs/admin-guide/api-keys)) is sent the same way: set `configuration.access_token` to the raw key instead of calling `login_auth_login_post`. It works only for the [endpoints that accept a key](https://bomlens.github.io/bomlens-portal/docs/reference/api-overview#api-key-endpoints), such as the scan trigger above; creating a project and exporting an SBOM need an access token.
 
 ## Method names are the operation ids from the spec
 

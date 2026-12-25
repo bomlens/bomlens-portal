@@ -125,6 +125,13 @@ _SENSITIVE_COLUMNS = frozenset(
         # Unit 4-07 - code host connection token (``vcs_connections``).
         # Fernet ciphertext; masked for the same reason as the row above.
         "token_encrypted",
+        # The person's id at a sign-in provider; some providers use the email
+        # address. Not in ``_PII_COLUMNS``: the ids are few enough to guess, so
+        # the unlink row records a keyed hash (``oauth_identity_service``), and
+        # a plain SHA-256 beside it would undo that. A profile picture link can
+        # hold the same id, so its hash would too.
+        "provider_user_id",
+        "avatar_url",
     }
 )
 
@@ -163,8 +170,19 @@ _SENSITIVE_COLUMNS = frozenset(
 # security-reviewer sweep of every model for the same defect shape found a
 # second instance: ``projects.owner_contact`` (free-text "a name, a team
 # alias or an address", tested with an email value) - same fix, same reason.
+#
+# ``username`` (``registry_credentials``, ``ticket_credentials``) and
+# ``token_username`` (``vcs_connections``) name the account a stored secret
+# belongs to, which is often an email address.
 _PII_COLUMNS = frozenset(
-    {"email", "full_name", "email_recipients", "owner_contact"}
+    {
+        "email",
+        "full_name",
+        "email_recipients",
+        "owner_contact",
+        "username",
+        "token_username",
+    }
 )
 
 
@@ -196,6 +214,11 @@ _URL_REDACT_COLUMNS = frozenset({"git_url", "ticket_url", "ci_run_url"})
 # (``integrations.sarif``), and stricter than it: some forms the rule accepts,
 # such as a dot-less name after ``@``, may stay in the row but not in the diff.
 _SCAN_TARGET_COLUMNS = frozenset({"scan_target", "scan_target_raw"})
+
+# ``evidence_url`` (obligation_fulfilments) is a link a user types, with no
+# input check, so this is its only layer. It gets the same strict redactor: any
+# scheme or none, and no query or fragment, where a signed link keeps its token.
+_FREE_LINK_COLUMNS = frozenset({"evidence_url"})
 
 # ``vex_origin`` (a VEX import's provenance, unit 2b-08b) keeps the document's
 # author as written, which is often a name with an email address in it
@@ -316,7 +339,7 @@ def mask_sensitive_columns(payload: dict[str, Any]) -> dict[str, Any]:
     Four cases:
       - ``_SENSITIVE_COLUMNS`` (credentials, hashes) → replaced with ``"***"``.
         Plaintext that we genuinely never want to retain at audit time.
-      - ``_PII_COLUMNS`` (``email``, ``full_name``) → replaced with
+      - ``_PII_COLUMNS`` (``email``, ``username`` and so on) → replaced with
         ``{"sha256": "<hex>"}``. Investigators can still match identical
         values across audit rows but the plaintext is gone (CWE-359).
       - ``_URL_REDACT_COLUMNS`` (``git_url``, ``ticket_url``) → userinfo
@@ -337,7 +360,7 @@ def mask_sensitive_columns(payload: dict[str, Any]) -> dict[str, Any]:
             out[key] = _hash_pii(value)
         elif key in _URL_REDACT_COLUMNS and isinstance(value, str):
             out[key] = mask_git_url(value)
-        elif key in _SCAN_TARGET_COLUMNS and isinstance(value, str):
+        elif key in _SCAN_TARGET_COLUMNS | _FREE_LINK_COLUMNS and isinstance(value, str):
             out[key] = mask_scan_target(value)
         elif key in _VEX_ORIGIN_COLUMNS:
             out[key] = mask_vex_origin(value)

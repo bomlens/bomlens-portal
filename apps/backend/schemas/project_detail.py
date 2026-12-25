@@ -106,6 +106,7 @@ class DegradedStage(BaseModel):
         "scanoss",
         "preserve",
         "reachability",
+        "matching",
     ]
     reason: Literal[
         "failed",
@@ -116,6 +117,7 @@ class DegradedStage(BaseModel):
         "unavailable",
         "budget_exhausted",
         "no_components",
+        "unmatched_distribution",
     ]
     engine_detail: str | None = Field(
         default=None,
@@ -128,6 +130,14 @@ class DegradedStage(BaseModel):
             "as text, never as markup. `null` when the engine left none."
         ),
     )
+    left_out: dict[str, int] | None = Field(
+        default=None,
+        description=(
+            "For the `matching` stage: distribution packages left out of "
+            "vulnerability matching, by kind (`rpm`, `deb`, `apk`)."
+        ),
+    )
+
 
 
 class ScanSummary(BaseModel):

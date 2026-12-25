@@ -112,8 +112,7 @@ async def _make_gitlab_project(
 
     See the matching docstring in test_webhooks_github.py for why
     ``git_url`` defaults to a per-call unique URL (DB rows persist across
-    test sessions; ``_find_project_by_git_url`` would otherwise pick a stale
-    project with a different shared secret).
+    test sessions, and ``_find_projects_by_git_url`` returns every one of them).
     """
     factory = await _factory(client)
     async with factory() as session:

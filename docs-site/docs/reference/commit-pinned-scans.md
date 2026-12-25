@@ -151,6 +151,9 @@ one follow-up for the ref, and B is scanned once the ref is free:
   scan, a pin of another commit, a scan that fell back to the default branch
   or one with no recorded commit (an upload) does not drop it. It is also dropped when its
   attempts run out.
+- Archiving the project drops its waiting follow-up. The delivery stays
+  recorded as `skipped_active_scan`, so sending it again answers `duplicate`
+  and does not scan the commit, even if the project is active again.
 - The follow-up scan's metadata is the delivery's, plus `followup: true`.
 
 ## Which commit was scanned {#recorded}

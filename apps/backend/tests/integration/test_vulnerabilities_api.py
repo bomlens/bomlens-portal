@@ -709,6 +709,34 @@ async def test_patch_optimistic_concurrency_mismatch_returns_409(client) -> None
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
 
+@pytest.mark.parametrize(
+    ("initial", "target", "justification", "detail"),
+    [
+        ("suppressed", "exploitable", "deterministic rejection probe", "cannot transition"),
+        ("analyzing", "new", "deterministic rejection probe", "cannot transition"),
+        ("analyzing", "not_affected", "123456789", "justification"),
+    ],
+)
+async def test_patch_rejected_transition_leaves_the_status_unchanged(
+    client, initial: str, target: str, justification: str, detail: str
+) -> None:
+    _, team, user = await _seed_team_with_user(client, is_superuser=True)
+    _, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    finding_id = await _seed_finding(client, scan_id=scan_id, initial_status=initial)
+
+    response = await client.patch(
+        f"/v1/vulnerability_findings/{finding_id}/status",
+        headers=_bearer_for(user),
+        json={"status": target, "justification": justification},
+    )
+
+    assert response.status_code == 422, response.text
+    assert detail in response.json()["detail"]
+    factory = await _factory(client)
+    async with factory() as session:
+        assert (await identity_of(session, finding_id)).verdict_status == initial
+
+
 # ---------------------------------------------------------------------------
 # EPSS exposure (v2.1) — response fields, sort=epss, min_epss filter (incl.
 # adversarial out-of-range → 422).

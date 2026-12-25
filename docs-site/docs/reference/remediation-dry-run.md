@@ -20,7 +20,7 @@ Developers and CI integrators previewing dependency remediation for an npm proje
 POST /v1/projects/{project_id}/remediation/npm/dry-run
 ```
 
-Authentication is required (JWT or API key). The caller must be a member of the project's team (role ≥ developer); a project you cannot see returns `404` (existence-hide).
+A user's access token is required; API keys are not accepted. The caller must be a member of the project's team (role ≥ developer); a project you cannot see returns `404` (existence-hide).
 
 ### Request body (optional)
 

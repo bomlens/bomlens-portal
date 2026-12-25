@@ -18,7 +18,7 @@ The contract is opt-in both ways: with no schedule configured anywhere, nothing 
 
 ## Prerequisites
 
-- A JWT session or [API key](../admin-guide/api-keys.md) for the role the endpoint requires (see [API endpoints](#api-endpoints)).
+- A user's access token for a role the endpoint allows (see [API endpoints](#api-endpoints)). These endpoints do not accept API keys.
 - The project's or organization's UUID.
 - An IANA time zone name if the schedule should not run in UTC (e.g. `Asia/Seoul`).
 

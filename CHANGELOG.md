@@ -87,6 +87,31 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- A webhook delivery for a repository registered by several projects now goes
+  to the project whose secret signed it. Before, one of them was picked in no
+  fixed order, so deliveries could be refused. Each project now checks for
+  duplicates on its own, since GitHub sends one event to every webhook of a
+  repository under the same delivery id, so all of them are scanned. Migration
+  0144 replaces the unique index of `webhook_deliveries`; see the upgrade guide.
+- A capacity retry or follow-up scan no longer scans a project archived while it
+  was waiting. A capacity retry records the delivery as
+  `skipped_project_archived`. A dropped follow-up leaves its delivery at
+  `skipped_active_scan`, so sending it again answers `duplicate`.
+- The release comparison (`GET /v1/projects/{id}/diff`) kept one version per
+  package, so a scan with two versions of a package lost one of them, and an
+  unchanged package could show as downgraded. Versions and artifacts (Maven
+  classifier, RPM arch) are now compared as sets: a change is one left on each
+  side with the same purl qualifiers, or one left on each side overall;
+  anything else is listed as added and removed.
+- Sign-in and other writes no longer fail, and report downloads are no longer
+  missing from the history, when a proxy sends an `X-Forwarded-For` entry with a
+  port. Rate limits, the audit log and the history read it as its IP address.
+- The audit log no longer records connection account names, sign-in picture
+  links and ids, or a credential in an evidence link in plain text. Rows
+  already written do not change; see
+  [Audit log](docs-site/docs/admin-guide/audit-log.md#account-names).
+- A write no longer fails on an over-long `X-Request-ID` or `User-Agent`. An
+  `X-Request-ID` that is not 1 to 64 printable ASCII characters is replaced.
 - The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
   fire: it matched an outcome that is not published. Copy
   `bomlens-portal-alerts.rules.yml` again if you use it.
@@ -97,6 +122,28 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   results, uploads included, can gain findings at their next rematch (with the
   BomLens engine, new scans too), which can change the gate result and send
   notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- Components nested inside another component are now matched against
+  vulnerabilities; they were listed with none. Current results, uploads
+  included, can gain findings at their next rematch. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- SBOMs that name a distribution `almalinux`, `amzn`, `rhel`, `ol`, `mariner`
+  or `sles` (and a few like them) had no vulnerability for any OS package. The
+  names are now translated in the scanner's copy, SPDX JSON and Tag-Value
+  included. Current results, uploads included, gain findings at their next
+  rematch, which can change the gate result and send notifications.
+- A scan failed as a whole on an SBOM of Red Hat or CentOS 10 (or with no
+  version), and of Amazon Linux with no version, in CycloneDX and SPDX. Those
+  OS packages are now left out and counted, and the rest is scanned. SPDX
+  uploads are now counted like CycloneDX ones, so an incomplete-scan gate can
+  see packages in them that were silently unmatched before.
+- Distribution packages the scanner does not match are now left out of its
+  copy, counted by kind on the overview and in the scan log, and read by the
+  incomplete-scan gate: another distribution's purl namespace, another kind,
+  a release under a different nested operating system, or a document whose
+  operating system is missing or not supported by the scanner. Mixed documents
+  no longer fail where the portal matches them.
+  With `GATE_INCOMPLETE_SCAN_ENABLED=true` this can
+  block uploads too. A rematch removes the findings of packages it leaves out.
 - An upload over the component limit says so instead of calling the SBOM
   invalid. The `422` body carries `sbom_component_limit`.
 - The deadline refresh after a large upload no longer takes minutes. For a
@@ -113,6 +160,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   columns to `scans`.
 - The guides no longer say that container scans are re-matched. Scan an image
   again to find new CVEs.
+- `GET /v1/projects/{id}/vex` ignored `release` and `scan_id` and returned the
+  latest scan's document. It now exports that snapshot, as the SBOM export does,
+  an unknown label is 404, and the VEX menu exports the release being viewed.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,
@@ -133,6 +183,34 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   succeeded scan, which also prefers the main-line scan and skips pinned
   older-commit scans, so a project that scanned main and then `feature/x`
   matches against main, as the VEX export does.
+
+## [0.30.2] - 2026-12-25
+
+### Upgrade notes
+
+- **Replace some repository tokens after the upgrade.** The upgrade does not
+  take back a token that was already exposed, including one written in the
+  Git URL. See
+  [v0.30.2](docs-site/docs/release-notes/v0.30.2.md#replace-tokens) for which
+  projects are affected and how to find them.
+- No database migration and no new setting. Upgrading from 0.30.1 needs only
+  the new images. 0.30.2 contains everything in 0.30.1, so it also counts as
+  the required stop before the next release.
+
+### Security
+
+- A project's build can no longer read the repository token from the source
+  checkout. The checkout's remote is set to the plain repository URL before
+  the scan's tools run, and a scan whose remote cannot be reset fails.
+- A git fetch that times out no longer writes the repository token to the
+  scan's error message, the worker log and the failure notification.
+- The worker image takes the fixed `libexpat1` (CVE-2026-113351) and
+  `http-cache-semantics` 4.3.0 (CVE-2026-93750).
+
+### Changed
+
+- A build that runs `git fetch` against its own private repository during a
+  scan now fails, because the checkout no longer holds a login.
 
 ## [0.30.1] - 2026-12-18
 

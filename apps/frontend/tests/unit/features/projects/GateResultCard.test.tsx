@@ -435,7 +435,7 @@ describe("GateResultCard", () => {
     renderCard();
     const note = await screen.findByTestId("gate-incomplete-scan");
     expect(note).toHaveAttribute("data-outcome", "incomplete");
-    expect(note.textContent).toContain("components or dependencies may be missing");
+    expect(note.textContent).toContain("vulnerability matches may be missing");
     // The failure reason names it too, rather than the generic fallback.
     expect(screen.getByTestId("gate-reason")).toHaveAttribute("data-reason-clauses", "1");
   });

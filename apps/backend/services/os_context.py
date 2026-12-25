@@ -87,6 +87,18 @@ _RPM_NAMESPACE_TO_OS: Final[dict[str, str]] = {
     "amazon": "amazon",
     "amzn": "amazon",
     "fedora": "fedora",
+    "oracle": "oracle",
+    "ol": "oracle",
+    "mariner": "cbl-mariner",
+    "cbl-mariner": "cbl-mariner",
+    "azurelinux": "azurelinux",
+    "suse": "sles",
+    "sles": "sles",
+    "opensuse": "opensuse-leap",
+    "opensuse-leap": "opensuse-leap",
+    "sle-micro": "slem",
+    "sl-micro": "slem",
+    "sle-micro-rancher": "slem",
 }
 
 #: apk / deb distro id (from the ``distro=<id>-<ver>`` qualifier, or failing
@@ -99,9 +111,17 @@ _DEB_TO_OS: Final[dict[str, str]] = {"debian": "debian", "ubuntu": "ubuntu"}
 #: Ubuntu (18.04) keep their full release id — that IS their key.
 _MAJOR_ONLY_DEB: Final[frozenset[str]] = frozenset({"debian"})
 
-#: ``distro=<name>-<major>`` on an rpm PURL. ``[0-9]+`` stops at the dot, which
-#: is the major reduction for the qualifier path.
-_RPM_DISTRO_QUALIFIER: Final = re.compile(r"[?&]distro=([a-z]+)-([0-9]+)")
+#: ``distro=<name>-<version>`` on an rpm PURL.
+_RPM_DISTRO_QUALIFIER: Final = re.compile(r"[?&]distro=([a-z]+(?:-[a-z]+)*)-([0-9]+(?:\.[0-9]+)*)")
+#: Trivy 0.72.0 keys these by the whole version ("2.0", "15.5") and finds
+#: nothing under the major alone. The others are keyed by major.
+_WHOLE_VERSION_RPM: Final = frozenset(
+    {"azurelinux", "cbl-mariner", "opensuse-leap", "slem", "sles"}
+)
+#: Trivy 0.72.0 has default content sets for these Red Hat releases only
+#: (``pkg/detector/ospkg/redhat``). Asked about a package under any other
+#: ``redhat`` or ``centos`` release, it fails the whole scan.
+_REDHAT_RELEASES: Final = frozenset({"6", "7", "8", "9"})
 #: The ``.elN`` release suffix, the other place an rpm states its major.
 _EL_SUFFIX: Final = re.compile(r"\.el(\d+)")
 #: ``distro=<id>-<versionId>`` on an apk/deb PURL (alpine-3.17.10, debian-11,
@@ -178,11 +198,18 @@ def classify_purl(purl: str) -> tuple[str, str] | None:
         # rebuilt on RHEL and shipped under a vendor namespace states where its
         # advisories come from there.
         qualifier = _RPM_DISTRO_QUALIFIER.search(purl)
-        if qualifier:
+        # A hyphenated name that is not in the table says nothing: the release
+        # suffix still can.
+        if qualifier and (
+            "-" not in qualifier.group(1) or qualifier.group(1) in _RPM_NAMESPACE_TO_OS
+        ):
             named = _RPM_NAMESPACE_TO_OS.get(qualifier.group(1))
             if not named:
                 return None
-            return (named, qualifier.group(2))
+            version = qualifier.group(2)
+            if named not in _WHOLE_VERSION_RPM:
+                version = version.split(".", 1)[0]
+            return (named, version)
         suffix = _EL_SUFFIX.search(purl)
         if suffix:
             return (os_name, suffix.group(1))
@@ -206,6 +233,19 @@ def classify_purl(purl: str) -> tuple[str, str] | None:
     return None
 
 
+def answers_release(name: str, version: str) -> bool:
+    """False when Trivy fails the scan, rather than find nothing, on a release.
+
+    ``name`` is the family as Trivy reads it. Amazon Linux without a version
+    crashes it even with no package to match.
+    """
+    if name in ("redhat", "centos"):
+        return version.partition(".")[0] in _REDHAT_RELEASES
+    if name == "amazon":
+        return bool(version.split())
+    return True
+
+
 def infer_os_context(purls: Iterable[str]) -> OsContext | None:
     """Vote a dominant ``(os_name, version)`` across distro PURLs.
 
@@ -215,13 +255,20 @@ def infer_os_context(purls: Iterable[str]) -> OsContext | None:
     package unmatched; picking one at least matches that half.
     """
     votes: dict[tuple[str, str], int] = {}
+    first: dict[tuple[str, str], tuple[str, str]] = {}
     for purl in purls:
         key = classify_purl(purl)
         if key is not None:
-            votes[key] = votes.get(key, 0) + 1
+            # Alpine's advisories are by major.minor, so its patch releases
+            # vote together; the first one seen is the version written.
+            name, version = key
+            group = (name, ".".join(version.split(".")[:2])) if name == "alpine" else key
+            votes[group] = votes.get(group, 0) + 1
+            first.setdefault(group, key)
     if not votes:
         return None
-    (name, version), count = max(votes.items(), key=lambda kv: kv[1])
+    group, count = max(votes.items(), key=lambda kv: kv[1])
+    name, version = first[group]
     return OsContext(name=name, version=version, votes=count, total=sum(votes.values()))
 
 
@@ -240,15 +287,18 @@ def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
     if not isinstance(components, list):
         return None
 
-    # Nested components are looked at too. Trivy 0.72.0 does not match them,
-    # so an OS inferred from, or already present among, nested entries changes
-    # nothing for those packages.
+    # Trivy's copy reaches this already flat (services/trivy_component_tree),
+    # so a nested operating system counts only once it is one Trivy can read.
     flattened = sbom_component_walk.iter_components(components)
-    if any(c.get("type") == _CDX_OS_TYPE for c in flattened):
+    metadata = doc.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    # Trivy reads the SBOM's subject as an operating system too.
+    subject = [root] if isinstance(root, dict) else []
+    if any(c.get("type") == _CDX_OS_TYPE for c in [*flattened, *subject]):
         return None
 
     context = infer_os_context(str(c.get("purl")) for c in flattened if c.get("purl") is not None)
-    if context is None:
+    if context is None or not answers_release(context.name, context.version):
         return None
 
     components.append(
@@ -291,7 +341,7 @@ def _spdx_add(doc: dict[str, Any]) -> OsContext | None:
         return None
 
     context = infer_os_context(purl for package in entries for purl in _spdx_purls(package))
-    if context is None:
+    if context is None or not answers_release(context.name, context.version):
         return None
 
     packages.append(

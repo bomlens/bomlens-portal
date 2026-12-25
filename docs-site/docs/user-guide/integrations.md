@@ -101,7 +101,7 @@ The modal has a **Copy** button and an explicit warning: *"This is the only time
 
 ### Use a key
 
-Pass the key in the `Authorization` header of every request using the `Bearer` scheme. API keys authenticate the CI surface — **triggering a scan** and **polling its status**. They are not accepted on the interactive read endpoints (e.g. `GET /v1/projects` is JWT-only and returns `401` for a key).
+Pass the key in the `Authorization` header of every request using the `Bearer` scheme. API keys authenticate CI calls such as **triggering a scan** and **polling its status**. The [full list](../reference/api-overview.md#api-key-endpoints) is short; they are not accepted anywhere else (e.g. `GET /v1/projects` is JWT-only and returns `401` for a key).
 
 <!-- docs-uat: id=integrations-api-trigger-scan kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
@@ -168,7 +168,7 @@ URL to register at GitLab: `https://<your-host>/v1/webhooks/gitlab`.
 ## Verify it worked
 
 <!-- docs-uat: id=integrations-curl-200 kind=manual tier=manual -->
-- After creating a key, trigger a scan with it (`printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS -X POST -H "Content-Type: application/json" -d '{"kind":"source"}' .../v1/projects/<project-id>/scans`) and confirm a `200` response with the new scan. Then poll `GET .../v1/scans/<scan-id>` with the same key. (`GET /v1/projects` is JWT-only and returns `401` for a key; that is expected, not a misconfiguration.)
+- After creating a key, trigger a scan with it (`printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS -X POST -H "Content-Type: application/json" -d '{"kind":"source"}' .../v1/projects/<project-id>/scans`) and confirm a `202` response with the new scan. Then poll `GET .../v1/scans/<scan-id>` with the same key. (`GET /v1/projects` is JWT-only and returns `401` for a key; that is expected, not a misconfiguration.)
 <!-- docs-uat: id=integrations-github-webhook-202 kind=manual tier=manual -->
 - After registering the webhook in GitHub, push a commit and check the **Webhook deliveries** view in GitHub — successful deliveries return HTTP 200.
 <!-- docs-uat: id=integrations-audit-events kind=manual tier=manual -->

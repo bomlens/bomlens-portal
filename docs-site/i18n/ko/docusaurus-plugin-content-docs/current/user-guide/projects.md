@@ -125,9 +125,12 @@ sidebar_position: 1
 
 ## 프로젝트 추가 — API
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=projects-api-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST https://trustedoss.example.com/v1/projects \
   -H "Content-Type: application/json" \
   -d '{
@@ -350,7 +353,7 @@ API에서는 `GET /v1/projects/{id}/releases?release=4.0`이 그 버전 라벨�
 
 브랜치와 버전은 별개의 축이며 서로를 대신하지 않습니다. 브랜치는 계속 움직여서 새 스캔이 이전 것을 대체하지만, 버전은 출시한 단위의 이름이고 같은 버전을 주장하는 다른 스캔에만 밀려납니다.
 
-Releases 탭 툴바의 **비교** 버튼(릴리스가 둘 이상일 때 활성화)으로 진입하는 **비교** 화면은 두 스냅샷 id — **base**와 **target** — 를 받아 그 사이에 무엇이 변했는지 보여줍니다: 추가·제거·버전 변경된 컴포넌트, 새로 발생·해소된 취약점, 그리고 리스크 점수·severity별·라이선스 티어·빌드 게이트 델타. **swap** 컨트롤로 base와 target을 뒤바꿉니다. 버튼은 최신 릴리스(target)를 그 직전 릴리스(base)와 비교하도록 기본 설정되며, 두 id는 URL(`?base=&target=`)에 담겨 특정 비교를 공유할 수 있습니다. "릴리스 X와 Y 사이에 무엇이 변했는가"의 정식 diff 뷰입니다.
+Releases 탭 툴바의 **비교** 버튼(릴리스가 둘 이상일 때 활성화)으로 진입하는 **비교** 화면은 두 스냅샷 id(**base**와 **target**)를 받아 그 사이에 무엇이 변했는지 보여줍니다: 추가·제거·버전 변경된 컴포넌트, 새로 발생·해소된 취약점, 그리고 리스크 점수·severity별·라이선스 티어·빌드 게이트 델타. **swap** 컨트롤로 base와 target을 뒤바꿉니다. 버튼은 최신 릴리스(target)를 그 직전 릴리스(base)와 비교하도록 기본 설정되며, 두 id는 URL(`?base=&target=`)에 담겨 특정 비교를 공유할 수 있습니다. "릴리스 X와 Y 사이에 무엇이 변했는가"의 정식 diff 뷰입니다. 한 릴리스에 같은 패키지의 버전이 여러 개 있거나, 한 버전에 산출물이 여러 개(Maven classifier, RPM 아키텍처) 있을 수 있습니다. 양쪽에 모두 있는 것은 뺍니다. 남은 것 가운데 purl 한정자가 같은 것이 양쪽에 하나씩이면 버전 변경으로, 마지막에 남은 것이 양쪽에 하나씩일 때도 버전 변경으로, 그 밖에는 추가와 제거로 표시합니다.
 
 ## Reports 탭 {#reports-탭}
 

@@ -1,0 +1,457 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:fffe817d-6099-406d-98f5-c260bc9fff1d",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-25T18:04:32+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.57.2"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "8375236313f954d8",
+   "type": "container",
+   "name": "registry.suse.com/bci/bci-base",
+   "version": "sha256:b1df9c4c96fea213cf91cd12a1ec9f62427d6418b0c5dccb99a5be6b0fd59479"
+  },
+  "properties": [
+   {
+    "name": "syft:image:labels:com.suse.bci.base.created",
+    "value": "2024-12-20T17:48:32.377062163Z"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.description",
+    "value": "Image for containers based on SUSE Linux Enterprise Server 15 SP5."
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.disturl",
+    "value": "obs://build.suse.de/SUSE:SLE-15-SP5:Update:CR/images/9a3bad8d7921a9ccf255ba9e8e692874-sles15-image"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.eula",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.image-type",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.lifecycle-url",
+    "value": "https://www.suse.com/lifecycle"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.reference",
+    "value": "registry.suse.com/suse/sle15:15.5.36.14.43"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.release-stage",
+    "value": "released"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.source",
+    "value": "https://sources.suse.com/SUSE:SLE-15-SP5:Update:CR/sles15-image/9a3bad8d7921a9ccf255ba9e8e692874/"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.supportlevel",
+    "value": "l3"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.title",
+    "value": "SLE BCI 15 SP5 Base Container Image"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.url",
+    "value": "https://www.suse.com/products/server/"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.vendor",
+    "value": "SUSE LLC"
+   },
+   {
+    "name": "syft:image:labels:com.suse.bci.base.version",
+    "value": "15.5.36.14.43"
+   },
+   {
+    "name": "syft:image:labels:com.suse.eula",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.image-type",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.lifecycle-url",
+    "value": "https://www.suse.com/lifecycle"
+   },
+   {
+    "name": "syft:image:labels:com.suse.release-stage",
+    "value": "released"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.created",
+    "value": "2024-12-20T17:48:32.377062163Z"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.description",
+    "value": "Image for containers based on SUSE Linux Enterprise Server 15 SP5."
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.disturl",
+    "value": "obs://build.suse.de/SUSE:SLE-15-SP5:Update:CR/images/9a3bad8d7921a9ccf255ba9e8e692874-sles15-image"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.eula",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.image-type",
+    "value": "sle-bci"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.lifecycle-url",
+    "value": "https://www.suse.com/lifecycle"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.logo-url",
+    "value": "https://opensource.suse.com/bci/SLE_BCI_logomark_green.svg"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.readme-url",
+    "value": "https://sources.suse.com/SUSE:SLE-15-SP5:Update:CR/sles15-image/9a3bad8d7921a9ccf255ba9e8e692874//README.md"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.reference",
+    "value": "registry.suse.com/suse/sle15:15.5.36.14.43"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.release-stage",
+    "value": "released"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.source",
+    "value": "https://sources.suse.com/SUSE:SLE-15-SP5:Update:CR/sles15-image/9a3bad8d7921a9ccf255ba9e8e692874/"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.supportlevel",
+    "value": "l3"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.title",
+    "value": "SLE BCI 15 SP5 Base Container Image"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.url",
+    "value": "https://www.suse.com/products/server/"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.vendor",
+    "value": "SUSE LLC"
+   },
+   {
+    "name": "syft:image:labels:com.suse.sle.base.version",
+    "value": "15.5.36.14.43"
+   },
+   {
+    "name": "syft:image:labels:com.suse.supportlevel",
+    "value": "l3"
+   },
+   {
+    "name": "syft:image:labels:io.artifacthub.package.logo-url",
+    "value": "https://opensource.suse.com/bci/SLE_BCI_logomark_green.svg"
+   },
+   {
+    "name": "syft:image:labels:io.artifacthub.package.readme-url",
+    "value": "https://sources.suse.com/SUSE:SLE-15-SP5:Update:CR/sles15-image/9a3bad8d7921a9ccf255ba9e8e692874//README.md"
+   },
+   {
+    "name": "syft:image:labels:org.openbuildservice.disturl",
+    "value": "obs://build.suse.de/SUSE:SLE-15-SP5:Update:CR/images/9a3bad8d7921a9ccf255ba9e8e692874-sles15-image"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.created",
+    "value": "2024-12-20T17:48:32.377062163Z"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.description",
+    "value": "Image for containers based on SUSE Linux Enterprise Server 15 SP5."
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.source",
+    "value": "https://sources.suse.com/SUSE:SLE-15-SP5:Update:CR/sles15-image/9a3bad8d7921a9ccf255ba9e8e692874/"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.title",
+    "value": "SLE BCI 15 SP5 Base Container Image"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.url",
+    "value": "https://www.suse.com/products/server/"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.vendor",
+    "value": "SUSE LLC"
+   },
+   {
+    "name": "syft:image:labels:org.opencontainers.image.version",
+    "value": "15.5.36.14.43"
+   },
+   {
+    "name": "syft:image:labels:org.opensuse.reference",
+    "value": "registry.suse.com/suse/sle15:15.5.36.14.43"
+   }
+  ]
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:rpm/sles/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&package-id=13e354827d45c8d0&upstream=bash-4.4-150400.27.3.2.src.rpm",
+   "type": "library",
+   "publisher": "SUSE LLC <https://www.suse.com/>",
+   "name": "bash",
+   "version": "4.4-150400.27.3.2",
+   "licenses": [
+    {
+     "license": {
+      "id": "GPL-3.0-or-later"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:susellc:bash:4.4-150400.27.3.2:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/sles/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&upstream=bash-4.4-150400.27.3.2.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bash:bash:4.4-150400.27.3.2:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:64e78f4664e5aa1e3d3e109289d3466959ee6ac82e7c72a28a8468c247de23a6"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/usr/lib/sysimage/rpm/Packages.db"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "150400.27.3.2"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "1114818"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bash-4.4-150400.27.3.2.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm",
+   "type": "library",
+   "publisher": "SUSE LLC <https://www.suse.com/>",
+   "name": "glibc",
+   "version": "2.31-150300.89.2",
+   "licenses": [
+    {
+     "expression": "LGPL-2.1-or-later AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND GPL-2.0-or-later"
+    }
+   ],
+   "cpe": "cpe:2.3:a:susellc:glibc:2.31-150300.89.2:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:glibc:glibc:2.31-150300.89.2:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:64e78f4664e5aa1e3d3e109289d3466959ee6ac82e7c72a28a8468c247de23a6"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/usr/lib/sysimage/rpm/Packages.db"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "150300.89.2"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "6462759"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "glibc-2.31-150300.89.2.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&package-id=7f56ebb6c4b5486a&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+   "type": "library",
+   "publisher": "SUSE LLC <https://www.suse.com/>",
+   "name": "libopenssl1_1",
+   "version": "1.1.1l-150500.17.37.1",
+   "licenses": [
+    {
+     "license": {
+      "id": "OpenSSL"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:libopenssl1-1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/sles/openssl-1_1@1.1.1l-150500.17.37.1?arch=src&distro=sles-15.5",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libopenssl1-1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libopenssl1_1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libopenssl1_1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libopenssl1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libopenssl1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:susellc:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:susellc:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:64e78f4664e5aa1e3d3e109289d3466959ee6ac82e7c72a28a8468c247de23a6"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/usr/lib/sysimage/rpm/Packages.db"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "150500.17.37.1"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "4073161"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "openssl-1_1-1.1.1l-150500.17.37.1.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "os:sles@15.5",
+   "type": "operating-system",
+   "name": "sles",
+   "version": "15.5",
+   "description": "SUSE Linux Enterprise Server 15 SP5",
+   "cpe": "cpe:2.3:o:suse:sles:15:sp5:*:*:*:*:*:*",
+   "swid": {
+    "tagId": "sles",
+    "name": "sles",
+    "version": "15.5"
+   },
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "sles"
+    },
+    {
+     "name": "syft:distro:idLike:0",
+     "value": "suse"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "SUSE Linux Enterprise Server 15 SP5"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "15.5"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:rpm/sles/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&package-id=13e354827d45c8d0&upstream=bash-4.4-150400.27.3.2.src.rpm",
+   "dependsOn": [
+    "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm"
+   ]
+  },
+  {
+   "ref": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&package-id=7f56ebb6c4b5486a&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+   "dependsOn": [
+    "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&package-id=9ec0d88a8ee94125&upstream=glibc-2.31-150300.89.2.src.rpm"
+   ]
+  }
+ ]
+}

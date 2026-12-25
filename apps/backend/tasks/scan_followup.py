@@ -80,6 +80,13 @@ def process_followup(
     row_id, commit, waited_since = row.id, row.commit_sha, row.updated_at
     metadata = {**row.scan_metadata, "followup": True}
 
+    project = session.get(Project, project_id)
+    if project is not None and project.archived_at is not None:
+        # Archiving disables new scans; restoring does not revive the row.
+        _drop(session, row_id)
+        log.info("scan_followup.project_archived", project_id=str(project_id), ref=ref)
+        return {"outcome": "project_archived"}
+
     # Only a succeeded scan that covers the commit drops the follow-up: one
     # that checked out exactly this commit, or an unpinned one that scanned
     # the ref's head (sha_source ref_head) after the push. A failed scan, a
@@ -111,7 +118,6 @@ def process_followup(
         _drop(session, row_id)
         return {"outcome": "covered"}
 
-    project = session.get(Project, project_id)
     reason = "active_scan" if active is not None else None
     if reason is None and project is not None:
         reason = capacity_guard_reason_sync(session, team_id=project.team_id)

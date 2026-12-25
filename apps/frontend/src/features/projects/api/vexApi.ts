@@ -38,14 +38,16 @@ export interface VexExportDownload {
  * download filename. The backend sets a
  * `Content-Disposition: attachment; filename="..."` header; we fall back to a
  * client-built name (`<project>-vex-<format>.json`) when it is absent.
+ * `scanId` selects a release snapshot; omitted, the latest scan.
  */
 export async function downloadVex(
   projectId: string,
   format: VexFormat,
   projectName?: string | null,
+  scanId?: string,
 ): Promise<VexExportDownload> {
   const response = await api.get<Blob>(`/v1/projects/${projectId}/vex`, {
-    params: { format },
+    params: scanId ? { format, scan_id: scanId } : { format },
     responseType: "blob",
   });
   const headers = (response.headers ?? {}) as Record<string, string>;

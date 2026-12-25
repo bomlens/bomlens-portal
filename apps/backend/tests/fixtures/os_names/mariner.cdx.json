@@ -1,0 +1,249 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:7250fb34-623c-4d9b-92f4-dc36bf8d0eb4",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-25T18:04:34+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.57.2"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "173326faa5cc9c93",
+   "type": "container",
+   "name": "mcr.microsoft.com/cbl-mariner/base/core",
+   "version": "sha256:c833841d2dcfd3081d2ee807050d19368854f70d9b6faef027463e2c6f45ee41"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:rpm/mariner/bash@5.1.8-4.cm2?arch=x86_64&distro=mariner-2.0&package-id=e4ab4ca3b121f251&upstream=bash-5.1.8-4.cm2.src.rpm",
+   "type": "library",
+   "publisher": "Microsoft Corporation",
+   "name": "bash",
+   "version": "5.1.8-4.cm2",
+   "licenses": [
+    {
+     "license": {
+      "name": "GPLv3"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:microsoftcorporation:bash:5.1.8-4.cm2:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/mariner/bash@5.1.8-4.cm2?arch=x86_64&distro=mariner-2.0&upstream=bash-5.1.8-4.cm2.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bash:bash:5.1.8-4.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:652765791837feb5b12a22b2cc6eaf4a19c7a13703d0256db2d24f09df0da2b0"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "4.cm2"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "3565107"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bash-5.1.8-4.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/mariner/libarchive@3.6.1-8.cm2?arch=x86_64&distro=mariner-2.0&package-id=f5cbbac934462366&upstream=libarchive-3.6.1-8.cm2.src.rpm",
+   "type": "library",
+   "publisher": "Microsoft Corporation",
+   "name": "libarchive",
+   "version": "3.6.1-8.cm2",
+   "licenses": [
+    {
+     "license": {
+      "name": "BSD AND Public Domain AND (ASL 2.0 OR CC0 1.0 OR OpenSSL)"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:microsoftcorporation:libarchive:3.6.1-8.cm2:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/mariner/libarchive@3.6.1-8.cm2?arch=x86_64&distro=mariner-2.0&upstream=libarchive-3.6.1-8.cm2.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:libarchive:libarchive:3.6.1-8.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:652765791837feb5b12a22b2cc6eaf4a19c7a13703d0256db2d24f09df0da2b0"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "8.cm2"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "952820"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "libarchive-3.6.1-8.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/mariner/nghttp2@1.57.0-2.cm2?arch=x86_64&distro=mariner-2.0&package-id=943f44811f0aea18&upstream=nghttp2-1.57.0-2.cm2.src.rpm",
+   "type": "library",
+   "publisher": "Microsoft Corporation",
+   "name": "nghttp2",
+   "version": "1.57.0-2.cm2",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:microsoftcorporation:nghttp2:1.57.0-2.cm2:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/mariner/nghttp2@1.57.0-2.cm2?arch=x86_64&distro=mariner-2.0&upstream=nghttp2-1.57.0-2.cm2.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:nghttp2:nghttp2:1.57.0-2.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:652765791837feb5b12a22b2cc6eaf4a19c7a13703d0256db2d24f09df0da2b0"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "2.cm2"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "292641"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "nghttp2-1.57.0-2.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "os:mariner@2.0",
+   "type": "operating-system",
+   "name": "mariner",
+   "version": "2.0",
+   "description": "CBL-Mariner/Linux",
+   "swid": {
+    "tagId": "mariner",
+    "name": "mariner",
+    "version": "2.0"
+   },
+   "externalReferences": [
+    {
+     "url": "https://aka.ms/cbl-mariner",
+     "type": "issue-tracker"
+    },
+    {
+     "url": "https://aka.ms/cbl-mariner",
+     "type": "website"
+    },
+    {
+     "url": "https://aka.ms/cbl-mariner",
+     "comment": "support",
+     "type": "other"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "mariner"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "CBL-Mariner/Linux"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "2.0"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:rpm/mariner/bash@5.1.8-4.cm2?arch=x86_64&distro=mariner-2.0&package-id=e4ab4ca3b121f251&upstream=bash-5.1.8-4.cm2.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/mariner/libarchive@3.6.1-8.cm2?arch=x86_64&distro=mariner-2.0&package-id=f5cbbac934462366&upstream=libarchive-3.6.1-8.cm2.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/mariner/nghttp2@1.57.0-2.cm2?arch=x86_64&distro=mariner-2.0&package-id=943f44811f0aea18&upstream=nghttp2-1.57.0-2.cm2.src.rpm",
+   "dependsOn": []
+  }
+ ]
+}
