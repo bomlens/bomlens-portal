@@ -19,13 +19,14 @@ counted from three sources, one entry per scan id:
 A scan with no ``create`` row (a scheduled scan is written by a worker, which
 keeps no audit trail of its own) and no ``delete`` row is not counted at all.
 
-Months are UTC calendar months by creation time.
+Months are UTC calendar months by creation time. A month the audit log no
+longer reaches back to is marked incomplete (:func:`_unrecorded`).
 """
 
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
@@ -50,7 +51,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql import CompoundSelect, Select
 
 from core.config import demo_read_only
-from models import AuditLog, Project, Scan, ScanArtifact
+from models import AuditLog, Organization, Project, Scan, ScanArtifact
 from schemas.admin_usage import (
     AdminUsageOut,
     UsageKinds,
@@ -64,6 +65,14 @@ from services import demo_scope
 DEFAULT_MONTHS = 6
 MAX_MONTHS = 12
 TOP_PROJECTS = 20
+
+#: Stage durations are read from at most this many recent months. Reading the
+#: stage record of every scan is the slowest part of the report.
+STAGE_MONTHS = 3
+
+#: A new install writes its first audit row within this time of being set up.
+#: A longer stretch with no row is records that were removed.
+AUDIT_GAP_TOLERANCE = timedelta(days=1)
 
 #: Per statement. The report reads whole tables, and a page an administrator
 #: opens must not hold a connection the other requests need.
@@ -138,6 +147,13 @@ def _scan_rows(start: datetime) -> tuple[CompoundSelect, Select[Any]]:
         .limit(1)
         .lateral("creation_record")
     )
+    # One row per scan: two deletes of the same scan used to write two. The one
+    # that knows the most about it is read.
+    best = case(
+        (AuditLog.diff["status"].astext.is_not(None), 0),
+        (AuditLog.diff["reason"].astext == "superseded", 1),
+        else_=2,
+    )
     deleted = (
         select(
             func.coalesce(AuditLog.diff["kind"].astext, created.c.kind).label("kind"),
@@ -152,6 +168,8 @@ def _scan_rows(start: datetime) -> tuple[CompoundSelect, Select[Any]]:
             _diff_time(AuditLog.diff["completed_at"].astext).label("completed_at"),
             AuditLog.created_at.label("deleted_at"),
         )
+        .distinct(AuditLog.target_id)
+        .order_by(AuditLog.target_id, best, AuditLog.created_at)
         .outerjoin(created, true())
         .where(
             AuditLog.target_table == "scans",
@@ -226,8 +244,27 @@ def _as_quantiles(values: Any, samples: int) -> UsageQuantiles:
     )
 
 
+async def _unrecorded(
+    session: AsyncSession, now: datetime
+) -> tuple[datetime, datetime] | None:
+    """The stretch of this installation's life the audit log no longer covers.
+
+    The documented purge removes every row older than a cutoff, so what is left
+    starts after it. The installation's start is the organisation's creation,
+    which a purge does not touch: months before it have nothing to be missing.
+    Rows removed from the middle of the log are not detected.
+    """
+    installed = (
+        await session.execute(select(func.min(Organization.created_at)))
+    ).scalar_one()
+    if installed is None:
+        return None
+    oldest = (await session.execute(select(func.min(AuditLog.created_at)))).scalar_one()
+    return installed, oldest or now
+
+
 async def _months(
-    session: AsyncSession, starts: list[datetime]
+    session: AsyncSession, starts: list[datetime], now: datetime
 ) -> tuple[list[UsageMonth], int]:
     dated, undated = _scan_rows(starts[0])
     rows = dated.subquery("scan_rows")
@@ -260,6 +297,9 @@ async def _months(
 
     undated_count, last_undated = (await session.execute(undated)).one()
 
+    gap = await _unrecorded(session, now)
+    ends = [*starts[1:], now]
+
     out: list[UsageMonth] = []
     for index, start in enumerate(starts):
         key = start.strftime("%Y-%m")
@@ -291,7 +331,12 @@ async def _months(
                 # An undated deletion was created before it was deleted, so it
                 # can belong to any month up to the deletion's.
                 incomplete=unverifiable > 0
-                or (last_undated is not None and start <= last_undated),
+                or (last_undated is not None and start <= last_undated)
+                or (
+                    gap is not None
+                    and max(start, gap[0]) + AUDIT_GAP_TOLERANCE
+                    < min(ends[index], gap[1])
+                ),
                 wait=_as_quantiles(row.wait, row.wait_samples)
                 if row
                 else _as_quantiles(None, 0),
@@ -415,6 +460,7 @@ async def get_usage(
             return kept[1]
     now = now or datetime.now(UTC)
     starts = month_starts(now, months)
+    stage_months = min(months, STAGE_MONTHS)
     try:
         # All transaction-local: gone when the request's session ends. The
         # sorts for the percentiles spill to disk at the default work_mem, and
@@ -427,8 +473,8 @@ async def get_usage(
                 func.set_config("jit", "off", True),
             )
         )
-        month_rows, undated = await _months(session, starts)
-        stages = await _stages(session, starts[0])
+        month_rows, undated = await _months(session, starts, now)
+        stages = await _stages(session, starts[-stage_months:][0])
         projects = await _projects(session)
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != _QUERY_CANCELED:
@@ -441,6 +487,7 @@ async def get_usage(
         generated_at=now,
         months=month_rows,
         undated_deleted_scans=undated,
+        stage_months=stage_months,
         stages=stages,
         projects=projects,
     )

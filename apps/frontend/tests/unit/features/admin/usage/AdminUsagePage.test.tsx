@@ -20,6 +20,7 @@ import {
   type UsageMonth,
 } from "@/features/admin/usage/api/adminUsageApi";
 import { ABSENT } from "@/lib/format";
+import { ProblemError } from "@/lib/problem";
 
 const mockedGet = vi.mocked(getAdminUsage);
 
@@ -61,6 +62,7 @@ const REPORT: AdminUsageOut = {
     }),
   ],
   undated_deleted_scans: 3,
+  stage_months: 3,
   stages: [{ stage: "cdxgen", p50_seconds: 61, p95_seconds: 62, samples: 11 }],
   projects: [
     {
@@ -81,8 +83,10 @@ function Location() {
   return null;
 }
 
-function renderPage(url = "/admin/usage") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPage(
+  url = "/admin/usage",
+  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -123,14 +127,14 @@ describe("AdminUsagePage", () => {
 
   it("shows a percentile at ten samples and withholds it below", async () => {
     renderPage();
-    const current = await screen.findByTestId("admin-usage-month-2026-12");
+    const current = await screen.findByTestId("admin-usage-timing-2026-12");
     // Ten waits: median 90 s and 95th 120 s. Nine runs: neither.
     expect(current).toHaveTextContent("1m 30s");
     expect(current).toHaveTextContent("2m 0s");
     expect(current).not.toHaveTextContent("40s");
     expect(within(current).getAllByText("Too few samples")).toHaveLength(2);
     // A month with no samples says neither.
-    const previous = screen.getByTestId("admin-usage-month-2026-11");
+    const previous = screen.getByTestId("admin-usage-timing-2026-11");
     expect(within(previous).queryByText("Too few samples")).toBeNull();
   });
 
@@ -146,13 +150,24 @@ describe("AdminUsagePage", () => {
     );
     expect(project).toHaveTextContent("Archived");
     expect(project).toHaveTextContent("3 GiB");
+    // name, size, artifacts, artifacts with no recorded size, scans
+    expect(
+      within(project)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["3 GiB", "4", "1", "5"]);
   });
 
   it("says what each table leaves out", async () => {
     renderPage();
     await screen.findByTestId("admin-usage-months");
     expect(screen.getByTestId("admin-usage-months-note")).toHaveTextContent("UTC");
-    expect(screen.getByTestId("admin-usage-stages-note")).toHaveTextContent("still exist");
+    expect(screen.getByTestId("admin-usage-stages-note")).toHaveTextContent(
+      "still existing from the most recent 3 months",
+    );
+    expect(screen.getByTestId("admin-usage-months-note")).toHaveTextContent("webhook retries");
+    expect(screen.getByTestId("admin-usage-timing-note")).toHaveTextContent("superseded");
+    expect(screen.getByTestId("admin-usage-projects-note")).toHaveTextContent("cleaned up");
     expect(screen.getByTestId("admin-usage-projects-note")).toHaveTextContent(
       "Database space is not included",
     );
@@ -192,9 +207,49 @@ describe("AdminUsagePage", () => {
     expect(screen.queryByTestId("admin-usage-undated")).toBeNull();
   });
 
-  it("surfaces a failed request", async () => {
+  it("lets the keyboard reach each table's scroll area, by name", async () => {
+    renderPage();
+    await screen.findByTestId("admin-usage-months-table");
+    for (const [testId, name] of [
+      ["months-table", "By month"],
+      ["timing-table", "Waiting and run time by month"],
+      ["stages-table", "By stage"],
+      ["projects-table", "Storage by project"],
+    ]) {
+      const frame = screen.getByTestId(`admin-usage-${testId}`);
+      expect(frame).toHaveAttribute("tabindex", "0");
+      expect(frame).toHaveAttribute("role", "group");
+      expect(frame).toHaveAccessibleName(name);
+    }
+  });
+
+  it("shows a loading placeholder until the report arrives", async () => {
+    mockedGet.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    expect(screen.getByTestId("admin-usage-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-usage-months")).toBeNull();
+  });
+
+  it("asks for a shorter period, once, when the report took too long", async () => {
+    mockedGet.mockRejectedValue(
+      new ProblemError("Service Unavailable", {
+        status: 503,
+        title: "Service Unavailable",
+        detail: "",
+        problem: null,
+      }),
+    );
+    renderPage();
+    expect(await screen.findByTestId("admin-usage-error")).toHaveTextContent(
+      "Choose a shorter period",
+    );
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries any other failed request once more, then says so", async () => {
     mockedGet.mockRejectedValue(new Error("boom"));
     renderPage();
     expect(await screen.findByTestId("admin-usage-error")).toBeInTheDocument();
+    expect(mockedGet).toHaveBeenCalledTimes(2);
   });
 });
