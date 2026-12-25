@@ -172,6 +172,50 @@ test.describe("@critical admin scans / disk / audit / health", () => {
     await audit.expectSuccessToast("csv_started");
   });
 
+  test("4b) Audit log - follow one request and one object, refuse a long id", async ({
+    page,
+  }, testInfo) => {
+    const seed = tryAcquireSeed(testInfo, {
+      projectNames: ["admin-e2e-audit-ids"],
+      superAdmin: true,
+    });
+    if (seed === null) return;
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+
+    const portal = new PortalPage(page);
+    const audit = await portal.gotoAdminAudit();
+
+    // The sign-in just made wrote a row under this actor, with a request id.
+    await audit.filterByActorEmail(seed.email);
+    await audit.filterByTargetTable("users");
+    await audit.openFirstRowDrawer();
+    await audit.openSameRequest();
+    await audit.expectRowVisible();
+    const requestId = audit.urlParam("request_id");
+    expect(requestId).toBeTruthy();
+
+    await audit.openFirstRowDrawer();
+    await audit.openSameTarget();
+    await audit.expectRowVisible();
+    const targetTable = audit.urlParam("target_table");
+    const targetId = audit.urlParam("target_id");
+    expect(targetTable).toBeTruthy();
+    expect(targetId).toBeTruthy();
+
+    // The same two filters, typed.
+    await audit.goto();
+    await audit.filterByTargetTable(targetTable as string);
+    await audit.filterByTargetId(targetId as string);
+    await audit.filterByRequestId(requestId as string);
+    await audit.expectRowVisible();
+
+    await audit.goto(`?request_id=${"x".repeat(65)}`);
+    await audit.expectInvalidFilter("request_id_too_long");
+  });
+
   test("5) System Health — every backend component card renders", async ({
     page,
   }, testInfo) => {

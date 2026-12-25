@@ -34,6 +34,8 @@ BACKEND_ROOT = Path(__file__).resolve().parent.parent
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from tests import _audit_target_guard  # noqa: E402  (needs the path above)
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup("shard", "split the run across CI jobs (tests/_shard.py)")
@@ -52,6 +54,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers",
+        f"{_audit_target_guard.MARKER}(*names): the test saves these audit "
+        "target_table names on purpose",
+    )
+    _audit_target_guard.install()
     value = config.getoption("--shard", default=None)
     if not value:
         return
@@ -339,6 +347,25 @@ def _fail_on_uncommitted_session_scope(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(core_db, "_warn_if_uncommitted", _raise)
+
+
+@pytest.fixture(autouse=True)
+def _audit_rows_use_a_known_target_table(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fail the test that saved an audit row the filter cannot select."""
+    yield
+    allowed = {
+        name
+        for marker in request.node.iter_markers(_audit_target_guard.MARKER)
+        for name in marker.args
+    }
+    unknown = _audit_target_guard.take_unknown() - allowed
+    if unknown:
+        pytest.fail(
+            f"audit rows saved with a target_table the filter does not offer: {sorted(unknown)}. "
+            "Add the name to core/audit_vocabulary.py (and the lists it names), or mark the "
+            f"test with @pytest.mark.{_audit_target_guard.MARKER}.",
+            pytrace=False,
+        )
 
 
 @pytest.fixture(autouse=True)

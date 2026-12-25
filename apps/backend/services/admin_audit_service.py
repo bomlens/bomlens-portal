@@ -10,7 +10,10 @@ Surfaces the immutable ``audit_logs`` table to super-admin operators with:
 
 Filtering surface (mirror of ``schemas.admin_ops.AuditSearchQuery``):
   - ``actor_user_id`` — UUID equality.
-  - ``target_table`` — closed Literal whitelist (rejected at the boundary).
+  - ``target_table`` - closed Literal whitelist (rejected at the boundary);
+                        a renamed table also matches its old name.
+  - ``target_id``    - equality; only with ``target_table`` (index order).
+  - ``request_id``   - equality.
   - ``action``       - bounded substring by default; the SQL layer uses
                         ``ILIKE`` with a parameterized argument.
                         ``action_match=exact`` switches to case-insensitive
@@ -54,6 +57,7 @@ from sqlalchemy import cast, func, select
 from sqlalchemy.dialects.postgresql import TEXT
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit_vocabulary import target_table_aliases
 from core.config import demo_read_only
 from core.security import CurrentUser
 from models import AuditLog, User
@@ -136,7 +140,13 @@ def _apply_filters(
     if query.actor_user_id is not None:
         stmt = stmt.where(AuditLog.actor_user_id == query.actor_user_id)
     if query.target_table is not None:
-        stmt = stmt.where(AuditLog.target_table == query.target_table)
+        stmt = stmt.where(
+            AuditLog.target_table.in_(sorted(target_table_aliases(query.target_table)))
+        )
+    if query.target_id is not None:
+        stmt = stmt.where(AuditLog.target_id == query.target_id)
+    if query.request_id is not None:
+        stmt = stmt.where(AuditLog.request_id == query.request_id)
     if query.action and query.action_match == "exact":
         # Case-insensitive equality for a value picked from the UI's Action
         # select: ``archive`` must not also return ``unarchive`` rows.

@@ -100,6 +100,9 @@ import koScans from "@/locales/ko/scans.json";
 // the tracked follow-up (see the fixture's $comment).
 import notificationKindsFixture from "../../../../../tests/contracts/notification-kinds.json";
 import userRolesFixture from "../../../../../tests/contracts/user-roles.json";
+import auditTargetTablesFixture from "../../../../../tests/contracts/audit-target-tables.json";
+import { AUDIT_TARGET_TABLES } from "@/features/admin/audit/api/adminAuditApi";
+import { AUDIT_SAME_TABLES } from "@/lib/demoStatic/lists/admin";
 import approvableStatusesFixture from "../../../../../tests/contracts/approvable-statuses.json";
 import approvalReasonsFixture from "../../../../../tests/contracts/approval-failure-reasons.json";
 import gatePolicyProblemTypesFixture from "../../../../../tests/contracts/gate-policy-problem-types.json";
@@ -1095,5 +1098,17 @@ describe("obligation fulfilment statuses: the control vs what the API accepts", 
       // nobody has touched, which on day one is every row.
       expect(map.unrecorded, `${name} copy for the unrecorded state`).toBeTruthy();
     }
+  });
+});
+
+describe("audit target tables: the filter list vs what the API accepts", () => {
+  it("AUDIT_TARGET_TABLES equals the shared fixture, in order", () => {
+    expect([...AUDIT_TARGET_TABLES]).toEqual(
+      auditTargetTablesFixture.target_tables,
+    );
+  });
+
+  it("the static demo joins the same stored names the server does", () => {
+    expect(AUDIT_SAME_TABLES).toEqual(auditTargetTablesFixture.same_table);
   });
 });

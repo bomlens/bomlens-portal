@@ -28,8 +28,8 @@ Each entry has:
 | `created_at` | timestamptz | When the action occurred (server clock, UTC). |
 | `actor_user_id` | UUID | The user who performed the action (null for system jobs). |
 | `team_id` | UUID | Team scope of the action when applicable (null for org-wide writes). |
-| `action` | text | Verb only (`create` / `update` / `delete`). The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
-| `target_table` | text | Table the affected object lives in (`projects`, `teams`, `users`, `vulnerability_findings`, …). |
+| `action` | text | A generic verb (`create` / `update` / `delete`) or a named event such as `backup.completed`. The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
+| `target_table` | text | Table the affected object lives in (`projects`, `groups`, `users`, `vulnerability_findings`, …). A few events use a name that is not a table, such as `backups`. |
 | `target_id` | String(64) | The affected object's identifier. |
 | `request_id` | text | Correlates with structured logs (`X-Request-ID`). |
 | `diff` | jsonb | Sanitized before / after diff. PII is masked (`mask_pii`). |
@@ -78,36 +78,40 @@ journald aggregator. Promoting these to `audit_logs` rows is on the
 the roadmap.
 :::
 
-System jobs (Celery) also log. Each row carries the bare action verb plus its `target_table`. Examples:
+System jobs (Celery) also log. Each row carries an `action`, either a generic verb such as `create` or a named event such as `backup.completed`, plus its `target_table`. Examples:
 
 - `target_table=scans&action=create` (system, when a webhook triggers a scan)
-- `target_table=dt_orphans&action=delete`
-- `target_table=backups&action=create`
+- `target_table=backups&action=backup.completed`
 - `target_table=notifications&action=create`
 
-:::note Filter-visible vs raw-row tables
-The Admin UI filter dropdown for `target_table` is bounded by the
-`AuditTargetTable` whitelist in `apps/backend/schemas/admin_ops.py`.
-Rows with table names outside this whitelist (e.g. `dt_orphans`,
-`backups`, `api_keys`, `notifications`, `dt_breaker`) still land in
-`audit_logs` but can only be queried by raw SQL.
+:::note Which `target_table` values can be filtered
+The filter accepts every name the portal writes: each audited table, the events
+written without a table of their own (`backups`), and `teams`, the name of
+`groups` before the rename. `target_table=groups` and `target_table=teams`
+both return the rows of either name, because rows written before the upgrade
+cannot be changed. Any other value returns `422`. Rows that an older release
+wrote under a name no longer on the list are found with `action`, the date range
+and `q`.
 :::
 
 ## The audit log page
 
 **/admin/audit** is a paginated, filterable view.
 
-### Filters
+### Filters {#filters}
 
 The inline filter bar in this release:
 
 - **Actor**: a user picker. Type part of a name or email and choose the person; deactivated accounts are listed too. The URL carries the user's id (`actor=<uuid>`), so a shared link selects the same person. Choose **All actors** to clear it.
-- **Target table** — single-select from the enum (`projects`, `teams`, `users`, `vulnerability_findings`, …).
+- **Target table**: a searchable list of every name in `target_table`. A URL that names a value the portal does not know shows an error instead of every row.
+- **Target ID**: the exact `target_id`. It needs a target table, and is unavailable until you pick one.
+- **Request ID**: the exact `request_id`, which returns every row one request wrote. The caller can set this value with the `X-Request-ID` header, so check the actor and time of the rows too.
+- A target ID or request ID that is longer than 64 characters or only spaces is refused (`422`) rather than cut or ignored.
 - **Action**: a select over every action the portal writes: the generic verbs `create`, `update`, `delete`, `archive` and `unarchive`, followed by named events such as `backup.restore_requested`, `user.mfa_cleared` or `sca_pr_comment.posted`. The page asks for an exact match (`action_match=exact`, case-insensitive), so `archive` returns only `archive` rows, not `unarchive`, and `update` does not return `sca_pr_comment.updated`. The CSV export uses the same match. The API keeps a substring match as its default; see [Filtering by action over the API](#action-match).
 - **Date range** — `from` and `to` (custom).
 - **Search** — free-text query (`q`). Performs an `ilike` match against the JSON-encoded `diff` column. `action` and `target_table` are separate filter parameters (`action=`, `target_table=`); `q` does not match those columns.
 
-Filters compose. The URL updates so you can share a filtered view with a teammate. Multi-select dropdowns, preset date ranges, request-ID filter, and a target-ID filter are on the roadmap (see below).
+Filters compose. The URL updates so you can share a filtered view with a teammate. Opening a row shows links to the other rows of the same request and of the same object. Multi-select dropdowns and preset date ranges are on the roadmap (see below).
 
 ### Table
 
@@ -173,7 +177,7 @@ Filter: `target_table=security_findings&action=update`, then expand each row's d
 
 ### "Trace one request end-to-end"
 
-When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Filter the audit log by that `request_id` and you get the canonical record of every write the request triggered. Cross-reference with structured logs:
+When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Filter: `request_id=<request-id>` (or **Request ID** on the admin page). You get the record of every audited write the request triggered. Cross-reference with structured logs:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash
@@ -410,7 +414,7 @@ This requires a `super_admin` SQL session (no UI).
 
 The following capabilities are referenced in early docs but are **not** shipped in this release:
 
-- Multi-select filters (Action multi-select, Target table multi-select), preset date ranges (last hour / today / last 7 days), exact-match Target ID filter, and Request ID filter on `/admin/audit`.
+- Multi-select filters (Action multi-select, Target table multi-select) and preset date ranges (last hour / today / last 7 days) on `/admin/audit`.
 - An `actor_kind` column / filter (today the audit row's actor is identified by `actor_user_id`; API-key actors are inferred from the action context).
 - Promote SBOM export (`sbom_exported`), NOTICE file download, and API-key revocation events from `structlog`-only into `audit_logs` rows — planned.
 

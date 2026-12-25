@@ -314,7 +314,12 @@
         "actor_empty": "일치하는 사용자가 없습니다.",
         "actor_load_failed": "사용자 목록을 불러오지 못했습니다.",
         "actor_truncated": "처음 {{count}}명만 표시합니다. 검색어를 입력해 범위를 좁히세요.",
-        "action_all": "모든 작업"
+        "action_all": "모든 작업",
+        "target_id_label": "대상 ID",
+        "request_id_label": "요청 ID",
+        "target_id_needs_table": "테이블을 먼저 고르세요",
+        "target_table_search": "테이블 검색",
+        "target_table_empty": "일치하는 테이블이 없습니다."
       },
       "column": {
         "created_at": "시각",
@@ -333,13 +338,25 @@
         "request_label": "요청 ID",
         "diff_label": "변경 내용",
         "no_diff": "기록된 변경 내용이 없습니다.",
-        "sha256_pill": "sha256:{{prefix}}…"
+        "sha256_pill": "sha256:{{prefix}}…",
+        "same_request": "이 요청의 다른 기록",
+        "same_target": "이 대상의 다른 기록"
       },
       "empty": "현재 필터에 해당하는 감사 항목이 없습니다. 필터를 바꾸거나 지우세요.",
       "toast": {
         "csv_started": "CSV 내보내기가 시작되었습니다."
       },
-      "empty_title": "감사 항목이 없습니다"
+      "empty_title": "감사 항목이 없습니다",
+      "invalid": {
+        "unknown_table": "주소에 이 포털이 모르는 대상 테이블({{value}})이 있습니다. 행을 표시하지 않습니다.",
+        "target_needs_table": "주소에 대상 테이블 없이 대상 ID가 있습니다. 행을 표시하지 않습니다.",
+        "clear": "테이블 필터 지우기",
+        "target_id_too_long": "대상 ID가 64자를 넘습니다. 행을 표시하지 않습니다.",
+        "request_id_too_long": "요청 ID가 64자를 넘습니다. 행을 표시하지 않습니다.",
+        "target_id_blank": "대상 ID에 공백만 있습니다. 행을 표시하지 않습니다.",
+        "request_id_blank": "요청 ID에 공백만 있습니다. 행을 표시하지 않습니다.",
+        "clear_value": "ID 필터 지우기"
+      }
     },
     "health": {
       "title": "시스템 상태",

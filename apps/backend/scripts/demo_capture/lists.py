@@ -256,7 +256,13 @@ def capture_lists(
             if response.status_code != 200:
                 continue
             for sample in samples.get(entry.name, ()):
-                query = fill(sample.query, binding)
+                values = binding
+                if sample.source:
+                    found = session.bindings(sample.source, problems)
+                    if not found:
+                        continue
+                    values = {**binding, **found[0]}
+                query = fill(sample.query, values)
                 _, answer = session.get(f"{path}?{query}" if query else path)
                 if answer.status_code != 200:
                     problems.append(

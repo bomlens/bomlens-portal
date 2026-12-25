@@ -164,7 +164,7 @@ Key 발급 후:
 <!-- docs-uat: id=apikeys-verify-curl kind=manual tier=manual -->
 1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects`가 200과 팀 프로젝트를 반환.
 <!-- docs-uat: id=apikeys-verify-audit-row kind=manual tier=manual -->
-2. 감사 로그가 prefix와 함께 `target_table=api_keys&action=create` 행을 기록. Admin UI 에서는 `target_table=api_keys`로 필터링할 수 없습니다 — `api_keys`가 `AuditTargetTable` 화이트리스트에 없기 때문입니다([감사 로그 → 필터 노출 vs raw 행 테이블](./audit-log.md#무엇이-기록되는가) 참고). 검증은 raw SQL 로:
+2. 감사 로그가 prefix와 함께 `target_table=api_keys&action=create` 행을 기록합니다. `/admin/audit`에서 필터로 찾거나([감사 로그 → 필터](./audit-log.md#filters) 참고) SQL로 확인합니다.
 
    ```sql
    SELECT * FROM audit_logs

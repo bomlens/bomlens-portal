@@ -5,7 +5,9 @@
  *
  * Inline filter toolbar (no modal) over a compact 40px-row table. Filters:
  *   - actor_user_id     - user picker by name or email (AuditActorCombobox).
- *   - target_table      - closed-enum select (matches AuditTargetTable).
+ *   - target_table      - searchable list (matches AuditTargetTable).
+ *   - target_id         - exact match; needs a target table.
+ *   - request_id        - exact match.
  *   - action            - select over AUDIT_ACTIONS (pinned to the backend by
  *                         tests/unit/contracts/auditActions.test.ts).
  *   - from / to         — datetime-local inputs.
@@ -13,10 +15,13 @@
  *
  * L-14: filter state lives in the URL (`useSearchParams`, ApprovalsPage
  * pattern) so a filtered view survives reload and can be shared. Params:
- * actor / target_table / action / from / to / q / page / page_size.
- * Defaults DELETE the param so the URL stays clean; unknown or invalid
- * values fall back to the default. The diff search keeps a local mirror and
- * commits to the URL after a 300ms debounce so typing doesn't spam history.
+ * actor / target_table / target_id / request_id / action / from / to / q /
+ * page / page_size. Defaults DELETE the param so the URL stays clean; unknown
+ * or invalid values fall back to the default, except `target_table`,
+ * `target_id` and `request_id`: showing every row (or the rows for a cut-off
+ * id) for a filter that was not applied would mislead, so the page says so and
+ * lists nothing. The text inputs keep a local mirror and commit to the URL
+ * after a 300ms debounce so typing doesn't spam history.
  *
  * L-15: the list auto-refreshes every 2.5s (see useAdminAudit) so writes
  * show up without pressing Refresh.
@@ -46,10 +51,12 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
+import { Notice } from "@/components/primer/Notice";
 import { Skeleton } from "@/components/primer/Skeleton";
 import RelativeTime from "@/components/RelativeTime";
 import { AdminAuditDrawer } from "@/features/admin/audit/AdminAuditDrawer";
 import { AuditActorCombobox } from "@/features/admin/audit/AuditActorCombobox";
+import { AuditTargetTableCombobox } from "@/features/admin/audit/AuditTargetTableCombobox";
 import {
   AUDIT_ACTIONS,
   AUDIT_TARGET_TABLES,
@@ -66,10 +73,19 @@ import {
 } from "@/features/admin/lib/adminErrorMessage";
 import { cn } from "@/lib/utils";
 
-const EXTRA_FILTER_IDS = ["target_table", "action", "from", "to"] as const;
+const EXTRA_FILTER_IDS = [
+  "target_table",
+  "target_id",
+  "request_id",
+  "action",
+  "from",
+  "to",
+] as const;
 type ExtraFilterId = (typeof EXTRA_FILTER_IDS)[number];
 const EXTRA_PARAM: Record<ExtraFilterId, string> = {
   target_table: "target_table",
+  target_id: "target_id",
+  request_id: "request_id",
   action: "action",
   from: "from",
   to: "to",
@@ -87,11 +103,11 @@ const DEFAULT_PAGE_SIZE = 50;
 
 // L-14 — URL filter parsers (ApprovalsPage pattern). Reject any value
 // outside the allowed shape so a stale or hand-edited URL doesn't poison
-// the typed state — invalid values fall back to the default.
-function parseTargetTableParam(v: string | null): AuditTargetTable | "all" {
+// the typed state.
+function parseTargetTableParam(v: string | null): AuditTargetTable | null {
   return v && (AUDIT_TARGET_TABLES as readonly string[]).includes(v)
     ? (v as AuditTargetTable)
-    : "all";
+    : null;
 }
 // datetime-local values — YYYY-MM-DDTHH:mm with optional :ss.
 const DATETIME_LOCAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
@@ -100,6 +116,18 @@ function parseDateTimeParam(v: string | null): string {
 }
 function parseTextParam(v: string | null, maxLength: number): string {
   return v ? v.slice(0, maxLength) : "";
+}
+// The server refuses a longer value (the columns are 64 characters) and a
+// blank one. The id filters match exactly, so cutting or dropping the value
+// here would answer a question nobody asked.
+const ID_MAX_LENGTH = 64;
+function idProblem(value: string): "too_long" | "blank" | null {
+  if (value === "") return null;
+  if ([...value].length > ID_MAX_LENGTH) return "too_long";
+  return value.trim() === "" ? "blank" : null;
+}
+function clipForDisplay(value: string): string {
+  return [...value].slice(0, ID_MAX_LENGTH).join("");
 }
 function parsePageParam(v: string | null): number {
   if (!v) return 1;
@@ -122,12 +150,24 @@ function parsePageSizeParam(
  * change from outside (back/forward, hand-edited URL) flows back into the
  * input. Committing the raw value keeps `paramValue === input` after the
  * round-trip so the debounce effect settles.
+ *
+ * Text still waiting for its 300ms belongs to the filter it was typed into:
+ * when `scope` changes, or `reset` is called, it is dropped instead of being
+ * committed.
  */
 function useDebouncedFilterInput(
   paramValue: string,
   commit: (next: string | null) => void,
-): [string, (next: string) => void] {
+  scope = "",
+): [string, (next: string) => void, () => void] {
   const [input, setInput] = useState(paramValue);
+  const [inputScope, setInputScope] = useState(scope);
+  if (inputScope !== scope) {
+    // Adjusted while rendering, so no effect ever sees the stale text.
+    setInputScope(scope);
+    setInput(paramValue);
+  }
+  const reset = useCallback(() => setInput(paramValue), [paramValue]);
   useEffect(() => {
     setInput(paramValue);
   }, [paramValue]);
@@ -136,7 +176,7 @@ function useDebouncedFilterInput(
     const id = setTimeout(() => commit(input === "" ? null : input), 300);
     return () => clearTimeout(id);
   }, [input, paramValue, commit]);
-  return [input, setInput];
+  return [input, setInput, reset];
 }
 
 export function AdminAuditPage() {
@@ -146,7 +186,28 @@ export function AdminAuditPage() {
   //     source; the three text inputs keep a debounced local mirror. ---
   const [searchParams, setSearchParams] = useSearchParams();
   const actorParam = parseTextParam(searchParams.get("actor"), 255);
-  const targetTable = parseTargetTableParam(searchParams.get("target_table"));
+  const rawTargetTable = searchParams.get("target_table") ?? "";
+  const targetTable = parseTargetTableParam(rawTargetTable);
+  const targetIdParam = searchParams.get("target_id") ?? "";
+  const requestIdParam = searchParams.get("request_id") ?? "";
+  const targetIdProblem = idProblem(targetIdParam);
+  const requestIdProblem = idProblem(requestIdParam);
+  const invalidFilter =
+    rawTargetTable && !targetTable
+      ? "unknown_table"
+      : targetIdParam && !targetTable
+        ? "target_needs_table"
+        : targetIdProblem
+          ? (`target_id_${targetIdProblem}` as const)
+          : requestIdProblem
+            ? (`request_id_${requestIdProblem}` as const)
+            : null;
+  // The param the notice's button clears.
+  const invalidParam = invalidFilter?.startsWith("request_id")
+    ? "request_id"
+    : invalidFilter?.startsWith("target_id")
+      ? "target_id"
+      : "target_table";
   const actionParam = parseTextParam(searchParams.get("action"), 64);
   const fromParam = parseDateTimeParam(searchParams.get("from"));
   const toParam = parseDateTimeParam(searchParams.get("to"));
@@ -161,6 +222,10 @@ export function AdminAuditPage() {
           const out = new URLSearchParams(prev);
           if (next == null || next === "") out.delete(key);
           else out.set(key, next);
+          // An id means nothing under another table.
+          if (key === "target_table" && (!next || next !== prev.get(key))) {
+            out.delete("target_id");
+          }
           // Any filter change rewinds to page 1 so the user doesn't land
           // on a now-empty page after narrowing the result set.
           out.delete("page");
@@ -213,6 +278,18 @@ export function AdminAuditPage() {
     [updateFilterParam],
   );
   const [qInput, setQInput] = useDebouncedFilterInput(qParam, commitQ);
+  const commitTargetId = useCallback(
+    (next: string | null) => updateFilterParam("target_id", next),
+    [updateFilterParam],
+  );
+  const [targetIdInput, setTargetIdInput, resetTargetIdInput] =
+    useDebouncedFilterInput(targetIdParam, commitTargetId, rawTargetTable);
+  const commitRequestId = useCallback(
+    (next: string | null) => updateFilterParam("request_id", next),
+    [updateFilterParam],
+  );
+  const [requestIdInput, setRequestIdInput, resetRequestIdInput] =
+    useDebouncedFilterInput(requestIdParam, commitRequestId);
 
   // Secondary filters (table, action, from, to) sit behind "Add filter" so the
   // toolbar fits one row at 1024 px. A filter that holds a value in the URL is
@@ -222,17 +299,29 @@ export function AdminAuditPage() {
   );
   const activeExtras = useMemo(() => {
     const out = new Set<ExtraFilterId>(shownExtras);
-    if (targetTable !== "all") out.add("target_table");
+    if (rawTargetTable) out.add("target_table");
+    if (targetIdParam) out.add("target_id");
+    if (requestIdParam) out.add("request_id");
     if (actionParam) out.add("action");
     if (fromParam) out.add("from");
     if (toParam) out.add("to");
     return out;
-  }, [shownExtras, targetTable, actionParam, fromParam, toParam]);
+  }, [
+    shownExtras,
+    rawTargetTable,
+    targetIdParam,
+    requestIdParam,
+    actionParam,
+    fromParam,
+    toParam,
+  ]);
   const toggleExtra = useCallback(
     (id: string) => {
       const key = id as ExtraFilterId;
       if (activeExtras.has(key)) {
         // Selecting a shown filter removes it and clears its value.
+        if (key === "target_id") resetTargetIdInput();
+        if (key === "request_id") resetRequestIdInput();
         updateFilterParam(EXTRA_PARAM[key], null);
         setShownExtras((prev) => {
           const next = new Set(prev);
@@ -243,7 +332,7 @@ export function AdminAuditPage() {
         setShownExtras((prev) => new Set(prev).add(key));
       }
     },
-    [activeExtras, updateFilterParam],
+    [activeExtras, updateFilterParam, resetTargetIdInput, resetRequestIdInput],
   );
   const extraOptions = useMemo(
     () =>
@@ -277,7 +366,9 @@ export function AdminAuditPage() {
   const queryParams = useMemo(
     () => ({
       actor_user_id: actorParam.trim() || null,
-      target_table: targetTable === "all" ? null : targetTable,
+      target_table: targetTable,
+      target_id: targetTable ? targetIdParam.trim() || null : null,
+      request_id: requestIdParam.trim() || null,
       action: actionParam.trim() || null,
       from: fromParam || null,
       to: toParam || null,
@@ -288,6 +379,8 @@ export function AdminAuditPage() {
     [
       actorParam,
       targetTable,
+      targetIdParam,
+      requestIdParam,
       actionParam,
       fromParam,
       toParam,
@@ -301,15 +394,17 @@ export function AdminAuditPage() {
   // drawer renders from the `openEntry` snapshot captured at click time
   // (it never re-derives from the refetched list), so replacing the row
   // objects underneath cannot shake its content.
-  const auditQuery = useAdminAudit(queryParams);
-  const items = auditQuery.data?.items ?? [];
+  const auditQuery = useAdminAudit(queryParams, {
+    enabled: invalidFilter === null,
+  });
+  const items = invalidFilter ? [] : (auditQuery.data?.items ?? []);
   // The observer watches the scroll region, whose box does not change when the
   // table replaces (or is replaced by) the empty state, so re-measure then.
   const hasRows = items.length > 0;
   useEffect(() => {
     updateScrollCue();
   }, [updateScrollCue, hasRows, auditQuery.isLoading, auditQuery.isError]);
-  const total = auditQuery.data?.total ?? 0;
+  const total = invalidFilter ? 0 : (auditQuery.data?.total ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   function notify(text: string, tone: "success" | "error", key?: string) {
@@ -322,6 +417,8 @@ export function AdminAuditPage() {
       const { blobUrl, filename } = await downloadAdminAuditCsv({
         actor_user_id: queryParams.actor_user_id,
         target_table: queryParams.target_table,
+        target_id: queryParams.target_id,
+        request_id: queryParams.request_id,
         action: queryParams.action,
         from: queryParams.from,
         to: queryParams.to,
@@ -346,7 +443,11 @@ export function AdminAuditPage() {
     }
   }
 
-  const isEmpty = !auditQuery.isLoading && !auditQuery.isError && items.length === 0;
+  const isEmpty =
+    !invalidFilter &&
+    !auditQuery.isLoading &&
+    !auditQuery.isError &&
+    items.length === 0;
 
   return (
     <div className="flex h-full flex-col" data-testid="admin-audit-page">
@@ -359,7 +460,7 @@ export function AdminAuditPage() {
               size="sm"
               variant="outline"
               onClick={() => auditQuery.refetch()}
-              disabled={auditQuery.isFetching}
+              disabled={auditQuery.isFetching || invalidFilter !== null}
               data-testid="admin-audit-refresh"
             >
               <SyncIcon
@@ -372,7 +473,7 @@ export function AdminAuditPage() {
               size="sm"
               variant="outline"
               onClick={handleExport}
-              disabled={exporting}
+              disabled={exporting || invalidFilter !== null}
               data-testid="admin-audit-export-csv"
             >
               <DownloadIcon size={16} />
@@ -419,33 +520,61 @@ export function AdminAuditPage() {
           />
         </div>
         {activeExtras.has("target_table") ? (
-        <div className="w-36">
+        <div className="w-48">
           <Label
             htmlFor="admin-audit-target-table"
             className="text-xs text-muted-foreground"
           >
             {t("admin.audit.filter.target_table_label")}
           </Label>
-          <Select block
-            id="admin-audit-target-table"
-            data-testid="admin-audit-target-table"
-            value={targetTable}
-            onChange={(e) =>
-              updateFilterParam(
-                "target_table",
-                e.target.value === "all" ? null : e.target.value,
-              )
+          <AuditTargetTableCombobox
+            triggerId="admin-audit-target-table"
+            selected={targetTable}
+            unknown={
+              rawTargetTable && !targetTable
+                ? clipForDisplay(rawTargetTable)
+                : undefined
             }
+            onSelect={(value) => updateFilterParam("target_table", value)}
+          />
+        </div>
+        ) : null}
+        {activeExtras.has("target_id") ? (
+        <div className="w-48">
+          <Label
+            htmlFor="admin-audit-target-id"
+            className="text-xs text-muted-foreground"
           >
-            <option value="all">
-              {t("admin.audit.filter.target_table_all")}
-            </option>
-            {AUDIT_TARGET_TABLES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
+            {t("admin.audit.filter.target_id_label")}
+          </Label>
+          <Input
+            id="admin-audit-target-id"
+            data-testid="admin-audit-target-id"
+            value={targetIdInput}
+            disabled={!targetTable}
+            placeholder={
+              targetTable ? undefined : t("admin.audit.filter.target_id_needs_table")
+            }
+            onChange={(e) => setTargetIdInput(e.target.value)}
+            className="h-8 font-mono text-xs"
+          />
+        </div>
+        ) : null}
+        {activeExtras.has("request_id") ? (
+        <div className="w-48">
+          <Label
+            htmlFor="admin-audit-request-id"
+            className="text-xs text-muted-foreground"
+          >
+            {t("admin.audit.filter.request_id_label")}
+          </Label>
+          <Input
+            id="admin-audit-request-id"
+            data-testid="admin-audit-request-id"
+            value={requestIdInput}
+            onChange={(e) => setRequestIdInput(e.target.value)}
+            className="h-8 font-mono text-xs"
+          />
         </div>
         ) : null}
         {activeExtras.has("action") ? (
@@ -539,7 +668,32 @@ export function AdminAuditPage() {
         data-testid="admin-audit-table"
         aria-busy={auditQuery.isLoading}
       >
-        {auditQuery.isError ? (
+        {invalidFilter ? (
+          <div className="px-6 py-4">
+            <Notice tone="error" data-testid="admin-audit-invalid-filter" data-reason={invalidFilter}>
+              <p>
+                {t(`admin.audit.invalid.${invalidFilter}`, {
+                  value: clipForDisplay(rawTargetTable),
+                })}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => updateFilterParam(invalidParam, null)}
+                data-testid="admin-audit-invalid-filter-clear"
+              >
+                {t(
+                  invalidParam === "target_table"
+                    ? "admin.audit.invalid.clear"
+                    : "admin.audit.invalid.clear_value",
+                )}
+              </Button>
+            </Notice>
+          </div>
+        ) : null}
+
+        {auditQuery.isError && !invalidFilter ? (
           <div className="px-6 py-4">
             <Alert variant="destructive" data-testid="admin-audit-error">
               <AlertDescription>{t("admin.errors.unknown")}</AlertDescription>
@@ -547,7 +701,7 @@ export function AdminAuditPage() {
           </div>
         ) : null}
 
-        {isEmpty ? (
+        {invalidFilter ? null : isEmpty ? (
           <EmptyState
             icon={<HistoryIcon size={24} />}
             title={t("admin.audit.empty_title")}
