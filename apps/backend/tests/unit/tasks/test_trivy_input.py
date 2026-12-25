@@ -311,7 +311,8 @@ def test_a_scan_target_mark_elsewhere_is_an_ordinary_component() -> None:
 
 
 def test_an_ai_bom_generators_model_component_is_renamed() -> None:
-    """Real generator output: the entry Trivy would leave out without a word."""
+    """Real generator output. This proves the renaming, not a match: Trivy
+    0.72.0 does not support the ``pkg:huggingface`` purl type."""
     doc = json.loads(_AIBOM_FIXTURE.read_text())
 
     assert replace_unreadable_types(doc) >= 1

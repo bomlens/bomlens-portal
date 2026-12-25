@@ -134,10 +134,11 @@ These commands **replace** the live database content, and `restore.sh` also repl
 
 ## Vulnerabilities that appear after the component type fix {#component-types-rematch}
 
-From this release the vulnerability scanner reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)).
+From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)).
 
 - An uploaded SBOM is not rematched. Upload it again to match those components.
-- An earlier source scan that has its source preserved can gain findings at its next scheduled rematch. Its gate result can change and notifications can be sent.
+- A source scan that has its SBOM preserved can gain findings at its next scheduled rematch. Its gate result can change and notifications can be sent.
+- With the BomLens engine, the default on Docker Compose and Helm, the portal uses the engine's own report for a scan, which still leaves these components out. This applies to new scans too: they are matched at their first scheduled rematch, with the same effect on the gate and notifications.
 
 ## Skipping versions
 

@@ -132,6 +132,14 @@ docker-compose up -d
 위 명령은 라이브 데이터베이스 내용을 **교체**하며, 백업에 workspace 압축 파일이 있으면 `restore.sh`가 스캔 작업 공간도 교체합니다. 백업 이후에 기록한 데이터는 사라집니다. `rm`이나 `down`에 `-v`를 붙이지 마세요. 볼륨이 삭제됩니다.
 :::
 
+## 컴포넌트 타입 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
+
+이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고).
+
+- 업로드한 SBOM은 다시 대조되지 않습니다. 해당 컴포넌트를 대조하려면 다시 업로드하세요.
+- SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+- Docker Compose와 Helm의 기본인 BomLens 엔진을 쓰면 포털은 스캔에 엔진이 만든 보고서를 그대로 쓰며, 이 보고서에는 해당 컴포넌트가 여전히 빠져 있습니다. 새 스캔도 마찬가지입니다. 첫 주기 재대조 때 대조되므로 그때 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+
 ## 버전 점프
 
 각 중간 버전이 forward-only 마이그레이션 경로를 가지는 한, 한 번의 `upgrade.sh` 실행으로 여러 버전 점프가 가능하며 한 번에 2.0.0 → 2.0.5는 지원됩니다. CI는 빈 데이터베이스뿐 아니라, 최신 배포 릴리스에서 개발 최신본으로 올릴 때 API로 데이터를 채운 데이터베이스에서도 마이그레이션 체인을 검증합니다. 옮길 행이 있을 때만 어긋나는 데이터 마이그레이션을 릴리스 전에 잡기 위해서입니다.
@@ -146,13 +154,6 @@ docker-compose up -d
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
-
-## 컴포넌트 타입 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
-
-이번 릴리스부터 취약점 스캐너가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고).
-
-- 업로드한 SBOM은 다시 대조되지 않습니다. 해당 컴포넌트를 대조하려면 다시 업로드하세요.
-- 소스가 보존된 예전 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
 
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
