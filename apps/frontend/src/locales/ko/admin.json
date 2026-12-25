@@ -354,6 +354,7 @@
         "disk": "디스크",
         "active_scans": "실행 중 스캔",
         "last_24h_errors": "최근 24시간 오류",
+        "vulnerability_rematch": "CVE 재매칭",
         "gate_verdict_repost": "게이트 판정 재게시"
       },
       "status": {
@@ -382,6 +383,11 @@
         "last_24h_errors": {
           "count": "최근 24시간 실패한 스캔 {{count}}건",
           "count_other": "최근 24시간 실패한 스캔 {{count}}건"
+        },
+        "vulnerability_rematch": {
+          "up_to_date": "스캔 {{count}}개 최신 상태",
+          "up_to_date_other": "스캔 {{count}}개 최신 상태",
+          "behind": "스캔 {{total}}개 중 {{behind}}개를 {{hours}}시간 넘게 재매칭하지 못함"
         },
         "gate_verdict_repost": {
           "last_run": "마지막 실행 {{count}}분 전",

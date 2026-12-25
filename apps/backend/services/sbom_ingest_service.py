@@ -66,10 +66,10 @@ from core.audit import bind_audit_team
 from core.config import (
     sbom_ingest_max_bytes,
     sbom_ingest_max_components,
-    workspace_root,
 )
 from core.security import CurrentUser
 from models import Scan
+from services.ingested_sbom_store import sbom_ingest_path
 from services.sbom_conformance import (
     FORMAT_CYCLONEDX,
     FORMAT_SPDX_JSON,
@@ -190,27 +190,6 @@ class SbomIngestStorageError(SbomIngestError):
     status_code = 503
     title = "SBOM Storage Unavailable"
     type_uri = "https://docs.trustedoss.io/errors/sbom-ingest-storage"
-
-
-# ---------------------------------------------------------------------------
-# Path helpers
-# ---------------------------------------------------------------------------
-
-
-def sbom_ingest_dir_for_project(project_id: uuid.UUID) -> Path:
-    """Directory holding a project's durably-stored ingested SBOMs.
-
-    Lives under ``workspace_root()`` but OUTSIDE any per-scan workspace
-    (``{workspace_root()}/{scan_id}``), which the Celery task rmtrees on
-    completion. The ingest task points its ``sbom_cyclonedx`` ScanArtifact at
-    this durable copy so the SBOM signature/bundle download surface keeps working.
-    """
-    return Path(workspace_root()) / "sbom-ingest" / str(project_id)
-
-
-def sbom_ingest_path(project_id: uuid.UUID, scan_id: uuid.UUID) -> Path:
-    """Resolve the on-disk path for one ingested SBOM (keyed by scan id)."""
-    return sbom_ingest_dir_for_project(project_id) / f"{scan_id}.cdx.json"
 
 
 # ---------------------------------------------------------------------------
@@ -518,8 +497,8 @@ async def ingest_sbom(
         unique index), we delete the just-written file before re-raising the 409,
         so no orphan SBOM is left for a scan row that does not exist.
       * If enqueue fails, the row is flipped to ``failed`` (the durable SBOM is
-        left in place — it is small, keyed by the failed scan id, and the orphan
-        workspace/retention sweep reclaims it; deleting it here would race a
+        left in place: it goes with the scan row, see
+        ``services.ingested_sbom_store``; deleting it here would race a
         retry that re-dispatches the same row). This matches ``trigger_scan``'s
         "mark failed, surface 503" behaviour.
     """
@@ -690,7 +669,5 @@ __all__ = [
     "SbomIngestTooLarge",
     "SbomIngestUnsupportedType",
     "ingest_sbom",
-    "sbom_ingest_dir_for_project",
-    "sbom_ingest_path",
     "validate_cyclonedx_document",
 ]

@@ -61,6 +61,7 @@ from models.scan import SCAN_STATUS_VALUES, VULN_SEVERITY_VALUES
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 from services import scan_outcome
+from services.rematch_queue import rematch_state_counts
 from services.sca_verdict import package_open_condition, verdict_select
 from services.sca_verdict_consistency import load_report as load_consistency_report
 from services.sca_verdict_cutover import count_states, pair_states_select
@@ -628,6 +629,22 @@ async def render_metrics(session: AsyncSession) -> str:
             "reason. Those components stay license-unknown.",
             "gauge",
             [({"reason": reason}, float(count)) for reason, count in lookups.items()],
+        )
+    )
+
+    # How far the vulnerability rematch is. Nothing else shows it: a rematch
+    # that never reaches a scan leaves no error, only findings that stop aging
+    # with the vulnerability database.
+    rematch = await rematch_state_counts(session)
+    document.append(
+        _block(
+            "bomlens_portal_rematch_scans",
+            "Current scan results by where they stand with the vulnerability rematch: "
+            "current, overdue (not matched for a day, or four rematch intervals if that is "
+            "longer), failing (overdue and the last try failed), no_sbom (no stored SBOM to "
+            "match) and container (never matched again).",
+            "gauge",
+            [({"state": state}, float(count)) for state, count in rematch.items()],
         )
     )
 

@@ -22,6 +22,7 @@ export type HealthComponentName =
   | "disk"
   | "active_scans"
   | "last_24h_errors"
+  | "vulnerability_rematch"
   | "gate_verdict_repost";
 
 export interface HealthComponent {

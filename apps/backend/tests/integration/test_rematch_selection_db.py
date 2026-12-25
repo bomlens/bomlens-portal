@@ -13,8 +13,10 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
+import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -28,8 +30,10 @@ from core.config import database_url
 from core.db import sync_session_scope
 from integrations.trivy import TrivyFailed, TrivyResult
 from models import Project, Scan, Vulnerability, VulnerabilityFinding
+from services import rematch_queue
 from services.source_preservation_service import preserve_scan_source, scan_source_tarball_path
 from tasks import vulnerability_rematch as rematch
+from tasks.scan_source_cleaner import scan_source_cleaner_task
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_scan, make_team
 
@@ -58,18 +62,15 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def _elapse(ids: list[uuid.UUID] | None, moment: datetime | None) -> None:
-    """Set when the scans (all of them for ``None``) were last tried."""
-    values: dict[str, Any] = {"last_rematched_at": moment}
-    if hasattr(Scan, "rematch_attempted_at"):
-        values["rematch_attempted_at"] = moment
+    """Set when the scans (all of them for ``None``) were last matched."""
     with sync_session_scope() as session:
-        stmt = sa.update(Scan).values(**values)
+        stmt = sa.update(Scan).values(last_rematched_at=moment, rematch_attempted_at=moment)
         session.execute(stmt if ids is None else stmt.where(Scan.id.in_(ids)))
         session.commit()
 
 
-def _seed(build: Callable[[AsyncSession], Any]) -> Any:
-    async def _run() -> Any:
+def _seed[T](build: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    async def _run() -> T:
         engine = create_async_engine(database_url())
         try:
             factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -320,3 +321,289 @@ def test_an_archived_projects_source_scan_is_left_alone(
         session.commit()
 
     assert _tick(queued) == []
+
+
+# ---------------------------------------------------------------------------
+# Turns
+# ---------------------------------------------------------------------------
+
+
+def _long_ago(scan_id: uuid.UUID) -> None:
+    """The scan had its last turn a while ago, whatever came of it."""
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(Scan).where(Scan.id == scan_id).values(rematch_attempted_at=OLD)
+        )
+        session.commit()
+
+
+def test_a_scan_whose_task_never_reports_back_is_not_first_in_line_again(
+    tmp_path: Path, queued: list[str]
+) -> None:
+    """A worker killed for memory writes nothing. The turn is on record before
+    the task is sent, so the next tick goes on to the next scan."""
+    lost = [_source_scan(tmp_path, age=timedelta(days=i + 1)) for i in range(BATCH)]
+    waiting = _source_scan(tmp_path)
+
+    assert set(_tick(queued)) == set(lost)
+    assert _tick(queued) == [waiting]
+
+
+def test_new_scans_do_not_go_ahead_of_older_ones(tmp_path: Path, queued: list[str]) -> None:
+    """A scan never matched again is as old as its own match, not first."""
+    waiting = _source_scan(tmp_path)
+    _elapse([waiting], OLD)
+    for _ in range(BATCH):
+        project = _project()
+        _keep_source(project, _scan(project, created_at=datetime.now(UTC)), tmp_path)
+
+    assert _tick(queued)[0] == waiting
+
+
+def test_a_task_that_could_not_be_sent_keeps_its_turn(
+    tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unsent, sent = _source_scan(tmp_path, age=timedelta(days=1)), _source_scan(tmp_path)
+
+    def _flaky(scan_id: str) -> None:
+        if scan_id == str(unsent):
+            raise RuntimeError("broker gone")
+        queued.append(scan_id)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rematch.rematch_scan_findings, "delay", _flaky)
+        summary = rematch.enqueue_due_rematches.run()
+    assert summary == {"checked": 2, "enqueued": 1, "ineligible": 0}
+    assert queued == [str(sent)]
+
+    assert _tick(queued) == [unsent]
+
+
+def test_the_beat_does_not_wait_for_a_scan_being_matched(
+    tmp_path: Path, queued: list[str]
+) -> None:
+    busy, free = _source_scan(tmp_path, age=timedelta(days=1)), _source_scan(tmp_path)
+    with sync_session_scope() as other:
+        other.execute(sa.select(Scan.id).where(Scan.id == busy).with_for_update())
+        assert _tick(queued) == [free]
+        other.rollback()
+
+
+def test_an_sbom_file_that_comes_back_is_matched_on_the_next_turn(
+    tmp_path: Path, queued: list[str]
+) -> None:
+    """A restored backup or a remounted volume."""
+    project = _project()
+    scan_id = _scan(project, kind="sbom")
+    assert _tick(queued) == []
+    assert _row(scan_id).rematch_skip_reason == "no_stored_sbom"
+
+    _upload_file(project, scan_id, tmp_path)
+    _long_ago(scan_id)
+    assert _tick(queued) == [scan_id]
+
+
+def test_an_archive_without_an_sbom_is_tried_once(tmp_path: Path, queued: list[str]) -> None:
+    project = _project()
+    scan_id = _scan(project)
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.txt").write_text("a")
+    preserve_scan_source(
+        scan_id=scan_id, project_id=project.id, source_dir=source, scancode_json_path=None
+    )
+    assert _tick(queued) == [scan_id]
+    rematch.rematch_scan_findings.run(str(scan_id))
+    assert _row(scan_id).rematch_skip_reason == "no_sbom_in_archive"
+
+    _long_ago(scan_id)
+    assert _tick(queued) == []
+
+
+def test_a_match_clears_the_reason_of_the_failure_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_id = _source_scan(tmp_path)
+
+    def _fails(**_kwargs: Any) -> TrivyResult:
+        raise TrivyFailed("trivy exited 1")
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _fails)
+    rematch.rematch_scan_findings.run(str(scan_id))
+    assert _row(scan_id).rematch_skip_reason == "trivy_failed"
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy_like(json.loads(REPORT.read_text())))
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is False
+    row = _row(scan_id)
+    assert row.rematch_skip_reason is None
+    assert row.last_rematched_at == row.rematch_attempted_at is not None
+
+
+# ---------------------------------------------------------------------------
+# Reading the stored upload
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["link", "fifo", "directory"])
+def test_only_a_regular_file_is_read_as_an_upload(
+    kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other scans' builds write to the same workspace."""
+    project = _project()
+    scan_id = _scan(project, kind="sbom")
+    path = _upload_file(project, scan_id, tmp_path)
+    path.unlink()
+    if kind == "link":
+        path.symlink_to(UPLOAD)
+    elif kind == "fifo":
+        os.mkfifo(path)
+    else:
+        path.mkdir()
+    calls: list[Any] = []
+    monkeypatch.setattr(rematch, "run_trivy_sbom", lambda **kwargs: calls.append(kwargs))
+
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is True
+    assert calls == []
+    assert _row(scan_id).rematch_skip_reason == "IngestedSbomUnreadable"
+
+
+@pytest.mark.parametrize("renamed", [1, 0])
+def test_trivy_reads_the_names_the_upload_was_stored_under(
+    renamed: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Go standard library of a BomLens upload is renamed for Trivy only if
+    the ingest stored it renamed (``BOMLENS_FORMAT_COMPAT_ENABLED``)."""
+    project = _project()
+    record = {"bomlens_format_compat": {"scan_targets_removed": 0, "stdlib_renamed": renamed}}
+    scan_id = _scan(project, kind="sbom", scan_metadata=record if renamed else {})
+    new_name = "pkg:github/golang/go@go1.25.5"
+    _upload_file(project, scan_id, tmp_path).write_text(
+        json.dumps(
+            {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.6",
+                "metadata": {"tools": {"components": [{"name": "BomLens"}]}},
+                "components": [{"type": "library", "name": "stdlib", "purl": new_name}],
+            }
+        )
+    )
+    read: list[str] = []
+
+    def _trivy(*, sbom_path: Path, output_dir: Path) -> TrivyResult:
+        read.extend(c["purl"] for c in json.loads(sbom_path.read_bytes())["components"])
+        return TrivyResult(report_path=output_dir / "t.json", report={"Results": []})
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy)
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is False
+    assert read == ["pkg:golang/stdlib@1.25.5" if renamed else new_name]
+
+
+# ---------------------------------------------------------------------------
+# How long an upload is kept
+# ---------------------------------------------------------------------------
+
+
+def test_an_uploads_original_goes_with_its_scan(tmp_path: Path) -> None:
+    project = _project()
+    current, deleted = _upload(project, tmp_path), _upload(project, tmp_path, ref="old")
+    failed = _scan(project, kind="sbom", status="failed", ref="other")
+    paths = {
+        scan_id: _upload_file(project, scan_id, tmp_path) for scan_id in (current, deleted, failed)
+    }
+    # Written before its scan row is committed: not a leftover yet.
+    being_uploaded = _upload_file(project, uuid.uuid4(), tmp_path)
+    foreign = being_uploaded.with_name("notes.txt")
+    foreign.write_text("not ours")
+    gone_project = tmp_path / "sbom-ingest" / str(uuid.uuid4()) / f"{uuid.uuid4()}.cdx.json"
+    gone_project.parent.mkdir()
+    gone_project.write_text("{}")
+    two_days_ago = time.time() - 2 * 24 * 3600
+    for path in (*paths.values(), foreign, gone_project):
+        os.utime(path, (two_days_ago, two_days_ago))
+    with sync_session_scope() as session:
+        session.execute(sa.delete(Scan).where(Scan.id == deleted))
+        session.commit()
+
+    scan_source_cleaner_task.run()
+
+    assert {i for i, path in paths.items() if path.exists()} == {current, failed}
+    assert being_uploaded.exists() and foreign.exists()
+    assert not gone_project.parent.exists()
+
+
+# ---------------------------------------------------------------------------
+# What an administrator sees
+# ---------------------------------------------------------------------------
+
+
+def _states() -> dict[str, int]:
+    return _seed(rematch_queue.rematch_state_counts)
+
+
+def test_the_state_counts_follow_the_queue(
+    tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = _states()
+
+    def added() -> dict[str, int]:
+        return {k: v - before[k] for k, v in _states().items() if v != before[k]}
+
+    project = _project()
+    _upload(project, tmp_path, age=timedelta(days=1))  # replaced by the next
+    good = _upload(project, tmp_path)
+    broken = _source_scan(tmp_path)
+    _tamper(_row(broken).project_id, broken)
+    _scan(_project(), kind="container")
+    _scan(_project())  # nothing stored
+    assert added() == {"overdue": 3, "container": 1}, "nothing has been tried yet"
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy_like(json.loads(REPORT.read_text())))
+    for scan_id in _tick(queued):
+        rematch.rematch_scan_findings.run(str(scan_id))
+
+    assert added() == {"current": 1, "failing": 1, "no_sbom": 1, "container": 1}
+    assert _row(good).last_rematched_at is not None
+
+
+def test_the_health_row_and_the_metric_report_the_scans_behind(tmp_path: Path) -> None:
+    from services.admin_health_service import _probe_vulnerability_rematch
+    from services.metrics_service import render_metrics
+
+    _source_scan(tmp_path)
+    counts = _states()
+    row = _seed(_probe_vulnerability_rematch)
+    behind = counts["overdue"] + counts["failing"]
+    assert behind >= 1
+    assert (row.status, row.value) == ("degraded", behind)
+    assert row.detail_params == {
+        "behind": behind,
+        "total": behind + counts["current"],
+        "hours": 24,
+    }
+    document = _seed(render_metrics)
+    for state, count in counts.items():
+        assert f'bomlens_portal_rematch_scans{{state="{state}"}} {count}' in document
+
+
+@pytest.mark.parametrize(
+    ("requested", "scanned", "tip", "superseded", "live"),
+    [
+        (None, None, None, False, True),  # unpinned
+        ("a" * 40, "a" * 40, "a" * 40, False, True),  # the tip's scan
+        ("a" * 40, "a" * 40, "b" * 40, False, False),  # an older commit
+        ("a" * 40, None, None, False, False),  # neither commit known
+        ("a" * 40, None, "a" * 40, False, False),
+        (None, None, None, True, False),  # superseded
+    ],
+)
+def test_only_a_live_result_is_announced(
+    requested: str | None, scanned: str | None, tip: str | None, superseded: bool, live: bool
+) -> None:
+    scan_id = _scan(_project(), superseded_at=OLD if superseded else None)
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(Scan)
+            .where(Scan.id == scan_id)
+            .values(requested_sha=requested, scanned_sha=scanned, ref_tip_sha=tip)
+        )
+        assert session.scalar(rematch_queue.is_live_result_stmt(scan_id)) is live

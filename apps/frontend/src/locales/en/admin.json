@@ -354,6 +354,7 @@
         "disk": "Disk",
         "active_scans": "Active scans",
         "last_24h_errors": "Errors (last 24h)",
+        "vulnerability_rematch": "CVE re-matching",
         "gate_verdict_repost": "Gate verdict repost"
       },
       "status": {
@@ -382,6 +383,11 @@
         "last_24h_errors": {
           "count": "{{count}} failed scan in the last 24h",
           "count_other": "{{count}} failed scans in the last 24h"
+        },
+        "vulnerability_rematch": {
+          "up_to_date": "{{count}} scan up to date",
+          "up_to_date_other": "{{count}} scans up to date",
+          "behind": "{{behind}} of {{total}} scans not matched for {{hours}} hours"
         },
         "gate_verdict_repost": {
           "last_run": "Last run {{count}} minute ago",

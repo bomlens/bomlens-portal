@@ -43,6 +43,7 @@ from schemas.admin_ops import (
     HealthStatus,
     SystemHealthOut,
 )
+from services import rematch_queue
 from services.admin_disk_service import _strip_credentials, get_disk_telemetry
 
 log = structlog.get_logger("admin.health.service")
@@ -319,6 +320,41 @@ def _probe_gate_verdict_repost() -> HealthComponent:
     )
 
 
+async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent:
+    """Current results the vulnerability rematch is behind on. Their findings
+    miss the CVEs published since, and nothing else says so."""
+    try:
+        counts = await rematch_queue.rematch_state_counts(session)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.vulnerability_rematch_failed", error=str(exc))
+        return HealthComponent(
+            name="vulnerability_rematch",
+            status="down",
+            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            value=None,
+        )
+    behind = counts[rematch_queue.STATE_OVERDUE] + counts[rematch_queue.STATE_FAILING]
+    total = behind + counts[rematch_queue.STATE_CURRENT]
+    hours = rematch_queue.overdue_after_hours()
+    if not behind:
+        return HealthComponent(
+            name="vulnerability_rematch",
+            status="ok",
+            detail=f"{count_noun(total, 'scan')} up to date",
+            detail_code="vulnerability_rematch.up_to_date",
+            detail_params={"count": total},
+            value=0,
+        )
+    return HealthComponent(
+        name="vulnerability_rematch",
+        status="degraded",
+        detail=f"{behind} of {count_noun(total, 'scan')} not matched for {hours} h",
+        detail_code="vulnerability_rematch.behind",
+        detail_params={"behind": behind, "total": total, "hours": hours},
+        value=behind,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -345,6 +381,7 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
         await _probe_disk(session),
         await _probe_active_scans(session),
         await _probe_last_24h_errors(session),
+        await _probe_vulnerability_rematch(session),
     ]
     if gate_verdicts_enabled():
         components.append(await asyncio.to_thread(_probe_gate_verdict_repost))

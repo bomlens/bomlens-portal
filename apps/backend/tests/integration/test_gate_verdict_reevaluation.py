@@ -845,10 +845,15 @@ async def test_a_re_evaluation_audit_row_names_the_cause(
 
 
 def _due_rematches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from services import rematch_queue
     from tasks import vulnerability_rematch
 
     queued: list[str] = []
-    monkeypatch.setattr(vulnerability_rematch, "preserved_tarball_has_sbom", lambda **_: True)
+    monkeypatch.setattr(rematch_queue, "_has_stored_sbom", lambda *_: True)
+    # Each call is a tick of its own, long after the one before.
+    with sync_session_scope() as s:
+        s.execute(sa.update(Scan).values(rematch_attempted_at=None))
+        s.commit()
     monkeypatch.setattr(vulnerability_rematch, "vuln_rematch_batch_size", lambda: 100_000)
     monkeypatch.setattr(vulnerability_rematch.rematch_scan_findings, "delay", queued.append)
     vulnerability_rematch.enqueue_due_rematches.run()
