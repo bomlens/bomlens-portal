@@ -57,9 +57,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
-- `GET /v1/projects/{id}/vex` ignored `release` and `scan_id` and returned the
-  latest scan's document. It now exports that snapshot, as the SBOM export does,
-  an unknown label is 404, and the VEX menu exports the release being viewed.
 - The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
   fire: it matched an outcome that is not published. Copy
   `bomlens-portal-alerts.rules.yml` again if you use it.
@@ -98,6 +95,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   columns to `scans`.
 - The guides no longer say that container scans are re-matched. Scan an image
   again to find new CVEs.
+- `GET /v1/projects/{id}/vex` ignored `release` and `scan_id` and returned the
+  latest scan's document. It now exports that snapshot, as the SBOM export does,
+  an unknown label is 404, and the VEX menu exports the release being viewed.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,
