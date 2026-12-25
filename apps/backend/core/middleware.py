@@ -44,6 +44,7 @@ import structlog
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from core.audit import audit_context
+from core.client_ip import resolve_client_ip
 from core.config import demo_allow_sandbox_scans, demo_read_only
 
 REQUEST_ID_HEADER = "x-request-id"
@@ -138,19 +139,12 @@ def _extract_header(scope: Scope, target: bytes) -> str | None:
 
 
 def _extract_client_ip(scope: Scope) -> str | None:
-    """
-    Resolve the caller's IP. Prefer X-Forwarded-For (first hop) so reverse
-    proxies in front of FastAPI work; fall back to the ASGI client tuple.
-    """
-    fwd = _extract_header(scope, X_FORWARDED_FOR_HEADER_BYTES)
-    if fwd:
-        # XFF is a comma-separated list — the leftmost is the original client.
-        return fwd.split(",", 1)[0].strip() or None
+    """Resolve the caller's IP (see :func:`core.client_ip.resolve_client_ip`)."""
     client = scope.get("client")
-    if isinstance(client, tuple | list) and client:
-        host = client[0]
-        return str(host) if host else None
-    return None
+    host = client[0] if isinstance(client, tuple | list) and client else None
+    return resolve_client_ip(
+        _extract_header(scope, X_FORWARDED_FOR_HEADER_BYTES), str(host) if host else None
+    )
 
 
 _SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
