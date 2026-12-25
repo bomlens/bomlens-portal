@@ -196,6 +196,12 @@ const ADMIN_ROUTES: RouteEntry[] = [
     adminOnly: true,
   },
   {
+    to: "/admin/webhooks",
+    labelKey: "common:nav.admin.webhooks",
+    icon: NAV_ICON["/admin/webhooks"],
+    adminOnly: true,
+  },
+  {
     to: "/admin/health",
     labelKey: "common:nav.admin.health",
     icon: NAV_ICON["/admin/health"],

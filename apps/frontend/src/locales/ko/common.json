@@ -99,6 +99,7 @@
       "connections": "코드 호스트 연결",
       "disk": "디스크",
       "audit": "감사 로그",
+      "webhooks": "수신 웹훅",
       "health": "시스템 상태",
       "backup": "백업"
     },

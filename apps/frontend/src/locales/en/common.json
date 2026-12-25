@@ -99,6 +99,7 @@
       "connections": "Code connections",
       "disk": "Disk",
       "audit": "Audit log",
+      "webhooks": "Incoming webhooks",
       "health": "System health",
       "backup": "Backups"
     },

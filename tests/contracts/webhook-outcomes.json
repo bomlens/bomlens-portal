@@ -1,0 +1,19 @@
+{
+  "$comment": "What webhook_deliveries.outcome can hold. Backend: services/webhook_service.py (WEBHOOK_OUTCOMES and the outcomes a redelivery supersedes). Frontend: features/admin/webhooks, which has a sentence pair per value. `no_record` is the filter value for a row with no outcome.",
+  "outcomes": [
+    "enqueued",
+    "ignored",
+    "skipped_active_scan",
+    "skipped_team_at_capacity",
+    "skipped_disk_full",
+    "capacity_retry_exhausted",
+    "skipped_project_archived"
+  ],
+  "redeliverable": [
+    "skipped_team_at_capacity",
+    "skipped_disk_full",
+    "capacity_retry_exhausted",
+    "skipped_project_archived"
+  ],
+  "no_record": "none"
+}

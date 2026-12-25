@@ -136,6 +136,18 @@
       "fixed": ""
     },
     {
+      "name": "admin-webhook-deliveries",
+      "path": "/v1/admin/webhook-deliveries",
+      "source": null,
+      "paging": {
+        "style": "page",
+        "page": "page",
+        "size": "page_size",
+        "max": 200
+      },
+      "fixed": ""
+    },
+    {
       "name": "admin-scans",
       "path": "/v1/admin/scans",
       "source": null,

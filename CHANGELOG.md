@@ -270,6 +270,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names.
 
+### Added
+
+- An **Incoming webhooks** screen for super admins (`/admin/webhooks`, `GET
+  /v1/admin/webhook-deliveries`): the deliveries from GitHub and GitLab with
+  their outcome, project and scan, what each outcome means and whether
+  redelivering runs it again. A delivery refused before it is recorded (for
+  example a wrong signature) is not listed.
+
 ### Fixed
 
 - The last line of `scripts/install.sh` printed `\033[1m` around the portal address.
