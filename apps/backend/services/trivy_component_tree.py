@@ -355,9 +355,11 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     families = {family for family, _ in systems}
     fails_on_rpm = any(not os_context.answers_release(*system) for system in systems)
     kinds = {_KIND_BY_OS.get(_canonical(f)) for f in families}
-    if len(kinds) > 1:
+    disagree = len(kinds) > 1
+    # Trivy may take the one it fails on, so this holds even when they disagree.
+    if disagree and not fails_on_rpm:
         return left_out
-    matched = next(iter(kinds), None)
+    matched = None if disagree else next(iter(kinds), None)
     only = next(iter(families)) if len(families) == 1 else None
     undetected = only is not None and only not in _DETECTED
     namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
@@ -369,12 +371,14 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
             kept.append(component)
             continue
         named = _purl_namespace(str(component["purl"]), kind)
-        if (
-            not families
-            or undetected
-            or (matched is not None and kind != matched)
-            or (fails_on_rpm and kind == "pkg:rpm/")
-            or (namespace is not None and named and named != namespace)
+        if (fails_on_rpm and kind == "pkg:rpm/") or (
+            not disagree
+            and (
+                not families
+                or undetected
+                or (matched is not None and kind != matched)
+                or (namespace is not None and named and named != namespace)
+            )
         ):
             left_out[_kind_name(kind)] += 1
         else:

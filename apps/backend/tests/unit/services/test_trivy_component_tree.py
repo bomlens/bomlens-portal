@@ -611,3 +611,19 @@ def test_taking_amazon_linux_out_is_enough_to_write_a_copy(tmp_path: Path) -> No
     copy = _copy(tmp_path, document)
 
     assert [c["type"] for c in copy["components"]] == ["library"]
+
+
+def test_a_release_trivy_fails_on_counts_among_systems_of_two_kinds(tmp_path: Path) -> None:
+    """Which system Trivy takes is not known, and one of them fails the scan."""
+    told: list[dict[str, int]] = []
+    document = _document(
+        _os("rhel", "10.0"),
+        _os("alpine", "3.19"),
+        _lib("pkg:rpm/redhat/bash@5.2"),
+        _lib("pkg:apk/alpine/musl@1.2.4"),
+    )
+
+    copy = _copy(tmp_path, document, told)
+
+    assert _purls(copy) == ["pkg:apk/alpine/musl@1.2.4"]
+    assert told == [{"rpm": 1}]
