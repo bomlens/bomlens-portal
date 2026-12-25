@@ -28,7 +28,7 @@ Each entry has:
 | `created_at` | timestamptz | When the action occurred (server clock, UTC). |
 | `actor_user_id` | UUID | The user who performed the action (null for system jobs). |
 | `team_id` | UUID | Team scope of the action when applicable (null for org-wide writes). |
-| `action` | text | Verb only (`create` / `update` / `delete`). The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
+| `action` | text | A generic verb (`create` / `update` / `delete`) or a named event such as `backup.completed`. The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
 | `target_table` | text | Table the affected object lives in (`projects`, `groups`, `users`, `vulnerability_findings`, …). A few events use a name that is not a table, such as `backups`. |
 | `target_id` | String(64) | The affected object's identifier. |
 | `request_id` | text | Correlates with structured logs (`X-Request-ID`). |

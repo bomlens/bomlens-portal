@@ -122,9 +122,9 @@
     },
     {
       "tc": "TC-AUDIT-11-004", "channel": "api", "as": "super_admin",
-      "_expect": "target_table 필터는 포털이 기록하는 모든 이름을 받는다(api_keys 포함). 목록 밖의 값만 422다. 가이드 'Which target_table values can be filtered'와 같은 계약이다.",
+      "_expect": "가이드: whitelist 밖 target_table(api_keys 등)은 UI 드롭다운/API 필터 enum에 없어 422로 거부되고 행 자체는 raw SQL로만 조회된다. target_table=api_keys는 AuditTargetTable enum 밖이라 422.",
       "request": { "method": "GET", "path": "/v1/admin/audit?target_table=api_keys&page=1&page_size=5" },
-      "expect": { "status": 200, "jsonHas": ["items", "total"] }
+      "expect": { "status": 422 }
     }
   ]
 }

@@ -223,7 +223,9 @@ export function AdminAuditPage() {
           if (next == null || next === "") out.delete(key);
           else out.set(key, next);
           // An id means nothing under another table.
-          if (key === "target_table") out.delete("target_id");
+          if (key === "target_table" && (!next || next !== prev.get(key))) {
+            out.delete("target_id");
+          }
           // Any filter change rewinds to page 1 so the user doesn't land
           // on a now-empty page after narrowing the result set.
           out.delete("page");

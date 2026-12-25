@@ -28,7 +28,7 @@ sidebar_position: 4
 | `created_at` | timestamptz | 작업 발생 시각(서버 시계, UTC). |
 | `actor_user_id` | UUID | 작업 수행 사용자(시스템 작업은 null). |
 | `team_id` | UUID | 해당 시 작업의 팀 범위(조직 단위 쓰기는 null). |
-| `action` | text | 동사만(`create` / `update` / `delete`). 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
+| `action` | text | `create` / `update` / `delete` 같은 일반 동작 또는 `backup.completed` 같은 이름 있는 이벤트. 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
 | `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `groups`, `users`, `vulnerability_findings` 등). `backups`처럼 테이블이 아닌 이름을 쓰는 이벤트도 있습니다. |
 | `target_id` | String(64) | 영향 받은 객체의 식별자. |
 | `request_id` | text | 구조화 로그(`X-Request-ID`)와 상관. |

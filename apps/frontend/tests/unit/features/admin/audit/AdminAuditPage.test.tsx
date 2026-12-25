@@ -831,6 +831,15 @@ describe("AdminAuditPage", () => {
     expect(screen.getByTestId("admin-audit-target-id")).toHaveValue("");
   });
 
+  it("keeps the target ID when the same table is picked again", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    renderPage("/admin/audit?target_table=scans&target_id=t9&page=2");
+    await pickTargetTable("scans");
+    // The page param going away shows that the pick was committed.
+    await waitFor(() => expect(search()).not.toContain("page="));
+    expect(search()).toBe("?target_table=scans&target_id=t9");
+  });
+
   it.each(["target_id", "request_id"] as const)(
     "drops a %s still being typed when its filter is removed",
     async (id) => {
