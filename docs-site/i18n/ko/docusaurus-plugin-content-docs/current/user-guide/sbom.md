@@ -157,12 +157,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 파일명이 구분되게 지정되어(`sbom-<project>-<profile>.<ext>`) 표준 내보내기와
 혼동되지 않습니다.
 
-:::caution 프로파일 내보내기에는 서명이 붙지 않습니다
-cosign [서명](../ci-integration/sbom-signature-verification.md)은 **기본** SBOM —
-스캔 시점에 생성된 정확한 바이트 — 에만 적용됩니다. 정책 프로파일은 요청 시점에
-생성되므로 **서명이 없으며**, 프로파일 내보내기에 대해 `cosign verify-blob`을
-실행하면 실패합니다. 검증 가능한 서명 산출물이 필요하면 기본 내보내기를 쓰고,
-프로파일 내보내기는 검토·배포용 편의로 취급하십시오.
+:::caution 내보낸 파일에는 서명이 없습니다
+cosign [서명](../ci-integration/sbom-signature-verification.md)의 대상은 스캔이 만든
+SBOM 파일입니다. 내보내기는 프로파일을 쓰든 쓰지 않든 요청할 때 새로 만드는
+문서라서 **서명이 없으며**, `cosign verify-blob`을 실행하면 실패합니다. 검증할 수
+있는 SBOM이 필요하면 서명된 파일이 든 서명 번들을 내려받으십시오.
 :::
 
 ## NOTICE 파일

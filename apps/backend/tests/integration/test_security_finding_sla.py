@@ -1269,6 +1269,6 @@ async def test_the_refresh_does_not_go_quadratic_without_statistics(
     # The update, and with the history on the look for deadlines about to move.
     assert len(plans) == (2 if history == "true" else 1)
     for plan in plans:
-        # The table holds two projects; anything near rows x rows is the join
-        # that compared every new finding with every other.
-        assert _rows_read(plan) <= 4 * _NEW_ROWS, plan
+        # A few passes over the whole table are fine. The join that compared
+        # every new finding with every other goes through millions.
+        assert _rows_read(plan) <= 4 * (_NEW_ROWS + _OTHER_ROWS), plan

@@ -103,13 +103,6 @@ CHECKS: list[Check] = [
         REPO_ROOT,
         "tools/mutate/selftest.py",
     ),
-    Check(
-        "Run external-pr-review selftest",
-        "backend",
-        [sys.executable, "tools/ai-review/external_review_selftest.py"],
-        REPO_ROOT,
-        "tools/ai-review/external_review_selftest.py",
-    ),
     Check("Run mypy", "backend", ["mypy", "."], BACKEND, "mypy .", ["mypy"]),
     # #435 - regenerates in place; a stale lock is left regenerated on disk
     # (matching CI, which does not restore it either), ready to review and

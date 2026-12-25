@@ -121,16 +121,19 @@ column.
   [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
   The DT term still appears in this glossary because legacy audit-log rows
   reference it.
-- **cosign.** Sigstore's signing CLI. BomLens Portal signs every source
-  scan's CycloneDX SBOM with cosign (`cosign sign-blob`) so a consumer
-  can verify it with `cosign verify-blob`. Key-based signing is the
-  self-hosted default; keyless (OIDC) is opt-in. See
+- **cosign.** Sigstore's signing CLI. Once a signing key is
+  configured, BomLens Portal signs every source scan's CycloneDX SBOM with
+  cosign (`cosign sign-blob`) so a consumer can verify it with
+  `cosign verify-blob`. Signing is off by default. Key-based signing is the
+  usual choice for self-hosting; keyless (OIDC) is opt-in. See
   [Verify SBOM signatures](../ci-integration/sbom-signature-verification.md) and
   [docs.sigstore.dev/cosign](https://docs.sigstore.dev/cosign/overview/).
-- **Sigstore / Fulcio / Rekor.** The keyless-signing ecosystem cosign
-  draws on: **Fulcio** issues a short-lived signing certificate bound to
-  an OIDC identity, and **Rekor** is the public transparency log the
-  signature is recorded in. Only used when `COSIGN_KEYLESS=true`. See
+- **Sigstore / Fulcio / Rekor.** The services cosign draws on:
+  **Fulcio** issues a short-lived signing certificate bound to an OIDC
+  identity, and **Rekor** is the public transparency log every
+  signature is recorded in for good. Fulcio is used only when
+  `COSIGN_KEYLESS=true`; Rekor is used with a key pair too. See
+  [Signing uses a Rekor log](../ci-integration/sbom-signature-verification.md#rekor) and
   [sigstore.dev](https://www.sigstore.dev/).
 - **Attestation / provenance (in-toto, SLSA).** A signed statement about
   *how* an artifact was produced. BomLens Portal emits an

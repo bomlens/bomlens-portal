@@ -8,7 +8,7 @@ sidebar_position: 10
 
 # Verify SBOM signatures (cosign)
 
-Every source scan signs its CycloneDX SBOM with [cosign](https://docs.sigstore.dev/cosign/overview/) and builds an in-toto / SLSA provenance attestation. This page shows a consumer how to download the signing artifacts and verify them **outside** the portal, and shows an operator how to configure the signing key.
+When a signing key is configured, every source scan signs its CycloneDX SBOM with [cosign](https://docs.sigstore.dev/cosign/overview/) and builds an in-toto / SLSA provenance attestation. Container scans and uploaded SBOMs are not signed. This page shows a consumer how to download the signing artifacts and verify them **outside** the portal, and shows an operator how to configure the signing key.
 
 :::note Audience
 Two readers:
@@ -36,14 +36,18 @@ This is the supply-chain-security expectation set by [Executive Order 14028](htt
 
 ### Key-based vs keyless
 
-cosign supports two trust models. BomLens Portal supports both; **key-based is the default** for self-hosted, on-prem, and air-gapped deployments.
+cosign supports two trust models. BomLens Portal supports both; **key-based is the default** for self-hosted and on-prem deployments. Signing stays off until you set a key or turn on keyless.
 
 | Model | How the deployment signs | What the verifier needs | When |
 |---|---|---|---|
-| **Key-based** (default) | A cosign key pair; the private key signs, the public key is published | `cosign.pub` (the public key) | Self-hosted / on-prem / air-gapped — no internet dependency |
+| **Key-based** (default) | A cosign key pair; the private key signs, the public key is published | `cosign.pub` (the public key) | Self-hosted / on-prem. Needs no OIDC provider, but signing does need access to the public [Rekor log](#rekor) |
 | **Keyless** (opt-in) | A short-lived [Fulcio](https://docs.sigstore.dev/certificate_authority/overview/) certificate bound to an OIDC identity; the signature is logged in [Rekor](https://docs.sigstore.dev/logging/overview/) | the Fulcio **certificate** plus the expected **identity** and **OIDC issuer** | CI-driven deployments with an OIDC provider and outbound access to a Sigstore instance |
 
 The verification command differs between the two — both are covered in [section 4](#4-verify).
+
+#### Signing uses a Rekor log, with a key pair too {#rekor}
+
+In both models cosign records the signature in the public Rekor transparency log at `rekor.sigstore.dev` while it signs. The entry holds the signature, the public key or certificate, and the SHA-256 digest of the SBOM, not the SBOM itself. If the worker cannot reach the log, cosign fails and the scan is left unsigned. This is the case on an air-gapped deployment, with a key pair too.
 
 :::info Best-effort signing
 Signing is best-effort. If the worker has no cosign binary, no key is configured, or cosign fails, the scan still **succeeds** but the SBOM is left unsigned (a structured warning is logged). An unsigned scan has no signature artifacts, so the download endpoints return `404` — see [Troubleshooting](#troubleshooting).
@@ -51,7 +55,7 @@ Signing is best-effort. If the worker has no cosign binary, no key is configured
 
 ## 2. Install cosign
 
-Install cosign on the machine that performs verification. cosign **v2.x** is recommended (the commands below assume the v2 CLI).
+Install cosign on the machine that performs verification. The commands below work with cosign v2.6 and v3.1; v3 also prints that `--signature` is deprecated.
 
 ```bash
 # macOS (Homebrew)
@@ -70,17 +74,27 @@ See the [cosign installation guide](https://docs.sigstore.dev/cosign/installatio
 
 ## 3. Download the signing artifacts
 
-The signature surface always describes the project's **latest succeeded scan** — the same scan the [SBOM export](../user-guide/sbom.md) serves, so the signed bytes and the exported SBOM match exactly.
+The signature endpoints serve the project's **latest signed scan whose files are stored**. They choose it the way the [SBOM export](../user-guide/sbom.md) chooses its scan, but only among those scans: a succeeded scan of the default branch comes before one of any other branch, then the newest wins. A pull request scan therefore does not replace the signature of the default branch.
+
+If no scan of the default branch has stored files, you get the signature of another branch or of a pull request scan. Check `X-Signed-Scan-Ref` before you use a signature as the one of your default branch.
+
+It can be an older scan than the one the export and the project pages show, because container scans, uploaded SBOMs and failed signings leave no signature, and a signed scan whose files could not be kept is passed over. Every download names its scan in the response headers `X-Signed-Scan-Id`, `X-Signed-Scan-At` (creation time) and `X-Signed-Scan-Ref` (branch or ref, percent-encoded, left out when there is none). **Reports** tab → **SBOM downloads** shows the same after a download, and so does `VERIFY.md`. The bundle always holds files of one scan; if you download files one by one, check that their scan ids match.
+
+:::caution The SBOM you verify is the one in the bundle
+The signature covers the SBOM file the scan produced, which only the bundle contains. The [SBOM export](../user-guide/sbom.md#download-from-the-api) writes a new document from the scan's results in every format, `cyclonedx-json` included, so `cosign verify-blob` fails on an exported file.
+:::
+
+The portal keeps these files for that one scan only. After you change the default branch, it goes on serving the scan it has until a signed scan of the new branch succeeds. Files of other scans, and those of a deleted scan or project, are removed at the next cleanup, which runs every 6 hours. A signed scan that a newer scan of the same branch superseded is itself deleted after `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` (default 7), signature included, even if the newer scan was not signed. If you need the signature of an older release, keep its bundle with the release.
 
 ### The bundle (recommended)
 
-The **signature bundle** is a single zip containing everything needed to verify offline, so prefer it over the individual files. The zip contains:
+The **signature bundle** is a single zip containing everything needed to verify, so prefer it over the individual files. The zip contains:
 
 | File | Always present? | Purpose |
 |---|---|---|
-| `sbom-<slug>.cdx.json` | yes | the CycloneDX SBOM — the signed bytes |
+| `sbom-<slug>.cdx.json` | yes | the CycloneDX SBOM the scan produced: the signed bytes |
 | `sbom-<slug>.cdx.json.sig` | yes | the detached cosign signature over the SBOM |
-| `cosign.pub` | key-based only | the cosign public key (key-based verification) |
+| `cosign.pub` | key-based only | the cosign public key the scan was signed with |
 | `sbom-<slug>.cdx.json.cert.pem` | keyless only | the Fulcio signing certificate (keyless verification) |
 | `sbom-<slug>.intoto.jsonl` | when attestation succeeded | the in-toto / SLSA provenance attestation |
 | `sbom-<slug>.attest.cert.pem` | keyless + attestation | the Fulcio certificate for the attestation |
@@ -104,7 +118,7 @@ Each bundle ships a `VERIFY.md` whose commands name the **exact** files in *that
 
 ### Individual artifacts
 
-If you only need one file, each is also a discrete endpoint. All require the same Developer access and return the latest succeeded scan's artifact (or `404` if it does not exist).
+If you only need one file, each is also a discrete endpoint. All require the same Developer access and return the artifact of the same scan as the bundle (or `404` if it does not exist).
 
 | Endpoint | Returns | Notes |
 |---|---|---|
@@ -114,15 +128,19 @@ If you only need one file, each is also a discrete endpoint. All require the sam
 | `GET /v1/projects/{project_id}/sbom/attestation` | `sbom-<slug>.intoto.jsonl` | the SLSA provenance attestation |
 | `GET /v1/projects/{project_id}/sbom/attestation-certificate` | `sbom-<slug>.attest.cert.pem` | keyless attestation only |
 
-The SBOM itself comes from the existing [SBOM export endpoint](../user-guide/sbom.md#download-from-the-api) (`GET /v1/projects/{project_id}/sbom?format=cyclonedx-json`).
+The signed SBOM has no endpoint of its own; take it from the bundle.
 
 :::note Public material only
-These endpoints serve **only** public artifacts — the SBOM, the signature, the Fulcio certificate, the attestation, and the cosign **public** key. The private signing key and its password are never read, returned, or logged by the portal. The public-key endpoint additionally refuses to serve anything that looks like a private key.
+These endpoints serve **only** public artifacts: the SBOM, the signature, the Fulcio certificate, the attestation, and the cosign **public** key. The private signing key and its password are never returned or logged by the portal. The public-key endpoint serves only the `PUBLIC KEY` and `CERTIFICATE` blocks of the key file, and nothing at all if a private key is anywhere in it.
 :::
 
 ## 4. Verify
 
 Unzip the bundle, then run the command that matches your deployment's signing model.
+
+:::warning Use a public key you received separately
+The `cosign.pub` in the bundle shows only that the files in the bundle belong together. Someone who replaces the bundle can sign with their own key and put that key in. To prove who signed, get `cosign.pub` from the operator through another channel once, keep it, and pass that file to `--key` in the commands below.
+:::
 
 ```bash
 unzip sbom-signature-<slug>.zip -d sbom-verify
@@ -133,7 +151,7 @@ cd sbom-verify
 
 ```bash
 cosign verify-blob \
-  --key cosign.pub \
+  --key <path-to-your-copy>/cosign.pub \
   --signature sbom-<slug>.cdx.json.sig \
   sbom-<slug>.cdx.json
 ```
@@ -143,6 +161,10 @@ A successful run prints:
 ```
 Verified OK
 ```
+
+#### Without internet access {#verify-offline}
+
+By default cosign also looks the signature up in the Rekor log. On a machine with no internet access, add `--insecure-ignore-tlog=true` to the key-based commands on this page. cosign then checks the signature against the public key alone and warns that it skipped the log.
 
 ### Keyless (Fulcio)
 
@@ -157,17 +179,17 @@ cosign verify-blob \
   sbom-<slug>.cdx.json
 ```
 
-A successful run prints `Verified OK`. A mismatch — altered SBOM bytes, the wrong key/certificate, or an identity that does not match — exits non-zero with an error such as:
+A successful run prints `Verified OK`. A mismatch (altered SBOM bytes, the wrong key or certificate, or an identity that does not match) exits non-zero with an error that contains:
 
 ```
-Error: verifying blob: invalid signature when validating ASN.1 encoded signature
+invalid signature when validating ASN.1 encoded signature
 ```
 
-`Verified OK` means the SBOM bytes are intact **and** were signed by this deployment's signing identity.
+`Verified OK` means the SBOM bytes are intact **and** were signed by the key or identity you passed.
 
 ### Inspect the provenance attestation
 
-When the bundle contains `sbom-<slug>.intoto.jsonl`, decode its payload to read how the SBOM was produced — the in-toto Statement carries the build platform `builder.id` / `builder.version` and the SBOM-generation context:
+When the bundle contains `sbom-<slug>.intoto.jsonl`, decode its payload to read how the SBOM was produced. The in-toto Statement carries the build platform `builder.id` / `builder.version` and the SBOM-generation context:
 
 ```bash
 jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq .
@@ -178,8 +200,9 @@ To cryptographically verify the attestation (not just decode it):
 ```bash
 # Key-based
 cosign verify-blob-attestation \
-  --key cosign.pub \
-  --bundle sbom-<slug>.intoto.jsonl \
+  --key <path-to-your-copy>/cosign.pub \
+  --type slsaprovenance1 \
+  --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
 
 # Keyless
@@ -187,24 +210,36 @@ cosign verify-blob-attestation \
   --certificate sbom-<slug>.attest.cert.pem \
   --certificate-identity <expected-identity> \
   --certificate-oidc-issuer <expected-issuer> \
-  --bundle sbom-<slug>.intoto.jsonl \
+  --type slsaprovenance1 \
+  --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
 ```
 
 ### Verify it worked
 
 - `cosign verify-blob` prints `Verified OK` and exits `0`.
-- `jq` decodes the attestation payload and the `predicate.builder.id` matches the builder your operator configured (`SLSA_BUILDER_ID`).
-- Re-downloading the SBOM produces a byte-identical file (the export is byte-stable), so the same signature verifies it again:
+- `jq` decodes the attestation payload and the `predicate.runDetails.builder.id` matches the builder your operator configured (`SLSA_BUILDER_ID`).
+- The digest of the bundle's SBOM is the subject digest in the attestation:
 
   ```bash
   sha256sum sbom-<slug>.cdx.json
-  # → matches the digest cosign reported during verify-blob
+  jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -r '.subject[0].digest.sha256'
   ```
 
 ## 5. Operator key setup
 
 This section is for the person deploying the portal. Pick one model.
+
+:::warning Read this before you turn signing on
+With a key pair too, cosign writes every signature to the **public** Rekor log at `rekor.sigstore.dev`, and BomLens Portal has no setting to stop it.
+
+- It happens for every signed source scan, once for the SBOM signature and once for the attestation.
+- Anyone can read an entry: the signature, your public key and the SHA-256 digest of the SBOM. The SBOM itself is not sent.
+- **An entry cannot be deleted**, not by you and not after you turn signing off.
+- If the worker cannot reach the log, for example on an air-gapped network, signing fails and the scan stays unsigned.
+
+Leave signing off if your organization cannot accept a public record. It is off until you set `COSIGN_KEY_PATH` or `COSIGN_KEYLESS=true`.
+:::
 
 ### Key-based (default)
 
@@ -234,10 +269,10 @@ This section is for the person deploying the portal. Pick one model.
    COSIGN_KEYS_HOST_PATH=./secrets/cosign
    ```
 
-4. **Distribute `cosign.pub` to your verifiers** — publish it next to your releases or hand it out via a trusted channel. Verifiers can also pull it from the [public-key endpoint](#individual-artifacts), but an out-of-band copy lets them verify without portal access.
+4. **Distribute `cosign.pub` to your verifiers**: publish it next to your releases or hand it out via a trusted channel. Do not rely on the copy in the bundle or at the [public-key endpoint](#individual-artifacts): it comes over the same channel as the files it is meant to check.
 
 :::warning Protect the private key
-`cosign.key` is the deployment's signing authority. Keep it out of version control (the bundled `.gitignore` excludes `secrets/`), mount it **read-only** into the worker, and back it up securely. The portal never reads, returns, or logs the private key or its password — and neither should your operational tooling.
+`cosign.key` is the deployment's signing authority. Keep it out of version control (the bundled `.gitignore` excludes `secrets/`), mount it **read-only** into the worker, and back it up securely. The portal passes the key's path and password to cosign at signing time and never returns or logs either. Your operational tooling should not either.
 :::
 
 ### Keyless (opt-in)
@@ -248,7 +283,7 @@ Keyless signing needs **no key pair**. cosign drives its own OIDC identity (an a
 COSIGN_KEYLESS=true
 ```
 
-For a **private** Sigstore deployment, also set `COSIGN_OIDC_ISSUER`, `SIGSTORE_FULCIO_URL`, and `SIGSTORE_REKOR_URL` in the worker environment. Publish the **expected identity** and **OIDC issuer** to your verifiers so they can pass `--certificate-identity` / `--certificate-oidc-issuer` to `cosign verify-blob`.
+Signing uses the public Fulcio and Rekor. A private Sigstore instance cannot be used at present: cosign ignores `SIGSTORE_FULCIO_URL` and `SIGSTORE_REKOR_URL`. Publish the **expected identity** and **OIDC issuer** to your verifiers so they can pass `--certificate-identity` / `--certificate-oidc-issuer` to `cosign verify-blob`.
 
 ### Provenance builder identity
 
@@ -282,11 +317,17 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 
 ### `404` on a signature endpoint — the scan was not signed
 
-The signature endpoints return `404` when the project's latest succeeded scan has no artifact of that kind. The usual causes:
+The signature endpoints return `404` when the project has no signed scan with stored files, or that scan has no file of that kind. The usual causes:
 
 - **Signing was never configured** — the deployment ran with no cosign key (`COSIGN_KEY_PATH` unset) and `COSIGN_KEYLESS=false`. Configure a key ([section 5](#5-operator-key-setup)) and re-run the scan.
 - **The worker has no cosign binary** — only the worker image ships cosign; a custom worker may have dropped it. Check the worker logs for a `cosign_not_found` / signing warning.
+- **The project has no source scan**: container scans and uploaded SBOMs are not signed.
+- **The worker could not reach the Rekor log**: cosign fails and the scan is left unsigned. See [Signing uses a Rekor log](#rekor).
+- **No signature files are stored**: the `detail` says so. Run a new scan. The files are gone if the scan ran on 0.30.1 or earlier, which removed them when the scan finished, if the scan they belonged to was deleted, or if a backup was restored without the workspace.
+- **The files could not be kept**: the same `detail`, when no earlier scan has its files. The files may be larger than `SBOM_DOWNLOAD_MAX_BYTES` in total (default 64 MiB), or the copy failed. The worker logs `signing_files_preserve_failed` with the reason, and the scan's **Overview** lists SBOM signing as failed.
 - **No succeeded scan yet** — run a scan and wait for it to reach `Completed`.
+
+A `503` means that the server cannot read the stored files. The server log has the reason under `sbom_signature_storage_unreadable`.
 
 The `404` body is an RFC 7807 `application/problem+json` envelope whose `detail` names the actionable reason.
 
@@ -301,7 +342,7 @@ The bundle picks the right file automatically, which is another reason to prefer
 
 ### `cosign verify-blob` fails with "invalid signature"
 
-The SBOM bytes do not match the signature. Re-download both from the **same** bundle (do not mix a freshly exported SBOM with an older signature), and confirm you did not re-format or re-save the SBOM (the export is byte-stable; any edit breaks the signature). For keyless, also confirm `--certificate-identity` / `--certificate-oidc-issuer` match the values your operator published.
+The SBOM bytes do not match the signature. Use the SBOM and the signature from the **same** bundle. An SBOM from the export endpoint or the **SBOM downloads** buttons is a different document and never matches. Also confirm you did not re-format or re-save the file, because any edit breaks the signature. For keyless, also confirm `--certificate-identity` / `--certificate-oidc-issuer` match the values your operator published.
 
 ### `413` on a download
 
@@ -309,7 +350,7 @@ The artifact or bundle exceeds the deployment's configured download size cap. Th
 
 ## See also
 
-- [SBOM](../user-guide/sbom.md) — export the SBOM the signature is over
+- [SBOM](../user-guide/sbom.md): the export formats, which are not signed
 - [Glossary](../reference/glossary.md) — SBOM, SCA, VEX, and RBAC role definitions
 - [Environment variables](../reference/env-variables.md) — the `COSIGN_*` and `SLSA_*` keys
 - [API reference (Redoc)](pathname:///reference/api) — the generated endpoint contract

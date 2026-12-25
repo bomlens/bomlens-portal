@@ -453,7 +453,7 @@ def refresh_pair(
     # The rows of a first upload are refreshed in the transaction that inserted
     # them, so no statistics cover them and the planner expects one row. With
     # the pair repeated here it then read the whole pair once per row (15,645
-    # findings took six minutes); by id, the primary key is the only way in.
+    # findings took six minutes); with the id alone that plan is gone.
     statement = (
         update(F)
         .where(F.id == desired.c.finding_id)

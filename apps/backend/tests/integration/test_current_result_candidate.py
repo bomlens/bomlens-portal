@@ -112,12 +112,12 @@ async def _seed(session: AsyncSession, later: str) -> tuple[uuid.UUID, uuid.UUID
 async def test_every_current_state_reader_skips_an_older_commits_pin(
     db_session: AsyncSession, later: str
 ) -> None:
-    from models import Project
+    from models import Project, ScanArtifact
     from services.dashboard_service import _latest_succeeded_scan_ids
     from services.dashboard_trends_service import _anchor_scan_stmt, _window_scan_rows
     from services.project_governance_service import _recent_succeeded_scans
     from services.project_list_enrichment import _latest_succeeded_scan_id_map
-    from services.sbom_signature import _load_latest_succeeded_scan
+    from services.sbom_signature import KIND_SIGNATURE, signed_scan_stmt
     from services.scan_resolution import latest_succeeded_scan_id, latest_succeeded_scan_select
     from services.security_check_self_scan import _latest_succeeded_scan_ids as self_scan_ids
 
@@ -136,8 +136,13 @@ async def test_every_current_state_reader_skips_an_older_commits_pin(
         project_id: expected
     }
     assert await _latest_succeeded_scan_ids(db_session, project_ids=[project_id]) == [expected]
-    # SBOM signature.
-    scan = await _load_latest_succeeded_scan(db_session, project_id=project_id)
+    # SBOM signature, with both scans signed.
+    db_session.add_all(
+        ScanArtifact(scan_id=scan_id, kind=KIND_SIGNATURE, storage_path="unread")
+        for scan_id in (b_id, late_id)
+    )
+    await db_session.commit()
+    scan = (await db_session.execute(signed_scan_stmt(project_id))).scalar_one_or_none()
     assert scan is not None and scan.id == expected
     # Trends: the window's points and the anchor from before the window.
     window = await _window_scan_rows(
@@ -321,7 +326,6 @@ CALL_SITES = {
     "services/dashboard_service.py": 1,
     "services/dashboard_trends_service.py": 4,
     "services/project_governance_service.py": 1,
-    "services/sbom_signature.py": 1,
     "services/security_check_self_scan.py": 1,
     "services/vulnerability_service.py": 1,
     "services/sca_verdict_cutover.py": 1,
