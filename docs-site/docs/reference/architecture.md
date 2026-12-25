@@ -25,7 +25,8 @@ The production stack runs eight container services:
 | `redis` | `redis:7.4-alpine` | Celery broker + result backend. WebSocket pub/sub. |
 | `backend` | `bomlens/bomlens-portal-backend:<tag>` | FastAPI + uvicorn (4 workers). Reachable via Traefik on `/api`, `/health`. |
 | `worker-scan` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for scans (`trustedoss.scan`, and `trustedoss.default` as well) with `cdxgen`, scancode, Trivy, JRE bundled (JRE is for `cdxgen`'s Maven / Gradle SBOM enumeration). Reads the local **Trivy DB** at `/var/lib/trivy`. |
-| `worker-default` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for every other background task (`trustedoss.default`): notifications, backups, retention, catalog and Trivy DB refreshes. Shares the Trivy DB volume with `worker-scan`. |
+| `worker-default` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for every other background task (`trustedoss.default`): notifications, retention, catalog and Trivy DB refreshes. Shares the Trivy DB volume with `worker-scan`. |
+| `worker-security-check` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for uploaded security check results, backup and restore (`trustedoss.security_check`). |
 | `beat` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery Beat scheduler. Trivy DB refresh (weekly), vulnerability re-match (after each refresh), backup (daily). |
 | `frontend` | `bomlens/bomlens-portal-frontend:<tag>` | nginx serving the Vite build. Reachable via Traefik on `/`. |
 

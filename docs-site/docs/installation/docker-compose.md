@@ -268,10 +268,11 @@ stack runs two Celery worker services, not one:
   occupy a slot for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900s,
   65 minutes), so its capacity is the one that matters for scan
   throughput.
-- **`worker-default`** - runs everything else (notifications, backups,
+- **`worker-default`** - runs the other background work (notifications,
   audit export, ticket webhooks, catalog-refresh beats, the scan-schedule
   poll). Short, frequent work that must never queue behind an hour-long
-  scan. Scaling this service does NOT increase scan throughput.
+  scan. Scaling this service does NOT increase scan throughput. Backups
+  run in `worker-security-check`, not here.
 
 **The capacity formula.** A scan slot is one worker process's ability to
 run one scan pipeline at a time. The number of slots is:
@@ -313,7 +314,7 @@ prefer replicas: more containers spread the cdxgen/scancode/Trivy memory
 load across more cgroups rather than piling it into one. `worker-default`
 scales the same way (`--scale worker-default=N`) when its own queue
 backs up. That is rare, since its work is short, but a stalled downstream
-integration (a slow ticket webhook, a stuck backup) can hold it up.
+integration (a slow ticket webhook) can hold it up.
 
 :::danger Never scale `beat`
 Scale the workers, never the scheduler. `beat` must run as exactly one
