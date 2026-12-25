@@ -36,9 +36,16 @@ Two formats are supported:
 | **OpenVEX 0.2.0** | `openvex` | `application/json` | The minimal, vendor-neutral OpenVEX schema. Default. |
 | **CycloneDX 1.5 VEX** | `cyclonedx` | `application/json` | A CycloneDX BOM carrying only `vulnerabilities[]` + analysis — pairs with a CycloneDX SBOM. |
 
-The document is built from the **latest succeeded** scan's findings. A project
-with no succeeded scan (or no findings) still exports a valid, empty VEX
-document (HTTP 200) so downstream tooling can parse it.
+By default the document is built from the **latest succeeded** scan's findings.
+A project with no succeeded scan (or no findings) still exports a valid, empty
+VEX document (HTTP 200) so downstream tooling can parse it.
+
+To export one release, add `release=<label>` (or `scan_id=<id>`, which wins
+when both are given), the same anchor the SBOM export takes. An unknown label
+returns `404`. In the UI, the **VEX** menu exports the release you are viewing.
+The document id (OpenVEX `@id`, CycloneDX `serialNumber`) differs per snapshot,
+and the file name of a pinned export ends with the first eight characters of
+the scan id. Verdicts are read as described below for the exported scan.
 
 ### Status mapping
 
@@ -83,29 +90,31 @@ scan's persisted completion time (not the moment of export).
 ### Download from the API
 
 <!-- docs-uat: id=vulns-vex-export-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vex?format=openvex expect=status:200 tier=nightly -->
-Export the VEX document over the API:
+Export the VEX document over the API. This endpoint does not accept API keys, so
+send the access token that `POST /auth/login` returns (valid for 30 minutes):
 
 <!-- docs-uat: id=vulns-api-vex-export kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # OpenVEX (default)
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=openvex"
 
 # CycloneDX VEX
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
 ```
 
 `format` accepts `openvex` or `cyclonedx`. The file name is
-`vex-<project-slug>.<ext>`.
+`vex-<project-slug>.<ext>`, or `vex-<project-slug>-<scan-id-prefix>.<ext>` with
+`release` or `scan_id`.
 
 | Status | Meaning |
 |---|---|
 | `200` | VEX document download. |
 | `401` | Not authenticated — supply a valid token. |
-| `404` | Project does not exist, or the caller is not a member of its team (existence-hidden, same posture as the SBOM export). |
+| `404` | Project does not exist, or the caller is not a member of its team (existence-hidden, same posture as the SBOM export). Also an unknown `release` label or an unusable `scan_id`. |
 | `422` | Unknown `format` — use `openvex` or `cyclonedx`. |
 
 :::note Access
@@ -199,9 +208,11 @@ round-trip is status-stable.
 
 ### Import from the API
 
+Import does not accept API keys either, so send an access token.
+
 <!-- docs-uat: id=vulns-api-vex-import kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   -F "upload=@vex.openvex.json;type=application/json" \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex/import"

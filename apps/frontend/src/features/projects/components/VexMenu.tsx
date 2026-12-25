@@ -24,6 +24,8 @@ const FORMATS: VexFormat[] = ["openvex", "cyclonedx"];
 export interface VexMenuProps {
   projectId: string;
   projectName?: string | null;
+  /** Pinned release snapshot to export. Omit for the latest scan. */
+  scanId?: string;
   projectRole?: TeamScopedRole;
   readOnly?: boolean;
   /** Icon-only trigger for toolbars short of width; "VEX" stays as the name. */
@@ -33,12 +35,13 @@ export interface VexMenuProps {
 export function VexMenu({
   projectId,
   projectName,
+  scanId,
   projectRole = "developer",
   readOnly = false,
   compact = false,
 }: VexMenuProps) {
   const { t } = useTranslation("project_detail");
-  const exporter = useVexExport(projectId, projectName);
+  const exporter = useVexExport(projectId, projectName, scanId);
   const [importOpen, setImportOpen] = useState(false);
 
   const canImport =

@@ -44,6 +44,16 @@ vi.mock("react-virtuoso", () => ({
   ),
 }));
 
+vi.mock("@/features/projects/api/vexApi", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/features/projects/api/vexApi")
+  >("@/features/projects/api/vexApi");
+  return {
+    ...actual,
+    downloadVex: vi.fn().mockRejectedValue(new Error("not under test")),
+  };
+});
+
 // The vuln tab also fetches the overview (for the team-scoped role) + report;
 // stub those so the test stays focused on the list params.
 vi.mock("@/features/projects/api/useProjectOverview", () => ({
@@ -58,6 +68,7 @@ vi.mock("@/features/projects/api/useVulnReport", () => ({
   }),
 }));
 
+import { downloadVex } from "@/features/projects/api/vexApi";
 import { listProjectVulnerabilities } from "@/features/projects/api/vulnerabilitiesApi";
 import { VulnerabilitiesTab } from "@/features/projects/components/VulnerabilitiesTab";
 
@@ -103,6 +114,21 @@ describe("snapshot scan_id anchoring", () => {
     });
     const lastCall = mockedList.mock.calls.at(-1);
     expect(lastCall?.[1]?.scanId).toBeUndefined();
+  });
+
+  it("exports the VEX of the pinned snapshot", async () => {
+    renderTab({ scanId: "scan-historical-1", readOnly: true });
+    const user = userEvent.setup();
+    await user.click(await screen.findByTestId("vex-menu-trigger"));
+    await user.click(await screen.findByTestId("vex-export-openvex"));
+    await waitFor(() => {
+      expect(vi.mocked(downloadVex)).toHaveBeenCalledWith(
+        "proj-1",
+        "openvex",
+        undefined,
+        "scan-historical-1",
+      );
+    });
   });
 
   it("disables the VEX import control in read-only historical mode", async () => {

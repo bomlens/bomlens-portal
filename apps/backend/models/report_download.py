@@ -47,9 +47,9 @@ Cascade policy:
                                   row is meaningless without the parent).
   - ``team_id``       CASCADE   — same rationale, plus mirrors Project's
                                   team_id cascade in scan.py:163.
-  - ``scan_id``       SET NULL  — VEX export rows have NULL scan_id by
-                                  design; for the other three types we
-                                  preserve the history row when a scan is
+  - ``scan_id``       SET NULL  - only a VEX export made without
+                                  ``release`` / ``scan_id`` starts with NULL;
+                                  otherwise we preserve the history row when a scan is
                                   pruned (the "someone downloaded a NOTICE
                                   for build #42" record outlives scan
                                   garbage collection).
@@ -152,10 +152,11 @@ class ReportDownload(Base):
         nullable=False,
     )
 
-    # Nullable: VEX export is not scoped to a specific scan (it summarises
-    # the project's current finding state). For NOTICE / SBOM / vuln_pdf
-    # this is the scan that produced the artefact, but we keep history if
-    # the scan is later pruned — hence SET NULL, not CASCADE.
+    # Nullable: a VEX export made without ``release`` / ``scan_id`` is not
+    # scoped to a specific scan (it summarises the project's current finding
+    # state). Otherwise, and for NOTICE / SBOM / vuln_pdf, this is the scan
+    # that produced the artefact, but we keep history if the scan is later
+    # pruned, hence SET NULL, not CASCADE.
     scan_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID_PK,
         ForeignKey("scans.id", ondelete="SET NULL"),

@@ -934,6 +934,7 @@ export function VulnerabilitiesTab({
         }}
         projectId={projectId}
         projectName={projectName}
+        scanId={scanId}
         projectRole={projectRole}
         readOnly={readOnly}
         severity={severity}

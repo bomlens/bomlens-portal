@@ -4,7 +4,8 @@
 VEX export + import HTTP surface — v2.1 Track A (A1 export, A2 import).
 
 Endpoints:
-  - GET  /v1/projects/{project_id}/vex?format=openvex|cyclonedx   (A1 export)
+  - GET  /v1/projects/{project_id}/vex?format=openvex|cyclonedx   (A1 export;
+    ``release`` / ``scan_id`` pin a snapshot)
   - POST /v1/projects/{project_id}/vex/import                     (A2 import)
 
 Auth: every route requires a valid access token.
@@ -44,6 +45,7 @@ import structlog
 from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.v1._snapshot_anchor import snapshot_anchor
 from api.v1.security_check_projects import _problem
 from core.authz import assert_team_access
 from core.db import get_db
@@ -138,9 +140,10 @@ def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
     The VEX endpoint hides existence: a non-team-member sees the same 404 they'd
     see for an unknown project id. Inside the project domain a forbidden lookup
     raises :class:`ProjectForbidden`; we rewrite that to a 404 envelope here.
-    ProjectNotFound already has status_code=404.
+    An unknown id gets the very same body: a different ``detail`` would tell
+    the two apart.
     """
-    if isinstance(exc, ProjectForbidden):
+    if isinstance(exc, ProjectForbidden | ProjectNotFound):
         return problem_response(
             status_code=status.HTTP_404_NOT_FOUND,
             title="Project Not Found",
@@ -206,7 +209,7 @@ def _problem_for_write_refusal(request: Request, exc: SecurityCheckProblem) -> R
             },
         },
         401: {"description": "Authentication required"},
-        404: {"description": "Project not found or not accessible"},
+        404: {"description": "Project or release snapshot not found or not accessible"},
         422: {"description": "Unknown VEX format"},
     },
 )
@@ -220,6 +223,8 @@ async def export_project_vex_endpoint(
     ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
+    # After ``actor``: dependencies resolve in order, so 401 comes first.
+    scan_id: uuid.UUID | None = Depends(snapshot_anchor),
 ) -> Response:
     # IDOR guard — re-use ``get_project`` so the "is the actor allowed to see
     # this project?" decision lives in exactly one place. Existence-hide: any
@@ -251,6 +256,7 @@ async def export_project_vex_endpoint(
             session,
             project_id=project_id,
             fmt=fmt,
+            scan_id=scan_id,
         )
     except VEXUnsupportedFormat as exc:
         return _problem_for_vex_error(request, exc)
@@ -260,14 +266,14 @@ async def export_project_vex_endpoint(
     # ``Content-Disposition: attachment`` makes browsers offer "save as".
     body_bytes = body.encode("utf-8")
 
-    # Emit the Reports-center history row (W3 #32a). VEX export summarises the
-    # project's current finding state and is NOT scan-bound, so scan_id stays
-    # NULL by design — the dedicated column is nullable for exactly this case.
+    # Emit the Reports-center history row (W3 #32a). Without an anchor the
+    # export is the project's current state and scan_id stays NULL; a pinned
+    # export records the snapshot it was built from.
     # Best-effort: ANY DB error inside the helper is logged + swallowed.
     await record_report_download(
         session,
         project=project,
-        scan_id=None,
+        scan_id=scan_id,
         user=actor,
         report_type="vex_export",
         fmt=fmt,
