@@ -84,7 +84,7 @@ def main() -> int:
         build.write(SLEEPING_BUILD)
 
     token = golden.login(compose.API)
-    pid, body = compose.uploaded(token, "registry-killed", project)
+    pid, body = compose.from_git(token, "registry-killed", project), compose.of_ref(compose.BRANCH)
     status, answer, _ = golden._req(
         "POST", f"{compose.API}/v1/projects/{pid}/scans", token=token, json_body=body
     )

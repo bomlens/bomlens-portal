@@ -318,6 +318,7 @@ def _run_source(**overrides: Any) -> engine.EngineRun:
         "fetch_license": False,
         "deep_license": False,
         "include_non_shipped": False,
+        "withhold_login": lambda: None,
     }
     args.update(overrides)
     return engine.run_source(**args)

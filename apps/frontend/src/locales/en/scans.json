@@ -75,6 +75,14 @@
     "filter_errors": "Errors only",
     "back_to_project": "Back to project",
     "back_to_scans": "Back to scans",
+    "login_withheld": {
+      "title": "This scan ran without your package registry login",
+      "effect": "Its Maven or Gradle dependencies may be missing or incomplete, and so may its vulnerabilities and licenses.",
+      "reason_uploaded_source": "The source was uploaded, so the portal cannot tell which repository it comes from.",
+      "reason_change_request": "It is a pull or merge request that was not confirmed to come from the registered repository. It may come from a fork.",
+      "reason_ref_not_found": "The branch, tag, or request it was started for was not found, so the default branch was scanned instead.",
+      "reason_ref_unknown": "The portal could not confirm that it is a branch or tag of the registered repository."
+    },
     "errors": {
       "not_found": "This scan could not be found.",
       "forbidden": "You do not have access to this scan.",

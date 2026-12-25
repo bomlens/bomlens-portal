@@ -40,9 +40,9 @@ from core.config import (
 from core.db import sync_session_scope
 from integrations.bomlens import engine as bomlens_engine
 from models import Project, Scan
-from services import scan_outcome
+from services import engine_login, scan_outcome
 from tasks import scan_source as pipeline
-from tasks._progress import make_line_callback
+from tasks._progress import make_line_callback, publish_log
 from tasks._scan_pipeline import set_stage
 from tasks.bomlens_result import (
     ENGINE_METADATA_KEY,
@@ -89,6 +89,56 @@ def _record_engine_run(scan_uuid: uuid.UUID, record: bomlens_engine.RunRecord) -
             session.commit()
     except Exception:  # noqa: BLE001 - a record of the run must not fail it
         log.warning("bomlens_run_record_failed", exc_info=True)
+
+
+#: What the scan log says, by ``engine_login.WITHHELD_REASONS``.
+WITHHELD_LOG_LINES: Final[dict[str, str]] = {
+    engine_login.UPLOADED_SOURCE: "the source was uploaded, so where it comes from is not known",
+    engine_login.CHANGE_REQUEST: (
+        "the scan is of a pull or merge request that was not confirmed to come from "
+        "the registered repository"
+    ),
+    engine_login.REF_NOT_FOUND: (
+        "the ref was not found, and the default branch was scanned in its place"
+    ),
+    engine_login.REF_UNKNOWN: "the ref is not a branch or a tag of the registered repository",
+}
+
+
+def _withhold_login(scan_uuid: uuid.UUID, manifest_inventory: dict[str, Any] | None) -> str | None:
+    """Decide from the stored scan whether it may have the registry login.
+
+    The engine asks right before it would copy the files. A scan that goes
+    without them says so before its build starts, and not on a best-effort
+    basis: a note that cannot be written fails the scan, because without it the
+    result would look like one that had everything.
+    """
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        if scan is None:
+            raise bomlens_engine.BomLensEngineError("the scan is gone")
+        reason = engine_login.withheld_reason(scan)
+        if reason is None:
+            return None
+        if engine_login.may_need_login(manifest_inventory):
+            scan.scan_metadata = scan_outcome.add_stage_outcome(
+                scan.scan_metadata,
+                stage="prep",
+                reason=scan_outcome.LOGIN_WITHHELD_REASON,
+                cause=reason,
+            )
+            session.commit()
+    log.warning("bomlens_registry_files_withheld", reason=reason)
+    publish_log(
+        scan_uuid,
+        stage="prep",
+        stream="stderr",
+        line=(
+            f"Package registry login not passed to this scan: {WITHHELD_LOG_LINES[reason]}. "
+            "Dependencies that only a private Maven repository has may be missing."
+        ),
+    )
+    return reason
 
 
 def _is_cancelled(scan_uuid: uuid.UUID) -> bool:
@@ -169,6 +219,7 @@ def run_bomlens_pipeline(
             include_non_shipped=not (
                 scan_scope_filter_enabled() and scan_scope_filter_non_deployable_enabled()
             ),
+            withhold_login=lambda: _withhold_login(scan_uuid, manifest_inventory),
             on_stage=lambda stage: _advance(scan_uuid, stage),
             line_sink=lambda stage: make_line_callback(scan_uuid, stage=stage),
             is_cancelled=lambda: _is_cancelled(scan_uuid),

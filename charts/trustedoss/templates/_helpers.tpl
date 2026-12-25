@@ -225,8 +225,8 @@ comment for the worked example.
 
 {{/*
 Extra volumes / mounts for worker-engine ONLY: the Maven and Gradle settings
-files the engine's stage 1 uses. The worker hands them to every source scan,
-so no other workload gets the mount. See values.yaml's
+files the engine's stage 1 uses. The worker decides which source scans get
+them, so no other workload gets the mount. See values.yaml's
 worker.engine.extraVolumes comment.
 */}}
 {{- define "trustedoss.workerEngine.extraVolumes" -}}

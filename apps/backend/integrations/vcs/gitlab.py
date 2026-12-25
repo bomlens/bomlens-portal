@@ -22,6 +22,7 @@ verb or message.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -42,6 +43,7 @@ from integrations.vcs.base import (
     VcsUnauthorized,
     author_from,
     clip_description,
+    same_id,
     validate_sha,
     validate_state,
     validate_status_name,
@@ -105,6 +107,16 @@ def _is_same_state(response: httpx.Response) -> bool:
 
 class GitLabAdapter(VcsAdapter):
     host_kind = "gitlab"
+    change_request_ref = re.compile(r"refs/merge-requests/([1-9][0-9]{0,17})/(?:head|merge)")
+
+    @staticmethod
+    def confirmed_change_request(payload: dict[str, Any]) -> int | None:
+        attributes = payload.get("object_attributes")
+        if payload.get("object_kind") != "merge_request" or not isinstance(attributes, dict):
+            return None
+        iid = attributes.get("iid")
+        same = same_id(attributes.get("source_project_id"), attributes.get("target_project_id"))
+        return iid if same_id(iid, iid) and same else None
 
     def _headers(self) -> dict[str, str]:
         return gitlab_headers(self._credential.token, self._agent)

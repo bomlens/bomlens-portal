@@ -606,7 +606,11 @@ jobs:
       # for a login, reached at the engine network's gateway, and a Maven and a
       # Gradle project whose dependency is only there. The login is made here,
       # masked, and kept in this step's environment and the engine worker's
-      # folder. tests/e2e/engine-registry/check_compose.py says what is checked.
+      # folder. Only a scan of the registered repository gets the login, so the
+      # projects are served by git. The portal clones from public addresses
+      # alone: 192.88.99.0/24 is one that belongs to nobody (RFC 7526), and it
+      # is given to this runner, so nothing leaves it.
+      # tests/e2e/engine-registry/check_compose.py says what is checked.
       - name: Repositories that need a login (real engine)
         if: matrix.shard == 'jvm' && env.GOLDEN_ENGINE == 'bomlens' && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
         env:
@@ -624,7 +628,13 @@ jobs:
           export REGISTRY_USER REGISTRY_PASSWORD
           python tests/e2e/engine-registry/maven_server.py 8081 > /tmp/maven-server.log 2>&1 &
           SERVER=$!
-          trap 'kill $SERVER; sort /tmp/maven-server.log | uniq -c' EXIT
+          sudo ip address add 192.88.99.7/32 dev lo
+          export GIT_ROOT="$RUNNER_TEMP/registry-git" GIT_URL=git://192.88.99.7:9418
+          mkdir "$GIT_ROOT"
+          git daemon --export-all --reuseaddr --base-path="$GIT_ROOT" \
+            --listen=192.88.99.7 --port=9418 &
+          GIT_SERVER=$!
+          trap 'kill $SERVER $GIT_SERVER; sort /tmp/maven-server.log | uniq -c' EXIT
           GATEWAY=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' trustedoss-scan-egress)
           URL="http://$GATEWAY:8081/repository/maven/"
 

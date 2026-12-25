@@ -23,7 +23,7 @@ import json
 import re
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast, get_args
 
 from pydantic import (
     BaseModel,
@@ -47,7 +47,9 @@ from schemas.group import GroupBreadcrumbEntry
 # alternative — a second SPDX syntax check living in the schema layer — would
 # be a copy of a hardened parser, which is worse than an unusual import.
 from services.dependency_scope import SCOPE_RULE_KEY
+from services.engine_login import SERVER_KEYS as ENGINE_LOGIN_KEYS
 from services.license_expression import validate_expression_syntax
+from services.scan_outcome import login_withheld_cause
 
 # ---------------------------------------------------------------------------
 # Constraints
@@ -1124,6 +1126,10 @@ class ScanCreate(BaseModel):
         return self
 
 
+#: ``services.engine_login.WITHHELD_REASONS``, for a precise enum in the API.
+LoginWithheld = Literal["uploaded_source", "change_request", "ref_not_found", "ref_unknown"]
+
+
 class ScanPublic(BaseModel):
     """Outbound shape for every scan-bearing response."""
 
@@ -1158,6 +1164,11 @@ class ScanPublic(BaseModel):
     # `null` when the scan carried no release. The value is still present in
     # `metadata` too; this is a read-only mirror, not a second source of truth.
     release: str | None = None
+    # Why the scan's Maven or Gradle build ran without the operator's package
+    # registry login, so its component list may be incomplete. `null` when it
+    # had the login, or none is set up, or the source has no such build. Read
+    # from `metadata` like `release`.
+    registry_login_withheld: LoginWithheld | None = None
     # P1 #5 — denormalized project name/slug surfaced on every scan row so the
     # cross-project Scans queue and project-deeplinking UIs don't have to issue
     # a second round-trip per row. Both are nullable: the listing endpoints
@@ -1198,8 +1209,9 @@ class ScanPublic(BaseModel):
     @field_validator("metadata")
     @classmethod
     def _hide_internal_keys(cls, value: dict[str, Any]) -> dict[str, Any]:
-        """Drop the persist step's own mark; it says nothing to a client."""
-        return {k: v for k, v in value.items() if k != SCOPE_RULE_KEY}
+        """Drop the server's own marks; they say nothing to a client."""
+        hidden = (SCOPE_RULE_KEY, *ENGINE_LOGIN_KEYS)
+        return {k: v for k, v in value.items() if k not in hidden}
 
     @model_validator(mode="after")
     def _derive_release(self) -> ScanPublic:
@@ -1216,6 +1228,14 @@ class ScanPublic(BaseModel):
             self.release = raw.strip()
         else:
             self.release = None
+        return self
+
+    @model_validator(mode="after")
+    def _derive_login_withheld(self) -> ScanPublic:
+        cause = login_withheld_cause(self.metadata)
+        self.registry_login_withheld = (
+            cast(LoginWithheld, cause) if cause in get_args(LoginWithheld) else None
+        )
         return self
 
 

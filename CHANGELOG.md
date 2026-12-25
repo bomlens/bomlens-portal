@@ -12,11 +12,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The BomLens engine takes Maven and Gradle logins from settings files
   (`settings.xml`, `settings-security.xml`, `gradle.properties`) in a folder
   only the engine worker mounts: `ENGINE_REGISTRY_CONFIG_HOST_PATH` in compose,
-  `worker.engine.extraVolumes` in Helm. A file that is there is used by every
-  source scan on the engine, and the build of every scanned project can read
-  it, a pull request from a fork included, so use a read-only account made for
-  scans. Read the scan engine guide before adding one. The folder of the in-process pipeline is not used, so an
-  upgrade changes nothing by itself. Backups leave the scans' copies out.
+  `worker.engine.extraVolumes` in Helm. A file that is there goes to
+  source scans of the registered repository's branches and tags, and of pull
+  and merge requests a webhook confirms to come from the same repository. The
+  build of those projects can read it before anyone reviews the code, so use a
+  read-only account made for scans. Other scans, such as a fork's pull request,
+  a pull request scanned from CI or the API, or an uploaded archive, run
+  without it, and a Maven or Gradle project is then marked as incomplete, with
+  the reason. Read the scan engine guide before adding a file. The folder of
+  the in-process pipeline is not used, so an upgrade changes nothing by itself.
+  Backups leave the scans' copies out.
 - The BomLens engine takes package registry addresses for stage 1 from the
   engine worker's environment (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`,
   `GOPRIVATE` and others; see the scan engine guide). A value in the wrong

@@ -225,6 +225,17 @@ export interface ScanPublic {
    */
   release: string | null;
   /**
+   * Why the scan's Maven or Gradle build ran without the package registry
+   * login, so its result may be incomplete. Optional: a portal older than the
+   * field omits it.
+   */
+  registry_login_withheld?:
+    | "uploaded_source"
+    | "change_request"
+    | "ref_not_found"
+    | "ref_unknown"
+    | null;
+  /**
    * P1 #5 — denormalised project name/slug surfaced on every scan row by the
    * list endpoint (`GET /v1/scans` and `GET /v1/projects/{id}/scans`) so the
    * cross-project Scans queue can render the project in a human label and

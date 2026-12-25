@@ -457,6 +457,7 @@ def _run(scan_dir: Path, **overrides: Any) -> engine.EngineRun:
         "fetch_license": False,
         "deep_license": False,
         "include_non_shipped": False,
+        "withhold_login": lambda: None,
     }
     return engine.run_source(**{**args, **overrides})
 
@@ -546,6 +547,69 @@ def test_without_files_the_policy_and_the_metadata_say_so(
     monkeypatch.setattr(engine, "run_source_scan", run)
     assert _run(scan_dir).metadata["registry_files"] == []
     assert dict(policies[0].caller_mounts) == {}
+
+
+def test_a_scan_that_must_not_have_the_files_runs_without_them(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither the runner nor the workspace sees them. An unusable file does
+    not fail a scan that does not read it."""
+    _fill(mounted, "settings.xml")
+    (mounted / "gradle.properties").mkdir()
+    policies: list[Any] = []
+
+    def run(policy: Any, backend: Any, **_k: Any) -> Any:  # noqa: ARG001
+        policies.append(policy)
+        assert not (scan_dir / COPY_DIR_NAME).exists()
+        return _result()
+
+    monkeypatch.setattr(engine, "run_source_scan", run)
+    done = _run(scan_dir, withhold_login=lambda: "change_request")
+    assert dict(policies[0].caller_mounts) == {}
+    assert done.metadata["registry_files"] == []
+    assert done.metadata["registry_files_withheld"] == "change_request"
+
+
+@pytest.mark.parametrize("files", [True, False])
+def test_the_decision_is_asked_right_before_the_copy_and_only_for_files(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch, files: bool
+) -> None:
+    if files:
+        _fill(mounted)
+    calls: list[str] = []
+    copy = registry_files.copy_for_scan
+    backend_for = engine._recording_backend
+
+    def _note(name: str, call: Any) -> Any:
+        def _called(*args: Any, **kwargs: Any) -> Any:
+            calls.append(name)
+            return call(*args, **kwargs)
+
+        return _called
+
+    monkeypatch.setattr(engine, "_recording_backend", _note("backend", backend_for))
+    monkeypatch.setattr(registry_files, "copy_for_scan", _note("copy", copy))
+    monkeypatch.setattr(engine, "run_source_scan", _note("run", lambda *_a, **_k: _result()))
+    done = _run(scan_dir, withhold_login=_note("decide", lambda: None))
+    assert calls == (["backend", "decide", "copy", "run"] if files else ["backend", "run"])
+    assert done.metadata["registry_files_withheld"] is None
+
+
+def test_a_decision_that_cannot_be_made_runs_nothing(
+    mounted: Path, scan_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fill(mounted)
+
+    def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("a container would have started")
+
+    def unknown() -> str | None:
+        raise RuntimeError("the database is away")
+
+    monkeypatch.setattr(engine, "run_source_scan", never)
+    with pytest.raises(RuntimeError, match="database is away"):
+        _run(scan_dir, withhold_login=unknown)
+    assert not (scan_dir / COPY_DIR_NAME).exists()
 
 
 def test_an_image_scan_gets_no_file(

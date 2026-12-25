@@ -6,8 +6,12 @@
 gate used, once the engine worker was started with the settings files in its
 folder and a signing key.
 
-* With the login in the files, the library only the repository's own POM names
-  is in the SBOM. Without it, the same scan does not find it.
+* A scan of the registered repository's branch gets the files. With the login in
+  them, the library only the repository's own POM names is in the SBOM; without
+  it, the same scan does not find it.
+* A pull request nobody confirmed and an uploaded archive, with the same content,
+  do not get the files: no container has them, the library is not found, and the
+  scan says why.
 * A Go project, whose module cache is read-only, leaves nothing behind either.
 * The password is nowhere it should not be: container settings while a scan
   runs, the workspace while and after, logs, the database (audit log and scan
@@ -28,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +46,7 @@ FORMATS = ("cyclonedx-json", "cyclonedx-xml", "spdx-json", "spdx-tv")
 #: Where a running scan has to keep the files (integrations/bomlens/registry_files.py).
 COPIES = ".registry"
 ROLES = ["gradle-properties", "maven-settings"]
+BRANCH, PULL_REQUEST = "refs/heads/main", "refs/pull/12/merge"
 
 failures: list[str] = []
 
@@ -162,6 +168,36 @@ def get(token: str, path: str) -> tuple[int, bytes]:
     return status, body
 
 
+def from_git(token: str, name: str, project: Path) -> str:
+    """A new project whose registered repository holds ``project``: on ``main``,
+    and as pull request 12. ``git daemon`` serves ``GIT_ROOT`` (the workflow)."""
+    repository = f"{name}-{uuid.uuid4().hex[:8]}.git"
+    bare = Path(os.environ["GIT_ROOT"]) / repository
+    git = ("git", "-c", "user.name=check", "-c", "user.email=check@example.invalid")
+    for argv in (
+        (*git, "-C", str(project), "init", "-q", "-b", "main"),
+        (*git, "-C", str(project), "add", "-A"),
+        (*git, "-C", str(project), "commit", "-q", "-m", "project"),
+        (*git, "clone", "-q", "--bare", str(project), str(bare)),
+        (*git, "-C", str(bare), "update-ref", PULL_REQUEST, "refs/heads/main"),
+    ):
+        output(*argv)
+    status, answer, _ = golden._req(
+        "POST", f"{API}/v1/projects", token=token,
+        json_body={
+            "team_id": golden._team(API, token), "name": f"login:{name}",
+            "slug": repository.removesuffix(".git"), "visibility": "team",
+            "git_url": f"{os.environ['GIT_URL']}/{repository}",
+        },
+    )
+    assert status in (200, 201), answer
+    return str(json.loads(answer)["id"])
+
+
+def of_ref(ref: str) -> dict:
+    return {"kind": "source", "metadata": {"ref": ref}}
+
+
 def uploaded(token: str, name: str, project: Path) -> tuple[str, dict]:
     """A new project with ``project`` uploaded; its id and the body of a scan."""
     pid = golden._create_project(API, token, golden._team(API, token), name)
@@ -180,7 +216,7 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
     print(f"\n== {label}", flush=True)
     folder = work / f"{kind}-{login}"
     case.PROJECTS[kind](folder / "project", url)
-    pid, body = uploaded(token, f"registry-{kind}", folder / "project")
+    pid, body = from_git(token, f"registry-{kind}", folder / "project"), of_ref(BRANCH)
     with Watch(volume, folder / "during") as watch:
         sid, ended, row, _ = golden._run_scan(API, token, pid, body)
     metadata = row.get("metadata") or row.get("scan_metadata") or {}
@@ -189,6 +225,7 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
           "| stage 1 exit", run.get("stage1_exit_code"), "| files", run.get("registry_files"),
           "| degraded", json.dumps(metadata.get("stage_outcomes"))[:600])
     check(run.get("registry_files") == ROLES, f"{label}: the metadata names the roles")
+    check(row.get("registry_login_withheld") is None, f"{label}: nothing was withheld")
 
     status, sbom = get(token, f"/v1/projects/{pid}/sbom?format=cyclonedx-json")
     found = case.internal_components(json.loads(sbom)) if status == 200 else set()
@@ -245,12 +282,60 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
     search(f"{label}: the scan's row in the API", {"row": json.dumps(row).encode()}, needles)
 
 
+def refused_scan(token: str, start: str, url: str, work: Path, volume: Path,
+                 needles: dict[str, bytes]) -> None:
+    """The project the login works for, from where nobody vouches for it."""
+    label = f"maven, {start}, the login there and withheld"
+    print(f"\n== {label}", flush=True)
+    folder = work / f"refused-{start}"
+    case.maven_project(folder / "project", url)
+    if start == "upload":
+        pid, body = uploaded(token, "registry-upload", folder / "project")
+        reason = "uploaded_source"
+    else:
+        pid, body = from_git(token, "registry-request", folder / "project"), of_ref(PULL_REQUEST)
+        reason = "change_request"
+    with Watch(volume, folder / "during") as watch:
+        sid, ended, row, _ = golden._run_scan(API, token, pid, body)
+    metadata = row.get("metadata") or {}
+    run = metadata.get("scan_engine_run") or {}
+    print("status", ended, "| files", run.get("registry_files"), "| withheld",
+          run.get("registry_files_withheld"), "| degraded",
+          json.dumps(metadata.get("stage_outcomes"))[:600])
+    check(run.get("registry_files") == [], f"{label}: the scan had no file")
+    check(run.get("registry_files_withheld") == reason, f"{label}: the run says {reason}")
+    check(row.get("registry_login_withheld") == reason, f"{label}: the scan's page says why")
+    prep = (metadata.get("stage_outcomes") or {}).get("prep") or {}
+    check(prep.get("reason") == "login_withheld", f"{label}: the prep stage is degraded")
+    status, sbom = get(token, f"/v1/projects/{pid}/sbom?format=cyclonedx-json")
+    found = case.internal_components(json.loads(sbom)) if status == 200 else set()
+    check(case.TRANSITIVE not in found, f"{label}: the transitive library is not in the SBOM")
+    status, text = get(token, f"/v1/scans/{sid}/log")
+    check(b"Package registry login not passed" in text, f"{label}: the scan log says so ({status})")
+
+    inspected = {name[:12]: data for name, data in watch.inspected.items()}
+    check(bool(inspected), f"{label}: its containers were inspected")
+    check(
+        not any(b"/bomlens-settings/" in data for data in inspected.values()),
+        f"{label}: no container had the settings mounted",
+    )
+    during = files_under(folder / "during")
+    check(any(n.startswith(sid) for n in during), f"{label}: its workspace was captured")
+    check(
+        not [n for n in during if n.startswith(sid) and COPIES in Path(n).parts],
+        f"{label}: its workspace never had a copy",
+    )
+    # Everywhere, the containers' /tmp included: this scan has no place for it.
+    own = {n: d for n, d in during.items() if n.startswith(sid)}
+    search(f"{label}: its workspace", own, needles)
+
+
 def go_scan(token: str, work: Path, volume: Path) -> None:
     """Go makes its module cache read-only; the worker has to remove it alone."""
     print("\n== go, with the login", flush=True)
     folder = work / "go"
     shutil.copytree(Path(golden.__file__).parent / "fixtures" / "go", folder / "project")
-    pid, body = uploaded(token, "registry-go", folder / "project")
+    pid, body = from_git(token, "registry-go", folder / "project"), of_ref(BRANCH)
     with Watch(volume, folder / "during"):
         sid, ended, row, _ = golden._run_scan(API, token, pid, body)
     check(ended == "succeeded", f"go: the scan succeeded ({ended})")
@@ -335,6 +420,7 @@ def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> N
     engine = logs["worker-engine"]
     check(engine.count(b"bomlens_registry_files_in_use") == 1, "the start warning is there once")
     check(b"bomlens_registry_files_copied" in engine, "the log names the copied roles")
+    check(engine.count(b"bomlens_registry_files_withheld") == 2, "the log has both refusals")
     check(b"bomlens_registry_files_left_behind" not in engine, "nothing was left behind")
     search("the services' logs", logs, needles)
 
@@ -358,6 +444,8 @@ def main() -> int:
             scan(token, kind, args.url, args.work, args.volume, login, needles)
         if login:
             go_scan(token, args.work, args.volume)
+            for start in ("pull request", "upload"):
+                refused_scan(token, start, args.url, args.work, args.volume, needles)
     time.sleep(3)
     whole_installation(args.work, args.volume, needles)
     print(f"\n{len(failures)} failure(s)")

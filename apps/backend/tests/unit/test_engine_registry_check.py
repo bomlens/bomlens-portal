@@ -14,6 +14,7 @@ import gzip
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -25,7 +26,8 @@ import zipfile
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -237,3 +239,59 @@ def test_every_workflow_step_with_a_signing_key_signs_offline() -> None:
     assert (target, mode) == ("/opt/cosign-offline", "ro")
     assert os.access(ROOT / source / "cosign", os.X_OK)
     assert worker["extra_hosts"] == ["rekor.sigstore.dev:127.0.0.1"]
+
+
+# --------------------------------------------------------------------------
+# A Git repository for the scans that may have the login, and those that may not
+# --------------------------------------------------------------------------
+
+
+def test_the_branch_and_the_pull_request_hold_the_same_project(
+    compose_check: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Then only where the code comes from can make the two scans differ."""
+    from services.engine_login import withheld_reason
+    from tasks.scan_source import read_fetched_ref
+
+    served = tmp_path / "served"
+    served.mkdir()
+    monkeypatch.setenv("GIT_ROOT", str(served))
+    monkeypatch.setenv("GIT_URL", "git://192.88.99.7:9418")
+    bodies = []
+
+    def answer(_method: str, _url: str, **kwargs: Any) -> tuple[int, bytes, None]:
+        bodies.append(kwargs["json_body"])
+        return 201, b'{"id": "p"}', None
+
+    monkeypatch.setattr(compose_check.golden, "_req", answer)
+    monkeypatch.setattr(compose_check.golden, "_team", lambda *_a: "t")
+    case.maven_project(tmp_path / "project", "http://r/")
+    assert compose_check.from_git("token", "registry-maven", tmp_path / "project") == "p"
+
+    name = bodies[0]["git_url"].removeprefix("git://192.88.99.7:9418/")
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    trees, reasons = [], []
+    for ref in (compose_check.BRANCH, compose_check.PULL_REQUEST):
+        fetch = ["git", "-C", str(work), "fetch", "-q", "--depth", "1", f"file://{served / name}"]
+        subprocess.run([*fetch, ref], check=True)
+        shown = ["git", "-C", str(work), "ls-tree", "-r", "FETCH_HEAD"]
+        trees.append(subprocess.run(shown, check=True, capture_output=True).stdout)
+        metadata = {**compose_check.of_ref(ref)["metadata"], "fetched_ref": read_fetched_ref(work)}
+        scan: Any = SimpleNamespace(
+            scan_metadata=metadata, sha_source="ref_head", started_by_system=False
+        )
+        reasons.append(withheld_reason(scan))
+    assert trees[0] == trees[1]
+    assert b"pom.xml" in trees[0]
+    assert reasons == [None, "change_request"]
+
+
+def test_the_portal_clones_from_the_address_the_workflow_serves() -> None:
+    from core.url_guard import validate_git_url
+
+    workflow = (ROOT / ".github/workflows/golden-nightly.yml").read_text()
+    url = re.search(r"GIT_URL=(\S+)", workflow)
+    assert url is not None
+    validate_git_url(f"{url.group(1)}/registry-maven.git")
+    assert f"--listen={url.group(1).split('//')[1].split(':')[0]} " in workflow

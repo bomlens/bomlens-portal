@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from integrations.bomlens import registry_files
 from models import Scan
 from services import scan_outcome as so
+from services.engine_login import FETCHED_REF_KEY
 from tests._bomlens_engine import (
     Behaviour,
     FakeBackend,
@@ -84,7 +85,12 @@ def _workspace(root: Path, scan_id: uuid.UUID, source: Path = GOLDEN_NODE) -> tu
     return workspace, project_root
 
 
-def _run_pipeline(root: Path, scan_id: uuid.UUID, source: Path = GOLDEN_NODE) -> None:
+def _run_pipeline(
+    root: Path,
+    scan_id: uuid.UUID,
+    source: Path = GOLDEN_NODE,
+    inventory: dict[str, Any] | None = None,
+) -> None:
     from tasks.scan_source_bomlens import run_bomlens_pipeline
 
     workspace, project_root = _workspace(root, scan_id, source)
@@ -94,7 +100,7 @@ def _run_pipeline(root: Path, scan_id: uuid.UUID, source: Path = GOLDEN_NODE) ->
         workspace=workspace,
         source_dir=workspace / "source",
         project_root=project_root,
-        manifest_inventory=None,
+        manifest_inventory=inventory,
     )
 
 
@@ -171,6 +177,18 @@ def _registry_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
     return password
 
 
+def _fetched(scan_id: uuid.UUID, ref: str | None, **metadata: Any) -> None:
+    """Leave on the scan what the worker's checkout leaves."""
+    from core.db import sync_session_scope
+
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_id)
+        assert scan is not None
+        scan.sha_source = "ref_head"
+        scan.scan_metadata = {**metadata, **({} if ref is None else {FETCHED_REF_KEY: ref})}
+        session.commit()
+
+
 @pytest.mark.parametrize("killed", [False, True])
 def test_stage_1_and_its_restore_read_the_settings_files_and_nothing_else_does(
     monkeypatch: pytest.MonkeyPatch,
@@ -202,6 +220,7 @@ def test_stage_1_and_its_restore_read_the_settings_files_and_nothing_else_does(
     )
     _install(monkeypatch, docker)
     scan_id = _seed_running_source_scan()
+    _fetched(scan_id, "refs/heads/main")
 
     _run_pipeline(_engine_env, scan_id)
 
@@ -220,6 +239,89 @@ def test_stage_1_and_its_restore_read_the_settings_files_and_nothing_else_does(
     meta = _metadata(sync_session, scan_id)
     assert meta["scan_engine_run"]["registry_files"] == sorted(registry_files.FILE_ROLES.values())
     assert _registry_files not in repr(meta)
+
+
+@pytest.mark.parametrize(
+    ("ref", "metadata", "reason"),
+    [
+        ("refs/pull/12/merge", {}, "change_request"),
+        ("a" * 40, {}, "ref_unknown"),
+        (None, {}, "ref_unknown"),
+        (None, {"source_type": "upload"}, "uploaded_source"),
+    ],
+)
+@pytest.mark.parametrize("manifest", ["pom.xml", "package.json"])
+def test_a_scan_that_must_not_have_the_login_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+    _engine_env: Path,
+    _registry_files: str,
+    sync_session: Session,
+    ref: str | None,
+    metadata: dict[str, Any],
+    reason: str,
+    manifest: str,
+) -> None:
+    """No container has the files. The scan of a Maven project succeeds and
+    does not look complete: the scan's page, its log, the project's overview
+    and the SBOM's own completeness statement all say it."""
+    from schemas.scan import ScanPublic
+    from services import scan_outcome
+    from services.sbom_completeness import _inventory_verdict
+    from tasks import scan_source_bomlens
+
+    lines: list[str] = []
+    monkeypatch.setattr(
+        scan_source_bomlens, "publish_log", lambda *_a, **kw: lines.append(kw["line"])
+    )
+    docker = _clean_docker()
+    _install(monkeypatch, docker)
+    scan_id = _seed_running_source_scan()
+    _fetched(scan_id, ref, **metadata)
+
+    _run_pipeline(
+        _engine_env, scan_id, inventory={"files": [{"path": manifest}], "truncated": False}
+    )
+
+    assert [run.label for run in docker.runs] == ["plan", "stage1", "stage2", "chown"]
+    for run in docker.runs:
+        assert not _SETTINGS_TARGETS & set(run.mounts), run.label
+    scan = _scan(sync_session, scan_id)
+    assert scan.status == "succeeded"
+    meta = scan.scan_metadata
+    assert meta["scan_engine_run"]["registry_files"] == []
+    assert meta["scan_engine_run"]["registry_files_withheld"] == reason
+    assert [line for line in lines if scan_source_bomlens.WITHHELD_LOG_LINES[reason] in line]
+    assert _registry_files not in repr(meta) + repr(lines)
+
+    matters = manifest == "pom.xml"
+    stages = {(e["stage"], e["reason"]) for e in scan_outcome.degraded_stages(meta)}
+    assert (("prep", "login_withheld") in stages) is matters
+    assert ScanPublic.model_validate(scan).registry_login_withheld == (reason if matters else None)
+    verdict = _inventory_verdict(scan_kind="source", metadata=meta, excluded_count=0)
+    assert (verdict == ("incomplete", "stage_degraded:prep")) is matters
+
+
+def test_a_scan_that_is_gone_is_not_given_the_login(sync_session: Session) -> None:
+    from integrations.bomlens.engine_util import BomLensEngineError
+    from tasks import scan_source_bomlens
+
+    with pytest.raises(BomLensEngineError, match="the scan is gone"):
+        scan_source_bomlens._withhold_login(uuid.uuid4(), None)
+
+
+def test_without_mounted_files_nothing_is_withheld_or_said(
+    monkeypatch: pytest.MonkeyPatch, _engine_env: Path, sync_session: Session, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(registry_files, "ENGINE_REGISTRY_DIR", str(tmp_path / "none"))
+    _install(monkeypatch, _clean_docker())
+    scan_id = _seed_running_source_scan()
+    _fetched(scan_id, "refs/pull/12/merge")
+    _run_pipeline(
+        _engine_env, scan_id, inventory={"files": [{"path": "pom.xml"}], "truncated": False}
+    )
+    meta = _metadata(sync_session, scan_id)
+    assert meta["scan_engine_run"]["registry_files_withheld"] is None
+    assert "prep" not in (meta.get("stage_outcomes") or {})
 
 
 # ---------------------------------------------------------------------------

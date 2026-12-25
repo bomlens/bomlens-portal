@@ -448,17 +448,45 @@ A Maven or Gradle repository takes its login from a settings file. Put the file,
 | `settings-security.xml` | The master password for encrypted passwords in `settings.xml` |
 | `gradle.properties` | Gradle: `<repository name>Username` and `<repository name>Password` |
 
-**A file that is there is used.** Every source scan on the engine gets it, and there is no other switch. Container scans get none of it. When the worker starts with a file in place it logs one warning, `bomlens_registry_files_in_use`, with the files' roles, and the scan's metadata lists the roles under `registry_files` in `scan_engine_run`. Neither holds any content.
+**A file that is there is used**, and there is no other switch. It goes to source scans of code that is [known to come from the registered repository](#engine-registry-files-refs), and to no other scan. When the worker starts with a file in place it logs one warning, `bomlens_registry_files_in_use`, with the files' roles, and the scan's metadata lists the roles under `registry_files` in `scan_engine_run`. Neither holds any content.
+
+#### Which scans get the login {#engine-registry-files-refs}
+
+The engine worker decides right before it would copy the files, from what it fetched and what the portal recorded, not from what the request that started the scan says about itself.
+
+| What is scanned | Login |
+|---|---|
+| The default branch, or a branch or tag of the registered repository, however the scan was started | Yes |
+| A pull request or merge request, started by its [webhook](../ci-integration/webhooks.md#events-that-trigger-a-scan), when the delivery says that its source is the same repository | Yes |
+| The same from a fork, from a fork that has been deleted, or when the delivery does not say | No |
+| A pull request or merge request scanned from the screen, the API or a CI job, also one from the same repository: the portal has nothing to confirm its source with | No |
+| A commit id given as the ref, or any other kind of ref | No |
+| A ref that was gone when the worker fetched it, so the default branch was scanned in its place | No |
+| An uploaded source archive, also one a CI job uploads: an archive does not say where it comes from | No |
+
+A webhook scan that waited for capacity, a follow-up scan and a redelivered event are decided like the first delivery.
+
+A scan without the login still runs. A Maven or Gradle project may then miss dependencies, so the scan does not pass as a complete one:
+
+- The scan's page and its log say that the login was not passed, and why. The API has the reason in `registry_login_withheld`.
+- Build preparation is listed as degraded with the cause "package registry login not passed", and the SBOM states that it is incomplete.
+- If you set `GATE_INCOMPLETE_SCAN_ENABLED=true`, the scan fails the [gate](../ci-integration/github-actions.md#gate-axes).
+
+A project with no Maven or Gradle build file gets the log line only, because it does not use these files.
+
+If you scan pull requests of a project that needs the login, let the webhook start those scans rather than a CI job. For code you now upload, register its Git repository and scan a branch.
 
 #### Who can read the login {#engine-registry-files-threat}
 
-Stage 1 runs the scanned project's own build, and that build can read these files. In practice you give the login to **every project the engine scans, whichever team it belongs to**, and with it to:
+Stage 1 runs the scanned project's own build, and that build can read these files. In practice you give the login to **every project with a Git repository that the engine scans, whichever team it belongs to**, and with it to:
 
-- everyone who can push code to one of them or upload a source archive for it
-- everyone who can open a pull request or merge request from a fork, **without any right to push**: the [webhook](../ci-integration/webhooks.md#events-that-trigger-a-scan) starts a scan of it like of any other
-- whoever publishes the packages and build plugins these projects use: every source scan gets the files, whatever its language, and resolving dependencies can run a package's own code
+- everyone who can push a branch or tag to one of them. **Nobody has to review the code first**: the push starts a scan, and so does a pull request or merge request inside the repository, and both run the build with the login
+- everyone who can register a project, or change a project's repository address, since the branches of that repository then count as trusted
+- whoever publishes the packages and build plugins these projects use: these scans get the files whatever the project's language, and resolving dependencies can run a package's own code
 
-A build script can send the login anywhere the engine's network reaches. The in-process pipeline is no different in this.
+A fork's pull request or merge request does not get the login. Once it is merged, or someone pushes its commits to a branch of the repository, it is that repository's code like any other.
+
+A build script can send the login anywhere the engine's network reaches. The in-process pipeline does not make this choice: a build it runs can read the files in its own folder (`./secrets/registry`) in every source scan, a fork's pull request and an uploaded archive included.
 
 BomLens Portal does not write the login to its own logs, scan metadata, Job specs or backups. A build can: if it prints the login or writes it into the source tree, the login can end up in the scan log, in the kept source, and in the backups made from them. If that happens, change the password. Deleting the scan does not reach the backups you already have.
 
@@ -467,7 +495,7 @@ So before you add a file:
 - Use an account made for scans, with read access to one proxy or group repository and to nothing else. Never a person's account or one that can publish.
 - Use a token you can rotate, and rotate it when a project or a person you no longer trust could have read it. The next scan reads the new file; no restart is needed.
 - Put no login in an address. Addresses are still refused in the [variables above](#engine-registries), and one in these files can end up in logs and SBOMs.
-- If a repository takes pull requests or merge requests from forks, turn those events off in its webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), and start a scan of such a request by hand only after you have read the change. That does not stop a CI job that starts the scan itself, such as a Jenkins multibranch job that builds pull requests from forks: keep such a job from building them, or from scanning in those builds. There is no setting that scans it without the login.
+- If not everyone who can push to a repository may read the login, protect more than its default branch: a scan of any branch or tag gets it. There is no setting that limits it to protected branches. If only its pull requests or merge requests are the problem, turn those events off in the webhook (GitHub: **Pull requests**, GitLab: **Merge request events**), but the push that comes before them still starts a scan.
 - If not every team may see the repository's content, do not add a file. There is no setting per project or team.
 
 While a scan runs, its workspace holds a copy that only the worker's user and the engine's containers can read. It is removed as soon as the engine is done, before the SBOM is signed. If the worker is killed, the reaper removes the copy about ten minutes after the scan has ended, once no container of that scan is left. On Docker, what a killed container left belongs to root, so the reaper first runs a short container from the engine image, without a network, that hands those files to the worker. If that does not help, it tries again after ten minutes and then waits twice as long each time, up to a day. As long as something is left, every run of the reaper logs `bomlens_registry_files_left_behind`. `backend`, `worker-scan`, `worker-default` and `worker-security-check` mount the same workspace. BomLens Portal's backups leave the copies out, but a volume snapshot taken during a scan holds them.
@@ -480,7 +508,7 @@ While a scan runs, its workspace holds a copy that only the worker's user and th
 - **`settings-security.xml`**: it lies next to `settings.xml`, so whoever can read one can decrypt the other. It lets you reuse files you already have and protects nothing here.
 - Gradle init scripts, a prepared local Maven repository, and logins for npm, pip and other tools are not taken.
 
-A file that cannot be used fails every source scan before a container starts, with an error that names the file and the reason: a link that leads out of the folder or nowhere, anything but a regular file, a file over 1 MiB, or one the worker cannot read.
+A file that cannot be used fails every source scan that would get it before a container starts, with an error that names the file and the reason: a link that leads out of the folder or nowhere, anything but a regular file, a file over 1 MiB, or one the worker cannot read.
 
 #### Set it up {#engine-registry-files-setup}
 
@@ -505,7 +533,7 @@ worker:
 
 Open the way to the repository with `networkPolicy.engineJobs.extraEgress`, as for a mirror above. If you set `worker.engine.jobs.fsGroup`, it has to be a group the engine worker is in; otherwise source scans fail with an error that names the setting. The workspace volume must not map root to another user (NFS `root_squash`). In a test on such an export the engine's source scan failed even without these files, and a Pod could not read a copy.
 
-To check a login, scan a project that needs the repository and look for a dependency of the internal package in the SBOM, not for the package itself: a build that failed to log in still lists what the project's own files name.
+To check a login, scan a branch of a project that needs the repository and look for a dependency of the internal package in the SBOM, not for the package itself: a build that failed to log in still lists what the project's own files name.
 
 ### Licences of the engine images {#engine-image-licences}
 

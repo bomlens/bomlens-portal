@@ -210,6 +210,7 @@
       "reason_unavailable": "데이터 없음",
       "reason_budget_exhausted": "작업 한도 도달",
       "reason_no_components": "선언된 의존성을 찾지 못함",
+      "reason_login_withheld": "패키지 저장소 로그인 정보가 전달되지 않음",
       "engine_detail_label": "스캔 엔진이 남긴 설명:",
       "merged_title": "이 스캔은 일부 작업을 끝내지 못했습니다"
     },

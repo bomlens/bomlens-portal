@@ -10,7 +10,9 @@ pipeline's folder (``/etc/bomlens-portal/registry``) is never read: a file an
 operator left there years ago must not reach every scanned project by an
 upgrade.
 
-The runner mounts only what is on the workspace volume, so each source scan
+Which scans get them is not decided here (:mod:`services.engine_login`).
+
+The runner mounts only what is on the workspace volume, so each such scan
 gets its own copy beside, not inside, its source tree (the preserved source is
 an archive of that tree), and :func:`remove` takes it away once no engine
 container needs it.

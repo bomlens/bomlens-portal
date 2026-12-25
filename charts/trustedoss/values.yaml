@@ -904,10 +904,11 @@ worker:
     # Maven and Gradle repositories that need a login. Mount a Secret with
     # settings.xml, settings-security.xml or gradle.properties (exactly these
     # names) at /etc/bomlens-portal/engine-registry. A file that is there is
-    # used by every source scan on the engine; nothing else turns it on.
+    # used by source scans of the registered repository's own code; nothing
+    # else turns it on.
     #
-    # The build of every scanned project can read these files, whichever team
-    # it belongs to. Use a read-only account made for scans, with a token you
+    # The build of each such project can read these files, whichever team it
+    # belongs to and whether or not the code was reviewed. Use a read-only account made for scans, with a token you
     # can rotate, and read the admin guide first ("Maven and Gradle
     # repositories that need a login"). While a scan runs, a copy is on the
     # workspace claim, which backend, worker-scan, worker-default and
