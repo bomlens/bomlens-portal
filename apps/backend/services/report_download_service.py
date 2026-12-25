@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.authz import assert_team_access
+from core.client_ip import resolve_client_ip
 from core.config import demo_read_only
 from core.pii_mask import mask_pii
 from core.security import CurrentUser
@@ -121,7 +122,7 @@ def _truncate_user_agent(raw: str | None) -> str | None:
 
 
 def _client_ip_from(request: Request | None) -> str | None:
-    """Best-effort client IP, mirroring ``core.middleware._extract_client_ip``.
+    """Best-effort client IP, resolved by ``core.client_ip``.
 
     Audit middleware already binds the (XFF-aware) IP into the audit context,
     but we read directly off the request here so the helper stays independent
@@ -131,14 +132,9 @@ def _client_ip_from(request: Request | None) -> str | None:
     """
     if request is None:
         return None
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        first = xff.split(",", 1)[0].strip()
-        if first:
-            return first
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) if client is not None else None
-    return str(host) if host else None
+    return resolve_client_ip(request.headers.get("x-forwarded-for"), str(host) if host else None)
 
 
 async def record_report_download(

@@ -240,6 +240,10 @@ Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detect
 
 Only the newest upload of each branch or tag is matched, so an older one with a release label is not. You do not have to upload these again. Migration 0143 adds two nullable columns to `scans`.
 
+## Upgrading to 0.31.0: account names already in the audit log {#audit-plaintext-rows}
+
+From 0.31.0 the audit log masks the account names of registry, ticket tracker and code host connections, the picture links and provider ids of social sign-ins, and credentials in evidence links (except a password with an unescaped `/`). The upgrade does not change rows written before it: audit rows cannot be edited, and `AUDIT_LOG_RETENTION_DAYS` does not delete them on its own. They stay until you [purge exported rows by hand](../admin-guide/audit-log.md#retention). [Account names and links](../admin-guide/audit-log.md#account-names) has a query that counts them. Revoke a token that was recorded this way.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to

@@ -367,6 +367,46 @@ async def test_login_rate_limit_returns_429_on_sixth_attempt(client):
     assert sixth.headers["content-type"].startswith(PROBLEM_JSON)
 
 
+@pytest.mark.parametrize(
+    "forwarded", ["203.0.113.43:{port}", "[2001:db8::43]:{port}"], ids=["ipv4", "ipv6"]
+)
+async def test_login_rate_limit_counts_the_address_without_its_port(client, forwarded):
+    async def attempt(i: int):
+        # A new account name each time, so only the limit by address can trip.
+        return await client.post(
+            "/auth/login",
+            json={"email": _unique_email(f"port{i}"), "password": "WrongPassword1!"},
+            headers={"X-Forwarded-For": forwarded.format(port=50000 + i)},
+        )
+
+    assert [(await attempt(i)).status_code for i in range(6)] == [401] * 5 + [429]
+
+
+async def test_login_is_recorded_with_the_address_without_its_port(client):
+    from sqlalchemy import text
+
+    email, password = _unique_email("port"), _strong_password()
+    registered = await client.post(
+        "/auth/register", json={"email": email, "password": password, "full_name": "P"}
+    )
+    login = await client.post(
+        "/auth/login",
+        json={"email": email, "password": password},
+        headers={"X-Forwarded-For": "203.0.113.44:51234"},
+    )
+    assert login.status_code == 200
+
+    async with client._transport.app.state.session_factory() as session:
+        found = await session.execute(
+            text(
+                "SELECT DISTINCT host(ip) FROM audit_logs WHERE target_table = 'users' "
+                "AND target_id = :id AND ip = '203.0.113.44'"
+            ),
+            {"id": registered.json()["id"]},
+        )
+        assert found.scalars().all() == ["203.0.113.44"]
+
+
 # ---------------------------------------------------------------------------
 # Audit log + structured logging contract
 # ---------------------------------------------------------------------------
