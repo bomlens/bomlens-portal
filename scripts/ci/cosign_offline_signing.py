@@ -12,20 +12,36 @@ needs the network again or changed an option. Run in the worker image:
 
 ``--network none`` is what keeps a regression from publishing anything: an entry
 in the public Rekor log cannot be deleted. The script refuses to run without it.
+
+That signing works without a network does not show that cosign never tried one,
+so a proxy inside the container counts what it is asked for. The run with the
+upload on shows that the proxy does see such a request.
 """
 
 from __future__ import annotations
 
 import os
+import socketserver
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 SETTING = "COSIGN_KEY_REKOR_UPLOAD_ENABLED"
+
+
+class Proxy(socketserver.StreamRequestHandler):
+    """Records who cosign asks for and connects it to nobody."""
+
+    asked: list[str] = []
+
+    def handle(self) -> None:
+        self.asked.append(self.rfile.readline().decode(errors="replace").strip())
+        self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 
 
 def check(ok: bool, what: str) -> None:
@@ -54,6 +70,16 @@ def main() -> None:
     os.environ.update(COSIGN_KEYLESS="false", TRUSTEDOSS_SCAN_BACKEND="real")
     os.environ.pop("COSIGN_KEY_PASSWORD_ENCRYPTED", None)
     os.environ.pop(SETTING, None)
+    # A variable for keyless signing must not get in the way of the key.
+    os.environ["COSIGN_OIDC_ISSUER"] = "https://issuer.invalid"
+    proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy)
+    proxy.daemon_threads = True
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{proxy.server_address[1]}"
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
+        os.environ[name] = address
+    for name in ("NO_PROXY", "no_proxy"):
+        os.environ.pop(name, None)
     subprocess.run(["cosign", "generate-key-pair"], cwd=work, check=True)  # noqa: S603, S607
 
     sbom = work / "sbom-demo.cdx.json"
@@ -78,6 +104,7 @@ def main() -> None:
         backend="real",
     )
     check(attested.attested, "the default attests without a network")
+    check(not Proxy.asked, f"neither asked for a server: {Proxy.asked}")
     assert signed.signature_path is not None and attested.attestation_path is not None
     signed.signature_path.rename(work / "sbom-demo.cdx.json.sig")
     attested.attestation_path.rename(work / "sbom-demo.intoto.jsonl")
@@ -107,6 +134,10 @@ def main() -> None:
     # With the log on, cosign has to reach it, so signing fails here.
     os.environ[SETTING] = "true"
     check(not sign().signed, "with the upload on, no log means no signature")
+    check(
+        any("rekor.sigstore.dev" in line for line in Proxy.asked),
+        f"and the proxy saw cosign ask for the log: {Proxy.asked[:1]}",
+    )
 
 
 main()

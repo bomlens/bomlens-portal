@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from integrations import cosign
 
@@ -150,6 +151,28 @@ def test_the_key_password_is_only_in_the_environment(
 
 
 @both
+def test_variables_for_keyless_signing_do_not_reach_key_signing(
+    binary: Cosign, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """cosign refuses the config next to a service URL, from a variable too."""
+    from integrations._subprocess_env import _COSIGN_EXTRA_ALLOWLIST
+
+    assert "COSIGN_OIDC_ISSUER" in _COSIGN_EXTRA_ALLOWLIST
+    for name in _COSIGN_EXTRA_ALLOWLIST:
+        monkeypatch.setenv(name, "https://issuer.invalid")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid")
+
+    assert _run(command, tmp_path)[0]
+    env = binary.kwargs[0]["env"]
+    assert {n for n in env if n.startswith(("COSIGN_", "SIGSTORE_"))} == {"COSIGN_PASSWORD"}
+    assert env["HTTPS_PROXY"] == "http://proxy.invalid"
+
+    # Keyless signing still gets them.
+    assert _run(command, tmp_path, keyless=True)[0]
+    assert set(binary.kwargs[1]["env"]) >= _COSIGN_EXTRA_ALLOWLIST
+
+
+@both
 def test_the_config_and_bundle_are_not_in_the_scan_workspace(
     binary: Cosign, tmp_path: Path, command: str
 ) -> None:
@@ -208,7 +231,9 @@ def test_a_rejected_option_is_a_failure_and_not_retried(
 ) -> None:
     binary.returncode = 1
     binary.stderr = b"Error: unknown flag: --signing-config"
-    ok, reason, output = _run(command, tmp_path)
+    with capture_logs() as logs:
+        ok, reason, output = _run(command, tmp_path)
+    assert [e["log_level"] for e in logs if e.get("reason") == reason] == ["warning"]
     assert (ok, reason) == (False, "cosign_nonzero_exit")
     assert len(binary.calls) == 1
     assert not output.exists()
@@ -232,9 +257,11 @@ def test_an_entry_in_the_log_is_not_reported_as_unlogged(
     bundle = json.loads(json.dumps(BUNDLES[command]))
     bundle["verificationMaterial"]["tlogEntries"] = [{"logIndex": "1"}]
     binary.bundle = lambda _command: json.dumps(bundle).encode()
-    ok, reason, output = _run(command, tmp_path)
+    with capture_logs() as logs:
+        ok, reason, output = _run(command, tmp_path)
     assert (ok, reason) == (False, "unexpected_public_log_entry")
     assert not output.exists()
+    assert [e["log_level"] for e in logs if e.get("reason") == reason] == ["error"]
 
 
 @both

@@ -429,9 +429,7 @@ def _attest_key_based(
                 raise _UnloggedSigningError(_SKIP_FAILED, "no attestation in the bundle")
             attestation_path.write_text(json.dumps(envelope), encoding="utf-8")
         except _UnloggedSigningError as exc:
-            log.warning(
-                "cosign_attest_skipped", reason=exc.reason, mode="key", detail=exc.detail
-            )
+            _log_unlogged_failure("cosign_attest_skipped", exc)
             return AttestResult(attested=False, skip_reason=exc.reason)
         except OSError as exc:
             log.warning(
@@ -588,6 +586,12 @@ class _UnloggedSigningError(Exception):
         self.detail = detail
 
 
+def _log_unlogged_failure(event: str, exc: _UnloggedSigningError) -> None:
+    """An unsigned scan is a warning. A public record nobody asked for is an error."""
+    write = log.error if exc.reason == _SKIP_UNEXPECTED_LOG_ENTRY else log.warning
+    write(event, reason=exc.reason, mode="key", detail=exc.detail)
+
+
 def _cosign_unlogged(
     args: list[str], *, key_path: Path, blob_path: Path, env: dict[str, str], timeout: int
 ) -> dict[str, Any]:
@@ -606,10 +610,20 @@ def _cosign_unlogged(
     The config and the bundle are kept out of the scan workspace, which the
     scanned project's own build can write to.
 
+    cosign reads any ``COSIGN_<OPTION>`` variable as that option. Those meant
+    for keyless signing (``COSIGN_OIDC_ISSUER``) make it refuse the config, and
+    ``COSIGN_YES`` would be the consent left out above, so only the password is
+    passed on.
+
     Raises:
         _UnloggedSigningError: cosign failed, or the bundle is not the expected one.
         OSError: the temporary files could not be written or read.
     """
+    env = {
+        name: value
+        for name, value in env.items()
+        if name == "COSIGN_PASSWORD" or not name.startswith(("COSIGN_", "SIGSTORE_"))
+    }
     with tempfile.TemporaryDirectory(prefix="cosign-") as tmp:
         config_path = Path(tmp) / "signing-config.json"
         bundle_path = Path(tmp) / "bundle.json"
@@ -707,7 +721,7 @@ def _sign_key_based(
                 raise _UnloggedSigningError(_SKIP_FAILED, "no signature in the bundle")
             signature_path.write_text(signature, encoding="utf-8")
         except _UnloggedSigningError as exc:
-            log.warning("cosign_sign_skipped", reason=exc.reason, mode="key", detail=exc.detail)
+            _log_unlogged_failure("cosign_sign_skipped", exc)
             return SignResult(signed=False, skip_reason=exc.reason)
         except OSError as exc:
             log.warning("cosign_sign_skipped", reason=_SKIP_SIGN_FILES, detail=str(exc)[:200])

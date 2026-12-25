@@ -234,7 +234,8 @@ attestation을 모두 공개 Rekor 로그에도 기록했습니다. 업그레이
 설정하지 않으면 기록하지 않습니다.
 
 - **계속 기록하려면** 업그레이드하기 전에 `.env`에
-  `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`를 넣습니다.
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`를 넣습니다. Helm에서는 `env.extraEnv`에
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED: "true"`를 넣습니다.
 - **검증자에게 알리십시오.** 업그레이드한 뒤에 서명한 스캔은 cosign 명령에
   `--insecure-ignore-tlog=true`가 필요하고, 서명을 만든 시각을 보여 주는 로그
   기록이 없습니다. 맞는 명령은 번들마다 들어 있는 `VERIFY.md`에 나옵니다.

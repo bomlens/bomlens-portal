@@ -243,7 +243,8 @@ attestation made with the key was also written to the public Rekor log. After
 the upgrade they are not, unless you ask for it.
 
 - **To keep writing to the log**, set `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` in
-  `.env` before you upgrade.
+  `.env` before you upgrade. With Helm, set it under `env.extraEnv`:
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED: "true"`.
 - **Tell your verifiers.** For scans signed after the upgrade the cosign
   command needs `--insecure-ignore-tlog=true`, and no log entry shows when the
   signature was made. `VERIFY.md` in each bundle has the right command.
