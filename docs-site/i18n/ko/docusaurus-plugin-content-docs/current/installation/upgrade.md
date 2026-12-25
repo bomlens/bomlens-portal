@@ -372,7 +372,8 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 1이면 멈춥니다([0.31.0으로 올릴 때](#sca-verdict-contract)). 0.30.0만으로는 부족합니다. 0.30.1로 올리고
 옮기기와 마감이 끝나 `--check`가 `pairs_left: 0`과 `approvals_left_finding_id: 0`을
 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오. 여러 버전을 한 번의 `upgrade.sh`로
-건너뛸 때도 0.30.1을 빠뜨리지 마십시오.
+건너뛸 때도 0.30.1을 빠뜨리지 마십시오. 0.30.2는 0.30.1의 내용을 모두 담고 있어
+대신 쓸 수 있습니다.
 
 아무것도 옮길 수 없는 프로젝트와 검사는 마감합니다. 0.30.1의
 `python -m scripts.sca_verdict_cutover --finalize`는 첫 해결과 기한 없이 판정을
