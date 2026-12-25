@@ -134,7 +134,7 @@ docker-compose up -d
 
 ## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
 
-이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다.
+이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
 
 - SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
 - 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).

@@ -415,3 +415,142 @@ def test_an_upload_with_two_distributions_says_what_it_did_not_match(
     assert (exported.assemblies, exported.basis) == ("unknown", "ingested_document")
     gate = sbom_completeness.with_matching_gap(exported, scan.scan_metadata)
     assert (gate.assemblies, gate.basis) == ("incomplete", "stage_degraded:matching")
+
+
+@pytest.mark.parametrize(
+    ("system", "namespace", "family"),
+    [("almalinux", "almalinux", "alma"), ("amzn", "amzn", "amazon"), ("rhel", "redhat", "redhat")],
+)
+def test_a_finding_on_a_renamed_distribution_lands_on_the_uploaded_component(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_session: Session,
+    system: str,
+    namespace: str,
+    family: str,
+) -> None:
+    """Trivy reports the PURL of the copy it read, not the stored one."""
+    name = f"openssl-{uuid.uuid4().hex[:8]}"
+    stored = f"pkg:rpm/{namespace}/{name}@3.0.7-1.el9"
+    upload = tmp_path / "upload.cdx.json"
+    upload.write_text(
+        json.dumps(
+            {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "components": [
+                    {"type": "operating-system", "name": system, "version": "9"},
+                    {
+                        "type": "library",
+                        "name": name,
+                        "version": "3.0.7-1.el9",
+                        "purl": f"{stored}?arch=x86_64",
+                    },
+                ],
+            }
+        )
+    )
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**7}"
+
+    def _report_on_what_was_read(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        read = json.loads(sbom_path.read_text())["components"]
+        assert read[0]["name"] == family
+        purl = read[1]["purl"]
+        assert purl.startswith(f"pkg:rpm/{family}/")
+        report = {
+            "Results": [
+                {
+                    "Class": "os-pkgs",
+                    "Type": family,
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": cve,
+                            "PkgName": name,
+                            "InstalledVersion": "3.0.7-1.el9",
+                            "Severity": "HIGH",
+                            "PkgIdentifier": {"PURL": purl},
+                        }
+                    ],
+                }
+            ]
+        }
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _report_on_what_was_read)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    assert [purl for _, purl in _findings(sync_session, scan_id)] == [f"{stored}?arch=x86_64"]
+
+
+@pytest.mark.parametrize(
+    "image", ["almalinux", "amazonlinux", "oraclelinux", "ubi", "sles", "mariner"]
+)
+def test_a_syft_sbom_gets_findings_on_its_own_components(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session, image: str
+) -> None:
+    """Real Syft output, and the report Trivy gave on the prepared copy of it."""
+    fixtures = NEXT.parent / "os_names"
+    upload = fixtures / f"{image}.cdx.json"
+    report = json.loads((fixtures / f"{image}.trivy-report.json").read_text())
+    reported = [v for r in report["Results"] for v in r.get("Vulnerabilities", [])]
+
+    def _recorded(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        read = {c.get("purl") for c in json.loads(sbom_path.read_text())["components"]}
+        assert {v["PkgIdentifier"]["PURL"] for v in reported} <= read
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _recorded)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    findings = _findings(sync_session, scan_id)
+    uploaded = {c.get("purl") for c in json.loads(upload.read_text())["components"]}
+    assert reported
+    assert len(findings) == len({(v["VulnerabilityID"], v["PkgName"]) for v in reported})
+    assert {purl for _, purl in findings} <= uploaded
+
+
+def test_a_rhel_10_upload_is_scanned_without_its_rpm_packages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session
+) -> None:
+    """Syft's UBI 10 output, with an npm package beside it."""
+    document = json.loads((NEXT.parent / "os_names" / "ubi10.cdx.json").read_text())
+    npm = f"pkg:npm/lodash-{uuid.uuid4().hex[:8]}@4.17.20"
+    document["components"].append(
+        {"type": "library", "name": npm.split("/")[1], "version": "4.17.20", "purl": npm}
+    )
+    upload = tmp_path / "upload.cdx.json"
+    upload.write_text(json.dumps(document))
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**7}"
+
+    def _fails_on_rpm(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        read = [c.get("purl") or "" for c in json.loads(sbom_path.read_text())["components"]]
+        assert not any(p.startswith("pkg:rpm/") for p in read)
+        found = {
+            "VulnerabilityID": cve,
+            "PkgName": npm.split("/")[1].split("@")[0],
+            "InstalledVersion": "4.17.20",
+            "Severity": "HIGH",
+            "PkgIdentifier": {"PURL": npm},
+        }
+        report = {"Results": [{"Class": "lang-pkgs", "Vulnerabilities": [found]}]}
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _fails_on_rpm)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    assert _findings(sync_session, scan_id) == [(cve, npm)]
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None
+    assert scan.scan_metadata["stage_outcomes"]["matching"]["left_out"] == {"rpm": 3}

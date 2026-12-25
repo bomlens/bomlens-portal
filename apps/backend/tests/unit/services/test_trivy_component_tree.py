@@ -330,38 +330,22 @@ def _os(name: str, version: str) -> dict[str, Any]:
     ("system", "purl"),
     [
         (("debian", "12"), "pkg:deb/ubuntu/openssl@3.0.2"),
-        (("alma", "9.2"), "pkg:rpm/almalinux/openssl@3.0.7"),
         (("rocky", "9.2"), "pkg:rpm/redhat/openssl@3.0.7"),
-        (("amazon", "2"), "pkg:rpm/amzn/openssl@1.0.2k"),
-        (("sles", "15.5"), "pkg:rpm/sles/openssl@1.1.1l"),
         (("Debian", "12"), "pkg:deb/debian/openssl@3.0.11"),
         (("Debian", "12"), "pkg:deb/openssl@3.0.11"),
         (("Debian GNU/Linux", "12"), "pkg:deb/debian/openssl@3.0.11"),
-        (None, "pkg:rpm/almalinux/openssl@3.0.7-1.el9"),
-        (None, "pkg:rpm/amzn/openssl@1.0.2k?distro=amzn-2"),
         # No detector for the family, so nothing under it is matched.
         (("some-appliance", "1"), "pkg:rpm/openssl@3.0.7"),
-        (("almalinux", "9.4"), "pkg:rpm/almalinux/openssl@3.0.7"),
-        (("amzn", "2"), "pkg:rpm/amzn/openssl@1.0.2k"),
         (("fedora", "40"), "pkg:rpm/fedora/openssl@3.0.1"),
-        (("rhel", "9"), "pkg:rpm/openssl@3.0.7"),
     ],
     ids=[
         "ubuntu_on_debian",
-        "almalinux_on_alma",
         "redhat_on_rocky",
-        "amzn_on_amazon",
-        "sles_on_sles",
         "capital_name",
         "capital_name_no_namespace",
         "capital_alias",
-        "almalinux_no_system",
-        "amzn_no_system",
         "unknown_system",
-        "almalinux_system",
-        "amzn_system",
         "fedora_system",
-        "rhel_system",
     ],
 )
 def test_a_package_trivy_would_drop_is_left_out_and_counted(
@@ -495,3 +479,151 @@ def test_of_two_spellings_the_one_trivy_knows_is_kept(
     assert _systems(copy) == [("debian", "12")]
     assert _purls(copy) == purls
     assert told == [{}]
+
+
+def test_two_names_of_alma_are_one_distribution(tmp_path: Path) -> None:
+    told: list[dict[str, int]] = []
+    document = _document(
+        _image("almalinux", "9.4", "pkg:rpm/almalinux/bash@5.1"),
+        _image("alma", "9.2", "pkg:rpm/alma/zlib@1.2"),
+    )
+
+    copy = _copy(tmp_path, document, told)
+
+    assert [name for name, _ in _systems(copy)] == ["alma"]
+    assert _purls(copy) == ["pkg:rpm/alma/bash@5.1", "pkg:rpm/alma/zlib@1.2"]
+    assert told == [{}]
+
+
+# Trivy 0.72.0 fails the whole run on each of these (run with one rpm and one
+# npm package): it has no content sets for the release.
+@pytest.mark.parametrize(
+    ("system", "version"),
+    [
+        ("redhat", "10.0"),
+        ("redhat", ""),
+        ("redhat", " 9"),
+        ("redhat", "09"),
+        ("centos", "10"),
+    ],
+)
+def test_rpm_packages_of_a_release_trivy_fails_on_are_left_out(
+    tmp_path: Path, system: str, version: str
+) -> None:
+    told: list[dict[str, int]] = []
+    document = _document(
+        _os(system, version),
+        _lib(f"pkg:rpm/{system}/bash@5.2"),
+        _lib("pkg:npm/lodash@4.17.20"),
+    )
+
+    copy = _copy(tmp_path, document, told)
+
+    assert _purls(copy) == ["pkg:npm/lodash@4.17.20"]
+    assert told == [{"rpm": 1}]
+
+
+@pytest.mark.parametrize(
+    ("system", "version"),
+    [("redhat", "6"), ("redhat", "7.9"), ("redhat", "9.4 (Plow)"), ("alma", "10")],
+)
+def test_releases_trivy_answers_for_keep_their_packages(
+    tmp_path: Path, system: str, version: str
+) -> None:
+    purl = f"pkg:rpm/{system}/bash@5.2"
+
+    copy = _copy(tmp_path, _document(_os(system, version), _lib(purl)))
+
+    assert _purls(copy) == [purl]
+
+
+@pytest.mark.parametrize("version", ["10", "10.0"])
+def test_no_redhat_10_system_is_inferred(tmp_path: Path, version: str) -> None:
+    told: list[dict[str, int]] = []
+    purl = f"pkg:rpm/redhat/bash@5.2?distro=rhel-{version}"
+
+    copy = _copy(tmp_path, _document(_lib(purl), _lib("pkg:npm/lodash@4.17.20")), told)
+
+    assert _purls(copy) == ["pkg:npm/lodash@4.17.20"]
+    assert [c for c in copy["components"] if c["type"] == "operating-system"] == []
+    assert told == [{"rpm": 1}]
+
+
+def test_no_redhat_10_package_is_added_to_an_spdx_document(tmp_path: Path) -> None:
+    original = tmp_path / "upload.spdx.json"
+    reference = {
+        "referenceCategory": "PACKAGE-MANAGER",
+        "referenceType": "purl",
+        "referenceLocator": "pkg:rpm/redhat/bash@5.2.26-6.el10",
+    }
+    original.write_text(
+        json.dumps(
+            {
+                "spdxVersion": "SPDX-2.3",
+                "SPDXID": "SPDXRef-DOCUMENT",
+                "packages": [{"SPDXID": "SPDXRef-a", "externalRefs": [reference]}],
+            }
+        )
+    )
+
+    assert prepare_trivy_sbom(original, workspace=tmp_path / "scan") == original
+
+
+# Trivy 0.72.0 panics on Amazon Linux without a version, package or none.
+@pytest.mark.parametrize("name", ["amazon", "amzn", "amazon linux"])
+@pytest.mark.parametrize("version", ["", " "])
+def test_amazon_linux_without_a_version_is_taken_out(
+    tmp_path: Path, name: str, version: str
+) -> None:
+    told: list[dict[str, int]] = []
+    document = _document(
+        _os(name, version), _lib("pkg:rpm/amzn/bash@5.2"), _lib("pkg:npm/lodash@4.17.20")
+    )
+
+    copy = _copy(tmp_path, document, told)
+
+    assert [c["purl"] for c in copy["components"]] == ["pkg:npm/lodash@4.17.20"]
+    assert told == [{"rpm": 1}]
+
+
+def test_the_packages_can_still_name_amazon_linux(tmp_path: Path) -> None:
+    purl = "pkg:rpm/amzn/bash@5.2?distro=amzn-2023"
+
+    copy = _copy(tmp_path, _document(_os("amzn", ""), _lib(purl)))
+
+    assert _systems(copy) == [("amazon", "2023")]
+    assert _purls(copy) == ["pkg:rpm/amazon/bash@5.2?distro=amzn-2023"]
+
+
+def test_a_versionless_amazon_linux_subject_stops_being_a_system(tmp_path: Path) -> None:
+    subject = {"type": "operating-system", "name": "amzn", "bom-ref": "root"}
+    document = _document(_lib("pkg:npm/lodash@4.17.20"), metadata={"component": subject})
+
+    copy = _copy(tmp_path, document)
+
+    assert copy["metadata"]["component"]["type"] == "application"
+
+
+def test_taking_amazon_linux_out_is_enough_to_write_a_copy(tmp_path: Path) -> None:
+    """With nothing else to change, the original would be scanned and crash."""
+    document = _document(_os("amazon", ""), _lib("pkg:npm/lodash@4.17.20"))
+
+    copy = _copy(tmp_path, document)
+
+    assert [c["type"] for c in copy["components"]] == ["library"]
+
+
+def test_a_release_trivy_fails_on_counts_among_systems_of_two_kinds(tmp_path: Path) -> None:
+    """Which system Trivy takes is not known, and one of them fails the scan."""
+    told: list[dict[str, int]] = []
+    document = _document(
+        _os("rhel", "10.0"),
+        _os("alpine", "3.19"),
+        _lib("pkg:rpm/redhat/bash@5.2"),
+        _lib("pkg:apk/alpine/musl@1.2.4"),
+    )
+
+    copy = _copy(tmp_path, document, told)
+
+    assert _purls(copy) == ["pkg:apk/alpine/musl@1.2.4"]
+    assert told == [{"rpm": 1}]

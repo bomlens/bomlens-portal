@@ -256,6 +256,27 @@ CycloneDX lets a component be typed `firmware`, `device`, `device-driver`, `mach
 
 The vulnerability scanner does not match a component that sits inside another component's `components` array. BomLens Portal scans a copy that lists every such component at the top level, up to 64 levels deep, and your upload is not modified. A `bom-ref` used by several components is made unique in that copy.
 
+## Distribution names {#distribution-names}
+
+Some generators name a distribution by the `ID` in its `/etc/os-release`, which the vulnerability scanner does not read. In the copy it scans, BomLens Portal renames the operating system and the `rpm` purl namespace. Your upload, the component list and exported SBOMs keep the names you sent.
+
+| Written as | Scanned as |
+| --- | --- |
+| `almalinux` | `alma` |
+| `amzn` | `amazon` |
+| `rhel` | `redhat` |
+| `ol` | `oracle` |
+| `mariner` | `cbl-mariner` |
+| `sle-micro`, `sl-micro`, `sle-micro-rancher` | `slem` (namespace `suse`) |
+| `opensuse-leap`, `opensuse-tumbleweed` (namespace) | `opensuse` |
+| `sles` (namespace) | `suse` |
+| `opensuse` (operating system) | `opensuse-leap` |
+| `azure-linux` (namespace) | the operating system's `azurelinux` or `cbl-mariner` |
+
+Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. No names are changed in SPDX documents.
+
+This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
+
 ## Several distributions in one SBOM {#several-distributions}
 
 The vulnerability scanner matches one operating system per SBOM. It applies that system's advisories to the distribution packages of its kind (`rpm`, `deb` or `apk`) whose purl namespace is its own, or empty. This applies to flat documents as well as nested ones.
@@ -264,8 +285,9 @@ The vulnerability scanner matches one operating system per SBOM. It applies that
 - Ubuntu and Alpine releases are told apart by major and minor version, openSUSE Leap and SUSE Linux Enterprise by the whole version, others by major version.
 - Packages under a nested operating system of another distribution or release are left out of the matching.
 - Only packages of the operating system's kind are matched. With no operating system, none is.
-- A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. The scanner does not know the namespaces `almalinux` and `amzn`, which some generators write for AlmaLinux and Amazon Linux, so those packages are not matched.
-- Packages under an operating system the scanner does not support, such as Fedora, or one written as `almalinux`, `amzn` or `rhel`, are not matched.
+- A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. [Other names for one distribution](#distribution-names) are renamed first.
+- Packages under an operating system the scanner does not support, such as Fedora, are not matched. CentOS Stream is one when the operating system is named `centos-stream`; named `centos`, as in its os-release, it is matched as CentOS.
+- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned. An SPDX document that states such an operating system itself still fails to scan, so upload it as CycloneDX.
 - The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
 - The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
 

@@ -299,6 +299,35 @@ def rename_duplicate_refs(doc: dict[str, Any]) -> int:
     return renamed
 
 
+def hide_unreadable_os(doc: dict[str, Any]) -> int:
+    """Take out an operating system Trivy crashes on; return how many.
+
+    Amazon Linux with no version, which stops it before it looks at a package.
+    One on the SBOM's subject stays there as an application.
+    """
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return 0
+
+    def crashes(component: Any) -> bool:
+        if not isinstance(component, dict) or component.get("type") != _OS_TYPE:
+            return False
+        name = str(component.get("name") or "")
+        family = _OS_ALIASES.get(name, name)
+        return family == "amazon" and not os_context.answers_release(
+            family, str(component.get("version") or "")
+        )
+
+    kept = [c for c in components if not crashes(c)]
+    hidden = len(components) - len(kept)
+    doc["components"] = kept
+    root = _root_os(doc)
+    if root is not None and crashes(root):
+        root["type"] = "application"
+        hidden += 1
+    return hidden
+
+
 def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     """Leave out distro packages Trivy would not match; return them by kind.
 
@@ -308,22 +337,29 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     (``Debian``, ``almalinux``, ``fedora``), every distro package. Operating
     systems that disagree
     are left alone: which one Trivy takes is not known.
+
+    Every rpm too when a ``redhat`` or ``centos`` system names a release Trivy
+    fails the scan on (``services.os_context.answers_release``).
     """
     left_out: Counter[str] = Counter()
     components = doc.get("components")
     if not isinstance(components, list):
         return left_out
-    families = {
+    systems = [
         # Exactly as Trivy reads the name: aliases, and no change of case.
-        _OS_ALIASES.get(name, name)
+        (_OS_ALIASES.get(name, name), str(c.get("version") or ""))
         for c in [*components, _root_os(doc)]
         if isinstance(c, dict) and c.get("type") == _OS_TYPE
         for name in [str(c.get("name") or "")]
-    }
+    ]
+    families = {family for family, _ in systems}
+    fails_on_rpm = any(not os_context.answers_release(*system) for system in systems)
     kinds = {_KIND_BY_OS.get(_canonical(f)) for f in families}
-    if len(kinds) > 1:
+    disagree = len(kinds) > 1
+    # Trivy may take the one it fails on, so this holds even when they disagree.
+    if disagree and not fails_on_rpm:
         return left_out
-    matched = next(iter(kinds), None)
+    matched = None if disagree else next(iter(kinds), None)
     only = next(iter(families)) if len(families) == 1 else None
     undetected = only is not None and only not in _DETECTED
     namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
@@ -335,11 +371,14 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
             kept.append(component)
             continue
         named = _purl_namespace(str(component["purl"]), kind)
-        if (
-            not families
-            or undetected
-            or (matched is not None and kind != matched)
-            or (namespace is not None and named and named != namespace)
+        if (fails_on_rpm and kind == "pkg:rpm/") or (
+            not disagree
+            and (
+                not families
+                or undetected
+                or (matched is not None and kind != matched)
+                or (namespace is not None and named and named != namespace)
+            )
         ):
             left_out[_kind_name(kind)] += 1
         else:
