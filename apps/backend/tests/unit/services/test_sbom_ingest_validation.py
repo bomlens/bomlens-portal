@@ -37,6 +37,7 @@ from services.sbom_ingest_service import (
     _META_TEXT_MAX_LEN,
     SbomIngestInvalid,
     SbomIngestTooLarge,
+    SbomIngestTooManyComponents,
     SbomIngestUnsupportedType,
     _clean_meta_text,
     _read_bounded,
@@ -516,3 +517,27 @@ def test_validate_content_type_accepts_spdx_extensions() -> None:
         _validate_content_type(content_type="application/octet-stream", filename=name)
     _validate_content_type(content_type="application/spdx+json", filename="x.unknown")
     _validate_content_type(content_type="text/spdx", filename="x.unknown")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        json.dumps(
+            {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.6",
+                "components": [{}, {}, {}],
+            }
+        ).encode("utf-8"),
+        json.dumps({"spdxVersion": "SPDX-2.3", "packages": [{}, {}, {}]}).encode(),
+        b"SPDXVersion: SPDX-2.3\nPackageName: a\nPackageName: b\nPackageName: c\n",
+    ],
+    ids=["cyclonedx", "spdx-json", "spdx-tag-value"],
+)
+def test_over_the_component_limit_names_the_limit_in_every_format(
+    raw: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SBOM_INGEST_MAX_COMPONENTS", "2")
+    with pytest.raises(SbomIngestTooManyComponents) as caught:
+        validate_uploaded_sbom(raw)
+    assert caught.value.limit == 2

@@ -134,7 +134,7 @@ All five are **advisory and verdict-neutral**: they are `required: false` and ad
 | `artifact-uri` | Components carrying a `vcs` or `distribution` external reference (source or distribution URI). | Package components. |
 | `file-properties` | Components carrying all three `bsi:component:executable` / `bsi:component:archive` / `bsi:component:structured` properties. | Package components. |
 
-Nested components count. A CycloneDX component may declare its own `components` array — a bundled dependency, an image layer's packages — and every entry in it is persisted, scored and matched exactly like a top-level one. It has to be: Trivy reads the uploaded file directly and can raise a finding against a nested component, and a component we never persisted has no row for that finding to attach to.
+Nested components count. A CycloneDX component may declare its own `components` array (a bundled dependency, or the packages of an image layer), and every entry in it is persisted and scored exactly like a top-level one. It is not matched against vulnerabilities; see [Firmware and device SBOMs](#component-types).
 
 "Package components" means every component except `"type": "data"` and `"type": "file"`. Neither can answer a package question — a file on disk has no package version, and purl defines no type for one — so counting them would report a document as short on fields its entries cannot hold. File entries are asked instead for the identifier they can carry, by the recommended `file-hash` check. The coverage details name how many components were measured and how many sat outside, because a percentage alone cannot tell you whether it was measured over two components or fifty.
 
@@ -248,6 +248,12 @@ Three things bound this:
 
 SPDX uploads work the same way, with one exception: Tag-Value documents are not rewritten, so an OS-less Tag-Value upload keeps the gap. Use SPDX-JSON or CycloneDX if your producer omits the operating system.
 
+## Firmware and device SBOMs {#component-types}
+
+CycloneDX lets a component be typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`. The vulnerability scanner does not read these types: on the SBOM's subject (`metadata.component`) they fail the scan, and on an entry in `components` they leave that entry out of the matching. BomLens Portal scans a copy that types the subject as `application` and such entries as `library`, and writes one line in the scan log saying how many it renamed. As with the operating-system component above, your upload is not modified.
+
+Components nested inside another component's `components` array are listed in the inventory but are not matched against vulnerabilities. List them at the top level if they need matching.
+
 ## Limits
 
 | Limit | Default | Environment variable | Exceeded |
@@ -291,7 +297,7 @@ BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the 
 
 ### `422 Unprocessable Entity`
 
-The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason.
+The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason. When the document is over the component limit, the body also carries `sbom_component_limit`, the limit as a number.
 
 ### `429 Too Many Requests`
 

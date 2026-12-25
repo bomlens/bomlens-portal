@@ -134,7 +134,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
 | `artifact-uri` | `vcs` 또는 `distribution` external reference(소스·배포 URI)를 가진 컴포넌트. | 패키지 컴포넌트. |
 | `file-properties` | `bsi:component:executable` / `bsi:component:archive` / `bsi:component:structured` 세 속성을 모두 가진 컴포넌트. | 패키지 컴포넌트. |
 
-중첩 컴포넌트도 셉니다. CycloneDX 컴포넌트는 자기 `components` 배열을 가질 수 있습니다. 번들된 의존성이나 이미지 레이어의 패키지가 그렇습니다. 그 안의 항목도 최상위 항목과 똑같이 적재하고 채점하고 매칭합니다. 그래야 합니다. Trivy는 업로드한 파일을 직접 읽어 중첩 컴포넌트에도 취약점을 보고할 수 있는데, 적재하지 않은 컴포넌트에는 그 결과를 붙일 행이 없기 때문입니다.
+중첩 컴포넌트도 셉니다. CycloneDX 컴포넌트는 자기 `components` 배열을 가질 수 있습니다. 번들된 의존성이나 이미지 레이어의 패키지가 그렇습니다. 그 안의 항목도 최상위 항목과 똑같이 적재하고 채점합니다. 취약점 대조는 하지 않습니다. [펌웨어와 장치 SBOM](#component-types)을 참고하세요.
 
 "패키지 컴포넌트"는 `"type": "data"`와 `"type": "file"`을 제외한 모든 컴포넌트입니다. 둘 다 패키지 질문에 답할 수 없습니다. 디스크의 파일에는 패키지 버전이 없고 purl에도 파일을 위한 타입이 없기 때문입니다. 이들을 세면 담을 수 없는 필드가 부족하다고 보고하게 됩니다. 파일 항목에는 대신 담을 수 있는 식별자를 묻는 권고 검사 `file-hash`가 적용됩니다. 커버리지 상세에는 몇 개를 셌고 몇 개가 제외됐는지 함께 적습니다. 백분율만으로는 두 개를 대상으로 잰 것인지 쉰 개를 대상으로 잰 것인지 알 수 없기 때문입니다.
 
@@ -248,6 +248,12 @@ BomLens 1.15.13부터는 스캔한 이미지·바이너리·펌웨어를 별도 
 
 SPDX 업로드도 같은 방식으로 동작하며, 한 가지만 다릅니다. Tag-Value 문서는 다시 쓰지 않으므로 운영체제가 빠진 Tag-Value 업로드는 그 상태로 남습니다. 생성 도구가 운영체제를 적지 않는다면 SPDX-JSON이나 CycloneDX를 쓰세요.
 
+## 펌웨어와 장치 SBOM {#component-types}
+
+CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset`을 쓸 수 있습니다. 취약점 스캐너는 이 타입들을 읽지 못합니다. SBOM의 대상(`metadata.component`)에 쓰면 스캔이 실패하고, `components` 항목에 쓰면 그 항목이 대조에서 빠집니다. BomLens Portal은 대상의 타입을 `application`으로, 해당 항목의 타입을 `library`로 바꾼 사본을 스캔하고, 몇 개를 바꿨는지 스캔 로그에 한 줄 남깁니다. 위의 운영체제 컴포넌트와 마찬가지로 업로드한 문서는 고치지 않습니다.
+
+다른 컴포넌트의 `components` 배열 안에 중첩된 컴포넌트는 목록에는 표시되지만 취약점 대조는 하지 않습니다. 대조가 필요하면 최상위에 나열하세요.
+
 ## 제한
 
 | 제한 | 기본값 | 환경 변수 | 초과 시 |
@@ -291,7 +297,7 @@ BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다.
 
 ### `422 Unprocessable Entity`
 
-업로드가 처리할 수 있는 CycloneDX 또는 SPDX SBOM이 아닙니다. CycloneDX는 `bomFormat`이 `CycloneDX`이고 `specVersion`이 `1.2`에서 `1.7` 사이인지, SPDX는 `spdxVersion`(JSON)이나 `SPDXVersion:` 줄(Tag-Value)을 갖는지 확인하세요. 컴포넌트·패키지 개수는 `SBOM_INGEST_MAX_COMPONENTS` 이내여야 하고, 문서가 지나치게 깊게 중첩되면 안 됩니다. `detail` 필드가 구체적 사유를 알려 줍니다.
+업로드가 처리할 수 있는 CycloneDX 또는 SPDX SBOM이 아닙니다. CycloneDX는 `bomFormat`이 `CycloneDX`이고 `specVersion`이 `1.2`에서 `1.7` 사이인지, SPDX는 `spdxVersion`(JSON)이나 `SPDXVersion:` 줄(Tag-Value)을 갖는지 확인하세요. 컴포넌트·패키지 개수는 `SBOM_INGEST_MAX_COMPONENTS` 이내여야 하고, 문서가 지나치게 깊게 중첩되면 안 됩니다. `detail` 필드가 구체적 사유를 알려 줍니다. 컴포넌트 개수가 제한을 넘은 경우에는 응답 본문에 그 제한값이 `sbom_component_limit`으로 함께 담깁니다.
 
 ### `429 Too Many Requests`
 

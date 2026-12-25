@@ -81,6 +81,9 @@ export const KNOWN_PROBLEM_EXTENSION_KEYS = [
   // demo_read_only), so the admin pages can say the screen is unavailable.
   "demo_admin_hidden",
   "retry_after_seconds",
+  // SBOM ingest: the document is well formed but lists more components than
+  // the server accepts. The value is that limit.
+  "sbom_component_limit",
 ] as const;
 
 export type KnownProblemExtensionKey =
@@ -120,6 +123,7 @@ const KNOWN_EXTENSION_SCHEMAS: Record<KnownProblemExtensionKey, z.ZodTypeAny> = 
   // 429 body deliberately says nothing about whether the address exists, so
   // this number is the only actionable thing in it.
   retry_after_seconds: z.number(),
+  sbom_component_limit: z.number(),
 };
 
 /**

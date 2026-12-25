@@ -57,6 +57,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- SBOMs whose subject is typed `firmware` or `device` (or another type the
+  vulnerability scanner does not read) no longer fail the scan, and components
+  of those types are now matched. Only the scanner's copy is changed. An
+  uploaded SBOM is not rematched: upload it again. A source scan can gain
+  findings at its next rematch (with the BomLens engine, new scans too), which
+  can change its gate result and send notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- An upload over the component limit says so instead of calling the SBOM
+  invalid. The `422` body carries `sbom_component_limit`.
 - The deadline refresh after a large upload no longer takes minutes. For a
   project's first upload, 15,645 findings took over six minutes in it.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded

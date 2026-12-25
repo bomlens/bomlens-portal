@@ -77,6 +77,7 @@ from services.sbom_export import (
 from services.sbom_ingest_service import (
     SbomIngestError,
     SbomIngestTooLarge,
+    SbomIngestTooManyComponents,
     ingest_sbom,
 )
 from services.sbom_signature import (
@@ -153,12 +154,16 @@ def _problem_for_sbom_ingest_error(request: Request, exc: SbomIngestError) -> Re
     Each ``SbomIngestError`` subclass carries its own ``status_code`` (413 / 415 /
     422) and a stable ``type_uri`` problem URI.
     """
+    extensions: dict[str, object] = {}
+    if isinstance(exc, SbomIngestTooManyComponents):
+        extensions["sbom_component_limit"] = exc.limit
     return problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=str(exc) or exc.title,
         instance=request.url.path,
         type_=exc.type_uri,
+        **extensions,
     )
 
 
@@ -906,7 +911,8 @@ async def _sbom_preflight(request: Request, session: AsyncSession) -> Response |
             "description": (
                 "Upload is not a valid / supported SBOM document — not CycloneDX-JSON "
                 "or SPDX (JSON / Tag-Value), wrong bomFormat, unsupported specVersion, "
-                "too many components/packages, or too deeply nested. RFC 7807."
+                "too many components/packages, or too deeply nested. RFC 7807. Over the "
+                "component limit, the body also carries `sbom_component_limit`."
             ),
             "content": {"application/problem+json": {}},
         },

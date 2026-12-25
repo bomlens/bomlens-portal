@@ -1,0 +1,221 @@
+{
+ "bomFormat": "CycloneDX",
+ "metadata": {
+  "authors": [
+   {
+    "name": "BomLens 1.16.1"
+   }
+  ],
+  "component": {
+   "bom-ref": "bomlens-root:RaspberryPiOsLite@2026-06-18",
+   "name": "Raspberry Pi OS Lite (arm64)",
+   "type": "firmware",
+   "version": "2026-06-18"
+  },
+  "lifecycles": [
+   {
+    "phase": "post-build"
+   }
+  ],
+  "properties": [
+   {
+    "name": "bomlens:undeclared-fields",
+    "value": "unknown-to-author"
+   },
+   {
+    "name": "bomlens:sbom-author-source",
+    "value": "tool"
+   },
+   {
+    "name": "bomlens:scanMode",
+    "value": "FIRMWARE"
+   }
+  ],
+  "timestamp": "2026-12-22T07:00:27Z",
+  "tools": {
+   "components": [
+    {
+     "name": "unblob",
+     "type": "application",
+     "version": "26.3.30"
+    },
+    {
+     "name": "syft",
+     "type": "application",
+     "version": "v1.57.2"
+    },
+    {
+     "name": "cve-bin-tool",
+     "type": "application",
+     "version": "3.4"
+    },
+    {
+     "name": "BomLens",
+     "type": "application",
+     "version": "1.16.1"
+    }
+   ]
+  }
+ },
+ "specVersion": "1.6",
+ "version": 1,
+ "components": [
+  {
+   "bom-ref": "os:debian@13.5",
+   "description": "Debian GNU/Linux 13 (trixie)",
+   "name": "debian",
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "debian"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "Debian GNU/Linux 13 (trixie)"
+    },
+    {
+     "name": "syft:distro:versionCodename",
+     "value": "trixie"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "13.5"
+    },
+    {
+     "name": "bomlens:licenseClass",
+     "value": "uncategorized"
+    }
+   ],
+   "swid": {
+    "name": "debian",
+    "tagId": "debian",
+    "version": "13.5"
+   },
+   "type": "operating-system",
+   "version": "13.5"
+  },
+  {
+   "bom-ref": "kernel-signature:linux_kernel@6.18.34",
+   "cpe": "cpe:/a:linux:linux_kernel:6.18.34",
+   "name": "linux_kernel",
+   "properties": [
+    {
+     "name": "bomlens:identifiedBy",
+     "value": "kernel-signature"
+    },
+    {
+     "name": "bomlens:versionEvidence",
+     "value": "vermagic=6.18.34"
+    },
+    {
+     "name": "bomlens:licenseClass",
+     "value": "uncategorized"
+    },
+    {
+     "name": "bomlens:purlSource",
+     "value": "upstream-map"
+    }
+   ],
+   "type": "library",
+   "version": "6.18.34",
+   "purl": "pkg:github/gregkh/linux@v6.18.34"
+  },
+  {
+   "bom-ref": "pkg:deb/debian/bash@5.2.37-2%2Bb9?arch=arm64&distro=debian-13.5&package-id=79c4e0d9831e08a9&upstream=bash%405.2.37-2",
+   "cpe": "cpe:2.3:a:gnu:bash:5.2.37:*:*:*:*:*:*:*",
+   "name": "bash",
+   "properties": [
+    {
+     "name": "bomlens:licenseClass",
+     "value": "strong-copyleft"
+    },
+    {
+     "name": "bomlens:cpeSource",
+     "value": "name-map"
+    }
+   ],
+   "publisher": "Matthias Klose <doko@debian.org>",
+   "purl": "pkg:deb/debian/bash@5.2.37-2%2Bb9?arch=arm64&distro=debian-13.5",
+   "type": "library",
+   "version": "5.2.37-2+b9",
+   "supplier": {
+    "name": "Debian"
+   }
+  },
+  {
+   "bom-ref": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u3?arch=arm64&distro=debian-13.5&package-id=4e58cfe17105e4eb",
+   "cpe": "cpe:2.3:a:haxx:curl:8.14.1:*:*:*:*:*:*:*",
+   "name": "curl",
+   "properties": [
+    {
+     "name": "bomlens:licenseClass",
+     "value": "strong-copyleft"
+    },
+    {
+     "name": "bomlens:cpeSource",
+     "value": "name-map"
+    }
+   ],
+   "publisher": "Debian Curl Maintainers <team+curl@tracker.debian.org>",
+   "purl": "pkg:deb/debian/curl@8.14.1-2%2Bdeb13u3?arch=arm64&distro=debian-13.5",
+   "type": "library",
+   "version": "8.14.1-2+deb13u3",
+   "supplier": {
+    "name": "Debian"
+   }
+  },
+  {
+   "bom-ref": "pkg:deb/debian/libc6@2.41-12%2Brpt1%2Bdeb13u3?arch=arm64&distro=debian-13.5&package-id=fdf40b4572ee08cb&upstream=glibc",
+   "cpe": "cpe:2.3:a:libc6:libc6:2.41:*:*:*:*:*:*:*",
+   "name": "libc6",
+   "properties": [
+    {
+     "name": "bomlens:licenseClass",
+     "value": "strong-copyleft"
+    },
+    {
+     "name": "bomlens:cpeSource",
+     "value": "distro-version-strip"
+    }
+   ],
+   "publisher": "GNU Libc Maintainers <debian-glibc@lists.debian.org>",
+   "purl": "pkg:deb/debian/libc6@2.41-12%2Brpt1%2Bdeb13u3?arch=arm64&distro=debian-13.5",
+   "type": "library",
+   "version": "2.41-12+rpt1+deb13u3",
+   "supplier": {
+    "name": "Debian"
+   }
+  },
+  {
+   "bom-ref": "d49e059ef7cf61cc",
+   "cpe": "cpe:2.3:a:cli-32:cli-32:*:*:*:*:*:*:*:*",
+   "name": "cli-32",
+   "properties": [
+    {
+     "name": "bomlens:evidenceGrade",
+     "value": "presence-only"
+    },
+    {
+     "name": "bomlens:licenseClass",
+     "value": "uncategorized"
+    }
+   ],
+   "type": "application"
+  },
+  {
+   "bom-ref": "b06856f859c7c726",
+   "name": "EGG-INFO/PKG-INFO",
+   "properties": [
+    {
+     "name": "bomlens:licenseClass",
+     "value": "uncategorized"
+    }
+   ],
+   "type": "file"
+  }
+ ]
+}

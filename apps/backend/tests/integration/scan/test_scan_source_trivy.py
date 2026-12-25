@@ -408,3 +408,39 @@ def test_trivy_unknown_component_is_skipped(
         .all()
     )
     assert len(findings) == 0
+
+
+def test_the_source_scan_gives_trivy_the_copy_with_readable_types(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_session: Session,
+) -> None:
+    """A component Trivy would leave out is renamed in what Trivy is handed."""
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "mock")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+
+    def _cdxgen(*, source_dir: Path, output_dir: Path, **_kwargs: object) -> CdxgenResult:
+        result = _make_cdxgen_fixture(output_dir.parent)
+        result.sbom["components"][0]["type"] = "device-driver"
+        result.sbom_path.write_text(json.dumps(result.sbom), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr("tasks.scan_source.cdxgen_adapter.run_cdxgen", _cdxgen)
+    seen: list[str] = []
+
+    def _fake(sbom_path: Path, output_dir: Path, **_kwargs: object) -> TrivyResult:
+        seen.extend(c["type"] for c in json.loads(sbom_path.read_text())["components"])
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text("{}", encoding="utf-8")
+        return TrivyResult(report_path=report_path, report={"Results": []})
+
+    monkeypatch.setattr("tasks.scan_source.run_trivy_sbom", _fake)
+    scan_id, _ = _seed_queued_scan(sync_session)
+
+    from tasks.scan_source import scan_source_task
+
+    result = scan_source_task.apply(args=[str(scan_id)])
+
+    assert result.successful(), f"task failed: {result.traceback}"
+    assert seen == ["library"]

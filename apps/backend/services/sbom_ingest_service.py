@@ -165,6 +165,19 @@ class SbomIngestInvalid(SbomIngestError):
     type_uri = "https://docs.trustedoss.io/errors/sbom-ingest-invalid"
 
 
+class SbomIngestTooManyComponents(SbomIngestInvalid):
+    """More components (or SPDX packages) than the ingest accepts.
+
+    The same 422 and problem ``type`` as any other refused document, plus the
+    ``sbom_component_limit`` extension, so a client can tell this apart without
+    reading ``detail``: the document is well formed, only too large.
+    """
+
+    def __init__(self, message: str, *, limit: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+
+
 class SbomIngestStorageError(SbomIngestError):
     """The validated SBOM could not be persisted to disk (transient infra fault).
 
@@ -357,9 +370,10 @@ def validate_cyclonedx_document(raw: bytes) -> dict[str, Any]:
             raise SbomIngestInvalid("'components' must be a JSON array when present")
         max_components = sbom_ingest_max_components()
         if len(components) > max_components:
-            raise SbomIngestInvalid(
+            raise SbomIngestTooManyComponents(
                 f"SBOM declares {len(components)} components; the maximum is "
-                f"{max_components}"
+                f"{max_components}",
+                limit=max_components,
             )
 
     return parsed
@@ -375,8 +389,9 @@ def _validate_spdx_json_packages(doc: dict[str, Any]) -> None:
         raise SbomIngestInvalid("SPDX 'packages' must be a JSON array when present")
     max_packages = sbom_ingest_max_components()
     if len(packages) > max_packages:
-        raise SbomIngestInvalid(
-            f"SBOM declares {len(packages)} packages; the maximum is {max_packages}"
+        raise SbomIngestTooManyComponents(
+            f"SBOM declares {len(packages)} packages; the maximum is {max_packages}",
+            limit=max_packages,
         )
 
 
@@ -421,8 +436,9 @@ def validate_uploaded_sbom(raw: bytes) -> str:
         package_count = len(re.findall(r"(?m)^PackageName:", text))
         max_packages = sbom_ingest_max_components()
         if package_count > max_packages:
-            raise SbomIngestInvalid(
-                f"SBOM declares {package_count} packages; the maximum is {max_packages}"
+            raise SbomIngestTooManyComponents(
+                f"SBOM declares {package_count} packages; the maximum is {max_packages}",
+                limit=max_packages,
             )
         return fmt
     raise SbomIngestInvalid(
