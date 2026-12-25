@@ -44,6 +44,35 @@ _OS_ALIASES: Final[dict[str, str]] = {
 #: Distributions whose advisories differ by service pack or minor release, as
 #: Trivy looks them up by the whole version (``pkg/detector/ospkg/suse``).
 _WHOLE_VERSION: Final = frozenset({"opensuse-leap", "slem", "sles"})
+#: The families Trivy 0.72.0 has a detector for (``drivers`` in
+#: ``pkg/detector/ospkg/detect.go``). Under any other it matches no distro
+#: package, whatever its namespace.
+_DETECTED: Final = frozenset(
+    {
+        "alma",
+        "alpine",
+        "amazon",
+        "azurelinux",
+        "bottlerocket",
+        "cbl-mariner",
+        "centos",
+        "chainguard",
+        "coreos",
+        "debian",
+        "echo",
+        "minimos",
+        "opensuse-leap",
+        "opensuse-tumbleweed",
+        "oracle",
+        "photon",
+        "redhat",
+        "rocky",
+        "slem",
+        "sles",
+        "ubuntu",
+        "wolfi",
+    }
+)
 #: ``OSType.PurlNamespace`` of Trivy 0.72.0 (``pkg/fanal/types/const.go``):
 #: the families whose PURL namespace is not their own name.
 _PURL_NAMESPACES: Final[dict[str, str]] = {
@@ -184,15 +213,23 @@ def _chosen_os(
         found = os_context.classify_purl(str(component["purl"]))
         if found is not None:
             named[_distro_key(*found)] += 1
+    # Of two entries for one distribution, one Trivy can match under.
     entries: dict[tuple[str, str], dict[str, Any]] = {}
     for candidate in candidates:
-        entries.setdefault(_distro(candidate), candidate)
+        key = _distro(candidate)
+        if key not in entries or not _detected(entries[key]):
+            entries[key] = candidate
     order = list(entries)
     if can_add_os:
         order += [key for key in named if key not in entries]
     # ``max`` keeps the first of equals, so document order is the last rule.
     best = max(order, key=lambda key: (under[key] + named[key], named[key]))
     return entries.get(best), best
+
+
+def _detected(system: dict[str, Any]) -> bool:
+    name = str(system.get("name") or "")
+    return _OS_ALIASES.get(name, name) in _DETECTED
 
 
 def _canonical(name: Any) -> str:
@@ -266,8 +303,9 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
 
     Those of another kind than the operating system, which can fail the run,
     and those whose PURL namespace is not the one of that system, which Trivy
-    drops itself. With no operating system, or one whose name Trivy knows only
-    in another spelling, every distro package. Operating systems that disagree
+    drops itself. With no operating system, or one Trivy has no detector for
+    (``Debian``, ``almalinux``, ``fedora``), every distro package. Operating
+    systems that disagree
     are left alone: which one Trivy takes is not known.
     """
     left_out: Counter[str] = Counter()
@@ -286,7 +324,7 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
         return left_out
     matched = next(iter(kinds), None)
     only = next(iter(families)) if len(families) == 1 else None
-    misspelled = only is not None and only not in _KIND_BY_OS and matched is not None
+    undetected = only is not None and only not in _DETECTED
     namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
     namespace = next(iter(namespaces)) if len(namespaces) == 1 else None
     kept = []
@@ -298,7 +336,7 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
         named = _purl_namespace(str(component["purl"]), kind)
         if (
             not families
-            or misspelled
+            or undetected
             or (matched is not None and kind != matched)
             or (namespace is not None and named and named != namespace)
         ):

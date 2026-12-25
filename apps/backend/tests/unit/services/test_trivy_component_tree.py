@@ -339,6 +339,12 @@ def _os(name: str, version: str) -> dict[str, Any]:
         (("Debian GNU/Linux", "12"), "pkg:deb/debian/openssl@3.0.11"),
         (None, "pkg:rpm/almalinux/openssl@3.0.7-1.el9"),
         (None, "pkg:rpm/amzn/openssl@1.0.2k?distro=amzn-2"),
+        # No detector for the family, so nothing under it is matched.
+        (("some-appliance", "1"), "pkg:rpm/openssl@3.0.7"),
+        (("almalinux", "9.4"), "pkg:rpm/almalinux/openssl@3.0.7"),
+        (("amzn", "2"), "pkg:rpm/amzn/openssl@1.0.2k"),
+        (("fedora", "40"), "pkg:rpm/fedora/openssl@3.0.1"),
+        (("rhel", "9"), "pkg:rpm/openssl@3.0.7"),
     ],
     ids=[
         "ubuntu_on_debian",
@@ -351,6 +357,11 @@ def _os(name: str, version: str) -> dict[str, Any]:
         "capital_alias",
         "almalinux_no_system",
         "amzn_no_system",
+        "unknown_system",
+        "almalinux_system",
+        "amzn_system",
+        "fedora_system",
+        "rhel_system",
     ],
 )
 def test_a_package_trivy_would_drop_is_left_out_and_counted(
@@ -374,9 +385,10 @@ def test_a_package_trivy_would_drop_is_left_out_and_counted(
         (("sles", "15.5"), "pkg:rpm/suse/openssl@1.1.1l"),
         (("opensuse-leap", "15.5"), "pkg:rpm/opensuse/openssl@1.1.1l"),
         (("alma", "9.2"), "pkg:rpm/alma/openssl@3.0.7"),
-        (("some-appliance", "1"), "pkg:rpm/openssl@3.0.7"),
+        (("bottlerocket", "1.20.0"), "pkg:rpm/openssl@3.0.7"),
+        (("coreos", "4.16"), "pkg:rpm/openssl@3.0.7"),
     ],
-    ids=["no_namespace", "capital_purl", "alias", "sles", "leap", "alma", "unknown_system"],
+    ids=["no_namespace", "capital_purl", "alias", "sles", "leap", "alma", "bottlerocket", "coreos"],
 )
 def test_a_package_trivy_would_take_stays(
     tmp_path: Path, system: tuple[str, str], purl: str
@@ -457,3 +469,18 @@ def test_alpine_patch_releases_vote_as_one_release(tmp_path: Path) -> None:
     copy = _copy(tmp_path, _document(*[_lib(p) for p in patches + other]))
 
     assert _systems(copy) == [("alpine", "3.18.0")]
+
+
+@pytest.mark.parametrize("names", [("Debian", "debian"), ("debian", "Debian")])
+def test_of_two_spellings_the_one_trivy_knows_is_kept(
+    tmp_path: Path, names: tuple[str, str]
+) -> None:
+    told: list[dict[str, int]] = []
+    purls = ["pkg:deb/debian/bash@5.2", "pkg:deb/debian/zlib1g@1.2"]
+    document = _document(*[_image(name, "12", p) for name, p in zip(names, purls, strict=True)])
+
+    copy = _copy(tmp_path, document, told)
+
+    assert _systems(copy) == [("debian", "12")]
+    assert _purls(copy) == purls
+    assert told == [{}]

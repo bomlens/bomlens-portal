@@ -75,7 +75,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   copy, counted by kind on the overview and in the scan log, and read by the
   incomplete-scan gate: another distribution's purl namespace (`almalinux` and
   `amzn` included), another kind, a release under a different nested operating
-  system, or no usable operating system. Mixed documents no longer fail where
+  system, or an operating system the scanner does not support. Mixed documents no longer fail where
   the portal matches them. With `GATE_INCOMPLETE_SCAN_ENABLED=true` this can
   block uploads too. A rematch removes the findings of packages it leaves out.
 - An upload over the component limit says so instead of calling the SBOM

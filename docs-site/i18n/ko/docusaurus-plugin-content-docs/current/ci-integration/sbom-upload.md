@@ -265,6 +265,7 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 - 다른 배포판이나 다른 릴리스의 중첩 운영체제에 속한 패키지는 대조에서 뺍니다.
 - 운영체제와 같은 종류의 패키지만 대조합니다. 운영체제가 없으면 모두 대조하지 않습니다.
 - purl 네임스페이스가 다른 배포판을 가리키는 패키지는 뺍니다. Debian에서 `pkg:deb/ubuntu/...`, Rocky Linux에서 `pkg:rpm/redhat/...`가 그런 경우입니다. SUSE Linux Enterprise의 네임스페이스는 `suse`, openSUSE는 `opensuse`입니다. 일부 생성 도구가 AlmaLinux와 Amazon Linux에 쓰는 네임스페이스 `almalinux`와 `amzn`은 스캐너가 알지 못해 해당 패키지는 대조되지 않습니다.
+- Fedora처럼 스캐너가 지원하지 않는 운영체제나 이름을 `almalinux`, `amzn`, `rhel`로 적은 운영체제의 패키지는 대조에서 빠집니다.
 - 운영체제 이름은 적힌 그대로 읽습니다. 대문자로 쓴 `Debian`은 인식하지 못하며, 그 아래에서는 배포판 패키지를 대조하지 않습니다.
 - 중첩 운영체제에 속하지 않은 패키지의 릴리스는 확인하지 않습니다. 한 배포판의 여러 릴리스를 평평하게 담은 문서는 그중 하나에 대해 대조합니다.
 
