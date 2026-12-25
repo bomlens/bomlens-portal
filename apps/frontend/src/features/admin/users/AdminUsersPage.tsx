@@ -11,7 +11,12 @@
  * the same query cache so a successful mutation is reflected back into the
  * table without an extra round-trip beyond the invalidation.
  */
-import { DownloadIcon, PeopleIcon, UploadIcon } from "@primer/octicons-react";
+import {
+  DownloadIcon,
+  InfoIcon,
+  PeopleIcon,
+  UploadIcon,
+} from "@primer/octicons-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@primer/react";
 import { useTranslation } from "react-i18next";
@@ -38,8 +43,9 @@ import {
   type UsersActiveFilter,
   type UsersActivityFilter,
 } from "@/features/admin/users/AdminUsersToolbar";
+import { IconButton } from "@/components/primer/IconButton";
 import RelativeTime from "@/components/RelativeTime";
-import { DEFAULT_UNUSED_DAYS, parseUnusedDays } from "@/lib/unusedDays";
+import { periodFromAddress } from "@/lib/unusedDays";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
@@ -71,14 +77,14 @@ function parseActiveParam(v: string | null): UsersActiveFilter {
     : "all";
 }
 // `?activity=unused&unused_days=N` or `?activity=never`, the same pair the
-// request sends. A period the menu does not offer falls back to the default.
+// request sends.
 function parseActivityParam(
   activity: string | null,
   days: string | null,
 ): UsersActivityFilter {
   if (activity === "never") return "never";
   if (activity !== "unused") return "all";
-  return parseUnusedDays(days) ?? DEFAULT_UNUSED_DAYS;
+  return periodFromAddress(days);
 }
 function parsePageParam(v: string | null): number {
   if (!v) return 1;
@@ -210,10 +216,10 @@ export function AdminUsersPage() {
 
   // Mirror the debounced search value into the URL.
   useEffect(() => {
+    // Navigating to the same address would add a history entry for nothing.
+    if ((searchParams.get("search") ?? "") === searchDebounced) return;
     setSearchParams(
       (prev) => {
-        const current = prev.get("search") ?? "";
-        if (current === searchDebounced) return prev;
         const out = new URLSearchParams(prev);
         if (searchDebounced) out.set("search", searchDebounced);
         else out.delete("search");
@@ -224,7 +230,37 @@ export function AdminUsersPage() {
       },
       { replace: false },
     );
-  }, [searchDebounced, setSearchParams]);
+  }, [searchDebounced, searchParams, setSearchParams]);
+
+  // An address can ask for what the filter cannot show (a period the menu does
+  // not offer, a period without `activity=unused`). Rewrite it to what is on
+  // screen. Declared after the search mirror so that this navigation wins.
+  useEffect(() => {
+    const activity =
+      activityFilter === "all"
+        ? null
+        : activityFilter === "never"
+          ? "never"
+          : "unused";
+    const days =
+      typeof activityFilter === "number" ? String(activityFilter) : null;
+    if (
+      searchParams.get("activity") === activity &&
+      searchParams.get("unused_days") === days
+    )
+      return;
+    setSearchParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (activity) out.set("activity", activity);
+        else out.delete("activity");
+        if (days) out.set("unused_days", days);
+        else out.delete("unused_days");
+        return out;
+      },
+      { replace: true },
+    );
+  }, [activityFilter, searchParams, setSearchParams]);
 
   const queryParams = useMemo(
     () => ({
@@ -275,6 +311,12 @@ export function AdminUsersPage() {
 
   const isEmpty =
     !usersQuery.isLoading && !usersQuery.isError && items.length === 0;
+  // The activity filter's own empty text speaks of every account, which is
+  // only true when nothing else narrows the list.
+  const narrowedOtherwise =
+    roleFilter !== "all" ||
+    activeFilter !== "all" ||
+    searchDebounced.trim() !== "";
 
   return (
     <div className="flex h-full flex-col" data-testid="admin-users-page">
@@ -370,13 +412,13 @@ export function AdminUsersPage() {
             icon={<PeopleIcon size={24} />}
             title={t("admin.users.empty_title")}
             description={
-              activityFilter === "never"
-                ? t("admin.users.activity.empty_never")
-                : typeof activityFilter === "number"
-                  ? t("admin.users.activity.empty_unused", {
+              narrowedOtherwise || activityFilter === "all"
+                ? t("admin.users.empty")
+                : activityFilter === "never"
+                  ? t("admin.users.activity.empty_never")
+                  : t("admin.users.activity.empty_unused", {
                       days: activityFilter,
                     })
-                  : t("admin.users.empty")
             }
             data-testid="admin-users-empty"
           />
@@ -392,11 +434,18 @@ export function AdminUsersPage() {
               <th className="px-3 py-2">
                 {t("admin.users.column.last_login_at")}
               </th>
-              <th
-                className="px-3 py-2"
-                title={t("admin.users.activity.hint")}
-              >
-                {t("admin.users.column.last_activity_at")}
+              <th className="px-3 py-2">
+                <span className="inline-flex items-center gap-1">
+                  {t("admin.users.column.last_activity_at")}
+                  <IconButton
+                    icon={InfoIcon}
+                    size="small"
+                    variant="invisible"
+                    aria-label={t("admin.users.activity.about")}
+                    description={t("admin.users.activity.hint")}
+                    data-testid="admin-users-activity-about"
+                  />
+                </span>
               </th>
               {activityFilter === "never" ? (
                 <th className="px-3 py-2">

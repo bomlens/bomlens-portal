@@ -183,3 +183,28 @@ describe("adminUsersApi", () => {
     expect(calls[0].url).toBe("/v1/admin/users/u1/password-reset");
   });
 });
+
+describe("adminUsersApi activity filter", () => {
+  let restore: () => void = () => {};
+  afterEach(() => restore());
+
+  it("puts both halves of the filter in the request address", async () => {
+    const addresses: string[] = [];
+    const original = api.defaults.adapter;
+    api.defaults.adapter = async (config) => {
+      addresses.push(api.getUri(config));
+      return { data: {}, status: 200, statusText: "", headers: {}, config };
+    };
+    restore = () => {
+      api.defaults.adapter = original;
+    };
+    await listAdminUsers({ activity: "unused", unused_days: 30 });
+    await listAdminUsers({ activity: "never" });
+    const query = (at: number) =>
+      new URL(addresses[at], "http://portal.test").searchParams;
+    expect(query(0).get("activity")).toBe("unused");
+    expect(query(0).get("unused_days")).toBe("30");
+    expect(query(1).get("activity")).toBe("never");
+    expect(query(1).has("unused_days")).toBe(false);
+  });
+});

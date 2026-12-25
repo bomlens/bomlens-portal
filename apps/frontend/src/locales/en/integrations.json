@@ -112,7 +112,7 @@
     "unused": {
       "label": "Last used",
       "all": "Any time",
-      "days": "Not for {{days}}+ days",
+      "days": "Unused for {{days}}+ days",
       "note": "Keys never used count from the day they were issued. Revoked and expired keys are not listed.",
       "empty": "No key has been unused for {{days}} days or more."
     }

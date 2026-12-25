@@ -20072,7 +20072,7 @@
             }
           },
           {
-            "description": "Only keys that still work and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`.",
+            "description": "Only keys that are neither revoked nor expired and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`. A key whose issuer is deactivated no longer works but is listed.",
             "in": "query",
             "name": "unused_days",
             "required": false,
@@ -20087,7 +20087,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only keys that still work and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`.",
+              "description": "Only keys that are neither revoked nor expired and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`. A key whose issuer is deactivated no longer works but is listed.",
               "title": "Unused Days"
             }
           },

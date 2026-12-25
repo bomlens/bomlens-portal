@@ -353,9 +353,10 @@ The table shows it in **Last activity**, next to **Last sign-in**, and so does t
 
 The result is an estimate from records, so check before you act:
 
-- Session refreshes are recorded in the audit log from this version on. An earlier refresh shows only while its token record still exists, about a week, so just after upgrading somebody who has only been refreshing for months can look unused.
+- Session refreshes are recorded in the audit log from 0.32.0 on. An earlier refresh shows only while its token record still exists, about a week, so just after upgrading somebody who has only been refreshing for months can look unused.
 - Purging old audit log rows removes activity older than the purge. Keep the audit retention longer than the period you filter by.
 - Deactivating a person also stops the API keys they issued. Before you deactivate, look for their address in the **Creator** column on **/integrations** and replace any key a pipeline still needs. A key used less often than the period you chose, for a yearly release for example, does not keep its issuer off the list.
+- A request that presents a deactivated person's key is refused, but still updates the key's last-used time, which renews that person's last activity.
 
 Nothing is deactivated automatically.
 

@@ -459,11 +459,11 @@ async def complete_oauth(
 
     user, identity = await _resolve_or_create_user(session, info=info)
 
-    # Bind the user into the audit context BEFORE the commit so any flush
-    # inside _resolve_or_create_user produced audit_logs rows attributed
-    # to the correct actor. (The audit listener reads ContextVars at flush
-    # time; binding before _issue_token_pair_in_session covers the second
-    # commit path too.)
+    # Bind the user as the actor of the rows written from here on. Rows that
+    # _resolve_or_create_user has already flushed, such as an identity's new
+    # avatar, keep no actor: the audit listener reads the context at flush time.
+    # A sign-in that stops at the second factor below therefore does not count
+    # as the person's activity.
     ctx = dict(audit_context.get() or {})
     ctx["user_id"] = str(user.id)
     audit_context.set(ctx)

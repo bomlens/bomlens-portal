@@ -34,6 +34,7 @@ from tests._helpers import (
     make_organization,
     make_team,
     make_user,
+    principal_for,
     unique_suffix,
 )
 
@@ -213,6 +214,15 @@ async def test_refresh_audit_rows_carry_the_actor(client, factory) -> None:
 
 @pytest.mark.parametrize("how", ["reused", "expired", "inactive"])
 async def test_a_refused_refresh_is_not_activity(client, factory, how) -> None:
+    """A refused ``/auth/refresh`` leaves nothing that names the person.
+
+    What this can catch: only ``expired`` writes an audited row before refusing,
+    so only it fails when the actor is bound above the checks. ``reused``
+    revokes with a bulk UPDATE, which the audit listener does not see, and
+    ``inactive`` writes nothing: both pin the 401 and today's empty audit trail,
+    and would catch a binding only once their refusal wrote a row through the
+    ORM.
+    """
     user = await _person(factory)
     cookie, _ = await _login(client, user)
     if how == "reused":
@@ -613,3 +623,87 @@ async def test_anonymous_cannot_use_the_key_filter(client) -> None:
     response = await client.get("/v1/api-keys", params={"unused_days": 0})
 
     assert response.status_code == 401
+
+
+async def test_accounts_with_the_same_activity_time_come_by_id(factory, client, admin) -> None:
+    tag = f"tie-{unique_suffix()}"
+    at = _ago(200)
+    async with factory() as session:
+        users = [await make_user(session, email=f"{tag}-{n}@example.com") for n in range(6)]
+    ids = sorted(str(u.id) for u in users)
+    # Updated from the largest id down, so that the table's own order is not
+    # already the expected one.
+    async with factory() as session:
+        for user_id in reversed(ids):
+            await session.execute(
+                text("UPDATE users SET last_login_at = :at WHERE id = :id"),
+                {"at": at, "id": user_id},
+            )
+        await session.commit()
+
+    response = await client.get(
+        "/v1/admin/users",
+        params={"search": tag, "activity": "unused"},
+        headers=_bearer(admin),
+    )
+
+    assert [item["id"] for item in response.json()["items"]] == ids
+
+
+async def test_a_viewer_is_refused_before_the_key_filter_is_judged(client, factory) -> None:
+    _team, user = await _team_member(factory, "viewer")
+
+    response = await client.get("/v1/api-keys", params={"unused_days": 0}, headers=_bearer(user))
+
+    assert response.status_code == 403, response.text
+
+
+async def test_a_deactivated_issuers_key_is_listed_refused_and_still_stamped(
+    client, factory
+) -> None:
+    """The guides say so: the key shows as unused until somebody presents it."""
+    from services.api_key_service import issue_api_key
+
+    async with factory() as session:
+        issuer = await make_user(session, is_superuser=True)
+        actor = principal_for(issuer, role="super_admin")
+        team = await make_team(session, organization=await make_organization(session))
+        key, plaintext = await issue_api_key(
+            session,
+            actor,
+            name="ci",
+            scope="team",
+            team_id=team.id,
+            project_id=None,
+        )
+    headers = {"Authorization": f"Bearer {plaintext}"}
+    async with factory() as session:
+        await session.execute(
+            text("UPDATE users SET is_active = false WHERE id = :id"), {"id": issuer.id}
+        )
+        await session.execute(
+            text("UPDATE api_keys SET created_at = :at WHERE id = :id"),
+            {"at": _ago(200), "id": key.id},
+        )
+        await session.commit()
+        operator = await make_user(session, is_superuser=True)
+
+    async def listed() -> bool:
+        response = await client.get(
+            "/v1/api-keys",
+            params={"unused_days": 90, "page_size": 200, "team_id": str(team.id)},
+            headers=_bearer(operator),
+        )
+        assert response.status_code == 200, response.text
+        return str(key.id) in {item["id"] for item in response.json()["items"]}
+
+    assert await listed()
+
+    # A route that takes API keys; the scan does not exist.
+    response = await client.get(f"/v1/scans/{uuid.uuid4()}", headers=headers)
+
+    assert response.status_code == 401, response.text
+    async with factory() as session:
+        stamped = await session.get(APIKey, key.id)
+        assert stamped is not None and stamped.last_used_at is not None
+    assert not await listed()

@@ -571,9 +571,10 @@ async def list_api_keys(
         base = base.where(APIKey.project_id == project_id)
         count_base = count_base.where(APIKey.project_id == project_id)
     if unused_days is not None:
-        # Keys that still work and have not been used for this long. A key that
-        # was never used counts from the day it was issued. Revoked and expired
-        # keys cannot be used any more, so ``include_revoked`` adds nothing.
+        # Keys neither revoked nor expired that have not been used for this long.
+        # A key that was never used counts from the day it was issued. Revoked
+        # and expired keys cannot be used any more, so ``include_revoked`` adds
+        # nothing. A deactivated issuer's keys stop working but stay listed.
         stale = and_(
             APIKey.revoked_at.is_(None),
             or_(APIKey.expires_at.is_(None), APIKey.expires_at > func.now()),

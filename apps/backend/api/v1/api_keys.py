@@ -188,9 +188,10 @@ async def list_api_keys_endpoint(
         ge=1,
         le=3650,
         description=(
-            "Only keys that still work and were last used (or, if never used, "
-            "issued) longer ago than this many days. Revoked and expired keys "
-            "are left out even with `include_revoked=true`."
+            "Only keys that are neither revoked nor expired and were last used "
+            "(or, if never used, issued) longer ago than this many days. Revoked "
+            "and expired keys are left out even with `include_revoked=true`. A "
+            "key whose issuer is deactivated no longer works but is listed."
         ),
     ),
     page: int = Query(default=1, ge=1, le=PAGE_MAX),

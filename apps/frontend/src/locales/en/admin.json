@@ -140,13 +140,14 @@
       "empty_title": "No users found",
       "activity": {
         "label": "Activity",
+        "about": "About last activity",
         "all": "Any activity",
         "unused_for": "Unused for {{days}}+ days",
         "never": "No activity on record",
         "applied": "Activity: {{value}}",
         "no_record": "No record",
-        "hint": "Latest sign-in, session refresh, change or API key use on record. An estimate: refreshes are recorded from this version on.",
-        "note": "Estimated from records. Session refreshes are recorded from this version on, and purging the audit log removes older activity.",
+        "hint": "The latest sign-in, session refresh, change or API key use on record. An estimate: it is only as complete as the records.",
+        "note": "Estimated from records, which can be incomplete: older session refreshes may be missing, and purging the audit log removes older activity.",
         "empty_unused": "No account has been unused for {{days}} days or more.",
         "empty_never": "Every account has some activity on record."
       }

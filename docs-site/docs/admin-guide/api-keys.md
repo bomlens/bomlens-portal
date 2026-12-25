@@ -144,7 +144,7 @@ The last-used timestamp is rounded to the nearest `API_KEY_LAST_USED_AT_UPDATE_I
 <!-- docs-uat: id=apikeys-unused-api kind=api auth=admin url=/v1/api-keys?unused_days=90 expect=status:200 tier=nightly -->
 The **Last used** filter on **/integrations** lists keys not used for 30, 90 or 180 days or more. The same list is `GET /v1/api-keys?unused_days=90`; `unused_days` takes 1 to 3650.
 
-A key is listed when it was last used longer ago than that, or when it has never been used and was issued longer ago than that. Revoked and expired keys cannot be used any more, so they are left out, also when `include_revoked=true` is sent with it. You see the same keys as without the filter, narrowed. The last-used time is stamped at intervals, as described above, which does not matter at a scale of days.
+A key is listed when it was last used longer ago than that, or when it has never been used and was issued longer ago than that. Revoked and expired keys cannot be used any more, so they are left out, also when `include_revoked=true` is sent with it. A key whose issuer is deactivated no longer works either, but it is listed: a request presenting it is refused and still updates its last-used time, which takes it off the list. You see the same keys as without the filter, narrowed. The last-used time is stamped at intervals, as described above, which does not matter at a scale of days.
 
 A key used less often than the period you chose is listed too. Check with its **Creator** before you revoke it. Nothing is revoked automatically.
 

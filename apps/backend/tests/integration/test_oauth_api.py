@@ -291,6 +291,7 @@ def _github_handler(
     user_id: int,
     email: str,
     name: str | None,
+    avatar_url: str = "https://cdn.test/avatar.png",
 ) -> Callable[[httpx.Request], httpx.Response]:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -303,7 +304,7 @@ def _github_handler(
                     "id": user_id,
                     "email": email,
                     "name": name,
-                    "avatar_url": "https://cdn.test/avatar.png",
+                    "avatar_url": avatar_url,
                 },
             )
         if path == "/user/emails":
@@ -942,8 +943,22 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
         ).scalar_one().last_login_at
     assert first_login_at is not None, "the first sign-in recorded nothing to compare"
 
+    from services.admin_user_service import _last_activity_of
+
+    async with db_factory() as session:
+        activity_before = (await _last_activity_of(session, [user.id]))[user.id]
+
+    # The provider reports a new avatar, so this callback writes the identity
+    # row. Stopped at the second factor, it is not the person's activity.
     client.cookies.clear()
-    patch_async_client(_github_handler(user_id=user_id, email=email, name="Has MFA"))
+    patch_async_client(
+        _github_handler(
+            user_id=user_id,
+            email=email,
+            name="Has MFA",
+            avatar_url="https://cdn.test/another.png",
+        )
+    )
     second = await client.get(
         "/auth/oauth/github/callback",
         params={"code": "abc", "state": await _mint_state("github", "/dashboard")},
@@ -971,7 +986,14 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
     # code, which is a session by every measure except the cookie. The count is
     # taken against the row created by the first sign-in, so this is asking
     # whether the second one added anything rather than whether any exist.
-    from models import RefreshToken
+    from models import OAuthIdentity, RefreshToken
+
+    async with db_factory() as session:
+        identity = (
+            await session.execute(select(OAuthIdentity).where(OAuthIdentity.user_id == user.id))
+        ).scalar_one()
+        assert identity.avatar_url == "https://cdn.test/another.png"
+        assert (await _last_activity_of(session, [user.id]))[user.id] == activity_before
 
     async with db_factory() as session:
         live = (

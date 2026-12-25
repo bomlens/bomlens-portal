@@ -855,6 +855,17 @@ describe("unused filters count from the capture, not from today", () => {
     ]);
   });
 
+  it("breaks a tie on the activity time by id", () => {
+    const tied = {
+      items: ["c", "a", "b"].map((id) => user(id, "2026-01-02T00:00:00Z")),
+    };
+    expect(ids(ask("admin-users", tied, "activity=unused"))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
   it("refuses what the server answers 422, and bundles without the field", () => {
     expect(() => ask("admin-users", users, "unused_days=30")).toThrow(
       Unsupported,
@@ -887,6 +898,9 @@ describe("unused filters count from the capture, not from today", () => {
         key("expired", { expires_at: "2026-12-09T00:00:00Z" }),
         key("revoked", { revoked_at: "2026-12-09T00:00:00Z" }),
         key("expires-later", { expires_at: "2027-12-09T00:00:00Z" }),
+        // Exactly 90 days before the capture: not older than the limit.
+        key("at-limit", { last_used_at: "2026-09-11T00:00:00Z" }),
+        key("never-used-at-limit", { created_at: "2026-09-11T00:00:00Z" }),
       ],
     };
     expect(ids(ask("api-keys", keys, "unused_days=90"))).toEqual([
