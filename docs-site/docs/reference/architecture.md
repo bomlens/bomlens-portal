@@ -27,7 +27,7 @@ The production stack runs these container services:
 | `worker-scan` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for scans (`trustedoss.scan`, and `trustedoss.default` as well) with `cdxgen`, scancode, Trivy, JRE bundled (JRE is for `cdxgen`'s Maven / Gradle SBOM enumeration). Reads the local **Trivy DB** at `/var/lib/trivy`. |
 | `worker-default` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for every other background task (`trustedoss.default`): notifications, retention, catalog and Trivy DB refreshes. Shares the Trivy DB volume with `worker-scan`. |
 | `worker-security-check` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery worker for uploaded security check results, backup and restore (`trustedoss.security_check`). |
-| `beat` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery Beat scheduler. Trivy DB refresh (weekly), vulnerability re-match (after each refresh), backup (daily). |
+| `beat` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery Beat scheduler. Trivy DB refresh (weekly), vulnerability re-match (every 6 hours), backup (daily). |
 | `frontend` | `bomlens/bomlens-portal-frontend:<tag>` | nginx serving the Vite build. Reachable via Traefik on `/`. |
 
 Image tags are pinned (`CLAUDE.md` rule #9 — never `:latest`).
@@ -169,7 +169,7 @@ CVE matching uses Trivy directly — no external engine. The worker image ships 
 
 - **Boot-time DB download** — `trivy --download-db-only` runs once before Celery picks up tasks.
 - **Weekly DB refresh** — a Celery Beat task pulls the latest bundle. The cadence is `TRIVY_DB_REFRESH_HOURS` (default `168`).
-- **Automatic re-match** — after each successful refresh, a beat task walks every project's most-recent SBOM and writes new `vulnerability_findings` rows.
+- **Automatic re-match**: every 6 hours a beat task matches the stored SBOMs of source scans and SBOM uploads again and writes new `vulnerability_findings` rows. Container scans are not re-matched.
 - **Air-gapped operation** — `TRIVY_DB_REPOSITORY` swaps the upstream OCI registry for an internal mirror; per-scan matching is fully offline.
 
 See [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md) for the operator lifecycle and [Data sources](./data-sources.md) for the per-source matrix.

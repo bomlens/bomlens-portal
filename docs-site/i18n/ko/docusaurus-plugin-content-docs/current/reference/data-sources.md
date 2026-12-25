@@ -67,9 +67,9 @@ Digital Threats Research and Practice, 2(3)
 | 업스트림 Trivy DB 재빌드 | 약 6시간 (Aqua가 새 OCI 태그 게시) | — |
 | 포털 워커가 새 DB pull | 주간 | `TRIVY_DB_REFRESH_HOURS` (기본 `168`) |
 | 로컬 DB에 대한 스캔별 매칭 | 스캔당 (네트워크 없음) | — |
-| 기존 SBOM 자동 재매칭 | DB 성공 갱신 후 매번 | Celery beat 태스크 `tasks.rematch.run_rematch` |
+| 기존 SBOM 자동 재매칭 | 6시간마다 | Celery beat 태스크 `trustedoss.vulnerability_rematch_enqueue` |
 
-**자동 재매칭 beat**(roadmap)은 DT가 우리 배포에서 제공하지 못했던 킬러 기능입니다 — 새 CVE가 갱신된 DB에 들어오면, beat 태스크가 모든 프로젝트의 최신 SBOM을 순회해 매칭되는 `vulnerability_findings` 행을 새로 씁니다. 사용자는 재스캔 없이 Vulnerabilities 탭에서 새 발견을 확인합니다.
+**자동 재매칭**은 소스 스캔과 업로드한 SBOM의 저장된 SBOM을 데이터베이스와 다시 비교해 새로 일치한 결과를 기록합니다. 사용자는 재스캔 없이 Vulnerabilities 탭에서 확인합니다. 컨테이너 스캔은 재매칭하지 않습니다.
 
 재탐지의 사용자 뷰(배너·알림 트리거)는 [재탐지](../user-guide/vulnerabilities.md#재탐지)를 참조하세요.
 

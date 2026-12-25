@@ -250,7 +250,7 @@ queued ─────► running ─────► succeeded
 이전 빌드는 라이선스 단계에서 OSS Review Toolkit(ORT)을 실행했습니다. v0.10.0은 이를 **first-party** 탐지를 위한 scancode로 교체했습니다. 서드파티 의존성 소스는 의도적으로 다운로드하지 않으며 — 이는 스캔당 실행 시간을 예산 내로 유지하기 위함입니다 — 따라서 의존성 라이선스는 **declared**(cdxgen에서)로 유지되고, scancode는 팀이 실제로 작성한 코드에 대한 **detected** 라이선스를 추가합니다.
 :::
 
-5단계 실행 시 로컬 Trivy DB가 아직 다운로드되지 않았다면(첫 설치에서 가장 흔함) 스캔은 **취약점 finding 0개**로 완료되며 Vulnerabilities 탭에 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)를 가리키는 배너가 표시됩니다. 자동 재매칭 beat이 DB 도착 후 finding을 가져옵니다 — 재스캔 불필요.
+5단계 실행 시 로컬 Trivy DB가 아직 다운로드되지 않았다면(첫 설치에서 가장 흔함) 스캔은 **취약점 finding 0개**로 완료되며 Vulnerabilities 탭에 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)를 가리키는 배너가 표시됩니다. DB가 도착하면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채웁니다. 컨테이너 스캔은 다시 실행해야 합니다.
 
 ### iOS 프로젝트 (CocoaPods / Swift Package Manager) {#ios-projects}
 
@@ -520,7 +520,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
   ls -lh /var/lib/trivy/db/
 ```
 
-`db/` 디렉터리가 비어 있거나 없으면 부팅 시 다운로드가 완료되지 않은 것입니다. 첫 다운로드는 1~3분 소요됩니다. 자동 재매칭 beat이 DB 도착 후 기존 스캔의 finding을 재채움합니다 — 재스캔 불필요. [취약점 데이터 — 트러블슈팅](../admin-guide/vulnerability-data.md#트러블슈팅) 참조.
+`db/` 디렉터리가 비어 있거나 없으면 부팅 시 다운로드가 완료되지 않은 것입니다. 첫 다운로드는 1~3분 소요됩니다. DB가 도착하면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채웁니다. 컨테이너 스캔은 다시 실행해야 합니다. [취약점 데이터 — 트러블슈팅](../admin-guide/vulnerability-data.md#트러블슈팅) 참조.
 
 ### 스캔이 4시간 이상 `running` 상태로 멈춤
 

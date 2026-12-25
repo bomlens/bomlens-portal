@@ -228,6 +228,16 @@ A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}
+
+Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
+
+- **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
+- **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
+- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them.
+
+Only the newest upload of each branch or tag is matched. Nothing has to be uploaded again. Migration 0144 adds two nullable columns to `scans`.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to

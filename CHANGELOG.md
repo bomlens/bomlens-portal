@@ -70,6 +70,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   invalid. The `422` body carries `sbom_component_limit`.
 - The deadline refresh after a large upload no longer takes minutes. For a
   project's first upload, 15,645 findings took over six minutes in it.
+- The automatic vulnerability re-match reaches every scan it can match. Fifty
+  scans without a stored SBOM, container scans included, used to fill every
+  run, and so did scans whose re-match kept failing. Each scan now takes its
+  turn. Uploaded SBOMs are matched again too, from the uploaded file, which is
+  now removed with its scan. Archived projects are left out. `/admin/health`
+  has a **CVE re-matching** row and `/metrics` a
+  `bomlens_portal_rematch_scans` gauge. Expect more findings and notifications
+  after the upgrade: see the upgrade guide. Migration 0144 adds two nullable
+  columns to `scans`.
+- The guides no longer say that container scans are re-matched. Scan an image
+  again to find new CVEs.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,

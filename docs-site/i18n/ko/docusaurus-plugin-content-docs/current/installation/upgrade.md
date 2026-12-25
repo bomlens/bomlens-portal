@@ -222,6 +222,16 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}
+
+0.30.1까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
+
+- **예전 결과의 취약점이 늘어납니다.** 몇 달 전에 업로드한 SBOM에는 그동안 공개된 CVE가 한 번에 추가됩니다. 그 프로젝트의 게이트 결과와 위험 점수, SLA 건수도 함께 바뀝니다.
+- **알림이 늘어납니다.** 새로 찾은 심각(Critical)과 높음(High) CVE를 알립니다. 스캔 하나는 채널마다 최대 10건과 요약 1건을 보내고, 한 번의 실행(6시간마다)은 최대 `VULN_REMATCH_BATCH_SIZE`개(기본 50)의 스캔을 처리합니다. 알림을 나눠 받으려면 업그레이드 전에 이 값을 낮췄다가 나중에 다시 올리십시오.
+- **`/admin/health`에 `degraded` 행이 보입니다.** **CVE 재매칭** 행은 아직 기다리는 스캔을 셉니다. 실행이 거듭되면서 없어집니다.
+
+브랜치나 태그마다 가장 최근에 업로드한 SBOM만 재매칭합니다. 다시 업로드할 필요는 없습니다. 마이그레이션 0144는 `scans`에 NULL을 허용하는 열 두 개를 추가합니다.
+
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
 마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스

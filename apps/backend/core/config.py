@@ -3588,7 +3588,7 @@ def dependency_graph_max_nodes() -> int:
 # W6-#42 — vulnerability rematch beat tuning.
 #
 # Two knobs the operator can retune at runtime per CLAUDE.md core rule #11:
-#   - interval: how stale a scan's ``last_rematched_at`` must be before the
+#   - interval: how long ago a scan's last turn must be before the
 #     beat re-enqueues it (default 6h — Trivy DB refreshes weekly, but a 6h
 #     cadence keeps the per-scan latency between an upstream NVD publish and
 #     a new finding under a day for the typical scan corpus).
@@ -3601,8 +3601,8 @@ def dependency_graph_max_nodes() -> int:
 def vuln_rematch_interval_hours() -> int:
     """Minimum hours between rematch runs for a given scan. Default 6h.
 
-    A scan's ``last_rematched_at`` must be NULL or older than ``now - this``
-    for the beat to consider it due. Floor 1h to keep the beat from
+    A scan's last turn (``rematch_attempted_at``) must be older than
+    ``now - this``, or absent, for the beat to consider it due. Floor 1h to keep the beat from
     degenerating into a continuous Trivy re-run loop in dev; ceiling 168h
     (one week) — anything longer makes the feature pointless given Trivy's
     weekly DB refresh cadence.
@@ -3618,9 +3618,9 @@ def vuln_rematch_interval_hours() -> int:
 def vuln_rematch_batch_size() -> int:
     """Max scans the rematch beat enqueues in one tick. Default 50.
 
-    Bounded ``[1, 5000]``. The beat enumerates due scans ORDER BY
-    last_rematched_at NULLS FIRST so the never-rematched cohort drains first;
-    the next 6h tick picks up wherever this one stopped. The default is sized
+    Bounded ``[1, 5000]``. Only scans whose SBOM is stored count
+    against it, and the next 6h tick picks up wherever this one stopped
+    (``services.rematch_queue``). The default is sized
     so a worker can clear the batch (~50 × ≤5 min Trivy run = ≤4h) before the
     next tick would otherwise overlap.
     """

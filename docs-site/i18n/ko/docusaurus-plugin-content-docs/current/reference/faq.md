@@ -40,7 +40,7 @@ sidebar_position: 12
 
 ### 스캔은 끝났는데 취약점이 하나도 없습니다 — 결함인가요? {#no-vulns}
 
-대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(재매칭 beat이 기존 SBOM을 다시 스캔), 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
+대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(자동 재매칭이 기존 SBOM을 다시 비교), 컨테이너 이미지가 아니면 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
 
 ### 스캔은 얼마나 걸리나요? {#scan-duration}
 
@@ -48,7 +48,7 @@ sidebar_position: 12
 
 ### 얼마나 자주 스캔해야 하나요? {#scan-frequency}
 
-소스가 바뀔 때(CI를 통해 매 PR/push마다) 스캔하고, 바뀌지 않은 코드의 새 CVE는 재매칭 beat에 맡기세요. [모범 사례 → 스캔 빈도](../best-practices/scan-frequency.md)를 참고하세요.
+소스가 바뀔 때(CI를 통해 매 PR/push마다) 스캔하고, 바뀌지 않은 코드의 새 CVE는 재매칭 beat에 맡기세요. 컨테이너 이미지는 재매칭하지 않으므로 예약으로 스캔하세요. [모범 사례 → 스캔 빈도](../best-practices/scan-frequency.md)를 참고하세요.
 
 ## 에어갭·오프라인 {#air-gapped}
 
