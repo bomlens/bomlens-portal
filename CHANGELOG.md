@@ -25,6 +25,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   the scan's tools run, and a scan whose remote cannot be reset fails.
 - A git fetch that times out no longer writes the repository token to the
   scan's error message, the worker log and the failure notification.
+- The worker image takes the fixed `libexpat1` (CVE-2026-113351) and
+  `http-cache-semantics` 4.3.0 (CVE-2026-93750).
 
 ### Changed
 

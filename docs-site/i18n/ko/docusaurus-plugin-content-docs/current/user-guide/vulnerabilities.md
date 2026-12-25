@@ -914,14 +914,16 @@ Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery bea
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. status 배지가 테이블에서 즉시 갱신.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. 감사 로그에 `target_table=vulnerability_findings&action=update`가 `previous_status`, `new_status`, `justification`을 diff에 담아 기록.
+2. 감사 로그에 `target_table=security_findings&action=update` 행이 남음. diff에는 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담김.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE target_table = 'vulnerability_findings'
+    WHERE target_table = 'security_findings'
       AND action = 'update'
-      AND diff ? 'previous_status'
-      AND diff ? 'new_status'
+      AND diff ->> 'reason' = 'sca_verdict'
+      AND diff ? 'verdict_status'
+      AND diff -> 'previous' ? 'verdict_status'
+      AND diff ? 'analysis_justification'
       AND created_at > now() - interval '1 hour';
    ```
 

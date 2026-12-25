@@ -982,14 +982,16 @@ After triaging:
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. The status badge updates immediately in the table.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records `target_table=vulnerability_findings&action=update` with `previous_status`, `new_status`, `justification` in the diff.
+2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
 
    ```sql
    SELECT count(*) FROM audit_logs
-    WHERE target_table = 'vulnerability_findings'
+    WHERE target_table = 'security_findings'
       AND action = 'update'
-      AND diff ? 'previous_status'
-      AND diff ? 'new_status'
+      AND diff ->> 'reason' = 'sca_verdict'
+      AND diff ? 'verdict_status'
+      AND diff -> 'previous' ? 'verdict_status'
+      AND diff ? 'analysis_justification'
       AND created_at > now() - interval '1 hour';
    ```
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->
