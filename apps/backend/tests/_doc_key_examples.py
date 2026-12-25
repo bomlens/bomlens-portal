@@ -3,14 +3,22 @@
 """
 Read the guide examples that send an API key.
 
-It starts from the key, not from the command: every key in a code block must
-belong to a ``curl`` command whose URL was read, or sit on one of the few
-lines that call nothing. Anything else is reported, so a form this reader does
-not understand fails instead of passing unread.
+It starts from the key, not from the command: each key found in a fenced code
+block must belong to a ``curl`` command whose method and URL were read, be a
+header shown next to request lines that are then checked, or sit on one of the
+few lines that call nothing. Anything else in such a block is reported.
 
 A key is recognised by the names the guides use (``TRUSTEDOSS_API_KEY``,
-``TRUSTEDOSS_BASELINE_API_KEY``) or a literal ``tos_`` value. Known limit: a
-key held in a variable of any other name is not seen.
+``TRUSTEDOSS_BASELINE_API_KEY``), a ``tos_`` value, ``Bearer tos_`` followed by
+anything, or a placeholder such as ``<API_KEY>``.
+
+Known limits, where an example can still pass unread:
+
+- a key held in a variable of any other name;
+- code fenced with ``~~~``, indented code, ``<pre>`` and code inside a quote;
+- an inline code span that runs over two lines;
+- a ``wget`` that is commented out;
+- a URL held in a variable: a path on a nearby line is read in its place.
 """
 
 from __future__ import annotations
@@ -18,7 +26,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-_KEY = re.compile(r"TRUSTEDOSS(?:_BASELINE)?_API_KEY|\btos_(?=<|[A-Za-z0-9]{4})")
+_KEY = re.compile(
+    r"TRUSTEDOSS(?:_BASELINE)?_API_KEY"
+    r"|\btos_(?=<|[A-Za-z0-9]{4})"
+    r"|Bearer\s+tos_"
+    r"|<(?i:(?:[\w-]*[-_])?api[-_]?key)>"
+)
 
 # Lines that carry a key and send nothing.
 _NO_CALL = tuple(
@@ -29,10 +42,13 @@ _NO_CALL = tuple(
         r"^\s*TRUSTEDOSS\w*API_KEY:\s*\$\{\{\s*secrets\.\w+\s*\}\}\s*$",  # env: entry
         r"^\s*(withCredentials\(\[string\(.*)?variable:\s*'TRUSTEDOSS\w*API_KEY'\)\]\)\s*\{\s*$",
         r"^\s*tos_[\w<>.…-]+\s*$",  # the key's format, shown alone
-        r"^\s*Authorization: Bearer tos_<prefix>_<secret>\s*$",
         r"^\s*\"detail\":",  # an error body naming a key prefix
     )
 )
+
+# A header shown on its own is let through only where the block asks for nothing.
+_HEADER = re.compile(r"^\s*Authorization:\s*Bearer\s+\S+\s*$")
+_REQUEST_LINE = re.compile(r"^\s*(GET|HEAD|POST|PUT|PATCH|DELETE)\s")
 
 _CURL = re.compile(r"\bcurl(?=\s)")
 _SEPARATOR = re.compile(r"&&|\|\||;|\bprintf\b")
@@ -55,10 +71,12 @@ def _urls(command: str) -> list[str]:
     return _API_PATH.findall(bare) or [path or "/" for path in _ANY_URL.findall(bare)]
 
 
-def _method(command: str) -> str:
-    explicit = re.search(r"(?<=\s)(?:-[A-Za-z]*X\s*|--request[\s=]+)[\"']?([A-Z]+)", command)
+def _method(command: str) -> str | None:
+    """None when ``-X`` names something other than a method, such as a variable."""
+    explicit = re.search(r"(?<=\s)(?:-[A-Za-z]*X\s*|--request[\s=]+)(\S+)", command)
     if explicit:
-        return explicit[1]
+        value = explicit[1].strip("\"'")
+        return value if re.fullmatch(r"[A-Z]+", value) else None
     if re.search(r"(?<=\s)(?:--get|-[A-Za-z]*G)(?=\s)", command):
         return "GET"
     sends = r"(?<=\s)(?:-[sSkLfvi]*[dF](?![A-Za-z-])|--data[\w-]*|--form[\w-]*|--json)"
@@ -103,8 +121,24 @@ def read_examples(markdown: str) -> tuple[list[Call], list[str]]:
             if not re.search(r"\.\.\.\s*$", segment):
                 unread.append(f"no URL this test can read: {text}")
             return
+        method = _method(source)
+        if method is None:
+            unread.append(f"no method this test can read: {text}")
+            return
         for path in paths:
-            calls.append(Call(_method(source), path.split("?")[0], text))
+            calls.append(Call(method, path.split("?")[0], text))
+
+    def header(lines: list[str]) -> None:
+        """The requests an ``Authorization`` line is shown with, in its block."""
+        for line in lines:
+            if line.lstrip().startswith(("#", "//")) or _CURL.search(line):
+                continue
+            paths = _API_PATH.findall(line)
+            request = _REQUEST_LINE.match(line)
+            if paths and not request:
+                unread.append(f"no method this test can read: {line.strip()[:160]}")
+            elif request:
+                calls.extend(Call(request[1], p.split("?")[0], line.strip()[:160]) for p in paths)
 
     def read(line: str, lines: list[str], index: int) -> None:
         for segment in _split(line):
@@ -112,6 +146,8 @@ def read_examples(markdown: str) -> tuple[list[Call], list[str]]:
                 continue
             if _CURL.search(segment):
                 command(segment, lines, index)
+            elif _HEADER.search(segment):
+                header(lines)
             elif not any(pattern.search(segment) for pattern in _NO_CALL):
                 unread.append(f"a key no curl command takes: {segment.strip()[:160]}")
 

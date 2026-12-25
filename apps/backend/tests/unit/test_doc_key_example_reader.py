@@ -122,3 +122,48 @@ def test_a_call_carries_the_command_it_came_from() -> None:
     calls, _ = read_examples(f"```bash\n{_GOOD}\n```")
 
     assert calls == [Call("GET", "/v1/scans/$ID", _GOOD)]
+
+
+@pytest.mark.parametrize(
+    "key", ["Bearer tos_…", "Bearer tos_<…>", "Bearer tos_xxx", "Bearer tos_", "<API_KEY>",
+            "<your-api-key>"]
+)
+def test_a_placeholder_key_counts_as_a_key(key: str) -> None:
+    calls, unread = _read(f'curl -H "Authorization: {key}" $P/v1/projects')
+
+    assert calls == [("GET", "/v1/projects")]
+    assert unread == []
+
+
+def test_an_id_placeholder_is_not_a_key() -> None:
+    assert _read("curl $P/v1/api-keys/<api-key-id>") == ([], [])
+
+
+@pytest.mark.parametrize("key", ["tos_<prefix>_<secret>", "tos_…", "<API_KEY>"])
+def test_a_header_shown_alone_is_let_through(key: str) -> None:
+    assert _read(f"Authorization: Bearer {key}") == ([], [])
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    ["GET /v1/projects/x/sbom", "GET https://portal.example.com/v1/projects/x/sbom HTTP/1.1"],
+)
+def test_a_header_under_a_request_line_checks_that_request(request_line: str) -> None:
+    calls, unread = _read(request_line, "Authorization: Bearer tos_…")
+
+    assert calls == [("GET", "/v1/projects/x/sbom")]
+    assert unread == []
+
+
+def test_a_header_beside_a_path_with_no_method_is_reported() -> None:
+    _, unread = _read("/v1/projects/x/sbom", "Authorization: Bearer tos_…")
+
+    assert len(unread) == 1
+
+
+@pytest.mark.parametrize("flag", ['-X "$METHOD"', "-X $METHOD", "-X delete", "--request=$M"])
+def test_a_method_that_cannot_be_read_is_reported(flag: str) -> None:
+    calls, unread = _read(f"curl {flag} -H {_KEY} $P/v1/scans/1")
+
+    assert calls == []
+    assert len(unread) == 1
