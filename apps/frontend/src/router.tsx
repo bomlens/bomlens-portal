@@ -55,6 +55,11 @@ const AdminLayout = lazy(() =>
 const AdminNotFound = lazy(() =>
   import("@/features/admin/AdminNotFound").then((m) => ({ default: m.AdminNotFound })),
 );
+const AdminWebhooksPage = lazy(() =>
+  import("@/features/admin/webhooks/AdminWebhooksPage").then((m) => ({
+    default: m.AdminWebhooksPage,
+  })),
+);
 const AdminScansPage = lazy(() =>
   import("@/features/admin/scans/AdminScansPage").then((m) => ({
     default: m.AdminScansPage,
@@ -318,6 +323,7 @@ export function AppRoutes() {
             <Route path="connections" element={<AdminConnectionsPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
             <Route path="audit" element={<AdminAuditPage />} />
+            <Route path="webhooks" element={<AdminWebhooksPage />} />
             <Route path="health" element={<AdminHealthPage />} />
             <Route path="backup" element={<AdminBackupPage />} />
             <Route path="*" element={<AdminNotFound />} />

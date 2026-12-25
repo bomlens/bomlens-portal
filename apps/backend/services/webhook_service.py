@@ -55,7 +55,7 @@ from functools import partial
 from typing import Any, NoReturn
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -197,6 +197,11 @@ _SUPERSEDABLE_OUTCOMES = frozenset(
         "skipped_project_archived",
     }
 )
+
+
+def redelivery_reprocesses(outcome: str | None) -> bool:
+    """True when sending a delivery with this ``outcome`` again runs it again."""
+    return outcome in _SUPERSEDABLE_OUTCOMES
 
 
 @dataclass
@@ -444,6 +449,17 @@ def _readable_webhook_secret(project: Project, *, delivery_id: str | None) -> st
         return None
 
 
+def receiver_conditions(provider: Any) -> tuple[ColumnElement[bool], ...]:
+    """What a project must still have for a scan receiver to accept a delivery
+    of *provider* (a value or a column). The admin delivery history asks the
+    same, to say whether a redelivery would be refused."""
+    return (
+        Project.webhook_secret_encrypted.isnot(None),
+        Project.webhook_provider == provider,
+        Project.archived_at.is_(None),
+    )
+
+
 async def _find_projects_by_git_url(
     session: AsyncSession,
     repo_url: str,
@@ -470,9 +486,7 @@ async def _find_projects_by_git_url(
 
     stmt = select(Project).where(
         Project.git_url.in_(candidates_urls),
-        Project.webhook_secret_encrypted.isnot(None),
-        Project.webhook_provider == expected_provider,
-        Project.archived_at.is_(None),
+        *receiver_conditions(expected_provider),
     )
     stmt = stmt.order_by(Project.created_at, Project.id)
     return list((await session.execute(stmt)).scalars().all())

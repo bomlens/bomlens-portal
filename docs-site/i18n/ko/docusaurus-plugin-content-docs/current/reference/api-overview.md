@@ -125,7 +125,7 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 형태 | 쿼리 파라미터 | 응답 필드 | 엔드포인트 수 |
 |---|---|---|---|
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
+| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 16 |
 | 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
 
 같은 형태 안에서도 기본값과 최대값이 갈리므로 값을 코드에 박지 마세요.

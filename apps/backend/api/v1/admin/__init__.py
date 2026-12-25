@@ -29,6 +29,8 @@ Sub-routers:
     the SCA verdict cutover's pairs by state and the default branches to set)
   - ``commit_status_hooks`` (``/v1/admin/commit-status-hooks``, unit 4-14:
     pending webhooks that stopped arriving, check runs the host refused)
+  - ``webhook_deliveries`` (``/v1/admin/webhook-deliveries``, inbound
+    Git webhook history)
   - ``vcs_connections`` (``/v1/admin/vcs-connections/*`` and the app
     credential commit-status switch, stage 4-07, behind
     ``VCS_CONNECTIONS_ENABLED``)
@@ -66,6 +68,7 @@ from . import (
     trivy,
     users,
     vcs_connections,
+    webhook_deliveries,
 )
 
 # Apply the super-admin gate at the parent-router level so individual route
@@ -96,6 +99,7 @@ router.include_router(malicious.router)
 router.include_router(sca_verdict_cutover.router)
 router.include_router(vcs_connections.router)
 router.include_router(commit_status_hooks.router)
+router.include_router(webhook_deliveries.router)
 
 
 __all__ = ["router"]

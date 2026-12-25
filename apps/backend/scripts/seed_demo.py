@@ -537,6 +537,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
                 # gains it. Regardless of --demo-only — it is core demo surface,
                 # not a verify-baseline fixture.
                 sandbox_id = await _seed_demo_sandbox(session)
+                await _seed_demo_webhook_deliveries(session)
                 fixed_versions_updated = await _backfill_demo_fixed_versions(session)
                 await session.commit()
                 security_checks = await _seed_demo_security_checks(session)
@@ -968,6 +969,8 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
             # ── feat/demo-sandbox-scan: the public-demo sandbox project ────
             sandbox_id = await _seed_demo_sandbox(session)
 
+            await _seed_demo_webhook_deliveries(session)
+
             await session.commit()
 
             # ── DevSecOps history of the demo projects (idempotent). ──────
@@ -1190,6 +1193,81 @@ async def _seed_demo_security_checks(session: Any) -> dict[str, Any]:
             session, project, admin_id, plan, report, run_key_prefix="seed-demo"
         )
     return report.as_dict()
+
+
+#: (provider, event, outcome, hours ago, has a scan) of the inbound webhook
+#: history the admin screen shows. The delivery ids are fixed, so a second run
+#: adds nothing.
+_DEMO_WEBHOOK_DELIVERIES: tuple[tuple[str, str, str | None, int, bool], ...] = (
+    ("github", "ping", "ignored", 72, False),
+    ("github", "push", "enqueued", 26, True),
+    ("gitlab", "Push Hook", "skipped_active_scan", 20, False),
+    ("github", "pull_request", "skipped_team_at_capacity", 5, False),
+    ("gitlab", "Merge Request Hook", "enqueued", 2, True),
+)
+
+
+async def _seed_demo_webhook_deliveries(session: Any) -> None:
+    """Record a few deliveries on the first demo project that has a scan."""
+    import secrets
+
+    from sqlalchemy import select
+
+    from core.crypto import encrypt_secret
+    from models import Organization, Project, Scan, Team, WebhookDelivery
+
+    found = (
+        await session.execute(
+            select(Project.id, Scan.id)
+            .join(Scan, Scan.project_id == Project.id)
+            .join(Team, Team.id == Project.team_id)
+            .join(Organization, Organization.id == Team.organization_id)
+            .where(
+                Organization.slug == _DEMO_ORG_SLUG,
+                Scan.status == "succeeded",
+                Project.git_url.isnot(None),
+            )
+            .order_by(Project.slug, Scan.created_at)
+            .limit(1)
+        )
+    ).first()
+    if found is None:
+        return
+    project_id, scan_id = found
+    # Without a webhook the screen would say every redelivery is refused.
+    project = await session.get(Project, project_id)
+    if project.webhook_secret_encrypted is None:
+        project.webhook_secret_encrypted = encrypt_secret(secrets.token_urlsafe(32))
+        project.webhook_provider = "github"
+    existing = set(
+        (
+            await session.execute(
+                select(WebhookDelivery.delivery_id).where(
+                    WebhookDelivery.delivery_id.like("demo-delivery-%")
+                )
+            )
+        ).scalars()
+    )
+    now = datetime.now(tz=UTC)
+    for index, (provider, event, outcome, hours, has_scan) in enumerate(
+        _DEMO_WEBHOOK_DELIVERIES
+    ):
+        delivery_id = f"demo-delivery-{index + 1}"
+        if delivery_id in existing:
+            continue
+        session.add(
+            WebhookDelivery(
+                provider=provider,
+                delivery_id=delivery_id,
+                event_type=event,
+                payload_hash="0" * 64,
+                received_at=now - timedelta(hours=hours),
+                project_id=project_id,
+                enqueued_scan_id=scan_id if has_scan else None,
+                outcome=outcome,
+            )
+        )
+    await session.flush()
 
 
 async def _seed_demo_sandbox(session: Any) -> str | None:

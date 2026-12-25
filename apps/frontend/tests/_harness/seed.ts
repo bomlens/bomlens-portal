@@ -66,6 +66,8 @@ export interface SeedSummary {
    * conformance verdict — 4 when `SeedOptions.withG7` is set, else 0.
    */
   g7_check_count?: number;
+  /** Delivery ids seeded by `withWebhookDeliveries`: started-a-scan, disk-full. */
+  webhook_delivery_ids?: string[];
   /** Number of components attached to the first project's scan (0 by default). */
   component_count?: number;
   /** Number of vulnerability findings attached to the first project's scan. */
@@ -332,6 +334,8 @@ export interface SeedOptions {
    * scan is each project's SCA run).
    */
   withSecurityChecks?: boolean;
+  /** Two inbound webhook deliveries on the first project (`--with-webhook-deliveries`). */
+  withWebhookDeliveries?: boolean;
   /**
    * G3.3 source-tree e2e. Stage a real preserved-source tarball for the
    * first project's succeeded scan so the `/source-tree` + `/source-file`
@@ -464,6 +468,9 @@ export function seedE2eUser(opts: SeedOptions): SeedSummary {
   }
   if ((opts.notificationCount ?? 0) > 0) {
     scriptArgs.push("--with-notifications", String(opts.notificationCount));
+  }
+  if (opts.withWebhookDeliveries) {
+    scriptArgs.push("--with-webhook-deliveries");
   }
   if (opts.withSecurityChecks) {
     scriptArgs.push("--with-security-checks");

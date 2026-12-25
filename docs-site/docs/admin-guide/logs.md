@@ -89,6 +89,10 @@ integration logs under an unrecognised name is not masked by magic. If you
 ship logs off-host, treat them as containing operational data about who did
 what and when, and give them the retention and access controls that implies.
 
+## Incoming webhooks
+
+For what became of a delivery from GitHub or GitLab, use **Administration → Incoming webhooks** before searching the logs. A delivery refused for a wrong signature or token is only in the log. See [Webhook fires but no scan appears](../ci-integration/webhooks.md#webhook-fires-but-no-scan-appears).
+
 ## Shipping them somewhere
 
 Docker's default `json-file` driver keeps every line on the host forever. The

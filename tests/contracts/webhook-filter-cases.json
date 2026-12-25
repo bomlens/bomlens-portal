@@ -1,0 +1,25 @@
+{
+  "$comment": "Rows and queries for the webhook delivery filters. The server (apps/backend/tests/integration/test_admin_webhook_deliveries.py) and the static demo's list handler (apps/frontend/tests/unit/features/admin/webhooks) must both answer each case with these days. Row n is received on 2026-01-(n+1) at 00:00 UTC. Bounds carry Z: one without a zone is read in the server's local time, as on the audit log.",
+  "rows": [
+    { "provider": "github", "event_type": "push", "outcome": "enqueued" },
+    { "provider": "gitlab", "event_type": "Push Hook", "outcome": "ignored" },
+    { "provider": "github", "event_type": "ping", "outcome": "ignored" },
+    { "provider": "github", "event_type": "push", "outcome": null }
+  ],
+  "cases": [
+    { "query": {}, "days": [3, 2, 1, 0] },
+    { "query": { "provider": "gitlab" }, "days": [1] },
+    { "query": { "provider": "github" }, "days": [3, 2, 0] },
+    { "query": { "outcome": "ignored" }, "days": [2, 1] },
+    { "query": { "outcome": "none" }, "days": [3] },
+    { "query": { "outcome": "enqueued" }, "days": [0] },
+    { "query": { "outcome": "skipped_disk_full" }, "days": [] },
+    { "query": { "event_type": "push" }, "days": [3, 0] },
+    { "query": { "event_type": "Push" }, "days": [] },
+    { "query": { "event_type": "pus" }, "days": [] },
+    { "query": { "from": "2026-01-02T00:00Z" }, "days": [3, 2, 1] },
+    { "query": { "to": "2026-01-02T00:00Z" }, "days": [1, 0] },
+    { "query": { "from": "2026-01-02T00:00Z", "to": "2026-01-03T00:00Z" }, "days": [2, 1] },
+    { "query": { "provider": "github", "outcome": "ignored" }, "days": [2] }
+  ]
+}

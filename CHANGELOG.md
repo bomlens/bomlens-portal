@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- An **Incoming webhooks** screen for super admins (`/admin/webhooks`, `GET
+  /v1/admin/webhook-deliveries`): the deliveries from GitHub and GitLab with
+  their outcome, project and scan, what each outcome means and whether
+  redelivering runs it again. A delivery refused before it is recorded (for
+  example a wrong signature) is not listed.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

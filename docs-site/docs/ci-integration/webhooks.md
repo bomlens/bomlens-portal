@@ -142,7 +142,7 @@ GitHub computes:
 X-Hub-Signature-256: sha256=<hex(hmac_sha256(secret, body))>
 ```
 
-The portal recomputes the same HMAC over the raw body and compares using a constant-time check. A mismatch returns 401 and the delivery is logged.
+The portal recomputes the same HMAC over the raw body and compares using a constant-time check. A mismatch returns 401. Nothing is recorded for that delivery; only the backend log mentions it.
 
 ### GitLab — token equality
 
@@ -210,13 +210,21 @@ With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned 
 | `skipped_team_at_capacity` | The owning team is at its concurrent-scan cap (`SCAN_CONCURRENCY_CAP_PER_TEAM`). |
 | `skipped_disk_full` | The workspace volume is over `DISK_HARD_LIMIT_PCT`. Operator action needed. |
 
+A delivery's recorded outcome can also be one of three values that no response carries:
+
+| Recorded outcome | Meaning |
+|---|---|
+| `capacity_retry_exhausted` | The automatic retries ended while the team limit or the disk was still blocking the scan. Redelivering runs it again. |
+| `skipped_project_archived` | The project was archived while an automatic retry was waiting, so no scan was started. A redelivery is refused with `401` while the project is archived. |
+| (empty) | No outcome was recorded: the delivery is still in progress, processing or recording it failed, or the row is older than outcome recording. |
+
 Every `skipped_*` value means a commit went unscanned, so they are the ones to watch.
 
-`skipped_active_scan` is the routine one: the portal allows one active scan per `(project, ref)`, and the scan already running was started from an earlier commit. The next delivery on that ref scans normally once the first finishes, so an active branch catches up on its own, but a push landing at the tail of a long-running scan is not scanned by itself. Redelivering it answers `duplicate` and does not scan it either. If you need that commit covered, wait for the running scan to finish, then push again or, for the project's default branch, start a scan from the portal.
+`skipped_active_scan` is the routine one: the portal allows one active scan per `(project, ref)`, and the scan already running was started from an earlier commit. The next delivery on that ref scans normally once the first finishes, so an active branch catches up on its own, but a push landing at the tail of a long-running scan is not scanned by itself. Redelivering it answers `duplicate` and changes nothing (GitHub, and GitLab 17.4 or later, keep the delivery id). See [Redelivering after a skipped active scan](#redeliver-skipped-active-scan).
 
 The other two are capacity signals and need an operator before anything else helps. `skipped_team_at_capacity` means the team is already running as many scans as `SCAN_CONCURRENCY_CAP_PER_TEAM` allows; raise the cap or let the running scans finish. `skipped_disk_full` means the workspace volume is past `DISK_HARD_LIMIT_PCT` and nothing will scan until space is freed.
 
-You do not have to redeliver these two by hand. With `WEBHOOK_CAPACITY_RETRY_ENABLED` on (the default), a capacity skip schedules its own retry the moment it happens, then again on a growing backoff (roughly one minute, then two, four, and so on up to thirty minutes apart) for up to six more attempts - about one to three hours of coverage in total. The first retry that finds capacity free enqueues the scan and stamps the delivery `enqueued`, exactly as if it had succeeded the first time. If every attempt still finds the same condition, the delivery is stamped `capacity_retry_exhausted` and, if you have Slack or Teams configured, you get a notification naming the delivery and the project.
+You do not have to redeliver these two by hand. With `WEBHOOK_CAPACITY_RETRY_ENABLED` on (the default), a capacity skip schedules its own retry the moment it happens, then again on a growing backoff (roughly one minute, then two, four, and so on up to thirty minutes apart) for up to six more attempts - up to about an hour in total, not counting the time an attempt waits in the queue. The first retry that finds capacity free enqueues the scan and stamps the delivery `enqueued`, exactly as if it had succeeded the first time. If every attempt still finds the same condition, the delivery is stamped `capacity_retry_exhausted` and, if you have Slack or Teams configured, you get a notification naming the delivery and the project.
 
 Redelivering from the Git host still works at any point in that timeline - before the first automatic retry, in the middle of it, or after it gives up - and takes effect immediately rather than waiting for the next scheduled attempt. The delivery is recorded with its reason, and the redelivery supersedes that row rather than reading as a duplicate: the id names the delivery's current state, not a counter that gets spent. Set `WEBHOOK_CAPACITY_RETRY_ENABLED=false` if you run your own redelivery tooling and do not want the two racing each other; manual redelivery is unaffected either way.
 
@@ -225,6 +233,12 @@ The duplicate check now runs first, so redelivering something that was already s
 A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. A redelivery is then refused with `401`, like every delivery for an archived project, and the portal has no function that makes an archived project active again. A [follow-up scan](../reference/commit-pinned-scans.md#followup) waiting for the project is dropped too, but its delivery stays recorded as `skipped_active_scan`.
 
 These are reported as `200` rather than an error on purpose. A 4xx or 5xx makes the Git host retry, and a retry storm aimed at a portal that is already at its limit helps nobody.
+
+### Redelivering after a skipped active scan {#redeliver-skipped-active-scan}
+
+With [commit-pinned scans](../reference/commit-pinned-scans.md#followup) on (`COMMIT_PINNED_SCANS_ENABLED`), a push that is answered `skipped_active_scan` leaves a follow-up that scans the newer commit once the ref is free, unless the running scan already pins that commit. With the setting off, if you need that commit covered, wait for the running scan to finish, then push again or, for the project's default branch, start a scan from the portal.
+
+A GitLab older than 17.4 sends no retry key, so a resend from it is recorded as a new delivery and processed again rather than answered `duplicate`.
 
 ## Verify it worked
 
@@ -256,6 +270,11 @@ Re-sync: rotate the secret in the portal, paste the new value into the Git host,
 Usually the delivery URL itself is wrong — missing `/v1/`, or hitting the frontend instead of the backend (`/webhooks/github` instead of `/v1/webhooks/github`). The portal also answers 404 when the payload carries no recognisable repository URL at all, which points at a malformed or hand-crafted body. An unconfigured *repository* answers 401, not 404.
 
 ### Webhook fires but no scan appears
+
+A super admin can look the delivery up under **Administration → Incoming webhooks** (`/admin/webhooks`). Each row shows when it arrived, the provider, event, project, outcome and the scan it started; opening a row gives the delivery id, what the outcome means and whether redelivering runs it again. Filter by provider, outcome (including no record), event, delivery id or time, or open a row and show only its project. The screen cannot redeliver, because the request body is not stored: redeliver from the Git host.
+
+<!-- docs-uat: id=webhooks-delivery-history kind=manual tier=manual -->
+A delivery with no row was usually refused or never arrived: a wrong signature or token, a project with no secret (401), a missing header or a body that is not JSON (400), no repository URL (404), a body over the limit (413) or too many requests (429). A delivery sent again under an id already recorded for the same project adds no row either. Two exceptions were not refused: a pipeline hook with neither a pipeline id nor a retry key is answered 200 and not recorded, and an error (500) before the delivery is recorded leaves no row, while one after it leaves a row with no outcome. Check the Git host's delivery log and the backend log. Rows are removed after [the retention period](../admin-guide/data-retention.md).
 
 The delivery was accepted but did not trigger. Possible reasons:
 
