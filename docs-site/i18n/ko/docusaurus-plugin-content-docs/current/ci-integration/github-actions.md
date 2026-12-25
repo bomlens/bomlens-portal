@@ -281,7 +281,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 |---|---|
 | `GATE_KEV_ENABLED=true` | CVE가 [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) 목록에 있는 미해결 결과입니다. 점수가 얼마든 지금 실제로 악용되고 있다는 뜻입니다. |
 | `GATE_EOL_ENABLED=true` | 지원이 끝난 컴포넌트입니다. 앞으로 고쳐지지 않을 결함은 아직 발견되지 않은 것들이라, CVE 개수가 위험을 실제보다 작게 보이게 합니다. |
-| `GATE_INCOMPLETE_SCAN_ENABLED=true` | 불완전한 것으로 확인된 스캔입니다. 빌드 준비나 CocoaPods 보완이 열화됐거나, 소스가 의존성 매니페스트를 선언했는데 아무것도 찾지 못한 경우입니다. 이런 스캔은 다른 개수도 같은 이유로 작아지므로 다른 축을 모두 통과합니다. 판정은 [SBOM 내보내기가 밝히는 것](../user-guide/sbom.md#completeness)과 같습니다. |
+| `GATE_INCOMPLETE_SCAN_ENABLED=true` | 불완전한 것으로 확인된 스캔입니다. 빌드 준비나 CocoaPods 보완이 열화됐거나, 배포판 패키지를 [대조에서 뺐거나](./sbom-upload.md#several-distributions), 소스가 의존성 매니페스트를 선언했는데 아무것도 찾지 못한 경우입니다. 이런 스캔은 다른 개수도 같은 이유로 작아지므로 다른 축을 모두 통과합니다. 판정은 [SBOM 내보내기가 밝히는 것](../user-guide/sbom.md#completeness)과 같습니다. 다만 대조에서 뺀 패키지는 게이트만 봅니다. 내보낸 문서의 컴포넌트 목록과 의존성 그래프에는 빠진 것이 없기 때문입니다. |
 
 셋 다 기본은 꺼져 있습니다. 켜면 실패하는 빌드가 달라지므로 운영자가 정할 일입니다.
 

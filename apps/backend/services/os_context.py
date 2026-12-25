@@ -215,13 +215,20 @@ def infer_os_context(purls: Iterable[str]) -> OsContext | None:
     package unmatched; picking one at least matches that half.
     """
     votes: dict[tuple[str, str], int] = {}
+    first: dict[tuple[str, str], tuple[str, str]] = {}
     for purl in purls:
         key = classify_purl(purl)
         if key is not None:
-            votes[key] = votes.get(key, 0) + 1
+            # Alpine's advisories are by major.minor, so its patch releases
+            # vote together; the first one seen is the version written.
+            name, version = key
+            group = (name, ".".join(version.split(".")[:2])) if name == "alpine" else key
+            votes[group] = votes.get(group, 0) + 1
+            first.setdefault(group, key)
     if not votes:
         return None
-    (name, version), count = max(votes.items(), key=lambda kv: kv[1])
+    group, count = max(votes.items(), key=lambda kv: kv[1])
+    name, version = first[group]
     return OsContext(name=name, version=version, votes=count, total=sum(votes.values()))
 
 
@@ -240,11 +247,14 @@ def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
     if not isinstance(components, list):
         return None
 
-    # Nested components are looked at too. Trivy 0.72.0 does not match them,
-    # so an OS inferred from, or already present among, nested entries changes
-    # nothing for those packages.
+    # Trivy's copy reaches this already flat (services/trivy_component_tree),
+    # so a nested operating system counts only once it is one Trivy can read.
     flattened = sbom_component_walk.iter_components(components)
-    if any(c.get("type") == _CDX_OS_TYPE for c in flattened):
+    metadata = doc.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    # Trivy reads the SBOM's subject as an operating system too.
+    subject = [root] if isinstance(root, dict) else []
+    if any(c.get("type") == _CDX_OS_TYPE for c in [*flattened, *subject]):
         return None
 
     context = infer_os_context(str(c.get("purl")) for c in flattened if c.get("purl") is not None)

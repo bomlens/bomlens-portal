@@ -134,7 +134,7 @@ All five are **advisory and verdict-neutral**: they are `required: false` and ad
 | `artifact-uri` | Components carrying a `vcs` or `distribution` external reference (source or distribution URI). | Package components. |
 | `file-properties` | Components carrying all three `bsi:component:executable` / `bsi:component:archive` / `bsi:component:structured` properties. | Package components. |
 
-Nested components count. A CycloneDX component may declare its own `components` array (a bundled dependency, or the packages of an image layer), and every entry in it is persisted and scored exactly like a top-level one. It is not matched against vulnerabilities; see [Firmware and device SBOMs](#component-types).
+Nested components count. A CycloneDX component may declare its own `components` array (a bundled dependency, or the packages of an image layer), and every entry in it is persisted and scored exactly like a top-level one. It is matched against vulnerabilities too; see [Nested components](#nested-components).
 
 "Package components" means every component except `"type": "data"` and `"type": "file"`. Neither can answer a package question — a file on disk has no package version, and purl defines no type for one — so counting them would report a document as short on fields its entries cannot hold. File entries are asked instead for the identifier they can carry, by the recommended `file-hash` check. The coverage details name how many components were measured and how many sat outside, because a percentage alone cannot tell you whether it was measured over two components or fifty.
 
@@ -252,7 +252,24 @@ SPDX uploads work the same way, with one exception: Tag-Value documents are not 
 
 CycloneDX lets a component be typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`. The vulnerability scanner does not read these types: on the SBOM's subject (`metadata.component`) they fail the scan, and on an entry in `components` they leave that entry out of the matching. BomLens Portal scans a copy that types the subject as `application` and such entries as `library`, and writes one line in the scan log saying how many it renamed. As with the operating-system component above, your upload is not modified.
 
-Components nested inside another component's `components` array are listed in the inventory but are not matched against vulnerabilities. List them at the top level if they need matching.
+## Nested components {#nested-components}
+
+The vulnerability scanner does not match a component that sits inside another component's `components` array. BomLens Portal scans a copy that lists every such component at the top level, up to 64 levels deep, and your upload is not modified. A `bom-ref` used by several components is made unique in that copy.
+
+## Several distributions in one SBOM {#several-distributions}
+
+The vulnerability scanner matches one operating system per SBOM. It applies that system's advisories to the distribution packages of its kind (`rpm`, `deb` or `apk`) whose purl namespace is its own, or empty. This applies to flat documents as well as nested ones.
+
+- An operating system on the SBOM's subject (`metadata.component`) or at the top level of `components` wins over nested ones. Otherwise the distribution with the most packages is used, counting those under its nested operating system and those outside any image that name it. On a tie, the one named outside the images wins, then the first in the document.
+- Ubuntu and Alpine releases are told apart by major and minor version, openSUSE Leap and SUSE Linux Enterprise by the whole version, others by major version.
+- Packages under a nested operating system of another distribution or release are left out of the matching.
+- Only packages of the operating system's kind are matched. With no operating system, none is.
+- A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. The scanner does not know the namespaces `almalinux` and `amzn`, which some generators write for AlmaLinux and Amazon Linux, so those packages are not matched.
+- Packages under an operating system the scanner does not support, such as Fedora, or one written as `almalinux`, `amzn` or `rhel`, are not matched.
+- The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
+- The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
+
+When packages are left out, the scan log and the project overview say how many of each kind, and the scan counts as incomplete for the [build gate](github-actions.md#gate-axes) when the incomplete-scan check is on. Upload one SBOM per image to match them all.
 
 ## Limits
 

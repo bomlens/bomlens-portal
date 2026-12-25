@@ -86,6 +86,25 @@ pins that catalog, `scan_components` and edge inserts stay batched at this
 scale. Mutating the catalog prefetch to the per-row path makes it fail with
 21,740 statements for 10,198 rows.
 
+## `nested-cyclonedx-npm.cdx.json`
+
+CycloneDX 1.6 from `@cyclonedx/cyclonedx-npm` 2.1.0, unmodified, of a project
+depending on `mkdirp@0.5.1` and `minimist@1.2.5`. The older `minimist` that
+`mkdirp` needs is nested inside it.
+
+## `nested-hierarchical-merge.cdx.json`
+
+`cyclonedx merge --hierarchical` (cyclonedx-cli 0.27.2) of Trivy 0.72.0 image
+SBOMs of `debian:12-slim` and `alpine:3.22` and the file above. The two Trivy
+documents had `specVersion` lowered from 1.7 to 1.6 for the merge tool. Trimmed
+afterwards to a few packages under each image, with `dependencies` cut to the
+refs that remain.
+
+## `../trivy/nested-cyclonedx-npm-sbom.json`
+
+Trivy 0.72.0 `sbom` report on the portal's prepared copy of
+`nested-cyclonedx-npm.cdx.json`.
+
 ## The rest
 
 `realistic.cdx.json`, `realistic-trivy-sbom.json`, `centos7-rpm-no-os.cdx.json`,

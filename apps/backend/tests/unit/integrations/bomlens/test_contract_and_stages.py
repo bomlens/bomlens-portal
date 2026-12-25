@@ -209,7 +209,8 @@ def test_a_trivy_database_past_its_age_fails_the_vulnerability_scan() -> None:
 def test_every_contract_reason_but_no_input_is_a_portal_stage_reason() -> None:
     """A step with nothing to read did not degrade; every other reason is one
     BomLens Portal can record and label."""
-    assert set(so.STAGE_REASONS) == set(contract.STEP_REASONS) - {"no_input"}
+    engine = set(contract.STEP_REASONS) - {"no_input"}
+    assert set(so.STAGE_REASONS) == engine | set(so.PORTAL_STAGE_REASONS)
 
 
 def test_every_mapped_stage_is_a_recorded_stage() -> None:

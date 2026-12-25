@@ -301,10 +301,10 @@ async def _resolve_component_outcome(session: AsyncSession, *, scan_id: uuid.UUI
 async def _resolve_incomplete_scan(
     session: AsyncSession, *, scan_id: uuid.UUID, excluded_count: int = 0
 ) -> sbom_completeness.Completeness:
-    """The completeness verdict for the evaluated scan, by the same rules the SBOM export uses.
+    """The completeness verdict for the evaluated scan, by the SBOM export's rules.
 
-    One place decides what "incomplete" means, so the gate cannot disagree with the
-    document the same scan exports. Only queried when the axis is switched on.
+    The gate adds one thing the export does not state: packages vulnerability
+    matching left out. Only queried when the axis is switched on.
     """
     row = (
         await session.execute(select(Scan.kind, Scan.scan_metadata).where(Scan.id == scan_id))
@@ -322,13 +322,14 @@ async def _resolve_incomplete_scan(
             .where(ComponentDependencyEdge.scan_id == scan_id)
         )
     ).scalar_one()
-    return sbom_completeness.assess(
+    verdict = sbom_completeness.assess(
         scan_kind=kind,
         metadata=metadata,
         component_count=int(components),
         edge_count=int(edges),
         excluded_count=excluded_count,
     )
+    return sbom_completeness.with_matching_gap(verdict, metadata)
 
 
 def incomplete_scan_blocks(outcome: str, on_unknown: str) -> bool:
@@ -1335,8 +1336,9 @@ def _build_reason(
         detail = f" ({incomplete_scan_basis})" if incomplete_scan_basis else ""
         if incomplete_scan_outcome == sbom_completeness.INCOMPLETE:
             parts.append(
-                f"the scan is incomplete{detail}: components or dependencies may be "
-                "missing, so the counts above understate the risk"
+                f"the scan is incomplete{detail}: components, dependencies or "
+                "vulnerability matches may be missing, so the counts above understate "
+                "the risk"
             )
         else:
             parts.append(

@@ -1,0 +1,841 @@
+{
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:17f2e1e1-1238-48c1-81b4-d22ab57724c7",
+ "version": 1,
+ "metadata": {
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "manufacturer": {
+      "name": "Aqua Security Software Ltd."
+     },
+     "group": "aquasecurity",
+     "name": "trivy",
+     "version": "0.72.0"
+    },
+    {
+     "type": "application",
+     "name": "npm",
+     "version": "10.9.0"
+    },
+    {
+     "type": "application",
+     "author": "Jan Kowalleck",
+     "group": "@cyclonedx",
+     "name": "cyclonedx-npm",
+     "version": "2.1.0",
+     "description": "Create CycloneDX Software Bill of Materials (SBOM) from NPM projects.",
+     "licenses": [
+      {
+       "license": {
+        "id": "Apache-2.0"
+       }
+      }
+     ],
+     "externalReferences": [
+      {
+       "url": "git+https://github.com/CycloneDX/cyclonedx-node-npm.git",
+       "type": "vcs",
+       "comment": "as detected from PackageJson property \"repository.url\""
+      },
+      {
+       "url": "https://github.com/CycloneDX/cyclonedx-node-npm#readme",
+       "type": "website",
+       "comment": "as detected from PackageJson property \"homepage\""
+      },
+      {
+       "url": "https://github.com/CycloneDX/cyclonedx-node-npm/issues",
+       "type": "issue-tracker",
+       "comment": "as detected from PackageJson property \"bugs.url\""
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "author": "Jan Kowalleck",
+     "group": "@cyclonedx",
+     "name": "cyclonedx-library",
+     "version": "7.1.0",
+     "description": "Core functionality of CycloneDX for JavaScript (Node.js or WebBrowser).",
+     "licenses": [
+      {
+       "license": {
+        "id": "Apache-2.0"
+       }
+      }
+     ],
+     "externalReferences": [
+      {
+       "url": "git+https://github.com/CycloneDX/cyclonedx-javascript-library.git",
+       "type": "vcs",
+       "comment": "as detected from PackageJson property \"repository.url\""
+      },
+      {
+       "url": "https://github.com/CycloneDX/cyclonedx-javascript-library#readme",
+       "type": "website",
+       "comment": "as detected from PackageJson property \"homepage\""
+      },
+      {
+       "url": "https://github.com/CycloneDX/cyclonedx-javascript-library/issues",
+       "type": "issue-tracker",
+       "comment": "as detected from PackageJson property \"bugs.url\""
+      }
+     ]
+    }
+   ]
+  },
+  "component": {
+   "type": "application",
+   "bom-ref": "appliance@1.0",
+   "name": "appliance",
+   "version": "1.0"
+  }
+ },
+ "components": [
+  {
+   "type": "container",
+   "bom-ref": "/in/debian.tar@:7a9016b8-02e0-4220-9fa7-87f4c85b72f8",
+   "name": "/in/debian.tar",
+   "properties": [
+    {
+     "name": "aquasecurity:trivy:DiffID",
+     "value": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+    },
+    {
+     "name": "aquasecurity:trivy:ImageID",
+     "value": "sha256:362aa3ebc3336239c844bb33a137240ce164844f65d8eb37d07be8a4e5618482"
+    },
+    {
+     "name": "aquasecurity:trivy:Reference",
+     "value": "debian:12-slim"
+    },
+    {
+     "name": "aquasecurity:trivy:RepoTag",
+     "value": "debian:12-slim"
+    },
+    {
+     "name": "aquasecurity:trivy:SchemaVersion",
+     "value": "2"
+    },
+    {
+     "name": "aquasecurity:trivy:Size",
+     "value": "77936640"
+    }
+   ],
+   "components": [
+    {
+     "type": "operating-system",
+     "bom-ref": "/in/debian.tar@:4385d307-5904-40ac-a825-82b83407b8a2",
+     "name": "debian",
+     "version": "12.15",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:Class",
+       "value": "os-pkgs"
+      },
+      {
+       "name": "aquasecurity:trivy:Type",
+       "value": "debian"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/debian.tar@:pkg:deb/debian/bash@5.2.15-2%2Bb13?arch=amd64&distro=debian-12.15",
+     "supplier": {
+      "name": "Matthias Klose <doko@debian.org>"
+     },
+     "name": "bash",
+     "version": "5.2.15-2+b13",
+     "hashes": [
+      {
+       "alg": "SHA-256",
+       "content": "82130bb6a560cd2a7234d8018baf73f188f5dd56413d5aa0accc987b2197a6a1"
+      }
+     ],
+     "licenses": [
+      {
+       "license": {
+        "id": "GPL-3.0-or-later"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-3.0-only"
+       }
+      },
+      {
+       "license": {
+        "name": "GPL-3.0-or-later WITH Bison-exception"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-2.0-or-later"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-2.0-only"
+       }
+      },
+      {
+       "license": {
+        "id": "GFDL-1.3-no-invariants-only"
+       }
+      },
+      {
+       "license": {
+        "id": "GFDL-1.3-only"
+       }
+      },
+      {
+       "license": {
+        "id": "Latex2e"
+       }
+      },
+      {
+       "license": {
+        "id": "BSD-4-Clause-UC"
+       }
+      },
+      {
+       "license": {
+        "id": "MIT"
+       }
+      },
+      {
+       "license": {
+        "name": "permissive"
+       }
+      }
+     ],
+     "purl": "pkg:deb/debian/bash@5.2.15-2%2Bb13?arch=amd64&distro=debian-12.15",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "bash@5.2.15-2+b13"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "debian"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "bash"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcRelease",
+       "value": "2"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "5.2.15"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/debian.tar@:pkg:deb/debian/libc6@2.36-9%2Bdeb12u15?arch=amd64&distro=debian-12.15",
+     "supplier": {
+      "name": "GNU Libc Maintainers <debian-glibc@lists.debian.org>"
+     },
+     "name": "libc6",
+     "version": "2.36-9+deb12u15",
+     "licenses": [
+      {
+       "license": {
+        "id": "LGPL-2.1-only"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-2.0-only"
+       }
+      }
+     ],
+     "purl": "pkg:deb/debian/libc6@2.36-9%2Bdeb12u15?arch=amd64&distro=debian-12.15",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "libc6@2.36-9+deb12u15"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "debian"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "glibc"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcRelease",
+       "value": "9+deb12u15"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "2.36"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/debian.tar@:pkg:deb/debian/login@4.13.1%2Bdfsg1-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+     "supplier": {
+      "name": "Shadow package maintainers <pkg-shadow-devel@lists.alioth.debian.org>"
+     },
+     "name": "login",
+     "version": "1:4.13.1+dfsg1-0+deb12u1",
+     "licenses": [
+      {
+       "license": {
+        "id": "BSD-3-Clause"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-1.0-only"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-2.0-or-later"
+       }
+      },
+      {
+       "license": {
+        "name": "public-domain"
+       }
+      },
+      {
+       "license": {
+        "id": "GPL-2.0-only"
+       }
+      }
+     ],
+     "purl": "pkg:deb/debian/login@4.13.1%2Bdfsg1-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "login@1:4.13.1+dfsg1-0+deb12u1"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "debian"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcEpoch",
+       "value": "1"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "shadow"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcRelease",
+       "value": "0+deb12u1"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "4.13.1+dfsg1"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/debian.tar@:pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+     "supplier": {
+      "name": "Mark Brown <broonie@debian.org>"
+     },
+     "name": "zlib1g",
+     "version": "1:1.2.13.dfsg-1+deb12u1",
+     "licenses": [
+      {
+       "license": {
+        "id": "Zlib"
+       }
+      }
+     ],
+     "purl": "pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:ec942b7e34ffedd8bc90eaa194d0b91defc1448e9ba4e797e025c7fcb0bbc7c2"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "zlib1g@1:1.2.13.dfsg-1+deb12u1"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "debian"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcEpoch",
+       "value": "1"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "zlib"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcRelease",
+       "value": "1+deb12u1"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "1.2.13.dfsg"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "container",
+   "bom-ref": "/in/alpine.tar@:7cbedd7a-c2b2-46c6-8d26-13836ffdb70a",
+   "name": "/in/alpine.tar",
+   "properties": [
+    {
+     "name": "aquasecurity:trivy:DiffID",
+     "value": "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9"
+    },
+    {
+     "name": "aquasecurity:trivy:ImageID",
+     "value": "sha256:812e99317af7009fea987b5ad913e63f8494c2d6e596b59b6ac8b8f91f7766e8"
+    },
+    {
+     "name": "aquasecurity:trivy:Reference",
+     "value": "alpine:3.22"
+    },
+    {
+     "name": "aquasecurity:trivy:RepoTag",
+     "value": "alpine:3.22"
+    },
+    {
+     "name": "aquasecurity:trivy:SchemaVersion",
+     "value": "2"
+    },
+    {
+     "name": "aquasecurity:trivy:Size",
+     "value": "8587264"
+    }
+   ],
+   "components": [
+    {
+     "type": "operating-system",
+     "bom-ref": "/in/alpine.tar@:1af0307a-e3b6-47df-98ef-d519050b2435",
+     "name": "alpine",
+     "version": "3.22.8",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:Class",
+       "value": "os-pkgs"
+      },
+      {
+       "name": "aquasecurity:trivy:Type",
+       "value": "alpine"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/alpine.tar@:pkg:apk/alpine/busybox@1.37.0-r20?arch=x86_64&distro=3.22.8",
+     "supplier": {
+      "name": "S\u00f6ren Tempel <soeren+alpine@soeren-tempel.net>"
+     },
+     "name": "busybox",
+     "version": "1.37.0-r20",
+     "hashes": [
+      {
+       "alg": "SHA-1",
+       "content": "3e9d75288280b3c492e91f30e126c2400d1701b3"
+      }
+     ],
+     "licenses": [
+      {
+       "license": {
+        "id": "GPL-2.0-only"
+       }
+      }
+     ],
+     "purl": "pkg:apk/alpine/busybox@1.37.0-r20?arch=x86_64&distro=3.22.8",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "busybox@1.37.0-r20"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "alpine"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "busybox"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "1.37.0-r20"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "/in/alpine.tar@:pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=3.22.8",
+     "supplier": {
+      "name": "Natanael Copa <ncopa@alpinelinux.org>"
+     },
+     "name": "libssl3",
+     "version": "3.5.9-r0",
+     "hashes": [
+      {
+       "alg": "SHA-1",
+       "content": "be0e7993eff5c0f6396c852f500d844675fd9d37"
+      }
+     ],
+     "licenses": [
+      {
+       "license": {
+        "id": "Apache-2.0"
+       }
+      }
+     ],
+     "purl": "pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=3.22.8",
+     "properties": [
+      {
+       "name": "aquasecurity:trivy:LayerDiffID",
+       "value": "sha256:fdc5834cb53a4bde074c41b5baf85f9d5cece29df379fecafea8c396ba8c29d9"
+      },
+      {
+       "name": "aquasecurity:trivy:LayerDigest",
+       "value": "sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgID",
+       "value": "libssl3@3.5.9-r0"
+      },
+      {
+       "name": "aquasecurity:trivy:PkgType",
+       "value": "alpine"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcName",
+       "value": "openssl"
+      },
+      {
+       "name": "aquasecurity:trivy:SrcVersion",
+       "value": "3.5.9-r0"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "application",
+   "bom-ref": "nested-demo@1.0.0:nested-demo@1.0.0",
+   "name": "nested-demo",
+   "version": "1.0.0",
+   "licenses": [
+    {
+     "license": {
+      "id": "MIT",
+      "acknowledgement": "declared"
+     }
+    }
+   ],
+   "purl": "pkg:npm/nested-demo@1.0.0",
+   "properties": [
+    {
+     "name": "cdx:npm:package:path",
+     "value": ""
+    }
+   ],
+   "components": [
+    {
+     "type": "library",
+     "bom-ref": "nested-demo@1.0.0:minimist@1.2.5",
+     "author": "James Halliday",
+     "name": "minimist",
+     "version": "1.2.5",
+     "description": "parse argument options",
+     "licenses": [
+      {
+       "license": {
+        "id": "MIT",
+        "acknowledgement": "declared"
+       }
+      }
+     ],
+     "purl": "pkg:npm/minimist@1.2.5",
+     "externalReferences": [
+      {
+       "url": "git://github.com/substack/minimist.git",
+       "type": "vcs",
+       "comment": "as detected from PackageJson property \"repository.url\""
+      },
+      {
+       "url": "https://github.com/substack/minimist",
+       "type": "website",
+       "comment": "as detected from PackageJson property \"homepage\""
+      },
+      {
+       "url": "https://github.com/substack/minimist/issues",
+       "type": "issue-tracker",
+       "comment": "as detected from PackageJson property \"bugs.url\""
+      },
+      {
+       "url": "https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz",
+       "type": "distribution",
+       "comment": "as detected from npm-ls property \"resolved\" and property \"integrity\"",
+       "hashes": [
+        {
+         "alg": "SHA-512",
+         "content": "14cf6735462b4410042d9413df179943b7e630e060ea758d989293720b0979a2ecb4ffd43835691acaf93a15e185783a7feaad27cba267e3d4c640d67202172f"
+        }
+       ]
+      }
+     ],
+     "properties": [
+      {
+       "name": "cdx:npm:package:path",
+       "value": "node_modules/minimist"
+      }
+     ]
+    },
+    {
+     "type": "library",
+     "bom-ref": "nested-demo@1.0.0:mkdirp@0.5.1",
+     "author": "James Halliday",
+     "name": "mkdirp",
+     "version": "0.5.1",
+     "description": "Recursively mkdir, like `mkdir -p`",
+     "licenses": [
+      {
+       "license": {
+        "id": "MIT",
+        "acknowledgement": "declared"
+       }
+      }
+     ],
+     "purl": "pkg:npm/mkdirp@0.5.1",
+     "externalReferences": [
+      {
+       "url": "git+https://github.com/substack/node-mkdirp.git",
+       "type": "vcs",
+       "comment": "as detected from PackageJson property \"repository.url\""
+      },
+      {
+       "url": "https://github.com/substack/node-mkdirp#readme",
+       "type": "website",
+       "comment": "as detected from PackageJson property \"homepage\""
+      },
+      {
+       "url": "https://github.com/substack/node-mkdirp/issues",
+       "type": "issue-tracker",
+       "comment": "as detected from PackageJson property \"bugs.url\""
+      },
+      {
+       "url": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz",
+       "type": "distribution",
+       "comment": "as detected from npm-ls property \"resolved\" and property \"integrity\"",
+       "hashes": [
+        {
+         "alg": "SHA-512",
+         "content": "4a49c90b9da86cf7c640f9e32245db980ebee47d7913e7d1f84e22476a10df3cc22db77bfce36e6baf51fc6c3b0209132ec446fabe5fce4b18c167b50204f258"
+        }
+       ]
+      }
+     ],
+     "properties": [
+      {
+       "name": "cdx:npm:package:path",
+       "value": "node_modules/mkdirp"
+      }
+     ],
+     "components": [
+      {
+       "type": "library",
+       "bom-ref": "nested-demo@1.0.0:mkdirp@0.5.1|minimist@0.0.8",
+       "author": "James Halliday",
+       "name": "minimist",
+       "version": "0.0.8",
+       "description": "parse argument options",
+       "licenses": [
+        {
+         "license": {
+          "id": "MIT",
+          "acknowledgement": "declared"
+         }
+        }
+       ],
+       "purl": "pkg:npm/minimist@0.0.8",
+       "externalReferences": [
+        {
+         "url": "git://github.com/substack/minimist.git",
+         "type": "vcs",
+         "comment": "as detected from PackageJson property \"repository.url\""
+        },
+        {
+         "url": "https://github.com/substack/minimist",
+         "type": "website",
+         "comment": "as detected from PackageJson property \"homepage\""
+        },
+        {
+         "url": "https://github.com/substack/minimist/issues",
+         "type": "issue-tracker",
+         "comment": "as detected from PackageJson property \"bugs.url\""
+        },
+        {
+         "url": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz",
+         "type": "distribution",
+         "comment": "as detected from npm-ls property \"resolved\" and property \"integrity\"",
+         "hashes": [
+          {
+           "alg": "SHA-512",
+           "content": "9a240ac391efe0d4b53ec836e75ee65787b875835a3b7fbe86302f2ce0332aa67ad6b1fc352d522bebdb7c1599e4f63f31efdb116854c2a3208445b915bf53ed"
+          }
+         ]
+        }
+       ],
+       "properties": [
+        {
+         "name": "cdx:npm:package:path",
+         "value": "node_modules/mkdirp/node_modules/minimist"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "/in/debian.tar@:4385d307-5904-40ac-a825-82b83407b8a2",
+   "dependsOn": [
+    "/in/debian.tar@:pkg:deb/debian/bash@5.2.15-2%2Bb13?arch=amd64&distro=debian-12.15",
+    "/in/debian.tar@:pkg:deb/debian/login@4.13.1%2Bdfsg1-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1"
+   ]
+  },
+  {
+   "ref": "/in/debian.tar@:7a9016b8-02e0-4220-9fa7-87f4c85b72f8",
+   "dependsOn": [
+    "/in/debian.tar@:4385d307-5904-40ac-a825-82b83407b8a2"
+   ]
+  },
+  {
+   "ref": "/in/debian.tar@:pkg:deb/debian/bash@5.2.15-2%2Bb13?arch=amd64&distro=debian-12.15",
+   "dependsOn": []
+  },
+  {
+   "ref": "/in/debian.tar@:pkg:deb/debian/libc6@2.36-9%2Bdeb12u15?arch=amd64&distro=debian-12.15",
+   "dependsOn": []
+  },
+  {
+   "ref": "/in/debian.tar@:pkg:deb/debian/login@4.13.1%2Bdfsg1-0%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+   "dependsOn": []
+  },
+  {
+   "ref": "/in/debian.tar@:pkg:deb/debian/zlib1g@1.2.13.dfsg-1%2Bdeb12u1?arch=amd64&distro=debian-12.15&epoch=1",
+   "dependsOn": [
+    "/in/debian.tar@:pkg:deb/debian/libc6@2.36-9%2Bdeb12u15?arch=amd64&distro=debian-12.15"
+   ]
+  },
+  {
+   "ref": "/in/alpine.tar@:1af0307a-e3b6-47df-98ef-d519050b2435",
+   "dependsOn": []
+  },
+  {
+   "ref": "/in/alpine.tar@:7cbedd7a-c2b2-46c6-8d26-13836ffdb70a",
+   "dependsOn": [
+    "/in/alpine.tar@:1af0307a-e3b6-47df-98ef-d519050b2435"
+   ]
+  },
+  {
+   "ref": "/in/alpine.tar@:pkg:apk/alpine/busybox@1.37.0-r20?arch=x86_64&distro=3.22.8",
+   "dependsOn": []
+  },
+  {
+   "ref": "/in/alpine.tar@:pkg:apk/alpine/libssl3@3.5.9-r0?arch=x86_64&distro=3.22.8",
+   "dependsOn": []
+  },
+  {
+   "ref": "nested-demo@1.0.0:nested-demo@1.0.0",
+   "dependsOn": [
+    "nested-demo@1.0.0:minimist@1.2.5",
+    "nested-demo@1.0.0:mkdirp@0.5.1"
+   ]
+  },
+  {
+   "ref": "nested-demo@1.0.0:minimist@1.2.5"
+  },
+  {
+   "ref": "nested-demo@1.0.0:mkdirp@0.5.1",
+   "dependsOn": [
+    "nested-demo@1.0.0:mkdirp@0.5.1|minimist@0.0.8"
+   ]
+  },
+  {
+   "ref": "nested-demo@1.0.0:mkdirp@0.5.1|minimist@0.0.8"
+  },
+  {
+   "ref": "appliance@1.0",
+   "dependsOn": [
+    "/in/debian.tar@:7a9016b8-02e0-4220-9fa7-87f4c85b72f8",
+    "/in/alpine.tar@:7cbedd7a-c2b2-46c6-8d26-13836ffdb70a",
+    "nested-demo@1.0.0:nested-demo@1.0.0"
+   ]
+  }
+ ],
+ "declarations": {
+  "assessors": [],
+  "attestations": [],
+  "claims": [],
+  "evidence": [],
+  "targets": {
+   "organizations": [],
+   "components": [],
+   "services": []
+  }
+ },
+ "definitions": {
+  "standards": []
+ }
+}

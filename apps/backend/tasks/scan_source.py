@@ -66,6 +66,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -204,7 +205,7 @@ from tasks._scan_pipeline import (
     run_save_step,
     set_stage,
 )
-from tasks._trivy_input import prepare_trivy_sbom
+from tasks._trivy_input import prepare_trivy_sbom, save_left_out
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_source")
@@ -834,6 +835,7 @@ def _run_pipeline(
         workspace=workspace,
         scan_uuid=scan_uuid,
         line_callback=_make_line_callback(scan_uuid, stage="trivy"),
+        on_left_out=partial(save_left_out, scan_uuid),
     )
     trivy_result = run_trivy_sbom(
         sbom_path=trivy_input,

@@ -285,7 +285,7 @@ recreate the backend with `docker-compose up -d backend`):
 |---|---|
 | `GATE_KEV_ENABLED=true` | Any open finding whose CVE is in the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog: somebody is exploiting it right now, whatever it scores. |
 | `GATE_EOL_ENABLED=true` | Any component past end of life. Its CVE count understates the risk, because the flaws that will never be patched are the ones not yet found. |
-| `GATE_INCOMPLETE_SCAN_ENABLED=true` | A scan that is known to be incomplete: build preparation or the CocoaPods fill-in degraded, or the scan found nothing although the source declared dependency manifests. Every other count on such a scan is smaller for the same reason, so it passes the other axes. The verdict is the one the [SBOM export states](../user-guide/sbom.md#completeness). |
+| `GATE_INCOMPLETE_SCAN_ENABLED=true` | A scan that is known to be incomplete: build preparation or the CocoaPods fill-in degraded, distribution packages were [left out of matching](./sbom-upload.md#several-distributions), or the scan found nothing although the source declared dependency manifests. Every other count on such a scan is smaller for the same reason, so it passes the other axes. The verdict is the one the [SBOM export states](../user-guide/sbom.md#completeness), except for packages left out of matching: the gate counts them, and the export does not, because its component list and dependency graph lost nothing. |
 
 All three are off by default, and switching one on changes which builds fail.
 

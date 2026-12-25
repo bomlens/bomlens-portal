@@ -188,7 +188,7 @@ def test_a_failing_write_falls_back_to_the_original_path(
     assert prepare_trivy_sbom(original, workspace=workspace) == original
 
 
-def test_a_document_too_large_to_hold_in_memory_is_passed_through(
+def test_a_document_too_large_for_inference_has_its_unmatched_packages_counted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace = tmp_path / "scan"
@@ -196,8 +196,14 @@ def test_a_document_too_large_to_hold_in_memory_is_passed_through(
     original = _write(tmp_path, "upload.cdx.json", _RPM_SBOM)
 
     monkeypatch.setattr(_trivy_input, "_MAX_ENRICH_BYTES", 1)
+    told: list[dict[str, int]] = []
 
-    assert prepare_trivy_sbom(original, workspace=workspace) == original
+    prepared = prepare_trivy_sbom(original, workspace=workspace, on_left_out=told.append)
+
+    # No operating system is inferred, so Trivy would have matched none of
+    # these: they leave the copy and are reported.
+    assert json.loads(prepared.read_text())["components"] == []
+    assert told == [{"rpm": 2}]
 
 
 def test_rerunning_the_stage_overwrites_its_own_copy(tmp_path: Path) -> None:
@@ -332,4 +338,4 @@ def test_an_oversized_firmware_sbom_still_gets_readable_types(
 
     assert copy["metadata"]["component"]["type"] == "application"
     # The OS component is still not inferred past the ceiling.
-    assert [c["type"] for c in copy["components"]] == ["library", "library"]
+    assert "operating-system" not in [c["type"] for c in copy["components"]]

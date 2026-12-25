@@ -132,13 +132,15 @@ The schema has to be emptied first. A dump restored over a newer schema cannot d
 These commands **replace** the live database content, and `restore.sh` also replaces the scan workspace when the backup has a workspace archive. Anything written after the backup is lost. Never add `-v` to `rm` or `down`; it deletes volumes.
 :::
 
-## Vulnerabilities that appear after the component type fix {#component-types-rematch}
+## Vulnerabilities that appear after the component matching fixes {#component-types-rematch}
 
-From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)).
+From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now.
 
 - An upload that failed because its subject has one of these types has no result to match again. Upload it again.
 - An uploaded SBOM that is the newest result of its branch or tag, and a source scan that has its SBOM preserved, can gain findings at their next scheduled rematch. The gate result can change and notifications can be sent. An older upload is [not rematched](#rematch-uploads).
-- With the BomLens engine, the default on Docker Compose and Helm, the portal uses the engine's own report for a scan, which still leaves these components out. This applies to new scans too: they are matched at their first scheduled rematch, with the same effect on the gate and notifications.
+- With the BomLens engine, the default on Docker Compose and Helm, the portal uses the engine's own report for a scan, which still leaves out components of those types. This applies to new scans too: they are matched at their first scheduled rematch, with the same effect on the gate and notifications.
+- Packages that cannot be matched are now counted and shown (see [Several distributions in one SBOM](../ci-integration/sbom-upload.md#several-distributions)). With `GATE_INCOMPLETE_SCAN_ENABLED=true` the gate counts such a scan as incomplete, so it can block uploads too.
+- A rematch removes the existing findings of the packages it leaves out. A pending approval on such a finding stays in the queue but no longer links to a finding on the scan.
 
 ## Skipping versions
 
