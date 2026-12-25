@@ -441,6 +441,8 @@ export function AdminUsersPage() {
                     icon={InfoIcon}
                     size="small"
                     variant="invisible"
+                    // Keeps the header row at its compact height.
+                    className="-my-1.5"
                     aria-label={t("admin.users.activity.about")}
                     description={t("admin.users.activity.hint")}
                     data-testid="admin-users-activity-about"
