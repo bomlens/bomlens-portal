@@ -10,6 +10,7 @@ recorder (the screen itself is unit-tested with address literals).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -19,7 +20,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from structlog.testing import capture_logs
 
 from core.security import create_access_token
@@ -1404,3 +1405,50 @@ async def test_a_real_mint_with_a_malformed_encryption_key_is_credential_unavail
             await target.open(session)
     assert refused.value.reason == "credential_unavailable"
     assert type(refused.value.__cause__).__name__ == "SecretEncryptionError"
+
+
+# -- the account name in the audit trail ------------------------------------
+
+
+async def test_the_account_name_is_hashed_on_create_change_and_delete(
+    client, host, enabled, monkeypatch  # noqa: ARG001
+) -> None:
+    _, group, _, admin, _ = await _seed(client)
+    first = f"first-{uuid.uuid4().hex}"
+    second = f"second-{uuid.uuid4().hex}"
+    monkeypatch.setitem(USERS, TOKEN_A, {"id": 4021, "username": first})
+    monkeypatch.setitem(USERS, TOKEN_B, {"id": 5150, "username": second})
+
+    created = await client.post(BASE, headers=_bearer(admin), json=_create_body([group.id]))
+    assert created.status_code == 201, created.text
+    row_id = created.json()["id"]
+    changed = await client.put(
+        f"{BASE}/{row_id}/token", headers=_bearer(admin), json={"token": TOKEN_B}
+    )
+    assert changed.status_code == 200, changed.text
+    deleted = await client.delete(f"{BASE}/{row_id}", headers=_bearer(admin))
+    assert deleted.status_code == 204, deleted.text
+
+    factory = await _factory(client)
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog)
+                .where(AuditLog.target_table == "vcs_connections", AuditLog.target_id == row_id)
+                .order_by(AuditLog.created_at)
+            )
+        ).scalars().all()
+        leaked = (
+            await session.execute(
+                text(
+                    "SELECT count(*) FROM audit_logs a "
+                    "WHERE strpos(a::text, :first) > 0 OR strpos(a::text, :second) > 0"
+                ),
+                {"first": first, "second": second},
+            )
+        ).scalar_one()
+
+    assert [r.action for r in rows] == ["create", "update", "delete"]
+    assert leaked == 0
+    for row, name in zip(rows, (first, second, second), strict=True):
+        assert row.diff["token_username"] == {"sha256": hashlib.sha256(name.encode()).hexdigest()}

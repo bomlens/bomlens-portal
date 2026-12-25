@@ -479,7 +479,7 @@ curl -sS https://trustedoss.example.com/api/openapi.json > openapi.json
 
 ## 관측성
 
-아웃바운드 호출에 `X-Request-ID`를 설정하세요. 포털은 응답에 echo하고 그 요청의 모든 라인에 로그합니다. 헤더가 없으면 포털이 UUIDv7을 생성해 반환합니다.
+아웃바운드 호출에 `X-Request-ID`를 설정하세요. 포털은 응답에 echo하고 그 요청의 모든 라인에 로그합니다. 값은 출력 가능한 ASCII 1~64자여야 하며, 맞지 않으면 새 값으로 바뀝니다. 헤더가 없으면 포털이 UUID를 생성해 반환합니다.
 
 ## 버전 관리
 
