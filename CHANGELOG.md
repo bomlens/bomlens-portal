@@ -61,7 +61,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,
   with the public key, for each project's latest signed scan that has them,
-  default branch first. The `X-Signed-Scan-*` headers, `VERIFY.md` and the SBOM tab name that
+  default branch first. The `X-Signed-Scan-*` headers, `VERIFY.md` and the SBOM downloads name that
   scan. Scans signed before the upgrade need a new scan.
 - The attestation file is now the signed envelope, which
   `cosign verify-blob-attestation` accepts. It held the unsigned statement.

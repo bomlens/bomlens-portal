@@ -1565,7 +1565,7 @@
     },
     "sbom": {
       "heading": "SBOM downloads",
-      "subheading": "Download a CycloneDX or SPDX SBOM for the latest scan, along with its signature and verification bundle."
+      "subheading": "Download a CycloneDX or SPDX SBOM for the latest scan, or the signature bundle stored for this project."
     },
     "cards": {
       "notice": {

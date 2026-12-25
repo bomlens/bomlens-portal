@@ -1565,7 +1565,7 @@
     },
     "sbom": {
       "heading": "SBOM 다운로드",
-      "subheading": "최신 스캔의 CycloneDX 또는 SPDX SBOM과 서명·검증 번들을 다운로드합니다."
+      "subheading": "최신 스캔의 CycloneDX 또는 SPDX SBOM이나 이 프로젝트에 보관된 서명 번들을 다운로드합니다."
     },
     "cards": {
       "notice": {
