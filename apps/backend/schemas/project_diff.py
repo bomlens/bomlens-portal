@@ -18,8 +18,11 @@ resolved), and licenses (per-category base/target deltas). Typical usage:
 
 Semantics (computed in ``services.project_diff_service``):
   - components identity = the ``component`` *package* (group/name/purl-without-
-    version). added = package in target not in base; removed = package in base
-    not in target; changed = same package, different ``component_version``.
+    version), which can have several ``component_version`` rows in one scan.
+    Rows in both snapshots are left out. A row only in base and one only in
+    target are *changed* when they are the only ones left for the same purl
+    qualifiers, or the only ones left in the package; the others are *added*
+    and *removed*.
   - vulnerabilities use the OPEN/active finding set (a finding suppressed/
     resolved via VEX — ``not_affected`` / ``false_positive`` / ``suppressed`` /
     ``fixed`` — counts as NOT open). introduced = open-in-target minus
@@ -162,7 +165,7 @@ class DiffSummary(BaseModel):
 
 
 class DiffComponentAdded(BaseModel):
-    """A package present in target but NOT in base (newly introduced)."""
+    """A component_version in target that base lacks and that no change pairs."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -175,7 +178,7 @@ class DiffComponentAdded(BaseModel):
 
 
 class DiffComponentRemoved(BaseModel):
-    """A package present in base but NOT in target (removed, e.g. log4j dropped)."""
+    """A component_version in base that target lacks and that no change pairs."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -188,7 +191,7 @@ class DiffComponentRemoved(BaseModel):
 
 
 class DiffComponentChanged(BaseModel):
-    """The same package present in BOTH snapshots at a DIFFERENT version (bump)."""
+    """A component_version of one package replaced by another (bump)."""
 
     model_config = ConfigDict(from_attributes=True)
 

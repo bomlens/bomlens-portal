@@ -57,6 +57,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The release comparison (`GET /v1/projects/{id}/diff`) kept one version per
+  package, so a scan with two versions of a package lost one of them, and an
+  unchanged package could show as downgraded. Versions and artifacts (Maven
+  classifier, RPM arch) are now compared as sets: a change is one left on each
+  side with the same purl qualifiers, or one left on each side overall;
+  anything else is listed as added and removed.
 - The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
   fire: it matched an outcome that is not published. Copy
   `bomlens-portal-alerts.rules.yml` again if you use it.

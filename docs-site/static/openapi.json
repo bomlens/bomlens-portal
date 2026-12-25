@@ -4018,7 +4018,7 @@
         "type": "object"
       },
       "DiffComponentAdded": {
-        "description": "A package present in target but NOT in base (newly introduced).",
+        "description": "A component_version in target that base lacks and that no change pairs.",
         "properties": {
           "name": {
             "title": "Name",
@@ -4054,7 +4054,7 @@
         "type": "object"
       },
       "DiffComponentChanged": {
-        "description": "The same package present in BOTH snapshots at a DIFFERENT version (bump).",
+        "description": "A component_version of one package replaced by another (bump).",
         "properties": {
           "base_version": {
             "title": "Base Version",
@@ -4095,7 +4095,7 @@
         "type": "object"
       },
       "DiffComponentRemoved": {
-        "description": "A package present in base but NOT in target (removed, e.g. log4j dropped).",
+        "description": "A component_version in base that target lacks and that no change pairs.",
         "properties": {
           "name": {
             "title": "Name",
