@@ -65,6 +65,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
 - An upload over the component limit says so instead of calling the SBOM
   invalid. The `422` body carries `sbom_component_limit`.
+- The deadline refresh after a large upload no longer takes minutes. For a
+  project's first upload, 15,645 findings took over six minutes in it.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,

@@ -1172,3 +1172,103 @@ async def test_a_package_gates_suppressed_counts_as_open_only_while_unresolved(
             )
         }
     assert counts.get(scene.project_id) == 2
+
+
+# ---------------------------------------------------------------------------
+# The refresh right after a first upload, before any statistics
+# ---------------------------------------------------------------------------
+
+#: Findings of the just-uploaded project. Large enough that a plan comparing
+#: every row with every row reads millions, small enough to seed in seconds.
+_NEW_ROWS = 2000
+#: Another project's findings. With few of them the planner happens to reach
+#: the rows by id; from about this size it reads the pair again for each row.
+_OTHER_ROWS = 40000
+
+
+def _bulk_findings(project_id: uuid.UUID, count: int) -> list[dict[str, Any]]:
+    now = datetime.now(tz=UTC)
+    return [
+        {
+            "project_id": project_id,
+            "check_type": "sast",
+            "fingerprint": uuid.uuid4().hex * 2,
+            "fingerprint_version": 1,
+            "tool_family": "semgrep",
+            "rule_id": "r1",
+            "location_uri": "src/a.py",
+            "fingerprint_basis": "resource",
+            "severity": "high",
+            "status": "new",
+            "first_seen_at": now,
+            "last_seen_at": now,
+            "first_seen_baseline_at": now,
+            "last_seen_baseline_at": now,
+            "first_detected_at": now,
+            "sla_started_at": now,
+        }
+        for _ in range(count)
+    ]
+
+
+def _rows_read(node: dict[str, Any]) -> float:
+    """The most rows any one node of the plan went through, over its loops."""
+    own = (
+        node.get("Actual Rows", 0)
+        + node.get("Rows Removed by Join Filter", 0)
+        + node.get("Rows Removed by Filter", 0)
+    ) * node.get("Actual Loops", 1)
+    below = [_rows_read(child) for child in node.get("Plans", [])]
+    return float(max([own, *below]))
+
+
+@pytest.mark.parametrize("history", ["false", "true"])
+async def test_the_refresh_does_not_go_quadratic_without_statistics(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, history: str
+) -> None:
+    """An upload's rows are judged in the transaction that inserted them, so
+    no ANALYZE can have seen them: the planner expects one row where there are
+    thousands. The statements the refresh runs must stay linear anyway."""
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", history)
+    scene = await _scene(client)
+    other = await _scene(client)
+
+    with sync_session_scope() as session:
+        connection = session.connection()
+        session.execute(sa.insert(SecurityFinding), _bulk_findings(other.project_id, _OTHER_ROWS))
+        # Statistics that know the table and not the new project.
+        session.execute(sa.text("ANALYZE security_findings"))
+        session.execute(sa.insert(SecurityFinding), _bulk_findings(scene.project_id, _NEW_ROWS))
+
+        plans: list[dict[str, Any]] = []
+
+        def explain(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+            if not statement.startswith("WITH sla_refresh"):
+                return
+            probe = conn.connection.cursor()
+            probe.execute("SAVEPOINT explain_refresh")
+            probe.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters)
+            plans.append(probe.fetchone()[0][0]["Plan"])
+            probe.execute("ROLLBACK TO SAVEPOINT explain_refresh")
+            probe.close()
+
+        sa.event.listen(connection, "before_cursor_execute", explain)
+        try:
+            changed = sla.refresh_pair(session, scene.project_id, "sast", today=_today())
+        finally:
+            sa.event.remove(connection, "before_cursor_execute", explain)
+        due = session.execute(
+            sa.select(sa.func.count(), sa.func.count(SecurityFinding.due_on)).where(
+                SecurityFinding.project_id == scene.project_id
+            )
+        ).one()
+        session.rollback()
+
+    assert len(changed) == _NEW_ROWS
+    assert tuple(due) == (_NEW_ROWS, _NEW_ROWS)
+    # The update, and with the history on the look for deadlines about to move.
+    assert len(plans) == (2 if history == "true" else 1)
+    for plan in plans:
+        # A few passes over the whole table are fine. The join that compared
+        # every new finding with every other goes through millions.
+        assert _rows_read(plan) <= 4 * (_NEW_ROWS + _OTHER_ROWS), plan
