@@ -31,6 +31,8 @@ export function adminAuditQueryKey(params: AuditSearchParams) {
       from: params.from ?? null,
       to: params.to ?? null,
       q: params.q ?? null,
+      target_id: params.target_id ?? null,
+      request_id: params.request_id ?? null,
       page: params.page ?? 1,
       page_size: params.page_size ?? 50,
     },
@@ -39,11 +41,12 @@ export function adminAuditQueryKey(params: AuditSearchParams) {
 
 export function useAdminAudit(
   params: AuditSearchParams,
-  options?: { refetchIntervalMs?: number | false },
+  options?: { refetchIntervalMs?: number | false; enabled?: boolean },
 ): UseQueryResult<AuditLogListPage, Error> {
   return useQuery({
     queryKey: adminAuditQueryKey(params),
     queryFn: () => searchAdminAudit(params),
+    enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchIntervalMs ?? 2_500,
   });
 }

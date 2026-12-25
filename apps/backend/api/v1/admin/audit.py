@@ -11,7 +11,8 @@ Auth: gated by the parent ``admin_router`` super-admin dependency.
 
 Filtering surface mirrors :class:`schemas.admin_ops.AuditSearchQuery`:
   ``actor_user_id`` / ``target_table`` / ``action`` (+ ``action_match``) /
-  ``from`` / ``to`` / ``q``. Closed enums are validated by Pydantic Literals; null-byte
+  ``from`` / ``to`` / ``q`` / ``target_id`` (with ``target_table``) /
+  ``request_id``. Closed enums are validated by Pydantic Literals; null-byte
   injection is rejected by the schema's field validators.
 
 CSV export streaming:
@@ -44,6 +45,7 @@ from schemas.admin_ops import (
     AuditLogListPage,
     AuditSearchQuery,
     AuditTargetTable,
+    validate_audit_query,
 )
 from services.admin_audit_service import (
     AdminAuditError,
@@ -77,6 +79,8 @@ def _build_query(
     from_: datetime | None,
     to: datetime | None,
     q: str | None,
+    target_id: str | None,
+    request_id: str | None,
     page: int,
     page_size: int,
 ) -> AuditSearchQuery:
@@ -90,7 +94,7 @@ def _build_query(
     # ``from`` is a Python keyword; the model uses ``from_`` (alias ``from``)
     # so we instantiate via ``model_validate`` with the alias key so the
     # validator chain runs identically to a JSON-driven construction.
-    return AuditSearchQuery.model_validate(
+    return validate_audit_query(
         {
             "actor_user_id": actor_user_id,
             "target_table": target_table,
@@ -99,6 +103,8 @@ def _build_query(
             "from": from_,
             "to": to,
             "q": q,
+            "target_id": target_id,
+            "request_id": request_id,
             "page": page,
             "page_size": page_size,
         }
@@ -131,6 +137,12 @@ async def search_audit_endpoint(
     from_: datetime | None = Query(default=None, alias="from"),
     to: datetime | None = Query(default=None),
     q: str | None = Query(default=None, max_length=255),
+    target_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Exact match. Requires `target_table`.",
+    ),
+    request_id: str | None = Query(default=None, max_length=64, description="Exact match."),
     page: int = Query(default=1, ge=1, le=PAGE_MAX),
     page_size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
@@ -144,6 +156,8 @@ async def search_audit_endpoint(
         from_=from_,
         to=to,
         q=q,
+        target_id=target_id,
+        request_id=request_id,
         page=page,
         page_size=page_size,
     )
@@ -190,6 +204,12 @@ async def export_audit_csv_endpoint(
     from_: datetime | None = Query(default=None, alias="from"),
     to: datetime | None = Query(default=None),
     q: str | None = Query(default=None, max_length=255),
+    target_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Exact match. Requires `target_table`.",
+    ),
+    request_id: str | None = Query(default=None, max_length=64, description="Exact match."),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_super_admin_or_404()),
 ) -> Response:
@@ -201,6 +221,8 @@ async def export_audit_csv_endpoint(
         from_=from_,
         to=to,
         q=q,
+        target_id=target_id,
+        request_id=request_id,
         page=1,
         page_size=200,  # ignored by stream path
     )

@@ -29,7 +29,7 @@ sidebar_position: 4
 | `actor_user_id` | UUID | 작업 수행 사용자(시스템 작업은 null). |
 | `team_id` | UUID | 해당 시 작업의 팀 범위(조직 단위 쓰기는 null). |
 | `action` | text | 동사만(`create` / `update` / `delete`). 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
-| `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `teams`, `users`, `vulnerability_findings` 등). |
+| `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `groups`, `users`, `vulnerability_findings` 등). `backups`처럼 테이블이 아닌 이름을 쓰는 이벤트도 있습니다. |
 | `target_id` | String(64) | 영향 받은 객체의 식별자. |
 | `request_id` | text | 구조화 로그(`X-Request-ID`)와 상관. |
 | `diff` | jsonb | 정제된 before/after diff. PII는 마스킹(`mask_pii`). |
@@ -81,29 +81,30 @@ sidebar_position: 4
 시스템 작업(Celery)도 기록합니다. 각 행은 동사만 담고 `target_table`을 별도로 가집니다. 예시:
 
 - `target_table=scans&action=create`(시스템, Webhook이 스캔 트리거)
-- `target_table=dt_orphans&action=delete`
-- `target_table=backups&action=create`
+- `target_table=backups&action=backup.completed`
 - `target_table=notifications&action=create`
 
-:::note 필터 노출 vs raw 행 테이블
-Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_ops.py`의 `AuditTargetTable` 화이트리스트로 제한됩니다. 이 화이트리스트에 없는 테이블 이름(예: `dt_orphans`, `backups`, `api_keys`, `notifications`, `dt_breaker`)을 가진 행은 `audit_logs`에 그대로 기록되지만 raw SQL 로만 조회 가능합니다.
+:::note 필터에 쓸 수 있는 `target_table` 값
+필터는 포털이 기록하는 모든 이름을 받습니다. 감사하는 모든 테이블, 자체 테이블 없이 기록하는 이벤트(`backups`), 그리고 `groups`의 이름을 바꾸기 전 이름인 `teams`입니다. 업그레이드 전에 기록한 행은 고칠 수 없으므로 `target_table=groups`와 `target_table=teams`는 어느 쪽을 써도 두 이름의 행을 모두 돌려줍니다. 그 밖의 값은 `422`를 반환합니다.
 :::
 
 ## 감사 로그 페이지
 
 **/admin/audit**은 페이징되고 필터 가능한 뷰입니다.
 
-### 필터
+### 필터 {#filters}
 
 현재 릴리스의 상단 인라인 필터 바:
 
 - **행위자**: 사용자 선택 목록입니다. 이름이나 이메일 일부를 입력한 뒤 사람을 고릅니다. 비활성화된 계정도 목록에 나옵니다. URL에는 사용자 id(`actor=<uuid>`)가 남으므로, 링크를 공유하면 같은 사람이 선택됩니다. **모든 행위자**를 고르면 선택이 해제됩니다.
-- **대상 테이블** — enum 단일 선택(`projects`, `teams`, `users`, `vulnerability_findings` 등).
+- **대상 테이블**: `target_table`에 들어갈 수 있는 모든 이름을 검색해서 고르는 목록입니다. 포털이 모르는 값이 URL에 있으면 전체 행 대신 오류를 보여 줍니다.
+- **대상 ID**: `target_id`와 정확히 일치하는 행을 찾습니다. 대상 테이블이 있어야 하며, 고르기 전에는 입력할 수 없습니다.
+- **요청 ID**: `request_id`와 정확히 일치하는 행, 즉 한 요청이 남긴 모든 행을 찾습니다.
 - **동작**: 포털이 기록하는 모든 동작을 고르는 선택 목록입니다. 일반 동작인 `create`, `update`, `delete`, `archive`, `unarchive` 다음에 `backup.restore_requested`, `user.mfa_cleared`, `sca_pr_comment.posted` 같은 이름 있는 이벤트가 이어집니다. 이 화면은 대소문자를 구분하지 않는 정확한 일치(`action_match=exact`)로 조회합니다. 그래서 `archive`를 고르면 `archive` 행만 나오고 `unarchive` 행은 나오지 않으며, `update`를 골라도 `sca_pr_comment.updated` 행은 나오지 않습니다. CSV 내보내기도 같은 방식으로 비교합니다. API는 기본값으로 부분 문자열 비교를 유지합니다. 자세한 내용은 [API에서 동작으로 거르기](#action-match)를 참고하세요.
 - **날짜 범위** — `from`과 `to`(사용자 지정).
 - **검색** — 자유 텍스트 쿼리(`q`). JSON 인코딩된 `diff` 컬럼에 대해 `ilike` 매칭을 수행합니다. `action`과 `target_table`은 별도 필터 파라미터(`action=`, `target_table=`)이며 `q`는 이 두 컬럼을 매칭하지 않습니다.
 
-필터는 결합됩니다. URL이 갱신되어 동료와 필터된 뷰를 공유 가능. 다중 선택 드롭다운, 프리셋 날짜 범위, 요청 ID 필터, 대상 ID 필터는 로드맵 항목입니다(아래 참고).
+필터는 결합됩니다. URL이 갱신되므로 필터를 적용한 화면을 동료와 공유할 수 있습니다. 행을 열면 같은 요청의 다른 기록과 같은 대상의 다른 기록으로 가는 링크가 있습니다. 다중 선택 목록과 프리셋 날짜 범위는 로드맵 항목입니다(아래 참고).
 
 ### 테이블
 
@@ -169,7 +170,7 @@ curl -sS \
 
 ### "한 요청을 end-to-end 추적"
 
-사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 본 `request_id`로 감사 로그를 필터하면 요청이 트리거한 모든 쓰기의 정식 기록을 얻습니다. 구조화 로그와 교차 참조:
+사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 필터: `request_id=<request-id>`(관리자 화면의 **요청 ID**). 그 요청이 일으킨 모든 감사 대상 쓰기의 기록을 얻습니다. 구조화 로그와 교차 참조:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash
@@ -401,7 +402,7 @@ SELECT * FROM audit_logs
 
 다음 기능들은 초기 문서에 언급되었으나 v0.10.0 에는 **반영되지 않았습니다**.
 
-- `/admin/audit`의 다중 선택 필터(Action 다중 선택, Target table 다중 선택), 프리셋 날짜 범위(지난 1시간 / 오늘 / 지난 7일), 정확 일치 Target ID 필터, Request ID 필터.
+- `/admin/audit`의 다중 선택 필터(동작 다중 선택, 대상 테이블 다중 선택)와 프리셋 날짜 범위(지난 1시간 / 오늘 / 지난 7일).
 - `actor_kind` 컬럼 / 필터(현재는 감사 행의 행위자가 `actor_user_id`로 식별되며 API Key 행위자는 동작 컨텍스트에서 추론).
 - SBOM 내보내기(`sbom_exported`), NOTICE 파일 다운로드, API Key 폐기 이벤트를 `structlog` 전용에서 `audit_logs` 행으로 승격 — 예정.
 

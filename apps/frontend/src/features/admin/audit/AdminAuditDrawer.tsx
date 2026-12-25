@@ -11,11 +11,15 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
 
 import RelativeTime from "@/components/RelativeTime";
 import { Badge } from "@/components/primer/badge";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
-import type { AuditLogItem } from "@/features/admin/audit/api/adminAuditApi";
+import {
+  AUDIT_TARGET_TABLES,
+  type AuditLogItem,
+} from "@/features/admin/audit/api/adminAuditApi";
 
 interface AdminAuditDrawerProps {
   open: boolean;
@@ -76,6 +80,20 @@ export function AdminAuditDrawer({
   onOpenChange,
 }: AdminAuditDrawerProps) {
   const { t } = useTranslation("admin");
+  const [searchParams] = useSearchParams();
+
+  // The related views drop every other filter so no related row is hidden.
+  function relatedSearch(params: Record<string, string>): string {
+    const out = new URLSearchParams(params);
+    const pageSize = searchParams.get("page_size");
+    if (pageSize) out.set("page_size", pageSize);
+    return `?${out.toString()}`;
+  }
+
+  const linkedTable =
+    entry &&
+    entry.target_id &&
+    (AUDIT_TARGET_TABLES as readonly string[]).includes(entry.target_table);
 
   return (
     <PrimerDialog
@@ -132,6 +150,34 @@ export function AdminAuditDrawer({
                 />
               </div>
             </section>
+
+            <div className="flex flex-wrap gap-4 text-sm">
+              {entry.request_id ? (
+                <Link
+                  className="text-brand underline"
+                  to={{ search: relatedSearch({ request_id: entry.request_id }) }}
+                  onClick={() => onOpenChange(false)}
+                  data-testid="admin-audit-drawer-same-request"
+                >
+                  {t("admin.audit.drawer.same_request")}
+                </Link>
+              ) : null}
+              {linkedTable ? (
+                <Link
+                  className="text-brand underline"
+                  to={{
+                    search: relatedSearch({
+                      target_table: entry.target_table,
+                      target_id: entry.target_id as string,
+                    }),
+                  }}
+                  onClick={() => onOpenChange(false)}
+                  data-testid="admin-audit-drawer-same-target"
+                >
+                  {t("admin.audit.drawer.same_target")}
+                </Link>
+              ) : null}
+            </div>
 
             <section data-testid="admin-audit-drawer-diff">
               <h3 className="mb-2 text-sm font-semibold">

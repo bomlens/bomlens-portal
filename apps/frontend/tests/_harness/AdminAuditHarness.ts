@@ -50,10 +50,18 @@ export class AdminAuditHarness {
 
   // ───── filters ─────────────────────────────────────────────────────────
   /** Secondary filters sit behind "Add filter"; open one unless already shown. */
-  async showFilter(id: "target_table" | "action" | "from" | "to"): Promise<void> {
-    const control = this.page.getByTestId(
-      id === "target_table" ? "admin-audit-target-table" : `admin-audit-${id}`,
-    );
+  async showFilter(
+    id: "target_table" | "target_id" | "request_id" | "action" | "from" | "to",
+  ): Promise<void> {
+    const testId = {
+      target_table: "admin-audit-target-table",
+      target_id: "admin-audit-target-id",
+      request_id: "admin-audit-request-id",
+      action: "admin-audit-action",
+      from: "admin-audit-from",
+      to: "admin-audit-to",
+    }[id];
+    const control = this.page.getByTestId(testId);
     if (await control.count()) return;
     await this.page.getByTestId("admin-audit-more-filters").click();
     await this.page
@@ -62,12 +70,66 @@ export class AdminAuditHarness {
     await expect(control).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
   }
 
+  /** Pick a table in the searchable list. */
   async filterByTargetTable(value: string): Promise<void> {
     await this.showFilter("target_table");
+    await this.page.getByTestId("admin-audit-target-table").click();
+    await this.page.getByTestId("admin-audit-target-table-search").fill(value);
     await this.page
-      .getByTestId("admin-audit-target-table")
-      .selectOption(value);
+      .locator(
+        `[data-testid="admin-audit-target-table-option"][data-value="${value}"]`,
+      )
+      .click();
+    await expect(
+      this.page.getByTestId("admin-audit-target-table"),
+    ).toHaveAttribute("data-value", value, { timeout: DEFAULT_TIMEOUT_MS });
     await this.expectMounted();
+  }
+
+  /** Needs a target table first. */
+  async filterByTargetId(targetId: string): Promise<void> {
+    await this.showFilter("target_id");
+    await this.page.getByTestId("admin-audit-target-id").fill(targetId);
+    await this.expectUrlParam("target_id", targetId);
+    await this.expectMounted();
+  }
+
+  async filterByRequestId(requestId: string): Promise<void> {
+    await this.showFilter("request_id");
+    await this.page.getByTestId("admin-audit-request-id").fill(requestId);
+    await this.expectUrlParam("request_id", requestId);
+    await this.expectMounted();
+  }
+
+  async expectUrlParam(name: string, value: string | null): Promise<void> {
+    await expect
+      .poll(() => new URL(this.page.url()).searchParams.get(name), {
+        timeout: DEFAULT_TIMEOUT_MS,
+      })
+      .toBe(value);
+  }
+
+  /** From the open drawer, list every entry of the same request. */
+  async openSameRequest(): Promise<void> {
+    await this.page.getByTestId("admin-audit-drawer-same-request").click();
+    await expect(this.page.getByTestId("admin-audit-drawer")).toHaveCount(0);
+    await this.expectMounted();
+  }
+
+  /** From the open drawer, list every entry of the same object. */
+  async openSameTarget(): Promise<void> {
+    await this.page.getByTestId("admin-audit-drawer-same-target").click();
+    await expect(this.page.getByTestId("admin-audit-drawer")).toHaveCount(0);
+    await this.expectMounted();
+  }
+
+  async expectInvalidFilter(
+    reason: "unknown_table" | "target_needs_table",
+  ): Promise<void> {
+    await expect(
+      this.page.getByTestId("admin-audit-invalid-filter"),
+    ).toHaveAttribute("data-reason", reason, { timeout: DEFAULT_TIMEOUT_MS });
+    await expect(this.page.getByTestId("admin-audit-row")).toHaveCount(0);
   }
 
   /** `action` must be one of AUDIT_ACTIONS: the filter is a select. */
