@@ -57,6 +57,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- A webhook delivery for a repository registered by several projects now goes
+  to the project whose secret signed it. Before, one of them was picked in no
+  fixed order, so deliveries could be refused.
+- A capacity retry or follow-up scan no longer scans a project archived while it
+  was waiting. The delivery is recorded as `skipped_project_archived`.
 - The release comparison (`GET /v1/projects/{id}/diff`) kept one version per
   package, so a scan with two versions of a package lost one of them, and an
   unchanged package could show as downgraded. Versions and artifacts (Maven

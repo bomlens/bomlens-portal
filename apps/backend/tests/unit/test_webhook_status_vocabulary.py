@@ -85,7 +85,7 @@ def test_superseparable_outcomes_are_outcomes() -> None:
     from services.webhook_service import _SUPERSEDABLE_OUTCOMES, WEBHOOK_OUTCOMES
 
     assert _SUPERSEDABLE_OUTCOMES <= WEBHOOK_OUTCOMES
-    # The two capacity skips, plus S7's own exhausted-retry outcome, and
+    # The two capacity skips, the retry's exhausted and archived endings, and
     # nothing else: an ignored event will be ignored again, and an active
     # scan on the ref already covers the commit. capacity_retry_exhausted is
     # supersedable for the same reason the two skips are - the automatic
@@ -95,6 +95,7 @@ def test_superseparable_outcomes_are_outcomes() -> None:
         "skipped_team_at_capacity",
         "skipped_disk_full",
         "capacity_retry_exhausted",
+        "skipped_project_archived",
     }
 
 

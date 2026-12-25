@@ -67,6 +67,14 @@ rotation path; there is no separate one.
 
 Requires `team_admin` on the team that owns the project.
 
+#### Several projects on one repository {#shared-repository}
+
+Projects of one team or of different teams may register the same repository.
+Each has its own secret, and a delivery goes to the project whose secret signed
+it, so one project's secret never starts another project's scan. To scan the
+repository in several projects, add one webhook on the Git host for each, with
+that project's secret.
+
 A self-service activation UI lives on the roadmap.
 
 ## Setup — GitHub
@@ -206,6 +214,8 @@ Redelivering from the Git host still works at any point in that timeline - befor
 
 The duplicate check now runs first, so redelivering something that was already scanned answers `duplicate` whatever the capacity situation is, and its recorded outcome keeps saying `enqueued`. Only a delivery that never started a scan is re-run, which is the one where re-running is the point.
 
+A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. Redelivering after the project is restored runs it again.
+
 These are reported as `200` rather than an error on purpose. A 4xx or 5xx makes the Git host retry, and a retry storm aimed at a portal that is already at its limit helps nobody.
 
 ## Verify it worked
@@ -229,7 +239,7 @@ Either the signature does not match, or the repository is not configured on this
 - The secret was rotated in the portal but not updated on the Git host.
 - The proxy in front of the portal modifies the body (compression, JSON re-serialization). The signature is over the raw bytes — a single byte change invalidates it.
 
-The server log does distinguish these: `webhook.unknown_repository` carries the URL that failed to match, while `webhook.github.signature_invalid` names the project it did match. Check the backend log to tell a mistyped URL from a stale secret.
+The server log does distinguish these: `webhook.unknown_repository` carries the URL that failed to match, while `webhook.github.signature_invalid` lists the projects on that repository whose secrets were tried. Check the backend log to tell a mistyped URL from a stale secret.
 
 Re-sync: rotate the secret in the portal, paste the new value into the Git host, and trigger a redelivery.
 

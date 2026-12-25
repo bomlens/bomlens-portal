@@ -145,7 +145,9 @@ def _process_capacity_retry(
         )
         return {"outcome": "target_missing"}
 
-    if delivery.outcome not in _SUPERSEDABLE_OUTCOMES:
+    # An archived skip is the end of this chain, even though a redelivery
+    # (which resets the outcome) may run it again after a restore.
+    if delivery.outcome not in _SUPERSEDABLE_OUTCOMES - {"skipped_project_archived"}:
         # Somebody else already resolved this delivery - a manual redelivery
         # (which resets outcome to None and reprocesses from scratch, see
         # services.webhook_service._record_delivery) or, in a tight race, an
@@ -159,6 +161,20 @@ def _process_capacity_retry(
             attempt=attempt,
         )
         return {"outcome": "already_resolved", "current_outcome": delivery.outcome}
+
+    if project.archived_at is not None:
+        # Archiving disables new scans (ScanArchivedConflict on the request
+        # path). The receiver already skips archived projects; this retry was
+        # accepted before the archive.
+        delivery.outcome = "skipped_project_archived"
+        session.commit()
+        log.info(
+            "webhook.capacity_retry.project_archived",
+            delivery_id=str(delivery_id),
+            project_id=str(project_id),
+            attempt=attempt,
+        )
+        return {"outcome": "skipped_project_archived"}
 
     reason = capacity_guard_reason_sync(session, team_id=project.team_id)
     if reason is None:

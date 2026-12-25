@@ -47,8 +47,10 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, NoReturn
 
 import structlog
@@ -157,7 +159,7 @@ WEBHOOK_STATUSES = frozenset(
 # code path here ever returns "capacity_retry_exhausted" as a
 # ``WebhookProcessResult.status`` - only the retry task, running minutes
 # later against the delivery row directly, ever writes it.
-_ASYNC_ONLY_OUTCOMES = frozenset({"capacity_retry_exhausted"})
+_ASYNC_ONLY_OUTCOMES = frozenset({"capacity_retry_exhausted", "skipped_project_archived"})
 
 # What ``webhook_deliveries.outcome`` can hold: every synchronous status
 # except ``duplicate`` (which describes a request rather than a delivery - a
@@ -174,11 +176,15 @@ WEBHOOK_OUTCOMES = (WEBHOOK_STATUSES - {"duplicate"}) | _ASYNC_ONLY_OUTCOMES
 # same reason the two ``skipped_*`` outcomes are: the automatic retry gave up,
 # but the transient condition may have cleared since, and a manual redelivery
 # must still be able to recover the push rather than read as a duplicate.
+# ``skipped_project_archived`` (the retry found the project archived) is here
+# too: the receiver refuses an archived project, so only a redelivery after a
+# restore gets this far, and that one has to run.
 _SUPERSEDABLE_OUTCOMES = frozenset(
     {
         "skipped_team_at_capacity",
         "skipped_disk_full",
         "capacity_retry_exhausted",
+        "skipped_project_archived",
     }
 )
 
@@ -428,13 +434,15 @@ def _readable_webhook_secret(project: Project, *, delivery_id: str | None) -> st
         return None
 
 
-async def _find_project_by_git_url(
+async def _find_projects_by_git_url(
     session: AsyncSession,
     repo_url: str,
     *,
     expected_provider: str,
-) -> Project | None:
-    """Find the Project whose git_url matches *repo_url* and webhook is enabled.
+) -> list[Project]:
+    """Every Project whose git_url matches *repo_url* and webhook is enabled,
+    oldest first. Which of them a delivery is for is decided by the signature
+    (see :func:`_match_project`), not by this lookup.
 
     The webhook is considered "enabled" when ``webhook_secret_encrypted`` is set AND
     ``webhook_provider`` matches *expected_provider*. A project that has a
@@ -443,7 +451,7 @@ async def _find_project_by_git_url(
     """
     canonical = _normalize_repo_url(repo_url)
     if canonical is None:
-        return None
+        return []
 
     # Match either the canonical form or the .git-suffixed form. Postgres
     # cannot easily express that without a function index; we fetch by exact
@@ -456,7 +464,33 @@ async def _find_project_by_git_url(
         Project.webhook_provider == expected_provider,
         Project.archived_at.is_(None),
     )
-    return (await session.execute(stmt)).scalars().first()
+    stmt = stmt.order_by(Project.created_at, Project.id)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+def _match_project(
+    projects: list[Project],
+    verify: Callable[[str], bool],
+    *,
+    delivery_id: str,
+) -> tuple[Project | None, list[str]]:
+    """The project whose secret signed the delivery, and the ids that could be
+    checked.
+
+    Several projects (of one team or of different teams) may register the same
+    repository, each with its own secret. Only the one whose secret verifies
+    receives the delivery, so one project's secret never starts another's scan.
+    Were two of them to hold the same secret, the oldest one receives it.
+    """
+    checked: list[str] = []
+    for project in projects:
+        secret = _readable_webhook_secret(project, delivery_id=delivery_id)
+        if secret is None:
+            continue
+        checked.append(str(project.id))
+        if verify(secret):
+            return project, checked
+    return None, checked
 
 
 # ---------------------------------------------------------------------------
@@ -682,10 +716,11 @@ async def process_github_webhook(
 
     Sequence:
       1. Headers present? Else 400.
-      2. Resolve project by ``payload.repository.clone_url`` (or ``html_url``
-         as fallback). Project must have ``webhook_provider == 'github'``
-         and a non-null ``webhook_secret_encrypted``.
-      3. Verify HMAC over the raw body. Else 401.
+      2. Find the projects on ``payload.repository.clone_url`` (or
+         ``html_url`` as fallback) with ``webhook_provider == 'github'`` and a
+         non-null ``webhook_secret_encrypted``.
+      3. Verify HMAC over the raw body with each one's secret; the one that
+         verifies receives the delivery. None: 401.
       4. Insert the delivery row (idempotency gate). Duplicate → 200 dup.
       5. Whitelist the event_type. Non-whitelisted → 200 ignored.
       6. Enqueue a source scan.
@@ -700,18 +735,18 @@ async def process_github_webhook(
     if repo_url is None:
         raise WebhookProjectNotFound("payload did not include a recognisable repository URL")
 
-    project = await _find_project_by_git_url(
+    projects = await _find_projects_by_git_url(
         session,
         repo_url,
         expected_provider="github",
     )
-    secret = None if project is None else _readable_webhook_secret(
-        project, delivery_id=delivery_id
+    # Step 3: HMAC verification, against each project on this repository.
+    project, checked = _match_project(
+        projects,
+        partial(verify_github_signature, body, signature_header),
+        delivery_id=delivery_id,
     )
-    # ``project is None`` is redundant with ``secret is None`` at runtime and
-    # is not redundant to the reader below: the reject helper is NoReturn, so
-    # this is what narrows ``project`` for the rest of the function.
-    if project is None or secret is None:
+    if not checked:
         # Answer exactly as a bad signature does. The lookup has to precede
         # verification (the secret is per-project), so the response code was
         # the only thing separating "this repo is configured here" from "it is
@@ -729,14 +764,12 @@ async def process_github_webhook(
             repo_url=repo_url,
             delivery_id=delivery_id,
         )
-
-    # Step 3: HMAC verification.
-    if not verify_github_signature(body, signature_header, secret):
-        # Log the failure with project + delivery id only — never the
+    if project is None:
+        # Log the failure with project + delivery ids only, never the
         # signature or secret.
         log.warning(
             "webhook.github.signature_invalid",
-            project_id=str(project.id),
+            project_ids=checked,
             delivery_id=delivery_id,
         )
         raise WebhookSignatureInvalid("HMAC verification failed")
@@ -1072,18 +1105,17 @@ async def process_gitlab_webhook(
     if repo_url is None:
         raise WebhookProjectNotFound("payload did not include a recognisable repository URL")
 
-    project = await _find_project_by_git_url(
+    projects = await _find_projects_by_git_url(
         session,
         repo_url,
         expected_provider="gitlab",
     )
-    secret = None if project is None else _readable_webhook_secret(
-        project, delivery_id=delivery_id
+    project, checked = _match_project(
+        projects,
+        partial(verify_gitlab_token, token_header),
+        delivery_id=delivery_id,
     )
-    # ``project is None`` is redundant with ``secret is None`` at runtime and
-    # is not redundant to the reader below: the reject helper is NoReturn, so
-    # this is what narrows ``project`` for the rest of the function.
-    if project is None or secret is None:
+    if not checked:
         # Same reasoning as the GitHub path: answer as a token mismatch so the
         # status code cannot be read as "this repository is configured here".
         verify_gitlab_token(token_header, secrets.token_urlsafe(32))
@@ -1094,11 +1126,10 @@ async def process_gitlab_webhook(
             delivery_id=delivery_id,
         )
         raise WebhookSignatureInvalid("X-Gitlab-Token mismatch")
-
-    if not verify_gitlab_token(token_header, secret):
+    if project is None:
         log.warning(
             "webhook.gitlab.token_invalid",
-            project_id=str(project.id),
+            project_ids=checked,
             delivery_id=delivery_id,
         )
         raise WebhookSignatureInvalid("X-Gitlab-Token mismatch")
