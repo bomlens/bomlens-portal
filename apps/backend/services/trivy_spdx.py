@@ -10,9 +10,8 @@ Measured on Trivy 0.72.0 (``pkg/sbom/spdx/unmarshal.go`` and
   the release. ``primaryPackagePurpose`` alone does not make one.
 * As with CycloneDX, a ``redhat`` or ``centos`` release outside 6 to 9 with an
   rpm, and Amazon Linux with no version, fail the whole run.
-* An rpm that names its Red Hat content sets or NVR does not fail such a
-  release. Trivy's own SPDX JSON carries them as package annotations, and they
-  are read from ``attributionTexts`` when there are none.
+* Trivy reads a PURL only from an external reference in the package manager
+  category.
 
 The rules are the CycloneDX ones (:mod:`services.os_names`,
 :mod:`services.trivy_component_tree`); this module only reads and writes SPDX.
@@ -33,8 +32,7 @@ from typing import Any, Final
 from services import os_names, trivy_component_tree
 
 _OS_ID_PREFIX: Final = "SPDXRef-OperatingSystem"
-#: The properties that give a package build info (``pkg/sbom/io/decode.go``).
-_BUILD_INFO: Final = ("ContentSet: ", "NVR: ")
+_PURL_CATEGORIES: Final = frozenset({"PACKAGE-MANAGER", "PACKAGE_MANAGER"})
 
 
 def rename_distro_names(doc: dict[str, Any]) -> int:
@@ -82,11 +80,7 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
             continue
         # Trivy takes the first PURL of a package.
         ref = next(iter(_purl_refs(package)), None)
-        kind = (
-            unmatched(ref["referenceLocator"], build_info=_has_build_info(package))
-            if ref
-            else None
-        )
+        kind = unmatched(ref["referenceLocator"]) if ref else None
         if kind:
             left_out[kind] += 1
             gone.append(package)
@@ -115,19 +109,10 @@ def _purl_refs(package: dict[str, Any]) -> list[dict[str, Any]]:
         ref
         for ref in refs
         if isinstance(ref, dict)
+        and ref.get("referenceCategory") in _PURL_CATEGORIES
         and str(ref.get("referenceType") or "").lower() == "purl"
         and isinstance(ref.get("referenceLocator"), str)
     ]
-
-
-def _has_build_info(package: dict[str, Any]) -> bool:
-    annotations = package.get("annotations")
-    if isinstance(annotations, list) and annotations:
-        properties = [a.get("comment") for a in annotations if isinstance(a, dict)]
-    else:
-        texts = package.get("attributionTexts")
-        properties = texts if isinstance(texts, list) else []
-    return any(str(p).startswith(_BUILD_INFO) for p in properties)
 
 
 def _remove(doc: dict[str, Any], gone: list[dict[str, Any]]) -> None:
@@ -155,7 +140,7 @@ def _remove(doc: dict[str, Any], gone: list[dict[str, Any]]) -> None:
 # ---------------------------------------------------------------------------
 
 _TAG: Final = re.compile(r"\s*([A-Za-z][A-Za-z0-9]*)\s*:[ \t]*(.*)", re.DOTALL)
-_PURL_REF: Final = re.compile(r"(PACKAGE[-_]MANAGER\s+purl\s+)(\S+)")
+_PURL_REF: Final = re.compile(r"(PACKAGE[-_]MANAGER)\s+purl\s+(\S+)")
 #: Tags that end a package's section.
 _AFTER_PACKAGE: Final = frozenset(
     {
@@ -189,7 +174,7 @@ def _entries(text: str) -> list[_Entry]:
             entries.append(_Entry("", "", line))
             continue
         tag, value = match.group(1), match.group(2)
-        if value.startswith("<text>") and "</text>" not in value:
+        if value.rfind("<text>") > value.rfind("</text>"):
             block = [line]
             for more in lines:
                 block.append(more)
@@ -227,15 +212,16 @@ def prepare_tag_value(raw: bytes) -> tuple[bytes, int, Counter[str]] | None:
             continue
         elif entry.tag == "SPDXID":
             current["SPDXID"] = entry.value
-        elif entry.tag == "PackageAttributionText":
-            value = entry.value.removeprefix("<text>").removesuffix("</text>")
-            current.setdefault("attributionTexts", []).append(value)
         elif entry.tag == "PackageVersion":
             current["versionInfo"] = entry.value
         elif entry.tag == "ExternalRef":
             found = _PURL_REF.match(entry.value)
             if found:
-                ref = {"referenceType": "purl", "referenceLocator": found.group(2)}
+                ref = {
+                    "referenceCategory": found.group(1),
+                    "referenceType": "purl",
+                    "referenceLocator": found.group(2),
+                }
                 current["externalRefs"].append(ref)
                 fields.append((ref, "referenceLocator", index))
 

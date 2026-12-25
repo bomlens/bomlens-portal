@@ -14,7 +14,8 @@ removed: it takes no part in matching.
 `ubi10`, 2026-12-26. Trimmed to the image and operating system packages and
 three rpm packages. It states `redhat` 10.0. The JSON carries `ContentSet`
 annotations, and Trivy 0.72.0 scans it as written; the Tag-Value has none, and
-Trivy fails on it ("unable to find CPE indices").
+Trivy fails on it ("unable to find CPE indices"). The portal leaves the rpm
+packages out of both.
 
 `*.trivy-report.json`: Trivy 0.72.0 (`trivy sbom`) on the copy the portal
 prepares from the matching Syft JSON, trimmed to two vulnerabilities for each

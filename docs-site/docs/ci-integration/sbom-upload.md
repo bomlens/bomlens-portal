@@ -289,7 +289,7 @@ The vulnerability scanner matches one operating system per SBOM. It applies that
 - Only packages of the operating system's kind are matched. With no operating system, none is.
 - A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. [Other names for one distribution](#distribution-names) are renamed first.
 - Packages under an operating system the scanner does not support, such as Fedora, are not matched. CentOS Stream is one when the operating system is named `centos-stream`; named `centos`, as in its os-release, it is matched as CentOS.
-- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned. In SPDX, an rpm package that names its Red Hat content sets or NVR (`ContentSet:` or `NVR:` annotations or attribution texts, as in the SPDX JSON Trivy writes) is kept and matched under them.
+- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned.
 - The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
 - The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
 

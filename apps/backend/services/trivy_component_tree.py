@@ -362,13 +362,11 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     return left_out
 
 
-def unmatched_kind(stated: list[tuple[str, str]]) -> Callable[..., str | None]:
+def unmatched_kind(stated: list[tuple[str, str]]) -> Callable[[str], str | None]:
     """The rule for a document stating these ``(name, version)`` systems.
 
     The returned function gives the kind of a distro package PURL Trivy would
-    not match, and None for any other PURL. ``build_info`` says the package
-    names its own Red Hat content sets, which Trivy then looks up instead of
-    the release's.
+    not match, and None for any other PURL.
 
     Those of another kind than the operating system, which can fail the run,
     and those whose PURL namespace is not the one of that system, which Trivy
@@ -392,12 +390,12 @@ def unmatched_kind(stated: list[tuple[str, str]]) -> Callable[..., str | None]:
     namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
     namespace = next(iter(namespaces)) if len(namespaces) == 1 else None
 
-    def unmatched(purl: str, *, build_info: bool = False) -> str | None:
+    def unmatched(purl: str) -> str | None:
         kind = next((p for p in _OS_PACKAGE_PREFIXES if purl.startswith(p)), None)
         if kind is None:
             return None
         # Trivy may take the one it fails on, so this holds even when they disagree.
-        if fails_on_rpm and kind == "pkg:rpm/" and not build_info:
+        if fails_on_rpm and kind == "pkg:rpm/":
             return _kind_name(kind)
         if disagree:
             return None

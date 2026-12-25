@@ -187,39 +187,160 @@ def test_a_supported_release_is_read_as_written(tmp_path: Path, serialisation: s
     assert _prepare(tmp_path, sbom) == (sbom, {})
 
 
-def test_trivys_own_json_keeps_the_rpms_that_name_their_content_sets(tmp_path: Path) -> None:
-    sbom = FIXTURES / "ubi10.trivy.spdx.json"
-
-    assert _prepare(tmp_path, sbom) == (sbom, {})
-
-
-def test_trivys_tag_value_has_no_content_sets_and_loses_its_rpms(tmp_path: Path) -> None:
-    copy, left_out = _prepare(tmp_path, FIXTURES / "ubi10.trivy.spdx")
+@pytest.mark.parametrize("name", ["ubi10.trivy.spdx.json", "ubi10.trivy.spdx"])
+def test_trivys_own_spdx_of_rhel_10_loses_its_rpms(tmp_path: Path, name: str) -> None:
+    copy, left_out = _prepare(tmp_path, FIXTURES / name)
 
     assert left_out == {"rpm": 3}
     assert _rpms(copy.read_text()) == 0
-    assert "SPDXRef-Package-" not in copy.read_text()
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "ContentSet: rhel-10-for-x86_64-baseos-rpms",
+        "ContentSet: no-such-content-set",
+        "NVR: ",
+    ],
+)
+def test_build_info_does_not_keep_an_rpm(tmp_path: Path, comment: str) -> None:
+    """The counts are the CycloneDX ones, and nothing is left to fail on."""
+    doc = _stated_json("redhat", "10.0")
+    for package in doc["packages"]:
+        package["annotations"] = [{"comment": comment}]
+        package["attributionTexts"] = [comment]
+    cyclonedx = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "components": [
+            {"type": "operating-system", "name": "redhat", "version": "10.0"},
+            *(
+                {
+                    "type": "library",
+                    "name": "p",
+                    "purl": purl,
+                    "properties": [{"name": "aquasecurity:trivy:ContentSet", "value": "x"}],
+                }
+                for purl in _purls(doc)
+                if ":rpm/" in purl
+            ),
+        ],
+    }
+
+    spdx, spdx_left_out = _prepare(
+        tmp_path, _write(tmp_path, "upload.spdx.json", json.dumps(doc))
+    )
+    _, cdx_left_out = _prepare(
+        tmp_path, _write(tmp_path, "upload.cdx.json", json.dumps(cyclonedx))
+    )
+
+    assert spdx_left_out == cdx_left_out == {"rpm": 3}
+    assert _rpms(spdx.read_text()) == 0
+
+
+@pytest.mark.parametrize("category", ["PACKAGE-MANAGER", "PACKAGE_MANAGER"])
+def test_only_a_package_manager_purl_is_read(tmp_path: Path, category: str) -> None:
+    doc = _stated_json("redhat", "9.4")
+    for package in doc["packages"]:
+        for ref in package.get("externalRefs", []):
+            ref["referenceCategory"] = category
+        package.setdefault("externalRefs", []).insert(
+            0,
+            {
+                "referenceCategory": "OTHER",
+                "referenceType": "purl",
+                "referenceLocator": "pkg:rpm/fedora/other@1",
+            },
+        )
+    doc["packages"] = [p for p in doc["packages"] if p["SPDXID"] != OS_ID]
+    doc["packages"].append({"SPDXID": OS_ID, "name": "redhat", "versionInfo": "9.4"})
+    sbom = _write(tmp_path, "upload.spdx.json", json.dumps(doc))
+
+    assert _prepare(tmp_path, sbom) == (sbom, {})
+
+    doc["packages"][-1]["versionInfo"] = "10.0"
+    copy, left_out = _prepare(tmp_path, _write(tmp_path, "ten.spdx.json", json.dumps(doc)))
+    assert left_out == {"rpm": 3}
+    assert "pkg:rpm/redhat/" not in copy.read_text()
+
+
+@pytest.mark.parametrize("category", ["PACKAGE-MANAGER", "PACKAGE_MANAGER"])
+def test_tag_value_reads_both_spellings_of_the_category(
+    tmp_path: Path, category: str
+) -> None:
+    text = _stated_tv("redhat", "10.0").replace("PACKAGE-MANAGER purl", f"{category} purl")
+
+    _, left_out = _prepare(tmp_path, _write(tmp_path, "upload.spdx", text))
+
+    assert left_out == {"rpm": 3}
 
 
 @pytest.mark.parametrize("serialisation", ["json", "tag-value"])
-def test_attribution_text_counts_as_build_info_without_annotations(
+def test_an_operating_system_package_is_not_left_out_for_its_own_purl(
     tmp_path: Path, serialisation: str
 ) -> None:
-    content_set = "ContentSet: rhel-10-for-x86_64-baseos-rpms"
+    purl = "pkg:rpm/fedora/system@1"
     if serialisation == "json":
         doc = _stated_json("redhat", "10.0")
-        for package in doc["packages"]:
-            package["attributionTexts"] = [content_set]
+        doc["packages"][-1]["externalRefs"] = [
+            {
+                "referenceCategory": "PACKAGE-MANAGER",
+                "referenceType": "purl",
+                "referenceLocator": purl,
+            }
+        ]
         sbom = _write(tmp_path, "upload.spdx.json", json.dumps(doc))
     else:
         text = _stated_tv("redhat", "10.0").replace(
-            "ExternalRef: PACKAGE-MANAGER purl pkg:rpm/",
-            f"PackageAttributionText: <text>{content_set}</text>\n"
-            "ExternalRef: PACKAGE-MANAGER purl pkg:rpm/",
+            "PackageVersion: 10.0\n",
+            f"PackageVersion: 10.0\nExternalRef: PACKAGE-MANAGER purl {purl}\n",
+            1,
         )
         sbom = _write(tmp_path, "upload.spdx", text)
 
-    assert _prepare(tmp_path, sbom) == (sbom, {})
+    copy, left_out = _prepare(tmp_path, sbom)
+
+    assert left_out == {"rpm": 3}
+    assert OS_ID in copy.read_text() and purl in copy.read_text()
+
+
+def test_tag_value_keeps_a_file_section_that_follows_a_removed_package(
+    tmp_path: Path,
+) -> None:
+    files = "FileName: ./kept\nSPDXID: SPDXRef-File-kept\n\n"
+    text = _stated_tv("redhat", "10.0")
+    last = text.rindex("ExternalRef: PACKAGE-MANAGER purl pkg:rpm/")
+    end = text.index("\n", last) + 1
+    text = text[:end] + "\n" + files + text[end:]
+
+    copy, left_out = _prepare(tmp_path, _write(tmp_path, "upload.spdx", text))
+
+    assert left_out == {"rpm": 3}
+    assert files.strip() in copy.read_text()
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "PackageComment: see <text>\nFileName: not a tag\n</text>",
+        "PackageComment: see <text>one</text> then <text>\nPackageName: no\n</text>",
+        "PackageComment: see <text>one line</text> here",
+    ],
+)
+def test_tag_value_text_starting_inside_a_value_stays_whole(
+    tmp_path: Path, comment: str
+) -> None:
+    text = _stated_tv("redhat", "10.0").replace(
+        "ExternalRef: PACKAGE-MANAGER purl pkg:rpm/",
+        f"{comment}\nExternalRef: PACKAGE-MANAGER purl pkg:rpm/",
+    )
+
+    copy, left_out = _prepare(tmp_path, _write(tmp_path, "upload.spdx", text))
+
+    read = copy.read_text()
+    assert left_out == {"rpm": 3}
+    assert "<text>" not in read and "</text>" not in read
+    assert "not a tag" not in read and "PackageName: no\n" not in read
 
 
 def test_tag_value_text_blocks_comments_and_other_bytes_survive(tmp_path: Path) -> None:
