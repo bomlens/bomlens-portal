@@ -136,8 +136,8 @@ These commands **replace** the live database content, and `restore.sh` also repl
 
 From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)).
 
-- An uploaded SBOM is not rematched. Upload it again to match those components.
-- A source scan that has its SBOM preserved can gain findings at its next scheduled rematch. Its gate result can change and notifications can be sent.
+- An upload that failed because its subject has one of these types has no result to match again. Upload it again.
+- An uploaded SBOM that is the newest result of its branch or tag, and a source scan that has its SBOM preserved, can gain findings at their next scheduled rematch. The gate result can change and notifications can be sent. An older upload is [not rematched](#rematch-uploads).
 - With the BomLens engine, the default on Docker Compose and Helm, the portal uses the engine's own report for a scan, which still leaves these components out. This applies to new scans too: they are matched at their first scheduled rematch, with the same effect on the gate and notifications.
 
 ## Skipping versions
@@ -234,9 +234,9 @@ Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detect
 
 - **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
 - **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
-- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them, 200 scans a day by default.
+- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them, 200 scans a day by default. With more than about 600 scans to match it can stay: raise `VULN_REMATCH_BATCH_SIZE` (with Helm, through `env.extraEnv`) and recreate the worker containers.
 
-Only the newest upload of each branch or tag is matched, so an older one with a release label is not. Nothing has to be uploaded again. Migration 0143 adds two nullable columns to `scans`.
+Only the newest upload of each branch or tag is matched, so an older one with a release label is not. You do not have to upload these again. Migration 0143 adds two nullable columns to `scans`.
 
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 

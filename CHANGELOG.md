@@ -63,9 +63,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - SBOMs whose subject is typed `firmware` or `device` (or another type the
   vulnerability scanner does not read) no longer fail the scan, and components
   of those types are now matched. Only the scanner's copy is changed. An
-  uploaded SBOM is not rematched: upload it again. A source scan can gain
-  findings at its next rematch (with the BomLens engine, new scans too), which
-  can change its gate result and send notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+  upload that failed for this reason has to be uploaded again. Other current
+  results, uploads included, can gain findings at their next rematch (with the
+  BomLens engine, new scans too), which can change the gate result and send
+  notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
 - An upload over the component limit says so instead of calling the SBOM
   invalid. The `422` body carries `sbom_component_limit`.
 - The deadline refresh after a large upload no longer takes minutes. For a
@@ -75,7 +76,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   run, and so did scans whose re-match kept failing. Each scan now takes its
   turn. Uploaded SBOMs are matched again too, from the uploaded file, which is
   now removed with its scan. Archived projects are left out. `/admin/health`
-  has a **CVE re-matching** row and `/metrics` a
+  has a **CVE re-matching** row, which also reports scans whose SBOM file is
+  gone, and `/metrics` a
   `bomlens_portal_rematch_scans` gauge. Expect more findings and notifications
   after the upgrade: see the upgrade guide. Migration 0143 adds two nullable
   columns to `scans`.

@@ -31,6 +31,7 @@ from core.config import database_url
 from core.db import sync_session_scope
 from integrations.trivy import TrivyFailed, TrivyResult, trivy_db_downloaded_at
 from models import Project, Scan, TransitionApproval, Vulnerability, VulnerabilityFinding
+from schemas.admin_ops import HealthComponent
 from services import rematch_queue
 from services.source_preservation_service import preserve_scan_source, scan_source_tarball_path
 from tasks import vulnerability_rematch as rematch
@@ -43,6 +44,7 @@ pytestmark = pytest.mark.integration
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 UPLOAD = FIXTURES / "sbom_ingest" / "centos7-rpm-no-os.cdx.json"
 REPORT = FIXTURES / "trivy" / "centos7-rpm-sbom-report.json"
+LOCALES = Path(__file__).resolve().parents[3] / "frontend" / "src" / "locales"
 BATCH = 3
 OLD = datetime.now(UTC) - timedelta(days=30)
 
@@ -81,6 +83,15 @@ def _seed[T](build: Callable[[AsyncSession], Awaitable[T]]) -> T:
             await engine.dispose()
 
     return asyncio.run(_run())
+
+
+def _skipped(scan_id: uuid.UUID, reason: str | None) -> uuid.UUID:
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(Scan).where(Scan.id == scan_id).values(rematch_skip_reason=reason)
+        )
+        session.commit()
+    return scan_id
 
 
 def _project() -> Project:
@@ -585,6 +596,7 @@ def test_the_health_row_and_the_metric_report_the_scans_behind(tmp_path: Path) -
         "count": behind + counts["current"],
         "overdue": counts["overdue"],
         "failing": counts["failing"],
+        "no_sbom": counts["no_sbom"],
     }
     document = _seed(render_metrics)
     for state, count in counts.items():
@@ -970,7 +982,6 @@ def test_one_failing_scan_does_not_hold_the_health_row(
         "current": current,
         "overdue": overdue,
         "failing": failing,
-        "no_sbom": 7,
         "container": 9,
     }
 
@@ -996,3 +1007,136 @@ def test_a_worker_that_dies_on_a_scan_makes_it_failing_not_overdue(
     assert _tick(queued) == [scan_id]
     after = _states()
     assert (after["failing"] - before["failing"], after["overdue"] - before["overdue"]) == (1, 0)
+
+
+def test_an_upload_with_types_trivy_cannot_read_is_matched_again(
+    tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upgrade guide says such an upload need not be uploaded again."""
+    document = json.loads((FIXTURES / "sbom" / "bomlens-firmware-root.cdx.json").read_text())
+    assert document["metadata"]["component"]["type"] == "firmware"
+    document["components"][1]["type"] = "firmware"
+    project = _project()
+    scan_id = _scan(project, kind="sbom")
+    _upload_file(project, scan_id, tmp_path).write_text(json.dumps(document))
+
+    seen: list[str] = []
+
+    def _trivy(*, sbom_path: Path, output_dir: Path) -> TrivyResult:
+        given = json.loads(sbom_path.read_text())
+        seen.append(given["metadata"]["component"]["type"])
+        seen.append(given["components"][1]["type"])
+        return TrivyResult(report_path=output_dir / "r.json", report={"Results": []})
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy)
+    assert _tick(queued) == [scan_id]
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is False
+    assert seen == ["application", "library"]
+
+
+# ---------------------------------------------------------------------------
+# Stored SBOMs that are gone
+# ---------------------------------------------------------------------------
+
+
+def _health_of_only(scan_ids: list[uuid.UUID]) -> HealthComponent:
+    """The row of an installation with these scans alone. Not committed."""
+    from services.admin_health_service import _probe_vulnerability_rematch
+
+    async def build(session: AsyncSession) -> HealthComponent:
+        mine = sa.select(Scan.project_id).where(Scan.id.in_(scan_ids))
+        await session.execute(
+            sa.update(Project)
+            .where(Project.id.not_in(mine), Project.archived_at.is_(None))
+            .values(archived_at=sa.func.now()),
+            execution_options={"synchronize_session": False},
+        )
+        return await _probe_vulnerability_rematch(session)
+
+    return _seed(build)
+
+
+def test_scans_whose_files_are_all_gone_do_not_read_as_up_to_date(
+    tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, upload = _source_scan(tmp_path), _upload(_project(), tmp_path)
+    container = _scan(_project(), kind="container")
+    everything = [source, upload, container]
+    _elapse([source, upload], datetime.now(UTC) - _hours(7))
+    assert _health_of_only(everything).detail_code == "vulnerability_rematch.up_to_date"
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "not-mounted"))
+    assert _tick(queued) == []
+
+    row = _health_of_only(everything)
+    assert (row.status, row.value) == ("degraded", 2)
+    assert row.detail_code == "vulnerability_rematch.no_sbom"
+    assert row.detail_params == {"count": 0, "overdue": 0, "failing": 0, "no_sbom": 2}
+
+
+@pytest.mark.parametrize(
+    ("kind", "reason", "retention", "status", "code"),
+    [
+        ("source", "no_stored_sbom", "latest", "degraded", "no_sbom"),
+        ("source", "no_stored_sbom", "sbom-only", "degraded", "no_sbom"),
+        # Never kept, by the operator's choice.
+        ("source", "no_stored_sbom", "none", "ok", "up_to_date_and_no_sbom"),
+        ("sbom", "no_stored_sbom", "none", "degraded", "no_sbom"),
+        # The file is there and never held an SBOM.
+        ("source", "no_sbom_in_archive", "latest", "ok", "up_to_date_and_no_sbom"),
+        ("container", None, "latest", "ok", "up_to_date"),
+    ],
+)
+def test_only_an_sbom_that_should_be_stored_counts_as_lost(
+    kind: str,
+    reason: str | None,
+    retention: str,
+    status: str,
+    code: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SCAN_SOURCE_RETENTION", retention)
+    scan_id = _skipped(_scan(_project(), kind=kind), reason)
+    row = _health_of_only([scan_id])
+    assert (row.status, row.detail_code) == (status, f"vulnerability_rematch.{code}")
+
+
+def test_one_scan_without_its_file_is_only_counted(tmp_path: Path) -> None:
+    """A project keeps one archive for all of its branches."""
+    matched = _source_scan(tmp_path)
+    _elapse([matched], datetime.now(UTC))
+    row = _health_of_only([matched, _skipped(_scan(_project()), "no_stored_sbom")])
+    assert (row.status, row.value) == ("ok", 0)
+    assert row.detail == "1 scan up to date, 1 without a stored SBOM"
+
+
+@pytest.mark.parametrize("overdue", [0, 2])
+@pytest.mark.parametrize("failing", [0, 1])
+@pytest.mark.parametrize("no_sbom", [0, 3])
+@pytest.mark.parametrize("current", [0, 4])
+def test_every_state_of_the_health_row_is_translated(
+    overdue: int, failing: int, no_sbom: int, current: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.admin_health_service import _probe_vulnerability_rematch
+
+    counts = dict.fromkeys(rematch_queue.REMATCH_STATES, 0) | {
+        "current": current,
+        "overdue": overdue,
+        "failing": failing,
+        "no_sbom": no_sbom,
+    }
+
+    async def _counts(_session: AsyncSession) -> dict[str, int]:
+        return counts
+
+    monkeypatch.setattr(rematch_queue, "rematch_state_counts", _counts)
+    row = _seed(_probe_vulnerability_rematch)
+    group, _, state = (row.detail_code or "").partition(".")
+    shown = {"overdue": overdue, "failing": failing, "no_sbom": no_sbom}
+    for language in ("en", "ko"):
+        path = LOCALES / language / "admin.json"
+        text = json.loads(path.read_text())["admin"]["health"]["detail"][group][state]
+        for name, count in shown.items():
+            assert (f"{{{{{name}}}}}" in text) is (count > 0), (language, state, name)
+        assert ("VULN_REMATCH_BATCH_SIZE" in text) is (overdue > 0)
+    assert ("VULN_REMATCH_BATCH_SIZE" in (row.detail or "")) is (overdue > 0)

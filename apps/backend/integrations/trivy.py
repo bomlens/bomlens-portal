@@ -878,9 +878,11 @@ def trivy_db_downloaded_at() -> datetime | None:
     """When this installation got the vulnerability database it has now.
 
     ``DownloadedAt``, not ``UpdatedAt``: the latter is when upstream built the
-    database, which on a mirror can be weeks before it arrived here. A copy
-    without the field falls back to ``UpdatedAt``. None when there is no
-    database, its metadata cannot be read, or its download never finished.
+    database, which on a mirror can be weeks before it arrived here. A cache
+    directory copied to an offline installation brings its metadata along, so
+    there it can be when the connected side downloaded it, earlier than the
+    copy. Without the field, ``UpdatedAt``. None when there is no database, its
+    metadata cannot be read, or its download never finished.
     """
     metadata = _parse_trivy_metadata(trivy_cache_dir() / "db" / "metadata.json")
     if metadata is None or _has_zero_value_downloaded_at(metadata):

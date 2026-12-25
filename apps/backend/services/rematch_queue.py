@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, aliased
 
 from core.config import (
     gate_verdicts_enabled,
+    scan_source_retention,
     trivy_db_bootstrap_on_start,
     vuln_rematch_interval_hours,
 )
@@ -333,6 +334,43 @@ def needs_attention(counts: dict[str, int]) -> bool:
     return overdue > 0 or (failing > 1 and failing >= counts[STATE_CURRENT])
 
 
+async def stored_sboms_lost(session: AsyncSession, counts: dict[str, int]) -> bool:
+    """Whether nothing can be matched any more because the files are gone.
+
+    No scan is behind then, so :func:`needs_attention` stays quiet. One scan
+    without its file is ordinary: a project keeps one archive for all of its
+    branches. All of them at once is a volume that is not mounted or a restore
+    without it. A source scan does not count where preservation is turned off,
+    nor does an archive that never held an SBOM.
+    """
+    if not counts[STATE_NO_SBOM] or any(
+        counts[state] for state in (STATE_CURRENT, STATE_OVERDUE, STATE_FAILING)
+    ):
+        return False
+    kinds = MATCHABLE_KINDS if scan_source_retention() != "none" else ("sbom",)
+    lost = (
+        select(Scan.id)
+        .join(Project, Project.id == Scan.project_id)
+        .where(
+            *_counted(),
+            Scan.kind.in_(kinds),
+            Scan.rematch_skip_reason == REASON_NO_STORED_SBOM,
+        )
+        .limit(1)
+    )
+    return (await session.scalar(lost)) is not None
+
+
+def _counted() -> tuple[ColumnElement[bool], ...]:
+    """One current result per branch, of the projects in use."""
+    return (
+        Scan.status == "succeeded",
+        Project.archived_at.is_(None),
+        _live(),
+        _newest_of_its_branch(),
+    )
+
+
 async def rematch_state_counts(session: AsyncSession) -> dict[str, int]:
     """Current results by where they stand with the rematch.
 
@@ -356,12 +394,7 @@ async def rematch_state_counts(session: AsyncSession) -> dict[str, int]:
         select(state, func.count())
         .select_from(Scan)
         .join(Project, Project.id == Scan.project_id)
-        .where(
-            Scan.status == "succeeded",
-            Project.archived_at.is_(None),
-            _live(),
-            _newest_of_its_branch(),
-        )
+        .where(*_counted())
         .group_by(state)
     )
     for name, count in rows.all():
@@ -386,4 +419,5 @@ __all__ = [
     "release",
     "rematch_state_counts",
     "stored_sbom_path",
+    "stored_sboms_lost",
 ]
