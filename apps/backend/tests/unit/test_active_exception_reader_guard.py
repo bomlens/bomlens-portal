@@ -200,8 +200,9 @@ FULLY_WALKED_MODULE = "services/gate_checks.py"
 WALKED_PACKAGES = ("services", "api", "core", "integrations", "tasks")
 
 #: Who on the gate path may call which reader, by function. The legacy gate
-#: (``evaluate_gate``, the PR comment, the gate route) calls none: ``gate``
-#: does not reflect exceptions during the stage 4 patch releases (D4-10).
+#: (``evaluate_gate``, the PR comment, the gate route) calls none itself:
+#: behind GATE_FIELD_REFLECTS_EXCEPTIONS all of them get the exceptions from
+#: ``reflect_exceptions`` and ``released_finding_ids`` below.
 GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
     "services/gate_checks.py": {
         "_sca_counts": frozenset({"gate_exception_in_force"}),
@@ -220,9 +221,11 @@ GATE_READER_CALLERS: dict[str, dict[str, frozenset[str]]] = {
         # What the scope exclusion left out: an excepted finding would not
         # have counted, by the same rule as the counts.
         "_sca_left_out": frozenset({"gate_exception_in_force"}),
-        # Unit 4-24: the gate field's critical count, behind
-        # GATE_FIELD_REFLECTS_EXCEPTIONS, releases as the SCA check does.
-        "reflect_exceptions": frozenset({"gate_exception_in_force"}),
+        # Behind GATE_FIELD_REFLECTS_EXCEPTIONS: the one rule for the gate
+        # field's critical count (``reflect_exceptions``, unit 4-24) and the
+        # findings the comment and SARIF leave out (``released_finding_ids``,
+        # unit Q1-13a).
+        "_excepted_and_held": frozenset({"gate_exception_in_force"}),
     },
 }
 

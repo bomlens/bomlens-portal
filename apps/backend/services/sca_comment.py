@@ -199,6 +199,10 @@ class CommentSummary:
     recommended_upgrades: tuple[RecommendedUpgrade, ...] = ()
     #: Set only while gate verdicts are on and the commit has one.
     commit_status: CommitStatusNote | None = None
+    #: Findings the gate does not count because of an approved exception, left
+    #: out of ``severity_distribution``. Only the number is shown: who approved an
+    #: exception and why is not for everyone who can read the pull request.
+    released_count: int = 0
     #: ``HOST_TEXT_LANGUAGE``: ``en`` or ``ko``. The gate reason and the
     #: finding values stay as they are.
     language: str = "en"
@@ -348,6 +352,8 @@ def build_pr_comment_markdown(
     lines.append(f"### {t['vulnerabilities']}")
     for level, glyph in (("critical", "[!]"), ("high", "[H]"), ("medium", "[M]"), ("low", "[L]")):
         lines.append(_format_severity_line(t[level], glyph, int(sev.get(level, 0))))
+    if summary.released_count:
+        lines.append(f"- {t['released_left_out'].format(count=summary.released_count)}")
     lines.append("")
 
     lines.append(f"### {t['licenses']}")

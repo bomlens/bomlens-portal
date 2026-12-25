@@ -40,7 +40,8 @@ import typing
 import uuid
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import aclosing, nullcontext
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -100,9 +101,10 @@ from services.gate_checks import (
     normalize_commit_sha,
     overall_verdict,
     reflect_exceptions,
+    released_finding_ids,
     top_violations,
 )
-from services.gate_sarif import build_sarif
+from services.gate_sarif import SarifVerdict, build_sarif
 from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
     _CLOSED_FINDING_STATUSES,
@@ -246,6 +248,42 @@ async def _load_project_for_gate(
     if actor.api_key_project_id is not None and actor.api_key_project_id != project.id:
         raise ProjectNotFound(f"project {project_id} not found")
     return project
+
+
+@dataclass(frozen=True)
+class _StatedVerdict:
+    """The verdict every surface of the build gate states."""
+
+    result: GateResult
+    #: Findings it does not count because of an exception, which the PR
+    #: comment and the SARIF document leave out. None while
+    #: ``GATE_FIELD_REFLECTS_EXCEPTIONS`` is off, or when not asked for.
+    left_out: frozenset[uuid.UUID] | None = None
+
+
+async def _gate_verdict_of(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    scan_id: uuid.UUID | None = None,
+    ref: str | None = None,
+    listed: bool = False,
+) -> _StatedVerdict:
+    """The one verdict ``gate-result``, its SARIF document and the PR comment
+    state. With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on it leaves out what an
+    approved exception released (and with ``listed`` names those findings);
+    off, it is ``evaluate_gate``'s. On, call it inside one snapshot; the date
+    exceptions are judged on is read once too, so midnight between the two
+    reads cannot release a finding in the one and not in the other."""
+    result = await evaluate_gate(session, project_id, scan_id=scan_id, ref=ref)
+    if not gate_field_reflects_exceptions_enabled():
+        return _StatedVerdict(result)
+    today = datetime.now(tz=UTC).date()
+    reflected = await reflect_exceptions(session, project_id, result, today=today)
+    if not listed:
+        return _StatedVerdict(reflected)
+    left_out = await released_finding_ids(session, project_id, result, reflected, today=today)
+    return _StatedVerdict(reflected, left_out)
 
 
 def _build_response_body(result: GateResult) -> GateResultResponse:
@@ -427,9 +465,9 @@ async def _gate_result_with_checks(
                 instance=request.url.path,
                 type_=GATE_SCAN_NOT_SELECTABLE_TYPE,
             )
-        gate_result = await evaluate_gate(session, project_id, scan_id=resolved_scan_id, ref=ref)
-        if gate_field_reflects_exceptions_enabled():
-            gate_result = await reflect_exceptions(session, project_id, gate_result)
+        gate_result = (
+            await _gate_verdict_of(session, project_id, scan_id=resolved_scan_id, ref=ref)
+        ).result
         # The pinned scan was found in this snapshot by the same predicates,
         # so evaluating it cannot raise ChecksScanNotFound.
         evaluation = await evaluate_checks_in_snapshot(
@@ -581,11 +619,11 @@ async def get_gate_result_endpoint(
         # Pass the ref as well: `resolved_scan_id` is None both when nothing was
         # pinned and when the named branch has no succeeded scan, and only the ref
         # tells evaluate_gate which of the two it is.
-        gate_result = await evaluate_gate(
-            session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
-        )
-        if reflects:
-            gate_result = await reflect_exceptions(session, project_id, gate_result)
+        gate_result = (
+            await _gate_verdict_of(
+                session, project_id, scan_id=resolved_scan_id, ref=normalize_ref(ref)
+            )
+        ).result
     body = _build_response_body(gate_result)
     return Response(
         content=body.model_dump_json(exclude=set(_CHECKS_FIELDS)),
@@ -642,6 +680,7 @@ async def _open_findings_for_sarif(
     session: AsyncSession,
     *,
     scan_id: uuid.UUID,
+    left_out: frozenset[uuid.UUID] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Open findings on a scan, flattened for the SARIF mapper.
 
@@ -649,12 +688,14 @@ async def _open_findings_for_sarif(
     counts with, so the two surfaces cannot disagree about what "open" means.
     Suppressed findings are excluded here even though the gate counts them:
     see the module docstring of ``services.gate_sarif`` for why the two answers
-    differ on purpose.
+    differ on purpose. ``left_out`` are the findings the gate does not count
+    because of an exception.
     """
     verdict = _scan_verdict()
     rows = (
         await session.execute(
             select(
+                VulnerabilityFinding.id.label("finding_id"),
                 VulnerabilityModel.external_id.label("cve_id"),
                 cast(VulnerabilityModel.severity, String).label("severity"),
                 VulnerabilityModel.summary.label("title"),
@@ -679,7 +720,7 @@ async def _open_findings_for_sarif(
             .order_by(VulnerabilityModel.external_id, Component.name)
         )
     ).all()
-    return [dict(row._mapping) for row in rows]
+    return [dict(row._mapping) for row in rows if row.finding_id not in left_out]
 
 
 @router.get(
@@ -715,11 +756,22 @@ async def get_gate_result_sarif_endpoint(
     than a 404. That is what a CI job must be able to upload: an empty run is
     how code scanning learns that previously-reported alerts are gone, and a
     404 here would either fail the job or leave stale alerts standing forever.
+
+    With ``GATE_FIELD_REFLECTS_EXCEPTIONS`` on, findings the gate does not
+    count because of an approved exception are left out, and the run's
+    ``properties`` carry the gate's verdict and how many critical findings it
+    does not count for that reason. That can be more than the document lost:
+    a suppressed finding was never in it, but the gate counts it.
     """
     try:
         await _load_project_for_gate(session, project_id, actor)
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
+
+    if gate_field_reflects_exceptions_enabled():
+        return await _sarif_of_the_verdict(
+            request, session, project_id, scan_id=scan_id, ref=normalize_ref(ref)
+        )
 
     try:
         resolved_scan_id = await resolve_snapshot_scan_id(
@@ -744,11 +796,54 @@ async def get_gate_result_sarif_endpoint(
     findings: list[dict[str, Any]] = []
     if resolved_scan_id is not None:
         findings = await _open_findings_for_sarif(session, scan_id=resolved_scan_id)
+    return _sarif_response(findings, project_name)
 
+
+async def _sarif_of_the_verdict(
+    request: Request,
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    scan_id: uuid.UUID | None,
+    ref: str | None,
+) -> Response:
+    """The SARIF document of the scan and verdict ``gate-result`` answers for
+    the same anchors. All of it reads one snapshot, as the gate does: a scan
+    finishing between two reads could renew an exception for an older one."""
+    # Ends the access checks' transaction, which wrote nothing.
+    await session.commit()
+    async with checks_snapshot(session):
+        try:
+            resolved_scan_id = await resolve_snapshot_scan_id(session, project_id, scan_id, ref=ref)
+        except SnapshotScanNotFound:
+            return _scan_snapshot_not_found(request)
+        verdict = await _gate_verdict_of(
+            session, project_id, scan_id=resolved_scan_id, ref=ref, listed=True
+        )
+        left_out = verdict.left_out or frozenset()
+        slug = (
+            await session.execute(select(Project.slug).where(Project.id == project_id))
+        ).scalar_one_or_none()
+        findings: list[dict[str, Any]] = []
+        if verdict.result.scan_id is not None:
+            findings = await _open_findings_for_sarif(
+                session, scan_id=verdict.result.scan_id, left_out=left_out
+            )
+    return _sarif_response(
+        findings,
+        slug if slug is not None else str(project_id),
+        verdict=SarifVerdict(gate=verdict.result.gate, released_count=len(left_out)),
+    )
+
+
+def _sarif_response(
+    findings: list[dict[str, Any]], project_name: str, *, verdict: SarifVerdict | None = None
+) -> Response:
     document = build_sarif(
         findings=findings,
         project_name=project_name,
         tool_version=slsa_builder_version(),
+        verdict=verdict,
     )
     return Response(
         content=json.dumps(document),
@@ -842,6 +937,7 @@ async def _build_recommended_upgrades(
     session: AsyncSession,
     *,
     scan_id: uuid.UUID,
+    left_out: frozenset[uuid.UUID] = frozenset(),
 ) -> tuple[RecommendedUpgrade, ...]:
     """Compute the scan's highest-priority "upgrade to X" rows (v2.2 2.2-a3).
 
@@ -851,11 +947,15 @@ async def _build_recommended_upgrades(
     the upgrade engine per component, keep only the components with an
     actionable recommendation, sort by :func:`priority_rank` (direct → severity
     → EPSS), and cap the list. Pure stored-data read — never touches DT.
+
+    ``left_out`` are findings an exception released: the comment does not ask
+    for an upgrade its verdict no longer wants.
     """
     verdict = _scan_verdict()
     rows = (
         await session.execute(
             select(
+                VulnerabilityFinding.id.label("finding_id"),
                 VulnerabilityFinding.component_version_id.label("cv_id"),
                 Component.name.label("component_name"),
                 ComponentVersion.version.label("current_version"),
@@ -892,6 +992,8 @@ async def _build_recommended_upgrades(
     # signal list and OR the direct flag.
     grouped: dict[uuid.UUID, dict[str, Any]] = {}
     for row in rows:
+        if row.finding_id in left_out:
+            continue
         bucket = grouped.setdefault(
             row.cv_id,
             {
@@ -948,6 +1050,7 @@ async def _build_summary_for_scan(
     *,
     project_id: uuid.UUID,
     scan_id: uuid.UUID | None,
+    left_out: frozenset[uuid.UUID] = frozenset(),
 ) -> CommentSummary:
     """Compose the per-scan numbers the Markdown body shows.
 
@@ -960,6 +1063,10 @@ async def _build_summary_for_scan(
     When ``scan_id`` is ``None`` (project never had a successful scan), we
     return zero buckets and a zero component count — the comment then
     surfaces a clean "no signal" report rather than crashing.
+
+    ``left_out`` are the critical findings the same verdict does not count
+    because of an exception: they leave the critical count and are reported
+    as one number.
     """
     sev: dict[str, int] = dict.fromkeys(_SEVERITY_KEYS, 0)
     lic: dict[str, int] = dict.fromkeys(_LICENSE_KEYS, 0)
@@ -999,6 +1106,8 @@ async def _build_summary_for_scan(
                 key = "info"
             if key in sev:
                 sev[key] = int(row.n)
+        # ``left_out`` holds open critical rows of this scan only.
+        sev["critical"] -= len(left_out)
 
         # License buckets — DISTINCT component_versions per category so the
         # numbers match the Overview tab's bucketing convention.
@@ -1019,7 +1128,9 @@ async def _build_summary_for_scan(
 
     recommended_upgrades: tuple[RecommendedUpgrade, ...] = ()
     if scan_id is not None:
-        recommended_upgrades = await _build_recommended_upgrades(session, scan_id=scan_id)
+        recommended_upgrades = await _build_recommended_upgrades(
+            session, scan_id=scan_id, left_out=left_out
+        )
 
     return CommentSummary(
         components_count=components_count,
@@ -1027,6 +1138,7 @@ async def _build_summary_for_scan(
         license_distribution=lic,
         project_url=_project_view_url(project_id),
         recommended_upgrades=recommended_upgrades,
+        released_count=len(left_out),
     )
 
 
@@ -1085,14 +1197,18 @@ async def post_pr_comment_endpoint(
     # which can only be chosen before its first statement.
     await session.commit()
     await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-    if scan_row.status == "succeeded":
-        gate_result = await evaluate_gate(session, scan_row.project_id, scan_id=scan_row.id)
-    else:
-        gate_result = await evaluate_gate(session, scan_row.project_id)
+    verdict = await _gate_verdict_of(
+        session,
+        scan_row.project_id,
+        scan_id=scan_row.id if scan_row.status == "succeeded" else None,
+        listed=True,
+    )
+    gate_result = verdict.result
     summary = await _build_summary_for_scan(
         session,
         project_id=scan_row.project_id,
         scan_id=gate_result.scan_id,
+        left_out=verdict.left_out or frozenset(),
     )
     summary = replace(summary, language=host_text_language())
     if gate_verdicts_enabled() and scan_row.status == "succeeded" and scan_row.scanned_sha:

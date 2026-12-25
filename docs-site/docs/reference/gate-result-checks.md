@@ -223,16 +223,28 @@ releases is left out. The other fields follow:
 - `reason` drops the critical clause or gives the new count, and ends with
   `N critical CVE(s) released by an exception`, so a pass that an exception
   made says so.
+- A critical finding that has an exception but that the EPSS or KEV rule still
+  blocks on is not released. It stays in `critical_cve_count`, and `reason`
+  ends with `1 critical CVE has an exception but EPSS or KEV still blocks it`
+  (`N critical CVEs have an exception but EPSS or KEV still blocks them`).
 
 The exception rule is the SCA check's: a revoked exception, or one past its
 last day, releases nothing, and a `path_pattern` exception releases findings
 only on the project's current scan. Compare `critical_cve_count` with the SCA
 check's `counts.critical` when `GATE_CHECKS_ENABLED` is on: with the default
-policy they are the same.
+policy they are the same, except that the check leaves out an excepted finding
+the EPSS or KEV rule still blocks on and names the rule in `reason_codes`.
 
 The CI templates and the scan action read `gate`, so in exit code mode the
 job passes where only released findings blocked it. In status mode nothing
 changes: the commit status already follows `overall`.
+
+The [PR comment](../ci-integration/gate-mode.md#exceptions) and the
+[SARIF document](../ci-integration/github-actions.md#sarif-exceptions)
+(`GET /v1/projects/{id}/gate-result/sarif`) state the same verdict as `gate`.
+Both leave out the critical findings `gate` does not count because of an
+exception, and both give that number. A finding the EPSS or KEV rule still
+blocks on stays in both. With the setting off, they are what they were.
 
 ## Pinning a scan {#pinning}
 

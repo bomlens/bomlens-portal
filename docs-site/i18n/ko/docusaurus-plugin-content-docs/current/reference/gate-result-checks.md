@@ -212,14 +212,25 @@ passes pass && ! passes pending && ! passes fail && ! passes null
 - `reason`은 critical 조건을 빼거나 새 건수로 바꾸고, 끝에
   `N critical CVE(s) released by an exception`을 붙입니다. 예외 때문에 통과한 경우에도
   그 사실이 남습니다.
+- 예외가 있어도 EPSS나 KEV 규칙이 여전히 막는 critical 결과는 풀리지 않습니다.
+  `critical_cve_count`에 그대로 남고, `reason` 끝에
+  `1 critical CVE has an exception but EPSS or KEV still blocks it`(여럿이면
+  `N critical CVEs have an exception but EPSS or KEV still blocks them`)이 붙습니다.
 
 예외 규칙은 SCA 항목과 같습니다. 철회되었거나 마지막 날이 지난 예외는 아무것도 풀지
 않고, `path_pattern` 예외는 프로젝트의 현재 스캔에서만 결과를 풉니다.
 `GATE_CHECKS_ENABLED`도 켜져 있으면 `critical_cve_count`를 SCA 항목의 `counts.critical`과
-비교해 보십시오. 기본 정책에서는 두 값이 같습니다.
+비교해 보십시오. 기본 정책에서는 두 값이 같습니다. 다만 예외가 있는데 EPSS나 KEV 규칙이
+여전히 막는 결과는 SCA 항목의 건수에서 빠지고, 그 규칙이 `reason_codes`에 적힙니다.
 
 CI 템플릿과 스캔 Action은 `gate`를 읽으므로, 종료 코드 모드에서는 풀린 결과만 막던 잡이
 통과합니다. 커밋 상태 모드는 바뀌지 않습니다. 커밋 상태는 이미 `overall`을 따릅니다.
+
+[PR 코멘트](../ci-integration/gate-mode.md#exceptions)와
+[SARIF 문서](../ci-integration/github-actions.md#sarif-exceptions)(`GET /v1/projects/{id}/gate-result/sarif`)도
+`gate`와 같은 판정을 알립니다. 예외 때문에 `gate`가 세지 않은 critical 결과를 둘 다 빼고,
+그 건수를 적습니다. EPSS나 KEV 규칙이 여전히 막는 결과는 둘 다에 남습니다.
+설정이 꺼져 있으면 둘 다 이전과 같습니다.
 
 ## 스캔 지정 {#pinning}
 
