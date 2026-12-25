@@ -15,8 +15,7 @@ Both are answered by naming a type Trivy reads. Only Trivy's copy is edited
 the inventory, the conformance verdict and the signature, is never touched.
 SPDX documents need nothing, every ``primaryPackagePurpose`` is read.
 
-Trivy also does not match components nested inside another component. That is
-not a matter of their type and is not changed here.
+Nesting is a separate matter, handled by :mod:`services.trivy_component_tree`.
 """
 
 from __future__ import annotations

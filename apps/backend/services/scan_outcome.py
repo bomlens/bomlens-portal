@@ -42,6 +42,7 @@ half of them to take an action that does not apply.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Final
 
@@ -207,7 +208,11 @@ DEGRADABLE_STAGES: Final = (
     "scanoss",
     "preserve",
     "reachability",
+    "matching",
 )
+
+#: The stage recorded when vulnerability matching left distro packages out.
+MATCHING_STAGE: Final = "matching"
 
 #: Why a stage degraded. ``failed`` is the catch-all. ``timeout``,
 #: ``not_installed`` and ``too_large`` are the reasons scancode already reported
@@ -232,7 +237,14 @@ STAGE_REASONS: Final = (
     "unavailable",
     "budget_exhausted",
     "no_components",
+    "unmatched_distribution",
 )
+
+#: Reasons BomLens Portal records itself, outside the BomLens engine contract.
+PORTAL_STAGE_REASONS: Final = ("unmatched_distribution",)
+
+#: The distro package kinds a ``matching`` record counts.
+LEFT_OUT_KINDS: Final = ("rpm", "deb", "apk")
 
 
 def _iso(moment: datetime) -> str:
@@ -345,6 +357,25 @@ def add_stage_outcome(
     return merged
 
 
+def set_matching_gap(
+    metadata: dict[str, Any] | None, left_out: Mapping[str, int]
+) -> dict[str, Any]:
+    """Record, or clear, the distro packages this matching run left out.
+
+    Cleared when nothing was, so a rematch never leaves an earlier run's word.
+    """
+    counts = {k: int(left_out[k]) for k in LEFT_OUT_KINDS if left_out.get(k, 0) > 0}
+    merged = dict(metadata or {})
+    raw = merged.get(STAGE_OUTCOMES_KEY)
+    outcomes = dict(raw) if isinstance(raw, dict) else {}
+    outcomes.pop(MATCHING_STAGE, None)
+    if counts:
+        outcomes[MATCHING_STAGE] = {"reason": "unmatched_distribution", "left_out": counts}
+    if outcomes or raw is not None:
+        merged[STAGE_OUTCOMES_KEY] = outcomes
+    return merged
+
+
 def degraded_stages(metadata: dict[str, Any] | None) -> list[dict[str, str]]:
     """The recorded degradations in a stable order, unrecognised entries dropped."""
     raw = (metadata or {}).get(STAGE_OUTCOMES_KEY)
@@ -359,7 +390,7 @@ def degraded_stages(metadata: dict[str, Any] | None) -> list[dict[str, str]]:
     return found
 
 
-def degraded_stage_details(metadata: dict[str, Any] | None) -> list[dict[str, str | None]]:
+def degraded_stage_details(metadata: dict[str, Any] | None) -> list[dict[str, Any]]:
     """:func:`degraded_stages` with each stage's ``engine_detail`` beside it, for the screen.
 
     The detail is the engine's sentence on why the stage degraded (for
@@ -374,10 +405,21 @@ def degraded_stage_details(metadata: dict[str, Any] | None) -> list[dict[str, st
     from integrations.bomlens.contract import storable_text
 
     raw = (metadata or {}).get(STAGE_OUTCOMES_KEY)
-    found: list[dict[str, str | None]] = []
+    found: list[dict[str, Any]] = []
     for entry in degraded_stages(metadata):
         stored = raw.get(entry["stage"]) if isinstance(raw, dict) else None
         detail = stored.get("engine_detail") if isinstance(stored, dict) else None
         text = storable_text(detail)[:_ENGINE_DETAIL_MAX] if isinstance(detail, str) else ""
-        found.append({**entry, "engine_detail": text or None})
+        counts = stored.get("left_out") if isinstance(stored, dict) else None
+        left_out = (
+            {
+                k: counts[k]
+                for k in LEFT_OUT_KINDS
+                if isinstance(counts.get(k), int) and counts[k] > 0
+            }
+            if isinstance(counts, dict)
+            else {}
+        )
+        counted = {"left_out": left_out} if left_out else {}
+        found.append({**entry, "engine_detail": text or None, **counted})
     return found

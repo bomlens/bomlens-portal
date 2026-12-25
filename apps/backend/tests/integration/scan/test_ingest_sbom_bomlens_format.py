@@ -30,6 +30,7 @@ from models import (
     Vulnerability,
     VulnerabilityFinding,
 )
+from services import sbom_completeness, scan_outcome
 from services.sbom_component_walk import MAX_NESTING_DEPTH, iter_components
 from tests._db_required import migrate_to_head
 from tests.integration.scan.test_ingest_sbom_pipeline import _seed_queued_sbom_scan
@@ -377,3 +378,40 @@ def test_real_trivy_finds_the_standard_library_of_a_next_release_upload(
     findings = _findings(sync_session, scan_id)
     # A newer database may know more CVEs than the recording, never none.
     assert sum(purl == STDLIB for _, purl in findings) >= 95
+
+
+def test_an_upload_with_two_distributions_says_what_it_did_not_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session
+) -> None:
+    """Real merge output: Debian and Alpine images in one document."""
+    merged = NEXT.parent / "sbom_ingest" / "nested-hierarchical-merge.cdx.json"
+
+    def _empty(sbom_path: Path, output_dir: Path, **_kwargs: object) -> TrivyResult:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text("{}", encoding="utf-8")
+        return TrivyResult(report_path=report_path, report={"Results": []})
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _empty)
+
+    scan_id, _ = _ingest(tmp_path, merged)
+
+    sync_session.expire_all()
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None and scan.status == "succeeded"
+    assert scan_outcome.degraded_stage_details(scan.scan_metadata) == [
+        {
+            "stage": "matching",
+            "reason": "unmatched_distribution",
+            "engine_detail": None,
+            "left_out": {"apk": 2},
+        }
+    ]
+    counts = {"component_count": 2, "edge_count": 1}
+    exported = sbom_completeness.assess(
+        scan_kind=scan.kind, metadata=scan.scan_metadata, **counts
+    )
+    # The document says what it said before the gap was recorded.
+    assert (exported.assemblies, exported.basis) == ("unknown", "ingested_document")
+    gate = sbom_completeness.with_matching_gap(exported, scan.scan_metadata)
+    assert (gate.assemblies, gate.basis) == ("incomplete", "stage_degraded:matching")

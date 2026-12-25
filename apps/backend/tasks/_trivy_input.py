@@ -9,12 +9,14 @@ three need the same preparation, and needing it in only some of them would be
 worse than needing it in none: a project whose findings appeared on the first
 scan and vanished on the weekly rematch has been told something false twice.
 
-Preparation means two things:
+Preparation means three things:
 
 * :mod:`services.os_context` adds the ``operating-system`` component that
   distro packages need in order to match at all.
 * :mod:`services.trivy_component_types` renames the CycloneDX component types
   Trivy cannot read, so a firmware or device SBOM is matched at all.
+* :mod:`services.trivy_component_tree` lists nested components at the top
+  level and removes what would hide or fail a match there.
 
 The seam is here rather than inside ``integrations.trivy`` because the
 adapter's job is to run a binary on a file, not to decide what that file
@@ -30,21 +32,25 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import structlog
 
+from core.db import sync_session_scope
 from integrations._line_streamer import LineCallback
-from services import os_context, trivy_component_types
+from models import Scan
+from services import os_context, scan_outcome, trivy_component_tree, trivy_component_types
 from services.os_context import OsContext
 from services.sbom_conformance import FORMAT_CYCLONEDX, detect_format
 
 log = structlog.get_logger("tasks.trivy_input")
 
 #: Past this size the OS component is not inferred: a missed opportunity at
-#: worst. Component types are still renamed, because without that Trivy fails
-#: the whole scan or silently leaves components out.
+#: worst. Component types and nesting are still edited, because without that
+#: Trivy fails the whole scan or silently leaves components out.
 _MAX_ENRICH_BYTES = 64 * 1024 * 1024
 
 #: Subdirectory of the caller's workspace holding the enriched copy. Named so
@@ -58,12 +64,17 @@ def prepare_trivy_sbom(
     workspace: Path,
     scan_uuid: uuid.UUID | None = None,
     line_callback: LineCallback | None = None,
+    on_left_out: Callable[[dict[str, int]], None] | None = None,
 ) -> Path:
     """Return the path Trivy should scan: the original, or a prepared copy.
 
     ``workspace`` must be a directory the caller owns and removes; the copy is
     written under ``{workspace}/os-context/`` with the original file name, so
     Trivy's content-based format detection sees exactly what it would have.
+
+    ``on_left_out`` is told, by kind, how many distro packages the returned
+    document leaves out of matching, an empty mapping when none. It is not
+    called when preparation failed.
 
     Never raises. Every failure mode (unreadable file, unparseable document,
     undecidable distro, a write that fails) falls back to the original path,
@@ -83,8 +94,10 @@ def prepare_trivy_sbom(
         return sbom_path
 
     if prepared is None:
+        if on_left_out is not None:
+            on_left_out({})
         return sbom_path
-    document, context, retyped = prepared
+    document, context, retyped, moved, left_out = prepared
 
     try:
         target_dir = workspace / _ENRICHED_DIRNAME
@@ -115,10 +128,38 @@ def prepare_trivy_sbom(
             "read, in its copy only",
             line_callback,
         )
+    if moved:
+        log.info(
+            "trivy_input_components_flattened",
+            scan_id=str(scan_uuid) if scan_uuid else None,
+            count=moved,
+        )
+        _say(
+            f"[trivy-input] listed {moved} nested component(s) at the top level, "
+            "in its copy only",
+            line_callback,
+        )
+    if left_out:
+        log.warning(
+            "trivy_input_packages_left_out",
+            scan_id=str(scan_uuid) if scan_uuid else None,
+            **left_out,
+        )
+        counts = ", ".join(f"{kind} {count}" for kind, count in sorted(left_out.items()))
+        _say(
+            f"[trivy-input] not matched: distribution packages ({counts}) with no "
+            "operating system they can be matched under. One is matched per "
+            "SBOM; upload one SBOM per image to match them all",
+            line_callback,
+        )
+    if on_left_out is not None:
+        on_left_out(dict(left_out))
     return target
 
 
-def _prepare(sbom_path: Path) -> tuple[dict[str, Any], OsContext | None, int] | None:
+def _prepare(
+    sbom_path: Path,
+) -> tuple[dict[str, Any], OsContext | None, int, int, Counter[str]] | None:
     """The changed document and what changed, or None to scan the original."""
     oversized = sbom_path.stat().st_size > _MAX_ENRICH_BYTES
     if oversized:
@@ -126,15 +167,23 @@ def _prepare(sbom_path: Path) -> tuple[dict[str, Any], OsContext | None, int] | 
     fmt, document = detect_format(sbom_path.read_bytes())
     if document is None:
         return None
+    cyclonedx = fmt == FORMAT_CYCLONEDX
+    retyped = moved = renamed = 0
+    left_out: Counter[str] = Counter()
+    if cyclonedx:
+        # Types first: the engine's scan target is recognised by its position,
+        # which flattening changes.
+        retyped = trivy_component_types.replace_unreadable_types(document)
+        moved, left_out = trivy_component_tree.flatten_components(
+            document, can_add_os=not oversized
+        )
+        renamed = trivy_component_tree.rename_duplicate_refs(document)
     context = None if oversized else os_context.add_os_context(fmt, document)
-    retyped = (
-        trivy_component_types.replace_unreadable_types(document)
-        if fmt == FORMAT_CYCLONEDX
-        else 0
-    )
-    if context is None and not retyped:
+    if cyclonedx:
+        left_out += trivy_component_tree.drop_unmatchable_os_packages(document)
+    if context is None and not (retyped or moved or renamed or left_out):
         return None
-    return document, context, retyped
+    return document, context, retyped, moved, left_out
 
 
 def _announce(
@@ -174,4 +223,18 @@ def _say(message: str, line_callback: LineCallback | None) -> None:
             log.warning("trivy_input_announce_failed", exc_info=True)
 
 
-__all__ = ["prepare_trivy_sbom"]
+def record_left_out(scan: Any, left_out: dict[str, int]) -> None:
+    """Keep on the scan what matching left out (``services.scan_outcome``)."""
+    scan.scan_metadata = scan_outcome.set_matching_gap(scan.scan_metadata, left_out)
+
+
+def save_left_out(scan_uuid: uuid.UUID, left_out: dict[str, int]) -> None:
+    """:func:`record_left_out` in its own committed session, for a running scan."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        if scan is not None:
+            record_left_out(scan, left_out)
+            session.commit()
+
+
+__all__ = ["prepare_trivy_sbom", "record_left_out", "save_left_out"]

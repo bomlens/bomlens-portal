@@ -317,6 +317,18 @@ export function OverviewTab({
               <li key={entry.stage} data-stage={entry.stage}>
                 {t(`overview.scan_gaps.stage_${entry.stage}`)} (
                 {t(`overview.scan_gaps.reason_${entry.reason}`)})
+                {entry.left_out ? (
+                  <span
+                    className="mt-0.5 block text-xs"
+                    data-testid="overview-degraded-stage-left-out"
+                  >
+                    {t("overview.scan_gaps.left_out_label", {
+                      kinds: Object.entries(entry.left_out)
+                        .map(([kind, count]) => `${kind} ${count}`)
+                        .join(", "),
+                    })}
+                  </span>
+                ) : null}
                 {/* The engine's own sentence (for an empty generation, the
                     manifests it found). It quotes file names from the
                     scanned tree, so it is a text node and nothing else:

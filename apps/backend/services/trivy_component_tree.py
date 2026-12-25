@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+"""The component list of Trivy's copy of a CycloneDX document.
+
+Measured on Trivy 0.72.0:
+
+* A component inside another component's ``components`` is not matched at all,
+  so the portal listed it and showed no vulnerability for it.
+* Two components with one ``bom-ref`` are read as one. When the other one is
+  the operating system, the distro it named is lost.
+* Only one operating system is matched, and it is applied to every distro
+  package of its kind, whichever distribution the package came from.
+* Distro packages of more than one kind (rpm, deb, apk) can fail the whole
+  run, with or without an operating system.
+
+Each is answered by editing the copy only (``tasks/_trivy_input.py``). The
+uploaded or generated document, its persisted components and its signature
+are never touched, and a finding is still attached to a component by PURL.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Any, Final
+
+from services import os_context, sbom_component_walk
+
+_OS_TYPE: Final = "operating-system"
+#: Other names Trivy 0.72.0 accepts for an operating system
+#: (``pkg/fanal/types/const.go``, ``OSTypeAliases``).
+_OS_ALIASES: Final[dict[str, str]] = {
+    "amazon linux": "amazon",
+    "debian gnu/linux": "debian",
+    "opensuse.leap": "opensuse-leap",
+    "suse linux enterprise micro": "slem",
+    "suse linux enterprise server": "sles",
+}
+#: Distributions whose advisories differ by service pack or minor release, as
+#: Trivy looks them up by the whole version (``pkg/detector/ospkg/suse``).
+_WHOLE_VERSION: Final = frozenset({"opensuse-leap", "slem", "sles"})
+_OS_PACKAGE_PREFIXES: Final = ("pkg:rpm/", "pkg:deb/", "pkg:apk/")
+#: The kind of distro package each operating system Trivy knows ships.
+_KIND_BY_OS: Final[dict[str, str]] = {
+    **dict.fromkeys(("alpine", "wolfi", "chainguard"), "pkg:apk/"),
+    **dict.fromkeys(("debian", "ubuntu"), "pkg:deb/"),
+    **dict.fromkeys(
+        (
+            "alma",
+            "amazon",
+            "azurelinux",
+            "cbl-mariner",
+            "centos",
+            "fedora",
+            "centos-stream",
+            "opensuse-leap",
+            "oracle",
+            "photon",
+            "redhat",
+            "rocky",
+            "sles",
+            "slem",
+        ),
+        "pkg:rpm/",
+    ),
+}
+
+
+def flatten_components(
+    doc: dict[str, Any], *, can_add_os: bool = True
+) -> tuple[int, Counter[str]]:
+    """List nested components at the top level.
+
+    Returns how many moved up, and by kind how many distro packages were left
+    out. The walk, and so the depth limit, is the one persistence uses: Trivy
+    reads exactly the components the inventory holds. ``dependencies`` points
+    at ``bom-ref`` values, which do not change here.
+
+    A nested operating system must not be left to chance among others. One on
+    the SBOM's subject or at the top level wins over every nested one.
+    Otherwise one nested entry stays (:func:`_chosen_os`). The distro packages
+    of a component whose operating system is another distribution are left
+    out, because Trivy would match them against the advisories of the one that
+    stays.
+    """
+    left_out: Counter[str] = Counter()
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return 0, left_out
+    top = {id(c) for c in components if isinstance(c, dict)}
+    flat = sbom_component_walk.iter_components(components)
+    moved = len(flat) - len(top)
+    if not moved:
+        return 0, left_out
+    nested_os = [c for c in flat if c.get("type") == _OS_TYPE and id(c) not in top]
+    if nested_os:
+        systems = _scopes(components)
+        keep = None
+        root = _root_os(doc)
+        fixed = [root] if root else [c for c in flat if c.get("type") == _OS_TYPE and id(c) in top]
+        if fixed:
+            effective = _distro(fixed[0])
+        else:
+            keep, effective = _chosen_os(nested_os, flat, systems, can_add_os=can_add_os)
+        nested = {id(c) for c in nested_os}
+        gone = {id(c) for c in nested_os if c is not keep}
+        kept: list[dict[str, Any]] = []
+        for component in flat:
+            if id(component) in gone:
+                continue
+            system = systems.get(id(component))
+            kind = _package_kind(component)
+            elsewhere = system is not None and id(system) in nested and _distro(system) != effective
+            if kind and elsewhere:
+                left_out[_kind_name(kind)] += 1
+                continue
+            kept.append(component)
+        flat = kept
+    for component in flat:
+        component.pop("components", None)
+    doc["components"] = flat
+    return moved, left_out
+
+
+def _scopes(components: list[Any]) -> dict[int, dict[str, Any]]:
+    """For each component's id, the operating system it sits under.
+
+    That is the one listed beside it, or beside its nearest ancestor that lists
+    one; a component an operating system contains sits under that one.
+    """
+    found: dict[int, dict[str, Any]] = {}
+    pending: list[tuple[Any, dict[str, Any] | None, int]] = [(components, None, 0)]
+    while pending:
+        items, inherited, depth = pending.pop()
+        if not isinstance(items, list) or depth > sbom_component_walk.MAX_NESTING_DEPTH:
+            continue
+        entries = [c for c in items if isinstance(c, dict)]
+        beside = next((c for c in entries if c.get("type") == _OS_TYPE), None)
+        system = beside or inherited
+        for entry in entries:
+            if system is not None:
+                found[id(entry)] = system
+            inner = entry if entry.get("type") == _OS_TYPE else system
+            pending.append((entry.get("components"), inner, depth + 1))
+    return found
+
+
+def _chosen_os(
+    candidates: list[dict[str, Any]],
+    flat: list[dict[str, Any]],
+    systems: dict[int, dict[str, Any]],
+    *,
+    can_add_os: bool,
+) -> tuple[dict[str, Any] | None, tuple[str, str]]:
+    """The nested entry to keep, and the distribution packages are matched under.
+
+    The distribution with the most packages: those under a nested entry of it,
+    plus those under none that name it. On a tie the one the latter name wins,
+    then the first in document order. ``None`` as the entry means none matches
+    and :mod:`services.os_context` adds the named one.
+    """
+    under: Counter[tuple[str, str]] = Counter(
+        _distro(systems[id(c)]) for c in flat if id(c) in systems and _package_kind(c)
+    )
+    named: Counter[tuple[str, str]] = Counter()
+    for component in flat:
+        if id(component) in systems or component.get("purl") is None:
+            continue
+        found = os_context.classify_purl(str(component["purl"]))
+        if found is not None:
+            named[_distro_key(*found)] += 1
+    entries: dict[tuple[str, str], dict[str, Any]] = {}
+    for candidate in candidates:
+        entries.setdefault(_distro(candidate), candidate)
+    order = list(entries)
+    if can_add_os:
+        order += [key for key in named if key not in entries]
+    # ``max`` keeps the first of equals, so document order is the last rule.
+    best = max(order, key=lambda key: (under[key] + named[key], named[key]))
+    return entries.get(best), best
+
+
+def _canonical(name: Any) -> str:
+    lowered = str(name or "").lower()
+    return _OS_ALIASES.get(lowered, lowered)
+
+
+def _distro(system: dict[str, Any]) -> tuple[str, str]:
+    return _distro_key(str(system.get("name") or ""), str(system.get("version") or ""))
+
+
+def _distro_key(name: str, version: str) -> tuple[str, str]:
+    """What tells two distributions' advisories apart."""
+    name = _canonical(name)
+    if name in _WHOLE_VERSION:
+        return name, version
+    parts = version.split(".")
+    if name == "ubuntu" or _KIND_BY_OS.get(name) == "pkg:apk/":
+        return name, ".".join(parts[:2])
+    return name, parts[0]
+
+
+def _root_os(doc: dict[str, Any]) -> dict[str, Any] | None:
+    """The SBOM's subject when it is an operating system; Trivy reads it as one."""
+    metadata = doc.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    return root if isinstance(root, dict) and root.get("type") == _OS_TYPE else None
+
+
+def rename_duplicate_refs(doc: dict[str, Any]) -> int:
+    """Give every component its own ``bom-ref``; return how many changed.
+
+    An operating system keeps a shared ref before any other component does,
+    and otherwise the first holder keeps it, with the dependency edges.
+    """
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return 0
+    metadata = doc.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    entries = [c for c in components if isinstance(c, dict)]
+    entries.sort(key=lambda c: c.get("type") != _OS_TYPE)  # stable
+    taken = {
+        c["bom-ref"]
+        for c in [*entries, root]
+        if isinstance(c, dict) and isinstance(c.get("bom-ref"), str)
+    }
+    root_ref = root.get("bom-ref") if isinstance(root, dict) else None
+    held = {root_ref} if isinstance(root_ref, str) else set()
+    next_number: dict[str, int] = {}
+    renamed = 0
+    for component in entries:
+        ref = component.get("bom-ref")
+        if not isinstance(ref, str) or not ref:
+            continue
+        if ref not in held:
+            held.add(ref)
+            continue
+        number = next_number.get(ref, 2)
+        while f"{ref}#{number}" in taken:
+            number += 1
+        next_number[ref] = number + 1
+        component["bom-ref"] = f"{ref}#{number}"
+        taken.add(component["bom-ref"])
+        renamed += 1
+    return renamed
+
+
+def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
+    """Leave out distro packages that cannot be matched; return them by kind.
+
+    With no operating system no distro package is matched, and with one only
+    its own kind is. Operating systems that are unknown here or disagree are
+    left alone.
+    """
+    left_out: Counter[str] = Counter()
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return left_out
+    root = _root_os(doc)
+    kinds: set[str] = set()
+    systems: set[str | None] = set()
+    for component in [*components, root]:
+        if not isinstance(component, dict):
+            continue
+        if component.get("type") == _OS_TYPE:
+            systems.add(_KIND_BY_OS.get(_canonical(component.get("name"))))
+        kind = _package_kind(component)
+        if kind:
+            kinds.add(kind)
+    if not kinds or len(systems) > 1 or systems == {None}:
+        return left_out
+    matched = next(iter(systems), None)
+    kept = []
+    for component in components:
+        kind = _package_kind(component)
+        if kind is None or kind == matched:
+            kept.append(component)
+        else:
+            left_out[_kind_name(kind)] += 1
+    doc["components"] = kept
+    return left_out
+
+
+def _package_kind(component: Any) -> str | None:
+    purl = str(component.get("purl")) if isinstance(component, dict) else ""
+    return next((p for p in _OS_PACKAGE_PREFIXES if purl.startswith(p)), None)
+
+
+def _kind_name(prefix: str) -> str:
+    return prefix.removeprefix("pkg:").rstrip("/")

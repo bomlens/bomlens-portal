@@ -67,6 +67,16 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   results, uploads included, can gain findings at their next rematch (with the
   BomLens engine, new scans too), which can change the gate result and send
   notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- Components nested inside another component are now matched against
+  vulnerabilities; they were listed with none. Current results, uploads
+  included, can gain findings at their next rematch. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- A document mixing distributions no longer fails the scan where the portal
+  matches it, or has packages matched against another distribution's
+  advisories under a nested operating system. Those packages are left out, the
+  overview and scan log count them, and the incomplete-scan gate counts the
+  scan as incomplete. With `GATE_INCOMPLETE_SCAN_ENABLED=true` this can block
+  uploads too. A rematch removes the findings of packages it leaves out.
 - An upload over the component limit says so instead of calling the SBOM
   invalid. The `422` body carries `sbom_component_limit`.
 - The deadline refresh after a large upload no longer takes minutes. For a

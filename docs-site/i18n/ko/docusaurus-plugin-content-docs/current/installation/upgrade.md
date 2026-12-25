@@ -132,13 +132,15 @@ docker-compose up -d
 위 명령은 라이브 데이터베이스 내용을 **교체**하며, 백업에 workspace 압축 파일이 있으면 `restore.sh`가 스캔 작업 공간도 교체합니다. 백업 이후에 기록한 데이터는 사라집니다. `rm`이나 `down`에 `-v`를 붙이지 마세요. 볼륨이 삭제됩니다.
 :::
 
-## 컴포넌트 타입 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
+## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
 
-이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고).
+이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다.
 
 - SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
 - 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).
-- Docker Compose와 Helm의 기본인 BomLens 엔진을 쓰면 포털은 스캔에 엔진이 만든 보고서를 그대로 쓰며, 이 보고서에는 해당 컴포넌트가 여전히 빠져 있습니다. 새 스캔도 마찬가지입니다. 첫 주기 재대조 때 대조되므로 그때 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+- Docker Compose와 Helm의 기본인 BomLens 엔진을 쓰면 포털은 스캔에 엔진이 만든 보고서를 그대로 쓰며, 이 보고서에는 해당 타입의 컴포넌트가 여전히 빠져 있습니다. 새 스캔도 마찬가지입니다. 첫 주기 재대조 때 대조되므로 그때 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+- 대조할 수 없는 패키지는 이제 개수를 세어 표시합니다([배포판이 여러 개인 SBOM](../ci-integration/sbom-upload.md#several-distributions) 참고). `GATE_INCOMPLETE_SCAN_ENABLED=true`이면 게이트가 그런 스캔을 불완전한 것으로 보므로 업로드도 차단될 수 있습니다.
+- 재대조에서 패키지를 빼면 그 패키지의 기존 결과가 지워집니다. 해당 결과에 대기 중인 승인 요청은 대기 목록에 남지만 스캔의 결과로 연결되지 않습니다.
 
 ## 버전 점프
 

@@ -240,11 +240,14 @@ def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
     if not isinstance(components, list):
         return None
 
-    # Nested components are looked at too. Trivy 0.72.0 does not match them,
-    # so an OS inferred from, or already present among, nested entries changes
-    # nothing for those packages.
+    # Trivy's copy reaches this already flat (services/trivy_component_tree),
+    # so a nested operating system counts only once it is one Trivy can read.
     flattened = sbom_component_walk.iter_components(components)
-    if any(c.get("type") == _CDX_OS_TYPE for c in flattened):
+    metadata = doc.get("metadata")
+    root = metadata.get("component") if isinstance(metadata, dict) else None
+    # Trivy reads the SBOM's subject as an operating system too.
+    subject = [root] if isinstance(root, dict) else []
+    if any(c.get("type") == _CDX_OS_TYPE for c in [*flattened, *subject]):
         return None
 
     context = infer_os_context(str(c.get("purl")) for c in flattened if c.get("purl") is not None)
