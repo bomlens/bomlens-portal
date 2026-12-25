@@ -38,6 +38,7 @@ _OS_ALIASES: Final[dict[str, str]] = {
     "amazon linux": "amazon",
     "debian gnu/linux": "debian",
     "opensuse.leap": "opensuse-leap",
+    "opensuse.tumbleweed": "opensuse-tumbleweed",
     "suse linux enterprise micro": "slem",
     "suse linux enterprise server": "sles",
 }

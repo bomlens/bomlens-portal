@@ -265,7 +265,7 @@ The vulnerability scanner matches one operating system per SBOM. It applies that
 - Packages under a nested operating system of another distribution or release are left out of the matching.
 - Only packages of the operating system's kind are matched. With no operating system, none is.
 - A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. The scanner does not know the namespaces `almalinux` and `amzn`, which some generators write for AlmaLinux and Amazon Linux, so those packages are not matched.
-- Packages under an operating system the scanner has no advisories support for, such as Fedora, or one written as `almalinux`, `amzn` or `rhel`, are not matched.
+- Packages under an operating system the scanner does not support, such as Fedora, or one written as `almalinux`, `amzn` or `rhel`, are not matched.
 - The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
 - The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
 

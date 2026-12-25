@@ -384,11 +384,22 @@ def test_a_package_trivy_would_drop_is_left_out_and_counted(
         (("debian gnu/linux", "12"), "pkg:deb/debian/openssl@3.0.11"),
         (("sles", "15.5"), "pkg:rpm/suse/openssl@1.1.1l"),
         (("opensuse-leap", "15.5"), "pkg:rpm/opensuse/openssl@1.1.1l"),
+        (("opensuse.tumbleweed", "20240101"), "pkg:rpm/opensuse/openssl@3.1.4"),
         (("alma", "9.2"), "pkg:rpm/alma/openssl@3.0.7"),
         (("bottlerocket", "1.20.0"), "pkg:rpm/openssl@3.0.7"),
         (("coreos", "4.16"), "pkg:rpm/openssl@3.0.7"),
     ],
-    ids=["no_namespace", "capital_purl", "alias", "sles", "leap", "alma", "bottlerocket", "coreos"],
+    ids=[
+        "no_namespace",
+        "capital_purl",
+        "alias",
+        "sles",
+        "leap",
+        "tumbleweed",
+        "alma",
+        "bottlerocket",
+        "coreos",
+    ],
 )
 def test_a_package_trivy_would_take_stays(
     tmp_path: Path, system: tuple[str, str], purl: str
