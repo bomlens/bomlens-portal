@@ -278,6 +278,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names.
 
+### Added
+
+- Finding accounts and API keys nobody has used for a long time. The admin
+  Users page and `GET /v1/admin/users` take an activity filter and show each
+  account's last activity; the Integrations page and `GET /v1/api-keys` take
+  `unused_days`. Session refreshes made on an earlier version may not name the
+  person, so older activity is less complete.
+
 ### Fixed
 
 - The last line of `scripts/install.sh` printed `\033[1m` around the portal address.

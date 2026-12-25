@@ -108,7 +108,14 @@
       "read_write": "Read and write"
     },
     "narrow": "Make read-only",
-    "narrow_help": "Takes away this key's ability to change anything. One-way: widening means issuing a new key."
+    "narrow_help": "Takes away this key's ability to change anything. One-way: widening means issuing a new key.",
+    "unused": {
+      "label": "Last used",
+      "all": "Any time",
+      "days": "Not for {{days}}+ days",
+      "note": "Keys never used count from the day they were issued. Revoked and expired keys are not listed.",
+      "empty": "No key has been unused for {{days}} days or more."
+    }
   },
   "webhooks": {
     "section_title": "Webhook URLs",

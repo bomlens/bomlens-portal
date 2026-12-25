@@ -32,6 +32,7 @@ export async function listApiKeys(
       team_id: params.team_id,
       project_id: params.project_id,
       include_revoked: params.include_revoked,
+      unused_days: params.unused_days,
       page: params.page,
       page_size: params.page_size,
     },

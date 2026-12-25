@@ -14,8 +14,11 @@ import type { AppliedFilter } from "@/components/primer/AppliedFilterChips";
 import { FilterBar } from "@/components/primer/FilterBar";
 import { FilterField } from "@/components/primer/FilterField";
 import type { UserRole } from "@/features/admin/api/adminUsersApi";
+import { UNUSED_DAY_CHOICES, type UnusedDays } from "@/lib/unusedDays";
 
 export type UsersActiveFilter = "all" | "active" | "inactive";
+/** A number is "unused for that many days". */
+export type UsersActivityFilter = "all" | "never" | UnusedDays;
 
 export interface AdminUsersToolbarProps {
   search: string;
@@ -24,10 +27,12 @@ export interface AdminUsersToolbarProps {
   onRoleChange: (next: UserRole | "all") => void;
   active: UsersActiveFilter;
   onActiveChange: (next: UsersActiveFilter) => void;
+  activity: UsersActivityFilter;
+  onActivityChange: (next: UsersActivityFilter) => void;
   /** The roster export, at the right end of the bar. */
   exportAction?: ReactNode;
   /**
-   * Clears Role and Status in one URL update. Two setter calls in a row
+   * Clears Role, Status and Activity in one URL update. Two setter calls in a row
    * would each start from the same address, and the second would put back
    * what the first removed.
    */
@@ -41,6 +46,8 @@ export function AdminUsersToolbar({
   onRoleChange,
   active,
   onActiveChange,
+  activity,
+  onActivityChange,
   exportAction,
   onClearAll,
 }: AdminUsersToolbarProps) {
@@ -51,6 +58,10 @@ export function AdminUsersToolbar({
     value === "active"
       ? t("admin.users.filter.active_only")
       : t("admin.users.filter.inactive_only");
+  const activityLabel = (value: Exclude<UsersActivityFilter, "all">) =>
+    value === "never"
+      ? t("admin.users.activity.never")
+      : t("admin.users.activity.unused_for", { days: value });
   const applied: AppliedFilter[] = [
     ...(role !== "all"
       ? [
@@ -69,6 +80,17 @@ export function AdminUsersToolbar({
               value: activeLabel(active),
             }),
             onRemove: () => onActiveChange("all"),
+          },
+        ]
+      : []),
+    ...(activity !== "all"
+      ? [
+          {
+            id: "activity",
+            label: t("admin.users.activity.applied", {
+              value: activityLabel(activity),
+            }),
+            onRemove: () => onActivityChange("all"),
           },
         ]
       : []),
@@ -125,6 +147,34 @@ export function AdminUsersToolbar({
                 <option value="all">{t("admin.users.filter.active_all")}</option>
                 <option value="active">{activeLabel("active")}</option>
                 <option value="inactive">{activeLabel("inactive")}</option>
+              </Select>
+            </FilterField>
+
+            <FilterField
+              label={t("admin.users.activity.label")}
+              htmlFor="admin-users-activity-filter"
+            >
+              <Select
+                id="admin-users-activity-filter"
+                size="small"
+                data-testid="admin-users-activity-filter"
+                value={String(activity)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  onActivityChange(
+                    raw === "all" || raw === "never"
+                      ? raw
+                      : (Number(raw) as UnusedDays),
+                  );
+                }}
+              >
+                <option value="all">{t("admin.users.activity.all")}</option>
+                {UNUSED_DAY_CHOICES.map((days) => (
+                  <option key={days} value={days}>
+                    {activityLabel(days)}
+                  </option>
+                ))}
+                <option value="never">{activityLabel("never")}</option>
               </Select>
             </FilterField>
           </>
