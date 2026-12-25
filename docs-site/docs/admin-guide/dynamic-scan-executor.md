@@ -466,13 +466,13 @@ The engine worker decides right before it would copy the files, from what it fet
 
 A webhook scan that waited for capacity, a follow-up scan and a redelivered event are decided like the first delivery.
 
-A scan without the login still runs. A Maven or Gradle project may then miss dependencies, so the scan does not pass as a complete one:
+A scan without the login still runs. A Maven or Gradle project may then miss dependencies, so the scan is marked as incomplete:
 
 - The scan's page and its log say that the login was not passed, and why. The API has the reason in `registry_login_withheld`.
 - Build preparation is listed as degraded with the cause "package registry login not passed", and the SBOM states that it is incomplete.
-- If you set `GATE_INCOMPLETE_SCAN_ENABLED=true`, the scan fails the [gate](../ci-integration/github-actions.md#gate-axes).
+- The [gate](../ci-integration/github-actions.md#gate-axes) fails the scan only if you set `GATE_INCOMPLETE_SCAN_ENABLED=true`. **It is off by default, and then an incomplete scan without the login can pass the gate**: a vulnerability or licence in a dependency it missed is not counted.
 
-A project with no Maven or Gradle build file gets the log line only, because it does not use these files.
+A project with no Maven or Gradle build file gets the log line only, because it does not use these files. If the search for one fails or takes too long, the scan is marked as incomplete.
 
 If you scan pull requests of a project that needs the login, let the webhook start those scans rather than a CI job. For code you now upload, register its Git repository and scan a branch.
 

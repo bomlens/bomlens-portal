@@ -9,6 +9,7 @@ a scan stores such a row is ``tests/integration/test_engine_login_refs.py``.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, get_args
 
@@ -208,30 +209,71 @@ def test_change_request_refs_by_host(kind: str, ref: str, expected: int | None) 
 # ---------------------------------------------------------------------------
 
 
+def _tree(root: Path, *files: str) -> Path:
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+    return root
+
+
 @pytest.mark.parametrize(
-    ("inventory", "expected"),
+    ("path", "expected"),
     [
-        (None, False),
-        ({"files": [{"path": "go.mod"}], "truncated": False}, False),
-        ({"files": [{"path": "services/api/pom.xml"}], "truncated": False}, True),
-        ({"files": [{"path": "build.gradle.kts"}], "truncated": False}, True),
-        ({"files": [{"path": "settings.gradle"}], "truncated": False}, True),
-        ({"files": [{"path": "docs/not-pom.xml"}], "truncated": False}, False),
-        # Cut short, or not readable: the build file may be the one left out.
-        ({"files": [{"path": "go.mod"}], "truncated": True}, True),
-        ({"files": "x"}, True),
+        ("pom.xml", True),
+        ("build.gradle", True),
+        ("build.gradle.kts", True),
+        ("settings.gradle", True),
+        ("settings.gradle.kts", True),
+        ("gradle.lockfile", True),
+        ("services/api/pom.xml", True),
+        # Folders the manifest inventory leaves out and the engine does not.
+        *((f"{name}/app/pom.xml", True) for name in ("build", "vendor", "dist", "out", "target")),
+        (".hidden/build.gradle", True),
+        ("d/" * 40 + "pom.xml", True),
+        ("go.mod", False),
+        ("docs/not-pom.xml", False),
+        (".git/pom.xml", False),
+        ("web/node_modules/lib/pom.xml", False),
     ],
 )
 def test_the_missing_login_matters_to_maven_and_gradle(
-    inventory: dict[str, Any] | None, expected: bool
+    tmp_path: Path, path: str, expected: bool
 ) -> None:
-    assert engine_login.may_need_login(inventory) is expected
+    assert engine_login.may_need_login(_tree(tmp_path, "README", path)) is expected
 
 
-def test_every_login_manifest_is_one_the_inventory_lists() -> None:
-    from services import scan_inputs
+def test_a_folder_that_cannot_be_read_may_hold_a_build_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tree(tmp_path, "locked/README")
+    real = os.scandir
 
-    assert all(scan_inputs._is_manifest(name) for name in engine_login._LOGIN_MANIFESTS)
+    def scandir(path: str) -> Any:
+        if path.endswith("locked"):
+            raise PermissionError(path)
+        return real(path)
+
+    assert engine_login.may_need_login(tmp_path) is False
+    monkeypatch.setattr(os, "scandir", scandir)
+    assert engine_login.may_need_login(tmp_path) is True
+    assert engine_login.may_need_login(tmp_path / "missing") is True
+
+
+def test_a_search_that_takes_too_long_may_have_missed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tree(tmp_path, "a/README", "b/README")
+    assert engine_login.may_need_login(tmp_path) is False
+    monkeypatch.setattr(engine_login, "SEARCH_TIMEOUT_SECONDS", -1.0)
+    assert engine_login.may_need_login(tmp_path) is True
+
+
+def test_links_are_not_followed(tmp_path: Path) -> None:
+    outside = _tree(tmp_path / "outside", "pom.xml")
+    source = _tree(tmp_path / "source", "src/README")
+    (source / "linked").symlink_to(outside)
+    (source / "src" / "loop").symlink_to(source)
+    assert engine_login.may_need_login(source) is False
 
 
 # ---------------------------------------------------------------------------

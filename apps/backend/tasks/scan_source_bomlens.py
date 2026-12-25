@@ -105,7 +105,7 @@ WITHHELD_LOG_LINES: Final[dict[str, str]] = {
 }
 
 
-def _withhold_login(scan_uuid: uuid.UUID, manifest_inventory: dict[str, Any] | None) -> str | None:
+def _withhold_login(scan_uuid: uuid.UUID, source: Path) -> str | None:
     """Decide from the stored scan whether it may have the registry login.
 
     The engine asks right before it would copy the files. A scan that goes
@@ -118,9 +118,14 @@ def _withhold_login(scan_uuid: uuid.UUID, manifest_inventory: dict[str, Any] | N
         if scan is None:
             raise bomlens_engine.BomLensEngineError("the scan is gone")
         reason = engine_login.withheld_reason(scan)
-        if reason is None:
-            return None
-        if engine_login.may_need_login(manifest_inventory):
+    if reason is None:
+        return None
+    # Between the two sessions: the search can take a while.
+    if engine_login.may_need_login(source):
+        with sync_session_scope() as session:
+            scan = session.get(Scan, scan_uuid)
+            if scan is None:
+                raise bomlens_engine.BomLensEngineError("the scan is gone")
             scan.scan_metadata = scan_outcome.add_stage_outcome(
                 scan.scan_metadata,
                 stage="prep",
@@ -219,7 +224,7 @@ def run_bomlens_pipeline(
             include_non_shipped=not (
                 scan_scope_filter_enabled() and scan_scope_filter_non_deployable_enabled()
             ),
-            withhold_login=lambda: _withhold_login(scan_uuid, manifest_inventory),
+            withhold_login=lambda: _withhold_login(scan_uuid, project_root),
             on_stage=lambda stage: _advance(scan_uuid, stage),
             line_sink=lambda stage: make_line_callback(scan_uuid, stage=stage),
             is_cancelled=lambda: _is_cancelled(scan_uuid),

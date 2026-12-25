@@ -89,18 +89,21 @@ def _run_pipeline(
     root: Path,
     scan_id: uuid.UUID,
     source: Path = GOLDEN_NODE,
-    inventory: dict[str, Any] | None = None,
+    extra_file: str | None = None,
 ) -> None:
     from tasks.scan_source_bomlens import run_bomlens_pipeline
 
     workspace, project_root = _workspace(root, scan_id, source)
+    if extra_file is not None:
+        (project_root / extra_file).parent.mkdir(parents=True, exist_ok=True)
+        (project_root / extra_file).write_text("")
     run_bomlens_pipeline(
         scan_uuid=scan_id,
         project_id=_project_id(scan_id),
         workspace=workspace,
         source_dir=workspace / "source",
         project_root=project_root,
-        manifest_inventory=inventory,
+        manifest_inventory=None,
     )
 
 
@@ -250,7 +253,7 @@ def test_stage_1_and_its_restore_read_the_settings_files_and_nothing_else_does(
         (None, {"source_type": "upload"}, "uploaded_source"),
     ],
 )
-@pytest.mark.parametrize("manifest", ["pom.xml", "package.json"])
+@pytest.mark.parametrize("manifest", ["pom.xml", "vendor/app/pom.xml", "package.json"])
 def test_a_scan_that_must_not_have_the_login_says_so(
     monkeypatch: pytest.MonkeyPatch,
     _engine_env: Path,
@@ -278,9 +281,7 @@ def test_a_scan_that_must_not_have_the_login_says_so(
     scan_id = _seed_running_source_scan()
     _fetched(scan_id, ref, **metadata)
 
-    _run_pipeline(
-        _engine_env, scan_id, inventory={"files": [{"path": manifest}], "truncated": False}
-    )
+    _run_pipeline(_engine_env, scan_id, extra_file=manifest)
 
     assert [run.label for run in docker.runs] == ["plan", "stage1", "stage2", "chown"]
     for run in docker.runs:
@@ -293,7 +294,7 @@ def test_a_scan_that_must_not_have_the_login_says_so(
     assert [line for line in lines if scan_source_bomlens.WITHHELD_LOG_LINES[reason] in line]
     assert _registry_files not in repr(meta) + repr(lines)
 
-    matters = manifest == "pom.xml"
+    matters = manifest.endswith("pom.xml")
     stages = {(e["stage"], e["reason"]) for e in scan_outcome.degraded_stages(meta)}
     assert (("prep", "login_withheld") in stages) is matters
     assert ScanPublic.model_validate(scan).registry_login_withheld == (reason if matters else None)
@@ -306,7 +307,7 @@ def test_a_scan_that_is_gone_is_not_given_the_login(sync_session: Session) -> No
     from tasks import scan_source_bomlens
 
     with pytest.raises(BomLensEngineError, match="the scan is gone"):
-        scan_source_bomlens._withhold_login(uuid.uuid4(), None)
+        scan_source_bomlens._withhold_login(uuid.uuid4(), Path("unused"))
 
 
 def test_without_mounted_files_nothing_is_withheld_or_said(
@@ -316,9 +317,7 @@ def test_without_mounted_files_nothing_is_withheld_or_said(
     _install(monkeypatch, _clean_docker())
     scan_id = _seed_running_source_scan()
     _fetched(scan_id, "refs/pull/12/merge")
-    _run_pipeline(
-        _engine_env, scan_id, inventory={"files": [{"path": "pom.xml"}], "truncated": False}
-    )
+    _run_pipeline(_engine_env, scan_id, extra_file="pom.xml")
     meta = _metadata(sync_session, scan_id)
     assert meta["scan_engine_run"]["registry_files_withheld"] is None
     assert "prep" not in (meta.get("stage_outcomes") or {})

@@ -24,6 +24,9 @@ and the second counts only on a scan the server itself started.
 
 from __future__ import annotations
 
+import os
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from integrations.vcs import change_request_number, confirmed_change_request
@@ -64,6 +67,12 @@ _LOGIN_MANIFESTS: Final = frozenset(
         "gradle.lockfile",
     }
 )
+
+#: Folders without a build of the project's own, as the engine's search has it.
+_SKIPPED_FOLDERS: Final = frozenset({".git", "node_modules"})
+
+#: How long to look for a build file.
+SEARCH_TIMEOUT_SECONDS: Final = 20.0
 
 
 def change_request_record(provider: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -106,19 +115,28 @@ def withheld_reason(scan: Scan) -> str | None:
     return REF_UNKNOWN
 
 
-def may_need_login(manifest_inventory: dict[str, Any] | None) -> bool:
+def may_need_login(source: Path) -> bool:
     """Whether the source may have a Maven or Gradle build.
 
     A scan is called incomplete for the missing login only when it can matter.
-    An inventory that was cut short may have left the build file out.
+    The manifest inventory (``services.scan_inputs``) cannot answer this: it
+    leaves out folders such as ``build`` and ``vendor`` and deep ones, and the
+    engine looks there. Links are not followed. A folder that cannot be read,
+    or a search that takes too long, may have left a build file out: ``True``.
     """
-    if manifest_inventory is None:
-        return False  # the tree has no manifest of any tool
-    files = manifest_inventory.get("files")
-    if manifest_inventory.get("truncated") or not isinstance(files, list):
+    give_up_at = time.monotonic() + SEARCH_TIMEOUT_SECONDS
+    folders = [str(source)]
+    try:
+        while folders:
+            with os.scandir(folders.pop()) as entries:
+                for entry in entries:
+                    if entry.name in _LOGIN_MANIFESTS or time.monotonic() > give_up_at:
+                        return True
+                    if entry.name not in _SKIPPED_FOLDERS and entry.is_dir(follow_symlinks=False):
+                        folders.append(entry.path)
+    except OSError:
         return True
-    names = {str(f.get("path", "")).rsplit("/", 1)[-1] for f in files if isinstance(f, dict)}
-    return bool(names & _LOGIN_MANIFESTS)
+    return False
 
 
 __all__ = [
