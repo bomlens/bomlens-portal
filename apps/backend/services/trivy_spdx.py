@@ -174,7 +174,10 @@ def _entries(text: str) -> list[_Entry]:
             entries.append(_Entry("", "", line))
             continue
         tag, value = match.group(1), match.group(2)
-        if value.rfind("<text>") > value.rfind("</text>"):
+        # As Trivy reads it: only the first <text> counts, and a </text> after
+        # it on the same line ends the value.
+        _, opened, rest = value.partition("<text>")
+        if opened and "</text>" not in rest:
             block = [line]
             for more in lines:
                 block.append(more)

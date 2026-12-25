@@ -323,7 +323,7 @@ def test_tag_value_keeps_a_file_section_that_follows_a_removed_package(
     "comment",
     [
         "PackageComment: see <text>\nFileName: not a tag\n</text>",
-        "PackageComment: see <text>one</text> then <text>\nPackageName: no\n</text>",
+        "PackageComment: see <text>one</text> then <text>",
         "PackageComment: see <text>one line</text> here",
     ],
 )
