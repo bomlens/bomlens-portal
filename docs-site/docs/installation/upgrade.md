@@ -166,7 +166,7 @@ policy, a service attribute or the organization's change settings becomes a
 person approves. License policies, their exceptions and group moves still apply
 at once; see
 [what waits for approval](../reference/change-requests-api.md#what-waits).
-Migration `0144` changes the default only.
+Migration `0145` changes the default only.
 
 **Your existing organizations do not change.** Each keeps the value it has,
 `off` unless you changed it, and a loosening there still applies at once. What

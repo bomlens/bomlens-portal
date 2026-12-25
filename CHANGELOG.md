@@ -15,7 +15,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   exposure, environment and project links, and the organization's change
   settings (`policy_change_approval` and `gate_policy_floor`). License policies
   with their exceptions, and moving a group, still apply at once.
-  `policy_change_approval` starts at `loosening_only` (migration 0144).
+  `policy_change_approval` starts at `loosening_only` (migration 0145).
   Existing organizations keep their value, `off` unless somebody changed it,
   and changes there apply at once as before.
   A new installation has one super admin, who cannot approve their own request;

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 # BomLens Portal - which policy changes wait for a second person, on a new
-# installation and over an upgrade (migration 0144). A new organization holds
+# installation and over an upgrade (migration 0145). A new organization holds
 # a loosening for approval; one that existed before keeps the value it had.
 #
 # Usage:
