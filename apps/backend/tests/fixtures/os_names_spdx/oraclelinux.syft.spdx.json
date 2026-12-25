@@ -1,0 +1,219 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "docker.io/library/oraclelinux",
+ "documentNamespace": "https://anchore.com/syft/image/docker.io/library/oraclelinux-fc20c3b8-69be-406f-8538-b2847357fc1e",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.2"
+  ],
+  "created": "2026-12-25T15:41:49Z"
+ },
+ "packages": [
+  {
+   "name": "bash",
+   "SPDXID": "SPDXRef-Package-rpm-bash-d1c49b193023a1f5",
+   "versionInfo": "5.1.8-9.el9",
+   "supplier": "Organization: Oracle America",
+   "originator": "Organization: Oracle America",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "48c33ba6dbc1efbb9f73ff584ee06b91105e420f"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-GPLv3-",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:oracleamerica:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/ol/bash@5.1.8-9.el9?arch=x86_64&distro=ol-9.9&upstream=bash-5.1.8-9.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "gnutls",
+   "SPDXID": "SPDXRef-Package-rpm-gnutls-53d36e4857d3bbb0",
+   "versionInfo": "3.8.10-9.el9_8",
+   "supplier": "Organization: Oracle America",
+   "originator": "Organization: Oracle America",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "4887ac70fd01d8b2427637d955c7e196404900a6"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-GPLv3--and-LGPLv2-",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:oracleamerica:gnutls:3.8.10-9.el9_8:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:gnutls:gnutls:3.8.10-9.el9_8:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/ol/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&upstream=gnutls-3.8.10-9.el9_8.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "sqlite-libs",
+   "SPDXID": "SPDXRef-Package-rpm-sqlite-libs-619d4ab6b44d7be0",
+   "versionInfo": "3.34.1-12.el9_9",
+   "supplier": "Organization: Oracle America",
+   "originator": "Organization: Oracle America",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "62485f36d5315774e13dcf2aa3b3281226ed9cd7"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-Public-Domain",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:oracleamerica:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:oracleamerica:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite-libs:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite-libs:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite_libs:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite_libs:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sqlite:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/ol/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&upstream=sqlite-3.34.1-12.el9_9.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "docker.io/library/oraclelinux",
+   "SPDXID": "SPDXRef-DocumentRoot-Image-docker.io-library-oraclelinux",
+   "versionInfo": "sha256:cd70d39b739c7603c8486165e2d36662973b2c4ae9afb00cff81d768009b5f1a",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "9514e18b679622b8d59991a6298559cb03099d64"
+   },
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "c612cf911dc9253b49b75fa146ca9a6f8ecd8b8532d0baea67206b9392d90843"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "primaryPackagePurpose": "CONTAINER"
+  }
+ ],
+ "files": [
+  {
+   "fileName": "usr/share/doc/gnutls/THANKS",
+   "SPDXID": "SPDXRef-File-usr-share-doc-gnutls-THANKS-36e0fc59070d4605",
+   "fileTypes": [
+    "TEXT"
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA1",
+     "checksumValue": "0484d82a5b452924b5f5c8c867896091a123b272"
+    },
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "0795315b015c1b92beab235ce9b843e8bae9d89f47a599e5bed8fd578f35a8e3"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseInfoInFiles": [
+    "NOASSERTION"
+   ],
+   "copyrightText": "NOASSERTION",
+   "comment": "layerID: sha256:a926c39ea623a1ec6737f277e569ad6b3572b6479d4f05ab44b3861147176be9"
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-gnutls-53d36e4857d3bbb0",
+   "relatedSpdxElement": "SPDXRef-File-usr-share-doc-gnutls-THANKS-36e0fc59070d4605",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-docker.io-library-oraclelinux",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-d1c49b193023a1f5",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-docker.io-library-oraclelinux",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-gnutls-53d36e4857d3bbb0",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-docker.io-library-oraclelinux",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-sqlite-libs-619d4ab6b44d7be0",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-DocumentRoot-Image-docker.io-library-oraclelinux",
+   "relationshipType": "DESCRIBES"
+  }
+ ]
+}

@@ -88,12 +88,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
 - SBOMs that name a distribution `almalinux`, `amzn`, `rhel`, `ol`, `mariner`
   or `sles` (and a few like them) had no vulnerability for any OS package. The
-  names are now translated in the scanner's copy. Current results, uploads
-  included, gain findings at their next rematch, which can change the gate
-  result and send notifications.
+  names are now translated in the scanner's copy, SPDX JSON and Tag-Value
+  included. Current results, uploads included, gain findings at their next
+  rematch, which can change the gate result and send notifications.
 - A scan failed as a whole on an SBOM of Red Hat or CentOS 10 (or with no
-  version), and of Amazon Linux with no version. Those OS packages are now left
-  out and counted, and the rest is scanned.
+  version), and of Amazon Linux with no version, in CycloneDX and SPDX. Those
+  OS packages are now left out and counted, and the rest is scanned. SPDX
+  uploads are now counted like CycloneDX ones, so an incomplete-scan gate can
+  see packages in them that were silently unmatched before.
 - Distribution packages the scanner does not match are now left out of its
   copy, counted by kind on the overview and in the scan log, and read by the
   incomplete-scan gate: another distribution's purl namespace, another kind,

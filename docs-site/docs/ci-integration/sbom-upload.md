@@ -246,7 +246,9 @@ Three things bound this:
 - A distribution is inferred, never guessed. An rpm states its major release in an `.elN` suffix or a `distro=` qualifier; a deb or apk states it only in `distro=`. Packages that state nothing, or that name a distribution BomLens Portal has no mapping for, contribute nothing and the document is scanned as it arrived. A wrong distribution would produce findings against packages that were never affected, which is worse than producing none.
 - A document that already carries an `operating-system` component is left alone.
 
-SPDX uploads work the same way, with one exception: Tag-Value documents are not rewritten, so an OS-less Tag-Value upload keeps the gap. Use SPDX-JSON or CycloneDX if your producer omits the operating system.
+SPDX uploads work the same way, with one exception: no operating system is added to a Tag-Value document. The distribution packages of an OS-less Tag-Value upload are [counted as left out](#several-distributions). Use SPDX-JSON or CycloneDX if your producer omits the operating system.
+
+In SPDX, the operating system is a package whose `SPDXID` begins `SPDXRef-OperatingSystem`; `primaryPackagePurpose` alone does not make one.
 
 ## Firmware and device SBOMs {#component-types}
 
@@ -273,7 +275,7 @@ Some generators name a distribution by the `ID` in its `/etc/os-release`, which 
 | `opensuse` (operating system) | `opensuse-leap` |
 | `azure-linux` (namespace) | the operating system's `azurelinux` or `cbl-mariner` |
 
-Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. No names are changed in SPDX documents.
+Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. The same names are translated in SPDX documents, JSON and Tag-Value.
 
 This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
 
@@ -287,9 +289,11 @@ The vulnerability scanner matches one operating system per SBOM. It applies that
 - Only packages of the operating system's kind are matched. With no operating system, none is.
 - A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. [Other names for one distribution](#distribution-names) are renamed first.
 - Packages under an operating system the scanner does not support, such as Fedora, are not matched. CentOS Stream is one when the operating system is named `centos-stream`; named `centos`, as in its os-release, it is matched as CentOS.
-- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned. An SPDX document that states such an operating system itself still fails to scan, so upload it as CycloneDX.
+- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned. In SPDX, an rpm package that names its Red Hat content sets or NVR (`ContentSet:` or `NVR:` annotations or attribution texts, as in the SPDX JSON Trivy writes) is kept and matched under them.
 - The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
 - The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
+
+In SPDX, the packages left out are removed from the scanned copy together with the relationships and `documentDescribes` entries that name them. The rules above about nested operating systems are about CycloneDX.
 
 When packages are left out, the scan log and the project overview say how many of each kind, and the scan counts as incomplete for the [build gate](github-actions.md#gate-axes) when the incomplete-scan check is on. Upload one SBOM per image to match them all.
 

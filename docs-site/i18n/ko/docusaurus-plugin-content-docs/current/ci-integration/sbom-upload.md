@@ -246,7 +246,9 @@ BomLens 1.15.13부터는 스캔한 이미지·바이너리·펌웨어를 별도 
 - 배포판은 추론하되 추측하지 않습니다. rpm은 `.elN` 접미사나 `distro=` 한정자에 주 버전을 적고, deb와 apk는 `distro=`에만 적습니다. 아무것도 적지 않은 패키지나 BomLens Portal에 매핑이 없는 배포판은 판단 근거로 세지 않고, 그런 문서는 받은 그대로 스캔합니다. 배포판을 잘못 고르면 영향을 받은 적 없는 패키지에 취약점이 붙는데, 이는 아무것도 못 찾는 것보다 나쁩니다.
 - 이미 `operating-system` 컴포넌트가 있는 문서는 건드리지 않습니다.
 
-SPDX 업로드도 같은 방식으로 동작하며, 한 가지만 다릅니다. Tag-Value 문서는 다시 쓰지 않으므로 운영체제가 빠진 Tag-Value 업로드는 그 상태로 남습니다. 생성 도구가 운영체제를 적지 않는다면 SPDX-JSON이나 CycloneDX를 쓰세요.
+SPDX 업로드도 같은 방식으로 동작하며, 한 가지만 다릅니다. Tag-Value 문서에는 운영체제를 넣지 않습니다. 운영체제가 빠진 Tag-Value 업로드의 배포판 패키지는 [대조에서 뺀 것으로 셉니다](#several-distributions). 생성 도구가 운영체제를 적지 않는다면 SPDX-JSON이나 CycloneDX를 쓰세요.
+
+SPDX에서는 `SPDXID`가 `SPDXRef-OperatingSystem`으로 시작하는 패키지가 운영체제입니다. `primaryPackagePurpose`만으로는 운영체제로 읽지 않습니다.
 
 ## 펌웨어와 장치 SBOM {#component-types}
 
@@ -273,7 +275,7 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 | `opensuse`(운영체제) | `opensuse-leap` |
 | `azure-linux`(네임스페이스) | 운영체제에 따라 `azurelinux` 또는 `cbl-mariner` |
 
-CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서에서는 이름을 바꾸지 않습니다.
+CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서(JSON과 Tag-Value)에서도 같은 이름을 바꿉니다.
 
 이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전은 `rhel`과 `sles` 네임스페이스만 읽습니다.
 
@@ -287,9 +289,11 @@ CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은
 - 운영체제와 같은 종류의 패키지만 대조합니다. 운영체제가 없으면 모두 대조하지 않습니다.
 - purl 네임스페이스가 다른 배포판을 가리키는 패키지는 뺍니다. Debian에서 `pkg:deb/ubuntu/...`, Rocky Linux에서 `pkg:rpm/redhat/...`가 그런 경우입니다. SUSE Linux Enterprise의 네임스페이스는 `suse`, openSUSE는 `opensuse`입니다. [같은 배포판의 다른 이름](#distribution-names)은 먼저 바꿉니다.
 - Fedora처럼 스캐너가 지원하지 않는 운영체제의 패키지는 대조에서 빠집니다. CentOS Stream은 운영체제 이름이 `centos-stream`일 때 여기에 해당합니다. os-release처럼 `centos`로 적으면 CentOS로 대조합니다.
-- Red Hat Enterprise Linux와 CentOS는 6부터 9까지의 버전만 대조합니다. 10을 포함한 다른 버전이나 버전이 없는 운영체제의 패키지는 빼고, SBOM의 나머지는 스캔합니다. SPDX 문서가 그런 운영체제를 직접 적으면 스캔이 여전히 실패하므로 CycloneDX로 업로드하세요.
+- Red Hat Enterprise Linux와 CentOS는 6부터 9까지의 버전만 대조합니다. 10을 포함한 다른 버전이나 버전이 없는 운영체제의 패키지는 빼고, SBOM의 나머지는 스캔합니다. SPDX에서 Red Hat 콘텐츠 세트나 NVR을 적은 rpm 패키지(Trivy가 만든 SPDX JSON처럼 `ContentSet:`이나 `NVR:` 주석 또는 `attributionTexts`가 있는 패키지)는 남겨서 그 값으로 대조합니다.
 - 운영체제 이름은 적힌 그대로 읽습니다. 대문자로 쓴 `Debian`은 인식하지 못하며, 그 아래에서는 배포판 패키지를 대조하지 않습니다.
 - 중첩 운영체제에 속하지 않은 패키지의 릴리스는 확인하지 않습니다. 한 배포판의 여러 릴리스를 평평하게 담은 문서는 그중 하나에 대해 대조합니다.
+
+SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `documentDescribes` 항목도 스캔하는 사본에서 함께 지웁니다. 위의 중첩 운영체제 규칙은 CycloneDX에 관한 것입니다.
 
 패키지를 빼면 스캔 로그와 프로젝트 개요에 종류별 개수가 표시되고, 불완전 스캔 검사를 켠 [빌드 게이트](github-actions.md#gate-axes)는 이 스캔을 불완전한 것으로 봅니다. 모두 대조하려면 이미지마다 SBOM을 따로 업로드하세요.
 

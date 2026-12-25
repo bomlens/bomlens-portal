@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""Distribution names Trivy does not know, in Trivy's copy of a CycloneDX document.
+"""Distribution names Trivy does not know, in Trivy's copy of an SBOM.
+
+:mod:`services.trivy_spdx` applies the same tables to SPDX.
 
 A generator that writes the os-release ``ID`` of a distribution as the
 operating system name or the PURL namespace gets no vulnerability for any of its
@@ -23,6 +25,7 @@ finding, which carries the renamed one, is matched back with
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Final
 
 from services import sbom_component_walk
@@ -79,23 +82,44 @@ def rename_distro_names(doc: dict[str, Any]) -> int:
             continue
         name = str(component.get("name") or "")
         if name in _OS_NAMES:
-            component["name"] = name = _OS_NAMES[name]
+            component["name"] = name = family_name(name)
             renamed += 1
         if name in _AZURE_FAMILIES:
             azure.add(name)
 
     for component in everything:
         purl = component.get("purl")
-        if not isinstance(purl, str) or not purl.startswith(_RPM):
+        if not isinstance(purl, str):
             continue
-        namespace, slash, rest = purl.removeprefix(_RPM).partition("/")
-        target = _NAMESPACES.get(namespace.lower())
-        if namespace.lower() == _AZURE_NAMESPACE and len(azure) == 1:
-            target = next(iter(azure))
-        if slash and target:
-            component["purl"] = f"{_RPM}{target}/{rest}"
+        new = family_purl(purl, azure)
+        if new != purl:
+            component["purl"] = new
             renamed += 1
     return renamed
+
+
+def family_name(name: str) -> str:
+    """An operating system's name as Trivy reads it."""
+    return _OS_NAMES.get(name, name)
+
+
+def family_purl(purl: str, azure: set[str]) -> str:
+    """An rpm PURL under its family's namespace; any other PURL unchanged.
+
+    ``azure`` is the Azure families among the document's operating systems, as
+    named by :func:`family_name`.
+    """
+    if not purl.startswith(_RPM):
+        return purl
+    namespace, slash, rest = purl.removeprefix(_RPM).partition("/")
+    target = _NAMESPACES.get(namespace.lower())
+    if namespace.lower() == _AZURE_NAMESPACE and len(azure) == 1:
+        target = next(iter(azure))
+    return f"{_RPM}{target}/{rest}" if slash and target else purl
+
+
+def azure_families(names: Iterable[str]) -> set[str]:
+    return {name for name in names if name in _AZURE_FAMILIES}
 
 
 def report_purls(purl: str) -> list[str]:
@@ -113,4 +137,10 @@ def report_purls(purl: str) -> list[str]:
     return [f"{_RPM}{target}/{rest}" for target in targets]
 
 
-__all__ = ["rename_distro_names", "report_purls"]
+__all__ = [
+    "azure_families",
+    "family_name",
+    "family_purl",
+    "rename_distro_names",
+    "report_purls",
+]

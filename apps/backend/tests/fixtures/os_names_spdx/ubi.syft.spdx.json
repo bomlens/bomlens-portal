@@ -1,0 +1,246 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "registry.access.redhat.com/ubi9/ubi-minimal",
+ "documentNamespace": "https://anchore.com/syft/image/registry.access.redhat.com/ubi9/ubi-minimal-e4168f16-dde4-48a5-b737-8bc8011d8cf0",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.2"
+  ],
+  "created": "2026-12-25T15:41:39Z"
+ },
+ "packages": [
+  {
+   "name": "bash",
+   "SPDXID": "SPDXRef-Package-rpm-bash-1bbc2936e211745f",
+   "versionInfo": "5.1.8-9.el9",
+   "supplier": "Organization: Red Hat, Inc.",
+   "originator": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "9295a01e788345a66a371467a1dd0c085d921f52"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-GPLv3-",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:redhat:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&upstream=bash-5.1.8-9.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "bzip2-libs",
+   "SPDXID": "SPDXRef-Package-rpm-bzip2-libs-5f02557aba2b2ca5",
+   "versionInfo": "1.0.8-8.el9",
+   "supplier": "Organization: Red Hat, Inc.",
+   "originator": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "1f25e90fc81dd10c08e08eccd339d54cecce50a0"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-BSD",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2-libs:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2-libs:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2_libs:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2_libs:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:redhat:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:redhat:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bzip2:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&upstream=bzip2-1.0.8-8.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "openssl-libs",
+   "SPDXID": "SPDXRef-Package-rpm-openssl-libs-76975f51cf3dedcd",
+   "versionInfo": "1:3.0.7-28.el9_4",
+   "supplier": "Organization: Red Hat, Inc.",
+   "originator": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "b3709612aea281b8c7d3275d6d549391fbd22b3b"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-ASL-2.0",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl-libs:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl-libs:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl_libs:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl_libs:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:openssl:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:redhat:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:redhat:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&upstream=openssl-3.0.7-28.el9_4.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "registry.access.redhat.com/ubi9/ubi-minimal",
+   "SPDXID": "SPDXRef-DocumentRoot-Image-registry.access.redhat.com-ubi9-ubi-minimal",
+   "versionInfo": "sha256:c0e70387664f30cd9cf2795b547e4a9a51002c44a4a86aa9335ab030134bf392",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "f5d2c6a1e0c86e4234ea601552dbabb4ced0e013a1efcbfb439f1f6a7a9275b0"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "primaryPackagePurpose": "CONTAINER"
+  }
+ ],
+ "files": [
+  {
+   "fileName": "usr/bin/hash",
+   "SPDXID": "SPDXRef-File-usr-bin-hash-082e37734829e5fd",
+   "fileTypes": [
+    "TEXT"
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA1",
+     "checksumValue": "72baf7f3448f4cdccad27005032868973a557d29"
+    },
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "a5c3efd29eb134da49b68b78155c0338ab614eec99094bd07cdda7e99e53ddca"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseInfoInFiles": [
+    "NOASSERTION"
+   ],
+   "copyrightText": "NOASSERTION",
+   "comment": "layerID: sha256:f72362c98463bf060742f99c00c98289030cc7ab433ff61d58dd67e6a4a5c001"
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-bash-1bbc2936e211745f",
+   "relatedSpdxElement": "SPDXRef-File-usr-bin-hash-082e37734829e5fd",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.access.redhat.com-ubi9-ubi-minimal",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-1bbc2936e211745f",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.access.redhat.com-ubi9-ubi-minimal",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bzip2-libs-5f02557aba2b2ca5",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.access.redhat.com-ubi9-ubi-minimal",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-openssl-libs-76975f51cf3dedcd",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-DocumentRoot-Image-registry.access.redhat.com-ubi9-ubi-minimal",
+   "relationshipType": "DESCRIBES"
+  }
+ ]
+}

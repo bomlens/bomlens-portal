@@ -1,0 +1,74 @@
+SPDXVersion: SPDX-2.3
+DataLicense: CC0-1.0
+SPDXID: SPDXRef-DOCUMENT
+DocumentName: registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782
+DocumentNamespace: http://trivy.dev/container_image/registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782-670b4aa3-8b78-43f2-afcd-259f1788f2e1
+Creator: Organization: aquasecurity
+Creator: Tool: trivy-0.72.0
+Created: 2026-12-25T15:45:08Z
+
+PackageName: registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782
+SPDXID: SPDXRef-ContainerImage-e8ce2462dbf26b04
+PackageDownloadLocation: NONE
+PrimaryPackagePurpose: CONTAINER
+FilesAnalyzed: false
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: NOASSERTION
+ExternalRef: PACKAGE-MANAGER purl pkg:oci/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782?arch=amd64&repository_url=registry.access.redhat.com%2Fubi10%2Fubi-minimal
+
+PackageName: redhat
+SPDXID: SPDXRef-OperatingSystem-92d579d375d4ef8c
+PackageVersion: 10.0
+PackageDownloadLocation: NONE
+PrimaryPackagePurpose: OPERATING-SYSTEM
+FilesAnalyzed: false
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: NOASSERTION
+
+PackageName: libcurl-minimal
+SPDXID: SPDXRef-Package-13ddb51fda159937
+PackageVersion: 8.9.1-5.el10
+PackageSupplier: Organization: Red Hat, Inc.
+PackageDownloadLocation: NONE
+PrimaryPackagePurpose: LIBRARY
+FilesAnalyzed: false
+PackageChecksum: MD5: c205d70e411087291cf6f533bb8ca4d8
+PackageSourceInfo: built package from: curl 8.9.1-5.el10
+PackageLicenseConcluded: curl
+PackageLicenseDeclared: curl
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/redhat/libcurl-minimal@8.9.1-5.el10?arch=x86_64&distro=redhat-10.0
+
+PackageName: audit-libs
+SPDXID: SPDXRef-Package-15239c03adde14e1
+PackageVersion: 4.0.3-1.el10
+PackageSupplier: Organization: Red Hat, Inc.
+PackageDownloadLocation: NONE
+PrimaryPackagePurpose: LIBRARY
+FilesAnalyzed: false
+PackageChecksum: MD5: 90545b0e057915303c60026884d06e02
+PackageSourceInfo: built package from: audit 4.0.3-1.el10
+PackageLicenseConcluded: LGPL-2.0-or-later
+PackageLicenseDeclared: LGPL-2.0-or-later
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/redhat/audit-libs@4.0.3-1.el10?arch=x86_64&distro=redhat-10.0
+
+PackageName: glibc
+SPDXID: SPDXRef-Package-6240085df6000a76
+PackageVersion: 2.39-46.el10_0.4
+PackageSupplier: Organization: Red Hat, Inc.
+PackageDownloadLocation: NONE
+PrimaryPackagePurpose: LIBRARY
+FilesAnalyzed: false
+PackageChecksum: MD5: c78f1759c41d79f8a59e49549f394072
+PackageSourceInfo: built package from: glibc 2.39-46.el10_0.4
+PackageLicenseConcluded: LGPL-2.1-or-later AND SunPro AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND BSD-3-Clause AND GPL-2.0-or-later AND LGPL-2.1-or-later WITH GNU-compiler-exception AND GPL-2.0-only AND ISC AND LicenseRef-Fedora-Public-Domain AND HPND AND CMU-Mach AND LGPL-2.1-only AND LGPL-2.0-or-later AND Unicode-DFS-2015 AND GFDL-1.1-or-later AND GPL-1.0-or-later AND FSFUL AND MIT AND Inner-Net-2.0 AND X11 AND GPL-2.0-or-later WITH GCC-exception-2.0 AND GFDL-1.3-only AND GFDL-1.1-only
+PackageLicenseDeclared: LGPL-2.1-or-later AND SunPro AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND BSD-3-Clause AND GPL-2.0-or-later AND LGPL-2.1-or-later WITH GNU-compiler-exception AND GPL-2.0-only AND ISC AND LicenseRef-Fedora-Public-Domain AND HPND AND CMU-Mach AND LGPL-2.1-only AND LGPL-2.0-or-later AND Unicode-DFS-2015 AND GFDL-1.1-or-later AND GPL-1.0-or-later AND FSFUL AND MIT AND Inner-Net-2.0 AND X11 AND GPL-2.0-or-later WITH GCC-exception-2.0 AND GFDL-1.3-only AND GFDL-1.1-only
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/redhat/glibc@2.39-46.el10_0.4?arch=x86_64&distro=redhat-10.0
+
+##### Other Licenses
+
+##### Relationships
+
+Relationship: SPDXRef-ContainerImage-e8ce2462dbf26b04 CONTAINS SPDXRef-OperatingSystem-92d579d375d4ef8c
+Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-ContainerImage-e8ce2462dbf26b04
+Relationship: SPDXRef-Package-13ddb51fda159937 DEPENDS_ON SPDXRef-Package-6240085df6000a76
+Relationship: SPDXRef-Package-15239c03adde14e1 DEPENDS_ON SPDXRef-Package-6240085df6000a76

@@ -18,6 +18,9 @@ Preparation means three things:
 * :mod:`services.trivy_component_tree` lists nested components at the top
   level and removes what would hide or fail a match there.
 
+SPDX, JSON and Tag-Value, gets the names and the removals from
+:mod:`services.trivy_spdx`.
+
 The seam is here rather than inside ``integrations.trivy`` because the
 adapter's job is to run a binary on a file, not to decide what that file
 should say; and because the prepared copy has to land in a workspace the
@@ -48,9 +51,15 @@ from services import (
     scan_outcome,
     trivy_component_tree,
     trivy_component_types,
+    trivy_spdx,
 )
 from services.os_context import OsContext
-from services.sbom_conformance import FORMAT_CYCLONEDX, detect_format
+from services.sbom_conformance import (
+    FORMAT_CYCLONEDX,
+    FORMAT_SPDX_JSON,
+    FORMAT_SPDX_TV,
+    detect_format,
+)
 
 log = structlog.get_logger("tasks.trivy_input")
 
@@ -111,8 +120,11 @@ def prepare_trivy_sbom(
         target = target_dir / sbom_path.name
         # Written as it is serialised: a large document is not held a second
         # time as one string and a third time as bytes.
-        with target.open("w", encoding="utf-8") as handle:
-            json.dump(document, handle, ensure_ascii=False)
+        if isinstance(document, bytes):
+            target.write_bytes(document)
+        else:
+            with target.open("w", encoding="utf-8") as handle:
+                json.dump(document, handle, ensure_ascii=False)
     except (OSError, ValueError, RecursionError) as exc:
         log.warning(
             "trivy_input_write_failed",
@@ -177,12 +189,22 @@ def prepare_trivy_sbom(
 
 def _prepare(
     sbom_path: Path,
-) -> tuple[dict[str, Any], OsContext | None, int, int, int, Counter[str]] | None:
-    """The changed document and what changed, or None to scan the original."""
+) -> tuple[dict[str, Any] | bytes, OsContext | None, int, int, int, Counter[str]] | None:
+    """The changed document and what changed, or None to scan the original.
+
+    A JSON document comes back parsed, a Tag-Value one as its bytes.
+    """
     oversized = sbom_path.stat().st_size > _MAX_ENRICH_BYTES
     if oversized:
         log.info("trivy_input_too_large_to_enrich", size=sbom_path.stat().st_size)
-    fmt, document = detect_format(sbom_path.read_bytes())
+    raw = sbom_path.read_bytes()
+    fmt, document = detect_format(raw)
+    if fmt == FORMAT_SPDX_TV:
+        edited = trivy_spdx.prepare_tag_value(raw)
+        if edited is None:
+            return None
+        text, names, dropped = edited
+        return text, None, 0, names, 0, dropped
     if document is None:
         return None
     cyclonedx = fmt == FORMAT_CYCLONEDX
@@ -200,9 +222,14 @@ def _prepare(
         renamed = trivy_component_tree.rename_duplicate_refs(document)
         # Before the OS is inferred, so the packages can still name one.
         hidden = trivy_component_tree.hide_unreadable_os(document)
+    elif fmt == FORMAT_SPDX_JSON:
+        names = trivy_spdx.rename_distro_names(document)
+        hidden = trivy_spdx.hide_unreadable_os(document)
     context = None if oversized else os_context.add_os_context(fmt, document)
     if cyclonedx:
         left_out += trivy_component_tree.drop_unmatchable_os_packages(document)
+    elif fmt == FORMAT_SPDX_JSON:
+        left_out += trivy_spdx.drop_unmatchable_os_packages(document)
     if context is None and not (retyped or names or moved or renamed or hidden or left_out):
         return None
     return document, context, retyped, names, moved, left_out

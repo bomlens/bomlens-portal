@@ -1,0 +1,160 @@
+{
+ "SchemaVersion": 2,
+ "Metadata": {
+  "OS": {
+   "Family": "sles",
+   "Name": "15.5",
+   "EOSL": true
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/sles.spdx.json (sles 15.5)",
+   "Class": "os-pkgs",
+   "Type": "sles",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "SUSE-SU-2025:01784-1",
+     "PkgID": "glibc@2.31-150300.89.2",
+     "PkgName": "glibc",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+      "UID": "9057bcf0d8fd3ba0"
+     },
+     "InstalledVersion": "2.31-150300.89.2",
+     "FixedVersion": "2.31-150300.95.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:4bdc99d1e8f8f86d5b6c5f90fcc4e95399f8a4cb902b658acb3a5a7e297f53a8",
+     "Title": "Security update for glibc",
+     "Description": "This update for glibc fixes the following issues:\n\nSecurity issues fixed:\n\n- CVE-2025-4802: possible execution of attacker controlled code when statically linked setuid binaries using dlopen\n  search for libraries to load in LD_LIBRARY_PATH (bsc#1243317).\n\nOther issues fixed:\n\n- Multi-threaded application hang due to deadlock when `pthread_cond_signal` fails to wake up `pthread_cond_wait`\n  as a consequence of a bug related to stealing of signals (bsc#1234128).\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1234128",
+      "https://bugzilla.suse.com/1243317",
+      "https://lists.suse.com/pipermail/sle-updates/2025-May/039476.html",
+      "https://www.suse.com/security/cve/CVE-2025-4802/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2025/suse-su-202501784-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2026:0896-1",
+     "PkgID": "glibc@2.31-150300.89.2",
+     "PkgName": "glibc",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm",
+      "UID": "9057bcf0d8fd3ba0"
+     },
+     "InstalledVersion": "2.31-150300.89.2",
+     "FixedVersion": "2.31-150300.98.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:ec5aa11b9a829e37da11e44586f53850c940fd706b8d132adac0e126480730e1",
+     "Title": "Security update for glibc",
+     "Description": "This update for glibc fixes the following issues:\n\n- CVE-2026-0861: memalign: reinstate alignment overflow check (bsc#1256766)\n- CVE-2026-0915: resolv: Fix NSS DNS backend for getnetbyaddr (bsc#1256822)\n- CVE-2025-15281: posix: Reset wordexp_t fields with WRDE_REUSE (bsc#1257005)\n- CVE-2025-8058: posix: Fix double-free after allocation failure in regcomp (bsc#1246965)\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1246965",
+      "https://bugzilla.suse.com/1256766",
+      "https://bugzilla.suse.com/1256822",
+      "https://bugzilla.suse.com/1257005",
+      "https://lists.suse.com/pipermail/sle-security-updates/2026-March/024696.html",
+      "https://www.suse.com/security/cve/CVE-2025-15281/",
+      "https://www.suse.com/security/cve/CVE-2025-8058/",
+      "https://www.suse.com/security/cve/CVE-2026-0861/",
+      "https://www.suse.com/security/cve/CVE-2026-0915/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2026/suse-su-20260896-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2025:03438-1",
+     "PkgID": "libopenssl1_1@1.1.1l-150500.17.37.1",
+     "PkgName": "libopenssl1_1",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+      "UID": "2f002cc0551ff545"
+     },
+     "InstalledVersion": "1.1.1l-150500.17.37.1",
+     "FixedVersion": "1.1.1l-150500.17.43.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:4eb339192565be5de3568040642f7143636ec2e1aaa83ed1be1d2e0dd73d381f",
+     "Title": "Security update for openssl-1_1",
+     "Description": "This update for openssl-1_1 fixes the following issues:\n\n- CVE-2025-9230: incorrect check of key size can lead to out-of-bounds read and write in RFC 3211 KEK unwrap\n  (bsc#1250232).\n  ",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1250232",
+      "https://lists.suse.com/pipermail/sle-updates/2025-September/041981.html",
+      "https://www.suse.com/security/cve/CVE-2025-9230/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2025/suse-su-202503438-1/"
+     ]
+    },
+    {
+     "VulnerabilityID": "SUSE-SU-2026:1290-1",
+     "PkgID": "libopenssl1_1@1.1.1l-150500.17.37.1",
+     "PkgName": "libopenssl1_1",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/suse/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm",
+      "UID": "2f002cc0551ff545"
+     },
+     "InstalledVersion": "1.1.1l-150500.17.37.1",
+     "FixedVersion": "1.1.1l-150500.17.51.1",
+     "Status": "fixed",
+     "SeveritySource": "suse-cvrf",
+     "DataSource": {
+      "ID": "suse-cvrf",
+      "Name": "SUSE CVRF",
+      "URL": "https://ftp.suse.com/pub/projects/security/cvrf/"
+     },
+     "Fingerprint": "sha256:767e41933670093dfff12a791a171df6624278f2ea38e030cd9b398d8f2e17e5",
+     "Title": "Security update for openssl-1_1",
+     "Description": "This update for openssl-1_1 fixes the following issues:\n\n- CVE-2026-28387: Potential use-after-free in DANE client code (bsc#1260441).\n- CVE-2026-28388: NULL Pointer Dereference When Processing a Delta CRL (bsc#1260442).\n- CVE-2026-28389: Possible NULL dereference when processing CMS KeyAgreeRecipientInfo (bsc#1260443).\n- CVE-2026-31789: Heap buffer overflow in hexadecimal conversion (bsc#1260444).\n",
+     "Severity": "HIGH",
+     "VendorSeverity": {
+      "suse-cvrf": 3
+     },
+     "References": [
+      "https://bugzilla.suse.com/1260441",
+      "https://bugzilla.suse.com/1260442",
+      "https://bugzilla.suse.com/1260443",
+      "https://bugzilla.suse.com/1260444",
+      "https://lists.suse.com/pipermail/sle-security-updates/2026-April/025312.html",
+      "https://www.suse.com/security/cve/CVE-2026-28387/",
+      "https://www.suse.com/security/cve/CVE-2026-28388/",
+      "https://www.suse.com/security/cve/CVE-2026-28389/",
+      "https://www.suse.com/security/cve/CVE-2026-31789/",
+      "https://www.suse.com/support/security/rating/",
+      "https://www.suse.com/support/update/announcement/2026/suse-su-20261290-1/"
+     ]
+    }
+   ]
+  }
+ ]
+}
