@@ -27,7 +27,11 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session
 
 from models import SecurityFinding, VulnerabilityFinding
-from models.security_finding_vocab import EPISODE_FIRST_DETECTED, INITIAL_STATUS
+from models.security_finding_vocab import (
+    EPISODE_FIRST_DETECTED,
+    INITIAL_STATUS,
+    RESOLVED_STATUS,
+)
 from services.finding_episodes import SOURCE_SCAN, EpisodeEvent, record_episodes
 from services.sca_identity_link import acquire_pair_lock, link_scan_findings
 from services.sca_verdict import FINDING_COLUMN_OF, MOVED_SNAPSHOT_COLUMNS, verdict_token_bump
@@ -84,10 +88,27 @@ def seed_sla_deadlines(session: Session, scan_ids: Sequence[uuid.UUID]) -> int:
     not change. A state written here goes into the finding episode record like
     any other (nothing while ``FINDING_HISTORY_ENABLED`` is off). Call after the
     seeded verdicts; the rows must be linked. The caller commits.
+
+    A ``fixed`` verdict raises ``ValueError`` with nothing written: the product
+    resolves such a row (``resolved_at``), and a status without it is a state no
+    real finding has.
     """
     linked = select(VulnerabilityFinding.security_finding_id).where(
         VulnerabilityFinding.scan_id.in_(list(scan_ids))
     )
+    fixed = session.execute(
+        select(SecurityFinding.id)
+        .where(
+            SecurityFinding.id.in_(linked),
+            SecurityFinding.status.is_(None),
+            SecurityFinding.verdict_status == RESOLVED_STATUS,
+        )
+        .limit(1)
+    ).first()
+    if fixed is not None:
+        raise ValueError(
+            "a fixed verdict cannot be given a state here: the row would hold no resolution"
+        )
     written = session.execute(
         update(SecurityFinding)
         .where(SecurityFinding.id.in_(linked), SecurityFinding.status.is_(None))

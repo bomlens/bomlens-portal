@@ -627,7 +627,7 @@ SELECT CASE WHEN count(*) = 0 THEN -1
 
 ### SLA 필터·정렬
 
-- **필터** — 툴바의 **SLA** 컨트롤로 테이블을 한 상태로 좁힙니다(`sla=overdue`, `sla=imminent`, `sla=ok`). SLA가 없는 결과(Info / Unknown 심각도)는 어떤 값에도 걸리지 않습니다.
+- **필터** - 툴바의 **SLA** 컨트롤로 테이블을 한 상태로 좁힙니다(`sla=overdue`, `sla=imminent`, `sla=ok`). SLA 기한이 없는 결과(적용되지 않거나 아직 계산하지 않은 경우)는 이 세 값 어디에도 걸리지 않습니다.
 - **정렬** — 정렬 컨트롤에서 **SLA 기한**(`sort=sla_due`)을 선택합니다. 오름차순이면 가장 급한 결과가 맨 위로 오고, SLA가 없는 결과는 정렬 순서와 무관하게 항상 마지막입니다(`NULLS LAST`).
 
 실무에서 시계 대비로 관리할 대상은 **미해결** 작업입니다. 디스포지션을 내린 결과(`Not affected`, `False positive`, `Fixed`)도 API에서는 계산된 날짜를 유지하지만, 빌드 게이트와 아래 초과 알림에서는 제외됩니다.

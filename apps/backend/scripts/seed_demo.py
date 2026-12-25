@@ -1777,6 +1777,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                     "Seeded in-triage justification carried verbatim to VEX."
                 ),
             )
+            seed_sla_deadlines(sync, [ana_scan.id])
 
         await session.run_sync(_ana_verdicts)
     summary["analysis_project"] = True
@@ -1872,6 +1873,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                 status="suppressed",
                 analysis_justification="Seeded suppression for the SUP_P fixture.",
             )
+            seed_sla_deadlines(sync, [sup_scan.id])
 
         await session.run_sync(_sup_verdict)
     summary["suppressed_project"] = True

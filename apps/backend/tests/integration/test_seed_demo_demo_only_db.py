@@ -92,6 +92,18 @@ async def _demo_project_names(
         return set(rows)
 
 
+async def _findings_of(db_factory: async_sessionmaker[Any], name: str) -> list[Any]:
+    from models import Project, SecurityFinding
+
+    async with db_factory() as session:
+        rows = await session.execute(
+            select(SecurityFinding)
+            .join(Project, Project.id == SecurityFinding.project_id)
+            .where(Project.name == name)
+        )
+        return list(rows.scalars())
+
+
 async def _demo_deadlines(db_factory: async_sessionmaker[Any]) -> list[Any]:
     from models import Project, SecurityFinding
 
@@ -164,6 +176,11 @@ async def test_demo_only_seed_creates_exactly_the_documented_projects(
         assert full["verify_baseline"] is not None
         names_after_full = await _demo_project_names(db_factory)
         assert _BASELINE_PROJECT_NAMES <= names_after_full
+        # The verification scans with findings get a state and a deadline too.
+        for name in ("Project 2f44fc72e0", "Project d86682144a"):
+            findings = await _findings_of(db_factory, name)
+            assert findings, name
+            assert all(f.status == f.verdict_status and f.due_on for f in findings), name
     finally:
         # Leave the shared integration DB in the canonical full-seed state
         # other suites assume, and remove the sentinel (the reseeded demo

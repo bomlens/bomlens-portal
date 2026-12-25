@@ -697,7 +697,7 @@ drawer always shows the finding layer's).
 
 ### Filter and sort by SLA
 
-- **Filter** — the toolbar's **SLA** control narrows the table to one state (`sla=overdue`, `sla=imminent`, or `sla=ok`). Findings without an SLA (Info / Unknown severity) never match any token.
+- **Filter** - the toolbar's **SLA** control narrows the table to one state (`sla=overdue`, `sla=imminent`, or `sla=ok`). Findings without a deadline (none applies to the finding, or it has not been calculated yet) never match any of these.
 - **Sort** — pick **SLA due** in the sort control (`sort=sla_due`). Ascending puts the most urgent finding on top; findings without an SLA always sort last (`NULLS LAST`), regardless of order.
 
 Only **open** work ages against the clock in practice: a finding you disposition (`Not affected`, `False positive`, `Fixed`) keeps its computed dates in the API, but it is out of the build gate and out of the breach sweep below.
