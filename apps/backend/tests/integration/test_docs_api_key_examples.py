@@ -6,7 +6,8 @@ The guides against the routes: where the docs send an API key, a key must work.
 Most endpoints are access-token only and answer a key with 401, so an example
 that sends one there reads fine and fails in a pipeline. The accepted set is
 measured by calling every operation with a real key, then compared with the
-table in the API overview and with every ``curl`` example that uses a key.
+table in the API overview and with every example that uses a key
+(``tests/_doc_key_examples.py`` reads them).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from tests._db_required import migrate_to_head
+from tests._doc_key_examples import read_examples
 from tests._helpers import (
     make_membership,
     make_organization,
@@ -35,52 +37,11 @@ _DOC_ROOTS = (
     _REPO / "docs-site" / "docs",
     _REPO / "docs-site" / "i18n" / "ko" / "docusaurus-plugin-content-docs" / "current",
 )
-_KEY_USE = re.compile(r"TRUSTEDOSS(?:_BASELINE)?_API_KEY|Bearer tos_")
-_URL = re.compile(
-    r"(?:https?://[^/\s\"']+(?:/api)?|\$\{?[A-Za-z_]*(?:URL|api)\}?|\.\.\.)"
-    r"(/(?:v1|auth)/[^\s\"'`\\)]*)"
-)
 
 
 @pytest.fixture(scope="module", autouse=True)
 def _migrate_once() -> None:
     migrate_to_head()
-
-
-def _commands(markdown: str) -> list[tuple[str, str]]:
-    """``(command, its URL)`` for every ``curl`` that sends an API key.
-
-    A YAML folded script and a ``set --`` argument list put the URL on another
-    line, so a command without one takes the nearest URL in its block, looking
-    ahead first. The URL is empty when the block names none.
-    """
-    found: list[tuple[str, str]] = []
-    fenced = re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", markdown, re.M | re.S)
-    for block in fenced:
-        joined = re.sub(r"(\\|\|)[ \t]*\n\s*", lambda m: " " if m[1] == "\\" else " | ", block)
-        lines = joined.split("\n")
-        for index, line in enumerate(lines):
-            if "curl" not in line or not _KEY_USE.search(line):
-                continue
-            nearby = lines[index : index + 7] + lines[max(index - 6, 0) : index][::-1]
-            url = next((m[1] for m in map(_URL.search, nearby) if m), "")
-            found.append((line, url))
-    prose = re.sub(r"^[ \t]*```.*?^[ \t]*```", "", markdown, flags=re.M | re.S)
-    for span in re.findall(r"`([^`\n]*curl[^`\n]*)`", prose):
-        if _KEY_USE.search(span):
-            url_match = _URL.search(span)
-            found.append((span, url_match[1] if url_match else ""))
-    return found
-
-
-def _method(command: str) -> str:
-    curl = command[command.index("curl") :]
-    explicit = re.search(r"(?:-X|--request)\s+([A-Z]+)", curl)
-    if explicit:
-        return explicit[1]
-    if re.search(r"\s(?:--get|-G)\s", curl):
-        return "GET"
-    return "POST" if re.search(r"\s(?:-d|--data[\w-]*|-F|--form)\s", curl) else "GET"
 
 
 def _matches(template: str, path: str) -> bool:
@@ -158,15 +119,12 @@ async def test_every_keyed_example_calls_an_endpoint_that_takes_a_key(surface) -
 
     for root in _DOC_ROOTS:
         for page in sorted(root.rglob("*.md*")):
-            for command, url in _commands(page.read_text()):
-                where = f"{page.relative_to(_REPO)}: {command.strip()[:160]}"
-                if not url:
-                    # A command cut short with "..." names no endpoint.
-                    if not re.search(r"\.\.\.\s*$", command):
-                        wrong.append(f"no URL this test can read: {where}")
-                    continue
-                path = url.split("?")[0]
-                method = _method(command)
+            calls, unread = read_examples(page.read_text())
+            name = page.relative_to(_REPO)
+            wrong += [f"{name}: {problem}" for problem in unread]
+            for call in calls:
+                method, path = call.method, call.path
+                where = f"{name}: {call.text}"
                 # The literal route wins over a parameterised one.
                 matching = sorted(
                     (t for m, t in operations if m == method and _matches(t, path)),

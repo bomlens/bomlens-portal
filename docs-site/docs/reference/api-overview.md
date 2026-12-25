@@ -71,7 +71,9 @@ The portal recognizes the `tos_` prefix and routes the bearer to the API-key val
 | `POST` | `/v1/projects/{project_id}/deployments` | Record a deployment |
 
 A read-only key is refused every request that changes something (`403`), so only
-the `GET` rows work with it. A project key reaches its own project only. Some of
+the `GET` rows work with it. A project key reaches its own project only. With a
+key, `GET /v1/security-check-runs/{run_id}` shows only the runs that key
+uploaded; any other run is `404`. Some of
 these endpoints also need a feature setting to be on. Everything else, including
 the SBOM, VEX, NOTICE and report downloads, takes an access token.
 

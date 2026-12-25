@@ -70,7 +70,9 @@ Authorization: Bearer tos_<prefix>_<secret>
 | `POST` | `/v1/projects/{project_id}/deployments` | 배포 기록 |
 
 읽기 전용 키는 무언가를 바꾸는 요청을 모두 거절당하므로(`403`) `GET` 행만 쓸 수
-있습니다. 프로젝트 키는 자기 프로젝트에만 닿습니다. 일부 주소는 기능 설정을 켜야
+있습니다. 프로젝트 키는 자기 프로젝트에만 닿습니다. 키로 부른
+`GET /v1/security-check-runs/{run_id}`는 그 키가 업로드한 실행만 보여 주며,
+다른 실행은 `404`입니다. 일부 주소는 기능 설정을 켜야
 동작합니다. SBOM, VEX, NOTICE, 보고서 내려받기를 포함해 나머지는 모두 액세스
 토큰을 받습니다.
 
