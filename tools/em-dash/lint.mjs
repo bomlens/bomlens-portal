@@ -74,6 +74,9 @@ const WATCHED = new Set([
 
 /** Paths that are someone else's text, or ours but frozen deliberately. */
 const SKIP_PREFIXES = [
+  // The verification team's specs, kept byte for byte (PROVENANCE.md rule 1).
+  // The specs only; the files of ours beside them stay checked.
+  "tests/verify-specs/specs/",
   "apps/frontend/tests/visual/visual.spec.ts-snapshots/",
   "docs-site/i18n/",
   "THIRD_PARTY_NOTICES",
