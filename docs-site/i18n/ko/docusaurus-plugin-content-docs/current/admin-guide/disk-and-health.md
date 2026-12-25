@@ -28,7 +28,7 @@ sidebar_position: 3
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors` 중 하나이며, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`도 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch` 중 하나이며, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`도 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
 - **상세** — `ok`가 아닐 때의 오류 메시지 또는 텔레메트리 요약.
 
@@ -48,9 +48,17 @@ sidebar_position: 3
 | `disk` | Workspace 볼륨 사용량을 warn / critical 임계와 비교. |
 | `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성이며 큐 길이가 내부 임계를 넘으면 `degraded`로 표시됩니다. |
 | `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
+| `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
 
 포털은 `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 worker(와 worker가 의존하는 broker)도 도달 가능.
+
+### CVE 재매칭 행 {#cve-re-matching}
+
+- **밀린 스캔이 계속 남아 있을 때**: beat와 작업자가 실행 중인지 확인하십시오. 실행 중이면 처리할 수 있는 수(기본값으로 72시간에 약 600개)보다 스캔이 많은 것입니다. `VULN_REMATCH_BATCH_SIZE`를 올리고 작업자 컨테이너를 다시 만드십시오.
+- **저장된 SBOM이 없는 스캔**의 수도 함께 보입니다. 압축 파일은 프로젝트마다 하나만 보관하므로 일부가 없는 것은 정상입니다. 재매칭할 수 있는 스캔이 하나도 남지 않았고 저장되어 있어야 할 SBOM이 없으면 `degraded`입니다. 작업 공간 볼륨이 마운트되어 있는지, 데이터베이스와 함께 복원했는지 확인하십시오. `SCAN_SOURCE_RETENTION=none`이면 이 판단에서 소스 스캔을 제외합니다.
+- **컨테이너 스캔**은 재매칭하지 않으며 세지도 않습니다.
+- beat가 멈추고 새 데이터베이스도 오지 않으면 이 행은 `ok`로 남습니다. 이때는 **데이터 피드** 상자의 Trivy DB 행이 데이터베이스가 오래됐다고 알립니다.
 
 ### endoflife.date 스냅샷 행 {#eol-panel}
 
@@ -161,6 +169,8 @@ docker-compose -f docker-compose.yml exec backend \
 
 대개 단일 스캔의 소스 클론(`<scan_id>/source/`) + scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`)이 workspace를 지배합니다. `cdxgen` 캐시(`<scan_id>/cdxgen/`)도 시간이 지나면서 커집니다.
 
+업로드한 SBOM도 `sbom-ingest/<project_id>/`에 하나당 최대 32 MiB(`SBOM_INGEST_MAX_BYTES`)까지 남습니다. [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)이 이 파일을 읽으므로 직접 지우지 마십시오. [스캔 보존 정책](../reference/env-variables.md)이 스캔을 지우면 6시간마다 도는 정리 작업이 24시간이 지난 파일을 지우고, 릴리스 라벨이 붙은 스캔은 계속 보존됩니다. 이 디렉터리는 작업 공간에 있으므로 작업 공간 백업도 그만큼 커집니다.
+
 ### 2. 공간 확보
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
@@ -234,6 +244,7 @@ docker-compose -f docker-compose.yml exec backend \
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | 최근 하루 동안 끝난 스캔 가운데 선택 단계가 열화된 스캔 수. 프로젝트 개요 탭에 나오는 목록과 같습니다. 단계와 사유 조합은 창 안의 스캔이 기록해야 나타납니다 |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔 가운데 프로젝트 자체 파일의 라이선스 탐지가 실행되지 않은 스캔 수. 관리자가 일부러 끈 경우는 세지 않습니다 |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔이 하지 못한 라이선스 조회 수의 합. 조회 300건을 건너뛴 스캔 하나는 300으로 셉니다 |
+| `bomlens_portal_rematch_scans` | `state` | [자동 재매칭](../user-guide/vulnerabilities.md#재탐지) 상태별 현재 스캔 결과 수: `current`(최신), `overdue`(너무 오래 기다림, 기준은 [`vulnerability_rematch` 점검](#health)과 같음), `failing`(똑같이 늦었지만 마지막 비교 뒤에 시도했고 결과가 없음), `no_sbom`(SBOM이 저장되어 있지 않아 비교할 수 없음), `container`(재매칭하지 않음). `VULN_REMATCH_BATCH_SIZE`가 기본값 50이면 72시간 동안 약 600개를 처리합니다. `overdue`가 계속 남아 있으면 beat가 멈췄거나 스캔이 그보다 많다는 뜻입니다. beat를 확인한 뒤 값을 올리십시오 |
 | `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `stale_baseline_scan`은 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`보다 오래되었고 그 뒤 스캔은 다른 브랜치의 것이므로 기본 브랜치를 확인해야 하며, `upload_only`는 업로드한 소스 압축 파일만 있어 기본 브랜치를 정해도 풀리지 않고, `no_unit_target`은 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없으며, `units_held`는 모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었다는 뜻이고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |

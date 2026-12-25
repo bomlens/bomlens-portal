@@ -88,7 +88,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
    The boot-time `trivy --download-db-only` runs and re-populates the directory within 1–3 minutes.
 3. **Mirror fallback** (if `ghcr.io` is unreachable from the worker): point `TRIVY_DB_REPOSITORY` at your internal mirror — see [Vulnerability data — Air-gapped operation](./vulnerability-data.md#air-gapped).
 
-After recovery, the automatic re-match beat picks up missed CVEs against existing scans on its next cycle — no operator action.
+After recovery, the automatic re-match finds the missed CVEs of source scans and uploaded SBOMs over its next runs. Container images have to be scanned again.
 
 ### Escalate
 - If two refresh attempts fail with the same error, OR

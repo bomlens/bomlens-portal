@@ -82,7 +82,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
    부팅 시 `trivy --download-db-only`가 실행되어 1~3분 내 디렉터리를 재채움.
 3. **미러 폴백**(워커에서 `ghcr.io` 도달 불가 시): `TRIVY_DB_REPOSITORY`를 사내 미러로 설정 — [취약점 데이터 — Air-gapped 운영](./vulnerability-data.md#air-gapped) 참조.
 
-복구 후 자동 재매칭 beat이 다음 사이클에서 기존 스캔에 대해 누락된 CVE를 가져옵니다 — 운영자 액션 불필요.
+복구 후 자동 재매칭이 다음 실행들에서 소스 스캔과 업로드한 SBOM의 누락된 CVE를 찾습니다. 컨테이너 이미지는 다시 스캔해야 합니다.
 
 ### 에스컬레이션
 - 두 번의 refresh 시도가 같은 오류로 실패하거나,

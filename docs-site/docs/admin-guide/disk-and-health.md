@@ -28,7 +28,7 @@ Together they let you catch problems before users notice.
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 The **/admin/health** page lists every component the portal depends on. Each row shows:
 
-- **Component**: one of `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
+- **Component**: one of `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
 - **State** — `ok` (green), `degraded` (yellow), `down` (red). The label rendered in the UI is locale-aware (the EN locale shows "OK / Degraded / Down"), but the API contract emits the lower-case enum above.
 - **Detail** — error message or telemetry summary when the state is not `ok`.
 
@@ -48,9 +48,17 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 | `disk` | Workspace volume usage compared to the warn / critical thresholds. |
 | `active_scans` | Count of scans currently `queued` or `running`. Informational; surfaces as `degraded` when the queue length crosses an internal threshold. |
 | `last_24h_errors` | Count of scans that **failed** in the last 24 h, counted by completion time. Informational. The name is historical and does not describe what is counted. |
+| `vulnerability_rematch` | How the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
 | `gate_verdict_repost` | Minutes since the [gate verdict repost](../reference/gate-verdicts-api.md#reevaluation) beat last finished a run, read from Redis. `degraded` when the last run is 15 minutes old or more, or when no run is recorded in the last day: commit statuses whose post timed out or failed are not posted again meanwhile. Shown only while `GATE_VERDICTS_ENABLED` is on. |
 
 The portal does not separately probe `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, or `traefik`. Their liveness is implicit: if the dashboard renders at all, the backend is up; if the `celery` row is `ok`, the worker (and the broker the worker depends on) are reachable.
+
+### CVE re-matching row {#cve-re-matching}
+
+- **Scans stay behind**: check that the beat and the workers run. If they do, there are more scans than the runs get through, about 600 in 72 hours by default. Raise `VULN_REMATCH_BATCH_SIZE` and recreate the worker containers.
+- **Scans without a stored SBOM** are counted next to the others. Some are normal, because one archive is kept per project. When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
+- **Container scans** are never matched again and not counted.
+- If the beat stops and no new database arrives either, this row stays `ok`. The Trivy DB row of the **Data feeds** box then reports the old database.
 
 ### endoflife.date snapshot row {#eol-panel}
 
@@ -169,6 +177,8 @@ docker-compose -f docker-compose.yml exec backend \
 
 Most often a single scan's source clone (`<scan_id>/source/`) + scancode license-detection output (`<scan_id>/scancode/scancode.json`) dominates the workspace. The `cdxgen` cache (`<scan_id>/cdxgen/`) also grows over time.
 
+Uploaded SBOMs are kept too, in `sbom-ingest/<project_id>/`, up to 32 MiB each (`SBOM_INGEST_MAX_BYTES`), because the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) reads them. Do not delete them by hand: a cleanup that runs every 6 hours removes a file more than 24 hours old whose scan was removed by [scan retention](../reference/env-variables.md), and scans with a release label are kept for good. The directory is part of the workspace, so workspace backups grow with it.
+
 ### 2. Free space
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
@@ -242,6 +252,7 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | Scans finished in the last day on which an optional stage degraded, the same list the project Overview shows. A stage and reason pair appears once a scan in the window records it |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | Scans finished in the last day on which license detection in the project's own files did not run. Turned off on purpose is not counted |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | License lookups not made by scans finished in the last day, summed, so one scan that skipped 300 lookups counts 300 |
+| `bomlens_portal_rematch_scans` | `state` | Current scan results by where they stand with the [automatic re-match](../user-guide/vulnerabilities.md#re-detection): `current`, `overdue` (waiting too long, as defined for the [`vulnerability_rematch` probe](#health)), `failing` (as late, but tried since the last match without a result), `no_sbom` (the SBOM is not stored, so it cannot be matched) and `container` (never matched again). With the default `VULN_REMATCH_BATCH_SIZE` of 50, the runs get through about 600 scans in 72 hours. A lasting `overdue` count means the beat has stopped or there are more: check the beat, then raise it |
 | `bomlens_portal_sca_verdict_pairs` | `state` | Projects and package gates (SCA, container) by where their vulnerability verdicts live: `cut_over` to the finding layer, or still on the scan rows and why: `pending` (the next run moves it), `unlinked_rows` (waiting for the link backfill), `no_baseline_scan` (no scan of the default branch yet, so set the default branch), `stale_baseline_scan` (the default branch scans are older than `SECURITY_CHECK_TARGET_RETIRE_DAYS` and newer scans are of other branches, so check the default branch), `upload_only` (only uploaded source archives, which no default branch helps), `no_unit_target` (no default branch scan says what it scanned), `units_held` (every image or SBOM subject dropped too many findings at once in its latest default branch scan), `states_disabled` (the finding workflow is off), `unit_already_judged` (a scan of the pair was already judged as a verdict unit before the move, so the move would not know what the unit holds; report it, it is not expected) |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | What the daily consistency check of the vulnerability verdicts found, summed over projects. All zero on a healthy installation: `unlinked_rows` (scan rows of a moved pair that belong to no finding), `identity_verdict_not_cut_over` (a pair not moved, or moved back, whose findings still hold a person's verdict), `open_conflicts` (findings the identity backfill could not merge), `old_kind_pending_approvals` (requests still waiting on a scan row of a moved pair), `unjudged_scans` (default branch scans of a moved pair that were never judged), `untargeted_rows` (findings a unit's current scan shows that its judgment did not record). No samples until the check has run; the admin status (`GET /v1/admin/sca-verdict-cutover`, `consistency`) lists the pairs |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | none | When that check last ran. No sample until it has run, or once its result is more than three days old |

@@ -874,6 +874,22 @@ def _has_zero_value_downloaded_at(metadata: dict[str, Any]) -> bool:
     return _parse_iso(metadata.get("DownloadedAt")) == _GO_ZERO_TIME
 
 
+def trivy_db_downloaded_at() -> datetime | None:
+    """When this installation got the vulnerability database it has now.
+
+    ``DownloadedAt``, not ``UpdatedAt``: the latter is when upstream built the
+    database, which on a mirror can be weeks before it arrived here. A cache
+    directory copied to an offline installation brings its metadata along, so
+    there it can be when the connected side downloaded it, earlier than the
+    copy. Without the field, ``UpdatedAt``. None when there is no database, its
+    metadata cannot be read, or its download never finished.
+    """
+    metadata = _parse_trivy_metadata(trivy_cache_dir() / "db" / "metadata.json")
+    if metadata is None or _has_zero_value_downloaded_at(metadata):
+        return None
+    return _parse_iso(metadata.get("DownloadedAt")) or _parse_iso(metadata.get("UpdatedAt"))
+
+
 def _sum_db_size(db_dir: Path) -> int | None:
     """Sum file sizes inside ``cache_dir/db/`` for the admin panel."""
     if not db_dir.exists() or not db_dir.is_dir():
@@ -971,6 +987,7 @@ __all__ = [
     "run_trivy_image",
     "run_trivy_sbom",
     "trivy_cache_dir",
+    "trivy_db_downloaded_at",
     "trivy_db_refresh_interval_hours",
     "trivy_db_repository",
 ]

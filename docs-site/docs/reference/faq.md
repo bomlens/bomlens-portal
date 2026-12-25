@@ -40,7 +40,7 @@ Component detection uses cdxgen, which covers 30+ language and build systems. Li
 
 ### My scan finished but there are no vulnerabilities — is that a bug? {#no-vulns}
 
-Most often the Trivy database had not finished downloading when the scan ran. The findings appear automatically once the database arrives (the re-match beat re-scans existing SBOMs); no re-scan is needed. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
+Most often the Trivy database had not finished downloading when the scan ran. The findings appear automatically once the database arrives (the automatic re-match compares existing SBOMs again); no re-scan is needed, except for container images. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
 
 ### How long does a scan take? {#scan-duration}
 
@@ -48,7 +48,7 @@ A source scan is dominated by the cdxgen walk and scancode; a container scan is 
 
 ### How often should I scan? {#scan-frequency}
 
-Scan on source change (every PR/push via CI); let the re-match beat handle new CVEs on unchanged code. See [Best practices → Scan frequency](../best-practices/scan-frequency.md).
+Scan on source change (every PR/push via CI); let the re-match beat handle new CVEs on unchanged code. Scan container images on a schedule, because they are not re-matched. See [Best practices → Scan frequency](../best-practices/scan-frequency.md).
 
 ## Air-gapped and offline {#air-gapped}
 
@@ -62,7 +62,7 @@ By default, no scan data leaves your network. License enrichment can fetch decla
 
 ### How do I keep the Trivy database current in an air-gapped install? {#airgap-db}
 
-Point `TRIVY_DB_REPOSITORY` at an internal mirror and refresh it on your own schedule; the worker re-matches existing SBOMs after each refresh. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and [Best practices → Upgrade cadence](../best-practices/upgrade-cadence.md#trivy-db).
+Point `TRIVY_DB_REPOSITORY` at an internal mirror and refresh it on your own schedule; the worker re-matches existing SBOMs every 6 hours. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and [Best practices → Upgrade cadence](../best-practices/upgrade-cadence.md#trivy-db).
 
 ## Licenses and policy {#licenses-policy}
 

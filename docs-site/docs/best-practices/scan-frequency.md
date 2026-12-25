@@ -25,7 +25,7 @@ A finding surfaces from the combination of two independent inputs. Separating th
 
 Software Bill of Materials (SBOM) is the machine-readable inventory of components a scan produces. CVE is Common Vulnerabilities and Exposures, the public identifier for a known vulnerability.
 
-The mistake is scheduling nightly re-scans "so we catch new CVEs". You do not need to: BomLens Portal already re-matches existing SBOMs against the refreshed database on a beat. Scheduling scans to chase CVE freshness only burns queue slots and disk.
+The mistake is scheduling nightly re-scans "so we catch new CVEs". You do not need to: BomLens Portal already re-matches the SBOMs of source scans and uploads against the refreshed database on a beat. Scheduling scans to chase CVE freshness only burns queue slots and disk.
 
 ## Scan on source change {#on-source-change}
 
@@ -72,6 +72,10 @@ Match the trigger to the branch's role rather than applying one rule everywhere:
 | Vendored / third-party imports | Scan when the vendored tree changes | No package manager event fires on its own. |
 
 The one place a **scheduled** scan earns its slot is a project whose dependencies drift *without* a commit — for example a build that resolves a floating version range at build time. There, a weekly scheduled scan re-pins the observed tree. Everything else is better served by source-change triggers plus the re-match beat.
+
+### Container images {#container-images}
+
+Container scans are **not** re-matched, so an image that is still deployed shows new CVEs only when it is scanned again. Scan it when it is built, and on a weekly schedule for as long as it is deployed.
 
 Retention keeps this affordable: only the latest scan per branch or PR stays live, superseded snapshots are reclaimed after a grace window, and release-labelled scans are kept forever. Tune the windows in [scan retention](../admin-guide/scan-retention.md) so a high-PR-volume repository does not fill the disk.
 

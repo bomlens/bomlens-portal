@@ -21,7 +21,7 @@ Engineers triaging individual findings; security leads tracking SLA. Mutating th
 A blue **Vulnerability data unavailable** banner appears at the top of the Vulnerabilities tab when the portal can show you the *components* a scan discovered but no findings — typically because the local Trivy DB has not finished downloading yet (a fresh deployment whose worker just booted), or the DB download failed. The banner explains the cause and lists the next steps:
 
 - An admin should check the worker's Trivy DB on disk; see [Vulnerability data: Verify it worked](../admin-guide/vulnerability-data.md#verify-it-worked) for the exact command. The Trivy DB row of the **Data feeds** box on `/admin/health` shows its freshness in the UI.
-- Once the Trivy DB lands, the automatic re-match beat picks up findings on every project's most-recent SBOM — no in-app action is required from you. The banner clears automatically on the next page load that returns at least one finding.
+- Once the Trivy DB lands, the automatic re-match beat fills in the findings of source scans and uploaded SBOMs within a few hours, with no action from you. [Container scans](#re-detection) need a new scan. The banner clears automatically on the next page load that returns at least one finding.
 
 The banner is *informational*, not an error — `0 findings` on a project that is actually clean looks identical at the API level, so the message intentionally points you at the diagnostic surfaces instead of asserting a verdict.
 
@@ -991,9 +991,19 @@ their own page — see [VEX documents — export & import](./vex.md).
 
 ## Re-detection
 
-When the Trivy DB is refreshed and new CVEs land, the **automatic re-match** Celery beat task walks every project's most-recent SBOM and re-correlates. New findings appear automatically — no re-scan required.
+The **automatic re-match** compares the stored SBOM of a project's current results with the vulnerability database again, so new CVEs appear without a re-scan. A Celery beat task starts it every 6 hours, with whatever database the last refresh (`TRIVY_DB_REFRESH_HOURS`, default 168) left on the worker.
 
-The re-match runs after every successful weekly refresh (cadence `TRIVY_DB_REFRESH_HOURS`, default 168). The re-match updates each scan's `vulnerability_findings` rows in place: a finding still reported keeps its id, status, assignment and any [request for a second person](#transition-approvals); a new match is added; a finding no longer reported is removed. Operators can monitor `/admin/scans` and the per-project Vulnerabilities tab.
+| Scan | Re-matched? |
+|---|---|
+| Source scan | Yes, from the SBOM preserved with the source. One archive is kept per project, normally the latest scan's, so older scans of other branches are not re-matched. Not at all with `SCAN_SOURCE_RETENTION=none`. |
+| Uploaded SBOM | Yes, from the file you uploaded, while it is the newest result of its branch or tag. Scans without a ref count as one group whatever their kind, so a newer container scan without a ref also ends the re-match of an upload without one. An older upload of the same ref is left out even if it has a release label. |
+| Container image | **No.** The image's package list is not stored in a form that can be matched again. Scan the image again to find new CVEs, for example [on a weekly schedule](../best-practices/scan-frequency.md#container-images). |
+
+Archived projects and results replaced by a newer scan are not re-matched, except a scan that a [gate verdict](../reference/gate-verdicts-api.md#reevaluation) stands on.
+
+Each run takes up to `VULN_REMATCH_BATCH_SIZE` scans (default 50), those waiting longest first. A scan that fails waits for its next turn and does not hold up the others. An administrator sees how many scans are behind in the **CVE re-matching** row of [`/admin/health`](../admin-guide/disk-and-health.md#health).
+
+The re-match updates each scan's `vulnerability_findings` rows in place: a finding still reported keeps its id, status, assignment and any [request for a second person](#transition-approvals); a new match is added; a finding no longer reported is removed.
 
 If the **Notify on new CVE** trigger is enabled (see [admin notifications](../admin-guide/vulnerability-data.md#notifications)), the assigned team or watchers receive an email / Slack / Teams message.
 
@@ -1048,7 +1058,7 @@ Upstream feeds occasionally re-score CVEs (NVD analyst review, vendor advisories
 Possible causes:
 
 - The component's `purl` does not match the Trivy DB's normalization (rare; Maven `groupId:artifactId` style is the most common culprit). File an issue with the scan report.
-- The Trivy DB had not finished downloading when the scan ran — the automatic re-match beat repopulates findings on the next refresh cycle.
+- The Trivy DB had not finished downloading when the scan ran. The automatic re-match fills them in within a few hours, except for container scans, which need a new scan.
 - The CVE is in an ecosystem the Trivy DB does not yet cover. See [Data sources — Ecosystem coverage](../reference/data-sources.md#ecosystem-coverage).
 
 ### PDF report download returns `500`

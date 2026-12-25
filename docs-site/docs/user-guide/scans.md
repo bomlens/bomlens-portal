@@ -260,7 +260,7 @@ The progress view shows real-time stage transitions:
 Earlier builds ran the OSS Review Toolkit (ORT) at the license stage. v0.10.0 replaces it with scancode for **first-party** detection. Third-party dependency sources are deliberately not downloaded — that kept per-scan runtime within budget — so dependency licenses stay **declared** (from cdxgen) and scancode adds **detected** licenses for the code your team actually wrote.
 :::
 
-If the local Trivy DB has not finished downloading when stage 5 runs (most common on a fresh install), the scan completes with **0 vulnerability findings** and a banner on the Vulnerabilities tab pointing operators at [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md). The automatic re-match beat picks up findings once the DB lands — no re-scan needed.
+If the local Trivy DB has not finished downloading when stage 5 runs (most common on a fresh install), the scan completes with **0 vulnerability findings** and a banner on the Vulnerabilities tab pointing operators at [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md). The automatic re-match fills in the findings of source scans and uploaded SBOMs within a few hours of the DB landing. A container scan has to be run again.
 
 ### iOS projects (CocoaPods / Swift Package Manager) {#ios-projects}
 
@@ -532,7 +532,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
   ls -lh /var/lib/trivy/db/
 ```
 
-An empty or absent `db/` directory means the boot-time download has not completed. The first download takes 1–3 minutes; the automatic re-match beat repopulates findings on existing scans once the DB lands — no re-scan needed. See [Vulnerability data — Troubleshooting](../admin-guide/vulnerability-data.md#troubleshooting).
+An empty or absent `db/` directory means the boot-time download has not completed. The first download takes 1–3 minutes; the automatic re-match then fills in the findings of source scans and uploaded SBOMs within a few hours. A container scan has to be run again. See [Vulnerability data: Troubleshooting](../admin-guide/vulnerability-data.md#troubleshooting).
 
 ### Scan stuck running for ≥ 4 hours
 

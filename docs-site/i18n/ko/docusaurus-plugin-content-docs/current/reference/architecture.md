@@ -27,7 +27,7 @@ sidebar_position: 1
 | `worker-scan` | `bomlens/bomlens-portal-backend-worker:<tag>` | 스캔을 실행하는 Celery worker(`trustedoss.scan`과 `trustedoss.default` 큐). `cdxgen`, scancode, Trivy, JRE가 번들되어 있습니다(JRE는 `cdxgen`의 Maven / Gradle SBOM 열거용). `/var/lib/trivy`의 로컬 **Trivy DB**를 읽습니다. |
 | `worker-default` | `bomlens/bomlens-portal-backend-worker:<tag>` | 나머지 백그라운드 작업을 실행하는 Celery worker(`trustedoss.default` 큐). 알림, 보존 정리, 카탈로그와 Trivy DB 갱신을 맡습니다. Trivy DB 볼륨을 `worker-scan`과 함께 씁니다. |
 | `worker-security-check` | `bomlens/bomlens-portal-backend-worker:<tag>` | 업로드된 보안 검사 결과 처리와 백업, 복원을 실행하는 Celery worker(`trustedoss.security_check` 큐). |
-| `beat` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery Beat 스케줄러. Trivy DB refresh(주간), 취약점 재매칭(refresh 후), 백업(매일). |
+| `beat` | `bomlens/bomlens-portal-backend-worker:<tag>` | Celery Beat 스케줄러. Trivy DB refresh(주간), 취약점 재매칭(6시간마다), 백업(매일). |
 | `frontend` | `bomlens/bomlens-portal-frontend:<tag>` | Vite 빌드를 nginx로 서비스. Traefik이 `/`로 라우팅. |
 
 이미지 태그는 핀되어 있습니다(CLAUDE.md 규칙 #9 — `:latest` 절대 금지).
@@ -169,7 +169,7 @@ CVE 매칭은 Trivy를 직접 사용합니다 — 외부 엔진 없음. 워커 �
 
 - **부팅 시 DB 다운로드** — Celery가 태스크를 받기 전에 `trivy --download-db-only`를 1회 실행.
 - **주간 DB refresh** — Celery Beat 태스크가 최신 번들을 pull. 주기는 `TRIVY_DB_REFRESH_HOURS`(기본 `168`).
-- **자동 재매칭** — 각 성공 refresh 후, beat 태스크가 모든 프로젝트의 최신 SBOM을 순회해 새 `vulnerability_findings` 행을 작성.
+- **자동 재매칭** — 6시간마다 beat 태스크가 소스 스캔과 업로드한 SBOM의 저장된 SBOM을 다시 비교해 새 `vulnerability_findings` 행을 작성. 컨테이너 스캔은 재매칭하지 않음.
 - **Air-gapped 운영** — `TRIVY_DB_REPOSITORY`로 업스트림 OCI 레지스트리를 사내 미러로 교체. 스캔별 매칭은 완전 오프라인.
 
 운영자 라이프사이클은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md), 출처별 매트릭스는 [데이터 출처](./data-sources.md) 참조.

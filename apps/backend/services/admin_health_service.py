@@ -43,6 +43,7 @@ from schemas.admin_ops import (
     HealthStatus,
     SystemHealthOut,
 )
+from services import rematch_queue
 from services.admin_disk_service import _strip_credentials, get_disk_telemetry
 
 log = structlog.get_logger("admin.health.service")
@@ -319,6 +320,67 @@ def _probe_gate_verdict_repost() -> HealthComponent:
     )
 
 
+async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent:
+    """Current results the vulnerability rematch is behind on. Their findings
+    miss the CVEs published since, and nothing else says so."""
+    try:
+        counts = await rematch_queue.rematch_state_counts(session)
+        lost = await rematch_queue.stored_sboms_lost(session, counts)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.vulnerability_rematch_failed", error=str(exc))
+        return HealthComponent(
+            name="vulnerability_rematch",
+            status="down",
+            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            value=None,
+        )
+    overdue = counts[rematch_queue.STATE_OVERDUE]
+    failing = counts[rematch_queue.STATE_FAILING]
+    no_sbom = counts[rematch_queue.STATE_NO_SBOM]
+    total = overdue + failing + counts[rematch_queue.STATE_CURRENT]
+    params: dict[str, str | int | float] = {
+        "count": total,
+        "overdue": overdue,
+        "failing": failing,
+        "no_sbom": no_sbom,
+    }
+    if lost:
+        return HealthComponent(
+            name="vulnerability_rematch",
+            status="degraded",
+            detail=(
+                f"No scan can be matched: {no_sbom} without a stored SBOM. "
+                "Check that the workspace volume is mounted and was restored"
+            ),
+            detail_code="vulnerability_rematch.no_sbom",
+            detail_params=params,
+            value=no_sbom,
+        )
+    # Each said part has its name in the code, which picks the translation.
+    said: list[tuple[str, str]] = []
+    if overdue:
+        said.append(
+            ("overdue", f"{overdue} of {count_noun(total, 'scan')} waiting too long for a match")
+        )
+    if failing:
+        said.append(("failing", f"{failing} of {count_noun(total, 'scan')} could not be matched"))
+    if not said:
+        said.append(("up_to_date", f"{count_noun(total, 'scan')} up to date"))
+    if no_sbom:
+        said.append(("no_sbom", f"{no_sbom} without a stored SBOM"))
+    detail = ", ".join(text for _, text in said)
+    if overdue:
+        detail += ". If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE"
+    return HealthComponent(
+        name="vulnerability_rematch",
+        status="degraded" if rematch_queue.needs_attention(counts) else "ok",
+        detail=detail,
+        detail_code=f"vulnerability_rematch.{'_and_'.join(name for name, _ in said)}",
+        detail_params=params,
+        value=overdue + failing,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -345,6 +407,7 @@ async def get_system_health(session: AsyncSession) -> SystemHealthOut:
         await _probe_disk(session),
         await _probe_active_scans(session),
         await _probe_last_24h_errors(session),
+        await _probe_vulnerability_rematch(session),
     ]
     if gate_verdicts_enabled():
         components.append(await asyncio.to_thread(_probe_gate_verdict_repost))

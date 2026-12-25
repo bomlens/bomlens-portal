@@ -294,20 +294,21 @@ async def test_rematch_picks_the_current_result_not_an_older_pin(
 ) -> None:
     """The rematch beat enqueues live snapshots: B and a later tip pin or
     unpinned scan, never a later pin of an older commit."""
+    from services import rematch_queue
     from tasks import vulnerability_rematch as rematch
 
     project_id, b_id, late_id = await _seed(db_session, later)
     offered: list[uuid.UUID] = []
 
-    def _has_sbom(*, scan_id: uuid.UUID, project_id: uuid.UUID) -> bool:
+    def _has_sbom(_kind: str, _project_id: uuid.UUID, scan_id: uuid.UUID) -> bool:
         offered.append(scan_id)
         return False  # counted ineligible; nothing is dispatched
 
     monkeypatch.setenv("VULN_REMATCH_BATCH_SIZE", "5000")
-    monkeypatch.setattr(rematch, "preserved_tarball_has_sbom", _has_sbom)
+    monkeypatch.setattr(rematch_queue, "_has_stored_sbom", _has_sbom)
     summary = rematch.enqueue_due_rematches()
-    if summary["checked"] >= 5000:
-        pytest.skip("more due scans than one batch; membership is not decidable")
+    if summary["checked"] >= rematch_queue.EXAMINE_LIMIT:
+        pytest.skip("more due scans than one tick looks at; membership is not decidable")
     # B is the ref's live snapshot only until a later current result
     # supersedes it, and nothing here supersedes, so it is always offered.
     assert b_id in offered
@@ -331,7 +332,7 @@ CALL_SITES = {
     "services/sca_verdict_cutover.py": 1,
     "services/iso18974_evidence_service.py": 1,
     "tasks/vuln_sla_sweep.py": 1,
-    "tasks/vulnerability_rematch.py": 1,
+    "services/rematch_queue.py": 2,
     "tasks/scan_source.py": 1,
     "tasks/_scan_pipeline.py": 1,
     "tasks/scan_retention.py": 1,
