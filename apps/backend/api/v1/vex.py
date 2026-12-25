@@ -140,9 +140,10 @@ def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
     The VEX endpoint hides existence: a non-team-member sees the same 404 they'd
     see for an unknown project id. Inside the project domain a forbidden lookup
     raises :class:`ProjectForbidden`; we rewrite that to a 404 envelope here.
-    ProjectNotFound already has status_code=404.
+    An unknown id gets the very same body: a different ``detail`` would tell
+    the two apart.
     """
-    if isinstance(exc, ProjectForbidden):
+    if isinstance(exc, ProjectForbidden | ProjectNotFound):
         return problem_response(
             status_code=status.HTTP_404_NOT_FOUND,
             title="Project Not Found",

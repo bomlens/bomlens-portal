@@ -185,6 +185,42 @@ async def test_vex_unknown_project_returns_404(client: AsyncClient) -> None:
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
 
 
+async def test_vex_unknown_and_hidden_project_get_the_same_404(
+    client: AsyncClient,
+) -> None:
+    _, _, hidden = await _seed(client)
+    _, outsider, _ = await _seed(client)
+    headers = _bearer_for(outsider)
+
+    answers = [
+        (await client.get(f"/v1/projects/{project_id}/vex", headers=headers)).json()
+        for project_id in (hidden.id, uuid.uuid4())
+    ]
+
+    for answer in answers:
+        answer.pop("instance")
+    assert answers[0] == answers[1]
+
+
+@pytest.mark.parametrize("status", ["failed", "running"])
+async def test_vex_scan_id_of_an_unfinished_scan_is_404(
+    client: AsyncClient, status: str
+) -> None:
+    _, user, project = await _seed(client)
+    factory = await _factory(client)
+    async with factory() as session:
+        scan = await make_scan(session, project=project, status=status)
+
+    response = await client.get(
+        f"/v1/projects/{project.id}/vex",
+        headers=_bearer_for(user),
+        params={"scan_id": str(scan.id)},
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["title"] == "Scan Snapshot Not Found"
+
+
 async def test_vex_super_admin_bypasses_team_check(client: AsyncClient) -> None:
     _, _, target_project = await _seed(client)
     _, admin, _ = await _seed(client, is_superuser=True)

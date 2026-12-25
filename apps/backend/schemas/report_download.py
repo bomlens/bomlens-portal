@@ -71,10 +71,10 @@ class ReportDownloadEntry(BaseModel):
     scan_id: uuid.UUID | None = Field(
         default=None,
         description=(
-            "The scan that produced this artefact. NULL for ``vex_export`` rows "
-            "by design (VEX summarises the project's current finding state and "
-            "is not scan-bound), and NULL when the originating scan was later "
-            "pruned (the FK is ``ON DELETE SET NULL``)."
+            "The scan that produced this artefact. NULL for a ``vex_export`` "
+            "made without ``release`` or ``scan_id`` (it summarises the "
+            "project's current finding state), and NULL when the originating "
+            "scan was later pruned (the FK is ``ON DELETE SET NULL``)."
         ),
     )
     team_id: uuid.UUID = Field(

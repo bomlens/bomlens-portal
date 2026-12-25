@@ -86,17 +86,18 @@ SBOM 내보내기와 마찬가지로 VEX 내보내기는 **바이트 안정(byte
 ### API에서 다운로드
 
 <!-- docs-uat: id=vulns-vex-export-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vex?format=openvex expect=status:200 tier=nightly -->
-VEX 문서를 API로 내보냅니다:
+VEX 문서를 API로 내보냅니다. 이 주소는 API 키를 받지 않으므로
+`POST /auth/login`이 돌려주는 액세스 토큰(유효 시간 30분)을 보냅니다:
 
 <!-- docs-uat: id=vulns-api-vex-export kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # OpenVEX (기본값)
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=openvex"
 
 # CycloneDX VEX
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
 ```
@@ -197,9 +198,11 @@ import는 프로젝트의 결과를 잡은 채로 쓰고, 30초가 넘게 걸리
 
 ### API에서 import
 
+가져오기도 API 키를 받지 않으므로 액세스 토큰을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-vex-import kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   -F "upload=@vex.openvex.json;type=application/json" \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex/import"

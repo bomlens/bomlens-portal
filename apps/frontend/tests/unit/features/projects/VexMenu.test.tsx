@@ -128,6 +128,37 @@ describe("VexMenu", () => {
     );
   });
 
+  it("exports the new snapshot after the pinned one changes", async () => {
+    const user = userEvent.setup();
+    mockedDownload.mockResolvedValue({
+      blob: new Blob(["{}"], { type: "application/json" }),
+      filename: "demo-vex-openvex.json",
+    });
+    const client = new QueryClient();
+    const menu = (scanId: string) => (
+      <QueryClientProvider client={client}>
+        <VexMenu projectId={PROJECT_ID} projectName="demo" scanId={scanId} />
+      </QueryClientProvider>
+    );
+    const { rerender } = rtlRender(menu("scan-1"));
+    await openMenu(user);
+    await user.click(screen.getByTestId("vex-export-openvex"));
+    await waitFor(() => expect(mockedDownload).toHaveBeenCalledTimes(1));
+
+    rerender(menu("scan-2"));
+    await openMenu(user);
+    await user.click(screen.getByTestId("vex-export-openvex"));
+
+    await waitFor(() =>
+      expect(mockedDownload).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        "openvex",
+        "demo",
+        "scan-2",
+      ),
+    );
+  });
+
   it("surfaces a download error inline, translated rather than the server's English", async () => {
     const user = userEvent.setup();
     mockedDownload.mockRejectedValueOnce(
