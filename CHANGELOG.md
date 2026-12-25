@@ -57,6 +57,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The deadline refresh after a large upload no longer takes minutes. For a
+  project's first upload, 15,645 findings took over six minutes in it.
 - A scan's SBOM signature, attestation and signature bundle can be downloaded
   after the scan. The files were removed when the scan finished, so the
   endpoints answered 404 for every signed scan. The portal now keeps them,
