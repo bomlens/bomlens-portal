@@ -22,6 +22,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from typing import Any, Literal
+from urllib.parse import quote
 
 import structlog
 from fastapi import (
@@ -85,6 +86,8 @@ from services.sbom_signature import (
     KIND_CERTIFICATE,
     KIND_SIGNATURE,
     SBOMArtifactTooLarge,
+    SBOMSignatureFilesMissing,
+    SBOMSignatureStorageUnavailable,
     SignatureArtifact,
     build_signature_bundle,
     get_public_key,
@@ -118,9 +121,10 @@ def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
     The SBOM endpoint hides existence: a non-team-member sees the same 404
     they'd see for an unknown project id. Inside the project domain a
     forbidden lookup raises :class:`ProjectForbidden`; we rewrite that to a
-    404 envelope here. ProjectNotFound already has status_code=404.
+    404 envelope here. An unknown id gets the very same body: a different
+    ``detail`` would tell the two apart.
     """
-    if isinstance(exc, ProjectForbidden):
+    if isinstance(exc, ProjectForbidden | ProjectNotFound):
         return problem_response(
             status_code=status.HTTP_404_NOT_FOUND,
             title="Project Not Found",
@@ -272,8 +276,8 @@ async def export_project_sbom_endpoint(
             "in place (CycloneDX properties / SPDX annotations); "
             "'policy-filtered' drops forbidden components (and their VEX "
             "entries), recording the excluded count on the document. Omit for "
-            "the canonical, cosign-signable default export. Profile exports are "
-            "NOT signed."
+            "the canonical default export. No export is signed: the signed SBOM is "
+            "in the signature bundle."
         ),
     ),
     session: AsyncSession = Depends(get_db),
@@ -435,6 +439,13 @@ def _download_response(artifact: SignatureArtifact) -> Response:
     unlike the SBOM export path we do not re-encode.
     """
     headers = {"content-disposition": f'attachment; filename="{artifact.filename}"'}
+    if artifact.scan is not None:
+        # Which scan was signed: it can differ from the one the SBOM export reads.
+        headers["x-signed-scan-id"] = str(artifact.scan.id)
+        headers["x-signed-scan-at"] = artifact.scan.created_at.isoformat(timespec="seconds")
+        if artifact.scan.ref:
+            # A git ref may hold characters a header cannot.
+            headers["x-signed-scan-ref"] = quote(artifact.scan.ref, safe="/")
     return Response(
         content=artifact.content,
         status_code=status.HTTP_200_OK,
@@ -455,6 +466,36 @@ def _not_found_problem(request: Request, *, detail: str) -> Response:
         title="Signature Artifact Not Found",
         detail=detail,
         instance=request.url.path,
+    )
+
+
+def _storage_unavailable_problem(
+    request: Request, exc: SBOMSignatureStorageUnavailable
+) -> Response:
+    """RFC 7807 503 when the signature directory cannot be read. No path in it."""
+    return problem_response(
+        status_code=exc.status_code,
+        title=exc.title,
+        detail=(
+            "The server cannot read the stored signature files. Try again later. If this "
+            "happens again, ask an administrator to check the server log."
+        ),
+        instance=request.url.path,
+    )
+
+
+def _files_missing_problem(request: Request) -> Response:
+    """RFC 7807 404 for a signed scan whose signing files are not on disk."""
+    return _not_found_problem(
+        request,
+        detail=(
+            "This project has signed scans, but no signature files are stored. They are kept "
+            "for one signed scan per project, and are gone if that scan was deleted, if a "
+            "backup was restored without them, or if an earlier version ran the scan. They "
+            "can also have failed to be kept, for example because they are over the size "
+            "limit. Run a new scan. If this happens again, ask an administrator to check the "
+            "worker log."
+        ),
     )
 
 
@@ -517,6 +558,7 @@ def _too_large_problem(request: Request, exc: SBOMArtifactTooLarge) -> Response:
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or the SBOM was not signed"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_signature_endpoint(
@@ -535,12 +577,16 @@ async def download_sbom_signature_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_SIGNATURE)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
             detail=(
-                "No SBOM signature is available for this project's latest succeeded scan. "
-                "The scan may not have been signed (cosign signing is best-effort)."
+                "This project has no signed scan. Signing may be off, or it failed: "
+                "cosign signing is best-effort."
             ),
         )
     return _download_response(artifact)
@@ -557,6 +603,7 @@ async def download_sbom_signature_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no keyless certificate exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_certificate_endpoint(
@@ -575,6 +622,10 @@ async def download_sbom_certificate_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_CERTIFICATE)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -598,6 +649,7 @@ async def download_sbom_certificate_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no attestation exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_attestation_endpoint(
@@ -616,11 +668,15 @@ async def download_sbom_attestation_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_ATTESTATION)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
             detail=(
-                "No SBOM attestation is available for this project's latest succeeded scan. "
+                "No SBOM attestation is available for the signed scan this project has files of. "
                 "Attestation is best-effort and only runs after a successful signing."
             ),
         )
@@ -638,6 +694,7 @@ async def download_sbom_attestation_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no attestation certificate exists"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_attestation_certificate_endpoint(
@@ -664,6 +721,10 @@ async def download_sbom_attestation_certificate_endpoint(
         artifact = await get_signature_artifact(session, project=project, kind=KIND_ATTEST_CERT)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
@@ -687,6 +748,7 @@ async def download_sbom_attestation_certificate_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or no public key is configured"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_public_key_endpoint(
@@ -695,22 +757,25 @@ async def download_sbom_public_key_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
-    # The public key is deployment-global, but we still scope by project so the
-    # auth/IDOR shape matches the rest of the signature surface (a caller must be
-    # able to see the project to learn its verification material). The PRIVATE
-    # key is never exposed — the service reads only the configured ``.pub``.
+    # The key is the one kept with the signed scan's signature, or the configured
+    # ``.pub`` when the scan has none. The PRIVATE key is never exposed: the
+    # service refuses to serve anything with a private-key header.
     project = await _resolve_project_or_problem(
         request, project_id=project_id, session=session, actor=actor, resource="sbom_public_key"
     )
     if isinstance(project, Response):
         return project
 
-    artifact = get_public_key(project=project)
+    try:
+        artifact = await get_public_key(session, project=project)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
             detail=(
-                "No cosign public key is configured for this deployment. "
+                "No cosign public key is stored for the signed scan this project has files of "
+                "or configured for this deployment. "
                 "If signing is keyless (sigstore Fulcio), verify using the certificate "
                 "from the certificate endpoint instead of a public key."
             ),
@@ -729,6 +794,7 @@ async def download_sbom_public_key_endpoint(
         },
         401: {"description": "Authentication required"},
         404: {"description": "Project not accessible, or the SBOM was not signed"},
+        503: {"description": "The stored signature files cannot be read"},
     },
 )
 async def download_sbom_signature_bundle_endpoint(
@@ -751,12 +817,16 @@ async def download_sbom_signature_bundle_endpoint(
         artifact = await build_signature_bundle(session, project=project)
     except SBOMArtifactTooLarge as exc:
         return _too_large_problem(request, exc)
+    except SBOMSignatureFilesMissing:
+        return _files_missing_problem(request)
+    except SBOMSignatureStorageUnavailable as exc:
+        return _storage_unavailable_problem(request, exc)
     if artifact is None:
         return _not_found_problem(
             request,
             detail=(
-                "No signed SBOM is available for this project's latest succeeded scan, so a "
-                "verification bundle cannot be assembled. The scan may not have been signed."
+                "This project has no signed scan, so a verification bundle cannot be "
+                "assembled. Signing may be off, or it failed: cosign signing is best-effort."
             ),
         )
     return _download_response(artifact)

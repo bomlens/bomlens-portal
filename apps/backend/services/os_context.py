@@ -240,8 +240,9 @@ def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
     if not isinstance(components, list):
         return None
 
-    # Nested components count: Trivy reads them, so a document that describes
-    # its packages one level down is exactly the case this is for.
+    # Nested components are looked at too. Trivy 0.72.0 does not match them,
+    # so an OS inferred from, or already present among, nested entries changes
+    # nothing for those packages.
     flattened = sbom_component_walk.iter_components(components)
     if any(c.get("type") == _CDX_OS_TYPE for c in flattened):
         return None

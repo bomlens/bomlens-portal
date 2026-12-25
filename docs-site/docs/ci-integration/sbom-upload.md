@@ -134,7 +134,7 @@ All five are **advisory and verdict-neutral**: they are `required: false` and ad
 | `artifact-uri` | Components carrying a `vcs` or `distribution` external reference (source or distribution URI). | Package components. |
 | `file-properties` | Components carrying all three `bsi:component:executable` / `bsi:component:archive` / `bsi:component:structured` properties. | Package components. |
 
-Nested components count. A CycloneDX component may declare its own `components` array — a bundled dependency, an image layer's packages — and every entry in it is persisted, scored and matched exactly like a top-level one. It has to be: Trivy reads the uploaded file directly and can raise a finding against a nested component, and a component we never persisted has no row for that finding to attach to.
+Nested components count. A CycloneDX component may declare its own `components` array (a bundled dependency, or the packages of an image layer), and every entry in it is persisted and scored exactly like a top-level one. It is not matched against vulnerabilities; see [Firmware and device SBOMs](#component-types).
 
 "Package components" means every component except `"type": "data"` and `"type": "file"`. Neither can answer a package question — a file on disk has no package version, and purl defines no type for one — so counting them would report a document as short on fields its entries cannot hold. File entries are asked instead for the identifier they can carry, by the recommended `file-hash` check. The coverage details name how many components were measured and how many sat outside, because a percentage alone cannot tell you whether it was measured over two components or fifty.
 
@@ -242,7 +242,7 @@ When an uploaded SBOM has distribution packages but no such component, BomLens P
 
 Three things bound this:
 
-- The upload is never modified. The document you sent is what the conformance verdict scores, what the signature bundle serves, and what the SBOM download returns. The enriched copy exists only for the duration of the scan.
+- The upload is never modified. The document you sent is what the conformance verdict scores. The SBOM download is written from the scan's results, and an upload has no signature bundle because it is not signed. The enriched copy exists only for the duration of the scan.
 - A distribution is inferred, never guessed. An rpm states its major release in an `.elN` suffix or a `distro=` qualifier; a deb or apk states it only in `distro=`. Packages that state nothing, or that name a distribution BomLens Portal has no mapping for, contribute nothing and the document is scanned as it arrived. A wrong distribution would produce findings against packages that were never affected, which is worse than producing none.
 - A document that already carries an `operating-system` component is left alone.
 

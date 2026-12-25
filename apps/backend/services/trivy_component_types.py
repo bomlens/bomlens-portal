@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from integrations.bomlens.scan_target import is_scan_target
+from integrations.bomlens.scan_target import engine_scan_targets
 from services import sbom_component_walk
 
 #: ``operating-system`` is read (it selects the distro advisory database) and
@@ -57,11 +57,17 @@ def replace_unreadable_types(doc: dict[str, Any]) -> int:
     if isinstance(root, dict) and not _readable(root.get("type")):
         root["type"] = _ROOT_REPLACEMENT
         replaced += 1
-    for component in sbom_component_walk.iter_components(doc.get("components")):
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return replaced
+    # Only a mark where the engine puts it counts: the property alone is
+    # something any document can carry.
+    targets = {id(c) for c in engine_scan_targets(doc, components)}
+    for component in sbom_component_walk.iter_components(components):
         if (
             component.get("purl")
             and not _readable(component.get("type"))
-            and not is_scan_target(component)
+            and id(component) not in targets
         ):
             component["type"] = _COMPONENT_REPLACEMENT
             replaced += 1

@@ -161,13 +161,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 is named distinctly (`sbom-<project>-<profile>.<ext>`) so it is never mistaken
 for the canonical export.
 
-:::caution Profile exports are not signed
-The cosign [signature](../ci-integration/sbom-signature-verification.md) covers only
-the **default** SBOM — the exact bytes produced at scan time. A policy profile
-is generated on demand and
-therefore has **no signature**; `cosign verify-blob` against a profiled export
-will fail. Use the default export when you need a verifiable, signed artifact,
-and treat profiled exports as review / distribution conveniences.
+:::caution Exports are not signed
+The cosign [signature](../ci-integration/sbom-signature-verification.md) covers the
+SBOM file the scan produced. Every export, with or without a profile, is written
+on demand and has **no signature**, so `cosign verify-blob` against it fails.
+When you need a verifiable SBOM, download the signature bundle, which holds the
+signed file.
 :::
 
 ## NOTICE file

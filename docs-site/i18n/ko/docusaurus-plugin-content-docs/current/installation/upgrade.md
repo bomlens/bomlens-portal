@@ -147,6 +147,13 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 컴포넌트 타입 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
+
+이번 릴리스부터 취약점 스캐너가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고).
+
+- 업로드한 SBOM은 다시 대조되지 않습니다. 해당 컴포넌트를 대조하려면 다시 업로드하세요.
+- 소스가 보존된 예전 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
 0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션

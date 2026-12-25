@@ -37,13 +37,14 @@ CLAUDE.md compliance:
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
-from models import Project, Scan
+from models import Project, Scan, ScanArtifact
 from models.scan import current_result_candidate
 
 
@@ -88,6 +89,46 @@ class SnapshotScanNotFound(Exception):
     server-side (the resolver knows; the caller does not) is what closes the
     cross-team enumeration path the IDOR test exercises.
     """
+
+
+def _current_state_scan_stmt(
+    project_id: uuid.UUID, *, prefer: Collection[uuid.UUID] = ()
+) -> Select[tuple[Scan]]:
+    """The project's current-state scan; see :func:`latest_succeeded_scan_id`."""
+    return (
+        select(Scan)
+        .join(Project, Project.id == Scan.project_id)
+        .where(Scan.project_id == project_id)
+        .where(cast(Scan.status, String) == "succeeded")
+        .where(current_result_candidate())
+        .order_by(
+            *([Scan.id.in_(prefer).desc()] if prefer else []),
+            _on_main_line().desc(),
+            Scan.created_at.desc(),
+            Scan.completed_at.desc(),
+            Scan.id.desc(),
+        )
+        .limit(1)
+    )
+
+
+def current_scan_with_artifact_stmt(
+    project_id: uuid.UUID, kind: str, *, prefer: Collection[uuid.UUID] = ()
+) -> Select[tuple[Scan]]:
+    """The current-state rule, among the scans that have a *kind* artifact.
+
+    One of the scans in *prefer* comes before any other, whatever its branch.
+
+    The SBOM signature surface and the sweep of its files both use this. Not
+    every scan is signed (container scans and uploaded SBOMs never are), and
+    one that is not must not hide the signature of an earlier scan. The scan
+    can therefore differ from the one :func:`latest_succeeded_scan_id` returns.
+    """
+    return _current_state_scan_stmt(project_id, prefer=prefer).where(
+        select(ScanArtifact.id)
+        .where(ScanArtifact.scan_id == Scan.id, ScanArtifact.kind == kind)
+        .exists()
+    )
 
 
 async def latest_succeeded_scan_id(
@@ -138,20 +179,7 @@ async def latest_succeeded_scan_id(
     map that to the same "empty 200" shapes they already return for a project
     with no scan at all (never a 404 / 500).
     """
-    stmt = (
-        select(Scan.id)
-        .join(Project, Project.id == Scan.project_id)
-        .where(Scan.project_id == project_id)
-        .where(cast(Scan.status, String) == "succeeded")
-        .where(current_result_candidate())
-        .order_by(
-            _on_main_line().desc(),
-            Scan.created_at.desc(),
-            Scan.completed_at.desc(),
-            Scan.id.desc(),
-        )
-        .limit(1)
-    )
+    stmt = _current_state_scan_stmt(project_id).with_only_columns(Scan.id)
     if ref is not None:
         stmt = stmt.where(Scan.ref == ref)
     result = await session.execute(stmt)
@@ -296,6 +324,7 @@ async def resolve_snapshot_scan_id(
 
 __all__ = [
     "SnapshotScanNotFound",
+    "current_scan_with_artifact_stmt",
     "gate_fallback_scan_id",
     "latest_succeeded_scan_id",
     "resolve_snapshot_scan_id",

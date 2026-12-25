@@ -59,10 +59,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - SBOMs whose subject is typed `firmware` or `device` (or another type the
   vulnerability scanner does not read) no longer fail the scan, and components
-  of those types are now matched. Only the scanner's copy is changed. The next
-  rematch may add findings to earlier scans.
+  of those types are now matched. Only the scanner's copy is changed. An
+  uploaded SBOM is not rematched: upload it again. An earlier source scan can
+  gain findings at its next rematch, which can change its gate result and send
+  notifications. See [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
 - An upload over the component limit says so instead of calling the SBOM
   invalid. The `422` body carries `sbom_component_limit`.
+- A scan's SBOM signature, attestation and signature bundle can be downloaded
+  after the scan. The files were removed when the scan finished, so the
+  endpoints answered 404 for every signed scan. The portal now keeps them,
+  with the public key, for each project's latest signed scan that has them,
+  default branch first. The `X-Signed-Scan-*` headers, `VERIFY.md` and the SBOM downloads name that
+  scan. Scans signed before the upgrade need a new scan.
+- The attestation file is now the signed envelope, which
+  `cosign verify-blob-attestation` accepts. It held the unsigned statement.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

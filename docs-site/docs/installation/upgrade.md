@@ -132,6 +132,13 @@ The schema has to be emptied first. A dump restored over a newer schema cannot d
 These commands **replace** the live database content, and `restore.sh` also replaces the scan workspace when the backup has a workspace archive. Anything written after the backup is lost. Never add `-v` to `rm` or `down`; it deletes volumes.
 :::
 
+## Vulnerabilities that appear after the component type fix {#component-types-rematch}
+
+From this release the vulnerability scanner reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)).
+
+- An uploaded SBOM is not rematched. Upload it again to match those components.
+- An earlier source scan that has its source preserved can gain findings at its next scheduled rematch. Its gate result can change and notifications can be sent.
+
 ## Skipping versions
 
 A single `upgrade.sh` run can hop multiple versions provided each intermediate has a forward-only migration path, so 2.0.0 → 2.0.5 in one step is supported. CI exercises the chain both on an empty database and, from the latest published release to the development head, on one populated through the API, so a data migration that only misbehaves when there are rows to migrate is caught before release.

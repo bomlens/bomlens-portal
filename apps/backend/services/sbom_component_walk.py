@@ -15,11 +15,11 @@ on its own:
     inventory;
   * conformance scored a denominator that excluded them, so a document could
     be reported as fully identified while carrying unidentified components;
-  * worst, Trivy reads the file itself and CAN match a nested component, but
-    ``persist_trivy_findings`` resolves each finding to a persisted
-    ``ComponentVersion`` by PURL — and there was none, so the finding was
-    dropped without a trace. A vulnerability that a scanner found and reported
-    disappeared between two of our own stages.
+  * a finding is attached to a persisted ``ComponentVersion`` by PURL, so one
+    reported for a component that was never persisted has nowhere to go.
+
+Persisting nested entries does not get them matched: Trivy 0.72.0 does not
+match a component nested inside another one.
 
 Walking is depth-bounded and identity-guarded: the input is an
 attacker-controllable document, and an unbounded walk over a self-referential

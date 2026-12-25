@@ -23,11 +23,14 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import structlog
 
 from services.source_preservation_service import (
     scan_source_tarball_path,
@@ -286,3 +289,67 @@ def test_sbom_only_keeps_the_same_one_per_project_shape(
     assert latest_path.exists()
     assert not old_path.exists()
     assert result["deleted"] == 1
+
+
+def test_a_cut_short_copy_goes_even_when_its_scan_is_served(
+    _workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-run of the scan succeeded; the first run's half copy stayed."""
+    from tasks import scan_source_cleaner as mod
+
+    pid, served, active = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    class _Session:
+        def scalars(self, _stmt: object) -> SimpleNamespace:
+            return SimpleNamespace(first=lambda: SimpleNamespace(id=served))
+
+    @contextmanager
+    def scope() -> Iterator[_Session]:
+        yield _Session()
+
+    monkeypatch.setattr(mod, "sync_session_scope", scope)
+    monkeypatch.setattr(mod, "_active_scan_ids", lambda _s, _p: {str(active)})
+    project_dir = _workspace / "sbom-signatures" / str(pid)
+    for name in (f"{served}", f"{served}.abc.tmp", f"{active}.def.tmp"):
+        (project_dir / name).mkdir(parents=True)
+    mod._sweep_signing_files()
+    assert {p.name for p in project_dir.iterdir()} == {f"{served}", f"{active}.def.tmp"}
+
+
+def test_an_unreadable_project_loses_nothing_and_does_not_stop_the_others(
+    _workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks import scan_source_cleaner as mod
+
+    if os.geteuid() == 0:
+        pytest.skip("root reads any directory")
+
+    class _Session:
+        """No scan is served, so a sweep that went on would remove everything."""
+
+        def scalars(self, _stmt: object) -> SimpleNamespace:
+            return SimpleNamespace(first=lambda: None)
+
+    @contextmanager
+    def scope() -> Iterator[_Session]:
+        yield _Session()
+
+    monkeypatch.setattr(mod, "sync_session_scope", scope)
+    monkeypatch.setattr(mod, "_active_scan_ids", lambda _s, _p: set())
+    root = _workspace / "sbom-signatures"
+    broken, other = root / str(uuid.uuid4()), root / str(uuid.uuid4())
+    good, locked, stale = (d / str(uuid.uuid4()) for d in (broken, broken, other))
+    for directory in (good, locked, stale):
+        directory.mkdir(parents=True)
+    # The broken one first, so the other is swept only if the loop goes on.
+    monkeypatch.setattr(mod, "_iter_project_dirs", lambda _root: [broken, other])
+    locked.chmod(0)
+    try:
+        with structlog.testing.capture_logs() as logs:
+            mod._sweep_signing_files()
+    finally:
+        locked.chmod(0o700)
+    assert good.is_dir() and locked.is_dir()
+    assert not stale.exists()
+    (event,) = [e for e in logs if e["event"] == "signing_files_sweep_failed"]
+    assert event["project_id"] == broken.name

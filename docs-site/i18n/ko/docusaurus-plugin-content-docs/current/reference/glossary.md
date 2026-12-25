@@ -117,16 +117,17 @@ sidebar_position: 4
   [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)를 참고하세요.
   본 용어집에 여전히 남아 있는 이유는 레거시 audit log 행이 DT를
   참조하기 때문입니다.
-- **cosign.** Sigstore의 서명 CLI. BomLens Portal은 모든 소스 스캔의
-  CycloneDX SBOM을 cosign(`cosign sign-blob`)으로 서명하여 소비자가
-  `cosign verify-blob`으로 검증할 수 있게 합니다. 자체 호스팅에서는
-  key-based 서명이 기본값이고 keyless(OIDC)는 옵트인입니다.
+- **cosign.** Sigstore의 서명 CLI. 서명 키를 설정하면 BomLens Portal은
+  모든 소스 스캔의 CycloneDX SBOM을 cosign(`cosign sign-blob`)으로 서명하여
+  소비자가 `cosign verify-blob`으로 검증할 수 있게 합니다. 서명은 기본으로 꺼져
+  있습니다. 자체 호스팅에서는 보통 key-based 서명을 쓰고 keyless(OIDC)는
+  옵트인입니다.
   [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)과
   [docs.sigstore.dev/cosign](https://docs.sigstore.dev/cosign/overview/) 참고.
-- **Sigstore / Fulcio / Rekor.** cosign이 keyless 서명에 사용하는
-  생태계: **Fulcio**는 OIDC 신원에 바인딩된 단기 서명 인증서를
-  발급하고, **Rekor**는 서명이 기록되는 공개 투명성 로그입니다.
-  `COSIGN_KEYLESS=true`일 때만 사용됩니다.
+- **Sigstore / Fulcio / Rekor.** cosign이 쓰는 서비스: **Fulcio**는
+  OIDC 신원에 바인딩된 단기 서명 인증서를 발급하고, **Rekor**는 모든 서명이 지울 수 없게 기록되는 공개 투명성
+  로그입니다. Fulcio는 `COSIGN_KEYLESS=true`일 때만 쓰지만 Rekor는 키로 서명할
+  때도 씁니다. [Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)와
   [sigstore.dev](https://www.sigstore.dev/) 참고.
 - **Attestation / provenance (in-toto, SLSA).** 산출물이 *어떻게*
   생성되었는지에 대한 서명된 명세. BomLens Portal은 SBOM 서명과 함께

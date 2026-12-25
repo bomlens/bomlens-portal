@@ -69,6 +69,10 @@ _FIRMWARE_FIXTURE = (
     Path(__file__).resolve().parents[2] / "fixtures/sbom/bomlens-firmware-root.cdx.json"
 )
 
+_AIBOM_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "fixtures/sbom_ingest/aibom-owasp-1_7.json"
+)
+
 _NPM_SBOM = {
     "bomFormat": "CycloneDX",
     "specVersion": "1.5",
@@ -265,8 +269,8 @@ def test_every_type_outside_the_measured_set_is_renamed(kind: str | None) -> Non
     assert outer["components"][0]["type"] == (kind if readable else "library")
 
 
-def test_the_measured_set_is_the_one_trivy_reads() -> None:
-    """Trivy 0.72.0 over every CycloneDX 1.6 type, as root and as component."""
+def test_the_six_unreadable_types_of_cyclonedx_1_6() -> None:
+    """Pins the set measured by running Trivy 0.72.0 over every 1.6 type."""
     assert set(_CDX_16_TYPES) - TRIVY_COMPONENT_TYPES == {
         "device",
         "device-driver",
@@ -289,6 +293,29 @@ def test_entries_without_a_purl_and_the_engine_scan_target_keep_their_type() -> 
 
     assert replace_unreadable_types(doc) == 0
     assert (target["type"], bare["type"]) == ("firmware", "device")
+
+
+def test_a_scan_target_mark_elsewhere_is_an_ordinary_component() -> None:
+    marked = {
+        "type": "firmware",
+        "bom-ref": "b",
+        "name": "part",
+        "purl": "pkg:generic/part@1",
+        "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+    }
+    first = {"type": "library", "bom-ref": "a", "name": "a"}
+    doc = {"components": [first, marked]}
+
+    assert replace_unreadable_types(doc) == 1
+    assert marked["type"] == "library"
+
+
+def test_an_ai_bom_generators_model_component_is_renamed() -> None:
+    """Real generator output: the entry Trivy would leave out without a word."""
+    doc = json.loads(_AIBOM_FIXTURE.read_text())
+
+    assert replace_unreadable_types(doc) >= 1
+    assert {c["type"] for c in doc["components"]} <= TRIVY_COMPONENT_TYPES
 
 
 def test_an_oversized_firmware_sbom_still_gets_readable_types(
