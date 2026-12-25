@@ -47,7 +47,8 @@ PagerDuty: `TrustedOSSVulnDbStale`(예시 규칙, [알림](./alerting.md) 참고
 ```bash
 # 0. METRICS_ENABLED라면 이게 실제로 알림을 울린 값입니다. worker를 보러 가기 전에
 #    먼저 확인합니다.
-curl -fsS "https://<your-host>/metrics" \
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep -E 'bomlens_portal_vuln_db_(last_update_timestamp_seconds|refresh_interval_hours)'
 # 1. DB가 디스크에 있는가?
 docker-compose -f docker-compose.yml exec worker-scan \
@@ -102,9 +103,11 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
-#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. 토큰을 설정했다면
-#    -H "Authorization: Bearer $METRICS_TOKEN"을 붙입니다. 빠뜨리면 curl이 404 오류를 냅니다.
-curl -fsS "https://<your-host>/metrics" \
+#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. curl 오류는
+#    다른 경우입니다. 404는 METRICS_ENABLED가 꺼져 있다는 뜻입니다. Compose는
+#    /metrics를 공개 주소로 연결하지 않으므로 백엔드에 직접 요청합니다.
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat 스케줄 하트비트
 docker-compose logs --tail=500 beat | grep daily-auto-backup
@@ -192,7 +195,9 @@ PagerDuty: `TrustedOSSWorkspaceDiskCritical`(예시 규칙, [알림](./alerting.
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
 ```bash
 # 0. METRICS_ENABLED라면 이게 알림을 울린 값 중 workspace 마운트 쪽입니다.
-curl -fsS "https://<your-host>/metrics" | grep bomlens_portal_workspace_disk_used_ratio
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep bomlens_portal_workspace_disk_used_ratio
 # 1. 호스트 전체
 df -h /opt/trustedoss
 docker system df
@@ -240,7 +245,9 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 <!-- docs-uat: id=oncall-queue-backlog-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-worker -->
 ```bash
 # 1. 현재 적체량과 가장 오래 기다린 스캔의 대기 시간(METRICS_ENABLED도 필요)
-curl -fsS "https://<your-host>/metrics" | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
 # 2. worker-scan 레플리카가 실제로 떠서 소비하고 있는가?
 docker-compose -f docker-compose.yml ps worker-scan
 docker-compose -f docker-compose.yml exec worker-scan celery -A apps.backend.tasks.celery_app inspect active

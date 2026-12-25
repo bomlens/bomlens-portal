@@ -16,7 +16,7 @@ Architects, platform engineers, and security reviewers. Familiarity with FastAPI
 
 ## Services
 
-The production stack runs eight container services:
+The production stack runs these container services:
 
 | Service | Image | Role |
 |---|---|---|
