@@ -134,9 +134,7 @@ def _client_ip_from(request: Request | None) -> str | None:
         return None
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) if client is not None else None
-    return resolve_client_ip(
-        request.headers.get("x-forwarded-for"), str(host) if host else None
-    )
+    return resolve_client_ip(request.headers.get("x-forwarded-for"), str(host) if host else None)
 
 
 async def record_report_download(

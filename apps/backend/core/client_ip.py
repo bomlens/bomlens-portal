@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""The address a request came from, resolved the same way everywhere.
+"""The address a request came from.
 
 The audit log, the rate limiter and the download history all read it here, so
-one request never has two addresses.
+they agree on it.
 """
 
 from __future__ import annotations

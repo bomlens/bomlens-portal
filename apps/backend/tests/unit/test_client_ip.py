@@ -53,17 +53,15 @@ def test_without_a_header_the_peer_is_used() -> None:
     assert resolve_client_ip(None, "testclient") is None
 
 
-def test_the_shipped_proxy_replaces_the_header_and_is_the_only_way_in() -> None:
-    """The backend reads the header from whoever connects to it.
-
-    Traefik drops an incoming X-Forwarded-For unless told to trust the sender,
-    so the shipped compose file must not tell it to, and must not publish the
-    backend port.
-    """
+def test_the_shipped_compose_file_keeps_the_default_proxy_handling() -> None:
+    """Traefik keeps its default handling of X-Forwarded-For, and only Traefik
+    publishes ports."""
     root = Path(__file__).resolve().parents[4]
     services = yaml.safe_load((root / "docker-compose.yml").read_text())["services"]
     flags = [str(flag).lower() for flag in services["traefik"]["command"]]
     assert any(flag.startswith("--entrypoints.websecure.address=") for flag in flags)
-    assert not [flag for flag in flags if "forwardedheaders" in flag or "proxyprotocol" in flag]
+    # A config file could set the same options out of sight of this test.
+    for option in ("forwardedheaders", "proxyprotocol", "configfile"):
+        assert not [flag for flag in flags if option in flag]
     assert "ports" not in services["backend"]
     assert "network_mode" not in services["backend"]
