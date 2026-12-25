@@ -64,6 +64,8 @@ def test_the_subject_of_the_sbom_is_renamed_too() -> None:
         ("sle-micro", "suse"),
         ("sl-micro", "suse"),
         ("sle-micro-rancher", "suse"),
+        ("opensuse-leap", "opensuse"),
+        ("opensuse-tumbleweed", "opensuse"),
     ],
 )
 def test_a_purl_namespace_is_renamed_and_found_again(namespace: str, target: str) -> None:
@@ -113,6 +115,8 @@ def test_only_rpm_namespaces_are_renamed() -> None:
         ("pkg:rpm/azurelinux/curl@8.0?distro=azurelinux-3.0", ("azurelinux", "3.0")),
         ("pkg:rpm/suse/curl@8.0?distro=sles-15.5", ("sles", "15.5")),
         ("pkg:rpm/suse/curl@8.0?distro=sle-micro-5.5", ("slem", "5.5")),
+        ("pkg:rpm/suse/curl@8.0?distro=sl-micro-6.0", ("slem", "6.0")),
+        ("pkg:rpm/suse/curl@8.0?distro=sle-micro-rancher-5.4", ("slem", "5.4")),
         ("pkg:rpm/opensuse/curl@8.0?distro=opensuse-leap-15.6", ("opensuse-leap", "15.6")),
         # A hyphenated name that is not known leaves the release suffix to say.
         ("pkg:rpm/centos/openssl@1.1.1k-7.el9?distro=centos-stream-9", ("centos", "9")),
@@ -125,3 +129,14 @@ def test_the_operating_system_is_inferred_from_the_distro_qualifier(
 
     assert context is not None
     assert (context.name, context.version) == expected
+
+
+def test_the_azure_namespace_is_left_when_the_document_names_both() -> None:
+    document = _document("azurelinux", "pkg:rpm/azure-linux/curl@8.0")
+    document["components"].append(
+        {"type": "operating-system", "name": "cbl-mariner", "version": "2.0"}
+    )
+
+    os_names.rename_distro_names(document)
+
+    assert document["components"][1]["purl"] == "pkg:rpm/azure-linux/curl@8.0"

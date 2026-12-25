@@ -98,6 +98,7 @@ _RPM_NAMESPACE_TO_OS: Final[dict[str, str]] = {
     "opensuse-leap": "opensuse-leap",
     "sle-micro": "slem",
     "sl-micro": "slem",
+    "sle-micro-rancher": "slem",
 }
 
 #: apk / deb distro id (from the ``distro=<id>-<ver>`` qualifier, or failing
@@ -117,6 +118,10 @@ _RPM_DISTRO_QUALIFIER: Final = re.compile(r"[?&]distro=([a-z]+(?:-[a-z]+)*)-([0-
 _WHOLE_VERSION_RPM: Final = frozenset(
     {"azurelinux", "cbl-mariner", "opensuse-leap", "slem", "sles"}
 )
+#: Trivy 0.72.0 has default content sets for these Red Hat releases only
+#: (``pkg/detector/ospkg/redhat``). Asked about a package under any other
+#: ``redhat`` or ``centos`` release, it fails the whole scan.
+_REDHAT_RELEASES: Final = frozenset({"6", "7", "8", "9"})
 #: The ``.elN`` release suffix, the other place an rpm states its major.
 _EL_SUFFIX: Final = re.compile(r"\.el(\d+)")
 #: ``distro=<id>-<versionId>`` on an apk/deb PURL (alpine-3.17.10, debian-11,
@@ -228,6 +233,19 @@ def classify_purl(purl: str) -> tuple[str, str] | None:
     return None
 
 
+def answers_release(name: str, version: str) -> bool:
+    """False when Trivy fails the scan, rather than find nothing, on a release.
+
+    ``name`` is the family as Trivy reads it. Amazon Linux without a version
+    crashes it even with no package to match.
+    """
+    if name in ("redhat", "centos"):
+        return version.partition(".")[0] in _REDHAT_RELEASES
+    if name == "amazon":
+        return bool(version.split())
+    return True
+
+
 def infer_os_context(purls: Iterable[str]) -> OsContext | None:
     """Vote a dominant ``(os_name, version)`` across distro PURLs.
 
@@ -280,7 +298,7 @@ def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
         return None
 
     context = infer_os_context(str(c.get("purl")) for c in flattened if c.get("purl") is not None)
-    if context is None:
+    if context is None or not answers_release(context.name, context.version):
         return None
 
     components.append(
@@ -323,7 +341,7 @@ def _spdx_add(doc: dict[str, Any]) -> OsContext | None:
         return None
 
     context = infer_os_context(purl for package in entries for purl in _spdx_purls(package))
-    if context is None:
+    if context is None or not answers_release(context.name, context.version):
         return None
 
     packages.append(

@@ -166,7 +166,8 @@ def prepare_trivy_sbom(
         _say(
             f"[trivy-input] not matched: distribution packages ({counts}) with no "
             "operating system they can be matched under. One is matched per "
-            "SBOM; upload one SBOM per image to match them all",
+            "SBOM, and Red Hat and CentOS releases 6 to 9 only; upload one "
+            "SBOM per image to match them all",
             line_callback,
         )
     if on_left_out is not None:
@@ -185,7 +186,7 @@ def _prepare(
     if document is None:
         return None
     cyclonedx = fmt == FORMAT_CYCLONEDX
-    retyped = moved = renamed = names = 0
+    retyped = moved = renamed = names = hidden = 0
     left_out: Counter[str] = Counter()
     if cyclonedx:
         # Types first: the engine's scan target is recognised by its position,
@@ -197,10 +198,12 @@ def _prepare(
             document, can_add_os=not oversized
         )
         renamed = trivy_component_tree.rename_duplicate_refs(document)
+        # Before the OS is inferred, so the packages can still name one.
+        hidden = trivy_component_tree.hide_unreadable_os(document)
     context = None if oversized else os_context.add_os_context(fmt, document)
     if cyclonedx:
         left_out += trivy_component_tree.drop_unmatchable_os_packages(document)
-    if context is None and not (retyped or names or moved or renamed or left_out):
+    if context is None and not (retyped or names or moved or renamed or hidden or left_out):
         return None
     return document, context, retyped, names, moved, left_out
 

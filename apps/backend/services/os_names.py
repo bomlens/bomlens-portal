@@ -53,6 +53,8 @@ _NAMESPACES: Final[dict[str, str]] = {
     "sle-micro": "suse",
     "sl-micro": "suse",
     "sle-micro-rancher": "suse",
+    "opensuse-leap": "opensuse",
+    "opensuse-tumbleweed": "opensuse",
 }
 #: cdxgen writes this one namespace for CBL-Mariner and for Azure Linux, so the
 #: document's operating system says which it is.

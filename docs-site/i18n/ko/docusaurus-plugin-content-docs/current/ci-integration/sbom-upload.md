@@ -268,11 +268,14 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 | `ol` | `oracle` |
 | `mariner` | `cbl-mariner` |
 | `sle-micro`, `sl-micro`, `sle-micro-rancher` | `slem`(네임스페이스는 `suse`) |
+| `opensuse-leap`, `opensuse-tumbleweed`(네임스페이스) | `opensuse` |
 | `sles`(네임스페이스) | `suse` |
 | `opensuse`(운영체제) | `opensuse-leap` |
 | `azure-linux`(네임스페이스) | 운영체제에 따라 `azurelinux` 또는 `cbl-mariner` |
 
-CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서는 바꾸지 않습니다.
+CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서에서는 이름을 바꾸지 않습니다.
+
+이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전은 `rhel`과 `sles` 네임스페이스만 읽습니다.
 
 ## 배포판이 여러 개인 SBOM {#several-distributions}
 
@@ -283,7 +286,8 @@ CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은
 - 다른 배포판이나 다른 릴리스의 중첩 운영체제에 속한 패키지는 대조에서 뺍니다.
 - 운영체제와 같은 종류의 패키지만 대조합니다. 운영체제가 없으면 모두 대조하지 않습니다.
 - purl 네임스페이스가 다른 배포판을 가리키는 패키지는 뺍니다. Debian에서 `pkg:deb/ubuntu/...`, Rocky Linux에서 `pkg:rpm/redhat/...`가 그런 경우입니다. SUSE Linux Enterprise의 네임스페이스는 `suse`, openSUSE는 `opensuse`입니다. [같은 배포판의 다른 이름](#distribution-names)은 먼저 바꿉니다.
-- Fedora나 CentOS Stream처럼 스캐너가 지원하지 않는 운영체제의 패키지는 대조에서 빠집니다.
+- Fedora처럼 스캐너가 지원하지 않는 운영체제의 패키지는 대조에서 빠집니다. CentOS Stream은 운영체제 이름이 `centos-stream`일 때 여기에 해당합니다. os-release처럼 `centos`로 적으면 CentOS로 대조합니다.
+- Red Hat Enterprise Linux와 CentOS는 6부터 9까지의 버전만 대조합니다. 10을 포함한 다른 버전이나 버전이 없는 운영체제의 패키지는 빼고, SBOM의 나머지는 스캔합니다.
 - 운영체제 이름은 적힌 그대로 읽습니다. 대문자로 쓴 `Debian`은 인식하지 못하며, 그 아래에서는 배포판 패키지를 대조하지 않습니다.
 - 중첩 운영체제에 속하지 않은 패키지의 릴리스는 확인하지 않습니다. 한 배포판의 여러 릴리스를 평평하게 담은 문서는 그중 하나에 대해 대조합니다.
 
