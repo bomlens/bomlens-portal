@@ -18,8 +18,9 @@ export class AdminAuditHarness {
     this.baseUrl = baseUrl;
   }
 
-  async goto(): Promise<void> {
-    await this.page.goto(`${this.baseUrl}/admin/audit`);
+  /** `query` is a URL search string (`?request_id=...`). */
+  async goto(query = ""): Promise<void> {
+    await this.page.goto(`${this.baseUrl}/admin/audit${query}`);
     await this.expectMounted();
   }
 
@@ -109,6 +110,10 @@ export class AdminAuditHarness {
       .toBe(value);
   }
 
+  urlParam(name: string): string | null {
+    return new URL(this.page.url()).searchParams.get(name);
+  }
+
   /** From the open drawer, list every entry of the same request. */
   async openSameRequest(): Promise<void> {
     await this.page.getByTestId("admin-audit-drawer-same-request").click();
@@ -124,7 +129,13 @@ export class AdminAuditHarness {
   }
 
   async expectInvalidFilter(
-    reason: "unknown_table" | "target_needs_table",
+    reason:
+      | "unknown_table"
+      | "target_needs_table"
+      | "target_id_too_long"
+      | "request_id_too_long"
+      | "target_id_blank"
+      | "request_id_blank",
   ): Promise<void> {
     await expect(
       this.page.getByTestId("admin-audit-invalid-filter"),

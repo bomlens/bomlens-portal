@@ -11,6 +11,8 @@ may see or changes which refusal comes first.
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -199,16 +201,18 @@ async def test_the_csv_export_applies_the_new_filters(
 
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize(
-    "params",
+    ("params", "field"),
     [
-        {"target_id": "abc"},
-        {"request_id": "x" * 65},
-        {"target_table": "projects", "target_id": "x" * 65},
-        {"request_id": "a\nb"},
-        {"target_table": "projects", "target_id": "a\x00b"},
-        {"target_table": "no_such_table"},
-        {"action": "a\nb"},
-        {"q": "a\nb"},
+        ({"target_id": "abc"}, "target_id"),
+        ({"request_id": "x" * 65}, "request_id"),
+        ({"target_table": "projects", "target_id": "x" * 65}, "target_id"),
+        ({"request_id": "a\nb"}, "request_id"),
+        ({"target_table": "projects", "target_id": "a\x00b"}, "target_id"),
+        ({"request_id": "   "}, "request_id"),
+        ({"target_table": "projects", "target_id": "\t "}, "target_id"),
+        ({"target_table": "no_such_table"}, "target_table"),
+        ({"action": "a\nb"}, "action"),
+        ({"q": "a\nb"}, "q"),
     ],
     ids=[
         "lone_target_id",
@@ -216,6 +220,8 @@ async def test_the_csv_export_applies_the_new_filters(
         "long_target",
         "newline",
         "nul",
+        "blank_request",
+        "blank_target",
         "unknown_table",
         "action_newline",
         "q_newline",
@@ -226,31 +232,58 @@ async def test_refused_values_are_422_problems(
     db_factory: async_sessionmaker[Any],
     path: str,
     params: dict[str, str],
+    field: str,
 ) -> None:
     res = await client.get(path, params=params, headers=await _super_admin(db_factory))
 
     assert res.status_code == 422, res.text
     assert res.headers["content-type"].startswith("application/problem+json")
+    errors = res.json()["errors"]
+    assert [e["loc"] for e in errors] == [["query", field]]
+    # No pydantic documentation address (it carries the library version).
+    assert "pydantic.dev" not in res.text
 
 
-@pytest.mark.parametrize(
-    "params",
-    [{"target_id": "abc"}, {"request_id": "x" * 65}, {"target_table": "no_such_table"}],
-    ids=["lone_target_id", "long_request", "unknown_table"],
-)
+@pytest.mark.parametrize("path", PATHS)
+async def test_an_empty_id_is_no_filter(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], path: str
+) -> None:
+    res = await client.get(
+        path,
+        params={"request_id": "", "target_id": ""},
+        headers=await _super_admin(db_factory),
+    )
+
+    assert res.status_code == 200, res.text
+
+
+_REFUSED = [
+    {"target_id": "abc"},
+    {"request_id": "x" * 65},
+    {"request_id": "a\nb"},
+    {"target_table": "no_such_table"},
+]
+_REFUSED_IDS = ["lone_target_id", "long_request", "control_char", "unknown_table"]
+
+
+@pytest.mark.parametrize("params", _REFUSED, ids=_REFUSED_IDS)
 @pytest.mark.parametrize(
     ("role", "path", "refusal"),
     [
         ("group_admin", "/v1/admin/audit", 404),
         ("group_admin", "/v1/admin/audit/export.csv", 404),
         ("developer", "/v1/admin/audit", 404),
+        ("developer", "/v1/admin/audit/export.csv", 404),
         ("developer", "/v1/audit", 403),
+        (None, "/v1/admin/audit", 404),
+        (None, "/v1/admin/audit/export.csv", 404),
+        (None, "/v1/audit", 403),
     ],
 )
 async def test_the_permission_refusal_comes_before_validation(
     client: AsyncClient,
     db_factory: async_sessionmaker[Any],
-    role: str,
+    role: str | None,
     path: str,
     refusal: int,
     params: dict[str, str],
@@ -258,15 +291,47 @@ async def test_the_permission_refusal_comes_before_validation(
     async with db_factory() as s:
         team = await make_team(s, organization=await make_organization(s))
         user = await make_user(s)
-        await make_membership(s, user=user, team=team, role=role)
+        if role is not None:
+            await make_membership(s, user=user, team=team, role=role)
 
     res = await client.get(path, params=params, headers=_bearer(user))
 
     assert res.status_code == refusal, res.text
 
 
+@pytest.mark.parametrize("params", _REFUSED, ids=_REFUSED_IDS)
+@pytest.mark.parametrize("path", PATHS)
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Authorization": "Bearer tos_abcdefgh_" + "s" * 32}],
+    ids=["anonymous", "api_key_shaped"],
+)
+async def test_authentication_is_refused_before_validation(
+    client: AsyncClient, headers: dict[str, str], path: str, params: dict[str, str]
+) -> None:
+    res = await client.get(path, params=params, headers=headers)
+
+    assert res.status_code == 401, res.text
+
+
+@pytest.mark.parametrize("owner", ["other_team", "no_team"])
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [
+        ("projects", "projects"),
+        ("api_keys", "api_keys"),
+        ("groups", "groups"),
+        ("groups", "teams"),
+        ("teams", "teams"),
+        ("teams", "groups"),
+    ],
+)
 async def test_a_team_admin_learns_nothing_about_another_teams_rows(
-    client: AsyncClient, db_factory: async_sessionmaker[Any]
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    owner: str,
+    stored: str,
+    asked: str,
 ) -> None:
     async with db_factory() as s:
         org = await make_organization(s)
@@ -275,8 +340,14 @@ async def test_a_team_admin_learns_nothing_about_another_teams_rows(
         admin = await make_user(s)
         await make_membership(s, user=admin, team=mine, role="group_admin")
     request_id, target = f"other-{uuid.uuid4().hex}", uuid.uuid4().hex
-    await _seed(db_factory, team_id=theirs.id, request_id=request_id, target_id=target)
-    own = await _seed(db_factory, team_id=mine.id, request_id=f"mine-{uuid.uuid4().hex}")
+    await _seed(
+        db_factory,
+        target_table=stored,
+        team_id=theirs.id if owner == "other_team" else None,
+        request_id=request_id,
+        target_id=target,
+    )
+    own = await _seed(db_factory, target_table=stored, team_id=mine.id)
     headers = _bearer(admin)
 
     async def ask(**params: str) -> Any:
@@ -287,16 +358,47 @@ async def test_a_team_admin_learns_nothing_about_another_teams_rows(
     for existing, missing in [
         ({"request_id": request_id}, {"request_id": f"none-{uuid.uuid4().hex}"}),
         (
-            {"target_table": "projects", "target_id": target},
-            {"target_table": "projects", "target_id": uuid.uuid4().hex},
+            {"target_table": asked, "target_id": target},
+            {"target_table": asked, "target_id": uuid.uuid4().hex},
         ),
     ]:
         hidden = await ask(**existing)
         assert hidden["total"] == 0 and hidden["items"] == []
         assert hidden == await ask(**missing)
-    # The same session does see its own team's rows, so the zeros above are
-    # the scope and not a broken request.
-    assert str(own) in {i["id"] for i in (await ask(target_table="projects"))["items"]}
+    # The same question does return the caller's own team's row, and nothing
+    # else, so the zeros above are the scope and not a broken request.
+    assert [i["id"] for i in (await ask(target_table=asked))["items"]] == [str(own)]
+
+
+@pytest.mark.parametrize("asked", ["groups", "teams"])
+async def test_the_export_and_the_team_search_read_both_group_names(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], asked: str
+) -> None:
+    async with db_factory() as s:
+        team = await make_team(s, organization=await make_organization(s))
+        admin = await make_user(s)
+        await make_membership(s, user=admin, team=team, role="group_admin")
+    target = uuid.uuid4().hex
+    rows = {
+        str(
+            await _seed(db_factory, target_table=name, target_id=target, team_id=team.id)
+        )
+        for name in ("groups", "teams")
+    }
+    params = {"target_table": asked, "target_id": target}
+
+    scoped = await client.get("/v1/audit", params=params, headers=_bearer(admin))
+    export = await client.get(
+        "/v1/admin/audit/export.csv",
+        params=params,
+        headers=await _super_admin(db_factory),
+    )
+
+    assert scoped.status_code == 200, scoped.text
+    assert {i["id"] for i in scoped.json()["items"]} == rows
+    assert export.status_code == 200, export.text
+    exported = list(csv.DictReader(io.StringIO(export.text)))
+    assert sorted(r["target_table"] for r in exported) == ["groups", "teams"]
 
 
 # ---------------------------------------------------------------------------

@@ -511,6 +511,11 @@ def test_every_placeholder_is_bound_by_its_source() -> None:
         assert needed <= bound(capture.source), (capture.path, needed - bound(capture.source))
         assert set(capture.expect) <= set(plan.ROLES), capture.path
         assert capture.expect, capture.path
+    for name, samples in plan.SAMPLES.items():
+        for sample in samples:
+            needed = set(re.findall(r"\{(\w+)\}", sample.query))
+            # The list's own path placeholders are not used by its samples.
+            assert needed <= bound(sample.source), (name, sample.query)
     for name, source in SOURCES.items():
         assert source.parent is None or source.parent in SOURCES, name
         needed = set(re.findall(r"\{(\w+)\}", source.request))

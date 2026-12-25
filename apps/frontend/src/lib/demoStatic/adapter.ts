@@ -50,6 +50,7 @@ import axios, {
 import { DEMO_READ_ONLY_PROBLEM_TYPE } from "@/lib/demoReadOnly";
 import { canonicalRequestKey, requestKeyHash } from "@/lib/demoStatic/key";
 import {
+  Refused,
   Unsupported,
   answerList,
   fullListRequest,
@@ -349,6 +350,22 @@ export function createStaticDemoAdapter(
       : { ...stored, body: shiftDates(stored.body, delta) };
   }
 
+  /** The server's 422 problem for a query parameter it does not accept. */
+  function refusal(path: string, field: string): StoredResponse {
+    return {
+      status: 422,
+      headers: { "content-type": "application/problem+json" },
+      body: {
+        type: "about:blank",
+        title: "Validation Error",
+        status: 422,
+        detail: "One or more request parameters were invalid.",
+        instance: path,
+        errors: [{ loc: ["query", field], msg: "[redacted]" }],
+      },
+    };
+  }
+
   /**
    * The list engine's answer for `pathAndQuery`, or `null` when the path is
    * not a list, the full list is missing, or the engine cannot answer the query.
@@ -382,6 +399,7 @@ export function createStaticDemoAdapter(
       return { status: 200, headers: full.headers ?? JSON_HEADERS, body };
     } catch (err) {
       if (err instanceof Unsupported) return null;
+      if (err instanceof Refused) return refusal(path, err.field);
       throw err;
     }
   }

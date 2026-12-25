@@ -16,7 +16,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { ToastProvider } from "@/components/primer/toast";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -807,4 +807,103 @@ describe("AdminAuditPage", () => {
     expect(screen.queryByTestId("admin-audit-drawer-same-target")).toBeNull();
   });
 
+
+  // The events below are synchronous, so the 300ms debounce cannot elapse
+  // between the typing and the change that has to discard it.
+  const pastDebounce = () =>
+    act(() => new Promise<void>((resolve) => setTimeout(resolve, 500)));
+  const search = () => screen.getByTestId("location-search").textContent ?? "";
+
+  it("drops an ID still being typed when the table changes", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    renderPage("/admin/audit?target_table=scans");
+    await addFilter("target_id");
+    fireEvent.change(screen.getByTestId("admin-audit-target-id"), {
+      target: { value: "stale-id" },
+    });
+    fireEvent.click(screen.getByTestId("admin-audit-target-table"));
+    const option = screen
+      .getAllByTestId("admin-audit-target-table-option")
+      .find((el) => el.getAttribute("data-value") === "projects");
+    fireEvent.click(option as HTMLElement);
+    await pastDebounce();
+    expect(search()).toBe("?target_table=projects");
+    expect(screen.getByTestId("admin-audit-target-id")).toHaveValue("");
+  });
+
+  it.each(["target_id", "request_id"] as const)(
+    "drops a %s still being typed when its filter is removed",
+    async (id) => {
+      mockedSearch.mockResolvedValue(pageResponse([]));
+      renderPage("/admin/audit?target_table=scans");
+      await addFilter(id);
+      const testId = `admin-audit-${id.replace("_", "-")}`;
+      fireEvent.change(screen.getByTestId(testId), {
+        target: { value: "stale-id" },
+      });
+      fireEvent.click(screen.getByTestId("admin-audit-more-filters"));
+      fireEvent.click(
+        screen.getByTestId(`admin-audit-more-filters-option-${id}`),
+      );
+      await pastDebounce();
+      expect(search()).toBe("?target_table=scans");
+    },
+  );
+
+  it.each([
+    ["request_id", "r".repeat(65), "request_id_too_long"],
+    ["target_id", "t".repeat(65), "target_id_too_long"],
+    ["request_id", "%20%20", "request_id_blank"],
+    ["target_id", "%09", "target_id_blank"],
+  ])("refuses a %s of %j instead of cutting it", async (id, value, reason) => {
+    mockedSearch.mockResolvedValue(pageResponse([entryFixture("e1")]));
+    renderPage(`/admin/audit?target_table=scans&${id}=${value}`);
+    expect(
+      await screen.findByTestId("admin-audit-invalid-filter"),
+    ).toHaveAttribute("data-reason", reason);
+    expect(screen.queryByTestId("admin-audit-row")).toBeNull();
+    expect(mockedSearch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("admin-audit-export-csv")).toBeDisabled();
+    await userEvent.click(
+      screen.getByTestId("admin-audit-invalid-filter-clear"),
+    );
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalled();
+    });
+    expect(search()).toBe("?target_table=scans");
+  });
+
+  it("accepts an ID of exactly 64 characters", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    renderPage(`/admin/audit?request_id=${"r".repeat(64)}`);
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("admin-audit-invalid-filter")).toBeNull();
+  });
+
+  it("reports a pasted ID that is too long rather than truncating it", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    renderPage();
+    await addFilter("request_id");
+    const input = screen.getByTestId("admin-audit-request-id");
+    await userEvent.click(input);
+    await userEvent.paste("r".repeat(70));
+    expect(input).toHaveValue("r".repeat(70));
+    expect(
+      await screen.findByTestId("admin-audit-invalid-filter"),
+    ).toHaveAttribute("data-reason", "request_id_too_long");
+  });
+
+  it("shows an unknown table as itself, cut to 64 characters", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    const long = `${"a".repeat(64)}${"b".repeat(200)}`;
+    renderPage(`/admin/audit?target_table=${long}`);
+    const notice = await screen.findByTestId("admin-audit-invalid-filter");
+    const trigger = screen.getByTestId("admin-audit-target-table");
+    for (const el of [notice, trigger]) {
+      expect(el).toHaveTextContent("a".repeat(64));
+      expect(el).not.toHaveTextContent("aab");
+    }
+  });
 });

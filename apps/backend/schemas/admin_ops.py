@@ -332,12 +332,16 @@ class AuditSearchQuery(BaseModel):
     @field_validator("target_id", "request_id")
     @classmethod
     def _strip_identifier(cls, value: str | None) -> str | None:
-        """Same rules as ``action``: strip, empty is no filter, no NUL/CR/LF."""
-        if value is None:
+        """Strip, no NUL/CR/LF. Only the empty string means no filter.
+
+        A value of nothing but whitespace is refused: an exact-match filter
+        that silently turned into "every row" would answer another question.
+        """
+        if value is None or value == "":
             return None
         stripped = value.strip()
         if not stripped:
-            return None
+            raise ValueError("identifier filters must not be blank")
         if any(c in stripped for c in ("\x00", "\r", "\n")):
             raise ValueError("identifier filters must not contain control characters")
         return stripped
@@ -375,12 +379,19 @@ def validate_audit_query(data: dict[str, Any]) -> AuditSearchQuery:
 
     A ``pydantic.ValidationError`` raised inside an endpoint is not a request
     validation error to FastAPI and would surface as a 500. Route
-    dependencies (authentication, role) have already run by then.
+    dependencies (authentication, role) have already run by then. ``loc``
+    takes FastAPI's own shape, ``("query", <field>)``.
     """
     try:
         return AuditSearchQuery.model_validate(data)
     except ValidationError as exc:
-        raise RequestValidationError(exc.errors()) from exc
+        errors: list[Any] = [
+            # The one model-level rule has an empty ``loc``; it is about
+            # ``target_id``.
+            {**error, "loc": ("query", *(error["loc"] or ("target_id",)))}
+            for error in exc.errors(include_url=False)
+        ]
+        raise RequestValidationError(errors) from exc
 
 
 # ---------------------------------------------------------------------------
