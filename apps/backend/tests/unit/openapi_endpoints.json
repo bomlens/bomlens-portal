@@ -118,6 +118,8 @@
     "page",
     "page_size",
     "q",
+    "request_id",
+    "target_id",
     "target_table",
     "to"
   ],
@@ -127,6 +129,8 @@
     "actor_user_id",
     "from",
     "q",
+    "request_id",
+    "target_id",
     "target_table",
     "to"
   ],
@@ -217,6 +221,8 @@
     "page",
     "page_size",
     "q",
+    "request_id",
+    "target_id",
     "target_table",
     "to"
   ],

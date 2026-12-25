@@ -146,7 +146,21 @@ function renderPage(initialEntry = "/admin/audit") {
   );
 }
 
-async function addFilter(id: "target_table" | "action" | "from" | "to") {
+async function pickTargetTable(name: string) {
+  await userEvent.click(screen.getByTestId("admin-audit-target-table"));
+  await userEvent.type(
+    screen.getByTestId("admin-audit-target-table-search"),
+    name,
+  );
+  const option = screen
+    .getAllByTestId("admin-audit-target-table-option")
+    .find((el) => el.getAttribute("data-value") === name);
+  await userEvent.click(option as HTMLElement);
+}
+
+async function addFilter(
+  id: "target_table" | "target_id" | "request_id" | "action" | "from" | "to",
+) {
   await userEvent.click(screen.getByTestId("admin-audit-more-filters"));
   await userEvent.click(
     await screen.findByTestId(`admin-audit-more-filters-option-${id}`),
@@ -181,10 +195,7 @@ describe("AdminAuditPage", () => {
       expect(mockedSearch).toHaveBeenCalledTimes(1);
     });
     await addFilter("target_table");
-    await userEvent.selectOptions(
-      screen.getByTestId("admin-audit-target-table"),
-      "scans",
-    );
+    await pickTargetTable("scans");
     await waitFor(() => {
       const last = mockedSearch.mock.calls.at(-1)?.[0];
       expect(last).toMatchObject({ target_table: "scans" });
@@ -225,10 +236,7 @@ describe("AdminAuditPage", () => {
       expect(mockedSearch).toHaveBeenCalledTimes(1);
     });
     await addFilter("target_table");
-    await userEvent.selectOptions(
-      screen.getByTestId("admin-audit-target-table"),
-      "scans",
-    );
+    await pickTargetTable("scans");
     await waitFor(() => {
       expect(screen.getByTestId("location-search")).toHaveTextContent(
         "target_table=scans",
@@ -259,7 +267,8 @@ describe("AdminAuditPage", () => {
       "actor-1",
     );
     expect(screen.getByTestId("admin-audit-action")).toHaveValue("create");
-    expect(screen.getByTestId("admin-audit-target-table")).toHaveValue(
+    expect(screen.getByTestId("admin-audit-target-table")).toHaveAttribute(
+      "data-value",
       "scans",
     );
   });
@@ -267,7 +276,7 @@ describe("AdminAuditPage", () => {
   it("L-14: invalid URL values fall back to the defaults", async () => {
     mockedSearch.mockResolvedValue(pageResponse([]));
     renderPage(
-      "/admin/audit?page=0&target_table=bogus&page_size=33&from=not-a-date",
+      "/admin/audit?page=0&page_size=33&from=not-a-date",
     );
     await waitFor(() => {
       expect(mockedSearch).toHaveBeenCalled();
@@ -695,4 +704,107 @@ describe("AdminAuditPage", () => {
       "false",
     );
   });
+  it.each([
+    ["target_table=bogus", "unknown_table"],
+    ["target_id=abc", "target_needs_table"],
+  ])("%s in the URL lists nothing and says why", async (query, reason) => {
+    mockedSearch.mockResolvedValue(pageResponse([entryFixture("e1")]));
+    renderPage(`/admin/audit?${query}`);
+    expect(
+      await screen.findByTestId("admin-audit-invalid-filter"),
+    ).toHaveAttribute("data-reason", reason);
+    expect(mockedSearch).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("admin-audit-row")).toBeNull();
+    expect(screen.queryByTestId("admin-audit-empty")).toBeNull();
+    expect(screen.getByTestId("admin-audit-export-csv")).toBeDisabled();
+    await userEvent.click(
+      screen.getByTestId("admin-audit-invalid-filter-clear"),
+    );
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalled();
+    });
+    expect(mockedSearch.mock.calls.at(-1)?.[0]).toMatchObject({
+      target_table: null,
+      target_id: null,
+    });
+  });
+
+  it("sends target_id and request_id from the URL, to the list and the export", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    mockedExport.mockResolvedValue({ filename: "a.csv", blobUrl: "blob:x" });
+    vi.stubGlobal("URL", Object.assign(URL, { revokeObjectURL: vi.fn() }));
+    renderPage("/admin/audit?target_table=scans&target_id=t1&request_id=r1");
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalled();
+    });
+    const wanted = { target_table: "scans", target_id: "t1", request_id: "r1" };
+    expect(mockedSearch.mock.calls.at(-1)?.[0]).toMatchObject(wanted);
+    expect(screen.getByTestId("admin-audit-target-id")).toHaveValue("t1");
+    expect(screen.getByTestId("admin-audit-request-id")).toHaveValue("r1");
+    await userEvent.click(screen.getByTestId("admin-audit-export-csv"));
+    await waitFor(() => {
+      expect(mockedExport).toHaveBeenCalledWith(expect.objectContaining(wanted));
+    });
+  });
+
+  it("keeps the target ID input off until a table is picked, and drops the ID with the table", async () => {
+    mockedSearch.mockResolvedValue(pageResponse([]));
+    renderPage();
+    await addFilter("target_id");
+    expect(screen.getByTestId("admin-audit-target-id")).toBeDisabled();
+    await addFilter("target_table");
+    await pickTargetTable("scans");
+    await userEvent.type(screen.getByTestId("admin-audit-target-id"), "t9");
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search")).toHaveTextContent(
+        "target_id=t9",
+      );
+    });
+    await pickTargetTable("projects");
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search")).toHaveTextContent(
+        "target_table=projects",
+      );
+    });
+    expect(screen.getByTestId("location-search")).not.toHaveTextContent(
+      "target_id",
+    );
+  });
+
+  it.each([
+    [
+      "admin-audit-drawer-same-request",
+      "?request_id=req-7&page_size=25",
+    ],
+    [
+      "admin-audit-drawer-same-target",
+      "?target_table=users&target_id=u-7&page_size=25",
+    ],
+  ])("%s replaces every other filter", async (testId, expected) => {
+    mockedSearch.mockResolvedValue(
+      pageResponse([
+        entryFixture("e1", { request_id: "req-7", target_id: "u-7" }),
+      ]),
+    );
+    renderPage("/admin/audit?action=create&q=zz&page_size=25");
+    await userEvent.click(await screen.findByTestId("admin-audit-row"));
+    await userEvent.click(await screen.findByTestId(testId));
+    await waitFor(() => {
+      expect(screen.getByTestId("location-search").textContent).toBe(expected);
+    });
+    expect(screen.queryByTestId("admin-audit-drawer")).toBeNull();
+  });
+
+  it("offers no target link for a table the filter does not know", async () => {
+    mockedSearch.mockResolvedValue(
+      pageResponse([
+        entryFixture("e1", { target_table: "dt_orphans", target_id: "x" }),
+      ]),
+    );
+    renderPage();
+    await userEvent.click(await screen.findByTestId("admin-audit-row"));
+    await screen.findByTestId("admin-audit-drawer");
+    expect(screen.queryByTestId("admin-audit-drawer-same-target")).toBeNull();
+  });
+
 });

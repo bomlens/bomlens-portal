@@ -24,8 +24,8 @@ Adversarial input notes:
   - ``AdminScanListQuery``: ``status`` is constrained to the closed
     SCAN_STATUS_VALUES enum so an attacker cannot smuggle SQL fragments
     via the filter; Literal[...] becomes a Pydantic enum validator.
-  - ``AdminAuditSearchQuery``: ``target_table`` is constrained to a
-    closed whitelist of audited domain tables; ``q`` is bounded at 255
+  - ``AdminAuditSearchQuery``: ``target_table`` is constrained to the
+    closed list of names the audit trail can hold; ``q`` is bounded at 255
     characters. Free-text is parameterized at the SQL layer (the service
     uses bound parameters), but the boundary still rejects oversized /
     obviously-malicious input early.
@@ -39,7 +39,15 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi.exceptions import RequestValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 # Mirrors models.scan.SCAN_STATUS_VALUES. Keeping this Literal narrows
 # Pydantic's accepted values to the closed enum so the URL ``?status=`` filter
@@ -47,29 +55,87 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 # injection / path traversal / typos.
 ScanStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 
-# Closed whitelist of tables we audit. Any other ``target_table`` filter is
-# rejected at the boundary. The list mirrors the domain-table set actually
-# touched by the audit listener (``core.audit._NON_AUDITED_TABLES`` is the
-# negation; this is the positive side).
+# Every name ``audit_logs.target_table`` can hold: the model tables the
+# listener audits, the names code writes itself, and older names. Built by
+# hand so the OpenAPI schema lists them; ``tests/unit/test_audit_vocabulary.py``
+# holds it equal to ``core.audit_vocabulary.audit_target_tables()``.
 AuditTargetTable = Literal[
-    "users",
-    "teams",
-    "memberships",
-    "organizations",
-    "projects",
-    "scans",
-    "scan_artifacts",
-    "components",
+    "api_keys",
+    "backups",
+    "change_requests",
+    "commit_status_hook_receipts",
+    "commit_status_pendings",
+    "component_approvals",
+    "component_dependency_edges",
+    "component_intake_requests",
     "component_versions",
-    "scan_components",
-    "vulnerabilities",
-    "vulnerability_findings",
-    "licenses",
-    "license_findings",
-    "obligations",
-    "refresh_tokens",
-    "password_reset_tokens",
+    "components",
+    "deployment_records",
+    "eol_sync_state",
+    "epss_sync_state",
+    "finding_exceptions",
+    "gate_policies",
+    "gate_verdict_status_names",
+    "gate_verdicts",
+    "github_app_credentials",
+    "github_app_installations",
+    "groups",
+    "kev_catalog_entries",
+    "kev_sync_state",
     "license_fetch_cache",
+    "license_findings",
+    "license_policies",
+    "licenses",
+    "malicious_sync_state",
+    "memberships",
+    "notice_templates",
+    "notification_preferences",
+    "notification_routing_rules",
+    "notifications",
+    "oauth_identities",
+    "obligation_fulfilments",
+    "obligations",
+    "organization_component_verdicts",
+    "organizations",
+    "password_reset_tokens",
+    "project_security_check_baseline_keys",
+    "project_security_check_settings",
+    "projects",
+    "refresh_tokens",
+    "registry_credentials",
+    "remediation_pull_requests",
+    "report_format_templates",
+    "saved_searches",
+    "sbom_conformance",
+    "sca_verdict_cutover_arming",
+    "scan_artifacts",
+    "scan_components",
+    "scan_followups",
+    "scan_schedules",
+    "scans",
+    "security_check_judgment_states",
+    "security_check_policies",
+    "security_check_runs",
+    "security_check_units",
+    "security_finding_deadline_outcomes",
+    "security_finding_episodes",
+    "security_finding_holds",
+    "security_findings",
+    "service_projects",
+    "services",
+    "task_runs",
+    "teams",
+    "ticket_credentials",
+    "transition_approvals",
+    "user_anonymisation_requests",
+    "user_recovery_codes",
+    "users",
+    "vcs_connection_groups",
+    "vcs_connections",
+    "vulnerabilities",
+    "vulnerability_finding_verdict_archive",
+    "vulnerability_findings",
+    "webhook_deliveries",
 ]
 
 # How the audit ``action`` filter compares. ``contains`` is the original
@@ -237,6 +303,10 @@ class AuditSearchQuery(BaseModel):
     from_: datetime | None = Field(default=None, alias="from")
     to: datetime | None = None
     q: str | None = Field(default=None, max_length=255)
+    # Both columns are String(64). ``target_id`` needs ``target_table``: the
+    # index is (target_table, target_id, created_at).
+    target_id: str | None = Field(default=None, max_length=64)
+    request_id: str | None = Field(default=None, max_length=64)
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=200)
 
@@ -259,6 +329,25 @@ class AuditSearchQuery(BaseModel):
             raise ValueError("action must not contain control characters")
         return stripped
 
+    @field_validator("target_id", "request_id")
+    @classmethod
+    def _strip_identifier(cls, value: str | None) -> str | None:
+        """Same rules as ``action``: strip, empty is no filter, no NUL/CR/LF."""
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if any(c in stripped for c in ("\x00", "\r", "\n")):
+            raise ValueError("identifier filters must not contain control characters")
+        return stripped
+
+    @model_validator(mode="after")
+    def _target_id_needs_table(self) -> AuditSearchQuery:
+        if self.target_id is not None and self.target_table is None:
+            raise ValueError("target_id requires target_table")
+        return self
+
     @field_validator("q")
     @classmethod
     def _strip_q(cls, value: str | None) -> str | None:
@@ -279,6 +368,19 @@ class AuditSearchQuery(BaseModel):
         if any(c in stripped for c in ("\x00", "\r", "\n")):
             raise ValueError("q must not contain control characters")
         return stripped
+
+
+def validate_audit_query(data: dict[str, Any]) -> AuditSearchQuery:
+    """Build the query model inside a route, keeping a refusal a 422.
+
+    A ``pydantic.ValidationError`` raised inside an endpoint is not a request
+    validation error to FastAPI and would surface as a 500. Route
+    dependencies (authentication, role) have already run by then.
+    """
+    try:
+        return AuditSearchQuery.model_validate(data)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
 
 
 # ---------------------------------------------------------------------------

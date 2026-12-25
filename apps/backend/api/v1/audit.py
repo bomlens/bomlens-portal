@@ -40,8 +40,8 @@ from core.security import CurrentUser, require_role
 from schemas.admin_ops import (
     AuditActionMatch,
     AuditLogListPage,
-    AuditSearchQuery,
     AuditTargetTable,
+    validate_audit_query,
 )
 from services.admin_audit_service import search_audit
 
@@ -88,12 +88,18 @@ async def search_team_audit_endpoint(
     from_: datetime | None = Query(default=None, alias="from"),
     to: datetime | None = Query(default=None),
     q: str | None = Query(default=None, max_length=255),
+    target_id: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Exact match. Requires `target_table`.",
+    ),
+    request_id: str | None = Query(default=None, max_length=64, description="Exact match."),
     page: int = Query(default=1, ge=1, le=PAGE_MAX),
     page_size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("group_admin")),
 ) -> Response:
-    query = AuditSearchQuery.model_validate(
+    query = validate_audit_query(
         {
             "actor_user_id": actor_user_id,
             "target_table": target_table,
@@ -102,6 +108,8 @@ async def search_team_audit_endpoint(
             "from": from_,
             "to": to,
             "q": q,
+            "target_id": target_id,
+            "request_id": request_id,
             "page": page,
             "page_size": page_size,
         }
