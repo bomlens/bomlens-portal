@@ -236,6 +236,28 @@ with the workers stopped, as `upgrade.sh` runs it. It waits at most 10
 seconds for the lock and fails rather than queueing behind a long read;
 run the upgrade again at a quieter moment if it does.
 
+## Upgrading a deployment that signs SBOMs with a key {#signing-public-log}
+
+This applies if `COSIGN_KEY_PATH` is set. Up to 0.30.1 every SBOM signature and
+attestation made with the key was also written to the public Rekor log. After
+the upgrade they are not, unless you ask for it.
+
+- **To keep writing to the log**, set `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` in
+  `.env` before you upgrade.
+- **Tell your verifiers.** For scans signed after the upgrade the cosign
+  command needs `--insecure-ignore-tlog=true`, and no log entry shows when the
+  signature was made. `VERIFY.md` in each bundle has the right command.
+  Signatures made before the upgrade verify as before, with or without the
+  option.
+- **Entries that are already in the log stay there.** Nobody can delete them,
+  and neither the upgrade nor turning signing off changes that. They hold the
+  signature, your public key and the SHA-256 digest of the SBOM.
+- A deployment without internet access could not sign until now. Its next
+  source scans are signed.
+
+Keyless signing (`COSIGN_KEYLESS=true`) does not change. See
+[The public Rekor log](../ci-integration/sbom-signature-verification.md#rekor).
+
 ## Upgrading to 0.30.0: the vulnerability verdicts move {#sca-verdict-cutover}
 
 Up to 0.29.x, a person's verdict on a vulnerability (status, analysis,

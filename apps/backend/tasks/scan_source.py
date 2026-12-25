@@ -81,6 +81,8 @@ from core.config import (
     cdxgen_fetch_license,
     cdxgen_scanner_version,
     cdxgen_spec_version,
+    cosign_key_path,
+    cosign_keyless,
     eol_enabled,
     license_fetch_consecutive_failure_limit,
     license_fetch_enabled,
@@ -166,6 +168,7 @@ from services.sbom_signature import (
     KIND_PUBLIC_KEY,
     KIND_SBOM,
     KIND_SIGNATURE,
+    PUBLIC_LOG_KEY,
     read_public_key,
 )
 from services.signature_preservation_service import (
@@ -2779,7 +2782,14 @@ def _sign_sbom(*, scan_uuid: uuid.UUID, sbom_path: Path, workspace: Path) -> boo
             # The adapter already logged the specific skip reason; this is the
             # task-level breadcrumb tying it to the scan stage.
             log.warning("sbom_sign_skipped", reason=result.skip_reason)
+            # An installation that does not sign is not a failure to report.
+            if cosign_keyless() or cosign_key_path() is not None:
+                record_stage_outcome(scan_uuid, "sign")
             return False
+
+        # Before the signature: without it a reader takes the signature for one
+        # in the public log, and the verification command would fail.
+        _record_public_log(scan_uuid, result.public_log)
 
         sbom_sha256 = hashlib.sha256(sbom_path.read_bytes()).hexdigest()
         if result.signature_path is not None:
@@ -2809,6 +2819,15 @@ def _sign_sbom(*, scan_uuid: uuid.UUID, sbom_path: Path, workspace: Path) -> boo
         log.warning("sbom_sign_unexpected_error", error=str(mask_pii(str(exc)))[:300])
         record_stage_outcome(scan_uuid, "sign")
         return False
+
+
+def _record_public_log(scan_uuid: uuid.UUID, public_log: bool) -> None:
+    """Keep whether the scan's signature is in the public Rekor log."""
+    with sync_session_scope() as session:
+        scan = session.get(Scan, scan_uuid)
+        if scan is not None:
+            scan.scan_metadata = {**(scan.scan_metadata or {}), PUBLIC_LOG_KEY: public_log}
+            session.commit()
 
 
 def _attest_sbom(
@@ -2862,6 +2881,7 @@ def _attest_sbom(
 
         if not result.attested:
             log.warning("sbom_attest_skipped", reason=result.skip_reason)
+            record_stage_outcome(scan_uuid, "attest")
             return
 
         if result.attestation_path is not None:

@@ -294,6 +294,11 @@ def _invoke_cosign(
                 out_path = Path(cmd[i + 1])
                 out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_text("sig-bytes", encoding="utf-8")
+            elif tok == "--bundle":
+                Path(cmd[i + 1]).write_text(
+                    '{"verificationMaterial": {}, "messageSignature": {"signature": "c2ln"}}',
+                    encoding="utf-8",
+                )
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr("integrations.cosign.subprocess.run", _fake)
@@ -407,15 +412,21 @@ _CASES: list[ArgvCase] = [
             {
                 "cosign",
                 "sign-blob",
-                "--yes",
-                "--new-bundle-format=false",
-                "--use-signing-config=false",
+                "--signing-config",
                 "--key",
-                "--output-signature",
+                "--bundle",
                 "--",
             }
         ),
-        forbidden=frozenset({"--output-certificate"}),
+        # The last three make cosign use, or fall back to, the public log.
+        forbidden=frozenset(
+            {
+                "--output-certificate",
+                "--yes",
+                "--new-bundle-format=false",
+                "--use-signing-config=false",
+            }
+        ),
     ),
     ArgvCase(
         key="govulncheck",

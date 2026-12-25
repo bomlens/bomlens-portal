@@ -87,6 +87,7 @@ def _scan() -> Any:
         status="succeeded",
         created_at=datetime(2026, 12, 25, 3, 4, 5, tzinfo=UTC),
         ref="release/1.x",
+        scan_metadata={},
     )
 
 
@@ -480,6 +481,7 @@ def _seed_bundle_session(
     with_cert: bool = False,
     with_attestation: bool = False,
     with_attest_cert: bool = False,
+    metadata: dict[str, Any] | None = None,
 ) -> tuple[_FakeSession, Any]:
     """Seed a fake session whose execute() queue matches build_signature_bundle.
 
@@ -497,6 +499,7 @@ def _seed_bundle_session(
     Artifact rows are 3-tuples ``(storage_path, sha256, byte_size)``.
     """
     scan = _scan()
+    scan.scan_metadata = metadata or {}
     sbom = tmp_path / "sbom.cdx.json"
     sbom.write_bytes(b'{"bomFormat":"CycloneDX"}')
     sigf = tmp_path / "sbom.cdx.json.sig"
@@ -550,18 +553,18 @@ async def test_build_bundle_minimal_sbom_and_signature(tmp_path, monkeypatch):
     assert f"id          {artifact.scan.id}" in readme
     assert "created     2026-12-25T03:04:05+00:00" in readme
     assert "branch/ref  release/1.x" in readme
-    # No cosign key / cert configured -> keyless-style README, no public key.
+    # No cosign key configured -> no public key.
     assert "cosign.pub" not in names
 
 
-async def test_build_bundle_with_public_key_cert_and_attestation(tmp_path, monkeypatch):
+async def test_build_bundle_with_public_key_and_attestation(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
     pub = tmp_path / "cosign.pub"
     pub_bytes = b"-----BEGIN PUBLIC KEY-----\nPUBKEY\n-----END PUBLIC KEY-----\n"
     pub.write_bytes(pub_bytes)
     monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(pub))
 
-    session, project = _seed_bundle_session(tmp_path, with_cert=True, with_attestation=True)
+    session, project = _seed_bundle_session(tmp_path, with_attestation=True)
     artifact = await sig.build_signature_bundle(session, project=project)
     assert artifact is not None
 
@@ -573,7 +576,6 @@ async def test_build_bundle_with_public_key_cert_and_attestation(tmp_path, monke
 
     assert "sbom-acme-portal.cdx.json" in names
     assert "sbom-acme-portal.cdx.json.sig" in names
-    assert "sbom-acme-portal.cdx.json.cert.pem" in names
     assert "sbom-acme-portal.intoto.jsonl" in names
     assert "cosign.pub" in names
     # Key-based README mentions verify-blob --key; private material never present.
@@ -581,6 +583,62 @@ async def test_build_bundle_with_public_key_cert_and_attestation(tmp_path, monke
     assert "--key cosign.pub" in readme
     # No private key bytes anywhere in the archive.
     assert b"PRIVATE" not in artifact.content
+
+
+IGNORE_LOG = "      --insecure-ignore-tlog=true \\"
+
+
+async def _readme(tmp_path, monkeypatch, *, key: bool, **seed: Any) -> tuple[set[str], str]:
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    monkeypatch.delenv("COSIGN_KEY_PATH", raising=False)
+    monkeypatch.delenv("COSIGN_PUBLIC_KEY_PATH", raising=False)
+    if key:
+        pub = tmp_path / "cosign.pub"
+        pub.write_bytes(b"-----BEGIN PUBLIC KEY-----\nPUBKEY\n-----END PUBLIC KEY-----\n")
+        monkeypatch.setenv("COSIGN_PUBLIC_KEY_PATH", str(pub))
+    session, project = _seed_bundle_session(tmp_path, with_attestation=True, **seed)
+    artifact = await sig.build_signature_bundle(session, project=project)
+    assert artifact is not None
+    with zipfile.ZipFile(BytesIO(artifact.content)) as zf:
+        return set(zf.namelist()), zf.read("VERIFY.md").decode()
+
+
+async def test_readme_of_a_signature_that_is_not_in_the_log(tmp_path, monkeypatch):
+    _, readme = await _readme(
+        tmp_path, monkeypatch, key=True, metadata={sig.PUBLIC_LOG_KEY: False}
+    )
+    # In both commands: SBOM signature and attestation.
+    assert readme.splitlines().count(IGNORE_LOG) == 2
+    assert "not written to the public Rekor log" in readme
+    assert "nothing proves WHEN the signature was made" in readme
+
+
+@pytest.mark.parametrize("metadata", [{}, {sig.PUBLIC_LOG_KEY: True}])
+async def test_readme_of_a_signature_in_the_log(tmp_path, monkeypatch, metadata):
+    # {}: signed by a version that always wrote to the log and recorded nothing.
+    _, readme = await _readme(tmp_path, monkeypatch, key=True, metadata=metadata)
+    assert IGNORE_LOG not in readme
+    assert "also looks the signature up in the public Rekor log" in readme
+    assert "not written" not in readme
+
+
+async def test_readme_of_a_keyless_signature_after_a_key_was_configured(tmp_path, monkeypatch):
+    names, readme = await _readme(
+        tmp_path, monkeypatch, key=True, with_cert=True, with_attest_cert=True
+    )
+    assert "cosign.pub" not in names
+    assert "--key" not in readme
+    assert "--certificate sbom-*.cdx.json.cert.pem" in readme
+    assert "insecure-ignore-tlog" not in readme
+
+
+async def test_readme_of_a_key_signature_whose_public_key_is_gone(tmp_path, monkeypatch):
+    names, readme = await _readme(
+        tmp_path, monkeypatch, key=False, metadata={sig.PUBLIC_LOG_KEY: False}
+    )
+    assert "cosign.pub" not in names
+    assert "--key cosign.pub" in readme and "--certificate" not in readme
+    assert "Get the public key from the operator" in readme
 
 
 async def test_build_bundle_no_scan_returns_none():

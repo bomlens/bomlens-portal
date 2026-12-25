@@ -15,6 +15,7 @@ import pytest
 from core.config import (
     cosign_key_password_encrypted,
     cosign_key_path,
+    cosign_key_rekor_upload_enabled,
     cosign_keyless,
     cosign_timeout_seconds,
 )
@@ -46,6 +47,28 @@ def test_cosign_keyless_default_is_key_based(monkeypatch: pytest.MonkeyPatch) ->
     """D2: default is key-based (keyless False) when the toggle is unset."""
     monkeypatch.delenv("COSIGN_KEYLESS", raising=False)
     assert cosign_keyless() is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, False), ("", False), (" false ", False), ("Off", False), ("TRUE", True), ("1", True)],
+)
+def test_cosign_key_rekor_upload(
+    monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: bool
+) -> None:
+    monkeypatch.delenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", raw)
+    assert cosign_key_rekor_upload_enabled() is expected
+
+
+@pytest.mark.parametrize("raw", ["garbage", "ture", "2"])
+def test_cosign_key_rekor_upload_refuses_other_values(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", raw)
+    with pytest.raises(ValueError, match="COSIGN_KEY_REKOR_UPLOAD_ENABLED"):
+        cosign_key_rekor_upload_enabled()
 
 
 def test_cosign_key_path_blank_is_none(monkeypatch: pytest.MonkeyPatch) -> None:

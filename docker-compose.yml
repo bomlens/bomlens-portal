@@ -265,10 +265,13 @@ x-backend-env: &backend-env
   # opt-in via COSIGN_KEYLESS=true. Signing is best-effort — an unset key just
   # means unsigned SBOMs, not a failed scan. Worker reads each via os.getenv()
   # at runtime (rule #11). The cosign key volume is mounted on the worker/beat
-  # services below (read-only) from COSIGN_KEYS_HOST_PATH.
+  # services below (read-only) from COSIGN_KEYS_HOST_PATH. A key-based
+  # signature goes to the public Rekor log only when
+  # COSIGN_KEY_REKOR_UPLOAD_ENABLED=true.
   COSIGN_KEYLESS: ${COSIGN_KEYLESS:-false}
   COSIGN_KEY_PATH: ${COSIGN_KEY_PATH:-}
   COSIGN_KEY_PASSWORD_ENCRYPTED: ${COSIGN_KEY_PASSWORD_ENCRYPTED:-}
+  COSIGN_KEY_REKOR_UPLOAD_ENABLED: ${COSIGN_KEY_REKOR_UPLOAD_ENABLED:-false}
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
   # #400 - private package-registry auth for source-scan dependency
   # resolution (Maven / npm / pip). Empty by default: a public registry

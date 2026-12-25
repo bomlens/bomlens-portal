@@ -7,6 +7,23 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **SBOMs signed with `COSIGN_KEY_PATH` are no longer written to the public
+  Rekor log.** Set `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` before the upgrade to
+  keep that. Verifying a signature made after the upgrade needs
+  `--insecure-ignore-tlog=true`, and such a signature does not prove when it
+  was made. Entries that are already in the log cannot be deleted. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#signing-public-log).
+
+### Changed
+
+- Signing with a key works without internet access. `VERIFY.md` in the
+  signature bundle gives the command for the way that scan was signed. If
+  signing is configured and fails, the scan's Overview now lists it, and a
+  value of the new setting that is neither true nor false counts as a failure.
+  Keyless signing still uses the log.
+
 ### Added
 
 - Pending statuses and forgery alerts for commit status mode, both off by

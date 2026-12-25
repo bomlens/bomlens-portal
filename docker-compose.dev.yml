@@ -183,6 +183,7 @@ x-backend-env: &backend-env
   COSIGN_KEYLESS: ${COSIGN_KEYLESS:-false}
   COSIGN_KEY_PATH: ${COSIGN_KEY_PATH:-}
   COSIGN_KEY_PASSWORD_ENCRYPTED: ${COSIGN_KEY_PASSWORD_ENCRYPTED:-}
+  COSIGN_KEY_REKOR_UPLOAD_ENABLED: ${COSIGN_KEY_REKOR_UPLOAD_ENABLED:-false}
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
   # #400 - private package-registry auth for source-scan dependency
   # resolution (Maven / npm / pip). Empty by default; mirrors

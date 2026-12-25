@@ -135,6 +135,11 @@ KIND_ATTESTATION = "sbom_attestation"
 KIND_ATTEST_CERT = "sbom_attest_cert"
 KIND_PUBLIC_KEY = "cosign_public_key"
 
+#: ``scan_metadata`` key: whether the scan's signature is in the public Rekor
+#: log. Written with every signature. A signed scan without it was signed by a
+#: version that always used the log.
+PUBLIC_LOG_KEY = "signature_public_log"
+
 
 # ---------------------------------------------------------------------------
 # Where a scan's signing files are kept (written by
@@ -575,7 +580,12 @@ def _sanitize_inline(value: str) -> str:
 
 
 def _verification_readme(
-    *, project: Project, scan: Scan, has_public_key: bool, has_attestation: bool
+    *,
+    project: Project,
+    scan: Scan,
+    keyless: bool,
+    has_public_key: bool,
+    has_attestation: bool,
 ) -> str:
     """Plain-text instructions for verifying the bundle with cosign.
 
@@ -583,6 +593,9 @@ def _verification_readme(
     verification, and the attestation command when an attestation is present.
     No secrets — the bundle ships only public material.
     """
+    logged = (scan.scan_metadata or {}).get(PUBLIC_LOG_KEY) is not False
+    # cosign requires a log entry unless told otherwise.
+    ignore_log = [] if logged else ["      --insecure-ignore-tlog=true \\"]
     lines = [
         f"# Verifying the SBOM signature for project: {_sanitize_inline(project.name)}",
         "",
@@ -603,11 +616,11 @@ def _verification_readme(
     ]
     if has_public_key:
         lines.append("  cosign.pub             the cosign PUBLIC key (key-based verification)")
-    else:
+    if keyless:
         lines.append("  sbom-*.cdx.json.cert.pem  the Fulcio certificate (keyless verification)")
     if has_attestation:
         lines.append("  sbom-*.intoto.jsonl    the in-toto / SLSA provenance attestation")
-        if not has_public_key:
+        if keyless:
             # Keyless attestation also ships its Fulcio certificate so a consumer
             # can run `cosign verify-attestation` from the bundle alone.
             lines.append(
@@ -618,19 +631,20 @@ def _verification_readme(
         "## Verify the signature",
         "",
     ]
-    if has_public_key:
+    if not keyless:
         lines += [
-            "Key-based (this deployment uses a cosign key pair):",
+            "Key-based (this scan was signed with a cosign key pair):",
             "",
             "    cosign verify-blob \\",
             "      --key cosign.pub \\",
+            *ignore_log,
             "      --signature sbom-*.cdx.json.sig \\",
             "      sbom-*.cdx.json",
             "",
         ]
     else:
         lines += [
-            "Keyless (this deployment uses sigstore Fulcio/Rekor):",
+            "Keyless (this scan was signed through sigstore Fulcio/Rekor):",
             "",
             "    cosign verify-blob \\",
             "      --certificate sbom-*.cdx.json.cert.pem \\",
@@ -640,11 +654,27 @@ def _verification_readme(
             "      sbom-*.cdx.json",
             "",
         ]
-    if has_public_key:
+    if not keyless and logged:
         lines += [
-            "cosign also looks the signature up in the Rekor log. Without internet access,",
-            "add --insecure-ignore-tlog=true to check it against cosign.pub alone.",
+            "cosign also looks the signature up in the public Rekor log. Without internet",
+            "access, add --insecure-ignore-tlog=true to check it against cosign.pub alone.",
             "",
+        ]
+    elif not keyless:
+        lines += [
+            "This signature was not written to the public Rekor log, so the command needs",
+            "--insecure-ignore-tlog=true. It checks the signature against the public key.",
+            "Without a log entry nothing proves WHEN the signature was made: the dates in",
+            "this file and in the attestation are what the deployment says.",
+            "",
+        ]
+    if not keyless and not has_public_key:
+        lines += [
+            "This archive has no cosign.pub. Get the public key from the operator.",
+            "",
+        ]
+    elif not keyless:
+        lines += [
             "The cosign.pub in this archive only shows that the files belong together:",
             "whoever replaces the archive can replace the key too. To know who signed,",
             "pass the public key you received from the operator separately.",
@@ -660,12 +690,13 @@ def _verification_readme(
             "    jq -r '.payload' sbom-*.intoto.jsonl | base64 -d | jq .",
             "",
         ]
-        if has_public_key:
+        if not keyless:
             lines += [
                 "Verify the attestation with the cosign public key:",
                 "",
                 "    cosign verify-blob-attestation \\",
                 "      --key cosign.pub \\",
+                *ignore_log,
                 "      --type slsaprovenance1 \\",
                 "      --signature sbom-*.intoto.jsonl \\",
                 "      sbom-*.cdx.json",
@@ -737,11 +768,13 @@ async def build_signature_bundle(
         if attestation is not None
         else None
     )
-    public_key = await _load_public_key(session, scan=scan)
+    # A key configured since does not verify a keyless signature.
+    public_key = await _load_public_key(session, scan=scan) if certificate is None else None
 
     readme = _verification_readme(
         project=project,
         scan=scan,
+        keyless=certificate is not None,
         has_public_key=public_key is not None,
         has_attestation=attestation is not None,
     )
@@ -804,6 +837,7 @@ __all__ = [
     "KIND_PUBLIC_KEY",
     "KIND_SBOM",
     "KIND_SIGNATURE",
+    "PUBLIC_LOG_KEY",
     "SBOMArtifactTooLarge",
     "SBOMSignatureError",
     "SBOMSignatureFilesMissing",

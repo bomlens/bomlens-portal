@@ -40,17 +40,27 @@ cosign은 두 가지 신뢰 모델을 지원합니다. BomLens Portal은 둘 다
 
 | 모델 | 배포가 서명하는 방식 | 검증자에게 필요한 것 | 사용 시점 |
 |---|---|---|---|
-| **key-based**(기본) | cosign 키페어. 개인 키가 서명하고 공개 키를 배포 | `cosign.pub`(공개 키) | 자체 호스팅·온프레미스. OIDC 공급자는 필요 없지만 서명할 때 공개 [Rekor 로그](#rekor)에 접속해야 합니다 |
+| **key-based**(기본) | cosign 키페어. 개인 키가 서명하고 공개 키를 배포 | `cosign.pub`(공개 키) | 자체 호스팅·온프레미스. OIDC 공급자도 인터넷 접속도 필요 없습니다 |
 | **keyless**(옵트인) | OIDC 신원에 바인딩된 단기 [Fulcio](https://docs.sigstore.dev/certificate_authority/overview/) 인증서. 서명은 [Rekor](https://docs.sigstore.dev/logging/overview/)에 기록 | Fulcio **인증서** + 기대 **신원** + **OIDC 발급자** | OIDC 공급자와 Sigstore 인스턴스로의 아웃바운드 접근이 있는 CI 기반 배포 |
 
 검증 명령은 두 모델이 다릅니다 — 둘 다 [4절](#4-검증)에서 다룹니다.
 
-#### 키로 서명할 때도 쓰는 Rekor 로그 {#rekor}
+#### 공개 Rekor 로그 {#rekor}
 
-두 모델 모두 cosign은 서명하면서 그 서명을 공개 Rekor 투명성 로그(`rekor.sigstore.dev`)에 기록합니다. 기록에는 서명, 공개 키 또는 인증서, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 들어가지 않습니다. 워커가 로그에 접속하지 못하면 cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. 에어갭 배포에서는 키를 설정해도 마찬가지입니다.
+Rekor는 `rekor.sigstore.dev`에 있는 공개 투명성 로그입니다. 기록에는 서명, 공개 키 또는 인증서, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 들어가지 않습니다. 누구나 읽을 수 있고 **아무도 지울 수 없습니다**.
+
+| 서명 방식 | 로그에 기록 | 워커가 로그에 접속하지 못하면 |
+|---|---|---|
+| 키(기본) | 하지 않음 | 서명됨 |
+| 키, `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` | 기록함 | 서명되지 않음 |
+| keyless | 항상 기록함. 기록이 없으면 검증할 수 없기 때문입니다 | 서명되지 않음 |
+
+로그는 서명을 만든 시각도 보여 줍니다. **기록이 없는 서명은 만든 시각을 증명하지 못합니다.** `VERIFY.md`의 생성 시각과 attestation의 날짜는 서명한 배포가 적은 값이고, 개인 키를 가진 사람은 어떤 날짜로든 서명할 수 있습니다. 검증자에게 시각 증명이 필요하고 지울 수 없는 공개 기록을 남겨도 될 때만 기록을 켜십시오.
+
+0.30.1까지는 키로 만든 서명도 항상 로그에 기록했습니다. [업그레이드](../installation/upgrade.md#signing-public-log)를 참고하십시오.
 
 :::info best-effort 서명
-서명은 best-effort입니다. 워커에 cosign 바이너리가 없거나, 키가 설정되지 않았거나, cosign이 실패하면 스캔은 그래도 **성공**하지만 SBOM은 서명되지 않은 채로 남습니다(구조화된 경고가 로깅됩니다). 서명되지 않은 스캔에는 서명 산출물이 없으므로 다운로드 엔드포인트는 `404`를 반환합니다 — [트러블슈팅](#트러블슈팅) 참고.
+서명은 best-effort입니다. 워커에 cosign 바이너리가 없거나, 키가 설정되지 않았거나, cosign이 실패하면 스캔은 그래도 **성공**하지만 SBOM은 서명되지 않은 채로 남습니다. 워커 로그에 이유가 경고로 남고, 서명을 설정한 배포라면 스캔의 **개요**에 서명 실패로 표시됩니다. 서명되지 않은 스캔에는 서명 산출물이 없으므로 다운로드 엔드포인트는 `404`를 반환합니다 — [트러블슈팅](#트러블슈팅) 참고.
 :::
 
 ## 2. cosign 설치
@@ -152,6 +162,7 @@ cd sbom-verify
 ```bash
 cosign verify-blob \
   --key <따로 받은 키의 경로>/cosign.pub \
+  --insecure-ignore-tlog=true \
   --signature sbom-<slug>.cdx.json.sig \
   sbom-<slug>.cdx.json
 ```
@@ -162,9 +173,13 @@ cosign verify-blob \
 Verified OK
 ```
 
-#### 인터넷에 접속할 수 없는 환경 {#verify-offline}
+이 명령은 인터넷에 접속하지 않아도 동작합니다.
 
-cosign은 기본적으로 Rekor 로그에서도 서명을 조회합니다. 인터넷에 접속할 수 없는 머신에서는 이 문서의 key-based 명령에 `--insecure-ignore-tlog=true`를 붙이십시오. 그러면 cosign은 공개 키만으로 서명을 확인하고, 로그 확인을 건너뛰었다는 경고를 출력합니다.
+#### `--insecure-ignore-tlog`를 빼도 되는 경우 {#verify-offline}
+
+cosign은 기본적으로 [Rekor 로그](#rekor)의 기록을 요구합니다. 그런데 키로 만든 서명은 운영자가 기록을 켜지 않으면 로그에 없습니다. `--insecure-ignore-tlog=true`를 붙이면 cosign은 공개 키만으로 서명을 확인하고, 로그 확인을 건너뛰었다는 경고를 출력합니다. SBOM과 키를 확인하는 방식은 같습니다.
+
+서명이 로그에 있는지는 번들의 `VERIFY.md`에 나옵니다. [기본값을 바꾼](../installation/upgrade.md#signing-public-log) 업그레이드 전에 서명한 스캔은 모두 로그에 있습니다. 로그에 있는 서명이면 이 문서의 key-based 명령에서 이 옵션을 빼도 됩니다. 그러면 cosign이 로그의 기록까지 조회하며, 이때는 인터넷 접속이 필요합니다. 이런 서명은 옵션을 붙여도 검증됩니다.
 
 ### keyless(Fulcio)
 
@@ -201,6 +216,7 @@ attestation을 (디코딩만이 아니라) 암호학적으로 검증하려면:
 # key-based
 cosign verify-blob-attestation \
   --key <따로 받은 키의 경로>/cosign.pub \
+  --insecure-ignore-tlog=true \
   --type slsaprovenance1 \
   --signature sbom-<slug>.intoto.jsonl \
   sbom-<slug>.cdx.json
@@ -231,14 +247,13 @@ cosign verify-blob-attestation \
 이 절은 포털을 배포하는 사람을 위한 것입니다. 한 가지 모델을 선택하십시오.
 
 :::warning 서명을 켜기 전에 읽으십시오
-키로 서명할 때도 cosign은 모든 서명을 **공개** Rekor 로그(`rekor.sigstore.dev`)에 기록합니다. BomLens Portal에는 이 기록을 끄는 설정이 없습니다.
+keyless로 서명하거나, 키로 서명하면서 `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`를 설정하면 **공개** [Rekor 로그](#rekor)에 기록됩니다.
 
 - 서명하는 소스 스캔마다 기록됩니다. SBOM 서명이 한 번, attestation이 한 번입니다.
-- 기록은 누구나 읽을 수 있습니다. 서명, 공개 키, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 보내지 않습니다.
-- **기록은 지울 수 없습니다.** 나중에 서명을 꺼도 남습니다.
-- 에어갭 망처럼 워커가 로그에 접속하지 못하는 곳에서는 서명이 실패하고 스캔은 서명되지 않은 채로 남습니다.
+- 기록은 누구나 읽을 수 있습니다. 서명, 공개 키 또는 인증서, SBOM의 SHA-256 다이제스트가 들어가고 SBOM 자체는 보내지 않습니다.
+- **기록은 지울 수 없습니다.** 나중에 기록이나 서명을 꺼도 남습니다.
 
-공개 기록을 남길 수 없는 조직이라면 서명을 켜지 마십시오. `COSIGN_KEY_PATH`나 `COSIGN_KEYLESS=true`를 설정하기 전에는 꺼져 있습니다.
+키로 서명하고 나머지를 기본값으로 두면 아무것도 보내지 않습니다. 서명 자체는 `COSIGN_KEY_PATH`나 `COSIGN_KEYLESS=true`를 설정하기 전에는 꺼져 있습니다.
 :::
 
 ### key-based(기본)
@@ -268,6 +283,8 @@ cosign verify-blob-attestation \
    COSIGN_KEY_PASSWORD_ENCRYPTED=<2단계의 ciphertext 붙여넣기>
    COSIGN_KEYS_HOST_PATH=./secrets/cosign
    ```
+
+   서명을 공개 Rekor 로그에도 기록하려면 `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`를 추가합니다. 참이나 거짓으로 읽을 수 없는 값을 넣으면 스캔에 서명하지 않습니다.
 
 4. **`cosign.pub`을 검증자에게 배포하십시오** — 릴리스 옆에 게시하거나 신뢰할 수 있는 경로로 전달합니다. 번들이나 [공개 키 엔드포인트](#개별-산출물)에 있는 사본으로 대신하지 마십시오. 검증할 파일과 같은 경로로 오는 키이기 때문입니다.
 
@@ -322,7 +339,8 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 - **서명이 설정되지 않음** — 배포가 cosign 키 없이(`COSIGN_KEY_PATH` 미설정), `COSIGN_KEYLESS=false`로 실행됨. 키를 설정하고([5절](#5-운영자-키-설정)) 스캔을 다시 실행하십시오.
 - **워커에 cosign 바이너리 없음** — 워커 이미지만 cosign을 포함합니다. 커스텀 워커가 제거했을 수 있습니다. 워커 로그에서 `cosign_not_found` / 서명 경고를 확인하십시오.
 - **소스 스캔이 없음**: 컨테이너 스캔과 업로드한 SBOM은 서명하지 않습니다.
-- **워커가 Rekor 로그에 접속하지 못함**: cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. [키로 서명할 때도 쓰는 Rekor 로그](#rekor)를 참고하십시오.
+- **워커가 Rekor 로그에 접속하지 못함**: keyless이거나 `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`일 때 해당합니다. cosign이 실패하고 스캔은 서명되지 않은 채로 남습니다. [공개 Rekor 로그](#rekor)를 참고하십시오.
+- **`COSIGN_KEY_REKOR_UPLOAD_ENABLED`를 참이나 거짓으로 읽을 수 없음**: 워커가 로그에 `rekor_upload_setting_invalid`를 남기고 서명하지 않습니다.
 - **보관된 서명 파일이 없음**: `detail`에 그렇게 나옵니다. 스캔을 새로 실행하십시오. 스캔이 끝나면 서명 파일을 지우던 0.30.1 이하에서 실행한 스캔이거나, 파일이 속한 스캔을 삭제했거나, 작업 공간 없이 백업을 복원한 경우입니다.
 - **파일을 보관하지 못함**: 이전 스캔의 파일도 없을 때 나오며 `detail`은 위와 같습니다. 파일을 합친 크기가 `SBOM_DOWNLOAD_MAX_BYTES`(기본 64 MiB)를 넘었거나 복사에 실패한 경우입니다. 워커 로그의 `signing_files_preserve_failed`에 이유가 나오고, 스캔의 **개요**에 SBOM 서명 실패로 표시됩니다.
 - **아직 성공 스캔 없음** — 스캔을 실행하고 `Completed`에 도달할 때까지 기다리십시오.
@@ -343,6 +361,10 @@ jq -r '.payload' sbom-<slug>.intoto.jsonl | base64 -d | jq -e '
 ### `cosign verify-blob`이 "invalid signature"로 실패
 
 SBOM 바이트가 서명과 맞지 않습니다. SBOM과 서명은 **같은** 번들에 든 것을 쓰십시오. 내보내기 엔드포인트나 화면의 **SBOM 다운로드** 버튼으로 받은 SBOM은 다른 문서라서 서명과 맞지 않습니다. 파일을 다시 포맷하거나 저장하지 않았는지도 확인하십시오. 조금이라도 고치면 서명이 맞지 않습니다. keyless에서는 `--certificate-identity` / `--certificate-oidc-issuer`가 운영자가 공개한 값과 일치하는지도 확인하십시오.
+
+### `cosign verify-blob`이 투명성 로그 때문에 실패
+
+오류에 Rekor, transparency log, TUF 저장소가 나옵니다. 서명이 로그에 없거나, 검증하는 머신이 로그에 접속하지 못하는 경우입니다. 기록이 없는 서명의 `VERIFY.md`에 나오는 대로 `--insecure-ignore-tlog=true`를 붙이십시오. [`--insecure-ignore-tlog`를 빼도 되는 경우](#verify-offline)를 참고하십시오.
 
 ### 다운로드에서 `413`
 

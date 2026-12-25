@@ -125,9 +125,10 @@ sidebar_position: 4
   [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)과
   [docs.sigstore.dev/cosign](https://docs.sigstore.dev/cosign/overview/) 참고.
 - **Sigstore / Fulcio / Rekor.** cosign이 쓰는 서비스: **Fulcio**는
-  OIDC 신원에 바인딩된 단기 서명 인증서를 발급하고, **Rekor**는 모든 서명이 지울 수 없게 기록되는 공개 투명성
-  로그입니다. Fulcio는 `COSIGN_KEYLESS=true`일 때만 쓰지만 Rekor는 키로 서명할
-  때도 씁니다. [Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)와
+  OIDC 신원에 바인딩된 단기 서명 인증서를 발급하고, **Rekor**는 한번 남긴 기록을
+  지울 수 없는 공개 투명성 로그입니다. `COSIGN_KEYLESS=true`이면 둘 다 씁니다.
+  키로 서명할 때는 Fulcio를 쓰지 않고, Rekor는
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`일 때만 씁니다. [공개 Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)와
   [sigstore.dev](https://www.sigstore.dev/) 참고.
 - **Attestation / provenance (in-toto, SLSA).** 산출물이 *어떻게*
   생성되었는지에 대한 서명된 명세. BomLens Portal은 SBOM 서명과 함께

@@ -227,6 +227,27 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 멈춘 업그레이드 시간에 실행합니다. 잠금은 최대 10초까지만 기다리고, 오래 걸리는 읽기 뒤에서
 기다리는 대신 실패합니다. 실패하면 한가한 때에 업그레이드를 다시 실행합니다.
 
+## SBOM을 키로 서명하는 배포를 올릴 때 {#signing-public-log}
+
+`COSIGN_KEY_PATH`를 설정한 배포에 해당합니다. 0.30.1까지는 키로 만든 SBOM 서명과
+attestation을 모두 공개 Rekor 로그에도 기록했습니다. 업그레이드한 뒤에는 따로
+설정하지 않으면 기록하지 않습니다.
+
+- **계속 기록하려면** 업그레이드하기 전에 `.env`에
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`를 넣습니다.
+- **검증자에게 알리십시오.** 업그레이드한 뒤에 서명한 스캔은 cosign 명령에
+  `--insecure-ignore-tlog=true`가 필요하고, 서명을 만든 시각을 보여 주는 로그
+  기록이 없습니다. 맞는 명령은 번들마다 들어 있는 `VERIFY.md`에 나옵니다.
+  업그레이드하기 전에 만든 서명은 이 옵션이 있든 없든 전과 같이 검증됩니다.
+- **이미 로그에 올라간 기록은 그대로 남습니다.** 아무도 지울 수 없고,
+  업그레이드하거나 서명을 꺼도 달라지지 않습니다. 기록에는 서명, 공개 키, SBOM의
+  SHA-256 다이제스트가 들어 있습니다.
+- 인터넷에 접속할 수 없는 배포는 지금까지 서명할 수 없었습니다. 업그레이드한 뒤
+  실행하는 소스 스캔부터 서명됩니다.
+
+keyless 서명(`COSIGN_KEYLESS=true`)은 바뀌지 않습니다.
+[공개 Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)를 참고하십시오.
+
 ## 0.30.0으로 올릴 때: 취약점 판정 옮기기 {#sca-verdict-cutover}
 
 0.29.x까지는 취약점에 대한 사람의 판정(상태, 분석, 담당자, 티켓, 최초 발견)을

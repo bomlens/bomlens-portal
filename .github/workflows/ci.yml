@@ -1442,6 +1442,14 @@ jobs:
           cache-from: type=gha,scope=worker-${{ steps.cache-scope.outputs.week }}
           cache-to: type=gha,scope=worker-${{ steps.cache-scope.outputs.week }},mode=max
 
+      # A new cosign must not start publishing signatures again. No network, so
+      # a regression fails here instead of leaving a public record.
+      - name: Sign and verify with the image's cosign, without a network
+        run: |
+          docker run --rm -i --network none --entrypoint python \
+            -e PYTHONPATH=/app trustedoss/backend-worker:dev - \
+            < scripts/ci/cosign_offline_signing.py
+
       - name: Trivy scan (HARD FAIL on CRITICAL,HIGH)
         # Chore P (Phase 8 worker-image refresh): single combined gate.
         # Replaces the chore PR #25 two-step split (CRITICAL hard / HIGH
