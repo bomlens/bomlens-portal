@@ -10,7 +10,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Upgrade notes
 
 - **Replace some repository tokens after the upgrade.** The upgrade does not
-  take back a token that was already exposed. See
+  take back a token that was already exposed, including one written in the
+  Git URL. See
   [v0.30.2](docs-site/docs/release-notes/v0.30.2.md#replace-tokens) for which
   projects are affected and how to find them.
 - No database migration and no new setting. Upgrading from 0.30.1 needs only
