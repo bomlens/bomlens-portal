@@ -250,7 +250,9 @@ async def test_an_empty_id_is_no_filter(
 ) -> None:
     res = await client.get(
         path,
-        params={"request_id": "", "target_id": ""},
+        # A window no row falls in: the export caps its size, and the shared
+        # database holds whatever earlier tests recorded.
+        params={"request_id": "", "target_id": "", "from": "2999-01-01T00:00:00Z"},
         headers=await _super_admin(db_factory),
     )
 
