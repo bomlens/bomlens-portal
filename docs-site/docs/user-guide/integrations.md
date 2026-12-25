@@ -101,7 +101,7 @@ The modal has a **Copy** button and an explicit warning: *"This is the only time
 
 ### Use a key
 
-Pass the key in the `Authorization` header of every request using the `Bearer` scheme. API keys authenticate the CI surface — **triggering a scan** and **polling its status**. They are not accepted on the interactive read endpoints (e.g. `GET /v1/projects` is JWT-only and returns `401` for a key).
+Pass the key in the `Authorization` header of every request using the `Bearer` scheme. API keys authenticate CI calls such as **triggering a scan** and **polling its status**. The [full list](../reference/api-overview.md#api-key-endpoints) is short; they are not accepted anywhere else (e.g. `GET /v1/projects` is JWT-only and returns `401` for a key).
 
 <!-- docs-uat: id=integrations-api-trigger-scan kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash

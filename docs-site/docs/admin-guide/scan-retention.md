@@ -109,9 +109,12 @@ Labels are compared with surrounding whitespace trimmed, so `4.0` and `" 4.0"` n
 
 Use `DELETE /v1/scans/{scan_id}` to reclaim a single scan immediately rather than waiting for the sweep — for example a scan triggered against the wrong project, or a noisy snapshot you do not want in the history.
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=scan-retention-delete kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
   "https://trustedoss.example.com/v1/scans/${SCAN_ID}" \
   | jq .
@@ -121,7 +124,7 @@ To delete a scan that carries a `metadata.release` label, add `?force=true`:
 
 <!-- docs-uat: id=scan-retention-delete-force kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
   "https://trustedoss.example.com/v1/scans/${SCAN_ID}?force=true" \
   | jq .

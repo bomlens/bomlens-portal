@@ -64,7 +64,7 @@ Key는 요청 시점에 발급한 사용자의 역할을 상속하되, 자신의
 
 ### 권한 범위
 
-각 Key는 읽기 전용(기본값)이거나 읽기 및 쓰기 중 하나입니다. 읽기 전용 Key는 스캔 실행을 포함해 무언가를 바꾸는 모든 요청을 거부당하므로, 결과를 조회하거나 보고서를 내려받기만 하는 파이프라인은 이 값으로 충분하지만 스캔을 실행하는 파이프라인은 그럴 수 없습니다. 권한 범위는 생애 주기 동안 좁아지는 방향으로만 바뀝니다. 읽기 및 쓰기 Key를 읽기 전용으로 낮출 수는 있어도 그 반대는 안 되므로, 넓혀야 한다면 새 Key를 발급하세요. 호출자가 실제로 쓰기를 해야 할 때만 읽기 및 쓰기를 고르세요. 대부분의 CI 스캔 트리거는 필요하지만, 이전 스캔의 SBOM이나 게이트 결과만 읽는 파이프라인은 필요하지 않습니다.
+각 Key는 읽기 전용(기본값)이거나 읽기 및 쓰기 중 하나입니다. 읽기 전용 Key는 스캔 실행을 포함해 무언가를 바꾸는 모든 요청을 거부당하므로, 결과를 조회하기만 하는 파이프라인은 이 값으로 충분하지만 스캔을 실행하는 파이프라인은 그럴 수 없습니다. 권한 범위는 생애 주기 동안 좁아지는 방향으로만 바뀝니다. 읽기 및 쓰기 Key를 읽기 전용으로 낮출 수는 있어도 그 반대는 안 되므로, 넓혀야 한다면 새 Key를 발급하세요. 호출자가 실제로 쓰기를 해야 할 때만 읽기 및 쓰기를 고르세요. 대부분의 CI 스캔 트리거는 필요하지만, 이전 스캔의 게이트 결과만 읽는 파이프라인은 필요하지 않습니다.
 
 Key는 선택적 만료(TTL)를 지원합니다. 발급 시 `expires_in_days`(1-1825)를 지정하면 그만큼의 일수가 지난 뒤 인증이 거부되므로, 유출된 CI 키(파이프라인 로그, 포크 PR 러너)가 수동 폐기 없이 스스로 만료됩니다. 생략하면 만료 없는 Key(기존 기본값)가 됩니다. CI 키는 TTL을 설정하고 회전하는 것을 권장합니다. 위 읽기 전용/읽기 및 쓰기 구분보다 더 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download` 등)는 여전히 로드맵입니다.
 
@@ -98,13 +98,15 @@ curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
 
 ## API Key 사용
 
-`Authorization` 헤더에 Bearer 토큰으로 Key를 전달:
+`Authorization` 헤더에 Bearer 토큰으로 Key를 전달합니다. [API 키를 받는
+주소](../reference/api-overview.md#api-key-endpoints)에서만 받고, 나머지는
+`401`이며 사용자의 액세스 토큰이 필요합니다.
 
 <!-- docs-uat: id=apikeys-use-curl kind=shell ctx=host tier=nightly waiver=example-host-and-placeholder-bearer-token -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS \
-  https://trustedoss.example.com/v1/projects
+  https://trustedoss.example.com/v1/projects/<project-id>/gate-result
 ```
 
 포털은 추적성을 돕기 위해 모든 요청에 prefix를 로깅합니다.
@@ -162,7 +164,7 @@ Webhook 흐름은 [Webhooks](../ci-integration/webhooks.md) 참고.
 Key 발급 후:
 
 <!-- docs-uat: id=apikeys-verify-curl kind=manual tier=manual -->
-1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects`가 200과 팀 프로젝트를 반환.
+1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects/<project-id>/gate-result`가 200과 게이트 결과를 반환.
 <!-- docs-uat: id=apikeys-verify-audit-row kind=manual tier=manual -->
 2. 감사 로그가 prefix와 함께 `target_table=api_keys&action=create` 행을 기록. Admin UI 에서는 `target_table=api_keys`로 필터링할 수 없습니다 — `api_keys`가 `AuditTargetTable` 화이트리스트에 없기 때문입니다([감사 로그 → 필터 노출 vs raw 행 테이블](./audit-log.md#무엇이-기록되는가) 참고). 검증은 raw SQL 로:
 
@@ -186,7 +188,7 @@ Key 발급 후:
 - Key 값이 잘못됨. Bearer 값 앞뒤 공백은 인증 전에 제거되므로 우발적인 앞뒤 공백은 허용됩니다 — 다만 Key *내부*의 공백은 인증을 깨뜨립니다. 원본 모달에서 다시 붙여넣으십시오. Key는 정확히 `tos_` + 8 + `_` + 32자입니다.
 - 포털은 두 실패 모드를 구분합니다:
   - **401** = 자격증명 문제(헤더 없음, 잘못된 Bearer 형식, 알 수 없는
-    prefix, 서명 불일치, 폐기됨, 만료됨).
+    prefix, 서명 불일치, 폐기됨, 만료됨)와 API 키를 받지 않는 주소를 호출한 경우.
   - **403** = 자격증명은 유효하지만 Key의 scope가 리소스를 커버하지
     않음(예: `team`-scope Key가 `org` 전용 엔드포인트 호출).
 

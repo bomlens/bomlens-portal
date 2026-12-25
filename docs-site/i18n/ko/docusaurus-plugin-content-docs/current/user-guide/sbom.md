@@ -102,15 +102,18 @@ API는 SBOM을 CycloneDX JSON으로 제공합니다:
 <!-- docs-uat: id=sbom-spdx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=spdx-json expect=status:200 tier=nightly -->
 …그리고 SPDX JSON으로도 제공합니다(같은 엔드포인트, `format`만 다름):
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
@@ -148,9 +151,12 @@ GPL은 그래도 표시됩니다.
 
 SBOM 탭에서 프로파일을 선택하거나 API에 `profile`을 전달합니다.
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=sbom-profile-annotated-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated expect=status:200 tier=nightly -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
@@ -213,14 +219,17 @@ NOTICE 엔드포인트는 `format` 쿼리 값을 받습니다(기본 `text`).
 - **UI:** 프로젝트 → **컴플라이언스** 탭 → 툴바 오른쪽 끝의 **NOTICE 파일** 묶음 → 형식 선택(**텍스트** 또는 **HTML**) → **다운로드**. **보고서** 탭의 **NOTICE** 카드에서도 같은 파일을 내려받습니다. 브라우저가 `NOTICE-<project>.<ext>`로 저장합니다. markdown 변형은 API에서 제공됩니다.
 - **API:**
 
+  여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+  토큰(유효 시간 30분)을 보냅니다.
+
   ```bash
   # 일반 텍스트(기본)
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```

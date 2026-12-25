@@ -368,9 +368,12 @@ Swift 툴체인, CocoaPods CLI가 필요하지 않습니다.
 
 ### API에서
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=scans-api-cancel kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   "https://trustedoss.example.com/v1/scans/${SCAN_ID}/cancel" \
   | jq .

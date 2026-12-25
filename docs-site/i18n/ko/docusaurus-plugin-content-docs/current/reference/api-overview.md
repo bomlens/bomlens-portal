@@ -32,7 +32,9 @@ https://<your-portal>/v1
 
 ## 인증
 
-모든 보호된 엔드포인트에서 두 인증 스킴이 허용됩니다. **둘 다 `Bearer` 스킴을 사용** — 별도의 `ApiKey` 스킴은 없습니다.
+두 자격 증명 모두 `Bearer` 방식을 쓰며 별도의 `ApiKey` 방식은 없습니다. 보호된
+모든 주소는 사용자의 액세스 토큰을 받습니다. API 키는 [아래에 적은
+주소](#api-key-endpoints)에서만 받고, 그 밖의 주소에서는 `401`입니다.
 
 ### Bearer JWT (대화형 세션)
 
@@ -40,7 +42,7 @@ https://<your-portal>/v1
 Authorization: Bearer <access_token>
 ```
 
-`POST /v1/auth/login`이 발급합니다. 기본 30분 수명. 로그인 시 반환되는 회전 쿠키로 refresh.
+`POST /auth/login`이 발급합니다. 기본 30분 수명. 로그인 시 반환되는 회전 쿠키로 refresh.
 
 ### API Key (머신 클라이언트)
 
@@ -50,19 +52,41 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 포털이 `tos_` 접두사를 인식해 bearer를 API Key 검증기로 라우팅합니다. [API keys](../admin-guide/api-keys.md) 참고.
 
+### API 키를 받는 주소 {#api-key-endpoints}
+
+| 메서드 | 경로 | 하는 일 |
+|---|---|---|
+| `POST` | `/v1/projects/{project_id}/scans` | 스캔 시작 |
+| `GET` | `/v1/scans/{scan_id}` | 스캔 상태 |
+| `GET` | `/v1/scans/{scan_id}/provenance` | 스캔 생성 정보 |
+| `POST` | `/v1/scans/{scan_id}/post-pr-comment` | 풀 리퀘스트 댓글 게시 |
+| `POST` | `/v1/projects/{project_id}/sbom-ingest` | SBOM 업로드 |
+| `GET` | `/v1/projects/{project_id}/scans/{scan_id}/conformance` | 업로드한 SBOM의 적합성 |
+| `POST` | `/v1/projects/{project_id}/security-checks/sarif` | SARIF 업로드 |
+| `GET` | `/v1/security-check-runs/{run_id}` | 업로드 처리 결과 |
+| `GET` | `/v1/projects/{project_id}/gate-result` | 게이트 결과 |
+| `GET` | `/v1/projects/{project_id}/gate-result/sarif` | SARIF 형식의 게이트 결과 |
+| `POST` | `/v1/projects/{project_id}/gate-verdicts` | 판정 저장과 커밋 상태 게시 |
+| `POST` | `/v1/projects/{project_id}/deployments` | 배포 기록 |
+
+읽기 전용 키는 무언가를 바꾸는 요청을 모두 거절당하므로(`403`) `GET` 행만 쓸 수
+있습니다. 프로젝트 키는 자기 프로젝트에만 닿습니다. 일부 주소는 기능 설정을 켜야
+동작합니다. SBOM, VEX, NOTICE, 보고서 내려받기를 포함해 나머지는 모두 액세스
+토큰을 받습니다.
+
 ### 익명 엔드포인트
 
 다음은 JWT를 **요구하지 않습니다**.
 
 - `GET /health` (백엔드 liveness)
 - `GET /healthz` (프론트엔드 컨테이너 liveness; v1 표면 아님)
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/refresh`
-- `POST /v1/auth/forgot-password`
-- `POST /v1/auth/reset-password`
-- `GET  /v1/auth/oauth/{provider}/authorize`
-- `GET  /v1/auth/oauth/{provider}/callback`
+- `POST /auth/register`
+- `POST /auth/login`
+- `POST /auth/refresh`
+- `POST /auth/forgot-password`
+- `POST /auth/reset-password`
+- `GET  /auth/oauth/{provider}/authorize`
+- `GET  /auth/oauth/{provider}/callback`
 - `POST /v1/webhooks/github` (HMAC 인증)
 - `POST /v1/webhooks/gitlab` (token 인증)
 

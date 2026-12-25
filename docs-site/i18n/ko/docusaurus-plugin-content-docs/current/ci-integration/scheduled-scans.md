@@ -18,7 +18,7 @@ sidebar_position: 5
 
 ## 사전 준비
 
-- 각 엔드포인트가 요구하는 권한의 JWT 세션 또는 [API Key](../admin-guide/api-keys.md).
+- 각 엔드포인트가 허용하는 권한의 사용자 액세스 토큰([API 엔드포인트](#api-endpoints) 참고). 이 주소들은 API 키를 받지 않습니다.
 - 프로젝트 또는 조직의 UUID.
 - 일정을 UTC가 아닌 시간대로 돌리려면 IANA 시간대 이름(예: `Asia/Seoul`).
 

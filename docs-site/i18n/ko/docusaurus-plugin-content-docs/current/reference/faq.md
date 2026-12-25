@@ -98,7 +98,7 @@ SPDX 식별자로 키가 붙은 내장 카탈로그에서 오며, 프로젝트�
 
 ### 스캔을 CI에 어떻게 연결하나요? {#ci-wiring}
 
-API 키를 쓰는 REST API를 사용하거나 준비된 CI 템플릿을 사용하세요. [CI 연동 → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), [Jenkins](../ci-integration/jenkins.md)를 참고하세요.
+API 키를 쓰는 REST API([키를 받는 주소](./api-overview.md#api-key-endpoints))를 사용하거나 준비된 CI 템플릿을 사용하세요. [CI 연동 → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), [Jenkins](../ci-integration/jenkins.md)를 참고하세요.
 
 ### API 키는 어떻게 발급하나요? {#api-key}
 

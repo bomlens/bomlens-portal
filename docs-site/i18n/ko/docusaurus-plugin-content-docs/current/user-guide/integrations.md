@@ -101,7 +101,7 @@ tos_a1b2c3d4_eaff8b91d36c5e0a2f1c4d7e8a9b0c2d
 
 ### Key 사용
 
-모든 요청의 `Authorization` 헤더에 Key를 `Bearer` 스킴으로 전달하세요. API Key는 CI 영역 — **스캔 트리거**와 **상태 폴링** — 을 인증합니다. 대화형 읽기 엔드포인트에서는 받지 않습니다(예: `GET /v1/projects`는 JWT 전용이며 Key에는 `401`을 반환합니다).
+모든 요청의 `Authorization` 헤더에 Key를 `Bearer` 스킴으로 전달하세요. API Key는 **스캔 트리거**, **상태 폴링** 같은 CI 호출을 인증합니다. [전체 목록](../reference/api-overview.md#api-key-endpoints)은 짧으며 그 밖의 주소에서는 받지 않습니다(예: `GET /v1/projects`는 JWT 전용이며 Key에는 `401`을 반환합니다).
 
 <!-- docs-uat: id=integrations-api-trigger-scan kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash

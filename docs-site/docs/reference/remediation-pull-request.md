@@ -27,7 +27,7 @@ The portal will **never** open a PR on a repository you have not explicitly link
 POST /v1/projects/{project_id}/remediation/npm/pull-request
 ```
 
-Authentication is required (JWT or API key). The caller must be a **team admin** of the project's team. A project you cannot see returns `404` (existence-hide).
+A user's access token is required; API keys are not accepted. The caller must be a **team admin** of the project's team. A project you cannot see returns `404` (existence-hide).
 
 ### Request body (optional)
 

@@ -98,7 +98,7 @@ Yes — add the optional EPSS dimension so a high-probability CVE fails regardle
 
 ### How do I wire a scan into CI? {#ci-wiring}
 
-Use the REST API with an API key, or the ready-made CI templates. See [CI integration → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), and [Jenkins](../ci-integration/jenkins.md).
+Use the REST API with an API key ([which endpoints accept one](./api-overview.md#api-key-endpoints)), or the ready-made CI templates. See [CI integration → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), and [Jenkins](../ci-integration/jenkins.md).
 
 ### How do I get an API key? {#api-key}
 

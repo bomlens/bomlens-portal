@@ -66,7 +66,7 @@ with bomlens_portal_client.ApiClient(configuration) as api_client:
     print(f"scan {scan.id} queued for project {project.id}")
 ```
 
-An API key (`tos_<prefix>_<secret>`, see [API keys](../admin-guide/api-keys.md)) authenticates the same way: set `configuration.access_token` to the raw key instead of calling `login_auth_login_post`.
+An API key (`tos_<prefix>_<secret>`, see [API keys](../admin-guide/api-keys.md)) is sent the same way: set `configuration.access_token` to the raw key instead of calling `login_auth_login_post`. It works only for the [endpoints that accept a key](../reference/api-overview.md#api-key-endpoints), such as the scan trigger above; creating a project needs an access token.
 
 The full README bundled in the wheel (`pip show -f bomlens_portal_client`, or read it straight out of the `.whl`, which is a zip) carries the SBOM-export step and the same caveats documented there.
 
