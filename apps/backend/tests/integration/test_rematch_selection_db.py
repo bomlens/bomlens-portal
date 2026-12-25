@@ -118,9 +118,9 @@ def _keep_source(project: Project, scan_id: uuid.UUID, tmp_path: Path) -> None:
     assert kept is not None
 
 
-def _source_scan(tmp_path: Path, *, age: timedelta = timedelta()) -> uuid.UUID:
+def _source_scan(tmp_path: Path, **kwargs: Any) -> uuid.UUID:
     project = _project()
-    scan_id = _scan(project, age=age)
+    scan_id = _scan(project, **kwargs)
     _keep_source(project, scan_id, tmp_path)
     return scan_id
 
@@ -570,10 +570,13 @@ def test_the_health_row_and_the_metric_report_the_scans_behind(tmp_path: Path) -
     from services.metrics_service import render_metrics
 
     _source_scan(tmp_path)
+    failing = _source_scan(tmp_path)
+    _tamper(_row(failing).project_id, failing)
+    rematch.rematch_scan_findings.run(str(failing))
     counts = _states()
     row = _seed(_probe_vulnerability_rematch)
+    assert counts["overdue"] >= 1 and counts["failing"] >= 1
     behind = counts["overdue"] + counts["failing"]
-    assert behind >= 1
     assert (row.status, row.value) == ("degraded", behind)
     assert row.detail_params == {
         "behind": behind,
@@ -627,3 +630,57 @@ def test_a_replaced_source_scan_is_left_alone(tmp_path: Path, queued: list[str])
     replaced = _source_scan(tmp_path, superseded_at=OLD)
     assert _tick(queued) == []
     assert _row(replaced).rematch_attempted_at is None
+
+
+@pytest.mark.parametrize("since_the_beat", ["nothing", "superseded", "archived"])
+def test_a_result_replaced_while_its_task_waited_is_not_announced(
+    since_the_beat: str, tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its findings are still brought up to date."""
+    from tasks.notify import send_notification_task
+
+    sent: list[Any] = []
+    monkeypatch.setattr(send_notification_task, "delay", lambda *args: sent.append(args))
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy_like(json.loads(REPORT.read_text())))
+    project = _project()
+    scan_id = _scan(project, kind="sbom", status="queued")
+    path = _upload_file(project, scan_id, tmp_path)
+    _ingest_without_findings(scan_id, path, monkeypatch)
+    assert _tick(queued) == [scan_id]
+    with sync_session_scope() as session:
+        if since_the_beat == "superseded":
+            session.execute(sa.update(Scan).where(Scan.id == scan_id).values(superseded_at=OLD))
+        elif since_the_beat == "archived":
+            session.execute(
+                sa.update(Project).where(Project.id == project.id).values(archived_at=OLD)
+            )
+        session.commit()
+
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is False
+    with sync_session_scope() as session:
+        assert _ids(session, scan_id)
+    assert bool(sent) is (since_the_beat == "nothing")
+
+
+def _ingest_without_findings(
+    scan_id: uuid.UUID, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the upload's own scan against a database that knows no CVE."""
+    from tasks import ingest_sbom
+
+    with sync_session_scope() as session:
+        session.execute(
+            sa.update(Scan)
+            .where(Scan.id == scan_id)
+            .values(scan_metadata={"source_type": "sbom", "sbom_path": str(path)})
+        )
+        session.commit()
+    monkeypatch.setattr(
+        ingest_sbom,
+        "run_trivy_sbom",
+        lambda *, output_dir, **_: TrivyResult(
+            report_path=output_dir / "t.json", report={"Results": []}
+        ),
+    )
+    ingest_sbom.ingest_sbom_task.apply(args=[str(scan_id)])
+    assert _row(scan_id).status == "succeeded"
