@@ -145,8 +145,18 @@ def _process_capacity_retry(
         )
         return {"outcome": "target_missing"}
 
+    if delivery.project_id != project_id:
+        # The row is another project's; this attempt has no say in it.
+        log.warning(
+            "webhook.capacity_retry.project_mismatch",
+            delivery_id=str(delivery_id),
+            project_id=str(project_id),
+            attempt=attempt,
+        )
+        return {"outcome": "project_mismatch"}
+
     # An archived skip is the end of this chain, even though a redelivery
-    # (which resets the outcome) may run it again after a restore.
+    # (which resets the outcome) runs again if the project is active then.
     if delivery.outcome not in _SUPERSEDABLE_OUTCOMES - {"skipped_project_archived"}:
         # Somebody else already resolved this delivery - a manual redelivery
         # (which resets outcome to None and reprocesses from scratch, see

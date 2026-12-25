@@ -77,7 +77,7 @@ PostgreSQL이 단일 진실 저장소입니다. 주요 테이블:
 | `obligations`, `obligation_kinds` | 컴포넌트별 라이선스 의무사항. |
 | `approvals` | 조건부 라이선스 승인 워크플로. |
 | `audit_log` | 추가 전용 쓰기 이력. CHECK 제약으로 immutable. |
-| `webhook_deliveries` | 멱등성을 위한 `(source, delivery_id)`. |
+| `webhook_deliveries` | 멱등성을 위한 `(provider, project, delivery_id)`. |
 | `notifications` | 아웃바운드 알림 로그 + dedup 키. |
 | `backups` | 백업 manifest 이력(애플리케이션은 read-only). |
 

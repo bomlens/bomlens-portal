@@ -9,7 +9,7 @@ parsing (header extraction); this module owns:
 
   - HMAC / token verification (constant-time via ``hmac.compare_digest``)
   - Idempotency persistence (``webhook_deliveries`` UNIQUE on
-    (provider, delivery_id))
+    (provider, project_id, delivery_id))
   - Project lookup (``Project.git_url`` match)
   - Scan enqueue (calls ``services.scan_service.trigger_scan`` indirectly
     via a thin helper to keep the audit context bound)
@@ -27,9 +27,9 @@ Security contracts:
     HMAC verification — there is no global "fallback" secret.
 
   - Idempotency: every delivery attempts an INSERT into
-    ``webhook_deliveries`` keyed on ``(provider, delivery_id)``. A unique-
-    violation means we have already processed this delivery; we return the
-    pre-existing row and a "duplicate" marker so the route can answer 200
+    ``webhook_deliveries`` keyed on ``(provider, project_id, delivery_id)``. A
+    unique-violation means this project already processed this delivery; we
+    return the pre-existing row and a "duplicate" marker so the route can answer 200
     without re-enqueuing a scan.
 
   - Event whitelist: only a small set of event types triggers scan enqueue.
@@ -43,6 +43,7 @@ Security contracts:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -115,6 +116,15 @@ class WebhookHeaderMissing(WebhookError):
 
 _GITHUB_SIGNATURE_PREFIX = "sha256="
 
+#: Prefix of a GitHub App delivery's recorded id (``commit_status_hooks``). Its
+#: row names no project, and a partial unique index on this prefix is its
+#: duplicate check (migration 0144).
+GITHUB_APP_DELIVERY_PREFIX = "app:"
+
+#: How many project ids the refusal log lists. Anybody can send a delivery that
+#: is refused, and a repository can have any number of projects.
+_LOGGED_PROJECT_IDS_MAX = 5
+
 # Whitelisted GitHub event types that trigger a source scan. Other events
 # (e.g. ``ping``, ``issues``) are stored for audit and acknowledged but no
 # scan is enqueued.
@@ -177,8 +187,8 @@ WEBHOOK_OUTCOMES = (WEBHOOK_STATUSES - {"duplicate"}) | _ASYNC_ONLY_OUTCOMES
 # but the transient condition may have cleared since, and a manual redelivery
 # must still be able to recover the push rather than read as a duplicate.
 # ``skipped_project_archived`` (the retry found the project archived) is here
-# too: the receiver refuses an archived project, so only a redelivery after a
-# restore gets this far, and that one has to run.
+# too: the receiver refuses an archived project, so a redelivery gets this far
+# only if the project is active again, and that one has to run.
 _SUPERSEDABLE_OUTCOMES = frozenset(
     {
         "skipped_team_at_capacity",
@@ -468,7 +478,23 @@ async def _find_projects_by_git_url(
     return list((await session.execute(stmt)).scalars().all())
 
 
-def _match_project(
+async def _match_project(
+    projects: list[Project],
+    verify: Callable[[str], bool],
+    *,
+    delivery_id: str,
+) -> tuple[Project | None, list[str]]:
+    """See :func:`_match_project_sync`. With several projects the secrets are
+    decrypted and compared in a thread, since each comparison may hash the
+    whole body and the event loop would wait for all of them."""
+    if len(projects) < 2:
+        return _match_project_sync(projects, verify, delivery_id=delivery_id)
+    return await asyncio.to_thread(
+        _match_project_sync, projects, verify, delivery_id=delivery_id
+    )
+
+
+def _match_project_sync(
     projects: list[Project],
     verify: Callable[[str], bool],
     *,
@@ -510,9 +536,12 @@ async def _record_delivery(
     """
     Insert a webhook_deliveries row, returning ``(row, is_new)``.
 
-    Idempotency: the unique index on (provider, delivery_id) is the canonical
-    "have we processed this before?" gate. On unique-violation we re-fetch the
-    existing row.
+    Idempotency: the unique index on (provider, project_id, delivery_id) is the
+    canonical "have we processed this before?" gate. On unique-violation we
+    re-fetch the existing row. Each project checks for duplicates on its own:
+    GitHub sends one delivery id to every webhook of a repository. A
+    ``project_id`` of None is a GitHub App delivery, whose id carries
+    ``GITHUB_APP_DELIVERY_PREFIX`` and is unique among those.
 
     ``is_new`` is True for a row this call created, and ALSO for one it
     superseded: a delivery whose recorded outcome says no scan ever started and
@@ -539,6 +568,7 @@ async def _record_delivery(
         stmt = select(WebhookDelivery).where(
             WebhookDelivery.provider == provider,
             WebhookDelivery.delivery_id == delivery_id,
+            WebhookDelivery.project_id == project_id,  # IS NULL for None
         )
         existing = (await session.execute(stmt)).scalar_one_or_none()
         if existing is None:
@@ -549,11 +579,9 @@ async def _record_delivery(
             return row, False
         if existing.outcome in _SUPERSEDABLE_OUTCOMES:
             # Same delivery, new attempt. Refresh what the payload can change
-            # (a redelivery carries the same body, but the project may have
-            # been re-pointed) and hand it back as if newly recorded.
+            # and hand it back as if newly recorded.
             existing.event_type = event_type
             existing.payload_hash = payload_hash
-            existing.project_id = project_id
             existing.outcome = None
             existing.received_at = _now()
             # Flush rather than commit: the caller carries on in this same
@@ -730,6 +758,11 @@ async def process_github_webhook(
             "missing one of X-Hub-Signature-256, X-GitHub-Delivery, X-GitHub-Event"
         )
 
+    if delivery_id.startswith(GITHUB_APP_DELIVERY_PREFIX):
+        # GitHub sends a bare UUID; the prefix is this portal's own name for
+        # the app's deliveries.
+        raise WebhookHeaderMissing("X-GitHub-Delivery is not a delivery id")
+
     # Step 2: resolve project from repo URL.
     repo_url = _extract_github_repo_url(payload)
     if repo_url is None:
@@ -741,7 +774,7 @@ async def process_github_webhook(
         expected_provider="github",
     )
     # Step 3: HMAC verification, against each project on this repository.
-    project, checked = _match_project(
+    project, checked = await _match_project(
         projects,
         partial(verify_github_signature, body, signature_header),
         delivery_id=delivery_id,
@@ -769,7 +802,8 @@ async def process_github_webhook(
         # signature or secret.
         log.warning(
             "webhook.github.signature_invalid",
-            project_ids=checked,
+            project_count=len(checked),
+            project_ids=checked[:_LOGGED_PROJECT_IDS_MAX],
             delivery_id=delivery_id,
         )
         raise WebhookSignatureInvalid("HMAC verification failed")
@@ -1110,7 +1144,7 @@ async def process_gitlab_webhook(
         repo_url,
         expected_provider="gitlab",
     )
-    project, checked = _match_project(
+    project, checked = await _match_project(
         projects,
         partial(verify_gitlab_token, token_header),
         delivery_id=delivery_id,
@@ -1129,7 +1163,8 @@ async def process_gitlab_webhook(
     if project is None:
         log.warning(
             "webhook.gitlab.token_invalid",
-            project_ids=checked,
+            project_count=len(checked),
+            project_ids=checked[:_LOGGED_PROJECT_IDS_MAX],
             delivery_id=delivery_id,
         )
         raise WebhookSignatureInvalid("X-Gitlab-Token mismatch")

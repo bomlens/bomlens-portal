@@ -14,16 +14,18 @@ import hashlib
 import hmac
 import json
 import secrets
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import structlog
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from core.crypto import encrypt_secret
-from models import Project, Scan
+from models import Project, Scan, WebhookDelivery
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_team, unique_suffix
 
@@ -85,14 +87,23 @@ async def _projects(
     return url, ids
 
 
-async def _deliver(client: AsyncClient, provider: str, url: str, secret: str) -> Response:
+async def _deliver(
+    client: AsyncClient,
+    provider: str,
+    url: str,
+    secret: str,
+    *,
+    delivery_id: str | None = None,
+    query: str = "",
+) -> Response:
+    delivery_id = delivery_id or str(uuid.uuid4())
     if provider == "github":
         body = json.dumps({"ref": "refs/heads/main", "repository": {"clone_url": url}}).encode()
         digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         headers = {
             "X-Hub-Signature-256": f"sha256={digest}",
             "X-GitHub-Event": "push",
-            "X-GitHub-Delivery": str(uuid.uuid4()),
+            "X-GitHub-Delivery": delivery_id,
         }
     else:
         body = json.dumps(
@@ -101,10 +112,10 @@ async def _deliver(client: AsyncClient, provider: str, url: str, secret: str) ->
         headers = {
             "X-Gitlab-Token": secret,
             "X-Gitlab-Event": "Push Hook",
-            "X-Gitlab-Webhook-UUID": str(uuid.uuid4()),
+            "X-Gitlab-Webhook-UUID": delivery_id,
         }
     headers["Content-Type"] = "application/json"
-    return await client.post(f"/v1/webhooks/{provider}", content=body, headers=headers)
+    return await client.post(f"/v1/webhooks/{provider}{query}", content=body, headers=headers)
 
 
 async def _scanned(client: AsyncClient, ids: list[uuid.UUID]) -> list[int]:
@@ -196,3 +207,146 @@ async def test_one_shared_secret_goes_to_a_fixed_project(
     response = await _deliver(client, "github", url, secret)
     assert response.json()["status"] == "enqueued", response.text
     assert await _scanned(client, ids) == [int(project_id == winner) for project_id in ids]
+
+
+async def _delivery_projects(client: AsyncClient, delivery_id: str) -> list[uuid.UUID | None]:
+    async with _factory(client)() as session:
+        return list(
+            (
+                await session.execute(
+                    select(WebhookDelivery.project_id).where(
+                        WebhookDelivery.delivery_id == delivery_id
+                    )
+                )
+            ).scalars()
+        )
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_one_delivery_id_is_scanned_once_per_project(
+    client: AsyncClient, provider: str
+) -> None:
+    """GitHub sends one delivery id to every webhook of a repository. Each
+    project is scanned, a repeat to either one is its own duplicate, and the
+    rows of deleted projects may share the id."""
+    pair = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
+    url, ids = await _projects(client, provider, pair)
+    delivery_id = str(uuid.uuid4())
+
+    for expected in ("enqueued", "duplicate"):
+        for secret in pair:
+            response = await _deliver(client, provider, url, secret, delivery_id=delivery_id)
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == expected, response.text
+        assert await _scanned(client, ids) == [1, 1]
+    assert set(await _delivery_projects(client, delivery_id)) == set(ids)
+
+    for project_id in ids:
+        async with _factory(client)() as session:
+            await session.execute(delete(Project).where(Project.id == project_id))
+            await session.commit()
+    assert await _delivery_projects(client, delivery_id) == [None, None]
+
+
+async def test_a_capacity_skip_stays_with_its_project(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pair = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
+    url, ids = await _projects(client, "github", pair)
+    delivery_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        "tasks.webhook_capacity_retry.webhook_capacity_retry_task.apply_async",
+        lambda **_kwargs: None,
+    )
+
+    async def _full(*_args: object, **_kwargs: object) -> str:
+        return "skipped_team_at_capacity"
+
+    with monkeypatch.context() as full:
+        full.setattr("services.webhook_service.capacity_guard_reason", _full)
+        first = await _deliver(client, "github", url, pair[0], delivery_id=delivery_id)
+    assert first.json()["status"] == "skipped_team_at_capacity", first.text
+
+    second = await _deliver(client, "github", url, pair[1], delivery_id=delivery_id)
+    assert second.json()["status"] == "enqueued", second.text
+    async with _factory(client)() as session:
+        rows = (
+            await session.execute(
+                select(WebhookDelivery.project_id, WebhookDelivery.outcome).where(
+                    WebhookDelivery.delivery_id == delivery_id
+                )
+            )
+        ).tuples()
+        assert dict(rows.all()) == {ids[0]: "skipped_team_at_capacity", ids[1]: "enqueued"}
+
+    # The first project's own redelivery still runs.
+    again = await _deliver(client, "github", url, pair[0], delivery_id=delivery_id)
+    assert again.json()["status"] == "enqueued", again.text
+    assert await _scanned(client, ids) == [1, 1]
+
+
+async def test_a_repository_delivery_cannot_use_the_app_prefix(client: AsyncClient) -> None:
+    """``app:`` names the GitHub App's deliveries, which have their own
+    duplicate check."""
+    secret = secrets.token_urlsafe(32)
+    url, ids = await _projects(client, "github", [secret])
+    delivery_id = f"app:{uuid.uuid4()}"
+    response = await _deliver(client, "github", url, secret, delivery_id=delivery_id)
+    assert response.status_code == 400, response.text
+    assert await _delivery_projects(client, delivery_id) == []
+    assert await _scanned(client, ids) == [0]
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_a_query_string_on_the_payload_url_is_ignored(
+    client: AsyncClient, provider: str
+) -> None:
+    """The guide tells people to tell the webhooks of one repository apart by
+    a query string. It picks nothing: here it names the other project."""
+    pair = [secrets.token_urlsafe(32), secrets.token_urlsafe(32)]
+    url, ids = await _projects(client, provider, pair)
+    response = await _deliver(client, provider, url, pair[1], query=f"?project={ids[0]}")
+    assert response.json()["status"] == "enqueued", response.text
+    assert await _scanned(client, ids) == [0, 1]
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+@pytest.mark.parametrize(("count", "in_thread"), [(1, False), (2, True)])
+async def test_several_secrets_are_compared_off_the_event_loop(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    count: int,
+    in_thread: bool,
+) -> None:
+    from services import webhook_service
+
+    name = "verify_github_signature" if provider == "github" else "verify_gitlab_token"
+    real = getattr(webhook_service, name)
+    threads: list[int] = []
+
+    def _spy(*args: object) -> bool:
+        threads.append(threading.get_ident())
+        return bool(real(*args))
+
+    monkeypatch.setattr(webhook_service, name, _spy)
+    shared = [secrets.token_urlsafe(32) for _ in range(count)]
+    url, _ids = await _projects(client, provider, shared)
+    response = await _deliver(client, provider, url, shared[-1])
+    assert response.json()["status"] == "enqueued", response.text
+    assert len(threads) == count
+    assert [ident != threading.get_ident() for ident in threads] == [in_thread] * count
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_the_refusal_log_lists_a_few_projects_and_the_count(
+    client: AsyncClient, provider: str
+) -> None:
+    url, ids = await _projects(client, provider, [secrets.token_urlsafe(32) for _ in range(7)])
+    with structlog.testing.capture_logs() as logs:
+        response = await _deliver(client, provider, url, secrets.token_urlsafe(32))
+    assert response.status_code == 401, response.text
+    refused = [entry for entry in logs if entry["event"].endswith("_invalid")]
+    assert len(refused) == 1, logs
+    assert refused[0]["project_count"] == 7
+    assert refused[0]["project_ids"] == [str(project_id) for project_id in ids[:5]]

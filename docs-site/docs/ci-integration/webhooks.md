@@ -75,6 +75,14 @@ it, so one project's secret never starts another project's scan. To scan the
 repository in several projects, add one webhook on the Git host for each, with
 that project's secret.
 
+GitHub asks for a [unique configuration](https://docs.github.com/en/rest/repos/webhooks#create-a-repository-webhook)
+per webhook when their events overlap, and does not say whether a different
+secret is enough. Give each webhook its own **Payload URL** by adding a query
+string, for example `/v1/webhooks/github?project=web` and
+`/v1/webhooks/github?project=api`. The value is only a label: the portal
+ignores it and picks the project by the secret, on both endpoints. Do not put a
+secret in it.
+
 A self-service activation UI lives on the roadmap.
 
 ## Setup — GitHub
@@ -168,7 +176,7 @@ Both Git hosts retry deliveries on failure. The portal handles repeats with `del
 - GitHub provides `X-GitHub-Delivery` (a UUID per delivery).
 - GitLab provides `X-Gitlab-Webhook-UUID` (a UUID per delivery). Older GitLab versions omit it; the portal then falls back to an id derived from the payload, which is coarser — see [Troubleshooting](#a-second-push-to-the-same-merge-request-does-not-scan).
 
-The portal stores `(source, delivery_id)` in `webhook_deliveries` with a unique index. A duplicate delivery returns 200 with `{"status": "duplicate"}` instead of triggering a second scan. This keeps the system idempotent across host-side retry storms.
+The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` with a unique index. Each project is checked on its own, because GitHub sends one event to every webhook of a repository under the same `X-GitHub-Delivery`: [several projects on one repository](#shared-repository) are each scanned once. A duplicate delivery returns 200 with `{"status": "duplicate"}` instead of triggering a second scan. This keeps the system idempotent across host-side retry storms.
 
 ## Events that trigger a scan
 
@@ -196,7 +204,7 @@ With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned 
 | `status` | Meaning |
 |---|---|
 | `enqueued` | A scan was created. `scan_id` names it. |
-| `duplicate` | This delivery id was already recorded — a replay from the Git host's retry logic. Nothing was done, which is correct. |
+| `duplicate` | This delivery id was already recorded for this project: a replay from the Git host's retry logic. Nothing was done, which is correct. |
 | `ignored` | The event is not one we scan on: an unlisted type, or a pull request action that cannot change dependencies. |
 | `skipped_active_scan` | The delivery was new and scannable, but that ref already had a queued or running scan, so no second one was started. |
 | `skipped_team_at_capacity` | The owning team is at its concurrent-scan cap (`SCAN_CONCURRENCY_CAP_PER_TEAM`). |
@@ -204,7 +212,7 @@ With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned 
 
 Every `skipped_*` value means a commit went unscanned, so they are the ones to watch.
 
-`skipped_active_scan` is the routine one: the portal allows one active scan per `(project, ref)`, and the scan already running was started from an earlier commit. The next delivery on that ref scans normally once the first finishes, so an active branch catches up on its own — but a push landing at the tail of a long-running scan is not scanned by itself. Re-deliver it from the Git host if you need that specific commit covered.
+`skipped_active_scan` is the routine one: the portal allows one active scan per `(project, ref)`, and the scan already running was started from an earlier commit. The next delivery on that ref scans normally once the first finishes, so an active branch catches up on its own, but a push landing at the tail of a long-running scan is not scanned by itself. Redelivering it answers `duplicate` and does not scan it either. If you need that commit covered, wait for the running scan to finish, then push again or, for the project's default branch, start a scan from the portal.
 
 The other two are capacity signals and need an operator before anything else helps. `skipped_team_at_capacity` means the team is already running as many scans as `SCAN_CONCURRENCY_CAP_PER_TEAM` allows; raise the cap or let the running scans finish. `skipped_disk_full` means the workspace volume is past `DISK_HARD_LIMIT_PCT` and nothing will scan until space is freed.
 
@@ -212,9 +220,9 @@ You do not have to redeliver these two by hand. With `WEBHOOK_CAPACITY_RETRY_ENA
 
 Redelivering from the Git host still works at any point in that timeline - before the first automatic retry, in the middle of it, or after it gives up - and takes effect immediately rather than waiting for the next scheduled attempt. The delivery is recorded with its reason, and the redelivery supersedes that row rather than reading as a duplicate: the id names the delivery's current state, not a counter that gets spent. Set `WEBHOOK_CAPACITY_RETRY_ENABLED=false` if you run your own redelivery tooling and do not want the two racing each other; manual redelivery is unaffected either way.
 
-The duplicate check now runs first, so redelivering something that was already scanned answers `duplicate` whatever the capacity situation is, and its recorded outcome keeps saying `enqueued`. Only a delivery that never started a scan is re-run, which is the one where re-running is the point.
+The duplicate check now runs first, so redelivering something that was already scanned answers `duplicate` whatever the capacity situation is, and its recorded outcome keeps saying `enqueued`. Only a delivery that was skipped for capacity, or whose capacity retry ended without a scan, is re-run. One recorded as `ignored` or `skipped_active_scan` answers `duplicate`.
 
-A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. Redelivering after the project is restored runs it again.
+A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. A redelivery is then refused with `401`, like every delivery for an archived project, and the portal has no function that makes an archived project active again. A [follow-up scan](../reference/commit-pinned-scans.md#followup) waiting for the project is dropped too, but its delivery stays recorded as `skipped_active_scan`.
 
 These are reported as `200` rather than an error on purpose. A 4xx or 5xx makes the Git host retry, and a retry storm aimed at a portal that is already at its limit helps nobody.
 
@@ -239,7 +247,7 @@ Either the signature does not match, or the repository is not configured on this
 - The secret was rotated in the portal but not updated on the Git host.
 - The proxy in front of the portal modifies the body (compression, JSON re-serialization). The signature is over the raw bytes — a single byte change invalidates it.
 
-The server log does distinguish these: `webhook.unknown_repository` carries the URL that failed to match, while `webhook.github.signature_invalid` lists the projects on that repository whose secrets were tried. Check the backend log to tell a mistyped URL from a stale secret.
+The server log does distinguish these: `webhook.unknown_repository` carries the URL that failed to match, while `webhook.github.signature_invalid` gives the number of projects on that repository whose secrets were tried and the ids of the first five. Check the backend log to tell a mistyped URL from a stale secret.
 
 Re-sync: rotate the secret in the portal, paste the new value into the Git host, and trigger a redelivery.
 
@@ -254,7 +262,7 @@ The delivery was accepted but did not trigger. Possible reasons:
 - A scan for the same ref was already queued or running, so the delivery is acknowledged without starting a second one. The response says `{"status": "skipped_active_scan"}`.
 - The event type is outside the scan whitelist (`push` and `pull_request` for GitHub, `Push Hook` and `Merge Request Hook` for GitLab). A `ping` is accepted and recorded but never scans.
 - The repository URL on the payload does not match any project's `git_url`, or that project has no webhook secret. Either answers 401, not 200 — see above.
-- The team is at its concurrency cap or the workspace is full: `skipped_team_at_capacity` / `skipped_disk_full`. Redelivering works once the operator clears the condition, because a delivery that never started a scan can be delivered again.
+- The team is at its concurrency cap or the workspace is full: `skipped_team_at_capacity` / `skipped_disk_full`. Redelivering works once the operator clears the condition, because a delivery skipped for capacity can be delivered again.
 
 ### A second push to the same merge request does not scan
 

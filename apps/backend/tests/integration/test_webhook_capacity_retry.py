@@ -419,6 +419,30 @@ async def test_an_archived_project_ends_the_retry_with_the_reason_recorded(
     fake_enqueue.assert_not_called()
 
 
+@pytest.mark.parametrize("archived", [False, True], ids=["active", "archived"])
+async def test_a_retry_leaves_a_delivery_of_another_project_alone(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, archived: bool
+) -> None:
+    delivery, owner = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    delivery_id, owner_id, metadata = delivery.id, owner.id, _scan_metadata(delivery)
+    _other_delivery, other = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    other_id = other.id
+    await _set_archived(db_session, other_id, archived)
+    fake_enqueue = MagicMock(return_value="celery-task-fake")
+    monkeypatch.setattr("services.scan_service.enqueue_scan", fake_enqueue, raising=False)
+
+    assert _retry(delivery_id, other_id, metadata) == {"outcome": "project_mismatch"}
+    fake_enqueue.assert_not_called()
+    refreshed = await _read_outcome(db_session, delivery_id)
+    assert refreshed.outcome == "skipped_team_at_capacity"
+    assert refreshed.enqueued_scan_id is None
+    assert refreshed.project_id == owner_id
+
+
 async def test_a_project_restored_before_the_retry_is_scanned(
     db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -59,9 +59,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
-  fixed order, so deliveries could be refused.
+  fixed order, so deliveries could be refused. Each project now checks for
+  duplicates on its own, since GitHub sends one event to every webhook of a
+  repository under the same delivery id, so all of them are scanned. Migration
+  0144 replaces the unique index of `webhook_deliveries`; see the upgrade guide.
 - A capacity retry or follow-up scan no longer scans a project archived while it
-  was waiting. The delivery is recorded as `skipped_project_archived`.
+  was waiting. A capacity retry records the delivery as
+  `skipped_project_archived`. A dropped follow-up leaves its delivery at
+  `skipped_active_scan`, so sending it again answers `duplicate`.
 - The release comparison (`GET /v1/projects/{id}/diff`) kept one version per
   package, so a scan with two versions of a package lost one of them, and an
   unchanged package could show as downgraded. Versions and artifacts (Maven

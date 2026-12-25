@@ -234,6 +234,12 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 
 브랜치나 태그마다 가장 최근에 업로드한 SBOM만 재매칭하므로, 릴리스 라벨이 있어도 예전 업로드는 제외합니다. 이 SBOM들은 다시 업로드하지 않아도 됩니다. 마이그레이션 0143은 `scans`에 NULL을 허용하는 열 두 개를 추가합니다.
 
+## 0.31.0으로 올릴 때: 한 저장소를 등록한 여러 프로젝트의 Webhook {#webhook-delivery-key}
+
+마이그레이션 0144는 `webhook_deliveries`의 unique 인덱스를 바꿔 중복 전송을 프로젝트마다 따로 확인하게 합니다. 기존 행은 그대로 남고 따로 할 일은 없습니다. 새 인덱스를 만드는 동안에는 이 테이블에 쓸 수 없지만, 최근 `WEBHOOK_DELIVERY_RETENTION_DAYS`(90)일의 전송만 들어 있어 금방 끝납니다.
+
+[여러 프로젝트가 한 저장소를 등록](../ci-integration/webhooks.md#shared-repository)했고 Git 호스트에 프로젝트마다 Webhook이 있다면, 이제 푸시할 때마다 모든 프로젝트를 스캔합니다. 전에는 그중 하나만 스캔했습니다. 이런 저장소에서는 스캔이 늘어납니다.
+
 ## 0.31.0으로 올릴 때: 감사 로그에 이미 남은 계정 이름 {#audit-plaintext-rows}
 
 0.31.0부터 감사 로그는 레지스트리, 티켓 시스템, 코드 호스트 연결의 계정 이름과 소셜 로그인의 프로필 사진 링크, 제공자 ID, 증빙 링크에 든 자격 증명을 가려서 기록합니다. 비밀번호에 인코딩하지 않은 `/`가 있으면 가리지 못합니다. 업그레이드 전에 기록된 행은 바뀌지 않습니다. 감사 행은 수정할 수 없고, `AUDIT_LOG_RETENTION_DAYS`만으로는 삭제되지도 않습니다. [내보낸 행을 직접 정리](../admin-guide/audit-log.md#retention)할 때까지 남아 있습니다. 이런 행이 몇 개인지 세는 쿼리는 [계정 이름과 주소](../admin-guide/audit-log.md#account-names)에 있습니다. 이렇게 기록된 토큰은 폐기하세요.
