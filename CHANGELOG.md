@@ -7,6 +7,35 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- `FINDING_HISTORY_ENABLED` and `POSTURE_SNAPSHOTS_ENABLED` are on by default
+  (Helm `env.findingHistory` and `env.postureSnapshots`). A portal that
+  upgrades now records an episode for each finding that opens or closes, with
+  its deadline outcome, and one posture snapshot per live project and UTC day.
+  The first hourly pass opens an episode for each finding that is open at that
+  time, and history starts there; nothing reads the rows yet, so no screen or
+  API answer changes. Set either to `false` (or an empty value) to keep the
+  old behaviour. On Helm, `helm upgrade --reuse-values` keeps the previous
+  release's values, so `env.findingHistory`, `env.postureSnapshots` and
+  `env.priorityStorage` stay off (a 0.30.1 chart has no such keys, a 0.31.0
+  chart has `false`); set them to `true` or upgrade with
+  `--reset-then-reuse-values`.
+- `PRIORITY_STORAGE_ENABLED` is on by default (Helm `env.priorityStorage`).
+  Every upload, scan, verdict and EPSS or KEV refresh recomputes stored
+  priorities, and a daily pass at 03:35 UTC fills the rest. The findings list
+  answers `sort=priority` and takes the `priority_tier` and `priority_reason`
+  filters: a value outside their lists now gets 422, and a finding the portal
+  has not computed yet matches no tier or reason filter. Findings, their
+  details and Vulnerabilities rows carry the `priority_*` fields (null until
+  computed). On a project's Vulnerabilities tab a user who has never chosen
+  columns now gets a Priority column, and the CVSS, EPSS and Reachable columns
+  start hidden (the column menu shows them again). Set it to `false` (or an
+  empty value) to restore the old answers and columns.
+  A `.env` that sets `PRIORITY_STORAGE_ENABLED=false` keeps it off until
+  changed; the `.env.example` of 0.31.0 and later carries the line only as a
+  comment.
+
 ### Added
 
 - Pending statuses and forgery alerts for commit status mode, both off by

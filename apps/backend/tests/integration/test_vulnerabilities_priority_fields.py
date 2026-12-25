@@ -184,6 +184,7 @@ async def _store_contrary(client: AsyncClient, ids: dict[str, uuid.UUID]) -> Non
 async def test_stored_tiers_ride_along_and_move_nothing(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     project_id, user, ids = await _world(client)
     await _store_contrary(client, ids)
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")

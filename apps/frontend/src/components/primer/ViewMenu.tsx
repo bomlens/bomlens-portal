@@ -18,6 +18,8 @@ export interface ViewMenuProps {
   columns?: readonly ColumnsPickerColumn[];
   visibleColumns?: ReadonlySet<string>;
   onColumnsChange?: (next: Set<string>) => void;
+  /** The column list is not final yet: its entries show but cannot be toggled. */
+  columnsDisabled?: boolean;
   "data-testid"?: string;
 }
 
@@ -27,6 +29,7 @@ export function ViewMenu({
   columns,
   visibleColumns,
   onColumnsChange,
+  columnsDisabled = false,
   "data-testid": testId = "view-menu",
 }: ViewMenuProps) {
   const { t } = useTranslation("common");
@@ -35,7 +38,7 @@ export function ViewMenu({
     d === "compact" ? t("filter_bar.density_compact") : t("filter_bar.density_comfortable");
 
   const toggleColumn = (column: ColumnsPickerColumn) => {
-    if (!visibleColumns || !onColumnsChange || !columns) return;
+    if (columnsDisabled || !visibleColumns || !onColumnsChange || !columns) return;
     const next = new Set(visibleColumns);
     if (next.has(column.id)) next.delete(column.id);
     else next.add(column.id);
@@ -72,7 +75,7 @@ export function ViewMenu({
                   <ActionList.Item
                     key={column.id}
                     selected={visible}
-                    disabled={column.required}
+                    disabled={column.required || columnsDisabled}
                     onSelect={(event) => {
                       // Keep the menu open so several columns can be toggled.
                       event.preventDefault();

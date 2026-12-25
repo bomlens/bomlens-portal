@@ -449,6 +449,13 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 소비자가 없어집니다.
 :::
 
+:::note 기록·우선순위 스위치와 `--reuse-values`
+`helm upgrade --reuse-values`는 올리기 전 릴리스의 values를 그대로 쓰므로
+`env.findingHistory`, `env.postureSnapshots`, `env.priorityStorage`는 꺼진 채 남습니다(0.30.1 차트에는 이 키가 없고 0.31.0 차트는 `false`입니다). 0.31.1의 기본값을
+쓰려면 `--set`으로 `true`를 정하거나, `--reset-then-reuse-values` 또는 values 파일로
+업그레이드하십시오.
+:::
+
 ## 주요 values
 
 전체 표는 [차트 README](https://github.com/bomlens/bomlens-portal/blob/main/charts/trustedoss/README.md)에
@@ -475,13 +482,13 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`입니다. 저장한 [게이트 판정](../admin-guide/data-retention.md#gate-verdicts)을 다시 게시할 수 있고 그 스캔과 실행을 보존 정리에서 빼는 기간(일)입니다. |
 | `env.commitStatusPending` | `false` | 파이프라인이 시작될 때 [대기 상태](../admin-guide/commit-status-guard.md)를 게시하는 `COMMIT_STATUS_PENDING_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. `false`이면 파이프라인 웹훅과 앱 웹훅 경로가 404로 답합니다. |
 | `env.commitStatusForgeryCheck` | `false` | 게이트 커밋 상태의 [위조 검사](../admin-guide/commit-status-guard.md#forgery)를 켜는 `COMMIT_STATUS_FORGERY_CHECK_ENABLED`입니다. `env.gateVerdicts`도 켜야 합니다. |
-| `env.postureSnapshots` | `false` | [일별 보안 상태 스냅샷](../admin-guide/posture-snapshots.md)을 켜는 `POSTURE_SNAPSHOTS_ENABLED`입니다. `false`이면 아무것도 기록하지 않습니다. |
+| `env.postureSnapshots` | `true` | [일별 보안 상태 스냅샷](../admin-guide/posture-snapshots.md)을 켜는 `POSTURE_SNAPSHOTS_ENABLED`입니다. 0.31.1부터 기본값은 켜짐이고, `false`이면 아무것도 기록하지 않습니다. |
 | `env.postureSnapshotRetentionDays` | `1095` | [보안 상태 스냅샷](../admin-guide/posture-snapshots.md#retention)을 보관하는 일수인 `POSTURE_SNAPSHOT_RETENTION_DAYS`입니다. 400 이상이어야 합니다. |
 | `env.securityFindingStates` | `true` | 보안 검사 결과 관리 기능인 `SECURITY_FINDING_STATES_ENABLED`입니다. `false`로 두면 업로드와 적용 범위만 씁니다. 운영 중인 설치에서 바꾸기 전에 [결과 관리 기능 켜기](../admin-guide/security-check-uploads.md#findings-workflow-first-boot)를 보십시오. |
-| `env.findingHistory` | `false` | 결과 이력 기록인 `FINDING_HISTORY_ENABLED`입니다. `false`인 동안에는 결과의 변경을 기록하지 않습니다(이미 쓴 행에는 그룹 삭제 표시와 보관 기간 정리가 계속 적용됩니다). 켜기 전에 [결과 이력](../admin-guide/finding-history.md)을 보십시오. |
+| `env.findingHistory` | `true` | 결과 이력 기록인 `FINDING_HISTORY_ENABLED`입니다. 0.31.1부터 기본값은 켜짐이고, `false`인 동안에는 결과의 변경을 기록하지 않습니다(이미 쓴 행에는 그룹 삭제 표시와 보관 기간 정리가 계속 적용됩니다). [결과 이력](../admin-guide/finding-history.md)을 보십시오. |
 | `env.findingHistoryRetentionDays` | `1095` | 닫힌 구간을 보관하는 기간(일)인 `FINDING_HISTORY_RETENTION_DAYS`입니다. 400 이상이어야 하며, 더 작은 값을 주면 기본값을 씁니다. |
 | `env.services` | `false` | [서비스 API](../reference/services-api.md)를 켜는 `SERVICES_ENABLED`입니다. 꺼져 있으면 `/v1/services` 아래 모든 경로가 404로 응답합니다. 0.31.0 전에는 지원하지 않습니다. |
-| `env.priorityStorage` | `false` | [결과 우선순위](../user-guide/devsecops-findings.md#priority-storage) 저장을 켜는 `PRIORITY_STORAGE_ENABLED`입니다. 꺼져 있으면 아무것도 이 값을 쓰지 않습니다. 0.31.0 전에는 지원하지 않습니다. |
+| `env.priorityStorage` | `true` | [결과 우선순위](../user-guide/devsecops-findings.md#priority-storage) 저장을 켜는 `PRIORITY_STORAGE_ENABLED`입니다. 0.31.1부터 기본값은 켜짐이고, `false`이면 아무것도 이 값을 쓰지 않습니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.riskV2` | `false` | 개요와 거버넌스 응답에 축별 [리스크 모델 v2](../user-guide/projects.md#risk-model-v2)를 싣는 `RISK_V2_ENABLED`입니다. 0.32.0 전에는 지원하지 않습니다. |
 | `env.reportedService` | `false` | 업로드의 선택 필드 [`service`, `environment`](../reference/sarif-upload-api.md#reported-service)를 받는 `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`입니다. 꺼져 있으면 업로드가 두 필드를 무시합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY`(≥32자). `existingSecret`이 없으면 필수. |

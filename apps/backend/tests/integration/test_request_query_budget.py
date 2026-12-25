@@ -40,6 +40,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
+import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
 
@@ -69,15 +70,23 @@ pytestmark = pytest.mark.integration
 #                          User.memberships load), so the prior 6-statement measurement
 #                          is now 5.
 #   gate evaluation     12 statements measured, budget 15
-#   status transition   22 statements measured, budget 25. Stage 2b-08a added
+#   status transition   31 statements measured, budget 34. It was 22 before
+#                          stored priorities were on by default (0.31.1): their
+#                          inline recompute adds 9 (22 with
+#                          PRIORITY_STORAGE_ENABLED=false). Stage 2b-08a added
 #                          the pair's judgment lock (lock_timeout, the lock,
 #                          the pair state read under it) and the role on the
 #                          finding's own group (the group path, the
 #                          memberships), and reads the verdict for the reply
 #                          through the accessor; it was 13 before.
+#   first transition    33 statements measured, budget 36: a finding with no
+#                          stored priority whose CVE has an EPSS score and is
+#                          on the KEV list (the transition above finds its
+#                          value already stored).
 AUTHENTICATED_READ_BUDGET = 7
 GATE_EVALUATION_BUDGET = 15
-STATUS_TRANSITION_BUDGET = 25
+STATUS_TRANSITION_BUDGET = 34
+FIRST_TRANSITION_BUDGET = 36
 
 # The measured count above (5, not the 7-statement budget with its margin) is
 # what A4's permission-cache documentation reasons about: the admin guide and
@@ -514,3 +523,60 @@ async def test_status_transition_stays_within_its_query_budget(client, counting)
         f"the status transition issued {counter.count} statements, over the "
         f"budget of {STATUS_TRANSITION_BUDGET}:\n{counter.summary()}"
     )
+
+
+async def test_first_transition_of_a_listed_cve_stays_within_its_query_budget(
+    client, counting, monkeypatch
+) -> None:
+    """The first change of a finding that has no stored priority and a CVE
+    with an EPSS score on the KEV list: the recompute reads and writes more than a repeat does."""
+    # Seeded while stored priorities are off, so the finding has no stored value
+    # when the person's change arrives with them on.
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
+    _, user, project_id = await _seed_project_with_member(client)
+    scan_id = await _seed_succeeded_scan(client, project_id=project_id)
+    finding_id = await _seed_open_finding(client, scan_id=scan_id)
+    factory = await _factory(client)
+    async with factory() as session:
+        # The priority reads EPSS and KEV from the vulnerability row itself.
+        await session.execute(
+            sa.text(
+                "UPDATE vulnerabilities SET epss_score = 0.5, epss_percentile = 0.9, "
+                "kev = true WHERE id = "
+                "(SELECT vulnerability_id FROM vulnerability_findings WHERE id = :id)"
+            ),
+            {"id": finding_id},
+        )
+        await session.commit()
+    headers = _bearer_for(user)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")
+
+    counter = counting()
+    response = await client.patch(
+        f"/v1/vulnerability_findings/{finding_id}/status",
+        headers=headers,
+        json={
+            "status": "analyzing",
+            "justification": "measuring the per-request statement budget",
+        },
+    )
+
+    assert response.status_code in (200, 204), response.text
+    assert counter.count <= FIRST_TRANSITION_BUDGET, (
+        f"the first transition issued {counter.count} statements, over the "
+        f"budget of {FIRST_TRANSITION_BUDGET}:\n{counter.summary()}"
+    )
+    # The recompute inside the request stored a tier, so the budget above is
+    # the cost of a transition that wrote one.
+    async with factory() as session:
+        stored = (
+            await session.execute(
+                sa.text(
+                    "SELECT s.priority_tier FROM security_findings s "
+                    "JOIN vulnerability_findings f ON f.security_finding_id = s.id "
+                    "WHERE f.id = :id"
+                ),
+                {"id": finding_id},
+            )
+        ).scalar_one()
+    assert stored is not None

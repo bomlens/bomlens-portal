@@ -31,6 +31,8 @@ export function TopFindings({
   const available = !!features.security_finding_states && !!features.finding_priority;
   const results = useServiceFindings(serviceId, projects, available);
 
+  // ServicesGate has the `/v1/about` answer before this renders, so the
+  // "unavailable" note never shows for a switch that is only loading.
   if (!available) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="service-findings-unavailable">

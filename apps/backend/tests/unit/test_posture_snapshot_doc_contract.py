@@ -105,18 +105,18 @@ def test_the_page_names_every_column(page: pathlib.Path) -> None:
 def test_the_settings_reach_the_containers_and_the_chart() -> None:
     default, _, _ = _defaults()
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED:-false}" in compose
+    assert "POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED-true}" in compose
     assert (
         f"POSTURE_SNAPSHOT_RETENTION_DAYS: ${{POSTURE_SNAPSHOT_RETENTION_DAYS:-{default}}}"
         in compose
     )
     dev = (REPO_ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
-    assert "POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED:-false}" in dev
+    assert "POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED-true}" in dev
     env = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
-    assert re.search(r"^# POSTURE_SNAPSHOTS_ENABLED=false$", env, re.M)
+    assert re.search(r"^# POSTURE_SNAPSHOTS_ENABLED=true$", env, re.M)
     assert re.search(rf"^# POSTURE_SNAPSHOT_RETENTION_DAYS={default}$", env, re.M)
     values = (REPO_ROOT / "charts" / "trustedoss" / "values.yaml").read_text(encoding="utf-8")
-    assert re.search(r"^  postureSnapshots: false$", values, re.M)
+    assert re.search(r"^  postureSnapshots: true$", values, re.M)
     assert re.search(rf"^  postureSnapshotRetentionDays: {default}$", values, re.M)
     configmap = (
         REPO_ROOT / "charts" / "trustedoss" / "templates" / "configmap-env.yaml"

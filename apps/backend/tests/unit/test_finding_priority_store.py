@@ -9,7 +9,8 @@
 * The migration's frozen vocabularies and CHECKs are the model's.
 * Only :mod:`services.finding_priority_store` writes the ``priority_*``
   columns, and it writes no other column but ``updated_at`` (kept).
-* ``PRIORITY_STORAGE_ENABLED`` is off unless a true token is given.
+* ``PRIORITY_STORAGE_ENABLED`` is on unless a false token or an empty value is
+  given (the default since 0.31.1).
 """
 
 from __future__ import annotations
@@ -276,7 +277,7 @@ def test_the_guard_scan_sees_a_write_in_the_store_shape() -> None:
 @pytest.mark.parametrize(
     ("raw", "on"),
     [
-        (None, False),
+        (None, True),
         ("false", False),
         ("ture", False),
         ("", False),
@@ -286,7 +287,7 @@ def test_the_guard_scan_sees_a_write_in_the_store_shape() -> None:
         (" yes ", True),
     ],
 )
-def test_the_setting_is_off_unless_a_true_token(
+def test_the_setting_is_on_unless_set_to_anything_but_a_true_token(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, on: bool
 ) -> None:
     from core.config import priority_storage_enabled
@@ -327,7 +328,7 @@ def test_compose_passes_it_to_every_backend_service_with_the_default() -> None:
 
     compose = yaml.safe_load((REPO / "docker-compose.yml").read_text(encoding="utf-8"))
     assert (
-        compose["x-backend-env"]["PRIORITY_STORAGE_ENABLED"] == "${PRIORITY_STORAGE_ENABLED:-false}"
+        compose["x-backend-env"]["PRIORITY_STORAGE_ENABLED"] == "${PRIORITY_STORAGE_ENABLED-true}"
     )
 
 
@@ -337,16 +338,19 @@ def test_helm_passes_it_with_the_default() -> None:
     values = yaml.safe_load(
         (REPO / "charts" / "trustedoss" / "values.yaml").read_text(encoding="utf-8")
     )
-    assert values["env"]["priorityStorage"] is False
+    assert values["env"]["priorityStorage"] is True
     configmap = (REPO / "charts" / "trustedoss" / "templates" / "configmap-env.yaml").read_text(
         encoding="utf-8"
     )
     assert "  PRIORITY_STORAGE_ENABLED: {{ .Values.env.priorityStorage | quote }}\n" in configmap
 
 
-def test_env_example_offers_it_off() -> None:
+def test_env_example_offers_it_on() -> None:
     lines = (REPO / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert "# PRIORITY_STORAGE_ENABLED=false" in lines
+    # Commented: an active line is appended to an operator's .env by upgrade.sh
+    # and never touched again, so a later default change would not reach it.
+    assert "# PRIORITY_STORAGE_ENABLED=true" in lines
+    assert "PRIORITY_STORAGE_ENABLED=true" not in lines
 
 
 def test_the_backfill_beat_runs_daily_after_the_feeds() -> None:

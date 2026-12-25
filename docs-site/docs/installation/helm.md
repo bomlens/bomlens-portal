@@ -470,6 +470,13 @@ To go back later, change the engine values first and upgrade again. Do not use
 with no consumer.
 :::
 
+:::note Record and priority switches and `--reuse-values`
+`helm upgrade --reuse-values` keeps the values of the release you upgrade
+from, so `env.findingHistory`, `env.postureSnapshots` and `env.priorityStorage` stay
+off there (the 0.30.1 chart has no such keys, the 0.31.0 chart sets them to `false`). Set them to `true` with `--set`, or upgrade with `--reset-then-reuse-values`
+or your values file, to get the 0.31.1 defaults.
+:::
+
 ## Key values
 
 The full table lives in the [chart README](https://github.com/bomlens/bomlens-portal/blob/main/charts/trustedoss/README.md).
@@ -496,13 +503,13 @@ The values you most often set:
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`, days a stored [gate verdict](../admin-guide/data-retention.md#gate-verdicts) may be reposted and keeps its scan and runs out of retention. |
 | `env.commitStatusPending` | `false` | `COMMIT_STATUS_PENDING_ENABLED`, [pending statuses](../admin-guide/commit-status-guard.md) on pipeline start. Needs `env.gateVerdicts`. While `false` the pipeline and app webhook routes answer 404. |
 | `env.commitStatusForgeryCheck` | `false` | `COMMIT_STATUS_FORGERY_CHECK_ENABLED`, the [forgery check](../admin-guide/commit-status-guard.md#forgery) on the gate's commit statuses. Needs `env.gateVerdicts`. |
-| `env.postureSnapshots` | `false` | `POSTURE_SNAPSHOTS_ENABLED`, the [daily posture snapshots](../admin-guide/posture-snapshots.md). While `false` nothing is written. |
+| `env.postureSnapshots` | `true` | `POSTURE_SNAPSHOTS_ENABLED`, the [daily posture snapshots](../admin-guide/posture-snapshots.md). On by default since 0.31.1; while `false` nothing is written. |
 | `env.postureSnapshotRetentionDays` | `1095` | `POSTURE_SNAPSHOT_RETENTION_DAYS`, days a [posture snapshot](../admin-guide/posture-snapshots.md#retention) is kept, at least 400. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`, the findings workflow of the security checks. `false` keeps uploads and coverage only. See [Turning on the findings workflow](../admin-guide/security-check-uploads.md#findings-workflow-first-boot) before you change it on a running install. |
-| `env.findingHistory` | `false` | `FINDING_HISTORY_ENABLED`, the finding episode record. While `false` no finding change is recorded (a group delete and the retention still act on rows already written). See [Finding history](../admin-guide/finding-history.md) before you turn it on. |
+| `env.findingHistory` | `true` | `FINDING_HISTORY_ENABLED`, the finding episode record. On by default since 0.31.1; while `false` no finding change is recorded (a group delete and the retention still act on rows already written). See [Finding history](../admin-guide/finding-history.md). |
 | `env.findingHistoryRetentionDays` | `1095` | `FINDING_HISTORY_RETENTION_DAYS`, how long a closed episode is kept, in days. At least 400; a lower value uses the default. |
 | `env.services` | `false` | `SERVICES_ENABLED`, the [services API](../reference/services-api.md). Off means every `/v1/services` route answers 404. Not supported before 0.31.0. |
-| `env.priorityStorage` | `false` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). Off means nothing writes them. Not supported before 0.31.0. |
+| `env.priorityStorage` | `true` | `PRIORITY_STORAGE_ENABLED`, stored [finding priorities](../user-guide/devsecops-findings.md#priority-storage). On by default since 0.31.1; `false` means nothing writes them. Not supported before 0.31.0. |
 | `env.riskV2` | `false` | `RISK_V2_ENABLED`, the per-axis [risk model v2](../user-guide/projects.md#risk-model-v2) on the overview and governance responses. Not supported before 0.32.0. |
 | `env.reportedService` | `false` | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`, the optional [`service` and `environment` upload fields](../reference/sarif-upload-api.md#reported-service). Off means the upload ignores them. Not supported before 0.31.0. |
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (≥32 chars). Required unless `existingSecret`. |

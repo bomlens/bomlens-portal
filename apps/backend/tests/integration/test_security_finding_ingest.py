@@ -164,8 +164,13 @@ def units_of(project_id: uuid.UUID) -> list[SecurityCheckUnit]:
 
 
 def judgment_state(project_id: uuid.UUID, gate: str) -> SecurityCheckJudgmentState | None:
+    """The state the stage 2a calculation wrote: a row that has no
+    ``initial_calc_completed_at`` yet is one the priority store made (it keeps
+    its revision there), and is not that calculation's."""
     with sync_session_scope() as session:
         row = session.get(SecurityCheckJudgmentState, (project_id, gate))
+        if row is not None and row.initial_calc_completed_at is None:
+            return None
         if row is not None:
             session.expunge(row)
         return row

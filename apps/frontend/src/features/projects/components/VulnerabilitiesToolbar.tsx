@@ -229,6 +229,8 @@ export interface VulnerabilitiesToolbarProps {
    * localStorage round-trip via `storageKey`.
    */
   columnsCatalog: ColumnsPickerColumn[];
+  /** The column list waits on the priority switch; the menu entries are off until it is settled. */
+  columnsDisabled?: boolean;
   visibleColumns: Set<string>;
   onVisibleColumnsChange: (next: Set<string>) => void;
   /** The segment strip's choice; `null` is "All". */
@@ -309,6 +311,7 @@ export function VulnerabilitiesToolbar({
   onMountExtraFilter,
   onUnmountExtraFilter,
   columnsCatalog,
+  columnsDisabled = false,
   visibleColumns,
   onVisibleColumnsChange,
   segment,
@@ -808,6 +811,7 @@ export function VulnerabilitiesToolbar({
             columns: columnsCatalog,
             visibleColumns,
             onColumnsChange: onVisibleColumnsChange,
+            columnsDisabled,
           }}
           exportAction={
             <>

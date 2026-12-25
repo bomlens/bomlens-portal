@@ -222,11 +222,23 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## 0.31.1로 올릴 때: 기록 스위치 기본 켬 {#record-switches}
+
+`FINDING_HISTORY_ENABLED`와 `POSTURE_SNAPSHOTS_ENABLED`는 0.31.1부터 기본으로
+켜집니다. 처음 도는 매시 작업이 그때 열려 있는 결과마다 회차를 열고, 첫 스냅샷은 올린
+날 기록합니다. 아직 이 기록을 읽는 곳은 없습니다. 계속 꺼 두려면 `.env`에서 변수를
+`false`(또는 빈 값)로 정하십시오. Helm에서 `helm upgrade --reuse-values`는
+이전 릴리스의 values를 그대로 쓰므로 `env.findingHistory`, `env.postureSnapshots`,
+`env.priorityStorage`는 꺼진 채 남습니다. `true`로 정하거나 `--reset-then-reuse-values` 또는 values 파일로
+업그레이드하십시오. `PRIORITY_STORAGE_ENABLED`([저장된 우선순위](#priority-columns))도
+0.31.1부터 기본으로 켜집니다.
+
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
 마이그레이션 `0123`은 `security_findings`에 우선순위 열 다섯 개, 검사 제약 네 개, 인덱스
-하나를 더합니다. 데이터는 바꾸지 않으며, `PRIORITY_STORAGE_ENABLED`를 켜기 전에는 이 열에
-아무것도 쓰지 않습니다([우선순위를 계산하는 때](../user-guide/devsecops-findings.md#priority-storage)).
+하나를 더합니다. 데이터는 바꾸지 않으며, `PRIORITY_STORAGE_ENABLED`가 꺼져 있으면 이 열에
+아무것도 쓰지 않습니다(0.31.1부터 기본값은 켜짐이며, `.env`에 `false`로 적어 둔 곳은 꺼진 채로 남습니다)([우선순위를 계산하는 때](../user-guide/devsecops-findings.md#priority-storage)).
+켜면 프로젝트의 취약점 탭에서 열을 고른 적 없는 사용자에게 우선순위 열이 생기고, CVSS, EPSS, 도달성 열은 처음에 숨겨집니다. 열 메뉴에서 다시 켤 수 있습니다.
 
 이 마이그레이션은 첫 문장부터 커밋할 때까지 `security_findings`의 읽기와 쓰기를 모두
 막습니다. 인덱스를 만들면서 그 잠금 아래에서 표 전체를 읽기 때문입니다. 결과 1,000,000건

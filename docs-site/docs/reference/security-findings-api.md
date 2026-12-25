@@ -125,8 +125,8 @@ secondary source, or the first state calculation of its check has not run yet.
 ### Ordering by priority {#priority}
 
 `sort=priority`, `priority_tier`, `priority_reason` and the priority fields
-of a finding exist only while `PRIORITY_STORAGE_ENABLED` is on (off by
-default; see [Environment variables](./env-variables.md)). While it is off,
+of a finding exist only while `PRIORITY_STORAGE_ENABLED` is on (on by
+default since 0.31.1; see [Environment variables](./env-variables.md)). While it is off,
 `sort=priority` gets the same 422 as any value outside the list, the two
 filters are ignored as any unknown parameter is, and no finding carries the
 fields below, in the list, the detail or the answer of a change.

@@ -228,12 +228,28 @@ A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
+## Upgrading to 0.31.1: record switches on by default {#record-switches}
+
+`FINDING_HISTORY_ENABLED` and `POSTURE_SNAPSHOTS_ENABLED` are on by default
+from 0.31.1. The first hourly pass opens an episode for each finding that is
+open then, and the first snapshot is written the day you upgrade; nothing
+reads either yet. To keep them off, set the variable to `false` (or an empty
+value) in `.env`. With Helm, `helm upgrade --reuse-values` keeps
+the previous release's values, so `env.findingHistory`, `env.postureSnapshots`
+and `env.priorityStorage` stay off; set them to `true` or upgrade with
+`--reset-then-reuse-values` or your values file. `PRIORITY_STORAGE_ENABLED`
+([stored priorities](#priority-columns)) is on by default from 0.31.1 as well.
+
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
 Migration `0123` adds five priority columns, four checks and one index to
 `security_findings`. It changes no data, and nothing writes the columns
-until `PRIORITY_STORAGE_ENABLED` is turned on
+until `PRIORITY_STORAGE_ENABLED` is on (the default since 0.31.1; a `.env` that sets it
+to `false` stays off)
 ([When the priority is computed](../user-guide/devsecops-findings.md#priority-storage)).
+With it on, the Vulnerabilities tab of a project shows a Priority column to a
+user who has never chosen columns, and the CVSS, EPSS and Reachable columns
+start hidden for that user; the column menu shows them again.
 
 The migration locks `security_findings` against reads and writes from its
 first statement until it commits, because building the index scans the

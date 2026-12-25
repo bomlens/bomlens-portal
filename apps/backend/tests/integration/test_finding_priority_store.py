@@ -700,6 +700,7 @@ async def test_a_baseline_source_switch_stores_the_rederived_rows(
         assert project is not None
         await make_scan(session, project=project, kind="source", status="succeeded")
     # Uploaded with the setting off: nothing stored yet.
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     run_id = seed_upload(project_id, (fx.FIXTURES / fx.GRYPE_CVE).read_bytes(), check_type="sca")
     assert ingest_run(run_id)["status"] == "completed"
     assert _all_stored(project_id, "sca")[1] == 0
@@ -1303,6 +1304,7 @@ async def test_a_baseline_source_switch_on_a_stored_pair_recomputes_its_moved_ro
         project = await session.get(Project, project_id)
         assert project is not None
         await make_scan(session, project=project, kind="source", status="succeeded")
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     run_id = seed_upload(project_id, (fx.FIXTURES / fx.GRYPE_CVE).read_bytes(), check_type="sca")
     assert ingest_run(run_id)["status"] == "completed"
     monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "true")

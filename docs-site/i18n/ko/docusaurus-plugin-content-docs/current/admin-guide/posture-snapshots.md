@@ -13,23 +13,24 @@ DevSecOps 대시보드는 프로젝트의 지금 상태를 보여 줍니다. 그
 자료가 지워지는 만큼 값이 달라집니다.
 
 `POSTURE_SNAPSHOTS_ENABLED`를 켜면 보관되지 않은 모든 프로젝트의 상태를 UTC 날짜마다
-한 번 `posture_daily_snapshots` 테이블에 기록합니다. 이력은 켠 날부터 쌓이며, 그 전
-날짜는 채울 수 없습니다. 아직 이 기록을 읽는 화면은 없고, 5단계 지표가 읽을
+한 번 `posture_daily_snapshots` 테이블에 기록합니다. 이력은 처음 켜진 날(0.31.1로 올린 날, 또는 다시 켠 날)부터 쌓이며,
+그 전 날짜는 채울 수 없습니다. 아직 이 기록을 읽는 화면은 없고, 5단계 지표가 읽을
 예정입니다.
 
 :::note 대상 독자
 `.env`(또는 Helm 값)와 데이터베이스에 접근할 수 있는, 포털을 운영하는 `super_admin`.
 :::
 
-## 켜는 방법 {#enable}
+## 설정 {#enable}
 
-0.31.1 전까지 기본값은 꺼짐입니다. 값을 정하고 백엔드, 작업자, beat를 다시 시작합니다.
+0.31.1부터 기본값은 켜짐입니다. 끄려면 값을 정하고 백엔드, 작업자, beat를 다시 시작합니다.
 
 ```bash
-POSTURE_SNAPSHOTS_ENABLED=true
+POSTURE_SNAPSHOTS_ENABLED=false
 ```
 
-Helm에서는 `env.postureSnapshots: true`로 정합니다. `true`, `1`, `yes`, `on`만 켭니다.
+Helm에서는 `env.postureSnapshots: false`로 정합니다. `true`, `1`, `yes`, `on`만 켜진 값으로
+보며, 그 밖의 값은 끕니다.
 
 beat 작업 `trustedoss.posture_snapshot`은 매시 :48(UTC)에 돌며 기본 일정에 들어
 있습니다. 설정이 꺼져 있으면 이 작업은 아무것도 읽지 않고 끝나며 행을 쓰지 않습니다.

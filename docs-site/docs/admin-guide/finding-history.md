@@ -20,8 +20,9 @@ and recreating the backend services.
 
 ## The switch {#switch}
 
-`FINDING_HISTORY_ENABLED` turns the record on. It is off by default, and only
-`true`, `1`, `yes` or `on` turn it on. The 0.31.1 release turns it on.
+`FINDING_HISTORY_ENABLED` turns the record on. It is on by default since
+0.31.1, and only `true`, `1`, `yes` or `on` count as on. Set it to `false` to
+switch it off.
 
 - While it is off, no scan, person or task adds a row or records a change of
   a finding. Two tasks keep running on rows already written: a group delete
@@ -33,7 +34,7 @@ and recreating the backend services.
 
 <!-- docs-uat: id=finding-history-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
-# In the portal's .env
+# In the portal's .env (this is the default; set false to switch it off)
 FINDING_HISTORY_ENABLED=true
 FINDING_HISTORY_RETENTION_DAYS=1095
 ```

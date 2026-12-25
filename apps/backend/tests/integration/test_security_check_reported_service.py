@@ -345,7 +345,7 @@ def priority_world(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     monkeypatch.setenv("SERVICES_ENABLED", "true")
     monkeypatch.setenv(SWITCH, "true")
-    monkeypatch.delenv("PRIORITY_STORAGE_ENABLED", raising=False)
+    monkeypatch.setenv("PRIORITY_STORAGE_ENABLED", "false")
     world = _priority_world()
     pid = world["project"]
     for gate, name, hours in (
