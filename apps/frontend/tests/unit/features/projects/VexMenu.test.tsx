@@ -76,7 +76,12 @@ describe("VexMenu", () => {
 
     await user.click(screen.getByTestId("vex-export-openvex"));
     await waitFor(() =>
-      expect(mockedDownload).toHaveBeenCalledWith(PROJECT_ID, "openvex", "demo"),
+      expect(mockedDownload).toHaveBeenCalledWith(
+        PROJECT_ID,
+        "openvex",
+        "demo",
+        undefined,
+      ),
     );
     expect(mockedTrigger).toHaveBeenCalledTimes(1);
   });
@@ -96,6 +101,29 @@ describe("VexMenu", () => {
         PROJECT_ID,
         "cyclonedx",
         "demo",
+        undefined,
+      ),
+    );
+  });
+
+  it("exports the snapshot it is pinned to", async () => {
+    const user = userEvent.setup();
+    mockedDownload.mockResolvedValueOnce({
+      blob: new Blob(["{}"], { type: "application/json" }),
+      filename: "demo-vex-openvex.json",
+    });
+    render(
+      <VexMenu projectId={PROJECT_ID} projectName="demo" scanId="scan-1" />,
+    );
+    await openMenu(user);
+
+    await user.click(screen.getByTestId("vex-export-openvex"));
+    await waitFor(() =>
+      expect(mockedDownload).toHaveBeenCalledWith(
+        PROJECT_ID,
+        "openvex",
+        "demo",
+        "scan-1",
       ),
     );
   });

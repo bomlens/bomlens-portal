@@ -21,9 +21,17 @@ from datetime import UTC, datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from core.security import create_access_token
-from models import User
+from models import (
+    Component,
+    ComponentVersion,
+    ReportDownload,
+    User,
+    Vulnerability,
+    VulnerabilityFinding,
+)
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -32,7 +40,9 @@ from tests._helpers import (
     make_scan,
     make_team,
     make_user,
+    unique_suffix,
 )
+from tests._verdicts import give_verdict
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -203,3 +213,133 @@ async def test_vex_unknown_format_returns_422(client: AsyncClient) -> None:
     )
     assert response.status_code == 422
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
+
+
+# ---------------------------------------------------------------------------
+# Release / scan anchor
+# ---------------------------------------------------------------------------
+
+
+async def _seed_two_releases(client: AsyncClient):
+    """A project with releases 1.0 and 1.1, each with its own finding."""
+    _, user, project = await _seed(client)
+    suffix = unique_suffix()
+    factory = await _factory(client)
+    scans: dict[str, uuid.UUID] = {}
+    cves = {"1.0": f"CVE-2025-{suffix}", "1.1": f"CVE-2026-{suffix}"}
+    async with factory() as session:
+        component = Component(
+            purl=f"pkg:npm/vexlib-{suffix}", package_type="npm", name=f"vexlib-{suffix}"
+        )
+        session.add(component)
+        await session.flush()
+        for index, label in enumerate(("1.0", "1.1")):
+            scan = await make_scan(
+                session,
+                project=project,
+                status="succeeded",
+                scan_metadata={"release": label},
+                created_at=datetime(2030, 1, 1 + index, tzinfo=UTC),
+            )
+            version = ComponentVersion(
+                component_id=component.id,
+                version=label,
+                purl_with_version=f"{component.purl}@{label}",
+            )
+            vulnerability = Vulnerability(
+                external_id=cves[label], source="NVD", severity="high"
+            )
+            session.add_all([version, vulnerability])
+            await session.flush()
+            finding = VulnerabilityFinding(
+                scan_id=scan.id,
+                component_version_id=version.id,
+                vulnerability_id=vulnerability.id,
+            )
+            session.add(finding)
+            await session.commit()
+            await give_verdict(session, finding, status="not_affected")
+            scans[label] = scan.id
+    return user, project, scans, cves
+
+
+@pytest.mark.parametrize("fmt", ["openvex", "cyclonedx"])
+async def test_vex_release_exports_that_snapshot(client: AsyncClient, fmt: str) -> None:
+    user, project, scans, cves = await _seed_two_releases(client)
+    headers = _bearer_for(user)
+    url = f"/v1/projects/{project.id}/vex"
+    ext = "openvex.json" if fmt == "openvex" else "vex.cdx.json"
+
+    async def export(**params: str):
+        response = await client.get(url, headers=headers, params={"format": fmt, **params})
+        assert response.status_code == 200, response.text
+        return response
+
+    latest = await export()
+    old = await export(release="1.0")
+    new = await export(release="1.1")
+
+    assert cves["1.0"] in old.text and cves["1.1"] not in old.text
+    assert cves["1.1"] in latest.text and cves["1.0"] not in latest.text
+    assert (await export(scan_id=str(scans["1.0"]))).content == old.content
+    # scan_id wins over release, as on the other exports.
+    both = await export(scan_id=str(scans["1.0"]), release="1.1")
+    assert both.content == old.content
+    # Pinning the latest scan changes the file name only.
+    assert new.content == latest.content
+    assert latest.headers["content-disposition"] == (
+        f'attachment; filename="vex-{project.slug}.{ext}"'
+    )
+    for response, label in ((old, "1.0"), (new, "1.1")):
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="vex-{project.slug}-{scans[label].hex[:8]}.{ext}"'
+        )
+    document_key = "@id" if fmt == "openvex" else "serialNumber"
+    assert old.json()[document_key] != new.json()[document_key]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"release": "9.9"}, {"scan_id": str(uuid.uuid4())}],
+    ids=["unknown-release", "unknown-scan"],
+)
+async def test_vex_unusable_anchor_is_404(
+    client: AsyncClient, params: dict[str, str]
+) -> None:
+    user, project, _, _ = await _seed_two_releases(client)
+
+    response = await client.get(
+        f"/v1/projects/{project.id}/vex", headers=_bearer_for(user), params=params
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["title"] == "Scan Snapshot Not Found"
+
+
+async def test_vex_scan_id_of_another_project_is_404(client: AsyncClient) -> None:
+    user, project, _, _ = await _seed_two_releases(client)
+    _, _, other_scans, _ = await _seed_two_releases(client)
+
+    response = await client.get(
+        f"/v1/projects/{project.id}/vex",
+        headers=_bearer_for(user),
+        params={"scan_id": str(other_scans["1.0"])},
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_vex_download_history_names_the_pinned_snapshot(client: AsyncClient) -> None:
+    user, project, scans, _ = await _seed_two_releases(client)
+    headers = _bearer_for(user)
+    url = f"/v1/projects/{project.id}/vex"
+
+    for params in ({}, {"release": "1.0"}):
+        assert (await client.get(url, headers=headers, params=params)).status_code == 200
+
+    factory = await _factory(client)
+    async with factory() as session:
+        recorded = await session.scalars(
+            select(ReportDownload.scan_id).where(ReportDownload.project_id == project.id)
+        )
+    assert sorted(recorded, key=str) == sorted([None, scans["1.0"]], key=str)

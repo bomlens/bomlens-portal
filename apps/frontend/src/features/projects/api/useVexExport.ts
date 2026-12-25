@@ -30,6 +30,7 @@ export interface UseVexExportReturn {
 export function useVexExport(
   projectId: string | undefined,
   projectName?: string | null,
+  scanId?: string,
 ): UseVexExportReturn {
   const [busyFormat, setBusyFormat] = useState<VexFormat | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -42,7 +43,12 @@ export function useVexExport(
       setBusyFormat(format);
       setError(null);
       try {
-        const result = await downloadVex(projectId, format, projectName);
+        const result = await downloadVex(
+          projectId,
+          format,
+          projectName,
+          scanId,
+        );
         triggerBlobDownload(result.blob, result.filename);
         return result;
       } catch (e) {
@@ -53,7 +59,7 @@ export function useVexExport(
         setBusyFormat(null);
       }
     },
-    [projectId, projectName],
+    [projectId, projectName, scanId],
   );
 
   return { download, busyFormat, error };

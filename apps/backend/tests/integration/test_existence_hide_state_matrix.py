@@ -1505,6 +1505,61 @@ async def test_gate_checks_hide_the_project_before_any_state(
 
 
 # ---------------------------------------------------------------------------
+# VEX export × release anchor: an outsider gets one 404 whether or not the
+# label or scan exists.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("anchor", ["release", "scan_id"])
+async def test_vex_export_hides_which_snapshots_exist(
+    db_session: AsyncSession, anchor: str
+) -> None:
+    from httpx import ASGITransport, AsyncClient
+
+    from api.v1.vex import router
+    from tests._security_check_upload import build_app, jwt_for
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    elsewhere = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    scan = await make_scan(
+        db_session, project=project, status="succeeded", scan_metadata={"release": "1.0"}
+    )
+    member = await make_user(db_session)
+    await make_membership(db_session, user=member, team=team, role="viewer")
+    outsider = await make_user(db_session)
+    await make_membership(db_session, user=outsider, team=elsewhere, role="group_admin")
+    existing, missing = (
+        ("1.0", "9.9") if anchor == "release" else (str(scan.id), str(uuid.uuid4()))
+    )
+
+    app = build_app()
+    app.include_router(router)
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+
+        async def ask(user: object, value: str):
+            return await client.get(
+                f"/v1/projects/{project.id}/vex",
+                params={anchor: value},
+                headers={"authorization": f"Bearer {jwt_for(user)}"},
+            )
+
+        hidden = [await ask(outsider, existing), await ask(outsider, missing)]
+        visible = [await ask(member, existing), await ask(member, missing)]
+    if getattr(app.state, "engine", None) is not None:
+        await app.state.engine.dispose()
+
+    assert [r.status_code for r in hidden] == [404, 404], [r.text for r in hidden]
+    keys = ("title", "detail")
+    assert {k: hidden[0].json()[k] for k in keys} == {k: hidden[1].json()[k] for k in keys}
+    # The anchor really tells the two apart for a caller who may read.
+    assert [r.status_code for r in visible] == [200, 404], [r.text for r in visible]
+
+
+# ---------------------------------------------------------------------------
 # deployment report (3-14): an outsider or another project's key gets the
 # hidden project's 404, a viewer or a read-only key the 403, before the
 # archived or not-linked 409 and the foreign-scan or body 422.

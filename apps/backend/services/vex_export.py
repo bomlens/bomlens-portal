@@ -4,7 +4,8 @@
 VEX (Vulnerability Exploitability eXchange) export service — v2.1 Track A (A1).
 
 Builds a VEX document (OpenVEX or CycloneDX-VEX) from the *current internal
-finding status* of a project's latest scan. The router (``api/v1/vex.py``) is a
+finding status* of a project's latest scan, or of one succeeded snapshot the
+caller names (``?release=`` / ``?scan_id=``). The router (``api/v1/vex.py``) is a
 thin HTTP adapter that wires up auth + IDOR + Content-Disposition; serialization
 decisions live here so the same code can be re-used by background jobs (report
 attachments, scheduled deliveries) and by the upcoming A2 round-trip import test
@@ -110,7 +111,7 @@ from models import (
     VulnerabilityFinding,
 )
 from services.sca_verdict import verdict_view
-from services.scan_resolution import latest_succeeded_scan_id
+from services.scan_resolution import latest_succeeded_scan_id, resolve_snapshot_scan_id
 
 log = structlog.get_logger("vex_export.service")
 
@@ -447,11 +448,16 @@ def _serialize_cyclonedx(doc: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _filename(project: Project, fmt: str) -> str:
-    """Operator-friendly filename: ``vex-<project-slug>.<ext>``."""
+def _filename(project: Project, fmt: str, pinned: Scan | None = None) -> str:
+    """``vex-<project-slug>[-<scan id prefix>].<ext>``.
+
+    A pinned snapshot gets the prefix so that two releases downloaded side by
+    side keep separate names. The release label is not used: it is free text.
+    """
     _, ext = _FORMAT_CATALOG[fmt]
     # Slug is validated [a-z0-9-]+ at create time, so no further escaping.
-    return f"vex-{project.slug}.{ext}"
+    suffix = f"-{pinned.id.hex[:8]}" if pinned is not None else ""
+    return f"vex-{project.slug}{suffix}.{ext}"
 
 
 async def export_vex(
@@ -459,12 +465,17 @@ async def export_vex(
     *,
     project_id: uuid.UUID,
     fmt: str,
+    scan_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> tuple[str, str, str]:
     """
     Build the VEX body for ``project_id`` in the requested format.
 
     Returns ``(content, content_type, filename)``.
+
+    ``scan_id`` pins one succeeded snapshot of this project; an id that is not
+    one raises :class:`~services.scan_resolution.SnapshotScanNotFound` (404).
+    Omitted, the latest succeeded scan is exported.
 
     Raises :class:`VEXUnsupportedFormat` (422) for an unknown format. The
     router is responsible for translating the missing-project / forbidden cases
@@ -493,7 +504,11 @@ async def export_vex(
         # self-consistent.
         raise VEXUnsupportedFormat(f"project {project_id} not found")
 
-    scan = await _load_latest_succeeded_scan(session, project=project)
+    if scan_id is None:
+        scan = await _load_latest_succeeded_scan(session, project=project)
+    else:
+        await resolve_snapshot_scan_id(session, project.id, scan_id)
+        scan = await session.get(Scan, scan_id)
     rows: list[dict[str, Any]] = []
     if scan is not None:
         rows = await _load_findings(session, scan_id=scan.id)
@@ -501,7 +516,7 @@ async def export_vex(
     timestamp = now if now is not None else _deterministic_timestamp(scan)
 
     content_type, _ = _FORMAT_CATALOG[fmt]
-    filename = _filename(project, fmt)
+    filename = _filename(project, fmt, pinned=scan if scan_id is not None else None)
 
     if fmt == "openvex":
         body = _serialize_openvex(

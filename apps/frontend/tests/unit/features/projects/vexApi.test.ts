@@ -101,6 +101,21 @@ describe("vexApi", () => {
       }
     });
 
+    it("sends the pinned snapshot as scan_id", async () => {
+      const { calls, restore } = installAdapter([
+        { status: 200, data: new Blob(["{}"]), headers: {} },
+      ]);
+      try {
+        await downloadVex("proj-1", "openvex", "Acme", "scan-1");
+        expect(calls[0].params).toEqual({
+          format: "openvex",
+          scan_id: "scan-1",
+        });
+      } finally {
+        restore();
+      }
+    });
+
     it("falls back to <name>-vex-<format>.json when no Content-Disposition", async () => {
       const { restore } = installAdapter([
         { status: 200, data: new Blob(["{}"]), headers: {} },
