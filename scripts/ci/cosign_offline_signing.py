@@ -21,6 +21,7 @@ upload on shows that the proxy does see such a request.
 from __future__ import annotations
 
 import os
+import shlex
 import socketserver
 import subprocess
 import sys
@@ -57,6 +58,21 @@ def commands(readme: str) -> list[str]:
     return [line for line in joined.splitlines() if line.startswith("cosign ")]
 
 
+def arguments(command: str, folder: Path) -> list[str]:
+    """What a shell in *folder* would run for *command*, file patterns expanded.
+
+    Only patterns are handled. Anything else a shell would act on is refused, so
+    the check never runs something other than what the reader would.
+    """
+    unhandled = set(command) & set("|&;<>()$`'\"\\~#{}[]?")
+    check(not unhandled, f"VERIFY.md uses only file patterns {sorted(unhandled)}")
+    result = []
+    for word in shlex.split(command):
+        found = sorted(path.name for path in folder.glob(word)) if "*" in word else []
+        result += found or [word]
+    return result
+
+
 def main() -> None:
     interfaces = sorted(os.listdir("/sys/class/net"))
     if interfaces != ["lo"]:
@@ -87,8 +103,8 @@ def main() -> None:
     out = work / "out"
 
     def run(command: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(  # noqa: S602 - the text of VERIFY.md, file patterns included
-            command, shell=True, cwd=work, capture_output=True, text=True
+        return subprocess.run(  # noqa: S603
+            arguments(command, work), cwd=work, capture_output=True, text=True
         )
 
     def sign() -> cosign.SignResult:
