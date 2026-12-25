@@ -1370,18 +1370,7 @@ def run_git_fetch_commands(
     named no ref fails, which is terminal.
     """
     for cmd in commands:
-        completed = subprocess.run(  # noqa: S603
-            # cmd is built from validate_git_url_with_ip output (allowlisted
-            # scheme, screened IP) plus a ref that git_ref_to_fetch has already
-            # constrained — there is no shell execution and no user-controlled
-            # arguments past those. Bandit's "untrusted input" warning is a
-            # false positive for this controlled invocation.
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+        completed = _run_git(cmd, timeout=600)
         if completed.returncode == 0:
             continue
         # git can echo the remote URL (with credential) into stderr on auth
@@ -1410,14 +1399,83 @@ def run_git_fetch_commands(
         )
         _record_ref_fallback(scan_uuid=scan_uuid, ref=ref, reason=safe_stderr)
         shutil.rmtree(target, ignore_errors=True)
-        return _clone_default_branch(
+        _clone_default_branch(
             clone_url=clone_url,
             target=target,
             resolve_option=resolve_option,
             credential=credential,
             source_dir=source_dir,
         )
+        break
+    forget_remote_credential(target, clone_url=clone_url)
     return source_dir
+
+
+def _run_git(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
+    """Run git without a shell; a failure to run names no command line.
+
+    ``subprocess.TimeoutExpired`` keeps the whole argv, and an exception that
+    leaves the fetch reaches the log and ``scan.error_message``. The replacement
+    is raised outside the ``except`` block so it has no context to chain.
+    """
+    try:
+        return subprocess.run(  # noqa: S603
+            # cmd is built from validate_git_url_with_ip output (allowlisted
+            # scheme, screened IP), a ref git_ref_to_fetch constrained and our
+            # own workspace path: no shell and no free-form arguments.
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        failure = f"git timed out after {timeout}s"
+    except (subprocess.SubprocessError, OSError) as exc:
+        failure = f"git could not run ({type(exc).__name__})"
+    raise _FetchAborted(failure)
+
+
+def _without_userinfo(url: str) -> str:
+    """*url* without ``user:password@``. Other schemes (``git@host``) stay as they are."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def forget_remote_credential(target: Path, *, clone_url: str) -> None:
+    """Take the clone URL's credential out of the checkout, before anything reads it.
+
+    git writes the remote's URL to ``.git/config``, and the scan's tools and the
+    project's own build run on this tree. Nothing fetches from it again. A
+    checkout whose credential cannot be removed fails the scan.
+    """
+    clean = _without_userinfo(clone_url)
+    if clean == clone_url:
+        return
+    completed = _run_git(
+        ["git", "-C", str(target), "remote", "set-url", "origin", clean],
+        timeout=60,
+    )
+    urls = _run_git(
+        ["git", "-C", str(target), "config", "--local", "--get-all", "remote.origin.url"],
+        timeout=60,
+    )
+    userinfo = urlsplit(clone_url).netloc.rpartition("@")[0]
+    try:
+        config = (target / ".git" / "config").read_text(errors="replace")
+    except OSError:
+        config = None
+    # The clean URL is taken out first: a user name can also be a word in it.
+    left = (
+        completed.returncode != 0
+        or urls.stdout.splitlines() != [clean]
+        or config is None
+        or f"{userinfo}@" in config.replace(clean, "")
+    )
+    if left:
+        raise _FetchAborted("the checkout could not be prepared: its remote was not reset")
 
 
 def git_ref_to_fetch(scan_metadata: dict[str, Any] | None) -> str | None:
@@ -1536,13 +1594,7 @@ def _clone_default_branch(
     cmd = build_git_fetch_commands(
         clone_url=clone_url, target=target, ref=None, resolve_option=resolve_option
     )[0]
-    completed = subprocess.run(  # noqa: S603
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
+    completed = _run_git(cmd, timeout=600)
     if completed.returncode != 0:
         safe_stderr = _scrub_clone_stderr(completed.stderr.strip(), credential)
         raise _FetchAborted(f"git clone exited {completed.returncode}: {safe_stderr}")
