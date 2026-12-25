@@ -242,7 +242,7 @@ When an uploaded SBOM has distribution packages but no such component, BomLens P
 
 Three things bound this:
 
-- The upload is never modified. The document you sent is what the conformance verdict scores, what the signature bundle serves, and what the SBOM download returns. The enriched copy exists only for the duration of the scan.
+- The upload is never modified. The document you sent is what the conformance verdict scores. The SBOM download is written from the scan's results, and an upload has no signature bundle because it is not signed. The enriched copy exists only for the duration of the scan.
 - A distribution is inferred, never guessed. An rpm states its major release in an `.elN` suffix or a `distro=` qualifier; a deb or apk states it only in `distro=`. Packages that state nothing, or that name a distribution BomLens Portal has no mapping for, contribute nothing and the document is scanned as it arrived. A wrong distribution would produce findings against packages that were never affected, which is worse than producing none.
 - A document that already carries an `operating-system` component is left alone.
 

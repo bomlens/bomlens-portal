@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import {
   archiveProject,
   createProject,
+  downloadSbomSignatureArtifact,
   getProject,
   getScan,
   listProjects,
@@ -33,7 +34,11 @@ interface Recorded {
 }
 
 function installAdapter(
-  responses: Array<{ status: number; data: unknown }>,
+  responses: Array<{
+    status: number;
+    data: unknown;
+    headers?: Record<string, string>;
+  }>,
 ): { calls: Recorded[]; restore: () => void } {
   const calls: Recorded[] = [];
   const original = api.defaults.adapter;
@@ -51,7 +56,7 @@ function installAdapter(
       data: canned.data,
       status: canned.status,
       statusText: "",
-      headers: {},
+      headers: canned.headers ?? {},
       config,
       request: {},
     };
@@ -190,5 +195,30 @@ describe("projectsApi", () => {
     await listScans("p1", { page: 1, size: 10 });
     expect(calls[0].url).toBe("/v1/projects/p1/scans");
     expect(calls[0].params).toMatchObject({ page: 1, size: 10 });
+  });
+
+  it("reads which scan a signature download belongs to", async () => {
+    const { calls, restore: r } = installAdapter([
+      {
+        status: 200,
+        data: new Blob(["sig"]),
+        headers: {
+          "x-signed-scan-id": "s1",
+          "x-signed-scan-at": "2026-12-25T03:04:05+00:00",
+          "x-signed-scan-ref": "pr-7/%EA%B8%B0%EB%8A%A5",
+        },
+      },
+      { status: 200, data: new Blob(["pub"]) },
+    ]);
+    restore = r;
+    const signature = await downloadSbomSignatureArtifact("p1", "signature");
+    expect(calls[0].url).toBe("/v1/projects/p1/sbom/signature");
+    expect(signature.signedScan).toEqual({
+      id: "s1",
+      createdAt: "2026-12-25T03:04:05+00:00",
+      ref: "pr-7/기능",
+    });
+    const key = await downloadSbomSignatureArtifact("p1", "public-key");
+    expect(key.signedScan).toBeNull();
   });
 });

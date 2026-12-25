@@ -126,7 +126,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ### SBOM이 BomLens Portal로 서명되었는지 검증할 수 있나요? {#sbom-verify}
 
-가능합니다. 기본 SBOM 수출은 cosign으로 서명되며 오프라인에서 검증할 수 있습니다. 수출 프로파일은 서명되지 않습니다. [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)을 참고하세요.
+서명 키를 설정한 배포에서 실행한 소스 스캔이면 가능합니다. 서명 번들을 내려받으면 서명된 SBOM과 cosign 검증에 필요한 파일이 들어 있습니다. 내보낸 SBOM은 별도 문서라서 서명이 없습니다. [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)을 참고하세요.
 
 ## 운영·관리 {#admin-ops}
 

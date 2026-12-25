@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from models import Scan
 from services import scan_outcome as so
+from services.signature_preservation_service import signature_dir
 from tests._bomlens_engine import (
     Behaviour,
     FakeBackend,
@@ -188,6 +189,9 @@ def test_the_engine_task_runs_the_engine(
     ]
     # The workspace is gone with the scan.
     assert not (Path(os.environ["WORKSPACE_HOST_PATH"]) / str(scan_id)).exists()
+    # The signed SBOM and its signature are not.
+    kept = signature_dir(scan.project_id, scan_id)
+    assert {"sbom.cdx.json", "sbom.cdx.json.sig"} <= {p.name for p in kept.iterdir()}
 
 
 def test_the_in_process_task_never_touches_docker(

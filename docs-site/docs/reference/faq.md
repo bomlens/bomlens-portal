@@ -126,7 +126,7 @@ CycloneDX (JSON/XML) and SPDX (JSON/Tag-Value), with optional policy-annotated a
 
 ### Can I verify an SBOM was signed by BomLens Portal? {#sbom-verify}
 
-Yes — default SBOM exports are signed with cosign and can be verified offline. Note that export profiles are unsigned. See [SBOM signature verification](../ci-integration/sbom-signature-verification.md).
+Yes, for source scans on a deployment with a signing key. Download the signature bundle: it holds the signed SBOM and the files cosign needs. SBOM exports are separate documents and are not signed. See [SBOM signature verification](../ci-integration/sbom-signature-verification.md).
 
 ## Administration and operations {#admin-ops}
 
