@@ -115,7 +115,7 @@ sidebar_position: 3
 <!-- docs-uat: id=database-diagnostics-api kind=api auth=admin url=/v1/admin/database expect=status:200 tier=nightly -->
 **/admin/health/database**는 데이터베이스가 지금 하고 있는 일을 보여 줍니다. 포털이 느리거나 멈춘 것처럼 보일 때 데이터베이스가 원인인지 가릴 수 있습니다. PostgreSQL 카드의 **데이터베이스 진단** 링크로 엽니다. 읽기만 하며, 이 화면에서는 세션을 끝내거나 데이터를 바꿀 수 없습니다. 범위는 포털이 쓰는 데이터베이스이고, 데모에는 없는 화면입니다.
 
-화면은 열 때 한 번 읽고, **새로 고침**을 누를 때 다시 읽습니다. 표마다 몇 초의 제한 시간을 두고 따로 읽습니다. 시간 안에 읽지 못한 표는 그렇다고 표시하고 나머지는 그대로 보여 줍니다.
+화면은 열 때 한 번 읽고, **새로 고침**을 누를 때 다시 읽습니다. 표마다 몇 초의 제한 시간을 두고 따로 읽으며, 화면 전체에는 약 10초의 제한 시간이 있습니다. 시간 안에 읽지 못한 표는 그렇다고 표시하고 나머지는 그대로 보여 줍니다. 포털에 남은 데이터베이스 연결이 없으면 그 시간까지만 기다린 뒤 모든 표를 읽지 못했다고 표시합니다.
 
 쿼리 본문, 접속 주소, 애플리케이션 이름, 계정 이름, 다른 데이터베이스의 이름은 표시하지 않습니다.
 
@@ -125,30 +125,41 @@ sidebar_position: 3
 |---|---|---|
 | **연결** | 문장을 실행 중인 세션, 대기 중인 세션, 트랜잭션을 연 채 대기하는 세션, 이 데이터베이스와 다른 데이터베이스의 전체 세션, 서버의 `max_connections`, 권한 있는 계정용 예약 수 | 해당 없음 |
 | **오래 열린 트랜잭션** | 30초 넘게 열려 있는 트랜잭션을 오래된 순으로 보여 줍니다. 프로세스 ID, 상태, 트랜잭션과 현재 문장의 경과 시간, 대기 종류, 포털 계정인지 여부 | 그만큼 오래 열린 것이 없습니다. |
-| **잠금 대기** | 기다리는 프로세스, 막고 있는 프로세스, 테이블, 잠금 종류, 기다린 시간. 행을 기다리는 경우는 `transactionid` 잠금으로 나옵니다. | 기다리는 세션이 없습니다. |
+| **잠금 대기** | 기다리는 프로세스, 막고 있는 프로세스, 테이블, 잠금 종류, 기다린 시간. 행을 기다리는 경우는 `transactionid` 잠금으로 나옵니다. 막고 있는 쪽이 **준비된 트랜잭션**(프로세스 0)이면 프로세스가 없으므로 `COMMIT PREPARED`나 `ROLLBACK PREPARED`로 끝냅니다. | 기다리는 세션이 없습니다. |
 | **큰 테이블** | 전체 크기가 큰 20개의 색인 크기, 추정 행 수, 죽은 행 수, 마지막 자동 정리와 통계 갱신 시각. 마이그레이션처럼 배타 잠금이 걸린 테이블이 있으면 잠금이 풀릴 때까지 이 목록을 읽지 못합니다. | 새 데이터베이스입니다. |
 
 ### 오래 열려 있는 트랜잭션 {#database-long-transaction}
 
-트랜잭션이 열려 있는 동안에는 잠금이 유지되고 자동 정리가 죽은 행을 지우지 못합니다. **잠금 대기** 표에서 막히는 세션이 있는지 확인합니다. 무슨 세션인지는 데이터베이스 서버에서 프로세스 ID로 조회합니다.
+:::warning 백업, 복원, 마이그레이션은 오래 열려 있는 것이 정상입니다
+백업(`pg_dump`), 복원(`psql`), 업그레이드의 마이그레이션은 실행되는 동안 트랜잭션 하나를 계속 열어 둡니다. 데이터베이스가 크면 수십 분이 걸리기도 합니다. 끊지 마세요. 백업을 끊으면 그 백업이 남지 않고, 복원이나 마이그레이션을 끊으면 작업이 끝나지 않은 채 남습니다.
+:::
+
+트랜잭션이 열려 있는 동안에는 잠금이 유지되고 자동 정리가 죽은 행을 지우지 못합니다. 끊기 전에 다음 순서로 확인합니다.
+
+1. 백업, 복원, 업그레이드가 실행 중인지 확인합니다. **/admin/backup**을 보고, 업그레이드를 맡은 사람에게 묻습니다. 자동 백업은 밤에 시작합니다.
+2. **잠금 대기** 표에서 막히는 세션이 있는지 확인합니다. 기다리는 세션이 없으면 대개 그대로 두고 나중에 다시 보면 됩니다.
+3. 무슨 세션인지 확인합니다. 데이터베이스 서버에서 프로세스 ID로 조회합니다. `application_name`이 백업이면 `pg_dump`, 복원이나 사람이 직접 연 세션이면 `psql`입니다.
 
 <!-- docs-uat: id=database-find-session kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
 SELECT pid, usename, application_name, state, query FROM pg_stat_activity WHERE pid = 12345;
 ```
 
-결과에는 쿼리 본문이 들어 있으므로 주의해서 다룹니다. 끝내도 되는 세션이면 다음 명령으로 끝냅니다. 열려 있던 트랜잭션은 취소됩니다.
+결과에는 쿼리 본문이 들어 있으므로 주의해서 다룹니다.
+
+4. 위의 어느 것도 아니고 작업이 취소되어도 괜찮을 때에만 끊습니다. `pg_cancel_backend`는 실행 중인 문장만 멈추므로 먼저 씁니다. 트랜잭션을 연 채 대기하는 세션은 멈출 문장이 없어 `pg_terminate_backend`가 필요합니다. 이 함수는 세션을 닫고 트랜잭션을 취소합니다.
 
 <!-- docs-uat: id=database-end-session kind=sql ctx=postgres tier=nightly waiver=ends-a-live-session -->
 ```sql
+SELECT pg_cancel_backend(12345);
 SELECT pg_terminate_backend(12345);
 ```
 
-포털의 트랜잭션이 오래 열려 있으면 대개 요청이나 작업이 멈춘 것입니다. 같은 시간대의 백엔드와 작업자 로그를 확인합니다.
+위의 어느 것도 아닌데 포털의 트랜잭션이 오래 열려 있으면 대개 요청이나 작업이 멈춘 것입니다. 같은 시간대의 백엔드와 작업자 로그를 확인합니다.
 
 ### 연결이 모자랄 때
 
-**이 데이터베이스의 전체 세션**과 **다른 데이터베이스의 전체 세션**의 합을 서버 한도에서 예약 수를 뺀 값과 비교합니다. 가까우면 새 요청이 실패하거나 기다리게 됩니다. 연결 풀 크기(`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_SYNC_POOL_SIZE`, `DB_SYNC_MAX_OVERFLOW`)를 줄이거나 `max_connections`를 늘립니다. 계산식은 [PostgreSQL 튜닝](./postgres-tuning.md)에 있습니다. 트랜잭션을 연 채 대기하는 세션이 많은 것은 다른 문제이므로 위 절을 참고합니다.
+**이 데이터베이스의 전체 세션**과 **다른 데이터베이스의 전체 세션**의 합을 서버 한도에서 예약 수를 뺀 값과 비교합니다. 가까우면 새 요청이 실패하거나 기다리게 됩니다. 연결 풀 크기(`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_SYNC_POOL_SIZE`, `DB_SYNC_MAX_OVERFLOW`)를 줄이거나 `max_connections`를 늘립니다. 계산식은 [PostgreSQL 튜닝](./postgres-tuning.md)에 있습니다. 포털이 다른 계정의 세션을 볼 수 없는 설치에서는 이 두 수에 그 계정의 병렬 질의 작업자가 포함될 수 있습니다. 병렬 작업자는 연결 한도를 차지하지 않으므로 실제 사용량은 더 적을 수 있습니다. 트랜잭션을 연 채 대기하는 세션이 많은 것은 다른 문제이므로 위 절을 참고합니다.
 
 ### 죽은 행이 많은 테이블
 
@@ -161,14 +172,18 @@ VACUUM (ANALYZE) scan_components;
 
 ### 포털이 볼 수 없는 것 {#database-visibility}
 
-포털을 권한이 좁은 별도 계정(`DATABASE_URL_APP`, 보통 `trustedoss_app`)으로 실행하는 설치에서는 다른 계정 세션의 상태와 시간을 볼 수 없습니다. 이때 화면은 0 대신 **볼 수 없음**이나 **이상**으로 표시합니다. 잠금 대기와 테이블 크기는 어느 계정에서나 모두 보입니다. 계정마다 무엇을 읽을 수 있는지는 다음 쿼리로 확인합니다.
+포털을 권한이 좁은 별도 계정(`DATABASE_URL_APP`)으로 실행하는 설치에서는 다른 계정 세션의 상태와 시간을 볼 수 없습니다. 이때 화면은 0 대신 **볼 수 없음**이나 **이상**으로 표시합니다. 다른 계정의 병렬 질의 작업자와 세션을 구분할 수도 없으므로, 세션 수와 시간을 볼 수 없는 트랜잭션 수에 병렬 작업자가 포함될 수 있습니다. 잠금 대기와 테이블 크기는 어느 계정에서나 모두 보입니다.
+
+계정 이름은 따로 정하지 않았다면 `trustedoss_app`입니다(compose는 `POSTGRES_APP_USER`, Helm은 `postgres.auth.appUsername`, 외부 데이터베이스는 `DATABASE_URL_APP`의 사용자). 로그인할 수 있는 계정마다 무엇을 읽을 수 있는지는 다음 쿼리로 확인합니다.
 
 <!-- docs-uat: id=database-visibility-check kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
-SELECT rolname, pg_has_role(rolname, 'pg_read_all_stats', 'USAGE') AS reads_all_stats FROM pg_roles WHERE rolname LIKE 'trustedoss%';
+SELECT rolname, pg_has_role(rolname, 'pg_read_all_stats', 'USAGE') AS reads_all_stats FROM pg_roles WHERE rolcanlogin ORDER BY rolname;
 ```
 
-포털 계정이 볼 수 있게 하려면 PostgreSQL 기본 역할인 `pg_read_all_stats`를 부여합니다.
+포털 계정이 볼 수 있게 하려면 PostgreSQL 기본 역할인 `pg_read_all_stats`를 부여합니다. 아래 명령의 `trustedoss_app`은 실제 계정 이름으로, `trustedoss` 사용자와 데이터베이스는 바꿨다면 바꾼 이름으로 넣습니다.
+
+compose 설치에서는 다음과 같이 합니다.
 
 <!-- docs-uat: id=database-grant-stats kind=shell ctx=host tier=nightly waiver=needs-a-role-separated-install -->
 ```bash
@@ -176,11 +191,28 @@ docker-compose -f docker-compose.yml exec postgres psql -U trustedoss -d trusted
   -c "GRANT pg_read_all_stats TO trustedoss_app;"
 ```
 
+Helm으로 설치하고 함께 배포되는 PostgreSQL을 쓰는 경우입니다(이름은 `kubectl get statefulset`으로 확인합니다).
+
+<!-- docs-uat: id=database-grant-stats-helm kind=shell ctx=host tier=nightly waiver=needs-a-kubernetes-cluster -->
+```bash
+kubectl exec -n <namespace> statefulset/<postgres-statefulset> -- \
+  psql -U trustedoss -d trustedoss -c "GRANT pg_read_all_stats TO trustedoss_app;"
+```
+
+외부 데이터베이스라면 슈퍼유저나 `pg_read_all_stats`를 관리 옵션(admin option)과 함께 가진 계정(관리형 서비스의 관리자 계정은 대개 가지고 있습니다)으로 접속해 실행합니다.
+
+<!-- docs-uat: id=database-grant-stats-external kind=sql ctx=postgres tier=nightly waiver=needs-an-external-database -->
+```sql
+GRANT pg_read_all_stats TO trustedoss_app;
+```
+
 :::caution 부여하면 허용되는 것
 이 계정은 통계 뷰를 모두 읽을 수 있게 되며, 같은 PostgreSQL 서버의 모든 세션(다른 데이터베이스 포함)의 쿼리 본문도 읽을 수 있습니다. 이 화면은 쿼리 본문을 표시하지 않지만, 계정 비밀번호를 얻은 사람은 읽을 수 있습니다. 서버를 다른 서비스와 함께 쓰고 있어 이를 허용할 수 없다면 부여하지 않습니다.
 :::
 
 되돌리려면 같은 명령에 `REVOKE pg_read_all_stats FROM trustedoss_app;`를 넣어 실행합니다.
+
+`track_activities`가 꺼진 서버는 어느 계정에서도 세션 상태와 트랜잭션이 열린 시간을 기록하지 않습니다. 화면이 그렇다고 알려 주며, 권한을 부여해도 달라지지 않습니다.
 
 ## 디스크 대시보드 {#disk}
 

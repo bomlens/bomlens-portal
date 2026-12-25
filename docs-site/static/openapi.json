@@ -3977,7 +3977,7 @@
             "type": "boolean"
           },
           "hidden": {
-            "description": "Sessions whose state this account cannot see.",
+            "description": "Sessions whose state is not known.",
             "title": "Hidden",
             "type": "integer"
           },
@@ -4010,7 +4010,7 @@
             "type": "integer"
           },
           "other_databases": {
-            "description": "All sessions on other databases.",
+            "description": "All sessions on other databases, counted the same way.",
             "title": "Other Databases",
             "type": "integer"
           },
@@ -4032,7 +4032,7 @@
             "title": "Running"
           },
           "this_database": {
-            "description": "All sessions on this database.",
+            "description": "All sessions on this database. Includes another account's parallel workers when this account cannot tell them apart.",
             "title": "This Database",
             "type": "integer"
           }
@@ -4234,7 +4234,13 @@
       },
       "DatabaseLongTransactions": {
         "properties": {
+          "activity_tracking": {
+            "description": "False when track_activities is off.",
+            "title": "Activity Tracking",
+            "type": "boolean"
+          },
           "hidden_open_transactions": {
+            "description": "Open transactions whose start time is not known.",
             "title": "Hidden Open Transactions",
             "type": "integer"
           },
@@ -4250,7 +4256,7 @@
                 "type": "null"
               }
             ],
-            "description": "Null when nothing long is visible but some open transactions are hidden from this account.",
+            "description": "Null when nothing long is visible but some open transactions are hidden from this account, or when track_activities is off.",
             "title": "Items"
           },
           "threshold_seconds": {
@@ -4261,7 +4267,8 @@
         "required": [
           "threshold_seconds",
           "items",
-          "hidden_open_transactions"
+          "hidden_open_transactions",
+          "activity_tracking"
         ],
         "title": "DatabaseLongTransactions",
         "type": "object"

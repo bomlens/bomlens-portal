@@ -50,12 +50,4 @@ export class AdminDatabaseHarness {
     await this.page.getByTestId("admin-database-refresh").click();
     await response;
   }
-
-  async expectAccessDenied(): Promise<void> {
-    await this.page.goto(`${this.baseUrl}/admin/health/database`);
-    await expect(this.page.getByTestId("admin-not-found")).toBeVisible({
-      timeout: DEFAULT_TIMEOUT_MS,
-    });
-    await expect(this.page.getByTestId("admin-database-page")).toHaveCount(0);
-  }
 }

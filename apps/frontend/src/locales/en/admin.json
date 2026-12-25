@@ -788,7 +788,7 @@
       "never": "Never",
       "connections": {
         "title": "Connections",
-        "hint": "Sessions on this database, and how close the server is to its limit. The state counts leave out the session reading this page.",
+        "hint": "Sessions on this database and on the others. The state counts leave out the session reading this page.",
         "item": "Item",
         "count": "Count",
         "running": "Running a statement",
@@ -799,14 +799,14 @@
         "other_databases": "All sessions on other databases",
         "max_connections": "Server limit (max_connections)",
         "reserved": "Reserved for privileged accounts",
-        "hidden_note": "Some sessions belong to other accounts, so their state is hidden.",
+        "hidden_note": "Some sessions belong to other accounts, so their state is hidden. The counts can include those accounts' parallel workers, which take no connection slot.",
         "tracking_off": "The server has track_activities turned off, so session states are not recorded."
       },
       "long": {
         "title": "Long transactions",
         "hint": "Open for more than {{seconds}} seconds, oldest first, up to 20.",
         "empty": "No transaction has been open that long. This is normal.",
-        "hidden": "Open transactions of other accounts whose age is hidden: {{value}}.",
+        "hidden": "Open transactions of other accounts whose age is hidden: {{value}}. Their parallel workers can be among them.",
         "portal": "Portal",
         "other": "Another account",
         "column": {
@@ -816,7 +816,9 @@
           "statement": "Statement",
           "wait": "Waiting on",
           "account": "Account"
-        }
+        },
+        "tracking_off": "The server has track_activities turned off, so transaction ages are not recorded. Open transactions: {{value}}.",
+        "keep": "A backup, a restore or a migration keeps a transaction open for as long as it runs. That is normal: do not end it."
       },
       "waits": {
         "title": "Lock waits",
@@ -828,7 +830,9 @@
           "table": "Table",
           "lock": "Lock",
           "waited": "Waited"
-        }
+        },
+        "prepared": "Prepared transaction",
+        "prepared_note": "A prepared transaction has no process. It holds its locks until it is committed or rolled back with COMMIT PREPARED or ROLLBACK PREPARED."
       },
       "tables": {
         "title": "Largest tables",
@@ -843,7 +847,8 @@
           "autovacuum": "Last autovacuum",
           "analyze": "Statistics updated"
         }
-      }
+      },
+      "not_recorded": "Not recorded"
     }
   }
 }

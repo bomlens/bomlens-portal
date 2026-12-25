@@ -20,6 +20,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -527,6 +528,12 @@ async def test_query_text_addresses_and_names_never_leave(
         async with _ensure_state(app)() as session:
             admin_user = await make_user(session, is_superuser=True)
         token = create_access_token(subject=str(admin_user.id), role="super_admin")
+        holder_pid = holder.pid
+        with engine.connect() as conn:
+            client_addr = conn.execute(
+                text("SELECT host(client_addr) FROM pg_stat_activity WHERE pid = :pid"),
+                {"pid": holder_pid},
+            ).scalar_one()
         transport = ASGITransport(app=app, raise_app_exceptions=False)
         with capture_logs() as logs:
             async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
@@ -544,6 +551,7 @@ async def test_query_text_addresses_and_names_never_leave(
     assert body["tables"] is None, "the failing path must run for the log check"
     assert holder.pid in [i["pid"] for i in body["long_transactions"]["items"]]
     url = _url()
+    assert client_addr, "a TCP connection has an address to leak"
     everything = json.dumps(body) + repr(logs) + caplog.text
     for secret in (
         marker,
@@ -552,7 +560,7 @@ async def test_query_text_addresses_and_names_never_leave(
         stranger_role.name,
         str(url.password) + "@",
         f"{url.host}:{url.port}",
-        "127.0.0.1",
+        client_addr,
         "client_addr",
     ):
         assert secret not in everything, secret
@@ -565,6 +573,272 @@ async def test_query_text_addresses_and_names_never_leave(
         "wait_type",
         "portal_account",
     }
+
+
+# ---------------------------------------------------------------------------
+# One connection and one time limit for the request
+# ---------------------------------------------------------------------------
+
+
+def _single_connection_engine(**kwargs):
+    return create_async_engine(
+        _url().set(drivername="postgresql+asyncpg"),
+        pool_size=1,
+        max_overflow=0,
+        **kwargs,
+    )
+
+
+async def _timed_diagnosis(eng):
+    started = time.monotonic()
+    async with async_sessionmaker(eng, class_=AsyncSession)() as session:
+        out = await service.get_database_diagnostics(session)
+    return out, time.monotonic() - started
+
+
+def _sections(out):
+    return (out.connections, out.long_transactions, out.lock_waits, out.tables)
+
+
+async def test_a_full_pool_is_waited_for_once() -> None:
+    eng = _single_connection_engine(pool_timeout=1)
+    try:
+        async with eng.connect():
+            with capture_logs() as logs:
+                out, elapsed = await _timed_diagnosis(eng)
+    finally:
+        await eng.dispose()
+
+    assert _sections(out) == (None, None, None, None)
+    assert elapsed < 2, "four sections waiting in turn would take four seconds"
+    assert [e["section"] for e in logs] == ["connection"]
+
+
+async def test_the_request_limit_covers_the_wait_for_a_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service, "REQUEST_LIMIT_SECONDS", 1.0)
+    eng = _single_connection_engine(pool_timeout=30)
+    try:
+        async with eng.connect():
+            out, elapsed = await _timed_diagnosis(eng)
+        assert _sections(out) == (None, None, None, None)
+        assert elapsed < 3
+        # The abandoned wait did not cost the pool its connection.
+        monkeypatch.setattr(service, "REQUEST_LIMIT_SECONDS", 10.0)
+        out, _ = await _timed_diagnosis(eng)
+        assert out.connections is not None
+    finally:
+        await eng.dispose()
+
+
+async def test_slow_sections_share_one_time_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service, "REQUEST_LIMIT_SECONDS", 1.0)
+    monkeypatch.setattr(service, "_CONNECTIONS_SQL", text("SELECT pg_sleep(5)"))
+    eng = _single_connection_engine()
+    try:
+        out, elapsed = await _timed_diagnosis(eng)
+    finally:
+        await eng.dispose()
+
+    assert _sections(out) == (None, None, None, None)
+    assert elapsed < 2, "the statement limit alone would allow 2.5 seconds"
+
+
+async def test_a_lost_connection_fails_the_rest_without_another_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called: list[str] = []
+
+    async def _cut(reader):
+        await reader.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
+
+    async def _later(reader):
+        called.append("later")
+
+    monkeypatch.setattr(service, "_long_transactions", _cut)
+    monkeypatch.setattr(service, "_lock_waits", _later)
+    monkeypatch.setattr(service, "_tables", _later)
+    eng = _single_connection_engine()
+    try:
+        out, _ = await _timed_diagnosis(eng)
+    finally:
+        await eng.dispose()
+
+    assert out.connections is not None
+    assert (out.long_transactions, out.lock_waits, out.tables) == (None, None, None)
+    assert called == []
+
+
+# ---------------------------------------------------------------------------
+# What is counted, and what cannot be known
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("narrow", [False, True], ids=["owner", "narrow"])
+async def test_parallel_workers_are_left_out_only_when_they_can_be_told_apart(
+    table: str, open_session, narrow_role: Role, narrow: bool
+) -> None:
+    observer = open_session()
+    leader = open_session()
+    for setting in (
+        "max_parallel_workers_per_gather = 2",
+        "parallel_setup_cost = 0",
+        "parallel_tuple_cost = 0",
+        "min_parallel_table_scan_size = 0",
+        "parallel_leader_participation = off",
+    ):
+        leader.conn.execute(text(f"SET {setting}"))
+    leader.conn.commit()
+    thread = threading.Thread(
+        target=lambda: leader.conn.execute(
+            text(f"SELECT count(pg_sleep(0.0004)) FROM {table}")
+        ),
+        daemon=True,
+    )
+    thread.start()
+    try:
+        await asyncio.sleep(1.5)
+        row = observer.conn.execute(
+            text(
+                "SELECT count(*) FILTER (WHERE backend_type = 'client backend'), "
+                "count(*) FILTER (WHERE leader_pid = :leader "
+                "                 AND backend_type = 'parallel worker') "
+                "FROM pg_stat_activity WHERE datname = current_database()"
+            ),
+            {"leader": leader.pid},
+        ).one()
+        observer.conn.rollback()
+        clients, workers = row
+        out = await _diagnose(narrow_role if narrow else None)
+    finally:
+        thread.join(timeout=30)
+
+    assert workers >= 1, "no parallel worker was running, so nothing was tested"
+    assert out.connections is not None
+    # The request's own connection is the one client the observer did not see.
+    expected = clients + 1 + (workers if narrow else 0)
+    assert out.connections.this_database == expected
+
+
+async def test_reserved_slots_add_the_two_settings() -> None:
+    row = SimpleNamespace(
+        running=0, idle=0, idle_tx=0, hidden=0, this_database=1, other_databases=0,
+        max_connections=100, superuser_reserved=3, role_reserved=5, tracking=True,
+    )
+
+    class _Reader:
+        async def execute(self, statement):
+            return SimpleNamespace(one=lambda: row)
+
+    assert (await service._connections(_Reader())).reserved == 8
+    row.role_reserved = None
+    assert (await service._connections(_Reader())).reserved == 3
+
+
+async def test_tracking_off_with_nothing_open_is_still_not_an_empty_list() -> None:
+    class _Reader:
+        async def execute(self, statement, params=None):
+            return SimpleNamespace(
+                all=list, one=lambda: SimpleNamespace(hidden=0, tracking=False)
+            )
+
+    out = await service._long_transactions(_Reader())
+
+    assert out.items is None
+
+
+def test_the_three_session_statements_count_the_same_sessions() -> None:
+    predicate = (
+        "a.usesysid IS NOT NULL AND a.datname IS NOT NULL AND a.leader_pid IS NULL "
+        "AND coalesce(a.backend_type, 'client backend') = 'client backend'"
+    )
+    for statement in (service._CONNECTIONS_SQL, service._LONG_SQL, service._HIDDEN_OPEN_SQL):
+        assert predicate in " ".join(statement.text.split()), statement.text
+
+
+async def test_a_lock_without_a_transaction_is_not_a_hidden_transaction(
+    open_session, narrow_role: Role
+) -> None:
+    before = await _diagnose(narrow_role)
+    holder = open_session()
+    holder.conn.execute(text("SELECT pg_advisory_lock(7310, 1)"))
+    holder.conn.commit()
+
+    out = await _diagnose(narrow_role)
+
+    assert before.long_transactions is not None and out.long_transactions is not None
+    assert (
+        out.long_transactions.hidden_open_transactions
+        == before.long_transactions.hidden_open_transactions
+    )
+
+
+async def test_tracking_off_is_told_apart_from_another_account(
+    open_session, short_threshold: int
+) -> None:
+    holder = open_session()
+    holder.conn.execute(text("SET track_activities = off"))
+    holder.conn.commit()
+    _hold_transaction(holder)
+    time.sleep(1.2)
+    eng = create_async_engine(
+        _url().set(drivername="postgresql+asyncpg"),
+        connect_args={"server_settings": {"track_activities": "off"}},
+    )
+    try:
+        out, _ = await _timed_diagnosis(eng)
+    finally:
+        await eng.dispose()
+
+    assert out.connections is not None and out.long_transactions is not None
+    assert out.connections.activity_tracking is False
+    assert out.connections.hidden >= 1
+    assert out.long_transactions.activity_tracking is False
+    assert out.long_transactions.items is None, "an empty list would read as healthy"
+    assert out.long_transactions.hidden_open_transactions >= 1
+
+
+async def test_a_table_never_analyzed_has_no_row_estimate(engine: Engine) -> None:
+    name = f"am10_table_{secrets.token_hex(4)}"
+    _admin(
+        engine,
+        f"CREATE TABLE {name} (id int, filler text) WITH (autovacuum_enabled = false)",
+    )
+    try:
+        _admin(
+            engine,
+            f"INSERT INTO {name} SELECT g, repeat('x', 500) FROM generate_series(1, 30000) g",
+        )
+        with engine.connect() as conn:
+            estimate = conn.execute(
+                text("SELECT reltuples FROM pg_class WHERE relname = :name"), {"name": name}
+            ).scalar_one()
+        assert estimate == -1
+        out = await _diagnose()
+    finally:
+        _admin(engine, f"DROP TABLE {name}")
+
+    assert out.tables is not None
+    row = next(t for t in out.tables.items if t.name == name)
+    assert row.estimated_rows is None
+
+
+async def test_temporary_tables_are_not_listed(open_session) -> None:
+    owner = open_session()
+    name = f"am10_temp_{secrets.token_hex(4)}"
+    owner.conn.execute(text(f"CREATE TEMP TABLE {name} (filler text)"))
+    owner.conn.execute(
+        text(f"INSERT INTO {name} SELECT repeat('x', 500) FROM generate_series(1, 30000)")
+    )
+    owner.conn.commit()
+
+    out = await _diagnose()
+
+    assert out.tables is not None and out.tables.items
+    assert not [t.name for t in out.tables.items if name in t.name]
 
 
 @pytest.fixture

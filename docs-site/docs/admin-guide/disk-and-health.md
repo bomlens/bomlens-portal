@@ -120,7 +120,7 @@ The panel is not part of the static demo.
 <!-- docs-uat: id=database-diagnostics-api kind=api auth=admin url=/v1/admin/database expect=status:200 tier=nightly -->
 **/admin/health/database** shows what the database is doing, so you can tell whether it is why the portal is slow or looks stuck. Open it from the **Database diagnostics** link on the PostgreSQL card. It only reads: nothing on the page ends a session or changes data. It covers the portal's own database, and it is not part of the demo.
 
-The page reads once when you open it and again when you press **Refresh**. Each table is read on its own with a time limit of a few seconds. A table that cannot be read in time says so and the others still show.
+The page reads once when you open it and again when you press **Refresh**. Each table is read on its own with a time limit of a few seconds, and the whole page with a limit of about 10 seconds. A table that cannot be read in time says so and the others still show. When the portal has no free database connection, the page waits for one at most that long and then reports every table as unread.
 
 The page never shows query text, client addresses, application names, account names or the names of other databases.
 
@@ -130,30 +130,41 @@ The page never shows query text, client addresses, application names, account na
 |---|---|---|
 | **Connections** | Sessions running a statement, idle, and idle inside a transaction, then all sessions on this database and on others, the server's `max_connections` and the slots reserved for privileged accounts. | Not applicable. |
 | **Long transactions** | Transactions open for more than 30 seconds, oldest first: process ID, state, age of the transaction and of the running statement, what it waits on, and whether it belongs to the portal's account. | Nothing has been open that long. |
-| **Lock waits** | Which process waits, which process blocks it, the table, the lock and how long. A wait for a row is listed as a `transactionid` lock. | Nothing is waiting. |
+| **Lock waits** | Which process waits, which process blocks it, the table, the lock and how long. A wait for a row is listed as a `transactionid` lock. A blocker shown as **Prepared transaction** (process 0) has no process: end it with `COMMIT PREPARED` or `ROLLBACK PREPARED`. | Nothing is waiting. |
 | **Largest tables** | The 20 largest by total size: indexes, estimated rows, dead rows, and when autovacuum and analyze last ran. A table that is locked exclusively, for example during a migration, makes this list unreadable until the lock is released. | A new database. |
 
 ### A transaction that stays open {#database-long-transaction}
 
-A transaction that stays open holds its locks and keeps autovacuum from removing dead rows. Read the **Lock waits** table to see whether it blocks anything. To find out what it is, look up its process ID on the database server:
+:::warning Backups, restores and migrations are supposed to stay open
+A backup (`pg_dump`), a restore (`psql`) and an upgrade's migration each keep one transaction open for as long as they run, which can be many minutes on a large database. Do not end them. Ending a backup leaves you without it, and ending a restore or a migration leaves the work undone.
+:::
+
+A transaction that stays open holds its locks and keeps autovacuum from removing dead rows. Before you end one, check in this order:
+
+1. Whether a backup, a restore or an upgrade is running. Look at **/admin/backup** and ask whoever runs upgrades. Automatic backups start at night.
+2. Whether it blocks anything, in the **Lock waits** table. If nothing waits, you can usually leave it and look again later.
+3. What it is. Look up its process ID on the database server. `application_name` is `pg_dump` for a backup and `psql` for a restore or a session someone opened by hand.
 
 <!-- docs-uat: id=database-find-session kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
 SELECT pid, usename, application_name, state, query FROM pg_stat_activity WHERE pid = 12345;
 ```
 
-The output includes query text, so treat it as sensitive. If the session is safe to end, this ends it and rolls its transaction back:
+The output includes query text, so treat it as sensitive.
+
+4. Only if it is none of the above and safe to lose, end it. `pg_cancel_backend` stops the running statement and is the gentler step. A session that is idle inside a transaction has no statement to stop, so it needs `pg_terminate_backend`, which closes the session and rolls its transaction back.
 
 <!-- docs-uat: id=database-end-session kind=sql ctx=postgres tier=nightly waiver=ends-a-live-session -->
 ```sql
+SELECT pg_cancel_backend(12345);
 SELECT pg_terminate_backend(12345);
 ```
 
-A portal transaction that stays open usually points to a stuck request or task. Check the backend and worker logs for the same period.
+A portal transaction that stays open and is none of the above usually points to a stuck request or task. Check the backend and worker logs for the same period.
 
 ### Running out of connections
 
-Compare **All sessions on this database** plus **All sessions on other databases** with the server limit minus the reserved slots. If they are close, new requests fail or wait. Either lower the pool sizes (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_SYNC_POOL_SIZE`, `DB_SYNC_MAX_OVERFLOW`) or raise `max_connections`; [PostgreSQL tuning](./postgres-tuning.md) has the formula. Many sessions idle inside a transaction are a different problem: see the section above.
+Compare **All sessions on this database** plus **All sessions on other databases** with the server limit minus the reserved slots. If they are close, new requests fail or wait. Either lower the pool sizes (`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_SYNC_POOL_SIZE`, `DB_SYNC_MAX_OVERFLOW`) or raise `max_connections`; [PostgreSQL tuning](./postgres-tuning.md) has the formula. When the portal cannot see other accounts' sessions, these two counts can include their parallel query workers, which take no connection slot, so the real use can be lower. Many sessions idle inside a transaction are a different problem: see the section above.
 
 ### A table with many dead rows
 
@@ -166,14 +177,18 @@ VACUUM (ANALYZE) scan_components;
 
 ### What the portal cannot see {#database-visibility}
 
-An installation that runs the portal as a separate, limited account (`DATABASE_URL_APP`, usually `trustedoss_app`) cannot see the state or timing of other accounts' sessions. The page then says **Cannot see**, or **At least** next to a count, instead of showing zero. Lock waits and table sizes are complete for every account. To check what each account may read:
+An installation that runs the portal as a separate, limited account (`DATABASE_URL_APP`) cannot see the state or timing of other accounts' sessions. The page then says **Cannot see**, or **At least** next to a count, instead of showing zero. It also cannot tell another account's parallel query workers from its sessions, so the session counts and the number of hidden open transactions can include them. Lock waits and table sizes are complete for every account.
+
+The account is `trustedoss_app` unless you chose another name (`POSTGRES_APP_USER` with compose, `postgres.auth.appUsername` with Helm, the user in `DATABASE_URL_APP` with an external database). To check what each account that can sign in may read:
 
 <!-- docs-uat: id=database-visibility-check kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
-SELECT rolname, pg_has_role(rolname, 'pg_read_all_stats', 'USAGE') AS reads_all_stats FROM pg_roles WHERE rolname LIKE 'trustedoss%';
+SELECT rolname, pg_has_role(rolname, 'pg_read_all_stats', 'USAGE') AS reads_all_stats FROM pg_roles WHERE rolcanlogin ORDER BY rolname;
 ```
 
-To let the portal's account see them, grant it the built-in `pg_read_all_stats` role:
+To let the portal's account see them, grant it the built-in `pg_read_all_stats` role. In the commands below, replace `trustedoss_app` with your account, and the `trustedoss` user and database with yours if you changed them.
+
+With compose:
 
 <!-- docs-uat: id=database-grant-stats kind=shell ctx=host tier=nightly waiver=needs-a-role-separated-install -->
 ```bash
@@ -181,11 +196,28 @@ docker-compose -f docker-compose.yml exec postgres psql -U trustedoss -d trusted
   -c "GRANT pg_read_all_stats TO trustedoss_app;"
 ```
 
+With Helm and the bundled PostgreSQL (`kubectl get statefulset` shows its name):
+
+<!-- docs-uat: id=database-grant-stats-helm kind=shell ctx=host tier=nightly waiver=needs-a-kubernetes-cluster -->
+```bash
+kubectl exec -n <namespace> statefulset/<postgres-statefulset> -- \
+  psql -U trustedoss -d trustedoss -c "GRANT pg_read_all_stats TO trustedoss_app;"
+```
+
+With an external database, connect as a superuser, or as an account that holds `pg_read_all_stats` with the admin option (a managed service's administrator account usually does), and run:
+
+<!-- docs-uat: id=database-grant-stats-external kind=sql ctx=postgres tier=nightly waiver=needs-an-external-database -->
+```sql
+GRANT pg_read_all_stats TO trustedoss_app;
+```
+
 :::caution What the grant allows
 The account can then read the statistics views in full, including the query text of every session on that PostgreSQL server, other databases included. This page does not show query text, but anyone who gets the account's password could read it. Leave the grant out if the server is shared and that is not acceptable.
 :::
 
 To undo it, run the same command with `REVOKE pg_read_all_stats FROM trustedoss_app;`.
+
+A server with `track_activities` turned off records no session states or transaction ages for any account. The page says so, and the grant does not change it.
 
 ## Disk dashboard {#disk}
 

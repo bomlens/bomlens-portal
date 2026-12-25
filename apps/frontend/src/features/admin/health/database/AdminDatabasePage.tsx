@@ -26,22 +26,13 @@ import {
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
 import { docsPageUrl } from "@/lib/docsUrl";
 import { formatNumber, resolveLocale } from "@/lib/format";
+import { formatElapsed } from "@/lib/format-duration";
 import { isStaticDemo } from "@/lib/staticDemo";
 import { cn } from "@/lib/utils";
 
 const K = "admin.database";
 
-/** `1h 02m`, `3m 05s` or `42s`. Unit letters are the same in both locales. */
-export function formatDuration(seconds: number | null): string {
-  if (seconds == null) return "-";
-  const s = Math.max(0, Math.floor(seconds));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  if (s >= 3600) return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
-  if (s >= 60) return `${Math.floor(s / 60)}m ${pad(s % 60)}s`;
-  return `${s}s`;
-}
-
-function VisibilityLink() {
+function VisibilityLink({ testId }: { testId: string }) {
   const { t, i18n } = useTranslation("admin");
   const prefix = i18n.resolvedLanguage?.startsWith("ko") ? "ko/" : "";
   return (
@@ -50,7 +41,7 @@ function VisibilityLink() {
       href={docsPageUrl(`${prefix}docs/admin-guide/disk-and-health#database-visibility`)}
       target="_blank"
       rel="noreferrer"
-      data-testid="admin-database-visibility-link"
+      data-testid={testId}
     >
       {t(`${K}.visibility_link`)}
     </a>
@@ -100,9 +91,17 @@ function Note({ testId, children }: { testId: string; children: ReactNode }) {
   );
 }
 
-function Table({ head, children }: { head: string[]; children: ReactNode }) {
+function Table({
+  label,
+  head,
+  children,
+}: {
+  label: string;
+  head: string[];
+  children: ReactNode;
+}) {
   return (
-    <TableFrame>
+    <TableFrame scrollLabel={label}>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-xs font-semibold text-muted-foreground">
@@ -128,9 +127,13 @@ function ConnectionsTable({ data }: { data: DatabaseConnections }) {
   const n = (value: number) => formatNumber(value, locale);
   // With hidden sessions a positive count is only a lower bound.
   const state = (value: number | null) => {
-    if (value == null) return t(`${K}.cannot_see`);
+    if (value == null) {
+      return t(`${K}.${data.activity_tracking ? "cannot_see" : "not_recorded"}`);
+    }
     return data.hidden > 0 ? t(`${K}.at_least`, { value: n(value) }) : n(value);
   };
+  // With tracking off nothing is hidden by another account: nothing is recorded.
+  const hiddenByAccount = data.activity_tracking && data.hidden > 0;
   const rows: Array<[string, string]> = [
     ["running", state(data.running)],
     ["idle", state(data.idle)],
@@ -143,7 +146,10 @@ function ConnectionsTable({ data }: { data: DatabaseConnections }) {
   ];
   return (
     <>
-      <Table head={[t(`${K}.connections.item`), t(`${K}.connections.count`)]}>
+      <Table
+        label={t(`${K}.connections.title`)}
+        head={[t(`${K}.connections.item`), t(`${K}.connections.count`)]}
+      >
         {rows.map(([name, value]) => (
           <tr key={name} data-testid={`admin-database-connection-${name}`}>
             <td className={CELL}>{t(`${K}.connections.${name}`)}</td>
@@ -151,9 +157,10 @@ function ConnectionsTable({ data }: { data: DatabaseConnections }) {
           </tr>
         ))}
       </Table>
-      {data.hidden > 0 ? (
+      {hiddenByAccount ? (
         <Note testId="admin-database-connections-hidden">
-          {t(`${K}.connections.hidden_note`)} <VisibilityLink />
+          {t(`${K}.connections.hidden_note`)}{" "}
+          <VisibilityLink testId="admin-database-connections-visibility-link" />
         </Note>
       ) : null}
       {data.activity_tracking ? null : (
@@ -168,6 +175,8 @@ function ConnectionsTable({ data }: { data: DatabaseConnections }) {
 function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
   const { t, i18n } = useTranslation("admin");
   const locale = resolveLocale(i18n);
+  const elapsed = (seconds: number | null) =>
+    seconds == null ? "-" : formatElapsed(Math.max(0, seconds), locale);
   const long = data.long_transactions;
   const waits = data.lock_waits;
   const tables = data.tables;
@@ -193,8 +202,10 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
         hint={t(`${K}.long.hint`, { seconds: long?.threshold_seconds ?? 30 })}
         failed={long == null}
       >
+        <Note testId="admin-database-long-keep">{t(`${K}.long.keep`)}</Note>
         {long?.items?.length ? (
           <Table
+            label={t(`${K}.long.title`)}
             head={["pid", "state", "transaction", "statement", "wait", "account"].map((c) =>
               t(`${K}.long.column.${c}`),
             )}
@@ -203,8 +214,8 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
               <tr key={row.pid} data-testid="admin-database-long-row">
                 <td className={NUM}>{row.pid}</td>
                 <td className={CELL}>{row.state}</td>
-                <td className={NUM}>{formatDuration(row.transaction_seconds)}</td>
-                <td className={NUM}>{formatDuration(row.statement_seconds)}</td>
+                <td className={NUM}>{elapsed(row.transaction_seconds)}</td>
+                <td className={NUM}>{elapsed(row.statement_seconds)}</td>
                 <td className={CELL}>{row.wait_type ?? "-"}</td>
                 <td className={CELL}>
                   {t(`${K}.long.${row.portal_account ? "portal" : "other"}`)}
@@ -216,11 +227,16 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
         {long && long.items?.length === 0 ? (
           <Note testId="admin-database-long-empty">{t(`${K}.long.empty`)}</Note>
         ) : null}
-        {long && long.hidden_open_transactions > 0 ? (
+        {long && !long.activity_tracking ? (
+          <Note testId="admin-database-long-tracking-off">
+            {t(`${K}.long.tracking_off`, { value: long.hidden_open_transactions })}
+          </Note>
+        ) : null}
+        {long && long.activity_tracking && long.hidden_open_transactions > 0 ? (
           <Note testId="admin-database-long-hidden">
             {long.items == null ? `${t(`${K}.cannot_see`)}. ` : ""}
             {t(`${K}.long.hidden`, { value: long.hidden_open_transactions })}{" "}
-            <VisibilityLink />
+            <VisibilityLink testId="admin-database-long-visibility-link" />
           </Note>
         ) : null}
       </Section>
@@ -233,6 +249,7 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
       >
         {waits?.items.length ? (
           <Table
+            label={t(`${K}.waits.title`)}
             head={["waiting", "blocking", "table", "lock", "waited"].map((c) =>
               t(`${K}.waits.column.${c}`),
             )}
@@ -243,16 +260,25 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
                 data-testid="admin-database-wait-row"
               >
                 <td className={NUM}>{row.waiting_pid}</td>
-                <td className={NUM}>{row.blocking_pid}</td>
+                <td className={NUM}>
+                  {row.blocking_pid === 0
+                    ? t(`${K}.waits.prepared`)
+                    : row.blocking_pid}
+                </td>
                 <td className={CELL}>{row.table ?? "-"}</td>
                 <td className={CELL}>{`${row.lock_type} / ${row.lock_mode}`}</td>
-                <td className={NUM}>{formatDuration(row.waited_seconds)}</td>
+                <td className={NUM}>{elapsed(row.waited_seconds)}</td>
               </tr>
             ))}
           </Table>
         ) : (
           <Note testId="admin-database-waits-empty">{t(`${K}.waits.empty`)}</Note>
         )}
+        {waits?.items.some((row) => row.blocking_pid === 0) ? (
+          <Note testId="admin-database-waits-prepared">
+            {t(`${K}.waits.prepared_note`)}
+          </Note>
+        ) : null}
       </Section>
 
       <Section
@@ -263,6 +289,7 @@ function Diagnostics({ data }: { data: DatabaseDiagnostics }) {
       >
         {tables?.items.length ? (
           <Table
+            label={t(`${K}.tables.title`)}
             head={[
               "name",
               "total",

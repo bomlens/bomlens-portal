@@ -17,6 +17,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminHealthPage } from "@/features/admin/health/AdminHealthPage";
 
+const demoMode = vi.hoisted(() => ({ demoReadOnly: false }));
+
+vi.mock("@/hooks/useDemoMode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useDemoMode")>()),
+  useDemoMode: () => ({
+    demoReadOnly: demoMode.demoReadOnly,
+    demoSandboxScans: false,
+    isResolving: false,
+  }),
+}));
+
 vi.mock("@/features/admin/health/api/adminHealthApi", async () => {
   return {
     getAdminHealth: vi.fn(),
@@ -115,6 +126,15 @@ describe("AdminHealthPage", () => {
     await screen.findByTestId("admin-health-card");
     expect(screen.queryByTestId("admin-health-database-link")).toBeNull();
     vi.unstubAllEnvs();
+  });
+
+  it("drops the diagnostics link in the read-only public demo", async () => {
+    demoMode.demoReadOnly = true;
+    mockedGet.mockResolvedValue(fixture([component("postgres")]));
+    renderPage();
+    await screen.findByTestId("admin-health-card");
+    expect(screen.queryByTestId("admin-health-database-link")).toBeNull();
+    demoMode.demoReadOnly = false;
   });
 
   it("renders one card per backend component", async () => {
