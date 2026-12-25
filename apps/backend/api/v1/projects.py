@@ -583,6 +583,15 @@ async def get_project_endpoint(
     "/{project_id}",
     response_model=ProjectPublic,
     summary="Update mutable project fields, or restore an archived project (role >= team_admin)",
+    responses={
+        503: {
+            "description": (
+                "A restore could not get its locks in time: an upload is being "
+                "judged or the group is being changed. Nothing was changed; "
+                "retry after ``Retry-After``."
+            )
+        }
+    },
 )
 async def update_project_endpoint(
     request: Request,

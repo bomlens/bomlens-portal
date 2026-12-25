@@ -450,8 +450,7 @@ class ProjectUpdate(BaseModel):
 
     `archived` restores only: archiving is `DELETE /v1/projects/{id}`, which a
     developer may call, while this route needs the group admin role. Accepting
-    `true` here would give one action two roles. The service refuses it, because
-    the reason in a schema error is redacted from the answer.
+    `true` here would give one action two roles, so it is refused with 422.
 
     `team_id` and `slug` are intentionally NOT updatable: changing the team
     would require re-scoping every audit log, scan, and finding; changing the
