@@ -232,12 +232,15 @@ def _pair_changes(
     that are both bumped read as two changes. Whatever is left pairs only if it
     is one row on each side.
     """
-    changed: list[tuple[_ComponentRow, _ComponentRow]] = []
-    for qualifiers in {_qualifiers(r) for r in gone}:
-        old = [r for r in gone if _qualifiers(r) == qualifiers]
-        replacement = [r for r in new if _qualifiers(r) == qualifiers]
-        if len(old) == 1 and len(replacement) == 1:
-            changed.append((old[0], replacement[0]))
+    by_qualifiers: dict[str, tuple[list[_ComponentRow], list[_ComponentRow]]] = {}
+    for side, rows in enumerate((gone, new)):
+        for row in rows:
+            by_qualifiers.setdefault(_qualifiers(row), ([], []))[side].append(row)
+    changed = [
+        (old[0], replacement[0])
+        for old, replacement in by_qualifiers.values()
+        if len(old) == 1 and len(replacement) == 1
+    ]
     paired_old = {pair[0].cv_id for pair in changed}
     paired_new = {pair[1].cv_id for pair in changed}
     removed = [r for r in gone if r.cv_id not in paired_old]
