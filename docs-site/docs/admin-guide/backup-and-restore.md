@@ -399,7 +399,7 @@ After running a restore:
 :::info Logs to check first
 - `docker-compose logs --tail=500 beat | grep daily-auto-backup` — beat scheduler fired the task on schedule?
 - `docker-compose logs --tail=2000 worker-security-check | grep "backup\."`: task outcome (completed / failed / pruned / restored).
-- `/admin/backup/list` API — most recent attempt + status.
+- `GET /v1/admin/backup` API: most recent attempt + status.
 :::
 
 ### `pg_dump` errors with permission denied
