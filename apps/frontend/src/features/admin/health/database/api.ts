@@ -39,6 +39,7 @@ export interface DatabaseLongTransactions {
   threshold_seconds: number;
   items: DatabaseLongTransaction[] | null;
   hidden_open_transactions: number;
+  activity_tracking: boolean;
 }
 
 export interface DatabaseLockWait {

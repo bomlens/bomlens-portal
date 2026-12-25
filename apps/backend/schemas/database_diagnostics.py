@@ -25,9 +25,16 @@ class DatabaseConnections(BaseModel):
     idle_in_transaction: int | None = Field(
         description="Sessions that opened a transaction and are not running anything."
     )
-    hidden: int = Field(description="Sessions whose state this account cannot see.")
-    this_database: int = Field(description="All sessions on this database.")
-    other_databases: int = Field(description="All sessions on other databases.")
+    hidden: int = Field(description="Sessions whose state is not known.")
+    this_database: int = Field(
+        description=(
+            "All sessions on this database. Includes another account's parallel "
+            "workers when this account cannot tell them apart."
+        )
+    )
+    other_databases: int = Field(
+        description="All sessions on other databases, counted the same way."
+    )
     max_connections: int
     reserved: int = Field(description="Slots kept for privileged accounts.")
     activity_tracking: bool = Field(description="False when track_activities is off.")
@@ -49,10 +56,13 @@ class DatabaseLongTransactions(BaseModel):
     items: list[DatabaseLongTransaction] | None = Field(
         description=(
             "Null when nothing long is visible but some open transactions "
-            "are hidden from this account."
+            "are hidden from this account, or when track_activities is off."
         )
     )
-    hidden_open_transactions: int
+    hidden_open_transactions: int = Field(
+        description="Open transactions whose start time is not known."
+    )
+    activity_tracking: bool = Field(description="False when track_activities is off.")
 
 
 class DatabaseLockWait(BaseModel):

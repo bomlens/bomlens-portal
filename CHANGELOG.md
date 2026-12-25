@@ -284,7 +284,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   the PostgreSQL card: connections, transactions open for more than 30 seconds,
   lock waits and the 20 largest tables, read-only. No query text, addresses,
   account names or other database names are returned. Accounts without
-  `pg_read_all_stats` are told what they cannot see.
+  `pg_read_all_stats` are told what they cannot see. A backup, a restore or a
+  migration shows up here while it runs; the page says not to end it.
 
 ### Fixed
 
