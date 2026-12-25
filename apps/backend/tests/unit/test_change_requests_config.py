@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""``CHANGE_REQUESTS_ENABLED``: off by default everywhere it is set (unit 4-03).
+"""``CHANGE_REQUESTS_ENABLED``: on by default everywhere it is set (unit 4-03).
 
-Before 0.31.0 only behaviour-neutral code may merge, so the switch must be off
-by default in the code, in compose, in the Helm chart and in the template, and
-read on every call (rule #11) so the routes, the queue and the sweep follow it
-without a restart of the module.
+An organization created on 0.32.0 or later holds a loosening for approval, which
+needs this switch, so it must be on by default in the code, in both compose
+files, in the Helm chart and in the template, and read on every call (rule #11)
+so the routes, the queue and the sweep follow it without a restart of the
+module.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ REPO = Path(__file__).resolve().parents[4]
 @pytest.mark.parametrize(
     ("raw", "on"),
     [
-        (None, False),
+        (None, True),
         ("", False),
         ("false", False),
         ("ture", False),
@@ -34,7 +35,7 @@ REPO = Path(__file__).resolve().parents[4]
         (" on ", True),
     ],
 )
-def test_only_an_explicit_yes_turns_it_on(
+def test_unset_is_on_and_anything_but_a_yes_is_off(
     monkeypatch: pytest.MonkeyPatch, raw: str | None, on: bool
 ) -> None:
     if raw is None:
@@ -51,24 +52,28 @@ def test_it_is_read_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not change_requests_enabled()
 
 
-def test_compose_passes_it_off_by_default() -> None:
-    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.dev.yml"])
+def test_compose_passes_it_on_and_an_empty_value_through(name: str) -> None:
+    # `-`, not `:-`: an empty value in .env reaches the backend and reads as off.
+    compose = yaml.safe_load((REPO / name).read_text())
     assert compose["x-backend-env"]["CHANGE_REQUESTS_ENABLED"] == (
-        "${CHANGE_REQUESTS_ENABLED:-false}"
+        "${CHANGE_REQUESTS_ENABLED-true}"
     )
 
 
-def test_the_helm_chart_passes_it_off_by_default() -> None:
+def test_the_helm_chart_passes_it_on_by_default() -> None:
     chart = REPO / "charts" / "trustedoss"
     values = yaml.safe_load((chart / "values.yaml").read_text())
-    assert values["env"]["changeRequests"] is False
+    assert values["env"]["changeRequests"] is True
     configmap = (chart / "templates" / "configmap-env.yaml").read_text()
-    assert "CHANGE_REQUESTS_ENABLED: {{ .Values.env.changeRequests | quote }}" in configmap
+    # test_helm_policy_switches.py renders it.
+    line = next(row for row in configmap.splitlines() if "CHANGE_REQUESTS_ENABLED:" in row)
+    assert "trustedoss.onUnlessSet" in line and '"changeRequests"' in line
 
 
-def test_the_template_and_both_references_document_it_off() -> None:
+def test_the_template_and_both_references_document_it_on() -> None:
     template = (REPO / ".env.example").read_text()
-    assert re.search(r"^# CHANGE_REQUESTS_ENABLED=false$", template, re.M)
+    assert re.search(r"^# CHANGE_REQUESTS_ENABLED=true$", template, re.M)
     for reference in (
         REPO / "docs-site" / "docs" / "reference" / "env-variables.md",
         REPO
@@ -81,5 +86,5 @@ def test_the_template_and_both_references_document_it_off() -> None:
         / "env-variables.md",
     ):
         assert re.search(
-            r"^\| `CHANGE_REQUESTS_ENABLED` \| `false` \|", reference.read_text(), re.M
+            r"^\| `CHANGE_REQUESTS_ENABLED` \| `true` \|", reference.read_text(), re.M
         ), reference

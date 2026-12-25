@@ -2838,26 +2838,34 @@ def security_finding_states_enabled() -> bool:
 def change_requests_enabled() -> bool:
     """``CHANGE_REQUESTS_ENABLED``: policy change requests of stage 4 (unit 4-03).
 
-    Off by default until the release that turns them on: while off, the
-    ``/v1/change-requests`` routes answer exactly like a route that does not
-    exist, the approvals queue lists what it listed before, and the expiry
-    sweep does nothing. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it on.
-    Read at call time (rule #11).
+    On by default since 0.32.0. While off, the ``/v1/change-requests`` routes
+    answer exactly like a route that does not exist, the approvals queue lists
+    no change requests, and the expiry sweep does nothing. Off does not lift
+    an approval: an organization whose ``policy_change_approval`` is
+    ``loosening_only`` (the default of a new one) or ``all`` then has the
+    changes that need a second person refused (409
+    ``change_requests_disabled``). Only ``true`` / ``1`` / ``yes`` / ``on``
+    keep it on; any other value, an empty one included, turns it off. Read at
+    call time (rule #11).
     """
-    raw = os.getenv("CHANGE_REQUESTS_ENABLED", "false").strip().lower()
+    raw = os.getenv("CHANGE_REQUESTS_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 
 def check_policies_write_enabled() -> bool:
     """``CHECK_POLICIES_WRITE_ENABLED``: the per-gate policy API (unit 4-05a).
 
-    Off by default: while off, the ``/v1/check-policies`` routes answer
-    exactly like a route that does not exist and leave the OpenAPI document.
-    The rows they write are not read by any gate yet (unit 4-08), so turning
-    it on changes no verdict. Only ``true`` / ``1`` / ``yes`` / ``on`` turn it
-    on. Read at call time (rule #11).
+    On by default since 0.32.0. While off, the ``/v1/check-policies`` routes
+    answer exactly like a route that does not exist and leave the OpenAPI
+    document. The switch covers the API only: the per-gate checks
+    (``services.gate_checks``) and the commit status guard read the stored
+    rows whether it is on or off, so turning it on changes no verdict, while a
+    row written through the API does. The ``gate`` field of ``gate-result``
+    does not read them. Only ``true`` / ``1`` / ``yes`` / ``on`` keep it on;
+    any other value, an empty one included, turns it off. Read at call time
+    (rule #11).
     """
-    raw = os.getenv("CHECK_POLICIES_WRITE_ENABLED", "false").strip().lower()
+    raw = os.getenv("CHECK_POLICIES_WRITE_ENABLED", "true").strip().lower()
     return raw in ("1", "true", "yes", "on")
 
 

@@ -437,7 +437,7 @@ async def test_move_recomputes_effective_gate_policy(db_session: AsyncSession) -
     p sets ``reachable_critical_only``; q has no policy at all. c starts
     under p and resolves the field from p; after moving c under q, the SAME
     resolve call must stop finding it (None, not "stuck at the old value")."""
-    org = await make_organization(db_session)
+    org = await make_organization(db_session, policy_change_approval="off")
     super_actor = await _super_actor(db_session)
     p = await make_team(db_session, organization=org, name="p")
     q = await make_team(db_session, organization=org, name="q")

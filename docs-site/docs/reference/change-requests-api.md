@@ -8,18 +8,18 @@ sidebar_label: Change requests API
 # Change requests API
 
 :::note Switched by a setting
-Change requests are off by default. `CHANGE_REQUESTS_ENABLED=true`
-(`env.changeRequests=true` for Helm) turns them on. While the setting is off,
+Change requests are on by default since 0.32.0. `CHANGE_REQUESTS_ENABLED=false`
+(`env.changeRequests=false` for Helm) turns them off. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
 approvals queue (`GET /v1/transition-approvals`) has no `change_requests`
 field. The OpenAPI document (`/openapi.json`) leaves out both the paths and the
 field too.
 :::
 
-A change request is a policy change that waits for a second person. When a
-change would weaken enforcement, the policy write records a request instead of
-changing the policy, and an administrator other than the requester applies or
-rejects it. The [check policies API](check-policies-api.md) opens requests
+A change request is a policy change that waits for a second person. When one of
+the [changes below](#what-waits) would weaken enforcement, the write records a
+request instead of changing the policy, and an administrator other than the
+requester applies or rejects it. The [check policies API](check-policies-api.md) opens requests
 for per-gate policies and the organization's change settings, and the build
 gate policy, not applicable and baseline key writes open them too
 ([details](check-policies-api.md#other-writes)), and so does lowering a
@@ -36,6 +36,36 @@ POST  /v1/change-requests/{change_request_id}/cancel
 
 Every endpoint needs a signed-in user. Errors are Problem Details
 (`application/problem+json`) with a `reason` token.
+
+## What waits for approval, and what does not {#what-waits}
+
+While the organization asks for approval
+([`policy_change_approval`](check-policies-api.md#approval)), these wait when
+they weaken enforcement:
+
+- the per-gate check policies of a group or the organization;
+- the build gate policy of a group or the organization;
+- declaring a check not applicable, and designating, replacing or revoking a
+  baseline key, where that gate blocks;
+- lowering a service's exposure or environment, and linking or unlinking a
+  project in a way that lowers its service tier;
+- the organization's [change settings](check-policies-api.md#settings):
+  lowering `policy_change_approval` or turning `gate_policy_floor` off.
+
+That is the list under `loosening_only`. Under `all`, a change to any of these
+that weakens nothing waits too, whether or not the gate blocks. The one
+exception is linking or unlinking a project without lowering its service tier,
+which still applies at once.
+
+These apply at once, whatever the setting says:
+
+- [license policies](license-policies.md): category overrides, license
+  exceptions and `malicious_exceptions`. One can let a build pass that failed
+  before;
+- moving a group under another parent. The audit entry of the move counts the
+  projects whose build gate policy or per-gate check policy it loosens and names
+  at most 100 of them. It does not count a license policy that changes with the
+  move. A move that would lower a service tier is refused instead.
 
 ## What a request records {#fields}
 
@@ -68,10 +98,27 @@ group from then on. This holds for a move to or from organization-wide too: a
 group administrator gets 404 for a request whose target has become
 organization-wide, as for a request in a group they cannot see.
 
-The requester never decides their own request, a super admin included. A
-deployment whose only administrator is one super admin therefore cannot
-loosen a policy alone. Add a second administrator to the group, or a second
-super admin, and let that person decide.
+### A deployment with one administrator {#one-administrator}
+
+The requester never decides their own request, a super admin included (403
+`self_decision`). The rule tells accounts apart, not people: it does not notice
+one person using two accounts. A new installation has one super admin and asks for approval
+of a loosening, so that person cannot loosen a policy alone. Let a second
+person decide:
+
+- For a group's policy, add a second Team Admin to the group, or a second super
+  admin.
+- For the organization's policy or its approval setting, add a second super
+  admin: promote somebody under **/admin/users**, or run
+  [`create_super_admin`](../installation/docker-compose.md) again with another
+  person's `ADMIN_EMAIL`.
+
+The request waits 14 days, so the second person can be added after it was
+opened. If another policy of the organization changes in the meantime, approving
+it answers 409 `revision_conflict` and the change has to be requested again. The
+requester can also withdraw it. Turning approval off (`policy_change_approval`
+`off`) is a loosening too: it needs the same second super admin, and both
+`CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` on.
 
 ## Deciding {#decide}
 

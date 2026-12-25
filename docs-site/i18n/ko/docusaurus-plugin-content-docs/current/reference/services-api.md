@@ -110,7 +110,7 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 
 노출이나 환경을 낮추면 서비스에 속한 프로젝트의 모든 결과 우선순위가 낮아지므로, 조직
 설정 `policy_change_approval`([검사 정책 API](check-policies-api.md) 참고)이 노출과
-환경에도 적용됩니다. 기본값 `off`에서는 `PATCH`가 위에 적은 대로 응답합니다. 다른 값에서는
+환경에도 적용됩니다. `off`에서는 `PATCH`가 위에 적은 대로 응답합니다. 다른 값에서는
 다음과 같습니다.
 
 - `loosening_only`: 노출이나 환경을 낮추는 변경(`internet`이나 `unknown`에서 `internal`로,

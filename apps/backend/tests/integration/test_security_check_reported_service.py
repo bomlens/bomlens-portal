@@ -271,7 +271,8 @@ def _priority_world() -> dict[str, Any]:
         )
         try:
             async with factory() as session:
-                org = await make_organization(session)
+                # The links below are fixtures: they must apply, not wait for approval.
+                org = await make_organization(session, policy_change_approval="off")
                 team = await make_team(session, organization=org)
                 project = await make_project(session, team=team)
                 developer = await make_user(session)
@@ -460,11 +461,11 @@ async def _suggestion_world(db_factory: async_sessionmaker[Any]) -> dict[str, An
         id=uuid.uuid4(), email="root@example.com", role="super_admin", is_superuser=True
     )
     async with db_factory() as session:
-        org = await make_organization(session)
+        org = await make_organization(session, policy_change_approval="off")
         owner = await make_team(session, organization=org)
         child = await make_team(session, organization=org, parent=owner)
         sibling = await make_team(session, organization=org)
-        other_org = await make_organization(session)
+        other_org = await make_organization(session, policy_change_approval="off")
         other_group = await make_team(session, organization=other_org)
         users: dict[str, User] = {}
         for name, memberships in (
@@ -741,11 +742,11 @@ async def _match_world(db_factory: async_sessionmaker[Any]) -> dict[str, Any]:
     )
     tag = uuid.uuid4().hex[:6]
     async with db_factory() as session:
-        org = await make_organization(session)
+        org = await make_organization(session, policy_change_approval="off")
         owner = await make_team(session, organization=org)
         child = await make_team(session, organization=org, parent=owner)
         sibling = await make_team(session, organization=org)
-        other_org = await make_organization(session)
+        other_org = await make_organization(session, policy_change_approval="off")
         other_group = await make_team(session, organization=other_org)
         admin = await make_user(session)
         await make_membership(session, user=admin, team=owner, role="group_admin")

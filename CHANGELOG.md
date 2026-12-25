@@ -7,6 +7,36 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- A new organization holds a change that weakens one of these until a second
+  person approves it: the per-gate check policies, the build gate policy, not
+  applicable declarations and baseline keys of a blocking gate, a service's
+  exposure, environment and project links, and the organization's change
+  settings (`policy_change_approval` and `gate_policy_floor`). License policies
+  with their exceptions, and moving a group, still apply at once.
+  `policy_change_approval` starts at `loosening_only` (migration 0145).
+  Existing organizations keep their value, `off` unless somebody changed it,
+  and changes there apply at once as before.
+  A new installation has one super admin, who cannot approve their own request;
+  add a second administrator before loosening a policy. The upgrade guide says
+  how to turn approval on or off for an organization.
+- `CHANGE_REQUESTS_ENABLED` and `CHECK_POLICIES_WRITE_ENABLED` are on by default
+  (Helm `env.changeRequests` and `env.checkPoliciesWrite`), which adds the
+  **Gate policy by check** table and the **Change requests** tab. No gate
+  verdict changes until somebody writes a policy. Team Admins can now write
+  their group's per-gate policy, and organization members can read the
+  organization's own policy rows and change settings; set
+  `CHECK_POLICIES_WRITE_ENABLED=false` before the upgrade to keep both as they
+  were. A `.env` that sets either to `false` or to an empty value keeps it off.
+  On Helm, upgrade with `--reset-then-reuse-values`: `--reuse-values` keeps the
+  `false` of a chart that had the keys, and a chart without them (0.30.1) gets
+  both on. With change requests off, a change that needs approval is refused,
+  and the answer now names the settings to turn on.
+- Saving a build gate or per-gate check policy without changing anything no
+  longer raises the organization's `policy_revision`, so it no longer refuses
+  the approvals that are waiting.
+
 ### Added
 
 - Pending statuses and forgery alerts for commit status mode, both off by
@@ -141,6 +171,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   scan. Scans signed before the upgrade need a new scan.
 - The attestation file is now the signed envelope, which
   `cosign verify-blob-attestation` accepts. It held the unsigned statement.
+- The **Policies** page title and description cover the gate policies on it, not
+  only license policies.
+- The license policy list on **Policies** keeps its height below the **Gate
+  policy by check** table: the page now scrolls as one area.
+- Fixed table headers no longer paint over an open dialog. They could cover its
+  buttons, for example **Save** when editing a service.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

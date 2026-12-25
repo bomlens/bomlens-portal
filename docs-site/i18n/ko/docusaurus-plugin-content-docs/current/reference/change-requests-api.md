@@ -8,15 +8,15 @@ sidebar_label: 변경 요청 API
 # 변경 요청 API
 
 :::note 설정으로 켭니다
-변경 요청은 기본적으로 꺼져 있습니다. `CHANGE_REQUESTS_ENABLED=true`(Helm은
-`env.changeRequests=true`)로 켭니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
+변경 요청은 0.32.0부터 기본으로 켜져 있습니다. `CHANGE_REQUESTS_ENABLED=false`(Helm은
+`env.changeRequests=false`)로 끕니다. 꺼져 있는 동안 아래 경로는 모두 없는 경로와
 똑같이 404로 응답하고, 승인 대기열(`GET /v1/transition-approvals`)에는
 `change_requests` 필드가 없습니다. OpenAPI 문서(`/openapi.json`)에도 이 경로와
 필드가 나오지 않습니다.
 :::
 
-변경 요청은 두 번째 사람의 결정을 기다리는 정책 변경입니다. 변경이 차단을
-약하게 만들면 정책 쓰기는 정책을 바꾸는 대신 요청을 기록하고, 요청자가 아닌
+변경 요청은 두 번째 사람의 결정을 기다리는 정책 변경입니다. [아래에 적은
+변경](#what-waits)이 차단을 약하게 만들면 정책을 바꾸는 대신 요청을 기록하고, 요청자가 아닌
 관리자가 그 요청을 적용하거나 거절합니다. 게이트별 정책과 조직의 변경 설정은
 [검사 정책 API](check-policies-api.md)가 요청을 만들고, 빌드 게이트 정책, 적용 제외
 선언, 기준 업로드 키 쓰기도 요청을 만듭니다([자세히](check-policies-api.md#other-writes)).
@@ -31,6 +31,30 @@ POST  /v1/change-requests/{change_request_id}/cancel
 
 모든 엔드포인트는 로그인한 사용자가 필요합니다. 오류는 Problem Details
 (`application/problem+json`) 형식이며 `reason` 값을 함께 보냅니다.
+
+## 승인을 기다리는 변경과 기다리지 않는 변경 {#what-waits}
+
+조직이 승인을 요구하는 동안([`policy_change_approval`](check-policies-api.md#approval))
+다음 변경은 차단을 약하게 만들 때 승인을 기다립니다.
+
+- 그룹이나 조직의 검사별 정책
+- 그룹이나 조직의 빌드 게이트 정책
+- 차단하는 게이트의 적용 제외 선언과 기준 업로드 키 지정, 교체, 해제
+- 서비스의 노출이나 환경을 낮추는 변경, 프로젝트의 서비스 등급을 낮추는 연결과 해제
+- 조직의 [변경 설정](check-policies-api.md#settings): `policy_change_approval`을 낮추거나
+  `gate_policy_floor`를 끄는 변경
+
+위 목록은 `loosening_only`일 때입니다. `all`에서는 이 항목들을 약하게 하지 않는 변경도
+게이트의 차단 여부와 관계없이 승인을 기다립니다. 프로젝트의 서비스 등급을 낮추지 않는
+연결과 해제만 바로 적용됩니다.
+
+다음 변경은 설정과 관계없이 바로 적용됩니다.
+
+- [라이선스 정책](license-policies.md): 분류 재정의, 라이선스 예외,
+  `malicious_exceptions`. 실패하던 빌드가 이 변경으로 통과할 수 있습니다.
+- 그룹을 다른 상위 그룹 아래로 옮기는 것. 이동의 감사 기록에는 빌드 게이트 정책이나
+  검사별 정책이 약해지는 프로젝트의 전체 수와 ID(최대 100개)가 남습니다. 이동으로 달라지는
+  라이선스 정책은 세지 않습니다. 서비스 등급을 낮추는 이동은 거절됩니다.
 
 ## 요청에 기록되는 내용 {#fields}
 
@@ -61,9 +85,23 @@ super admin이 볼 수 있습니다. 요청 그룹의 그룹 관리자와 super 
 그룹으로 옮겨지는 경우도 같습니다. 대상이 조직 전체로 옮겨진 요청에 대해 그룹 관리자는
 볼 수 없는 그룹의 요청과 같이 404를 받습니다.
 
-요청자는 super admin이라도 자기 요청을 결정할 수 없습니다. 그래서 관리자가 super
-admin 한 명뿐인 배포에서는 혼자서 정책을 완화할 수 없습니다. 그룹에 관리자를 한 명
-더 두거나 super admin을 한 명 더 두고, 그 사람이 결정하게 하십시오.
+### 관리자가 한 명인 배포 {#one-administrator}
+
+요청자는 super admin이라도 자기 요청을 결정할 수 없습니다(403 `self_decision`). 이 규칙은
+계정을 구분할 뿐 사람을 확인하지는 않으므로, 한 사람이 계정 두 개를 쓰는 것은 막지 못합니다. 새로
+설치한 포털에는 super admin이 한 명이고 완화에 승인이 필요하므로, 혼자서는 정책을 완화할
+수 없습니다. 두 번째 사람이 결정하게 하십시오.
+
+- 그룹 정책이면 그룹에 팀 관리자를 한 명 더 두거나 super admin을 한 명 더 둡니다.
+- 조직 정책이나 조직의 승인 설정이면 super admin을 한 명 더 둡니다. **/admin/users**에서
+  승격하거나, 다른 사람의 `ADMIN_EMAIL`로
+  [`create_super_admin`](../installation/docker-compose.md)을 다시 실행합니다.
+
+요청은 14일 동안 기다리므로 요청을 연 뒤에 두 번째 사람을 추가해도 됩니다. 그사이 조직의
+다른 정책이 바뀌면 승인은 409 `revision_conflict`로 응답하며, 변경을 다시 요청해야 합니다.
+요청자가 철회할 수도 있습니다. 승인을 끄는 것(`policy_change_approval`을 `off`로 변경)도
+완화이므로 마찬가지로 두 번째 super admin이 필요하고, `CHANGE_REQUESTS_ENABLED`와
+`CHECK_POLICIES_WRITE_ENABLED`가 모두 켜져 있어야 합니다.
 
 ## 결정하기 {#decide}
 

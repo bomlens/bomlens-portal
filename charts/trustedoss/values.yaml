@@ -95,12 +95,14 @@ env:
   # /v1/services route answers 404. Not supported before 0.31.0.
   services: false
   # CHANGE_REQUESTS_ENABLED: policy change requests, a policy change that
-  # waits for a second person's approval. Off by default; while off the
-  # change request API answers 404 and the approvals queue is unchanged.
-  changeRequests: false
-  # CHECK_POLICIES_WRITE_ENABLED: the per-gate check policy API. Off by
-  # default; while off every /v1/check-policies route answers 404.
-  checkPoliciesWrite: false
+  # waits for a second person's approval. On by default since 0.32.0; while
+  # false the change request API answers 404, and a change an organization
+  # holds for approval is refused.
+  changeRequests: true
+  # CHECK_POLICIES_WRITE_ENABLED: the per-gate check policy API. On by
+  # default since 0.32.0; while false every /v1/check-policies route answers
+  # 404.
+  checkPoliciesWrite: true
   # COMMIT_PINNED_SCANS_ENABLED: commit-pinned source scans. A scan request
   # may name commit_sha; the worker checks out exactly that commit and fails
   # the scan when it cannot. Off by default; off refuses commit_sha with 422.

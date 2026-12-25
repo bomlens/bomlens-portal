@@ -51,6 +51,11 @@ name: Upgrade UAT (previous release to HEAD)
 #      API key made before the upgrade.
 #      These shapes exist in 0.30.x, so the previous release is seeded
 #      directly, not an intermediate revision: no 0.31.0 image exists yet.
+#  10c. who approves a loosening (migration 0145,
+#      scripts/ci/policy-approval-smoke.sh). Seeded before step 3 with a second
+#      organization; after step 6, the organizations from before the upgrade
+#      keep their value (off, or the value stored on the previous release) and
+#      a loosening applies at once, and one made afterwards is loosening_only.
 #  11. backup.sh and restore.sh (#568, scripts/ci/backup-restore-smoke.sh).
 #      Before step 3, the previous release's own backup.sh backs it up, with
 #      its workspace on a host directory. After step 8, with a private CA
@@ -105,6 +110,7 @@ on:
       - "scripts/ci/security-findings-smoke.sh"
       - "scripts/ci/sca-cutover-smoke.sh"
       - "scripts/ci/stage4-upgrade-smoke.sh"
+      - "scripts/ci/policy-approval-smoke.sh"
       - "scripts/ci/fake_gitlab_notes.py"
       - "templates/gitlab-ci.yml"
       - "apps/backend/scripts/sca_verdict_cutover.py"
@@ -373,6 +379,9 @@ jobs:
           scripts/ci/stage4-upgrade-smoke.sh seed http://localhost:8000
           "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/gitlab-notes.json"
 
+      - name: Seed a second organization on the previous release
+        run: scripts/ci/policy-approval-smoke.sh seed http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
+
       - name: Record the pre-upgrade alembic revision
         id: before
         env:
@@ -486,6 +495,11 @@ jobs:
         run: >-
           scripts/ci/stage4-upgrade-smoke.sh verify http://localhost:8000
           "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/gitlab-notes.json"
+
+      # Nothing here sets CHANGE_REQUESTS_ENABLED or
+      # CHECK_POLICIES_WRITE_ENABLED: the routes answer from their defaults.
+      - name: Existing organizations keep their approval setting
+        run: scripts/ci/policy-approval-smoke.sh upgraded http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
 
       # ---------------------------------------------------------------------
       # Phase 3 - the operator's upgrade.sh, and the engine it has to provide

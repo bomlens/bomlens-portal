@@ -129,7 +129,7 @@ project archived in the meantime answers 409.
 The organization's `policy_change_approval` setting (see the
 [check policies API](check-policies-api.md)) also covers exposure and
 environment, because lowering one lowers the priority of every finding of the
-service's projects. Under `off`, the default, a `PATCH` answers exactly as
+service's projects. Under `off`, a `PATCH` answers exactly as
 described above. Under the other values:
 
 - `loosening_only`: a change that lowers exposure or environment (to

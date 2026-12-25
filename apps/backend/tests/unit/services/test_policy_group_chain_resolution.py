@@ -110,7 +110,8 @@ async def _chain(session: AsyncSession, depth: int):
     of the previous group *depth - 1* more times. Returns ``(org, groups)``
     with ``groups[0]`` the root and ``groups[-1]`` the leaf.
     """
-    org = await make_organization(session)
+    # Resolution is the subject: a write must apply, not wait for approval.
+    org = await make_organization(session, policy_change_approval="off")
     groups = []
     parent = None
     for i in range(depth):

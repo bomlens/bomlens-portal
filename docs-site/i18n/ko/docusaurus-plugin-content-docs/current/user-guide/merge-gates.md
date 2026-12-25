@@ -58,8 +58,9 @@ sidebar_label: 병합 게이트와 판정
 조직이 승인을 요구하면(`policy_change_approval`이 `loosening_only`나 `all`), 더 많이
 통과시키는 변경은 바로 적용되지 않습니다. 변경 요청이 되어 **승인 > 변경 요청**에서
 다른 관리자가 승인해야 합니다.
-[변경 요청](approvals.md#change-requests)을 참고하세요. 이 릴리스의 기본값은
-`off`이며, 이때는 변경이 바로 적용됩니다.
+[변경 요청](approvals.md#change-requests)을 참고하세요. 0.32.0부터 만든 조직은
+`loosening_only`로 시작합니다. 그 전에 만든 조직은 원래 값을 유지하며, 대개 변경이 바로
+적용되는 `off`입니다.
 
 ## 게이트 판정 {#verdicts}
 

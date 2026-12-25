@@ -121,11 +121,13 @@ async def _world(client: AsyncClient) -> World:
     w = World()
     factory = await _factory(client)
     async with factory() as session:
-        w.org = await make_organization(session)
+        # Direct writes are the subject; under the default a lowering opens a
+        # request (test_service_attribute_requests.py).
+        w.org = await make_organization(session, policy_change_approval="off")
         w.p = await make_team(session, organization=w.org)
         w.c = await make_team(session, organization=w.org, parent=w.p)
         w.s = await make_team(session, organization=w.org)
-        w.other_org = await make_organization(session)
+        w.other_org = await make_organization(session, policy_change_approval="off")
         w.other_group = await make_team(session, organization=w.other_org)
         w.users = {}
         for name, group, role in (

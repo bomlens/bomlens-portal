@@ -611,9 +611,10 @@ x-backend-env: &backend-env
   FINDING_HISTORY_RETENTION_DAYS: ${FINDING_HISTORY_RETENTION_DAYS:-1095}
   # Services API (stage 3). Off until 0.31.0; off means every route is 404.
   SERVICES_ENABLED: ${SERVICES_ENABLED:-false}
-  # Policy change requests (stage 4, unit 4-03). Off until the release that
-  # turns them on; only true/1/yes/on turns them on.
-  CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED:-false}
+  # Policy change requests (stage 4, unit 4-03). On by default since 0.32.0;
+  # `-`, not `:-`: an empty value reads as off. Off refuses a change an
+  # organization holds for approval; it does not apply it.
+  CHANGE_REQUESTS_ENABLED: ${CHANGE_REQUESTS_ENABLED-true}
   # Commit-pinned source scans (stage 4, unit 4-06). Read by backend, workers
   # and webhooks alike; off means a scan request naming commit_sha is a 422.
   COMMIT_PINNED_SCANS_ENABLED: ${COMMIT_PINNED_SCANS_ENABLED:-false}
@@ -665,9 +666,10 @@ x-backend-env: &backend-env
   # by default; off means the upload ignores them and the link suggestions
   # route is 404.
   SECURITY_CHECK_REPORTED_SERVICE_ENABLED: ${SECURITY_CHECK_REPORTED_SERVICE_ENABLED:-false}
-  # Per-gate check policy API (stage 4, unit 4-05a). Off by default; off
-  # means every /v1/check-policies route is 404.
-  CHECK_POLICIES_WRITE_ENABLED: ${CHECK_POLICIES_WRITE_ENABLED:-false}
+  # Per-gate check policy API (stage 4, unit 4-05a). On by default since
+  # 0.32.0; `-`, not `:-`: an empty value reads as off. Off means every
+  # /v1/check-policies route is 404.
+  CHECK_POLICIES_WRITE_ENABLED: ${CHECK_POLICIES_WRITE_ENABLED-true}
   SECURITY_FINDING_RESOLVED_RETENTION_DAYS: ${SECURITY_FINDING_RESOLVED_RETENTION_DAYS:-730}
   SECURITY_FINDING_EXCEPTION_MAX_DAYS: ${SECURITY_FINDING_EXCEPTION_MAX_DAYS:-180}
   # Remediation window per security check and severity (unit 2a-12). Empty

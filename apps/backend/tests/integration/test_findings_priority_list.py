@@ -154,7 +154,8 @@ async def _people_projects_services() -> dict[str, Any]:
     )
     try:
         async with factory() as session:
-            org = await make_organization(session)
+            # The links below are fixtures: they must apply, not wait for approval.
+            org = await make_organization(session, policy_change_approval="off")
             root = await make_team(session, organization=org)
             team = await make_team(session, organization=org, parent=root)
             project = await make_project(session, team=team)

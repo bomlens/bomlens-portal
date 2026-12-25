@@ -180,8 +180,8 @@ UI가 우아하게 저하됩니다.
 
 ## 검사별 게이트 정책 {#gate-policy-by-check}
 
-[검사 정책 API](check-policies-api.md)가 켜진 배포
-(`CHECK_POLICIES_WRITE_ENABLED=true`)에서는 `/policies`에 그룹 또는 조직의
+[검사 정책 API](check-policies-api.md)가 켜진 배포(기본값이며
+`CHECK_POLICIES_WRITE_ENABLED=false`로 끕니다)에서는 `/policies`에 그룹 또는 조직의
 **검사별 게이트 정책** 표가 있습니다. 보안 검사마다 적용 방식, 차단 심각도, 실행이
 없을 때의 처리가 나오고, 값 아래에는 출처(이 그룹, 상위 그룹, 조직, 기본값)가
 표시됩니다. 조직 하한이 그룹 값보다 우선하면 그렇게 표시됩니다.
@@ -191,7 +191,9 @@ UI가 우아하게 저하됩니다.
 번째 사람의 확인을 요구하면 저장할 때
 [변경 요청](../user-guide/approvals.md#change-requests)이 만들어지고, 대화상자에
 아직 바뀐 것이 없다고 표시됩니다. 팀의 빌드 게이트 기준도 같은 방식으로
-동작합니다.
+동작합니다. 라이선스 정책은 다릅니다. 분류 재정의, 라이선스 예외,
+`malicious_exceptions` 항목은 게이트를 약하게 만들더라도 저장하는 즉시 적용됩니다.
+[승인을 기다리는 변경](change-requests-api.md#what-waits)을 참고하십시오.
 
 ## 동적 게이트 평가
 

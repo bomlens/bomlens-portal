@@ -96,7 +96,7 @@ def enabled(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
 
 
 def _factory(client: AsyncClient):
@@ -235,9 +235,9 @@ async def test_the_openapi_document_follows_the_switch(
             sorted(name for name in schemas if name.startswith("ChangeRequest")),
         )
 
-    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
+    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "false")
     assert await shape() == ([], False, [])
-    monkeypatch.setenv("CHANGE_REQUESTS_ENABLED", "true")
+    monkeypatch.delenv("CHANGE_REQUESTS_ENABLED", raising=False)
     assert await shape() == (
         [
             "/v1/change-requests",

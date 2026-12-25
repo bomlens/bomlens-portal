@@ -116,6 +116,17 @@ async def set_mode(session: AsyncSession, organization_id: uuid.UUID, mode: str)
     await session.commit()
 
 
+async def assert_default_mode(session: AsyncSession, organization_id: uuid.UUID) -> None:
+    """The organization asks for approval of a loosening although no test code
+    set it: what follows runs under the product's default."""
+    stored = (
+        await session.execute(
+            select(Organization.policy_change_approval).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    assert stored == "loosening_only"
+
+
 async def put_row(
     session: AsyncSession,
     organization_id: uuid.UUID,

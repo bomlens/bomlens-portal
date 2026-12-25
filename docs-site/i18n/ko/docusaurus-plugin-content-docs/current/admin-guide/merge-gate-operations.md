@@ -19,13 +19,13 @@ sidebar_label: 병합 게이트 운영
 
 ## 설정을 켜는 순서 {#switches}
 
-모든 설정은 기본적으로 꺼져 있습니다. 아래 순서로 켜고, 바꿀 때마다 백엔드, 작업자,
+두 번째를 뺀 모든 설정은 기본적으로 꺼져 있습니다. 아래 순서로 켜고, 바꿀 때마다 백엔드, 작업자,
 beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 값을 사용합니다.
 
 | 설정 | Helm 값 | 켜지는 것 | 필요한 것 |
 |---|---|---|---|
 | 1. `VCS_CONNECTIONS_ENABLED` | `env.vcsConnections` | [코드 호스트 연결](./vcs-connections.md) | 토큰이나 GitHub App. 상태가 판정 화면으로 연결되도록 `PORTAL_PUBLIC_URL`(`env.portalPublicUrl`)에 포털의 https 주소를 지정합니다 |
-| 2. `CHECK_POLICIES_WRITE_ENABLED`와 `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [게이트별 정책](../reference/check-policies-api.md)과 완화 변경의 승인 | 승인을 켜기 전에 그룹마다 관리자 두 명, 또는 최고 관리자 두 명 |
+| 2. `CHECK_POLICIES_WRITE_ENABLED`와 `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [게이트별 정책](../reference/check-policies-api.md)과 완화 변경의 승인. 0.32.0부터 기본으로 켜져 있습니다 | 그룹마다 관리자 두 명, 또는 최고 관리자 두 명. 0.32.0부터 만든 조직은 [처음부터 승인을 요구합니다](../installation/upgrade.md#policy-change-approval) |
 | 3. `GATE_CHECKS_ENABLED` | `env.gateChecks` | `gate-result`의 게이트별 결과와 [관찰 건수](../reference/gate-result-checks.md#observation-counts) | 없음 |
 | 4. `COMMIT_PINNED_SCANS_ENABLED` | `env.commitPinnedScans` | CI가 빌드한 커밋 그대로의 스캔 | 없음 |
 | 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [판정과 커밋 상태](../reference/gate-verdicts-api.md) | 필수: beat 작업 `trustedoss.gate_verdict_repost`(기본 일정에 포함. 없으면 설정은 꺼진 것으로 다루고 로그에 `config.gate_verdicts_without_repost`가 남습니다). 권장: 상태를 게시하려면 1(없으면 판정은 저장되고 `posted: false`로 답합니다), 커밋을 고정하려면 4(CI의 커밋 상태 모드에 필요합니다) |

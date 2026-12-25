@@ -22,8 +22,9 @@ Answer order (hardening rule 1): 404 when the caller cannot see the scope,
 
 While ``CHECK_POLICIES_WRITE_ENABLED`` is off the routes do not match at all,
 so every path and method here answers exactly as a path that does not exist,
-and they leave the OpenAPI document. No gate reads these rows yet (unit
-4-08), so turning the switch on changes no verdict.
+and they leave the OpenAPI document. The per-gate checks read the stored rows
+whether the switch is on or off, so turning it on changes no verdict; an
+applied write can.
 """
 
 from __future__ import annotations

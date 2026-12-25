@@ -8,8 +8,8 @@ sidebar_label: Check policies API
 # Check policies API
 
 :::note Switched by a setting
-The check policies API is off by default. `CHECK_POLICIES_WRITE_ENABLED=true`
-(`env.checkPoliciesWrite=true` for Helm) turns it on. While the setting is off,
+The check policies API is on by default since 0.32.0. `CHECK_POLICIES_WRITE_ENABLED=false`
+(`env.checkPoliciesWrite=false` for Helm) turns it off. While the setting is off,
 every path below answers 404 exactly as a path that does not exist, and the
 OpenAPI document (`/openapi.json`) leaves the paths out. These policies are
 read by the [per-gate checks](gate-result-checks.md) and the
@@ -214,16 +214,23 @@ The organization setting `policy_change_approval` decides what happens:
 
 | Value | A write that loosens | Any other write |
 |---|---|---|
-| `off` (default during 0.31.x) | applied | applied |
-| `loosening_only` | change request | applied |
+| `off` | applied | applied |
+| `loosening_only` (default of an organization created on 0.32.0 or later) | change request | applied |
 | `all` | change request | change request |
 
-Change requests need `CHANGE_REQUESTS_ENABLED=true`. While that setting is off,
-a write that needs a request answers 409 `change_requests_disabled` and
-changes nothing.
+An organization created before 0.32.0 keeps the value it had, `off` unless
+somebody changed it ([upgrade notes](../installation/upgrade.md#policy-change-approval)).
+
+Change requests need `CHANGE_REQUESTS_ENABLED`, which is on by default. While
+it is off, a write that needs a request answers 409 `change_requests_disabled`
+and changes nothing. Lowering `policy_change_approval` needs a request too, and
+goes through this API, so both `CHANGE_REQUESTS_ENABLED` and
+`CHECK_POLICIES_WRITE_ENABLED` have to be on for it. The way out is to turn them
+on again and restart the portal.
 
 Every applied change, direct or approved, raises the organization's
-`policy_revision` by one. A request records the revision it was worked out
+`policy_revision` by one. A direct write that leaves every value as it was does
+not. A request records the revision it was worked out
 against, so a direct change that lands before the approval makes the approval
 answer 409 `revision_conflict`. Moving a group under another parent raises the
 revision too, because it changes the chain its projects resolve along.
@@ -260,7 +267,8 @@ the setting as it is before the write.
 `policy_change_approval` also governs three older writes. Under `off` they
 answer exactly as they always have. Under `loosening_only` or `all` they follow
 the table above, answer with the same 200 or 202 body as a check policy write,
-and every write that applies directly raises `policy_revision` by one. A 202
+and every write that applies directly and changes something (for a build gate
+policy, its name counts) raises `policy_revision` by one. A 202
 answer carries no `ETag`, because the row has not changed.
 
 - Build gate policies (`PUT` and `DELETE /v1/gate-policies/teams/{team_id}`,
@@ -318,7 +326,9 @@ loosening change.
 Moving a group or deleting one is not held for approval. The audit row of a
 move or a delete records how many live projects would be gated more weakly
 (`policy_loosened_project_count`) and their ids (`policy_loosened_project_ids`,
-at most 100). Super admins can see the same numbers before acting:
+at most 100). Only the build gate policy and the per-gate check policies are
+compared: a license policy that changes with the move is not counted. Super admins
+can see the same numbers before acting:
 
 ```
 GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}

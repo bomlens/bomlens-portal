@@ -8,8 +8,8 @@ sidebar_label: 검사 정책 API
 # 검사 정책 API
 
 :::note 설정으로 켭니다
-검사 정책 API는 기본적으로 꺼져 있습니다. `CHECK_POLICIES_WRITE_ENABLED=true`
-(Helm은 `env.checkPoliciesWrite=true`)로 켭니다. 설정이 꺼져 있는 동안 아래 모든
+검사 정책 API는 0.32.0부터 기본으로 켜져 있습니다. `CHECK_POLICIES_WRITE_ENABLED=false`
+(Helm은 `env.checkPoliciesWrite=false`)로 끕니다. 설정이 꺼져 있는 동안 아래 모든
 경로는 없는 경로와 똑같이 404로 응답하고, OpenAPI 문서(`/openapi.json`)에서도
 빠집니다. 이 정책은 [게이트별 검사](gate-result-checks.md)와
 [게이트 판정](gate-verdicts-api.md)이 읽습니다. 종료 코드 방식의 CI 잡이 사용하는
@@ -197,14 +197,21 @@ super admin이 씁니다. 조직 행과 설정은 super admin이 씁니다. 그�
 
 | 값 | 완화하는 쓰기 | 그 밖의 쓰기 |
 |---|---|---|
-| `off`(0.31.x 동안 기본값) | 적용 | 적용 |
-| `loosening_only` | 변경 요청 | 적용 |
+| `off` | 적용 | 적용 |
+| `loosening_only`(0.32.0부터 만든 조직의 기본값) | 변경 요청 | 적용 |
 | `all` | 변경 요청 | 변경 요청 |
 
-변경 요청은 `CHANGE_REQUESTS_ENABLED=true`가 필요합니다. 이 설정이 꺼져 있으면 요청이
-필요한 쓰기는 409 `change_requests_disabled`로 응답하고 아무것도 바꾸지 않습니다.
+0.32.0 전에 만든 조직은 원래 값을 유지하며, 바꾼 적이 없으면 `off`입니다
+([업그레이드 안내](../installation/upgrade.md#policy-change-approval)).
 
-적용된 변경은 바로 적용했든 승인을 거쳤든 조직의 `policy_revision`을 1 올립니다.
+변경 요청에는 `CHANGE_REQUESTS_ENABLED`가 필요하며 기본으로 켜져 있습니다. 이 설정이 꺼져
+있으면 요청이 필요한 쓰기는 409 `change_requests_disabled`로 응답하고 아무것도 바꾸지
+않습니다. `policy_change_approval`을 낮추는 것도 요청이 필요하고 이 API를 거치므로,
+`CHANGE_REQUESTS_ENABLED`와 `CHECK_POLICIES_WRITE_ENABLED`가 모두 켜져 있어야 합니다. 두 설정을
+다시 켜고 포털을 다시 시작하십시오.
+
+적용된 변경은 바로 적용했든 승인을 거쳤든 조직의 `policy_revision`을 1 올립니다. 바로
+적용한 쓰기가 아무 값도 바꾸지 않았으면 올리지 않습니다.
 요청은 계산 기준이 된 리비전을 기록하므로, 승인 전에 다른 변경이 바로 적용되면 승인은
 409 `revision_conflict`로 응답합니다. 그룹을 다른 상위 그룹 아래로 옮겨도 리비전이
 오릅니다. 그 그룹 프로젝트들이 정책을 정하는 경로가 바뀌기 때문입니다.
@@ -237,7 +244,8 @@ Content-Type: application/json
 
 `policy_change_approval`은 기존의 쓰기 세 가지에도 적용됩니다. `off`에서는 지금까지와
 똑같이 응답합니다. `loosening_only`나 `all`에서는 위 표를 따르고, 검사 정책 쓰기와 같은
-200 또는 202 본문으로 응답하며, 바로 적용된 쓰기는 모두 `policy_revision`을 1 올립니다.
+200 또는 202 본문으로 응답하며, 바로 적용되어 무언가를 바꾼 쓰기는 `policy_revision`을 1
+올립니다(빌드 게이트 정책은 이름이 바뀌어도 올립니다).
 202 응답에는 `ETag`가 없습니다. 행이 바뀌지 않았기 때문입니다.
 
 - 빌드 게이트 정책(`PUT`·`DELETE /v1/gate-policies/teams/{team_id}`,
@@ -284,7 +292,8 @@ API 키를 읽기 전용으로 좁히거나 폐기하는 것은 어느 모드에
 
 그룹 이동과 삭제는 승인을 기다리지 않습니다. 이동이나 삭제의 감사 기록에는 게이트가
 약해지는 활성 프로젝트 수(`policy_loosened_project_count`)와 ID(`policy_loosened_project_ids`,
-최대 100개)가 남습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
+최대 100개)가 남습니다. 빌드 게이트 정책과 검사별 정책만 비교하며, 이동으로 달라지는
+라이선스 정책은 세지 않습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
 
 ```
 GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}
