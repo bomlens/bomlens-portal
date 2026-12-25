@@ -1,0 +1,431 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.72.0"
+ },
+ "ReportID": "01a2ac72-60e0-766a-8716-b144be768571",
+ "CreatedAt": "2026-12-25T09:05:06.784422419Z",
+ "ArtifactName": "/in/new-ubi.json",
+ "ArtifactType": "cyclonedx",
+ "Metadata": {
+  "OS": {
+   "Family": "redhat",
+   "Name": "9.4"
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/new-ubi.json (redhat 9.4)",
+   "Class": "os-pkgs",
+   "Type": "redhat",
+   "Packages": [
+    {
+     "ID": "bash@5.1.8-9.el9",
+     "Name": "bash",
+     "Identifier": {
+      "PURL": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&upstream=bash-5.1.8-9.el9.src.rpm",
+      "UID": "401a2033f9b74e30",
+      "BOMRef": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&package-id=1bbc2936e211745f&upstream=bash-5.1.8-9.el9.src.rpm"
+     },
+     "Version": "5.1.8",
+     "Release": "9.el9",
+     "Arch": "x86_64",
+     "SrcName": "bash",
+     "SrcVersion": "5.1.8",
+     "SrcRelease": "9.el9",
+     "Licenses": [
+      "GPLv3+"
+     ]
+    },
+    {
+     "ID": "bzip2-libs@1.0.8-8.el9",
+     "Name": "bzip2-libs",
+     "Identifier": {
+      "PURL": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&upstream=bzip2-1.0.8-8.el9.src.rpm",
+      "UID": "c8116a9e547f74e7",
+      "BOMRef": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&package-id=5f02557aba2b2ca5&upstream=bzip2-1.0.8-8.el9.src.rpm"
+     },
+     "Version": "1.0.8",
+     "Release": "8.el9",
+     "Arch": "x86_64",
+     "SrcName": "bzip2-libs",
+     "SrcVersion": "1.0.8",
+     "SrcRelease": "8.el9",
+     "Licenses": [
+      "BSD"
+     ]
+    },
+    {
+     "ID": "openssl-libs@3.0.7-28.el9_4",
+     "Name": "openssl-libs",
+     "Identifier": {
+      "PURL": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+      "UID": "28fbcb7f4781510d",
+      "BOMRef": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&package-id=76975f51cf3dedcd&upstream=openssl-3.0.7-28.el9_4.src.rpm"
+     },
+     "Version": "3.0.7",
+     "Release": "28.el9_4",
+     "Epoch": 1,
+     "Arch": "x86_64",
+     "SrcName": "openssl-libs",
+     "SrcVersion": "3.0.7",
+     "SrcRelease": "28.el9_4",
+     "SrcEpoch": 1,
+     "Licenses": [
+      "ASL 2.0"
+     ]
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2019-12900",
+     "VendorIDs": [
+      "RHSA-2025:0925"
+     ],
+     "PkgID": "bzip2-libs@1.0.8-8.el9",
+     "PkgName": "bzip2-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&upstream=bzip2-1.0.8-8.el9.src.rpm",
+      "UID": "c8116a9e547f74e7",
+      "BOMRef": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&package-id=5f02557aba2b2ca5&upstream=bzip2-1.0.8-8.el9.src.rpm"
+     },
+     "InstalledVersion": "1.0.8-8.el9",
+     "FixedVersion": "1.0.8-10.el9_5",
+     "Status": "fixed",
+     "SeveritySource": "redhat",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2019-12900",
+     "Fingerprint": "sha256:30d18f23b4f07a57144004c0061601bca4741ef8923f3978d4928ad150c0f786",
+     "Title": "bzip2: bzip2: Data integrity error when decompressing (with data integrity tests fail).",
+     "Description": "BZ2_decompress in decompress.c in bzip2 through 1.0.6 has an out-of-bounds write when there are many selectors.",
+     "Severity": "MEDIUM",
+     "CweIDs": [
+      "CWE-787"
+     ],
+     "VendorSeverity": {
+      "alma": 2,
+      "amazon": 1,
+      "cbl-mariner": 4,
+      "julia": 4,
+      "nvd": 4,
+      "oracle-oval": 2,
+      "photon": 4,
+      "redhat": 2,
+      "rocky": 2,
+      "ubuntu": 2
+     },
+     "CVSS": {
+      "julia": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "V3Score": 9.8
+      },
+      "nvd": {
+       "V2Vector": "AV:N/AC:L/Au:N/C:P/I:P/A:P",
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "V2Score": 7.5,
+       "V3Score": 9.8
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:L",
+       "V3Score": 4.4
+      }
+     },
+     "References": [
+      "http://lists.opensuse.org/opensuse-security-announce/2019-07/msg00040.html",
+      "http://lists.opensuse.org/opensuse-security-announce/2019-08/msg00050.html",
+      "http://lists.opensuse.org/opensuse-security-announce/2019-11/msg00078.html",
+      "http://lists.opensuse.org/opensuse-security-announce/2019-12/msg00000.html",
+      "http://packetstormsecurity.com/files/153644/Slackware-Security-Advisory-bzip2-Updates.html",
+      "http://packetstormsecurity.com/files/153957/FreeBSD-Security-Advisory-FreeBSD-SA-19-18.bzip2.html",
+      "https://access.redhat.com/errata/RHSA-2025:0925",
+      "https://access.redhat.com/security/cve/CVE-2019-12900",
+      "https://bugs.launchpad.net/ubuntu/+source/bzip2/+bug/1834494",
+      "https://bugzilla.redhat.com/2332075",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2332075",
+      "https://cert-portal.siemens.com/productcert/html/ssa-202008.html",
+      "https://cert-portal.siemens.com/productcert/html/ssa-398330.html",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2019-12900",
+      "https://errata.almalinux.org/9/ALSA-2025-0925.html",
+      "https://errata.rockylinux.org/RLSA-2025:0925",
+      "https://gitlab.com/federicomenaquintero/bzip2/commit/74de1e2e6ffc9d51ef9824db71a8ffee5962cdbc",
+      "https://linux.oracle.com/cve/CVE-2019-12900.html",
+      "https://linux.oracle.com/errata/ELSA-2025-0925.html",
+      "https://lists.apache.org/thread.html/ra0adb9653c7de9539b93cc8434143b655f753b9f60580ff260becb2b@%3Cusers.kafka.apache.org%3E",
+      "https://lists.apache.org/thread.html/rce8cd8c30f60604b580ea01bebda8a671a25c9a1629f409fc24e7774@%3Cuser.flink.apache.org%3E",
+      "https://lists.apache.org/thread.html/rda98305669476c4d90cc8527c4deda7e449019dd1fe9936b56671dd4@%3Cuser.flink.apache.org%3E",
+      "https://lists.debian.org/debian-lts-announce/2019/06/msg00021.html",
+      "https://lists.debian.org/debian-lts-announce/2019/07/msg00014.html",
+      "https://lists.debian.org/debian-lts-announce/2019/10/msg00012.html",
+      "https://lists.debian.org/debian-lts-announce/2019/10/msg00018.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2019-12900",
+      "https://seclists.org/bugtraq/2019/Aug/4",
+      "https://seclists.org/bugtraq/2019/Jul/22",
+      "https://security.freebsd.org/advisories/FreeBSD-SA-19:18.bzip2.asc",
+      "https://support.f5.com/csp/article/K68713584?utm_source=f5support&amp%3Butm_medium=RSS",
+      "https://ubuntu.com/security/notices/USN-4038-1",
+      "https://ubuntu.com/security/notices/USN-4038-2",
+      "https://ubuntu.com/security/notices/USN-4038-3",
+      "https://ubuntu.com/security/notices/USN-4038-4",
+      "https://ubuntu.com/security/notices/USN-4146-1",
+      "https://ubuntu.com/security/notices/USN-4146-2",
+      "https://usn.ubuntu.com/4038-1/",
+      "https://usn.ubuntu.com/4038-2/",
+      "https://usn.ubuntu.com/4146-1/",
+      "https://usn.ubuntu.com/4146-2/",
+      "https://www.cve.org/CVERecord?id=CVE-2019-12900",
+      "https://www.oracle.com/security-alerts/cpuoct2020.html"
+     ],
+     "PublishedDate": "2019-06-19T23:15:09.91Z",
+     "LastModifiedDate": "2026-10-14T07:16:45.443Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-42250",
+     "PkgID": "bzip2-libs@1.0.8-8.el9",
+     "PkgName": "bzip2-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&upstream=bzip2-1.0.8-8.el9.src.rpm",
+      "UID": "c8116a9e547f74e7",
+      "BOMRef": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&package-id=5f02557aba2b2ca5&upstream=bzip2-1.0.8-8.el9.src.rpm"
+     },
+     "InstalledVersion": "1.0.8-8.el9",
+     "Status": "affected",
+     "SeveritySource": "redhat",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-42250",
+     "Fingerprint": "sha256:fd220817c45a6419c365ec9f84723b4c7912d41095208e557f83957c1fc06905",
+     "Title": "bzip2: bzip2: Denial of Service in bzip2recover via a specially crafted file",
+     "Description": "bzip2 contains an off\u2011by\u2011one error in the bzip2recover utility. When processing a specially crafted file, the application performs an out\u2011of\u2011bounds write to a global buffer, resulting in memory corruption and a crash (denial of service).\n\nThis issue was fixed in bzip2 patch\u00a035d122a3df8b0cc4082a4d89fdc6ee99f375fe67",
+     "Severity": "MEDIUM",
+     "CweIDs": [
+      "CWE-787"
+     ],
+     "VendorSeverity": {
+      "azure": 2,
+      "redhat": 2,
+      "ubuntu": 1
+     },
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:U/C:N/I:N/A:H",
+       "V3Score": 5
+      }
+     },
+     "References": [
+      "https://access.redhat.com/security/cve/CVE-2026-42250",
+      "https://cert.pl/en/posts/2026/05/CVE-2026-42250/",
+      "https://inbox.sourceware.org/bzip2-devel/20260528145407.293768-1-mark@klomp.org/",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-42250",
+      "https://sourceware.org/bzip2/",
+      "https://sourceware.org/cgit/bzip2/commit/?id=35d122a3df8b0cc4082a4d89fdc6ee99f375fe67",
+      "https://ubuntu.com/security/notices/USN-8685-1",
+      "https://ubuntu.com/security/notices/USN-8685-2",
+      "https://www.cve.org/CVERecord?id=CVE-2026-42250"
+     ],
+     "PublishedDate": "2026-05-28T14:16:19.89Z",
+     "LastModifiedDate": "2026-06-17T10:47:34.687Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2024-12797",
+     "VendorIDs": [
+      "RHSA-2025:1330"
+     ],
+     "PkgID": "openssl-libs@3.0.7-28.el9_4",
+     "PkgName": "openssl-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+      "UID": "28fbcb7f4781510d",
+      "BOMRef": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&package-id=76975f51cf3dedcd&upstream=openssl-3.0.7-28.el9_4.src.rpm"
+     },
+     "InstalledVersion": "1:3.0.7-28.el9_4",
+     "FixedVersion": "1:3.2.2-6.el9_5.1",
+     "Status": "fixed",
+     "SeveritySource": "redhat",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2024-12797",
+     "Fingerprint": "sha256:72713b966f755109dd956591eebbbbba6a05cd50e46422a3965f546901e28dcc",
+     "Title": "openssl: RFC7250 handshakes with unauthenticated servers don't abort as expected",
+     "Description": "Issue summary: Clients using RFC7250 Raw Public Keys (RPKs) to authenticate a\nserver may fail to notice that the server was not authenticated, because\nhandshakes don't abort as expected when the SSL_VERIFY_PEER verification mode\nis set.\n\nImpact summary: TLS and DTLS connections using raw public keys may be\nvulnerable to man-in-middle attacks when server authentication failure is not\ndetected by clients.\n\nRPKs are disabled by default in both TLS clients and TLS servers.  The issue\nonly arises when TLS clients explicitly enable RPK use by the server, and the\nserver, likewise, enables sending of an RPK instead of an X.509 certificate\nchain.  The affected clients are those that then rely on the handshake to\nfail when the server's RPK fails to match one of the expected public keys,\nby setting the verification mode to SSL_VERIFY_PEER.\n\nClients that enable server-side raw public keys can still find out that raw\npublic key verification failed by calling SSL_get_verify_result(), and those\nthat do, and take appropriate action, are not affected.  This issue was\nintroduced in the initial implementation of RPK support in OpenSSL 3.2.\n\nThe FIPS modules in 3.4, 3.3, 3.2, 3.1 and 3.0 are not affected by this issue.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-392"
+     ],
+     "VendorSeverity": {
+      "alma": 3,
+      "azure": 3,
+      "cbl-mariner": 3,
+      "ghsa": 1,
+      "oracle-oval": 3,
+      "redhat": 3,
+      "rocky": 3,
+      "ubuntu": 3
+     },
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
+       "V3Score": 7.4
+      }
+     },
+     "References": [
+      "http://www.openwall.com/lists/oss-security/2025/02/11/3",
+      "http://www.openwall.com/lists/oss-security/2025/02/11/4",
+      "https://access.redhat.com/errata/RHSA-2025:1330",
+      "https://access.redhat.com/security/cve/CVE-2024-12797",
+      "https://bugzilla.redhat.com/2342757",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2342757",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2024-12797",
+      "https://errata.almalinux.org/9/ALSA-2025-1330.html",
+      "https://errata.rockylinux.org/RLSA-2025:1330",
+      "https://github.com/openssl/openssl/commit/738d4f9fdeaad57660dcba50a619fafced3fd5e9",
+      "https://github.com/openssl/openssl/commit/798779d43494549b611233f92652f0da5328fbe7",
+      "https://github.com/openssl/openssl/commit/87ebd203feffcf92ad5889df92f90bb0ee10a699",
+      "https://github.com/pyca/cryptography",
+      "https://github.com/pyca/cryptography/security/advisories/GHSA-79v4-65xg-pq4g",
+      "https://linux.oracle.com/cve/CVE-2024-12797.html",
+      "https://linux.oracle.com/errata/ELSA-2025-1330.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2024-12797",
+      "https://openssl-library.org/news/secadv/20250211.txt",
+      "https://security.netapp.com/advisory/ntap-20250214-0001/",
+      "https://ubuntu.com/security/notices/USN-7264-1",
+      "https://www.cve.org/CVERecord?id=CVE-2024-12797"
+     ],
+     "PublishedDate": "2025-02-11T16:15:38.827Z",
+     "LastModifiedDate": "2026-11-06T22:18:41.713Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2025-15467",
+     "VendorIDs": [
+      "RHSA-2026:1473"
+     ],
+     "PkgID": "openssl-libs@3.0.7-28.el9_4",
+     "PkgName": "openssl-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+      "UID": "28fbcb7f4781510d",
+      "BOMRef": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&package-id=76975f51cf3dedcd&upstream=openssl-3.0.7-28.el9_4.src.rpm"
+     },
+     "InstalledVersion": "1:3.0.7-28.el9_4",
+     "FixedVersion": "1:3.5.1-7.el9_7",
+     "Status": "fixed",
+     "SeveritySource": "redhat",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-15467",
+     "Fingerprint": "sha256:fe73be26bbf6b29ad960d32fb265bebb1ac6d1ab8a6079cc00dc3882fab6f6b8",
+     "Title": "openssl: OpenSSL: Remote code execution or Denial of Service via oversized Initialization Vector in CMS parsing",
+     "Description": "Issue summary: Parsing CMS AuthEnvelopedData or EnvelopedData message with\nmaliciously crafted AEAD parameters can trigger a stack buffer overflow.\n\nImpact summary: A stack buffer overflow may lead to a crash, causing Denial\nof Service, or potentially remote code execution.\n\nWhen parsing CMS (Auth)EnvelopedData structures that use AEAD ciphers such as\nAES-GCM, the IV (Initialization Vector) encoded in the ASN.1 parameters is\ncopied into a fixed-size stack buffer without verifying that its length fits\nthe destination. An attacker can supply a crafted CMS message with an\noversized IV, causing a stack-based out-of-bounds write before any\nauthentication or tag verification occurs.\n\nApplications and services that parse untrusted CMS or PKCS#7 content using\nAEAD ciphers (e.g., S/MIME (Auth)EnvelopedData with AES-GCM) are vulnerable.\nBecause the overflow occurs prior to authentication, no valid key material\nis required to trigger it. While exploitability to remote code execution\ndepends on platform and toolchain mitigations, the stack-based write\nprimitive represents a severe risk.\n\nThe FIPS modules in 3.6, 3.5, 3.4, 3.3 and 3.0 are not affected by this\nissue, as the CMS implementation is outside the OpenSSL FIPS module\nboundary.\n\nOpenSSL 3.6, 3.5, 3.4, 3.3 and 3.0 are vulnerable to this issue.\n\nOpenSSL 1.1.1 and 1.0.2 are not affected by this issue.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-787",
+      "CWE-120"
+     ],
+     "VendorSeverity": {
+      "alma": 3,
+      "amazon": 3,
+      "azure": 4,
+      "julia": 3,
+      "oracle-oval": 3,
+      "photon": 4,
+      "redhat": 3,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CVSS": {
+      "julia": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+       "V3Score": 8.8
+      },
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+       "V3Score": 9.8
+      }
+     },
+     "References": [
+      "http://www.openwall.com/lists/oss-security/2026/01/27/10",
+      "http://www.openwall.com/lists/oss-security/2026/02/25/6",
+      "https://access.redhat.com/errata/RHSA-2026:1472",
+      "https://access.redhat.com/errata/RHSA-2026:1473",
+      "https://access.redhat.com/errata/RHSA-2026:1496",
+      "https://access.redhat.com/errata/RHSA-2026:1503",
+      "https://access.redhat.com/errata/RHSA-2026:1519",
+      "https://access.redhat.com/errata/RHSA-2026:1594",
+      "https://access.redhat.com/errata/RHSA-2026:1733",
+      "https://access.redhat.com/errata/RHSA-2026:1736",
+      "https://access.redhat.com/errata/RHSA-2026:2072",
+      "https://access.redhat.com/errata/RHSA-2026:2077",
+      "https://access.redhat.com/errata/RHSA-2026:2485",
+      "https://access.redhat.com/errata/RHSA-2026:2563",
+      "https://access.redhat.com/errata/RHSA-2026:2633",
+      "https://access.redhat.com/errata/RHSA-2026:2659",
+      "https://access.redhat.com/errata/RHSA-2026:2671",
+      "https://access.redhat.com/errata/RHSA-2026:2844",
+      "https://access.redhat.com/errata/RHSA-2026:2974",
+      "https://access.redhat.com/errata/RHSA-2026:2995",
+      "https://access.redhat.com/errata/RHSA-2026:3228",
+      "https://access.redhat.com/errata/RHSA-2026:3415",
+      "https://access.redhat.com/errata/RHSA-2026:3461",
+      "https://access.redhat.com/errata/RHSA-2026:3462",
+      "https://access.redhat.com/errata/RHSA-2026:4419",
+      "https://access.redhat.com/errata/RHSA-2026:4943",
+      "https://access.redhat.com/errata/RHSA-2026:6481",
+      "https://access.redhat.com/errata/RHSA-2026:7261",
+      "https://access.redhat.com/security/cve/CVE-2025-15467",
+      "https://bugzilla.redhat.com/2430375",
+      "https://bugzilla.redhat.com/2430376",
+      "https://bugzilla.redhat.com/2430377",
+      "https://bugzilla.redhat.com/2430378",
+      "https://bugzilla.redhat.com/2430379",
+      "https://bugzilla.redhat.com/2430380",
+      "https://bugzilla.redhat.com/2430381",
+      "https://bugzilla.redhat.com/2430386",
+      "https://bugzilla.redhat.com/2430387",
+      "https://bugzilla.redhat.com/2430388",
+      "https://bugzilla.redhat.com/2430389",
+      "https://bugzilla.redhat.com/2430390",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430375",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430376",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430377",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430378",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430379",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430380",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430381",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430386",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430387",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430388",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430389",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2430390",
+      "https://cert-portal.siemens.com/productcert/html/ssa-434797.html",
+      "https://cert-portal.siemens.com/productcert/html/ssa-734552.html",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-11187",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-15467",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-15468",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-15469",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-66199",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-68160",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-69418",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-69419",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-69420",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2025-69421",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-22795",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-22796",
+      "https://errata.almalinux.org/9/ALSA-2026-1473.html",
+      "https://errata.rockylinux.org/RLSA-2026:1473",
+      "https://github.com/advisories/GHSA-wvhq-3h88-rf6g",
+      "https://github.com/guiimoraes/CVE-2025-15467",
+      "https://github.com/openssl/openssl/commit/2c8f0e5fa9b6ee5508a0349e4572ddb74db5a703",
+      "https://github.com/openssl/openssl/commit/5f26d4202f5b89664c5c3f3c62086276026ba9a9",
+      "https://github.com/openssl/openssl/commit/6ced0fe6b10faa560e410e3ee8d6c82f06c65ea3",
+      "https://github.com/openssl/openssl/commit/ce39170276daec87f55c39dad1f629b56344429e",
+      "https://github.com/openssl/openssl/commit/d0071a0799f20cc8101730145349ed4487c268dc",
+      "https://linux.oracle.com/cve/CVE-2025-15467.html",
+      "https://linux.oracle.com/errata/ELSA-2026-50081.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2025-15467",
+      "https://openssl-library.org/news/secadv/20260127.txt",
+      "https://security.access.redhat.com/data/csaf/v2/vex/2025/cve-2025-15467.json",
+      "https://ubuntu.com/security/notices/USN-7980-1",
+      "https://www.cve.org/CVERecord?id=CVE-2025-15467"
+     ],
+     "PublishedDate": "2026-01-27T16:16:14.257Z",
+     "LastModifiedDate": "2026-12-08T13:18:02.55Z"
+    }
+   ]
+  }
+ ]
+}

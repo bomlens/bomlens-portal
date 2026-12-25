@@ -1,0 +1,106 @@
+{
+ "SchemaVersion": 2,
+ "Trivy": {
+  "Version": "0.72.0"
+ },
+ "ReportID": "01a2ac72-5ff8-74ce-82d9-35b8b2bb6844",
+ "CreatedAt": "2026-12-25T09:05:06.55231547Z",
+ "ArtifactName": "/in/new-amazonlinux.json",
+ "ArtifactType": "cyclonedx",
+ "Metadata": {
+  "OS": {
+   "Family": "amazon",
+   "Name": "2023"
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/new-amazonlinux.json (amazon 2023)",
+   "Class": "os-pkgs",
+   "Type": "amazon",
+   "Packages": [
+    {
+     "ID": "bash@5.2.15-1.amzn2023.0.2",
+     "Name": "bash",
+     "Identifier": {
+      "PURL": "pkg:rpm/amazon/bash@5.2.15-1.amzn2023.0.2?arch=x86_64&distro=amzn-2023&upstream=bash-5.2.15-1.amzn2023.0.2.src.rpm",
+      "UID": "5648ebb7406a1fc5",
+      "BOMRef": "pkg:rpm/amzn/bash@5.2.15-1.amzn2023.0.2?arch=x86_64&distro=amzn-2023&package-id=93252b72f8338a8d&upstream=bash-5.2.15-1.amzn2023.0.2.src.rpm"
+     },
+     "Version": "5.2.15",
+     "Release": "1.amzn2023.0.2",
+     "Arch": "x86_64",
+     "SrcName": "bash",
+     "SrcVersion": "5.2.15",
+     "SrcRelease": "1.amzn2023.0.2",
+     "Licenses": [
+      "GPLv3+"
+     ]
+    },
+    {
+     "ID": "expat@2.11.0-1.amzn2023.0.1",
+     "Name": "expat",
+     "Identifier": {
+      "PURL": "pkg:rpm/amazon/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm",
+      "UID": "ab30ea7be65e8e07",
+      "BOMRef": "pkg:rpm/amzn/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&package-id=b09a3f2e2337401e&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm"
+     },
+     "Version": "2.11.0",
+     "Release": "1.amzn2023.0.1",
+     "Arch": "x86_64",
+     "SrcName": "expat",
+     "SrcVersion": "2.11.0",
+     "SrcRelease": "1.amzn2023.0.1",
+     "Licenses": [
+      "MIT"
+     ]
+    }
+   ],
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-141596",
+     "PkgID": "expat@2.11.0-1.amzn2023.0.1",
+     "PkgName": "expat",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/amazon/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm",
+      "UID": "ab30ea7be65e8e07",
+      "BOMRef": "pkg:rpm/amzn/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&package-id=b09a3f2e2337401e&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm"
+     },
+     "InstalledVersion": "2.11.0-1.amzn2023.0.1",
+     "FixedVersion": "2.11.0-1.amzn2023.0.2",
+     "Status": "fixed",
+     "SeveritySource": "amazon",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-141596",
+     "DataSource": {
+      "ID": "amazon",
+      "Name": "Amazon Linux Security Center",
+      "URL": "https://alas.aws.amazon.com/"
+     },
+     "Fingerprint": "sha256:76d0bc3cffe45d1e6e8a3ab071b1965f84be47bdb9c0c48b0b5da53842aa7337",
+     "Title": "libexpat through 2.11.0 contains a NULL pointer dereference vulnerabil ...",
+     "Description": "libexpat through 2.11.0 contains a NULL pointer dereference vulnerability in doContent() in lib/xmlparse.c that mishandles parser suspension inside CDATA sections within internal general entities. Attackers can supply a crafted XML document to applications whose handlers suspend the parser inside the CDATA section, corrupting parser state and causing a crash.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-476"
+     ],
+     "VendorSeverity": {
+      "amazon": 3,
+      "azure": 2,
+      "ubuntu": 2
+     },
+     "References": [
+      "https://github.com/libexpat/libexpat/blob/R_2_11_0/expat/lib/xmlparse.c#L4203-L4208",
+      "https://github.com/libexpat/libexpat/issues/1419",
+      "https://github.com/libexpat/libexpat/pull/1545",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-141596",
+      "https://ubuntu.com/security/notices/USN-9720-1",
+      "https://www.cve.org/CVERecord?id=CVE-2026-141596",
+      "https://www.vulncheck.com/advisories/libexpat-through-2.11.0-null-pointer-dereference-via-entity-cdata-suspension"
+     ],
+     "PublishedDate": "2026-12-02T02:17:42.857Z",
+     "LastModifiedDate": "2026-12-02T17:17:33.893Z"
+    }
+   ]
+  }
+ ]
+}

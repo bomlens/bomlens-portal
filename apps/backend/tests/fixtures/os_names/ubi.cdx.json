@@ -1,0 +1,391 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:58d6d32b-3294-4e70-b6d2-606fa84b4677",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-25T18:04:24+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.57.2"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "e81034bda5c29f78",
+   "type": "container",
+   "name": "registry.access.redhat.com/ubi9/ubi-minimal",
+   "version": "sha256:c0e70387664f30cd9cf2795b547e4a9a51002c44a4a86aa9335ab030134bf392"
+  },
+  "properties": [
+   {
+    "name": "syft:image:labels:architecture",
+    "value": "x86_64"
+   },
+   {
+    "name": "syft:image:labels:build-date",
+    "value": "2024-09-18T21:23:26"
+   },
+   {
+    "name": "syft:image:labels:com.redhat.component",
+    "value": "ubi9-minimal-container"
+   },
+   {
+    "name": "syft:image:labels:com.redhat.license_terms",
+    "value": "https://www.redhat.com/en/about/red-hat-end-user-license-agreements#UBI"
+   },
+   {
+    "name": "syft:image:labels:description",
+    "value": "The Universal Base Image Minimal is a stripped down image that uses microdnf as a package manager. This base image is freely redistributable, but Red Hat only supports Red Hat technologies through subscriptions for Red Hat products. This image is maintained by Red Hat and updated regularly."
+   },
+   {
+    "name": "syft:image:labels:distribution-scope",
+    "value": "public"
+   },
+   {
+    "name": "syft:image:labels:io.buildah.version",
+    "value": "1.29.0"
+   },
+   {
+    "name": "syft:image:labels:io.k8s.description",
+    "value": "The Universal Base Image Minimal is a stripped down image that uses microdnf as a package manager. This base image is freely redistributable, but Red Hat only supports Red Hat technologies through subscriptions for Red Hat products. This image is maintained by Red Hat and updated regularly."
+   },
+   {
+    "name": "syft:image:labels:io.k8s.display-name",
+    "value": "Red Hat Universal Base Image 9 Minimal"
+   },
+   {
+    "name": "syft:image:labels:io.openshift.tags",
+    "value": "minimal rhel9"
+   },
+   {
+    "name": "syft:image:labels:maintainer",
+    "value": "Red Hat, Inc."
+   },
+   {
+    "name": "syft:image:labels:name",
+    "value": "ubi9-minimal"
+   },
+   {
+    "name": "syft:image:labels:release",
+    "value": "1227.1726694542"
+   },
+   {
+    "name": "syft:image:labels:summary",
+    "value": "Provides the latest release of the minimal Red Hat Universal Base Image 9."
+   },
+   {
+    "name": "syft:image:labels:url",
+    "value": "https://access.redhat.com/containers/#/registry.access.redhat.com/ubi9-minimal/images/9.4-1227.1726694542"
+   },
+   {
+    "name": "syft:image:labels:vcs-ref",
+    "value": "94baa7760359088a42ad33dc22d329a5ee2c7209"
+   },
+   {
+    "name": "syft:image:labels:vcs-type",
+    "value": "git"
+   },
+   {
+    "name": "syft:image:labels:vendor",
+    "value": "Red Hat, Inc."
+   },
+   {
+    "name": "syft:image:labels:version",
+    "value": "9.4"
+   }
+  ]
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&package-id=1bbc2936e211745f&upstream=bash-5.1.8-9.el9.src.rpm",
+   "type": "library",
+   "publisher": "Red Hat, Inc.",
+   "name": "bash",
+   "version": "5.1.8-9.el9",
+   "licenses": [
+    {
+     "license": {
+      "name": "GPLv3+"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:redhat:bash:5.1.8-9.el9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&upstream=bash-5.1.8-9.el9.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:f72362c98463bf060742f99c00c98289030cc7ab433ff61d58dd67e6a4a5c001"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "9.el9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "7738778"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bash-5.1.8-9.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&package-id=5f02557aba2b2ca5&upstream=bzip2-1.0.8-8.el9.src.rpm",
+   "type": "library",
+   "publisher": "Red Hat, Inc.",
+   "name": "bzip2-libs",
+   "version": "1.0.8-8.el9",
+   "licenses": [
+    {
+     "license": {
+      "name": "BSD"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:bzip2-libs:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&upstream=bzip2-1.0.8-8.el9.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/redhat/bzip2@1.0.8-8.el9?arch=src&distro=rhel-9.4",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bzip2-libs:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bzip2_libs:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bzip2_libs:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:redhat:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:redhat:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bzip2:bzip2-libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bzip2:bzip2_libs:1.0.8-8.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:f72362c98463bf060742f99c00c98289030cc7ab433ff61d58dd67e6a4a5c001"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "8.el9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "78740"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bzip2-1.0.8-8.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&package-id=76975f51cf3dedcd&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+   "type": "library",
+   "publisher": "Red Hat, Inc.",
+   "name": "openssl-libs",
+   "version": "1:3.0.7-28.el9_4",
+   "licenses": [
+    {
+     "license": {
+      "name": "ASL 2.0"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:openssl-libs:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/redhat/openssl@3.0.7-28.el9_4?arch=src&distro=rhel-9.4&epoch=1",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl-libs:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl_libs:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl_libs:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:openssl:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:redhat:openssl-libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:redhat:openssl_libs:1\\:3.0.7-28.el9_4:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:f72362c98463bf060742f99c00c98289030cc7ab433ff61d58dd67e6a4a5c001"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:epoch",
+     "value": "1"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "28.el9_4"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "5439228"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "openssl-3.0.7-28.el9_4.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "os:rhel@9.4",
+   "type": "operating-system",
+   "name": "rhel",
+   "version": "9.4",
+   "description": "Red Hat Enterprise Linux 9.4 (Plow)",
+   "cpe": "cpe:2.3:o:redhat:enterprise_linux:9:*:baseos:*:*:*:*:*",
+   "swid": {
+    "tagId": "rhel",
+    "name": "rhel",
+    "version": "9.4"
+   },
+   "externalReferences": [
+    {
+     "url": "https://issues.redhat.com/",
+     "type": "issue-tracker"
+    },
+    {
+     "url": "https://www.redhat.com/",
+     "type": "website"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "rhel"
+    },
+    {
+     "name": "syft:distro:idLike:0",
+     "value": "fedora"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "Red Hat Enterprise Linux 9.4 (Plow)"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "9.4"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:rpm/redhat/bash@5.1.8-9.el9?arch=x86_64&distro=rhel-9.4&package-id=1bbc2936e211745f&upstream=bash-5.1.8-9.el9.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/redhat/bzip2-libs@1.0.8-8.el9?arch=x86_64&distro=rhel-9.4&package-id=5f02557aba2b2ca5&upstream=bzip2-1.0.8-8.el9.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/redhat/openssl-libs@3.0.7-28.el9_4?arch=x86_64&distro=rhel-9.4&epoch=1&package-id=76975f51cf3dedcd&upstream=openssl-3.0.7-28.el9_4.src.rpm",
+   "dependsOn": []
+  }
+ ]
+}

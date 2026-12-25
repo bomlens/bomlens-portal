@@ -484,3 +484,34 @@ def test_a_finding_on_a_renamed_distribution_lands_on_the_uploaded_component(
     scan_id, _ = _ingest(tmp_path, upload)
 
     assert [purl for _, purl in _findings(sync_session, scan_id)] == [f"{stored}?arch=x86_64"]
+
+
+@pytest.mark.parametrize(
+    "image", ["almalinux", "amazonlinux", "oraclelinux", "ubi", "sles", "mariner"]
+)
+def test_a_syft_sbom_gets_findings_on_its_own_components(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session, image: str
+) -> None:
+    """Real Syft output, and the report Trivy gave on the prepared copy of it."""
+    fixtures = NEXT.parent / "os_names"
+    upload = fixtures / f"{image}.cdx.json"
+    report = json.loads((fixtures / f"{image}.trivy-report.json").read_text())
+    reported = [v for r in report["Results"] for v in r.get("Vulnerabilities", [])]
+
+    def _recorded(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        read = {c.get("purl") for c in json.loads(sbom_path.read_text())["components"]}
+        assert {v["PkgIdentifier"]["PURL"] for v in reported} <= read
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _recorded)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    findings = _findings(sync_session, scan_id)
+    uploaded = {c.get("purl") for c in json.loads(upload.read_text())["components"]}
+    assert reported
+    assert len(findings) == len({(v["VulnerabilityID"], v["PkgName"]) for v in reported})
+    assert {purl for _, purl in findings} <= uploaded

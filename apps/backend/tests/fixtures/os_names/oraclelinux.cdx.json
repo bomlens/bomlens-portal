@@ -1,0 +1,287 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.7",
+ "serialNumber": "urn:uuid:71cc4c0a-28bb-42a7-a6c3-522327783dc4",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-25T18:04:18+09:00",
+  "tools": {
+   "components": [
+    {
+     "type": "application",
+     "author": "anchore",
+     "name": "syft",
+     "version": "1.57.2"
+    }
+   ]
+  },
+  "component": {
+   "bom-ref": "8792ee24e31414b0",
+   "type": "container",
+   "name": "docker.io/library/oraclelinux",
+   "version": "sha256:cd70d39b739c7603c8486165e2d36662973b2c4ae9afb00cff81d768009b5f1a"
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:rpm/ol/bash@5.1.8-9.el9?arch=x86_64&distro=ol-9.9&package-id=d1c49b193023a1f5&upstream=bash-5.1.8-9.el9.src.rpm",
+   "type": "library",
+   "publisher": "Oracle America",
+   "name": "bash",
+   "version": "5.1.8-9.el9",
+   "licenses": [
+    {
+     "license": {
+      "name": "GPLv3+"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:oracleamerica:bash:5.1.8-9.el9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/ol/bash@5.1.8-9.el9?arch=x86_64&distro=ol-9.9&upstream=bash-5.1.8-9.el9.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:a926c39ea623a1ec6737f277e569ad6b3572b6479d4f05ab44b3861147176be9"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "9.el9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "7738770"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "bash-5.1.8-9.el9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/ol/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&package-id=53d36e4857d3bbb0&upstream=gnutls-3.8.10-9.el9_8.src.rpm",
+   "type": "library",
+   "publisher": "Oracle America",
+   "name": "gnutls",
+   "version": "3.8.10-9.el9_8",
+   "licenses": [
+    {
+     "license": {
+      "name": "GPLv3+ and LGPLv2+"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:oracleamerica:gnutls:3.8.10-9.el9_8:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/ol/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&upstream=gnutls-3.8.10-9.el9_8.src.rpm",
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:gnutls:gnutls:3.8.10-9.el9_8:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:a926c39ea623a1ec6737f277e569ad6b3572b6479d4f05ab44b3861147176be9"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "9.el9_8"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "4142919"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "gnutls-3.8.10-9.el9_8.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "pkg:rpm/ol/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&package-id=619d4ab6b44d7be0&upstream=sqlite-3.34.1-12.el9_9.src.rpm",
+   "type": "library",
+   "publisher": "Oracle America",
+   "name": "sqlite-libs",
+   "version": "3.34.1-12.el9_9",
+   "licenses": [
+    {
+     "license": {
+      "name": "Public Domain"
+     }
+    }
+   ],
+   "cpe": "cpe:2.3:a:oracleamerica:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*",
+   "purl": "pkg:rpm/ol/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&upstream=sqlite-3.34.1-12.el9_9.src.rpm",
+   "externalReferences": [
+    {
+     "url": "pkg:rpm/ol/sqlite@3.34.1-12.el9_9?arch=src&distro=ol-9.9",
+     "type": "source-distribution"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:package:foundBy",
+     "value": "rpm-db-cataloger"
+    },
+    {
+     "name": "syft:package:type",
+     "value": "rpm"
+    },
+    {
+     "name": "syft:package:metadataType",
+     "value": "rpm-db-entry"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:oracleamerica:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite-libs:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite-libs:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite_libs:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite_libs:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite:sqlite-libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:cpe23",
+     "value": "cpe:2.3:a:sqlite:sqlite_libs:3.34.1-12.el9_9:*:*:*:*:*:*:*"
+    },
+    {
+     "name": "syft:location:0:layerID",
+     "value": "sha256:a926c39ea623a1ec6737f277e569ad6b3572b6479d4f05ab44b3861147176be9"
+    },
+    {
+     "name": "syft:location:0:path",
+     "value": "/var/lib/rpm/rpmdb.sqlite"
+    },
+    {
+     "name": "syft:metadata:release",
+     "value": "12.el9_9"
+    },
+    {
+     "name": "syft:metadata:size",
+     "value": "1373360"
+    },
+    {
+     "name": "syft:metadata:sourceRpm",
+     "value": "sqlite-3.34.1-12.el9_9.src.rpm"
+    }
+   ]
+  },
+  {
+   "bom-ref": "os:ol@9.9",
+   "type": "operating-system",
+   "name": "ol",
+   "version": "9.9",
+   "description": "Oracle Linux Server 9.9",
+   "cpe": "cpe:2.3:o:oracle:linux:9:9:server:*:*:*:*:*",
+   "swid": {
+    "tagId": "ol",
+    "name": "ol",
+    "version": "9.9"
+   },
+   "externalReferences": [
+    {
+     "url": "https://github.com/oracle/oracle-linux",
+     "type": "issue-tracker"
+    },
+    {
+     "url": "https://linux.oracle.com/",
+     "type": "website"
+    }
+   ],
+   "properties": [
+    {
+     "name": "syft:distro:extendedSupport",
+     "value": "false"
+    },
+    {
+     "name": "syft:distro:id",
+     "value": "ol"
+    },
+    {
+     "name": "syft:distro:idLike:0",
+     "value": "fedora"
+    },
+    {
+     "name": "syft:distro:prettyName",
+     "value": "Oracle Linux Server 9.9"
+    },
+    {
+     "name": "syft:distro:variant",
+     "value": "Server"
+    },
+    {
+     "name": "syft:distro:variantID",
+     "value": "server"
+    },
+    {
+     "name": "syft:distro:versionID",
+     "value": "9.9"
+    }
+   ]
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:rpm/ol/bash@5.1.8-9.el9?arch=x86_64&distro=ol-9.9&package-id=d1c49b193023a1f5&upstream=bash-5.1.8-9.el9.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/ol/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&package-id=53d36e4857d3bbb0&upstream=gnutls-3.8.10-9.el9_8.src.rpm",
+   "dependsOn": []
+  },
+  {
+   "ref": "pkg:rpm/ol/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&package-id=619d4ab6b44d7be0&upstream=sqlite-3.34.1-12.el9_9.src.rpm",
+   "dependsOn": []
+  }
+ ]
+}
