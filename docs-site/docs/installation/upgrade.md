@@ -240,6 +240,12 @@ Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detect
 
 Only the newest upload of each branch or tag is matched, so an older one with a release label is not. You do not have to upload these again. Migration 0143 adds two nullable columns to `scans`.
 
+## Upgrading to 0.31.0: webhooks of several projects on one repository {#webhook-delivery-key}
+
+Migration 0144 replaces the unique index of `webhook_deliveries`, so that each project checks for duplicate deliveries on its own. Existing rows are kept unchanged and there is nothing to do. The table cannot be written while the new indexes are built, which takes moments: it holds the deliveries of the last `WEBHOOK_DELIVERY_RETENTION_DAYS` (90) days.
+
+If [several projects register one repository](../ci-integration/webhooks.md#shared-repository) and each has its webhook on the Git host, every one of them is scanned on a push from now on. Before, only one was. Expect more scans on those repositories.
+
 ## Upgrading to 0.31.0: account names already in the audit log {#audit-plaintext-rows}
 
 From 0.31.0 the audit log masks the account names of registry, ticket tracker and code host connections, the picture links and provider ids of social sign-ins, and credentials in evidence links (except a password with an unescaped `/`). The upgrade does not change rows written before it: audit rows cannot be edited, and `AUDIT_LOG_RETENTION_DAYS` does not delete them on its own. They stay until you [purge exported rows by hand](../admin-guide/audit-log.md#retention). [Account names and links](../admin-guide/audit-log.md#account-names) has a query that counts them. Revoke a token that was recorded this way.

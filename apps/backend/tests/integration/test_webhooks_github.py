@@ -126,11 +126,9 @@ async def _make_github_project(
     NOTE: ``git_url`` defaults to a per-call unique URL. Tests run against the
     real Postgres dev instance, which is NOT truncated between runs, so a
     constant default URL would leave many ``Project`` rows sharing the same
-    ``git_url`` from prior sessions. ``services.webhook_service._find_project_by_git_url``
-    does ``select(Project).where(...).first()`` with no ORDER BY, so it would
-    pick an arbitrary stale project (with a different shared secret) and
-    HMAC verification would fail (401). Using a unique URL per call is the
-    test-isolation fix.
+    ``git_url`` from prior sessions. ``services.webhook_service._find_projects_by_git_url``
+    would then check the delivery against every one of those rows. A unique URL
+    per call keeps the test's own project the only candidate.
     """
     factory = await _factory(client)
     async with factory() as session:
@@ -430,6 +428,43 @@ async def test_capacity_skip_leaves_the_delivery_id_reusable(
     assert rows[0].enqueued_scan_id is not None
 
 
+async def test_a_delivery_skipped_as_archived_can_be_redelivered_after_a_restore(
+    client: AsyncClient,
+    captured_dispatches: list[str],
+) -> None:
+    """The capacity retry records this outcome; the redelivery must not read as
+    a duplicate, or the push stays unscanned."""
+    project, secret = await _make_github_project(client)
+    body = json.dumps(_push_payload(project.git_url)).encode()
+    delivery_id = str(uuid.uuid4())
+    factory = await _factory(client)
+    async with factory() as session:
+        session.add(
+            WebhookDelivery(
+                provider="github",
+                delivery_id=delivery_id,
+                event_type="push",
+                payload_hash="0" * 64,
+                project_id=project.id,
+                outcome="skipped_project_archived",
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        "/v1/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Hub-Signature-256": _sign(body, secret),
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": delivery_id,
+        },
+    )
+    assert response.json()["status"] == "enqueued", response.text
+    assert len(captured_dispatches) == 1
+
+
 async def test_unauthenticated_delivery_writes_nothing(
     client: AsyncClient, captured_dispatches: list[str]
 ) -> None:
@@ -490,6 +525,7 @@ async def test_push_behind_an_active_scan_says_it_was_skipped(
     assert first.json()["status"] == "enqueued"
 
     # A DIFFERENT delivery id — this is a new event, not a replay.
+    skipped_id = str(uuid.uuid4())
     second = await client.post(
         "/v1/webhooks/github",
         content=body,
@@ -497,13 +533,26 @@ async def test_push_behind_an_active_scan_says_it_was_skipped(
             "Content-Type": "application/json",
             "X-Hub-Signature-256": _sign(body, secret),
             "X-GitHub-Event": "push",
-            "X-GitHub-Delivery": str(uuid.uuid4()),
+            "X-GitHub-Delivery": skipped_id,
         },
     )
     assert second.status_code == 200, second.text
     assert second.json()["status"] == "skipped_active_scan"
     assert second.json()["scan_id"] is None
     assert len(captured_dispatches) == 1
+
+    # Sending the skipped delivery again does not scan it (the guide says so).
+    resent = await client.post(
+        "/v1/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Hub-Signature-256": _sign(body, secret),
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": skipped_id,
+        },
+    )
+    assert resent.json()["status"] == "duplicate", resent.text
 
     # And a true replay of the first delivery still reads as duplicate, so the
     # two remain distinguishable.
