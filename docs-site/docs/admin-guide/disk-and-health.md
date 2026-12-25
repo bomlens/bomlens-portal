@@ -116,8 +116,8 @@ Each card has a warn threshold and a critical threshold:
 
 | Threshold | Default | Effect |
 |---|---|---|
-| **Warn** | 80% | Yellow card, dashboard banner, no other side effect. |
-| **Critical** | 90% | Red card, dashboard banner, an admin notification fires. |
+| **Warn** | 80% | Yellow card, no other side effect. |
+| **Critical** | 90% | Red card. No notification is sent ([Notification triggers](#notification-triggers)). |
 
 Override in `.env`:
 

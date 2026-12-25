@@ -71,7 +71,7 @@ None of these need touching for a standard internet-connected install. For a dep
 
 - `docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting` shows the backend accepted boot with your `.env` - a rejected `CORS_ALLOWED_ORIGINS` or an under-length `SECRET_KEY` crashes the process instead of starting degraded, so a running container already means those two checks passed.
 - Load the portal's public URL in a browser with dev tools open and confirm the API responses carry `Access-Control-Allow-Origin` set to your exact origin, not `*`.
-- `curl -I https://<your-domain>/metrics` returns `404` unless you deliberately enabled it, and `401`/`403` rather than a body if `METRICS_TOKEN` is set and you omit the bearer token.
+- `curl -i https://<your-domain>/metrics` should not show metrics. Compose does not route the path, so it returns the web app's HTML. The Helm Ingress does route it: the answer is `404` unless you deliberately enabled it, and also `404` if `METRICS_TOKEN` is set and you omit the bearer token. If metrics appear without a token, set `METRICS_TOKEN`.
 - Attempt a login with an obviously weak password (`password123`) against `/auth/register` in a scratch environment and confirm it is refused with a 422.
 
 ## Troubleshooting

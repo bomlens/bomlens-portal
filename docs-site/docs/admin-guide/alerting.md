@@ -32,7 +32,10 @@ scrape_configs:
     metrics_path: /metrics
     # bearer_token: "<METRICS_TOKEN, if you set one>"
     static_configs:
-      - targets: ["<your-host>:443"]
+      # Compose does not route /metrics publicly: attach Prometheus to the
+      # `trustedoss` network. Through the Helm Ingress, use `scheme: https`
+      # and "<your-host>:443" instead.
+      - targets: ["backend:8000"]
 ```
 
 Wiring the firing alerts to a page (Alertmanager routes, PagerDuty/Slack

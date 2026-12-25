@@ -106,6 +106,24 @@ async def test_outcomes_are_counted_per_task_and_outcome(
     assert counts[(task_name, "failed")] == 1
 
 
+async def test_an_outcome_with_no_runs_has_no_entry(
+    session: AsyncSession, task_name: str
+) -> None:
+    # The example backup alert uses absent() on outcome="succeeded". Filling
+    # the missing pairs with 0 would keep it from ever firing.
+    await _insert(
+        session,
+        task_name,
+        started_ago=timedelta(hours=1),
+        duration=timedelta(seconds=1),
+        outcome="failed",
+    )
+
+    counts = await _task_run_outcomes(session)
+
+    assert {outcome for name, outcome in counts if name == task_name} == {"failed"}
+
+
 async def test_an_unfinished_run_is_counted_as_running(
     session: AsyncSession, task_name: str
 ) -> None:

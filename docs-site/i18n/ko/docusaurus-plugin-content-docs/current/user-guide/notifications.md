@@ -1,7 +1,7 @@
 ---
 id: notifications
 title: 알림
-description: 스캔·게이트·CVE·SLA·승인·디스크 이벤트에 대한 인앱·이메일·Slack·Teams 알림을 읽고, 설정하고, 무음 처리합니다.
+description: 스캔·게이트·CVE·SLA·승인 이벤트에 대한 인앱·이메일·Slack·Teams 알림을 읽고, 설정하고, 무음 처리합니다.
 sidebar_label: 알림
 sidebar_position: 8
 ---
