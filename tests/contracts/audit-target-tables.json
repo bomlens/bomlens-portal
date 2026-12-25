@@ -1,5 +1,6 @@
 {
   "$comment": "Every value of audit_logs.target_table the audit filters accept. The backend Literal (schemas/admin_ops.py::AuditTargetTable) and the frontend list (features/admin/audit/api/adminAuditApi.ts::AUDIT_TARGET_TABLES) are each asserted equal to this, from apps/backend/tests/unit/test_audit_vocabulary.py and apps/frontend/tests/unit/contracts/catalogMirrors.test.ts.",
+  "same_table": [["groups", "teams"]],
   "target_tables": [
     "api_keys",
     "backups",

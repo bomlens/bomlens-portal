@@ -350,7 +350,12 @@
       "invalid": {
         "unknown_table": "주소에 이 포털이 모르는 대상 테이블({{value}})이 있습니다. 행을 표시하지 않습니다.",
         "target_needs_table": "주소에 대상 테이블 없이 대상 ID가 있습니다. 행을 표시하지 않습니다.",
-        "clear": "테이블 필터 지우기"
+        "clear": "테이블 필터 지우기",
+        "target_id_too_long": "대상 ID가 64자를 넘습니다. 행을 표시하지 않습니다.",
+        "request_id_too_long": "요청 ID가 64자를 넘습니다. 행을 표시하지 않습니다.",
+        "target_id_blank": "대상 ID에 공백만 있습니다. 행을 표시하지 않습니다.",
+        "request_id_blank": "요청 ID에 공백만 있습니다. 행을 표시하지 않습니다.",
+        "clear_value": "ID 필터 지우기"
       }
     },
     "health": {

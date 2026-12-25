@@ -26,7 +26,7 @@ from typing import Any, get_args
 import pytest
 from pydantic import ValidationError
 
-from core.audit_vocabulary import DIRECT_AUDIT_TARGETS, audit_target_tables
+from core.audit_vocabulary import _SAME_TABLE, DIRECT_AUDIT_TARGETS, audit_target_tables
 from schemas.admin_ops import AuditSearchQuery, AuditTargetTable
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -165,6 +165,11 @@ def test_directly_written_tables_are_listed_exactly() -> None:
 def test_filter_literal_equals_the_vocabulary() -> None:
     """A new model (or a removed one) fails here until the Literal follows."""
     assert set(get_args(AuditTargetTable)) == audit_target_tables()
+
+
+def test_shared_fixture_equals_the_names_stored_for_one_table() -> None:
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))["same_table"]
+    assert {frozenset(names) for names in fixture} == set(_SAME_TABLE)
 
 
 def test_shared_fixture_equals_the_filter_literal() -> None:

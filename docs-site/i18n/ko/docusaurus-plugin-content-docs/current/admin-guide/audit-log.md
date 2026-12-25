@@ -78,14 +78,14 @@ sidebar_position: 4
 로드맵 항목입니다.
 :::
 
-시스템 작업(Celery)도 기록합니다. 각 행은 동사만 담고 `target_table`을 별도로 가집니다. 예시:
+시스템 작업(Celery)도 기록합니다. 각 행에는 `action`(`create` 같은 일반 동작 또는 `backup.completed` 같은 이름 있는 이벤트)과 `target_table`이 있습니다. 예시:
 
 - `target_table=scans&action=create`(시스템, Webhook이 스캔 트리거)
 - `target_table=backups&action=backup.completed`
 - `target_table=notifications&action=create`
 
 :::note 필터에 쓸 수 있는 `target_table` 값
-필터는 포털이 기록하는 모든 이름을 받습니다. 감사하는 모든 테이블, 자체 테이블 없이 기록하는 이벤트(`backups`), 그리고 `groups`의 이름을 바꾸기 전 이름인 `teams`입니다. 업그레이드 전에 기록한 행은 고칠 수 없으므로 `target_table=groups`와 `target_table=teams`는 어느 쪽을 써도 두 이름의 행을 모두 돌려줍니다. 그 밖의 값은 `422`를 반환합니다.
+필터는 포털이 기록하는 모든 이름을 받습니다. 감사하는 모든 테이블, 자체 테이블 없이 기록하는 이벤트(`backups`), 그리고 `groups`의 이름을 바꾸기 전 이름인 `teams`입니다. 업그레이드 전에 기록한 행은 고칠 수 없으므로 `target_table=groups`와 `target_table=teams`는 어느 쪽을 써도 두 이름의 행을 모두 돌려줍니다. 그 밖의 값은 `422`를 반환합니다. 이전 버전이 지금 목록에 없는 이름으로 남긴 행은 `action`, 날짜 범위, `q`로 찾습니다.
 :::
 
 ## 감사 로그 페이지
@@ -99,7 +99,8 @@ sidebar_position: 4
 - **행위자**: 사용자 선택 목록입니다. 이름이나 이메일 일부를 입력한 뒤 사람을 고릅니다. 비활성화된 계정도 목록에 나옵니다. URL에는 사용자 id(`actor=<uuid>`)가 남으므로, 링크를 공유하면 같은 사람이 선택됩니다. **모든 행위자**를 고르면 선택이 해제됩니다.
 - **대상 테이블**: `target_table`에 들어갈 수 있는 모든 이름을 검색해서 고르는 목록입니다. 포털이 모르는 값이 URL에 있으면 전체 행 대신 오류를 보여 줍니다.
 - **대상 ID**: `target_id`와 정확히 일치하는 행을 찾습니다. 대상 테이블이 있어야 하며, 고르기 전에는 입력할 수 없습니다.
-- **요청 ID**: `request_id`와 정확히 일치하는 행, 즉 한 요청이 남긴 모든 행을 찾습니다.
+- **요청 ID**: `request_id`와 정확히 일치하는 행, 즉 한 요청이 남긴 모든 행을 찾습니다. 이 값은 호출자가 `X-Request-ID` 헤더로 정할 수 있으므로 행의 행위자와 시각도 함께 확인하세요.
+- 64자를 넘거나 공백만 있는 대상 ID와 요청 ID는 잘라 쓰거나 무시하지 않고 거절합니다(`422`).
 - **동작**: 포털이 기록하는 모든 동작을 고르는 선택 목록입니다. 일반 동작인 `create`, `update`, `delete`, `archive`, `unarchive` 다음에 `backup.restore_requested`, `user.mfa_cleared`, `sca_pr_comment.posted` 같은 이름 있는 이벤트가 이어집니다. 이 화면은 대소문자를 구분하지 않는 정확한 일치(`action_match=exact`)로 조회합니다. 그래서 `archive`를 고르면 `archive` 행만 나오고 `unarchive` 행은 나오지 않으며, `update`를 골라도 `sca_pr_comment.updated` 행은 나오지 않습니다. CSV 내보내기도 같은 방식으로 비교합니다. API는 기본값으로 부분 문자열 비교를 유지합니다. 자세한 내용은 [API에서 동작으로 거르기](#action-match)를 참고하세요.
 - **날짜 범위** — `from`과 `to`(사용자 지정).
 - **검색** — 자유 텍스트 쿼리(`q`). JSON 인코딩된 `diff` 컬럼에 대해 `ilike` 매칭을 수행합니다. `action`과 `target_table`은 별도 필터 파라미터(`action=`, `target_table=`)이며 `q`는 이 두 컬럼을 매칭하지 않습니다.

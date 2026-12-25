@@ -7,6 +7,7 @@
  * time column descending, then the id descending.
  */
 import {
+  Refused,
   Unsupported,
   boolParam,
   byInstant,
@@ -115,6 +116,25 @@ function bound(query: Query, key: string): number | undefined {
   return value;
 }
 
+/**
+ * Stored names that mean one table (core/audit_vocabulary.py): asking for one
+ * returns the others' rows too. Pinned to the backend through
+ * tests/contracts/audit-target-tables.json.
+ */
+export const AUDIT_SAME_TABLES: readonly (readonly string[])[] = [
+  ["groups", "teams"],
+];
+
+/** `target_id` / `request_id`, checked the way the server checks them. */
+function exactId(query: Query, key: string): string | undefined {
+  const raw = query.get(key);
+  if (raw === undefined || raw === "") return undefined;
+  const value = raw.trim();
+  if ([...raw].length > 64 || value === "" || /[\0\r\n]/.test(value))
+    throw new Refused(key);
+  return value;
+}
+
 function audit(full: Row, query: Query): Row {
   onlyParams(query, [
     "page",
@@ -125,12 +145,18 @@ function audit(full: Row, query: Query): Row {
     "action_match",
     "from",
     "to",
+    "target_id",
+    "request_id",
   ]);
   const { page, pageSize } = paging(query);
+  const targetId = exactId(query, "target_id");
+  const requestId = exactId(query, "request_id");
   const actor = query.get("actor_user_id");
   const table = query.get("target_table");
   if (table !== undefined && !TARGET_TABLES_PATTERN.test(table))
     throw new Unsupported("target_table");
+  if (targetId !== undefined && table === undefined)
+    throw new Refused("target_id");
   const rawAction = query.get("action");
   if (rawAction !== undefined && rawAction.length > 64)
     throw new Unsupported("action");
@@ -145,7 +171,14 @@ function audit(full: Row, query: Query): Row {
   let rows = (full.items as Row[]) ?? [];
   if (actor !== undefined)
     rows = rows.filter((r) => r.actor_user_id === actor.toLowerCase());
-  if (table !== undefined) rows = rows.filter((r) => r.target_table === table);
+  if (table !== undefined) {
+    const names = AUDIT_SAME_TABLES.find((g) => g.includes(table)) ?? [table];
+    rows = rows.filter((r) => names.includes(String(r.target_table)));
+  }
+  if (targetId !== undefined)
+    rows = rows.filter((r) => r.target_id === targetId);
+  if (requestId !== undefined)
+    rows = rows.filter((r) => r.request_id === requestId);
   if (action && match === "exact") {
     rows = rows.filter(
       (r) => String(r.action).toLowerCase() === action.toLowerCase(),

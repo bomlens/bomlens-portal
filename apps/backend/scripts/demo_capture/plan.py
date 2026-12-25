@@ -138,6 +138,9 @@ class Sample:
 
     query: str
     min_items: int = 1
+    # A name in ``SOURCES`` whose first binding fills the query's placeholders,
+    # for a value only the captured stack knows.
+    source: str | None = None
 
 
 # Keys emptied in every answer. A scan of an uploaded SBOM keeps the upload's
@@ -171,6 +174,13 @@ SOURCES: Mapping[str, Source] = {
         request="/v1/projects?page=1&size=100",
         items="items",
         fields={"project_id": "id"},
+    ),
+    # The newest audit row of a project: written by one of the data step's
+    # requests, so it has both a target id and a request id to sample.
+    "audit_project_row": Source(
+        request="/v1/admin/audit?target_table=projects&page=1&page_size=1",
+        items="items",
+        fields={"audit_target_id": "target_id", "audit_request_id": "request_id"},
     ),
     "project_scan": Source(
         parent="project",
@@ -1038,6 +1048,11 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("action=create&action_match=exact&page=1&page_size=50"),
         Sample("action=project.create&action_match=exact&page=1&page_size=50", 0),
         Sample("from=2000-01-01T00:00&page=1&page_size=50&to=2100-01-01T00:00"),
+        Sample(
+            "page=1&page_size=50&target_id={audit_target_id}&target_table=projects",
+            source="audit_project_row",
+        ),
+        Sample("page=1&page_size=50&request_id={audit_request_id}", source="audit_project_row"),
     ),
     "admin-scans": (
         Sample("page=1&page_size=50", 1),

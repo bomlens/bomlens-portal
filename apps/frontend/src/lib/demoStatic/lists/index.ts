@@ -42,7 +42,7 @@ import {
   scanList,
 } from "@/lib/demoStatic/lists/workspace";
 
-export { Unsupported } from "@/lib/demoStatic/lists/core";
+export { Refused, Unsupported } from "@/lib/demoStatic/lists/core";
 export type { ListContext, ListHandler } from "@/lib/demoStatic/lists/types";
 
 export interface ListEntry {

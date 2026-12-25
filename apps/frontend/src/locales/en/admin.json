@@ -350,7 +350,12 @@
       "invalid": {
         "unknown_table": "The address names a target table this portal does not know: {{value}}. No rows are shown.",
         "target_needs_table": "The address has a target ID without a target table. No rows are shown.",
-        "clear": "Clear the table filter"
+        "clear": "Clear the table filter",
+        "target_id_too_long": "The target ID is longer than 64 characters. No rows are shown.",
+        "request_id_too_long": "The request ID is longer than 64 characters. No rows are shown.",
+        "target_id_blank": "The target ID is only spaces. No rows are shown.",
+        "request_id_blank": "The request ID is only spaces. No rows are shown.",
+        "clear_value": "Clear the ID filter"
       }
     },
     "health": {

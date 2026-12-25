@@ -78,7 +78,7 @@ journald aggregator. Promoting these to `audit_logs` rows is on the
 the roadmap.
 :::
 
-System jobs (Celery) also log. Each row carries the bare action verb plus its `target_table`. Examples:
+System jobs (Celery) also log. Each row carries an `action`, either a generic verb such as `create` or a named event such as `backup.completed`, plus its `target_table`. Examples:
 
 - `target_table=scans&action=create` (system, when a webhook triggers a scan)
 - `target_table=backups&action=backup.completed`
@@ -89,7 +89,9 @@ The filter accepts every name the portal writes: each audited table, the events
 written without a table of their own (`backups`), and `teams`, the name of
 `groups` before the rename. `target_table=groups` and `target_table=teams`
 both return the rows of either name, because rows written before the upgrade
-cannot be changed. Any other value returns `422`.
+cannot be changed. Any other value returns `422`. Rows that an older release
+wrote under a name no longer on the list are found with `action`, the date range
+and `q`.
 :::
 
 ## The audit log page
@@ -103,7 +105,8 @@ The inline filter bar in this release:
 - **Actor**: a user picker. Type part of a name or email and choose the person; deactivated accounts are listed too. The URL carries the user's id (`actor=<uuid>`), so a shared link selects the same person. Choose **All actors** to clear it.
 - **Target table**: a searchable list of every name in `target_table`. A URL that names a value the portal does not know shows an error instead of every row.
 - **Target ID**: the exact `target_id`. It needs a target table, and is unavailable until you pick one.
-- **Request ID**: the exact `request_id`, which returns every row one request wrote.
+- **Request ID**: the exact `request_id`, which returns every row one request wrote. The caller can set this value with the `X-Request-ID` header, so check the actor and time of the rows too.
+- A target ID or request ID that is longer than 64 characters or only spaces is refused (`422`) rather than cut or ignored.
 - **Action**: a select over every action the portal writes: the generic verbs `create`, `update`, `delete`, `archive` and `unarchive`, followed by named events such as `backup.restore_requested`, `user.mfa_cleared` or `sca_pr_comment.posted`. The page asks for an exact match (`action_match=exact`, case-insensitive), so `archive` returns only `archive` rows, not `unarchive`, and `update` does not return `sca_pr_comment.updated`. The CSV export uses the same match. The API keeps a substring match as its default; see [Filtering by action over the API](#action-match).
 - **Date range** — `from` and `to` (custom).
 - **Search** — free-text query (`q`). Performs an `ilike` match against the JSON-encoded `diff` column. `action` and `target_table` are separate filter parameters (`action=`, `target_table=`); `q` does not match those columns.

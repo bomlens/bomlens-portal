@@ -17,10 +17,11 @@
  * pattern) so a filtered view survives reload and can be shared. Params:
  * actor / target_table / target_id / request_id / action / from / to / q /
  * page / page_size. Defaults DELETE the param so the URL stays clean; unknown
- * or invalid values fall back to the default, except `target_table` (and a
- * `target_id` without one): showing every row for a filter that was not
- * applied would mislead, so the page says so and lists nothing. The diff search keeps a local mirror and
- * commits to the URL after a 300ms debounce so typing doesn't spam history.
+ * or invalid values fall back to the default, except `target_table`,
+ * `target_id` and `request_id`: showing every row (or the rows for a cut-off
+ * id) for a filter that was not applied would mislead, so the page says so and
+ * lists nothing. The text inputs keep a local mirror and commit to the URL
+ * after a 300ms debounce so typing doesn't spam history.
  *
  * L-15: the list auto-refreshes every 2.5s (see useAdminAudit) so writes
  * show up without pressing Refresh.
@@ -116,6 +117,18 @@ function parseDateTimeParam(v: string | null): string {
 function parseTextParam(v: string | null, maxLength: number): string {
   return v ? v.slice(0, maxLength) : "";
 }
+// The server refuses a longer value (the columns are 64 characters) and a
+// blank one. The id filters match exactly, so cutting or dropping the value
+// here would answer a question nobody asked.
+const ID_MAX_LENGTH = 64;
+function idProblem(value: string): "too_long" | "blank" | null {
+  if (value === "") return null;
+  if ([...value].length > ID_MAX_LENGTH) return "too_long";
+  return value.trim() === "" ? "blank" : null;
+}
+function clipForDisplay(value: string): string {
+  return [...value].slice(0, ID_MAX_LENGTH).join("");
+}
 function parsePageParam(v: string | null): number {
   if (!v) return 1;
   const n = Number.parseInt(v, 10);
@@ -137,12 +150,24 @@ function parsePageSizeParam(
  * change from outside (back/forward, hand-edited URL) flows back into the
  * input. Committing the raw value keeps `paramValue === input` after the
  * round-trip so the debounce effect settles.
+ *
+ * Text still waiting for its 300ms belongs to the filter it was typed into:
+ * when `scope` changes, or `reset` is called, it is dropped instead of being
+ * committed.
  */
 function useDebouncedFilterInput(
   paramValue: string,
   commit: (next: string | null) => void,
-): [string, (next: string) => void] {
+  scope = "",
+): [string, (next: string) => void, () => void] {
   const [input, setInput] = useState(paramValue);
+  const [inputScope, setInputScope] = useState(scope);
+  if (inputScope !== scope) {
+    // Adjusted while rendering, so no effect ever sees the stale text.
+    setInputScope(scope);
+    setInput(paramValue);
+  }
+  const reset = useCallback(() => setInput(paramValue), [paramValue]);
   useEffect(() => {
     setInput(paramValue);
   }, [paramValue]);
@@ -151,7 +176,7 @@ function useDebouncedFilterInput(
     const id = setTimeout(() => commit(input === "" ? null : input), 300);
     return () => clearTimeout(id);
   }, [input, paramValue, commit]);
-  return [input, setInput];
+  return [input, setInput, reset];
 }
 
 export function AdminAuditPage() {
@@ -163,14 +188,26 @@ export function AdminAuditPage() {
   const actorParam = parseTextParam(searchParams.get("actor"), 255);
   const rawTargetTable = searchParams.get("target_table") ?? "";
   const targetTable = parseTargetTableParam(rawTargetTable);
-  const targetIdParam = parseTextParam(searchParams.get("target_id"), 64);
-  const requestIdParam = parseTextParam(searchParams.get("request_id"), 64);
+  const targetIdParam = searchParams.get("target_id") ?? "";
+  const requestIdParam = searchParams.get("request_id") ?? "";
+  const targetIdProblem = idProblem(targetIdParam);
+  const requestIdProblem = idProblem(requestIdParam);
   const invalidFilter =
     rawTargetTable && !targetTable
       ? "unknown_table"
       : targetIdParam && !targetTable
         ? "target_needs_table"
-        : null;
+        : targetIdProblem
+          ? (`target_id_${targetIdProblem}` as const)
+          : requestIdProblem
+            ? (`request_id_${requestIdProblem}` as const)
+            : null;
+  // The param the notice's button clears.
+  const invalidParam = invalidFilter?.startsWith("request_id")
+    ? "request_id"
+    : invalidFilter?.startsWith("target_id")
+      ? "target_id"
+      : "target_table";
   const actionParam = parseTextParam(searchParams.get("action"), 64);
   const fromParam = parseDateTimeParam(searchParams.get("from"));
   const toParam = parseDateTimeParam(searchParams.get("to"));
@@ -243,18 +280,14 @@ export function AdminAuditPage() {
     (next: string | null) => updateFilterParam("target_id", next),
     [updateFilterParam],
   );
-  const [targetIdInput, setTargetIdInput] = useDebouncedFilterInput(
-    targetIdParam,
-    commitTargetId,
-  );
+  const [targetIdInput, setTargetIdInput, resetTargetIdInput] =
+    useDebouncedFilterInput(targetIdParam, commitTargetId, rawTargetTable);
   const commitRequestId = useCallback(
     (next: string | null) => updateFilterParam("request_id", next),
     [updateFilterParam],
   );
-  const [requestIdInput, setRequestIdInput] = useDebouncedFilterInput(
-    requestIdParam,
-    commitRequestId,
-  );
+  const [requestIdInput, setRequestIdInput, resetRequestIdInput] =
+    useDebouncedFilterInput(requestIdParam, commitRequestId);
 
   // Secondary filters (table, action, from, to) sit behind "Add filter" so the
   // toolbar fits one row at 1024 px. A filter that holds a value in the URL is
@@ -285,6 +318,8 @@ export function AdminAuditPage() {
       const key = id as ExtraFilterId;
       if (activeExtras.has(key)) {
         // Selecting a shown filter removes it and clears its value.
+        if (key === "target_id") resetTargetIdInput();
+        if (key === "request_id") resetRequestIdInput();
         updateFilterParam(EXTRA_PARAM[key], null);
         setShownExtras((prev) => {
           const next = new Set(prev);
@@ -295,7 +330,7 @@ export function AdminAuditPage() {
         setShownExtras((prev) => new Set(prev).add(key));
       }
     },
-    [activeExtras, updateFilterParam],
+    [activeExtras, updateFilterParam, resetTargetIdInput, resetRequestIdInput],
   );
   const extraOptions = useMemo(
     () =>
@@ -493,6 +528,11 @@ export function AdminAuditPage() {
           <AuditTargetTableCombobox
             triggerId="admin-audit-target-table"
             selected={targetTable}
+            unknown={
+              rawTargetTable && !targetTable
+                ? clipForDisplay(rawTargetTable)
+                : undefined
+            }
             onSelect={(value) => updateFilterParam("target_table", value)}
           />
         </div>
@@ -515,7 +555,6 @@ export function AdminAuditPage() {
             }
             onChange={(e) => setTargetIdInput(e.target.value)}
             className="h-8 font-mono text-xs"
-            maxLength={64}
           />
         </div>
         ) : null}
@@ -533,7 +572,6 @@ export function AdminAuditPage() {
             value={requestIdInput}
             onChange={(e) => setRequestIdInput(e.target.value)}
             className="h-8 font-mono text-xs"
-            maxLength={64}
           />
         </div>
         ) : null}
@@ -633,17 +671,21 @@ export function AdminAuditPage() {
             <Notice tone="error" data-testid="admin-audit-invalid-filter" data-reason={invalidFilter}>
               <p>
                 {t(`admin.audit.invalid.${invalidFilter}`, {
-                  value: rawTargetTable,
+                  value: clipForDisplay(rawTargetTable),
                 })}
               </p>
               <Button
                 size="sm"
                 variant="outline"
                 className="mt-2"
-                onClick={() => updateFilterParam("target_table", null)}
+                onClick={() => updateFilterParam(invalidParam, null)}
                 data-testid="admin-audit-invalid-filter-clear"
               >
-                {t("admin.audit.invalid.clear")}
+                {t(
+                  invalidParam === "target_table"
+                    ? "admin.audit.invalid.clear"
+                    : "admin.audit.invalid.clear_value",
+                )}
               </Button>
             </Notice>
           </div>

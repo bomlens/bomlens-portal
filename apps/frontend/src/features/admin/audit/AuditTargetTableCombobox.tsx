@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 interface Props {
   /** The table in the URL, or null for every table. */
   selected: AuditTargetTable | null;
+  /** A name the URL holds that this build does not list, shown as it is. */
+  unknown?: string;
   onSelect: (table: string | null) => void;
   triggerId?: string;
 }
@@ -23,7 +25,12 @@ interface Props {
  * Target table filter: a searchable list, because the vocabulary is every
  * audited table. The names are the stored values and are not translated.
  */
-export function AuditTargetTableCombobox({ selected, onSelect, triggerId }: Props) {
+export function AuditTargetTableCombobox({
+  selected,
+  unknown,
+  onSelect,
+  triggerId,
+}: Props) {
   const { t } = useTranslation("admin");
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -49,8 +56,13 @@ export function AuditTargetTableCombobox({ selected, onSelect, triggerId }: Prop
       triggerTestId="admin-audit-target-table"
       triggerProps={{ "data-value": selected ?? "" }}
       triggerLabel={
-        <span className={cn(selected ? "font-mono" : "text-muted-foreground")}>
-          {selected ?? t("admin.audit.filter.target_table_all")}
+        <span
+          className={cn(
+            "truncate",
+            selected || unknown ? "font-mono" : "text-muted-foreground",
+          )}
+        >
+          {selected ?? unknown ?? t("admin.audit.filter.target_table_all")}
         </span>
       }
       searchValue={search}
@@ -60,7 +72,7 @@ export function AuditTargetTableCombobox({ selected, onSelect, triggerId }: Prop
       searchTestId="admin-audit-target-table-search"
       listTestId="admin-audit-target-table-list"
     >
-      {selected && !needle ? (
+      {(selected || unknown) && !needle ? (
         <PaletteItem
           value="__all__"
           data-testid="admin-audit-target-table-clear"
