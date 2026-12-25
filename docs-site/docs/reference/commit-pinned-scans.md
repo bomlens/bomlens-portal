@@ -144,8 +144,8 @@ one follow-up for the ref, and B is scanned once the ref is free:
 - At most one follow-up waits per ref. A later delivery replaces its commit,
   so the newest commit wins.
 - None is left when the running scan already pins the same commit.
-- The follow-up retries with the same backoff as the capacity retry (about
-  one to three hours). It is dropped when a scan of the ref started after it
+- The follow-up retries with the same backoff as the capacity retry (up to
+  about an hour, not counting time in the queue). It is dropped when a scan of the ref started after it
   was left has succeeded and covers its commit: it checked out that commit,
   or it was unpinned and scanned the ref's head after the push. A failed
   scan, a pin of another commit, a scan that fell back to the default branch

@@ -16,6 +16,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { COMPONENTS_SEARCH_PARAM } from "@/features/projects/components/tabSearchParam";
 
 import { AdminAuditHarness } from "./AdminAuditHarness";
+import { AdminWebhooksHarness } from "./AdminWebhooksHarness";
 import { readToggleOn } from "./ariaState";
 import { AdminDiskHarness } from "./AdminDiskHarness";
 import { AdminHealthHarness } from "./AdminHealthHarness";
@@ -2367,6 +2368,13 @@ export class PortalPage {
   /** Navigate to ``/admin/audit`` and return the {@link AdminAuditHarness}. */
   async gotoAdminAudit(): Promise<AdminAuditHarness> {
     const harness = new AdminAuditHarness(this.page, this.baseUrl);
+    await harness.goto();
+    return harness;
+  }
+
+  /** Navigate to ``/admin/webhooks`` and return the {@link AdminWebhooksHarness}. */
+  async gotoAdminWebhooks(): Promise<AdminWebhooksHarness> {
+    const harness = new AdminWebhooksHarness(this.page, this.baseUrl);
     await harness.goto();
     return harness;
   }

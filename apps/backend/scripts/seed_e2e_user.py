@@ -836,6 +836,16 @@ def _parse_args() -> argparse.Namespace:
             "and a never check), for the DevSecOps screens. Implies --with-scan."
         ),
     )
+    parser.add_argument(
+        "--with-webhook-deliveries",
+        action="store_true",
+        default=False,
+        help=(
+            "Record two inbound webhook deliveries on the first project (one "
+            "that started its scan, one skipped for a full disk), for the "
+            "incoming webhooks screen. Implies --with-scan."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -985,6 +995,41 @@ def _g7_seed_checks() -> list[Check]:
     return checks
 
 
+async def _seed_webhook_deliveries(
+    session: Any, project_id: uuid.UUID, scan_id: str, suffix: str
+) -> list[str]:
+    """One delivery that started the scan and one skipped for a full disk."""
+    import secrets
+
+    from core.crypto import encrypt_secret
+    from models import Project, WebhookDelivery
+
+    # A project its receiver accepts, so the skipped delivery can be redelivered.
+    project = await session.get(Project, project_id)
+    project.git_url = project.git_url or f"https://github.com/trustedoss-e2e/{suffix}.git"
+    project.webhook_provider = "github"
+    project.webhook_secret_encrypted = encrypt_secret(secrets.token_urlsafe(32))
+
+    ids = [f"e2e-enqueued-{suffix}", f"e2e-disk-{suffix}"]
+    for delivery_id, outcome, scan in (
+        (ids[0], "enqueued", uuid.UUID(scan_id)),
+        (ids[1], "skipped_disk_full", None),
+    ):
+        session.add(
+            WebhookDelivery(
+                provider="github",
+                delivery_id=delivery_id,
+                event_type="push",
+                payload_hash="0" * 64,
+                project_id=project_id,
+                enqueued_scan_id=scan,
+                outcome=outcome,
+            )
+        )
+    await session.commit()
+    return ids
+
+
 async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better than 5 helpers
     *,
     project_names: list[str],
@@ -1015,6 +1060,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     with_refresh_token: bool = False,
     with_notifications: int = 0,
     with_security_checks: bool = False,
+    with_webhook_deliveries: bool = False,
 ) -> dict[str, object]:
     """Create the org/team/user/membership/projects[/scans/components]."""
     # M2 — defense-in-depth: re-check APP_ENV inside _seed so the guard
@@ -1129,6 +1175,8 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     if with_source and not with_scan:
         with_scan = True
     # --with-security-checks records each seeded scan as the project's SCA run.
+    if with_webhook_deliveries and not with_scan:
+        with_scan = True
     if with_security_checks and not with_scan:
         with_scan = True
 
@@ -2153,6 +2201,12 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             await session.run_sync(lambda sync: set_seeded_statuses(sync, seeded_statuses))
             await session.commit()
 
+            webhook_delivery_ids: list[str] = []
+            if with_webhook_deliveries:
+                webhook_delivery_ids = await _seed_webhook_deliveries(
+                    session, project_rows[0].id, scan_ids[0], suffix
+                )
+
             security_checks_summary: dict[str, object] | None = None
             if with_security_checks:
                 security_checks_summary = await _seed_security_checks(
@@ -2172,6 +2226,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 "scan_ids": scan_ids,
                 "second_scan_id": second_scan_id,
                 "sbom_scan_id": sbom_scan_id,
+                "webhook_delivery_ids": webhook_delivery_ids,
                 "g7_check_count": g7_check_count,
                 "component_count": seeded_components,
                 "vulnerability_count": seeded_vulnerabilities,
@@ -2308,6 +2363,7 @@ def main() -> int:
                 with_refresh_token=args.with_refresh_token,
                 with_notifications=args.with_notifications,
                 with_security_checks=args.with_security_checks,
+                with_webhook_deliveries=args.with_webhook_deliveries,
             )
         )
     except ValueError as exc:

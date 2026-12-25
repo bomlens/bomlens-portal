@@ -126,7 +126,7 @@ the other twenty-one. Read the shape off the endpoint you are calling, in the
 | Shape | Query params | Response fields | Endpoints |
 |---|---|---|---|
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
+| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 16 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:

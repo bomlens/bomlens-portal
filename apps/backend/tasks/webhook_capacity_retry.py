@@ -69,9 +69,9 @@ RETRY_BACKOFF_BASE_SECONDS = 60
 # many deliveries were turned away by the same incident).
 _RETRY_BACKOFF_MAX_SECONDS = 1800  # cap any single gap at 30 minutes
 # Total attempts including the first: 1 initial dispatch + 6 retries. At the
-# backoff shape above that spans roughly one to three hours end to end
-# (jitter widens the range) - long enough to cover several scan-completion
-# cycles at the plan's own 20-minute average (core.config.
+# backoff shape above that spans up to about an hour end to end, not counting
+# queue time (jitter only shortens a gap) - long enough to cover several
+# scan-completion cycles at the plan's own 20-minute average (core.config.
 # scan_average_duration_seconds()) without holding a delivery's fate open
 # indefinitely.
 _MAX_RETRY_ATTEMPTS = 6

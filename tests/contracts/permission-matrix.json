@@ -111,6 +111,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/webhook-deliveries",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/backup",
       "gate": "super_admin_404"
     },

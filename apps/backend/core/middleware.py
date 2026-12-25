@@ -366,10 +366,10 @@ def _normalize_path(raw: str) -> str:
 # Existence-hiding buys nothing here: the route list is public in the OpenAPI
 # document, and the guard runs before auth for every caller alike.
 #
-# Users and audit are on the list because their services narrow the result to
-# the demo organisation in demo mode (services.demo_scope). Ids in path
-# segments are matched as UUIDs, so '/v1/admin/users/export' cannot ride the
-# '/v1/admin/users/{user_id}' entry.
+# Users, audit and the inbound webhook history are on the list because their
+# services narrow the result to the demo organisation in demo mode
+# (services.demo_scope). Ids in path segments are matched as UUIDs, so
+# '/v1/admin/users/export' cannot ride the '/v1/admin/users/{user_id}' entry.
 # ---------------------------------------------------------------------------
 _DEMO_ADMIN_PREFIXES: tuple[str, ...] = ("/v1/admin", "/v1/user-anonymisation")
 
@@ -391,6 +391,7 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
         r"^/v1/admin/users$",
         rf"^/v1/admin/users/{_UUID_SEGMENT}$",
         r"^/v1/admin/audit$",
+        r"^/v1/admin/webhook-deliveries$",
     )
 )
 

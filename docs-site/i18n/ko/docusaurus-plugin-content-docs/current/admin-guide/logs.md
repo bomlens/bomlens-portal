@@ -79,6 +79,10 @@ docker-compose logs --no-color beat worker-default \
 이름으로 값을 기록하면 저절로 가려지지 않습니다. 로그를 호스트 밖으로 보낸다면 누가 언제
 무엇을 했는지가 담긴 운영 데이터로 취급하고, 그에 맞는 보존 기간과 접근 통제를 두십시오.
 
+## 수신 웹훅
+
+GitHub나 GitLab이 보낸 전송이 어떻게 끝났는지는 로그를 찾기 전에 **관리 → 수신 웹훅**에서 확인하세요. 서명이나 토큰이 맞지 않아 거절된 전송은 로그에만 남습니다. [수신 웹훅 문제 해결](../ci-integration/webhooks.md#webhook-fires-but-no-scan-appears)을 참고하세요.
+
 ## 어딘가로 보내기
 
 Docker의 기본 `json-file` 드라이버는 모든 줄을 호스트에 영원히 남깁니다. 배포되는 compose

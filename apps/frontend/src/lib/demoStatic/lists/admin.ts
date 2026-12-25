@@ -7,6 +7,11 @@
  * time column descending, then the id descending.
  */
 import {
+  NO_OUTCOME,
+  WEBHOOK_OUTCOMES,
+  WEBHOOK_PROVIDERS,
+} from "@/features/admin/webhooks/api/adminWebhooksApi";
+import {
   Unsupported,
   boolParam,
   byInstant,
@@ -167,6 +172,61 @@ function audit(full: Row, query: Query): Row {
   };
 }
 
+function webhookDeliveries(full: Row, query: Query): Row {
+  onlyParams(query, [
+    "page",
+    "page_size",
+    "provider",
+    "outcome",
+    "project_id",
+    "event_type",
+    "delivery_id",
+    "from",
+    "to",
+  ]);
+  const { page, pageSize } = paging(query);
+  const provider = enumParam(query, "provider", [...WEBHOOK_PROVIDERS]);
+  const outcome = enumParam(query, "outcome", [
+    ...WEBHOOK_OUTCOMES,
+    NO_OUTCOME,
+  ]);
+  const projectId = query.get("project_id")?.toLowerCase();
+  const exact = (key: string, max: number): string | undefined => {
+    const value = query.get(key);
+    // The server refuses these; the demo has no 422 to give.
+    if (value !== undefined && (value === "" || value.length > max))
+      throw new Unsupported(key);
+    return value;
+  };
+  const eventType = exact("event_type", 64);
+  const deliveryId = exact("delivery_id", 128);
+  const from = bound(query, "from");
+  const to = bound(query, "to");
+  let rows = (full.items as Row[]) ?? [];
+  if (provider) rows = rows.filter((r) => r.provider === provider);
+  if (outcome === NO_OUTCOME)
+    rows = rows.filter((r) => r.outcome === null);
+  else if (outcome) rows = rows.filter((r) => r.outcome === outcome);
+  if (projectId !== undefined)
+    rows = rows.filter((r) => r.project_id === projectId);
+  if (eventType !== undefined)
+    rows = rows.filter((r) => r.event_type === eventType);
+  if (deliveryId !== undefined)
+    rows = rows.filter((r) => r.delivery_id === deliveryId);
+  if (from !== undefined)
+    rows = rows.filter((r) => (instant(r.received_at) ?? 0) >= from);
+  if (to !== undefined)
+    rows = rows.filter((r) => (instant(r.received_at) ?? 0) <= to);
+  const sorted = newestFirst(rows, (r) => r.received_at);
+  return {
+    items: slice(sorted, page, pageSize),
+    total: sorted.length,
+    page,
+    page_size: pageSize,
+    has_more: page * pageSize < sorted.length,
+  };
+}
+
 function scans(full: Row, query: Query): Row {
   onlyParams(query, ["page", "page_size", "status", "kind", "project"]);
   const { page, pageSize } = paging(query);
@@ -203,6 +263,10 @@ export const adminTeams: ListHandler = {
 export const adminAudit: ListHandler = {
   name: "admin-audit",
   answer: (f, q) => audit(f, q),
+};
+export const adminWebhookDeliveries: ListHandler = {
+  name: "admin-webhook-deliveries",
+  answer: (f, q) => webhookDeliveries(f, q),
 };
 export const adminScans: ListHandler = {
   name: "admin-scans",

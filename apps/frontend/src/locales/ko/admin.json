@@ -8,6 +8,7 @@
       "connections": "코드 호스트 연결",
       "disk": "디스크",
       "audit": "감사 로그",
+      "webhooks": "수신 웹훅",
       "health": "시스템 상태",
       "backup": "백업"
     }
@@ -294,6 +295,94 @@
         "unavailable": "이 볼륨의 텔레메트리를 사용할 수 없습니다. 자세한 내용은 서버 로그를 확인하세요."
       },
       "collected_at": "수집 시각: {{when}}"
+    },
+    "webhooks": {
+      "title": "수신 웹훅",
+      "subtitle": "GitHub와 GitLab이 보낸 전송과 각 전송의 처리 결과입니다.",
+      "refused_note": "서명이나 토큰이 맞지 않아 거절된 전송은 여기에 남지 않습니다. Git 호스트의 전송 기록과 백엔드 로그에서 확인하세요.",
+      "empty_title": "표시할 전송이 없습니다",
+      "empty": "필터에 맞는 전송이 없거나 아직 기록된 전송이 없습니다.",
+      "actions": {
+        "refresh": "새로 고침"
+      },
+      "column": {
+        "received_at": "받은 시각",
+        "provider": "제공자",
+        "event": "이벤트",
+        "project": "프로젝트",
+        "outcome": "결과",
+        "scan": "스캔"
+      },
+      "filter": {
+        "provider_label": "제공자",
+        "provider_all": "모든 제공자",
+        "outcome_label": "결과",
+        "outcome_all": "모든 결과",
+        "event_type_label": "이벤트 (정확히 일치)",
+        "delivery_id_label": "전송 ID (정확히 일치)",
+        "from_label": "받은 시각 시작",
+        "to_label": "받은 시각 끝",
+        "project_chip": "프로젝트: {{name}}"
+      },
+      "drawer": {
+        "title": "전송",
+        "delivery_id": "전송 ID",
+        "copy_delivery_id": "전송 ID 복사",
+        "meaning": "결과의 뜻",
+        "action": "할 일",
+        "redelivery": "다시 보내면",
+        "redelivery_runs": "포털이 다시 처리합니다.",
+        "redelivery_no_effect": "달라지지 않습니다. 포털은 이미 받은 전송이라고 응답합니다.",
+        "open_project": "프로젝트 열기",
+        "open_scan": "스캔 열기",
+        "filter_project": "이 프로젝트만 보기",
+        "redelivery_refused": "지금 상태에서는 401로 거절됩니다.",
+        "old_gitlab": "17.4 미만 GitLab은 다시 보낸 것을 새 전송으로 기록합니다. 가이드를 확인하세요."
+      },
+      "label": {
+        "enqueued": "스캔 시작",
+        "enqueued_scan_deleted": "스캔 시작",
+        "status_enqueued": "상태 게시 예약",
+        "ignored": "무시됨",
+        "status_ignored": "무시됨",
+        "skipped_active_scan": "진행 중인 스캔 있음",
+        "skipped_team_at_capacity": "팀 처리량 초과",
+        "skipped_disk_full": "디스크 가득 참",
+        "capacity_retry_exhausted": "재시도 소진",
+        "skipped_project_archived": "프로젝트 보관됨",
+        "none": "기록 없음"
+      },
+      "meaning": {
+        "enqueued": "이 전송으로 스캔이 만들어졌습니다.",
+        "enqueued_scan_deleted": "이 전송으로 스캔이 만들어졌고, 그 스캔은 이후에 삭제되었습니다.",
+        "status_enqueued": "대기 상태의 커밋 상태 게시를 예약했습니다. 이 전송은 스캔을 시작하지 않습니다.",
+        "ignored": "스캔 대상이 아닌 이벤트이거나 풀 리퀘스트 동작입니다.",
+        "status_ignored": "전송은 확인했지만 게시할 커밋 상태가 없었습니다.",
+        "skipped_active_scan": "같은 ref의 스캔이 이미 대기 중이거나 실행 중이어서 새 스캔을 시작하지 않았습니다.",
+        "skipped_team_at_capacity": "소유 팀이 동시 스캔 한도에 도달해 스캔을 시작하지 않았습니다.",
+        "skipped_disk_full": "워크스페이스 디스크가 강제 제한을 넘어 스캔을 시작하지 않았습니다.",
+        "capacity_retry_exhausted": "팀 한도나 디스크 때문에 막힌 상태가 계속되어 자동 재시도가 끝났습니다.",
+        "skipped_project_archived": "자동 재시도를 기다리는 동안 프로젝트가 보관되어 스캔을 시작하지 않았습니다.",
+        "none": "결과가 기록되지 않았습니다. 아직 처리 중이거나, 처리 또는 기록에 실패했거나, 결과를 기록하기 전에 만들어진 행일 수 있습니다.",
+        "unknown": "이 화면 버전이 알지 못하는 결과입니다."
+      },
+      "action": {
+        "enqueued": "스캔을 열어 진행 상황을 확인하세요.",
+        "enqueued_scan_deleted": "할 일이 없습니다. 새 스캔이 필요하면 다시 푸시하거나 스캔을 시작하세요.",
+        "status_enqueued": "Git 호스트에서 커밋 상태를 확인하세요. 다시 보내도 달라지지 않습니다.",
+        "ignored": "할 일이 없습니다. 다시 보내도 달라지지 않습니다.",
+        "status_ignored": "할 일이 없습니다. 다시 보내도 달라지지 않습니다.",
+        "skipped_active_scan": "다시 보내도 달라지지 않습니다. 커밋 고정 스캔(COMMIT_PINNED_SCANS_ENABLED)이 켜져 있으면 ref가 빈 뒤 새 커밋의 후속 스캔이 자동으로 돕니다. 꺼져 있으면 실행 중인 스캔이 끝난 뒤 다시 푸시하세요. 기본 브랜치라면 프로젝트에서 스캔을 시작해도 됩니다.",
+        "skipped_team_at_capacity": "실행 중인 스캔이 끝나기를 기다리거나 한도를 올리세요. 자동 재시도가 켜져 있으면(기본값) 포털이 최대 약 1시간 동안(큐에서 기다리는 시간은 제외) 다시 시도하며, Git 호스트에서 언제든 다시 보낼 수 있습니다.",
+        "skipped_disk_full": "디스크 공간을 확보하세요. 자동 재시도가 켜져 있으면(기본값) 포털이 최대 약 1시간 동안(큐에서 기다리는 시간은 제외) 다시 시도하며, Git 호스트에서 언제든 다시 보낼 수 있습니다.",
+        "capacity_retry_exhausted": "팀 한도를 해소하거나 디스크 공간을 확보한 뒤 Git 호스트에서 다시 보내세요.",
+        "skipped_project_archived": "프로젝트가 다시 전송을 받습니다. 이 커밋의 스캔이 필요하면 Git 호스트에서 다시 보내세요.",
+        "none": "방금 받은 전송이면 잠시 뒤 새로 고치세요. 그렇지 않으면 백엔드 로그에서 전송 ID를 찾으세요. 다시 보내도 달라지지 않습니다.",
+        "unknown": "백엔드 로그에서 전송 ID를 찾으세요.",
+        "refused": "프로젝트가 이 Webhook을 더는 받지 않습니다. 삭제 또는 보관됐거나, Webhook 시크릿이 없거나, 제공자가 바뀌었습니다. 프로젝트가 남아 있으면 먼저 되돌린 뒤 Git 호스트에서 다시 보내세요."
+      },
+      "filter_invalid": "이 주소의 필터 값이 올바르지 않습니다. 필터를 지우면 목록을 다시 볼 수 있습니다.",
+      "filter_clear": "필터 지우기"
     },
     "audit": {
       "title": "감사 로그",

@@ -8,6 +8,7 @@
       "connections": "Code connections",
       "disk": "Disk",
       "audit": "Audit log",
+      "webhooks": "Incoming webhooks",
       "health": "System health",
       "backup": "Backups"
     }
@@ -294,6 +295,94 @@
         "unavailable": "Telemetry is unavailable for this volume. Check the server logs for details."
       },
       "collected_at": "Collected {{when}}"
+    },
+    "webhooks": {
+      "title": "Incoming webhooks",
+      "subtitle": "Deliveries from GitHub and GitLab, and how each one ended.",
+      "refused_note": "A delivery refused for a wrong signature or token is not listed here. Look for it in the Git host's delivery log and in the backend log.",
+      "empty_title": "No deliveries to show",
+      "empty": "Nothing matches these filters, or no delivery has been recorded yet.",
+      "actions": {
+        "refresh": "Refresh"
+      },
+      "column": {
+        "received_at": "Received",
+        "provider": "Provider",
+        "event": "Event",
+        "project": "Project",
+        "outcome": "Outcome",
+        "scan": "Scan"
+      },
+      "filter": {
+        "provider_label": "Provider",
+        "provider_all": "All providers",
+        "outcome_label": "Outcome",
+        "outcome_all": "All outcomes",
+        "event_type_label": "Event (exact)",
+        "delivery_id_label": "Delivery ID (exact)",
+        "from_label": "Received from",
+        "to_label": "Received until",
+        "project_chip": "Project: {{name}}"
+      },
+      "drawer": {
+        "title": "Delivery",
+        "delivery_id": "Delivery ID",
+        "copy_delivery_id": "Copy delivery ID",
+        "meaning": "What happened",
+        "action": "What to do",
+        "redelivery": "If you redeliver it",
+        "redelivery_runs": "The portal processes it again.",
+        "redelivery_no_effect": "Nothing changes. The portal answers that it already has this delivery.",
+        "open_project": "Open project",
+        "open_scan": "Open scan",
+        "filter_project": "Show only this project",
+        "redelivery_refused": "It is refused (401) as things stand.",
+        "old_gitlab": "A GitLab older than 17.4 records a resend as a new delivery: see the guide."
+      },
+      "label": {
+        "enqueued": "Scan started",
+        "enqueued_scan_deleted": "Scan started",
+        "status_enqueued": "Status scheduled",
+        "ignored": "Ignored",
+        "status_ignored": "Ignored",
+        "skipped_active_scan": "Scan already active",
+        "skipped_team_at_capacity": "Team at capacity",
+        "skipped_disk_full": "Disk full",
+        "capacity_retry_exhausted": "Retries exhausted",
+        "skipped_project_archived": "Project archived",
+        "none": "No record"
+      },
+      "meaning": {
+        "enqueued": "A scan was created for this delivery.",
+        "enqueued_scan_deleted": "A scan was created for this delivery and has since been deleted.",
+        "status_enqueued": "A pending commit status was scheduled. This delivery never starts a scan.",
+        "ignored": "The event or the pull request action is not one that is scanned.",
+        "status_ignored": "The delivery was verified, and there was no commit status to post for it.",
+        "skipped_active_scan": "A scan of the same ref was already queued or running, so no second one was started.",
+        "skipped_team_at_capacity": "The owning team was at its limit of concurrent scans, so no scan was started.",
+        "skipped_disk_full": "The workspace disk was over its hard limit, so no scan was started.",
+        "capacity_retry_exhausted": "The automatic retries ended while the team limit or the disk was still blocking the scan.",
+        "skipped_project_archived": "The project was archived while an automatic retry was waiting, so no scan was started.",
+        "none": "No outcome was recorded. The delivery may still be in progress, processing or recording it may have failed, or the row may be older than outcome recording.",
+        "unknown": "This version of the screen does not know this outcome."
+      },
+      "action": {
+        "enqueued": "Open the scan to follow it.",
+        "enqueued_scan_deleted": "Nothing to do. Push again or start a scan if you need a new one.",
+        "status_enqueued": "Check the commit status on the Git host. Redelivering changes nothing.",
+        "ignored": "Nothing to do. Redelivering changes nothing.",
+        "status_ignored": "Nothing to do. Redelivering changes nothing.",
+        "skipped_active_scan": "Redelivering changes nothing. With commit-pinned scans on (COMMIT_PINNED_SCANS_ENABLED) a follow-up scan of a newer commit runs by itself once the ref is free; otherwise wait for the running scan to finish, then push again or, for the default branch, start a scan from the project.",
+        "skipped_team_at_capacity": "Let running scans finish or raise the limit. With automatic retry on (the default) the portal retries for up to about an hour, not counting queue time, and you can redeliver it from the Git host at any time.",
+        "skipped_disk_full": "Free disk space. With automatic retry on (the default) the portal retries for up to about an hour, not counting queue time, and you can redeliver it from the Git host at any time.",
+        "capacity_retry_exhausted": "Clear the team limit or free disk space, then redeliver it from the Git host.",
+        "skipped_project_archived": "The project accepts deliveries again. Redeliver it from the Git host if this commit still needs a scan.",
+        "none": "If it is recent, wait and refresh. Otherwise search the backend log for the delivery ID. Redelivering changes nothing.",
+        "unknown": "Search the backend log for the delivery ID.",
+        "refused": "The project no longer accepts this webhook: it was deleted or archived, has no webhook secret, or uses another provider. If the project still exists, restore that first, then redeliver from the Git host."
+      },
+      "filter_invalid": "A filter value in this address is not valid. Clear the filters to see the list again.",
+      "filter_clear": "Clear filters"
     },
     "audit": {
       "title": "Audit log",

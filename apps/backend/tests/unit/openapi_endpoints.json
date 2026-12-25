@@ -185,6 +185,17 @@
   "GET /v1/admin/users/{user_id}": [
     "user_id"
   ],
+  "GET /v1/admin/webhook-deliveries": [
+    "delivery_id",
+    "event_type",
+    "from",
+    "outcome",
+    "page",
+    "page_size",
+    "project_id",
+    "provider",
+    "to"
+  ],
   "GET /v1/api-keys": [
     "include_revoked",
     "page",

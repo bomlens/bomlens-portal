@@ -122,3 +122,33 @@ def test_webhooks_guide_attempt_count_matches_the_code_constant() -> None:
         / "ci-integration/webhooks.md"
     ).read_text(encoding="utf-8")
     assert "6회" in ko_text
+
+
+def test_the_total_retry_wait_matches_what_the_screen_and_guides_say() -> None:
+    """Jitter only shortens a wait, so the sum of the caps is the longest the
+    retries can take, the queue aside."""
+    from tasks.webhook_capacity_retry import (
+        _MAX_RETRY_ATTEMPTS,
+        _RETRY_BACKOFF_MAX_SECONDS,
+        RETRY_BACKOFF_BASE_SECONDS,
+    )
+
+    longest = RETRY_BACKOFF_BASE_SECONDS + sum(
+        min(RETRY_BACKOFF_BASE_SECONDS * 2**n, _RETRY_BACKOFF_MAX_SECONDS)
+        for n in range(_MAX_RETRY_ATTEMPTS)
+    )
+    assert 3300 <= longest <= 3900, f"about an hour no longer holds: {longest}s"
+
+    ko_docs = REPO_ROOT / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current"
+    locales = REPO_ROOT / "apps/frontend/src/locales"
+    for path, phrase in (
+        (REPO_ROOT / "docs-site/docs/ci-integration/webhooks.md", "about an hour"),
+        (REPO_ROOT / "docs-site/docs/reference/commit-pinned-scans.md", "about an hour"),
+        (ko_docs / "ci-integration/webhooks.md", "약 1시간"),
+        (ko_docs / "reference/commit-pinned-scans.md", "약 1시간"),
+        (locales / "en/admin.json", "up to about an hour"),
+        (locales / "ko/admin.json", "최대 약 1시간"),
+    ):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert phrase in text, f"{path} does not say {phrase!r}"
+        assert not re.search(r"one to three hours|1~3시간|세 시간 정도", text), path
