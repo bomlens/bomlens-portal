@@ -338,6 +338,22 @@ describe("ComparePage", () => {
     expect(changedRow.textContent).toContain("4.17.21");
   });
 
+  it("renders two artifacts that changed alike as two rows with distinct keys", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const twice = diff();
+    const [row] = twice.components.changed;
+    twice.components.changed = [row, { ...row }];
+    mockedDiff.mockResolvedValue(twice);
+    renderCompare(COMPARE_PATH);
+
+    const changed = await screen.findByTestId("compare-components-changed");
+    expect(
+      within(changed).getAllByTestId("compare-components-changed-row"),
+    ).toHaveLength(2);
+    expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+    errors.mockRestore();
+  });
+
   it("renders introduced / resolved vulnerabilities and a license delta with a 'New' prohibited flag", async () => {
     mockedDiff.mockResolvedValue(diff());
     renderCompare(COMPARE_PATH);

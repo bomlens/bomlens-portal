@@ -24,11 +24,13 @@ What is computed (and why it can't drift from the rest of the app)
   diff summary is byte-for-byte the same numbers the Releases row shows.
 
 * **components** — identity is the ``component`` *package* (``components.id`` /
-  purl-without-version). A scan can carry several versions of one package, so
-  each side is a SET of versions per package. Versions on both sides are left
-  out; if exactly one version remains on each side the package is *changed*
-  (base_version → target_version), otherwise the remaining versions are listed
-  as *added* and *removed*. The set algebra runs in Python.
+  purl-without-version). A scan can carry several component_versions of one
+  package (versions, or purl qualifiers such as a Maven classifier), so each
+  side is a SET of them per package and those on both sides are left out. What
+  remains is paired into *changed* (base_version → target_version) when exactly
+  one is left on each side for the same qualifiers, or exactly one is left on
+  each side overall; the rest is *added* and *removed*. The set algebra runs in
+  Python.
 
 * **vulnerabilities** — keyed by ``(vulnerability_id, component_version_id)``
   over the OPEN finding set: a finding whose status is ``not_affected`` /
@@ -214,15 +216,45 @@ async def _components_by_package(
     return rows
 
 
+def _qualifiers(row: _ComponentRow) -> str:
+    """The purl's ``?qualifiers`` and ``#subpath``: which artefact of a version."""
+    purl = row.purl_with_version
+    cuts = [i for i in (purl.find("?"), purl.find("#")) if i >= 0]
+    return purl[min(cuts) :] if cuts else ""
+
+
+def _pair_changes(
+    gone: list[_ComponentRow], new: list[_ComponentRow]
+) -> tuple[list[tuple[_ComponentRow, _ComponentRow]], list[_ComponentRow], list[_ComponentRow]]:
+    """``(changed, added, removed)`` among one package's unmatched rows.
+
+    Rows with the same qualifiers pair first, so a plain jar and a native jar
+    that are both bumped read as two changes. Whatever is left pairs only if it
+    is one row on each side.
+    """
+    changed: list[tuple[_ComponentRow, _ComponentRow]] = []
+    for qualifiers in {_qualifiers(r) for r in gone}:
+        old = [r for r in gone if _qualifiers(r) == qualifiers]
+        replacement = [r for r in new if _qualifiers(r) == qualifiers]
+        if len(old) == 1 and len(replacement) == 1:
+            changed.append((old[0], replacement[0]))
+    paired_old = {pair[0].cv_id for pair in changed}
+    paired_new = {pair[1].cv_id for pair in changed}
+    removed = [r for r in gone if r.cv_id not in paired_old]
+    added = [r for r in new if r.cv_id not in paired_new]
+    if len(removed) == 1 and len(added) == 1:
+        changed.append((removed.pop(), added.pop()))
+    return changed, added, removed
+
+
 def _diff_components(
     base: dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]],
     target: dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], bool]:
     """Return ``(added, removed, changed, truncated)`` for the package sets.
 
-    Per package, the versions present on both sides are unchanged. If exactly
-    one version is left on each side the package is *changed*; otherwise what is
-    left in target is *added* and what is left in base is *removed*.
+    Per package, the component_versions present on both sides are unchanged and
+    the others are sorted out by :func:`_pair_changes`.
     Deterministic order (by name then purl) so the response is stable across runs.
     """
     added_rows: list[_ComponentRow] = []
@@ -233,15 +265,21 @@ def _diff_components(
         after = target.get(component_id, {})
         gone = [before[cv_id] for cv_id in before.keys() - after.keys()]
         new = [after[cv_id] for cv_id in after.keys() - before.keys()]
-        if len(gone) == 1 and len(new) == 1:
-            changed_rows.append((gone[0], new[0]))
-        else:
-            added_rows.extend(new)
-            removed_rows.extend(gone)
+        paired, unpaired_new, unpaired_old = _pair_changes(gone, new)
+        changed_rows.extend(paired)
+        added_rows.extend(unpaired_new)
+        removed_rows.extend(unpaired_old)
 
     added_rows.sort(key=lambda r: (r.name, r.purl_with_version))
     removed_rows.sort(key=lambda r: (r.name, r.purl_with_version))
-    changed_rows.sort(key=lambda pair: (pair[0].name, pair[0].purl_no_version))
+    changed_rows.sort(
+        key=lambda pair: (
+            pair[0].name,
+            pair[0].purl_no_version,
+            pair[0].purl_with_version,
+            pair[1].purl_with_version,
+        )
+    )
 
     truncated = (
         len(added_rows) > _MAX_LIST

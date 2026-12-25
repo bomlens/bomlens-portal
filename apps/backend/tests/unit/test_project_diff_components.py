@@ -23,8 +23,10 @@ class _Session:
         return SimpleNamespace(all=lambda: self._rows)
 
 
-def _row(version: str) -> SimpleNamespace:
-    purl = f"pkg:npm/lib@{version}"
+def _row(artifact: str) -> SimpleNamespace:
+    """``"1"`` or ``"1?classifier=native"``: a version and its purl qualifiers."""
+    version = artifact.partition("?")[0]
+    purl = f"pkg:npm/lib@{artifact}"
     return SimpleNamespace(
         component_id=_PACKAGE,
         name="lib",
@@ -69,6 +71,43 @@ async def _diff(
         pytest.param(["1"], ["1"], [], [], [], id="single-kept"),
         pytest.param([], ["1"], ["1"], [], [], id="new-package"),
         pytest.param(["1"], [], [], ["1"], [], id="dropped-package"),
+        # A plain and a native jar bumped together are two changes.
+        pytest.param(
+            ["1", "1?classifier=native"],
+            ["2", "2?classifier=native"],
+            [],
+            [],
+            [("1", "2"), ("1", "2")],
+            id="each-artifact-bumped",
+        ),
+        # A new artifact of a new version stays visible as an addition.
+        pytest.param(
+            ["1"],
+            ["2", "2?classifier=native"],
+            ["2"],
+            [],
+            [("1", "2")],
+            id="bump-plus-new-artifact",
+        ),
+        pytest.param(
+            ["1", "1?classifier=native"],
+            ["1", "2?classifier=native"],
+            [],
+            [],
+            [("1", "2")],
+            id="one-artifact-bumped",
+        ),
+        pytest.param(
+            ["1?arch=x86"], ["2?arch=arm"], [], [], [("1", "2")], id="only-row-each-side"
+        ),
+        pytest.param(
+            ["1?classifier=a", "1?classifier=b"],
+            ["2?classifier=c", "2?classifier=d"],
+            ["2", "2"],
+            ["1", "1"],
+            [],
+            id="nothing-to-pair",
+        ),
     ],
 )
 async def test_versions_are_compared_as_sets(
@@ -83,3 +122,5 @@ async def test_versions_are_compared_as_sets(
     assert await _diff(base, target) == expected
     # The database returns the rows in no particular order.
     assert await _diff(base[::-1], target[::-1]) == expected
+    assert await _diff(base, target[::-1]) == expected
+    assert await _diff(base[::-1], target) == expected
