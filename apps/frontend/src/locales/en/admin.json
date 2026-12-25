@@ -387,7 +387,9 @@
         "vulnerability_rematch": {
           "up_to_date": "{{count}} scan up to date",
           "up_to_date_other": "{{count}} scans up to date",
-          "behind": "{{behind}} of {{total}} scans not matched for {{hours}} hours"
+          "overdue": "{{overdue}} of {{count}} scans waiting too long for a match",
+          "failing": "{{failing}} of {{count}} scans could not be matched",
+          "overdue_and_failing": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched"
         },
         "gate_verdict_repost": {
           "last_run": "Last run {{count}} minute ago",

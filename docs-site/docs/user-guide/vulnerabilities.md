@@ -996,7 +996,7 @@ The **automatic re-match** compares the stored SBOM of a project's current resul
 | Scan | Re-matched? |
 |---|---|
 | Source scan | Yes, from the SBOM preserved with the source. One archive is kept per project, normally the latest scan's, so older scans of other branches are not re-matched. Not at all with `SCAN_SOURCE_RETENTION=none`. |
-| Uploaded SBOM | Yes, from the file you uploaded, while it is the newest result of its branch or tag. Uploads without a ref count as one group. |
+| Uploaded SBOM | Yes, from the file you uploaded, while it is the newest result of its branch or tag. Scans without a ref count as one group whatever their kind, so a newer container scan without a ref also ends the re-match of an upload without one. An older upload of the same ref is left out even if it has a release label. |
 | Container image | **No.** The image's package list is not stored in a form that can be matched again. Scan the image again to find new CVEs, for example [on a weekly schedule](../best-practices/scan-frequency.md#container-images). |
 
 Archived projects and results replaced by a newer scan are not re-matched, except a scan that a [gate verdict](../reference/gate-verdicts-api.md#reevaluation) stands on.

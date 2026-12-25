@@ -2,7 +2,7 @@
 # Copyright 2026 BomLens Portal contributors
 """scan_rematch_turns
 
-Revision ID: 0144
+Revision ID: 0143
 Revises: 0142
 Create Date: 2026-12-25
 
@@ -34,7 +34,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision = "0144"
+revision = "0143"
 down_revision = "0142"
 branch_labels = None
 depends_on = None

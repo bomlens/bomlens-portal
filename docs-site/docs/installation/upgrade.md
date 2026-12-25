@@ -234,9 +234,9 @@ Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detect
 
 - **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
 - **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
-- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them.
+- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them, 200 scans a day by default.
 
-Only the newest upload of each branch or tag is matched. Nothing has to be uploaded again. Migration 0144 adds two nullable columns to `scans`.
+Only the newest upload of each branch or tag is matched, so an older one with a release label is not. Nothing has to be uploaded again. Migration 0143 adds two nullable columns to `scans`.
 
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 

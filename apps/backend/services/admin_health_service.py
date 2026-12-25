@@ -333,25 +333,24 @@ async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent
             detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
             value=None,
         )
-    behind = counts[rematch_queue.STATE_OVERDUE] + counts[rematch_queue.STATE_FAILING]
-    total = behind + counts[rematch_queue.STATE_CURRENT]
-    hours = rematch_queue.overdue_after_hours()
-    if not behind:
-        return HealthComponent(
-            name="vulnerability_rematch",
-            status="ok",
-            detail=f"{count_noun(total, 'scan')} up to date",
-            detail_code="vulnerability_rematch.up_to_date",
-            detail_params={"count": total},
-            value=0,
-        )
+    overdue = counts[rematch_queue.STATE_OVERDUE]
+    failing = counts[rematch_queue.STATE_FAILING]
+    total = overdue + failing + counts[rematch_queue.STATE_CURRENT]
+    said: list[str] = []
+    if overdue:
+        said.append(f"{overdue} of {count_noun(total, 'scan')} waiting too long for a match")
+    if failing:
+        said.append(f"{failing} of {count_noun(total, 'scan')} could not be matched")
+    code = "_and_".join(
+        name for name, count in (("overdue", overdue), ("failing", failing)) if count
+    )
     return HealthComponent(
         name="vulnerability_rematch",
-        status="degraded",
-        detail=f"{behind} of {count_noun(total, 'scan')} not matched for {hours} h",
-        detail_code="vulnerability_rematch.behind",
-        detail_params={"behind": behind, "total": total, "hours": hours},
-        value=behind,
+        status="degraded" if rematch_queue.needs_attention(counts) else "ok",
+        detail=", ".join(said) or f"{count_noun(total, 'scan')} up to date",
+        detail_code=f"vulnerability_rematch.{code or 'up_to_date'}",
+        detail_params={"count": total, "overdue": overdue, "failing": failing},
+        value=overdue + failing,
     )
 
 

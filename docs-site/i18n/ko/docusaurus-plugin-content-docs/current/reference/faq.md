@@ -62,7 +62,7 @@ sidebar_position: 12
 
 ### 에어갭 설치에서 Trivy 데이터베이스를 어떻게 최신으로 유지하나요? {#airgap-db}
 
-`TRIVY_DB_REPOSITORY`를 내부 미러로 지정하고 자체 일정에 따라 갱신하면, 워커가 갱신 후 기존 SBOM을 다시 매칭합니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [모범 사례 → 업그레이드 주기](../best-practices/upgrade-cadence.md#trivy-db)를 참고하세요.
+`TRIVY_DB_REPOSITORY`를 내부 미러로 지정하고 자체 일정에 따라 갱신하면, 워커가 6시간마다 기존 SBOM을 다시 매칭합니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [모범 사례 → 업그레이드 주기](../best-practices/upgrade-cadence.md#trivy-db)를 참고하세요.
 
 ## 라이선스와 정책 {#licenses-policy}
 

@@ -49,6 +49,7 @@ CLAUDE.md compliance:
 from __future__ import annotations
 
 import shutil
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -207,12 +208,18 @@ def _sweep_uploaded_sboms() -> None:
 
 def _sweep_project_uploaded_sboms(project_dir: Path) -> None:
     written_before = time.time() - _UPLOAD_MIN_AGE_SECONDS
-    settled = {
-        scan_id: path
-        for path in project_dir.iterdir()
-        if (scan_id := scan_id_of(path)) is not None
-        and path.lstat().st_mtime < written_before
-    }
+    settled: dict[uuid.UUID, Path] = {}
+    for path in project_dir.iterdir():
+        scan_id = scan_id_of(path)
+        if scan_id is None:
+            continue
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            # Not something the portal wrote, and unlink would end the sweep of
+            # this project here every time.
+            log.warning("uploaded_sbom_is_a_directory", scan_id=str(scan_id))
+        elif info.st_mtime < written_before:
+            settled[scan_id] = path
     if settled:
         with sync_session_scope() as session:
             kept = set(session.scalars(select(Scan.id).where(Scan.id.in_(settled))))

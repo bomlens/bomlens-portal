@@ -640,9 +640,9 @@ async def render_metrics(session: AsyncSession) -> str:
         _block(
             "bomlens_portal_rematch_scans",
             "Current scan results by where they stand with the vulnerability rematch: "
-            "current, overdue (not matched for a day, or four rematch intervals if that is "
-            "longer), failing (overdue and the last try failed), no_sbom (no stored SBOM to "
-            "match) and container (never matched again).",
+            "current, overdue (not matched in time after a vulnerability database refresh), "
+            "failing (tried since then without a match), no_sbom (no stored SBOM to match) and "
+            "container (never matched again).",
             "gauge",
             [({"state": state}, float(count)) for state, count in rematch.items()],
         )

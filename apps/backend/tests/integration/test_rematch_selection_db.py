@@ -23,13 +23,14 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 
 from core.config import database_url
 from core.db import sync_session_scope
-from integrations.trivy import TrivyFailed, TrivyResult
-from models import Project, Scan, Vulnerability, VulnerabilityFinding
+from integrations.trivy import TrivyFailed, TrivyResult, trivy_db_downloaded_at
+from models import Project, Scan, TransitionApproval, Vulnerability, VulnerabilityFinding
 from services import rematch_queue
 from services.source_preservation_service import preserve_scan_source, scan_source_tarball_path
 from tasks import vulnerability_rematch as rematch
@@ -177,6 +178,8 @@ def test_scans_without_a_stored_sbom_do_not_hold_the_batch(
     assert _tick(queued) == [matchable]
     for scan_id in without:
         assert _row(scan_id).last_rematched_at is None, "an unmatched scan reads as matched"
+        # Its turn is on record, or every tick would look at it again first.
+        assert (_row(scan_id).rematch_attempted_at is None) is (kind == "container")
 
 
 def _tamper(project_id: uuid.UUID, scan_id: uuid.UUID) -> None:
@@ -579,9 +582,9 @@ def test_the_health_row_and_the_metric_report_the_scans_behind(tmp_path: Path) -
     behind = counts["overdue"] + counts["failing"]
     assert (row.status, row.value) == ("degraded", behind)
     assert row.detail_params == {
-        "behind": behind,
-        "total": behind + counts["current"],
-        "hours": 24,
+        "count": behind + counts["current"],
+        "overdue": counts["overdue"],
+        "failing": counts["failing"],
     }
     document = _seed(render_metrics)
     for state, count in counts.items():
@@ -662,12 +665,7 @@ def test_a_result_replaced_while_its_task_waited_is_not_announced(
     assert bool(sent) is (since_the_beat == "nothing")
 
 
-def _ingest_without_findings(
-    scan_id: uuid.UUID, path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Run the upload's own scan against a database that knows no CVE."""
-    from tasks import ingest_sbom
-
+def _link_upload(scan_id: uuid.UUID, path: Path) -> None:
     with sync_session_scope() as session:
         session.execute(
             sa.update(Scan)
@@ -675,6 +673,15 @@ def _ingest_without_findings(
             .values(scan_metadata={"source_type": "sbom", "sbom_path": str(path)})
         )
         session.commit()
+
+
+def _ingest_without_findings(
+    scan_id: uuid.UUID, path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the upload's own scan against a database that knows no CVE."""
+    from tasks import ingest_sbom
+
+    _link_upload(scan_id, path)
     monkeypatch.setattr(
         ingest_sbom,
         "run_trivy_sbom",
@@ -684,3 +691,308 @@ def _ingest_without_findings(
     )
     ingest_sbom.ingest_sbom_task.apply(args=[str(scan_id)])
     assert _row(scan_id).status == "succeeded"
+
+
+# ---------------------------------------------------------------------------
+# Overlapping ticks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_two_overlapping_ticks_do_not_take_the_same_scan(
+    stored: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second tick runs, and commits, after the first has read the queue
+    and before it records its turns: two sessions, two transactions."""
+    scan_id = _source_scan(tmp_path) if stored else _scan(_project())
+    looked = rematch_queue._has_stored_sbom
+    inner: list[rematch_queue.Claim] = []
+
+    def _claim(session: Session, now: datetime) -> rematch_queue.Claim:
+        return rematch_queue.claim_due(
+            session, cutoff=now - timedelta(hours=6), batch_size=BATCH, now=now
+        )
+
+    first_now = datetime.now(UTC)
+    second_now = first_now + timedelta(seconds=1)
+
+    def _overlap(kind: str, project_id: uuid.UUID, found: uuid.UUID) -> bool:
+        if not inner:
+            monkeypatch.setattr(rematch_queue, "_has_stored_sbom", looked)
+            with sync_session_scope() as other:
+                inner.append(_claim(other, second_now))
+                other.commit()
+        return looked(kind, project_id, found)
+
+    monkeypatch.setattr(rematch_queue, "_has_stored_sbom", _overlap)
+    with sync_session_scope() as session:
+        outer = _claim(session, first_now)
+        session.commit()
+
+    assert [i for i, _ in inner[0].scans] == ([scan_id] if stored else [])
+    assert outer.scans == []
+    assert _row(scan_id).rematch_attempted_at == second_now, "the first tick took it again"
+
+
+# ---------------------------------------------------------------------------
+# What stands in the way of an upload, and what does not
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ref", "hidden"), [(None, True), ("main", False)])
+def test_a_newer_container_scan_without_a_ref_replaces_an_upload_without_one(
+    ref: str | None, hidden: bool, tmp_path: Path, queued: list[str]
+) -> None:
+    """The guide says so: scans without a ref are one group, whatever their kind."""
+    project = _project()
+    upload = _upload(project, tmp_path)
+    _scan(project, kind="container", ref=ref, created_at=OLD + timedelta(days=1))
+    assert _tick(queued) == ([] if hidden else [upload])
+
+
+# ---------------------------------------------------------------------------
+# The sweep, continued
+# ---------------------------------------------------------------------------
+
+
+def _age(*paths: Path) -> None:
+    two_days_ago = time.time() - 2 * 24 * 3600
+    for path in paths:
+        os.utime(path, (two_days_ago, two_days_ago))
+
+
+def test_a_directory_named_like_an_upload_does_not_end_the_sweep(tmp_path: Path) -> None:
+    """Several leftovers, so that some come after the directory in any order."""
+    project_dir = tmp_path / "sbom-ingest" / str(uuid.uuid4())
+    project_dir.mkdir(parents=True)
+    odd = [project_dir / f"{uuid.uuid4()}.cdx.json" for _ in range(3)]
+    leftovers = [project_dir / f"{uuid.uuid4()}.cdx.json" for _ in range(6)]
+    for path in odd:
+        path.mkdir()
+        (path / "inside.txt").write_text("not ours")
+    for path in leftovers:
+        path.write_text("{}")
+    _age(*odd, *leftovers)
+
+    with structlog.testing.capture_logs() as logs:
+        scan_source_cleaner_task.run()
+
+    assert not any(path.exists() for path in leftovers)
+    assert all((path / "inside.txt").exists() for path in odd)
+    events = [entry["event"] for entry in logs]
+    assert events.count("uploaded_sbom_is_a_directory") == len(odd)
+    assert "uploaded_sbom_sweep_failed" not in events
+
+
+def test_the_sweep_does_not_follow_a_linked_project_directory(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    kept = elsewhere / f"{uuid.uuid4()}.cdx.json"
+    kept.write_text("{}")
+    _age(kept)
+    root = tmp_path / "sbom-ingest"
+    root.mkdir()
+    link = root / str(uuid.uuid4())
+    link.symlink_to(elsewhere, target_is_directory=True)
+
+    scan_source_cleaner_task.run()
+
+    assert kept.exists() and link.is_symlink()
+
+
+# ---------------------------------------------------------------------------
+# Two-person approvals
+# ---------------------------------------------------------------------------
+
+
+def test_a_pending_approval_outlives_an_uploads_first_rematch(
+    tmp_path: Path, queued: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks import ingest_sbom
+    from tasks.notify import send_notification_task
+
+    today = json.loads(REPORT.read_text())
+    vulnerabilities = today["Results"][0]["Vulnerabilities"]
+    before = copy.deepcopy(today)
+    before["Results"][0]["Vulnerabilities"] = vulnerabilities[:1]
+    monkeypatch.setattr(send_notification_task, "delay", lambda *args: None)
+
+    project = _project()
+    scan_id = _scan(project, kind="sbom", status="queued", ref="main")
+    path = _upload_file(project, scan_id, tmp_path)
+    _link_upload(scan_id, path)
+    monkeypatch.setattr(ingest_sbom, "run_trivy_sbom", _trivy_like(before))
+    ingest_sbom.ingest_sbom_task.apply(args=[str(scan_id)])
+
+    def _asked(session: Session) -> tuple[uuid.UUID, uuid.UUID | None]:
+        row = session.execute(
+            sa.select(VulnerabilityFinding.id, VulnerabilityFinding.security_finding_id)
+            .join(Vulnerability, Vulnerability.id == VulnerabilityFinding.vulnerability_id)
+            .where(
+                VulnerabilityFinding.scan_id == scan_id,
+                Vulnerability.external_id == vulnerabilities[0]["VulnerabilityID"],
+            )
+        ).one()
+        return row[0], row[1]
+
+    with sync_session_scope() as session:
+        finding = _asked(session)
+        assert finding[1] is not None
+        approval = TransitionApproval(
+            security_finding_id=finding[1],
+            team_id=project.team_id,
+            target_status="not_affected",
+            justification="not reachable",
+        )
+        session.add(approval)
+        session.commit()
+        approval_id = approval.id
+
+    monkeypatch.setattr(rematch, "run_trivy_sbom", _trivy_like(today))
+    assert _tick(queued) == [scan_id]
+    assert rematch.rematch_scan_findings.run(str(scan_id))["skipped"] is False
+
+    with sync_session_scope() as session:
+        assert len(_ids(session, scan_id)) > 1, "the rematch added nothing"
+        assert _asked(session) == finding
+        kept = session.get(TransitionApproval, approval_id)
+        assert kept is not None
+        assert (kept.state, kept.security_finding_id) == ("pending", finding[1])
+
+
+# ---------------------------------------------------------------------------
+# When a scan counts as behind
+# ---------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 25, 12, tzinfo=UTC)
+
+
+def _hours(count: float) -> timedelta:
+    return timedelta(hours=count)
+
+
+@pytest.mark.parametrize(
+    ("downloaded_ago", "self_refresh", "limit_ago"),
+    [
+        (100, "true", 100),  # past the catch-up time: the database's arrival
+        (72, "true", 72),
+        (71, "true", 96),  # not yet: one refresh plus the catch-up time
+        (1, "true", 96),
+        (1, "false", 72 + 168),  # only the weekly refresh brings a new one
+        (500, "false", 500),
+        (None, "true", 96),  # unknown: by age
+        (None, "false", 72 + 168),
+        (-5, "true", 96),  # a clock ahead of ours
+    ],
+)
+def test_a_scan_is_behind_a_database_not_a_clock(
+    downloaded_ago: float | None,
+    self_refresh: str,
+    limit_ago: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRIVY_DB_BOOTSTRAP_ON_START", self_refresh)
+    monkeypatch.delenv("TRIVY_DB_REFRESH_HOURS", raising=False)
+    downloaded = None if downloaded_ago is None else NOW - _hours(downloaded_ago)
+    assert rematch_queue.behind_before(NOW, downloaded) == NOW - _hours(limit_ago)
+
+
+def test_a_weekly_interval_is_given_its_week(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VULN_REMATCH_INTERVAL_HOURS", "168")
+    assert rematch_queue.catch_up_hours() == 192
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        (
+            {"UpdatedAt": "2026-11-01T00:00:00Z", "DownloadedAt": "2026-12-20T00:00:00Z"},
+            datetime(2026, 12, 20, tzinfo=UTC),
+        ),
+        ({"UpdatedAt": "2026-11-01T00:00:00Z"}, datetime(2026, 11, 1, tzinfo=UTC)),
+        ({"UpdatedAt": "2026-11-01T00:00:00Z", "DownloadedAt": "0001-01-01T00:00:00Z"}, None),
+        (None, None),
+    ],
+)
+def test_the_databases_arrival_is_read_from_its_metadata(
+    metadata: dict[str, str] | None,
+    expected: datetime | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRIVY_CACHE_DIR", str(tmp_path / "trivy"))
+    if metadata is not None:
+        (tmp_path / "trivy" / "db").mkdir(parents=True)
+        (tmp_path / "trivy" / "db" / "metadata.json").write_text(json.dumps(metadata))
+    assert trivy_db_downloaded_at() == expected
+
+
+def test_the_counts_use_the_databases_arrival(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Matched 200 hours ago: fine while no newer database came, behind once
+    one has been here longer than the catch-up time."""
+    before = _states()
+    now = datetime.now(UTC)
+    _elapse([_source_scan(tmp_path)], now - _hours(200))
+
+    def added(arrived_ago: float) -> dict[str, int]:
+        monkeypatch.setattr(
+            rematch_queue, "trivy_db_downloaded_at", lambda: now - _hours(arrived_ago)
+        )
+        counts = _states()
+        return {k: counts[k] - before[k] for k in ("current", "overdue")}
+
+    # Every other scan in the database is far in the future (see _alone).
+    assert added(300) == {"current": 1, "overdue": 0}
+    assert added(100) == {"current": 0, "overdue": 1}
+
+
+@pytest.mark.parametrize(
+    ("current", "overdue", "failing", "attention"),
+    [
+        (0, 0, 0, False),
+        (900, 0, 0, False),
+        (900, 1, 0, True),
+        (3, 0, 1, False),
+        (0, 0, 1, False),  # the only scan there is
+        (3, 0, 2, False),
+        (2, 0, 2, True),
+        (0, 0, 5, True),
+    ],
+)
+def test_one_failing_scan_does_not_hold_the_health_row(
+    current: int, overdue: int, failing: int, attention: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import admin_health_service
+
+    counts = dict.fromkeys(rematch_queue.REMATCH_STATES, 0) | {
+        "current": current,
+        "overdue": overdue,
+        "failing": failing,
+        "no_sbom": 7,
+        "container": 9,
+    }
+
+    async def _counts(_session: AsyncSession) -> dict[str, int]:
+        return counts
+
+    monkeypatch.setattr(rematch_queue, "rematch_state_counts", _counts)
+    row = _seed(admin_health_service._probe_vulnerability_rematch)
+    assert row.status == ("degraded" if attention else "ok")
+    assert row.value == overdue + failing
+    if failing:
+        assert f"{failing} of" in (row.detail or "")
+        assert "failing" in (row.detail_code or "")
+
+
+def test_a_worker_that_dies_on_a_scan_makes_it_failing_not_overdue(
+    tmp_path: Path, queued: list[str]
+) -> None:
+    """Nothing is written then but the turn. As overdue it would hold the
+    health row for good."""
+    before = _states()
+    scan_id = _source_scan(tmp_path)
+    assert _tick(queued) == [scan_id]
+    after = _states()
+    assert (after["failing"] - before["failing"], after["overdue"] - before["overdue"]) == (1, 0)

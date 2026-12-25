@@ -27,11 +27,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, case, exists, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, aliased
 
-from core.config import gate_verdicts_enabled, vuln_rematch_interval_hours
+from core.config import (
+    gate_verdicts_enabled,
+    trivy_db_bootstrap_on_start,
+    vuln_rematch_interval_hours,
+)
+from integrations.trivy import trivy_db_downloaded_at, trivy_db_refresh_interval_hours
 from models import Project, Scan
 from models.scan import current_result_candidate
 from services.gate_verdict_retention import scan_pinned_by_verdict
@@ -183,13 +188,15 @@ def claim_due(session: Session, *, cutoff: datetime, batch_size: int, now: datet
     Scans without a stored SBOM are passed over without using up the batch.
     Both kinds get their turn recorded, the first before anything is sent, so
     that a scan whose worker dies is not first in line again. A scan another
-    worker holds right now is left out. The caller commits.
+    worker holds right now, or one an overlapping tick took since this one
+    read the queue, is left out. The caller commits.
     """
     last_turn = _last_turn()
+    due = or_(last_turn.is_(None), last_turn < cutoff)
     rows = session.execute(
         select(Scan.id, Scan.project_id, Scan.kind, last_turn)
         .join(Project, Project.id == Scan.project_id)
-        .where(*_selected(now), or_(last_turn.is_(None), last_turn < cutoff))
+        .where(*_selected(now), due)
         # A scan never tried counts from when it finished: its findings are as
         # old as that. Were it simply first, a busy installation's new scans
         # would keep the older ones waiting for good.
@@ -207,9 +214,15 @@ def claim_due(session: Session, *, cutoff: datetime, batch_size: int, now: datet
         else:
             missing.append(scan_id)
 
-    taken = _record_turn(session, [scan_id for scan_id, _ in found], rematch_attempted_at=now)
+    taken = _record_turn(
+        session, [scan_id for scan_id, _ in found], only_if=due, rematch_attempted_at=now
+    )
     _record_turn(
-        session, missing, rematch_attempted_at=now, rematch_skip_reason=REASON_NO_STORED_SBOM
+        session,
+        missing,
+        only_if=due,
+        rematch_attempted_at=now,
+        rematch_skip_reason=REASON_NO_STORED_SBOM,
     )
     return Claim(
         scans=[entry for entry in found if entry[0] in taken],
@@ -233,18 +246,24 @@ def record_failed_turn(
 
 
 def _record_turn(
-    session: Session, scan_ids: Sequence[uuid.UUID], **values: Any
+    session: Session,
+    scan_ids: Sequence[uuid.UUID],
+    *,
+    only_if: ColumnElement[bool] | None = None,
+    **values: Any,
 ) -> set[uuid.UUID]:
     """Update the scans no other transaction holds; return which those were.
 
     A rematch holds its scan's row for as long as Trivy runs, and the beat
-    must not wait for that.
+    must not wait for that. ``only_if`` is checked on the row as it is when
+    the lock is taken, not as an earlier query read it.
     """
+    condition = true() if only_if is None else only_if
     updated: set[uuid.UUID] = set()
     for start in range(0, len(scan_ids), _UPDATE_CHUNK):
         free = (
             select(Scan.id)
-            .where(Scan.id.in_(scan_ids[start : start + _UPDATE_CHUNK]))
+            .where(Scan.id.in_(scan_ids[start : start + _UPDATE_CHUNK]), condition)
             .with_for_update(skip_locked=True, key_share=True)
         )
         updated.update(
@@ -261,29 +280,75 @@ def _record_turn(
 # ---------------------------------------------------------------------------
 
 
-def overdue_after_hours() -> int:
-    """Hours without a match after which a scan counts as behind: four
-    intervals, a day at the least. The beat runs every six hours, so a scan's
-    turn can come almost two intervals after its last one on a queue that keeps
-    up."""
-    return max(24, 4 * vuln_rematch_interval_hours())
+#: Hours the rematch has to get to every scan after the vulnerability database
+#: was refreshed: 12 runs of the beat, 600 scans at the default batch size.
+_CATCH_UP_HOURS: Final = 72
+#: Trivy fetches a newer database by itself once its copy is a day old.
+_TRIVY_SELF_REFRESH_HOURS: Final = 24
+
+
+def catch_up_hours() -> int:
+    """Never less than a scan's own interval, which may be a week: until then
+    the beat does not consider it due."""
+    return max(_CATCH_UP_HOURS, vuln_rematch_interval_hours() + 24)
+
+
+def behind_before(now: datetime, db_downloaded_at: datetime | None) -> datetime:
+    """A scan last matched before this moment is behind.
+
+    What a scan misses is a vulnerability database, not hours, so the line is
+    the arrival of the current database once :func:`catch_up_hours` have
+    passed since. While they have not, that database asks nothing of a scan
+    yet, but the one before it may: a scan is behind then when it is older than
+    the longest a queue that keeps up leaves it, one refresh plus the catch-up
+    time. Otherwise a rematch that stopped would look fine again after every
+    refresh.
+
+    The same age is used when the arrival is not known (no database, metadata
+    that cannot be read, a pod without the shared cache) or is in the future.
+    """
+    catch_up = timedelta(hours=catch_up_hours())
+    refresh_every = (
+        _TRIVY_SELF_REFRESH_HOURS
+        if trivy_db_bootstrap_on_start()
+        else trivy_db_refresh_interval_hours()
+    )
+    oldest = now - catch_up - timedelta(hours=refresh_every)
+    if db_downloaded_at is None:
+        return oldest
+    if now - db_downloaded_at >= catch_up:
+        return db_downloaded_at
+    return min(db_downloaded_at, oldest)
+
+
+def needs_attention(counts: dict[str, int]) -> bool:
+    """Whether an operator should look at the rematch as a whole.
+
+    Scans waiting too long for a turn are the queue's problem. A scan that had
+    its turn and got no match is its own, so one of them, or a few among many,
+    is only reported; when they are at least half, the cause is likely shared
+    (Trivy, its database, the workers).
+    """
+    overdue, failing = counts[STATE_OVERDUE], counts[STATE_FAILING]
+    return overdue > 0 or (failing > 1 and failing >= counts[STATE_CURRENT])
 
 
 async def rematch_state_counts(session: AsyncSession) -> dict[str, int]:
     """Current results by where they stand with the rematch.
 
-    ``current`` and ``overdue`` scans can be matched again; ``failing`` ones
-    are behind and their last turn failed. ``no_sbom`` and ``container`` ones
-    are only refreshed by a new scan. One scan per branch is counted, so the
-    older scans a project keeps do not add up.
+    ``overdue`` and ``failing`` ones are behind (:func:`behind_before`); a
+    failing one had a turn since its last match and nothing came of it, which
+    covers a worker that died without a word. ``no_sbom`` and ``container``
+    ones are only refreshed by a new scan. One scan per branch is counted, so
+    the older scans a project keeps do not add up.
     """
-    behind = datetime.now(UTC) - timedelta(hours=overdue_after_hours())
+    behind = behind_before(datetime.now(UTC), trivy_db_downloaded_at())
     matched = func.coalesce(Scan.last_rematched_at, Scan.completed_at, Scan.created_at)
     state = case(
         (Scan.kind == "container", STATE_CONTAINER),
         (Scan.rematch_skip_reason.in_(NO_SBOM_REASONS), STATE_NO_SBOM),
         (matched >= behind, STATE_CURRENT),
-        (Scan.rematch_skip_reason.is_not(None), STATE_FAILING),
+        (Scan.rematch_attempted_at > matched, STATE_FAILING),
         else_=STATE_OVERDUE,
     ).label("state")
     counts = dict.fromkeys(REMATCH_STATES, 0)
@@ -311,10 +376,12 @@ __all__ = [
     "REASON_NO_SBOM_IN_ARCHIVE",
     "REASON_NO_STORED_SBOM",
     "REMATCH_STATES",
+    "behind_before",
+    "catch_up_hours",
     "claim_due",
     "is_live_result_stmt",
     "live_result",
-    "overdue_after_hours",
+    "needs_attention",
     "record_failed_turn",
     "release",
     "rematch_state_counts",

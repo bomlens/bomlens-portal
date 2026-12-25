@@ -410,7 +410,7 @@ class Scan(Base):
         DateTime(timezone=True), nullable=True
     )
     # When the rematch beat last had its turn with this scan, matched or not,
-    # and why that turn did not end in a match (0144). They order the queue;
+    # and why that turn did not end in a match (0143). They order the queue;
     # see ``services.rematch_queue``.
     rematch_attempted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -596,13 +596,10 @@ class Scan(Base):
             postgresql_nulls_not_distinct=True,
             postgresql_where=text("status IN ('queued','running')"),
         ),
-        # W6-#42 — rematch beat's "due succeeded scans" hot path. Partial on
-        # status='succeeded' keeps the index proportional to the eligible
-        # cohort; NULLS FIRST (default for ASC) surfaces never-rematched scans
-        # at the front so the first beat after deploy fans them out first.
-        # scan-retention: also exclude superseded scans — a superseded snapshot
-        # has a newer winner for the same ref, so re-matching it would waste work
-        # and could fire stale notifications.
+        # W6-#42: made for the rematch beat when it ordered its queue by
+        # ``last_rematched_at``. The queue (``services.rematch_queue``) now goes
+        # by an expression over several columns and does not use this index: it
+        # reads the table, 0.4 s for 60,000 scans every six hours (2026-12-25).
         Index(
             "ix_scans_rematch_due",
             "last_rematched_at",

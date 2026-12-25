@@ -77,7 +77,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   now removed with its scan. Archived projects are left out. `/admin/health`
   has a **CVE re-matching** row and `/metrics` a
   `bomlens_portal_rematch_scans` gauge. Expect more findings and notifications
-  after the upgrade: see the upgrade guide. Migration 0144 adds two nullable
+  after the upgrade: see the upgrade guide. Migration 0143 adds two nullable
   columns to `scans`.
 - The guides no longer say that container scans are re-matched. Scan an image
   again to find new CVEs.

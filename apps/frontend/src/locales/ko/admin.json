@@ -387,7 +387,9 @@
         "vulnerability_rematch": {
           "up_to_date": "스캔 {{count}}개 최신 상태",
           "up_to_date_other": "스캔 {{count}}개 최신 상태",
-          "behind": "스캔 {{total}}개 중 {{behind}}개를 {{hours}}시간 넘게 재매칭하지 못함"
+          "overdue": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중",
+          "failing": "스캔 {{count}}개 중 {{failing}}개를 재매칭하지 못함",
+          "overdue_and_failing": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, {{failing}}개는 재매칭하지 못함"
         },
         "gate_verdict_repost": {
           "last_run": "마지막 실행 {{count}}분 전",

@@ -277,6 +277,10 @@ A successful restore prints:
 Restore complete
 ```
 
+:::warning Keep the database and the workspace together
+Files in the workspace belong to rows in the database. If you start the portal with an existing workspace and an empty or older database, the cleanup that runs every 6 hours treats uploaded SBOMs (`sbom-ingest/`) whose scan is not in the database as leftovers and deletes those more than 24 hours old, usually on its first run. Preserved scan sources of projects that are not in the database are deleted too. Restore the database first, or copy the workspace before you start the workers.
+:::
+
 ## Disaster-recovery runbook
 
 If the host is lost entirely:
