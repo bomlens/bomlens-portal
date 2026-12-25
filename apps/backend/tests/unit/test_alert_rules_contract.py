@@ -20,6 +20,8 @@ from typing import Any
 import pytest
 import yaml
 
+from models.task_run import TASK_RUN_OUTCOME_VALUES
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 RULES = REPO_ROOT / "docs-site/static/prometheus/bomlens-portal-alerts.rules.yml"
 CONTRACT = REPO_ROOT / "tests/contracts/metrics-series.json"
@@ -27,6 +29,8 @@ GUIDES = (
     REPO_ROOT / "docs-site/docs/admin-guide/alerting.md",
     REPO_ROOT / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/alerting.md",
 )
+
+RUNBOOKS = tuple(guide.with_name("oncall-runbook.md") for guide in GUIDES)
 
 #: Any metric-like identifier with the product prefix, old or new.
 _SERIES = re.compile(r"\b(?:bomlens_portal|trusca)_[a-z0-9_]+\b")
@@ -53,6 +57,38 @@ def test_every_series_an_expression_names_is_published(rule: dict[str, Any]) -> 
 
     assert named, f"{rule['alert']} names no series"
     assert named <= _published(), f"{rule['alert']} names {sorted(named - _published())}"
+
+
+#: ``running`` is what the metrics service calls a row with no outcome yet.
+_OUTCOMES = {*TASK_RUN_OUTCOME_VALUES, "running"}
+_OUTCOME_MATCHER = re.compile(r'\boutcome="([^"]*)"')
+
+
+def _outcomes_named_in(text: str) -> set[str]:
+    return set(_OUTCOME_MATCHER.findall(text))
+
+
+def test_every_outcome_the_rules_and_runbooks_match_on_exists() -> None:
+    # The backup rule matched outcome="success", which is never written, so it
+    # could not fire however long backups had been failing.
+    named = _outcomes_named_in(" ".join(rule["expr"] for rule in _rules()))
+    assert named and named <= _OUTCOMES
+
+    for runbook in RUNBOOKS:
+        named = _outcomes_named_in(runbook.read_text(encoding="utf-8"))
+        assert named and named <= _OUTCOMES, runbook
+
+
+def test_the_backup_rule_fires_when_there_is_no_successful_run() -> None:
+    # Outcomes come from a GROUP BY: a pair with no runs has no sample, so a
+    # comparison with 0 is never true. Only absent() sees "no successes".
+    rule = next(r for r in _rules() if r["alert"] == "TrustedOSSAutoBackupNotSucceeding")
+
+    assert re.fullmatch(
+        r'absent\(bomlens_portal_task_runs_24h\{task="trustedoss\.backup\.run", '
+        r'outcome="succeeded"\}\)\s+and on\(\) bomlens_portal_build_info',
+        rule["expr"].strip(),
+    )
 
 
 def test_a_rule_fires_when_the_series_are_gone() -> None:

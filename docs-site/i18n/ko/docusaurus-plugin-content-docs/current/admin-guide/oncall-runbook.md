@@ -101,15 +101,16 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 ### 진단
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. METRICS_ENABLED라면 이게 실제로 알림을 울린 값입니다.
+# 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
+#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다.
 curl -fsS "https://<your-host>/metrics" \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="success",task="trustedoss.backup.run"'
+  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat 스케줄 하트비트
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. 워커 로그에서 백업 태스크 실행
-docker-compose logs --tail=2000 worker-scan worker-default | grep -E 'backup\.(completed|failed)' | tail -20
+docker-compose logs --tail=2000 worker-security-check | grep 'admin\.backup\.' | tail -20
 # 3. 가장 최근 백업 행 + 상태
-curl -fsS "https://<your-host>/v1/admin/backup/list" \
+curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. 백업 볼륨의 디스크 여유 공간(BACKUPS_ROOT는 백엔드 컨테이너에서
 #    /opt/trustedoss/backups에 마운트됨)
@@ -119,7 +120,7 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
 ### 복구
 1. **수동 트리거**(UI: `/admin/backup` → **지금 수동 백업 실행**, 또는):
    ```bash
-   curl -fsS -X POST "https://<your-host>/v1/admin/backup/trigger" \
+   curl -fsS -X POST "https://<your-host>/v1/admin/backup" \
      -H "Authorization: Bearer $ACCESS_TOKEN"
    ```
 2. **수동도 실패하면 — 호스트 백업 스크립트를 직접 실행**:

@@ -107,15 +107,16 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 ### Diagnose
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. If METRICS_ENABLED, this is what actually fired the alert.
+# 0. If METRICS_ENABLED, no output here is what fired the alert:
+#    a task with no successful run in the last day has no sample.
 curl -fsS "https://<your-host>/metrics" \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="success",task="trustedoss.backup.run"'
+  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat schedule heartbeat
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. Worker logs for backup task runs
-docker-compose logs --tail=2000 worker-scan worker-default | grep -E 'backup\.(completed|failed)' | tail -20
+docker-compose logs --tail=2000 worker-security-check | grep 'admin\.backup\.' | tail -20
 # 3. Most recent backup row + status
-curl -fsS "https://<your-host>/v1/admin/backup/list" \
+curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. Disk free on the backup volume (BACKUPS_ROOT is mounted at
 #    /opt/trustedoss/backups in the backend container)
@@ -125,7 +126,7 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
 ### Recover
 1. **Manual trigger** (UI: `/admin/backup` → **Run manual backup now**, or):
    ```bash
-   curl -fsS -X POST "https://<your-host>/v1/admin/backup/trigger" \
+   curl -fsS -X POST "https://<your-host>/v1/admin/backup" \
      -H "Authorization: Bearer $ACCESS_TOKEN"
    ```
 2. **If manual also fails — run the host backup script directly**:
