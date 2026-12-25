@@ -12,3 +12,12 @@ export const DEFAULT_UNUSED_DAYS: UnusedDays = 90;
 export function parseUnusedDays(raw: string | null): UnusedDays | null {
   return UNUSED_DAY_CHOICES.find((days) => String(days) === raw) ?? null;
 }
+
+/**
+ * What a filter shows for an address that asks for a period: the period if the
+ * menu offers it, the default otherwise. Both lists read the address this way
+ * and then rewrite it, so the address and the screen agree.
+ */
+export function periodFromAddress(raw: string | null): UnusedDays {
+  return parseUnusedDays(raw) ?? DEFAULT_UNUSED_DAYS;
+}

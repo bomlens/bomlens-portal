@@ -188,3 +188,24 @@ describe("apiKeysApi", () => {
     expect(calls[0].url).toBe("/v1/api-keys/k-99");
   });
 });
+
+describe("apiKeysApi unused filter", () => {
+  const original = api.defaults.adapter;
+  afterEach(() => {
+    api.defaults.adapter = original;
+  });
+
+  it("puts unused_days in the request address only when given", async () => {
+    const addresses: string[] = [];
+    api.defaults.adapter = async (config) => {
+      addresses.push(api.getUri(config));
+      return { data: {}, status: 200, statusText: "", headers: {}, config };
+    };
+    await listApiKeys({ page: 1, unused_days: 180 });
+    await listApiKeys({ page: 1 });
+    const query = (at: number) =>
+      new URL(addresses[at], "http://portal.test").searchParams;
+    expect(query(0).get("unused_days")).toBe("180");
+    expect(query(1).has("unused_days")).toBe(false);
+  });
+});

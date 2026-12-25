@@ -14,7 +14,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminUsersPage } from "@/features/admin/users/AdminUsersPage";
@@ -72,12 +72,17 @@ function detail(item: AdminUserListItem): AdminUserDetail {
   };
 }
 
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
 function renderPage({ initialUrl = "/admin/users" }: { initialUrl?: string } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <MemoryRouter initialEntries={[initialUrl]}>
+      <LocationProbe />
       <QueryClientProvider client={client}>
         <AdminUsersPage />
       </QueryClientProvider>
@@ -377,5 +382,87 @@ describe("AdminUsersPage activity filter", () => {
     expect(await screen.findByTestId("admin-users-empty")).toHaveTextContent(
       text,
     );
+  });
+});
+
+describe("AdminUsersPage activity filter, the address and the empty text", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+  const address = () => screen.getByTestId("location").textContent;
+  const select = () => screen.getByTestId("admin-users-activity-filter");
+
+  it.each([
+    ["?activity=unused&unused_days=45", "?activity=unused&unused_days=90"],
+    ["?activity=unused", "?activity=unused&unused_days=90"],
+    ["?activity=never&unused_days=45", "?activity=never"],
+    ["?unused_days=45&role=developer", "?role=developer"],
+    ["?activity=sometimes", ""],
+    ["?activity=unused&unused_days=30", "?activity=unused&unused_days=30"],
+  ])("rewrites %s to what the screen shows", async (given, expected) => {
+    renderPage({ initialUrl: `/admin/users${given}` });
+    await waitFor(() => expect(address()).toBe(expected));
+  });
+
+  it("asks again when only the period changes", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=unused&unused_days=30" });
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: 30 }),
+    );
+    await userEvent.selectOptions(select(), "90");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: 90 }),
+    );
+  });
+
+  it("goes back to page 1 when the activity filter changes", async () => {
+    renderPage({ initialUrl: "/admin/users?page=3" });
+    await waitFor(() => expect(lastParams()).toMatchObject({ page: 3 }));
+    await userEvent.selectOptions(select(), "30");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ page: 1, unused_days: 30 }),
+    );
+    expect(address()).toBe("?activity=unused&unused_days=30");
+  });
+
+  it("clears the activity filter with the others", async () => {
+    renderPage({
+      initialUrl:
+        "/admin/users?role=developer&activity=unused&unused_days=30",
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Clear all/ }),
+    );
+    await waitFor(() => expect(address()).toBe(""));
+    expect(lastParams()).toMatchObject({
+      role: null,
+      activity: null,
+      unused_days: null,
+    });
+  });
+
+  it.each([
+    "?activity=never&role=developer",
+    "?activity=never&active=inactive",
+    "?activity=unused&unused_days=30&search=zz",
+  ])("does not claim anything about every account for %s", async (query) => {
+    mockedList.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: `/admin/users${query}` });
+    expect(await screen.findByTestId("admin-users-empty")).toHaveTextContent(
+      "No users match the current filters.",
+    );
+  });
+
+  it("explains the column to the keyboard and to screen readers", async () => {
+    renderPage();
+    const about = await screen.findByRole("button", {
+      name: "About last activity",
+    });
+    expect(about).toHaveAccessibleDescription(/only as complete as/);
+    about.focus();
+    expect(about).toHaveFocus();
   });
 });

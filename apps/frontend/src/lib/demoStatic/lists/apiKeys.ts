@@ -2,7 +2,7 @@
 // Copyright 2026 BomLens Portal contributors
 /**
  * The API key list (api_key_service.list_api_keys): newest first, without
- * revoked keys, and with `unused_days` only the keys that still work and were
+ * revoked keys, and with `unused_days` only the keys neither revoked nor expired that were
  * last used (or, never used, issued) longer ago than that. The full list is
  * already in the server's order, so filtering keeps it.
  */

@@ -22,7 +22,7 @@ import {
 } from "@primer/octicons-react";
 import { Select } from "@primer/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 
@@ -50,7 +50,11 @@ import { writeToClipboard } from "@/lib/clipboard";
 import { problemMessage } from "@/lib/problemMessage";
 import RelativeTime from "@/components/RelativeTime";
 import { ABSENT } from "@/lib/format";
-import { parseUnusedDays, UNUSED_DAY_CHOICES } from "@/lib/unusedDays";
+import {
+  parseUnusedDays,
+  periodFromAddress,
+  UNUSED_DAY_CHOICES,
+} from "@/lib/unusedDays";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
 import type {
@@ -200,7 +204,21 @@ export function IntegrationsPage() {
 
   // "Unused for N days", in the URL like the page number.
   const [searchParams, setSearchParams] = useSearchParams();
-  const unusedDays = parseUnusedDays(searchParams.get("unused_days"));
+  const rawUnusedDays = searchParams.get("unused_days");
+  const unusedDays =
+    rawUnusedDays === null ? null : periodFromAddress(rawUnusedDays);
+  // Keep the address saying what the filter shows.
+  useEffect(() => {
+    if (rawUnusedDays === null || rawUnusedDays === String(unusedDays)) return;
+    setSearchParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        out.set("unused_days", String(unusedDays));
+        return out;
+      },
+      { replace: true },
+    );
+  }, [rawUnusedDays, unusedDays, setSearchParams]);
   function setUnusedDays(value: string) {
     setSearchParams((prev) => {
       const out = new URLSearchParams(prev);
@@ -355,9 +373,9 @@ export function IntegrationsPage() {
             }
           />
 
-          {/* Hidden while there is nothing to narrow: with no keys and no
-              filter in force it would sit above an empty row. */}
-          {total > 0 || unusedDays !== null ? (
+          {/* Hidden only once it is known that there is nothing to narrow.
+              While a list loads or fails it stays, so it keeps the focus. */}
+          {!(keysQuery.isSuccess && total === 0 && unusedDays === null) ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <FilterField
                 label={t("api_keys.unused.label")}
