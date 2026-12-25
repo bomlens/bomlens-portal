@@ -262,7 +262,8 @@ designed to run `--check` against the running installation first and stop
 while it exits 1. 0.30.0 alone is not enough: upgrade to 0.30.1, let the
 move and the finalize finish, and continue only when `--check` prints
 `pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. Do not skip
-0.30.1, even in a single `upgrade.sh` run over several versions.
+0.30.1, even in a single `upgrade.sh` run over several versions. 0.30.2
+contains all of 0.30.1 and can take its place.
 
 Projects and checks that nothing can move are finalized: 0.30.1 adds
 `python -m scripts.sca_verdict_cutover --finalize`, which moves their

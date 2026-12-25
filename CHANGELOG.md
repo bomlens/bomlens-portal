@@ -5,6 +5,31 @@ All notable changes to BomLens Portal are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.30.2] - 2026-12-25
+
+### Upgrade notes
+
+- **Replace some repository tokens after the upgrade.** The upgrade does not
+  take back a token that was already exposed. See
+  [v0.30.2](docs-site/docs/release-notes/v0.30.2.md#replace-tokens) for which
+  projects are affected and how to find them.
+- No database migration and no new setting. Upgrading from 0.30.1 needs only
+  the new images. 0.30.2 contains everything in 0.30.1, so it also counts as
+  the required stop before the next release.
+
+### Security
+
+- A project's build can no longer read the repository token from the source
+  checkout. The checkout's remote is set to the plain repository URL before
+  the scan's tools run, and a scan whose remote cannot be reset fails.
+- A git fetch that times out no longer writes the repository token to the
+  scan's error message, the worker log and the failure notification.
+
+### Changed
+
+- A build that runs `git fetch` against its own private repository during a
+  scan now fails, because the checkout no longer holds a login.
+
 ## [0.30.1] - 2026-12-18
 
 ### Upgrade notes
