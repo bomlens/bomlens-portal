@@ -136,6 +136,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/database",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/disk",
       "gate": "super_admin_404"
     },

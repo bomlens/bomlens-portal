@@ -356,6 +356,7 @@ POST   /v1/admin/scans/{scan_id}/cancel      cancel a running scan
 GET    /v1/admin/audit                       query the audit log
 GET    /v1/admin/audit/export.csv            streaming CSV
 GET    /v1/admin/health                      component liveness
+GET    /v1/admin/database                    connections, long transactions, lock waits, tables
 GET    /v1/admin/disk
 GET    /v1/admin/backup                      list backups
 POST   /v1/admin/backup                      trigger a manual backup

@@ -110,6 +110,78 @@ sidebar_position: 3
 
 정적 데모에는 이 패널이 없습니다.
 
+## 데이터베이스 진단 {#database}
+
+<!-- docs-uat: id=database-diagnostics-api kind=api auth=admin url=/v1/admin/database expect=status:200 tier=nightly -->
+**/admin/health/database**는 데이터베이스가 지금 하고 있는 일을 보여 줍니다. 포털이 느리거나 멈춘 것처럼 보일 때 데이터베이스가 원인인지 가릴 수 있습니다. PostgreSQL 카드의 **데이터베이스 진단** 링크로 엽니다. 읽기만 하며, 이 화면에서는 세션을 끝내거나 데이터를 바꿀 수 없습니다. 범위는 포털이 쓰는 데이터베이스이고, 데모에는 없는 화면입니다.
+
+화면은 열 때 한 번 읽고, **새로 고침**을 누를 때 다시 읽습니다. 표마다 몇 초의 제한 시간을 두고 따로 읽습니다. 시간 안에 읽지 못한 표는 그렇다고 표시하고 나머지는 그대로 보여 줍니다.
+
+쿼리 본문, 접속 주소, 애플리케이션 이름, 계정 이름, 다른 데이터베이스의 이름은 표시하지 않습니다.
+
+### 표를 읽는 방법
+
+| 표 | 보여 주는 것 | 비어 있다면 |
+|---|---|---|
+| **연결** | 문장을 실행 중인 세션, 대기 중인 세션, 트랜잭션을 연 채 대기하는 세션, 이 데이터베이스와 다른 데이터베이스의 전체 세션, 서버의 `max_connections`, 권한 있는 계정용 예약 수 | 해당 없음 |
+| **오래 열린 트랜잭션** | 30초 넘게 열려 있는 트랜잭션을 오래된 순으로 보여 줍니다. 프로세스 ID, 상태, 트랜잭션과 현재 문장의 경과 시간, 대기 종류, 포털 계정인지 여부 | 그만큼 오래 열린 것이 없습니다. |
+| **잠금 대기** | 기다리는 프로세스, 막고 있는 프로세스, 테이블, 잠금 종류, 기다린 시간. 행을 기다리는 경우는 `transactionid` 잠금으로 나옵니다. | 기다리는 세션이 없습니다. |
+| **큰 테이블** | 전체 크기가 큰 20개의 색인 크기, 추정 행 수, 죽은 행 수, 마지막 자동 정리와 통계 갱신 시각. 마이그레이션처럼 배타 잠금이 걸린 테이블이 있으면 잠금이 풀릴 때까지 이 목록을 읽지 못합니다. | 새 데이터베이스입니다. |
+
+### 오래 열려 있는 트랜잭션 {#database-long-transaction}
+
+트랜잭션이 열려 있는 동안에는 잠금이 유지되고 자동 정리가 죽은 행을 지우지 못합니다. **잠금 대기** 표에서 막히는 세션이 있는지 확인합니다. 무슨 세션인지는 데이터베이스 서버에서 프로세스 ID로 조회합니다.
+
+<!-- docs-uat: id=database-find-session kind=sql ctx=postgres expect=ok tier=nightly -->
+```sql
+SELECT pid, usename, application_name, state, query FROM pg_stat_activity WHERE pid = 12345;
+```
+
+결과에는 쿼리 본문이 들어 있으므로 주의해서 다룹니다. 끝내도 되는 세션이면 다음 명령으로 끝냅니다. 열려 있던 트랜잭션은 취소됩니다.
+
+<!-- docs-uat: id=database-end-session kind=sql ctx=postgres tier=nightly waiver=ends-a-live-session -->
+```sql
+SELECT pg_terminate_backend(12345);
+```
+
+포털의 트랜잭션이 오래 열려 있으면 대개 요청이나 작업이 멈춘 것입니다. 같은 시간대의 백엔드와 작업자 로그를 확인합니다.
+
+### 연결이 모자랄 때
+
+**이 데이터베이스의 전체 세션**과 **다른 데이터베이스의 전체 세션**의 합을 서버 한도에서 예약 수를 뺀 값과 비교합니다. 가까우면 새 요청이 실패하거나 기다리게 됩니다. 연결 풀 크기(`DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_SYNC_POOL_SIZE`, `DB_SYNC_MAX_OVERFLOW`)를 줄이거나 `max_connections`를 늘립니다. 계산식은 [PostgreSQL 튜닝](./postgres-tuning.md)에 있습니다. 트랜잭션을 연 채 대기하는 세션이 많은 것은 다른 문제이므로 위 절을 참고합니다.
+
+### 죽은 행이 많은 테이블
+
+갱신하거나 삭제한 행은 자동 정리가 지울 때까지 테이블에 남습니다. 죽은 행 수가 추정 행 수에 비해 많고 **마지막 자동 정리**가 오래됐다면 살펴봅니다. 먼저 정리를 막는 오래 열린 트랜잭션이 있는지 확인합니다. 그다음 직접 정리할 수 있습니다.
+
+<!-- docs-uat: id=database-vacuum kind=sql ctx=postgres expect=ok tier=nightly -->
+```sql
+VACUUM (ANALYZE) scan_components;
+```
+
+### 포털이 볼 수 없는 것 {#database-visibility}
+
+포털을 권한이 좁은 별도 계정(`DATABASE_URL_APP`, 보통 `trustedoss_app`)으로 실행하는 설치에서는 다른 계정 세션의 상태와 시간을 볼 수 없습니다. 이때 화면은 0 대신 **볼 수 없음**이나 **이상**으로 표시합니다. 잠금 대기와 테이블 크기는 어느 계정에서나 모두 보입니다. 계정마다 무엇을 읽을 수 있는지는 다음 쿼리로 확인합니다.
+
+<!-- docs-uat: id=database-visibility-check kind=sql ctx=postgres expect=ok tier=nightly -->
+```sql
+SELECT rolname, pg_has_role(rolname, 'pg_read_all_stats', 'USAGE') AS reads_all_stats FROM pg_roles WHERE rolname LIKE 'trustedoss%';
+```
+
+포털 계정이 볼 수 있게 하려면 PostgreSQL 기본 역할인 `pg_read_all_stats`를 부여합니다.
+
+<!-- docs-uat: id=database-grant-stats kind=shell ctx=host tier=nightly waiver=needs-a-role-separated-install -->
+```bash
+docker-compose -f docker-compose.yml exec postgres psql -U trustedoss -d trustedoss \
+  -c "GRANT pg_read_all_stats TO trustedoss_app;"
+```
+
+:::caution 부여하면 허용되는 것
+이 계정은 통계 뷰를 모두 읽을 수 있게 되며, 같은 PostgreSQL 서버의 모든 세션(다른 데이터베이스 포함)의 쿼리 본문도 읽을 수 있습니다. 이 화면은 쿼리 본문을 표시하지 않지만, 계정 비밀번호를 얻은 사람은 읽을 수 있습니다. 서버를 다른 서비스와 함께 쓰고 있어 이를 허용할 수 없다면 부여하지 않습니다.
+:::
+
+되돌리려면 같은 명령에 `REVOKE pg_read_all_stats FROM trustedoss_app;`를 넣어 실행합니다.
+
 ## 디스크 대시보드 {#disk}
 
 <!-- docs-uat: id=disk-api kind=api auth=admin url=/v1/admin/disk expect=status:200 tier=nightly -->

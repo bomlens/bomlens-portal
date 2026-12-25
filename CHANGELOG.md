@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Database diagnostics at `/admin/health/database` (super admin), linked from
+  the PostgreSQL card: connections, transactions open for more than 30 seconds,
+  lock waits and the 20 largest tables, read-only. No query text, addresses,
+  account names or other database names are returned. Accounts without
+  `pg_read_all_stats` are told what they cannot see.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

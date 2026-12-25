@@ -3969,6 +3969,393 @@
         "title": "DashboardTrends",
         "type": "object"
       },
+      "DatabaseConnections": {
+        "properties": {
+          "activity_tracking": {
+            "description": "False when track_activities is off.",
+            "title": "Activity Tracking",
+            "type": "boolean"
+          },
+          "hidden": {
+            "description": "Sessions whose state this account cannot see.",
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "idle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sessions waiting for work.",
+            "title": "Idle"
+          },
+          "idle_in_transaction": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sessions that opened a transaction and are not running anything.",
+            "title": "Idle In Transaction"
+          },
+          "max_connections": {
+            "title": "Max Connections",
+            "type": "integer"
+          },
+          "other_databases": {
+            "description": "All sessions on other databases.",
+            "title": "Other Databases",
+            "type": "integer"
+          },
+          "reserved": {
+            "description": "Slots kept for privileged accounts.",
+            "title": "Reserved",
+            "type": "integer"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sessions running a statement.",
+            "title": "Running"
+          },
+          "this_database": {
+            "description": "All sessions on this database.",
+            "title": "This Database",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "running",
+          "idle",
+          "idle_in_transaction",
+          "hidden",
+          "this_database",
+          "other_databases",
+          "max_connections",
+          "reserved",
+          "activity_tracking"
+        ],
+        "title": "DatabaseConnections",
+        "type": "object"
+      },
+      "DatabaseDiagnosticsOut": {
+        "properties": {
+          "connections": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseConnections"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lock_waits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseLockWaits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long_transactions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseLongTransactions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_at": {
+            "format": "date-time",
+            "title": "Read At",
+            "type": "string"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseTables"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "read_at",
+          "connections",
+          "long_transactions",
+          "lock_waits",
+          "tables"
+        ],
+        "title": "DatabaseDiagnosticsOut",
+        "type": "object"
+      },
+      "DatabaseLockWait": {
+        "properties": {
+          "blocking_pid": {
+            "description": "0 for a prepared transaction.",
+            "title": "Blocking Pid",
+            "type": "integer"
+          },
+          "lock_mode": {
+            "title": "Lock Mode",
+            "type": "string"
+          },
+          "lock_type": {
+            "title": "Lock Type",
+            "type": "string"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "waited_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waited Seconds"
+          },
+          "waiting_pid": {
+            "title": "Waiting Pid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "waiting_pid",
+          "blocking_pid",
+          "table",
+          "lock_type",
+          "lock_mode",
+          "waited_seconds"
+        ],
+        "title": "DatabaseLockWait",
+        "type": "object"
+      },
+      "DatabaseLockWaits": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatabaseLockWait"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DatabaseLockWaits",
+        "type": "object"
+      },
+      "DatabaseLongTransaction": {
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "portal_account": {
+            "title": "Portal Account",
+            "type": "boolean"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "statement_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when no statement is running.",
+            "title": "Statement Seconds"
+          },
+          "transaction_seconds": {
+            "title": "Transaction Seconds",
+            "type": "integer"
+          },
+          "wait_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when not waiting.",
+            "title": "Wait Type"
+          }
+        },
+        "required": [
+          "pid",
+          "state",
+          "transaction_seconds",
+          "statement_seconds",
+          "wait_type",
+          "portal_account"
+        ],
+        "title": "DatabaseLongTransaction",
+        "type": "object"
+      },
+      "DatabaseLongTransactions": {
+        "properties": {
+          "hidden_open_transactions": {
+            "title": "Hidden Open Transactions",
+            "type": "integer"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DatabaseLongTransaction"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when nothing long is visible but some open transactions are hidden from this account.",
+            "title": "Items"
+          },
+          "threshold_seconds": {
+            "title": "Threshold Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threshold_seconds",
+          "items",
+          "hidden_open_transactions"
+        ],
+        "title": "DatabaseLongTransactions",
+        "type": "object"
+      },
+      "DatabaseTable": {
+        "properties": {
+          "dead_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dead Rows"
+          },
+          "estimated_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null before the first analyze.",
+            "title": "Estimated Rows"
+          },
+          "index_bytes": {
+            "title": "Index Bytes",
+            "type": "integer"
+          },
+          "last_analyze": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Analyze"
+          },
+          "last_autovacuum": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Autovacuum"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "total_bytes",
+          "index_bytes",
+          "estimated_rows",
+          "dead_rows",
+          "last_autovacuum",
+          "last_analyze"
+        ],
+        "title": "DatabaseTable",
+        "type": "object"
+      },
+      "DatabaseTables": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatabaseTable"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DatabaseTables",
+        "type": "object"
+      },
       "DependencyChangeOut": {
         "description": "One applied range edit in the proposed manifest.",
         "examples": [
@@ -17828,6 +18215,63 @@
           }
         ],
         "summary": "Download a backup archive (admin) — streams a tar.gz of the directory",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/database": {
+      "get": {
+        "operationId": "get_database_endpoint_v1_admin_database_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseDiagnosticsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Database diagnostics (admin): connections, long transactions, lock waits, tables",
         "tags": [
           "admin",
           "admin"

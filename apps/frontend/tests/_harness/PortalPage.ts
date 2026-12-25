@@ -18,6 +18,7 @@ import { COMPONENTS_SEARCH_PARAM } from "@/features/projects/components/tabSearc
 import { AdminAuditHarness } from "./AdminAuditHarness";
 import { readToggleOn } from "./ariaState";
 import { AdminDiskHarness } from "./AdminDiskHarness";
+import { AdminDatabaseHarness } from "./AdminDatabaseHarness";
 import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
@@ -2375,6 +2376,14 @@ export class PortalPage {
   async gotoAdminHealth(): Promise<AdminHealthHarness> {
     const harness = new AdminHealthHarness(this.page, this.baseUrl);
     await harness.goto();
+    return harness;
+  }
+
+  /** Open database diagnostics the way an admin does, from system health. */
+  async gotoAdminDatabase(): Promise<AdminDatabaseHarness> {
+    await this.gotoAdminHealth();
+    const harness = new AdminDatabaseHarness(this.page, this.baseUrl);
+    await harness.openFromHealth();
     return harness;
   }
 

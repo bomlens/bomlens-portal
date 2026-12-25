@@ -210,6 +210,11 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
       "Panels report feed freshness and DB timestamps that move between " +
       "runs; masking enough of it to be stable would leave little asserted.",
   },
+  AdminDatabasePage: {
+    exempt:
+      "Every row is the live database: process ids, ages and sizes differ on " +
+      "each run. AdminDatabasePage.test.tsx asserts what each value shows.",
+  },
   AdminConnectionsPage: {
     exempt:
       "Off by default (VCS_CONNECTIONS_ENABLED) and drawn from data a super " +

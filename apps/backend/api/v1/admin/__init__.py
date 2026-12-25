@@ -15,6 +15,7 @@ Sub-routers:
     once a deployment has more than one)
   - ``scans``  — ``/v1/admin/scans/*``   (PR #14: cross-team queue + cancel)
   - ``disk``   — ``/v1/admin/disk``      (PR #14: workspace + DB telemetry)
+  - ``database``: ``/v1/admin/database`` (read-only database diagnostics)
   - ``audit``  — ``/v1/admin/audit/*``   (PR #14: search + CSV export)
   - ``health`` — ``/v1/admin/health``    (PR #14: aggregated component status)
   - ``backup`` — ``/v1/admin/backup/*``  (chore PR #19: list/trigger/download/restore/delete)
@@ -52,6 +53,7 @@ from . import (
     audit,
     backup,
     commit_status_hooks,
+    database,
     disk,
     eol,
     health,
@@ -84,6 +86,7 @@ router.include_router(organizations.router)
 router.include_router(api_keys.router)
 router.include_router(scans.router)
 router.include_router(disk.router)
+router.include_router(database.router)
 router.include_router(audit.router)
 router.include_router(health.router)
 router.include_router(registry_credentials.router)
