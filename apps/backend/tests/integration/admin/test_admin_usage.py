@@ -12,6 +12,8 @@ asks for the report as of that month (``now=``).
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -20,12 +22,14 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.security import create_access_token
 from models import AuditLog, Organization, Project, Scan, ScanArtifact, User
 from schemas.admin_usage import AdminUsageOut, UsageMonth
-from services import admin_usage_service
+from scripts import seed_demo
+from services import admin_usage_service, scan_service
 from services.admin_usage_service import UsageTimeout, get_usage, month_starts
 from tasks.scan_retention import scan_retention_task
 from tests._db_required import migrate_to_head
@@ -77,9 +81,23 @@ def _bearer(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(subject=str(user.id), role=role)}"}
 
 
-def _a_month() -> datetime:
-    """The first of a month no other test is likely to use."""
-    return datetime(random.randint(1200, 1900), random.randint(1, 12), 1, tzinfo=UTC)
+#: A year is handed out once per run, so no two tests of one run share a month
+#: or a neighbouring one. The random start makes it unlikely, not impossible,
+#: that a later run on the same database lands on an earlier run's months. These
+#: years lie in the past: a deletion is recorded at the real time, and the report
+#: reads only the records later than the months it is asked about.
+_years = itertools.count(random.randint(1000, 1800), 2)
+_far_years = itertools.count(random.randint(5000, 9800), 2)
+
+
+def _a_month(month: int = 5) -> datetime:
+    """The first of a month no other test of this run uses."""
+    return datetime(next(_years), month, 1, tzinfo=UTC)
+
+
+def _a_far_month() -> datetime:
+    """The same, later than every deletion record the other tests write."""
+    return datetime(next(_far_years), 5, 1, tzinfo=UTC)
 
 
 async def _project(session: Any, **kwargs: Any) -> Project:
@@ -280,7 +298,7 @@ async def test_a_deletion_with_no_creation_time_is_counted_apart(factory: Any) -
 async def test_a_month_before_nothing_was_deleted_is_complete(factory: Any) -> None:
     # Deletions of other tests are all dated after these scans, so take a
     # month later than anything this module deletes.
-    at = datetime(random.randint(2500, 2900), 4, 1, tzinfo=UTC)
+    at = _a_far_month()
     async with factory() as session:
         await _scan(session, await _project(session), at, status="failed")
 
@@ -290,7 +308,7 @@ async def test_a_month_before_nothing_was_deleted_is_complete(factory: Any) -> N
 
 async def test_an_unverifiable_scan_alone_marks_the_month(factory: Any) -> None:
     # A month after every deletion here, so no undated one can reach it.
-    at = datetime(random.randint(2500, 2900), 7, 1, tzinfo=UTC)
+    at = _a_far_month()
     async with factory() as session:
         session.add(_old_record("create", uuid.uuid4(), at, {"kind": "source"}))
         await session.commit()
@@ -336,7 +354,7 @@ def test_month_starts_cross_a_year() -> None:
 
 
 async def test_months_are_utc_whatever_the_session_time_zone(factory: Any) -> None:
-    march = _a_month().replace(month=3)
+    march = _a_month(month=3)
     async with factory() as session:
         project = await _project(session)
         await _scan(session, project, march - timedelta(minutes=30))
@@ -532,12 +550,16 @@ async def test_demo_counts_the_demo_organisation_only(
         }
     }
     big = 10**16
+    # The demo organisation as the seed makes it: a bare one left behind would
+    # make the seed, in another test, take it for an already seeded database.
+    monkeypatch.setenv("APP_ENV", "demo")
+    await seed_demo._seed(demo_only=True)
     async with factory() as session:
         demo = (
             await session.execute(
-                select(Organization).where(Organization.slug == "demo-org")
+                select(Organization).where(Organization.slug == seed_demo._DEMO_ORG_SLUG)
             )
-        ).scalar_one_or_none() or await make_organization(session, slug="demo-org")
+        ).scalar_one()
         inside = await make_project(
             session, team=await make_team(session, organization=demo)
         )
@@ -625,3 +647,235 @@ async def test_only_a_slow_report_is_answered_again(
     admin_usage_service._cache.clear()
     first = await read()
     assert (await read()).generated_at != first.generated_at
+
+
+async def _delete_records(factory: Any, scan_id: uuid.UUID) -> int:
+    async with factory() as session:
+        count: int = (
+            await session.execute(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.target_table == "scans",
+                    AuditLog.target_id == str(scan_id),
+                    AuditLog.action == "delete",
+                )
+            )
+        ).scalar_one()
+    return count
+
+
+async def test_two_deletes_of_one_scan_leave_one_record(
+    client: AsyncClient, factory: Any
+) -> None:
+    at = _a_month()
+    async with factory() as session:
+        project = await _project(session)
+        admin = await make_user(session, is_superuser=True)
+        ids = [(await _scan(session, project, at, status="failed")).id for _ in range(5)]
+
+    for scan_id in ids:
+        responses = await asyncio.gather(
+            *[client.delete(f"/v1/scans/{scan_id}", headers=_bearer(admin)) for _ in range(2)]
+        )
+        assert sorted(r.status_code for r in responses) == [204, 404]
+        assert await _delete_records(factory, scan_id) == 1
+
+    month = await _month(factory, at)
+    assert (month.scans, month.failed) == (5, 5)
+
+
+async def test_delete_against_retention_leaves_one_record(
+    client: AsyncClient, factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at = _a_month()
+    monkeypatch.setenv("SCAN_RETENTION_KEEP_LAST", "0")
+    async with factory() as session:
+        project = await _project(session)
+        admin = await make_user(session, is_superuser=True)
+        scan = await _scan(session, project, at, superseded=True)
+    count_children = scan_service._scan_child_counts
+
+    async def sweep_first(session: Any, scan_id: uuid.UUID) -> dict[str, int]:
+        # The request has read the scan; the sweep now takes it and commits.
+        await asyncio.get_running_loop().run_in_executor(None, scan_retention_task)
+        return await count_children(session, scan_id)
+
+    monkeypatch.setattr(scan_service, "_scan_child_counts", sweep_first)
+    response = await client.delete(f"/v1/scans/{scan.id}", headers=_bearer(admin))
+
+    assert response.status_code == 404
+    assert await _delete_records(factory, scan.id) == 1
+    assert (await _record(factory, scan.id))["reason"] == "superseded"
+    assert (await _month(factory, at)).scans == 1
+
+
+async def test_duplicates_already_written_count_once(factory: Any) -> None:
+    at = _a_month()
+    twice, mixed, partly = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    new = {"status": "failed", "created_at": at.isoformat()}
+    async with factory() as session:
+        for scan_id, diff in (
+            (twice, new),
+            (twice, new),
+            (mixed, {"reason": "manual"}),
+            (mixed, {"reason": "superseded"}),
+            (partly, {"reason": "superseded"}),
+            (partly, new),
+        ):
+            session.add(_old_record("delete", scan_id, at, diff))
+        for scan_id in (mixed, partly):
+            session.add(_old_record("create", scan_id, at, {"kind": "source"}))
+        await session.commit()
+
+    month = await _month(factory, at)
+    assert (month.scans, month.failed, month.succeeded, month.unverifiable) == (3, 2, 1, 0)
+
+
+async def _purged_months(
+    factory: Any, *, installed: datetime, cutoff: datetime, now: datetime
+) -> list[tuple[str, bool]]:
+    """The report after the documented purge, undone again afterwards."""
+    async with factory() as session:
+        await session.execute(text("ALTER TABLE audit_logs DISABLE TRIGGER USER"))
+        # Also the records other tests date after this report's moment.
+        await session.execute(
+            text("DELETE FROM audit_logs WHERE created_at < :cutoff OR created_at > :now"),
+            {"cutoff": cutoff, "now": now},
+        )
+        await session.execute(text("UPDATE organizations SET created_at = :at"), {"at": installed})
+        session.add(_old_record("update", uuid.uuid4(), cutoff + timedelta(hours=1), {}))
+        await session.flush()
+        report = await get_usage(session, months=4, now=now)
+        await session.rollback()
+    return [(m.month[5:], m.incomplete) for m in report.months]
+
+
+async def test_months_before_the_oldest_audit_row_are_incomplete(factory: Any) -> None:
+    async with factory() as session:
+        await _project(session)  # an organisation to have been installed
+    year = next(_years)
+    now = datetime(year, 6, 15, tzinfo=UTC)
+
+    purged = await _purged_months(
+        factory,
+        installed=datetime(year, 4, 10, tzinfo=UTC),
+        cutoff=datetime(year, 5, 20, tzinfo=UTC),
+        now=now,
+    )
+    # March is before the installation: empty, not incomplete. June is after the
+    # cutoff.
+    assert purged == [("03", False), ("04", True), ("05", True), ("06", False)]
+
+    # A new install: its first record is within a day of the installation.
+    fresh = await _purged_months(
+        factory,
+        installed=datetime(year, 4, 10, tzinfo=UTC),
+        cutoff=datetime(year, 4, 10, 6, tzinfo=UTC),
+        now=now,
+    )
+    assert fresh == [("03", False), ("04", False), ("05", False), ("06", False)]
+
+
+async def test_the_demo_seed_gives_the_report_something_to_show(
+    factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("APP_ENV", "demo")
+    await seed_demo._seed()
+
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog).where(
+                    AuditLog.target_table == "scans",
+                    AuditLog.diff["seed_baseline"].astext.is_not(None),
+                )
+            )
+        ).scalars()
+        baseline = list(rows)
+        removals = [row.diff for row in baseline if row.action == "delete"]
+        (creation,) = [row for row in baseline if row.action == "create"]
+        assert await session.get(Scan, uuid.UUID(creation.target_id)) is not None
+        scans = (
+            await session.execute(
+                select(Scan).where(Scan.scan_metadata["seeded_demo"].astext == "true")
+            )
+        ).scalars()
+        seeded = list(scans)
+        sized = set(
+            (
+                await session.execute(
+                    select(ScanArtifact.scan_id).where(
+                        ScanArtifact.byte_size.is_not(None)
+                    )
+                )
+            ).scalars()
+        )
+
+    assert len(removals) == 2
+    for diff in removals:
+        assert diff is not None
+        assert {"status", "kind", "created_at", "started_at", "completed_at"} <= set(diff)
+    assert seeded
+    for scan in seeded:
+        assert set(scan.scan_metadata["stage_timings"]) == {"prep", "scancode"}
+        assert scan.id in sized
+
+
+async def test_each_period_has_its_own_kept_report(
+    factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(admin_usage_service, "CACHE_AFTER_SECONDS", 0.0)
+    for months in (2, 4):
+        async with factory() as session:
+            assert len((await get_usage(session, months=months)).months) == months
+
+
+async def test_the_time_limit_ends_with_the_transaction(factory: Any) -> None:
+    # Not ``jit``: asyncpg switches it off and back around type introspection,
+    # and inside this transaction that leaves it off until a rollback, which is
+    # how a request's session ends.
+    setting = text("SELECT current_setting('statement_timeout')")
+    async with factory() as probe:
+        engine = probe.bind
+    # One connection throughout: another from the pool would not show what
+    # this one was left with.
+    async with engine.connect() as connection:
+        session = AsyncSession(bind=connection, expire_on_commit=False)
+        before = (await session.execute(setting)).scalar_one()
+        await session.commit()
+        await get_usage(session, months=1)
+        during = (await session.execute(setting)).scalar_one()
+        # A commit, not a rollback: a session-wide setting would outlive it.
+        await session.commit()
+        after = (await session.execute(setting)).scalar_one()
+        await session.close()
+
+    assert during == "5s"
+    assert after == before
+
+
+async def test_stages_are_read_from_the_recent_months_only(factory: Any) -> None:
+    at = _a_month(month=8)
+    old, recent = (f"stage-{uuid.uuid4().hex}" for _ in range(2))
+    async with factory() as session:
+        project = await _project(session)
+        for name, month in ((old, 5), (recent, 6)):
+            window = {
+                "started_at": "2026-01-01T00:00:00Z",
+                "ended_at": "2026-01-01T00:00:01Z",
+            }
+            await _scan(
+                session,
+                project,
+                at.replace(month=month),
+                metadata={"stage_timings": {name: window}},
+            )
+
+    report = await _usage(factory, at, months=6)
+
+    names = {s.stage for s in report.stages}
+    assert report.stage_months == 3
+    assert recent in names
+    assert old not in names
+    assert (await _usage(factory, at, months=2)).stage_months == 2

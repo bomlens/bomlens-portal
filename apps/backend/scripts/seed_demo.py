@@ -87,6 +87,7 @@ if str(BACKEND_ROOT) not in sys.path:
 # its database work is imported lazily.
 from scripts import security_check_seed as scs  # noqa: E402
 from scripts.security_check_seed import SeedProject, SeedRun  # noqa: E402
+from services import scan_outcome  # noqa: E402
 from services.demo_scope import DEMO_ORG_SLUG  # noqa: E402
 from services.sca_verdict_seed import link_seeded_scan, set_seeded_verdict  # noqa: E402
 from services.scan_service import (  # noqa: E402
@@ -155,6 +156,25 @@ def _seeded_commit(
         "scanned_sha": demo_commit_sha(project_slug, which),
         "sha_source": "default_branch" if ref is None else "ref_head",
     }
+
+
+_DEMO_STAGES: tuple[tuple[str, int], ...] = (("prep", 90), ("scancode", 260))
+_DEMO_ARTIFACTS: tuple[tuple[str, int], ...] = (
+    ("scancode_result", 2_400_000),
+    ("trivy_sbom_report", 640_000),
+)
+
+
+def _demo_stage_timings(
+    metadata: dict[str, Any], *, started: datetime
+) -> dict[str, Any]:
+    """``metadata`` with example stage windows, one after another."""
+    windows: dict[str, tuple[datetime, datetime]] = {}
+    begin = started
+    for stage, seconds in _DEMO_STAGES:
+        windows[stage] = (begin, begin + timedelta(seconds=seconds))
+        begin = windows[stage][1]
+    return scan_outcome.add_stage_windows(metadata, windows)
 
 
 def _resolve_demo_password() -> str:
@@ -508,6 +528,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
         Organization,
         Project,
         Scan,
+        ScanArtifact,
         ScanComponent,
         Team,
         User,
@@ -810,8 +831,24 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
                         },
                     },
                 )
+                scan.scan_metadata = _demo_stage_timings(
+                    scan.scan_metadata, started=now - timedelta(minutes=12)
+                )
                 session.add(scan)
                 scans.append(scan)
+            await session.flush()
+            # Example artifact rows, so the usage screen has sizes to rank. No
+            # screen reads these two kinds back as a download.
+            for index, scan in enumerate(scans):
+                for kind, size in _DEMO_ARTIFACTS:
+                    session.add(
+                        ScanArtifact(
+                            scan_id=scan.id,
+                            kind=kind,
+                            storage_path=f"demo/{scan.id}/{kind}",
+                            byte_size=size * (len(scans) - index),
+                        )
+                    )
             await session.flush()
             for project, scan in zip(projects, scans, strict=True):
                 project.latest_scan_id = scan.id
@@ -1982,6 +2019,15 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
     # append-only but INSERT is allowed, and the marker key makes this
     # idempotent.
     frontend_team = teams.get("frontend")
+    seeded_scan_id = (
+        await session.execute(
+            select(Scan.id)
+            .join(Project, Project.id == Scan.project_id)
+            .where(Project.team_id.in_(demo_team_ids))
+            .order_by(Scan.created_at, Scan.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
     for spec in _BASELINE_AUDIT_ROWS:
         marker = f"seed-baseline-{spec['key']}"
         exists = (
@@ -2000,13 +2046,28 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
             # Mirrors the listener's status-transition diff for a user cancel.
             diff["previous_status"] = "running"
             diff["new_status"] = "cancelled"
+        if spec["target_table"] == "scans" and spec["action"] == "delete":
+            # What a retention delete records about the scan it removed.
+            created = now - timedelta(days=60 if spec["reason"] == "superseded" else 140)
+            diff.update(
+                status="succeeded",
+                kind="source",
+                created_at=created.isoformat(),
+                started_at=(created + timedelta(seconds=40)).isoformat(),
+                completed_at=(created + timedelta(minutes=9)).isoformat(),
+            )
+        target_id = str(uuid.uuid4())
+        if spec["key"] == "null-actor" and seeded_scan_id is not None:
+            # A creation record of a scan that exists: one with no scan and no
+            # deletion record reads as a scan whose outcome is unknown.
+            target_id = str(seeded_scan_id)
         session.add(
             AuditLog(
                 actor_user_id=super_admin.id if spec["actor"] else None,
                 team_id=(frontend_team.id if (spec["team"] and frontend_team) else None),
                 action=spec["action"],
                 target_table=spec["target_table"],
-                target_id=str(uuid.uuid4()),
+                target_id=target_id,
                 diff=diff,
             )
         )

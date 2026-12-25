@@ -47,6 +47,7 @@ export interface AdminUsageOut {
   generated_at: string;
   months: UsageMonth[];
   undated_deleted_scans: number;
+  stage_months: number;
   stages: UsageStage[];
   projects: UsageProject[];
 }

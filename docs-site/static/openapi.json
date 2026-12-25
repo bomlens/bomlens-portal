@@ -1210,8 +1210,13 @@
             "title": "Projects",
             "type": "array"
           },
+          "stage_months": {
+            "description": "Recent months the stage durations are read from.",
+            "title": "Stage Months",
+            "type": "integer"
+          },
           "stages": {
-            "description": "Over the scans that still exist in the period.",
+            "description": "Over the scans of those months that still exist.",
             "items": {
               "$ref": "#/components/schemas/UsageStage"
             },
@@ -1234,6 +1239,7 @@
           "generated_at",
           "months",
           "undated_deleted_scans",
+          "stage_months",
           "stages",
           "projects"
         ],

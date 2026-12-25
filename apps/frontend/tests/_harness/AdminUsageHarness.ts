@@ -44,6 +44,6 @@ export class AdminUsageHarness {
   }
 
   monthRows() {
-    return this.page.locator('[data-testid^="admin-usage-month-"]:is(tr)');
+    return this.page.locator('tr[data-testid^="admin-usage-month-"]');
   }
 }

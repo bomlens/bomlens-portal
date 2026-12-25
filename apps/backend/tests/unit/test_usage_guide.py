@@ -12,6 +12,7 @@ from services.admin_usage_service import (
     CACHE_SECONDS,
     DEFAULT_MONTHS,
     MAX_MONTHS,
+    STAGE_MONTHS,
     STATEMENT_TIMEOUT_MS,
     TOP_PROJECTS,
 )
@@ -40,14 +41,17 @@ def _expected(language: str) -> list[str]:
             f"offers {offered} and {periods[2]}",
             f"fewer than {samples} samples",
             f"The {TOP_PROJECTS} projects",
+            f"from the most recent {STAGE_MONTHS} months of the period",
             f"stops after {seconds} seconds and the request answers 503",
         ]
     return [
-        f"{int(CACHE_AFTER_SECONDS)}초 이상 걸린 보고서는 {int(CACHE_SECONDS)}초 동안",
+        f"{int(CACHE_AFTER_SECONDS)}초 이상 걸린 보고서는 만든 API 프로세스가 "
+        f"{int(CACHE_SECONDS)}초 동안",
         f"`months`는 1부터 {MAX_MONTHS}까지이며 생략하면 {DEFAULT_MONTHS}입니다",
         f"{offered}, {periods[2]}개월",
         f"표본이 {samples}건 미만",
         f"프로젝트 {TOP_PROJECTS}개",
+        f"최근 {STAGE_MONTHS}개월",
         f"{seconds}초가 지나면 중단되고 요청은 503",
     ]
 

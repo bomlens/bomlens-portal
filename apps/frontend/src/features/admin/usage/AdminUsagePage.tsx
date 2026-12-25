@@ -21,12 +21,14 @@ import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
 import {
   getAdminUsage,
   type AdminUsageOut,
+  type UsageMonth,
   type UsageQuantiles,
 } from "@/features/admin/usage/api/adminUsageApi";
 import { useUrlEnum } from "@/hooks/useUrlState";
 import { formatAbsoluteTime } from "@/lib/absoluteTime";
 import { ABSENT, formatNumber, formatPercent, resolveLocale } from "@/lib/format";
 import { formatElapsed } from "@/lib/format-duration";
+import { ProblemError } from "@/lib/problem";
 import { cn } from "@/lib/utils";
 
 const PERIODS = ["3", "6", "12"] as const;
@@ -46,6 +48,10 @@ function formatBytes(bytes: number, locale: string): string {
   }
   const digits = unit > 0 && value < 10 ? 1 : 0;
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${BYTE_UNITS[unit]}`;
+}
+
+function isTooSlow(error: unknown): boolean {
+  return error instanceof ProblemError && error.status === 503;
 }
 
 const TH = "px-3 py-2 font-semibold whitespace-nowrap";
@@ -113,20 +119,33 @@ function QuantileCells({ q, locale }: { q: UsageQuantiles; locale: string }) {
   );
 }
 
-function MonthTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
+/** Newest month first, each row headed by its month. */
+function MonthFrame({
+  data,
+  testId,
+  rowTestId,
+  label,
+  columns,
+  cells,
+}: {
+  data: AdminUsageOut;
+  testId: string;
+  rowTestId: string;
+  label: string;
+  columns: string[];
+  cells: (month: UsageMonth) => ReactNode;
+}) {
   const { t } = useTranslation("admin");
   const column = (key: string) => t(`admin.usage.months.column.${key}`);
   return (
-    <TableFrame data-testid="admin-usage-months-table" stickyFirstColumn>
+    <TableFrame data-testid={testId} scrollLabel={label} stickyFirstColumn>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
             <th scope="col" className={TH}>{column("month")}</th>
-            {["scans", "source", "container", "sbom", "succeeded", "failed", "cancelled", "unfinished", "unverifiable", "failure_rate", "wait_p50", "wait_p95", "wait_samples", "run_p50", "run_p95", "run_samples"].map(
-              (key) => (
-                <th key={key} scope="col" className={NUM_TH}>{column(key)}</th>
-              ),
-            )}
+            {columns.map((key) => (
+              <th key={key} scope="col" className={NUM_TH}>{column(key)}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -134,7 +153,7 @@ function MonthTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
             <tr
               key={month.month}
               className="h-10 border-b last:border-b-0"
-              data-testid={`admin-usage-month-${month.month}`}
+              data-testid={`${rowTestId}-${month.month}`}
             >
               <th scope="row" className={cn(TD, "text-left font-normal")}>
                 <span className="font-mono text-xs">{month.month}</span>
@@ -144,43 +163,78 @@ function MonthTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
                   </Badge>
                 ) : null}
               </th>
-              <td className={NUM} data-col="scans">
-                {formatNumber(month.scans, locale)}
-                {month.by_kind.unknown > 0 ? (
-                  <div className="text-xs text-muted-foreground">
-                    {t("admin.usage.months.kind_unknown", {
-                      number: formatNumber(month.by_kind.unknown, locale),
-                    })}
-                  </div>
-                ) : null}
-              </td>
-              {(["source", "container", "sbom"] as const).map((kind) => (
-                <td key={kind} className={NUM} data-col={kind}>
-                  {formatNumber(month.by_kind[kind], locale)}
-                </td>
-              ))}
-              {(["succeeded", "failed", "cancelled", "unfinished", "unverifiable"] as const).map((key) => (
-                <td key={key} className={NUM} data-col={key}>
-                  {formatNumber(month[key], locale)}
-                </td>
-              ))}
-              <td className={NUM} data-col="failure_rate">
-                {month.failure_rate === null
-                  ? ABSENT
-                  : formatPercent(month.failure_rate * 100, locale, 1)}
-                {month.incomplete ? (
-                  <div className="text-xs text-muted-foreground">
-                    {t("admin.usage.months.incomplete")}
-                  </div>
-                ) : null}
-              </td>
-              <QuantileCells q={month.wait} locale={locale} />
-              <QuantileCells q={month.run} locale={locale} />
+              {cells(month)}
             </tr>
           ))}
         </tbody>
       </table>
     </TableFrame>
+  );
+}
+
+function CountTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
+  const { t } = useTranslation("admin");
+  return (
+    <MonthFrame
+      data={data}
+      testId="admin-usage-months-table"
+      rowTestId="admin-usage-month"
+      label={t("admin.usage.months.title")}
+      columns={["scans", "source", "container", "sbom", "succeeded", "failed", "cancelled", "unfinished", "unverifiable", "failure_rate"]}
+      cells={(month) => (
+        <>
+          <td className={NUM} data-col="scans">
+            {formatNumber(month.scans, locale)}
+            {month.by_kind.unknown > 0 ? (
+              <div className="text-xs text-muted-foreground">
+                {t("admin.usage.months.kind_unknown", {
+                  number: formatNumber(month.by_kind.unknown, locale),
+                })}
+              </div>
+            ) : null}
+          </td>
+          {(["source", "container", "sbom"] as const).map((kind) => (
+            <td key={kind} className={NUM} data-col={kind}>
+              {formatNumber(month.by_kind[kind], locale)}
+            </td>
+          ))}
+          {(["succeeded", "failed", "cancelled", "unfinished", "unverifiable"] as const).map((key) => (
+            <td key={key} className={NUM} data-col={key}>
+              {formatNumber(month[key], locale)}
+            </td>
+          ))}
+          <td className={NUM} data-col="failure_rate">
+            {month.failure_rate === null
+              ? ABSENT
+              : formatPercent(month.failure_rate * 100, locale, 1)}
+            {month.incomplete ? (
+              <div className="text-xs text-muted-foreground">
+                {t("admin.usage.months.incomplete")}
+              </div>
+            ) : null}
+          </td>
+        </>
+      )}
+    />
+  );
+}
+
+function TimingTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
+  const { t } = useTranslation("admin");
+  return (
+    <MonthFrame
+      data={data}
+      testId="admin-usage-timing-table"
+      rowTestId="admin-usage-timing"
+      label={t("admin.usage.timing.title")}
+      columns={["wait_p50", "wait_p95", "wait_samples", "run_p50", "run_p95", "run_samples"]}
+      cells={(month) => (
+        <>
+          <QuantileCells q={month.wait} locale={locale} />
+          <QuantileCells q={month.run} locale={locale} />
+        </>
+      )}
+    />
   );
 }
 
@@ -194,7 +248,10 @@ function StageTable({ data, locale }: { data: AdminUsageOut; locale: string }) {
     );
   }
   return (
-    <TableFrame data-testid="admin-usage-stages-table">
+    <TableFrame
+      data-testid="admin-usage-stages-table"
+      scrollLabel={t("admin.usage.stages.title")}
+    >
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
@@ -234,7 +291,10 @@ function ProjectTable({ data, locale }: { data: AdminUsageOut; locale: string })
     );
   }
   return (
-    <TableFrame data-testid="admin-usage-projects-table">
+    <TableFrame
+      data-testid="admin-usage-projects-table"
+      scrollLabel={t("admin.usage.projects.title")}
+    >
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b text-left text-xs text-muted-foreground">
@@ -282,6 +342,8 @@ export function AdminUsagePage() {
     queryKey: ["admin", "usage", period],
     queryFn: () => getAdminUsage(Number(period)),
     staleTime: 60_000,
+    // A report that ran past its time limit would only run past it again.
+    retry: (failures, error) => !isTooSlow(error) && failures < 1,
   });
   const data = query.data;
 
@@ -330,10 +392,20 @@ export function AdminUsagePage() {
       <div className="flex-1 space-y-6 overflow-y-auto px-6 py-4" aria-busy={query.isLoading}>
         {query.isError ? (
           <Alert variant="destructive" data-testid="admin-usage-error">
-            <AlertDescription>{t(adminErrorMessageKey(query.error))}</AlertDescription>
+            <AlertDescription>
+              {t(
+                isTooSlow(query.error)
+                  ? "admin.usage.too_slow"
+                  : adminErrorMessageKey(query.error),
+              )}
+            </AlertDescription>
           </Alert>
         ) : null}
-        {query.isLoading ? <Skeleton className="h-40 w-full" /> : null}
+        {query.isLoading ? (
+          <div data-testid="admin-usage-loading">
+            <Skeleton className="h-40 w-full" />
+          </div>
+        ) : null}
         {data ? (
           <>
             <Section
@@ -348,12 +420,19 @@ export function AdminUsagePage() {
                   })}
                 </p>
               ) : null}
-              <MonthTable data={data} locale={locale} />
+              <CountTable data={data} locale={locale} />
+            </Section>
+            <Section
+              testId="admin-usage-timing"
+              title={t("admin.usage.timing.title")}
+              note={t("admin.usage.timing.note")}
+            >
+              <TimingTable data={data} locale={locale} />
             </Section>
             <Section
               testId="admin-usage-stages"
               title={t("admin.usage.stages.title")}
-              note={t("admin.usage.stages.note")}
+              note={t("admin.usage.stages.note", { number: data.stage_months })}
             >
               <StageTable data={data} locale={locale} />
             </Section>

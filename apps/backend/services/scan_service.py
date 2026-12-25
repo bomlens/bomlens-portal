@@ -1263,25 +1263,23 @@ async def _delete_scan_once(
 
     counts = await _scan_child_counts(session, scan_id)
     ctx = get_audit_context()
-    session.add(
-        AuditLog(
-            action="delete",
-            target_table="scans",
-            target_id=str(scan_id),
-            actor_user_id=actor.id,
-            team_id=project.team_id,
-            request_id=ctx.get("request_id"),
-            ip=ctx.get("ip"),
-            user_agent=ctx.get("user_agent"),
-            diff={
-                "reason": "manual",
-                "forced": bool(force),
-                "ref": scan.ref,
-                "release_labelled": has_release,
-                "cascade_deleted": counts,
-                **deletion_record(scan),
-            },
-        )
+    record = AuditLog(
+        action="delete",
+        target_table="scans",
+        target_id=str(scan_id),
+        actor_user_id=actor.id,
+        team_id=project.team_id,
+        request_id=ctx.get("request_id"),
+        ip=ctx.get("ip"),
+        user_agent=ctx.get("user_agent"),
+        diff={
+            "reason": "manual",
+            "forced": bool(force),
+            "ref": scan.ref,
+            "release_labelled": has_release,
+            "cascade_deleted": counts,
+            **deletion_record(scan),
+        },
     )
 
     # Avoid dangling the denormalized pointer at a deleted row.
@@ -1293,7 +1291,15 @@ async def _delete_scan_once(
     from services.priority_debt import inputs_changed, pairs_read_from
 
     read_from_it = await session.run_sync(lambda sync: pairs_read_from(sync, [scan_id]))
-    await session.execute(delete(Scan).where(Scan.id == scan_id))
+    removed = await session.execute(
+        delete(Scan).where(Scan.id == scan_id).returning(Scan.id)
+    )
+    if removed.first() is None:
+        # Someone else removed it since it was read above (a second request, or
+        # the retention sweep), and recorded that. One scan, one record.
+        await session.rollback()
+        raise ScanNotFound(f"scan {scan_id} not found")
+    session.add(record)
     await session.run_sync(lambda sync: inputs_changed(sync, read_from_it))
     await session.commit()
     # Stage 3-06: a finding whose last portal scan this was lost its

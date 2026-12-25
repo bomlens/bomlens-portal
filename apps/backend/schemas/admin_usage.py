@@ -63,8 +63,9 @@ class AdminUsageOut(BaseModel):
     undated_deleted_scans: int = Field(
         description="Deleted scans with no recorded creation time, so in no month."
     )
+    stage_months: int = Field(description="Recent months the stage durations are read from.")
     stages: list[UsageStage] = Field(
-        description="Over the scans that still exist in the period."
+        description="Over the scans of those months that still exist."
     )
     projects: list[UsageProject] = Field(
         description="The 20 projects with the largest recorded artifact size, now."
