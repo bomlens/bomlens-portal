@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -369,6 +370,99 @@ async def test_toggle_disabled_mid_flight_stops_without_touching_the_delivery(
 
 
 # ---------------------------------------------------------------------------
+# A project archived between the delivery and the retry
+# ---------------------------------------------------------------------------
+
+
+async def _set_archived(session: AsyncSession, project_id: uuid.UUID, archived: bool) -> None:
+    project = await session.get(Project, project_id)
+    assert project is not None
+    project.archived_at = datetime.now(UTC) if archived else None
+    await session.commit()
+
+
+def _retry(
+    delivery_id: uuid.UUID, project_id: uuid.UUID, metadata: dict[str, object]
+) -> dict[str, Any]:
+    from tasks.webhook_capacity_retry import _process_capacity_retry
+
+    with sync_session_scope() as sync_session:
+        return _process_capacity_retry(
+            sync_session,
+            delivery_id=delivery_id,
+            project_id=project_id,
+            metadata=metadata,
+            attempt=0,
+        )
+
+
+async def test_an_archived_project_ends_the_retry_with_the_reason_recorded(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery, project = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    delivery_id, project_id = delivery.id, project.id
+    metadata = _scan_metadata(delivery)
+    fake_enqueue = MagicMock(return_value="celery-task-fake")
+    monkeypatch.setattr("services.scan_service.enqueue_scan", fake_enqueue, raising=False)
+
+    await _set_archived(db_session, project_id, True)
+    assert _retry(delivery_id, project_id, metadata) == {"outcome": "skipped_project_archived"}
+    refreshed = await _read_outcome(db_session, delivery_id)
+    assert refreshed.outcome == "skipped_project_archived"
+    assert refreshed.enqueued_scan_id is None
+
+    # The chain is over: a repeated task message after a restore does nothing.
+    await _set_archived(db_session, project_id, False)
+    assert _retry(delivery_id, project_id, metadata)["outcome"] == "already_resolved"
+    fake_enqueue.assert_not_called()
+
+
+@pytest.mark.parametrize("archived", [False, True], ids=["active", "archived"])
+async def test_a_retry_leaves_a_delivery_of_another_project_alone(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, archived: bool
+) -> None:
+    delivery, owner = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    delivery_id, owner_id, metadata = delivery.id, owner.id, _scan_metadata(delivery)
+    _other_delivery, other = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    other_id = other.id
+    await _set_archived(db_session, other_id, archived)
+    fake_enqueue = MagicMock(return_value="celery-task-fake")
+    monkeypatch.setattr("services.scan_service.enqueue_scan", fake_enqueue, raising=False)
+
+    assert _retry(delivery_id, other_id, metadata) == {"outcome": "project_mismatch"}
+    fake_enqueue.assert_not_called()
+    refreshed = await _read_outcome(db_session, delivery_id)
+    assert refreshed.outcome == "skipped_team_at_capacity"
+    assert refreshed.enqueued_scan_id is None
+    assert refreshed.project_id == owner_id
+
+
+async def test_a_project_restored_before_the_retry_is_scanned(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery, project = await _seed_delivery(
+        db_session, outcome="skipped_team_at_capacity", with_blocker=False
+    )
+    delivery_id, project_id = delivery.id, project.id
+    metadata = _scan_metadata(delivery)
+    monkeypatch.setattr(
+        "services.scan_service.enqueue_scan",
+        MagicMock(return_value="celery-task-fake"),
+        raising=False,
+    )
+
+    await _set_archived(db_session, project_id, True)
+    await _set_archived(db_session, project_id, False)
+    assert _retry(delivery_id, project_id, metadata)["outcome"] == "enqueued"
+
+
+# ---------------------------------------------------------------------------
 # _translate_result - the Celery wrapper's still_blocked -> retry translation
 # ---------------------------------------------------------------------------
 
@@ -388,6 +482,7 @@ def test_translate_result_raises_for_still_blocked() -> None:
         {"outcome": "capacity_retry_exhausted", "reason": "skipped_team_at_capacity"},
         {"outcome": "already_resolved", "current_outcome": "enqueued"},
         {"outcome": "target_missing"},
+        {"outcome": "skipped_project_archived"},
         {"outcome": "disabled"},
     ],
 )

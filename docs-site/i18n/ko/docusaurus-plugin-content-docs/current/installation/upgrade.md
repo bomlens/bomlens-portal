@@ -134,7 +134,7 @@ docker-compose up -d
 
 ## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
 
-이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
+이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
 
 - SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
 - 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).
@@ -233,6 +233,12 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 - **`/admin/health`에 `degraded` 행이 보입니다.** **CVE 재매칭** 행은 아직 기다리는 스캔을 셉니다. 기본값으로 하루에 200개씩 처리하면서 없어집니다. 대상 스캔이 약 600개를 넘으면 계속 남을 수 있습니다. 이때는 `VULN_REMATCH_BATCH_SIZE`를 올리고(Helm은 `env.extraEnv`에 설정) 작업자 컨테이너를 다시 만드십시오.
 
 브랜치나 태그마다 가장 최근에 업로드한 SBOM만 재매칭하므로, 릴리스 라벨이 있어도 예전 업로드는 제외합니다. 이 SBOM들은 다시 업로드하지 않아도 됩니다. 마이그레이션 0143은 `scans`에 NULL을 허용하는 열 두 개를 추가합니다.
+
+## 0.31.0으로 올릴 때: 한 저장소를 등록한 여러 프로젝트의 Webhook {#webhook-delivery-key}
+
+마이그레이션 0144는 `webhook_deliveries`의 unique 인덱스를 바꿔 중복 전송을 프로젝트마다 따로 확인하게 합니다. 기존 행은 그대로 남고 따로 할 일은 없습니다. 새 인덱스를 만드는 동안에는 이 테이블에 쓸 수 없지만, 최근 `WEBHOOK_DELIVERY_RETENTION_DAYS`(90)일의 전송만 들어 있어 금방 끝납니다.
+
+[여러 프로젝트가 한 저장소를 등록](../ci-integration/webhooks.md#shared-repository)했고 Git 호스트에 프로젝트마다 Webhook이 있다면, 이제 푸시할 때마다 모든 프로젝트를 스캔합니다. 전에는 그중 하나만 스캔했습니다. 이런 저장소에서는 스캔이 늘어납니다.
 
 ## 0.31.0으로 올릴 때: 감사 로그에 이미 남은 계정 이름 {#audit-plaintext-rows}
 

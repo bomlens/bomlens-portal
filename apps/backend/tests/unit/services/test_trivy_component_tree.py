@@ -566,7 +566,10 @@ def test_no_redhat_10_package_is_added_to_an_spdx_document(tmp_path: Path) -> No
         )
     )
 
-    assert prepare_trivy_sbom(original, workspace=tmp_path / "scan") == original
+    copy = prepare_trivy_sbom(original, workspace=tmp_path / "scan")
+
+    # The rpm is left out, as in CycloneDX, and no operating system is added.
+    assert json.loads(copy.read_text())["packages"] == []
 
 
 # Trivy 0.72.0 panics on Amazon Linux without a version, package or none.

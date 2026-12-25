@@ -1,0 +1,190 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "mcr.microsoft.com/cbl-mariner/base/core",
+ "documentNamespace": "https://anchore.com/syft/image/mcr.microsoft.com/cbl-mariner/base/core-10f3df48-a194-4190-a1d7-b716e84d1af2",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.2"
+  ],
+  "created": "2026-12-25T15:41:58Z"
+ },
+ "packages": [
+  {
+   "name": "bash",
+   "SPDXID": "SPDXRef-Package-rpm-bash-e4ab4ca3b121f251",
+   "versionInfo": "5.1.8-4.cm2",
+   "supplier": "Organization: Microsoft Corporation",
+   "originator": "Organization: Microsoft Corporation",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "180016bd1977a1465c2a01c15769941e4f2c2cfc"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-GPLv3",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:microsoftcorporation:bash:5.1.8-4.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bash:bash:5.1.8-4.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/mariner/bash@5.1.8-4.cm2?arch=x86_64&distro=mariner-2.0&upstream=bash-5.1.8-4.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "libarchive",
+   "SPDXID": "SPDXRef-Package-rpm-libarchive-f5cbbac934462366",
+   "versionInfo": "3.6.1-8.cm2",
+   "supplier": "Organization: Microsoft Corporation",
+   "originator": "Organization: Microsoft Corporation",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "e7cb670db7bf4b22f0073fea7f080f03daaced98"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-BSD-AND-Public-Domain-AND--ASL-2.0-OR-CC0-1.0-OR-OpenSSL-",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:microsoftcorporation:libarchive:3.6.1-8.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libarchive:libarchive:3.6.1-8.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/mariner/libarchive@3.6.1-8.cm2?arch=x86_64&distro=mariner-2.0&upstream=libarchive-3.6.1-8.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "nghttp2",
+   "SPDXID": "SPDXRef-Package-rpm-nghttp2-943f44811f0aea18",
+   "versionInfo": "1.57.0-2.cm2",
+   "supplier": "Organization: Microsoft Corporation",
+   "originator": "Organization: Microsoft Corporation",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "3cc170d40ec6d0e17854d3253da84ae520761e86"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "MIT",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:microsoftcorporation:nghttp2:1.57.0-2.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:nghttp2:nghttp2:1.57.0-2.cm2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/mariner/nghttp2@1.57.0-2.cm2?arch=x86_64&distro=mariner-2.0&upstream=nghttp2-1.57.0-2.cm2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "mcr.microsoft.com/cbl-mariner/base/core",
+   "SPDXID": "SPDXRef-DocumentRoot-Image-mcr.microsoft.com-cbl-mariner-base-core",
+   "versionInfo": "sha256:c833841d2dcfd3081d2ee807050d19368854f70d9b6faef027463e2c6f45ee41",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "1d6cc0f4c80cb804725f02daf125e1547e085533"
+   },
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "fdf30afe733831d3af0db95aa8e6870fb1094b2c4f531caaaa06e37481b95253"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "primaryPackagePurpose": "CONTAINER"
+  }
+ ],
+ "files": [
+  {
+   "fileName": "usr/share/man/man1/nghttpx.1.gz",
+   "SPDXID": "SPDXRef-File-usr-share-man-man1-nghttpx.1.gz-06cf17143c196580",
+   "fileTypes": [
+    "APPLICATION",
+    "ARCHIVE"
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA1",
+     "checksumValue": "1006551f0c0d309402a20d50c9202d031f822573"
+    },
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "e80938e5a039937fe14cac7bf55b38865abb0cd9084bba2a44aefee8c05f5594"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseInfoInFiles": [
+    "NOASSERTION"
+   ],
+   "copyrightText": "NOASSERTION",
+   "comment": "layerID: sha256:652765791837feb5b12a22b2cc6eaf4a19c7a13703d0256db2d24f09df0da2b0"
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-nghttp2-943f44811f0aea18",
+   "relatedSpdxElement": "SPDXRef-File-usr-share-man-man1-nghttpx.1.gz-06cf17143c196580",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-mcr.microsoft.com-cbl-mariner-base-core",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-e4ab4ca3b121f251",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-mcr.microsoft.com-cbl-mariner-base-core",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-libarchive-f5cbbac934462366",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-mcr.microsoft.com-cbl-mariner-base-core",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-nghttp2-943f44811f0aea18",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-DocumentRoot-Image-mcr.microsoft.com-cbl-mariner-base-core",
+   "relationshipType": "DESCRIBES"
+  }
+ ]
+}

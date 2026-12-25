@@ -1,0 +1,247 @@
+{
+ "SchemaVersion": 2,
+ "Metadata": {
+  "OS": {
+   "Family": "oracle",
+   "Name": "9"
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/oraclelinux.spdx.json (oracle 9)",
+   "Class": "os-pkgs",
+   "Type": "oracle",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-127039",
+     "PkgID": "gnutls@3.8.10-9.el9_8",
+     "PkgName": "gnutls",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/oracle/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&upstream=gnutls-3.8.10-9.el9_8.src.rpm",
+      "UID": "6f161030d6a93674"
+     },
+     "InstalledVersion": "3.8.10-9.el9_8",
+     "FixedVersion": "3.8.10-10.el9_9",
+     "Status": "fixed",
+     "SeveritySource": "oracle-oval",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-127039",
+     "DataSource": {
+      "ID": "oracle-oval",
+      "Name": "Oracle Linux OVAL definitions",
+      "URL": "https://linux.oracle.com/security/oval/"
+     },
+     "Fingerprint": "sha256:eb4feea71862e658dad4ecfb34ad7c163113f27e5338164541ef4733ef9888bf",
+     "Title": "The certificate authentication info handling in gnutls from 2.5.9 up t ...",
+     "Description": "The certificate authentication info handling in gnutls from 2.5.9 up to 3.8.13 does not reset the certificate count and list pointer when re-allocation of raw_certificate_list fails, which allows remote attackers to cause a denial of service for a peer under heap pressure.",
+     "Severity": "MEDIUM",
+     "CweIDs": [
+      "CWE-476"
+     ],
+     "VendorSeverity": {
+      "azure": 2,
+      "oracle-oval": 2,
+      "photon": 2,
+      "ubuntu": 2
+     },
+     "References": [
+      "https://gitlab.com/gnutls/gnutls/-/work_items/1863",
+      "https://gnutls.org/security-new.html",
+      "https://linux.oracle.com/cve/CVE-2026-127039.html",
+      "https://linux.oracle.com/errata/ELSA-2026-500763.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-127039",
+      "https://www.cve.org/CVERecord?id=CVE-2026-127039",
+      "https://www.openwall.com/lists/oss-security/2026/11/19/3"
+     ],
+     "PublishedDate": "2026-11-19T00:17:41.443Z",
+     "LastModifiedDate": "2026-11-23T16:06:05.54Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-127040",
+     "PkgID": "gnutls@3.8.10-9.el9_8",
+     "PkgName": "gnutls",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/oracle/gnutls@3.8.10-9.el9_8?arch=x86_64&distro=ol-9.9&upstream=gnutls-3.8.10-9.el9_8.src.rpm",
+      "UID": "6f161030d6a93674"
+     },
+     "InstalledVersion": "3.8.10-9.el9_8",
+     "FixedVersion": "3.8.10-10.el9_9",
+     "Status": "fixed",
+     "SeveritySource": "oracle-oval",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-127040",
+     "DataSource": {
+      "ID": "oracle-oval",
+      "Name": "Oracle Linux OVAL definitions",
+      "URL": "https://linux.oracle.com/security/oval/"
+     },
+     "Fingerprint": "sha256:2fc65ac347b9976f0756004618835b54e40fa0d75b6e8d9093c54443f8385691",
+     "Title": "The RSA-PSK ClientKeyExchange handler in gnutls before 3.8.14 does not ...",
+     "Description": "The RSA-PSK ClientKeyExchange handler in gnutls before 3.8.14 does not return after detecting a memory allocation failure when copying the PSK username, which allows remote attackers to cause a denial of service for a peer under heap pressure.",
+     "Severity": "MEDIUM",
+     "CweIDs": [
+      "CWE-476"
+     ],
+     "VendorSeverity": {
+      "azure": 2,
+      "oracle-oval": 2,
+      "photon": 2,
+      "ubuntu": 2
+     },
+     "References": [
+      "https://gitlab.com/gnutls/gnutls/-/work_items/1868",
+      "https://gnutls.org/security-new.html",
+      "https://linux.oracle.com/cve/CVE-2026-127040.html",
+      "https://linux.oracle.com/errata/ELSA-2026-500763.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-127040",
+      "https://www.cve.org/CVERecord?id=CVE-2026-127040",
+      "https://www.openwall.com/lists/oss-security/2026/11/19/3"
+     ],
+     "PublishedDate": "2026-11-19T00:17:41.597Z",
+     "LastModifiedDate": "2026-11-23T16:06:05.54Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-154739",
+     "PkgID": "sqlite-libs@3.34.1-12.el9_9",
+     "PkgName": "sqlite-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/oracle/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&upstream=sqlite-3.34.1-12.el9_9.src.rpm",
+      "UID": "a9dc6bcba4a141f2"
+     },
+     "InstalledVersion": "3.34.1-12.el9_9",
+     "FixedVersion": "3.34.1-13.el9_9",
+     "Status": "fixed",
+     "SeveritySource": "oracle-oval",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-154739",
+     "DataSource": {
+      "ID": "oracle-oval",
+      "Name": "Oracle Linux OVAL definitions",
+      "URL": "https://linux.oracle.com/security/oval/"
+     },
+     "Fingerprint": "sha256:284e24841d6162c41b85b9b374781e105783b226251496536c37d6f2c8ecb168",
+     "Title": "sqlite: SQLite: Arbitrary code execution via heap buffer overflow in FTS5 NEAR queries",
+     "Description": "SQLite through 3.55.0 built with FTS5 contains a heap buffer overflow vulnerability that allows attackers able to execute SQL to corrupt heap memory via FTS5 tables with pgsz=65536. Attackers can issue a NEAR query whose truncated position list is rewritten past the buffer end in fts5ExprNearIsMatch(), potentially achieving code execution in the host process.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-122"
+     ],
+     "VendorSeverity": {
+      "alma": 3,
+      "oracle-oval": 3,
+      "redhat": 3,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+       "V3Score": 7.8
+      }
+     },
+     "References": [
+      "https://access.redhat.com/errata/RHSA-2026:120656",
+      "https://access.redhat.com/errata/RHSA-2026:121970",
+      "https://access.redhat.com/security/cve/CVE-2026-154739",
+      "https://bugzilla.redhat.com/2601436",
+      "https://bugzilla.redhat.com/2601449",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601436",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601448",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601449",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601457",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2603105",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-152923",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154739",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154740",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154741",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154742",
+      "https://errata.almalinux.org/9/ALSA-2026-121970.html",
+      "https://errata.rockylinux.org/RLSA-2026:120656",
+      "https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/fts5/fts5_config.c#L937-L941",
+      "https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/fts5/fts5_expr.c#L933-L937",
+      "https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/fts5/fts5_index.c#L4515-L4524",
+      "https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a",
+      "https://linux.oracle.com/cve/CVE-2026-154739.html",
+      "https://linux.oracle.com/errata/ELSA-2026-121964.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-154739",
+      "https://sqlite.org/bugs/forumpost/9c774e7435",
+      "https://sqlite.org/src/info/bbbd431a20",
+      "https://www.cve.org/CVERecord?id=CVE-2026-154739",
+      "https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-near-query"
+     ],
+     "PublishedDate": "2026-12-17T15:25:50.423Z",
+     "LastModifiedDate": "2026-12-17T16:18:52.667Z"
+    },
+    {
+     "VulnerabilityID": "CVE-2026-154740",
+     "PkgID": "sqlite-libs@3.34.1-12.el9_9",
+     "PkgName": "sqlite-libs",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/oracle/sqlite-libs@3.34.1-12.el9_9?arch=x86_64&distro=ol-9.9&upstream=sqlite-3.34.1-12.el9_9.src.rpm",
+      "UID": "a9dc6bcba4a141f2"
+     },
+     "InstalledVersion": "3.34.1-12.el9_9",
+     "FixedVersion": "3.34.1-13.el9_9",
+     "Status": "fixed",
+     "SeveritySource": "oracle-oval",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-154740",
+     "DataSource": {
+      "ID": "oracle-oval",
+      "Name": "Oracle Linux OVAL definitions",
+      "URL": "https://linux.oracle.com/security/oval/"
+     },
+     "Fingerprint": "sha256:174ebe94eb9ec8f56ebb0a49924ee8a30ec178e28ff8014303388331957ce914",
+     "Title": "sqlite: sqlite: Arbitrary code execution via heap buffer overflow in FTS5",
+     "Description": "SQLite through 3.55.0 built with FTS5 contains a heap buffer overflow vulnerability in fts5MergePrefixLists() that allows attackers to write past buffer bounds by supplying crafted FTS5 indexes. Attackers can provide a malicious database file or execute SQL building a malformed index, then trigger a prefix MATCH query to achieve code execution in the host process.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-122"
+     ],
+     "VendorSeverity": {
+      "alma": 3,
+      "oracle-oval": 3,
+      "redhat": 3,
+      "rocky": 3,
+      "ubuntu": 2
+     },
+     "CVSS": {
+      "redhat": {
+       "V3Vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
+       "V3Score": 7.8
+      }
+     },
+     "References": [
+      "https://access.redhat.com/errata/RHSA-2026:120656",
+      "https://access.redhat.com/errata/RHSA-2026:121970",
+      "https://access.redhat.com/security/cve/CVE-2026-154740",
+      "https://bugzilla.redhat.com/2601436",
+      "https://bugzilla.redhat.com/2601449",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601436",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601448",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601449",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2601457",
+      "https://bugzilla.redhat.com/show_bug.cgi?id=2603105",
+      "https://creativecommons.org/licenses/by/4.0/",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-152923",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154739",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154740",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154741",
+      "https://cve.mitre.org/cgi-bin/cvename.cgi?name=CVE-2026-154742",
+      "https://errata.almalinux.org/9/ALSA-2026-121970.html",
+      "https://errata.rockylinux.org/RLSA-2026:120656",
+      "https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/fts5/fts5_buffer.c#L188-L196",
+      "https://github.com/sqlite/sqlite/blob/version-3.55.0/ext/fts5/fts5_index.c#L6553-L6566",
+      "https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e",
+      "https://linux.oracle.com/cve/CVE-2026-154740.html",
+      "https://linux.oracle.com/errata/ELSA-2026-121964.html",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-154740",
+      "https://sqlite.org/bugs/forumpost/3004005afe",
+      "https://sqlite.org/src/info/89c3edfb3a",
+      "https://www.cve.org/CVERecord?id=CVE-2026-154740",
+      "https://www.vulncheck.com/advisories/sqlite-through-3.55.0-heap-buffer-overflow-via-fts5-fts5mergeprefixlists"
+     ],
+     "PublishedDate": "2026-12-17T15:25:50.68Z",
+     "LastModifiedDate": "2026-12-17T17:20:38.293Z"
+    }
+   ]
+  }
+ ]
+}

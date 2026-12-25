@@ -554,3 +554,65 @@ def test_a_rhel_10_upload_is_scanned_without_its_rpm_packages(
     scan = sync_session.get(Scan, scan_id)
     assert scan is not None
     assert scan.scan_metadata["stage_outcomes"]["matching"]["left_out"] == {"rpm": 3}
+
+
+SPDX = NEXT.parent / "os_names_spdx"
+
+
+@pytest.mark.parametrize(
+    "image", ["almalinux", "amazonlinux", "oraclelinux", "ubi", "sles", "mariner"]
+)
+def test_a_syft_spdx_gets_findings_on_its_own_components(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session, image: str
+) -> None:
+    upload = SPDX / f"{image}.syft.spdx.json"
+    report = json.loads((SPDX / f"{image}.trivy-report.json").read_text())
+    reported = [v for r in report["Results"] for v in r.get("Vulnerabilities", [])]
+
+    def _refs(raw: str) -> set[str]:
+        return {
+            r["referenceLocator"]
+            for p in json.loads(raw)["packages"]
+            for r in p.get("externalRefs", [])
+            if r["referenceType"] == "purl"
+        }
+
+    def _recorded(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        assert {v["PkgIdentifier"]["PURL"] for v in reported} <= _refs(sbom_path.read_text())
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _recorded)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    findings = _findings(sync_session, scan_id)
+    assert reported
+    assert len(findings) == len({(v["VulnerabilityID"], v["PkgName"]) for v in reported})
+    assert {purl for _, purl in findings} <= _refs(upload.read_text())
+
+
+@pytest.mark.parametrize("name", ["ubi10.syft.spdx.json", "ubi10.trivy.spdx"])
+def test_a_rhel_10_spdx_upload_records_what_it_did_not_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sync_session: Session, name: str
+) -> None:
+    def _fails_on_rpm(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        assert "pkg:rpm/" not in sbom_path.read_text()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text("{}", encoding="utf-8")
+        return TrivyResult(report_path=report_path, report={"Results": []})
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _fails_on_rpm)
+    upload = SPDX / name
+
+    scan_id, ingested = _ingest(tmp_path, upload)
+
+    sync_session.expire_all()
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None and scan.status == "succeeded"
+    assert scan.scan_metadata["stage_outcomes"]["matching"]["left_out"] == {"rpm": 3}
+    assert ingested.read_bytes() == upload.read_bytes()
+    assert any(p.startswith("pkg:rpm/") for p in _stored(sync_session, scan_id))
