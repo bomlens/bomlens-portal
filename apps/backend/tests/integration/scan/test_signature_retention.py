@@ -467,6 +467,35 @@ async def test_an_unsigned_scan_does_not_hide_an_earlier_signature(
     assert bundle.headers["x-signed-scan-id"] == str(signed)
 
 
+async def test_an_unsigned_scan_does_not_hide_why_the_files_are_missing(
+    client: AsyncClient, workspace: Path
+) -> None:
+    project_id, headers, _ = await _seed_project(client)
+    signed = await _run_scan(project_id, ref="main")
+    shutil.rmtree(signature_dir(project_id, signed))
+    _add_scan(project_id, status="succeeded", ref="main")
+    response = await client.get(f"/v1/projects/{project_id}/sbom/signature", headers=headers)
+    assert response.status_code == 404
+    assert "no signature files are stored" in response.json()["detail"]
+
+
+async def test_files_of_a_scan_that_is_no_longer_signed_are_not_served(
+    client: AsyncClient, workspace: Path
+) -> None:
+    """A re-run cleared the scan's rows and then could not sign."""
+    project_id, headers, _ = await _seed_project(client)
+    signed = await _run_scan(project_id)
+    rerun = await _run_scan(project_id)
+    with sync_session_scope() as session:
+        session.execute(delete(ScanArtifact).where(ScanArtifact.scan_id == rerun))
+        session.commit()
+    assert signature_dir(project_id, rerun).is_dir()
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(signed)
+    _clean_up(workspace)
+    assert not signature_dir(project_id, rerun).exists()
+    assert (await _served(client, project_id, headers)).headers["x-signed-scan-id"] == str(signed)
+
+
 async def test_a_bundle_holds_one_scans_files_when_another_scan_succeeds_meanwhile(
     client: AsyncClient, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
