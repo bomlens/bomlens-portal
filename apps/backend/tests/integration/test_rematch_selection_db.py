@@ -607,3 +607,23 @@ def test_only_a_live_result_is_announced(
             .values(requested_sha=requested, scanned_sha=scanned, ref_tip_sha=tip)
         )
         assert session.scalar(rematch_queue.is_live_result_stmt(scan_id)) is live
+
+
+def test_a_container_scan_takes_no_turn(queued: list[str]) -> None:
+    """Nothing of it can be matched again, so the beat does not even look."""
+    scan_id = _scan(_project(), kind="container")
+    with sync_session_scope() as session:
+        claim = rematch_queue.claim_due(
+            session, cutoff=datetime.now(UTC), batch_size=BATCH, now=datetime.now(UTC)
+        )
+        session.commit()
+    assert claim.checked == 0
+    row = _row(scan_id)
+    assert row.rematch_attempted_at is None and row.rematch_skip_reason is None
+
+
+def test_a_replaced_source_scan_is_left_alone(tmp_path: Path, queued: list[str]) -> None:
+    """Its archive is still there when the newer scan could not keep its own."""
+    replaced = _source_scan(tmp_path, superseded_at=OLD)
+    assert _tick(queued) == []
+    assert _row(replaced).rematch_attempted_at is None
