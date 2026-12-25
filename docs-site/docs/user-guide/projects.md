@@ -125,9 +125,12 @@ Earlier versions had separate Licenses, Obligations, SBOM and Remediation tabs. 
 
 ## Adding a project — API
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=projects-api-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST https://trustedoss.example.com/v1/projects \
   -H "Content-Type: application/json" \
   -d '{

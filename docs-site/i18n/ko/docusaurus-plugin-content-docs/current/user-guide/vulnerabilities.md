@@ -308,9 +308,12 @@ score와 percentile은 결과 테이블의 **EPSS** 컬럼과 드로어의 **요
 <!-- docs-uat: id=vulns-list-epss-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc expect=status:200 tier=nightly -->
 EPSS로 정렬, 높은 순:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-list-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc"
 ```
@@ -319,7 +322,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 <!-- docs-uat: id=vulns-api-list-min-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?min_epss=0.5"
 ```
@@ -650,9 +653,12 @@ SELECT CASE WHEN count(*) = 0 THEN -1
 <!-- docs-uat: id=vulns-list-sla-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue expect=status:200 tier=nightly -->
 기한을 넘긴 결과만 나열:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-list-sla-overdue kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue"
 ```
@@ -661,7 +667,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 <!-- docs-uat: id=vulns-api-list-sla-sort kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=sla_due&order=asc"
 ```
@@ -715,10 +721,13 @@ EU 사이버 복원력법(CRA)은 취약점을 "지체 없이" 조치할 것을 
 
 수정 버전은 결과 상세의 영향 컴포넌트와 컴포넌트 드로어의 중첩 CVE 참조에 `fixed_version`으로 노출됩니다.
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-finding-detail kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # 결과 상세 — 각 영향 컴포넌트의 fixed_version
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/vulnerability_findings/${FINDING_ID}"
 ```
@@ -825,9 +834,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 <!-- docs-uat: id=vulns-upgrade-clusters-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters expect=status:200 tier=nightly -->
 이 보기는 단일 엔드포인트가 제공합니다:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-upgrade-clusters kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
 ```
@@ -878,9 +890,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 <!-- docs-uat: id=vulns-report-pdf-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerability-report.pdf expect=status:200 retry=5x2s tier=nightly -->
 보고서를 API로 받습니다. PDF 엔드포인트는 PDF 바이트를 반환합니다:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-report-pdf kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
 ```
@@ -890,7 +905,7 @@ Excel 엔드포인트는 `.xlsx` 워크북 바이트를 반환합니다:
 
 <!-- docs-uat: id=vulns-api-report-xlsx kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
 ```

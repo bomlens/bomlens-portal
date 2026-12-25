@@ -104,8 +104,11 @@ The **signature bundle** is a single zip containing everything needed to verify,
 
 Download it from the API (replace the placeholders):
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```

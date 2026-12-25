@@ -66,7 +66,7 @@ with bomlens_portal_client.ApiClient(configuration) as api_client:
     print(f"scan {scan.id} queued for project {project.id}")
 ```
 
-API 키(`tos_<prefix>_<secret>` 형식, [API keys](../admin-guide/api-keys.md) 참고)도 같은 방식으로 인증합니다. `login_auth_login_post`를 부르는 대신 `configuration.access_token`에 키 원문을 그대로 넣으면 됩니다.
+API 키(`tos_<prefix>_<secret>` 형식, [API keys](../admin-guide/api-keys.md) 참고)도 같은 방식으로 보냅니다. `login_auth_login_post`를 부르는 대신 `configuration.access_token`에 키 원문을 그대로 넣으면 됩니다. 다만 위의 스캔 시작처럼 [API 키를 받는 주소](../reference/api-overview.md#api-key-endpoints)에서만 동작하며, 프로젝트 생성에는 액세스 토큰이 필요합니다.
 
 wheel에 함께 들어 있는 전체 README(`pip show -f bomlens_portal_client`로 확인하거나, `.whl`이 zip 파일이니 그대로 열어 봐도 됩니다)에는 SBOM 다운로드 단계와 그때 주의할 점까지 함께 적혀 있습니다.
 

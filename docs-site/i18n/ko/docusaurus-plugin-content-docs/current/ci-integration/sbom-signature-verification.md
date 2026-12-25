@@ -104,8 +104,11 @@ cosign version
 
 API에서 내려받습니다(플레이스홀더 치환):
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```

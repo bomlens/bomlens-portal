@@ -215,7 +215,7 @@ function postProcess(collection) {
       value: "",
       type: "string",
       description:
-        "A JWT access token (run 'Login' to fill this in) or a tos_... API key.",
+        "A JWT access token (run 'Login' to fill this in). A tos_... API key works only on the requests that accept one.",
     },
     { key: "projectId", value: "", type: "string" },
     { key: "scanId", value: "", type: "string" },

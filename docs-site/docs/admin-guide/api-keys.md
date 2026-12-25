@@ -64,7 +64,7 @@ The key inherits the role of the issuing user at request time, narrowed by its o
 
 ### Permission breadth
 
-Each key is also either read-only (the default) or read-write. A read-only key is refused every request that changes something, including triggering a scan, so a pipeline that only polls results or downloads reports cannot start one. Breadth only narrows over a key's life, so a read-write key can become read-only but not the reverse (issue a new key instead). Pick read-write only when the caller genuinely needs to write; most CI scan triggers do, while a pipeline that only reads a prior scan's SBOM or gate result does not.
+Each key is also either read-only (the default) or read-write. A read-only key is refused every request that changes something, including triggering a scan, so a pipeline that only polls results cannot start one. Breadth only narrows over a key's life, so a read-write key can become read-only but not the reverse (issue a new key instead). Pick read-write only when the caller genuinely needs to write; most CI scan triggers do, while a pipeline that only reads a prior scan's gate result does not.
 
 Keys support an optional expiry (TTL). Pass `expires_in_days` (1-1825) when issuing and the key stops authenticating after that many days, so a leaked CI key (pipeline log, forked-PR runner) lapses on its own instead of living until manual revocation. Omit it for a non-expiring key (the legacy default). CI keys should set a TTL and rotate. A fine-grained `allowed_actions` taxonomy (`scan:trigger`, `scan:read`, `report:download`, and so on) narrower than the read-only/read-write split above is still on the roadmap.
 
@@ -98,13 +98,15 @@ The same flow at **/integrations**, with the additional option to set the scope 
 
 ## Using an API key
 
-Pass the key in the `Authorization` header as a Bearer token:
+Pass the key in the `Authorization` header as a Bearer token. Only the
+[endpoints that accept an API key](../reference/api-overview.md#api-key-endpoints)
+take one; the rest answer `401` and need a user's access token.
 
 <!-- docs-uat: id=apikeys-use-curl kind=shell ctx=host tier=nightly waiver=example-host-and-placeholder-bearer-token -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS \
-  https://trustedoss.example.com/v1/projects
+  https://trustedoss.example.com/v1/projects/<project-id>/gate-result
 ```
 
 The portal logs the prefix on every request to help with traceability.
@@ -162,7 +164,7 @@ See [Webhooks](../ci-integration/webhooks.md) for the webhook flow.
 After issuing a key:
 
 <!-- docs-uat: id=apikeys-verify-curl kind=manual tier=manual -->
-1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects` returns 200 with the team's projects.
+1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects/<project-id>/gate-result` returns 200 with the gate result.
 <!-- docs-uat: id=apikeys-verify-audit-row kind=manual tier=manual -->
 2. The audit log records a `target_table=api_keys&action=create` row with the prefix. The Admin UI cannot filter on `target_table=api_keys` — `api_keys` is not in the `AuditTargetTable` whitelist (see [Audit log → Filter-visible vs raw-row tables](./audit-log.md#what-gets-logged)). Use raw SQL to verify:
 
@@ -186,7 +188,8 @@ The two most common causes:
 - The key value is malformed. Leading and trailing whitespace around the bearer value is stripped before authentication, so accidental surrounding whitespace is tolerated — but whitespace *inside* the key breaks it. Re-paste from the original modal: keys are exactly `tos_` + 8 + `_` + 32 chars.
 - The portal distinguishes the two failure modes:
   - **401** = credential problem (no header, malformed Bearer, unknown
-    prefix, signature mismatch, revoked, expired).
+    prefix, signature mismatch, revoked, expired), or an endpoint that
+    does not accept API keys.
   - **403** = credential is valid but the key's scope does not cover the
     resource (e.g. `team`-scope key hitting an `org`-only endpoint).
 

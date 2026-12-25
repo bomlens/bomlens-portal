@@ -105,15 +105,18 @@ The API serves the SBOM in CycloneDX JSON:
 <!-- docs-uat: id=sbom-spdx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=spdx-json expect=status:200 tier=nightly -->
 …and in SPDX JSON (same endpoint, different `format`):
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
@@ -152,9 +155,12 @@ the built-in classification catalog, so a forbidden GPL is still flagged.
 
 Select the profile on the SBOM tab, or pass `profile` on the API:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=sbom-profile-annotated-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated expect=status:200 tier=nightly -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
@@ -230,14 +236,17 @@ The output is byte-stable across exports for a given scan and format — diffabl
 - **UI:** Project → **Compliance** tab → the **NOTICE file** group at the right end of the toolbar → pick a format (**Text** or **HTML**) → **Download**. The **NOTICE** card on the **Reports** tab downloads the same file. The browser saves `NOTICE-<project>.<ext>`. The markdown variant is available from the API.
 - **API:**
 
+  API keys are not accepted here. Send the access token that `POST /auth/login`
+  returns (valid for 30 minutes).
+
   ```bash
   # Plain text (default)
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```

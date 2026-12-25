@@ -199,9 +199,10 @@ BEARER_SECURITY_SCHEME: dict[str, Any] = {
     "type": "http",
     "scheme": "bearer",
     "description": (
-        "A JWT access token from POST /auth/login or /auth/refresh, or an "
-        "API key (`tos_<prefix>_<secret>`, see POST /v1/api-keys). Both are "
-        "sent the same way: `Authorization: Bearer <token>`."
+        "A JWT access token from POST /auth/login or /auth/refresh. A few "
+        "operations also take an API key (`tos_<prefix>_<secret>`, see POST "
+        "/v1/api-keys); the rest answer a key with 401. Either is sent as "
+        "`Authorization: Bearer <token>`."
     ),
 }
 

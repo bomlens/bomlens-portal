@@ -27,9 +27,12 @@ sidebar_position: 12
 
 PDF 엔드포인트는 `vulnerability_columns`·`component_columns`를 반복 쿼리 매개변수로도 받습니다. 값을 주면 **그 요청에 한해서만** 조직의 저장된 기본값을 덮어씁니다. 우선순위는 요청 시 지정, 그다음 조직 기본값, 그다음 전체 열 순서입니다.
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=report-format-request-override kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
 ```
