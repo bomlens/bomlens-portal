@@ -44,6 +44,11 @@ const AdminDiskPage = lazy(() =>
     default: m.AdminDiskPage,
   })),
 );
+const AdminUsagePage = lazy(() =>
+  import("@/features/admin/usage/AdminUsagePage").then((m) => ({
+    default: m.AdminUsagePage,
+  })),
+);
 const AdminHealthPage = lazy(() =>
   import("@/features/admin/health/AdminHealthPage").then((m) => ({
     default: m.AdminHealthPage,
@@ -317,6 +322,7 @@ export function AppRoutes() {
             <Route path="scans" element={<AdminScansPage />} />
             <Route path="connections" element={<AdminConnectionsPage />} />
             <Route path="disk" element={<AdminDiskPage />} />
+            <Route path="usage" element={<AdminUsagePage />} />
             <Route path="audit" element={<AdminAuditPage />} />
             <Route path="health" element={<AdminHealthPage />} />
             <Route path="backup" element={<AdminBackupPage />} />

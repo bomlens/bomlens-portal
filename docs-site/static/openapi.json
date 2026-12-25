@@ -1187,6 +1187,65 @@
         "title": "AdminTeamUpdate",
         "type": "object"
       },
+      "AdminUsageOut": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "months": {
+            "description": "Oldest first, the current month last.",
+            "items": {
+              "$ref": "#/components/schemas/UsageMonth"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "projects": {
+            "description": "The 20 projects with the largest recorded artifact size, now.",
+            "items": {
+              "$ref": "#/components/schemas/UsageProject"
+            },
+            "title": "Projects",
+            "type": "array"
+          },
+          "stage_months": {
+            "description": "Recent months the stage durations are read from.",
+            "title": "Stage Months",
+            "type": "integer"
+          },
+          "stages": {
+            "description": "Over the scans of those months that still exist.",
+            "items": {
+              "$ref": "#/components/schemas/UsageStage"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "timezone": {
+            "const": "UTC",
+            "default": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "undated_deleted_scans": {
+            "description": "Deleted scans with no recorded creation time, so in no month.",
+            "title": "Undated Deleted Scans",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generated_at",
+          "months",
+          "undated_deleted_scans",
+          "stage_months",
+          "stages",
+          "projects"
+        ],
+        "title": "AdminUsageOut",
+        "type": "object"
+      },
       "AdminUserCreateIn": {
         "additionalProperties": false,
         "description": "One person an administrator is adding.\n\nThe same shape whether it arrives alone or as one row of a bulk import, so\na rule written once applies to both. That matters more here than the\nduplication it saves: a bulk path with its own validation is how an import\nends up creating accounts the single path would have refused.",
@@ -14630,6 +14689,243 @@
         "title": "UpgradeRecommendation",
         "type": "object"
       },
+      "UsageKinds": {
+        "properties": {
+          "container": {
+            "title": "Container",
+            "type": "integer"
+          },
+          "sbom": {
+            "title": "Sbom",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "integer"
+          },
+          "unknown": {
+            "description": "Deleted scans whose kind was not recorded.",
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "container",
+          "sbom",
+          "unknown"
+        ],
+        "title": "UsageKinds",
+        "type": "object"
+      },
+      "UsageMonth": {
+        "properties": {
+          "by_kind": {
+            "$ref": "#/components/schemas/UsageKinds"
+          },
+          "cancelled": {
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failure_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "failed / (succeeded + failed); null when both are zero.",
+            "title": "Failure Rate"
+          },
+          "in_progress": {
+            "description": "The month has not ended yet.",
+            "title": "In Progress",
+            "type": "boolean"
+          },
+          "incomplete": {
+            "description": "The failure rate may leave scans out.",
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "month": {
+            "description": "UTC calendar month, YYYY-MM.",
+            "title": "Month",
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/UsageQuantiles"
+          },
+          "scans": {
+            "description": "Scans created in the month, deleted ones included.",
+            "title": "Scans",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "unfinished": {
+            "description": "Queued or running now.",
+            "title": "Unfinished",
+            "type": "integer"
+          },
+          "unverifiable": {
+            "description": "Deleted scans whose outcome was not recorded.",
+            "title": "Unverifiable",
+            "type": "integer"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/UsageQuantiles"
+          }
+        },
+        "required": [
+          "month",
+          "in_progress",
+          "scans",
+          "by_kind",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "unfinished",
+          "unverifiable",
+          "incomplete",
+          "wait",
+          "run"
+        ],
+        "title": "UsageMonth",
+        "type": "object"
+      },
+      "UsageProject": {
+        "properties": {
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "artifact_bytes": {
+            "title": "Artifact Bytes",
+            "type": "integer"
+          },
+          "artifacts": {
+            "title": "Artifacts",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "scans": {
+            "description": "Scans of the project that still exist.",
+            "title": "Scans",
+            "type": "integer"
+          },
+          "unsized_artifacts": {
+            "description": "Artifacts with no recorded size.",
+            "title": "Unsized Artifacts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "name",
+          "archived",
+          "artifact_bytes",
+          "artifacts",
+          "unsized_artifacts",
+          "scans"
+        ],
+        "title": "UsageProject",
+        "type": "object"
+      },
+      "UsageQuantiles": {
+        "properties": {
+          "p50_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median; null with no sample.",
+            "title": "P50 Seconds"
+          },
+          "p95_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "95th percentile; null with no sample.",
+            "title": "P95 Seconds"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "samples"
+        ],
+        "title": "UsageQuantiles",
+        "type": "object"
+      },
+      "UsageStage": {
+        "properties": {
+          "p50_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Median; null with no sample.",
+            "title": "P50 Seconds"
+          },
+          "p95_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "95th percentile; null with no sample.",
+            "title": "P95 Seconds"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "samples",
+          "stage"
+        ],
+        "title": "UsageStage",
+        "type": "object"
+      },
       "UserMeResponse": {
         "description": "``/auth/me`` — UserPublic plus the caller's team memberships.\n\nThe frontend needs a ``team_id`` to create projects and scope writes.\nThe base UserPublic (also returned by /register) stays minimal; the\nmembership list lives only on the authenticated /me shape. ``memberships``\nis ordered oldest-first so ``memberships[0]`` is a stable default team\n(a self-registered user's auto-created team).",
         "properties": {
@@ -19093,6 +19389,90 @@
           }
         ],
         "summary": "Trivy vulnerability DB status (admin) — last_update / freshness / vuln_count",
+        "tags": [
+          "admin",
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/usage": {
+      "get": {
+        "operationId": "get_usage_endpoint_v1_admin_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "months",
+            "required": false,
+            "schema": {
+              "default": 6,
+              "maximum": 12,
+              "minimum": 1,
+              "title": "Months",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not permitted for this caller"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "503": {
+            "description": "The report took longer than its time limit."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Scan usage (admin): monthly scans, stage durations, storage by project",
         "tags": [
           "admin",
           "admin"

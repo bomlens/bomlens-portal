@@ -371,6 +371,7 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
     for pattern in (
         r"^/v1/admin/health$",
         r"^/v1/admin/disk$",
+        r"^/v1/admin/usage$",
         r"^/v1/admin/trivy/health$",
         r"^/v1/admin/kev/health$",
         r"^/v1/admin/eol/health$",

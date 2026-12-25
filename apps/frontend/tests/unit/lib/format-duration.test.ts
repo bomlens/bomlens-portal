@@ -9,6 +9,13 @@ describe("format-duration", () => {
     expect(formatElapsed(90, "en")).toBe("1m 30s");
   });
 
+  it("rolls minutes up into hours from an hour on", () => {
+    expect(formatElapsed(3599, "en")).toBe("59m 59s");
+    expect(formatElapsed(3600, "en")).toBe("1h 0m");
+    expect(formatElapsed(18_000 + 300, "en")).toBe("5h 5m");
+    expect(formatElapsed(18_000, "ko")).toBe("5시간 0분");
+  });
+
   it("uses Korean units for ko", () => {
     expect(formatSeconds(0, "ko")).toBe("0초");
     expect(formatElapsed(45, "ko")).toBe("45초");

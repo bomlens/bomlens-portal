@@ -7,6 +7,7 @@
       "scans": "Scan queue",
       "connections": "Code connections",
       "disk": "Disk",
+      "usage": "Usage",
       "audit": "Audit log",
       "health": "System health",
       "backup": "Backups"
@@ -261,6 +262,71 @@
       },
       "empty": "No scans match the current filter. Change or clear it to see more.",
       "empty_title": "No scans found"
+    },
+    "usage": {
+      "title": "Usage",
+      "subtitle": "Scans, durations and storage, for deciding how many workers and how much disk you need.",
+      "counted_at": "Counted at {{when}}. A slow report is reused for 60 seconds by each API process.",
+      "period_label": "Period",
+      "period_option": "Last {{number}} months",
+      "refresh": "Refresh",
+      "few_samples": "Too few samples",
+      "months": {
+        "title": "By month",
+        "note": "Months are UTC calendar months by the day a scan was created. Deleted scans are counted from the audit log. The current month has not ended. The failure rate is failed over succeeded and failed. An incomplete month has scans with an unknown outcome or audit records that were removed. Scheduled scans and webhook retries that went with a deleted group are not counted at all.",
+        "undated": "Deleted scans with no record of when they were created: {{number}}. They are in no month, and the months they could belong to are marked incomplete.",
+        "in_progress": "In progress",
+        "incomplete": "Incomplete",
+        "kind_unknown": "Kind unknown: {{number}}",
+        "column": {
+          "month": "Month (UTC)",
+          "scans": "Scans",
+          "source": "Source",
+          "container": "Container",
+          "sbom": "SBOM",
+          "succeeded": "Succeeded",
+          "failed": "Failed",
+          "cancelled": "Cancelled",
+          "unfinished": "Unfinished",
+          "unverifiable": "Unverifiable",
+          "failure_rate": "Failure rate",
+          "wait_p50": "Wait, median",
+          "wait_p95": "Wait, 95th",
+          "wait_samples": "Wait samples",
+          "run_p50": "Run, median",
+          "run_p95": "Run, 95th",
+          "run_samples": "Run samples"
+        }
+      },
+      "too_slow": "This report took longer than its time limit. Choose a shorter period.",
+      "timing": {
+        "title": "Waiting and run time by month",
+        "note": "Scans deleted as superseded by an earlier version of the portal recorded no times, so they are not in these figures."
+      },
+      "stages": {
+        "title": "By stage",
+        "note": "Over the scans still existing from the most recent {{number}} months of the period. Deleted scans, stages that never finished and negative durations are left out.",
+        "empty": "No finished stages in this period.",
+        "column": {
+          "stage": "Stage",
+          "p50": "Median",
+          "p95": "95th percentile",
+          "samples": "Samples"
+        }
+      },
+      "projects": {
+        "title": "Storage by project",
+        "note": "The 20 projects with the most recorded artifact size right now, whatever the period. A file may already have been cleaned up while its record remains. Database space is not included.",
+        "empty": "No scan artifacts yet.",
+        "archived": "Archived",
+        "column": {
+          "project": "Project",
+          "size": "Artifact size",
+          "artifacts": "Artifacts",
+          "unsized": "Without a size",
+          "scans": "Scans"
+        }
+      }
     },
     "disk": {
       "title": "Disk",

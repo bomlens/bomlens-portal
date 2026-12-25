@@ -72,6 +72,7 @@ const sidebars: SidebarsConfig = {
         "admin-guide/hardening",
         "admin-guide/vulnerability-data",
         "admin-guide/disk-and-health",
+        "admin-guide/usage",
         "admin-guide/alerting",
         "admin-guide/scan-retention",
         "admin-guide/security-check-uploads",

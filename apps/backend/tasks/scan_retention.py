@@ -77,6 +77,7 @@ from models.scan import current_result_candidate
 from services.finding_priority_store import is_deadlock, request_recompute
 from services.gate_verdict_retention import lock_removable_scans, scan_pinned_by_verdict
 from services.priority_debt import inputs_changed, pairs_read_from
+from services.scan_deletion_record import DELETION_RECORD_COLUMNS, deletion_record
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_retention")
@@ -169,6 +170,7 @@ def _emit_reclaim_audit(
     team_id: uuid.UUID | None,
     reason: str,
     child_counts: dict[str, int],
+    record: dict[str, str | None],
 ) -> None:
     """Add a system-actor AuditLog row for one reclaimed scan (pre-commit)."""
     session.add(
@@ -183,6 +185,7 @@ def _emit_reclaim_audit(
                 "reason": reason,
                 "ref": ref,
                 "cascade_deleted": child_counts,
+                **record,
             },
         )
     )
@@ -428,18 +431,19 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
     # the DELETE (a verdict committed after the read above is seen there).
     locked_ids = lock_removable_scans(session, ids, now)
     read_from_them = pairs_read_from(session, locked_ids)
-    deleted_ids = (
+    records = (
         {
-            row[0]
+            row.id: deletion_record(row)
             for row in session.execute(
                 delete(Scan)
                 .where(Scan.id.in_(locked_ids), ~scan_pinned_by_verdict(now))
-                .returning(Scan.id)
+                .returning(Scan.id, *DELETION_RECORD_COLUMNS)
             )
         }
         if locked_ids
-        else set()
+        else {}
     )
+    deleted_ids = set(records)
     for sid, ref, pid in pre:
         if sid not in deleted_ids:
             continue
@@ -450,6 +454,7 @@ def _reclaim_superseded(session: Session, *, now: datetime, grace_days: int) -> 
             team_id=team_by_project.get(pid),
             reason="superseded",
             child_counts=counts.get(sid, {}),
+            record=records[sid],
         )
         log.info("scan_retention_reclaimed", scan_id=str(sid), reason="superseded")
     if deleted_ids:
@@ -551,9 +556,10 @@ def _reclaim_aged(
                 Scan.id.is_distinct_from(latest_sq),
                 ~scan_pinned_by_verdict(now),
             )
-            .returning(Scan.id, Scan.ref)
+            .returning(Scan.id, Scan.ref, *DELETION_RECORD_COLUMNS)
         ).all()
-        for sid, ref in deleted:
+        for row in deleted:
+            sid, ref = row.id, row.ref
             _emit_reclaim_audit(
                 session,
                 scan_id=sid,
@@ -561,6 +567,7 @@ def _reclaim_aged(
                 team_id=team_id,
                 reason="aged",
                 child_counts=counts.get(sid, {}),
+                record=deletion_record(row),
             )
             log.info(
                 "scan_retention_reclaimed",
