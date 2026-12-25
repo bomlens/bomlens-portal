@@ -71,10 +71,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   vulnerabilities; they were listed with none. Current results, uploads
   included, can gain findings at their next rematch. See
   [Upgrade](docs-site/docs/installation/upgrade.md#component-types-rematch).
+- SBOMs that name a distribution `almalinux`, `amzn`, `rhel`, `ol`, `mariner`
+  or `sles` (and a few like them) had no vulnerability for any OS package. The
+  names are now translated in the scanner's copy. Current results, uploads
+  included, gain findings at their next rematch, which can change the gate
+  result and send notifications.
 - Distribution packages the scanner does not match are now left out of its
   copy, counted by kind on the overview and in the scan log, and read by the
-  incomplete-scan gate: another distribution's purl namespace (`almalinux` and
-  `amzn` included), another kind, a release under a different nested operating
+  incomplete-scan gate: another distribution's purl namespace, another kind, a release under a different nested operating
   system, or a document whose operating system is missing or not supported by
   the scanner. Mixed documents no longer fail where the portal matches them.
   With `GATE_INCOMPLETE_SCAN_ENABLED=true` this can

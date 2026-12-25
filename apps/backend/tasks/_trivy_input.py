@@ -42,7 +42,13 @@ import structlog
 from core.db import sync_session_scope
 from integrations._line_streamer import LineCallback
 from models import Scan
-from services import os_context, scan_outcome, trivy_component_tree, trivy_component_types
+from services import (
+    os_context,
+    os_names,
+    scan_outcome,
+    trivy_component_tree,
+    trivy_component_types,
+)
 from services.os_context import OsContext
 from services.sbom_conformance import FORMAT_CYCLONEDX, detect_format
 
@@ -97,7 +103,7 @@ def prepare_trivy_sbom(
         if on_left_out is not None:
             on_left_out({})
         return sbom_path
-    document, context, retyped, moved, left_out = prepared
+    document, context, retyped, renamed_names, moved, left_out = prepared
 
     try:
         target_dir = workspace / _ENRICHED_DIRNAME
@@ -126,6 +132,17 @@ def prepare_trivy_sbom(
         _say(
             f"[trivy-input] renamed {retyped} component type(s) Trivy cannot "
             "read, in its copy only",
+            line_callback,
+        )
+    if renamed_names:
+        log.info(
+            "trivy_input_distro_names_replaced",
+            scan_id=str(scan_uuid) if scan_uuid else None,
+            count=renamed_names,
+        )
+        _say(
+            f"[trivy-input] renamed {renamed_names} distribution name(s) to the ones "
+            "Trivy knows, in its copy only",
             line_callback,
         )
     if moved:
@@ -159,7 +176,7 @@ def prepare_trivy_sbom(
 
 def _prepare(
     sbom_path: Path,
-) -> tuple[dict[str, Any], OsContext | None, int, int, Counter[str]] | None:
+) -> tuple[dict[str, Any], OsContext | None, int, int, int, Counter[str]] | None:
     """The changed document and what changed, or None to scan the original."""
     oversized = sbom_path.stat().st_size > _MAX_ENRICH_BYTES
     if oversized:
@@ -168,12 +185,14 @@ def _prepare(
     if document is None:
         return None
     cyclonedx = fmt == FORMAT_CYCLONEDX
-    retyped = moved = renamed = 0
+    retyped = moved = renamed = names = 0
     left_out: Counter[str] = Counter()
     if cyclonedx:
         # Types first: the engine's scan target is recognised by its position,
         # which flattening changes.
         retyped = trivy_component_types.replace_unreadable_types(document)
+        # Before anything compares distributions, so two names of one are one.
+        names = os_names.rename_distro_names(document)
         moved, left_out = trivy_component_tree.flatten_components(
             document, can_add_os=not oversized
         )
@@ -181,9 +200,9 @@ def _prepare(
     context = None if oversized else os_context.add_os_context(fmt, document)
     if cyclonedx:
         left_out += trivy_component_tree.drop_unmatchable_os_packages(document)
-    if context is None and not (retyped or moved or renamed or left_out):
+    if context is None and not (retyped or names or moved or renamed or left_out):
         return None
-    return document, context, retyped, moved, left_out
+    return document, context, retyped, names, moved, left_out
 
 
 def _announce(

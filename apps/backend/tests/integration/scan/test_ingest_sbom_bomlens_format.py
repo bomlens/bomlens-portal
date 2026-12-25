@@ -415,3 +415,72 @@ def test_an_upload_with_two_distributions_says_what_it_did_not_match(
     assert (exported.assemblies, exported.basis) == ("unknown", "ingested_document")
     gate = sbom_completeness.with_matching_gap(exported, scan.scan_metadata)
     assert (gate.assemblies, gate.basis) == ("incomplete", "stage_degraded:matching")
+
+
+@pytest.mark.parametrize(
+    ("system", "namespace", "family"),
+    [("almalinux", "almalinux", "alma"), ("amzn", "amzn", "amazon"), ("rhel", "redhat", "redhat")],
+)
+def test_a_finding_on_a_renamed_distribution_lands_on_the_uploaded_component(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    sync_session: Session,
+    system: str,
+    namespace: str,
+    family: str,
+) -> None:
+    """Trivy reports the PURL of the copy it read, not the stored one."""
+    name = f"openssl-{uuid.uuid4().hex[:8]}"
+    stored = f"pkg:rpm/{namespace}/{name}@3.0.7-1.el9"
+    upload = tmp_path / "upload.cdx.json"
+    upload.write_text(
+        json.dumps(
+            {
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.5",
+                "components": [
+                    {"type": "operating-system", "name": system, "version": "9"},
+                    {
+                        "type": "library",
+                        "name": name,
+                        "version": "3.0.7-1.el9",
+                        "purl": f"{stored}?arch=x86_64",
+                    },
+                ],
+            }
+        )
+    )
+    cve = f"CVE-2099-{uuid.uuid4().int % 10**7}"
+
+    def _report_on_what_was_read(sbom_path: Path, output_dir: Path, **_: object) -> TrivyResult:
+        read = json.loads(sbom_path.read_text())["components"]
+        assert read[0]["name"] == family
+        purl = read[1]["purl"]
+        assert purl.startswith(f"pkg:rpm/{family}/")
+        report = {
+            "Results": [
+                {
+                    "Class": "os-pkgs",
+                    "Type": family,
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": cve,
+                            "PkgName": name,
+                            "InstalledVersion": "3.0.7-1.el9",
+                            "Severity": "HIGH",
+                            "PkgIdentifier": {"PURL": purl},
+                        }
+                    ],
+                }
+            ]
+        }
+        output_dir.mkdir(parents=True, exist_ok=True)
+        report_path = output_dir / "trivy-sbom.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        return TrivyResult(report_path=report_path, report=report)
+
+    monkeypatch.setattr("tasks.ingest_sbom.run_trivy_sbom", _report_on_what_was_read)
+
+    scan_id, _ = _ingest(tmp_path, upload)
+
+    assert [purl for _, purl in _findings(sync_session, scan_id)] == [f"{stored}?arch=x86_64"]

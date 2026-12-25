@@ -87,6 +87,17 @@ _RPM_NAMESPACE_TO_OS: Final[dict[str, str]] = {
     "amazon": "amazon",
     "amzn": "amazon",
     "fedora": "fedora",
+    "oracle": "oracle",
+    "ol": "oracle",
+    "mariner": "cbl-mariner",
+    "cbl-mariner": "cbl-mariner",
+    "azurelinux": "azurelinux",
+    "suse": "sles",
+    "sles": "sles",
+    "opensuse": "opensuse-leap",
+    "opensuse-leap": "opensuse-leap",
+    "sle-micro": "slem",
+    "sl-micro": "slem",
 }
 
 #: apk / deb distro id (from the ``distro=<id>-<ver>`` qualifier, or failing
@@ -99,9 +110,13 @@ _DEB_TO_OS: Final[dict[str, str]] = {"debian": "debian", "ubuntu": "ubuntu"}
 #: Ubuntu (18.04) keep their full release id — that IS their key.
 _MAJOR_ONLY_DEB: Final[frozenset[str]] = frozenset({"debian"})
 
-#: ``distro=<name>-<major>`` on an rpm PURL. ``[0-9]+`` stops at the dot, which
-#: is the major reduction for the qualifier path.
-_RPM_DISTRO_QUALIFIER: Final = re.compile(r"[?&]distro=([a-z]+)-([0-9]+)")
+#: ``distro=<name>-<version>`` on an rpm PURL.
+_RPM_DISTRO_QUALIFIER: Final = re.compile(r"[?&]distro=([a-z]+(?:-[a-z]+)*)-([0-9]+(?:\.[0-9]+)*)")
+#: Trivy 0.72.0 keys these by the whole version ("2.0", "15.5") and finds
+#: nothing under the major alone. The others are keyed by major.
+_WHOLE_VERSION_RPM: Final = frozenset(
+    {"azurelinux", "cbl-mariner", "opensuse-leap", "slem", "sles"}
+)
 #: The ``.elN`` release suffix, the other place an rpm states its major.
 _EL_SUFFIX: Final = re.compile(r"\.el(\d+)")
 #: ``distro=<id>-<versionId>`` on an apk/deb PURL (alpine-3.17.10, debian-11,
@@ -178,11 +193,18 @@ def classify_purl(purl: str) -> tuple[str, str] | None:
         # rebuilt on RHEL and shipped under a vendor namespace states where its
         # advisories come from there.
         qualifier = _RPM_DISTRO_QUALIFIER.search(purl)
-        if qualifier:
+        # A hyphenated name that is not in the table says nothing: the release
+        # suffix still can.
+        if qualifier and (
+            "-" not in qualifier.group(1) or qualifier.group(1) in _RPM_NAMESPACE_TO_OS
+        ):
             named = _RPM_NAMESPACE_TO_OS.get(qualifier.group(1))
             if not named:
                 return None
-            return (named, qualifier.group(2))
+            version = qualifier.group(2)
+            if named not in _WHOLE_VERSION_RPM:
+                version = version.split(".", 1)[0]
+            return (named, version)
         suffix = _EL_SUFFIX.search(purl)
         if suffix:
             return (os_name, suffix.group(1))
