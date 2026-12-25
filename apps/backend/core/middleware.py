@@ -5,7 +5,7 @@ Request-scoped middlewares.
 
 RequestIDMiddleware:
 - Reads inbound `X-Request-ID` header (any client/proxy can supply one) or
-  generates a new UUIDv4 when absent.
+  generates a new UUIDv4 when absent or unusable (see `_usable_request_id`).
 - Binds the id into structlog contextvars so every log line emitted while
   handling the request carries it automatically.
 - Echoes the id back via `X-Request-ID` response header so log correlation
@@ -14,9 +14,10 @@ RequestIDMiddleware:
 AuditContextMiddleware:
 - Captures request_id, ip, and user_agent into the audit ContextVar so the
   SQLAlchemy `before_flush` listener (core.audit) can attach them to every
-  AuditLog row. The `user_id` slot is filled later by
-  `get_current_user`/`get_optional_current_user` once the bearer token is
-  resolved.
+  AuditLog row. These come from the client, so each is made to fit its column
+  here, once, rather than at every place that builds a row. The `user_id` slot
+  is filled later by `get_current_user`/`get_optional_current_user` once the
+  bearer token is resolved.
 
 SecurityHeadersMiddleware:
 - Attaches a baseline set of hardening headers (`X-Content-Type-Options`,
@@ -52,6 +53,11 @@ REQUEST_ID_HEADER_BYTES = REQUEST_ID_HEADER.encode("latin-1")
 USER_AGENT_HEADER_BYTES = b"user-agent"
 X_FORWARDED_FOR_HEADER_BYTES = b"x-forwarded-for"
 
+#: Column lengths of ``audit_logs.request_id`` (and ``task_runs.request_id``)
+#: and ``audit_logs.user_agent``.
+REQUEST_ID_MAX_LENGTH = 64
+USER_AGENT_MAX_LENGTH = 512
+
 # Loose ASGI shapes: keys are protocol-defined but values mix str/int/bytes/
 # lists. We rely on runtime checks rather than encoding the union here.
 Scope = MutableMapping[str, Any]
@@ -70,7 +76,9 @@ class RequestIDMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request_id = _extract_request_id(scope) or str(uuid.uuid4())
+        received = _extract_header(scope, REQUEST_ID_HEADER_BYTES)
+        usable = _usable_request_id(received)
+        request_id = usable or str(uuid.uuid4())
 
         # H-3: surface the resolved id (including a server-generated one) to the
         # inner middlewares by writing it back into scope["headers"].
@@ -92,6 +100,9 @@ class RequestIDMiddleware:
         )
 
         log = structlog.get_logger("http")
+        if received and not usable:
+            # The length only: the value is whatever the client chose to send.
+            log.warning("request_id_discarded", received_length=len(received))
         started = time.perf_counter()
         status_holder: dict[str, int] = {"status": 500}
 
@@ -116,15 +127,15 @@ class RequestIDMiddleware:
             clear_contextvars()
 
 
-def _extract_request_id(scope: Scope) -> str | None:
-    headers: list[tuple[bytes, bytes]] = scope.get("headers", []) or []
-    for key, value in headers:
-        if key.lower() == REQUEST_ID_HEADER_BYTES:
-            try:
-                return value.decode("latin-1")
-            except UnicodeDecodeError:
-                return None
-    return None
+def _usable_request_id(value: str | None) -> str | None:
+    """*value* if it is 1 to 64 printable ASCII characters, else None.
+
+    Not cut to length: a cut id no longer matches the sender's while looking as
+    if it does.
+    """
+    if not value or len(value) > REQUEST_ID_MAX_LENGTH:
+        return None
+    return value if value.isascii() and value.isprintable() else None
 
 
 def _extract_header(scope: Scope, target: bytes) -> str | None:
@@ -199,9 +210,13 @@ class AuditContextMiddleware:
             await self.app(scope, receive, send)
             return
 
-        request_id = _extract_request_id(scope)
+        # RequestIDMiddleware, outside this one, has already replaced an
+        # unusable id in the scope headers.
+        request_id = _extract_header(scope, REQUEST_ID_HEADER_BYTES)
         ip = _extract_client_ip(scope)
         user_agent = _extract_header(scope, USER_AGENT_HEADER_BYTES)
+        if user_agent is not None:
+            user_agent = user_agent[:USER_AGENT_MAX_LENGTH]
 
         token = audit_context.set(
             {

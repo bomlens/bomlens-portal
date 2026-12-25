@@ -33,7 +33,13 @@ from __future__ import annotations
 
 import re
 
-from core.audit import _NON_AUDITED_TABLES, _PII_COLUMNS, _SENSITIVE_COLUMNS, _URL_REDACT_COLUMNS
+from core.audit import (
+    _FREE_LINK_COLUMNS,
+    _NON_AUDITED_TABLES,
+    _PII_COLUMNS,
+    _SENSITIVE_COLUMNS,
+    _URL_REDACT_COLUMNS,
+)
 from models import Base
 
 # Word-boundary, case-insensitive. Deliberately narrow: bare "name" is
@@ -41,7 +47,13 @@ from models import Base
 # resource-name columns that are not personal data), and "full_name" /
 # "email" are already exact-matched into _PII_COLUMNS so this pattern does
 # not need to independently rediscover them.
-_PII_SHAPED_NAME = re.compile(r"(email|contact|phone|recipient|address)", re.IGNORECASE)
+# ``login`` / ``account`` / ``username`` catch the account name of an external
+# login, which is often an email address. ``_url`` catches links, which can
+# carry a credential before the host.
+_PII_SHAPED_NAME = re.compile(
+    r"(email|contact|phone|recipient|address|username|login|account|provider_user)|_url$",
+    re.IGNORECASE,
+)
 
 # Columns that match the pattern above but were checked by hand and judged
 # not to be personal data. Each entry needs the same kind of one-line reason
@@ -52,6 +64,21 @@ _REVIEWED_NOT_PII = {
     # not an address, so nothing to mask; matches the pattern on substring
     # alone.
     "email_enabled",
+    # A boolean marking a machine user, not an account name.
+    "is_service_account",
+    # Timestamps of the last sign-in.
+    "last_login_at",
+    # The organisation or user a GitHub App is installed on: a public GitHub
+    # account name, and what tells rows apart.
+    "account_login",
+    # Public links to a licence's text, from the catalog and package registries.
+    "reference_url",
+    # The pull request address the code host returned.
+    "pr_url",
+    # The code host's own address; saving one with userinfo is refused
+    # (``integrations.vcs.repo.normalize_base_url``).
+    "base_url",
+    "api_base_url",
 }
 
 
@@ -60,6 +87,7 @@ def _already_covered(name: str) -> bool:
         name in _SENSITIVE_COLUMNS
         or name in _PII_COLUMNS
         or name in _URL_REDACT_COLUMNS
+        or name in _FREE_LINK_COLUMNS
         or name in _REVIEWED_NOT_PII
     )
 
@@ -93,7 +121,28 @@ def test_the_pattern_actually_catches_something_when_nothing_is_reviewed() -> No
     view rather than the real frozensets."""
     hits = [
         name
-        for name in ("email", "owner_contact", "email_recipients", "id", "created_at")
+        for name in (
+            "email",
+            "owner_contact",
+            "email_recipients",
+            "username",
+            "token_username",
+            "account_login",
+            "evidence_url",
+            "provider_user_id",
+            "url_count",
+            "id",
+            "created_at",
+        )
         if _PII_SHAPED_NAME.search(name)
     ]
-    assert set(hits) == {"email", "owner_contact", "email_recipients"}
+    assert set(hits) == {
+        "email",
+        "owner_contact",
+        "email_recipients",
+        "username",
+        "token_username",
+        "account_login",
+        "evidence_url",
+        "provider_user_id",
+    }

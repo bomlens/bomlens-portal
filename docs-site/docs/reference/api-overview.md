@@ -485,7 +485,7 @@ Regular users do not cancel scans directly. Operators cancel via `POST /v1/admin
 
 ## Observability
 
-Set `X-Request-ID` on outbound calls; the portal echoes it in the response and logs it on every line for that request. Without the header, the portal generates a UUIDv7 and returns it.
+Set `X-Request-ID` on outbound calls; the portal echoes it in the response and logs it on every line for that request. Use 1 to 64 printable ASCII characters; any other value is replaced with a new one. Without the header, the portal generates a UUID and returns it.
 
 ## Versioning
 

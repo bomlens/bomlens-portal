@@ -955,6 +955,84 @@ async def test_recording_leaves_an_audit_row(client) -> None:
     assert rows[-1].actor_user_id == user.id
 
 
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        (
+            "https://planted-token@git.example.test/o/r/releases",
+            "https://***@git.example.test/o/r/releases",
+        ),
+        (
+            "http://bot:planted-token@tracker.example.test:8443/T-1",
+            "http://***@tracker.example.test:8443/T-1",
+        ),
+        # A port that is not a number: the write must still go through.
+        ("https://planted-token@git.example.test:abc/x", "https://***@git.example.test:abc/x"),
+        ("https://bot:planted-token#a@git.example.test/x", "https://***@git.example.test/x"),
+        ("planted-token@git.example.test/x", "***@git.example.test/x"),
+        ("ssh://bot:planted-token@git.example.test/x", "ssh://***@git.example.test/x"),
+        ("https://files.example.test/x?sig=planted-token", "https://files.example.test/x"),
+        # An "@" in the path is not a credential.
+        ("https://blog.example.test/@user/post", "https://blog.example.test/@user/post"),
+    ],
+    ids=[
+        "token",
+        "account-and-password",
+        "bad-port",
+        "hash-in-password",
+        "no-scheme",
+        "other-scheme",
+        "query-token",
+        "at-in-path",
+    ],
+)
+async def test_a_credential_in_an_evidence_link_is_not_audited(
+    client, sent: str, stored: str
+) -> None:
+    from sqlalchemy import select
+
+    from models import AuditLog
+
+    _org, team, user = await _seed_team_with_user(client)
+    project_id, scan_id, _name = await _seed_scanned_project(client, team_id=team.id)
+    _lic, ob_id = await _seed_obligation(client, scan_id=scan_id)
+
+    fulfilment = await _record(
+        client, user=user, project_id=project_id, obligation_id=ob_id, evidence_url=sent
+    )
+    await _record(
+        client,
+        user=user,
+        project_id=project_id,
+        obligation_id=ob_id,
+        evidence_url=sent + "?v=2",
+    )
+    removed = await client.delete(
+        f"/v1/projects/{project_id}/obligations/{ob_id}/fulfilment",
+        headers=_bearer_for(user),
+    )
+    assert removed.status_code == 204, removed.text
+    # The record itself keeps what was typed; only the audit copy is cleaned.
+    assert fulfilment["evidence_url"] == sent
+
+    factory = await _factory(client)
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(AuditLog)
+                .where(
+                    AuditLog.target_table == "obligation_fulfilments",
+                    AuditLog.target_id == str(fulfilment["id"]),
+                )
+                .order_by(AuditLog.created_at)
+            )
+        ).scalars().all()
+
+    assert [r.action for r in rows] == ["create", "update", "delete"]
+    assert "planted-token" not in str([r.diff for r in rows])
+    assert rows[0].diff["evidence_url"] == stored
+
+
 async def test_a_developer_elsewhere_is_still_a_viewer_here(client) -> None:
     """The grade that counts is the one held on this project's team.
 

@@ -59,6 +59,42 @@ sidebar_position: 4
 
 직접 시험해 보기 전에 알아 둘 것이 하나 있습니다. 트리거는 값이 실제로 바뀌었는지로 판정하므로, 이미 가진 값을 다시 쓰는 UPDATE는 아무것도 바꾸지 않아 통과합니다. `ip`가 이미 NULL인 행에 위조된 스크럽을 겨누면 `UPDATE 1`이 돌아오는데, 예외가 뚫린 것처럼 읽히지만 그렇지 않습니다.
 
+## `diff`에 남는 계정 이름과 주소 {#account-names}
+
+레지스트리, 티켓 시스템, 코드 호스트 연결의 계정 이름(`username`,
+`token_username`)은 `{"sha256": "…"}`으로 기록하므로, 두 행이 같은 값인지는
+비교할 수 있습니다. 소셜 로그인의 프로필 사진 주소(`avatar_url`)와 로그인 제공자의
+사용자 ID(`provider_user_id`)는 `***`로 기록합니다. 의무 이행 증빙
+주소에서는 호스트 앞에 적은 사용자 이름이나 토큰을 `***`로 기록하고, 첫 `?`나 `#`부터
+끝까지는 남기지 않습니다. 비밀번호에 인코딩하지 않은 `/`가 있으면 경로와 구분할 수 없어
+입력한 그대로 기록됩니다. 증빙 주소에는 자격 증명을 넣지 마세요. 의무사항 자체에는
+입력한 주소가 그대로 저장됩니다.
+
+이 마스킹이 적용되기 전에 기록된 행에는 위 값이 평문으로 남아 있을 수 있습니다.
+감사 행은 고칠 수 없으므로 로그를 보관하는 동안 계속 남고, CSV 내보내기와
+[상시 반출](#continuous-export)(이미 보낸 사본은 수집 시스템에 남습니다),
+데이터베이스 백업에도 포함됩니다. 아래 질의는 값을 출력하지 않고 건수만 셉니다
+(문제가 없는 `?`나 `#`이 있는 증빙 주소도 함께 세고, 비밀번호에 인코딩하지 않은
+`/`가 있는 주소는 세지 못합니다).
+행을 확인하려면 `count(*)`를 `id, target_table, created_at`으로 바꿉니다. 이렇게
+기록된 토큰은 폐기하는 것이 좋습니다.
+
+<!-- docs-uat: id=audit-plaintext-before-masking kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+```sql
+SELECT count(*)
+  FROM audit_logs
+ WHERE (target_table IN ('registry_credentials', 'ticket_credentials')
+        AND jsonb_typeof(diff -> 'username') = 'string')
+    OR (target_table = 'vcs_connections'
+        AND jsonb_typeof(diff -> 'token_username') = 'string')
+    OR (target_table = 'oauth_identities'
+        AND (diff ->> 'avatar_url' <> '***'
+             OR diff ->> 'provider_user_id' <> '***'))
+    OR (target_table = 'obligation_fulfilments'
+        AND (diff ->> 'evidence_url' ~ '[?#]'
+             OR diff ->> 'evidence_url' ~ '^([^/@]*:/+)?[^/@]*[^/@*][^/@]*@'));
+```
+
 ## 무엇이 기록되는가
 
 인증된 모든 `POST`, `PATCH`, `PUT`, `DELETE`가 정확히 하나의 항목을 생성합니다. 읽기 엔드포인트(`GET`)는 기록하지 않습니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
