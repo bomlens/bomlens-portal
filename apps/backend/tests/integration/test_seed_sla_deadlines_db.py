@@ -115,3 +115,71 @@ async def test_a_finding_that_already_has_a_state_keeps_it(
         kept = await session.get(SecurityFinding, row_id, populate_existing=True)
 
     assert kept is not None and kept.status == "analyzing"
+
+
+@pytest.mark.parametrize("history_on", [True, False])
+async def test_the_state_it_writes_is_recorded_once(
+    db_factory: async_sessionmaker[Any], monkeypatch: pytest.MonkeyPatch, history_on: bool
+) -> None:
+    from models import Scan, SecurityFinding
+    from models.security_finding_episode import SecurityFindingEpisode
+    from scripts import seed_e2e_user
+    from services.sca_verdict_seed import seed_sla_deadlines
+    from services.security_finding_sla import is_open
+
+    monkeypatch.setenv("FINDING_HISTORY_ENABLED", "true" if history_on else "false")
+    tag = uuid.uuid4().hex[:8]
+    seed: dict[str, Any] = {
+        "project_names": [f"sla-history-{tag}"],
+        "email": None,
+        "password": None,
+        "with_scan": True,
+        "component_count": 10,
+        "component_prefix": f"sla-history-{tag}",
+        "vulnerability_count": 20,
+        "with_sla_deadlines": True,
+    }
+    summary = await seed_e2e_user._seed(**seed)
+    project_id = uuid.UUID(summary["project_ids"][0])  # type: ignore[index]
+
+    async def state() -> tuple[set[tuple[Any, ...]], set[tuple[Any, ...]]]:
+        async with db_factory() as session:
+            findings = (
+                await session.execute(
+                    select(SecurityFinding).where(SecurityFinding.project_id == project_id)
+                )
+            ).scalars()
+            episodes = (
+                await session.execute(
+                    select(SecurityFindingEpisode).where(
+                        SecurityFindingEpisode.project_id == project_id
+                    )
+                )
+            ).scalars()
+            return (
+                {
+                    (f.id, f.check_type, f.status, f.sla_started_at, f.due_on, f.resolved_at)
+                    for f in findings
+                },
+                {(e.finding_id, e.episode_no, e.opened_at, e.resolved_at) for e in episodes},
+            )
+
+    findings, episodes = await state()
+    opened = {
+        (finding_id, 1, started, None)
+        for finding_id, check_type, status, started, _, resolved in findings
+        if is_open(check_type, status, resolved)
+    }
+    assert opened
+    assert episodes == (opened if history_on else set())
+
+    async with db_factory() as session:
+        scan_ids = list(
+            (
+                await session.execute(select(Scan.id).where(Scan.project_id == project_id))
+            ).scalars()
+        )
+        again = await session.run_sync(lambda sync: seed_sla_deadlines(sync, scan_ids))
+        await session.commit()
+    assert again == 0
+    assert await state() == (findings, episodes)

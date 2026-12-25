@@ -27,7 +27,8 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session
 
 from models import SecurityFinding, VulnerabilityFinding
-from models.security_finding_vocab import INITIAL_STATUS
+from models.security_finding_vocab import EPISODE_FIRST_DETECTED, INITIAL_STATUS
+from services.finding_episodes import SOURCE_SCAN, EpisodeEvent, record_episodes
 from services.sca_identity_link import acquire_pair_lock, link_scan_findings
 from services.sca_verdict import FINDING_COLUMN_OF, MOVED_SNAPSHOT_COLUMNS, verdict_token_bump
 from services.sca_verdict_new_pair import start_finalized
@@ -80,13 +81,14 @@ def seed_sla_deadlines(session: Session, scan_ids: Sequence[uuid.UUID]) -> int:
     state calculation; without this the SLA cell of a seeded finding is empty.
 
     The state is the row's verdict, so what the screens show as its status does
-    not change. Call after the seeded verdicts; the rows must be linked. The
-    caller commits.
+    not change. A state written here goes into the finding episode record like
+    any other (nothing while ``FINDING_HISTORY_ENABLED`` is off). Call after the
+    seeded verdicts; the rows must be linked. The caller commits.
     """
     linked = select(VulnerabilityFinding.security_finding_id).where(
         VulnerabilityFinding.scan_id.in_(list(scan_ids))
     )
-    pairs = session.execute(
+    written = session.execute(
         update(SecurityFinding)
         .where(SecurityFinding.id.in_(linked), SecurityFinding.status.is_(None))
         .values(
@@ -98,12 +100,32 @@ def seed_sla_deadlines(session: Session, scan_ids: Sequence[uuid.UUID]) -> int:
                 SecurityFinding.first_detected_at, SecurityFinding.first_seen_at
             ),
         )
-        .returning(SecurityFinding.project_id, SecurityFinding.check_type)
+        .returning(
+            SecurityFinding.id,
+            SecurityFinding.project_id,
+            SecurityFinding.check_type,
+            SecurityFinding.sla_started_at,
+        )
         .execution_options(synchronize_session=False)
     ).all()
+    record_episodes(
+        session,
+        [
+            EpisodeEvent(
+                finding_id=row.id,
+                # A row without a state was not open.
+                was_open=False,
+                source=SOURCE_SCAN,
+                at=row.sla_started_at,
+                cause=EPISODE_FIRST_DETECTED,
+            )
+            for row in written
+        ],
+    )
     today = datetime.now(tz=UTC).date()
     changed = 0
-    for project_id, check_type in sorted({(row[0], row[1]) for row in pairs}, key=str):
+    pairs = {(row.project_id, row.check_type) for row in written}
+    for project_id, check_type in sorted(pairs, key=str):
         changed += len(refresh_pair(session, project_id, check_type, today=today))
     return changed
 
