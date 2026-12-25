@@ -242,6 +242,21 @@ async def test_a_judgment_in_progress_answers_busy_and_holds_no_project_lock(
     assert (await _restore(client, scene)).status_code == 200
 
 
+async def test_two_restores_at_once_restore_once(client: AsyncClient) -> None:
+    scene = await _seed(client)
+    async with _factory(client)() as holder:
+        await holder.execute(
+            sa.select(Project.id).where(Project.id == scene.project_id).with_for_update()
+        )
+        both = [asyncio.create_task(_restore(client, scene)) for _ in range(2)]
+        await asyncio.sleep(0.7)
+        assert not any(task.done() for task in both)
+        await holder.rollback()
+        answers = await asyncio.gather(*both)
+    assert [a.status_code for a in answers] == [200, 200]
+    assert (await _audit_actions(client, scene)).count("unarchive") == 1
+
+
 async def test_a_group_delete_in_progress_wins_over_the_restore(client: AsyncClient) -> None:
     """The delete found no active project and removes the archived ones."""
     scene = await _seed(client)

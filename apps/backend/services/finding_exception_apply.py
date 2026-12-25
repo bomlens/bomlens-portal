@@ -205,8 +205,8 @@ def recompute_pair(
     finding is recorded again when its source becomes the baseline.
 
     An archived project's findings record none either, as they take no other
-    change (2a-09): a recomputation clears them, and the next change of an
-    exception or upload after the project is restored records them again.
+    change (2a-09): a recomputation clears them, and restoring the project
+    records them again.
     """
     found = (
         []
