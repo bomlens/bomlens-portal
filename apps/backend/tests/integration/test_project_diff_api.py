@@ -448,6 +448,41 @@ async def test_diff_version_bump_is_changed_not_added_or_removed(client) -> None
     assert changed["purl"] == f"pkg:npm/lodash-{suffix}"
 
 
+async def test_diff_keeps_every_version_of_a_package(client) -> None:
+    team, user = await _seed_team_with_user(client)
+    project_id = await _seed_empty_project(client, team_id=team.id)
+
+    suffix = unique_suffix()
+    factory = await _factory(client)
+    async with factory() as session:
+        base_dt = datetime(2026, 5, 20, tzinfo=UTC)
+        base_scan = await _make_empty_scan(session, project_id=project_id, created_at=base_dt)
+        target_scan = await _make_empty_scan(
+            session, project_id=project_id, created_at=base_dt + timedelta(days=1)
+        )
+        lib = await _get_or_make_component(
+            session, purl=f"pkg:npm/lib-{suffix}", name=f"lib-{suffix}"
+        )
+        kept = await _get_or_make_cv(session, component=lib, version="0.50.0")
+        extra = await _get_or_make_cv(session, component=lib, version="0.45.0")
+        await _attach_component(session, scan=base_scan, cv=kept)
+        await _attach_component(session, scan=target_scan, cv=extra)
+        await _attach_component(session, scan=target_scan, cv=kept)
+        base_id, target_id = base_scan.id, target_scan.id
+
+    response = await client.get(
+        f"/v1/projects/{project_id}/diff",
+        headers=_bearer_for(user),
+        params={"base": str(base_id), "target": str(target_id)},
+    )
+    assert response.status_code == 200, response.text
+    components = response.json()["components"]
+
+    assert [c["version"] for c in components["added"]] == ["0.45.0"]
+    assert components["removed"] == []
+    assert components["changed"] == []
+
+
 # ---------------------------------------------------------------------------
 # base == target — all empty, summaries equal
 # ---------------------------------------------------------------------------

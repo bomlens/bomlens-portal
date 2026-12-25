@@ -24,12 +24,11 @@ What is computed (and why it can't drift from the rest of the app)
   diff summary is byte-for-byte the same numbers the Releases row shows.
 
 * **components** — identity is the ``component`` *package* (``components.id`` /
-  purl-without-version), NOT the versioned ``component_version``. For each
-  package: in target-not-base → added; base-not-target → removed; in both with a
-  different ``component_version`` → changed (base_version → target_version). One
-  query loads ``(component_id, name, namespace, version, purl_with_version)`` per
-  side; the set algebra runs in Python over the two small maps (component counts
-  are tens–hundreds, not N rows).
+  purl-without-version). A scan can carry several versions of one package, so
+  each side is a SET of versions per package. Versions on both sides are left
+  out; if exactly one version remains on each side the package is *changed*
+  (base_version → target_version), otherwise the remaining versions are listed
+  as *added* and *removed*. The set algebra runs in Python.
 
 * **vulnerabilities** — keyed by ``(vulnerability_id, component_version_id)``
   over the OPEN finding set: a finding whose status is ``not_affected`` /
@@ -171,15 +170,12 @@ async def _components_by_package(
     session: AsyncSession,
     *,
     scan_id: uuid.UUID,
-) -> dict[uuid.UUID, _ComponentRow]:
-    """``{component_id: _ComponentRow}`` for one scan.
+) -> dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]]:
+    """``{component_id: {component_version_id: _ComponentRow}}`` for one scan.
 
-    Identity is the ``component`` package (``components.id``), so the map keys on
-    the PACKAGE not the version — that is what lets "same package, different
-    version" register as *changed* rather than added+removed. We assume one
-    component_version per package per scan (the scan emits one version of each
-    package); if a scan ever carried two versions of the same package the last
-    row wins, which is acceptable for the diff's package-level view.
+    The outer key is the PACKAGE, which lets a version bump register as
+    *changed*. The inner map keeps every version the scan carries, so the
+    result does not depend on the order the database returns rows in.
 
     One indexed query (``scan_components`` PK / ``ix`` cover the join). Reuses the
     same scan_components → component_version → component join the components-list
@@ -204,9 +200,9 @@ async def _components_by_package(
         .where(ScanComponent.scan_id == scan_id)
     )
     result = await session.execute(stmt)
-    rows: dict[uuid.UUID, _ComponentRow] = {}
+    rows: dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]] = {}
     for r in result.all():
-        rows[r.component_id] = _ComponentRow(
+        rows.setdefault(r.component_id, {})[r.cv_id] = _ComponentRow(
             component_id=r.component_id,
             name=r.name,
             namespace=r.namespace,
@@ -219,36 +215,33 @@ async def _components_by_package(
 
 
 def _diff_components(
-    base: dict[uuid.UUID, _ComponentRow],
-    target: dict[uuid.UUID, _ComponentRow],
+    base: dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]],
+    target: dict[uuid.UUID, dict[uuid.UUID, _ComponentRow]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], bool]:
     """Return ``(added, removed, changed, truncated)`` for the package sets.
 
-    added = package in target not in base; removed = package in base not in
-    target; changed = same package present in BOTH at a different
-    ``component_version`` (compared by cv id, falling back to the version string).
+    Per package, the versions present on both sides are unchanged. If exactly
+    one version is left on each side the package is *changed*; otherwise what is
+    left in target is *added* and what is left in base is *removed*.
     Deterministic order (by name then purl) so the response is stable across runs.
     """
-    base_ids = set(base.keys())
-    target_ids = set(target.keys())
+    added_rows: list[_ComponentRow] = []
+    removed_rows: list[_ComponentRow] = []
+    changed_rows: list[tuple[_ComponentRow, _ComponentRow]] = []
+    for component_id in base.keys() | target.keys():
+        before = base.get(component_id, {})
+        after = target.get(component_id, {})
+        gone = [before[cv_id] for cv_id in before.keys() - after.keys()]
+        new = [after[cv_id] for cv_id in after.keys() - before.keys()]
+        if len(gone) == 1 and len(new) == 1:
+            changed_rows.append((gone[0], new[0]))
+        else:
+            added_rows.extend(new)
+            removed_rows.extend(gone)
 
-    added_rows = sorted(
-        (target[cid] for cid in target_ids - base_ids),
-        key=lambda r: (r.name, r.purl_with_version),
-    )
-    removed_rows = sorted(
-        (base[cid] for cid in base_ids - target_ids),
-        key=lambda r: (r.name, r.purl_with_version),
-    )
-    changed_rows = sorted(
-        (
-            (base[cid], target[cid])
-            for cid in base_ids & target_ids
-            if base[cid].cv_id != target[cid].cv_id
-            or base[cid].version != target[cid].version
-        ),
-        key=lambda pair: (pair[0].name, pair[0].purl_no_version),
-    )
+    added_rows.sort(key=lambda r: (r.name, r.purl_with_version))
+    removed_rows.sort(key=lambda r: (r.name, r.purl_with_version))
+    changed_rows.sort(key=lambda pair: (pair[0].name, pair[0].purl_no_version))
 
     truncated = (
         len(added_rows) > _MAX_LIST
