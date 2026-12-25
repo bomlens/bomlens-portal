@@ -395,7 +395,7 @@ sudo systemctl enable --now trustedoss-backup.timer
 :::info 먼저 확인할 로그
 - `docker-compose logs --tail=500 beat | grep daily-auto-backup` — beat 스케줄러가 예정대로 태스크를 발사했는가?
 - `docker-compose logs --tail=2000 worker-security-check | grep "backup\."`: 태스크 결과(completed / failed / pruned / restored).
-- `GET /v1/admin/backup` API: 가장 최근 시도 + 상태.
+- `GET /v1/admin/backup` API: 디스크에 있는 백업(최신순)과 각각의 `complete` 여부. `pg_dump`에서 실패한 실행은 여기에 남지 않습니다.
 :::
 
 ### `pg_dump`가 권한 거부 오류

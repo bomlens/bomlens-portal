@@ -108,14 +108,15 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. If METRICS_ENABLED, no output here is what fired the alert:
-#    a task with no successful run in the last day has no sample.
+#    a task with no successful run in the last day has no sample. Add -H "Authorization: Bearer $METRICS_TOKEN"
+#    if a token is set; without it curl prints a 404 error instead.
 curl -fsS "https://<your-host>/metrics" \
   | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat schedule heartbeat
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. Worker logs for backup task runs
-docker-compose logs --tail=2000 worker-security-check | grep 'admin\.backup\.' | tail -20
-# 3. Most recent backup row + status
+docker-compose logs --tail=2000 worker-security-check | grep 'backup\.' | tail -20
+# 3. Backups on disk, newest first, and whether each is complete
 curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. Disk free on the backup volume (BACKUPS_ROOT is mounted at

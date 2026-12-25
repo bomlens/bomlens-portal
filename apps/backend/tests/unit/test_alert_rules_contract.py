@@ -79,14 +79,15 @@ def test_every_outcome_the_rules_and_runbooks_match_on_exists() -> None:
         assert named and named <= _OUTCOMES, runbook
 
 
-def test_the_backup_rule_fires_when_there_is_no_successful_run() -> None:
+def test_the_backup_rule_looks_for_a_missing_success_not_a_zero() -> None:
     # Outcomes come from a GROUP BY: a pair with no runs has no sample, so a
-    # comparison with 0 is never true. Only absent() sees "no successes".
+    # comparison with 0 is never true (test_task_run_metrics.py holds that).
+    # The look-back keeps one missed scrape from restarting `for: 3d`.
     rule = next(r for r in _rules() if r["alert"] == "TrustedOSSAutoBackupNotSucceeding")
 
     assert re.fullmatch(
         r'absent\(bomlens_portal_task_runs_24h\{task="trustedoss\.backup\.run", '
-        r'outcome="succeeded"\}\)\s+and on\(\) bomlens_portal_build_info',
+        r'outcome="succeeded"\}\)\s+and on\(\) last_over_time\(bomlens_portal_build_info\[1h\]\)',
         rule["expr"].strip(),
     )
 

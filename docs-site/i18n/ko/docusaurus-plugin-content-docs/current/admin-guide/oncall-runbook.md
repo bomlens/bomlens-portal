@@ -102,14 +102,15 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
-#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다.
+#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. 토큰을 설정했다면
+#    -H "Authorization: Bearer $METRICS_TOKEN"을 붙입니다. 빠뜨리면 curl이 404 오류를 냅니다.
 curl -fsS "https://<your-host>/metrics" \
   | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat 스케줄 하트비트
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. 워커 로그에서 백업 태스크 실행
-docker-compose logs --tail=2000 worker-security-check | grep 'admin\.backup\.' | tail -20
-# 3. 가장 최근 백업 행 + 상태
+docker-compose logs --tail=2000 worker-security-check | grep 'backup\.' | tail -20
+# 3. 디스크에 있는 백업(최신순)과 각각의 완료 여부
 curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. 백업 볼륨의 디스크 여유 공간(BACKUPS_ROOT는 백엔드 컨테이너에서

@@ -77,14 +77,20 @@ groups:
         # A task and outcome pair with no runs in the window has no sample at
         # all, so "no successful backup" is an absent series, never a 0. The
         # second half keeps this rule quiet while nothing is scraped, which
-        # TrustedOSSMetricsAbsent reports. A manual backup also counts.
+        # TrustedOSSMetricsAbsent reports. It looks back an hour because a
+        # single missed scrape (a restart, an upgrade) would otherwise start
+        # the 3 days over. A manual backup also counts.
+        #
+        # absent() looks at every scraped portal at once. If one Prometheus
+        # scrapes several installations, copy this rule per installation and
+        # add its `job` label to both selectors.
         #
         # `for: 3d` IS the "3 days" in the runbook's Scenario 2 title: the
         # expression asks about the trailing 24h window, and the rule fires
         # once that has held continuously for 3 days.
         expr: >-
           absent(bomlens_portal_task_runs_24h{task="trustedoss.backup.run", outcome="succeeded"})
-          and on() bomlens_portal_build_info
+          and on() last_over_time(bomlens_portal_build_info[1h])
         for: 3d
         labels:
           severity: critical

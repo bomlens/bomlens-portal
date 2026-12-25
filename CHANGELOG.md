@@ -57,6 +57,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The example Prometheus rule `TrustedOSSAutoBackupNotSucceeding` could never
+  fire: it matched an outcome that is not published. Copy
+  `bomlens-portal-alerts.rules.yml` again if you use it.
 - SBOMs whose subject is typed `firmware` or `device` (or another type the
   vulnerability scanner does not read) no longer fail the scan, and components
   of those types are now matched. Only the scanner's copy is changed. An
