@@ -57,6 +57,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- SBOMs whose subject is typed `firmware` or `device` (or another type the
+  vulnerability scanner does not read) no longer fail the scan, and components
+  of those types are now matched. Only the scanner's copy is changed. The next
+  rematch may add findings to earlier scans.
+- An upload over the component limit says so instead of calling the SBOM
+  invalid. The `422` body carries `sbom_component_limit`.
 - A re-run that fails before its vulnerability stage no longer leaves its
   earlier findings counted in the open-findings metric, or in the package
   details of a finding row. A VEX import now resolves its scan with the latest

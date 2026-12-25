@@ -234,7 +234,7 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _cdx_enrich(doc: dict[str, Any]) -> EnrichResult | None:
+def _cdx_add(doc: dict[str, Any]) -> OsContext | None:
     """CycloneDX: append an ``operating-system`` component if one is missing."""
     components = doc.get("components")
     if not isinstance(components, list):
@@ -258,7 +258,7 @@ def _cdx_enrich(doc: dict[str, Any]) -> EnrichResult | None:
             "bom-ref": _SYNTHETIC_CDX_REF,
         }
     )
-    return EnrichResult(document=_dump(doc), synthesized=context)
+    return context
 
 
 def _spdx_purls(package: dict[str, Any]) -> list[str]:
@@ -275,7 +275,7 @@ def _spdx_purls(package: dict[str, Any]) -> list[str]:
     return out
 
 
-def _spdx_enrich(doc: dict[str, Any]) -> EnrichResult | None:
+def _spdx_add(doc: dict[str, Any]) -> OsContext | None:
     """SPDX JSON: append an operating-system package if one is missing."""
     packages = doc.get("packages")
     if not isinstance(packages, list):
@@ -303,7 +303,20 @@ def _spdx_enrich(doc: dict[str, Any]) -> EnrichResult | None:
             "primaryPackagePurpose": _SPDX_OS_PURPOSE,
         }
     )
-    return EnrichResult(document=_dump(doc), synthesized=context)
+    return context
+
+
+def add_os_context(fmt: str, doc: dict[str, Any]) -> OsContext | None:
+    """Add the missing OS component to an already parsed document, in place.
+
+    For a caller that has more than this to change and must not parse or
+    serialise twice (``tasks/_trivy_input.py``).
+    """
+    if fmt == FORMAT_CYCLONEDX:
+        return _cdx_add(doc)
+    if fmt == FORMAT_SPDX_JSON:
+        return _spdx_add(doc)
+    return None
 
 
 def _dump(doc: dict[str, Any]) -> bytes:
@@ -333,11 +346,10 @@ def enrich_sbom_bytes(raw: bytes) -> EnrichResult | None:
         fmt, doc = detect_format(raw)
         if doc is None:
             return None
-        if fmt == FORMAT_CYCLONEDX:
-            return _cdx_enrich(doc)
-        if fmt == FORMAT_SPDX_JSON:
-            return _spdx_enrich(doc)
-        return None
+        context = add_os_context(fmt, doc)
+        if context is None:
+            return None
+        return EnrichResult(document=_dump(doc), synthesized=context)
     except Exception:  # pragma: no cover — defensive, see docstring
         log.warning("os_context_enrich_failed", exc_info=True)
         return None

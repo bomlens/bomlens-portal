@@ -248,6 +248,12 @@ Three things bound this:
 
 SPDX uploads work the same way, with one exception: Tag-Value documents are not rewritten, so an OS-less Tag-Value upload keeps the gap. Use SPDX-JSON or CycloneDX if your producer omits the operating system.
 
+## Firmware and device SBOMs {#component-types}
+
+CycloneDX lets a component be typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`. The vulnerability scanner does not read these types: on the SBOM's subject (`metadata.component`) they fail the scan, and on an entry in `components` they leave that entry out of the matching. BomLens Portal scans a copy that types the subject as `application` and such entries as `library`, and writes one line in the scan log saying how many it renamed. As with the operating-system component above, your upload is not modified.
+
+Components nested inside another component's `components` array are listed in the inventory but are not matched against vulnerabilities. List them at the top level if they need matching.
+
 ## Limits
 
 | Limit | Default | Environment variable | Exceeded |
@@ -291,7 +297,7 @@ BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the 
 
 ### `422 Unprocessable Entity`
 
-The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason.
+The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason. When the document is over the component limit, the body also carries `sbom_component_limit`, the limit as a number.
 
 ### `429 Too Many Requests`
 

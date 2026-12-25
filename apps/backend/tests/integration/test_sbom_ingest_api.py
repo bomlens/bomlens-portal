@@ -597,6 +597,7 @@ async def test_ingest_invalid_document_returns_422(
     assert resp.headers["content-type"].startswith(PROBLEM_JSON)
     body = resp.json()
     assert body["status"] == 422
+    assert "sbom_component_limit" not in body
     assert body["type"].endswith("sbom-ingest-invalid")
 
 
@@ -616,7 +617,10 @@ async def test_ingest_too_many_components_returns_422(client, monkeypatch) -> No
         files=_sbom_part(payload, name="bom.json"),
     )
     assert resp.status_code == 422, resp.text
-    assert resp.json()["type"].endswith("sbom-ingest-invalid")
+    body = resp.json()
+    assert body["type"].endswith("sbom-ingest-invalid")
+    # What the upload dialog keys on to say "too many" rather than "invalid".
+    assert body["sbom_component_limit"] == 2
 
 
 # ---------------------------------------------------------------------------

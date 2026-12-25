@@ -248,6 +248,12 @@ BomLens 1.15.13부터는 스캔한 이미지·바이너리·펌웨어를 별도 
 
 SPDX 업로드도 같은 방식으로 동작하며, 한 가지만 다릅니다. Tag-Value 문서는 다시 쓰지 않으므로 운영체제가 빠진 Tag-Value 업로드는 그 상태로 남습니다. 생성 도구가 운영체제를 적지 않는다면 SPDX-JSON이나 CycloneDX를 쓰세요.
 
+## 펌웨어와 장치 SBOM {#component-types}
+
+CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset`을 쓸 수 있습니다. 취약점 스캐너는 이 타입들을 읽지 못합니다. SBOM의 대상(`metadata.component`)에 쓰면 스캔이 실패하고, `components` 항목에 쓰면 그 항목이 대조에서 빠집니다. BomLens Portal은 대상의 타입을 `application`으로, 해당 항목의 타입을 `library`로 바꾼 사본을 스캔하고, 몇 개를 바꿨는지 스캔 로그에 한 줄 남깁니다. 위의 운영체제 컴포넌트와 마찬가지로 업로드한 문서는 고치지 않습니다.
+
+다른 컴포넌트의 `components` 배열 안에 중첩된 컴포넌트는 목록에는 표시되지만 취약점 대조는 하지 않습니다. 대조가 필요하면 최상위에 나열하세요.
+
 ## 제한
 
 | 제한 | 기본값 | 환경 변수 | 초과 시 |
@@ -291,7 +297,7 @@ BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다.
 
 ### `422 Unprocessable Entity`
 
-업로드가 처리할 수 있는 CycloneDX 또는 SPDX SBOM이 아닙니다. CycloneDX는 `bomFormat`이 `CycloneDX`이고 `specVersion`이 `1.2`에서 `1.7` 사이인지, SPDX는 `spdxVersion`(JSON)이나 `SPDXVersion:` 줄(Tag-Value)을 갖는지 확인하세요. 컴포넌트·패키지 개수는 `SBOM_INGEST_MAX_COMPONENTS` 이내여야 하고, 문서가 지나치게 깊게 중첩되면 안 됩니다. `detail` 필드가 구체적 사유를 알려 줍니다.
+업로드가 처리할 수 있는 CycloneDX 또는 SPDX SBOM이 아닙니다. CycloneDX는 `bomFormat`이 `CycloneDX`이고 `specVersion`이 `1.2`에서 `1.7` 사이인지, SPDX는 `spdxVersion`(JSON)이나 `SPDXVersion:` 줄(Tag-Value)을 갖는지 확인하세요. 컴포넌트·패키지 개수는 `SBOM_INGEST_MAX_COMPONENTS` 이내여야 하고, 문서가 지나치게 깊게 중첩되면 안 됩니다. `detail` 필드가 구체적 사유를 알려 줍니다. 컴포넌트 개수가 제한을 넘은 경우에는 응답 본문에 그 제한값이 `sbom_component_limit`으로 함께 담깁니다.
 
 ### `429 Too Many Requests`
 
