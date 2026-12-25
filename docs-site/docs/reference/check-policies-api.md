@@ -326,7 +326,9 @@ loosening change.
 Moving a group or deleting one is not held for approval. The audit row of a
 move or a delete records how many live projects would be gated more weakly
 (`policy_loosened_project_count`) and their ids (`policy_loosened_project_ids`,
-at most 100). Super admins can see the same numbers before acting:
+at most 100). Only the build gate policy and the per-gate check policies are
+compared: a license policy that changes with the move is not counted. Super admins
+can see the same numbers before acting:
 
 ```
 GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}

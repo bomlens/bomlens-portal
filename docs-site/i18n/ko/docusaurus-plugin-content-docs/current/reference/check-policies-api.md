@@ -292,7 +292,8 @@ API 키를 읽기 전용으로 좁히거나 폐기하는 것은 어느 모드에
 
 그룹 이동과 삭제는 승인을 기다리지 않습니다. 이동이나 삭제의 감사 기록에는 게이트가
 약해지는 활성 프로젝트 수(`policy_loosened_project_count`)와 ID(`policy_loosened_project_ids`,
-최대 100개)가 남습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
+최대 100개)가 남습니다. 빌드 게이트 정책과 검사별 정책만 비교하며, 이동으로 달라지는
+라이선스 정책은 세지 않습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
 
 ```
 GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}

@@ -484,7 +484,10 @@ async def test_a_gate_policy_write_that_changes_nothing_leaves_the_revision(
     would refuse the approvals waiting on it, stays."""
     x = await seed_writes_world(client, mode=mode)
     admin, group = x.w.child_admin, x.w.child
-    values = {"epss_threshold": 0.5, "approval_required_statuses": ["not_affected"]}
+    values: dict[str, Any] = {
+        "epss_threshold": 0.5,
+        "approval_required_statuses": ["not_affected"],
+    }
     start = await org_revision(client, x)
     first = await gate_put(client, admin, group, name="n", **values)
     assert first.status_code == 200, first.text
@@ -499,12 +502,24 @@ async def test_a_gate_policy_write_that_changes_nothing_leaves_the_revision(
 
     # Each part that does change moves it, the name included: an approved
     # request writes the name it was made with.
-    changes: list[dict[str, Any]] = [{"name": "m"}, {"epss_threshold": 0.4}]
+    changes: list[dict[str, Any]] = [
+        {"name": "m"},
+        {"epss_threshold": 0.4},
+        {"reachable_critical_only": False},
+        {"malicious_blocks": True},
+    ]
     if mode == "off":
-        changes.append({"approval_required_statuses": None})
+        changes += [
+            {"reachable_critical_only": True},
+            {"malicious_blocks": False},
+            {"approval_required_statuses": None},
+        ]
     body: dict[str, Any] = {"name": "n", **values}
     for count, change in enumerate(changes, start=2):
         body.update(change)
+        assert (await gate_put(client, admin, group, **body)).status_code == 200
+        assert await org_revision(client, x) == start + count, change
+        # The same body again changes nothing.
         assert (await gate_put(client, admin, group, **body)).status_code == 200
         assert await org_revision(client, x) == start + count, change
 

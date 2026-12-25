@@ -51,7 +51,7 @@ name: Upgrade UAT (previous release to HEAD)
 #      API key made before the upgrade.
 #      These shapes exist in 0.30.x, so the previous release is seeded
 #      directly, not an intermediate revision: no 0.31.0 image exists yet.
-#  10c. who approves a loosening (migration 0143,
+#  10c. who approves a loosening (migration 0144,
 #      scripts/ci/policy-approval-smoke.sh). Seeded before step 3 with a second
 #      organization; after step 6, the organizations from before the upgrade
 #      keep their value (off, or the value stored on the previous release) and

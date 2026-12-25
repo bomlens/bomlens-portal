@@ -6,7 +6,7 @@ What this pins, with no test code setting the mode or either switch:
 
 * every path that makes an organization leaves it at ``loosening_only``: the
   installer's bootstrap, a sign-up, and SQL that names no value;
-* migration 0143 changes the default and no row;
+* migration 0144 changes the default and no row;
 * one administrator: a loosening waits, the requester cannot approve it, and a
   second super admin made with the documented command can;
 * a personal organization: its only member asks and a super admin decides;
@@ -108,12 +108,12 @@ async def test_sql_that_names_no_value_gets_the_default(client: AsyncClient) -> 
         await assert_default_mode(session, org_id)
 
 
-def test_migration_0143_changes_the_default_no_row_and_the_bootstrap_uses_it() -> None:
+def test_migration_0144_changes_the_default_no_row_and_the_bootstrap_uses_it() -> None:
     from core.config import database_url_sync
 
     url = make_url(database_url_sync())
     admin = sa.create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
-    name = f"bp_mig0143_{uuid.uuid4().hex[:10]}"
+    name = f"bp_mig0144_{uuid.uuid4().hex[:10]}"
     with admin.connect() as conn:
         conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
     target = url.set(database=name)
@@ -143,7 +143,7 @@ def test_migration_0143_changes_the_default_no_row_and_the_bootstrap_uses_it() -
     )
     engine = sa.create_engine(target)
     try:
-        upgrade("0142")
+        upgrade("0143")
         with engine.begin() as conn:
             conn.execute(sa.text("INSERT INTO organizations (name, slug) VALUES ('d', 'd')"))
             conn.execute(
@@ -159,7 +159,7 @@ def test_migration_0143_changes_the_default_no_row_and_the_bootstrap_uses_it() -
             ("l", "loosening_only"),
             ("o", "off"),
         ]
-        upgrade("0143")
+        upgrade("0144")
         with engine.begin() as conn:
             assert [tuple(row) for row in conn.execute(rows)] == before
             made = conn.execute(

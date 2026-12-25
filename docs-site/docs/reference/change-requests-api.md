@@ -49,16 +49,23 @@ they weaken enforcement:
   baseline key, where that gate blocks;
 - lowering a service's exposure or environment, and linking or unlinking a
   project in a way that lowers its service tier;
-- the approval setting itself.
+- the organization's [change settings](check-policies-api.md#settings):
+  lowering `policy_change_approval` or turning `gate_policy_floor` off.
+
+That is the list under `loosening_only`. Under `all`, a change to any of these
+that weakens nothing waits too, whether or not the gate blocks. The one
+exception is linking or unlinking a project without lowering its service tier,
+which still applies at once.
 
 These apply at once, whatever the setting says:
 
 - [license policies](license-policies.md): category overrides, license
   exceptions and `malicious_exceptions`. One can let a build pass that failed
   before;
-- moving a group under another parent. The audit entry of the move names the
-  projects whose policy it loosens. A move that would lower a service tier is
-  refused instead.
+- moving a group under another parent. The audit entry of the move counts the
+  projects whose build gate policy or per-gate check policy it loosens and names
+  at most 100 of them. It does not count a license policy that changes with the
+  move. A move that would lower a service tier is refused instead.
 
 ## What a request records {#fields}
 

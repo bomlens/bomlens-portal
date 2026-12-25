@@ -2,12 +2,14 @@
 # Copyright 2026 BomLens Portal contributors
 """
 Guard: the two policy switches of configmap-env.yaml, on by default since
-0.32.0, for the three ways a release's values can hold them.
+0.32.0, for the ways a release's values can hold them: missing, null, empty
+or set.
 
 ``helm upgrade --reuse-values`` renders the new templates with the old chart's
 values, so an upgrade from a chart that did not know a key (0.30.1) renders
 with the key missing. That has to mean the default, on. A value that says
-``false`` has to stay ``false``.
+``false`` has to stay ``false``, and an empty one stays empty, which the
+portal reads as off.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from core.config import change_requests_enabled, check_policies_write_enabled
 from tests.integration.test_helm_check_config_job import _BASE_SET, CHART_DIR, HELM
 
 pytestmark = pytest.mark.skipif(HELM is None, reason="helm binary not available")
@@ -27,6 +30,11 @@ pytestmark = pytest.mark.skipif(HELM is None, reason="helm binary not available"
 SWITCHES = {
     "changeRequests": "CHANGE_REQUESTS_ENABLED",
     "checkPoliciesWrite": "CHECK_POLICIES_WRITE_ENABLED",
+}
+
+READS = {
+    "changeRequests": change_requests_enabled,
+    "checkPoliciesWrite": check_policies_write_enabled,
 }
 
 
@@ -75,6 +83,40 @@ def test_a_value_that_is_set_is_kept(chart_without_the_keys: Path, key: str, val
         # The other switch does not follow.
         other = next(name for k, name in SWITCHES.items() if k != key)
         assert data[other] == "true"
+
+
+@pytest.mark.parametrize("key", SWITCHES)
+def test_a_null_value_means_the_default(
+    chart_without_the_keys: Path, tmp_path: Path, key: str
+) -> None:
+    """Null reaches the template as a missing key or as nil, depending on
+    whether the chart has a default and where the null is written."""
+    values = tmp_path / "null.yaml"
+    values.write_text(f"env:\n  {key}: null\n", encoding="utf-8")
+    in_chart = tmp_path / "null-in-chart"
+    shutil.copytree(chart_without_the_keys, in_chart)
+    text = (in_chart / "values.yaml").read_text(encoding="utf-8")
+    text, added = re.subn(r"(?m)^env:\n", f"env:\n  {key}: null\n", text)
+    assert added == 1
+    (in_chart / "values.yaml").write_text(text, encoding="utf-8")
+    for chart, args in [
+        (CHART_DIR, ["--set", f"env.{key}=null"]),
+        (CHART_DIR, ["-f", str(values)]),
+        (chart_without_the_keys, ["-f", str(values)]),
+        (in_chart, []),
+    ]:
+        assert _render(chart, *args)[SWITCHES[key]] == "true", (chart.name, args)
+
+
+@pytest.mark.parametrize("key", SWITCHES)
+def test_an_empty_value_stays_empty_and_reads_as_off(
+    chart_without_the_keys: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    for chart in (CHART_DIR, chart_without_the_keys):
+        value = _render(chart, "--set-string", f"env.{key}=")[SWITCHES[key]]
+        assert value == ""
+        monkeypatch.setenv(SWITCHES[key], value)
+        assert READS[key]() is False
 
 
 def test_the_chart_as_shipped_renders_the_switches_on() -> None:

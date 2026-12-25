@@ -153,7 +153,7 @@ class Organization(Base):
     )
     #: Which per-gate policy writes wait for a second person (migration 0124,
     #: unit 4-05a): ``off``, ``loosening_only`` or ``all``. A new organization
-    #: starts at ``loosening_only`` (migration 0143); one created before that
+    #: starts at ``loosening_only`` (migration 0144); one created before that
     #: migration kept its value, ``off`` unless somebody changed it. Lowering
     #: it is itself a change request.
     policy_change_approval: Mapped[str] = mapped_column(

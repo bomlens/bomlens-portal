@@ -159,12 +159,12 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 
 An organization created on 0.32.0 or later starts with
 `policy_change_approval` at `loosening_only`: a change that weakens a gate
-policy, a service attribute or the approval setting becomes a
+policy, a service attribute or the organization's change settings becomes a
 [change request](../user-guide/approvals.md#change-requests) that a second
 person approves. License policies, their exceptions and group moves still apply
 at once; see
 [what waits for approval](../reference/change-requests-api.md#what-waits).
-Migration `0143` changes the default only.
+Migration `0144` changes the default only.
 
 **Your existing organizations do not change.** Each keeps the value it has,
 `off` unless you changed it, and a loosening there still applies at once. What
@@ -176,8 +176,9 @@ does change on an upgraded portal:
   somebody writes a policy. A `.env` that sets either to `false`, or to an
   empty value, keeps it off.
 - A Team Admin can write their group's per-gate check policy, and every member
-  of the organization can read the policies and the approval setting. To keep
-  both as they were, set `CHECK_POLICIES_WRITE_ENABLED=false`
+  of the organization can read the organization's own policy rows and its change
+  settings. A group's rows stay with those who can see the group. To keep both
+  as they were, set `CHECK_POLICIES_WRITE_ENABLED=false`
   (`env.checkPoliciesWrite=false` for Helm) before you upgrade.
 - On Helm, upgrade with `--reset-then-reuse-values` (Helm 3.14 or later), which
   takes the new chart's defaults and keeps the values you set yourself. With

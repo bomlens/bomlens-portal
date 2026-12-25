@@ -16,6 +16,8 @@ import pytest
 
 from core.config import change_requests_enabled, check_policies_write_enabled
 from models import Organization
+from services.policy_loosening_preview import PROJECT_ID_LIMIT
+from services.policy_strictness import ORGANIZATION_SETTING_FIELDS
 
 REPO = Path(__file__).resolve().parents[4]
 EN = REPO / "docs-site" / "docs"
@@ -51,3 +53,12 @@ def test_the_guide_names_the_default(
     )
     text = re.sub(r"\s+", " ", (root / page).read_text(encoding="utf-8"))
     assert expected in text
+
+
+@pytest.mark.parametrize("root", [EN, KO], ids=["en", "ko"])
+def test_what_waits_names_every_organization_setting_and_the_audit_limit(root: Path) -> None:
+    text = (root / "reference" / "change-requests-api.md").read_text(encoding="utf-8")
+    section = text.split("{#what-waits}")[1].split("\n## ")[0]
+    missing = {name for name in ORGANIZATION_SETTING_FIELDS if f"`{name}`" not in section}
+    assert not missing
+    assert str(PROJECT_ID_LIMIT) in re.findall(r"\d+", section)
