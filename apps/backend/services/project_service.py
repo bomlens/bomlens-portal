@@ -27,17 +27,27 @@ from datetime import UTC, datetime
 
 import structlog
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import bind_audit_team as _bind_audit_team
+from core.config import security_finding_api_lock_timeout_seconds
 from core.crypto import SecretEncryptionError, encrypt_secret
 from core.pii_mask import url_userinfo_is_redacted
 from core.security import CurrentUser
 from core.sql_safety import escape_like
 from models import Project
+from models.auth import Group
 from schemas.scan import ProjectCreate, ProjectUpdate
+from services.approval_core import is_lock_busy
+from services.finding_exception_service import (
+    LockBudgetSpent,
+    lock_project_pairs,
+    refresh_restored_project,
+)
+from services.finding_priority_store import request_recompute_after_commit
+from services.gate_verdict_triggers import request_reevaluation_after_commit
 
 log = structlog.get_logger("project.service")
 
@@ -73,6 +83,21 @@ class ProjectSlugConflict(ProjectError):
 class ProjectForbidden(ProjectError):
     status_code = 403
     title = "Forbidden"
+
+
+class ProjectArchiveNotAccepted(ProjectError):
+    """``archived: true`` in an update, which only restores."""
+
+    status_code = 422
+    title = "Archive Not Accepted Here"
+
+
+class ProjectBusy(ProjectError):
+    """A restore could not get its locks in time: an upload is being judged,
+    or the project's group is being moved or deleted. Nothing was changed."""
+
+    status_code = 503
+    title = "Project Busy"
 
 
 class ProjectCredentialEncryptionError(ProjectError):
@@ -387,6 +412,54 @@ async def get_project(
     return project
 
 
+async def _busy_or_reraise(session: AsyncSession, exc: Exception) -> ProjectBusy:
+    """Roll back, and answer a lock that did not come in time as busy."""
+    await session.rollback()
+    if isinstance(exc, DBAPIError) and not is_lock_busy(exc):
+        raise exc
+    return ProjectBusy("an upload or a group change is in progress; try again shortly")
+
+
+async def _lock_for_restore(session: AsyncSession, project: Project) -> None:
+    """Lock what a restore changes and read the project again.
+
+    The gates' judgment locks first, as the ingest and a verdict write take
+    them, then the group and then the project, as a group delete does. A group
+    delete removes archived projects, so it must finish before the restore
+    (which then finds no project) or start after it (and is refused, because
+    the group has an active project).
+    """
+    project_id, group_id = project.id, project.team_id
+    await lock_project_pairs(session, project_id)
+    wait = f"{security_finding_api_lock_timeout_seconds() * 1000}ms"
+    await session.execute(select(func.set_config("lock_timeout", wait, True)))
+    await session.execute(
+        select(Group.id).where(Group.id == group_id).with_for_update(read=True, key_share=True)
+    )
+    locked = await session.execute(
+        select(Project)
+        .where(Project.id == project_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if locked.scalar_one_or_none() is None:
+        raise ProjectNotFound(f"project {project_id} not found")
+
+
+async def _after_restore(session: AsyncSession, project_id: uuid.UUID, actor: CurrentUser) -> None:
+    """Bring up to date what stood still while the project was archived, in
+    the restore's transaction: the exceptions recorded on its findings and
+    their deadlines now, its priorities and open gate verdicts once the
+    transaction commits. Everything else reads ``archived_at`` when it runs.
+    """
+    await session.flush()
+    await refresh_restored_project(session, project_id, actor_id=actor.id)
+    request_recompute_after_commit(
+        session.sync_session, project_ids=[project_id], cause="project_restored"
+    )
+    request_reevaluation_after_commit(session, [project_id], cause="project_restored")
+
+
 async def update_project(
     session: AsyncSession,
     *,
@@ -394,7 +467,11 @@ async def update_project(
     payload: ProjectUpdate,
     actor: CurrentUser,
 ) -> Project:
-    """Patch updatable fields. Requires role >= team_admin in the target team."""
+    """Patch updatable fields. Requires role >= team_admin in the target team.
+
+    ``archived=False`` restores an archived project and does nothing to an
+    active one: sent alone, it writes nothing, not even an audit row.
+    """
     project = await _load_project(session, project_id)
     if not await _can_write_project(session, actor, project):
         raise ProjectForbidden("requires role >= team_admin within the project's team")
@@ -406,6 +483,22 @@ async def update_project(
     # is a legitimate "clear this field" value — distinguishing "unset" from
     # "explicit null" is what gives us PATCH semantics.
     updates = payload.model_dump(exclude_unset=True)
+
+    archived = updates.pop("archived", None)
+    if archived:
+        raise ProjectArchiveNotAccepted(
+            "archived accepts only false, which restores the project;"
+            " archive it with DELETE /v1/projects/{project_id}"
+        )
+    restore = archived is False
+    if restore and project.archived_at is not None:
+        try:
+            await _lock_for_restore(session, project)
+        except (LockBudgetSpent, DBAPIError) as exc:
+            raise await _busy_or_reraise(session, exc) from exc
+    restore = restore and project.archived_at is not None
+    if not restore and not updates and "archived" in payload.model_fields_set:
+        return project
 
     # C-2 round-trip guard — a git_url read back from the API has its userinfo
     # redacted to ``https://***@host/...``. The settings form prefills git_url
@@ -465,8 +558,13 @@ async def update_project(
         audit_fields.append("git_credential")
 
     project.updated_at = datetime.now(tz=UTC)
+    if restore:
+        project.archived_at = None
+        audit_fields.append("archived_at")
 
     try:
+        if restore:
+            await _after_restore(session, project_id, actor)
         await session.commit()
     except IntegrityError as exc:
         # Currently no updatable field is unique-constrained, but `name` could
@@ -474,6 +572,8 @@ async def update_project(
         # to 409 so callers get a stable error envelope.
         await session.rollback()
         raise ProjectSlugConflict("project update violated a uniqueness constraint") from exc
+    except (LockBudgetSpent, DBAPIError) as exc:
+        raise await _busy_or_reraise(session, exc) from exc
 
     await session.refresh(project)
     # NEVER log the plaintext or the ciphertext — only that a credential changed.
@@ -481,6 +581,7 @@ async def update_project(
     log.info(
         "project_updated",
         project_id=str(project.id),
+        restored=restore,
         fields=audit_fields,
         credential_changed=credential_changed,
     )
@@ -517,6 +618,8 @@ async def archive_project(
 
 
 __all__ = [
+    "ProjectArchiveNotAccepted",
+    "ProjectBusy",
     "ProjectCredentialEncryptionError",
     "ProjectError",
     "ProjectForbidden",

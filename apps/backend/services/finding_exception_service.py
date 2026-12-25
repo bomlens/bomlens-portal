@@ -379,6 +379,22 @@ async def apply_approval(
     )
 
 
+async def lock_project_pairs(session: AsyncSession, project_id: uuid.UUID) -> None:
+    """Every judgment lock of the project, in sorted order, for a restore to
+    take before it locks the project row: the order of the ingest and of a
+    verdict write. Raises as :func:`refresh_restored_project` does. Nothing
+    while ``SECURITY_FINDING_STATES_ENABLED`` is off."""
+    if not security_finding_states_enabled():
+        return
+    lock = deadline_locker(_deadline())
+
+    def run(sync: Session) -> None:
+        for pair_project, check_type in apply_mod.project_pairs(sync, project_id):
+            lock(sync, pair_project, check_type)
+
+    await session.run_sync(run)
+
+
 async def refresh_restored_project(
     session: AsyncSession, project_id: uuid.UUID, *, actor_id: uuid.UUID | None
 ) -> int:
@@ -1157,6 +1173,7 @@ __all__ = [
     "get_project_exception",
     "list_group_exceptions",
     "list_project_exceptions",
+    "lock_project_pairs",
     "refresh_restored_project",
     "revoke_group_exception",
     "revoke_project_exception",

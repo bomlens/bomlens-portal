@@ -91,6 +91,7 @@ from services.project_diff_service import diff_release_snapshots
 from services.project_governance_service import get_project_governance
 from services.project_list_enrichment import enrich_project_rows
 from services.project_service import (
+    ProjectBusy,
     ProjectError,
     archive_project,
     create_project,
@@ -122,6 +123,7 @@ from services.table_export_service import stream_components_csv, stream_projects
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"], route_class=UploadRoute)
 log = structlog.get_logger("projects.api")
+_BUSY_RETRY_AFTER_SECONDS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -130,12 +132,15 @@ log = structlog.get_logger("projects.api")
 
 
 def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
-    return problem_response(
+    response = problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=str(exc) or exc.title,
         instance=request.url.path,
     )
+    if isinstance(exc, ProjectBusy):
+        response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)
+    return response
 
 
 def _problem_for_snapshot_not_found(request: Request) -> Response:
@@ -577,7 +582,7 @@ async def get_project_endpoint(
 @router.patch(
     "/{project_id}",
     response_model=ProjectPublic,
-    summary="Update mutable project fields (role >= team_admin)",
+    summary="Update mutable project fields, or restore an archived project (role >= team_admin)",
 )
 async def update_project_endpoint(
     request: Request,

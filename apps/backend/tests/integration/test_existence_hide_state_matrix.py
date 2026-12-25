@@ -13,6 +13,10 @@ ordering for every service surface where a cross-team caller could otherwise
 reach a state-derived 409:
 
   - scan delete   × active scan        → ScanNotFound  (not ScanDeleteConflict)
+  - project restore × active, archived, judgment lock held
+                                       → ProjectNotFound (unknown id) /
+                                          ProjectForbidden (not the 200 or the
+                                          busy 503 a group admin gets)
   - scan trigger  × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
   - scan trigger with a commit × scan-in-progress (any pin, unit 4-06)
                                        → ScanForbidden (not ScanInProgressConflict)
@@ -4569,3 +4573,68 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
             assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
     slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
+
+
+@pytest.mark.parametrize("state", ["active", "archived", "busy"])
+async def test_project_restore_state_stays_behind_the_permission_gate(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """A project another group owns answers 403, as every project route does;
+    neither its archive state nor a held lock changes that answer."""
+    from schemas.scan import ProjectUpdate
+    from services import finding_exception_service
+    from services.project_service import (
+        ProjectBusy,
+        ProjectForbidden,
+        ProjectNotFound,
+        update_project,
+    )
+    from services.security_check_ingest_service import _JUDGMENT_LOCK_SQL, _judgment_lock_params
+
+    monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
+    monkeypatch.setattr(
+        finding_exception_service, "security_finding_api_lock_timeout_seconds", lambda: 1
+    )
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    other = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team, archived=state != "active")
+    project_id = project.id
+    actors = {}
+    for name, group, role in (
+        ("stranger", other, "group_admin"),
+        ("viewer", team, "viewer"),
+        ("developer", team, "developer"),
+        ("admin", team, "group_admin"),
+    ):
+        user = await make_user(db_session)
+        await make_membership(db_session, user=user, team=group, role=role)
+        actors[name] = await principal_loaded_from_db(db_session, user=user)
+    payload = ProjectUpdate(archived=False)
+
+    async with AsyncSession(db_session.bind) as holder:
+        if state == "busy":
+            await holder.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, "sast"))
+        messages = set()
+        for name in ("stranger", "viewer", "developer"):
+            with pytest.raises(ProjectForbidden) as denied:
+                await update_project(
+                    db_session, project_id=project_id, payload=payload, actor=actors[name]
+                )
+            messages.add(str(denied.value))
+        assert len(messages) == 1 and "archiv" not in messages.pop()
+        with pytest.raises(ProjectNotFound):
+            await update_project(
+                db_session, project_id=uuid.uuid4(), payload=payload, actor=actors["admin"]
+            )
+        if state == "busy":
+            with pytest.raises(ProjectBusy):
+                await update_project(
+                    db_session, project_id=project_id, payload=payload, actor=actors["admin"]
+                )
+        else:
+            restored = await update_project(
+                db_session, project_id=project_id, payload=payload, actor=actors["admin"]
+            )
+            assert restored.archived_at is None
+        await holder.rollback()

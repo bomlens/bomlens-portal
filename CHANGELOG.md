@@ -57,6 +57,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **Unarchive project** in the project settings always failed with 422, and
+  nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
+  `{"archived": false}` from a team admin. Approved exceptions, deadlines,
+  priorities and open gate verdicts are brought up to date; scans and webhook
+  deliveries missed meanwhile are not made up. `"archived": true` stays 422.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for

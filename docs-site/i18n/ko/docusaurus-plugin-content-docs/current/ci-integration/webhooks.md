@@ -171,8 +171,8 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 두 Git 호스트 모두 실패 시 전송을 재시도합니다. 포털은 `delivery_id` 디듀플리케이션으로 반복을 처리합니다.
 
-- GitHub은 `X-GitHub-Delivery`(전송별 UUID)를 제공.
-- GitLab은 `X-Gitlab-Webhook-UUID`(전송별 UUID)를 제공합니다. 이 헤더를 보내지 않는 구버전에서는 포털이 페이로드에서 대체 식별자를 만들어 쓰는데, 이쪽이 더 성깁니다. [트러블슈팅](#같은-머지-리퀘스트에-두-번째-푸시가-스캔되지-않음)을 보세요.
+- GitHub은 `X-GitHub-Delivery`(이벤트별 UUID)를 제공합니다. 같은 이벤트를 재전송하면 UUID도 같습니다.
+- GitLab은 `Idempotency-Key`를 제공하며, GitLab이 전송을 재시도하거나 다시 보내도 값이 같습니다. 이 헤더가 없으면 포털은 `X-Gitlab-Webhook-UUID`를 씁니다. 둘 다 보내지 않는 구버전에서는 포털이 페이로드에서 대체 식별자를 만들어 쓰는데, 이쪽이 더 성깁니다. [트러블슈팅](#같은-머지-리퀘스트에-두-번째-푸시가-스캔되지-않음)을 보세요.
 
 포털은 unique 인덱스가 걸린 `webhook_deliveries`에 `(provider, project, delivery_id)`를 저장합니다. 중복은 프로젝트마다 따로 확인합니다. GitHub은 한 이벤트를 저장소의 모든 Webhook에 같은 `X-GitHub-Delivery`로 보내기 때문입니다. 그래서 [한 저장소를 등록한 프로젝트가 여럿](#shared-repository)이면 프로젝트마다 한 번씩 스캔합니다. 중복 전송은 두 번째 스캔을 트리거하는 대신 200과 `{"status": "duplicate"}`로 응답합니다. 호스트 측 재시도 폭풍에서도 시스템이 멱등합니다.
 
@@ -218,7 +218,13 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 이 타임라인 어느 시점에서든 Git 호스트에서 재전송하는 방법은 그대로 씁니다. 다음 예약된 시도를 기다리지 않고 바로 반영됩니다. 전송은 사유와 함께 기록되고, 재전송은 그 행을 덮어쓰며 중복으로 읽히지 않습니다. 식별자는 한 번 쓰면 없어지는 번호가 아니라 그 전송의 현재 상태를 가리킵니다. 자체 재전송 도구를 운영 중이라 둘이 겹치는 것을 원하지 않는다면 `WEBHOOK_CAPACITY_RETRY_ENABLED=false`로 끄세요. 어느 쪽이든 수동 재전송에는 영향이 없습니다.
 
-재시도를 기다리는 동안 프로젝트를 보관하면 스캔하지 않습니다. 재시도는 끝나고 전송에는 `skipped_project_archived`가 기록됩니다. 이후의 재전송은 보관한 프로젝트로 오는 다른 전송과 마찬가지로 `401`로 거부되며, 포털에는 보관한 프로젝트를 다시 활성화하는 기능이 없습니다. 그 프로젝트에서 대기하던 [후속 스캔](../reference/commit-pinned-scans.md#followup)도 버리지만, 해당 전송의 기록은 `skipped_active_scan`으로 남습니다.
+재시도를 기다리는 동안 프로젝트를 보관하면 스캔하지 않습니다. 재시도는 끝나고 전송에는 `skipped_project_archived`가 기록됩니다. 그 프로젝트에서 대기하던 [후속 스캔](../reference/commit-pinned-scans.md#followup)도 버리지만, 해당 전송의 기록은 `skipped_active_scan`으로 남습니다.
+
+### 보관한 프로젝트 {#archived-projects}
+
+보관한 프로젝트로 오는 전송은 모두 `401`로 거부되고 기록되지 않습니다. 프로젝트를 [복원](../user-guide/projects.md#restore)한 뒤, 아직 스캔이 필요한 전송은 Git 호스트에서 재전송하세요. 보관 중에 거부된 전송과 `skipped_project_archived`로 기록된 전송은 스캔됩니다. `enqueued`나 `skipped_active_scan`으로 기록된 전송에는 `duplicate`로 응답하므로 스캔을 새로 시작하세요.
+
+GitLab은 계속 실패하는 웹훅을 비활성화합니다. 오래 보관했다면 복원한 뒤 GitLab에서 웹훅 상태를 확인하고, 테스트 요청을 보내 다시 활성화하세요.
 
 이제 중복 검사가 먼저 돕니다. 이미 스캔된 전송을 다시 보내면 용량 상황과 무관하게 `duplicate`로 답하고, 그 전송에 기록된 결과는 계속 `enqueued`로 남습니다. 다시 실행되는 것은 용량 때문에 건너뛴 전송과, 용량 재시도가 스캔 없이 끝난 전송뿐입니다. `ignored`나 `skipped_active_scan`으로 기록된 전송은 `duplicate`로 답합니다.
 

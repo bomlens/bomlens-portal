@@ -364,9 +364,9 @@ export async function archiveProject(projectId: string): Promise<void> {
 }
 
 /**
- * Unarchive a previously archived project. Backed by `PATCH /v1/projects/{id}`
- * with `archived: false`; if the backend rejects the field the call surfaces
- * as a ProblemError to the caller.
+ * Restore an archived project: `PATCH /v1/projects/{id}` with
+ * `archived: false`. Needs the Team Admin role, unlike archiving. The backend
+ * refuses `true`; archiving is `archiveProject`.
  */
 export async function unarchiveProject(
   projectId: string,
