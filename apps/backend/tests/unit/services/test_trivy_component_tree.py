@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from services.sbom_component_walk import MAX_NESTING_DEPTH, iter_components
+from services.trivy_component_tree import flatten_components
 from tasks._trivy_input import prepare_trivy_sbom
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "sbom_ingest"
@@ -228,18 +229,6 @@ def test_a_subject_that_is_an_operating_system_wins(tmp_path: Path) -> None:
     assert told == [{"apk": 1}]
 
 
-def test_a_derivative_in_a_flat_document_is_left_as_it_is(tmp_path: Path) -> None:
-    told: list[dict[str, int]] = []
-    purl = "pkg:rpm/redhat/bash@5.1"
-    document = _document(
-        {"type": "operating-system", "name": "rocky", "version": "9.4"}, _lib(purl)
-    )
-
-    _copy(tmp_path, document, told)
-
-    assert told == [{}]
-
-
 def test_a_subject_system_decides_which_kind_a_flat_document_keeps(
     tmp_path: Path,
 ) -> None:
@@ -259,7 +248,7 @@ def test_a_subject_system_decides_which_kind_a_flat_document_keeps(
     [
         (("ubuntu", "22.04"), ("ubuntu", "22.10"), "pkg:deb/ubuntu/bash@5.1"),
         (("alpine", "3.18.4"), ("alpine", "3.19.1"), "pkg:apk/alpine/zlib@1.3"),
-        (("sles", "15.5"), ("suse linux enterprise server", "15.6"), "pkg:rpm/sles/zlib@1.2"),
+        (("sles", "15.5"), ("suse linux enterprise server", "15.6"), "pkg:rpm/suse/zlib@1.2"),
         (("opensuse-leap", "15.5"), ("opensuse.leap", "15.6"), "pkg:rpm/opensuse/zlib@1.2"),
     ],
     ids=["ubuntu", "alpine", "sles", "leap"],
@@ -329,3 +318,142 @@ def test_one_kind_of_package_that_cannot_be_matched_is_counted(
 
     assert _purls(_copy(tmp_path, _document(*components), told)) == []
     assert sum(told[0].values()) == 1
+
+
+def _os(name: str, version: str) -> dict[str, Any]:
+    return {"type": "operating-system", "name": name, "version": version}
+
+
+# Each of these was run through Trivy 0.72.0: it drops the package, so it has
+# to be counted.
+@pytest.mark.parametrize(
+    ("system", "purl"),
+    [
+        (("debian", "12"), "pkg:deb/ubuntu/openssl@3.0.2"),
+        (("alma", "9.2"), "pkg:rpm/almalinux/openssl@3.0.7"),
+        (("rocky", "9.2"), "pkg:rpm/redhat/openssl@3.0.7"),
+        (("amazon", "2"), "pkg:rpm/amzn/openssl@1.0.2k"),
+        (("sles", "15.5"), "pkg:rpm/sles/openssl@1.1.1l"),
+        (("Debian", "12"), "pkg:deb/debian/openssl@3.0.11"),
+        (("Debian", "12"), "pkg:deb/openssl@3.0.11"),
+        (("Debian GNU/Linux", "12"), "pkg:deb/debian/openssl@3.0.11"),
+        (None, "pkg:rpm/almalinux/openssl@3.0.7-1.el9"),
+        (None, "pkg:rpm/amzn/openssl@1.0.2k?distro=amzn-2"),
+    ],
+    ids=[
+        "ubuntu_on_debian",
+        "almalinux_on_alma",
+        "redhat_on_rocky",
+        "amzn_on_amazon",
+        "sles_on_sles",
+        "capital_name",
+        "capital_name_no_namespace",
+        "capital_alias",
+        "almalinux_no_system",
+        "amzn_no_system",
+    ],
+)
+def test_a_package_trivy_would_drop_is_left_out_and_counted(
+    tmp_path: Path, system: tuple[str, str] | None, purl: str
+) -> None:
+    told: list[dict[str, int]] = []
+    components = [_os(*system)] if system else []
+
+    copy = _copy(tmp_path, _document(*components, _lib(purl)), told)
+
+    assert _purls(copy) == []
+    assert sum(told[0].values()) == 1
+
+
+@pytest.mark.parametrize(
+    ("system", "purl"),
+    [
+        (("debian", "12"), "pkg:deb/openssl@3.0.11"),
+        (("debian", "12"), "pkg:deb/Debian/openssl@3.0.11"),
+        (("debian gnu/linux", "12"), "pkg:deb/debian/openssl@3.0.11"),
+        (("sles", "15.5"), "pkg:rpm/suse/openssl@1.1.1l"),
+        (("opensuse-leap", "15.5"), "pkg:rpm/opensuse/openssl@1.1.1l"),
+        (("alma", "9.2"), "pkg:rpm/alma/openssl@3.0.7"),
+        (("some-appliance", "1"), "pkg:rpm/openssl@3.0.7"),
+    ],
+    ids=["no_namespace", "capital_purl", "alias", "sles", "leap", "alma", "unknown_system"],
+)
+def test_a_package_trivy_would_take_stays(
+    tmp_path: Path, system: tuple[str, str], purl: str
+) -> None:
+    told: list[dict[str, int]] = []
+
+    copy = _copy(tmp_path, _document(_os(*system), _lib(purl)), told)
+
+    assert _purls(copy) == [purl]
+    assert told == [{}]
+
+
+def test_an_image_without_its_own_system_is_counted_under_the_top_level_one(
+    tmp_path: Path,
+) -> None:
+    told: list[dict[str, int]] = []
+    image = {
+        "type": "container",
+        "name": "u",
+        "components": [_lib(f"pkg:deb/ubuntu/p{n}@1") for n in range(3)],
+    }
+    deb = "pkg:deb/debian/bash@5.2"
+
+    copy = _copy(tmp_path, _document(_os("debian", "12"), _lib(deb), image), told)
+
+    assert _purls(copy) == [deb]
+    assert told == [{"deb": 3}]
+
+
+def test_systems_of_two_kinds_at_the_top_level_are_left_alone(tmp_path: Path) -> None:
+    told: list[dict[str, int]] = []
+    purls = ["pkg:deb/debian/bash@5.2", "pkg:apk/alpine/zlib@1.3"]
+    document = _document(
+        _os("debian", "12"), _os("alpine", "3.22"), *[_lib(p) for p in purls]
+    )
+
+    assert _purls(_copy(tmp_path, document, told)) == purls
+
+
+def test_packages_under_a_top_level_system_are_not_dropped_by_flattening() -> None:
+    top = _os("debian", "12")
+    top["components"] = [_lib("pkg:deb/debian/bash@5.2")]
+    document = _document(
+        top,
+        _image("rocky", "9.4", "pkg:rpm/rocky/bash@5.1"),
+        metadata={"component": _os("ubuntu", "22.04")},
+    )
+
+    _, left_out = flatten_components(document)
+
+    assert left_out == {"rpm": 1}
+
+
+def test_a_document_too_large_for_inference_keeps_a_system_it_holds() -> None:
+    debs = [_lib(f"pkg:deb/debian/p{n}@1?distro=debian-12") for n in range(3)]
+    document = _document(*debs, _image("rocky", "9.4", "pkg:rpm/rocky/bash@5.1"))
+
+    flatten_components(document, can_add_os=False)
+
+    assert _systems(document) == [("rocky", "9.4")]
+
+
+def test_two_names_of_one_distribution_are_one(tmp_path: Path) -> None:
+    told: list[dict[str, int]] = []
+    document = _document(
+        _image("sles", "15.5", "pkg:rpm/suse/bash@5.1"),
+        _image("suse linux enterprise server", "15.5", "pkg:rpm/suse/zlib@1.2"),
+    )
+
+    assert len(_purls(_copy(tmp_path, document, told))) == 2
+    assert told == [{}]
+
+
+def test_alpine_patch_releases_vote_as_one_release(tmp_path: Path) -> None:
+    patches = [f"pkg:apk/alpine/p{n}@1?distro=alpine-3.18.{n}" for n in range(3)]
+    other = [f"pkg:apk/alpine/q{n}@1?distro=alpine-3.19.0" for n in range(2)]
+
+    copy = _copy(tmp_path, _document(*[_lib(p) for p in patches + other]))
+
+    assert _systems(copy) == [("alpine", "3.18.0")]

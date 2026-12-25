@@ -8,8 +8,13 @@ Measured on Trivy 0.72.0:
   so the portal listed it and showed no vulnerability for it.
 * Two components with one ``bom-ref`` are read as one. When the other one is
   the operating system, the distro it named is lost.
-* Only one operating system is matched, and it is applied to every distro
-  package of its kind, whichever distribution the package came from.
+* Only one operating system is matched. A distro package whose PURL namespace
+  names another distribution is dropped with a warning
+  (``pkg/fanal/applier/docker.go``, ``filterMismatchedOSPkgs``). One of the
+  same distribution and another release, or with no namespace, is matched
+  against that system's advisories.
+* The system's name is read exactly as written, apart from a few aliases:
+  ``Debian`` is not a system it knows.
 * Distro packages of more than one kind (rpm, deb, apk) can fail the whole
   run, with or without an operating system.
 
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 from collections import Counter
 from typing import Any, Final
+from urllib.parse import unquote
 
 from services import os_context, sbom_component_walk
 
@@ -38,11 +44,19 @@ _OS_ALIASES: Final[dict[str, str]] = {
 #: Distributions whose advisories differ by service pack or minor release, as
 #: Trivy looks them up by the whole version (``pkg/detector/ospkg/suse``).
 _WHOLE_VERSION: Final = frozenset({"opensuse-leap", "slem", "sles"})
+#: ``OSType.PurlNamespace`` of Trivy 0.72.0 (``pkg/fanal/types/const.go``):
+#: the families whose PURL namespace is not their own name.
+_PURL_NAMESPACES: Final[dict[str, str]] = {
+    "opensuse-leap": "opensuse",
+    "opensuse-tumbleweed": "opensuse",
+    "slem": "suse",
+    "sles": "suse",
+}
 _OS_PACKAGE_PREFIXES: Final = ("pkg:rpm/", "pkg:deb/", "pkg:apk/")
 #: The kind of distro package each operating system Trivy knows ships.
 _KIND_BY_OS: Final[dict[str, str]] = {
-    **dict.fromkeys(("alpine", "wolfi", "chainguard"), "pkg:apk/"),
-    **dict.fromkeys(("debian", "ubuntu"), "pkg:deb/"),
+    **dict.fromkeys(("alpine", "wolfi", "chainguard", "minimos"), "pkg:apk/"),
+    **dict.fromkeys(("debian", "ubuntu", "echo"), "pkg:deb/"),
     **dict.fromkeys(
         (
             "alma",
@@ -52,7 +66,9 @@ _KIND_BY_OS: Final[dict[str, str]] = {
             "centos",
             "fedora",
             "centos-stream",
+            "opensuse",
             "opensuse-leap",
+            "opensuse-tumbleweed",
             "oracle",
             "photon",
             "redhat",
@@ -246,39 +262,57 @@ def rename_duplicate_refs(doc: dict[str, Any]) -> int:
 
 
 def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
-    """Leave out distro packages that cannot be matched; return them by kind.
+    """Leave out distro packages Trivy would not match; return them by kind.
 
-    With no operating system no distro package is matched, and with one only
-    its own kind is. Operating systems that are unknown here or disagree are
-    left alone.
+    Those of another kind than the operating system, which can fail the run,
+    and those whose PURL namespace is not the one of that system, which Trivy
+    drops itself. With no operating system, or one whose name Trivy knows only
+    in another spelling, every distro package. Operating systems that disagree
+    are left alone: which one Trivy takes is not known.
     """
     left_out: Counter[str] = Counter()
     components = doc.get("components")
     if not isinstance(components, list):
         return left_out
-    root = _root_os(doc)
-    kinds: set[str] = set()
-    systems: set[str | None] = set()
-    for component in [*components, root]:
-        if not isinstance(component, dict):
-            continue
-        if component.get("type") == _OS_TYPE:
-            systems.add(_KIND_BY_OS.get(_canonical(component.get("name"))))
-        kind = _package_kind(component)
-        if kind:
-            kinds.add(kind)
-    if not kinds or len(systems) > 1 or systems == {None}:
+    families = {
+        # Exactly as Trivy reads the name: aliases, and no change of case.
+        _OS_ALIASES.get(name, name)
+        for c in [*components, _root_os(doc)]
+        if isinstance(c, dict) and c.get("type") == _OS_TYPE
+        for name in [str(c.get("name") or "")]
+    }
+    kinds = {_KIND_BY_OS.get(_canonical(f)) for f in families}
+    if len(kinds) > 1:
         return left_out
-    matched = next(iter(systems), None)
+    matched = next(iter(kinds), None)
+    only = next(iter(families)) if len(families) == 1 else None
+    misspelled = only is not None and only not in _KIND_BY_OS and matched is not None
+    namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
+    namespace = next(iter(namespaces)) if len(namespaces) == 1 else None
     kept = []
     for component in components:
         kind = _package_kind(component)
-        if kind is None or kind == matched:
+        if kind is None:
             kept.append(component)
-        else:
+            continue
+        named = _purl_namespace(str(component["purl"]), kind)
+        if (
+            not families
+            or misspelled
+            or (matched is not None and kind != matched)
+            or (namespace is not None and named and named != namespace)
+        ):
             left_out[_kind_name(kind)] += 1
+        else:
+            kept.append(component)
     doc["components"] = kept
     return left_out
+
+
+def _purl_namespace(purl: str, prefix: str) -> str:
+    """The namespace as Trivy compares it: lower case for rpm, deb and apk."""
+    path = purl.removeprefix(prefix).split("#")[0].split("?")[0].split("@")[0]
+    return unquote(path.rpartition("/")[0]).lower()
 
 
 def _package_kind(component: Any) -> str | None:

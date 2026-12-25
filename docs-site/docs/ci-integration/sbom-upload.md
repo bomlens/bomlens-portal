@@ -258,13 +258,15 @@ The vulnerability scanner does not match a component that sits inside another co
 
 ## Several distributions in one SBOM {#several-distributions}
 
-The vulnerability scanner matches one operating system per SBOM, and applies its advisories to every distribution package of that kind (`rpm`, `deb` or `apk`). This applies to flat documents as well as nested ones.
+The vulnerability scanner matches one operating system per SBOM. It applies that system's advisories to the distribution packages of its kind (`rpm`, `deb` or `apk`) whose purl namespace is its own, or empty. This applies to flat documents as well as nested ones.
 
 - An operating system on the SBOM's subject (`metadata.component`) or at the top level of `components` wins over nested ones. Otherwise the distribution with the most packages is used, counting those under its nested operating system and those outside any image that name it. On a tie, the one named outside the images wins, then the first in the document.
 - Ubuntu and Alpine releases are told apart by major and minor version, openSUSE Leap and SUSE Linux Enterprise by the whole version, others by major version.
 - Packages under a nested operating system of another distribution or release are left out of the matching.
 - Only packages of the operating system's kind are matched. With no operating system, none is.
-- Packages that are not under a nested operating system are not checked for their distribution. A flat document that mixes releases of one kind is matched against one of them.
+- A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. The scanner does not know the namespaces `almalinux` and `amzn`, which some generators write for AlmaLinux and Amazon Linux, so those packages are not matched.
+- The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
+- The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
 
 When packages are left out, the scan log and the project overview say how many of each kind, and the scan counts as incomplete for the [build gate](github-actions.md#gate-axes) when the incomplete-scan check is on. Upload one SBOM per image to match them all.
 
