@@ -26,6 +26,7 @@ are never touched, and a finding is still attached to a component by PURL.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from typing import Any, Final
 from urllib.parse import unquote
 
@@ -299,6 +300,12 @@ def rename_duplicate_refs(doc: dict[str, Any]) -> int:
     return renamed
 
 
+def crashes_trivy(name: str, version: str) -> bool:
+    """True for an operating system Trivy stops on before it reads a package."""
+    family = _OS_ALIASES.get(name, name)
+    return family == "amazon" and not os_context.answers_release(family, version)
+
+
 def hide_unreadable_os(doc: dict[str, Any]) -> int:
     """Take out an operating system Trivy crashes on; return how many.
 
@@ -312,10 +319,8 @@ def hide_unreadable_os(doc: dict[str, Any]) -> int:
     def crashes(component: Any) -> bool:
         if not isinstance(component, dict) or component.get("type") != _OS_TYPE:
             return False
-        name = str(component.get("name") or "")
-        family = _OS_ALIASES.get(name, name)
-        return family == "amazon" and not os_context.answers_release(
-            family, str(component.get("version") or "")
+        return crashes_trivy(
+            str(component.get("name") or ""), str(component.get("version") or "")
         )
 
     kept = [c for c in components if not crashes(c)]
@@ -331,6 +336,38 @@ def hide_unreadable_os(doc: dict[str, Any]) -> int:
 def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     """Leave out distro packages Trivy would not match; return them by kind.
 
+    Which those are is :func:`unmatched_kind`, under the operating systems the
+    document lists.
+    """
+    left_out: Counter[str] = Counter()
+    components = doc.get("components")
+    if not isinstance(components, list):
+        return left_out
+    unmatched = unmatched_kind(
+        [
+            (str(c.get("name") or ""), str(c.get("version") or ""))
+            for c in [*components, _root_os(doc)]
+            if isinstance(c, dict) and c.get("type") == _OS_TYPE
+        ]
+    )
+    kept = []
+    for component in components:
+        purl = component.get("purl") if isinstance(component, dict) else None
+        kind = unmatched(str(purl)) if purl is not None else None
+        if kind is None:
+            kept.append(component)
+        else:
+            left_out[kind] += 1
+    doc["components"] = kept
+    return left_out
+
+
+def unmatched_kind(stated: list[tuple[str, str]]) -> Callable[[str], str | None]:
+    """The rule for a document stating these ``(name, version)`` systems.
+
+    The returned function gives the kind of a distro package PURL Trivy would
+    not match, and None for any other PURL.
+
     Those of another kind than the operating system, which can fail the run,
     and those whose PURL namespace is not the one of that system, which Trivy
     drops itself. With no operating system, or one Trivy has no detector for
@@ -341,50 +378,38 @@ def drop_unmatchable_os_packages(doc: dict[str, Any]) -> Counter[str]:
     Every rpm too when a ``redhat`` or ``centos`` system names a release Trivy
     fails the scan on (``services.os_context.answers_release``).
     """
-    left_out: Counter[str] = Counter()
-    components = doc.get("components")
-    if not isinstance(components, list):
-        return left_out
-    systems = [
-        # Exactly as Trivy reads the name: aliases, and no change of case.
-        (_OS_ALIASES.get(name, name), str(c.get("version") or ""))
-        for c in [*components, _root_os(doc)]
-        if isinstance(c, dict) and c.get("type") == _OS_TYPE
-        for name in [str(c.get("name") or "")]
-    ]
+    # Exactly as Trivy reads the name: aliases, and no change of case.
+    systems = [(_OS_ALIASES.get(name, name), version) for name, version in stated]
     families = {family for family, _ in systems}
     fails_on_rpm = any(not os_context.answers_release(*system) for system in systems)
     kinds = {_KIND_BY_OS.get(_canonical(f)) for f in families}
     disagree = len(kinds) > 1
-    # Trivy may take the one it fails on, so this holds even when they disagree.
-    if disagree and not fails_on_rpm:
-        return left_out
     matched = None if disagree else next(iter(kinds), None)
     only = next(iter(families)) if len(families) == 1 else None
     undetected = only is not None and only not in _DETECTED
     namespaces = {_PURL_NAMESPACES.get(f, f) for f in families}
     namespace = next(iter(namespaces)) if len(namespaces) == 1 else None
-    kept = []
-    for component in components:
-        kind = _package_kind(component)
+
+    def unmatched(purl: str) -> str | None:
+        kind = next((p for p in _OS_PACKAGE_PREFIXES if purl.startswith(p)), None)
         if kind is None:
-            kept.append(component)
-            continue
-        named = _purl_namespace(str(component["purl"]), kind)
-        if (fails_on_rpm and kind == "pkg:rpm/") or (
-            not disagree
-            and (
-                not families
-                or undetected
-                or (matched is not None and kind != matched)
-                or (namespace is not None and named and named != namespace)
-            )
+            return None
+        # Trivy may take the one it fails on, so this holds even when they disagree.
+        if fails_on_rpm and kind == "pkg:rpm/":
+            return _kind_name(kind)
+        if disagree:
+            return None
+        named = _purl_namespace(purl, kind)
+        if (
+            not families
+            or undetected
+            or (matched is not None and kind != matched)
+            or (namespace is not None and named and named != namespace)
         ):
-            left_out[_kind_name(kind)] += 1
-        else:
-            kept.append(component)
-    doc["components"] = kept
-    return left_out
+            return _kind_name(kind)
+        return None
+
+    return unmatched
 
 
 def _purl_namespace(purl: str, prefix: str) -> str:

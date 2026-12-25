@@ -1,0 +1,683 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782",
+ "documentNamespace": "http://trivy.dev/container_image/registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782-d1d8efdd-698c-4aab-8669-3e2d14b73f57",
+ "creationInfo": {
+  "creators": [
+   "Organization: aquasecurity",
+   "Tool: trivy-0.72.0"
+  ],
+  "created": "2026-12-25T15:45:03Z"
+ },
+ "packages": [
+  {
+   "name": "registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782",
+   "SPDXID": "SPDXRef-ContainerImage-e8ce2462dbf26b04",
+   "downloadLocation": "NONE",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:oci/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782?arch=amd64&repository_url=registry.access.redhat.com%2Fubi10%2Fubi-minimal"
+    }
+   ],
+   "primaryPackagePurpose": "CONTAINER",
+   "annotations": [
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "DiffID: sha256:95c37773f3730b4d05526d21af290abfd604ab295c69ef919edef9bb3d408823"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ImageID: sha256:d0ef1fce5a415c4e6d815bda916b1e163edf7fd43b9e40de9925ed66afef19b0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:architecture: x86_64"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:build-date: 2025-11-11T09:05:41Z"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:com.redhat.component: ubi10-minimal-container"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:com.redhat.license_terms: https://www.redhat.com/en/about/red-hat-end-user-license-agreements#UBI"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:cpe: cpe:/o:redhat:enterprise_linux:10.0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:description: The Universal Base Image Minimal is a stripped down image that uses microdnf as a package manager. This base image is freely redistributable, but Red Hat only supports Red Hat technologies through subscriptions for Red Hat products. This image is maintained by Red Hat and updated regularly."
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:distribution-scope: public"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:io.buildah.version: 1.41.4"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:io.k8s.description: The Universal Base Image Minimal is a stripped down image that uses microdnf as a package manager. This base image is freely redistributable, but Red Hat only supports Red Hat technologies through subscriptions for Red Hat products. This image is maintained by Red Hat and updated regularly."
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:io.k8s.display-name: Red Hat Universal Base Image 10 Minimal"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:io.openshift.tags: minimal rhel10"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:maintainer: Red Hat, Inc."
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:name: ubi10/ubi-minimal"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:org.opencontainers.image.revision: 0a583d401ee29f56bb3786d762c71b4349cd93d9"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:release: 1762851739"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:summary: Provides the latest release of the minimal Red Hat Universal Base Image 10."
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:url: https://catalog.redhat.com/en/search?searchType=containers"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:vcs-ref: 0a583d401ee29f56bb3786d762c71b4349cd93d9"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:vcs-type: git"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:vendor: Red Hat, Inc."
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Labels:version: 10.0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Reference: registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "RepoDigest: registry.access.redhat.com/ubi10/ubi-minimal@sha256:ab0348d8ef0435d8c069792602b7943a97affab6ef5789d8bd9cc492f7756782"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "SchemaVersion: 2"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Size: 85905408"
+    }
+   ]
+  },
+  {
+   "name": "audit-libs",
+   "SPDXID": "SPDXRef-Package-15239c03adde14e1",
+   "versionInfo": "4.0.3-1.el10",
+   "supplier": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NONE",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "MD5",
+     "checksumValue": "90545b0e057915303c60026884d06e02"
+    }
+   ],
+   "sourceInfo": "built package from: audit 4.0.3-1.el10",
+   "licenseConcluded": "LGPL-2.0-or-later",
+   "licenseDeclared": "LGPL-2.0-or-later",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/audit-libs@4.0.3-1.el10?arch=x86_64&distro=redhat-10.0"
+    }
+   ],
+   "primaryPackagePurpose": "LIBRARY",
+   "annotations": [
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDiffID: sha256:95c37773f3730b4d05526d21af290abfd604ab295c69ef919edef9bb3d408823"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDigest: sha256:97d2336739ce8e6158d60016e45d04595e4f80b1d11dd60990e6748ac4fea4f0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgID: audit-libs@4.0.3-1.el10.x86_64"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgType: redhat"
+    }
+   ]
+  },
+  {
+   "name": "glibc",
+   "SPDXID": "SPDXRef-Package-6240085df6000a76",
+   "versionInfo": "2.39-46.el10_0.4",
+   "supplier": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NONE",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "MD5",
+     "checksumValue": "c78f1759c41d79f8a59e49549f394072"
+    }
+   ],
+   "sourceInfo": "built package from: glibc 2.39-46.el10_0.4",
+   "licenseConcluded": "LGPL-2.1-or-later AND SunPro AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND BSD-3-Clause AND GPL-2.0-or-later AND LGPL-2.1-or-later WITH GNU-compiler-exception AND GPL-2.0-only AND ISC AND LicenseRef-Fedora-Public-Domain AND HPND AND CMU-Mach AND LGPL-2.1-only AND LGPL-2.0-or-later AND Unicode-DFS-2015 AND GFDL-1.1-or-later AND GPL-1.0-or-later AND FSFUL AND MIT AND Inner-Net-2.0 AND X11 AND GPL-2.0-or-later WITH GCC-exception-2.0 AND GFDL-1.3-only AND GFDL-1.1-only",
+   "licenseDeclared": "LGPL-2.1-or-later AND SunPro AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND BSD-3-Clause AND GPL-2.0-or-later AND LGPL-2.1-or-later WITH GNU-compiler-exception AND GPL-2.0-only AND ISC AND LicenseRef-Fedora-Public-Domain AND HPND AND CMU-Mach AND LGPL-2.1-only AND LGPL-2.0-or-later AND Unicode-DFS-2015 AND GFDL-1.1-or-later AND GPL-1.0-or-later AND FSFUL AND MIT AND Inner-Net-2.0 AND X11 AND GPL-2.0-or-later WITH GCC-exception-2.0 AND GFDL-1.3-only AND GFDL-1.1-only",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/glibc@2.39-46.el10_0.4?arch=x86_64&distro=redhat-10.0"
+    }
+   ],
+   "primaryPackagePurpose": "LIBRARY",
+   "annotations": [
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDiffID: sha256:95c37773f3730b4d05526d21af290abfd604ab295c69ef919edef9bb3d408823"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDigest: sha256:97d2336739ce8e6158d60016e45d04595e4f80b1d11dd60990e6748ac4fea4f0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgID: glibc@2.39-46.el10_0.4.x86_64"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgType: redhat"
+    }
+   ]
+  },
+  {
+   "name": "libcurl-minimal",
+   "SPDXID": "SPDXRef-Package-13ddb51fda159937",
+   "versionInfo": "8.9.1-5.el10",
+   "supplier": "Organization: Red Hat, Inc.",
+   "downloadLocation": "NONE",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "MD5",
+     "checksumValue": "c205d70e411087291cf6f533bb8ca4d8"
+    }
+   ],
+   "sourceInfo": "built package from: curl 8.9.1-5.el10",
+   "licenseConcluded": "curl",
+   "licenseDeclared": "curl",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/redhat/libcurl-minimal@8.9.1-5.el10?arch=x86_64&distro=redhat-10.0"
+    }
+   ],
+   "primaryPackagePurpose": "LIBRARY",
+   "annotations": [
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-aarch64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-ppc64le-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-s390x-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-appstream-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "ContentSet: rhel-10-for-x86_64-baseos-source-rpms"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDiffID: sha256:95c37773f3730b4d05526d21af290abfd604ab295c69ef919edef9bb3d408823"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "LayerDigest: sha256:97d2336739ce8e6158d60016e45d04595e4f80b1d11dd60990e6748ac4fea4f0"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgID: libcurl-minimal@8.9.1-5.el10.x86_64"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "PkgType: redhat"
+    }
+   ]
+  },
+  {
+   "name": "redhat",
+   "SPDXID": "SPDXRef-OperatingSystem-92d579d375d4ef8c",
+   "versionInfo": "10.0",
+   "downloadLocation": "NONE",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "primaryPackagePurpose": "OPERATING-SYSTEM",
+   "annotations": [
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Class: os-pkgs"
+    },
+    {
+     "annotator": "Tool: trivy-0.72.0",
+     "annotationDate": "2026-12-25T15:45:03Z",
+     "annotationType": "OTHER",
+     "comment": "Type: redhat"
+    }
+   ]
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-ContainerImage-e8ce2462dbf26b04",
+   "relatedSpdxElement": "SPDXRef-OperatingSystem-92d579d375d4ef8c",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-ContainerImage-e8ce2462dbf26b04",
+   "relationshipType": "DESCRIBES"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-13ddb51fda159937",
+   "relatedSpdxElement": "SPDXRef-Package-6240085df6000a76",
+   "relationshipType": "DEPENDS_ON"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-15239c03adde14e1",
+   "relatedSpdxElement": "SPDXRef-Package-6240085df6000a76",
+   "relationshipType": "DEPENDS_ON"
+  }
+ ]
+}
