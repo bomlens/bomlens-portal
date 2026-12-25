@@ -311,9 +311,13 @@ async def test_an_unverifiable_scan_alone_marks_the_month(factory: Any) -> None:
     at = _a_far_month()
     async with factory() as session:
         session.add(_old_record("create", uuid.uuid4(), at, {"kind": "source"}))
-        await session.commit()
+        await session.flush()
+        report = await get_usage(session, months=1, now=at + timedelta(days=20))
+        # Never committed: other tests take the newest audit row to be their
+        # own, and this one is dated centuries ahead.
+        await session.rollback()
 
-    month = await _month(factory, at)
+    month = report.months[-1]
     assert (month.unverifiable, month.incomplete) == (1, True)
 
 
