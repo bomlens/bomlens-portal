@@ -98,6 +98,7 @@
       "scans": "Scan queue",
       "connections": "Code connections",
       "disk": "Disk",
+      "usage": "Usage",
       "audit": "Audit log",
       "webhooks": "Incoming webhooks",
       "health": "System health",

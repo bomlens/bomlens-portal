@@ -48,6 +48,7 @@ export const NAV_ICON: Record<string, Icon> = {
   "/admin/scans": TasklistIcon,
   "/admin/connections": PlugIcon,
   "/admin/disk": DatabaseIcon,
+  "/admin/usage": GraphIcon,
   "/admin/audit": NoteIcon,
   "/admin/webhooks": WebhookIcon,
   "/admin/backup": ArchiveIcon,

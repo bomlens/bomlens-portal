@@ -204,6 +204,12 @@ const ADMIN_NAV: NavItem[] = [
     testId: "nav-admin-disk",
   },
   {
+    to: "/admin/usage",
+    labelKey: "nav.admin.usage",
+    icon: NAV_ICON["/admin/usage"],
+    testId: "nav-admin-usage",
+  },
+  {
     to: "/admin/audit",
     labelKey: "nav.admin.audit",
     icon: NAV_ICON["/admin/audit"],

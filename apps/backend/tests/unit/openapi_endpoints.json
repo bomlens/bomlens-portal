@@ -178,6 +178,9 @@
     "team_id"
   ],
   "GET /v1/admin/trivy/health": [],
+  "GET /v1/admin/usage": [
+    "months"
+  ],
   "GET /v1/admin/users": [
     "active",
     "page",

@@ -75,7 +75,7 @@ Each sweep:
 2. Among **ref-less successful scans and all failed/cancelled scans**, keeps the newest `SCAN_RETENTION_KEEP_LAST` per project and reclaims the rest that are older than `SCAN_RETENTION_MAX_AGE_DAYS`.
 3. Never touches the **live snapshot of a ref** (managed by retire, not the sweep) or a scan with a `metadata.release` label.
 
-Reclaiming a scan deletes its database rows (components, licenses, findings). The preserved source bundle under `scan-sources/` and the other workspace folders are removed by their own cleaners, on their own schedule (see [Disk & health](./disk-and-health.md#what-to-do-when-disk-fills-up)). The audit log records a `scans` `delete` event per reclaimed scan with the reason - `superseded` (step 1) or `aged` (step 2).
+Reclaiming a scan deletes its database rows (components, licenses, findings). The preserved source bundle under `scan-sources/` and the other workspace folders are removed by their own cleaners, on their own schedule (see [Disk & health](./disk-and-health.md#what-to-do-when-disk-fills-up)). The audit log records a `scans` `delete` event per reclaimed scan with the reason - `superseded` (step 1) or `aged` (step 2). The event also keeps the scan's `status`, `kind`, `created_at`, `started_at` and `completed_at`, as does the event of a scan a person deletes; [Scan usage](./usage.md) counts deleted scans from them.
 
 ## Keep a scan forever (release label)
 

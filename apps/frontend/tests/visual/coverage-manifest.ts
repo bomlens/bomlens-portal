@@ -203,6 +203,9 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
   AdminScansPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminAuditPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminWebhooksPage: { exempt: "Same admin list template as AdminUsersPage." },
+  AdminUsagePage: {
+    exempt: "Counts and durations change with every scan. Unit tests and admin_usage.spec.ts cover it.",
+  },
   AdminDiskPage: {
     exempt: "Panel content is live disk usage — volatile by nature.",
   },

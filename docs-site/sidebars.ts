@@ -156,6 +156,7 @@ const sidebars: SidebarsConfig = {
           collapsed: true,
           items: [
           "admin-guide/disk-and-health",
+          "admin-guide/usage",
           "admin-guide/logs",
           "admin-guide/audit-log",
           "admin-guide/oncall-runbook",

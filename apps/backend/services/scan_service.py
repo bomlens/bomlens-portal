@@ -49,6 +49,7 @@ from schemas.scan import ScanCreate
 from services.dependency_scope import SCOPE_RULE_KEY
 from services.engine_login import SERVER_KEYS as ENGINE_LOGIN_KEYS
 from services.group_role import assert_may_write_project
+from services.scan_deletion_record import deletion_record
 from services.source_archive_service import (
     SourceArchiveError,
     resolve_existing_archive,
@@ -1287,6 +1288,7 @@ async def _delete_scan_once(
                 "ref": scan.ref,
                 "release_labelled": has_release,
                 "cascade_deleted": counts,
+                **deletion_record(scan),
             },
         )
     )

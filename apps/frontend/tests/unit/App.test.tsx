@@ -360,6 +360,7 @@ describe("App smoke (authenticated)", () => {
     expect(screen.queryByTestId("nav-admin-dt")).not.toBeInTheDocument();
     expect(screen.getByTestId("nav-admin-scans")).toBeInTheDocument();
     expect(screen.getByTestId("nav-admin-disk")).toBeInTheDocument();
+    expect(screen.getByTestId("nav-admin-usage")).toBeInTheDocument();
     expect(screen.getByTestId("nav-admin-audit")).toBeInTheDocument();
     expect(screen.getByTestId("nav-admin-health")).toBeInTheDocument();
     // C1: this one existed as a route, a page, both translations and an e2e

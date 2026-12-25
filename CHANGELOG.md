@@ -278,6 +278,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names.
 
+### Added
+
+- Admin usage screen (`/admin/usage`, `GET /v1/admin/usage`, super admin
+  only): scans per month with failure rate and waiting and running time, stage
+  durations, and the projects with the largest scan artifacts. The audit event
+  of a deleted scan now keeps its status, kind and times so deleted scans are
+  still counted; scans deleted earlier are shown as unverifiable where their
+  outcome is unknown.
+
 ### Fixed
 
 - The last line of `scripts/install.sh` printed `\033[1m` around the portal address.

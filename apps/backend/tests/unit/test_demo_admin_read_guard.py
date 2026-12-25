@@ -45,6 +45,8 @@ EXPECTED_ALLOWED: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/v1/admin/health"),
         ("GET", "/v1/admin/disk"),
+        # Scoped to the demo organisation by services.demo_scope.
+        ("GET", "/v1/admin/usage"),
         ("GET", "/v1/admin/trivy/health"),
         ("GET", "/v1/admin/kev/health"),
         ("GET", "/v1/admin/eol/health"),
