@@ -182,7 +182,99 @@ def _permissive(
     )
 
 
-def _permissive_patent(spdx_id: str, *, text: str = _ATTR_TEXT) -> LicenseObligations:
+# ---------------------------------------------------------------------------
+# What each license says about patents. ``patent_grant`` is whether the text has
+# an express grant; a license without one can still have a patent row (GPL-2.0).
+# ---------------------------------------------------------------------------
+
+_PATENT_GENERIC = (
+    "The license includes an express patent grant from contributors; "
+    "asserting a covered patent against the work can terminate your "
+    "patent rights."
+)
+_PATENT_GPL3 = (
+    "Contributors grant an express patent license; do not impose "
+    "further patent restrictions on downstream recipients."
+)
+_PATENT_GPL2 = (
+    "GPL-2.0 has no clause that expressly grants a patent license. Section 7 says that if a "
+    "patent license would not permit royalty-free redistribution by everyone who receives "
+    "copies, the program may not be distributed."
+)
+_PATENT_LGPL3 = (
+    "LGPL-3.0 incorporates the terms of GPL-3.0. Section 11 of GPL-3.0 has each contributor "
+    "grant a patent license under its essential patent claims, and section 10 does not allow "
+    "litigation alleging that the program infringes a patent."
+)
+_PATENT_SSPL = (
+    "Section 11 has each contributor grant a patent license under its essential patent "
+    "claims. Section 10 does not allow litigation alleging that the program infringes a "
+    "patent."
+)
+_PATENT_ARTISTIC2 = (
+    "Section 13 includes a patent license for claims licensable by the copyright holder that "
+    "the package necessarily infringes. The license terminates for a party that files patent "
+    "litigation alleging that the package infringes a patent."
+)
+_PATENT_UPL = (
+    "The license grants rights under patents that each licensor owns or can freely license, "
+    "covering the software and the larger works listed with it. The text has no clause that "
+    "ends the grant when a patent claim is made."
+)
+_PATENT_BLUEOAK = (
+    "Each contributor licenses the patent claims it can license, or becomes able to license, "
+    "that the software would otherwise infringe. The text has no clause that ends the grant "
+    "when a patent claim is made."
+)
+_PATENT_MPL2 = (
+    "Each contributor grants a patent license for its contributions (section 2.1(b)). Under "
+    "section 5.2, all rights granted by section 2.1 terminate for a party that starts "
+    "litigation alleging that a contributor version infringes a patent."
+)
+_PATENT_MPL11 = (
+    "The initial developer and each contributor grant a patent license (sections 2.1(b) and "
+    "2.2(b)). Section 8.2 sets out when a party that starts patent litigation against them "
+    "loses rights granted by sections 2.1 and 2.2."
+)
+_PATENT_CDDL = (
+    "The initial developer and each contributor grant a patent license (sections 2.1(b) and "
+    "2.2(b)). Under section 6.2, a patent infringement claim against them ends the rights "
+    "granted by sections 2.1 and 2.2 after 60 days' notice unless the claim is withdrawn."
+)
+_PATENT_AFL3 = (
+    "The licensor grants a patent license for claims embodied in the original work (section "
+    "2). Under section 10, the whole license terminates for a party that brings an action "
+    "alleging that the original work infringes a patent."
+)
+_PATENT_GPL2_OR_LATER = (
+    f"{_PATENT_GPL2} Section 9 lets the recipient choose a later version of the GPL, which "
+    "has its own patent terms."
+)
+
+#: The patent text an earlier version of this catalog gave a license; ``None`` where it
+#: had none. A stored row that still holds it is brought up to date by
+#: ``obligation_service.sync_catalog_obligations``.
+_FORMER_PATENT_TEXT: dict[str, str | None] = {
+    "GPL-2.0-only": _PATENT_GPL3,
+    "GPL-2.0-or-later": _PATENT_GPL3,
+    "LGPL-3.0-only": None,
+    "LGPL-3.0-or-later": None,
+    "SSPL-1.0": None,
+    "Artistic-2.0": None,
+    "UPL-1.0": _PATENT_GENERIC,
+    "BlueOak-1.0.0": _PATENT_GENERIC,
+    "MPL-2.0": _PATENT_GENERIC,
+    "MPL-1.1": _PATENT_GENERIC,
+    "CDDL-1.0": _PATENT_GENERIC,
+    "CDDL-1.1": _PATENT_GENERIC,
+    "AFL-3.0": _PATENT_GENERIC,
+}
+FORMER_PATENT_TEXTS = frozenset({_PATENT_GENERIC, _PATENT_GPL3})
+
+
+def _permissive_patent(
+    spdx_id: str, *, text: str = _ATTR_TEXT, patent_text: str = _PATENT_GENERIC
+) -> LicenseObligations:
     """Permissive attribution license that ALSO carries an express patent grant.
 
     Used for UPL-1.0 / AFL-3.0 / MS-PL / BlueOak-1.0.0 — like :func:`_permissive`
@@ -197,12 +289,7 @@ def _permissive_patent(spdx_id: str, *, text: str = _ATTR_TEXT) -> LicenseObliga
             "Include a copy of the license text with any redistribution so "
             "recipients receive the same grant and disclaimers.",
         ),
-        (
-            KIND_PATENT,
-            "The license includes an express patent grant from contributors; "
-            "asserting a covered patent against the work can terminate your "
-            "patent rights.",
-        ),
+        (KIND_PATENT, patent_text),
     )
     return LicenseObligations(
         spdx_id=spdx_id,
@@ -223,7 +310,7 @@ def _public_domain(spdx_id: str) -> LicenseObligations:
 def _weak_copyleft(
     spdx_id: str,
     *,
-    patent_grant: bool = False,
+    patent_text: str | None = None,
     extra_rows: tuple[tuple[str, str], ...] = (),
 ) -> LicenseObligations:
     rows: list[tuple[str, str]] = [
@@ -245,15 +332,8 @@ def _weak_copyleft(
             "the files you changed.",
         ),
     ]
-    if patent_grant:
-        rows.append(
-            (
-                KIND_PATENT,
-                "The license includes an express patent grant from contributors; "
-                "asserting a covered patent against the work can terminate your "
-                "patent rights.",
-            )
-        )
+    if patent_text:
+        rows.append((KIND_PATENT, patent_text))
     rows.extend(extra_rows)
     return LicenseObligations(
         spdx_id=spdx_id,
@@ -262,13 +342,13 @@ def _weak_copyleft(
         copyright_notice_required=True,
         state_changes_required=True,
         source_disclosure=SourceDisclosure.LIBRARY,
-        patent_grant=patent_grant,
+        patent_grant=patent_text is not None,
         same_license_required=False,  # file/library scoped, not whole-work
         rows=tuple(rows),
     )
 
 
-def _lgpl(spdx_id: str) -> LicenseObligations:
+def _lgpl(spdx_id: str, *, patent_text: str | None = None) -> LicenseObligations:
     """LGPL — library-scoped copyleft + relink/replace right for the library."""
     return LicenseObligations(
         spdx_id=spdx_id,
@@ -277,7 +357,7 @@ def _lgpl(spdx_id: str) -> LicenseObligations:
         copyright_notice_required=True,
         state_changes_required=True,
         source_disclosure=SourceDisclosure.LIBRARY,
-        patent_grant=False,
+        patent_grant=patent_text is not None,
         same_license_required=False,  # only the LIBRARY itself is copyleft
         rows=(
             (
@@ -303,11 +383,14 @@ def _lgpl(spdx_id: str) -> LicenseObligations:
                 "License any modifications you make to the library itself under "
                 "the LGPL and note the changes.",
             ),
-        ),
+        )
+        + (((KIND_PATENT, patent_text),) if patent_text else ()),
     )
 
 
-def _gpl(spdx_id: str) -> LicenseObligations:
+def _gpl(
+    spdx_id: str, *, patent_grant: bool = True, patent_text: str = _PATENT_GPL3
+) -> LicenseObligations:
     """GPL — strong, whole-program copyleft (conveying-triggered)."""
     return LicenseObligations(
         spdx_id=spdx_id,
@@ -319,7 +402,7 @@ def _gpl(spdx_id: str) -> LicenseObligations:
         # like the weak-copyleft licenses (LIBRARY); the whole-program reach is
         # carried by ``same_license_required``. AGPL extends this to NETWORK.
         source_disclosure=SourceDisclosure.LIBRARY,
-        patent_grant=True,  # GPLv3 §11 patent grant
+        patent_grant=patent_grant,  # GPLv3 §11; GPLv2 has none
         same_license_required=True,
         rows=(
             (
@@ -336,11 +419,7 @@ def _gpl(spdx_id: str) -> LicenseObligations:
                 KIND_MODIFICATIONS,
                 "Mark modified files with prominent change notices and dates.",
             ),
-            (
-                KIND_PATENT,
-                "Contributors grant an express patent license; do not impose "
-                "further patent restrictions on downstream recipients.",
-            ),
+            (KIND_PATENT, patent_text),
         ),
     )
 
@@ -364,11 +443,7 @@ def _agpl(spdx_id: str) -> LicenseObligations:
             KIND_MODIFICATIONS,
             "Mark modified files with prominent change notices and dates.",
         ),
-        (
-            KIND_PATENT,
-            "Contributors grant an express patent license; do not impose "
-            "further patent restrictions on downstream recipients.",
-        ),
+        (KIND_PATENT, _PATENT_GPL3),
     )
     return LicenseObligations(
         spdx_id=base.spdx_id,
@@ -392,7 +467,7 @@ def _sspl(spdx_id: str) -> LicenseObligations:
         copyright_notice_required=True,
         state_changes_required=True,
         source_disclosure=SourceDisclosure.NETWORK,
-        patent_grant=False,
+        patent_grant=True,
         same_license_required=True,
         rows=(
             (
@@ -410,6 +485,7 @@ def _sspl(spdx_id: str) -> LicenseObligations:
                 KIND_MODIFICATIONS,
                 "Mark modified files with prominent change notices and dates.",
             ),
+            (KIND_PATENT, _PATENT_SSPL),
         ),
     )
 
@@ -601,6 +677,7 @@ _CATALOG: dict[str, LicenseObligations] = {
         license_text_inclusion_required=True,
         copyright_notice_required=True,
         state_changes_required=True,
+        patent_grant=True,
         rows=(
             (
                 KIND_ATTRIBUTION,
@@ -613,6 +690,7 @@ _CATALOG: dict[str, LicenseObligations] = {
                 "If you modify the package, document your changes and how they "
                 "differ from the Standard Version (Artistic-2.0 §§4–6).",
             ),
+            (KIND_PATENT, _PATENT_ARTISTIC2),
         ),
     ),
     # PHP-3.01 — https://spdx.org/licenses/PHP-3.01.html (attribution + naming)
@@ -712,37 +790,37 @@ _CATALOG: dict[str, LicenseObligations] = {
         ),
     ),
     # UPL-1.0 — https://spdx.org/licenses/UPL-1.0.html (permissive + large patent grant)
-    "UPL-1.0": _permissive_patent("UPL-1.0"),
+    "UPL-1.0": _permissive_patent("UPL-1.0", patent_text=_PATENT_UPL),
     # AFL-3.0 — https://spdx.org/licenses/AFL-3.0.html (permissive + express patent grant)
-    "AFL-3.0": _permissive_patent("AFL-3.0"),
+    "AFL-3.0": _permissive_patent("AFL-3.0", patent_text=_PATENT_AFL3),
     # MS-PL — https://spdx.org/licenses/MS-PL.html (permissive + patent grant)
     "MS-PL": _permissive_patent("MS-PL"),
     # BlueOak-1.0.0 — https://spdx.org/licenses/BlueOak-1.0.0.html (permissive + patent)
-    "BlueOak-1.0.0": _permissive_patent("BlueOak-1.0.0"),
+    "BlueOak-1.0.0": _permissive_patent("BlueOak-1.0.0", patent_text=_PATENT_BLUEOAK),
     # MIT-0 — https://spdx.org/licenses/MIT-0.html (MIT No Attribution)
     "MIT-0": _public_domain("MIT-0"),
     # ----- Weak copyleft / conditional -----------------------------------
     # MPL-2.0 — https://spdx.org/licenses/MPL-2.0.html (file-level copyleft + patent)
-    "MPL-2.0": _weak_copyleft("MPL-2.0", patent_grant=True),
+    "MPL-2.0": _weak_copyleft("MPL-2.0", patent_text=_PATENT_MPL2),
     # MPL-1.1 — https://spdx.org/licenses/MPL-1.1.html (file-level copyleft + patent)
-    "MPL-1.1": _weak_copyleft("MPL-1.1", patent_grant=True),
+    "MPL-1.1": _weak_copyleft("MPL-1.1", patent_text=_PATENT_MPL11),
     # EPL-1.0 — https://spdx.org/licenses/EPL-1.0.html (module copyleft + patent)
-    "EPL-1.0": _weak_copyleft("EPL-1.0", patent_grant=True),
+    "EPL-1.0": _weak_copyleft("EPL-1.0", patent_text=_PATENT_GENERIC),
     # EPL-2.0 — https://spdx.org/licenses/EPL-2.0.html (module copyleft + patent)
-    "EPL-2.0": _weak_copyleft("EPL-2.0", patent_grant=True),
+    "EPL-2.0": _weak_copyleft("EPL-2.0", patent_text=_PATENT_GENERIC),
     # CDDL-1.0 — https://spdx.org/licenses/CDDL-1.0.html (file copyleft + patent)
-    "CDDL-1.0": _weak_copyleft("CDDL-1.0", patent_grant=True),
+    "CDDL-1.0": _weak_copyleft("CDDL-1.0", patent_text=_PATENT_CDDL),
     # CDDL-1.1 — https://spdx.org/licenses/CDDL-1.1.html (file copyleft + patent)
-    "CDDL-1.1": _weak_copyleft("CDDL-1.1", patent_grant=True),
+    "CDDL-1.1": _weak_copyleft("CDDL-1.1", patent_text=_PATENT_CDDL),
     # LGPL family — https://spdx.org/licenses/LGPL-2.1-only.html (+ variants)
     "LGPL-2.0-only": _lgpl("LGPL-2.0-only"),
     "LGPL-2.0-or-later": _lgpl("LGPL-2.0-or-later"),
     "LGPL-2.1-only": _lgpl("LGPL-2.1-only"),
     "LGPL-2.1-or-later": _lgpl("LGPL-2.1-or-later"),
-    "LGPL-3.0-only": _lgpl("LGPL-3.0-only"),
-    "LGPL-3.0-or-later": _lgpl("LGPL-3.0-or-later"),
+    "LGPL-3.0-only": _lgpl("LGPL-3.0-only", patent_text=_PATENT_LGPL3),
+    "LGPL-3.0-or-later": _lgpl("LGPL-3.0-or-later", patent_text=_PATENT_LGPL3),
     # MS-RL — https://spdx.org/licenses/MS-RL.html (file-level reciprocal + patent)
-    "MS-RL": _weak_copyleft("MS-RL", patent_grant=True),
+    "MS-RL": _weak_copyleft("MS-RL", patent_text=_PATENT_GENERIC),
     # OFL-1.1 — https://spdx.org/licenses/OFL-1.1.html (font share-alike + reserved name)
     "OFL-1.1": LicenseObligations(
         spdx_id="OFL-1.1",
@@ -905,8 +983,10 @@ _CATALOG: dict[str, LicenseObligations] = {
     ),
     # ----- Strong copyleft / forbidden -----------------------------------
     # GPL family — https://spdx.org/licenses/GPL-3.0-only.html (+ variants)
-    "GPL-2.0-only": _gpl("GPL-2.0-only"),
-    "GPL-2.0-or-later": _gpl("GPL-2.0-or-later"),
+    "GPL-2.0-only": _gpl("GPL-2.0-only", patent_grant=False, patent_text=_PATENT_GPL2),
+    "GPL-2.0-or-later": _gpl(
+        "GPL-2.0-or-later", patent_grant=False, patent_text=_PATENT_GPL2_OR_LATER
+    ),
     "GPL-3.0-only": _gpl("GPL-3.0-only"),
     "GPL-3.0-or-later": _gpl("GPL-3.0-or-later"),
     # AGPL family — https://spdx.org/licenses/AGPL-3.0-only.html (network copyleft)
@@ -949,6 +1029,27 @@ def _split_compound(expression: str) -> list[str]:
     return [t.strip() for t in re.split(r"\s+(?:AND|OR|WITH)\s+|[()]", expression)]
 
 
+def _entries_for(spdx_id: str | None) -> list[LicenseObligations]:
+    """The catalog entries an SPDX id or expression names, in its order."""
+    if not spdx_id:
+        return []
+    direct = _CATALOG.get(spdx_id)
+    if direct is not None:
+        return [direct]
+    operands = dict.fromkeys(_split_compound(spdx_id))
+    return [_CATALOG[operand] for operand in operands if operand in _CATALOG]
+
+
+def _spdx_page(spdx_id: str) -> str:
+    return f"https://spdx.org/licenses/{spdx_id}.html"
+
+
+def _former_patent_text(entry: LicenseObligations) -> str | None:
+    if entry.spdx_id in _FORMER_PATENT_TEXT:
+        return _FORMER_PATENT_TEXT[entry.spdx_id]
+    return next((text for kind, text in entry.rows if kind == KIND_PATENT), None)
+
+
 def obligations_for(
     spdx_id: str | None,
     *,
@@ -974,26 +1075,9 @@ def obligations_for(
         satisfy whatever any constituent license demands), and it mirrors the
         "most restrictive wins" posture of the category classifier.
     """
-    if not spdx_id:
-        return []
-
-    direct = _CATALOG.get(spdx_id)
-    if direct is not None:
-        entries = [direct]
-    else:
-        entries = []
-        seen_ids: set[str] = set()
-        for tok in _split_compound(spdx_id):
-            if not tok or tok in seen_ids:
-                continue
-            seen_ids.add(tok)
-            hit = _CATALOG.get(tok)
-            if hit is not None:
-                entries.append(hit)
-        if not entries:
-            return []
-
+    entries = _entries_for(spdx_id)
     out: list[tuple[str, str, str | None]] = []
+    ungranted: list[tuple[str, str, str | None]] = []
     seen: set[tuple[str, str]] = set()
     for entry in entries:
         # Deep-link target: the license's own ``reference_url`` when the row has
@@ -1002,14 +1086,39 @@ def obligations_for(
         # sparseness this catalog fixes), so falling back to the deterministic
         # SPDX URL keeps the Obligations drawer / NOTICE link working instead of
         # emitting a null link.
-        link = reference_url or f"https://spdx.org/licenses/{entry.spdx_id}.html"
+        link = reference_url or _spdx_page(entry.spdx_id)
         for kind, text in entry.rows:
             key = (kind, text)
             if key in seen:
                 continue
             seen.add(key)
-            out.append((kind, text, link))
-    return out
+            if kind == KIND_PATENT and not entry.patent_grant:
+                ungranted.append((kind, text, link))
+            else:
+                out.append((kind, text, link))
+    # Only the first row of a kind is stored for a license. A grant is what the
+    # reader needs to know of, so "has no clause" does not take its place.
+    return out + ungranted
+
+
+def corrected_patent_row(
+    spdx_id: str | None, *, text: str, link: str | None, reference_url: str | None = None
+) -> tuple[str, str | None] | None:
+    """What a stored patent row should say, or ``None`` when it is not a text
+    an earlier version of this catalog wrote, or needs no change."""
+    entries = _entries_for(spdx_id)
+    former = [
+        (was, entry)
+        for entry in entries
+        if (was := _former_patent_text(entry)) is not None
+    ]
+    if not former or former[0][0] != text:
+        return None
+    rows = obligations_for(spdx_id, reference_url=reference_url)
+    now_text, now_link = next((t, at) for kind, t, at in rows if kind == KIND_PATENT)
+    if link != _spdx_page(former[0][1].spdx_id):
+        now_link = link
+    return None if (now_text, now_link) == (text, link) else (now_text, now_link)
 
 
 def catalog_spdx_ids() -> frozenset[str]:
@@ -1018,6 +1127,7 @@ def catalog_spdx_ids() -> frozenset[str]:
 
 
 __all__ = [
+    "FORMER_PATENT_TEXTS",
     "KIND_ATTRIBUTION",
     "KIND_COPYLEFT",
     "KIND_MODIFICATIONS",
@@ -1027,6 +1137,7 @@ __all__ = [
     "LicenseObligations",
     "SourceDisclosure",
     "catalog_spdx_ids",
+    "corrected_patent_row",
     "get_license_obligations",
     "obligations_for",
 ]

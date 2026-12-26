@@ -59,6 +59,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   project are read-only: a change answers 409 until the project is restored.
 - `python -m scripts.sca_identity_backfill --check` skips an audit row that
   holds an invalid finding id, with a warning.
+- The obligation catalog's patent entries follow the license texts. GPL-2.0
+  lists no express patent grant; LGPL-3.0, SSPL-1.0 and Artistic-2.0 do. The
+  entries of MPL, CDDL and AFL-3.0 state what ends the grant, and those of
+  UPL-1.0 and BlueOak-1.0.0 state that no clause ends it when a patent claim is
+  made. Stored rows are updated when a Compliance tab or a NOTICE is next opened;
+  fulfilment records and text you wrote are kept. NOTICE files downloaded earlier
+  do not change; download them again. The entry is called **Patent terms**.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still
