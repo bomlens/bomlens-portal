@@ -70,9 +70,9 @@ jobs:
 
       # --- Regenerate the OpenAPI spec from the live backend BEFORE the docs
       # build, so the published Redoc reference always reflects the current
-      # API on the same Python (3.12) CI uses. The committed
-      # docs-site/static/openapi.json is only a local-build fallback; this
-      # step overwrites it for the deploy. dump_openapi.py is read-only on the
+      # API on the same Python (3.12) CI uses. ci.yml checks the committed
+      # docs-site/static/openapi.json against the code; this step overwrites
+      # it for the deploy all the same. dump_openapi.py is read-only on the
       # backend (it imports main.app and calls app.openapi()). -------------
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -99,8 +99,7 @@ jobs:
             tools/postman/package-lock.json
 
       # --- Regenerate the Postman collection from the OpenAPI spec just
-      # written above (C6), same "committed copy is only a local-build
-      # fallback" contract as the OpenAPI spec itself: the tool has its own
+      # written above (C6), the same way as the OpenAPI spec itself: the tool has its own
       # package.json (openapi-to-postmanv2 is a real dependency tree, unlike
       # the zero-dependency tools/em-dash and tools/ko-style), isolated here
       # so it never touches the product's own dependency graph. ------------

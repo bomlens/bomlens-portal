@@ -104,6 +104,13 @@ CHECKS: list[Check] = [
         "tools/mutate/selftest.py",
     ),
     Check("Run mypy", "backend", ["mypy", "."], BACKEND, "mypy .", ["mypy"]),
+    Check(
+        "Check openapi.json is up to date",
+        "backend",
+        [sys.executable, "scripts/dump_openapi.py", "--check"],
+        REPO_ROOT,
+        "scripts/dump_openapi.py --check",
+    ),
     # #435 - regenerates in place; a stale lock is left regenerated on disk
     # (matching CI, which does not restore it either), ready to review and
     # commit. The 6-line pip-compile header is stripped before diffing (its

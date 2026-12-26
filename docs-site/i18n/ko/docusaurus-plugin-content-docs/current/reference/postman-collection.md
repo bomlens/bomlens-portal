@@ -47,7 +47,7 @@ Postman에서는 컬렉션 이름 → **Variables** 탭 → **Current value** �
 
 ## 다시 생성하기
 
-저장소에 커밋된 파일은 로컬 문서 빌드용 대체본이라 코드보다 오래됐을 수 있습니다. 실제 배포되는 문서 사이트는 매 배포마다 새로 생성합니다(`tools/postman/dump_postman_collection.mjs`를 `.github/workflows/docs.yml`이 OpenAPI 스펙 재생성 직후에 실행합니다). 직접 다시 생성하려면 컬렉션이 스펙에서 만들어지므로 OpenAPI 스펙을 먼저 재생성합니다. 저장소 루트에서, 백엔드 Python 의존성을 설치한 상태로 실행합니다.
+커밋된 OpenAPI 스펙이 코드와 다르거나, 커밋된 컬렉션이 스펙과 다르면 CI가 실패합니다. 배포되는 문서 사이트도 배포할 때마다 둘을 새로 만듭니다. API를 바꿨다면 두 파일을 다시 생성해 함께 커밋하세요. 컬렉션은 스펙으로 만들므로 OpenAPI 스펙을 먼저 생성합니다. 저장소 루트에서 Python 3.12로, 백엔드 Python 의존성을 설치한 상태로 실행합니다.
 
 ```bash
 python scripts/dump_openapi.py

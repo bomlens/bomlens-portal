@@ -725,6 +725,15 @@ jobs:
         working-directory: apps/backend
         run: mypy .
 
+      # The committed docs-site/static/openapi.json is read by the docs build,
+      # the Postman collection and anybody who generates a client from a tag.
+      # The dump is byte-identical on the same Python and the pinned
+      # dependencies, which is what this leg installs. A contributor on another
+      # Python minor may get a different file; Python 3.12 is what counts.
+      - name: Check openapi.json is up to date
+        if: env.BACKEND_LEG == 'true'
+        run: python scripts/dump_openapi.py --check
+
       - name: Setup Node
         if: matrix.target == 'frontend'
         uses: actions/setup-node@v4
@@ -922,24 +931,6 @@ jobs:
             tests/unit
           mv .coverage ".coverage.backend-unit-$SHARD-of-$SHARDS"
           mv shard-report.json "shard-report-$SHARD.json"
-
-      # v2.1 Track B (B4) — NOTE: there is deliberately NO byte-exact OpenAPI
-      # freshness gate here. A previous version ran
-      # `python scripts/dump_openapi.py --check` to diff the committed
-      # docs-site/static/openapi.json against `app.openapi()`. That gate was
-      # brittle across environments: FastAPI/Pydantic serialise the schema
-      # slightly differently depending on the Python / library minor version,
-      # so a snapshot generated locally on Python 3.11 would not be
-      # byte-identical to one regenerated on CI's Python 3.12 — failing the PR
-      # for a non-substantive reason. The committed openapi.json is now only a
-      # local-build fallback; the docs deploy workflow (.github/workflows/
-      # docs.yml) regenerates it from the live app on the same Python as CI
-      # before publishing, so the hosted Redoc reference is always fresh.
-      #
-      # Real contract drift (a route / method / param added or removed) is
-      # still gated — version-independently — by the METHOD+path→param subset
-      # check in apps/backend/tests/unit/test_openapi_contract.py
-      # (openapi_endpoints.json), which runs as part of the pytest step above.
 
       # `include-hidden-files` is not optional here: `.coverage.<leg>` starts
       # with a dot, and upload-artifact v4 drops hidden files by default. Without
@@ -1612,7 +1603,18 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: docs-site/package-lock.json
+          cache-dependency-path: |
+            docs-site/package-lock.json
+            tools/postman/package-lock.json
+
+      # Built from the committed openapi.json, so this needs no backend. The
+      # `typecheck (backend)` leg checks that file against the code.
+      - name: Install Postman collection tooling
+        working-directory: tools/postman
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the Postman collection is up to date
+        run: node tools/postman/dump_postman_collection.mjs --check
 
       - name: Install docs deps
         working-directory: docs-site

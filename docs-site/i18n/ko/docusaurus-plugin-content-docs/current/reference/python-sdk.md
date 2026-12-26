@@ -81,7 +81,7 @@ FastAPI는 각 operation id를 그 동작을 구현한 Python 함수 이름에�
 bash tools/python-sdk/generate.sh <버전>
 ```
 
-Node(생성기의 npm 래퍼, `tools/python-sdk/package.json`에 버전 고정), JVM(생성기 자체가 JVM 위에서 동작합니다. 빌드 시점에만 쓰는 도구이며 배포된 제품에는 전혀 들어가지 않습니다), 그리고 마지막 패키징 단계를 위한 `pip install build`가 필요합니다. 생성기는 `docs-site/static/openapi.json`을 읽는데 커밋된 사본이 코드보다 오래됐을 수 있으므로, 먼저 `python scripts/dump_openapi.py`로 재생성하세요. 그렇지 않으면 클라이언트에 빠진 엔드포인트가 생깁니다.
+Node(생성기의 npm 래퍼, `tools/python-sdk/package.json`에 버전 고정), JVM(생성기 자체가 JVM 위에서 동작합니다. 빌드 시점에만 쓰는 도구이며 배포된 제품에는 전혀 들어가지 않습니다), 그리고 마지막 패키징 단계를 위한 `pip install build`가 필요합니다. 생성기는 `docs-site/static/openapi.json`을 읽으므로, API를 바꿨다면 먼저 `python scripts/dump_openapi.py`로 재생성하세요. 그렇지 않으면 클라이언트에 빠진 엔드포인트가 생깁니다.
 
 ## 함께 보기
 

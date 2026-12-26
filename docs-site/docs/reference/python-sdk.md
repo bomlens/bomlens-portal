@@ -81,7 +81,7 @@ FastAPI derives each operation id from the Python function name that implements 
 bash tools/python-sdk/generate.sh <version>
 ```
 
-Requires Node (the generator's npm wrapper, pinned in `tools/python-sdk/package.json`), a JVM (the generator itself runs on one; this is a build-time-only dependency and never runs in the deployed product), and `pip install build` for the final packaging step. It reads `docs-site/static/openapi.json`, and the committed copy can be older than the code, so run `python scripts/dump_openapi.py` first; otherwise the client misses endpoints.
+Requires Node (the generator's npm wrapper, pinned in `tools/python-sdk/package.json`), a JVM (the generator itself runs on one; this is a build-time-only dependency and never runs in the deployed product), and `pip install build` for the final packaging step. It reads `docs-site/static/openapi.json`, so after changing the API run `python scripts/dump_openapi.py` first; otherwise the client misses endpoints.
 
 ## See also
 
