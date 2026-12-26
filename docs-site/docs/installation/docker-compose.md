@@ -408,12 +408,22 @@ The most common causes:
 the postgres container cannot read scripts/postgres-init.sh
 ```
 
-The clone was made with a restrictive `umask` (077, for example), and the containers read these files as another account. The wizard stops before it starts anything and prints the command that corrects each file. It changes no permission itself. `scripts/postgres-init.sh` holds no secret, so everyone may read it. The signing key and the package registry files do: give them to the worker's group as the message says, and keep `.env` readable by its owner only. Then run the wizard again.
+The clone was made with a restrictive `umask` (077, for example), and the containers read these files as another account. The wizard stops before it starts anything and prints the command that corrects each file. It changes no permission itself. `scripts/postgres-init.sh` holds no secret, so everyone may read it. The signing key and the package registry files do: give each one the message names to the worker's group. That is group 1000 of the host with a usual Docker (`getent group 1000` shows who else is in it), and another number with rootless Docker or `userns-remap`. Keep `.env` readable by its owner only. Then run the wizard again.
 
-The wizard of 0.31.0 and older did not check this. With separate database roles, it stopped at `backend did not answer /health`, and the backend log has `password authentication failed for user "trustedoss_app"`: PostgreSQL makes that role on its first start only, and could not read the script that does it. Correct the file and run the script once in the container. It uses the password in `.env`, and the database keeps its data:
+The wizard of 0.31.0 and older did not check this. With separate database roles, it stopped at `backend did not answer /health`, and the backend log has `password authentication failed for user "trustedoss_app"`: PostgreSQL makes that role on its first start only, and could not read the script that does it. Correct the file and run the script once in the container.
+
+The passwords have to be those of the first install. If you ran the wizard again and it moved `.env` aside (`moved existing .env → .env.backup-<time>`), the new `.env` has passwords the database does not know. Copy the `.env.backup-<time>` of the first install back to `.env`, then create the PostgreSQL container again so that it has them too. The database stays in its volume:
 
 ```bash
-chmod o+r scripts/postgres-init.sh
+docker-compose stop postgres
+docker-compose rm -f postgres
+docker-compose up -d postgres
+```
+
+Then make the role. The database keeps its data:
+
+```bash
+chmod o+rx scripts/postgres-init.sh
 docker-compose exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-app-role.sh
 ```
 

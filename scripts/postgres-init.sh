@@ -26,13 +26,17 @@
 #     ``ALTER ROLE trustedoss_app WITH PASSWORD '...'`` by hand and
 #     update .env in lockstep.
 
+# The image runs this file when it is executable and sources it when it is not
+# (a noexec mount, a copy that lost the bit). In a subshell without an early
+# `exit 0`, so that both give the same result: sourced, an exit would end the
+# image's own start script half way, and `set -u` would stay on in it.
+(
 set -euo pipefail
 
 if [[ -z "${POSTGRES_APP_PASSWORD:-}" ]]; then
   echo "[trustedoss-app-role] POSTGRES_APP_PASSWORD unset — skipping L1 role provisioning"
   echo "[trustedoss-app-role] (single-role legacy mode; alembic 0014 will be a no-op)"
-  exit 0
-fi
+else
 
 app_user="${POSTGRES_APP_USER:-trustedoss_app}"
 
@@ -84,3 +88,5 @@ psql --username "${POSTGRES_USER}" --dbname "${POSTGRES_DB}" \
 SQL
 
 echo "[trustedoss-app-role] provisioned ${app_user} (alembic 0014 will apply GRANTs)"
+fi
+)

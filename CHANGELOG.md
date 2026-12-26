@@ -107,6 +107,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   installation with separate database roles had no runtime role. `install.sh`
   also no longer ends as a success when that first setup did not finish, and
   `upgrade.sh` names a missing runtime role before it stops anything.
+- PostgreSQL's first start finishes when `scripts/postgres-init.sh` lost its
+  executable bit and the installation has one database role.
 - `restore.sh` with separate database roles gives the runtime role only what the
   backup names. It could also insert into the archive of old verdicts.
 

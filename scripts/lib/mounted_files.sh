@@ -38,9 +38,11 @@ check_mounted_files() {
   # The setup files PostgreSQL runs on its first start, an override's included.
   # shellcheck disable=SC2016  # expanded in the container
   if ! out="$("$@" run --rm --no-deps -T --user postgres --entrypoint sh postgres -c '
+      # Opened, not tested: `-r` reads the mode bits only. A name that is there
+      # but cannot be looked at (SELinux) is reported too.
       for f in /docker-entrypoint-initdb.d/*.sh /docker-entrypoint-initdb.d/*.sql /docker-entrypoint-initdb.d/*.sql.*; do
-        [ -e "$f" ] || continue
-        [ -f "$f" ] && [ -r "$f" ] || echo "unreadable:$f"
+        case "$f" in *"*"*) continue ;; esac # nothing matched
+        [ -f "$f" ] && (: <"$f") 2>/dev/null || echo "unreadable:$f"
       done
       echo checked' 2>&1)" || ! grep -q '^checked' <<<"$out"; then
     printf '%s\n' "$out" >&2
@@ -51,7 +53,7 @@ check_mounted_files() {
     bad=1
     if [ "$path" = "$_POSTGRES_SETUP" ]; then
       _mounted_files_say "the postgres container cannot read scripts/postgres-init.sh. The file holds no secret. Correct it with:"
-      _mounted_files_say "  chmod o+r scripts/postgres-init.sh"
+      _mounted_files_say "  chmod o+rx scripts/postgres-init.sh"
     else
       _mounted_files_say "the postgres container cannot read ${path}; give the file you mount there read permission for its postgres user"
     fi
@@ -70,15 +72,18 @@ check_mounted_files() {
   if [ -n "$key$registry" ]; then
     # shellcheck disable=SC2016  # expanded in the container
     if ! out="$("$@" run --rm --no-deps -T --entrypoint sh worker-scan -c '
-        [ -z "$1" ] || [ -r "$1" ] || echo "unreadable:key"
-        d=/etc/bomlens-portal/registry
+        if [ -n "$1" ]; then
+          if ! [ -x /cosign ]; then echo "unreadable:key-dir:"
+          elif ! (: <"$1") 2>/dev/null; then echo "unreadable:key:${1#/cosign/}"; fi
+        fi
         if [ -n "$2" ]; then
-          if [ -r "$d" ] && [ -x "$d" ]; then
-            for f in "$d"/* "$d"/.[!.]*; do
-              [ "$f" = "$d/.gitkeep" ] || [ ! -e "$f" ] || [ -r "$f" ] || echo "unreadable:registry"
+          if cd /etc/bomlens-portal/registry 2>/dev/null && [ -r . ]; then
+            for f in * .[!.]*; do
+              case "$f" in *"*"* | .gitkeep) continue ;; esac
+              (: <"$f") 2>/dev/null || echo "unreadable:registry:$f"
             done
           else
-            echo "unreadable:registry"
+            echo "unreadable:registry-dir:"
           fi
         fi
         echo checked' sh "$key" "$registry" 2>&1)" || ! grep -q '^checked' <<<"$out"; then
@@ -86,17 +91,29 @@ check_mounted_files() {
       _mounted_files_say "could not check the files the worker reads (see above)"
       return 1
     fi
-    if grep -q '^unreadable:key' <<<"$out"; then
-      bad=1
-      path="$(_mounted_dir COSIGN_KEYS_HOST_PATH ./secrets/cosign)"
-      _mounted_files_say "the worker (uid 1000) cannot read the signing key COSIGN_KEY_PATH names. Do not open it to everyone; give it to the worker's group:"
-      _mounted_files_say "  sudo chgrp 1000 '${path}' '${path}/${key#/cosign/}' && sudo chmod g+rx '${path}' && sudo chmod g+r '${path}/${key#/cosign/}'"
-    fi
-    if grep -q '^unreadable:registry' <<<"$out"; then
-      bad=1
-      _mounted_files_say "the worker (uid 1000) cannot read every file in ${registry}. They hold credentials, so do not open them to everyone; give them to the worker's group:"
-      _mounted_files_say "  sudo chgrp -R 1000 '${registry}' && sudo chmod -R g+rX '${registry}'"
-    fi
+    local cosign kind name secrets=0
+    cosign="$(_mounted_dir COSIGN_KEYS_HOST_PATH ./secrets/cosign)"
+    while IFS=: read -r _ kind name; do
+      if [ "$secrets" = 0 ]; then
+        secrets=1
+        bad=1
+        _mounted_files_say "the worker cannot read the files below. They hold secrets, so do not open them to everyone:"
+        _mounted_files_say "give each to the worker's group. That is group 1000 of the host with a usual Docker; with"
+        _mounted_files_say "rootless Docker or userns-remap it is another number. If the host has a group 1000 of its"
+        _mounted_files_say "own (getent group 1000), its members can read them too."
+      fi
+      case "$kind" in
+        key-dir) path="$cosign" ;;
+        key) path="$cosign/$name" ;;
+        registry-dir) path="$registry" ;;
+        *) path="$registry/$name" ;;
+      esac
+      path="$(printf '%q' "$path")"
+      case "$kind" in
+        *-dir) _mounted_files_say "  sudo chgrp 1000 $path && sudo chmod g+rx $path" ;;
+        *) _mounted_files_say "  sudo chgrp 1000 $path && sudo chmod g+r $path" ;;
+      esac
+    done < <(tr -d '\r' <<<"$out" | grep '^unreadable:')
   fi
   return "$bad"
 }
@@ -120,13 +137,15 @@ check_runtime_role() {
   [ "$(tail -n 1 <<<"$found" | tr -d '[:space:]')" != 1 ] || return 0
   _mounted_files_say "the database role ${role}, which the portal signs in as, does not exist. PostgreSQL makes it"
   _mounted_files_say "with scripts/postgres-init.sh, on its first start only, and that did not finish."
-  if "$@" exec -T --user postgres postgres test -r "$_POSTGRES_SETUP" >/dev/null 2>&1; then
+  if "$@" exec -T --user postgres postgres sh -c ': <"$1"' sh "$_POSTGRES_SETUP" >/dev/null 2>&1; then
     _mounted_files_say "The cause: $* logs postgres"
   else
     _mounted_files_say "The postgres container cannot read that file. It holds no secret. Correct it with:"
-    _mounted_files_say "  chmod o+r scripts/postgres-init.sh"
+    _mounted_files_say "  chmod o+rx scripts/postgres-init.sh"
   fi
-  _mounted_files_say "Then make the role with the password in .env, and run this script again with the same .env:"
+  _mounted_files_say "Then make the role, and run this script again with the .env of the first install. If .env was"
+  _mounted_files_say "replaced since, put that one back first: section \"A container cannot read a file of the clone\""
+  _mounted_files_say "of the install guide."
   _mounted_files_say "  $* exec -T postgres bash ${_POSTGRES_SETUP}"
   _mounted_files_say "The database keeps its data."
   return 1

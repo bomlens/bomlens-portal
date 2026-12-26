@@ -130,7 +130,7 @@ def test_an_unreadable_setup_file_is_named_with_its_command(install: _Install) -
     install.setup.chmod(0o000)
     code, said = install.run(CHECK)
     assert code == 1
-    assert "chmod o+r scripts/postgres-init.sh" in said
+    assert "chmod o+rx scripts/postgres-init.sh" in said
     assert install.setup.stat().st_mode & 0o777 == 0, "the script changed the permission"
 
 
@@ -166,8 +166,86 @@ def test_registry_files_are_checked_once_there_are_any(install: _Install, name: 
     (install.root / "registry" / ".gitkeep").chmod(0o000)
     code, said = install.run(CHECK)
     assert code == int(name is not None)
-    assert ("chgrp -R 1000" in said) is (name is not None)
+    assert ("chgrp 1000" in said) is (name is not None)
     assert "o+r" not in said
+    assert "-R" not in said, "a whole directory must not change hands"
+
+
+def test_only_the_unreadable_secrets_are_named_and_quoted(install: _Install) -> None:
+    registry = install.root / "it's ours"
+    registry.mkdir()
+    for name in ("settings.xml", "pip.conf"):
+        (install.root / "registry" / name).write_text("token")
+        (registry / name).write_text("token")
+    (install.root / "registry" / "pip.conf").chmod(0o000)
+    install.env(SINGLE + f"REGISTRY_CONFIG_HOST_PATH={registry}\n")
+    code, said = install.run(CHECK)
+    assert code == 1
+    assert "settings.xml" not in said
+    (command,) = [line for line in said.splitlines() if "sudo chgrp" in line]
+    assert BASH is not None
+    words = subprocess.run(  # noqa: S603 - fixed argv, test only
+        [BASH, "-c", "sudo() { printf '%s\\n' \"$@\"; }; " + command],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert words == [
+        "chgrp",
+        "1000",
+        f"{registry}/pip.conf",
+        "chmod",
+        "g+r",
+        f"{registry}/pip.conf",
+    ]
+
+
+def test_a_setup_file_that_cannot_be_looked_at_is_reported(install: _Install) -> None:
+    (install.root / "initdb" / "20-gone.sql").symlink_to(install.root / "nowhere")
+    code, said = install.run(CHECK)
+    assert code == 1
+    assert "20-gone.sql" in said
+
+
+@pytest.mark.parametrize("app_password", ["", "p'w"])
+@pytest.mark.parametrize("sourced", [True, False])
+def test_the_setup_script_does_the_same_run_or_sourced(
+    install: _Install, sourced: bool, app_password: str
+) -> None:
+    """Without its executable bit the image sources it into its own start script."""
+    script = REPO_ROOT / "scripts" / "postgres-init.sh"
+    install._program("psql", f"#!/bin/sh\ncat >/dev/null\necho made >>'{install.root}/made'\n")
+    assert BASH is not None
+    done = subprocess.run(  # noqa: S603 - fixed argv, test only
+        [
+            BASH,
+            "-Eeo",
+            "pipefail",
+            "-c",
+            f"{'.' if sourced else 'bash'} '{script}'; echo \"went on $UNSET_VARIABLE\"",
+        ],
+        env={
+            "PATH": f"{install.root}/bin:{os.environ['PATH']}",
+            "POSTGRES_USER": "trustedoss",
+            "POSTGRES_DB": "trustedoss",
+            "POSTGRES_APP_PASSWORD": app_password,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "went on" in done.stdout, "the image's start script ended here"
+    assert (install.root / "made").exists() is bool(app_password)
+
+
+def test_a_percent_encoded_role_is_compared_decoded(install: _Install) -> None:
+    install.env(SPLIT.replace("trustedoss_app:", "trustedoss%5Fapp:"))
+    assert install.run("check_runtime_role docker-compose") == (0, "")
+    install.env(
+        SINGLE + SINGLE.replace("DATABASE_URL=", "DATABASE_URL_APP=").replace("//t", "//%74")
+    )
+    assert install.run("is_role_separated") == (1, "")
 
 
 def test_a_check_that_cannot_run_is_not_a_pass(install: _Install) -> None:
@@ -190,7 +268,7 @@ def test_a_missing_runtime_role_stops_the_script_with_the_way_out(
         assert code == 1
         assert "trustedoss_app, which the portal signs in as, does not exist" in said
         assert "exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-app-role.sh" in said
-        assert ("chmod o+r scripts/postgres-init.sh" in said) is not readable
+        assert ("chmod o+rx scripts/postgres-init.sh" in said) is not readable
         assert " down" not in said and "volume" not in said, "the data must not be deleted"
 
 

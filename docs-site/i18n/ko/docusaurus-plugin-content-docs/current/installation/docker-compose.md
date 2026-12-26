@@ -399,12 +399,22 @@ backend did not answer /health. Run: docker-compose -f docker-compose.yml logs b
 the postgres container cannot read scripts/postgres-init.sh
 ```
 
-제한적인 `umask`(예: 077)로 클론을 만들면 이렇게 됩니다. 컨테이너는 다른 계정으로 이 파일들을 읽기 때문입니다. 마법사는 아무것도 시작하지 않은 채 멈추고 파일마다 고치는 명령을 출력합니다. 권한을 직접 바꾸지는 않습니다. `scripts/postgres-init.sh`에는 비밀값이 없으므로 누구나 읽게 해도 됩니다. 서명 키와 패키지 레지스트리 파일에는 비밀값이 있으므로 출력된 대로 워커의 그룹에만 읽기 권한을 주고, `.env`는 소유자만 읽게 두십시오. 그다음 마법사를 다시 실행합니다.
+제한적인 `umask`(예: 077)로 클론을 만들면 이렇게 됩니다. 컨테이너는 다른 계정으로 이 파일들을 읽기 때문입니다. 마법사는 아무것도 시작하지 않은 채 멈추고 파일마다 고치는 명령을 출력합니다. 권한을 직접 바꾸지는 않습니다. `scripts/postgres-init.sh`에는 비밀값이 없으므로 누구나 읽게 해도 됩니다. 서명 키와 패키지 레지스트리 파일에는 비밀값이 있으므로, 메시지에 나온 파일마다 워커의 그룹에만 읽기 권한을 주십시오. 일반적인 Docker에서는 호스트의 1000번 그룹이고(`getent group 1000`으로 다른 구성원을 확인), rootless Docker나 `userns-remap`에서는 번호가 다릅니다. `.env`는 소유자만 읽게 두십시오. 그다음 마법사를 다시 실행합니다.
 
-0.31.0 이하의 마법사는 이 확인을 하지 않습니다. 데이터베이스 역할을 분리한 설치에서는 `backend did not answer /health`로 멈추고, backend 로그에 `password authentication failed for user "trustedoss_app"`가 남습니다. PostgreSQL은 첫 시작 때만 이 역할을 만드는데, 역할을 만드는 스크립트를 읽지 못했기 때문입니다. 파일 권한을 고치고 컨테이너 안에서 스크립트를 한 번 실행하십시오. 비밀번호는 `.env`의 것을 쓰며 데이터베이스의 데이터는 그대로 남습니다.
+0.31.0 이하의 마법사는 이 확인을 하지 않습니다. 데이터베이스 역할을 분리한 설치에서는 `backend did not answer /health`로 멈추고, backend 로그에 `password authentication failed for user "trustedoss_app"`가 남습니다. PostgreSQL은 첫 시작 때만 이 역할을 만드는데, 역할을 만드는 스크립트를 읽지 못했기 때문입니다. 파일 권한을 고치고 컨테이너 안에서 스크립트를 한 번 실행하십시오.
+
+비밀번호는 첫 설치 때의 것이어야 합니다. 마법사를 다시 실행하면서 `.env`가 옮겨졌다면(`moved existing .env → .env.backup-<시각>`) 새 `.env`에는 데이터베이스가 모르는 비밀번호가 들어 있습니다. 첫 설치의 `.env.backup-<시각>`을 `.env`로 복사하고, PostgreSQL 컨테이너도 그 값을 갖도록 다시 만드십시오. 데이터베이스는 볼륨에 그대로 있습니다.
 
 ```bash
-chmod o+r scripts/postgres-init.sh
+docker-compose stop postgres
+docker-compose rm -f postgres
+docker-compose up -d postgres
+```
+
+그다음 역할을 만듭니다. 데이터베이스의 데이터는 그대로 남습니다.
+
+```bash
+chmod o+rx scripts/postgres-init.sh
 docker-compose exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-app-role.sh
 ```
 
