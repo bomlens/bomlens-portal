@@ -427,7 +427,7 @@ NOTICE와 PDF를 바로 내려받는 경우를 빼면, generate card는 Reports 
 
 ### 프로젝트 생성 시 Forbidden
 
-소속 팀에서 본인의 역할이 `developer` 미만입니다. 팀 admin에게 적절한 역할로 초대를 요청하세요 — [사용자 및 팀](../admin-guide/users-and-teams.md).
+소속 팀에서 본인의 역할이 `developer` 미만입니다. 슈퍼 관리자에게 알맞은 역할을 요청하세요. [사용자 및 팀](../admin-guide/users-and-teams.md)을 참고하십시오.
 
 ## 로드맵
 

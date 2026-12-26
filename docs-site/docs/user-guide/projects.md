@@ -429,7 +429,7 @@ different slug, e.g. `checkout-service-legacy`.
 
 ### Forbidden when creating a project
 
-Your role on the owning team is below `developer`. Ask a team admin to invite you with the right role — see [Users & teams](../admin-guide/users-and-teams.md).
+Your role on the owning team is below `developer`. Ask a super admin to give you the right role; see [Users & teams](../admin-guide/users-and-teams.md).
 
 ## Roadmap
 

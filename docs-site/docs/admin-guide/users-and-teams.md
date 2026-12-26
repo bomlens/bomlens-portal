@@ -11,7 +11,7 @@ sidebar_position: 1
 The portal models authorization as one **Organization**, many **Teams**, and three **Roles**. Every user belongs to one or more teams, and projects belong to teams. There is exactly one organization per deployment.
 
 :::note Audience
-Super-admins setting up the deployment; team admins managing their team's membership.
+Super admins setting up the deployment and managing teams and their members; team admins who want to know what their role allows.
 :::
 
 ## The model
@@ -35,7 +35,7 @@ Organization (one per deployment)
 | Role in the UI | Value in CSV, API and `.env` | Scope | Capabilities |
 |---|---|---|---|
 | **Super Admin** | **`super_admin`** | Org-wide | All admin screens (`/admin/**`). Can create / delete teams. Can edit any project. Can read every audit log. |
-| **Team Admin** | **`group_admin`** | Per team | Edit any project owned by the team. Members and team settings are managed by a super admin. Dispose approvals. Manage API keys for the team. |
+| **Team Admin** | **`group_admin`** | Per team | Edit any project owned by the team. Set the team's license policy, gate policy and notification routing. Dispose approvals. Manage API keys and service accounts for the team. Adding or removing people and changing the team's name, slug or description is done by a super admin. |
 | **Developer** | **`developer`** | Per team | Read team projects. Create / edit projects. Run and cancel scans. Triage findings (VEX state). Cannot manage members or settings. |
 | **Viewer** | **`viewer`** | Per team | Read-only across the portal: projects, components, vulnerabilities, licenses, obligations, SBOMs, reports, search, the approval queue, and license policy. Cannot run scans, edit anything, or reach the source tree, credentials, or the audit log. |
 
@@ -218,7 +218,7 @@ same instant.
 
 Users can belong to many teams. To add an existing user:
 
-1. **/admin/teams** (super-admin) or **Team settings → Members** (team admin).
+1. As a super admin, open **/admin/teams** → the team → **Members**.
 2. **Add member** → search by email → choose role.
 
 The user is added immediately; no email confirmation step is sent (they already have an account).
@@ -234,7 +234,7 @@ The audit log records the change as a `users` write with the role diff under `di
 
 ## Removing a user from a team
 
-1. **Team settings → Members** → user → **Remove**.
+1. As a super admin, open **/admin/teams** → the team → **Members** → user → **Remove**.
 
 The user loses access to the team's projects but their account remains. To deactivate the account entirely, see [deactivation](#deactivating-a-user).
 

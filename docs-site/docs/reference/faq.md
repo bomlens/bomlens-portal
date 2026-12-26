@@ -132,7 +132,7 @@ Yes, for source scans on a deployment with a signing key. Download the signature
 
 ### What are the roles? {#roles}
 
-Super Admin (whole deployment), Team Admin (a team's settings and members), and Developer (run scans, read results). See [Admin → Users and teams](../admin-guide/users-and-teams.md) and [Best practices → Team structure](../best-practices/team-structure.md).
+Super Admin (whole deployment), Team Admin (a team's projects, policies and approvals), and Developer (run scans, read results). See [Admin → Users and teams](../admin-guide/users-and-teams.md) and [Best practices → Team structure](../best-practices/team-structure.md).
 
 ### How do I back up and restore? {#backup}
 

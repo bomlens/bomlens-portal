@@ -132,7 +132,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ### 역할에는 무엇이 있나요? {#roles}
 
-Super Admin(배포 전체), Team Admin(팀 설정·팀원), Developer(스캔 실행·결과 조회)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
+Super Admin(배포 전체), Team Admin(팀의 프로젝트·정책·승인), Developer(스캔 실행·결과 조회)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
 
 ### 백업과 복원은 어떻게 하나요? {#backup}
 

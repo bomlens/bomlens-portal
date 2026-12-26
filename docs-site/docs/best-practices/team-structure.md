@@ -20,7 +20,7 @@ BomLens Portal models authorization as one **Organization**, many **Teams**, and
 Organization (one per deployment)
 ├── Super Admin        — system-wide: all /admin screens, create/delete teams, edit any project
 ├── Team A
-│   ├── Team Admin     — manages Team A's membership, settings, policy, API keys; disposes approvals
+│   ├── Team Admin     - manages Team A's projects, policy, API keys; disposes approvals
 │   └── Developer      — runs scans, triages findings in Team A's projects
 └── Team B
     └── ...
@@ -37,7 +37,7 @@ Grant the least role that lets someone do their job:
 | Role | Give it to | Not for |
 |---|---|---|
 | **`super_admin`** | The operators who run the deployment — install, upgrade, backup, Trivy DB, org-wide policy. | Ordinary engineers. A super-admin can read every team's data. |
-| **Team Admin** | A team's tech lead or compliance owner: manages members, team policy, API keys, and disposes approvals. | Every engineer on the team. |
+| **Team Admin** | A team's tech lead or compliance owner: manages the team's projects, policy and API keys, and disposes approvals. A super admin adds and removes members. | Every engineer on the team. |
 | **`developer`** | Engineers who scan and triage. | Anyone who only needs to read a report — reading is already covered by team membership. |
 
 :::caution Keep at least two super-admins

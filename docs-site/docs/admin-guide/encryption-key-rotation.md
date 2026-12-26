@@ -11,7 +11,7 @@ webhook secrets, per-project git credentials, private registry passwords, and
 project webhook secrets.
 
 The variable takes a comma-separated list. The **first** key encrypts; **every**
-key can decrypt. That is what makes a rotation possible without downtime, and
+key can decrypt. That is what makes a rotation possible without re-entering any secret, and
 it is also what makes it possible to lose data by removing a key one step too
 early.
 
@@ -43,7 +43,7 @@ Put it first, keep the current one:
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-Recreate the containers so they read the new `.env`. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove first (see [the upgrade guide](../installation/upgrade.md#keyerror-containerconfig)):
+Recreate the containers so they read the new `.env`. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove first (see [the upgrade guide](../installation/upgrade.md#keyerror-containerconfig)). The portal is unavailable from `stop` until `up -d` finishes, and `stop` waits for running scans, up to 70 minutes, so do this when no scan is running:
 
 <!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
 ```bash
@@ -86,6 +86,8 @@ kubectl -n trustedoss rollout restart deployment \
 
 Run the check and the re-encryption in the same way, for example
 `kubectl -n trustedoss exec deploy/bomlens-portal-backend -- env MODE=count python -m scripts.reencrypt_secrets`.
+The name assumes `fullnameOverride=bomlens-portal`; without it, it is
+`<release>-trustedoss-backend`.
 
 From this moment every new write uses the new key and both keys can read, so
 nothing breaks and no secret needs re-entering.
@@ -124,7 +126,9 @@ command's output was only ever on the first one's terminal.
 
 If you sign SBOMs with a cosign key, `COSIGN_KEY_PASSWORD_ENCRYPTED` in `.env` is
 encrypted under the same key, and the count does not see it. While both keys are
-loaded, print it again under the new key:
+loaded, print it again under the new key. If you skip this, SBOM signing can no
+longer read the password after step 4. If the variable is empty in `.env`, there
+is nothing to convert and the command fails with `SecretDecryptionError`:
 
 <!-- docs-uat: id=key-rotation-cosign-password kind=manual tier=manual -->
 ```bash

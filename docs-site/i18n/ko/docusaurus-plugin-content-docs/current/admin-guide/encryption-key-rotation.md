@@ -10,7 +10,7 @@ sidebar_position: 12
 레지스트리 비밀번호, 프로젝트 웹훅 시크릿에 걸립니다.
 
 이 변수는 콤마로 구분한 목록을 받습니다. 첫 번째 키가 암호화하고 모든 키가 복호화합니다.
-그래서 중단 없이 교체할 수 있고, 같은 이유로 한 단계 일찍 키를 빼면 데이터를 잃습니다.
+그래서 비밀을 다시 입력하지 않고 교체할 수 있고, 같은 이유로 한 단계 일찍 키를 빼면 데이터를 잃습니다.
 
 ## 되돌릴 수 없는 것 하나
 
@@ -38,7 +38,7 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-컨테이너를 다시 만들어 새 `.env`를 읽게 합니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있으므로, 먼저 멈추고 삭제합니다([업그레이드 가이드](../installation/upgrade.md#keyerror-containerconfig) 참고).
+컨테이너를 다시 만들어 새 `.env`를 읽게 합니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있으므로, 먼저 멈추고 삭제합니다([업그레이드 가이드](../installation/upgrade.md#keyerror-containerconfig) 참고). `stop`부터 `up -d`가 끝날 때까지 포털을 쓸 수 없습니다. `stop`은 실행 중인 스캔을 최대 70분까지 기다리므로 스캔이 없을 때 진행하십시오.
 
 <!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
 ```bash
@@ -80,6 +80,8 @@ kubectl -n trustedoss rollout restart deployment \
 
 확인과 재암호화도 같은 방식으로 실행합니다. 예를 들어
 `kubectl -n trustedoss exec deploy/bomlens-portal-backend -- env MODE=count python -m scripts.reencrypt_secrets`입니다.
+이 이름은 `fullnameOverride=bomlens-portal`로 설치한 경우이고, 지정하지 않았다면
+`<release>-trustedoss-backend`입니다.
 
 이때부터 새로 쓰는 것은 전부 새 키를 쓰고 두 키 모두 읽을 수 있습니다.
 깨지는 것이 없고 비밀을 다시 입력할 필요도 없습니다.
@@ -116,6 +118,8 @@ docker-compose -f docker-compose.yml exec backend \
 
 cosign 키로 SBOM에 서명한다면 `.env`의 `COSIGN_KEY_PASSWORD_ENCRYPTED`도 같은 키로
 암호화되어 있고, 개수 확인에는 잡히지 않습니다. 두 키가 모두 로드된 동안 새 키로 다시 출력합니다.
+건너뛰면 4단계 뒤에 SBOM 서명이 비밀번호를 읽지 못합니다. 이 값이 `.env`에 비어 있으면
+바꿀 것이 없고 아래 명령은 `SecretDecryptionError`로 끝납니다.
 
 <!-- docs-uat: id=key-rotation-cosign-password kind=manual tier=manual -->
 ```bash
