@@ -350,7 +350,7 @@ These apply to the demo SaaS deployment. Self-hosted installs leave them empty (
 | `GITHUB_CLIENT_SECRET` | (empty) | `config.py` | GitHub OAuth App client secret. |
 | `GOOGLE_CLIENT_ID` | (empty) | `config.py` | Google OAuth client ID. |
 | `GOOGLE_CLIENT_SECRET` | (empty) | `config.py` | Google OAuth client secret. |
-| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | Lifetime of the signed `state` JWT (CSRF guard). RFC 6749 §10.12. 60 .. 3600. |
+| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | How long a sign-in through a provider may take, from opening the provider's page to coming back. It has to finish in the browser it was started in, which holds a cookie for this long. 60 .. 3600. |
 | `OAUTH_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | Outbound HTTP timeout to OAuth provider APIs, 1 .. 120. |
 | `OAUTH_LOGIN_REDIRECT_DEFAULT` | (empty) | `config.py` | Where the browser lands after signing in through any provider, single sign-on included. Empty: the same address as `PASSWORD_RESET_BASE_URL` falls back to. |
 | `OAUTH_LOGIN_REDIRECT_FAILURE` | (empty) | `config.py` | Where the browser lands when that sign-in fails, with `?error=oauth_failed`. Empty: `/login` under the same address. |

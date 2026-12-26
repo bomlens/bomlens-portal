@@ -39,6 +39,7 @@ from core.security import (
     hash_password,
     hash_password_async,
     hash_refresh_token,
+    is_password_hash,
     normalize_email,
     verify_password_async,
 )
@@ -236,9 +237,13 @@ async def authenticate(
     result = await session.execute(select(User).where(User.email == normalized_email))
     user = result.scalar_one_or_none()
 
-    hashed = user.hashed_password if user is not None else _DUMMY_BCRYPT_HASH
+    # An account without a password takes the dummy too, or its quick refusal
+    # would say that the address exists.
+    stored = user.hashed_password if user is not None else None
+    has_password = is_password_hash(stored)
+    hashed = stored if stored is not None and has_password else _DUMMY_BCRYPT_HASH
     # Off the event loop (unit A1), see core.security.verify_password_async.
-    password_ok = await verify_password_async(password, hashed)
+    password_ok = await verify_password_async(password, hashed) and has_password
 
     # A service account is an identity for automation and has no way to be a
     # person at a login form. It is refused here rather than relying on its

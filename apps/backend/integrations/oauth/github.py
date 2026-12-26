@@ -64,7 +64,9 @@ class GitHubOAuthProvider:
             raise OAuthProviderDisabled("GitHub OAuth is not configured on this deployment")
         return client_id, client_secret
 
-    def authorize_url(self, *, state: str, redirect_uri: str) -> str:
+    def authorize_url(
+        self, *, state: str, redirect_uri: str, code_challenge: str | None = None
+    ) -> str:
         client_id, _ = self._require_credentials()
         params = {
             "client_id": client_id,
@@ -73,9 +75,13 @@ class GitHubOAuthProvider:
             "state": state,
             "allow_signup": "true",
         }
+        if code_challenge:
+            params |= {"code_challenge": code_challenge, "code_challenge_method": "S256"}
         return f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}"
 
-    async def exchange_code_for_token(self, *, code: str, redirect_uri: str) -> str:
+    async def exchange_code_for_token(
+        self, *, code: str, redirect_uri: str, code_verifier: str | None = None
+    ) -> str:
         client_id, client_secret = self._require_credentials()
         timeout = oauth_http_timeout_seconds()
         try:
@@ -88,6 +94,7 @@ class GitHubOAuthProvider:
                         "client_secret": client_secret,
                         "code": code,
                         "redirect_uri": redirect_uri,
+                        **({"code_verifier": code_verifier} if code_verifier else {}),
                     },
                 )
         except (httpx.TimeoutException, httpx.NetworkError) as exc:

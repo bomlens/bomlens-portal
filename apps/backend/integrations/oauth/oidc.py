@@ -79,6 +79,7 @@ class _Endpoints:
     authorize: str
     token: str
     userinfo: str
+    pkce: bool
 
 
 _cache: dict[str, tuple[float, _Endpoints]] = {}
@@ -193,11 +194,15 @@ def _fetch(issuer: str) -> _Endpoints:
         log.warning("oauth_oidc_discovery_issuer_mismatch", configured=issuer)
         raise remember_failure("oidc discovery issuer does not match the configured issuer")
 
+    methods = document.get("code_challenge_methods_supported")
     try:
         endpoints = _Endpoints(
             authorize=_endpoint(document, "authorization_endpoint", issuer),
             token=_endpoint(document, "token_endpoint", issuer),
             userinfo=_endpoint(document, "userinfo_endpoint", issuer),
+            # Only where the issuer says so: one that knows nothing of the
+            # parameter may refuse the request that carries it.
+            pkce=isinstance(methods, list) and "S256" in methods,
         )
     except OAuthExchangeError as exc:
         # A document that answers quickly but does not validate is still a
@@ -221,7 +226,9 @@ class OidcProvider:
 
     name = OAUTH_PROVIDER_OIDC
 
-    def authorize_url(self, *, state: str, redirect_uri: str) -> str:
+    def authorize_url(
+        self, *, state: str, redirect_uri: str, code_challenge: str | None = None
+    ) -> str:
         _, client_id, _ = _require_credentials()
         endpoints = discover()
         params = {
@@ -231,9 +238,13 @@ class OidcProvider:
             "scope": oidc_scopes(),
             "state": state,
         }
+        if code_challenge and endpoints.pkce:
+            params |= {"code_challenge": code_challenge, "code_challenge_method": "S256"}
         return f"{endpoints.authorize}?{urlencode(params)}"
 
-    async def exchange_code_for_token(self, *, code: str, redirect_uri: str) -> str:
+    async def exchange_code_for_token(
+        self, *, code: str, redirect_uri: str, code_verifier: str | None = None
+    ) -> str:
         _, client_id, client_secret = _require_credentials()
         endpoints = discover()
         try:
@@ -247,6 +258,11 @@ class OidcProvider:
                         "code": code,
                         "grant_type": "authorization_code",
                         "redirect_uri": redirect_uri,
+                        **(
+                            {"code_verifier": code_verifier}
+                            if code_verifier and endpoints.pkce
+                            else {}
+                        ),
                     },
                 )
         except (httpx.HTTPError, httpx.InvalidURL) as exc:

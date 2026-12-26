@@ -601,6 +601,9 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
             developer = User(
                 email="dev@demo.trustedoss.dev",
                 hashed_password=hashed_password,
+                # Linked to GitHub below in the same transaction, as an account
+                # made by a provider sign-in is: this says the password is real.
+                password_changed_at=datetime.now(UTC),
                 full_name="Demo Developer",
                 is_active=True,
                 is_superuser=False,

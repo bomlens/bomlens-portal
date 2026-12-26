@@ -365,10 +365,14 @@ async def test_delete_last_identity_no_password_returns_409_blocks_login(
     assert str(only.id) in listing_ids
 
 
-async def test_delete_one_of_two_no_password_succeeds(
-    client: AsyncClient,
+@pytest.mark.parametrize("other_is_on", [True, False])
+async def test_delete_one_of_two_no_password_needs_the_other_to_work(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, other_is_on: bool
 ) -> None:
-    """OAuth-only user with 2 identities can remove one (the other is fallback)."""
+    """OAuth-only user with 2 identities can remove one while the other
+    provider is configured. Off, it would lock the user out."""
+    for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "configured-value" if other_is_on else "")
     factory = await _factory(client)
     async with factory() as session:
         user = await make_user(session)
@@ -380,7 +384,7 @@ async def test_delete_one_of_two_no_password_succeeds(
         f"/v1/users/me/oauth-identities/{first.id}",
         headers=_bearer_for(user),
     )
-    assert response.status_code == 204
+    assert response.status_code == (204 if other_is_on else 409)
 
 
 # ---------------------------------------------------------------------------

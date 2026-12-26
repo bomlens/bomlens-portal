@@ -172,7 +172,7 @@ async def test_callback_location_stays_on_our_own_front_end(
     patch_async_client(
         _github_handler(user_id=910_001, email=email, name="Redirect Guard")
     )
-    state = await _mint_state("github", "https://evil.example/steal")
+    state = await _mint_state(client, "github", "https://evil.example/steal")
 
     response = await client.get(
         "/auth/oauth/github/callback",
@@ -244,7 +244,7 @@ async def test_callback_blocked_when_demo_read_only_creates_no_user(
     email = f"demo-block-{uuid.uuid4().hex[:8]}@example.com"
     user_id = abs(hash(email)) % (10**9)
     patch_async_client(_github_handler(user_id=user_id, email=email, name="Blocked"))
-    state = await _mint_state("github", "/dashboard")
+    state = await _mint_state(client, "github", "/dashboard")
 
     response = await client.get(
         "/auth/oauth/github/callback",
@@ -316,10 +316,17 @@ def _github_handler(
     return handler
 
 
-async def _mint_state(provider: str, redirect_after: str | None) -> str:
+async def _mint_state(client: AsyncClient, provider: str, redirect_after: str | None) -> str:
+    """A state, and in ``client`` the cookie of the sign-in it belongs to."""
+    from api.v1.oauth import _login_cookie_name
     from services.oauth_service import _signed_state
 
-    return _signed_state(provider=provider, redirect_after=redirect_after)
+    secret = uuid.uuid4().hex
+    state = _signed_state(
+        provider=provider, redirect_after=redirect_after, browser_secret=secret
+    )
+    client.cookies.set(_login_cookie_name(state), secret)
+    return state
 
 
 async def test_callback_creates_new_user_and_personal_team(
@@ -334,7 +341,7 @@ async def test_callback_creates_new_user_and_personal_team(
     user_id = abs(hash(email)) % (10**9)
 
     patch_async_client(_github_handler(user_id=user_id, email=email, name="OAuth Newbie"))
-    state = await _mint_state("github", "/dashboard")
+    state = await _mint_state(client, "github", "/dashboard")
 
     response = await client.get(
         "/auth/oauth/github/callback",
@@ -411,14 +418,14 @@ async def test_callback_creates_own_organization_not_the_seeded_one(
         return email
 
     email_a = _signup(uuid.uuid4().hex[:8])
-    state_a = await _mint_state("github", "/dashboard")
+    state_a = await _mint_state(client, "github", "/dashboard")
     resp_a = await client.get(
         "/auth/oauth/github/callback", params={"code": "abc", "state": state_a}
     )
     assert resp_a.status_code == 302, resp_a.text
 
     email_b = _signup(uuid.uuid4().hex[:8])
-    state_b = await _mint_state("github", "/dashboard")
+    state_b = await _mint_state(client, "github", "/dashboard")
     resp_b = await client.get(
         "/auth/oauth/github/callback", params={"code": "abc", "state": state_b}
     )
@@ -477,7 +484,7 @@ async def test_callback_reuses_existing_oauth_identity(
 
     # First sign-in — creates everything.
     patch_async_client(_github_handler(user_id=user_id, email=email, name="Repeat OAuth"))
-    state1 = await _mint_state("github", None)
+    state1 = await _mint_state(client, "github", None)
     r1 = await client.get(
         "/auth/oauth/github/callback",
         params={"code": "code1", "state": state1},
@@ -502,7 +509,7 @@ async def test_callback_reuses_existing_oauth_identity(
         first_login_at = identities_before[0].last_login_at
 
     # Second sign-in — same provider id. Should reuse, NOT create a duplicate.
-    state2 = await _mint_state("github", None)
+    state2 = await _mint_state(client, "github", None)
     r2 = await client.get(
         "/auth/oauth/github/callback",
         params={"code": "code2", "state": state2},
@@ -563,7 +570,7 @@ async def test_callback_links_existing_password_user_by_email(
         existing_user_id = u.id
 
     patch_async_client(_github_handler(user_id=user_id, email=email, name="GitHub Name"))
-    state = await _mint_state("github", None)
+    state = await _mint_state(client, "github", None)
     response = await client.get(
         "/auth/oauth/github/callback",
         params={"code": "abc", "state": state},
@@ -639,7 +646,7 @@ async def test_callback_provider_5xx_redirects_to_failure(
         return httpx.Response(500, json={"error": "internal"})
 
     patch_async_client(handler)
-    state = await _mint_state("github", None)
+    state = await _mint_state(client, "github", None)
     response = await client.get(
         "/auth/oauth/github/callback",
         params={"code": "abc", "state": state},
@@ -681,7 +688,7 @@ async def test_callback_google_happy_path(
         raise AssertionError(f"unexpected url {request.url}")
 
     patch_async_client(handler)
-    state = await _mint_state("google", None)
+    state = await _mint_state(client, "google", None)
     response = await client.get(
         "/auth/oauth/google/callback",
         params={"code": "abc", "state": state},
@@ -800,7 +807,7 @@ async def test_oidc_callback_creates_the_user_and_stores_the_identity(
     patch_async_client(handler)
     _patch_sync_client(monkeypatch, handler)
 
-    state = await _mint_state("oidc", None)
+    state = await _mint_state(client, "oidc", None)
     response = await client.get(
         "/auth/oauth/oidc/callback",
         params={"code": "abc", "state": state},
@@ -864,7 +871,7 @@ async def test_oidc_refuses_a_sign_in_the_provider_did_not_verify(
     patch_async_client(handler)
     _patch_sync_client(monkeypatch, handler)
 
-    state = await _mint_state("oidc", None)
+    state = await _mint_state(client, "oidc", None)
     response = await client.get(
         "/auth/oauth/oidc/callback",
         params={"code": "abc", "state": state},
@@ -915,7 +922,7 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
     patch_async_client(_github_handler(user_id=user_id, email=email, name="Has MFA"))
     first = await client.get(
         "/auth/oauth/github/callback",
-        params={"code": "abc", "state": await _mint_state("github", "/dashboard")},
+        params={"code": "abc", "state": await _mint_state(client, "github", "/dashboard")},
     )
     assert first.status_code == 302
     assert "refresh_token=" in first.headers.get("set-cookie", "")
@@ -938,7 +945,7 @@ async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
     patch_async_client(_github_handler(user_id=user_id, email=email, name="Has MFA"))
     second = await client.get(
         "/auth/oauth/github/callback",
-        params={"code": "abc", "state": await _mint_state("github", "/dashboard")},
+        params={"code": "abc", "state": await _mint_state(client, "github", "/dashboard")},
     )
 
     assert second.status_code == 302

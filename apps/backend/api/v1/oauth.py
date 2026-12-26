@@ -32,6 +32,7 @@ The 302 paths cannot use Problem Details by definition; the failure URL +
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -45,6 +46,7 @@ from core.config import (
     demo_read_only,
     oauth_login_redirect_default,
     oauth_login_redirect_failure,
+    oauth_state_ttl_seconds,
     portal_public_base_url,
     refresh_token_expire_days,
 )
@@ -73,6 +75,11 @@ log = structlog.get_logger("oauth.api")
 
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/auth"
+
+LOGIN_COOKIE_PREFIX = "oauth_login_"
+# One cookie per sign-in, so several tabs can be on a provider's page at once.
+# The oldest go when there are more, so that they never outgrow a header.
+MAX_OPEN_LOGINS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +131,41 @@ def _set_refresh_cookie(response: Response, *, refresh_token: str) -> None:
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=is_prod,
+        samesite="lax",
+    )
+
+
+def _login_cookie_prefix() -> str:
+    """``__Host-`` in production: a browser then takes the cookie only from
+    this host over https, so a neighbouring host cannot put one there."""
+    return ("__Host-" if app_env() == "prod" else "") + LOGIN_COOKIE_PREFIX
+
+
+def _login_cookie_name(state: str) -> str:
+    return _login_cookie_prefix() + hashlib.sha256(state.encode()).hexdigest()[:16]
+
+
+def _delete_login_cookie(response: Response, name: str) -> None:
+    response.delete_cookie(
+        name, path="/", httponly=True, secure=app_env() == "prod", samesite="lax"
+    )
+
+
+def _set_login_cookie(
+    request: Request, response: Response, *, state: str, browser_secret: str
+) -> None:
+    """Leave the browser what the callback asks for. ``lax``, since the
+    provider's redirect comes from another site."""
+    opened = [name for name in request.cookies if name.startswith(_login_cookie_prefix())]
+    for name in opened[: max(0, len(opened) - MAX_OPEN_LOGINS + 1)]:
+        _delete_login_cookie(response, name)
+    response.set_cookie(
+        key=_login_cookie_name(state),
+        value=browser_secret,
+        max_age=oauth_state_ttl_seconds(),
+        path="/",
+        httponly=True,
+        secure=app_env() == "prod",
         samesite="lax",
     )
 
@@ -290,7 +332,7 @@ async def authorize(
 
     try:
         callback_uri = _redirect_uri_for(request, provider)
-        url, _state = initiate_oauth(
+        url, state, browser_secret = initiate_oauth(
             provider=provider,
             redirect_uri=callback_uri,
             redirect_after=redirect_after,
@@ -302,7 +344,9 @@ async def authorize(
         return _problem_for_oauth_error(request, exc)
 
     log.info("oauth_authorize", provider=provider)
-    return RedirectResponse(url, status_code=status.HTTP_302_FOUND)
+    response = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
+    _set_login_cookie(request, response, state=state, browser_secret=browser_secret)
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +369,29 @@ async def callback(
 ) -> Response:
     """
     Public — the provider's redirect lands here after consent.
+
+    Only the browser that opened ``authorize`` can finish: it holds a cookie
+    the state is checked against, and the cookie is spent whatever the answer.
+    """
+    response = await _finish_sign_in(
+        request, provider=provider, code=code, state=state, error=error, session=session
+    )
+    if state and _login_cookie_name(state) in request.cookies:
+        _delete_login_cookie(response, _login_cookie_name(state))
+    return response
+
+
+async def _finish_sign_in(
+    request: Request,
+    *,
+    provider: str,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    session: AsyncSession,
+) -> Response:
+    """
+    The callback's answer.
 
     Success path: 302 → ``redirect_after`` (or configured default) with the
     refresh-token HttpOnly cookie attached.
@@ -371,6 +438,7 @@ async def callback(
             code=code,
             state=state,
             redirect_uri=callback_uri,
+            browser_secret=request.cookies.get(_login_cookie_name(state)),
         )
     except OAuthInvalidState:
         log.warning("oauth_callback_invalid_state", provider=provider)

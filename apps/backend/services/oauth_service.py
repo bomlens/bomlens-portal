@@ -10,9 +10,9 @@ responses.
 
 Two top-level entry points:
 
-  - :func:`initiate_oauth` — produce the (authorize_url, state) pair the
-    router 302s the user to. ``state`` is a signed JWT (CSRF guard) with a
-    short TTL so a leaked state cannot be replayed against a future flow.
+  - :func:`initiate_oauth`: produce the authorize URL the router 302s the user
+    to, its state, and the secret the browser keeps. ``state`` is a signed JWT
+    (CSRF guard) with a short TTL.
 
   - :func:`complete_oauth` — handle the provider callback. Verify state,
     exchange ``code`` → access token, fetch the canonical user info, then
@@ -25,24 +25,27 @@ gets a Team they own (team_admin) so they can immediately scan something
 without an admin onboarding dance.
 
 Security notes:
-  - State JWT carries ``provider``, ``redirect_after``, a 16-byte ``nonce``
-    (so a leaked state cannot be hand-crafted to authenticate another
-    user's flow), and a 5-minute ``exp``. Signature uses the same
+  - A sign-in ends in the browser that started it. That browser holds a random
+    secret in a cookie, and the state JWT carries only its hash, so a state
+    is of no use anywhere else. The same pair is the PKCE verifier and
+    challenge (RFC 7636) where the provider supports it.
+  - State JWT carries ``provider``, ``redirect_after``, that hash, a 16-byte
+    ``nonce`` and a 5-minute ``exp``. Signature uses the same
     HMAC-SHA256 secret as auth tokens — :func:`core.security.decode_token`
     re-validates expiration / type.
   - We rely on the unique ``(provider, provider_user_id)`` constraint on
     ``oauth_identities`` as the canonical idempotency / takeover gate. The
     service catches ``IntegrityError`` and treats it as the existing-link
     branch — there is NO SELECT-then-INSERT (TOCTOU race).
-  - The User row's ``hashed_password`` column is non-nullable, so when we
-    create a User via OAuth we synthesise a random bcrypt-hashed string so
-    no one can ever log in as that account via /auth/login (CWE-287). The
-    user can later set a password via ``/auth/forgot-password``.
+  - A User created here has no password: ``hashed_password`` holds
+    :data:`core.security.NO_PASSWORD`, which no input matches (CWE-287). The
+    user can later set one via ``/auth/forgot-password``.
   - We never log access tokens, refresh tokens, or the state JWT body.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import secrets
 import uuid
@@ -75,10 +78,10 @@ from core.config import (
 from core.security import (
     _ROLE_PRIORITY,
     JWT_ALGORITHM,
+    NO_PASSWORD,
     TokenError,
     create_access_token,
     create_refresh_token,
-    hash_password,
     hash_refresh_token,
 )
 from integrations.oauth import (
@@ -230,12 +233,19 @@ def safe_redirect_after(candidate: str | None) -> str | None:
     return None
 
 
-def _signed_state(*, provider: str, redirect_after: str | None) -> str:
+def _challenge_of(browser_secret: str) -> str:
+    """The S256 challenge of RFC 7636 for ``browser_secret``."""
+    digest = hashlib.sha256(browser_secret.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def _signed_state(*, provider: str, redirect_after: str | None, browser_secret: str) -> str:
     """Mint a signed CSRF state JWT.
 
     Carries ``provider`` (so a state from a github flow cannot be replayed
     on the google callback), ``redirect_after`` (so the SPA lands where it
-    started), and a random ``nonce``. Signature uses the auth ``SECRET_KEY``
+    started), the hash of the secret the browser keeps, and a random
+    ``nonce``. Signature uses the auth ``SECRET_KEY``
     and the same algorithm as the session tokens.
     """
     now = _now()
@@ -244,6 +254,7 @@ def _signed_state(*, provider: str, redirect_after: str | None) -> str:
         "type": STATE_TOKEN_TYPE,
         "provider": provider,
         "nonce": secrets.token_urlsafe(16),
+        "challenge": _challenge_of(browser_secret),
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
     }
@@ -252,11 +263,13 @@ def _signed_state(*, provider: str, redirect_after: str | None) -> str:
     return str(jwt.encode(claims, secret_key(), algorithm=JWT_ALGORITHM))
 
 
-def _decode_state(state: str, *, expected_provider: str) -> dict[str, Any]:
+def _decode_state(
+    state: str, *, expected_provider: str, browser_secret: str | None
+) -> dict[str, Any]:
     """Verify the state JWT and return its claims.
 
     Raises :class:`OAuthInvalidState` for bad signature, expired, wrong
-    type, or wrong provider.
+    type, wrong provider, or a browser that did not start this sign-in.
     """
     if not state:
         raise OAuthInvalidState("missing oauth state")
@@ -279,6 +292,15 @@ def _decode_state(state: str, *, expected_provider: str) -> dict[str, Any]:
         raise OAuthInvalidState("oauth state has wrong type claim")
     if claims.get("provider") != expected_provider:
         raise OAuthInvalidState("oauth state provider mismatch")
+    challenge = claims.get("challenge")
+    if (
+        not browser_secret
+        or not isinstance(challenge, str)
+        or not secrets.compare_digest(
+            challenge.encode(), _challenge_of(browser_secret).encode()
+        )
+    ):
+        raise OAuthInvalidState("oauth state was not started by this browser")
     return claims
 
 
@@ -364,15 +386,12 @@ def initiate_oauth(
     provider: str,
     redirect_uri: str,
     redirect_after: str | None,
-) -> tuple[str, str]:
+) -> tuple[str, str, str]:
     """
     Build the provider's authorize URL + signed state.
 
-    Returns ``(authorize_url, state)`` so the router can 302 the user
-    while the state is also placed in a short-lived cookie (defence in
-    depth — not required for security here, but it lets the SPA survive
-    the rare case where the provider strips the query parameters in
-    redirect chains).
+    Returns ``(authorize_url, state, browser_secret)``. The router puts the
+    secret in a short-lived cookie; :func:`complete_oauth` wants it back.
 
     Raises:
         OAuthProviderUnknown: provider name is not 'github' or 'google'.
@@ -388,15 +407,21 @@ def initiate_oauth(
     # side checks too (see complete_oauth), and that is the half that covers
     # a token minted some other way or by an older build still inside its
     # TTL during a rolling deploy.
+    browser_secret = secrets.token_urlsafe(32)
     state = _signed_state(
         provider=provider,
         redirect_after=safe_redirect_after(redirect_after),
+        browser_secret=browser_secret,
     )
     try:
-        url = prov.authorize_url(state=state, redirect_uri=redirect_uri)
+        url = prov.authorize_url(
+            state=state,
+            redirect_uri=redirect_uri,
+            code_challenge=_challenge_of(browser_secret),
+        )
     except OAuthProviderDisabled as exc:
         raise OAuthProviderUnavailable(str(exc)) from exc
-    return url, state
+    return url, state, browser_secret
 
 
 # ---------------------------------------------------------------------------
@@ -411,6 +436,7 @@ async def complete_oauth(
     code: str,
     state: str,
     redirect_uri: str,
+    browser_secret: str | None,
 ) -> tuple[User, str | None, str | None, str | None]:
     """
     Handle the OAuth callback end-to-end.
@@ -418,7 +444,8 @@ async def complete_oauth(
     Returns ``(user, access_token, refresh_token, redirect_after)``.
 
     Steps:
-      1. Verify the signed ``state`` (CSRF) and recover ``redirect_after``.
+      1. Verify the signed ``state``, and with ``browser_secret`` that this
+         browser started the sign-in; recover ``redirect_after``.
       2. Hand the ``code`` + ``redirect_uri`` to the provider for token exchange.
       3. Pull canonical user info from the provider.
       4. Either reuse the existing OAuth identity, link it to an existing
@@ -439,7 +466,9 @@ async def complete_oauth(
     except ValueError as exc:
         raise OAuthProviderUnknown(f"unknown OAuth provider: {provider!r}") from exc
 
-    state_claims = _decode_state(state, expected_provider=provider)
+    state_claims = _decode_state(
+        state, expected_provider=provider, browser_secret=browser_secret
+    )
     # Checked on the way in as well (see initiate_oauth). Repeated here
     # because this is the step that actually hands the value to a redirect,
     # and a state minted before the rule existed, or by some other caller,
@@ -456,7 +485,9 @@ async def complete_oauth(
         raise OAuthInvalidState("missing OAuth authorization code")
 
     try:
-        access_token = await prov.exchange_code_for_token(code=code, redirect_uri=redirect_uri)
+        access_token = await prov.exchange_code_for_token(
+            code=code, redirect_uri=redirect_uri, code_verifier=browser_secret
+        )
         info: OAuthUserInfo = await prov.fetch_user_info(access_token=access_token)
     except OAuthProviderDisabled as exc:
         raise OAuthProviderUnavailable(str(exc)) from exc
@@ -748,14 +779,12 @@ async def _create_user_with_personal_team(
     signups' org-scoped data together in a multi-org (demo SaaS) deployment.
     This mirrors that path instead of a picking a shared default.
 
-    The User's ``hashed_password`` is set to a random bcrypt-hashed string
-    so no one can ever sign in via /auth/login as this account (CWE-287).
-    Setting a real password requires the ``/auth/forgot-password`` flow.
+    The User has no password, so no one can sign in via /auth/login as this
+    account (CWE-287). Setting one requires the ``/auth/forgot-password`` flow.
     """
     user = User(
         email=info.email,
-        # Random bcrypt input — never derived from anything attacker-known.
-        hashed_password=hash_password(secrets.token_urlsafe(48)),
+        hashed_password=NO_PASSWORD,
         full_name=info.full_name,
         is_active=True,
         is_superuser=False,

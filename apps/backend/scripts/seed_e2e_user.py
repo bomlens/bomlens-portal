@@ -1177,8 +1177,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             await session.refresh(team)
 
             # When --no-password is requested we store an empty string. The
-            # User model's column is NOT NULL, but the auth flow's
-            # ``has_password = bool(user.hashed_password)`` check (in
+            # User model's column is NOT NULL, but ``user_has_password`` (in
             # services/oauth_identity_service.py) treats "" as "no password",
             # which is exactly what the OAuth-only fixture needs to trip
             # OAuthUnlinkBlocksLoginError on the last identity.

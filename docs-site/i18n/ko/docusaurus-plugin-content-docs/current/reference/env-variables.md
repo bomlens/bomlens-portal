@@ -350,7 +350,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | `GITHUB_CLIENT_SECRET` | (비어있음) | `config.py` | GitHub OAuth App client secret. |
 | `GOOGLE_CLIENT_ID` | (비어있음) | `config.py` | Google OAuth client ID. |
 | `GOOGLE_CLIENT_SECRET` | (비어있음) | `config.py` | Google OAuth client secret. |
-| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | 서명된 `state` JWT 수명(CSRF 가드). RFC 6749 §10.12. 60~3600. |
+| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | 공급자를 통한 로그인에 허용하는 시간(초)입니다. 공급자 페이지를 열 때부터 돌아올 때까지입니다. 로그인을 시작한 브라우저에서 끝내야 하며, 그 브라우저는 이 시간 동안 쿠키를 보관합니다. 범위는 60~3600입니다. |
 | `OAUTH_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | OAuth 공급자 API로의 아웃바운드 HTTP 타임아웃(1~120). |
 | `OAUTH_LOGIN_REDIRECT_DEFAULT` | (비어 있음) | `config.py` | 통합 인증을 포함해 외부 공급자로 로그인한 뒤 브라우저가 돌아오는 주소입니다. 비어 있으면 `PASSWORD_RESET_BASE_URL`이 비어 있을 때와 같은 주소를 씁니다. |
 | `OAUTH_LOGIN_REDIRECT_FAILURE` | (비어 있음) | `config.py` | 그 로그인이 실패했을 때 돌아오는 주소이며 `?error=oauth_failed`가 붙습니다. 비어 있으면 같은 주소의 `/login`입니다. |

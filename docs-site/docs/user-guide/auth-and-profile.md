@@ -146,6 +146,8 @@ If GitHub or Google is configured, the `/login` page shows the corresponding but
 2. Approve the access request on the provider's consent screen.
 3. You are redirected back to the portal and signed in.
 
+Finish in the browser you started in, within five minutes. A return address opened in another browser, or a second time, sends you back to `/login` to start again. Several tabs can sign in at once.
+
 **First-time OAuth sign-in** auto-creates an account from the provider's verified email. A personal team is provisioned automatically, named `Personal team (<first characters of your id>)`.
 
 If you have turned on two-factor sign-in, the portal asks for the code after the provider redirects you back, before anything is signed in.
@@ -171,11 +173,11 @@ The Connected Accounts panel highlights every external identity currently linked
 
 ![Profile — Connected Accounts panel showing the linked GitHub identity](/img/screenshots/user-profile-connected-accounts.png)
 
-Password sign-in is not displayed as a row in the Connected Accounts list in this release - it is implicit when your account was registered with email + password (or when you completed a password reset). An account created through OAuth can set a password with **Forgot your password?**; an operator can also use `/v1/admin/users/{id}/password-reset`.
+Password sign-in is not displayed as a row in the Connected Accounts list in this release - it is implicit when your account was registered with email + password (or when you completed a password reset). An account created by a provider sign-in starts without a password. To set one, sign out and use [**Forgot your password?**](#forgot-your-password) with the account's email address. The portal has to be able to send mail for this. An operator can also use `/v1/admin/users/{id}/password-reset`.
 
 Each Connected Accounts row has an **Unlink** button. The portal protects you from locking yourself out:
 
-- If unlinking would leave you with **no sign-in method** (e.g. you have only one OAuth identity and no password set), the request returns HTTP 409 and the UI shows an alert: *"This is your only way to sign in. Set a password before unlinking."* Set a password with **Forgot your password?** before you unlink your last external identity.
+- If unlinking would leave you with **no sign-in method** (you have no password, and no other connected account whose provider is switched on for this portal), the request returns HTTP 409 and the UI shows an alert: *"This is your only way to sign in. Set a password before unlinking."* Set a password with **Forgot your password?** before you unlink your last external identity.
 - The fallback path is **Forgot your password?** - request a reset link, set a password, then return to `/profile` and unlink.
 
 Linking a new provider is symmetric: sign out, sign in with the new provider, and the new identity attaches automatically because the verified email matches the existing account.

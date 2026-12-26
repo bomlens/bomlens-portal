@@ -41,7 +41,7 @@ from sqlalchemy.orm import selectinload
 from starlette.concurrency import run_in_threadpool
 
 from core.config import default_member_role
-from core.security import CurrentUser, forget_principal, hash_password
+from core.security import NO_PASSWORD, CurrentUser, forget_principal, hash_password
 from core.sql_safety import escape_like
 from models import Membership, PasswordResetToken, Project, RefreshToken, Scan, Team, User
 from schemas.admin import (
@@ -825,17 +825,6 @@ class EmailAlreadyTaken(AdminUserError):
     title = "Email Already Registered"
 
 
-#: What goes in ``hashed_password`` for an account that signs in elsewhere.
-#:
-#: The crypt(3) convention for "this account has no password". Not a bcrypt
-#: hash of a random secret, which is what this was first: that costs a
-#: cost-12 hash per row at import time for a value nobody will ever verify
-#: against, and 500 of them run one after another. ``verify_password``
-#: returns False for a hash it cannot parse, so a sentinel bcrypt refuses to
-#: read is refused earlier and more cheaply than one it reads and rejects.
-_NO_PASSWORD = "!"  # noqa: S105 (a refusal marker, not a credential)
-
-
 def _is_duplicate_email(exc: IntegrityError) -> bool:
     """Whether this violation is the unique index on the address.
 
@@ -892,7 +881,7 @@ async def create_user(
             # serves nothing else.
             await run_in_threadpool(hash_password, payload.password)
             if payload.password is not None
-            else _NO_PASSWORD
+            else NO_PASSWORD
         ),
         full_name=payload.full_name,
         is_active=True,

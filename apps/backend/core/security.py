@@ -290,6 +290,16 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
+#: Stored for an account that signs in elsewhere, after the crypt(3) convention
+#: for "no password". :func:`verify_password` refuses it for any input.
+NO_PASSWORD = "!"  # noqa: S105 (a refusal marker, not a credential)
+
+
+def is_password_hash(stored: str | None) -> bool:
+    """Whether a password can match ``stored`` at all."""
+    return bool(stored) and str(stored).startswith(_BCRYPT_IDENTS)
+
+
 async def verify_password_async(plain: str, hashed: str) -> bool:
     """Same as :func:`verify_password`, off the event loop.
 

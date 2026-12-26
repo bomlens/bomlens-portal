@@ -19,10 +19,11 @@ Two top-level entry points:
          used by :mod:`services.notification_service`.
       2. **Last-authentication-method protection** — refusing to remove
          the user's only login mechanism. If the User has no
-         ``hashed_password`` AND this is their only OAuth identity, the
+         password AND this is their only OAuth identity, the
          service raises :class:`OAuthUnlinkBlocksLoginError`. The caller
          must first set a password (via ``/auth/forgot-password``) or
-         link a second provider.
+         link a second provider. Only a provider this deployment has
+         configured counts as a way to sign in.
       3. **TOCTOU-safe last-method enforcement** (Chore O / H1) — the
          guard takes a row-level ``SELECT ... FOR UPDATE`` on the owning
          ``User`` row before counting siblings. Two concurrent
@@ -54,11 +55,13 @@ import uuid
 from collections.abc import Sequence
 
 import structlog
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.audit import get_audit_context
+from core.security import is_password_hash
 from models import AuditLog, OAuthIdentity, User
+from services.oauth_service import oauth_provider_configured
 
 log = structlog.get_logger("oauth_identity.service")
 
@@ -98,7 +101,7 @@ class OAuthUnlinkBlocksLoginError(OAuthIdentityError):
     """409 — unlink would leave the user with no way to authenticate.
 
     Tripped when both:
-      - The User has no ``hashed_password`` (OAuth-only account), AND
+      - The User has no password (:func:`user_has_password`), AND
       - The identity being removed is the user's last OAuth link.
 
     The frontend maps this into an actionable message: "set a password
@@ -185,38 +188,39 @@ def _hash_provider_user_id(provider_user_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _password_is_set(hashed_password: str | None) -> bool:
-    """Single criterion for "this user can log in with a password".
-
-    ``bool(...)`` treats BOTH ``NULL`` and the empty string as "no
-    password" — OAuth-created users get a synthesised random hash
-    (truthy), while test/maintenance paths blank the column to ``""``.
-    The unlink 409 guard (:func:`unlink_oauth_identity`) and the
-    ``has_password`` field on ``GET /v1/users/me/oauth-identities``
-    (M-16) MUST share this function so the frontend's pre-disable
-    judgement can never disagree with the server-side block.
-    """
-    return bool(hashed_password)
-
-
 async def user_has_password(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
 ) -> bool:
-    """Return whether the user currently has a usable password (M-16).
+    """Whether the user can sign in with a password (M-16).
 
-    Selects only the ``hashed_password`` column — the raw hash never
-    leaves this function, only the boolean. A missing user row maps to
-    ``False`` (the caller's auth dependency proved existence at request
-    entry; a racing delete simply yields the conservative answer).
+    The unlink 409 guard (:func:`unlink_oauth_identity`) and ``has_password``
+    on ``GET /v1/users/me/oauth-identities`` both ask here, so the frontend's
+    pre-disable judgement cannot disagree with the server-side block.
+
+    An account that an earlier version created at a provider sign-in holds the hash of a
+    random value nobody knows instead of :data:`core.security.NO_PASSWORD`. It
+    is told by its first identity, linked in the transaction that created the
+    account, and by a password never having been set since. Not told apart: such
+    an account whose first identity is gone. It counts as having a password.
     """
-    value = (
+    row = (
         await session.execute(
-            select(User.hashed_password).where(User.id == user_id)
+            select(
+                User.hashed_password,
+                User.password_changed_at,
+                exists().where(
+                    OAuthIdentity.user_id == User.id,
+                    OAuthIdentity.linked_at == User.created_at,
+                ),
+            ).where(User.id == user_id)
         )
-    ).scalar_one_or_none()
-    return _password_is_set(value)
+    ).one_or_none()
+    if row is None:
+        return False
+    stored, changed_at, created_by_sign_in = row
+    return is_password_hash(stored) and (changed_at is not None or not created_by_sign_in)
 
 
 # ---------------------------------------------------------------------------
@@ -283,10 +287,7 @@ async def unlink_oauth_identity(
             f"oauth identity {identity_id} not found for user {user_id}"
         )
 
-    # Last-authentication-method check. We re-load the User to get the
-    # current ``hashed_password`` value — the actor's CurrentUser dataclass
-    # does not carry it (and we wouldn't trust it for a security decision
-    # if it did; the JWT is the credential, not a snapshot of the column).
+    # Last-authentication-method check.
     #
     # Chore O / H1 — TOCTOU-safe last-method guard: take a row-level lock
     # on the User before counting siblings. Two concurrent unlink requests
@@ -310,12 +311,10 @@ async def unlink_oauth_identity(
             f"user {user_id} no longer exists"
         )
 
-    has_password = _password_is_set(user.hashed_password)
-    if not has_password:
-        # Count remaining identities. If this is the only one, the user
-        # has no fallback auth path — refuse the unlink.
-        sibling_count = await _count_identities(session, user_id=user_id)
-        if sibling_count <= 1:
+    if not await user_has_password(session, user_id=user_id):
+        # Without another identity the user can sign in with, refuse the
+        # unlink.
+        if not await _has_other_sign_in(session, user_id=user_id, without=identity_id):
             raise OAuthUnlinkBlocksLoginError(
                 "removing this identity would leave the user with no way to log in"
             )
@@ -353,23 +352,19 @@ async def unlink_oauth_identity(
     )
 
 
-async def _count_identities(
+async def _has_other_sign_in(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
-) -> int:
-    """Count OAuth identities currently linked to ``user_id``.
-
-    Used by :func:`unlink_oauth_identity` to enforce the
-    last-authentication-method guard. We deliberately use ``len()`` over
-    the scalar list rather than a ``func.count()`` query so the read
-    happens in the same transaction snapshot as the preceding
-    ``SELECT`` — avoiding a TOCTOU window where a parallel link could
-    sneak in between count and delete.
-    """
-    stmt = select(OAuthIdentity.id).where(OAuthIdentity.user_id == user_id)
-    result = await session.execute(stmt)
-    return len(result.scalars().all())
+    without: uuid.UUID,
+) -> bool:
+    """Whether another identity of the user than ``without`` can sign in here:
+    its provider is configured on this deployment."""
+    stmt = select(OAuthIdentity.provider).where(
+        OAuthIdentity.user_id == user_id, OAuthIdentity.id != without
+    )
+    providers = (await session.execute(stmt)).scalars().all()
+    return any(oauth_provider_configured(provider) for provider in providers)
 
 
 __all__ = [
