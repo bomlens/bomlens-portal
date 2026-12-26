@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -55,6 +56,14 @@ class LoginRequest(BaseModel):
 
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
+
+
+class MfaRequiredResponse(BaseModel):
+    """202 body of POST /auth/login for an account with a second factor."""
+
+    mfa_required: Literal[True]
+    mfa_token: str = Field(description="Send it with the code to POST /auth/mfa/verify.")
+    expires_in: int = Field(description="Seconds until `mfa_token` stops working.")
 
 
 class MfaVerifyRequest(BaseModel):

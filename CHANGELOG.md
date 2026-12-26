@@ -117,6 +117,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   Action asks for the gate of the scan it started, not of the ref's latest
   result. The Action's SARIF file describes that scan too. Copy the Jenkins
   example again to get this. Without the pin the requests are unchanged.
+- The API reference names every status the result upload answers with (408, 409,
+  413, 415, 429 and 503 were missing) and the 202 of a sign-in that still needs
+  its second factor.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

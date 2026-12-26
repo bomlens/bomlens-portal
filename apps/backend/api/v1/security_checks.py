@@ -36,6 +36,7 @@ from starlette.requests import ClientDisconnect
 from core.config import security_check_document_max_bytes, security_check_upload_max_bytes
 from core.db import get_db
 from core.errors import problem_response
+from core.openapi import problem_response_entry
 from core.security_check_auth import (
     reauthenticate_uploader,
     require_security_check_reader,
@@ -275,7 +276,23 @@ async def _dispatch_processing(run: SecurityCheckRun) -> None:
         200: {
             "model": SecurityCheckUploadAccepted,
             "description": "The same run_key and document were already accepted.",
-        }
+        },
+        408: problem_response_entry("The request body did not arrive in time."),
+        409: problem_response_entry(
+            "The project is archived, or this run_key was already used with a different document."
+        ),
+        413: problem_response_entry(
+            "The upload exceeds a size limit; `limit_name` and `limit_bytes` say which."
+        ),
+        415: problem_response_entry("Not a multipart/form-data body, or an encoding not taken."),
+        429: problem_response_entry(
+            "Upload rate limit, or too many uploads of this caller in progress. "
+            "`Retry-After` says when to try again."
+        ),
+        503: problem_response_entry(
+            "The server cannot take or store the upload now. Send the same upload "
+            "again later, after `Retry-After` when it is present."
+        ),
     },
     openapi_extra={"requestBody": _REQUEST_BODY_SCHEMA},
     summary="Upload a SARIF result of one security check",

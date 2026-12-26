@@ -151,7 +151,8 @@ CREDENTIAL_PATHS: frozenset[str] = frozenset(
 _METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
 
-def _problem_response(description: str) -> dict[str, Any]:
+def problem_response_entry(description: str) -> dict[str, Any]:
+    """One ``responses`` entry with the shape every error of this API has."""
     return {
         "description": description,
         "content": {
@@ -186,19 +187,19 @@ def describe_error_responses(schema: dict[str, Any]) -> dict[str, Any]:
             # FastAPI's own 422 points at HTTPValidationError as application/json.
             # The handler that actually runs returns problem+json.
             if "422" in responses:
-                responses["422"] = _problem_response("Validation error")
+                responses["422"] = problem_response_entry("Validation error")
 
             authenticated = not _is_public(path)
             if authenticated or path in CREDENTIAL_PATHS:
-                responses.setdefault("401", _problem_response("Not authenticated"))
+                responses.setdefault("401", problem_response_entry("Not authenticated"))
 
             if authenticated:
                 responses.setdefault(
-                    "403", _problem_response("Not permitted for this caller")
+                    "403", problem_response_entry("Not permitted for this caller")
                 )
 
             if has_path_param or is_admin:
-                responses.setdefault("404", _problem_response("Not found"))
+                responses.setdefault("404", problem_response_entry("Not found"))
 
     return schema
 
