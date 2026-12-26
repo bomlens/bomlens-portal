@@ -103,7 +103,8 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
-#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. curl 오류는
+#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. 재시도하거나
+#    중단된 실행은 성공으로 세지 않습니다. curl 오류는
 #    다른 경우입니다. 404는 METRICS_ENABLED가 꺼져 있다는 뜻입니다. Compose는
 #    /metrics를 공개 주소로 연결하지 않으므로 백엔드에 직접 요청합니다.
 docker-compose -f docker-compose.yml exec -T backend \

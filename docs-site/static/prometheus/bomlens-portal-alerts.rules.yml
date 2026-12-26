@@ -87,7 +87,8 @@ groups:
         #
         # `for: 3d` IS the "3 days" in the runbook's Scenario 2 title: the
         # expression asks about the trailing 24h window, and the rule fires
-        # once that has held continuously for 3 days.
+        # once that has held continuously for 3 days. Retried and interrupted
+        # runs have outcomes of their own and do not count as succeeded.
         expr: >-
           absent(bomlens_portal_task_runs_24h{task="trustedoss.backup.run", outcome="succeeded"})
           and on() last_over_time(bomlens_portal_build_info[1h])

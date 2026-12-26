@@ -293,7 +293,7 @@ async def test_switched_off_the_sweep_does_nothing(client: AsyncClient, disabled
     row = await _open(client, world)
     async with _factory(client)() as session:
         await make_due(session, row.id)
-    assert change_request_expiry_task.run() == {"enabled": False}
+    assert change_request_expiry_task.run() == {"enabled": False, "skipped_reason": "disabled"}
     assert (await _fresh(client, row.id)).state == "pending"
 
 

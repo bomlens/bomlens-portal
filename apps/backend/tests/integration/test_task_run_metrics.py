@@ -180,6 +180,39 @@ async def test_duration_quantiles_are_reported_per_task(
     assert durations[(task_name, "p95")] > durations[(task_name, "p50")]
 
 
+@pytest.mark.parametrize("outcome", ["retrying", "interrupted"])
+async def test_every_outcome_the_model_allows_is_counted(
+    session: AsyncSession, task_name: str, outcome: str
+) -> None:
+    await _insert(
+        session, task_name, started_ago=timedelta(hours=1),
+        duration=timedelta(seconds=5), outcome=outcome,
+    )
+
+    counts = await _task_run_outcomes(session)
+
+    assert counts[(task_name, outcome)] == 1
+    assert (task_name, "failed") not in counts
+
+
+async def test_interrupted_runs_do_not_enter_the_duration_quantiles(
+    session: AsyncSession, task_name: str
+) -> None:
+    """Their end is when the portal noticed, hours later at worst."""
+    await _insert(
+        session, task_name, started_ago=timedelta(hours=1),
+        duration=timedelta(seconds=10), outcome="succeeded",
+    )
+    await _insert(
+        session, task_name, started_ago=timedelta(hours=6),
+        duration=timedelta(hours=5), outcome="interrupted",
+    )
+
+    durations = await _task_run_durations(session)
+
+    assert durations[(task_name, "p50")] == pytest.approx(10.0)
+
+
 async def test_unfinished_runs_do_not_enter_the_duration_quantiles(
     session: AsyncSession, task_name: str
 ) -> None:

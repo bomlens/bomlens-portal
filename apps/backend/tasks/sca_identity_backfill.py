@@ -21,6 +21,7 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 
 from services.sca_identity_backfill import run_backfill
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.sca_identity_backfill")
@@ -36,7 +37,7 @@ def sca_identity_backfill_task() -> dict[str, Any]:
     summary = run_backfill(budget_seconds=BUDGET_SECONDS, reraise=(SoftTimeLimitExceeded,))
     log.info("sca_identity_backfill.done", **summary.as_dict())
     if summary.failed:
-        raise RuntimeError(f"identity backfill failed for {summary.failed} pairs or scans")
+        raise TaskPartsFailed(f"identity backfill failed for {summary.failed} pairs or scans")
     return summary.as_dict()
 
 

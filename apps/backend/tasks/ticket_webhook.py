@@ -28,6 +28,7 @@ from integrations.ticket_webhook import (
     TicketWebhookRejected,
     post_event,
 )
+from models.sync_state import TASK_SKIPPED_NOT_CONFIGURED
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.ticket_webhook")
@@ -72,7 +73,11 @@ def _run(self: Any, event: str, context: dict[str, Any]) -> dict[str, Any]:
     except TicketWebhookDisabled:
         # The URL was removed between the enqueue and the run. Not an error.
         log.info("ticket_event_skipped_not_configured", event_kind=event)
-        return {"status": "skipped", "reason": "not_configured"}
+        return {
+            "status": "skipped",
+            "reason": "not_configured",
+            "skipped_reason": TASK_SKIPPED_NOT_CONFIGURED,
+        }
     except TicketWebhookRejected as exc:
         # Permanent. Retrying would put the same rejection in the receiver's
         # log every ten minutes until the attempts run out.

@@ -683,7 +683,7 @@ def test_the_catch_up_reads_nothing_while_a_setting_is_off(
         raise AssertionError("a session was opened")
 
     monkeypatch.setattr(task, "sync_session_scope", refuse)
-    assert task.run_catch_up() == {"enabled": False}
+    assert task.run_catch_up() == {"enabled": False, "skipped_reason": "disabled"}
 
 
 def test_a_pair_that_always_fails_goes_behind_the_others(

@@ -61,8 +61,10 @@ docker-compose logs --no-color beat worker-default \
 ```
 
 For "what has this task been doing lately", the admin task-run history answers
-better than logs: it holds one row per execution with outcome and duration,
-and it survives log rotation. See [Disk and health](disk-and-health.md).
+better than logs: it holds one row per execution with outcome, duration
+and the kind of error, and it survives log rotation. The full error message is
+only in the log, under the row's `task_id`. See
+[How a run ended](disk-and-health.md#task-run-outcomes).
 
 ## Levels
 

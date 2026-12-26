@@ -24,6 +24,7 @@ from typing import Any
 import structlog
 
 from services.security_finding_initial_calc import run_initial_calc
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_finding_initial_calc")
@@ -42,7 +43,9 @@ def security_finding_initial_calc_task(self: Any) -> dict[str, Any]:
     summary = run_initial_calc(budget_seconds=BUDGET_SECONDS, task_id=task_id).as_dict()
     log.info("security_finding.initial_calc.done", **summary)
     if summary.get("failed_checks"):
-        raise RuntimeError(f"first state calculation failed for {summary['failed_checks']} checks")
+        raise TaskPartsFailed(
+            f"first state calculation failed for {summary['failed_checks']} checks"
+        )
     return summary
 
 

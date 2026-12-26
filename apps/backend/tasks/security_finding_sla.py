@@ -99,6 +99,7 @@ from services.security_finding_sla import (
     pause_in_force,
     refresh_all,
 )
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_finding_sla")
@@ -319,7 +320,7 @@ def run_sweep(*, now: datetime | None = None) -> dict[str, Any]:
 @celery_app.task(name=REFRESH_TASK_NAME)  # type: ignore[misc]
 def security_finding_sla_refresh_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     today = datetime.now(tz=UTC).date()
     refreshed = refresh_all(today=today, cause="sla_refresh")
     summary: dict[str, Any] = dict(refreshed.as_dict())
@@ -342,7 +343,7 @@ def security_finding_sla_refresh_task() -> dict[str, Any]:
         log.info("finding_deadlines.judge.done", **judged)
         summary["deadline_outcomes"] = judged
     if summary["failed"]:
-        raise RuntimeError(f"SLA refresh failed for {summary['failed']} checks")
+        raise TaskPartsFailed(f"SLA refresh failed for {summary['failed']} checks")
     return {"enabled": True, **summary}
 
 

@@ -19,7 +19,9 @@ import structlog
 
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.security_check_unit_retirement import pairs_with_due_units, retire_due_units
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_check_unit_retire_sweep")
@@ -30,7 +32,7 @@ TASK_NAME = "trustedoss.security_check_unit_retire_sweep"
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def security_check_unit_retire_sweep_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     now = datetime.now(tz=UTC)
     with sync_session_scope() as session:
         pairs = pairs_with_due_units(session, now)
@@ -59,7 +61,7 @@ def security_check_unit_retire_sweep_task() -> dict[str, Any]:
         summary["findings_held"] += result.findings_held
     log.info("security_check.unit_retire.done", **summary)
     if summary["failed_checks"]:
-        raise RuntimeError(f"unit retirement failed for {summary['failed_checks']} checks")
+        raise TaskPartsFailed(f"unit retirement failed for {summary['failed_checks']} checks")
     return summary
 
 

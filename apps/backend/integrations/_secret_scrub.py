@@ -121,6 +121,16 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # ``AWS_SECRET_ACCESS_KEY=...``), JSON (``{"password": "..."}``) and build
     # DSLs (``password "..."``). See :data:`_CREDENTIAL_KEYS`.
     *_key_patterns(_CREDENTIAL_KEYS),
+    # The same keys as a command option followed by its value, on a command
+    # line (``--password x``) or in a printed argument list
+    # (``'--password', 'x'``). ``--password=x`` is an assignment, above.
+    (
+        re.compile(
+            rf"(?i)((?<![\w-])--[\w-]{{0,40}}?(?:{_CREDENTIAL_KEYS}|api-?key)[\w-]{{0,40}}"
+            r"(?:[\"'],)?\s+[\"']?)[^\s\"']+"
+        ),
+        r"\1***",
+    ),
     # URLs with userinfo: ``scheme://user:pass@host`` and the token-only
     # ``scheme://<token>@host`` (a GitHub or GitLab token in a clone URL) ->
     # ``scheme://***@host``. The userinfo charset excludes ``/`` ``\s`` ``@``
@@ -146,11 +156,12 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # GitHub (classic ``ghp_``/``gho_``/``ghu_``/``ghs_``/``ghr_`` and
     # fine-grained ``github_pat_``), GitLab (``glpat-``), Slack (``xoxb-``,
     # ``xoxp-``, ``xoxa-``, ``xoxs-``), npm (``npm_`` and 36 characters) and
-    # AWS access key ids (``AKIA`` and 16 characters). The prefix is kept so
+    # AWS access key ids (``AKIA`` and 16 characters), and the portal's own API
+    # keys (``tos_<prefix>_<secret>``). The prefix is kept so
     # the kind of credential stays visible; minimum lengths keep ordinary
     # words such as ``npm_config_...`` out.
     (
-        re.compile(r"\b(gh[pousr]_|github_pat_|glpat-|xox[bpas]-)[A-Za-z0-9_\-]{16,}"),
+        re.compile(r"\b(gh[pousr]_|github_pat_|glpat-|xox[bpas]-|tos_)[A-Za-z0-9_\-]{16,}"),
         r"\1***",
     ),
     (re.compile(r"\b(npm_)[A-Za-z0-9]{36}\b"), r"\1***"),

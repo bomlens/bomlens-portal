@@ -15,6 +15,7 @@ import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 
 from services.security_check_retention import run_retention
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_check_retention")
@@ -28,7 +29,7 @@ def security_check_retention_task() -> dict[str, Any]:
     summary = run_retention(budget_seconds=BUDGET_SECONDS, reraise=(SoftTimeLimitExceeded,))
     log.info("security_check.retention.done", **summary.as_dict())
     if summary.failed_checks:
-        raise RuntimeError(f"security check retention failed for {summary.failed_checks} checks")
+        raise TaskPartsFailed(f"security check retention failed for {summary.failed_checks} checks")
     return summary.as_dict()
 
 

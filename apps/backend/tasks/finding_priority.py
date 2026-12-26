@@ -55,6 +55,7 @@ from core.config import (
     priority_storage_enabled,
 )
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services import priority_debt
 from services.finding_priority_store import (
     RecomputeSummary,
@@ -104,7 +105,7 @@ def run_recompute(
     chunk whose time runs out sends ``task_name`` again with the new cursor
     (none when ``task_name`` is empty, as in a direct call)."""
     if not priority_storage_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     started = time.monotonic()
     with sync_session_scope() as session:
         pairs = pairs_to_recompute(
@@ -178,7 +179,7 @@ def finding_priority_backfill_task(
 def run_catch_up() -> dict[str, Any]:
     """One run. What it does not reach in time is first in the next one."""
     if not (priority_storage_enabled() and block_priority_enabled()):
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     deadline = time.monotonic() + chunk_seconds()
     with sync_session_scope() as session:
         pairs = priority_debt.owed_pairs(session, CATCH_UP_BATCH)

@@ -55,10 +55,9 @@ from core.logging import configure_logging
 # gate verdicts to be re-evaluated, in every worker and beat process.
 from services.gate_verdict_triggers import REEVALUATE_TASK
 
-# Importing for the side effect: the module connects the three Celery signals
-# that carry ``request_id`` from the dispatching request into the worker and
-# clear it afterwards. Nothing here calls into it.
-from tasks import log_context as _log_context  # noqa: F401
+# Importing it also connects the Celery signals that carry ``request_id`` from
+# the dispatching request into the worker and write each run's history row.
+from tasks.log_context import SCHEDULE_NAME_HEADER
 
 # Tasks defined in this PR — listed by import path so Celery can autoload
 # them. Beat schedule entries below reference these by their ``name=`` kwargs.
@@ -341,6 +340,10 @@ class _EngineIsolatedTask(Task):  # type: ignore[misc]
     runs.
     """
 
+    # Gives each delivery the id of its history row. By name, as Celery's own
+    # default is: a process that only publishes does not need the class.
+    Request = "tasks.log_context:RecordedRequest"
+
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         from integrations.scan_executor.docker_guard import refuse_task_with_docker_access
 
@@ -535,6 +538,10 @@ def _build_beat_schedule() -> dict[str, dict[str, object]]:
             "task": "trustedoss.bomlens_engine_reaper",
             "schedule": _schedule(timedelta(minutes=5)),
         }
+    for name, entry in schedule.items():
+        # So that a run's history row says which entry sent it.
+        options: Any = entry.get("options", {})
+        entry["options"] = {**options, "headers": {SCHEDULE_NAME_HEADER: name}}
     return schedule
 
 

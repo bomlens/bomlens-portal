@@ -109,7 +109,8 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. If METRICS_ENABLED, no output here is what fired the alert:
-#    a task with no successful run in the last day has no sample. A curl
+#    a task with no successful run in the last day has no sample; a retried
+#    or interrupted run does not count as one. A curl
 #    error is different: 404 means METRICS_ENABLED is off. Ask the backend
 #    directly, because Compose does not route /metrics to the public address.
 docker-compose -f docker-compose.yml exec -T backend \

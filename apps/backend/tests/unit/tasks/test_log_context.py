@@ -11,18 +11,27 @@ back to the request that started it, which is months later and too late.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
+import redis
 import structlog
+from celery.exceptions import Reject
 
+from services import beat_signal
+from tasks import log_context
 from tasks.log_context import (
     LEGACY_REQUEST_ID_HEADER,
     REQUEST_ID_HEADER,
+    RUN_ID_HEADER,
+    SCHEDULE_NAME_HEADER,
     attach_request_id,
     bind_task_context,
     clear_task_context,
+    close_revoked_run,
     close_task_run,
+    note_beat_publish,
 )
 
 
@@ -262,16 +271,97 @@ def test_two_tasks_in_a_reused_slot_do_not_bleed_into_each_other() -> None:
 
 
 # ---------------------------------------------------------------------------
+# The history row and the beat note
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raised", "outcome"),
+    [
+        (Reject("later", requeue=True), "retrying"),
+        (Reject("no", requeue=False), "failed"),
+    ],
+)
+def test_a_rejected_message_is_closed_by_whether_it_comes_back(
+    monkeypatch: pytest.MonkeyPatch, raised: Reject, outcome: str
+) -> None:
+    closed: list[dict[str, Any]] = []
+    monkeypatch.setattr(log_context, "record_finish", lambda **kw: closed.append(kw))
+    task = _Task("t", _Request(**{RUN_ID_HEADER: str(uuid.uuid4())}))
+
+    close_task_run(task=task, state="REJECTED", retval=raised)
+
+    assert [c["outcome"] for c in closed] == [outcome]
+
+
+def test_a_retry_does_not_carry_the_run_id() -> None:
+    headers: dict[str, Any] = {RUN_ID_HEADER: "one", SCHEDULE_NAME_HEADER: "nightly"}
+
+    attach_request_id(headers=headers)
+
+    assert RUN_ID_HEADER not in headers
+    assert headers[SCHEDULE_NAME_HEADER] == "nightly"
+
+
+@pytest.mark.parametrize(
+    ("headers", "noted"),
+    [
+        ({SCHEDULE_NAME_HEADER: "nightly", "retries": 0}, 1),
+        ({SCHEDULE_NAME_HEADER: "nightly", "retries": 1}, 0),
+        ({"retries": 0}, 0),
+        (None, 0),
+    ],
+)
+def test_only_beats_own_messages_are_noted(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, Any] | None, noted: int
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(log_context, "record_beat_publish", lambda: calls.append(1))
+
+    note_beat_publish(headers=headers)
+
+    assert len(calls) == noted
+
+
+def test_beat_goes_on_when_redis_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")
+
+    note_beat_publish(headers={SCHEDULE_NAME_HEADER: "nightly", "retries": 0})
+
+    # A reader is told, so that it does not take this for a silent beat.
+    with pytest.raises(redis.RedisError):
+        beat_signal.last_beat_publish()
+
+
+def test_every_schedule_entry_carries_its_name() -> None:
+    from tasks.celery_app import celery_app
+
+    schedule = celery_app.conf.beat_schedule
+    assert schedule
+    for name, entry in schedule.items():
+        assert entry["options"]["headers"] == {SCHEDULE_NAME_HEADER: name}
+        assert len(name) <= 128
+    # The options an entry already had are still there.
+    assert schedule["toolchain-cache-cleaner-scan-six-hourly"]["options"]["queue"]
+
+
+# ---------------------------------------------------------------------------
 # Wiring
 #
 # The handlers above are correct in isolation, which is worth nothing if
 # nothing calls them. Celery connects receivers at import time, so the check
-# is that importing the app leaves all three attached.
+# is that importing the app leaves all of them attached.
 # ---------------------------------------------------------------------------
 
 
-def test_importing_the_app_connects_all_three_signals() -> None:
-    from celery.signals import before_task_publish, task_postrun, task_prerun
+def test_importing_the_app_connects_every_signal() -> None:
+    from celery.signals import (
+        after_task_publish,
+        before_task_publish,
+        task_postrun,
+        task_prerun,
+        task_revoked,
+    )
 
     import tasks.celery_app  # noqa: F401  (import is the thing under test)
 
@@ -282,6 +372,8 @@ def test_importing_the_app_connects_all_three_signals() -> None:
         # clears the context, in that order. Clearing first would drop the
         # ids the row is matched on.
         (task_postrun, close_task_run),
+        (task_revoked, close_revoked_run),
+        (after_task_publish, note_beat_publish),
     ):
         receivers = [r[1]() if callable(r[1]) else r[1] for r in signal.receivers]
         assert handler in receivers, f"{handler.__name__} is not connected"

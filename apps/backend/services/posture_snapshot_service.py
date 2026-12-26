@@ -77,6 +77,7 @@ from models.posture_snapshot import (
     PostureDailySnapshot,
 )
 from models.security_check_vocab import CHECK_TYPE_VALUES
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.coverage_service import coverage_for_projects, maturity_catalog
 from services.security_finding_read_service import posture_counts
 
@@ -212,7 +213,7 @@ class SweepSummary:
 
     def as_dict(self) -> dict[str, Any]:
         if not self.enabled:
-            return {"enabled": False}
+            return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
         return {
             "enabled": True,
             "measured": self.measured,

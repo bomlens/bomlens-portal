@@ -811,11 +811,13 @@ def test_the_recorder_persists_the_window_end_on_the_celery_path(
 
 def test_the_anchor_is_the_latest_succeeded_run_only(sync_session: Session) -> None:
     """Newer rows that did not cover a window are passed over: a failed run, an
-    unfinished one (worker killed), a skip, and succeeded rows whose detail
-    code is not the sweep's window code."""
+    unfinished one (worker killed), a skip, a retried or interrupted one, and
+    succeeded rows whose detail code is not the sweep's window code."""
     good = _T - timedelta(hours=30)
     _seed_run(sync_session, window_end=good, started_at=datetime.now(UTC) - timedelta(minutes=5))
     _seed_run(sync_session, window_end=_T - timedelta(hours=1), outcome="failed")
+    _seed_run(sync_session, window_end=_T - timedelta(hours=1), outcome="retrying")
+    _seed_run(sync_session, window_end=_T - timedelta(hours=1), outcome="interrupted")
     _seed_run(sync_session, window_end=_T - timedelta(hours=1), outcome=None)
     _seed_run(sync_session, window_end=_T - timedelta(hours=1), outcome="skipped")
     _seed_run(
@@ -915,6 +917,20 @@ def test_a_failed_run_leaves_its_span_to_the_next_one(
 
     _celery_sweep(monkeypatch, day0 + timedelta(days=2))
     assert len(_notifications_for(sync_session, members)) == 1
+
+
+def test_a_switched_off_day_leaves_its_span_to_the_next_run(
+    sync_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day0 = _T - timedelta(days=3)
+    _celery_sweep(monkeypatch, day0)
+    with monkeypatch.context() as off:
+        off.setenv("VULN_SLA_ALERTS_ENABLED", "false")
+        _celery_sweep(monkeypatch, day0 + timedelta(days=1))
+    assert [r.outcome for r in _sweep_runs(sync_session)] == ["succeeded", "skipped"]
+
+    summary = _celery_sweep(monkeypatch, day0 + timedelta(days=2))
+    assert summary["window_start"] == day0.isoformat()
 
 
 def test_catch_up_reaches_back_a_week_and_no_further(

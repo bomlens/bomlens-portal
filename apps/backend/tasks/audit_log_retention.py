@@ -49,6 +49,7 @@ import structlog
 
 from core.config import audit_export_url
 from core.db import sync_session_scope
+from models.sync_state import TASK_SKIPPED_NOT_CONFIGURED
 from services.audit_export_service import purge_ready_count
 from tasks.celery_app import celery_app
 
@@ -85,6 +86,7 @@ def audit_log_retention_report_task() -> dict[str, Any]:
             return {
                 "status": "skipped",
                 "reason": "export_not_configured",
+                "skipped_reason": TASK_SKIPPED_NOT_CONFIGURED,
                 "ready_to_purge": 0,
                 "retention_days": retention_days,
             }
