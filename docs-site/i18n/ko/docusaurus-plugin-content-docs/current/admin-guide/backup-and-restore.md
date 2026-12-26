@@ -3,7 +3,6 @@ id: backup-and-restore
 title: 백업과 복원
 description: 자동 백업 스케줄링, 수동 스냅샷 생성, 알려진 정상 백업 디렉터리에서 복원합니다.
 sidebar_label: 백업·복원
-sidebar_position: 5
 ---
 
 # 백업과 복원
@@ -16,7 +15,7 @@ sidebar_position: 5
 
 ## 백업 내용
 
-v0.10.0 에는 두 디렉터리 명명 형식이 공존합니다.
+이 릴리스에는 두 디렉터리 명명 형식이 공존합니다.
 
 - **CLI 레거시** — `backups/YYYY-MM-DD-HHMMSS/` (`scripts/backup.sh`와 아래 예시에서 사용).
 - **UI / Celery** — `backups/(auto|manual)-YYYYMMDDTHHMMSSZ/` (`apps/backend/tasks/backup.py`와 `/admin/backup` 페이지에서 사용 — prefix가 일일 Celery Beat 잡인지 운영자 클릭인지를 표시). [백업 트리거](#백업-트리거) 섹션이 언급하는 `auto-` 보존 정리는 이 prefix를 키로 동작합니다.
@@ -56,7 +55,7 @@ backups/2026-05-09-030000/
 - 추가 설정 없이 기본으로 도는 백업은 Celery Beat의 일일 잡(00:00 UTC)뿐입니다. 최악의 경우 다음 예정 백업 직전 시점까지, 즉 RPO는 최대 24시간에 조금 못 미칩니다.
 - [cron 레시피](#자동-백업-스케줄링)를 쓰기 부하와 `pg_dump` 소요 시간이 감당할 수 있는 간격으로 추가하면 RPO는 그 간격만큼 좁아집니다(예: 매시간 cron이면 RPO ≤ 1시간).
 
-**PITR을 도입하지 않은 이유.** WAL을 계속 아카이빙하면 RPO를 0에 가깝게 낮출 수 있지만, 이는 아카이브 대상·별도 보존 정책·다른 복원 절차가 필요한 새로운 인프라이고, CLAUDE.md 핵심 규칙 1은 새 데이터스토어 표면을 추가하기 전 명시적이고 문서화된 근거를 요구합니다. 지금까지 그런 필요는 기록된 적이 없습니다. 쓰기 부하가 낮은 배포라면 운영자가 원하는 간격으로 `cron`이 `backup.sh`를 돌리는 것만으로도 RPO를 0에 임의로 가깝게 만들 수 있고, 그보다 더 촘촘한 RPO가 필요하다는 요구도 아직 없었습니다. 이는 빠뜨린 것이 아니라 지금 시점에 의도적으로 선택한 트레이드오프입니다 — "`backup.sh`를 창구 시간을 너무 많이 잡아먹지 않는 선에서 얼마나 자주 돌릴 수 있는가"보다 더 촘촘한 RPO가 실제 배포에서 필요해지면 다시 검토합니다.
+**PITR을 도입하지 않은 이유.** WAL을 계속 아카이빙하면 RPO를 0에 가깝게 낮출 수 있지만, 이는 아카이브 대상·별도 보존 정책·다른 복원 절차가 필요한 새로운 인프라이고, 새 데이터 저장소에는 명시적이고 문서화된 이유가 필요합니다. 지금까지 그런 필요는 기록된 적이 없습니다. 쓰기 부하가 낮은 배포라면 운영자가 원하는 간격으로 `cron`이 `backup.sh`를 돌리는 것만으로도 RPO를 0에 임의로 가깝게 만들 수 있고, 그보다 더 촘촘한 RPO가 필요하다는 요구도 아직 없었습니다. 이는 빠뜨린 것이 아니라 지금 시점에 의도적으로 선택한 트레이드오프입니다 — "`backup.sh`를 창구 시간을 너무 많이 잡아먹지 않는 선에서 얼마나 자주 돌릴 수 있는가"보다 더 촘촘한 RPO가 실제 배포에서 필요해지면 다시 검토합니다.
 
 **RTO(Recovery Time Objective).** docker-compose 개발 스택(12코어·18GB 호스트)에서 `python -m scripts.seed_demo`로 데모 데이터셋(프로젝트 10개, 데이터베이스 약 12MB)을 채운 뒤 처음부터 끝까지 직접 측정했습니다.
 
@@ -96,30 +95,32 @@ Backup complete
 
 ## Admin UI로 수동 백업
 
-브라우저를 선호하는 운영자라면 `/admin/backup`이 셸로 떨어지지 않고도 같은 백업·복원 흐름을 노출합니다.
+브라우저를 선호하는 운영자라면 `/admin/backup`이 셸을 쓰지 않고도 같은 백업·복원 흐름을 쓸 수 있게 합니다.
 
 ![갓 설치된 환경의 Admin 백업 페이지. 동작 버튼은 페이지 머리글에 있고, 첫 백업이 만들어지기 전까지 목록 자리에 빈 상태 안내가 나옵니다](/img/screenshots/admin-backup-list.png)
 
-동작 버튼은 페이지 머리글에 있습니다. **새로 고침**, **파일 업로드 및 복원…**, 그리고 오른쪽 끝의 주 버튼 **지금 수동 백업 실행** 순서입니다. 목록 표는 여섯 컬럼을 보여줍니다. `NAME`, `KIND`, `CREATED`, `SIZE`, `DB REVISION`, `ACTIONS`입니다. 갓 설치된 환경에서는 표 대신 빈 상태 안내(*"No backups yet"*)가 나옵니다. 수동 백업을 실행하거나 야간 자동 작업을 기다리면 됩니다.
+동작 버튼은 페이지 머리글에 있습니다. **새로 고침**, **파일 업로드 및 복원…**, 그리고 오른쪽 끝의 주 버튼 **지금 수동 백업 실행** 순서입니다. 목록 표는 여섯 열로 이루어집니다. **이름**, **종류**, **생성**, **크기**, **DB 리비전**, **작업**입니다. 갓 설치된 환경에서는 표 대신 빈 상태 안내(*"아직 백업이 없습니다"*)가 나옵니다. 수동 백업을 실행하거나 야간 자동 작업을 기다리면 됩니다.
 
 ### 백업 트리거
 
 1. `/admin/backup`을 엽니다(Admin 사이드바 → **Backup**).
 2. **지금 수동 백업 실행**을 클릭합니다. 버튼은 `super_admin` 전용입니다.
-3. 포털이 Celery 태스크를 큐에 넣습니다 — 행이 즉시 표에 나타나며 상태 `running`과 실시간 진행 바가 표시됩니다.
-4. 태스크 완료 시 행이 `succeeded`로 전환되고 타임스탬프 옆에 **다운로드** 링크가 표시됩니다.
+3. 포털이 Celery 태스크를 큐에 넣고 *"수동 백업이 큐에 등록되었습니다."* 알림을 보여 줍니다. 이 화면에는 진행 막대와 상태 열이 없습니다. 새 행이 보일 때까지 **새로 고침**을 누릅니다.
+4. 실행이 끝나면 행의 **작업** 열에 **다운로드** 버튼이 있습니다.
 
 ![Admin 백업 — 수동 트리거 직후 표시되는 toast 알림](/img/screenshots/admin-backup-trigger-toast.png)
 
-목록 표는 타임스탬프, 크기, `auto` 배지(Celery Beat가 만든 백업에 부여), `Download`, `Delete`를 보여줍니다. auto-tagged 백업은 자물쇠 아이콘으로 표시되며 — **7일 자동 보존** 정책의 대상이고 시간순으로 정리됩니다. 수동 백업은 자동 보존 대상이 아니며 `Delete`를 클릭해야만 삭제됩니다.
+각 행에는 이름, 종류(Celery Beat가 만든 백업은 **자동**, 나머지는 **수동**), 생성 시각, 크기, DB 리비전, 그리고 **다운로드**, **복원**, **삭제** 작업이 있습니다. 자동 백업은 **7일 자동 보존** 정책의 대상이고 시간순으로 정리됩니다. **자동** 표시에 마우스를 올리면 이 내용이 나옵니다. 끝까지 진행되지 않은 백업(실행이 가장 마지막에 쓰는 `manifest.json`이 없는 백업)에는 **미완료** 배지가 붙고 복원할 수 없습니다. 수동 백업은 자동 보존 대상이 아니며 **삭제**를 클릭해야만 삭제됩니다.
+
+각 실행의 결과는 감사 로그의 `backup.completed`, `backup.failed`, `backup.restored`, `backup.restore_failed`에서 확인합니다.
 
 ### Celery Beat로 스케줄
 
-매일 **00:00 UTC**의 백업이 `apps/backend/tasks/backup.py`에 기본 스케줄되어 있으며 추가 구성이 필요 없습니다. v0.10.0에서 스케줄은 항상 켜져 있습니다 — 비활성화 env 토글이 없습니다(`BACKUP_DAILY_ENABLED` 스위치는 로드맵 항목). Celery Beat 대신 호스트 측 스케줄러를 선호한다면 자동 백업을 안전망으로 두고 아래 cron / systemd 레시피를 추가하세요 — 두 워크플로는 독립적입니다.
+매일 **00:00 UTC**의 백업이 `apps/backend/tasks/backup.py`에 기본 스케줄되어 있으며 추가 구성이 필요 없습니다. 이 릴리스에서 스케줄은 항상 켜져 있습니다 — 비활성화 env 토글이 없습니다(`BACKUP_DAILY_ENABLED` 스위치는 로드맵 항목). Celery Beat 대신 호스트 측 스케줄러를 선호한다면 자동 백업을 안전망으로 두고 아래 cron / systemd 레시피를 추가하세요 — 두 워크플로는 독립적입니다.
 
 ### UI에서 Upload + Restore
 
-**파일 업로드 및 복원…**은 이전에 다운로드한 `.tar.gz` 아카이브(`scripts/backup.sh`가 만든 번들)를 받습니다.
+**파일 업로드 및 복원…**은 이전에 다운로드한 `.tar.gz` 아카이브(이 화면에서 받은 백업, 또는 백업 디렉터리 하나를 직접 묶은 tar)를 받습니다. `scripts/backup.sh`는 아카이브가 아니라 디렉터리를 만들므로 먼저 디렉터리 이름이 최상위에 오도록 묶습니다. 예: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. 아카이브에는 최상위 디렉터리가 하나만 있어야 하고, 그 안에 `postgres.sql.gz`와 `manifest.json`이 있어야 합니다.
 
 1. 페이지 머리글의 **파일 업로드 및 복원…**을 클릭해 아카이브를 선택합니다. 한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 업로드하기 전에 풀었을 때의 크기를 확인하십시오. 한도를 넘는 작업 공간 아카이브는 데이터베이스를 복원한 뒤에 실패합니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다. 확인 대화상자가 열립니다.
 2. 대화상자의 경고를 주의 깊게 읽으세요. 복원은 라이브 데이터베이스와 workspace를 덮어씁니다. 대화상자에는 선택한 파일 이름도 나옵니다.
@@ -138,7 +139,7 @@ Backup complete
 
 [데이터베이스 역할을 나눈](./hardening.md) 설치는 이 화면에서 복원할 수 없습니다. 포털이 테이블을 소유하지 않은 역할로 실행되므로, 아무것도 바꾸기 전에 복원을 거절하고 써야 할 스크립트를 알려 줍니다. 소유자로 접속하는 [`scripts/restore.sh`](#백업에서-복원)로 복원하십시오. 이 화면이나 매일 도는 작업이 만든 파일에는 권한 부여가 없으므로, 스크립트가 복원 전에 데이터베이스에 있던 실행 역할의 권한을 복원 뒤에 다시 줍니다. 복원과 같은 트랜잭션에서 하므로 중간에 끊겨도 다시 실행할 수 있습니다. 그런 권한이 없는 데이터베이스에는 다시 줄 것이 없어서 스크립트가 아무것도 바꾸지 않고 멈춥니다. 이때는 `IMAGE_TAG`를 백업을 만든 릴리스로 바꾸고, [롤백](../installation/upgrade.md#롤백)처럼 스키마를 비운 뒤 `scripts/upgrade.sh`를 실행하고 나서 복원하십시오.
 
-진행은 수동 백업과 같은 방식으로 스트리밍됩니다. 복원이 완료되면 행이 `succeeded`로 전환되며 라이브 애플리케이션이 즉시 복원된 상태를 반영합니다(사용자 테이블 자체가 교체되므로 기존 JWT는 무효화됩니다).
+화면에 *"복원이 큐에 등록되었습니다."*가 나오고, 복원하는 동안 포털을 쓸 수 없습니다. 약 30초 뒤에 페이지를 새로 고치고 감사 로그에서 `backup.restored`를 확인합니다. 그 뒤 애플리케이션이 복원된 상태를 반영합니다(사용자 테이블 자체가 교체되므로 기존 JWT는 무효화됩니다). 백업이 이전 스키마의 것이면 backend 컨테이너를 다시 만들어 데이터베이스를 앞으로 마이그레이션합니다. `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d` 순서로 실행합니다.
 
 ## 자동 백업 스케줄링
 
@@ -148,10 +149,11 @@ Backup complete
 ```bash
 sudo crontab -e
 # Minute Hour DoM Month DoW Command
+PATH=/usr/local/bin:/usr/bin:/bin
 0 3 * * *  cd /opt/trustedoss-portal && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
 ```
 
-호스트 로컬 시간 03:00에 매일 실행됩니다. 스택의 한가한 시간대로 시간을 조정하세요.
+호스트 로컬 시간 03:00에 매일 실행됩니다. 스택의 한가한 시간대로 시간을 조정하세요. `PATH` 줄이 있는 이유는 cron의 기본 `PATH`에 `docker-compose`가 보통 설치되는 `/usr/local/bin`이 없기 때문입니다. `/opt/trustedoss-portal`은 저장소를 클론한 디렉터리로 바꿉니다.
 
 관리형 스케줄러(systemd 타이머)는 아래 [systemd 타이머 레시피](#systemd-타이머-레시피)를 보세요.
 
@@ -319,7 +321,7 @@ Restore complete
 3. 상태를 깔끔히 교체하기 위해 **스택 중지**:
 
    ```bash
-   docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
+   docker-compose stop backend frontend worker-scan worker-engine worker-default worker-security-check beat
    ```
 
    그다음 설치 스크립트가 `.env`에 새로 만든 값을 잃어버린 호스트의 값으로 바꿉니다. 이 값들은 백업에 들어 있지 않으므로 다른 비밀 값과 함께 따로 보관해야 합니다.
@@ -367,7 +369,7 @@ Restore complete
 
 사고 복구 시 옵션 (1) 권장, 의도된 계획 단계에서만 옵션 (2) 권장.
 
-## 암호화된 백업
+## 암호화된 백업 {#encrypted-backups}
 
 덤프는 평문 SQL입니다. 저장 시 암호화:
 
@@ -378,10 +380,12 @@ gpg --symmetric --cipher-algo AES256 \
   backups/2026-05-09-030000/postgres.sql.gz
 gpg --symmetric --cipher-algo AES256 \
   backups/2026-05-09-030000/workspace.tar.gz
-shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz}
+gpg --symmetric --cipher-algo AES256 \
+  backups/2026-05-09-030000/security-checks.tar.gz
+shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz,security-checks.tar.gz}
 ```
 
-복원 시 `gpg --decrypt`를 먼저, 그 다음 표준 복원 흐름. 분기별로 복호화 경로를 테스트하세요.
+이 방법은 `scripts/backup.sh`가 만든 백업에 적용됩니다. 매일 도는 작업과 `/admin/backup` 화면은 `backups-data` 볼륨에 평문 파일을 쓰며 여기서는 암호화되지 않으므로 볼륨 자체를 보호하십시오. 복원 시 `gpg --decrypt`를 먼저, 그 다음 표준 복원 흐름. 분기별로 복호화 경로를 테스트하세요.
 
 ## systemd 타이머 레시피 {#systemd-타이머-레시피}
 
@@ -424,7 +428,7 @@ sudo systemctl enable --now trustedoss-backup.timer
 백업 후:
 
 <!-- docs-uat: id=backup-verify-dir kind=manual tier=manual -->
-1. `backups/` 아래 새 디렉터리에 예상한 세 파일이 존재.
+1. `backups/` 아래 새 디렉터리에 예상한 네 파일(`postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`)이 존재.
 <!-- docs-uat: id=backup-verify-manifest kind=manual tier=manual -->
 2. `manifest.json`이 JSON으로 디코드되며 비어 있지 않은 `alembic_head`를 포함.
 <!-- docs-uat: id=backup-verify-gzip kind=manual tier=manual -->
@@ -471,24 +475,24 @@ docker-compose exec postgres \
 
 ### "alembic head mismatch" 경고
 
-[Forward-only 마이그레이션과 복원](#forward-only-마이그레이션과-복원) 참고.
+[Forward-only 마이그레이션과 복원](#forward-only-migrations-and-restore) 참고.
 
 ### 백업 스크립트가 빈 workspace tar로 조용히 성공
 
-`tar`는 archive 동안 변경되는 파일을 건너뜁니다. workspace가 활발히 변하면 백업 전 워커를 중지하세요.
+`tar`는 archive 동안 변경되는 파일을 건너뜁니다. 작업 공간이 활발히 바뀌면 백업 전에 작업 공간에 쓰는 작업자(`worker-scan`, `worker-engine`)를 중지하세요. 중지한 작업자는 실행 중인 스캔을 기다리며 종료까지 최대 4,200초가 걸립니다.
 
 <!-- docs-uat: id=backup-troubleshoot-stop-worker kind=shell ctx=host tier=nightly waiver=production-compose-worker-pause -->
 ```bash
-docker-compose stop worker-security-check
+docker-compose stop worker-scan worker-engine
 bash scripts/backup.sh
-docker-compose start worker-security-check
+docker-compose start worker-scan worker-engine
 ```
 
-이는 30초 스캔-일시 정지 윈도와 일관성 보장된 workspace tar를 교환합니다.
+이렇게 하면 실행 중인 스캔이 끝나고 백업이 끝날 때까지 스캔을 멈추는 대신 일관된 workspace tar를 얻습니다.
 
 ## 로드맵
 
-다음 기능들은 초기 문서에 언급되었으나 v0.10.0 에는 **반영되지 않았습니다**.
+다음 기능들은 초기 문서에 언급되었으나 이 릴리스에는 **반영되지 않았습니다**.
 
 - `BACKUP_DAILY_ENABLED=false` env 토글로 Celery Beat 일일 스케줄을 옵트아웃(현재는 스케줄이 항상 켜져 있음 — 호스트 스케줄러를 추가로 사용하되 대체로는 사용하지 마세요).
 

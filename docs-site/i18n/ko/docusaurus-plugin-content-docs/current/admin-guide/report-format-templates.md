@@ -1,24 +1,23 @@
 ---
 id: report-format-templates
-title: Report format templates
+title: 보고서 형식 템플릿
 description: 취약점 PDF/HTML 보고서의 내용은 그대로 두고 조직 머리말·표기·열 선택만 설정합니다.
-sidebar_label: Report format templates
-sidebar_position: 12
+sidebar_label: 보고서 형식 템플릿
 ---
 
-# 보고서 서식 템플릿
+# 보고서 형식 템플릿
 
-조직은 [취약점 PDF 보고서](../user-guide/vulnerabilities.md#보고서-다운로드-pdf-또는-excel)에 머리말 한 줄을 추가하고, 기본 브랜드 표기를 바꾸고, 어떤 열을 렌더링할지 좁힐 수 있습니다. 설정한 행이 없으면 보고서는 지금까지와 똑같이 나옵니다.
+조직은 [취약점 PDF 보고서](../user-guide/reports.md#download-a-report-pdf-or-excel)에 머리말 한 줄을 추가하고, 기본 브랜드 표기를 바꾸고, 어떤 열을 렌더링할지 좁힐 수 있습니다. 설정한 행이 없으면 보고서는 지금까지와 똑같이 나옵니다.
 
 :::note 대상 독자
-`super_admin`이 행을 설정하거나 제거합니다. `developer` 이상은 현재 행을 조회하고, 그 설정이 반영된 보고서를 내려받을 수 있습니다(보고서 다운로드 자체는 그 엔드포인트가 나온 이후 계속 `developer`·`viewer` 권한이었습니다).
+`super_admin`이 행을 설정하거나 제거하며 API로만 할 수 있습니다(화면 없음). `developer` 이상은 현재 행을 조회할 수 있고, PDF 보고서 다운로드는 `viewer` 이상이면 됩니다.
 :::
 
 ## 할 수 있는 것과 할 수 없는 것
 
 조직당 행 하나이며, PDF/HTML 보고서에만 적용됩니다. 별도의 Excel 보고서는 자체적으로 더 넓은 열 구성을 유지하며 이 설정의 영향을 받지 않습니다.
 
-- `header_text`와 `org_label`은 마크업이 아니라 순수 텍스트입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
+- `header_text`(8,000자 이하)와 `org_label`(200자 이하)은 마크업이 아니라 순수 텍스트이며, 더 길면 `422`로 거절합니다. 조직 UUID는 `GET /v1/admin/organizations` 응답에 있고, `${JWT}`는 슈퍼 관리자가 `POST /auth/login`으로 받은 `access_token`입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
 - `vulnerability_columns`와 `component_columns`는 각각 고정된 어휘의 **부분집합**입니다. 열을 더 적게 고른다고 해서 열의 순서를 바꾸거나 이름을 바꾸거나 값을 계산하지 않습니다. 지정하지 않은 열을 숨길 뿐이고, 남은 열은 전체 보고서가 이미 쓰는 순서 그대로 나옵니다.
 - 취약점 열: `cve`, `cvss`, `summary`, `status`.
 - 컴포넌트 열: `name`, `version`, `license`, `severity`, `vulns`.
@@ -95,4 +94,4 @@ curl -sS -H "Authorization: Bearer ${JWT}" \
 
 ## 함께 보기
 
-- [Vulnerabilities → PDF/Excel 보고서](../user-guide/vulnerabilities.md#보고서-다운로드-pdf-또는-excel): 이 서식이 적용되는 문서입니다.
+- [Vulnerabilities → PDF/Excel 보고서](../user-guide/reports.md#download-a-report-pdf-or-excel): 이 서식이 적용되는 문서입니다.

@@ -3,7 +3,6 @@ id: components-and-licenses
 title: Components & licenses
 description: Browse the components a scan discovered, inspect declared and concluded licenses, and act on the allowed / conditional / forbidden classification.
 sidebar_label: Components & licenses
-sidebar_position: 3
 ---
 
 # Components & licenses
@@ -33,22 +32,22 @@ Columns:
 
 The table is virtualized — projects with thousands of components scroll smoothly.
 
-**Type** and **Usage** are hidden while no loaded row has a value for them (for example, a scan that captured no dependency graph). They appear as soon as a row has one. A column you switch on in the **View** menu's **Columns** list always stays.
+**Malicious**, **EOL** and **Currency** are hidden by default. Switch them on in the **View** menu's **Columns** list; an empty or missing column therefore does not mean there is no malicious package, so check the **Known-malicious** filter. A **Policy** column is also available. **Type** and **Usage** are hidden while no loaded row has a value for them (for example, a scan that captured no dependency graph). They appear as soon as a row has one. A column you switch on in the **View** menu's **Columns** list always stays.
 
 ### Filters
 
 The filter bar above the table has a label to the left of every control, **View** (row height and columns), **Export CSV** and the Table / Graph switch at the right, and the filters in force as chips under it; remove a chip to drop that filter, or **Clear all** to drop them together. It supports:
 
-- **Search** — substring match against `name@version`.
+- **Search** - substring match against the component name or its `purl`.
 - **Dependency type** — a three-state segmented control (`Any` / `Direct only` / `Transitive only`). The Direct-only segment maps to `?direct=true` on the API; Transitive-only maps to `?direct=false`.
-- **Usage** — multi-select (`Required` / `Optional`). Selecting both is equivalent to no filter; selecting only an unknown value drops to an empty page rather than 422-rejecting (consistent with severity / license-category filter semantics).
+- **Usage** - multi-select (`Required` / `Optional` / **Unspecified**). Selecting both is equivalent to no filter; selecting only an unknown value drops to an empty page rather than 422-rejecting (consistent with severity / license-category filter semantics).
 - **Severity** — multi-select badges (Critical / High / Medium / Low / Info).
 - **License category** — multi-select (`Allowed` / `Conditional` / `Forbidden` / `Unknown`).
 - **Show only**: a menu of three on/off filters. The button says **All** or how many are on, for example **2 selected**, and the menu stays open while you tick several. Each keeps its own URL parameter, so links from the Overview banners land already filtered.
   - **Known-malicious** narrows the table to known-malicious packages (`?malicious=true`). See [Known-malicious packages](#known-malicious-packages).
   - **Past end of life** narrows it to components past their end-of-life (`?eol=true`).
   - **Behind latest patch** narrows it to components behind the latest patch of their release line (`?outdated=true`). See [Version currency](#version-currency).
-- **Sort** + **order** — column-driven sort with ascending / descending toggle.
+- **Sort** - click a column header to sort by it and click again to reverse.
 
 Filters compose. The URL updates (`?direct=…`, `?dependency_scope=…`, …) so you can share a filtered view.
 
@@ -77,6 +76,8 @@ The components and their findings stay listed. Component counts, the risk score,
 The component drawer and the full component page read the most recent successful scan that contains the component version. When the list is pinned to an older scan, the **Usage** they show can differ from the list's; the list is the one that matches the gate's scan.
 
 ### Runtime-scope filtering {#runtime-scope-filtering}
+
+This filtering applies to the **in-process** scan engine only. The default BomLens engine leaves out test, example and benchmark folders before it generates the SBOM and does not run the later removal of Maven test-scope and npm dev dependencies, so those dependencies can appear in the list and in the gate. See [Which engine runs the scan](./scans.md#scan-engine).
 
 The table shows the **deployable runtime set**, not everything the build
 resolved. cdxgen records every resolved node — including the test/dev
@@ -111,7 +112,7 @@ counts, so a filtered document self-documents what was removed. SBOMs uploaded
 through the ingest API are **never** filtered — an uploaded SBOM is the
 supplier's declared truth.
 
-Two caveats worth knowing:
+Three things worth knowing:
 
 - cdxgen tags Maven `<optional>true</optional>` dependencies the same way as
   `test` scope, so a rare *runtime* optional dependency is dropped with them.
@@ -255,7 +256,7 @@ Two boundaries worth knowing:
   for themselves. An outdated component with zero findings is merely cheap to
   freshen; an outdated component *with* findings often has its fix inside
   that same patch bump (see the
-  [upgrade recommendation](./vulnerabilities.md#upgrade-recommendation-recommended-version)).
+  [upgrade recommendation](./fixing-vulnerabilities.md#upgrade-recommendation-recommended-version)).
 
 <!-- docs-uat: id=components-outdated-filter-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/components?outdated=true expect=status:200 tier=nightly -->
 On the API, `GET /v1/projects/{id}/components?outdated=true` returns only the
@@ -282,14 +283,17 @@ Two fallbacks keep the view usable at scale:
 
 Click any row to open a right-side drawer with:
 
-- **Identity** — `purl` (Package URL), upstream homepage, repo URL. The two lines under `purl` carry the component's **Type** (Direct / Transitive / `—`) and **Usage** (Required / Optional / `—`) badges, the same values the row shows.
-- **All license findings** — each finding carries a **provenance badge** (**Declared** / **Detected** / **Concluded**); a **Detected** finding also shows the `source_path` — the first-party file scancode found the license in. See [Declared vs. detected](#declared-vs-detected).
+- **Identity** - the license name with its classification, the `purl` (Package URL), and the component's **Type** (Direct / Transitive / a dash) and **Usage** (Required / Optional / a dash) badges, the same values the row shows.
+- **Malicious**, **End-of-life** and **Version currency** - the same signals as the table columns.
+- **Vulnerabilities** - open and resolved findings, deep-linked to the vulnerability detail.
 - **Obligations** — list of obligations triggered by the component's license (see [Obligations](#obligations)).
-- **CVEs** — open and resolved findings, deep-linked to the vulnerability detail.
+- **Show raw data** (button) - the component record as the scan stored it.
+
+The declared and detected licenses and the `source_path` of a detected finding are not in this drawer. Open the license on the **Compliance** tab to see them (see [Declared vs. detected](#declared-vs-detected)).
 
 Closing the drawer keeps you in place on the table — no full-page navigation.
 
-For the approval state of a conditional-license component, switch to the project-level [Approvals](./approvals.md) page (the drawer does not surface approval state in this release). Manual override of the concluded license is also deferred — see [Roadmap](#roadmap).
+For the approval state of a conditional-license component, switch to the project-level [Approvals](./approvals.md) page (the drawer does not surface approval state in this release). Manual override of the concluded license is not available.
 
 ## Direct vs. transitive (dependency depth) {#dependency-depth}
 
@@ -299,7 +303,7 @@ Starting in this release the pipeline collects the **dependency graph** that `cd
 |---|---|---|
 | `1` | A **direct** dependency — your project declares it in its manifest / lockfile. | **Direct** |
 | `2` and up | A **transitive** dependency — pulled in only because a direct dependency (or one of *its* dependencies) requires it. | **Transitive** |
-| *(empty)* | No depth was computed for this scan — older older scans that pre-date this collection, or ecosystems where the scan produced a flat component list with no graph. | — |
+| *(empty)* | No depth was computed for this scan - older scans that pre-date this collection, or ecosystems where the scan produced a flat component list with no graph. | - |
 
 The drawer shows the component's depth and a **Direct** / **Transitive** label; the component list surfaces the same values so you can tell at a glance which findings you own directly.
 
@@ -313,7 +317,7 @@ A component can be reached by several paths at once (a "diamond" — two of your
 
 ## License classification
 
-The **Compliance** tab on a project breaks down the same data by SPDX identifier and tier — a horizontal bar chart on top of the same table the Components tab uses, scoped to license rows (with the `Has obligations` toggle flipping the same surface into the obligations view; see [Obligations](#obligations)).
+The **Compliance** tab on a project lists the licenses of the scan, one row per SPDX identifier. The columns are the license, its classification, an **Outbound conflict** mark (when you set an **Outbound license** for the project), the affected components, obligations, the NOTICE file, overrides and exceptions. The filters are search, classification, has obligations, outbound conflict, and sort. The `Has obligations` toggle flips the same surface into the obligations view (see [Obligations](#obligations)). The distribution charts are on the **Overview** tab and the project list, not here.
 
 ![Project detail — Compliance tab with the tier distribution bar and per-license rows](/img/screenshots/user-licenses-donut.png)
 
@@ -323,19 +327,19 @@ the **UI label** column is what appears in tables and badges.
 
 | Tier (code value) | UI label | Build-gate effect | Examples |
 |---|---|---|---|
-| `permissive` | **Allowed** | No build-gate effect. | MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, CC0-1.0, Unlicense |
+| `allowed` | **Allowed** | No build-gate effect. | MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, CC0-1.0, Unlicense |
 | `conditional` | **Conditional** | Triggers the [approval workflow](./approvals.md). Build proceeds — including after a **Rejected** verdict; see the [approvals caveat](./approvals.md#rejected-verdict). | LGPL-2.x, LGPL-3.x, MPL-2.0, EPL-1.x, EPL-2.0, CDDL-1.0, CC-BY-SA-4.0, CC-BY-ND-4.0 |
 | `forbidden` | **Forbidden** | Build gate exits 1 in CI. | AGPL-3.0, GPL-2.0, GPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-4.0 and its ShareAlike / NoDerivatives variants |
 | `unknown` | **Unknown** | Surfaced for review; no automatic block. Always needs human review. | License could not be parsed; SPDX ID not matched by the classifier — see [below](#why-so-many-unknown). |
 
 :::warning Classification source
-The legal-tier classification (`forbidden` / `conditional` / `permissive` / `unknown`) is driven by a built-in SPDX-to-tier catalog. Until per-organization rule customization lands (see [Roadmap](#roadmap)), super-admins can override individual entries in-place and restart the worker — an operator-only path.
+The legal-tier classification (`forbidden` / `conditional` / `allowed` / `unknown`) starts from a built-in SPDX-to-tier catalog. To change a tier for your organization or team, override it in the [license policies](../reference/license-policies.md). Editing the catalog itself does not last: an upgrade replaces it.
 :::
 
 ### Why so many `unknown`? {#why-so-many-unknown}
 
 :::info
-Classification uses exact-match SPDX IDs. Suffix-less variants (`LGPL-3.0` instead of `LGPL-3.0-or-later`) fall through to `unknown`. If a component shows `unknown` despite a well-known SPDX ID, the source likely emitted a deprecated alias — see [Roadmap](#roadmap) for the planned fuzzy normalization.
+A free-form license name (for example `The MIT License`) is normalized to an SPDX id first. An SPDX id must then match the catalog exactly: suffix-less variants (`LGPL-3.0` instead of `LGPL-3.0-or-later`, or `GPL-3.0+`) fall through to `unknown`. If a component shows `unknown` despite a well-known license, the source probably emitted a deprecated alias. You can set its tier in the [license policies](../reference/license-policies.md).
 :::
 
 A separate, common cause is a manifest that names dependencies without their
@@ -362,7 +366,7 @@ the team's [license policy](../reference/license-policies.md).
    button that puts it back under the build gate.
 3. Enter a **Reason**, which is kept as the audit record, and an **Expires**
    date. A forbidden license can only get a temporary exception, so the expiry
-   is required and capped by `LICENSE_WAIVE_MAX_DAYS`.
+   is required and capped by `LICENSE_WAIVE_MAX_DAYS` (90 days by default).
 4. Click **Add exception**. The row then shows a count such as
    **Exceptions: 1**; hover it to see each component and its reason.
 
@@ -374,7 +378,7 @@ historical scan.
 
 Some licenses restrict *how* you may use a component in ways the four-tier legal classification above does not capture, and that standard open-source compliance tooling often misses. BomLens Portal surfaces two such restriction classes as an amber **Review needed** flag, shown next to the license tier badge and filterable on the Compliance tab.
 
-The flag is deliberately narrow. It marks only AI-relevant restrictions the tier model (`permissive` / `conditional` / `forbidden` / `unknown`) does not already express. Ordinary open-source licenses — MIT, Apache-2.0, the BSD family, GPL / LGPL — never carry it.
+The flag is deliberately narrow. It marks only AI-relevant restrictions the tier model (`allowed` / `conditional` / `forbidden` / `unknown`) does not already express. Ordinary open-source licenses - MIT, Apache-2.0, the BSD family, GPL / LGPL - never carry it.
 
 | Flag (code value) | UI label | What it marks | Example licenses |
 |---|---|---|---|
@@ -382,15 +386,15 @@ The flag is deliberately narrow. It marks only AI-relevant restrictions the tier
 | `non_commercial` | **Non-commercial only** | The license permits research or personal use but forbids commercial use. | CC-BY-NC (Creative Commons Attribution-NonCommercial) and its ShareAlike / NoDerivatives variants; other non-commercial source-available terms. |
 
 :::note The flag reports existence, not applicability
-A **Review needed** flag tells you a restriction of that class exists in the license, not that your particular use violates it. Whether a behavioral-use clause or a non-commercial clause actually applies to how your project uses the component is a legal and business judgment a person makes, not the scanner. BomLens Portal follows the principle behind the BomLens `license-flags.jq` rules and the OpenChain AI SBOM guidance: the tool flags the *class* of restriction; a human decides whether it applies.
+A review flag tells you a restriction of that class exists in the license, not that your particular use violates it. Whether a behavioral-use clause or a non-commercial clause actually applies to how your project uses the component is a legal and business judgment a person makes, not the scanner. BomLens Portal follows the principle behind the BomLens `license-flags.jq` rules and the OpenChain AI SBOM guidance: the tool flags the *class* of restriction; a human decides whether it applies.
 :::
 
 Behavioral-use and non-commercial restrictions travel with AI models and datasets far more than with conventional code, and they sit outside the redistribution-centric logic of the SPDX legal tiers — so a permissive-looking tier alone can hide them. The flag makes the restriction visible without adjudicating it.
 
 ### Reading the flag
 
-- On the **Compliance** tab, a flagged license row shows an amber **Review needed** badge next to its tier badge. Narrow the table to just those rows with the **Review needed** filter, alongside the license-category multi-select.
-- The flag is advisory: it never blocks a build and never changes the legal tier. A component can be tier `permissive` and still carry a **Review needed** flag.
+- Open a flagged license on the **Compliance** tab and its drawer shows the badge (**Behavioral-use** or **Non-commercial**). The table has no filter for it; over the API, `review_flag` on the licenses endpoint narrows the list.
+- The flag is advisory: it never blocks a build and never changes the legal tier. A component can be tier `allowed` and still carry a review flag.
 - Flagged licenses also appear in a dedicated "License review needed" section of the generated NOTICE document — see [SBOM → NOTICE file](./sbom.md#notice-file).
 
 ## Outbound license conflicts {#outbound-license-conflicts}
@@ -462,7 +466,7 @@ scancode runs over your **own** source tree only. Third-party dependency sources
 :::
 
 :::caution Declared and detected can disagree
-A component can carry both a **declared** finding (e.g. `MIT` from metadata) and a **detected** finding (e.g. `GPL-3.0` from a source file). v0.10.0 surfaces both side by side and does **not** auto-reconcile them into a single verdict — review the conflict yourself. A `GPL-3.0` detected inside a project you ship as `MIT` is exactly the kind of contamination the detected scan exists to surface.
+A component can carry both a **declared** finding (e.g. `MIT` from metadata) and a **detected** finding (e.g. `GPL-3.0` from a source file). The portal shows both side by side and does **not** auto-reconcile them into a single verdict - review the conflict yourself. A `GPL-3.0` detected inside a project you ship as `MIT` is exactly the kind of contamination the detected scan exists to surface.
 :::
 
 ### When detected licenses are missing
@@ -501,7 +505,7 @@ Like scancode, the stage is **best-effort**: if SCANOSS is off, the tool is miss
 
 ## Obligations
 
-Each license carries **obligations**: duties you must honor when redistributing the component. The portal tracks seven kinds (see the [glossary](../reference/glossary.md)):
+Each license carries **obligations**: duties you must honor when redistributing the component. The portal records the kinds below (see the [glossary](../reference/glossary.md)):
 
 - **Attribution** — preserve the upstream copyright notice.
 - **NOTICE preservation** — carry the upstream `NOTICE` file (Apache-2.0 §4(d)).
@@ -509,7 +513,9 @@ Each license carries **obligations**: duties you must honor when redistributing 
 - **Copyleft** — release derivative works under the same license terms.
 - **Modifications** — state changes prominently in modified files.
 - **Dynamic linking** — LGPL-style: end-users must be able to relink against a modified library.
-- **No endorsement** — do not use the project name to endorse derivatives without permission.
+- **Patent** - a patent grant and its termination terms (for example Apache-2.0 §3, MPL-2.0 §5.2).
+
+`no-endorsement` (do not use the project name to endorse derivatives) is a known kind that the catalog does not produce today.
 
 The **Compliance** tab with the **Has obligations** toggle on consolidates obligations across components. The **NOTICE file** group at the right end of the toolbar exports it: pick a format (**Text** or **HTML**) and click **Download** to save a NOTICE document summarizing every attribution and license. The endpoint also serves a `markdown` variant via the API. The document carries a copyright line per component (falling back to the component's registry URL when the SBOM recorded no holder) and closes with a **License Texts** section embedding the full text of every license in the project, so the `license_text_inclusion_required` obligation is satisfied by the NOTICE itself. See [SBOM → NOTICE file](./sbom.md#notice-file) for the format / MIME / extension table and the section-by-section contents.
 
@@ -554,18 +560,7 @@ would be a way to make that document say what somebody wished were true.
 :::
 
 :::note Obligation kinds in this release
-The obligations catalog covers the seven kinds listed above. Some
-AGPL / SSPL / BUSL-specific obligations are **not** modeled as discrete
-kinds yet:
-
-- **Network-use disclosure** (AGPL §13, SSPL §13) — required when
-  end-users interact with modified software over a network.
-- **Patent grant termination** (Apache-2.0 §3, MPL-2.0 §5.2).
-- **Trademark restrictions** (Apache-2.0 §6, BSD-4-clause).
-- **Field-of-use restrictions** (BUSL-1.1).
-
-For these, see the underlying license text via the component drawer
-(see [Roadmap](#roadmap)).
+The obligations catalog covers the kinds listed above. The network-use condition of AGPL and SSPL (§13) is part of the source-disclosure obligation of those licenses. Trademark restrictions (Apache-2.0 §6, BSD-4-clause) and field-of-use restrictions (BUSL-1.1) are not modeled as discrete kinds; read the license text for them.
 :::
 
 ## Korean license content {#korean-license-content}
@@ -589,10 +584,12 @@ section — is never translated. Rely on the English text for legal review.
 Licenses are identified by [SPDX identifiers](https://spdx.org/licenses/). Compound licenses use the SPDX expression syntax:
 
 - `(MIT OR Apache-2.0)` — dual-licensed; either is acceptable.
-- `(GPL-2.0+ WITH Classpath-exception-2.0)` — GPL with an exception.
+- `GPL-2.0-or-later WITH Classpath-exception-2.0` - GPL with an exception. The exception is not a license of its own, so the base license decides the tier (here `forbidden`).
 - `LicenseRef-proprietary` — non-SPDX license, parsed but not classified.
 
 Hovering an expression in the UI shows the SPDX URL for each component license.
+
+How a compound expression is classified: `OR` takes the less restrictive side (a recognized alternative beats an unknown one), `AND` and `WITH` take the more restrictive side of the parts the catalog knows. Each SPDX id in the expression must match exactly; `GPL-2.0+` is not a catalog id, so it is `unknown`.
 
 ## Verify it worked
 
@@ -601,9 +598,9 @@ After a successful scan:
 <!-- docs-uat: id=components-count-nonzero kind=ui harness=componentsHaveData(portal-web) tier=nightly -->
 1. Component count matches your expectation (close to the count of pinned dependencies in your lockfile).
 <!-- docs-uat: id=components-classification-sums kind=manual tier=manual -->
-2. The classification distribution horizontal bar chart on the Overview tab adds up to 100%.
+2. The classification distribution chart on the Overview tab counts every component once, so its counts add up to the component total.
 <!-- docs-uat: id=licenses-forbidden-highlighted kind=ui harness=licensesGridPopulated(portal-web) tier=nightly -->
-3. Forbidden-license components, if any, are highlighted in red and have a CTA to the [approvals queue](./approvals.md).
+3. Forbidden-license components, if any, are highlighted in red and offer **Add exception…** (see [License exceptions](#license-waiver)).
 
 ## Troubleshooting
 
@@ -613,28 +610,25 @@ The license could not be parsed, or the SPDX ID was not in the classifier's exac
 
 - The package has no `LICENSE` file and no metadata declaration (rare in well-maintained ecosystems).
 - A custom license string the classifier does not recognize. The component drawer surfaces the raw string for legal review.
-- The source emitted a deprecated SPDX alias (e.g. `LGPL-3.0` instead of `LGPL-3.0-or-later`); the exact-match dictionary does not yet normalize these.
-- Metadata fetch failed for that ecosystem. Check the log of the worker that ran the scan (`worker-engine` on the default BomLens engine, `worker-scan` on the `inprocess` engine) for `cdxgen` per-ecosystem warnings. See [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
+- The source emitted a deprecated SPDX alias (e.g. `LGPL-3.0` instead of `LGPL-3.0-or-later`); an SPDX id must match the catalog exactly. Free-form names are normalized.
+- Metadata fetch failed for that ecosystem. Check the log of the worker that ran the scan (`worker-engine` on the default BomLens engine, `worker-scan` on the `inprocess` engine) for `cdxgen` per-ecosystem warnings. See [Which worker runs what](../admin-guide/scan-engine.md#engine-workers).
 
 ### Classification looks wrong
 
-Classification is driven by the built-in SPDX-to-tier catalog (see [Classification source](#license-classification) above). For a one-off override today, a super-admin can patch the catalog and restart the worker; per-organization customization is tracked on the [Roadmap](#roadmap). If the catalog entry is correct but a detected license disagrees with the declared one, review both findings in the component drawer (see [Declared vs. detected](#declared-vs-detected)).
+Classification starts from the built-in SPDX-to-tier catalog (see [Classification source](#license-classification) above) and the [license policies](../reference/license-policies.md) of your organization and team can override it. If the catalog entry is correct but a detected license disagrees with the declared one, review both findings in the component drawer (see [Declared vs. detected](#declared-vs-detected)).
 
 ### Lockfile not detected
 
-`cdxgen` supports 30+ ecosystems but new ones land regularly. Confirm the project's lockfile is at the repo root or one level below; `cdxgen` does not recurse arbitrarily deep. If the ecosystem is unsupported, file an issue with the pipeline output.
+`cdxgen` supports 30+ ecosystems but new ones land regularly. `cdxgen` searches subfolders (it runs with its recursive option). Confirm the lockfile is committed to the repository and is not in a folder the scan leaves out (tests, examples, benchmarks). If the ecosystem is unsupported, file an issue with the pipeline output.
 
 ## Roadmap
 
 Items the manual previously promised that are not in this release; tracked for later releases.
 
-- Standalone **Type** (ecosystem) and **Classification** columns on the components table — for v0.10.0 the type is encoded inside the `purl` shown in the drawer's Identity row, and the classification surfaces via the **Severity** color legend.
+- Standalone **Type** (ecosystem) and **Classification** columns on the components table - today the type is encoded inside the `purl` shown in the drawer's Identity row, and the classification surfaces via the **Severity** color legend.
 - Exact-SPDX **License** filter and **Has open CVE** toggle — planned; the current **License category** multi-select and the search box cover most workflows.
 - **Approval status** row inside the component drawer — planned; the project-level [Approvals](./approvals.md) page is the source of truth today.
 - Manual **Override concluded license** action in the drawer (Team Admin): planned.
-- Fuzzy SPDX normalization for suffix-less variants (`LGPL-3.0` → `LGPL-3.0-or-later`) — planned.
-- Per-organization license-classification rule customization — planned; today classification uses the built-in catalog.
-- Richer obligation taxonomy (network-use disclosure, patent-grant termination, trademark restrictions, field-of-use) — planned; today these are read from the license text via the drawer.
 
 ## See also
 

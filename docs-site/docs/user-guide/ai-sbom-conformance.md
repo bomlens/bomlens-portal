@@ -3,7 +3,6 @@ id: ai-sbom-conformance
 title: SBOM conformance baselines
 description: Every CycloneDX upload is measured against the 2026 SBOM minimum elements, and an ML-BOM additionally against the 51 G7 AI elements — advisory checklists, cluster by cluster.
 sidebar_label: Conformance baselines
-sidebar_position: 6
 ---
 
 # SBOM conformance baselines
@@ -45,7 +44,7 @@ The API returns these as `cisa-*` entries in the same `checks[]` array. A row th
 There is no separate upload path or setting. Send the document through the regular received-SBOM ingest (see [Upload an SBOM](../ci-integration/sbom-upload.md)) and BomLens Portal detects the AI content automatically:
 
 - **CycloneDX `specVersion` 1.7 is accepted.** 1.7 is the version that carries the ML-BOM fields (`modelCard`, model parameters, dataset governance). Earlier versions (`1.2`–`1.6`) remain accepted as before.
-- **Detection is automatic.** If the document contains at least one component of type `machine-learning-model`, the 51 G7 checks are appended to the scan's conformance verdict. The document's own subject counts: a BOM published *about* a model carries it in `metadata.component` rather than in the component list, and that is read the same way. Documents without one get the core checks and the [regulatory field checks](../ci-integration/sbom-upload.md#regulatory-field-checks-advisory) only.
+- **Detection is automatic.** If the document contains at least one component of type `machine-learning-model`, the 51 G7 checks are appended to the scan's conformance verdict. The document's own subject counts: a BOM published *about* a model carries it in `metadata.component` rather than in the component list, and that is read the same way. A CycloneDX document without one gets the core checks, the [regulatory field checks](../ci-integration/sbom-upload.md#regulatory-field-checks-advisory) and the 2026 minimum elements. An SPDX document gets the core checks only.
 - **Any generator works.** Tools such as BomLens or the OWASP AIBOM Generator emit CycloneDX 1.7 ML-BOMs that BomLens Portal evaluates out of the box; a hand-assembled document is fine too, as long as it is valid CycloneDX JSON.
 
 ## Read the checklist
@@ -91,13 +90,13 @@ For a few satisfied elements — model identifier, hash algorithm, model license
 
 ### Advisory only
 
-All 51 G7 checks are recommended (`required: false`) and excluded from the verdict's `n_warn` counter. An ML-BOM missing half its G7 elements still gets an overall `pass` if the nine core checks pass. Treat the checklist as a completeness conversation with the SBOM's producer, not as a gate.
+All 51 G7 checks are recommended (`required: false`) and excluded from the verdict's `n_warn` counter. An ML-BOM missing half its G7 elements still gets an overall `pass` if the nine core checks and the file hash check (`file-hash`, which can warn on CycloneDX when a file component has no hash) pass. Treat the checklist as a completeness conversation with the SBOM's producer, not as a gate.
 
 ## Regulatory crosswalk (EU AI Act, AI Framework Act)
 
 The G7 elements enumerate the inventory facts that regulatory technical documentation draws on, so the conformance response joins a **regulatory crosswalk** onto them: every G7 element with a defensible mapping gains `regulations` references into the **EU AI Act** — section-level pointers into the Annex IV technical documentation, for example Annex IV(2)(d) for the training-data elements — and **Korea's AI Framework Act** (article-level: 제31조 transparency through 제35조 impact assessment). The mapping is deliberately conservative: an element without a defensible correspondence simply has no entry.
 
-The response's `regulatory_crosswalk.frameworks[]` block rolls the mapped elements up per framework — present, gap, or needs human review — and the scan detail page's conformance panel shows the same rollup. The classic (non-AI) checks map to BSI TR-03183-2 and the NTIA minimum elements the same way; the field shapes and the rollup semantics are documented at [Upload an SBOM → Regulatory crosswalk](../ci-integration/sbom-upload.md#regulatory-crosswalk).
+The response's `regulatory_crosswalk.frameworks[]` block rolls the mapped elements up per framework - present, gap, or needs human review - and the scan detail page's conformance panel shows the same rollup. The classic (non-AI) checks map to BSI TR-03183-2 and the CISA 2026 minimum elements the same way; the field shapes and the rollup semantics are documented at [Upload an SBOM → Regulatory crosswalk](../ci-integration/sbom-upload.md#regulatory-crosswalk).
 
 :::note Not a compliance determination
 The crosswalk is a documentation-preparation aid. BomLens Portal does not certify or determine compliance with the EU AI Act, the Korean AI Framework Act, or any other regulation; it covers only what an SBOM can carry. The AI Act's fairness and non-discrimination duties (bias examination, the fundamental-rights impact assessment) have no SBOM-expressible element and are not covered; an AI Framework Act 제32조 link points at the duty's subject, not a determination that the duty applies to your system. This is a summary; the response carries the crosswalk's own disclaimer in full, quoted under [SBOM upload](../ci-integration/sbom-upload.md).

@@ -3,7 +3,6 @@ id: release-verification
 title: 릴리스 이미지 검증
 description: 배포된 BomLens Portal 컨테이너 이미지가 이 저장소에서 만들어졌음을 확인하고, 이미지 안에 담긴 SLSA provenance와 SBOM을 읽습니다.
 sidebar_label: 릴리스 이미지 검증
-sidebar_position: 11
 ---
 
 # 릴리스 이미지 검증
@@ -16,7 +15,7 @@ BomLens Portal은 릴리스마다 멀티아키텍처 이미지 세 개를 GitHub
 이 문서는 BomLens Portal을 직접 호스팅하면서 내가 받은 것이 우리가 배포한 것과 같은지 확인하려는 분을 위한 것입니다.
 
 :::note 범위
-여기서 다루는 것은 **컨테이너 이미지**입니다. BomLens Portal이 여러분의 프로젝트를 스캔해 만드는 SBOM은 서명 방식이 따로 있는 별개 산출물입니다. [SBOM 서명 검증](./sbom-signature-verification.md)을 보세요. 릴리스를 자른 git 태그는 [릴리스 태그](#verify-the-release-tag)를 보세요.
+여기서 다루는 것은 **컨테이너 이미지**입니다. BomLens Portal이 여러분의 프로젝트를 스캔해 만드는 SBOM은 서명 방식이 따로 있는 별개 산출물입니다. [SBOM 서명 검증](./sbom-signature-verification.md)을 보세요. 릴리스를 만든 git 태그는 [릴리스 태그](#verify-the-release-tag)를 보세요.
 :::
 
 ## 사전 준비

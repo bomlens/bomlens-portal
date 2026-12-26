@@ -407,7 +407,8 @@ findings to one `target_status`. Choose them in one of two ways:
   ref reported, so one credential found in several commits is closed at once.
 
 `justification` and `revocation_confirmed` apply to every finding. The answer
-lists every chosen finding in request order with its own `status_code`, and
+has `target_status`, `total`, `succeeded` and `failed`, and lists every chosen
+finding in `results` in request order with its own `status_code`, and
 `error` and `allowed_to` when it was refused. Findings that pass are changed
 together; one refused finding does not stop the others. A `target_status` that
 needs two-person approval is refused for the whole request with 409 and
@@ -681,7 +682,7 @@ is neither asked for nor approved.
 exceptions and the group rules of its group and the groups above it, newest
 first, with `inherited: true` on the group rules. `GET
 /v1/groups/{group_id}/finding-exceptions` lists the group rules of the group
-and of the groups above it. Both take `status` (repeatable), `limit` (1 to
+and of the groups above it. Both take `status` (repeatable; `requested`, `approved`, `rejected`, `expired` or `revoked`), `limit` (1 to
 100, default 50) and `cursor`; the project list also takes `security_finding_id`
 to read the exceptions of one finding only. `covered_finding_count` counts the findings
 that record the exception now, in the project for the project list. An exception

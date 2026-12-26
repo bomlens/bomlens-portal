@@ -23,6 +23,7 @@ commands whose ``-f`` value is a shell variable such as ``$COMPOSE_FILE``
 
 from __future__ import annotations
 
+import functools
 import pathlib
 import re
 import shlex
@@ -129,6 +130,7 @@ class Command:
         return "ko" if "i18n" in self.page.parts else "en"
 
 
+@functools.cache
 def _services_of(name: str) -> frozenset[str]:
     document = yaml.safe_load((REPO_ROOT / name).read_text(encoding="utf-8")) or {}
     return frozenset(document.get("services") or {})

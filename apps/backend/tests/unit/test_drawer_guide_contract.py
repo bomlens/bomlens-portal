@@ -35,6 +35,23 @@ GUIDE_KO = (
     REPO_ROOT
     / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerabilities.md"
 )
+# The pages that hold what used to be one page. The drawer stays on the first;
+# a claim about an affected range could now be made on any of them.
+_SPLIT = (
+    "vulnerabilities",
+    "vulnerability-signals",
+    "vulnerability-deadlines",
+    "fixing-vulnerabilities",
+    "reports",
+)
+SPLIT_PAGES = [
+    REPO_ROOT / "docs-site/docs/user-guide" / f"{name}.md" for name in _SPLIT
+] + [
+    REPO_ROOT
+    / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide"
+    / f"{name}.md"
+    for name in _SPLIT
+]
 
 
 def test_the_guide_does_not_promise_an_affected_version_range() -> None:
@@ -50,7 +67,8 @@ def test_the_guide_does_not_promise_an_affected_version_range() -> None:
         "guide together"
     )
 
-    for page in (GUIDE, GUIDE_KO):
+    for page in SPLIT_PAGES:
+        assert page.is_file(), f"{page} moved; this oracle needs updating"
         text = page.read_text(encoding="utf-8").lower()
         assert "affected range" not in text, (
             f"{page.name} promises an affected range again. Trivy does not "
@@ -60,15 +78,20 @@ def test_the_guide_does_not_promise_an_affected_version_range() -> None:
         assert "영향 범위" not in page.read_text(encoding="utf-8"), page.name
 
 
-@pytest.mark.parametrize("page", [GUIDE, GUIDE_KO])
-def test_both_pages_describe_the_provenance_section(page: pathlib.Path) -> None:
+@pytest.mark.parametrize(
+    ("page", "heading"),
+    [(GUIDE, "Why this match"), (GUIDE_KO, "이 매칭의 근거")],
+)
+def test_both_pages_describe_the_provenance_section(
+    page: pathlib.Path, heading: str
+) -> None:
     """The section exists in the response, so both mirrors say so.
 
     A page that documents it in one language only leaves the other set of
     readers unable to tell the "no feed reported" state from a bug.
     """
     text = page.read_text(encoding="utf-8")
-    assert "Why this match" in text, (
+    assert heading in text, (
         f"{page.name} does not describe the provenance section that the "
         "drawer renders"
     )

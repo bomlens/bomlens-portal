@@ -3,7 +3,6 @@ id: rename
 title: Moving to the BomLens Portal name
 description: What changes for an existing install now that the product is BomLens Portal - addresses, images, renamed settings, and names that stay.
 sidebar_label: Name change
-sidebar_position: 2
 ---
 
 # Moving to the BomLens Portal name
@@ -36,7 +35,7 @@ On Kubernetes, the chart defaults already use the new path. If you override `ima
 
 ## Settings and names that changed
 
-These changed in 0.27.0. Where an old name is still read, it is read for this release only and logs a warning.
+These changed in 0.27.0. Where an old name is still read, it logs a warning. 0.31.0 still reads `TRUSCA_INSTANCE_ID` and the `/etc/trusca/registry` path; a later release removes them, so move to the new names now.
 
 - **Prometheus.** Series are named `bomlens_portal_*` instead of `trusca_*`. Rules and dashboards that use the old series stop matching without an error. Replace the rules file with `bomlens-portal-alerts.rules.yml`; see [Alerting](../admin-guide/alerting.md).
 - **Instance ID.** `BOMLENS_PORTAL_INSTANCE_ID` replaces `TRUSCA_INSTANCE_ID`, which is still read when the new variable is unset. See [Environment variables](../reference/env-variables.md).

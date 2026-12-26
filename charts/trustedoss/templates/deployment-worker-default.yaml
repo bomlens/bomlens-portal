@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0
 Copyright 2026 BomLens Portal contributors
 */ -}}
 {{- /*
-S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): the default-queue
+S3: the default-queue
 worker. Split out of the single `worker` Deployment this chart used to
 render (see values.yaml's worker.default block for why). Runs everything
 that is neither the scan pipeline nor a security check -- notifications, audit export,

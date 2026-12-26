@@ -3,7 +3,6 @@ id: intro
 title: Introduction
 description: Open-source SCA and security posture with BomLens Portal. Dependencies, pipeline results, and evidence in one self-hosted UI.
 sidebar_label: Introduction
-sidebar_position: 0
 slug: /intro
 ---
 
@@ -17,12 +16,16 @@ posture: CI uploads security tool results as SARIF, and the portal turns them in
 a maturity level per project and evidence for ISO/IEC 18974
 ([DevSecOps checks](./user-guide/devsecops.md)).
 
+:::note Release
+These pages describe the main branch, which can be ahead of the latest release. The latest release is **0.31.0**.
+:::
+
 ## Where to start
 
 New to BomLens Portal? Follow the recommended path; each step builds on the one
 before it:
 
-1. **Try it in 5 minutes** → [Quickstart](./quickstart.md) — a few commands,
+1. **Try it** → [Quickstart](./quickstart.md) - a few commands,
    preloaded with a realistic demo dataset.
 2. **Scan your first real project** →
    [Quickstart, step 5](./quickstart.md#first-real-scan) — register a project
@@ -34,13 +37,23 @@ Evaluating rather than installing? Click through the read-only
 [static demo](https://bomlens.github.io/bomlens-portal/demo/) in your browser, with no install or account
 ([what it covers](./installation/live-demo.md#try-the-static-demo)).
 
+## Start by role {#start-by-role}
+
+| You are | Start with |
+|---|---|
+| A developer who scans projects | [Projects](./user-guide/projects.md), [Scans](./user-guide/scans.md), [Vulnerabilities](./user-guide/vulnerabilities.md) |
+| A security reviewer | [Triage](./user-guide/triage.md), [DevSecOps findings](./user-guide/devsecops-findings.md), [Merge gates and gate verdicts](./user-guide/merge-gates.md) |
+| An administrator | [Users & teams](./admin-guide/users-and-teams.md), [Hardening a production deployment](./admin-guide/hardening.md), [Backup & restore](./admin-guide/backup-and-restore.md) |
+| A CI owner | [GitHub Actions](./ci-integration/github-actions.md) or [GitLab CI](./ci-integration/gitlab-ci.md), [API keys](./admin-guide/api-keys.md) |
+| A contributor | [Getting started](./contributor-guide/getting-started.md) |
+
 ## What it does
 
 | Capability | Detail |
 |---|---|
 | Component detection | Discovers packages across 30+ language ecosystems (npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems, …). |
 | License classification | Allowed / conditional / forbidden tiers, with auto-generated `NOTICE` files. Forbidden licenses block the build. |
-| Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory via a local DB. CISA KEV and EPSS are fetched separately and added for prioritization (EPSS is off until you enable it). New CVEs are picked up automatically on the weekly DB refresh. |
+| Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory via a local DB. CISA KEV and EPSS are fetched separately and added for prioritization (EPSS is off until you enable it). A re-match every 6 hours picks up new CVEs after each weekly DB refresh. |
 | Container scanning | Trivy detects OS-package CVEs in container images. |
 | SBOM export | CycloneDX (JSON / XML) and SPDX (JSON / Tag-Value), byte-stable. |
 | SBOM ingest | Upload a CycloneDX or SPDX SBOM your own tooling produced; BomLens Portal scores its conformance (pass / warn / fail) and matches CVEs without cloning your source. |

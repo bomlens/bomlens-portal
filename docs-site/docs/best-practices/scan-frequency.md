@@ -3,7 +3,6 @@ id: scan-frequency
 title: Scan frequency
 description: Decide how often to scan BomLens Portal projects. Scan on source change via CI, and let the Trivy DB re-match beat handle CVE freshness on existing SBOMs.
 sidebar_label: Scan frequency
-sidebar_position: 1
 ---
 
 # Scan frequency
@@ -43,7 +42,7 @@ The CI templates wire this for you and forward the ref so each branch and PR gro
 - [Webhooks](../ci-integration/webhooks.md) — push / PR events without a full CI job.
 
 :::tip A lockfile change is the real trigger
-If your CI is chatty, gate the scan step on changes to dependency manifests (`package-lock.json`, `pom.xml`, `go.mod`, `requirements.txt`, …). A documentation-only commit does not change the SBOM, so it does not need a scan. This trims the queue without missing a single dependency change.
+If your CI is chatty, gate the scan step on changes to dependency manifests (`package-lock.json`, `pom.xml`, `go.mod`, `requirements.txt`, …). A documentation-only commit does not change the SBOM, so it does not need a scan. This trims the queue without missing a single dependency change. If the scan is a required check, skip only the scan step with an `if:` condition and keep the workflow itself running: a workflow that a path filter keeps from starting leaves the required check pending and blocks the merge. See [Skip the scan on a chore PR](../ci-integration/github-actions.md#need-to-skip-on-a-chore-pr).
 :::
 
 ## Let the beat handle CVE freshness {#cve-freshness}
@@ -51,12 +50,12 @@ If your CI is chatty, gate the scan step on changes to dependency manifests (`pa
 You do **not** schedule scans to detect newly disclosed CVEs against dependencies you already ship. Two background jobs cover that:
 
 1. The **Trivy DB refresh** pulls the updated vulnerability database (weekly by default). See [Vulnerability data](../admin-guide/vulnerability-data.md).
-2. The **re-match beat** re-evaluates existing SBOMs against the refreshed data every few hours and sends a Slack and Teams webhook message for each new Critical or High CVE, when the deployment has a webhook set. The user-facing view of this is [Re-detection](../user-guide/vulnerabilities.md#re-detection).
+2. The **re-match beat** re-evaluates existing SBOMs against the refreshed data every few hours and sends a Slack and Teams webhook message for each new Critical or High CVE, when the deployment has a webhook set. The user-facing view of this is [Re-detection](../admin-guide/vulnerability-data.md#re-detection).
 
 So an idle project with no source changes still gets new findings, and an alert in the deployment's Slack or Teams channel for each new Critical or High one. Cadence is about **source changes**, freshness is about the **database**, and the database is already handled.
 
 :::caution A stale Trivy DB silently starves re-detection
-The re-match beat is only as fresh as the database it reads. If the Trivy DB refresh has been failing, new CVEs stop landing even though scans still succeed. This is a data-freshness incident, not a scan-frequency decision — diagnose and recover it with [on-call runbook Scenario 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing). Watch the **Vulnerability data** card on `/admin/health` for staleness.
+The re-match beat is only as fresh as the database it reads. If the Trivy DB refresh has been failing, new CVEs stop landing even though scans still succeed. This is a data-freshness incident, not a scan-frequency decision: diagnose and recover it with [on-call runbook Scenario 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing). Watch the **Data feeds** card on `/admin/health` for staleness.
 :::
 
 ## A cadence that scales {#cadence}
@@ -71,11 +70,11 @@ Match the trigger to the branch's role rather than applying one rule everywhere:
 | Long-lived, low-churn service | PR + push only; no schedule | The beat covers new CVEs; source rarely moves. |
 | Vendored / third-party imports | Scan when the vendored tree changes | No package manager event fires on its own. |
 
-The one place a **scheduled** scan earns its slot is a project whose dependencies drift *without* a commit — for example a build that resolves a floating version range at build time. There, a weekly scheduled scan re-pins the observed tree. Everything else is better served by source-change triggers plus the re-match beat.
+The one place a **scheduled** scan earns its slot is a project whose dependencies drift *without* a commit, for example a build that resolves a floating version range at build time. There, a weekly scan re-pins the observed tree. Run it as a scheduled pipeline of the default branch in your CI. The portal's own [scheduled scans](../ci-integration/scheduled-scans.md) carry no `ref`, so on a project whose CI or webhooks already scan `main` they do not become its current result. Everything else is better served by source-change triggers plus the re-match beat.
 
 ### Container images {#container-images}
 
-Container scans are **not** re-matched, so an image that is still deployed shows new CVEs only when it is scanned again. Scan it when it is built, and on a weekly schedule for as long as it is deployed.
+Container scans are **not** re-matched, so an image that is still deployed shows new CVEs only when it is scanned again. Scan it when it is built, and on a weekly schedule for as long as it is deployed. The portal's scheduled scans run `source` scans only, so run the weekly image scan as a scheduled job in your CI, with `scan-kind: container` in the GitHub Action or `TRUSTEDOSS_SCAN_KIND: container` in the GitLab template.
 
 Retention keeps this affordable: only the latest scan per branch or PR stays live, superseded snapshots are reclaimed after a grace window, and release-labelled scans are kept forever. Tune the windows in [scan retention](../admin-guide/scan-retention.md) so a high-PR-volume repository does not fill the disk.
 
@@ -91,7 +90,7 @@ Review your scanning policy against these checks:
 <!-- docs-uat: id=bp-scan-frequency-3 kind=manual tier=manual -->
 3. A project with **no** recent source scans still gets new findings on its **Vulnerabilities** tab after a Trivy DB refresh. This shows that the re-match beat, not a schedule, is carrying CVE freshness.
 <!-- docs-uat: id=bp-scan-frequency-4 kind=manual tier=manual -->
-4. The `/admin/health` **Vulnerability data** card reports a recent refresh (freshness `fresh`), so the beat has current data to match against.
+4. The `/admin/health` **Data feeds** card reports a recent refresh (freshness `fresh`), so the beat has current data to match against.
 <!-- docs-uat: id=bp-scan-frequency-5 kind=manual tier=manual -->
 5. You are **not** running nightly re-scans purely to catch CVEs — if you are, remove them and rely on the beat.
 
@@ -100,6 +99,6 @@ Review your scanning policy against these checks:
 - [Scans](../user-guide/scans.md) — the per-scan lifecycle
 - [Scan retention](../admin-guide/scan-retention.md) — keeping history useful and disk bounded
 - [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md) — refresh + re-match lifecycle
-- [Re-detection](../user-guide/vulnerabilities.md#re-detection) — how new CVEs surface without a re-scan
+- [Re-detection](../admin-guide/vulnerability-data.md#re-detection) - how new CVEs surface without a re-scan
 - [On-call runbook — Scenario 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing) — recovering a stale Trivy DB
 - [GitHub Actions](../ci-integration/github-actions.md) · [GitLab CI](../ci-integration/gitlab-ci.md) · [Jenkins](../ci-integration/jenkins.md) · [Webhooks](../ci-integration/webhooks.md)

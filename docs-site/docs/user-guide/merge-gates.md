@@ -10,20 +10,32 @@ sidebar_label: Merge gates and verdicts
 A merge gate judges one commit. It reads the findings of the six security
 checks, applies your policy to each, and posts the result on the commit as a
 commit status that the code host's merge rules can require. This page is for
-developers and group admins. Setting up the hosts and switching the features on
+developers and Team Admins. Setting up the hosts and switching the features on
 is in [Running merge gates](../admin-guide/merge-gate-operations.md).
 
 :::note Switched by settings
-Per-gate policies, verdicts and commit statuses are off by default and are
-turned on by a super admin. The CI job that fails on the build gate keeps
-working without any of them.
+Per-gate policies, verdicts and commit statuses are off by default. They are
+server settings (environment variables, or Helm values), turned on by whoever
+operates the server, not in a screen. The CI job that fails on the build gate
+keeps working without any of them.
+
+| What | Setting (Helm value) | What you see while it is off |
+|---|---|---|
+| Per-gate policies | `CHECK_POLICIES_WRITE_ENABLED` (`env.checkPoliciesWrite`) | The **Policies** screen has no **Gate policy by check** section |
+| Per-gate results | `GATE_CHECKS_ENABLED` (`env.gateChecks`) | `gate-result` has no per-gate `checks` |
+| Verdicts | `GATE_VERDICTS_ENABLED` (`env.gateVerdicts`) | The **DevSecOps** tab has no **Verdicts** view |
+| Commit statuses | `VCS_CONNECTIONS_ENABLED` (`env.vcsConnections`), with the verdict setting | Verdicts are stored, but no status is posted on the commit |
+| Change requests | `CHANGE_REQUESTS_ENABLED` (`env.changeRequests`) | The **Approvals** page has no **Change requests** tab. If the organization requires approval of policy changes, a change that needs it is refused; if not (the default), changes apply at once |
+
+The order to turn them on in is in
+[Running merge gates](../admin-guide/merge-gate-operations.md).
 :::
 
 ## Two ways a build is stopped {#two-ways}
 
 | CI job mode | What it reads | Which gates can stop a merge | Exceptions |
 |---|---|---|---|
-| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licences and its other conditions) | `gate` does not read them during the 0.31 releases |
+| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licences and its other conditions) | By default `gate` does not read them (`GATE_FIELD_REFLECTS_EXCEPTIONS`, off by default; see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)) |
 | Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception takes that finding out of the count; other blocking reasons, such as a forbidden licence, still fail the status |
 
 In commit status mode the other five gates (secret detection, SAST, IaC,
@@ -62,8 +74,8 @@ above, the organization, or the built-in default).
 | Missing run | `failed` (block) or `pending` (wait) | `failed` |
 
 The organization's value is a floor: a group can be stricter, not weaker. Where
-the organization set nothing, the built-in default is the floor. Group
-admins edit group rows, super admins edit organization rows. The API is the
+the organization set nothing, the built-in default is the floor. Team
+Admins edit group rows, super admins edit organization rows. The API is the
 [check policies API](../reference/check-policies-api.md). The build gate
 conditions such as EPSS or approval statuses are a separate
 [build gate policy](../reference/check-policies-api.md#other-writes).
@@ -155,8 +167,10 @@ the verdict page name the reason that is left.
   forbidden licences, EPSS, KEV, end of life, incomplete scans and malicious
   packages. Licence and malicious package exceptions are part of the
   [licence policies](../reference/license-policies.md).
-- The exit code mode's `gate` field does not read these exceptions in the 0.31
-  releases. A job that fails the build on `gate` keeps failing.
+- By default the exit code mode's `gate` field does not read these exceptions.
+  A job that fails the build on `gate` keeps failing, unless the operator turned
+  on `GATE_FIELD_REFLECTS_EXCEPTIONS` (see
+  [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)).
 
 ## Asking for an exception {#request-exception}
 

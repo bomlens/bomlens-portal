@@ -3,7 +3,6 @@ id: github-actions
 title: GitHub Actions
 description: "Wire BomLens Portal into a GitHub Actions workflow with the in-repo composite action at actions/scan: trigger, poll, gate, comment."
 sidebar_label: GitHub Actions
-sidebar_position: 1
 ---
 
 # GitHub Actions
@@ -152,7 +151,7 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `image-ref` | when `scan-kind: container` | — | Image the portal pulls, e.g. `ghcr.io/acme/api:1.4.0`. Push it before this step runs. |
 | `fail-on-gate` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 when the verdict is `fail`. A verdict other than `pass` or `fail` always fails the job. |
 | `post-pr-comment` | no | `true` | If `true` (and the workflow was triggered by `pull_request`), posts the SCA report as a PR comment. |
-| `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
+| `sarif-file` | no | - | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. Written in exit code mode only: status mode skips this step. See [Publish findings to code scanning](#publish-findings-to-code-scanning). |
 | `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
 | `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See [Commit status mode](gate-mode.md). |
@@ -166,13 +165,13 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 |---|---|
 | `scan-id` | UUID of the scan that was enqueued and evaluated. |
 | `gate` | `pass` or `fail`. In status mode, the verdict the commit status was posted for. |
-| `reason` | Human-readable reason when `gate == 'fail'`; empty otherwise. |
+| `reason` | Human-readable reason for the verdict. Empty on a pass, unless components left out of the verdict by scope were skipped, in which case it says so. Empty in status mode. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components carrying a forbidden-classification license. |
 | `epss-gate-count` | Open findings whose EPSS score met or exceeded the configured EPSS threshold. `0` when the EPSS gate is disabled (the default). See [Gate the build on EPSS](#gate-the-build-on-epss-optional). |
 | `malicious-component-count` | Distinct components the malicious-package snapshot flags. These block regardless of severity — remove the package and rotate any credentials the build could reach. |
 | `epss-outcome` | What the EPSS axis of the gate was able to judge. `not_configured`: no threshold set, so the axis was off by choice. `evaluated`: every open finding carried an EPSS score, so `epss-gate-count` is a complete answer. `partial`: some open findings carried no score, so a `0` there is not proof nothing would have tripped the threshold. `no_data`: not one open finding carried a score, so the axis decided nothing at all and the pass is the absence of a verdict. Empty on a portal too old to report it. |
-| `sarif-file` | Path of the SARIF document written, or empty when the `sarif-file` input was not set. |
+| `sarif-file` | Path of the SARIF document written, or empty when the `sarif-file` input was not set or the gate mode is `status`. |
 | `kev-gate-count` | Open findings whose CVE is listed in the CISA Known Exploited Vulnerabilities catalog. `0` when the KEV axis is off (the default). Read `kev-outcome` before treating a `0` as an all-clear. |
 | `kev-outcome` | What the KEV axis was able to judge. `not_configured`: off by choice. `evaluated`: every open finding has been through a catalog sync. `partial`: some findings were discovered since the last sync, so their flag is a default rather than an answer. `no_data`: the catalog has never synced here, so the axis judged nothing. |
 | `eol-gate-count` | Components on the evaluated scan whose release line is past end of life. `0` when the end-of-life axis is off (the default). |
@@ -182,6 +181,8 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 | `status-posted` | Status mode: `true` when the code host accepted the commit status. Empty in exit-code mode. |
 | `checks` | Status mode: the per-gate results of the verdict as a JSON array. Empty in exit-code mode. |
 | `verdict-url` | Status mode: the verdict's page in the portal, the same link as the commit status. Empty in exit-code mode and when the portal has no https `PORTAL_PUBLIC_URL`. |
+
+In status mode the action does not read the gate result, so `reason`, the counts, the `*-outcome` values and `sarif-file` are empty. Use `gate`, `commit-status`, `status-posted` and `checks` there.
 
 Use them in subsequent steps:
 
@@ -237,7 +238,7 @@ The portal pulls the image itself, so push it before this step runs. A tag that 
 
 ### Both source and container
 
-Run two steps with different `id`s:
+Use two portal projects, one for the source and one for the image, and run two steps with different `id`s. Scans are kept per `(project, ref)` whatever their kind, so a container scan that succeeds on a project replaces the source scan of the same ref there. The project's current result, the gate verdict and the PR comment would then describe the image only.
 
 ```yaml
 - name: SCA — source
@@ -253,14 +254,15 @@ Run two steps with different `id`s:
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+    project-id: ${{ vars.TRUSTEDOSS_IMAGE_PROJECT_ID }}
     scan-kind: container
     image-ref: ghcr.io/acme/api:${{ github.sha }}
+    post-pr-comment: 'false'   # one PR comment per pull request, see below
 ```
 
 Either step failing fails the job by default.
 
-Both steps scan the same portal project, and the portal allows one active scan per `(project, ref)` — so run them in sequence, as above, rather than as parallel jobs. Run in parallel, the second would attach to the first instead of starting its own.
+Create the second project in the portal and store its UUID as the variable `TRUSTEDOSS_IMAGE_PROJECT_ID`. The same key can serve both projects if its scope covers them. Separate projects also let the two steps run as parallel jobs, because the portal allows one active scan per `(project, ref)`. The portal keeps one SCA comment per pull request and a later comment replaces an earlier one, so only one step posts it; the container step above turns it off.
 
 ### Gate by branch
 
@@ -278,8 +280,9 @@ Apply the gate only on `main`, advisory on PRs:
 ### Gate on known-exploited CVEs and end-of-life components (optional) {#gate-axes}
 
 Severity says how bad a flaw could be. Three other signals say something
-severity cannot, and each is its own opt-in axis on the portal (`.env`, then
-recreate the backend with `docker-compose up -d backend`):
+severity cannot, and each is its own opt-in axis on the portal (set in `.env`, then create the
+backend container again with `docker-compose stop backend`,
+`docker-compose rm -f backend` and `docker-compose up -d backend`):
 
 | Variable | What it blocks on |
 |---|---|
@@ -287,7 +290,7 @@ recreate the backend with `docker-compose up -d backend`):
 | `GATE_EOL_ENABLED=true` | Any component past end of life. Its CVE count understates the risk, because the flaws that will never be patched are the ones not yet found. |
 | `GATE_INCOMPLETE_SCAN_ENABLED=true` | A scan that is known to be incomplete: build preparation or the CocoaPods fill-in degraded, distribution packages were [left out of matching](./sbom-upload.md#several-distributions), or the scan found nothing although the source declared dependency manifests. Every other count on such a scan is smaller for the same reason, so it passes the other axes. The verdict is the one the [SBOM export states](../user-guide/sbom.md#completeness), except for packages left out of matching: the gate counts them, and the export does not, because its component list and dependency graph lost nothing. |
 
-All three are off by default, and switching one on changes which builds fail.
+All three are off by default, and switching one on changes which builds fail. The default gate already blocks Critical findings, forbidden licenses and packages the malicious-package snapshot flags (`GATE_MALICIOUS_ENABLED`, on by default).
 
 The incomplete-scan axis reports `incomplete_scan_outcome` (`complete`, `incomplete` or `unknown`) and `incomplete_scan_basis` in the gate result. `incomplete` fails the build whenever the axis is on. `unknown` (a scan from before the stage record, an uploaded SBOM, a source with no manifests) passes unless you set `GATE_INCOMPLETE_SCAN_ON_UNKNOWN=block`, which suits deployments that generate every SBOM themselves.
 
@@ -342,13 +345,18 @@ steps:
   - uses: github/codeql-action/upload-sarif@v3
     # `always()` matters: on a failing gate the action exits non-zero, and
     # without this the upload is skipped exactly when there is most to report.
-    if: always()
+    # The second condition skips the upload when no file was written, for
+    # example when the scan itself failed or timed out.
+    if: always() && steps.sca.outputs.sarif-file != ''
     with:
       sarif_file: ${{ steps.sca.outputs.sarif-file }}
 ```
 
 Three behaviours worth knowing:
 
+- **The file is written in exit code mode only.** In status mode the action
+  does not read the gate result, so it writes no file and `sarif-file` stays
+  empty. The same holds when the scan fails or times out before the gate is read.
 - **The file is written even when the gate passes.** An empty run is how code
   scanning learns that an alert it raised earlier is fixed. Skipping the upload
   on green would leave resolved alerts standing on the branch forever.
@@ -381,17 +389,17 @@ new names too.
 
 ### Gate the build on EPSS (optional)
 
-The build gate evaluates Critical CVEs and forbidden licenses by default. You can add an EPSS dimension so a CVE with a high predicted exploitation probability fails the build **even when it is not Critical** — useful for catching the small set of findings most likely to be attacked.
+The build gate evaluates Critical CVEs, forbidden licenses and flagged malicious packages by default. You can add an EPSS dimension so a CVE with a high predicted exploitation probability fails the build **even when it is not Critical**, which catches the small set of findings most likely to be attacked.
 
-This is an operator-side, org-wide switch, not a workflow input: set the `GATE_EPSS_THRESHOLD` environment variable on the portal (`.env`), then recreate the backend with `docker-compose up -d backend`. It is disabled by default; leaving it unset preserves the existing Critical-CVE / forbidden-license gate exactly as before.
+This is set on the portal, not as a workflow input. Open the **Policies** screen and use the **Build gate** section to set the exploit-prediction threshold for the organization or for one team. A team with no value follows the nearest parent group that sets one, then the organization. The environment variable `GATE_EPSS_THRESHOLD` is the deployment default, used where no policy sets a threshold; after you change it in `.env`, create the backend container again with `docker-compose stop backend`, `docker-compose rm -f backend` and `docker-compose up -d backend`. The condition is off by default; with both unset, only the default conditions above block.
 
 <!-- docs-uat: id=gha-epss-threshold-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
-# In the portal's .env (not your CI workflow), a value from 0 to 1:
+# Deployment default, in the portal's .env (not your CI workflow), a value from 0 to 1:
 GATE_EPSS_THRESHOLD=0.5
 ```
 
-With the threshold set, the gate also fails when any open finding has `epss_score >= GATE_EPSS_THRESHOLD`. The gate result then carries two extra fields, `epss_gate_count` (offending findings) and `epss_threshold` (the configured value), and the action exposes `epss-gate-count` as an [output](#outputs). Findings without an EPSS value never trip the gate (a missing score cannot satisfy `>=`). See [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate) for the full reference and [EPSS — exploitation probability](../user-guide/vulnerabilities.md#epss--exploitation-probability) for the concept.
+With the threshold set, the gate also fails when any open finding has `epss_score >= GATE_EPSS_THRESHOLD`. The gate result then carries two extra fields, `epss_gate_count` (offending findings) and `epss_threshold` (the configured value), and the action exposes `epss-gate-count` as an [output](#outputs). Findings without an EPSS value never trip the gate (a missing score cannot satisfy `>=`). See [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate) for the full reference and [EPSS - exploitation probability](../user-guide/vulnerability-signals.md#epss--exploitation-probability) for the concept.
 
 #### When the threshold cannot be evaluated
 
@@ -429,7 +437,7 @@ A release tag names one commit today, but a tag can be moved or deleted.
 Pin to the commit itself for reproducibility:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@1ed417c096abb7f364893d204c3b3e87b8e23ab1  # v0.31.0
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}
@@ -444,7 +452,7 @@ You do not configure anything for this — running the action on `push` and `pul
 
 ## How the PR comment is posted
 
-The PR comment is posted **server-side by the portal**, not by your workflow. After the action uploads the SCA results, the portal evaluates the build gate and — if comment posting is enabled — calls `https://api.github.com` directly using a GitHub PAT stored in the portal's environment (`GITHUB_TOKEN` or `TRUSTEDOSS_GITHUB_TOKEN`). Your workflow never forwards `secrets.GITHUB_TOKEN` to the portal. A first-class GitHub App with portal-stored installation tokens is on the roadmap.
+The PR comment is posted **server-side by the portal**, not by your workflow. The action uploads nothing: once the gate has been read, it asks the portal to post the report for the scan (`POST /v1/scans/{scan-id}/post-pr-comment`), and the portal calls `https://api.github.com` directly using a GitHub PAT stored in the portal's environment (`GITHUB_TOKEN` or `TRUSTEDOSS_GITHUB_TOKEN`). Your workflow never forwards `secrets.GITHUB_TOKEN` to the portal. The [GitHub App connection](../admin-guide/github-app.md) is used for commit statuses, not for this comment.
 
 The comment is idempotent: re-running the workflow on the same PR updates the existing comment in place. The portal finds it by the marker `<!-- trustedoss-sca-bot -->` in the comment body. It scans the PR's most recent 500 comments looking for that marker, so on a thread longer than that it posts a new comment instead of updating.
 
@@ -482,27 +490,64 @@ The action honours `Retry-After` and retries up to four times before failing. On
 
 ### `403 Forbidden` from the action
 
-The API key's scope does not cover the project it is calling. Re-issue the key with scope `project` (preferred) bound to that project, or scope `team` if it must reach every project owned by a team. Verify the project belongs to the scope-bound team. See [API keys](../admin-guide/api-keys.md).
+The response body's `detail` says which of three causes applies:
+
+- **The key is read-only.** Keys are read-only by default, and starting a scan changes something. Issue a new key with "What this key may do" set to Read and write.
+- **The key's scope does not cover the project.** Re-issue the key with scope `project` (preferred) bound to that project, or scope `team` if it must reach every project owned by a team. Verify the project belongs to the scope-bound team.
+- **The user who issued the key lacks the role.** A key acts with its issuer's role, and starting a scan needs `developer` or higher in the project's own group.
+
+See [API keys](../admin-guide/api-keys.md).
 
 ### PR comment did not appear
 
 Three possibilities:
 
 - The workflow was triggered by `push`, not `pull_request` — only PR events get a comment.
-- The portal's `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` env is unset, expired, or lacks write access to the target repo's pull requests. The comment is posted by the portal with its own credentials, not by the workflow's `GITHUB_TOKEN`, so granting the job more permission changes nothing. Operators rotate or extend the token in the portal `.env` and recreate the backend with `docker-compose up -d backend`.
+- The portal's `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` env is unset, expired, or lacks write access to the target repo's pull requests. The comment is posted by the portal with its own credentials, not by the workflow's `GITHUB_TOKEN`, so granting the job more permission changes nothing. Operators rotate or extend the token in the portal `.env` and create the backend container again with `docker-compose stop backend`, `docker-compose rm -f backend` and `docker-compose up -d backend`.
 - The PR number reaching the portal was wrong or absent. The action reads it from `github.event.pull_request.number`, which is empty outside `pull_request` events.
 
 ### Need to skip on a chore PR
 
-Use a path filter so the workflow does not run when only docs change:
+If `sca` is a required check (see [Branch protection](#branch-protection)), do not skip it with `paths-ignore` or `paths` on the trigger. A workflow that does not start reports no check at all, so the required check stays pending and the pull request cannot be merged. Let the workflow always run and skip only the scan step. A job whose steps are skipped is reported as passed:
 
 ```yaml
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
+  push:
+    branches: [main]
+
+jobs:
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check whether anything besides docs changed
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scan=true
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+            if ! printf '%s\n' "${files}" | grep -qvE '^docs/|\.md$|^$'; then
+              scan=false
+            fi
+          fi
+          echo "scan=${scan}" >> "$GITHUB_OUTPUT"
+      - name: BomLens Portal SCA scan
+        if: steps.changed.outputs.scan == 'true'
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        with:
+          api-url: https://trustedoss.example.com
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```
+
+Without a required check, a path filter on the trigger is enough.
 
 ## See also
 

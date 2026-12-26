@@ -3,7 +3,6 @@ id: notifications
 title: Notifications
 description: Read, configure, and silence in-app, email, Slack, and Teams notifications for scan, gate, CVE, SLA, and approval events.
 sidebar_label: Notifications
-sidebar_position: 8
 ---
 
 # Notifications
@@ -12,7 +11,7 @@ sidebar_position: 8
 The notification system tells you about events on projects you care about: scheduled scans finishing or failing, approval decisions on requests you filed, findings past their remediation deadline, newly published malicious-package advisories, and the security check events listed under [Triggers](#triggers). Notifications go out over **four channels** (in-app, email, Slack, Microsoft Teams), and you decide globally which channels you receive on. Which events reach which channel today is spelled out under [What each channel carries](#channels-today).
 
 :::note Audience
-Any signed-in user. The header bell and `/notifications` page are visible to every role; admins additionally configure the SMTP / Slack / Teams transports under [Disk & system health](../admin-guide/disk-and-health.md).
+Any signed-in user. The header bell and `/notifications` page are visible to every role; operators configure the transports with the `SMTP_*`, `SLACK_WEBHOOK_URL` and `TEAMS_WEBHOOK_URL` settings listed in [Environment variables](../reference/env-variables.md). Notifications are deleted after 180 days (`NOTIFICATION_RETENTION_DAYS`).
 :::
 
 :::note
@@ -44,12 +43,12 @@ Each row shows:
 
 - **Title** - bold while unread.
 - **Body** - one or two lines.
-- **Channel icons** — which channels delivered this event for you (in-app always shows; email / Slack / Teams show only if you opted in).
+- **Kind icon**: the icon shows the kind of notification (scan, approval, security and so on), not the channel it travelled through.
 - **Timestamp** — absolute on hover, relative otherwise.
 - **Mark read** — a click anywhere on the row marks it read; the row dim-loads.
 - **Open** — clicking navigates to the source resource and marks read on the way.
 
-Bulk actions: **Mark all as read** (clears the unread badge for the current page).
+Bulk actions: **Mark all as read** marks every unread notification of yours as read, not only the page you see.
 
 Titles and bodies follow the language you picked for the portal. A
 notification names the message it carries and the values in it (a project
@@ -58,15 +57,15 @@ formats dates for your locale. Notifications written before this release, and
 any message this version of the portal does not know yet, show the English
 text they were stored with.
 
-## Preferences
+## Delivery preferences {#preferences}
 
-Below the inbox, the **Preferences** section lists every trigger with four **global, per-channel** toggles. The choice applies across every trigger, there is no per-trigger matrix in this release (see [Not in this release](#roadmap)).
+Below the inbox, the **Delivery preferences** section shows four **global, per-channel** toggles. The choice applies across every trigger, there is no per-trigger matrix in this release (see [Not in this release](#roadmap)).
 
 ![Notifications preferences — per-channel toggles for email, Slack, Teams, and the always-on in-app row](/img/screenshots/user-notifications-prefs.png)
 
 | Channel | Default | Notes |
 |---|---|---|
-| In-app | on | The fallback channel. Always available; toggle still surfaces for symmetry. |
+| In-app | on | The fallback channel. It cannot be turned off. |
 | Email | on | Requires `SMTP_*` configured by the operator. See [What each channel carries](#channels-today): most notifications are not sent by email. |
 | Slack | off | Requires `SLACK_WEBHOOK_URL` configured. |
 | Teams | off | Requires `TEAMS_WEBHOOK_URL` configured. |
@@ -124,7 +123,21 @@ to find out why.
 
 Write no rules and nothing changes. Every notification goes exactly where it
 went before.
+
 :::
+
+### Writing a rule {#writing-a-rule}
+
+There is no screen for rules; use the API. The fields are `name` (required, up to 200 characters), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients` (at most 50 addresses) and `is_active`. An unknown kind, severity or channel is refused with `422`. A rule applies only to events that carry a project, so `approval_state_changed`, `malicious_detected` and similar events are not reached by it. The kind `new_critical_cve` is rejected in `kinds`, and `cve_detected` is accepted but no event matches it: to be told about new CVEs, leave `kinds` out. Example, mailing the security team about new CVEs of High severity or above in one team:
+
+<!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
+```bash
+curl -sS -X POST https://<your-host>/v1/notification-rules/teams/<team-uuid> \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "Security team: high CVEs", "min_severity": "high", "channels": ["email"], "email_recipients": ["security@example.com"]}'
+```
+
+Delete a rule with `DELETE /v1/notification-rules/{rule_id}` (answer `204`).
 
 ## How fresh is the bell?
 
@@ -143,12 +156,12 @@ These triggers fire notifications:
 |---|---|
 | `scan_completed` | A **scheduled** scan of a project finishes successfully. Every member of the project's team receives it. A scan you start yourself, or one started by a webhook or CI, sends nothing. |
 | `scan_failed` | A **scheduled** scan of a project fails. Same recipients and same limit as `scan_completed`. |
-| `cve_detected` | Not sent. A new CVE found by the re-match goes to the deployment's Slack and Teams webhooks, not to the inbox; see [Re-detection](./vulnerabilities.md#re-detection). |
+| `cve_detected` | Not sent. A new CVE found by the re-match goes to the deployment's Slack and Teams webhooks, not to the inbox; see [Re-detection](../admin-guide/vulnerability-data.md#re-detection). |
 | `license_violation` | Not sent. A forbidden license shows on the project's **Licenses** tab and fails the build gate. |
 | `approval_pending` | Not sent when a component approval request is created: the reviewer finds waiting requests on the **Approvals** screen. The kind is used when a user anonymisation request expires, which is not a component approval. |
 | `approval_state_changed` | A component approval request that you filed is approved or rejected. Moving a request to review sends nothing. A request that a scan created has no requester, so nobody is told about its outcome. |
 | `policy_gate_failed` | Not sent. The CI job reports a failed gate through its exit code, or, in commit status mode, through the commit status. |
-| `vuln_sla_breach` | Open findings on a project's latest succeeded scan crossed their remediation-SLA due date since the previous daily sweep (02:45 UTC; a missed run is caught up by the next one, up to 7 days back). Each alert covers one project and links to its Vulnerabilities tab pre-filtered to overdue. It goes to every active member of the owning team. Archived projects are skipped. See [Remediation SLA and aging](./vulnerabilities.md#sla). |
+| `vuln_sla_breach` | Open findings on a project's latest succeeded scan crossed their remediation-SLA due date since the previous daily sweep (02:45 UTC; a missed run is caught up by the next one, up to 7 days back). Each alert covers one project and links to its Vulnerabilities tab pre-filtered to overdue. It goes to every active member of the owning team. Archived projects are skipped. See [Remediation SLA and aging](./vulnerability-deadlines.md#sla). |
 | `malicious_detected` | A component already present in a project's latest succeeded scan was named by a newly published malicious-package advisory (weekly re-check, Sundays 02:40 UTC). No scan produces this finding — nobody re-scans an old release. Delivered to every member of the owning team. Treat it as an incident, not an upgrade: the published artifact is the attack, so remove it and rotate any credential the build had access to. See [Malicious packages](./components-and-licenses.md#known-malicious-packages). |
 | `security_check` | Security check uploads and their findings need a person: a baseline upload key is expiring or no longer valid, resolutions are held, an exception ended, findings passed their deadline, or the baseline source of a check changed. Each message and who gets it are listed under [Security check notifications](#security-check-notifications). |
 | `account_security` | Something changed about how you sign in: two-step sign-in was turned on, a new set of recovery codes was issued, or an administrator cleared your second factor. It goes to the account concerned and links to your profile. If you did not make the change, change your password and tell your administrator. |
@@ -157,7 +170,7 @@ These triggers fire notifications:
 | `exception_requested` | Somebody asked for a [finding exception](./devsecops-findings.md#exceptions-request) and it waits for a decision. It goes to the Team Admin the requester named to decide it; when nobody was named, to every Team Admin of the exception's group, including those of a group above it when groups pass access down. The requester is never told. It links to **Approvals**. |
 | `exception_decided` | A finding exception you asked for was approved or rejected. You are told only while your account is active and you can still read the group. An approval says the gate verdicts it reaches are judged again; other blocking reasons, such as a forbidden licence, still count. |
 
-Channel selection is global: the **Preferences** tab decides which channels deliver every trigger. Some triggers are delivered **in-app only** (your in-app preference is still respected) and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested` and `exception_decided`. `account_security` is always written to the inbox, even when your in-app switch is off.
+Channel selection is global: the **Delivery preferences** section decides which channels deliver every trigger. Some triggers are delivered **in-app only** and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested` and `exception_decided`.
 
 The two exception triggers are sent only while both `SECURITY_FINDING_STATES_ENABLED` and `GATE_VERDICTS_ENABLED` are on. Without gate verdicts no merge waits on the decision, and the approver works from **Approvals** directly.
 
@@ -188,7 +201,7 @@ sent only while the findings workflow is on
 <!-- docs-uat: id=notifications-mark-read-decrements kind=ui harness=notificationsMarkReadDecrements tier=nightly -->
 - Open `/notifications` in a second tab and mark a row read; the first tab's bell badge decrements within 60 seconds.
 <!-- docs-uat: id=notifications-email-disable-inapp-only kind=ui harness=notificationsEmailDisableInappOnly tier=nightly -->
-- Globally disable Slack under **Preferences** (the switch saves on change); after the next `approval_state_changed` event, confirm the notification arrives in-app only.
+- Globally disable Slack under **Delivery preferences** (the switch saves on change); after the next `approval_state_changed` event, confirm the notification arrives in-app only.
 
 ## Troubleshooting
 

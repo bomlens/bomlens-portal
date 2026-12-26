@@ -1,6 +1,6 @@
 {
   "homepage.meta.title": {
-    "message": "BomLens Portal - 오픈소스 SCA와 보안 현황 관리"
+    "message": "오픈소스 SCA와 보안 현황 관리"
   },
   "homepage.hero.eyebrow": {
     "message": "Apache-2.0 · 자체 호스팅"
@@ -12,7 +12,7 @@
     "message": "오픈소스 SCA와 보안 현황 관리: 의존성, 파이프라인 결과, 증적을 한곳에서. 사용자 수에 따른 라이선스 비용은 없습니다."
   },
   "homepage.hero.cta.quickstart": {
-    "message": "5분 빠른 시작"
+    "message": "빠른 시작"
   },
   "homepage.hero.cta.demo": {
     "message": "데모 둘러보기"
@@ -51,7 +51,7 @@
     "message": "위험한 빌드를 CI에서 차단"
   },
   "homepage.feature.ci.desc": {
-    "message": "composite GitHub Action, GitLab CI 템플릿, 그리고 동작하는 Jenkinsfile 예제. Critical CVE 또는 금지 라이선스에서 빌드 실패(`exit 1`)와 함께 PR · MR 코멘트가 finding 단위 상세로 자동 게시됩니다."
+    "message": "GitHub Actions용 액션, GitLab CI 템플릿, 그리고 동작하는 Jenkinsfile 예제. Critical CVE 또는 금지 라이선스에서 빌드 실패(`exit 1`)와 함께 PR · MR 코멘트가 결과별 상세와 함께 자동 게시됩니다."
   },
   "homepage.feature.license.audience": {
     "message": "법무 · 컴플라이언스"
@@ -69,7 +69,7 @@
     "message": "SOC가 일하는 방식으로 취약점을 트리아지"
   },
   "homepage.feature.sec.desc": {
-    "message": "Trivy 기반 탐지 (NVD · OSV · GitHub Advisory)에 별도로 받는 CISA KEV와 EPSS를 더해 우선순위를 매깁니다. 7단계 CycloneDX VEX 트리아지, EPSS 우선순위(컬럼·정렬·필터·정책 게이트), finding별 fix 버전, 추가 전용 감사 로그, 그리고 수동 재스캔 없이 새 CVE를 흡수하는 자동 재매칭 beat."
+    "message": "Trivy 기반 탐지 (NVD · OSV · GitHub Advisory)에 별도로 받는 CISA KEV와 EPSS를 더해 우선순위를 매깁니다. 7단계 CycloneDX VEX 트리아지, EPSS 우선순위(컬럼·정렬·필터·정책 게이트), 결과별 수정 버전, 추가 전용 감사 로그, 그리고 다시 스캔하지 않아도 새 CVE를 찾아 주는 자동 재매칭."
   },
   "homepage.feature.learnMore": {
     "message": "자세히 보기 →"
@@ -87,7 +87,7 @@
     "message": "취약점 — 심각도순으로 정렬된 CVE와 VEX 상태 워크플로우."
   },
   "homepage.showcase.sbom.alt": {
-    "message": "CycloneDX JSON, CycloneDX XML, SPDX JSON, SPDX Tag-Value 다운로드 버튼이 있는 SBOM 탭 화면."
+    "message": "CycloneDX JSON, CycloneDX XML, SPDX JSON, SPDX Tag-Value 다운로드 버튼이 있는 보고서 탭 화면."
   },
   "homepage.showcase.sbom.caption": {
     "message": "SBOM 내보내기 — CycloneDX와 SPDX를 바로 다운로드."
@@ -155,7 +155,7 @@
     "description": "The name for the light color mode"
   },
   "theme.docs.breadcrumbs.navAriaLabel": {
-    "message": "Breadcrumbs",
+    "message": "이동 경로",
     "description": "The ARIA label for the breadcrumbs"
   },
   "theme.docs.DocCard.categoryDescription.plurals": {
@@ -358,38 +358,38 @@
     "description": "The ARIA label and title attribute for expand button of doc sidebar"
   },
   "theme.SearchBar.noResultsText": {
-    "message": "No results"
+    "message": "결과가 없습니다"
   },
   "theme.SearchBar.seeAllOutsideContext": {
-    "message": "See all results outside \"{context}\""
+    "message": "\"{context}\" 밖의 모든 결과 보기"
   },
   "theme.SearchBar.searchInContext": {
-    "message": "See all results within \"{context}\""
+    "message": "\"{context}\" 안의 모든 결과 보기"
   },
   "theme.SearchBar.seeAll": {
-    "message": "See all results"
+    "message": "모든 결과 보기"
   },
   "theme.SearchBar.label": {
-    "message": "Search",
+    "message": "검색",
     "description": "The ARIA label and placeholder for search button"
   },
   "theme.SearchPage.existingResultsTitle": {
-    "message": "Search results for \"{query}\"",
+    "message": "\"{query}\" 검색 결과",
     "description": "The search page title for non-empty query"
   },
   "theme.SearchPage.emptyResultsTitle": {
-    "message": "Search the documentation",
+    "message": "문서 검색",
     "description": "The search page title for empty query"
   },
   "theme.SearchPage.searchContext.everywhere": {
-    "message": "Everywhere"
+    "message": "모든 곳"
   },
   "theme.SearchPage.documentsFound.plurals": {
-    "message": "1 document found|{count} documents found",
+    "message": "문서 {count}건을 찾았습니다",
     "description": "Pluralized label for \"{count} documents found\". Use as much plural forms (separated by \"|\") as your language support (see https://www.unicode.org/cldr/cldr-aux/charts/34/supplemental/language_plural_rules.html)"
   },
   "theme.SearchPage.noResultsText": {
-    "message": "No documents were found",
+    "message": "찾은 문서가 없습니다",
     "description": "The paragraph for empty search result"
   },
   "theme.blog.post.plurals": {

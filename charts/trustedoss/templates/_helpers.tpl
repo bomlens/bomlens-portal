@@ -279,7 +279,7 @@ DATABASE_URL pointed at the owner DSN, which alembic/env.py also honours).
 SECRET_KEY/REDIS_URL are not needed for migrations but are harmless to omit.
 */}}
 {{/*
-S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4/§5): comma-joined `-Q`
+S3: comma-joined `-Q`
 argument for one worker kind. Call with a dict `{root: $, own: "scan"}` (or
 "default"). The list comes straight from worker.subscriptions.<own>, so what
 a worker consumes is stated in values rather than derived from a flag. By

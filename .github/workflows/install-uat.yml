@@ -9,7 +9,7 @@ name: Install UAT (fresh Ubuntu)
 #
 # We run this on demand (workflow_dispatch) and weekly to catch drift in
 # base images / pinned deps. The fresh-OS host UAT for operators (the
-# hand-audited counterpart) lives in docs-site/docs/installation/uat-checklist.md.
+# hand-audited counterpart) lives in docs-site/docs/contributor-guide/uat-checklist.md.
 #
 # IMPORTANT — compose file swap (install-uat job):
 # install.sh hardcodes `-f docker-compose.yml`, which in production targets

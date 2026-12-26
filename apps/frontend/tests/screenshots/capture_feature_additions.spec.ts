@@ -8,7 +8,7 @@
  * projects resolved from `.seed.json`.
  *
  * Pages covered:
- *   - user-guide/vulnerabilities.md — "Group by upgrade" view
+ *   - user-guide/fixing-vulnerabilities.md - "Group by upgrade" view
  *   - user-guide/components-and-licenses.md — version currency (0040)
  */
 import { test } from "@playwright/test";

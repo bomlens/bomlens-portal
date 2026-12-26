@@ -3,7 +3,6 @@ id: jenkins
 title: Jenkins
 description: Wire BomLens Portal into a Jenkins declarative pipeline using the bundled Jenkinsfile snippet.
 sidebar_label: Jenkins
-sidebar_position: 3
 ---
 
 # Jenkins
@@ -24,7 +23,7 @@ pipeline {
 
   environment {
     TRUSTEDOSS_API_URL    = 'https://trustedoss.example.com'
-    TRUSTEDOSS_PROJECT_ID = '01H7XYZ…'
+    TRUSTEDOSS_PROJECT_ID = '<project UUID>'
   }
 
   stages {
@@ -67,6 +66,13 @@ pipeline {
               -d "${BODY}" \
               "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/scans" \
               | jq -r .id)
+            # Without pipefail the pipeline's status is jq's, so a refused
+            # request leaves SCAN_ID empty instead of stopping the shell.
+            if [ -z "${SCAN_ID}" ] || [ "${SCAN_ID}" = "null" ]; then
+              echo "the portal did not start a scan; see the curl error above" >&2
+              echo "(403: key is read-only or role below developer, 409: a scan for this ref is running, 429: rate limit)" >&2
+              exit 1
+            fi
             echo "scan_id=${SCAN_ID}"
 
             # Poll until terminal (timeout 30 min, every 30 s). A scan that
@@ -148,13 +154,15 @@ If you maintain a Jenkins shared library, wrap the SCA call into a step:
 def call(Map config = [:]) {
   withCredentials([string(credentialsId: config.credentialsId ?: 'trustedoss-api-key',
                           variable: 'TRUSTEDOSS_API_KEY')]) {
-    sh """
+    sh '''
       set -eu
       # …same body as the quick-start…
-    """
+    '''
   }
 }
 ```
+
+Use `'''`, as the quick start does. In a `"""` string Groovy expands `${...}` before the shell runs, so shell variables such as `SCAN_ID` are undefined there and the API key would be written into the script text.
 
 Then in `Jenkinsfile`:
 
@@ -188,7 +196,7 @@ Replace the final `test "${GATE}" = "pass"` line with:
 
 <!-- docs-uat: id=jenkins-warn-gate-snippet kind=shell ctx=host tier=manual waiver=jenkins-pipeline-snippet-not-standalone -->
 ```bash
-echo "::warning::BomLens Portal gate=${GATE}"
+echo "WARNING: BomLens Portal gate=${GATE}"
 ```
 
 The build stays green; the gate verdict is recorded in the console log only.
@@ -202,8 +210,8 @@ Set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the example's `environment` block to sca
 ### Post the SBOM as a build artifact
 
 The SBOM export endpoint does **not** accept API keys in this release — it
-requires a user access token (`require_role("developer")`), so an API key gets
-401. A CI job can only archive the SBOM if you give it a JWT, which means
+requires a user access token (any role that can see the project, `viewer` or
+higher), so an API key gets 401. A CI job can only archive the SBOM if you give it a JWT, which means
 handling a user credential in the pipeline. Weigh that before adopting this
 recipe; downloading the SBOM from the portal UI avoids the problem entirely.
 
@@ -254,11 +262,16 @@ The ref matters for a second reason. The portal allows one *active* scan per `(p
 The agent image is too minimal. Either add `curl` and `jq` to the image, or use a `docker` agent:
 
 ```groovy
-agent {
-  docker { image 'alpine:3.20'; args '-u root' }
+pipeline {
+  agent { docker { image 'alpine:3.20'; args '-u root' } }
+  stages {
+    stage('Tools') { steps { sh 'apk add --no-cache curl jq' } }
+    // then the BomLens Portal SCA stage from the quick start
+  }
 }
-options { skipDefaultCheckout(false) }
 ```
+
+The `alpine:3.20` image has neither `curl` nor `jq`, so the first stage installs them.
 
 ### Pipeline silently passes despite a `fail` gate
 
@@ -270,7 +283,7 @@ Confirm the credential is wrapped in `withCredentials` and that the shell expand
 
 ### Network timeouts on long scans
 
-Real ORT scans can take 30–60 minutes. Bump the polling loop bound:
+Scans of large repositories can take 30–60 minutes. Bump the polling loop bound:
 
 <!-- docs-uat: id=jenkins-poll-loop-snippet kind=shell ctx=host tier=manual waiver=illustrative-loop-with-ellipsis-not-runnable -->
 ```bash

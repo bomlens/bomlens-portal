@@ -1632,15 +1632,15 @@ def bomlens_engine_in_use() -> bool:
 
 #: The BomLens image: execution plan (MODE=PLAN) and stage 2 (POSTPROCESS).
 BOMLENS_IMAGE_DEFAULT: str = (
-    "ghcr.io/sktelecom/bomlens:1.15.7"
-    "@sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"
+    "ghcr.io/sktelecom/bomlens:1.19.0"
+    "@sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
 )
 
 #: The published variant with scancode, used for stage 2 when the installation
 #: turns on first-party licence detection (SCANCODE_ENABLED).
 BOMLENS_DEEP_LICENSE_IMAGE_DEFAULT: str = (
-    "ghcr.io/sktelecom/bomlens-deep-license:1.15.7"
-    "@sha256:dbd0ae41530c514d720a2aa5c5ab2716a5f0e3c5a110023ff9a72f8f870ccc15"
+    "ghcr.io/sktelecom/bomlens-deep-license:1.19.0"
+    "@sha256:6a9129e9adaa4b46a308e02bc893974d7df3f2336ab797f151c7090f1d27db88"
 )
 
 #: Registries and repositories a plan's stage 1 image may come from.

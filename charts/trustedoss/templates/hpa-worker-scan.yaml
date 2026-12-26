@@ -7,7 +7,7 @@ Copyright 2026 BomLens Portal contributors
 # When enabled the scan-worker Deployment omits its static replicas so this
 # HPA owns the count.
 #
-# S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): split out of the
+# S3: split out of the
 # single worker HPA this chart used to render - scopes to worker-scan only,
 # the workload S5's CPU-vs-queue judgment call was made for. See
 # hpa-worker-default.yaml for the default-queue worker's own (CPU-only) HPA.

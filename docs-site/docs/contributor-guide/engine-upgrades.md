@@ -3,7 +3,6 @@ id: engine-upgrades
 title: BomLens engine upgrades
 description: "How a new BomLens engine release reaches BomLens Portal: what the engine-bump workflow does, what a maintainer does by hand, and what a reviewer judges before merging."
 sidebar_label: Engine upgrades
-sidebar_position: 6
 ---
 
 # BomLens engine upgrades

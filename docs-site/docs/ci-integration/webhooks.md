@@ -3,7 +3,6 @@ id: webhooks
 title: Webhooks
 description: Configure GitHub and GitLab webhooks to trigger BomLens Portal scans on push and PR/MR events with HMAC signature verification.
 sidebar_label: Webhooks
-sidebar_position: 4
 ---
 
 # Webhooks
@@ -11,7 +10,7 @@ sidebar_position: 4
 Webhooks let your Git host push events to the portal — typically `push` and `pull_request` (GitHub) / `merge_request` (GitLab) — and the portal kicks off a scan automatically. They are an alternative to running the scan from CI; many teams use both.
 
 :::note Audience
-Team Admin configuring per-project webhooks; engineers wiring up the Git-host side. The portal endpoint is reachable from the public internet.
+Team Admin configuring per-project webhooks; engineers wiring up the Git-host side. The Git host must be able to reach the portal's webhook address, which depends on how the portal is installed: a public address, or an internal one when the Git host is inside the same network.
 :::
 
 ## Endpoints
@@ -83,13 +82,11 @@ string, for example `/v1/webhooks/github?project=web` and
 ignores it and picks the project by the secret, on both endpoints. Do not put a
 secret in it.
 
-A self-service activation UI lives on the roadmap.
-
 ## Setup — GitHub
 
 ### 1. Enable the webhook in the portal
 
-Issue the secret with `POST /v1/projects/{project_id}/webhook-secret` as above. The Project Settings tab does not yet expose webhook controls, so the call is how activation happens; the resulting webhook URL is shown in the **Integrations** page → Webhooks section. A self-service activation UI is on the roadmap.
+Issue the secret with `POST /v1/projects/{project_id}/webhook-secret` as above. The Project Settings tab does not yet expose webhook controls, so the call is how activation happens; the webhook URLs are shown in the **Webhook URLs** section of the **Integrations** page.
 
 ### 2. Configure on GitHub
 
@@ -107,13 +104,13 @@ GitHub immediately delivers a `ping` event. Confirm it shows green ("Last delive
 
 ### 3. Verify
 
-Push a commit. In the portal: **Project → Scans** should show a new scan within ~30 seconds.
+Push a commit. In the portal, the **Scans** screen should show a new scan for the project within ~30 seconds.
 
 ## Setup — GitLab
 
 ### 1. Enable the webhook in the portal
 
-Issue the secret with `POST /v1/projects/{project_id}/webhook-secret` as above. The Project Settings tab does not yet expose webhook controls, so the call is how activation happens; the resulting webhook URL is shown in the **Integrations** page → Webhooks section. A self-service activation UI is on the roadmap.
+Issue the secret with `POST /v1/projects/{project_id}/webhook-secret` as above. The Project Settings tab does not yet expose webhook controls, so the call is how activation happens; the webhook URLs are shown in the **Webhook URLs** section of the **Integrations** page.
 
 ### 2. Configure on GitLab
 
@@ -171,20 +168,20 @@ Unlike the `skipped_*` statuses, these two are errors: the delivery is not recor
 
 ## Idempotency
 
-Both Git hosts retry deliveries on failure. The portal handles repeats with `delivery_id` deduplication:
+The same delivery can reach the portal more than once, for example when you redeliver it from the Git host. The portal handles repeats with `delivery_id` deduplication:
 
 - GitHub provides `X-GitHub-Delivery` (a UUID per event). Redelivering an event keeps its UUID.
 - GitLab provides `Idempotency-Key`, which stays the same when GitLab retries or resends a delivery. Without it the portal uses `X-Gitlab-Webhook-UUID`, which GitLab draws anew for every request, so a resend counts as a new delivery. Older GitLab versions omit both; the portal then falls back to an id derived from the payload, which is coarser (see [Troubleshooting](#a-second-push-to-the-same-merge-request-does-not-scan)).
 
-The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` with a unique index. Each project is checked on its own, because GitHub sends one event to every webhook of a repository under the same `X-GitHub-Delivery`: [several projects on one repository](#shared-repository) are each scanned once. A duplicate delivery returns 200 with `{"status": "duplicate"}` instead of triggering a second scan. This keeps the system idempotent across host-side retry storms.
+The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` with a unique index. Each project is checked on its own, because GitHub sends one event to every webhook of a repository under the same `X-GitHub-Delivery`: [several projects on one repository](#shared-repository) are each scanned once. A duplicate delivery returns 200 with `{"status": "duplicate"}` instead of triggering a second scan. This keeps the system idempotent when the same delivery arrives again.
 
 ## Events that trigger a scan
 
 | Event | Action |
 |---|---|
-| GitHub `push` — any branch or tag | Triggers a `source` scan, keyed to that ref. |
+| GitHub `push`, any branch or tag, including a push that deletes a branch | Triggers a `source` scan, keyed to that ref. |
 | GitHub `pull_request` — `opened`, `synchronize`, `reopened` | Triggers a `source` scan keyed to `pr-<number>`. |
-| GitLab `Push Hook` — any branch or tag | Same as GitHub `push`. |
+| GitLab `Push Hook`, any branch | Triggers a `source` scan, keyed to that ref. Tag pushes arrive as `Tag Push Hook`, which is not scanned. |
 | GitLab `Merge Request Hook` — `open`, `reopen`, `update` | Triggers a `source` scan keyed to `mr-<iid>`. |
 
 Other events are accepted (200) but do not trigger scans, and so are pull request actions outside the list above — `closed`, `labeled`, `assigned` and the rest cannot change the dependency set. Every accepted delivery is recorded in `webhook_deliveries`, which the audit listener logs as `action=create`, `target_table=webhook_deliveries`.
@@ -192,6 +189,8 @@ Other events are accepted (200) but do not trigger scans, and so are pull reques
 Two things are worth knowing before enabling this on a busy repository.
 
 There is no branch filter. A push to any branch or tag enqueues a scan, so a batch push of many branches enqueues one per ref. Select the events you want on the Git host side if that is more traffic than you want.
+
+A push that deletes a branch reaches GitHub's `push` event too, and the portal does not filter it out. The deleted ref cannot be fetched, so the scan falls back to the default branch (see below) and is filed under the deleted branch's name. Ignore such a scan; it describes the default branch.
 
 Scans check out the ref that triggered them: the branch that was pushed, or the pull request's merge ref. A pull request that adds a dependency is therefore visible to the scan its own event triggered.
 
@@ -204,7 +203,7 @@ With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned 
 | `status` | Meaning |
 |---|---|
 | `enqueued` | A scan was created. `scan_id` names it. |
-| `duplicate` | This delivery id was already recorded for this project: a replay from the Git host's retry logic. Nothing was done, which is correct. |
+| `duplicate` | This delivery id was already recorded for this project: a replay of a delivery, for example a redelivery from the Git host. Nothing was done, which is correct. |
 | `ignored` | The event is not one we scan on: an unlisted type, or a pull request action that cannot change dependencies. |
 | `skipped_active_scan` | The delivery was new and scannable, but that ref already had a queued or running scan, so no second one was started. |
 | `skipped_team_at_capacity` | The owning team is at its concurrent-scan cap (`SCAN_CONCURRENCY_CAP_PER_TEAM`). |
@@ -224,7 +223,7 @@ The duplicate check now runs first, so redelivering something that was already s
 
 A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. A [follow-up scan](../reference/commit-pinned-scans.md#followup) waiting for the project is dropped too, but its delivery stays recorded as `skipped_active_scan`.
 
-These are reported as `200` rather than an error on purpose. A 4xx or 5xx makes the Git host retry, and a retry storm aimed at a portal that is already at its limit helps nobody.
+These are reported as `200` rather than an error on purpose. An error status would mark the delivery as failed on the Git host, and GitLab disables a webhook that keeps failing, which would stop every later delivery too.
 
 ### Archived projects {#archived-projects}
 
@@ -249,7 +248,7 @@ After configuring a webhook:
 
 Either the signature does not match, or the repository is not configured on this portal. Both answer 401 with the same body, deliberately — otherwise an unauthenticated caller could tell which repositories a portal watches by reading the status code. Causes:
 
-- The repository has no project here, or its project has no `webhook_secret` set (see [Bootstrapping a webhook secret](#bootstrapping-a-webhook-secret-operator-only-in-this-release)).
+- The repository has no project here, or its project has no `webhook_secret` set (see [Issuing a webhook secret](#issuing-a-webhook-secret)).
 - The secret was rotated in the portal but not updated on the Git host.
 - The proxy in front of the portal modifies the body (compression, JSON re-serialization). The signature is over the raw bytes — a single byte change invalidates it.
 
@@ -266,7 +265,7 @@ Usually the delivery URL itself is wrong — missing `/v1/`, or hitting the fron
 The delivery was accepted but did not trigger. Possible reasons:
 
 - A scan for the same ref was already queued or running, so the delivery is acknowledged without starting a second one. The response says `{"status": "skipped_active_scan"}`.
-- The event type is outside the scan whitelist (`push` and `pull_request` for GitHub, `Push Hook` and `Merge Request Hook` for GitLab). A `ping` is accepted and recorded but never scans.
+- The event type is outside the scan whitelist (`push` and `pull_request` for GitHub, `Push Hook` and `Merge Request Hook` for GitLab; a GitLab `Tag Push Hook` is not scanned). A `ping` is accepted and recorded but never scans.
 - The repository URL on the payload does not match any project's `git_url`, or that project has no webhook secret. Either answers 401, not 200 — see above.
 - The team is at its concurrency cap or the workspace is full: `skipped_team_at_capacity` / `skipped_disk_full`. Redelivering works once the operator clears the condition, because a delivery skipped for capacity can be delivered again.
 
@@ -276,7 +275,7 @@ On GitLab versions that do not send `X-Gitlab-Webhook-UUID`, the portal derives 
 
 ### Old deliveries replay after a portal outage
 
-Both GitHub and GitLab queue undelivered events for ~24 hours. When the portal comes back, deliveries replay. Idempotency (above) prevents duplicate scans. To skip the replay, manually clear the queue from the Git host before bringing the portal back up — but most installs benefit from the replay because they catch the events that fired during the outage.
+Events that arrive while the portal is down are not replayed automatically. GitHub does not resend a failed delivery by itself, and GitLab disables a webhook that keeps failing, so a push made during an outage stays unscanned. After the portal is back, redeliver the missed events from the Git host's delivery list (on GitHub, **Settings → Webhooks → Recent Deliveries**), or start the scans again. Idempotency (above) prevents duplicate scans from a redelivery of an event that was already processed, and on GitLab check that the webhook is still enabled.
 
 ### Want HMAC on GitLab
 

@@ -37,6 +37,11 @@ POST  /v1/change-requests/{change_request_id}/cancel
 Every endpoint needs a signed-in user. Errors are Problem Details
 (`application/problem+json`) with a `reason` token.
 
+`GET /v1/change-requests` takes `state` as a filter, and the parameter can be
+repeated (`?state=pending&state=applied`). It answers `{"items": [...], "total": N}`
+with every visible request in one answer: the list is not paged, and `total` is
+the number of items returned.
+
 ## What a request records {#fields}
 
 | Field | Meaning |
@@ -48,6 +53,10 @@ Every endpoint needs a signed-in user. Errors are Problem Details
 | `base_revision` | The organization's policy revision the change was worked out against. If another policy change lands in between, approving the request answers 409 (`revision_conflict`). |
 | `classification` | `loosening` when the change weakens enforcement anywhere, otherwise `other`. |
 | `state` | `pending`, `applied`, `rejected`, `cancelled` or `expired`. |
+| `justification` | The reason the requester gave, or null. |
+| `requested_by_user_id` | Who opened the request; null when that account was deleted. |
+| `decided_by_user_id`, `decision_note` | Who decided it and the note they gave; null while pending. |
+| `created_at`, `closed_at` | When the request was opened and when it left `pending` (null while pending). |
 | `expires_at` | 14 days after the request. A pending request past this time is closed as `expired` within the hour and cannot be decided. |
 
 Only one request per target can be pending. Opening another while one waits
@@ -81,6 +90,8 @@ Content-Type: application/json
 
 {"approve": true, "note": "Agreed for the release freeze"}
 ```
+
+The `note` is optional, at most 2000 characters.
 
 On approval the change is applied in the same transaction, the organization's
 policy revision goes up by one, the request becomes `applied`, and the

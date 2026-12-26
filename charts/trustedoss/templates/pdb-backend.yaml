@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0
 Copyright 2026 BomLens Portal contributors
 */ -}}
 {{- /*
-W8 (concurrency-scaling-plan-2026-08-22.md §3.5): availability fix for an
+W8: availability fix for an
 already-standing gap (draining one node could take every backend replica
 down at once), not a feature flag, so this renders unconditionally rather
 than behind an `enabled` toggle. See values.yaml's backend.podDisruptionBudget

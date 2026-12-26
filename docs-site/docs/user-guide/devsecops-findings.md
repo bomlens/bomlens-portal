@@ -137,7 +137,7 @@ date.
 - Moving a secret to Fixed needs you to confirm that the credential was
   revoked and to say how. Do not paste the secret itself into the note.
 - When your organization's gate policy gives the status to two people, the
-  finding does not change. The drawer says that a request went to the Group
+  finding does not change. The drawer says that a request went to the Team
   Admins and links to the [approval queue](approvals.md).
 
 The change carries the status you saw. If an upload or another person moved
@@ -263,7 +263,7 @@ scan targets are listed with their current baseline run, and choose
 a run of yet is not offered.
 
 Retiring resolves nothing. The findings that only this target still reports
-are held with the reason "the scan target was retired", for another Group
+are held with the reason "the scan target was retired", for another Team
 Admin to release or dismiss; the person who retired the target cannot release
 that hold. A new baseline run of the target brings it back. A target that is
 already retired, or no longer in the check, is refused with that reason.
@@ -309,7 +309,7 @@ Fill in:
   While the exception applies, the covered findings' remediation deadline
   stands still. The approver sees this choice in Approvals and in the
   exception's drawer.
-- **Ask a Team Admin to decide** (optional): one of the group's own Group
+- **Ask a Team Admin to decide** (optional): one of the group's own Team
   Admins other than you. Any Team Admin of the group other than you may
   still decide.
 
@@ -352,7 +352,7 @@ requested exception is not withdrawn; a Team Admin rejects it instead.
 ### Decide in Approvals {#exceptions-approvals}
 
 [Approvals](approvals.md#findings-requests) lists exception requests next to
-status requests of security findings and hold release requests. A Group
+status requests of security findings and hold release requests. A Team
 Admin of the group other than the requester approves or rejects each one with
 an optional note; rejecting an exception needs the reason. A row says when
 the requester named you to decide.
@@ -360,8 +360,12 @@ the requester named you to decide.
 
 ## Priority {#priority}
 
-A priority is never a build gate condition: the gate keeps its own
-conditions, and a change of priority does not change a gate result.
+A priority is not a build gate condition: the gate keeps its own
+conditions, and a change of priority does not change a gate result. One
+exception: a [per-gate check policy](../reference/check-policies-api.md#block-priority)
+can set a priority threshold (`block_priority`, only while
+`BLOCK_PRIORITY_ENABLED` is on). That gate then also counts findings at or
+above the tier, and waits while a finding has no stored priority yet.
 
 The priority answers "what should be fixed first". Each finding gets one of
 four tiers, `urgent`, `high`, `medium` and `low`, and a list of reason codes
@@ -389,7 +393,7 @@ drops that narrowing when you leave the sort. The **Tier** filter is next to
 one filter match any of them.
 
 The project's Vulnerabilities tab has the same column and row explanation. Its
-**Priority** sort keeps [its own order](./vulnerabilities.md#priority-sort), and
+**Priority** sort keeps [its own order](./vulnerability-signals.md#priority-sort), and
 it has no tier or reason filter. While priority is on, the CVSS, EPSS and
 reachability columns start hidden there so the column fits; turn them on from
 **View**, **Columns**. If you chose your columns before, your choice is kept and

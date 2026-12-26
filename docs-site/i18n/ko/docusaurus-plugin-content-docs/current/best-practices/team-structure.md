@@ -1,14 +1,13 @@
 ---
 id: team-structure
 title: 팀 구조
-description: BomLens Portal의 조직·팀·역할을 구성합니다 — Super Admin / Team Admin / Developer, 프로젝트 가시성, 그리고 팀을 언제 나눌지.
+description: BomLens Portal의 조직·팀·역할을 구성합니다 — Super Admin / Team Admin / Developer / Viewer, 프로젝트 가시성, 그리고 팀을 언제 나눌지.
 sidebar_label: 팀 구조
-sidebar_position: 3
 ---
 
 # 팀 구조
 
-BomLens Portal은 권한을 하나의 **조직**, 다수의 팀, 세 가지 역할로 모델링합니다. 프로젝트는 팀에 귀속되고 역할은 팀별로 부여됩니다. 이 구조가 누가 무엇을 스캔하고, 누가 승인을 처리하고, 누가 어떤 프로젝트를 보는지를 결정하므로 우연히 자라게 두기보다 설계할 가치가 있습니다. 이 페이지는 엔지니어링 조직이 실제로 일하는 방식에 맞는 팀 배치를 고르도록 돕습니다.
+BomLens Portal은 권한을 하나의 **조직**, 다수의 팀, 네 가지 역할로 모델링합니다. 프로젝트는 팀에 귀속되고 역할은 팀별로 부여됩니다. 이 구조가 누가 무엇을 스캔하고, 누가 승인을 처리하고, 누가 어떤 프로젝트를 보는지를 결정하므로 우연히 자라게 두기보다 설계할 가치가 있습니다. 이 페이지는 엔지니어링 조직이 실제로 일하는 방식에 맞는 팀 배치를 고르도록 돕습니다.
 
 :::note 대상 독자
 설치 시점에 조직을 배치하는 `super_admin`, 그리고 자기 팀을 나눌지 결정하는 팀 관리자. [RBAC 모델](../admin-guide/users-and-teams.md)에 익숙하다고 가정합니다. RBAC(역할 기반 접근 제어)는 권한이 개인이 아니라 역할에 붙는 방식입니다.
@@ -21,7 +20,8 @@ Organization (배포당 하나)
 ├── Super Admin        — 시스템 전반: 모든 /admin 화면, 팀 생성·삭제, 모든 프로젝트 편집
 ├── Team A
 │   ├── Team Admin     - Team A의 프로젝트·정책·API Key 관리, 승인 처리
-│   └── Developer      — Team A 프로젝트의 스캔 실행, 결과 분류
+│   ├── Developer      — Team A 프로젝트의 스캔 실행, 결과 분류
+│   └── Viewer         — Team A 프로젝트를 읽기만 함, 아무것도 바꾸지 못함
 └── Team B
     └── ...
 ```
@@ -38,10 +38,11 @@ Organization (배포당 하나)
 |---|---|---|
 | **`super_admin`** | 배포를 운영하는 운영자 — 설치, 업그레이드, 백업, Trivy DB, 조직 전반 정책. | 일반 엔지니어. super-admin은 모든 팀 데이터를 읽습니다. |
 | **팀 관리자** | 팀의 기술 리드나 컴플라이언스 담당. 팀의 프로젝트, 정책, API Key를 관리하고 승인을 처리합니다. 멤버 추가와 제거는 슈퍼 관리자가 합니다. | 팀의 모든 엔지니어. |
-| **`developer`** | 스캔·분류하는 엔지니어. | 보고서만 읽으면 되는 사람 — 읽기는 팀 멤버십으로 이미 됩니다. |
+| **`developer`** | 스캔·분류하는 엔지니어. | 보고서만 읽으면 되는 사람 — 그런 사람에게는 `viewer`를 주십시오. |
+| **`viewer`** | 결과를 읽기만 하는 사람: 감사 담당, 관리자, 컴포넌트를 가져다 쓰는 다른 팀의 엔지니어. | 스캔을 시작하거나 결과를 분류해야 하는 사람. |
 
 :::caution super-admin을 최소 둘 유지하십시오
-포털은 *마지막* 활성 `super_admin`의 강등·비활성화를 거부하지만, 그 가드는 하한선이지 계획이 아닙니다. 오프보딩이나 잊은 비밀번호가 `/admin` 접근을 막지 않도록 항상 두 번째 super-admin을 두십시오. [마지막 super-admin 보호](../admin-guide/users-and-teams.md#마지막-super-admin-보호)를 참고하십시오.
+포털은 *마지막* 활성 `super_admin`의 강등·비활성화를 거부하지만, 그 가드는 하한선이지 계획이 아닙니다. 오프보딩이나 잊은 비밀번호가 `/admin` 접근을 막지 않도록 항상 두 번째 super-admin을 두십시오. [마지막 super-admin 보호](../admin-guide/users-and-teams.md#last-super-admin-protection)를 참고하십시오.
 :::
 
 `super_admin`은 아껴 부여하십시오 — 조직 전반이며 팀 경계를 넘습니다. 대부분의 컴플라이언스 담당은 자신이 소유한 팀의 팀 관리자만 있으면 됩니다.
@@ -77,7 +78,7 @@ Organization (배포당 하나)
 고른 배치를 점검하십시오.
 
 <!-- docs-uat: id=bp-team-structure-1 kind=manual tier=manual -->
-1. 모든 엔지니어가 일할 수 있는 최소 역할을 가집니다 — 멤버, 정책, 승인을 관리하지 않는 한 `developer`입니다.
+1. 모든 사람이 일할 수 있는 최소 역할을 가집니다 — 읽기만 하면 `viewer`, 스캔과 분류는 `developer`, 정책·API Key·승인 관리가 필요할 때만 팀 관리자입니다.
 <!-- docs-uat: id=bp-team-structure-2 kind=manual tier=manual -->
 2. 활성 `super_admin` 계정이 둘 이상 존재합니다.
 <!-- docs-uat: id=bp-team-structure-3 kind=manual tier=manual -->

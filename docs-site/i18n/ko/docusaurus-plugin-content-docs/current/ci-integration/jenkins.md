@@ -3,7 +3,6 @@ id: jenkins
 title: Jenkins
 description: 번들된 Jenkinsfile 스니펫을 사용해 BomLens Portal을 Jenkins declarative pipeline에 연결합니다.
 sidebar_label: Jenkins
-sidebar_position: 3
 ---
 
 # Jenkins
@@ -24,7 +23,7 @@ pipeline {
 
   environment {
     TRUSTEDOSS_API_URL    = 'https://trustedoss.example.com'
-    TRUSTEDOSS_PROJECT_ID = '01H7XYZ…'
+    TRUSTEDOSS_PROJECT_ID = '<프로젝트 UUID>'
   }
 
   stages {
@@ -67,6 +66,13 @@ pipeline {
               -d "${BODY}" \
               "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/scans" \
               | jq -r .id)
+            # pipefail이 없으면 파이프라인의 종료 상태는 jq의 것이라서, 요청이
+            # 거부돼도 셸이 멈추지 않고 SCAN_ID만 빈 값이 됩니다.
+            if [ -z "${SCAN_ID}" ] || [ "${SCAN_ID}" = "null" ]; then
+              echo "포털이 스캔을 시작하지 않았습니다. 위의 curl 오류를 확인하세요" >&2
+              echo "(403: 읽기 전용 키이거나 역할이 developer 미만, 409: 같은 ref의 스캔이 실행 중, 429: 요청 한도)" >&2
+              exit 1
+            fi
             echo "scan_id=${SCAN_ID}"
 
             # 최종 상태까지 폴링 (타임아웃 30분, 30초마다).
@@ -118,7 +124,7 @@ pipeline {
 
 ### 1. API Key 생성
 
-포털에서 **/integrations → API keys → Create API key**. 이 잡이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 읽기 및 쓰기로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
+포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 이 잡이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### 2. Jenkins credential로 Key 추가
 
@@ -149,13 +155,15 @@ Jenkins shared library를 운영한다면 SCA 호출을 step으로 감싸세요.
 def call(Map config = [:]) {
   withCredentials([string(credentialsId: config.credentialsId ?: 'trustedoss-api-key',
                           variable: 'TRUSTEDOSS_API_KEY')]) {
-    sh """
+    sh '''
       set -eu
       # …빠른 시작과 같은 본문…
-    """
+    '''
   }
 }
 ```
+
+빠른 시작처럼 `'''`를 쓰세요. `"""` 문자열에서는 셸이 실행되기 전에 Groovy가 `${...}`를 먼저 해석하므로 `SCAN_ID` 같은 셸 변수가 정의되어 있지 않아 실패하고, API Key가 스크립트 본문에 그대로 들어갑니다.
 
 `Jenkinsfile`에서:
 
@@ -189,23 +197,21 @@ when {
 
 <!-- docs-uat: id=jenkins-warn-gate-snippet kind=shell ctx=host tier=manual waiver=jenkins-pipeline-snippet-not-standalone -->
 ```bash
-echo "::warning::BomLens Portal gate=${GATE}"
+echo "WARNING: BomLens Portal gate=${GATE}"
 ```
 
 빌드는 green을 유지하며 게이트 verdict는 콘솔 로그에만 기록됩니다.
 
 전체 예제인 [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)에는 이 동작을 정하는 `TRUSTEDOSS_FAIL_ON_GATE` 설정이 있습니다. `false`(대소문자 무관)일 때만 권고 모드이고, 이때 로그에 게이트가 실패한 채 빌드가 계속된다고 남습니다. verdict가 `pass`도 `fail`도 아니면 항상 빌드가 실패합니다.
 
-#
-
 ### 빌드한 커밋에 스캔 고정
 
 예시의 `environment` 블록에서 `TRUSTEDOSS_PIN_COMMIT = 'true'`로 두면 브랜치의 최신 상태 대신 `GIT_COMMIT`을 정확히 스캔합니다. 포털에 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. 이 설정을 켤 때는 풀 리퀘스트 자체의 리비전을 빌드하세요. 대상 브랜치를 로컬에서 병합하는 빌드는 코드 호스트에 없는 커밋을 만듭니다. Jenkins 예시는 계속 종료 코드로 게이트를 적용하며, [커밋 상태 모드](gate-mode.md)는 GitLab 템플릿과 GitHub Action에 있습니다.
 
-## SBOM을 빌드 아티팩트로 게시
+### SBOM을 빌드 아티팩트로 게시
 
 SBOM 내보내기 엔드포인트는 이번 릴리스에서 API Key를 받지 않습니다. 사용자
-access token이 필요해서(`require_role("developer")`) API Key로 부르면 401이
+access token이 필요해서(프로젝트를 볼 수 있는 `viewer` 이상의 역할) API Key로 부르면 401이
 납니다. 그래서 CI 잡이 SBOM을 보관하려면 JWT를 넘겨야 하고, 이는 파이프라인이
 사용자 자격 증명을 다루게 된다는 뜻입니다. 이 점을 감안해 채택하세요. 포털 UI에서
 SBOM을 내려받으면 이 문제 자체가 없습니다.
@@ -257,11 +263,16 @@ ref는 다른 이유로도 중요합니다. 포털은 `(project, ref)` 하나당
 agent 이미지가 너무 미니멀입니다. 이미지에 `curl`과 `jq`를 추가하거나 `docker` agent를 사용하세요.
 
 ```groovy
-agent {
-  docker { image 'alpine:3.20'; args '-u root' }
+pipeline {
+  agent { docker { image 'alpine:3.20'; args '-u root' } }
+  stages {
+    stage('Tools') { steps { sh 'apk add --no-cache curl jq' } }
+    // 이어서 빠른 시작의 BomLens Portal SCA 스테이지
+  }
 }
-options { skipDefaultCheckout(false) }
 ```
+
+`alpine:3.20` 이미지에는 `curl`도 `jq`도 없으므로 첫 스테이지에서 설치합니다.
 
 ### `fail` 게이트인데 파이프라인이 조용히 통과
 
@@ -273,7 +284,7 @@ credential이 `withCredentials`로 감싸져 있고 `${TRUSTEDOSS_API_KEY}`가 �
 
 ### 긴 스캔에서 네트워크 타임아웃
 
-실제 ORT 스캔은 30~60분이 걸릴 수 있습니다. 폴링 루프 한도를 늘리세요.
+큰 저장소의 스캔은 30~60분이 걸릴 수 있습니다. 폴링 루프 한도를 늘리세요.
 
 <!-- docs-uat: id=jenkins-poll-loop-snippet kind=shell ctx=host tier=manual waiver=illustrative-loop-with-ellipsis-not-runnable -->
 ```bash

@@ -3,7 +3,6 @@ id: releasing
 title: 릴리스
 description: BomLens Portal 릴리스 방식 — 이미지를 먼저 발행하고, 발행된 이미지가 정상 기동하는지 스모크 테스트로 확인할 때까지 GitHub Release는 draft로 두었다가 공개합니다.
 sidebar_label: 릴리스
-sidebar_position: 5
 ---
 
 # 릴리스
@@ -15,19 +14,21 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
 
 ## 게이트 개요
 
-워크플로는 네 단계를 순서대로 실행하며, 각 단계는 앞 단계에 의존합니다.
+워크플로는 먼저 `tag-signature`와 `release-refs` 두 검사를 나란히 실행하고, `build`는 둘이 끝나기를 기다립니다. 그 뒤 다음 잡을 순서대로 실행하며 각 잡은 앞 잡에 의존합니다. `image-scan-release`는 발행한 이미지를 검사하고, `release-gate`는 `release`뿐 아니라 이 잡도 기다립니다.
 
 1. **`build`**: 각 이미지(`bomlens-portal-backend`, `bomlens-portal-backend-worker`,
    `bomlens-portal-frontend`)를 amd64와 arm64 네이티브 러너에서 빌드하고 GitHub
    Container Registry에 다이제스트 단위로 push합니다.
 2. **`merge`** — 이미지마다 멀티아치 매니페스트 리스트를 만들고 버전 태그를
-   붙입니다(`X.Y.Z`는 불변, `X.Y`는 이동 가능 — `:latest`는 절대 쓰지 않습니다).
+   붙입니다(`X.Y.Z`는 불변, `X.Y`는 이동 가능이며 `:latest`는 절대 쓰지 않습니다).
 3. **`release`** — GitHub Release를 **draft**로 생성합니다. 릴리스 노트는
    `docs-site/docs/release-notes/vX.Y.Z.md`가 있으면 그것을, 없으면 GitHub가
    자동 생성한 노트를 씁니다. 이 잡은 릴리스 자신의 소스 트리에 대한
    CycloneDX SBOM도 생성해(syft) Release 자산으로
    첨부합니다(`bomlens-portal-X.Y.Z.cdx.json`, 0.26.0까지는
-   `trusca-X.Y.Z.cdx.json`). SCA 제품은 자기 SBOM을 함께 내놓습니다.
+   `trusca-X.Y.Z.cdx.json`), 생성한 Python SDK 패키지도 첨부합니다. 이미지에는 빌드 출처
+   증명(attestation)이 붙습니다([릴리스 검증](../ci-integration/release-verification.md) 참고).
+   SCA 제품은 자기 SBOM을 함께 내놓습니다.
 4. **`release-gate`** — 방금 발행한 `X.Y.Z` 이미지를 pull해서 **프로덕션**
    `docker-compose.yml`을 기동합니다. 이때 작은 오버레이
    [`docker-compose.smoke.yml`](https://github.com/bomlens/bomlens-portal/blob/main/docker-compose.smoke.yml)이
@@ -44,15 +45,15 @@ build ──▶ merge ──▶ release (draft) ──▶ release-gate ──▶
 push       태그        아직 숨김            + first-scan 스모크  공개 + latest
 ```
 
-:::note 레지스트리에 남아 있는 `latest` 태그
-0.21.0까지의 릴리스는 `latest` 이미지 태그도 함께 올렸습니다.
+:::note 옛 `trusca-*` 패키지의 `latest` 태그
+0.21.0까지의 릴리스 이미지는 `trusca-*` 패키지에 `latest` 태그도 함께 올렸습니다.
 `docker/metadata-action`이 별도로 끄지 않으면 태그를 하나 더
 붙이는데(`flavor: latest=auto`) 워크플로가 그것을 끄지 않았습니다. 지금은
-꺼져 있어 새로 생기지는 않습니다. 이미 GHCR에 올라간 태그는 그냥 지울 수
+꺼져 있어 새로 생기지는 않습니다. 0.27.0부터의 릴리스가 들어 있는 `bomlens-portal-*` 패키지에는
+`latest` 태그가 없었습니다. 옛 `trusca-*` 패키지에서는 태그가 아직 0.21.0을 가리키며 그냥 지울 수
 없습니다. GHCR은 태그가 아니라 패키지 버전 단위로 삭제하는데, `latest`가
-`0.21.0`, `0.21`과 같은 버전에 붙어 있기 때문입니다. 다음 릴리스 전에
-`latest`로 버릴 매니페스트를 하나 올린 뒤 그 버전만 삭제해서 태그를 떼십시오.
-그냥 두면 `latest`는 최신인 척하면서 계속 0.21.0을 가리킵니다.
+`0.21.0`, `0.21`과 같은 버전에 붙어 있기 때문입니다. 새 릴리스를 위해 할 일은
+없습니다.
 :::
 
 ## 이미지를 먼저 발행하고 Release는 나중에 공개하는 이유
@@ -132,6 +133,8 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
 
 ## 릴리스 절차
 
+`scripts/release.sh`는 쓰지 마십시오. 태그를 만들고 GitHub Release를 직접 게시하는 이전 도구라 위에서 설명한 draft와 게이트를 건너뜁니다.
+
 1. 저장소에 포함된 endoflife.date 스냅샷을 갱신해 릴리스가 최신 수명 주기 데이터를
    담게 합니다(EOL 판정은 이 파일에서 오프라인으로 스탬프됩니다).
    `apps/backend`에서 `python3 scripts/refresh_eol_snapshot.py`를 실행하고,
@@ -146,8 +149,8 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
      ci-integration)에도 반영됐는지 확인합니다. 가이드 섹션이 없는 기능은
      릴리스 차단 사유입니다 — "문서 동행" 규칙을 가장 싸게 고칠 수 있는
      시점에 강제하는 장치입니다.
-   - 새 UI 화면이 나갔다면 `make screenshots-capture`로 스크린샷을 캡처해
-     가이드 섹션에서 참조합니다.
+   - 새 UI 화면이 나갔다면 CI에서 스크린샷을 캡처해(`gh workflow run ui-gates.yml -f capture_screenshots=true`)
+     가이드 섹션에서 참조합니다. 로컬 스택의 누적 데이터가 화면에 섞이므로 로컬에서 찍지 않습니다.
 3. `node tools/release-refs/lint.mjs --fix`를 실행하고 결과를 `CHANGELOG.md`
    변경과 함께 커밋합니다. 이 명령은 새 `[X.Y.Z]` 제목을 읽어 설치 기본값을 모두
    그 버전으로 바꿉니다. 대상은 `.env.example`의 `IMAGE_TAG`,
@@ -179,9 +182,19 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
 6. `release-gate` 잡을 지켜봅니다. 초록색이 되면 Release가 자동으로 공개되고
    `latest`로 표시됩니다. 별도 수동 작업은 필요 없습니다.
 
+## Helm 차트 발행
+
+차트에는 별도 태그 `chart-vX.Y.Z`가 있고, 이 태그가
+[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml)을
+시작합니다. 워크플로가 `charts/trustedoss`를 묶어 `oci://ghcr.io/bomlens/charts`에 올립니다. 태그는 `Chart.yaml`의 `version`과 같아야 하고, 다르면 워크플로가 멈춥니다. `version` 입력을 주고 수동으로 실행할 수도 있습니다.
+
+## 보안 권고를 고치는 릴리스
+
+비공개로 제보된 취약점을 고치는 릴리스라면, 태그 전에 저장소의 Security 탭에서 권고를 준비하고 고친 버전을 적어 둡니다. 위 절차대로 릴리스하고, Release가 공개되어 고친 이미지를 받을 수 있게 된 뒤에 권고를 게시하십시오. 그래야 권고가 아직 없는 버전을 가리키지 않습니다. 권고를 게시한 다음에 릴리스 노트에 권고 번호를 적은 **Security** 절을 넣고, [릴리스 노트 목록](../release-notes/index.md)의 표에 릴리스를 추가합니다. 권고가 공개되기 전에는 커밋 메시지나 풀 리퀘스트에 취약점의 내용을 적지 마십시오.
+
 ## 릴리스 태그 서명
 
-릴리스 태그는 현재 서명하지 않습니다. `tag-signature` 잡은 모든 릴리스에서 가장
+릴리스 태그는 현재 서명하지 않습니다([릴리스 검증](../ci-integration/release-verification.md)에서 서명이 없는 동안 무엇을 확인할 수 있는지 봅니다). `tag-signature` 잡은 모든 릴리스에서 가장
 먼저 돌며, 태그에 `.github/allowed_signers`가 인정하는 서명이 있는지 알립니다.
 강제하지 않는 동안에는 서명 없는 태그를 알리기만 하고 릴리스를 계속
 진행합니다. 강제로 바뀐 뒤에는 서명이 없는 태그가 무엇이 발행되기 전에

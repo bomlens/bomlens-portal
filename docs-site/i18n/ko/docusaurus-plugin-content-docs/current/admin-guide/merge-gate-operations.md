@@ -8,7 +8,7 @@ sidebar_label: 병합 게이트 운영
 # 병합 게이트 운영
 
 :::note 대상 독자
-병합 게이트를 켜는 최고 관리자와 코드 호스트의 저장소 설정을 맡는 사람을 위한
+병합 게이트를 켜는 슈퍼 관리자와 코드 호스트의 저장소 설정을 맡는 사람을 위한
 문서입니다. 개발자 관점의 게이트 설명은
 [병합 게이트와 게이트 판정](../user-guide/merge-gates.md)에 있습니다.
 :::
@@ -25,7 +25,7 @@ beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 �
 | 설정 | Helm 값 | 켜지는 것 | 필요한 것 |
 |---|---|---|---|
 | 1. `VCS_CONNECTIONS_ENABLED` | `env.vcsConnections` | [코드 호스트 연결](./vcs-connections.md) | 토큰이나 GitHub App. 상태가 판정 화면으로 연결되도록 `PORTAL_PUBLIC_URL`(`env.portalPublicUrl`)에 포털의 https 주소를 지정합니다 |
-| 2. `CHECK_POLICIES_WRITE_ENABLED`와 `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [게이트별 정책](../reference/check-policies-api.md)과 완화 변경의 승인 | 승인을 켜기 전에 그룹마다 관리자 두 명, 또는 최고 관리자 두 명 |
+| 2. `CHECK_POLICIES_WRITE_ENABLED`와 `CHANGE_REQUESTS_ENABLED` | `env.checkPoliciesWrite`, `env.changeRequests` | [게이트별 정책](../reference/check-policies-api.md)과 완화 변경의 승인 | 승인을 켜기 전에 그룹마다 관리자 두 명, 또는 슈퍼 관리자 두 명 |
 | 3. `GATE_CHECKS_ENABLED` | `env.gateChecks` | `gate-result`의 게이트별 결과와 [관찰 건수](../reference/gate-result-checks.md#observation-counts) | 없음 |
 | 4. `COMMIT_PINNED_SCANS_ENABLED` | `env.commitPinnedScans` | CI가 빌드한 커밋 그대로의 스캔 | 없음 |
 | 5. `GATE_VERDICTS_ENABLED` | `env.gateVerdicts` | [판정과 커밋 상태](../reference/gate-verdicts-api.md) | 필수: beat 작업 `trustedoss.gate_verdict_repost`(기본 일정에 포함. 없으면 설정은 꺼진 것으로 다루고 로그에 `config.gate_verdicts_without_repost`가 남습니다). 권장: 상태를 게시하려면 1(없으면 판정은 저장되고 `posted: false`로 답합니다), 커밋을 고정하려면 4(CI의 커밋 상태 모드에 필요합니다) |
@@ -41,8 +41,7 @@ beat 프로세스를 다시 시작합니다. Helm을 쓰면 두 번째 열의 �
 [코드 호스트 연결](./vcs-connections.md)을 등록해 상태를 게시할 프로젝트의 그룹에
 연결하거나, GitHub App 자격 증명에 게시를 허용합니다. 그런 다음 확인합니다.
 
-- 연결마다 `allowed_namespaces`를 지정합니다. 프로젝트를 편집할 수 있는 사람은 Git
-  주소를 바꿀 수 있습니다.
+- 연결마다 `allowed_namespaces`를 지정해 토큰이 의도한 저장소에만 쓰도록 합니다.
 - 연결에는 사람도 CI 잡도 쓰지 않는 계정을 사용합니다. 위조 검사는 상태를 쓴
   계정으로 포털의 상태를 구분합니다.
 - 프로젝트의 **설정** 탭을 열어 봅니다. 어느 연결이 상태를 게시하는지, 게시하지
@@ -113,9 +112,9 @@ GitLab에는 필수 상태 이름 목록이 없습니다. 외부 상태는 파�
 
 1. 종료 코드 잡은 그대로 둡니다. `gate`는 게이트별 정책을 읽지 않으므로, 아래에서
    정책을 바꿔도 이전처럼 계속 막습니다.
-2. 최고 관리자가 **정책** 화면에서 **조직**의 SCA 게이트를 `observe`나 `warn`으로
+2. 슈퍼 관리자가 **정책** 화면에서 **조직**의 SCA 게이트를 `observe`나 `warn`으로
    바꿉니다. SCA는 기본이 `block`이고 조직 행이 모든 그룹의 하한이라, 그룹이 혼자
-   관찰로 낮출 수 없습니다. 하한을 낮추는 변경이므로 두 번째 최고 관리자가 필요할 수
+   관찰로 낮출 수 없습니다. 하한을 낮추는 변경이므로 두 번째 슈퍼 관리자가 필요할 수
    있습니다.
 3. 상태를 필수로 지정하지 않은 채 커밋 판정을 저장합니다. 스캔 뒤에
    [`POST gate-verdicts`](../reference/gate-verdicts-api.md#request)를 부르는 CI 단계를

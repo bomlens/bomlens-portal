@@ -3,19 +3,18 @@ id: github-app
 title: GitHub App 연결
 description: 팀별로 GitHub App을 등록하고 개인 키를 암호화 저장하며, 프로젝트를 옵트인해 세분화된 설치별 접근을 부여합니다.
 sidebar_label: GitHub App 연결
-sidebar_position: 7
 ---
 
 # GitHub App 연결
 
-**GitHub App**은 BomLens Portal이 세분화된 저장소별 접근에 사용하는 자격증명입니다. 예를 들어 곧 추가될 자동 리메디에이션(의존성 버전 상향 PR 자동 생성) 흐름에서 사용됩니다. PAT(Personal Access Token)와 달리 GitHub App은 다음과 같습니다.
+**GitHub App**은 BomLens Portal이 세분화된 저장소별 접근에 사용하는 자격증명입니다. 리메디에이션 풀 리퀘스트([참고](../reference/remediation-pull-request.md)), 커밋 상태 게시([커밋 상태 가드](./commit-status-guard.md)), `/v1/webhooks/github-app`로 오는 App 웹훅 수신에 쓰입니다. PAT(Personal Access Token)와 달리 GitHub App은 다음과 같습니다.
 
-- **설치 가능** — 조직/저장소 단위로 설치하고 세분화된 권한(`contents` + `pull_requests: write`)을 부여합니다.
+- **설치 가능** — 조직/저장소 단위로 설치하고 세분화된 권한을 부여합니다. 쓰려는 용도에 필요한 것만 부여하세요. 리메디에이션 풀 리퀘스트는 `contents`와 `pull_requests` 쓰기, 커밋 상태는 commit statuses 쓰기, 위조 검사는 checks 읽기입니다.
 - **단기 토큰** — BomLens Portal은 작업마다 새 설치 액세스 토큰을 발급하며, 장기 비밀은 서버 밖으로 나가지 않습니다.
 - **멀티테넌트** — 각 팀이 자신의 App을 독립적으로 등록·관리합니다.
 
 :::note 대상
-`group_admin`은 자기 팀의 자격증명을 등록·폐기하고 설치를 연결합니다. `super_admin`은 모든 팀을 관리할 수 있습니다. `developer`는 자기 팀 자격증명을 조회만 할 수 있고 변경은 불가합니다.
+`group_admin`은 자기 팀의 자격증명을 등록·폐기하고 설치를 연결합니다. `super_admin`은 모든 팀을 관리할 수 있습니다. `developer` 이상은 자기 팀 자격증명을 조회만 할 수 있고 변경은 불가합니다. `viewer`는 `403`을 받습니다.
 :::
 
 :::info API 전용 관리
@@ -48,10 +47,10 @@ sidebar_position: 7
    print(Fernet.generate_key().decode())
    ```
 
-2. 미설정 시 `SECRET_KEY`에서 결정론적으로 키를 **파생**해 로컬/개발 환경이 추가 설정 없이 동작합니다. 파생 키 사용 시 구조화된 `WARNING` 로그가 남습니다.
+2. 미설정 시 `APP_ENV=prod`가 아니면 `SECRET_KEY`에서 결정론적으로 키를 **파생**해 로컬/개발 환경이 추가 설정 없이 동작하며, 파생 키를 쓸 때마다 구조화된 `WARNING` 로그가 남습니다. `APP_ENV=prod`에서는 파생하지 않고 거부하므로 키를 설정하기 전에는 자격증명 등록이 실패합니다. `scripts/install.sh`는 `GITHUB_APP_ENCRYPTION_KEY`를 비워 두므로 첫 App을 등록하기 전에 설정하세요.
 
 :::warning 신중한 회전
-파생 키는 `SECRET_KEY`와 운명을 공유합니다. 전용 `GITHUB_APP_ENCRYPTION_KEY` 없이 운영하면 **`SECRET_KEY`를 회전할 때 저장된 모든 GitHub App 자격증명을 복호화할 수 없게 됩니다** — App을 모두 재등록해야 합니다. 프로덕션에서는 독립적으로 회전 가능한 전용 `GITHUB_APP_ENCRYPTION_KEY`를 설정하세요.
+파생 키는 `SECRET_KEY`와 함께 바뀝니다. 전용 `GITHUB_APP_ENCRYPTION_KEY` 없이 운영하면 **`SECRET_KEY`를 회전할 때 저장된 모든 GitHub App 자격증명을 복호화할 수 없게 됩니다** — App을 모두 재등록해야 합니다. 프로덕션에서는 독립적으로 회전 가능한 전용 `GITHUB_APP_ENCRYPTION_KEY`를 설정하세요.
 :::
 
 복호화할 수 없는 자격증명(키가 회전된 경우)은 사용 시 깔끔한 오류로 표면화되며, 키가 절대 누출되지 않습니다.
@@ -81,6 +80,20 @@ sidebar_position: 7
 | `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | 설치 연결 해제. 멱등. |
 
 비멤버가 자격증명 id를 탐색하면 `403`이 아닌 `404`(존재 숨김)를 받아 id 열거를 막습니다.
+
+## 호출 예시 {#examples}
+
+`$TOKEN`은 팀 관리자의 로그인 토큰입니다(비대화형 사용은 [API Key](./api-keys.md) 참고).
+
+```bash
+# 자격증명 등록
+curl -sS -X POST "https://<your-host>/v1/github-app-credentials?team_id=<team-uuid>" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"app_id": "123456", "app_slug": "my-app", "private_key": "<PEM text>", "webhook_secret": "<secret>"}'
+
+# 볼 수 있는 자격증명 목록
+curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-credentials
+```
 
 ## 관련 설정
 

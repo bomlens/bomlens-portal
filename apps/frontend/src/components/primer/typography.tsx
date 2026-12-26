@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
  * utilities, so the same *role* drifted across screens: the page title was
  * `text-lg` on Scans / Admin but `text-base` on Dashboard / Project list, and
  * subtitles were `text-sm` here, `text-xs` there. This module captures the
- * scale documented in `docs-site/docs/reference/design-system.md` §Typography
+ * scale documented in `docs-site/docs/contributor-guide/design-system.md` §Typography
  * as a single source so a "page title" is one thing everywhere.
  *
  * Scale (matches the design-system table — Inter, semibold headings, never

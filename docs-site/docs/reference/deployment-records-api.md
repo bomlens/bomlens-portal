@@ -37,8 +37,8 @@ A `non_production` record is shown and moves nothing.
 
 | Field | Required | Meaning |
 |---|---|---|
-| `service_id` | One of the two | The service. |
-| `service` | One of the two | The service by name, among the services linked to the project that the caller can see. |
+| `service_id` | Exactly one of the two | The service. Sending both `service_id` and `service` answers 422. |
+| `service` | Exactly one of the two | The service by name, among the services linked to the project that the caller can see. |
 | `environment` | Yes | `production` or `non_production`. |
 | `scan_id` | At least one of the two | The project's scan that runs. |
 | `release_label` | At least one of the two | The release that runs: the project's live succeeded scans carrying this `metadata.release` label. |
@@ -55,11 +55,12 @@ The answers, in this order:
 | Status | When |
 |---|---|
 | 401 | No credential, or one that is not valid. |
-| 403 | A read-only API key, or a role below `developer` on the project. |
+| 403 | A read-only API key. This is judged before the project is looked up. |
 | 404 | The project does not exist, the caller may not read it, or the key's scope does not cover it. |
-| 429 | Too many reports; the budget is the SARIF upload's (`SECURITY_CHECK_UPLOAD_RATE_LIMIT`), counted on its own. `Retry-After` says when to try again. |
+| 403 | A role below `developer` on the project. |
+| 429 | Too many reports: 60 a minute per key or user, a fixed value that is not configurable, counted apart from the SARIF upload. `Retry-After` says when to try again. |
 | 413 | The body is larger than 16 KiB. |
-| 422 | The body is not valid (`errors` lists the fields). |
+| 422 | The body is not valid (`errors` lists the fields), for example both `service_id` and `service`, or neither. |
 | 404 | The service does not exist or the caller cannot see it, or no service of that name is linked to the project. |
 | 409 | The project is archived, the project is not linked to the service (or the link is outside the owner group's tree now), or two linked services carry the reported name. |
 | 422 | `scan_id` is not one of the project's scans. |
@@ -80,7 +81,7 @@ Sessions with the `viewer` role or higher. The records of the linked projects
 the caller sees, newest first. By default only the current record of each
 project and environment; `current_only=false` lists the history too.
 `environment` and `project_id` narrow the list. A service the caller cannot
-see answers 404.
+see answers 404. The list is paged with `page` and `page_size` (default 50, at most 200).
 
 Each record:
 
@@ -125,7 +126,7 @@ priority and the service page.
 
 - It never lowers a priority. Reporting a new production scan takes the
   raise away from findings not in that scan and puts them back where model
-  `p1` would put them, never lower (D3-8: a reported value cannot lower a
+  `p1` would put them, never lower (a reported value cannot lower a
   priority below what people declared).
 - It does not change the service's declared exposure or environment, and it
   is not a build gate condition.

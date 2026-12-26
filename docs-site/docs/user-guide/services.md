@@ -53,8 +53,10 @@ of the owner group, or a super admin, has to approve, and the service keeps
 its current values until then. The edit dialog then shows an optional
 **Reason** field, recorded on the request for whoever decides it. After you
 save, the dialog stays open with your values and says that a change request
-was opened. The portal has no screen for these requests yet; they are read
-and decided through the API. Raising exposure or environment applies at once.
+was opened. Decide the request under **Approvals > Change requests** (see
+[Change requests](approvals.md#change-requests)). Where the deployment has
+change requests turned off (`CHANGE_REQUESTS_ENABLED`, off by default), such a
+change cannot be saved and the screen says why. Raising exposure or environment applies at once.
 Save a change that needs approval on its own, without renaming or moving the
 service in the same edit. Linking or unlinking a project in a way that lowers
 its priority, such as unlinking it from its only internet-facing service,
@@ -77,6 +79,11 @@ also becomes a change request
   change, newest first, with a **Lowers priority** mark where it applies. Who
   made a change is shown only to a Team Admin of the owner group and super
   admins.
+- **Reported deployments**: where `DEPLOYMENT_RECORDS_ENABLED` is on, this
+  section lists the deployments that a person or CI reported for the linked
+  projects (project, version, release or scan, who reported it and when). The
+  portal shows what was reported and does not check that it is what runs. See
+  the [deployment records API](../reference/deployment-records-api.md).
 
 The checks and findings sections read at most the first 20 linked projects and
 say so when there are more.

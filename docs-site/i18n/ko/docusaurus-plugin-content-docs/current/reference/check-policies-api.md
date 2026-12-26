@@ -17,7 +17,7 @@ sidebar_label: 검사 정책 API
 :::
 
 검사 정책은 게이트 하나(`sca`, `sast`, `secret_detection`, `iac`, `container`,
-`dast`)를 어떻게 적용할지 정합니다. 어느 심각도부터 막을지(`block_severity`),
+`dast`)를 어떻게 적용할지 정합니다. 어느 심각도부터 막을지(`block_severity`: `critical`, `high`, `medium`, `low`, `info` 중 하나),
 선택으로 어느 저장 우선순위부터 막을지([`block_priority`](#block-priority)),
 막을지, 경고할지, 관찰만 할지(`enforcement_mode`), 필요한 실행이 없을 때 무엇을
 보고할지(`missing_run_mode`)입니다. 조직과 각 그룹이 게이트마다 행 하나를 둘 수
@@ -49,8 +49,8 @@ SCA는 `critical`부터 막고, 다른 게이트는 관찰만 하며, 실행이 
 `GET /v1/check-policies/projects/{project_id}`는 모든 게이트의 적용 정책과, 필드마다
 값이 어디서 왔는지(`origin`: `group`, `organization`, `default`)를 돌려줍니다.
 `floored_group_id`는 더 느슨한 값을 정했지만 하한에 밀린 그룹입니다.
-`GET .../groups/{group_id}`는 그룹 자신의 행과 그 그룹의 프로젝트에 적용되는 정책을
-돌려줍니다. `GET .../organizations/{organization_id}`는 조직의 행, 게이트별 하한,
+`GET .../groups/{group_id}`는 그룹 자신의 행(`rows`)과 그 그룹의 프로젝트에 적용되는 정책(`effective`)을
+돌려줍니다. `GET .../organizations/{organization_id}`는 조직의 행, 게이트별 하한(`floors`),
 변경 설정, `policy_revision`을 돌려줍니다.
 
 ## 우선순위 기준 {#block-priority}
@@ -156,7 +156,7 @@ Content-Type: application/json
 있습니다.
 
 그룹 행은 그 그룹의 관리자, 하위 그룹이 상속하는 동안에는 위 그룹의 관리자, 그리고
-super admin이 씁니다. 조직 행과 설정은 super admin이 씁니다. 그룹 행은 하위 그룹에도
+슈퍼 관리자가 씁니다. 조직 행과 설정은 슈퍼 관리자가 씁니다. 그룹 행은 하위 그룹에도
 적용되므로, 다른 그룹의 값을 바꾸는 쓰기는 그 그룹들 각각의 관리자 권한도 필요합니다.
 상위 그룹의 관리자이면서 하위 그룹에는 viewer로 직접 소속된 사람은(역할은 가장 가까운
 소속이 정합니다) 그 하위 그룹의 값을 바꾸는 상위 그룹 쓰기에 403 `not_group_admin`을
@@ -230,10 +230,10 @@ Content-Type: application/json
 `policy_change_approval`은 `off`, `loosening_only`, `all` 중 하나입니다.
 `gate_policy_floor`(불리언, 기본 꺼짐)는 이후 릴리스의 게이트 정책 하한을 위해
 저장해 둡니다. `policy_change_approval`을 낮추거나 `gate_policy_floor`를 끄는 것은
-완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 super admin이
+완화입니다. `loosening_only`나 `all`에서는 변경 요청이 되고, 다른 슈퍼 관리자가
 결정합니다. 판단에는 쓰기 전의 설정 값을 씁니다.
 
-## 게이트 정책, 적용 제외 선언, 기준 업로드 키 {#other-writes}
+## 게이트 정책, 적용 제외 선언, 근거 업로드 키 {#other-writes}
 
 `policy_change_approval`은 기존의 쓰기 세 가지에도 적용됩니다. `off`에서는 지금까지와
 똑같이 응답합니다. `loosening_only`나 `all`에서는 위 표를 따르고, 검사 정책 쓰기와 같은
@@ -251,7 +251,7 @@ Content-Type: application/json
 - 프로젝트의 해당 검사 정책이 `block`일 때 검사를 적용 제외로 선언하는 쓰기(`PUT
   /v1/projects/{project_id}/security-checks/{check_type}/settings`). 선언을 거두거나
   사유만 바꾸는 쓰기는 완화가 아니고, 아무것도 바꾸지 않는 쓰기는 요청을 열지 않습니다.
-- 프로젝트의 해당 검사 정책이 `block`일 때 기준 업로드 키를 지정하거나 교체하거나
+- 프로젝트의 해당 검사 정책이 `block`일 때 근거 업로드 키를 지정하거나 교체하거나
   해제하는 쓰기(`.../security-checks/{check_type}/baseline-keys`). 세 가지 모두 막는
   게이트의 증거로 인정되는 업로드를 바꾸므로 완화입니다.
 
@@ -285,7 +285,7 @@ API 키를 읽기 전용으로 좁히거나 폐기하는 것은 어느 모드에
 
 그룹 이동과 삭제는 승인을 기다리지 않습니다. 이동이나 삭제의 감사 기록에는 게이트가
 약해지는 프로젝트 수(`policy_loosened_project_count`, 보관한 프로젝트 포함)와 ID(`policy_loosened_project_ids`,
-최대 100개)가 남습니다. super admin은 실행 전에 같은 값을 볼 수 있습니다.
+최대 100개)가 남습니다. 슈퍼 관리자는 실행 전에 같은 값을 볼 수 있습니다.
 
 ```
 GET /v1/admin/teams/{group_id}/reparent-preview?new_parent_id={parent_id}
@@ -310,7 +310,7 @@ GET /v1/admin/teams/{team_id}/delete-preview
 |---|---|---|
 | 404 | `not_found` | 그룹, 조직, 프로젝트가 없거나 볼 수 없습니다. |
 | 403 | `not_group_admin` | 그룹은 보이지만 그 그룹의 관리자가 아니거나, 쓰기가 내가 관리하지 않는 다른 그룹의 값을 바꿉니다. |
-| 403 | `not_super_admin` | 조직 행과 설정은 super admin만 씁니다. |
+| 403 | `not_super_admin` | 조직 행과 설정은 슈퍼 관리자만 씁니다. |
 | 404 | `not_set` | 행이 없는 게이트를 `DELETE`했습니다. |
 | 409 | `already_open` | 같은 행(또는 설정)에 대기 중인 변경 요청이 있습니다. |
 | 409 | `change_requests_disabled` | 변경 요청이 필요한데 `CHANGE_REQUESTS_ENABLED`가 꺼져 있습니다. |

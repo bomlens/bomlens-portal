@@ -44,8 +44,7 @@ Register a [code host connection](./vcs-connections.md) and bind it to the
 groups whose projects may post statuses, or allow a GitHub App credential to
 post them. Then:
 
-- Set `allowed_namespaces` on each binding. Anyone who can edit a project can
-  change its Git address.
+- Set `allowed_namespaces` on each binding, so the token writes only to the repositories you intend.
 - Use an account for the connection that no person and no CI job uses. The
   forgery check tells your status from others by the account that wrote it.
 - Open each project's **Settings** tab. It says which connection would post

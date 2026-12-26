@@ -3,7 +3,6 @@ id: sbom
 title: SBOM
 description: BomLens Portal에서 CycloneDX(JSON·XML)와 SPDX(JSON·Tag-Value) SBOM을 내보내고 NOTICE 파일을 생성합니다.
 sidebar_label: SBOM
-sidebar_position: 5
 ---
 
 # SBOM
@@ -14,7 +13,7 @@ sidebar_position: 5
 이 페이지는 BomLens Portal이 스캔으로부터 생성한 SBOM을 **내보내는(export)** 방법을 다룹니다. 반대로 고객 도구가 이미 만든 SBOM(CycloneDX 또는 SPDX)을 **업로드**해 BomLens Portal이 CVE를 매칭하고 적합성을 채점하게 하려면 [SBOM 업로드](../ci-integration/sbom-upload.md)와 [스캔 → SBOM 업로드](./scans.md#받은-sbom-업로드)을 참고하세요.
 :::
 
-![프로젝트 상세 — 포맷 선택기와 마지막 스캔 요약이 있는 SBOM 탭](/img/screenshots/user-sbom-tab.png)
+![프로젝트 상세 — 포맷 버튼과 마지막 스캔 요약이 있는 보고서 탭의 SBOM 다운로드 절](/img/screenshots/user-sbom-tab.png)
 
 :::note 대상 독자
 릴리스를 출고하는 엔지니어, 산출물을 제출하는 컴플라이언스 리드, [EO 14028](https://www.cisa.gov/topics/cyber-threats-and-advisories/cybersecurity-best-practices/secure-by-design/sbom)에 따라 SBOM 요청을 처리하는 고객. 팀 멤버십 기반 읽기 권한.
@@ -90,7 +89,7 @@ byte-stability 달성 방법:
 2. **보고서** 탭을 클릭하고 **SBOM 다운로드** 절로 내려갑니다. **SBOM** 카드의 **SBOM 다운로드로 이동** 링크를 눌러도 그 위치로 갑니다.
 3. 기본 형식이자 이 절의 주 버튼인 **CycloneDX JSON 다운로드**를 클릭하거나, 다른 형식(CycloneDX XML, SPDX JSON, SPDX Tag-Value) 중 하나를 클릭합니다.
 
-![SBOM 탭 — 4개 포맷 다운로드 버튼(CycloneDX JSON/XML, SPDX JSON/Tag-Value)](/img/screenshots/user-sbom-format-buttons.png)
+![보고서 탭 SBOM 다운로드 — 4개 포맷 다운로드 버튼(CycloneDX JSON/XML, SPDX JSON/Tag-Value)](/img/screenshots/user-sbom-format-buttons.png)
 
 파일명은 `sbom-<project-slug>.<ext>`.
 
@@ -149,7 +148,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 팀·조직 정책이 설정돼 있지 않으면 내장 분류 카탈로그로 대체 판정하므로, 금지
 GPL은 그래도 표시됩니다.
 
-SBOM 탭에서 프로파일을 선택하거나 API에 `profile`을 전달합니다.
+**보고서** 탭의 **SBOM 다운로드** 절에서 프로파일을 선택하거나 API에 `profile`을 전달합니다.
 
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
@@ -180,7 +179,7 @@ Apache-2.0 §4(d)와 유사한 attribution 의무 이행을 위해 포털은 프
 
 - 프로젝트 이름과 생성 타임스탬프 헤더.
 - 검출된 라이선스별 섹션 하나씩 — 해당 라이선스의 컴포넌트(`name @ version`) 목록과 컴포넌트별 저작권 라인 포함. SBOM이 코드가 아니라 데이터로 기록한 컴포넌트에는 버전 뒤에 `[dataset]` 표시가 붙습니다. AI SBOM은 학습 데이터와 라이브러리를 한 목록에 함께 싣는데, 데이터셋의 라이선스는 데이터를 규율하므로 따져야 할 의무가 다릅니다.
-- 각 라이선스 섹션의 attribution 의무(예: *attribution*, *no-endorsement*)와 짧은 설명, 정책 참조 링크.
+- 각 라이선스 섹션의 attribution 의무(예: *attribution*, *notice*)와 짧은 설명, 정책 참조 링크.
 - 문서 말미의 **License Texts** 섹션 — 프로젝트에 등장한 모든 라이선스의 전문 수록.
 - 라이선스에 AI 특화 제약 플래그(행동 사용 또는 비상업)가 붙은 컴포넌트를 나열하는 **License review needed** 섹션 — [AI 라이선스 검토 플래그](./components-and-licenses.md#ai-license-review-flags) 참고.
 
@@ -262,7 +261,7 @@ VEX 상태는 CycloneDX `analysis.state`로 매핑되고, 분석가의 자유 �
 정밀한 의미를 가지므로, 노트는 `analysis.detail`에 유지됩니다.
 
 프로젝트의 취약점 판정을 결과 층으로 옮긴 뒤에는
-([자동 해결과 재발](./vulnerabilities.md#finding-lifecycle) 참고) 지난 스캔이
+([자동 해결과 재발](./triage.md#finding-lifecycle) 참고) 지난 스캔이
 보여 주는 방식대로 내보내는 스캔 기준으로 상태를 읽습니다.
 
 - 사람이 내린 지금의 판정입니다. 스캔한 뒤에 판정이 바뀌면 그 스캔을 다시 내보낼 때
@@ -280,21 +279,21 @@ VEX 상태는 CycloneDX `analysis.state`로 매핑되고, 분석가의 자유 �
 1. 다운로드된 SBOM이 검증기를 통과 — CycloneDX는 [`cyclonedx validate`](https://github.com/CycloneDX/cyclonedx-cli) 실행:
 
    ```bash
-   cyclonedx validate --input-file checkout-service.sbom.json
+   cyclonedx validate --input-file sbom-checkout-service.json
    ```
 
 <!-- docs-uat: id=sbom-spdx-validate kind=manual tier=manual -->
 2. SPDX는 [`spdx-tools`](https://github.com/spdx/tools-python)로 검증:
 
    ```bash
-   pyspdxtools -i checkout-service.sbom.json
+   pyspdxtools -i sbom-checkout-service.json
    ```
 
 <!-- docs-uat: id=sbom-byte-identical kind=manual tier=manual -->
 3. 같은 스캔을 다시 다운로드하면 byte 동일 파일 생성:
 
    ```bash
-   sha256sum checkout-service.sbom.json checkout-service.sbom.json.again
+   sha256sum sbom-checkout-service.json sbom-checkout-service.json.again
    # → 동일 해시
    ```
 
@@ -330,13 +329,13 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 외부 감사관이 포털 운영자에게 묻는 전형적인 다섯 가지 질문입니다.
 오늘 답할 수 있는 것과 우회가 필요한 것을 정리한 표입니다.
 
-| 감사관 질문 | v0.10.0 답변 소스 | 한계 |
+| 감사관 질문 | 답변 소스 | 한계 |
 |------------|----------------|------|
 | "릴리스 X 시점의 SBOM을 보여달라" | 릴리스 라벨이 붙은 스캔의 `/sbom?release=X` | 라벨을 붙인 스캔만 보존 |
-| "지난 분기에 누가 SBOM / NOTICE를 다운로드했나?" | `structlog`(Loki / journald) — `audit_logs` 아님 | 감사 행 승격은 로드맵 |
+| "지난 분기에 누가 SBOM / NOTICE를 다운로드했나?" | 프로젝트 **보고서** 탭의 **최근 활동** 표, 또는 `GET /v1/projects/{id}/reports/history`(`report_downloads` 테이블) | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일) 동안 보관 |
 | "프로젝트 X에서 GPL이 처음 탐지된 시점은?" | `audit_logs`에는 없음. 남아 있는 스캔을 오래된 것부터 `GET /v1/projects/{id}/licenses?scan_id=<id>`로 확인 | 보관 정책이 지운 스캔은 확인할 수 없음 |
 | "2026 Q1의 모든 승인 결정을 보여달라" | `component_approvals.update`의 `audit_logs` + `decision_note` | 가능 — 전체 증거 체인 보유 |
-| "감사 행이 변조되지 않았음을 증명하라" | append-only 트리거(마이그레이션 0012) | super-admin 우회 잔존 — [감사 로그 강화](../admin-guide/audit-log.md#스키마) 검토 필요 |
+| "감사 행이 변조되지 않았음을 증명하라" | append-only 트리거(마이그레이션 0012) | [감사 로그](../admin-guide/audit-log.md#schema) 참고 |
 
 ## 공급사 제출 호환성
 
@@ -356,11 +355,10 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 
 ## 로드맵 {#roadmap}
 
-매뉴얼이 이전에 약속했으나 v0.10.0에 포함되지 않은 항목.
+매뉴얼이 이전에 약속했으나 아직 없는 항목.
 
-- **취약점 보고서**는 _이미 구현_되어 있습니다 — **PDF**로, v0.13.0부터는 **Excel(`.xlsx`)** 로도 제공됩니다. [취약점 → 보고서 다운로드 (PDF 또는 Excel)](./vulnerabilities.md#보고서-다운로드-pdf-또는-excel)(`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`) 참고. 아직 **구현되지 않은** 것은 독립형 **컴포넌트 Excel** 내보내기와 **컴플라이언스 PDF**이며 향후 릴리스에서 제공됩니다. 컴포넌트 표가 즉시 필요한 이해관계자는 SBOM(CycloneDX JSON)을 선호 도구로 소비하십시오.
+- **취약점 보고서**는 _이미 구현_되어 있습니다 — **PDF**로, v0.13.0부터는 **Excel(`.xlsx`)** 로도 제공됩니다. [취약점 → 보고서 다운로드 (PDF 또는 Excel)](./reports.md#download-a-report-pdf-or-excel)(`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`) 참고. 아직 **구현되지 않은** 것은 독립형 **컴포넌트 Excel** 내보내기와 **컴플라이언스 PDF**이며 향후 릴리스에서 제공됩니다. 컴포넌트 표가 즉시 필요한 이해관계자는 SBOM(CycloneDX JSON)을 선호 도구로 소비하십시오.
 - NOTICE 조립을 위한 컴포넌트 드로어의 수동 저작권 오버라이드 — 예정.
-- SBOM / NOTICE 다운로드를 `structlog` 이벤트에서 `audit_logs` 행으로 승격 — 예정.
 
 ## 함께 보기
 

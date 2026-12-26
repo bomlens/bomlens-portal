@@ -3,14 +3,13 @@ id: oncall-runbook
 title: 온콜 런북
 description: BomLens Portal 운영을 겨냥한 PagerDuty / 프로덕션 알림에 대한 1차 대응 플레이북.
 sidebar_label: 온콜 런북
-sidebar_position: 99
 ---
 
 # 온콜 런북
 
 프로덕션 BomLens Portal 스택에서 가장 자주 나오는 PagerDuty·알림에 대한 빠른 참조 플레이북입니다. 각 시나리오는 다음을 나열합니다:
 
-- **증상** — 페이지를 트리거한 것
+- **증상** — 호출을 일으킨 알림
 - **고객 영향** — 사용자가 지금 할 수 있는 / 할 수 없는 것
 - **진단** — 실행할 정확한 명령(호스트 + 컨테이너)
 - **복구** — 순서대로 수행할 조치
@@ -37,10 +36,10 @@ ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
 ## 시나리오 1 — Trivy DB stale 또는 누락 {#scenario-1--trivy-db-stale-or-missing}
 
 ### 증상
-PagerDuty: `TrustedOSSVulnDbStale`(예시 규칙, [알림](./alerting.md) 참고) 또는 `BomLens Portal Trivy DB missing on worker`. `/admin/health → Vulnerability data`의 Trivy DB 패널이 같은 신선도 판정을 보여줍니다.
+PagerDuty: `TrustedOSSVulnDbStale`(예시 규칙, [알림](./alerting.md) 참고) 또는 `BomLens Portal Trivy DB missing on worker`. `/admin/health`의 **데이터 피드** 상자에 있는 Trivy DB 행이 같은 신선도 판정을 보여줍니다.
 
 ### 고객 영향
-- 신규 스캔 큐잉은 여전히 가능합니다 — `cdxgen` + scancode가 SBOM과 라이선스 finding을 계속 생성합니다.
+- 신규 스캔 큐잉은 가능하지만, 데이터베이스가 없는 동안에는 취약점 대조에서 실패하고 결과가 남지 않습니다([엔진별 동작](./vulnerability-data.md#db-missing)). 데이터베이스가 오래되기만 했다면 내장 엔진은 스캔을 계속하고, BomLens 엔진은 허용 기간을 넘으면 실패합니다.
 - DB refresh가 성공할 때까지 신규 CVE 탐지가 멈춥니다.
 - 기존 `vulnerability_findings` 행은 변경 없음 — 갭은 forward-only.
 
@@ -61,9 +60,10 @@ docker-compose -f docker-compose.yml exec worker-scan \
 # 3. 최근 download / refresh 로그
 docker-compose -f docker-compose.yml logs --tail=500 worker-scan worker-default | grep trivy_db
 docker-compose -f docker-compose.yml logs --tail=500 beat | grep trivy_db_refresh
-# 4. ghcr.io로 outbound HTTPS 도달 가능?
+# 4. ghcr.io로 outbound HTTPS 도달 가능? 401이면 연결된 것입니다
+#    (레지스트리 루트가 자격 증명을 요구합니다). 숫자가 없거나 시간 초과면 장애입니다.
 docker-compose -f docker-compose.yml exec worker-scan \
-  curl -fsS https://ghcr.io/v2/ -o /dev/null -w "%{http_code}\n"
+  curl -sS https://ghcr.io/v2/ -o /dev/null -w "%{http_code}\n"
 ```
 
 ### 복구(순서대로)
@@ -81,7 +81,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
      rm -rf /var/lib/trivy/db
    docker-compose -f docker-compose.yml restart worker-scan
    ```
-   부팅 시 `trivy --download-db-only`가 실행되어 1~3분 내 디렉터리를 재채움.
+   부팅 시 `trivy --download-db-only`가 실행되어 1~3분 내 디렉터리를 재채움. `TRIVY_DB_BOOTSTRAP_ON_START=false`(폐쇄망 설치)에서는 부팅 때 내려받지 않으므로 디렉터리가 빈 채로 남고, 다른 데이터베이스를 넣기 전까지 스캔에 취약점 데이터베이스가 없습니다. 이런 설치에서는 지우지 말고 [취약점 데이터](./vulnerability-data.md#air-gapped)의 절차로 교체하십시오.
 3. **미러 폴백**(워커에서 `ghcr.io` 도달 불가 시): `TRIVY_DB_REPOSITORY`를 사내 미러로 설정 — [취약점 데이터 — Air-gapped 운영](./vulnerability-data.md#air-gapped) 참조.
 
 복구 후 자동 재매칭이 다음 실행들에서 소스 스캔과 업로드한 SBOM의 누락된 CVE를 찾습니다. 컨테이너 이미지는 다시 스캔해야 합니다.
@@ -93,13 +93,13 @@ docker-compose -f docker-compose.yml exec worker-scan \
 
 포털 개발팀 호출 시 첨부: 워커 로그(`docker-compose logs --tail=2000 worker-scan worker-default`), `metadata.json` 내용, 워커 내부에서 `trivy --version` 출력.
 
-## 시나리오 2 — 자동 백업 3일 연속 실패
+## 시나리오 2 — 자동 백업 3일 연속 실패 {#scenario-2--auto-backup-failed-for-3-days}
 
 ### 증상
 PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alerting.md) 참고).
 
 ### 고객 영향
-- 호스트가 크래시하면 포털의 모든 데이터가 위험합니다(복원할 최근 백업 없음). 신선한 백업이 도착할 때까지 다운스트림 작업(컴플라이언스 동결 등)을 계획하세요.
+- 호스트가 크래시하면 포털의 모든 데이터가 위험합니다(복원할 최근 백업 없음). 최근 백업이 만들어질 때까지 다운스트림 작업(컴플라이언스 동결 등)을 계획하세요.
 
 ### 진단
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
@@ -134,14 +134,15 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
    `scripts/backup.sh`는 **호스트** 스크립트입니다. `pg_dump`를
    `docker-compose ... exec`로 호출하고 워크스페이스 마운트를 tar로 묶으므로,
    컨테이너 안이 아니라 호스트에서 실행하십시오. `BACKUP_DIR`이 설정되면 그
-   경로에, 아니면 레포 루트의 `backups/<stamp>`(`/opt/trustedoss/backups`에
-   마운트됨)에 기록합니다.
+   경로에, 아니면 호스트의 레포 루트 `backups/<stamp>`에 기록합니다. 이 디렉터리는
+   매일 도는 작업과 UI가 쓰는 `backups-data` 볼륨이 아닙니다.
+   [백업·복원](./backup-and-restore.md#백업-내용)을 참고하십시오.
    ```bash
    # docker-compose.yml + .env가 있는 호스트의 배포 디렉터리에서 실행합니다.
    BACKUP_DIR=backups/debug-$(date +%Y%m%d-%H%M%S) bash scripts/backup.sh --no-prune 2>&1
    ```
    - `.env not found` → 배포 디렉터리에서 실행하거나, 설치가 완료되지 않았습니다.
-   - Server version mismatch → postgres 이미지에 `postgresql-client-17` 미설치(회귀 — 에스컬레이션).
+   - `pg_dump` 오류 → `pg_dump`는 postgres 컨테이너 안에서 실행되므로 호스트에 PostgreSQL 클라이언트가 필요하지 않습니다. `docker-compose logs postgres`와 스크립트 출력을 확인하십시오.
    - 디스크 가득참 → 시나리오 4 참고.
 
 ### 에스컬레이션
@@ -162,10 +163,14 @@ PagerDuty: `BomLens Portal scan running > 4h for project X`. [알림](./alerting
 ```bash
 # 1. 어느 단계에서 멈췄는가?
 curl -fsS "https://<your-host>/v1/scans/<scan_id>" \
-  -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.progress_payload, .latest_log_frame'
-# 2. Celery active task 목록
+  -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.status, .progress_percent, .current_step'
+# 2. 기본 설치에서는 BomLens 엔진이 worker-engine에서 스캔을 실행합니다
+#    (SCAN_ENGINE=bomlens). 그 로그를 봅니다. 이 작업자는 원격 제어를 꺼 두어
+#    `celery inspect`가 닿지 않습니다.
+docker-compose logs --tail=200 worker-engine
+docker-compose exec worker-engine ps -ef
+# 3. SCAN_ENGINE=inprocess이면 스캔은 worker-scan에서 실행됩니다.
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-# 3. 워커 프로세스 트리(고아 서브프로세스 확인)
 docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 ```
 
@@ -177,21 +182,23 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
    ```
 2. **취소로도 태스크가 해제되지 않으면(워커가 진짜로 행 상태)**:
    ```bash
-   # 최후의 수단 — 이 워커의 실행 중 모든 태스크를 죽입니다.
-   docker-compose restart worker-scan
+   # 최후의 수단 — 이 워커의 실행 중 모든 태스크를 멈춥니다. SCAN_ENGINE=inprocess이면
+   # worker-engine 대신 worker-scan을 씁니다. -t가 없으면 실행 중인 스캔을 기다리느라
+   # 스캔 제한 시간(70분)까지 걸릴 수 있습니다.
+   docker-compose restart -t 60 worker-engine
    ```
    같은 워커에서 실행 중이던 다른 스캔은 failed로 기록되며 수동 재실행이 필요합니다.
 
 ### 에스컬레이션
 - 동일 프로젝트가 같은 단계에서 연속 2회 멈출 때(콘텐츠 측 문제일 가능성이 큽니다. 거대한 git 이력, 잘못된 lockfile, `trivy sbom` 타임아웃 등). `<scan_id>`와 해당 태스크로 필터링한 마지막 200 라인 `worker-scan` 로그를 첨부해 포털 개발팀에 호출.
 
-## 시나리오 4 — 호스트 디스크 95% 이상
+## 시나리오 4 — 호스트 디스크 95% 이상 {#scenario-4--host-disk--95}
 
 ### 증상
 PagerDuty: `TrustedOSSWorkspaceDiskCritical`(예시 규칙, [알림](./alerting.md) 참고. workspace 마운트만 다룹니다. 호스트 전체 디스크 알림은 노드 단위 exporter가 필요합니다 - `/metrics`는 그건 발행하지 않습니다).
 
 ### 고객 영향
-- 실행 중 스캔은 계속 진행됩니다. 신규 스캔은 `DISK_HARD_LIMIT_PCT` 임계(기본 95%)에서 **차단**됩니다 — `/admin/scans`에 무한 큐 상태로 표시됩니다.
+- 실행 중 스캔은 계속 진행됩니다. 신규 스캔은 `DISK_HARD_LIMIT_PCT` 임계(기본 95%)에서 **거절**됩니다. `POST /v1/projects/{id}/scans`가 `503`("Workspace Disk Full")으로 응답하고 큐에는 아무것도 들어가지 않습니다. CI 작업은 나중에 다시 시도합니다. 포털은 `DISK_HARD_LIMIT_PCT`를 backend 컨테이너에서 읽는데, compose 파일은 이 값을 `.env`에서 채우지 않습니다(4번 참고).
 
 ### 진단
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
@@ -200,8 +207,8 @@ PagerDuty: `TrustedOSSWorkspaceDiskCritical`(예시 규칙, [알림](./alerting.
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep bomlens_portal_workspace_disk_used_ratio
-# 1. 호스트 전체
-df -h /opt/trustedoss
+# 1. 호스트 전체: Docker 데이터가 있는 파일시스템과 Docker 자체 사용량
+df -h "$(docker info -f '{{.DockerRootDir}}')"
 docker system df
 # 2. 포털을 통한 카드별 분해
 curl -fsS "https://<your-host>/v1/admin/disk" \
@@ -219,25 +226,36 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
    그다음 큰 부분을 줄입니다. [스캔 보존](./scan-retention.md) 기간을 줄이거나, `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(프로젝트별 보관 소스 상한, 기본 1 GiB)를 낮추거나 `SCAN_SOURCE_RETENTION=sbom-only`(SBOM만 남기므로 재매칭은 계속 동작하지만 파일 트리는 보관하지 않습니다)로 설정하거나, `SOURCE_ARCHIVE_RETENTION_HOURS`(기본 24)를 낮춥니다. 바꾼 값은 아래 4번처럼 컨테이너를 다시 만들어 적용합니다. 그래야 `worker-engine`도 그 값을 읽습니다.
-2. **Postgres bloat**(`pg_database_size` > 2 GB 이고 최근 급증한 경우): 무거운 테이블을 VACUUM.
+2. **Postgres 부풀음**(`pg_database_size` > 2 GB 이고 최근 급증한 경우): 무거운 테이블을 VACUUM. 일반 `VACUUM`은 테이블을 잠그지 않고 공간을 재사용할 수 있게 표시합니다. `VACUUM FULL`은 공간을 디스크에 돌려주지만 테이블을 잠그고 테이블 전체 사본만큼의 빈 공간이 필요하므로, 점검 시간에만 쓰고 디스크가 거의 찬 상태에서는 쓰지 마십시오.
    ```bash
    docker-compose exec postgres psql -U trustedoss -d trustedoss \
-     -c "VACUUM FULL audit_logs, vulnerability_findings;"
+     -c "VACUUM audit_logs, vulnerability_findings;"
    ```
-3. **Trivy DB 볼륨**(`/admin/disk`가 `trivy_db`를 원인으로 표시): Trivy DB는 약 500 MB이며 더 이상 자라선 안 됩니다. 만약 커졌다면 캐시를 비우고 재다운로드 (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`).
+3. **Trivy DB 볼륨**(`/admin/disk`가 `trivy_db`를 원인으로 표시): Trivy DB는 약 500 MB이며 더 이상 자라선 안 됩니다. 만약 커졌다면 캐시를 비우고 재다운로드 (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). `TRIVY_DB_BOOTSTRAP_ON_START=false`에서는 이렇게 하지 마십시오. 부팅 때 내려받지 않으므로 데이터베이스가 없는 채로 남습니다.
 4. **일시적인 임계 상향**(임시 방편일 뿐, 근본 해결책이 아닙니다):
    ```bash
-   # .env 편집: DISK_HARD_LIMIT_PCT=98
+   # docker-compose.yml 옆의 docker-compose.override.yml:
+   #   services:
+   #     backend:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
+   #     worker-default:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
+   #     worker-scan:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
+   `.env`에 `DISK_HARD_LIMIT_PCT=98` 줄만 적으면 아무 일도 일어나지 않습니다. compose 파일이 이 변수를 전달하지 않기 때문입니다. 세 서비스 모두에 설정하십시오. 예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로 `backend`에만 새 값을 주면 계속 막힙니다. [compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on)를 참고하십시오.
 
 ### 에스컬레이션
 - workspace 정리 후에도 디스크가 90% 초과로 남아 있거나,
 - `audit_logs`가 24시간마다 두 배로 늘어나는 Postgres 증가세(근본 원인 필요 — 폭주하는 통합이 이벤트를 쏟아내는 가능성).
 
-## 시나리오 5 — 큐 적체 알림 발생
+## 시나리오 5 — 큐 적체 알림 발생 {#scenario-5---queue-backlog-alert-fired}
 
 ### 증상
 `trustedoss.scan` 또는 `trustedoss.default`에 대해 "Queue backlog alert" 제목의 Slack/Teams 메시지(기존 알림 채널이며 새로 붙인 연동이 아닙니다). `QUEUE_BACKLOG_ALERT_ENABLED`와 `QUEUE_BACKLOG_METRICS_ENABLED`가 둘 다 켜져 있어야 발생합니다. [환경변수 - 큐 적체 알림](../reference/env-variables.md)과 [Docker Compose - 스캔 용량](../installation/docker-compose.md#scan-capacity-sizing-and-scaling)을 참고하세요.
@@ -255,7 +273,11 @@ docker-compose -f docker-compose.yml exec -T backend \
   | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
 # 2. worker-scan 레플리카가 실제로 떠서 소비하고 있는가?
 docker-compose -f docker-compose.yml ps worker-scan
-docker-compose -f docker-compose.yml exec worker-scan celery -A apps.backend.tasks.celery_app inspect active
+docker-compose -f docker-compose.yml exec worker-scan celery -A tasks.celery_app inspect active
+# 2b. 기본 엔진의 큐 trustedoss.engine은 위 지표가 재지 않습니다.
+#     Redis에서 세고 엔진 작업자를 확인합니다.
+docker-compose exec redis redis-cli LLEN trustedoss.engine
+docker-compose ps worker-engine
 # 3. 최근 스캔 처리량 - 스캔이 끝나고는 있는가, 아니면 쌓이기만 하는가?
 curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.total'
@@ -264,8 +286,10 @@ curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
 ### 복구
 1. **도착률이 용량을 넘어선 경우(흔한 경우)**: 알림이 지목한 워커 서비스를 확장하세요. 스캔 처리량은 `worker-scan`, 나머지는 `worker-default`입니다 - 엉뚱한 쪽을 확장하면 아무것도 나아지지 않습니다(위에 링크한 용량 가이드 참고):
    ```bash
-   docker-compose -f docker-compose.yml up -d --scale worker-scan=4
+   # .env: WORKER_REPLICAS=4 (worker-default는 WORKER_DEFAULT_REPLICAS=N), 그다음
+   docker-compose up -d
    ```
+   기본 설치에서는 스캔이 `worker-scan`에서 실행되지 않습니다. BomLens 엔진이 `worker-engine`에서 실행하며 그 동시 실행 수는 `ENGINE_CONCURRENCY`(기본 2)입니다. `.env`에서 값을 올리고 컨테이너를 다시 만드십시오(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). `worker-scan`을 늘려 스캔이 빨라지는 경우는 `SCAN_ENGINE=inprocess`일 때뿐입니다. 위 알림은 `trustedoss.engine` 큐를 재지 않으므로 `worker-engine`이 밀려도 알림이 오지 않습니다.
 2. **실제 부하가 아니라 워커가 멈춘 경우**: `celery inspect active`에 정상 스캔보다 훨씬 오래 도는 태스크가 보이면(`SCAN_HARD_TIME_LIMIT_SECONDS`와 비교) 그 스캔부터 시나리오 3의 복구 절차를 따르세요. 멈춘 태스크를 정리하면 필요하지도 않은 용량을 영구히 늘리지 않고도 슬롯이 풀립니다.
 3. **정상화 확인**: 여전히 적체 상태라면 알림은 쿨다운 간격(`QUEUE_BACKLOG_ALERT_COOLDOWN_SECONDS`, 기본 1시간)마다 다시 발생하고, 이후 어느 beat 틱(5분 간격)에서 적체량이 임계값 이하로 내려가면 멈춥니다.
 
@@ -314,7 +338,7 @@ docker-compose -f docker-compose.yml run --rm --entrypoint python worker-scan \
       print(len([t for t in celery_app.tasks if t.startswith('trustedoss.')]))"
 ```
 
-두 번째 명령이 가드가 보는 개수를 그대로 찍습니다. 정상 이미지는 20~30대의 수를
+두 번째 명령이 가드가 보는 개수를 그대로 찍습니다. 정상 이미지는 수십 개를
 찍습니다. 0이거나 트레이스백이면 그것이 원인입니다.
 
 ### 복구
@@ -413,12 +437,27 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 몇 시간 넘게 이어질 때만 올립니다. 그럴 때는 인프라 장애가 아니라
 점검 로직 자체의 결함입니다.
 
+## Kubernetes에서의 명령 {#kubernetes}
+
+위 시나리오는 Compose 명령을 보여 줍니다. Helm으로 설치했다면 같은 점검을 `kubectl`로 합니다. 모든 워크로드에는 `app.kubernetes.io/component=<서비스>` 라벨이 있고, `<서비스>`는 Compose 서비스 이름(`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`)과 같습니다. 그래서 명령이 릴리스 이름에 의존하지 않습니다.
+
+| Compose | Kubernetes |
+|---|---|
+| `docker-compose logs --tail=200 worker-engine` | `kubectl -n trustedoss logs -l app.kubernetes.io/component=worker-engine --tail=200` |
+| `docker-compose exec backend <명령>` | `kubectl -n trustedoss exec $(kubectl -n trustedoss get deploy -l app.kubernetes.io/component=backend -o name) -- <명령>` |
+| `docker-compose restart worker-engine` | `kubectl -n trustedoss rollout restart deployment -l app.kubernetes.io/component=worker-engine` |
+| `docker-compose ps` | `kubectl -n trustedoss get pods` |
+| `.env`의 `WORKER_REPLICAS=4` | `worker.scan.replicaCount`(`SCAN_ENGINE=inprocess`의 스캔) 또는 `worker.engine.replicaCount`(기본 엔진)를 설정하고, 설치할 때 쓴 values로 `helm upgrade`를 실행합니다. [Helm](../installation/helm.md)을 참고하십시오 |
+| `.env` 값 변경 | Helm values(또는 `env.extraEnv`)를 바꾸고 `helm upgrade`를 실행합니다 |
+
+차트에 값이 없는 설정(예: `DISK_HARD_LIMIT_PCT`)은 values 파일의 `env.extraEnv` 맵에 넣습니다. 이 맵은 backend, 작업자, beat에 전달됩니다.
+
 ## 표준 에스컬레이션 양식
 
 포털 개발팀에 호출 시 다음을 첨부:
 
-- 시나리오 번호(1-5)와 PagerDuty 알림 URL.
-- 포털 버전: `docker-compose -f docker-compose.yml exec backend python -c "from main import app; print(app.version)"`
+- 시나리오 번호(1-7)와 PagerDuty 알림 URL.
+- 포털 버전: `.env`의 `IMAGE_TAG` 또는 `/metrics`의 `bomlens_portal_build_info` 시리즈. (애플리케이션의 `app.version`은 고정 문자열이라 릴리스를 따라가지 않습니다.)
 - 관련 컨테이너의 마지막 2000 라인: `docker-compose logs --tail=2000 <svc>`
 - Trivy DB 이슈: 워커의 `/var/lib/trivy/db/metadata.json` 내용 + `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.
 - 스캔 이슈: `<scan_id>`와 `/v1/scans/<scan_id>` 전체 JSON.

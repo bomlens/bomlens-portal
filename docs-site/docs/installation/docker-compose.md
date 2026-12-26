@@ -3,7 +3,6 @@ id: docker-compose
 title: Install with Docker Compose
 description: Step-by-step install of BomLens Portal on a Linux host using docker-compose V1 and the bundled install wizard.
 sidebar_label: Docker Compose
-sidebar_position: 1
 ---
 
 # Install with Docker Compose
@@ -17,12 +16,13 @@ Operators with `sudo` on a Linux host. Familiarity with `docker-compose` and bas
 ## Prerequisites
 
 - **Linux host** (tested on Ubuntu 22.04 LTS, Debian 12, RHEL 9). macOS works for development but is not a supported production target.
-- **Docker Compose.** `docker-compose` (V1, hyphenated) is the project standard; the `install.sh` wizard prefers it but **falls back to the `docker compose` (V2) plugin** when V1 is absent — so a stock modern host works. See [the V1/V2 note](#why-docker-compose-v1-not-v2).
+- **Docker Compose.** `docker-compose` (V1, hyphenated) is the project standard. The `install.sh` wizard falls back to the `docker compose` (V2) plugin when V1 is absent, but `scripts/backup.sh`, `scripts/restore.sh` and `scripts/upgrade.sh` stop with "docker-compose (V1) is required." on a host with V2 only, so a cron backup would fail every night. On a production host install V1 1.29.2 (below). See [the V1/V2 note](#why-docker-compose-v1-not-v2).
+- **`python3`**: `install.sh` and `upgrade.sh` use it on the host to edit `.env`.
 - **`openssl`** — used to generate the SECRET_KEY and database password.
 - **`curl`**: used by the post-install health probe.
 - **Outbound HTTPS** to GitHub Container Registry (`ghcr.io`, where the portal images **and** the Trivy DB are published). For air-gapped operation, mirror the Trivy DB to an internal OCI registry — see [Vulnerability data — Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped).
-- **Disk:** ≥ 20 GB free for images, the workspace mount, and at least seven days of backups.
-- **CPU/RAM:** 4 vCPU / 8 GB RAM minimum. Real source scans (cdxgen + scancode) peak at ~6 GB on the worker — give it headroom.
+- **Disk:** ≥ 20 GB free for images, the workspace mount, and at least seven days of backups. The backup of a busy installation includes the whole workspace, so give it more.
+- **CPU/RAM:** 4 vCPU / 8 GB RAM minimum. Real source scans (cdxgen + scancode) peak at ~6 GB on the worker - give it headroom. The [Quickstart](../quickstart.md) is the one place for the sizing of the evaluation stack.
 
 Verify your environment:
 
@@ -32,7 +32,17 @@ docker-compose --version           # prints Compose 1.x (preferred)
 docker compose version             # prints Compose v2.2.3 or later
 openssl version
 curl --version
+python3 --version
 df -h /                            # at least 20 GB free
+```
+
+To install Compose V1 (version-pinned) after Docker Engine:
+
+```bash
+sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" \
+  -o /usr/local/bin/docker-compose
+sudo chmod +x /usr/local/bin/docker-compose
+docker-compose --version    # docker-compose version 1.29.2
 ```
 
 ## Evaluation install (dev stack)
@@ -40,14 +50,14 @@ df -h /                            # at least 20 GB free
 Want to *try* BomLens Portal before committing a production host? The
 **dev stack** (`docker-compose.dev.yml`) stands the portal up from a clone and
 seeds a realistic demo dataset. The steps — clone, migrate, `up`, seed, and the
-sign-in accounts — are the [Quickstart](../quickstart.md); it takes about
-5 minutes on any **2 vCPU / 4 GB RAM** host and ends with
+sign-in accounts - are the [Quickstart](../quickstart.md); it ends with
 [your first real scan](../quickstart.md#first-real-scan). This page keeps only
 what the Quickstart does not cover: production sizing, TLS, and the install
 wizard below.
 
 :::note When to use this
-A laptop, a throwaway cloud VM, or any **2 vCPU / 4 GB RAM** host. For a real
+A laptop or a throwaway cloud VM; the Quickstart lists the size it needs and
+how long the first start takes (it builds the images). For a real
 deployment use the [install wizard](#step-2--run-the-install-wizard) instead —
 the dev stack trades production hardening (TLS, role separation, the full
 6 GB scan worker) for a low-friction first look. Do not expose it to the public
@@ -120,13 +130,13 @@ The backend exposes **two** unauthenticated health endpoints. They answer differ
 
 `/health/ready` returns `200 {"status":"ready","redis":"ok"|"degraded"}` only when the schema matches HEAD. Otherwise it returns `503` with an RFC 7807 `application/problem+json` body summarising the revision mismatch (it never leaks the DSN or credentials), also carrying the same `redis` field. That field is observational only: a Redis outage never turns a 200 into a 503, since the request-path controls that touch Redis (the login throttle, the rate limiter) are already designed to fail open through one. See the [on-call runbook](../admin-guide/oncall-runbook.md#redis-degraded) for what to do when it reads `degraded`.
 
-Since  (Track B), the `backend` service's Compose `healthcheck` probes **`/health/ready`**, so the `worker-scan`, `worker-default` and `beat` services, which declare `depends_on: backend (condition: service_healthy)`, start only **after the schema is migrated**, under both toggles:
+The `backend` service's Compose `healthcheck` probes **`/health/ready`**, so the `worker-scan`, `worker-default` and `beat` services, which declare `depends_on: backend (condition: service_healthy)`, start only **after the schema is migrated**, under both toggles:
 
 - **`AUTO_MIGRATE=true`** (single-role default): the backend container runs `alembic upgrade head` on start and `/health/ready` flips to `200` once it finishes. Workers then start against a migrated schema. This is the normal path and needs no operator action.
 - **`AUTO_MIGRATE=false`** (L1 role-separated stack): uvicorn answers `/health` immediately, but `/health/ready` stays `503` (the container stays `health: starting`) until your external `alembic upgrade head` (run as the owner role, `install.sh` / `upgrade.sh` do this) brings the schema to HEAD. This is intended: the worker and beat wait for the schema instead of starting against a not-yet-migrated database. If you forget to run the migration on an L1 stack, the backend will simply never become healthy, check `docker-compose logs backend` and run the owner-role migration.
 
-:::note Why a long migration won't flip the container to `unhealthy`
-The backend healthcheck uses a generous `start_period` (60s). A large first migration on a big database can run for a while before `/health/ready` turns `200`; the `start_period` keeps Docker from marking the container `unhealthy` (and restarting it) before that first migrate completes.
+:::note A migration longer than about 2.5 minutes leaves the container `unhealthy`
+The backend healthcheck has a `start_period` of 60 seconds, then fails after six failed probes 15 seconds apart. A migration that runs longer than about 2 minutes 30 seconds therefore leaves the container `unhealthy`, the services that wait for it do not start, and `docker-compose up -d` fails. Docker does not restart such a container by itself. Read `docker-compose logs backend` until the migration has finished, then run `docker-compose up -d` again.
 :::
 
 :::tip Prefer the wizard for a guided install
@@ -154,17 +164,28 @@ bash scripts/install.sh
 
 The wizard does the following in order:
 
-1. Verifies `docker-compose`, `openssl`, and `curl` are on PATH.
+1. Verifies `docker-compose` (or the V2 plugin), `openssl`, and `curl` are on PATH.
 2. Copies `.env.example` to `.env` if `.env` is absent (or backs up the existing one on request).
-3. Generates a 64-hex-char `SECRET_KEY` and a strong PostgreSQL password.
-4. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
-5. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
-6. `docker-compose pull` — pulls the pinned images.
-7. `docker-compose up -d` — starts the stack. On a single-role stack the backend container applies Alembic migrations on start (`AUTO_MIGRATE=true`); on L1 it does not (policy set in the previous step).
-8. Waits for the backend `/health` endpoint to return 200 (60-second timeout).
-9. Runs `alembic upgrade head` once as the **owner** role (`DATABASE_URL_OWNER`). On L1 this is the authoritative DDL pass (the runtime container only holds the DML-only app DSN); on a single-role stack where the entrypoint already migrated it is an idempotent re-check — already-applied revisions are skipped.
-10. Prompts for the first super-admin email and password (12+ characters, confirmed). Automatic migration does not create users, so this step always runs.
-11. Prints the final URL and next-steps reminder.
+3. Prepares the volumes and the network the default scan engine uses.
+4. Generates a 64-hex-char `SECRET_KEY`, `API_KEY_HMAC_SECRET` and a strong PostgreSQL password.
+5. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
+6. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
+7. `docker-compose pull` - pulls the pinned images.
+8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here.
+9. Starts `postgres`, `redis` and `backend` only, and waits for the backend `/health` endpoint to return 200 (60-second timeout).
+10. Runs `alembic upgrade head` once as the **owner** role (`DATABASE_URL_OWNER`). On L1 this is the authoritative DDL pass (the runtime container only holds the DML-only app DSN); on a single-role stack where the entrypoint already migrated it is an idempotent re-check - already-applied revisions are skipped.
+11. `docker-compose up -d` starts the rest of the stack (workers, beat, frontend).
+12. Prompts for the first super-admin email and password (12+ characters, confirmed). Automatic migration does not create users, so this step always runs. With `--no-prompt` and no `INSTALL_ADMIN_PASSWORD`, it generates a password and prints it once.
+13. Prints the final URL and next-steps reminder.
+
+### Two settings to make right after the wizard {#after-the-wizard}
+
+- **`GITHUB_APP_ENCRYPTION_KEY`.** The wizard does not generate it, and a production install refuses to store private-repository tokens, webhook secrets, registry credentials and multi-factor secrets until it is set (despite the name it covers all of them; see [Hardening](../admin-guide/hardening.md)). Generate it once, put it in `.env`, and create the containers again as described in [Apply a change to `.env`](#apply-env-changes). Save a copy of the key with your `.env` backup.
+
+  ```bash
+  docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+  ```
+- **Self-registration.** `AUTH_SELF_REGISTRATION` is `true` by default, so anyone who can open `/register` can create an account. For an internal installation set it to `false` in `.env`; `/auth/register` then answers 404 (see [Hardening](../admin-guide/hardening.md)).
 
 ### What you should see at the end
 
@@ -179,7 +200,7 @@ Installation complete
 
 1. Open the URL printed by the wizard.
 2. Sign in with the super-admin credentials.
-3. Visit **/admin/health** — every component should be **green**: backend, postgres, redis, worker, beat. The worker downloads the Trivy DB on first boot (1–3 minutes); the Vulnerability data card flips to green once the download completes.
+3. Visit **/admin/health** - every component should be **green**: backend, postgres, redis, worker, beat. The worker downloads the Trivy DB on first boot (1–3 minutes); the **Trivy DB** row of the **Data feeds** box turns green once the download completes.
 
 To operate the Trivy DB (refresh cadence, air-gapped mirror, troubleshooting), see [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
 
@@ -190,14 +211,15 @@ Off-host backups are not optional in production. Add a cron entry:
 ```bash
 sudo crontab -e
 # m h dom mon dow command
-0 3 * * *  cd /opt/trustedoss-portal && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
+PATH=/usr/local/bin:/usr/bin:/bin
+0 3 * * *  cd <the directory you cloned> && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
 ```
 
-`scripts/backup.sh` writes a timestamped directory under `backups/` containing `postgres.sql.gz`, `workspace.tar.gz`, and a `manifest.json`. Old backups are pruned after 7 days (override with `BACKUP_RETENTION_DAYS` in `.env`).
+`scripts/backup.sh` writes a timestamped directory under `backups/` containing `postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz` and a `manifest.json`. Old backups are pruned after 7 days (override with `BACKUP_RETENTION_DAYS` in `.env`).
 
-For full restore procedures see [backup & restore](../admin-guide/backup-and-restore.md).
+The backup does not contain `.env`. Keep a copy of `.env` yourself, outside this host, because the keys in it are needed to read the restored data. To copy the backups off the host, use `scripts/backup-offsite.sh` (it needs `rclone` and `BACKUP_OFFSITE_REMOTE` in `.env`). For full restore procedures see [backup & restore](../admin-guide/backup-and-restore.md).
 
-## Scan capacity - sizing and scaling worker-scan {#scan-capacity-sizing-and-scaling}
+## Scan capacity - sizing and scaling the scan workers {#scan-capacity-sizing-and-scaling}
 
 Compose has no autoscaler. There is no layer watching the queue and
 adding worker containers on its own - that is a deliberate choice (a
@@ -205,15 +227,19 @@ Compose deployment does not get an orchestrator bolted onto it), and it
 means the operator sizes capacity ahead of time and scales by hand when
 it stops being enough.
 
-**The two worker services.** Since the S3 queue split, a production
-stack runs two Celery worker services, not one:
+**The worker services.** Which service runs a scan depends on the scan
+engine. A stack from `docker-compose.yml` uses the BomLens engine by
+default (`SCAN_ENGINE=bomlens`), and then:
 
-- **`worker-scan`** - runs the scan pipeline (`scan_source`,
-  `scan_container`, `ingest_sbom`, `scan_reachability`). This is the ONLY
-  service whose scaling changes how many scans run at once - a scan can
-  occupy a slot for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900s,
-  65 minutes), so its capacity is the one that matters for scan
-  throughput.
+- **`worker-engine`** - runs the source and container scans (queue
+  `trustedoss.engine`). Its capacity is the one that matters for scan
+  throughput: the number of scans at once is
+  `ENGINE_CONCURRENCY` (default 2) times the number of `worker-engine`
+  containers. `ENGINE_CONCURRENCY` is read by the compose file only; add it
+  to `.env` to change it. Each running scan holds one engine container
+  for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900 s, 65 minutes).
+- **`worker-scan`** - runs the rest of the scan pipeline (SBOM ingest,
+  reachability) and, with `SCAN_ENGINE=inprocess`, the scans themselves.
 - **`worker-default`** - runs the other background work (notifications,
   audit export, ticket webhooks, catalog-refresh beats, the scan-schedule
   poll). Short, frequent work that must never queue behind an hour-long
@@ -221,44 +247,63 @@ stack runs two Celery worker services, not one:
   run in `worker-security-check`, not here.
 
 **The capacity formula.** A scan slot is one worker process's ability to
-run one scan pipeline at a time. The number of slots is:
+run one scan at a time. With the default engine the number of slots is:
+
+```
+slots = (worker-engine containers) x ENGINE_CONCURRENCY
+```
+
+With `SCAN_ENGINE=inprocess` the slots are those of `worker-scan`:
 
 ```
 slots = WORKER_REPLICAS x CELERY_CONCURRENCY
 ```
 
-`WORKER_REPLICAS` is how many `worker-scan` containers run
-(`docker-compose up -d --scale worker-scan=N`, since plain Compose does
-not honor `deploy.replicas`); `CELERY_CONCURRENCY` is how many scans one
-container runs in parallel (`.env`, default 2, keep this modest, a scan
-slot can fork a full cdxgen/scancode/Trivy pipeline at ~1.5-2 GB
-transient memory). With `M` the average scan duration in minutes, the
-slots' hourly throughput is:
+`WORKER_REPLICAS` is how many `worker-scan` containers run, and
+`CELERY_CONCURRENCY` is how many scans one container runs in parallel (`.env`,
+default 2; keep it modest, a scan slot can fork a full cdxgen/scancode/Trivy
+pipeline at ~1.5-2 GB transient memory). `worker-scan` takes its container count from `WORKER_REPLICAS` in `.env`
+(`deploy.replicas: ${WORKER_REPLICAS:-1}` in `docker-compose.yml`), which
+docker-compose 1.29 applies on `up`. With `M` the average scan
+duration in minutes, the slots' hourly throughput is:
 
 ```
 scans per hour = slots x 60 / M
 ```
 
-At the shipped defaults (`WORKER_REPLICAS=1`, `CELERY_CONCURRENCY=2`,
-`M` about 20 minutes) that is 2 slots and **6 scans/hour**. If your
+At the shipped defaults (one container, concurrency 2, `M` about 20 minutes)
+that is 2 slots and **6 scans/hour**. If your
 deployment's arrival rate (pushes, PR updates, scheduled scans, webhook
 triggers, all of it) is above that, the scan queue backs up: the
 `j`-th scan to arrive waits roughly `floor((j-1) / slots) x M` before it
 starts. Ten scans landing together against the default 2 slots means the
 last one waits about 80 minutes.
 
-**Scaling up.** Raise `WORKER_REPLICAS` in `.env` (or pass it inline)
-and scale the `worker-scan` service specifically; scaling
-`worker-default` does nothing for this:
+**Scaling up.** Add containers of the service that runs your scans, and
+raise its concurrency in `.env` if memory allows. With the default engine,
+`worker-engine` has no variable of its own. Set its replica count in the
+override file (`docker-compose.override.yml`, created next to `docker-compose.yml`
+if you have none) and recreate the containers:
 
-```bash
-docker-compose -f docker-compose.yml up -d --scale worker-scan=4
+```yaml
+services:
+  worker-engine:
+    deploy:
+      replicas: 4
 ```
 
-Raising `CELERY_CONCURRENCY` instead of adding replicas works too, but
-prefer replicas: more containers spread the cdxgen/scancode/Trivy memory
+```bash
+docker-compose up -d
+```
+
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and run `docker-compose up -d`. Scaling `worker-default` does nothing for scan
+throughput. Do not put `-f docker-compose.yml` on `up`: it would skip the
+override file. A `--scale` on the command line works only until the next
+`docker-compose up -d`, including the one in `scripts/upgrade.sh`, which
+returns the service to the configured number. Raising the concurrency instead of adding containers works too, but
+prefer more containers: they spread the cdxgen/scancode/Trivy memory
 load across more cgroups rather than piling it into one. `worker-default`
-scales the same way (`--scale worker-default=N`) when its own queue
+scales the same way (`WORKER_DEFAULT_REPLICAS` in `.env`) when its own queue
 backs up. That is rare, since its work is short, but a stalled downstream
 integration (a slow ticket webhook) can hold it up.
 
@@ -293,27 +338,70 @@ After `bash scripts/install.sh` completes:
 
 - [ ] Open `https://<your-host>` — login screen renders, browser
   shows a valid TLS lock (if HTTPS).
-- [ ] Log in with the super-admin email/password the wizard
-  printed.
+- [ ] Log in with the super-admin email and the password you chose
+  during the install.
 - [ ] Wait for the worker to finish the **first Trivy DB download** —
-  `docker-compose -f docker-compose.yml logs --tail=100 worker-scan worker-default | grep trivy_db`
+  `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   shows `trivy_db_download_complete` within 1–3 minutes of first boot.
-  Until it lands, the Vulnerabilities tab on a new scan is empty.
+  Until it lands, a scan fails or waits for the download; see [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing).
 - [ ] Go to `/admin/teams` → **New team** → name it `engineering`.
-- [ ] Ask a teammate to register at `/register`, then add them at
-  `/admin/users → <user> → Memberships → Add to team`.
+- [ ] Ask a teammate to register at `/register`, then open the team at
+  `/admin/teams` and choose **Add member**. The form asks for the User UUID;
+  see [Onboarding teammates](../admin-guide/users-and-teams.md#onboarding-teammates).
+  `/register` works only while `AUTH_SELF_REGISTRATION` is `true`.
+  (`/admin/users` shows memberships read-only.)
 - [ ] Switch to the teammate's session → create a project at
-  `/projects → New project` with a small public repo (test).
+  `/projects` → **New project** with a small public repo (test).
 - [ ] Trigger a scan; the right-slide progress drawer should walk
-  through `bootstrap → fetch → prep → cdxgen → scancode →
-  sbom_upload → vuln_match → finalize` in about 2-5 minutes. WebSocket
-  frames at v0.10.0 still carry the historical slugs `dt_upload`/`dt_findings`
-  for compatibility — the on-screen labels read the new names.
+  through its steps in about 2-5 minutes.
 - [ ] Open the project's **Vulnerabilities** tab — any CVEs from
   the test repo should be listed.
 
-If any step fails, see `/docs/installation/troubleshooting` and the
+If any step fails, see [Troubleshooting](#troubleshooting) below and the
 Admin → Health dashboard.
+
+## Apply a change to `.env` {#apply-env-changes}
+
+Compose reads `.env` when it creates a container. `docker-compose restart` starts the same container with the environment it already has, so a changed value is not picked up. Create the containers again, in this order:
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+Never add `-v` to `rm`: it would delete the named volumes with your data. Do not put `-f docker-compose.yml` on `up`: the override file `docker-compose.override.yml`, if you have one, would be skipped. A plain `docker-compose up -d` is not enough on docker-compose 1.29 with Docker Engine 26 or later, because it can stop halfway with `KeyError: 'ContainerConfig'`. `stop` waits for running scans, up to 70 minutes, and the portal is unavailable from `stop` until `up -d` finishes, so start when no scan is running. On Kubernetes, change the Helm values and run `helm upgrade` instead.
+
+### Variables the compose file does not pass on {#variables-not-passed-on}
+
+A line in `.env` reaches a container only when `docker-compose.yml` names the variable in that service's `environment`. A few settings that the application reads are not named there, so a line in `.env` changes nothing. Set them for the service that reads them in `docker-compose.override.yml`, which an upgrade does not replace:
+
+| Variable | Read by |
+|---|---|
+| `DISK_HARD_LIMIT_PCT` | `backend`, `worker-default` and `worker-scan` |
+| `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT` | `backend` |
+| `EOL_REFRESH_ENABLED` | `worker-scan` and `worker-default` |
+| `PASSWORD_RESET_BASE_URL` | `backend` (its default is `http://localhost:5173`, so password reset emails link to localhost until you set it) |
+
+```yaml
+# docker-compose.override.yml
+services:
+  backend:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-default:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-scan:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+```
+
+The `backend` checks the limit for scans started from the API. Scheduled scans, retries and follow-up scans are started by the workers (`_disk_over_hard_limit` in `scan_service.py`, called from `tasks/scan_scheduler.py`), so a value set on `backend` alone leaves those blocked at the default.
+
+The table is not the full list. [Environment variables](../reference/env-variables.md) names every setting that has this limit.
+
+Then create the containers again as above. On Helm, put such settings in the `env.extraEnv` map of your values file.
 
 ## Troubleshooting
 
@@ -334,8 +422,10 @@ If you intend to keep an existing reverse proxy, edit `docker-compose.yml` to dr
 ### Backend never becomes healthy
 
 ```text
-✗ backend did not become healthy. Run: docker-compose -f docker-compose.yml logs backend
+backend did not answer /health. Run: docker-compose -f docker-compose.yml logs backend
 ```
+
+The wizard prints `backend /health/ready never turned 200` instead when the backend runs but the schema does not reach the current revision.
 
 The most common causes:
 
@@ -349,13 +439,7 @@ The Docker layer cache for `cdxgen` + scancode + Trivy is around 4 GB. If `/var/
 
 ### Need to start over with a fresh `.env`
 
-To change a setting, edit `.env` and create the containers again so they read it. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove them first (never add `-v` to `rm`):
-
-```bash
-docker-compose stop
-docker-compose rm -f
-docker-compose up -d
-```
+To change a setting, edit `.env` and create the containers again so they read it; see [Apply a change to `.env`](#apply-env-changes) for the three commands and why.
 
 To fill in values that are missing from `.env`, stop and remove the containers the same way, then run the wizard and answer **Y** (the default) at the `Existing .env detected` prompt. The wizard keeps every secret already in the file and only fills in missing ones. It also asks for the first super admin again: enter the email of the super admin that already exists.
 
@@ -402,13 +486,11 @@ docker network rm trustedoss-scan-egress
 
 The portal images are published to GitHub Container Registry by the [`release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/release.yml) workflow, triggered by pushing a `vX.Y.Z` git tag (or via **Run workflow** with a tag input). For that workflow to push, the **organisation must let GitHub Actions write packages**: Org → Settings → Actions → Workflow permissions → *Read and write permissions* (or grant the repo the *Write* role under the package's *Manage Actions access*). The workflow uses the built-in `GITHUB_TOKEN`; no personal access token is required.
 
-After the first push, set each package's visibility to **Public** (ghcr package → Package settings → Change visibility → Public) so operators can `docker pull` anonymously; the install wizard relies on this. Each release publishes an immutable `X.Y.Z` tag and a movable `X.Y` tag; there is no `latest` tag (CLAUDE.md rule #9).
+After the first push, set each package's visibility to **Public** (ghcr package → Package settings → Change visibility → Public) so operators can `docker pull` anonymously; the install wizard relies on this. Each release publishes an immutable `X.Y.Z` tag and a movable `X.Y` tag; there is no `latest` tag.
 
 ## Why docker-compose V1, not V2?
 
-The project's **development and CI** environment standardizes on Compose V1 (`docker-compose`). V2 syntax differences are not exercised in our internal pipelines, and PRs that introduce `docker compose` (V2) into the dev/CI surface are blocked by review.
-
-That constraint is internal. For **end-user installs**, the `install.sh` wizard prefers V1 but falls back to the V2 plugin (`docker compose`) so a stock modern host — where V1 reached end-of-life in 2023 — works out of the box. The compose files themselves use the V1 file format, which V2 also reads.
+The project is developed and tested with Compose V1 (`docker-compose`), and the commands in this guide use it. The `install.sh` wizard also works with the V2 plugin (`docker compose`), so a host that has only V2 can be installed. The backup, restore and upgrade scripts need V1, so install V1 1.29.2 on a production host (see [Prerequisites](#prerequisites)). The compose files use the V1 file format, which V2 also reads.
 
 ## See also
 
@@ -416,4 +498,6 @@ That constraint is internal. For **end-user installs**, the `install.sh` wizard 
 - [Environment variables reference](../reference/env-variables.md)
 - [Architecture overview](../reference/architecture.md)
 - [Hardening](../admin-guide/hardening.md)
+- [GitHub Actions](../ci-integration/github-actions.md)
+- [GitLab CI](../ci-integration/gitlab-ci.md)
 - [Postgres sizing and connection tuning](../admin-guide/postgres-tuning.md) - sizing `max_connections` against the `worker-scan` replica count from this page's capacity formula.

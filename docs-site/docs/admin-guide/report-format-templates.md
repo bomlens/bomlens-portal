@@ -3,22 +3,21 @@ id: report-format-templates
 title: Report format templates
 description: Set an organization header, label, and column selection for the vulnerability PDF/HTML report without changing its data.
 sidebar_label: Report format templates
-sidebar_position: 12
 ---
 
 # Report format templates
 
-An organization can set a header line, replace the default brand text, and narrow which columns the [vulnerability PDF report](../user-guide/vulnerabilities.md#download-a-report-pdf-or-excel) renders. With no row configured, the report renders exactly as it always has.
+An organization can set a header line, replace the default brand text, and narrow which columns the [vulnerability PDF report](../user-guide/reports.md#download-a-report-pdf-or-excel) renders. With no row configured, the report renders exactly as it always has.
 
 :::note Audience
-`super_admin` sets or removes the row. `developer` and above can read the current row and download reports that reflect it (downloading a report has required `developer`/`viewer` since those endpoints shipped).
+`super_admin` sets or removes the row, through the API only (no screen). `developer` and above can read the current row. Downloading the PDF report needs `viewer` or higher.
 :::
 
 ## What it can and cannot do
 
 One row per organization, covering the PDF/HTML report only; the separate Excel report keeps its own, wider column set and is not affected.
 
-- `header_text` and `org_label` are plain text, not markup. `header_text` adds one line under the report header; `org_label` replaces the "BomLens Portal" brand text. Both are HTML-escaped exactly like every other value the report already prints.
+- `header_text` (at most 8,000 characters) and `org_label` (at most 200) are plain text, not markup; a longer value is refused with `422`. The organization UUID is in the answer of `GET /v1/admin/organizations`, and `${JWT}` is the super admin's `access_token` from `POST /auth/login`. `header_text` adds one line under the report header; `org_label` replaces the "BomLens Portal" brand text. Both are HTML-escaped exactly like every other value the report already prints.
 - `vulnerability_columns` and `component_columns` are each a non-empty **subset** of a fixed vocabulary. Selecting fewer columns never reorders, renames, or computes a column; it only hides ones you did not list, always rendered in the same order the full report already uses.
 - Vulnerability columns: `cve`, `cvss`, `summary`, `status`.
 - Component columns: `name`, `version`, `license`, `severity`, `vulns`.
@@ -95,4 +94,4 @@ Confirm the project belongs to the organization the row was written for; a row n
 
 ## See also
 
-- [Vulnerabilities → PDF/Excel reports](../user-guide/vulnerabilities.md#download-a-report-pdf-or-excel): the document this formatting applies to.
+- [Vulnerabilities → PDF/Excel reports](../user-guide/reports.md#download-a-report-pdf-or-excel): the document this formatting applies to.

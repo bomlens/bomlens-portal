@@ -3,7 +3,6 @@ id: scan-frequency
 title: 스캔 주기
 description: BomLens Portal 프로젝트를 얼마나 자주 스캔할지 결정합니다 — 소스 변경 시 CI로 스캔하고, CVE 최신성은 Trivy DB 재매칭 beat에 맡깁니다.
 sidebar_label: 스캔 주기
-sidebar_position: 1
 ---
 
 # 스캔 주기
@@ -23,7 +22,7 @@ sidebar_position: 1
 | **SBOM** (배포하는 컴포넌트) | 의존성을 추가, 제거, 버전 변경할 때 — 즉 소스 변경. | 트리를 다시 읽는 **소스 스캔**. |
 | **취약점 데이터** (알려진 CVE) | 이미 배포 중인 컴포넌트에 대해 Trivy가 새 권고를 게시할 때. | **Trivy DB 갱신 + 재매칭 beat** — 재스캔 없음. |
 
-SBOM(소프트웨어 자재 명세)은 스캔이 만들어 내는 컴포넌트의 기계 판독 가능한 목록입니다. CVE(공통 취약점·노출 식별자)는 알려진 취약점의 공식 ID입니다.
+SBOM(소프트웨어 구성 명세)은 스캔이 만들어 내는 컴포넌트의 기계 판독 가능한 목록입니다. CVE(공통 취약점·노출 식별자)는 알려진 취약점의 공식 ID입니다.
 
 "새 CVE를 잡으려고" 매일 밤 재스캔을 거는 것이 흔한 실수입니다. 그럴 필요가 없습니다. BomLens Portal은 소스 스캔과 업로드한 SBOM을 갱신된 데이터베이스와 beat로 이미 재매칭합니다. CVE 최신성을 좇아 스캔을 걸면 큐 슬롯과 디스크만 소모합니다.
 
@@ -43,7 +42,7 @@ CI 템플릿이 이를 대신 연결하고 ref를 전달하므로, 브랜치와 
 - [Webhook](../ci-integration/webhooks.md) — 전체 CI 작업 없이 push·PR 이벤트만.
 
 :::tip 진짜 트리거는 lockfile 변경입니다
-CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`package-lock.json`, `pom.xml`, `go.mod`, `requirements.txt` 등) 변경에 한정하십시오. 문서만 고친 커밋은 SBOM을 바꾸지 않으므로 스캔이 필요 없습니다. 이렇게 하면 의존성 변경을 하나도 놓치지 않으면서 큐를 줄입니다.
+CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`package-lock.json`, `pom.xml`, `go.mod`, `requirements.txt` 등) 변경에 한정하십시오. 문서만 고친 커밋은 SBOM을 바꾸지 않으므로 스캔이 필요 없습니다. 이렇게 하면 의존성 변경을 하나도 놓치지 않으면서 큐를 줄입니다. 스캔을 필수 검사로 지정했다면 워크플로 자체는 계속 실행하고 스캔 스텝만 `if:` 조건으로 건너뛰세요. 경로 필터 때문에 시작하지 않은 워크플로는 필수 검사를 대기 상태로 남겨 병합을 막습니다. [chore PR에서 건너뛰고 싶음](../ci-integration/github-actions.md#chore-pr에서-건너뛰고-싶음)을 보세요.
 :::
 
 ## CVE 최신성은 beat에 맡깁니다 {#cve-freshness}
@@ -51,12 +50,12 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 이미 배포 중인 의존성에 대해 새로 공개된 CVE를 탐지하려고 스캔을 **예약하지 않습니다**. 두 백그라운드 작업이 그 일을 처리합니다.
 
 1. **Trivy DB 갱신**이 갱신된 취약점 데이터베이스를 받아 옵니다(기본 주간). [취약점 데이터](../admin-guide/vulnerability-data.md)를 참고하십시오.
-2. **재매칭 beat**가 몇 시간마다 기존 SBOM을 갱신된 데이터에 다시 대조하고, 배포에 웹훅이 설정되어 있으면 새 Critical·High CVE마다 Slack·Teams 메시지를 보냅니다 — 사용자 관점의 설명은 [재탐지](../user-guide/vulnerabilities.md#재탐지)입니다.
+2. **재매칭 beat**가 몇 시간마다 기존 SBOM을 갱신된 데이터에 다시 대조하고, 배포에 웹훅이 설정되어 있으면 새 Critical·High CVE마다 Slack·Teams 메시지를 보냅니다 — 사용자 관점의 설명은 [재탐지](../admin-guide/vulnerability-data.md#re-detection)입니다.
 
 그래서 소스 변경이 없는 유휴 프로젝트도 새 결과를 받고, 새 Critical·High CVE는 배포의 Slack·Teams 채널에 알림이 갑니다. 주기는 **소스 변경**의 문제이고 최신성은 **데이터베이스**의 문제이며, 데이터베이스는 이미 처리됩니다.
 
-:::caution 오래된 Trivy DB는 재탐지를 조용히 굶깁니다
-재매칭 beat는 자신이 읽는 데이터베이스만큼만 최신입니다. Trivy DB 갱신이 계속 실패하면, 스캔은 여전히 성공하더라도 새 CVE가 들어오지 않습니다. 이는 스캔 주기 결정이 아니라 데이터 최신성 사고입니다. [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing)로 진단·복구하십시오. `/admin/health`의 **Vulnerability data** 카드에서 오래됨 여부를 확인하십시오.
+:::caution 오래된 Trivy DB로는 새 CVE를 찾지 못합니다
+재매칭 beat는 자신이 읽는 데이터베이스만큼만 최신입니다. Trivy DB 갱신이 계속 실패하면, 스캔은 여전히 성공하더라도 새 CVE가 들어오지 않습니다. 이는 스캔 주기 결정이 아니라 데이터 최신성 사고입니다. [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing)로 진단·복구하십시오. `/admin/health`의 **데이터 피드** 카드에서 오래됨 여부를 확인하십시오.
 :::
 
 ## 규모에 맞는 주기 {#cadence}
@@ -71,11 +70,11 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 | 변동이 적은 장수 서비스 | PR + push만, 예약 없음 | 새 CVE는 beat가 처리하고 소스는 거의 안 움직입니다. |
 | 외부 코드 직접 포함 | 포함한 트리가 바뀔 때 스캔 | 패키지 매니저 이벤트가 스스로 발생하지 않습니다. |
 
-**예약** 스캔이 슬롯 값을 하는 유일한 경우는, 커밋 *없이* 의존성이 흐르는 프로젝트입니다 — 예를 들어 빌드 시점에 유동 버전 범위를 해석하는 빌드입니다. 그런 경우 주간 예약 스캔이 관측된 트리를 다시 고정합니다. 그 외에는 소스 변경 트리거와 재매칭 beat가 더 낫습니다.
+**예약** 스캔이 슬롯 값을 하는 유일한 경우는, 커밋 *없이* 의존성이 흐르는 프로젝트입니다 — 예를 들어 빌드 시점에 유동 버전 범위를 해석하는 빌드입니다. 그런 경우 주간 스캔이 관측된 트리를 다시 고정합니다. 이 스캔은 CI의 기본 브랜치 예약 파이프라인으로 실행하세요. 포털 자체의 [예약 스캔](../ci-integration/scheduled-scans.md)에는 `ref`가 없어서, CI나 Webhook이 이미 `main`을 스캔하는 프로젝트에서는 현재 결과가 되지 않습니다. 그 외에는 소스 변경 트리거와 재매칭 beat가 더 낫습니다.
 
 ### 컨테이너 이미지 {#container-images}
 
-컨테이너 스캔은 재매칭하지 **않습니다**. 배포 중인 이미지의 새 CVE는 다시 스캔해야 나타나므로, 빌드할 때 스캔하고 배포해 두는 동안에는 매주 예약으로 스캔하십시오.
+컨테이너 스캔은 재매칭하지 **않습니다**. 배포 중인 이미지의 새 CVE는 다시 스캔해야 나타나므로, 빌드할 때 스캔하고 배포해 두는 동안에는 매주 예약으로 스캔하십시오. 포털의 예약 스캔은 `source` 스캔만 실행하므로, 주간 이미지 스캔은 CI의 예약(cron) 잡에서 GitHub Action은 `scan-kind: container`, GitLab 템플릿은 `TRUSTEDOSS_SCAN_KIND: container`로 실행하세요.
 
 보존 덕분에 이를 감당할 수 있습니다. 브랜치·PR별로 최신 스캔만 live로 남고, 대체된 스냅샷은 유예 기간 뒤 회수되며, `release` 레이블 스캔은 영구 보존됩니다. PR이 많은 저장소가 디스크를 채우지 않도록 [스캔 보존](../admin-guide/scan-retention.md)에서 기간을 조정하십시오.
 
@@ -91,7 +90,7 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 <!-- docs-uat: id=bp-scan-frequency-3 kind=manual tier=manual -->
 3. 최근 소스 스캔이 **없는** 프로젝트도 Trivy DB 갱신 후 **취약점** 탭에 새 결과가 나타납니다 — 예약이 아니라 재매칭 beat가 CVE 최신성을 담당한다는 증거입니다.
 <!-- docs-uat: id=bp-scan-frequency-4 kind=manual tier=manual -->
-4. `/admin/health`의 **Vulnerability data** 카드가 최근 갱신(최신성 `fresh`)을 보고하여, beat가 대조할 최신 데이터가 있습니다.
+4. `/admin/health`의 **데이터 피드** 카드가 최근 갱신(최신성 `fresh`)을 보고하여, beat가 대조할 최신 데이터가 있습니다.
 <!-- docs-uat: id=bp-scan-frequency-5 kind=manual tier=manual -->
 5. 단지 CVE를 잡으려고 매일 밤 재스캔을 돌리고 있지 **않습니다** — 그렇다면 제거하고 beat에 맡기십시오.
 
@@ -100,7 +99,7 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 - [스캔](../user-guide/scans.md) — 스캔별 수명 주기
 - [스캔 보존](../admin-guide/scan-retention.md) — 이력을 유용하게, 디스크를 한정되게 유지
 - [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) — 갱신 + 재매칭 수명 주기
-- [재탐지](../user-guide/vulnerabilities.md#재탐지) — 재스캔 없이 새 CVE가 드러나는 방식
+- [재탐지](../admin-guide/vulnerability-data.md#re-detection) — 재스캔 없이 새 CVE가 드러나는 방식
 - [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing): 오래된 Trivy DB 복구
 - [GitHub Actions](../ci-integration/github-actions.md)
 - [GitLab CI](../ci-integration/gitlab-ci.md)

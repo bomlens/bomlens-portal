@@ -360,7 +360,7 @@ env:
   # -------------------------------------------------------------------------
   # DB connection pool (B1). Total connections per process = size + overflow,
   # multiplied by backend.replicaCount x backend.uvicornWorkers for the
-  # backend tier. W2 (concurrency-scaling-plan-2026-08-22.md §1.6) lowered
+  # backend tier. W2 lowered
   # these from 20/10/5/5; the OLD defaults put the backend tier alone at
   # 2 x 4 x 30 = 240 connections against Postgres' default 100. Mind the
   # budget (see NOTES.txt, which renders from the same formula as
@@ -669,7 +669,7 @@ configCheckJob:
 # ===========================================================================
 backend:
   replicaCount: 2
-  # W1 (concurrency-scaling-plan-2026-08-22.md §1.6/§3.5): the number of
+  # W1: the number of
   # uvicorn worker PROCESSES each backend pod runs. deployment-backend.yaml
   # injects this as the UVICORN_WORKERS env var, which
   # apps/backend/Dockerfile.prod's CMD reads at container start (a real
@@ -742,7 +742,7 @@ backend:
     capabilities:
       drop:
         - ALL
-  # W8 (concurrency-scaling-plan-2026-08-22.md §3.5): this is an availability
+  # W8: this is an availability
   # fix for an already-standing gap, not a feature flag, so it applies
   # unconditionally rather than behind an `enabled` toggle (unlike
   # worker.autoscaling below, which stays opt-in). maxUnavailable: 1 fits
@@ -774,9 +774,8 @@ backend:
       whenUnsatisfiable: ScheduleAnyway
 
 # ===========================================================================
-# Celery workers - split into two dedicated workloads (S3,
-# concurrency-scaling-plan-2026-08-22.md §3.2/§4/§5, "S3에 대한 판단" /
-# "큐 분리는 롤링 업그레이드 중에...").
+# Celery workers - split into two dedicated workloads (S3). A rolling upgrade
+# must not leave a message on a queue that no worker takes.
 #
 # worker.scan runs the scan pipeline (scan_source, scan_container,
 # ingest_sbom, scan_reachability) - the only tasks that can occupy a slot for
@@ -925,7 +924,7 @@ worker:
   scan:
     replicaCount: 2
     concurrency: 2
-    # S4 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): how long Kubernetes
+    # S4: how long Kubernetes
     # waits, after sending SIGTERM, before it SIGKILLs a terminating worker
     # pod. Unchanged from the pre-split default: the scan pipeline's hard
     # time limit (SCAN_HARD_TIME_LIMIT_SECONDS,
@@ -949,7 +948,7 @@ worker:
     # default worker does not need it.
     autoscaling:
       enabled: false
-      # S5 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): "cpu" is this
+      # S5: "cpu" is this
       # chart's original, only-ever-existed behavior -- a HorizontalPodAutoscaler
       # (hpa-worker-scan.yaml) scaling on CPU utilization. "queue" replaces it
       # with a KEDA ScaledObject (scaledobject-worker-scan.yaml) that scales

@@ -3,7 +3,6 @@ id: helm
 title: Helm으로 Kubernetes에 설치
 description: 프로덕션 등급 Helm 차트로 BomLens Portal을 Kubernetes에 배포합니다 — 번들 또는 외부 PostgreSQL·Redis, Ingress TLS, 마이그레이션 Job.
 sidebar_label: Helm / Kubernetes
-sidebar_position: 3
 ---
 
 # Helm으로 Kubernetes에 설치
@@ -33,7 +32,7 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
 :::
 
 :::info 취약점 매칭은 차트 내장
-워커 파드는 Trivy DB를 포함하며 `ghcr.io/aquasecurity/trivy-db`에서(또는 `env.trivy.dbRepository` 미러에서) 다운로드·갱신합니다. 외부 취약점 엔진은 필요하지 않습니다. [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
+워커 파드는 Trivy DB를 `ghcr.io/aquasecurity/trivy-db`에서(또는 `env.trivy.dbRepository` 미러에서) 다운로드·갱신합니다. 외부 취약점 엔진은 필요하지 않습니다. [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
 :::
 
 ## 차트가 배포하는 것
@@ -41,12 +40,14 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
 | 워크로드 | 종류 | 비고 |
 |---|---|---|
 | backend | Deployment | FastAPI API. `AUTO_MIGRATE=false`이며 마이그레이션은 Job이 수행합니다. |
-| worker | Deployment (+ 선택적 HPA) | Celery 워커 (cdxgen / scancode / Trivy). |
-| worker-engine | Deployment, Role, ServiceAccount, NetworkPolicy | BomLens 엔진 워커이며 기본으로 켜져 있습니다(`worker.engine.enabled`). 엔진 컨테이너마다 Job을 하나씩 만듭니다. [Helm의 엔진](../admin-guide/dynamic-scan-executor.md#engine-helm)을 봅니다. |
+| worker-scan | Deployment (+ 선택적 HPA) | 스캔 파이프라인용 Celery 워커 (cdxgen / scancode / Trivy). |
+| worker-default | Deployment (+ 선택적 HPA) | 알림, 감사 반출, 카탈로그 갱신 같은 나머지 백그라운드 작업용 Celery 워커. |
+| worker-engine | Deployment, Role, ServiceAccount, NetworkPolicy | BomLens 엔진 워커이며 기본으로 켜져 있습니다(`worker.engine.enabled`). 엔진 컨테이너마다 Job을 하나씩 만듭니다. [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)을 봅니다. |
 | beat | Deployment (replicas: 1) | Celery 스케줄러. 싱글턴입니다. |
 | frontend | Deployment | nginx 위 React SPA (`:8080`). |
 | postgres | StatefulSet | 선택적 번들 (`postgres.bundled`). |
 | redis | Deployment | 선택적 번들 (`redis.bundled`). |
+| check-config | Job (pre-install / pre-upgrade 훅) | `migrate` 전에 설정을 검사합니다(`scripts.check_config`). |
 | migrate | Job (pre-install / pre-upgrade 훅) | owner 역할로 `alembic upgrade head`. |
 | sca-verdict-check | Job (pre-upgrade 훅) | `migrate` 전에 `python -m scripts.sca_verdict_cutover --check`를 실행합니다. 0.30.1이 끝내지 않은 데이터베이스에서 0.31.0 이후로 올리는 일을 멈춥니다. [0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)를 보십시오. |
 | ingress | Ingress | cert-manager TLS; API + SPA 라우팅. |
@@ -75,14 +76,14 @@ Ingress, 데이터베이스 마이그레이션 Job을 포함합니다. PostgreSQ
   받아들여지기만 하고 효과가 없어, 네트워크가 없어야 하는 엔진 Job이 격리되지
   않습니다. CNI가 NetworkPolicy를 집행하는지 확인하고, 네트워크가 없는 Job이
   클러스터 밖으로 연결할 수 없는지 시험하십시오.
-  [엔진 워커 권한의 한계](../admin-guide/dynamic-scan-executor.md#engine-helm)를 참고하십시오.
+  [엔진 워커 권한의 한계](../admin-guide/scan-engine.md#engine-helm)를 참고하십시오.
 - **Pod Security `baseline` 이하의 제한**을 적용한 네임스페이스. 엔진의 1단계는
   일부 권한을 가진 root로 실행되는데 `restricted`는 이를 거부합니다.
 - `networkPolicy.workerEngine.apiServerEgress`에 넣을 Kubernetes API 서버의 주소와
   포트. `kubectl get endpoints kubernetes`로 확인합니다.
 
 엔진 대신 기존 방식(in-process) 엔진을 쓰면 마지막 세 항목은 필요 없습니다.
-[기존 방식 엔진 유지](../admin-guide/dynamic-scan-executor.md#engine-helm)를 참고하십시오.
+[기존 방식 엔진 유지](../admin-guide/scan-engine.md#engine-helm)를 참고하십시오.
 
 ## 설치 전 차트 검증
 
@@ -123,7 +124,7 @@ helm template trustedoss charts/trustedoss --namespace trustedoss \
 렌더를 거부하므로 두 값을 함께 설정합니다. `10.0.0.1/32`는 렌더만 통과시키는
 자리표시자 주소입니다.
 
-## 빠른 시작 (번들 데이터스토어, 평가용)
+## 빠른 시작 (번들 데이터스토어, 평가용) {#quick-start}
 
 PostgreSQL과 Redis를 클러스터 내부에서 실행합니다. 빠르게 띄울 수 있지만
 프로덕션 데이터에는 **권장하지 않습니다**.
@@ -151,27 +152,50 @@ networkPolicy:
             protocol: TCP
 ```
 
+비밀값 네 개를 먼저 파일에 쓰고 그 파일을 보관하십시오. Helm은 값을 릴리스 기록에만 남기고, 이후 `helm upgrade`에 `-f`나 `--set`을 하나라도 주면 이전 값을 버립니다. 이 파일이 없으면 새 비밀값을 만들 수밖에 없고, 그러면 데이터베이스 접속이 끊기고 저장된 자격증명을 읽지 못합니다. 파일은 버전 관리에 넣지 말고 본인만 읽을 수 있게 두십시오.
+
+<!-- docs-uat: id=helm-secret-values kind=shell ctx=host tier=manual waiver=creates-the-operator-secret-file -->
+```bash
+( umask 077; set -o noclobber; cat > values.secret.yaml <<EOF
+env:
+  secret:
+    secretKey: "$(openssl rand -hex 32)"
+    apiKeyHmacSecret: "$(openssl rand -hex 32)"
+    githubAppEncryptionKey: "$(openssl rand -base64 32 | tr '+/' '-_')"
+postgres:
+  auth:
+    password: "$(openssl rand -hex 24)"
+EOF
+)
+```
+
+`values.secret.yaml`이 이미 있으면 명령은 오류를 내고 파일을 그대로 둡니다. 있는 파일을 그대로 쓰십시오. 새 비밀값으로 덮어쓰면 데이터베이스 접속이 끊기고 저장된 자격증명을 읽지 못합니다.
+
 <!-- docs-uat: id=helm-install-bundled kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git && cd bomlens-portal
 helm install trustedoss ./charts/trustedoss \
   --namespace trustedoss --create-namespace \
   -f ../values.engine.yaml \
+  -f ../values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
-  --set env.secret.secretKey="$(openssl rand -hex 32)" \
-  --set env.secret.apiKeyHmacSecret="$(openssl rand -hex 32)" \
-  --set env.secret.githubAppEncryptionKey="$(openssl rand -base64 32 | tr '+/' '-_')" \
-  --set postgres.auth.password="$(openssl rand -hex 24)" \
+  --set trivyCache.persistence.size=5Gi \
   --set ingress.host=trustedoss.example.com \
   --set env.corsAllowedOrigins=https://trustedoss.example.com
 ```
 
 `trustedoss.example.com`을 자신의 호스트명으로 바꾸고, 해당 호스트의 DNS가 인그레스
-컨트롤러를 가리키는지 확인하십시오. `-f` 경로는 `values.engine.yaml`이 체크아웃
-옆에 있다고 가정하므로, 파일을 저장한 위치에 맞게 바꾸십시오.
+컨트롤러를 가리키는지 확인하십시오. `-f` 경로는 `values.engine.yaml`과 `values.secret.yaml`이
+체크아웃 옆에 있다고 가정합니다(모든 `helm` 명령은 체크아웃이 있는 디렉터리에서 실행하십시오).
+파일을 저장한 위치에 맞게 바꾸십시오. 이후 모든 `helm upgrade`에도 같은 `-f` 파일과 `--set` 값을 줍니다.
+이미 `--set`으로 비밀값을 주고 설치했다면 `( umask 077; helm get values trustedoss -n trustedoss -o yaml > values.secret.yaml )`로
+읽어 내 그 파일을 보관하십시오.
+
+자체 가입은 기본으로 열려 있습니다(`AUTH_SELF_REGISTRATION`이 `true`). `/register`에 접속할 수
+있는 사람은 누구나 계정을 만들 수 있으므로 사내 설치라면 `env.extraEnv.AUTH_SELF_REGISTRATION: "false"`로 끄십시오([차트가 이름을 붙이지 않은 설정](#extra-env)과 [하드닝](../admin-guide/hardening.md) 참고).
 
 설치가 거부되면 메시지가 빠진 값을 한꺼번에 나열합니다. 엔진 없이 시작하려면
-`values.engine.yaml` 없이 [기존 방식 엔진 유지](../admin-guide/dynamic-scan-executor.md#engine-helm)의
+`values.engine.yaml` 없이 [기존 방식 엔진 유지](../admin-guide/scan-engine.md#engine-helm)의
 폴백 값 세 개를 쓰십시오.
 
 :::note 엔진을 허용하는 네임스페이스가 필요합니다
@@ -211,7 +235,7 @@ unset ADMIN_PASSWORD
 같은 이메일로 다시 실행하면 계정을 그대로 두고 활성 상태로 되돌립니다. 비밀번호는
 바꾸지 않습니다.
 
-## 프로덕션(외부 관리형 데이터스토어 권장)
+## 프로덕션(외부 관리형 데이터스토어 권장) {#production}
 
 클러스터 내부 번들 대신 PostgreSQL은 Cloud SQL / RDS, Redis는 Memorystore /
 ElastiCache를 권장합니다. values 파일을 제공하십시오.
@@ -278,7 +302,7 @@ worker:
     enabled: false
 ```
 
-두 경로는 [Helm의 엔진](../admin-guide/dynamic-scan-executor.md#engine-helm)에서
+두 경로는 [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)에서
 설명합니다.
 
 ### 기동 시 데이터베이스 역할 확인 {#database-role-check}
@@ -299,13 +323,6 @@ worker:
 두 번째 경우를 경고가 아니라 기동 실패로 다루려면 `REQUIRE_DB_ROLE_SEPARATION=true`를
 설정합니다. 단일 역할도 지원하는 구성이라 기본값은 꺼짐이며, 분리가 필수인 곳에서만
 켜십시오. 권한을 판정할 수 없으면 통과시키지 않고 막습니다.
-
-:::note 예전 버전의 기동 거부
-이전 버전은 `DATABASE_URL_APP`이 설정돼 있는데 접속한 역할이 `trustedoss_app`이
-아니면 무조건 기동을 거부했습니다. 차트는 그 키를 언제나 쓰기 때문에, `values.yaml`이
-권하는 구성인 단일 역할 외부 데이터베이스가 뜨지 못했습니다. 게다가 오류 메시지는
-쿠버네티스에는 있지도 않은 `docker-compose` 배선을 확인하라고 안내했습니다.
-:::
 
 설치합니다.
 
@@ -422,9 +439,31 @@ Secrets → Postgres Service / StatefulSet → 마이그레이션 Job이며, Job
 
 ## 업그레이드
 
+먼저 체크아웃을 갱신합니다.
+
+<!-- docs-uat: id=helm-upgrade-checkout kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+git -C bomlens-portal fetch --tags && git -C bomlens-portal checkout v<새-버전>
+```
+
+그다음 설치할 때와 같은 값으로 업그레이드합니다. `helm upgrade`에 `-f`나 `--set`을 하나라도 주면 이전 값을 모두 버리므로 전부 다시 줘야 합니다. [빠른 시작](#quick-start)으로 설치했다면 모든 `-f` 파일과 `--set`, `fullnameOverride`까지 다시 줍니다.
+
+<!-- docs-uat: id=helm-upgrade-quick-start kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
+  --namespace trustedoss \
+  -f values.engine.yaml \
+  -f values.secret.yaml \
+  --set fullnameOverride=bomlens-portal \
+  --set trivyCache.persistence.size=5Gi \
+  --set ingress.host=trustedoss.example.com \
+  --set env.corsAllowedOrigins=https://trustedoss.example.com
+```
+
+`fullnameOverride`를 빼면 모든 객체의 이름(`charts/trustedoss/templates/_helpers.tpl`의 `trustedoss.fullname`)이 바뀌어 PostgreSQL StatefulSet과 작업 공간 클레임도 달라집니다. 그러면 빈 데이터베이스로 시작하고, 기존 PostgreSQL은 쓰이지 않은 채 남으며, 기존 작업 공간 클레임은 그 안의 스캔 파일과 함께 삭제됩니다. [운영](#production) 설치라면 설치할 때 쓴 값 파일을 그대로 씁니다.
+
 <!-- docs-uat: id=helm-upgrade kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 ```bash
-git -C bomlens-portal pull && git -C bomlens-portal checkout <새-태그>
 helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   --namespace trustedoss \
   -f values.prod.yaml
@@ -439,7 +478,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 설치본에 `helm upgrade`를 실행하면 값을 제공하기 전까지 실패합니다.
 `--reuse-values`도 마찬가지입니다. 이전 values에 새 기본값이 없기 때문입니다.
 엔진 값(`networkPolicy.enabled`, `networkPolicy.workerEngine.apiServerEgress`, 외부
-데이터스토어를 쓴다면 그 규칙도, [Helm의 엔진](../admin-guide/dynamic-scan-executor.md#engine-helm) 참고)을
+데이터스토어를 쓴다면 그 규칙도, [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm) 참고)을
 추가하거나, `env.scan.engine=inprocess`, `env.scan.containerEngine=inprocess`,
 `worker.engine.enabled=false`로 기존 방식 엔진을 유지하십시오. 실행 중인 스캔이
 없을 때 업그레이드하십시오.
@@ -491,7 +530,7 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 | `postgres.bundled` | `true` | `false` → `env.database.*`(외부) 사용. |
 | `redis.bundled` | `true` | `false` → `env.redis.url`(외부) 사용. |
 | `env.trivy.dbRepository` | `ghcr.io/aquasecurity/trivy-db` | air-gapped 사내 미러로 오버라이드. [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
-| `env.trivy.dbRefreshHours` | `168` | 주간 Trivy DB refresh. 낮추면 신선도↑. |
+| `env.trivy.dbRefreshHours` | `168` | 관리자 화면에 표시하는 갱신 주기. 실제 갱신은 매주 일요일 03:00 UTC에 돌며 이 값으로 바뀌지 않습니다. |
 | `trivyCache.persistence.enabled` | `true` | 백엔드와 작업자가 함께 쓰는 Trivy DB 클레임입니다. 재시작할 때마다 다시 내려받지 않습니다. |
 | `trivyCache.persistence.size` | `2Gi` | 지금 DB 크기로는 여유가 거의 없습니다. [Trivy 캐시 크기](#trivy-cache-size)를 봅니다. |
 | `workspace.persistence.storageClassName` | `""` | 다중 노드 클러스터의 공유 스캔 볼륨용 RWX 클래스. |
@@ -571,7 +610,7 @@ image:
 ```
 
 공개된 이미지의 다이제스트는
-`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.23.1`(또는
+`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.31.0`(또는
 `docker buildx imagetools inspect`)로 확인합니다. `sha256:` 뒤에 소문자 16진수
 64자가 오지 않는 값이면 렌더링이 실패합니다.
 
@@ -611,7 +650,7 @@ metrics:
 ### 스캔 워커용 네트워크 정책 {#network-policy}
 
 기본 BomLens 엔진에는 `networkPolicy.enabled: true`가 필요하므로 기본 설치에서는 이
-정책이 켜져 있습니다. 엔진 자체의 정책은 [Helm의 엔진](../admin-guide/dynamic-scan-executor.md#engine-helm)에서
+정책이 켜져 있습니다. 엔진 자체의 정책은 [Helm의 엔진](../admin-guide/scan-engine.md#engine-helm)에서
 설명합니다.
 
 worker-scan은 cdxgen을 실행하고, cdxgen은 스캔 대상 프로젝트의 빌드 도구를
@@ -729,7 +768,7 @@ env:
 <!-- docs-uat: id=helm-extra-env-secret kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 
 ```bash
-kubectl create secret generic trustedoss-notifications \
+kubectl -n trustedoss create secret generic trustedoss-notifications \
   --from-literal=SMTP_HOST=smtp.example.com \
   --from-literal=SMTP_USER=portal@example.com \
   --from-literal=SMTP_PASSWORD='...' \
@@ -744,17 +783,32 @@ env:
 ```
 
 Helm 설치에서 OAuth 로그인, SMTP·Slack·Teams 알림, 저장소에 포함된 코드 식별
-서비스, Jira 연동에 닿는 방법이 이것입니다. 이전에는 Helm 설치에서 이 설정들을
-아예 지정할 수 없었고, 그 격차를 메우는 것이 이번 변경입니다.
+서비스, Jira 연동에 닿는 방법이 이것입니다.
+
+## 크기 산정과 차트가 남기는 것 {#sizing}
+
+차트가 기본으로 요청하는 볼륨은 작업 공간(`workspace.persistence.size` 20Gi, 공유, `ReadWriteMany`), Trivy 캐시(2Gi, 작습니다. [Trivy 캐시 크기](#trivy-cache-size) 참고), 백업(`backups.persistence.size` 50Gi. 백업 하나는 데이터베이스 덤프에 작업 공간을 더한 크기이므로 둘의 합에 8을 곱해 잡으십시오), 보안 검사 파일(10Gi), 번들 PostgreSQL(10Gi)입니다. 이미지를 빼고 Trivy 캐시를 제외하면 모두 약 90Gi입니다. 노드는 스캔 워커의 메모리(스캔 하나가 약 6 GB까지 오름)와 엔진 Job을 감당해야 합니다. 모든 크기와 자원 요청은 이 페이지의 값 표와 차트 README에 있습니다.
+
+번들 PostgreSQL은 훅으로 설치되므로 `helm upgrade`마다 다시 만들어집니다. 볼륨은 유지되지만 업그레이드마다 잠시 데이터베이스를 쓸 수 없습니다. 이를 피하려면 외부 데이터베이스를 쓰십시오.
+
+## 제거 {#uninstall}
+
+<!-- docs-uat: id=helm-uninstall kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+helm uninstall trustedoss -n trustedoss
+```
+
+`helm uninstall`은 모든 것을 지우지 않습니다. Secret, 설정, 번들 PostgreSQL은 훅으로 설치되어 Helm이 제거 때 삭제하지 않으므로 네임스페이스에 남습니다. 백업과 보안 검사 클레임은 일부러 남깁니다(`backups.persistence.keepOnUninstall`, `securityChecks.persistence.keepOnUninstall`, 둘 다 `true`). 번들 PostgreSQL의 클레임도 남습니다. 스캔 작업 공간 클레임과 Trivy 캐시 클레임은 릴리스와 함께 삭제되므로 스캔 파일과 내려받은 취약점 데이터베이스가 사라지고, 데이터베이스는 다음 설치 때 다시 내려받습니다. 같은 네임스페이스를 새 설치에 쓰기 전에 필요한 것을 백업에서 복사해 두십시오. `kubectl -n trustedoss get secret,configmap,statefulset,pvc`로 남은 것을 확인하고 이름을 지정해 삭제하거나, 네임스페이스를 삭제하면 클레임과 그 안의 백업도 함께 사라집니다.
 
 ## 작동 확인
 
 <!-- docs-uat: id=helm-verify-migrate-job kind=manual tier=manual -->
-1. 마이그레이션 Job이 완료되었는지 확인합니다.
+1. 마이그레이션 Job이 실패하지 않았는지 확인합니다.
 
    ```bash
    kubectl -n trustedoss get jobs
-   # trustedoss migrate Job의 COMPLETIONS가 1/1 이어야 합니다.
+   # migrate Job은 성공하면 삭제되므로 정상 설치에는 목록에 없습니다.
+   # 목록에 남아 있으면 실패한 것이므로 그 로그를 읽습니다.
    ```
 
 <!-- docs-uat: id=helm-verify-pods-ready kind=manual tier=manual -->

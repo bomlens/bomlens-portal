@@ -52,11 +52,12 @@ That's it. The action:
 |---|---|---|---|
 | `api-url` | yes | none | BomLens Portal base URL, e.g. `https://trustedoss.example.com`. Trailing slash OK. |
 | `api-key` | yes | none | API key with the `tos_<prefix>_<secret>` shape. **Always** supply via `${{ secrets.* }}`. |
-| `project-id` | yes | none | BomLens Portal project UUID. Get it from the project's Settings tab → CI/CD. |
+| `project-id` | yes | none | BomLens Portal project UUID: the last path segment of the project's portal URL (`/projects/<uuid>`). |
 | `scan-kind` | no | `source` | `source` runs cdxgen + Trivy. `container` runs Trivy on the image named by `image-ref`. |
 | `image-ref` | when `scan-kind: container` | none | Image the portal pulls, e.g. `ghcr.io/acme/api:1.4.0`. Push it before this step runs; a tag that exists only on the runner is not reachable. |
 | `fail-on-gate` | no | `true` | If `true`, the job exits 1 when the gate verdict is `fail`. Set to `false` for advisory-only mode. |
 | `post-pr-comment` | no | `true` | If `true` (and the workflow was triggered by `pull_request`), posts the SCA report as a PR comment. |
+| `sarif-file` | no | none | Path to write the scan's open findings to as a SARIF 2.1.0 document, for upload to the repository's Code scanning tab. Empty writes nothing. Written in exit-code mode only. |
 | `poll-timeout-seconds` | no | `1800` | Max seconds to wait for the scan to reach a terminal state. Real source scans typically finish in 1–10 min (cdxgen + Trivy). |
 | `poll-interval-seconds` | no | `30` | Seconds between scan-status polls. |
 | `gate-mode` | no | `exit-code` | `exit-code` exits 1 when the gate fails. `status` asks BomLens Portal to post a commit status and exits 1 only when it could not. See the commit status mode guide in the documentation. |
@@ -69,10 +70,19 @@ That's it. The action:
 | Name | Description |
 |---|---|
 | `scan-id` | UUID of the scan that was enqueued and evaluated. |
-| `gate` | `pass` or `fail`. |
+| `gate` | `pass` or `fail`. In status mode, the verdict the commit status was posted for. |
 | `reason` | Human-readable reason when `gate == 'fail'`. On a pass it is empty, unless the portal has `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` on and left components out of the verdict, in which case it says how many. Use `gate`, not an empty `reason`, to tell pass from fail. |
 | `critical-cve-count` | Open critical-severity findings on the evaluated scan. |
 | `forbidden-license-count` | Distinct components with at least one forbidden-classification license. |
+| `malicious-component-count` | Distinct components the malicious-package snapshot flags. These block regardless of severity. |
+| `epss-gate-count` | Open findings whose EPSS score met or exceeded the configured EPSS threshold. `0` when the EPSS gate is off (the default). |
+| `epss-outcome` | What the EPSS axis was able to judge: `not_configured`, `evaluated`, `partial` or `no_data`. |
+| `kev-gate-count` | Open findings whose CVE is in the CISA Known Exploited Vulnerabilities catalog. `0` when the KEV axis is off (the default). |
+| `kev-outcome` | What the KEV axis was able to judge, with the same four values. |
+| `eol-gate-count` | Components on the evaluated scan whose release line is past end of life. `0` when the end-of-life axis is off (the default). |
+| `eol-outcome` | What the end-of-life axis was able to judge, with the same four values. |
+| `component-outcome` | What the scan's SBOM ended up containing: `components_found`, `empty_no_manifests` or `empty_with_manifests`. The last two mean a passing gate judged nothing. |
+| `sarif-file` | Path of the SARIF document written, or empty when the input was not set or the gate mode is `status`. |
 | `commit-status` | Status mode: the commit status BomLens Portal posted, or `pending` when the wait ran out. |
 | `status-posted` | Status mode: `true` when the code host accepted the commit status. |
 | `checks` | Status mode: the per-gate results of the verdict as a JSON array. |
@@ -104,6 +114,7 @@ Useful while you're seeding policies and don't want to block PRs yet.
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     scan-kind: container
+    image-ref: ghcr.io/acme/api:${{ github.sha }}
 ```
 
 ### Branch on the gate verdict in a follow-up step
@@ -131,11 +142,13 @@ Useful while you're seeding policies and don't want to block PRs yet.
 
 ### 1. Create an API key
 
-In the portal: **/integrations → API keys → New API key**. Pick scope `project`
-and bind it to the project this workflow scans (or `team` to cover every project
-a team owns). Keys inherit the issuing user's role — there is no per-key
-allowed-actions list in this release. Copy the `tos_<prefix>_<secret>` token
-shown once at creation time.
+In the portal: **/integrations → API keys → Create API key**. Pick scope
+`project` and bind it to the project this workflow scans (or `team` to cover
+every project a team owns). Set "What this key may do" to Read and write: this
+action starts a scan, and a read-only key, which is the default, is refused.
+Keys inherit the issuing user's role and there is no per-key allowed-actions
+list in this release. Copy the `tos_<prefix>_<secret>` token shown once at
+creation time.
 
 ### 2. Store secrets in GitHub
 
@@ -154,7 +167,7 @@ The examples above name a release tag. A tag can be moved or deleted, so pin
 the commit itself for maximum reproducibility:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1334bec191be9a5a09f31d1be6bb814ad3afbae7
+- uses: bomlens/bomlens-portal/actions/scan@1ed417c096abb7f364893d204c3b3e87b8e23ab1  # v0.31.0
 ```
 
 ---
@@ -176,10 +189,11 @@ The action does **not** require Docker.
 | Symptom | Likely cause |
 |---|---|
 | `401 Authentication required` | `api-key` is empty, expired, or revoked. Check the key list in the portal. |
-| `404 project ... not found` | `project-id` is wrong, or the API key's owner is not on the project's team. The portal returns 404 (not 403) on cross-team access by design — see CLAUDE.md "existence-hide pattern". |
+| `403 Forbidden` on starting the scan | The API key is read-only (the default; issue a key whose "What this key may do" is Read and write), its scope does not cover the project, or its issuer is below `developer` in the project's group. The response's `detail` names which. |
+| `404 project ... not found` | `project-id` is wrong, or the project is hidden from the API key's owner. The portal answers 404 on some cross-team requests so that it does not reveal which projects exist. |
 | Polling times out at 30 min | The scan is taking longer than 30 min. Bump `poll-timeout-seconds`, or check the Admin → Scans dashboard for stuck workers. |
 | `jq is required but was not found` | Self-hosted runner without jq. Add `apt-get install -y jq` (Debian/Ubuntu) or `apk add jq` (Alpine) to your runner image. |
-| PR comment not appearing | The portal's GitHub App needs PR write permission on the repo, OR `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side. The action itself only calls the portal — it does not call api.github.com. |
+| PR comment not appearing | `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` must be configured on the portal side, with write access to the repository's pull requests. The action itself only calls the portal and does not call api.github.com. The portal's GitHub App connection is used for commit statuses, not for this comment. |
 
 ---
 

@@ -31,7 +31,7 @@ BomLens Portal was formerly named TRUSCA.
 
 ## Scan engine
 
-BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). Under Docker Compose it runs [BomLens](https://github.com/sktelecom/bomlens) as the scan engine by default (`SCAN_ENGINE` for source scans and `SCAN_CONTAINER_ENGINE` for container scans; set both to `inprocess` for the in-process pipeline), and so does the Helm chart. BomLens is an open source SBOM generator and open-source risk assessor from SK Telecom's open source program office. It runs on a single machine and produces CycloneDX SBOMs, notices and security reports; BomLens Portal adds what a whole organization needs on top of them: a project inventory, vulnerability triage, and license policy gates. See the administrator guide, "Dynamic scan executor", for how to turn it on.
+BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). Under Docker Compose it runs [BomLens](https://github.com/sktelecom/bomlens) as the scan engine by default (`SCAN_ENGINE` for source scans and `SCAN_CONTAINER_ENGINE` for container scans; set both to `inprocess` for the in-process pipeline), and so does the Helm chart. BomLens is an open source SBOM generator and open-source risk assessor from SK Telecom's open source program office. It runs on a single machine and produces CycloneDX SBOMs, notices and security reports; BomLens Portal adds what a whole organization needs on top of them: a project inventory, vulnerability triage, and license policy gates. See the administrator guide, "Dynamic scan executor", for how to change the engine.
 
 ![Project list](docs-site/static/img/screenshots/user-projects-list.png)
 *Project list — risk roll-up across every scanned project.*
@@ -40,7 +40,7 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 *Vulnerability list: CVEs matched against Trivy's DB (NVD + OSV + GHSA), with CISA KEV and EPSS added from separate feeds, and a 7-state VEX triage workflow.*
 
 ![SBOM export](docs-site/static/img/screenshots/user-sbom-tab.png)
-*SBOM tab — CycloneDX and SPDX export in JSON, XML, and Tag-Value.*
+*Reports tab - CycloneDX and SPDX export in JSON, XML, and Tag-Value.*
 
 ![Admin health](docs-site/static/img/screenshots/admin-health-cards.png)
 *Admin System Health — service status, scan queue, disk, and Trivy DB freshness at a glance.*
@@ -49,12 +49,12 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 
 - Component detection across 30+ language ecosystems (cdxgen, CycloneDX generator), with direct vs. transitive dependency-graph depth
 - Dynamic per-environment scanning (opt-in, on-prem): `SCAN_EXECUTOR=local_docker` launches a per-environment cdxgen sidecar for toolchains the worker does not carry; closes the Android gap (no SDK in the worker → 0 components) by routing to the Android SDK image. See the [admin guide](https://bomlens.github.io/bomlens-portal/docs/admin-guide/dynamic-scan-executor)
-- License classification with allowed / conditional / forbidden tiers, scored against a fixed classification catalog (dynamic per-team policy editing is on the [roadmap](ROADMAP.md))
+- License classification with allowed / conditional / forbidden tiers, with the classification changeable per group and per organization, and exceptions where you need them
 - Vulnerability detection via Trivy's DB (NVD + OSV + GitHub Advisory) with weekly DB refresh, CISA KEV and EPSS fetched separately (EPSS is off by default; set `EPSS_REFRESH_ENABLED=true`), automatic re-detection of new CVEs, 7-state VEX triage, EPSS prioritization (column / sort / filter / policy-gate threshold), and per-finding `fixed_version`
 - Container image scanning for OS-package CVEs (Trivy)
 - SBOM export — CycloneDX (JSON/XML) + SPDX (JSON/Tag-Value), byte-stable; VEX export **and** VEX consumption (import OpenVEX / CycloneDX VEX to auto-suppress findings)
 - SBOM ingest: upload a CycloneDX or SPDX SBOM your own tooling produced (`POST /v1/projects/{id}/sbom-ingest`); BomLens Portal scores its conformance (pass/warn/fail, advisory) and matches CVEs without cloning or building your source
-- Vulnerability report as PDF (`GET /v1/projects/{id}/vulnerability-report.pdf`); Excel and compliance-PDF reports are on the [roadmap](ROADMAP.md)
+- Vulnerability report as PDF (`GET /v1/projects/{id}/vulnerability-report.pdf`) and Excel (`GET /v1/projects/{id}/vulnerability-report.xlsx`)
 - Obligations tracking + auto-generated `NOTICE` files (text / markdown / HTML)
 - Component approval workflow (Pending → Under Review → Approved / Rejected)
 - Notifications: Email (SMTP), Slack, Microsoft Teams
@@ -69,11 +69,11 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 | Backend | FastAPI · SQLAlchemy 2.0 · Alembic |
 | Database | PostgreSQL 17 |
 | Async | Celery + Redis |
-| Frontend | React 18 · Vite · shadcn/ui · Tailwind CSS |
+| Frontend | React 18 · Vite · Primer React · Tailwind CSS |
 | Server state | TanStack Query |
 | Client state | Zustand |
 | Realtime | WebSocket (scan progress streaming) |
-| Auth | FastAPI-Users (JWT + OAuth2) |
+| Auth | JWT (PyJWT) + OAuth2 |
 | i18n | react-i18next |
 | Tests | pytest · Playwright (harness pattern) |
 | Docs | Docusaurus |
@@ -91,7 +91,7 @@ docker-compose -f docker-compose.dev.yml up
 # → http://localhost:5173 (frontend) · http://localhost:8000/docs (API)
 ```
 
-After roughly 30 seconds the dev containers (`postgres`, `redis`, `backend`, `celery-worker`, `frontend`) are healthy.
+The first start builds the images, so it takes longer; after that the dev containers (`postgres`, `redis`, `backend`, `celery-worker`, `frontend`) are healthy in about 30 seconds. This block does not seed demo data or create a login: follow the [Quickstart](https://bomlens.github.io/bomlens-portal/docs/quickstart) for the migration, the seed and the accounts.
 
 ### Other ways to run it
 
@@ -106,7 +106,7 @@ After roughly 30 seconds the dev containers (`postgres`, `redis`, `backend`, `ce
 bomlens-portal/
 ├── apps/
 │   ├── backend/         FastAPI app (api, core, models, services, tasks, integrations)
-│   └── frontend/        React + Vite + shadcn/ui app
+│   └── frontend/        React + Vite + Primer React app
 ├── charts/trustedoss/   Helm chart
 ├── docs-site/           Docusaurus documentation site (EN/KO)
 ├── actions/scan/        GitHub Actions composite action — trigger + gate a CI build

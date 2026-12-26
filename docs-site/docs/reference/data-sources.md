@@ -3,12 +3,11 @@ id: data-sources
 title: Vulnerability data sources
 description: Per-source coverage matrix for the Trivy DB — NVD, OSV, GHSA, EPSS, KEV — refresh cadence, ecosystem coverage, and analysis types.
 sidebar_label: Data sources
-sidebar_position: 5
 ---
 
 # Vulnerability data sources
 
-BomLens Portal correlates SBOMs against CVEs using the **Trivy DB**, a compiled bundle of five public vulnerability feeds. This page is the reference for **what** each source contributes, **when** it refreshes, and **which ecosystems** it covers.
+BomLens Portal correlates SBOMs against CVEs using the **Trivy DB**, which bundles three public advisory feeds (NVD, OSV, GHSA), and two further feeds the portal syncs itself (EPSS, KEV). This page is the reference for **what** each source contributes, **when** it refreshes, and **which ecosystems** it covers.
 
 :::note Audience
 Security leads, auditors, and operators answering "where does this CVE come from?" or "why is this ecosystem missing?". For the operator-facing lifecycle (download, refresh, air-gapped mirror) see [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
@@ -25,7 +24,7 @@ Security leads, auditors, and operators answering "where does this CVE come from
 | **KEV** — Known Exploited Vulnerabilities | CISA | As published | Boolean flag: this CVE has confirmed in-the-wild exploitation. Highest-priority triage signal. |
 
 Three of the five (NVD, OSV, GHSA) live in the same Trivy DB bundle, and the
-portal does **not** call any API at scan time: per-scan matching reads from
+portal does **not** call any vulnerability API at scan time: per-scan matching reads from
 `/var/lib/trivy/db/` on the worker, which the
 [Trivy DB refresh task](../admin-guide/vulnerability-data.md) keeps current.
 
@@ -56,24 +55,35 @@ Full terms are in `THIRD_PARTY_NOTICES.md`. The bulk CSV is deliberately the
 only ingest path: FIRST's guidance is that their lookup API must not be used
 for bulk downloads or to keep a local copy in sync.
 
-One component-level source sits outside the Trivy DB:
+Other sources sit outside the Trivy DB. The first is the component-level lifecycle source:
 
 | Source | Publisher | Refresh | What it contributes |
 |---|---|---|---|
-| **endoflife.date** — product lifecycle dates | endoflife.date community (code MIT; lifecycle dates are factual data) | Snapshot vendored per release (`scripts/refresh_eol_snapshot.py`) | End-of-life verdicts for a curated whitelist of runtimes/frameworks — the [EOL badge and filter](../user-guide/components-and-licenses.md#end-of-life-flagging). Read from the bundled snapshot at scan time; zero network calls. |
+| **endoflife.date**: product lifecycle dates | endoflife.date community (code MIT; lifecycle dates are factual data) | Snapshot vendored per release (`scripts/refresh_eol_snapshot.py`) | End-of-life verdicts for a curated whitelist of runtimes/frameworks, the [EOL badge and filter](../user-guide/components-and-licenses.md#end-of-life-flagging). Read from the bundled snapshot at scan time; zero network calls. With `EOL_REFRESH_ENABLED=true` (default off; set it in `docker-compose.override.yml`, see [Environment variables](./env-variables.md)) the portal also refreshes the dates from endoflife.date at run time. |
+
+Further sources and what each does at scan time or on request:
+
+| Source | Used for | Network use | Default | Setting |
+|---|---|---|---|---|
+| Known-malicious package list (derived from OSV) | The malicious-package badge and the build gate condition | Only when its refresh runs | List in use on; refresh off | `MALICIOUS_ENABLED`, `MALICIOUS_REFRESH_ENABLED` |
+| Package registries (Maven Central, PyPI, crates.io, pkg.go.dev, RubyGems, NuGet) | Licenses the SBOM does not state, or states only as a single forbidden one | During a scan, sends package names and versions | On | `LICENSE_FETCH_ENABLED` |
+| ClearlyDefined | Licenses and copyright holders the registries did not give, including for npm | During a scan, sends package names and versions | Off | `CLEARLYDEFINED_ENABLED` |
+| deps.dev | The external package lookup a user starts by hand | On request only | On | `EXTERNAL_PACKAGE_LOOKUP_ENABLED` |
+| SCANOSS | Identifying vendored open source | During a scan | Off | `SCANOSS_ENABLED` |
+| endoflife.date live refresh | Updated end-of-life dates | When its refresh runs | Off | `EOL_REFRESH_ENABLED` |
 
 ## Refresh cadence in the portal
 
 | Layer | Cadence | Knob |
 |---|---|---|
 | Upstream Trivy DB rebuild | ~6 hours (Aqua publishes a new OCI tag) | — |
-| Portal worker pulls the new DB | Weekly | `TRIVY_DB_REFRESH_HOURS` (default `168`) |
+| Portal worker pulls the new DB | Weekly | Fixed schedule, Sundays 03:00. `TRIVY_DB_REFRESH_HOURS` (default `168`) is not the schedule; it sets how old the database may be before a BomLens engine scan fails |
 | Per-scan match against local DB | Per scan (no network) | — |
 | Automatic re-match of existing SBOMs | Every 6 hours | Celery beat task `trustedoss.vulnerability_rematch_enqueue` |
 
 The **automatic re-match** compares the stored SBOMs of source scans and SBOM uploads with the database again and writes the new matches, so users see them on the Vulnerabilities tab without another scan. Container scans are not re-matched.
 
-For the user-facing view of re-detection (banner, notification triggers), see [Re-detection](../user-guide/vulnerabilities.md#re-detection).
+For the user-facing view of re-detection (banner, notification triggers), see [Re-detection](../admin-guide/vulnerability-data.md#re-detection).
 
 ## Ecosystem coverage
 
@@ -83,7 +93,7 @@ The Trivy DB matches components by their **package URL** (`purl`). Coverage is d
 |---|---|---|---|
 | npm (JavaScript / Node) | `pkg:npm/*` | OSV + GHSA + NVD | First-class — most CVEs land in GHSA first. |
 | PyPI (Python) | `pkg:pypi/*` | OSV + GHSA + NVD | First-class. |
-| Maven (Java / Kotlin) | `pkg:maven/*` | OSV + GHSA + NVD | First-class. Classifier-aware as of v0.10.0. |
+| Maven (Java / Kotlin) | `pkg:maven/*` | OSV + GHSA + NVD | First-class. Classifier-aware. |
 | Go modules | `pkg:golang/*` | OSV + GHSA + NVD | First-class. Vulnerability DB at `vuln.go.dev`. |
 | RubyGems | `pkg:gem/*` | OSV + GHSA | First-class. |
 | crates.io (Rust) | `pkg:cargo/*` | OSV + GHSA | First-class. |
@@ -92,7 +102,7 @@ The Trivy DB matches components by their **package URL** (`purl`). Coverage is d
 | Hex (Elixir / Erlang) | `pkg:hex/*` | OSV | Solid. |
 | Pub (Dart / Flutter) | `pkg:pub/*` | OSV | Solid. |
 | Conan (C / C++) | `pkg:conan/*` | OSV | Sparser than the above — many C/C++ CVEs are OS-package CVEs, see below. |
-| OS packages (Alpine, Debian, RHEL, …) | `pkg:apk/*`, `pkg:deb/*`, `pkg:rpm/*` | NVD + per-distro security advisories | Used by the **container scan** pipeline (`scan_container.py`). Source scans on a repo of C/C++ code do not produce these. |
+| OS packages (Alpine, Debian, RHEL, …) | `pkg:apk/*`, `pkg:deb/*`, `pkg:rpm/*` | NVD + per-distro security advisories | Used by the **container scan** pipeline. Source scans on a repo of C/C++ code do not produce these. |
 
 If a component's `purl` does not match a feed entry, no finding is created — silently, by design. Two common reasons:
 
@@ -101,7 +111,7 @@ If a component's `purl` does not match a feed entry, no finding is created — s
 
 ## Per-finding data signals {#per-finding-signals}
 
-Compared to a Dependency-Track-class tool, the Trivy DB exposes the following per-finding signals. The portal surfaces all of them on the Vulnerabilities tab and through the API.
+The Trivy DB and the portal's own syncs supply the following per-finding signals. The portal surfaces all of them on the Vulnerabilities tab and through the API.
 
 | Signal | Source | Where in the portal |
 |---|---|---|
@@ -113,12 +123,12 @@ Compared to a Dependency-Track-class tool, the Trivy DB exposes the following pe
 | **Fixed version** | GHSA → OSV (`fixed` range) | Finding drawer → Affected component → "Fixed in". |
 | **Affected version ranges** | OSV (`introduced` / `last_affected` / `fixed`) | Used by the matcher; not surfaced directly. |
 | **EPSS score / percentile** | EPSS | Finding drawer → Summary; sortable column; gate via `GATE_EPSS_THRESHOLD`. |
-| **KEV (in the wild)** | KEV catalogue | Finding row badge; can drive the gate (post-GA roadmap). |
+| **KEV (in the wild)** | KEV catalogue | Finding row badge; can drive the gate when `GATE_KEV_ENABLED` is on. |
 | **References** | NVD / GHSA / OSV (deduplicated by URL) | Finding drawer → References. |
 
 The portal **does not** consume:
 
-- Curated vulnerability research from the proprietary feeds that commercial SCA tools bundle — by design, we ship the open feeds only.
+- Curated vulnerability research from proprietary feeds: by design, the portal ships the open feeds only.
 - Vendor-specific advisory feeds (Oracle CPU, Microsoft MSRC) beyond what flows into NVD. These can be added as additional Trivy data sources in a future release.
 - Reachability as a **Trivy-DB signal**: the Trivy DB does not carry reachability. BomLens Portal does run reachability, but as a separate `govulncheck` analyser for **Go**, not from Trivy DB data (see [Analysis types → Reachability](./analysis-types.md#reachability-detail)). It marks Go findings reachable / not-reachable / not-analysed; findings in other ecosystems are not analysed and are shown as "potentially affected".
 
