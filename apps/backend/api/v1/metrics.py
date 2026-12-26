@@ -20,11 +20,9 @@ from __future__ import annotations
 import secrets
 
 import structlog
-from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Request, Response, status
 
 from core.config import metrics_enabled, metrics_token
-from core.db import get_db
 from services.metrics_service import render_metrics
 
 router = APIRouter(tags=["metrics"])
@@ -66,10 +64,7 @@ def _token_ok(request: Request) -> bool:
         },
     },
 )
-async def metrics_endpoint(
-    request: Request,
-    session: AsyncSession = Depends(get_db),
-) -> Response:
+async def metrics_endpoint(request: Request) -> Response:
     if not metrics_enabled():
         return Response(status_code=status.HTTP_404_NOT_FOUND)
     if not _token_ok(request):
@@ -79,7 +74,7 @@ async def metrics_endpoint(
         log.info("metrics_scrape_refused")
         return Response(status_code=status.HTTP_404_NOT_FOUND)
 
-    body = await render_metrics(session)
+    body = await render_metrics()
     return Response(content=body, media_type=CONTENT_TYPE)
 
 

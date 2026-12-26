@@ -22,8 +22,9 @@ dependency. It is four lines of string formatting for gauges, and the
 alternative is a package on the request path of an endpoint that exists to be
 scraped by something outside the deployment.
 
-A source that cannot be read produces no sample rather than a zero, and says
-so in ``bomlens_portal_metrics_source_up`` (``services.metrics_sources``).
+A value that cannot be read produces no sample rather than a zero, and says
+so in ``bomlens_portal_metrics_source_up`` or
+``bomlens_portal_metrics_optional_read_up`` (``services.metrics_sources``).
 
 Two series (``bomlens_portal_broker_queue_backlog``, ``bomlens_portal_scan_queue_wait_seconds``)
 carry their own switch, ``queue_backlog_metrics_enabled()`` (core.config),
@@ -48,10 +49,13 @@ from sqlalchemy import Select, String, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import (
+    audit_export_lag_seconds,
     audit_export_url,
     gate_verdicts_enabled,
     queue_backlog_metrics_enabled,
     redis_url,
+    scan_container_engine,
+    scan_engine,
     security_finding_states_enabled,
     slsa_builder_version,
     trustedoss_built_at,
@@ -70,16 +74,17 @@ from models.scan import SCAN_STATUS_VALUES, VULN_SEVERITY_VALUES
 from models.security_finding_vocab import VERDICT_READ_CURRENT
 from models.task_run import TaskRun
 from services import scan_outcome
-from services.admin_disk_service import _probe_filesystem, _workspace_path
+from services.admin_disk_service import read_workspace_volume
 from services.beat_state import read_beat_state
+from services.bounded_reads import blocking_read
 from services.gate_verdict_triggers import last_repost_run
-from services.metrics_sources import SOURCES, SourceReads
-from services.rematch_queue import STATE_NO_SBOM, lost_uploads, rematch_state_counts
+from services.metrics_sources import OPTIONAL_READS, SOURCES, SourceReads
+from services.rematch_queue import lost_uploads, rematch_state_counts
 from services.sca_verdict import package_open_condition, verdict_select
-from services.sca_verdict_consistency import load_report as load_consistency_report
+from services.sca_verdict_consistency import read_report as read_consistency_report
 from services.sca_verdict_cutover import count_states, pair_states_select
 from services.sca_verdict_cutover_budget import STREAK_LIMIT
-from services.sca_verdict_cutover_budget import load_streaks as load_time_budget_streaks
+from services.sca_verdict_cutover_budget import read_streaks as read_time_budget_streaks
 from services.trivy_health_service import get_trivy_db_status_cached
 
 if TYPE_CHECKING:
@@ -111,6 +116,9 @@ async def _count(session: AsyncSession, stmt: Select[tuple[int]]) -> int:
     return int((await session.execute(stmt)).scalar_one())
 
 
+
+#: Longest a read of the vulnerability database's metadata file may take.
+VULN_DB_READ_SECONDS = 3.0
 
 #: Window the task-run aggregates cover. A constant rather than a setting:
 #: changing it changes what the series means, and a time series whose
@@ -475,13 +483,6 @@ async def _pair_states(session: AsyncSession) -> dict[str, int]:
     )
 
 
-async def _rematch(session: AsyncSession) -> tuple[dict[str, int], int]:
-    """Rematch states, and the newest uploads whose original is gone."""
-    counts = await rematch_state_counts(session)
-    lost = await lost_uploads(session) if counts[STATE_NO_SBOM] else 0
-    return counts, lost
-
-
 @lru_cache(maxsize=1)
 def _expected_heads() -> tuple[str, ...]:
     # The revisions ship in the image; loading the script tree on every scrape
@@ -494,6 +495,21 @@ async def _schema_at_head(session: AsyncSession) -> bool:
     if result.error is not None:
         raise RuntimeError("schema revision unreadable")
     return result.ready
+
+
+async def _engine_scans_queued(session: AsyncSession) -> int:
+    """Scans waiting for the BomLens engine, of the kinds it is set to run."""
+    kinds = [
+        kind
+        for kind, engine in (("source", scan_engine()), ("container", scan_container_engine()))
+        if engine == "bomlens"
+    ]
+    return await _count(
+        session,
+        select(func.count())
+        .select_from(Scan)
+        .where(Scan.status == "queued", Scan.kind.in_(kinds)),
+    )
 
 
 def _timestamp(value: datetime | None) -> list[tuple[dict[str, str], float]]:
@@ -510,8 +526,32 @@ def _labelled(
     return [({label: key}, float(count)) for key, count in (counts or {}).items()]
 
 
-async def render_metrics(session: AsyncSession) -> str:
+#: The render that is under way, which later scrapes join.
+_run: asyncio.Task[str] | None = None
+
+
+async def render_metrics() -> str:
     """The whole document, in the order the contract file lists it.
+
+    One render at a time per process, shared by the scrapes that arrive while
+    it runs. It holds one of the few database connections the health page's
+    reads also use (:mod:`services.bounded_reads`), so scrapes that pile up on
+    a slow database must not take the rest. A caller that leaves does not end
+    it: it finishes within its own limits.
+    """
+    global _run
+    if _run is None or _run.done() or _run.get_loop() is not asyncio.get_running_loop():
+        _run = asyncio.create_task(_render())
+    return await asyncio.shield(_run)
+
+
+async def _render() -> str:
+    async with SourceReads() as reads:
+        return await _document(reads)
+
+
+async def _document(reads: SourceReads) -> str:
+    """Read and format.
 
     One query per series rather than one clever query for all of them: this
     runs on a scrape interval, the counts are indexed, and a single readable
@@ -522,17 +562,16 @@ async def render_metrics(session: AsyncSession) -> str:
     has no sample (``services.metrics_sources``).
     """
     # Imported here: the health checks import this module's queue reader.
-    from services.admin_health_checks import read_backup_facts, read_export_facts
+    from services.admin_health_checks import engine_in_use, read_backup_facts, read_export_facts
 
-    reads = SourceReads(session)
     # Redis first: whether it answers decides the other Redis reads.
     beat = await reads.redis("beat_state", read_beat_state)
     database_answers = await reads.probe_database()
 
     # The reads behind the alert rules on stopped work go first, so that a
-    # slow count after them cannot use up the time they need. The two that
-    # walk the scan table's history (verdict pairs, rematch) go last. The
-    # document's order is its own.
+    # slow count after them cannot use up the time they need, and only they
+    # count towards ``source_up``. The two that walk the scan table's history
+    # (verdict pairs, rematch) go last. The document's order is its own.
     backup = await reads.database("backup", read_backup_facts)
     at_head = await reads.database("schema", _schema_at_head)
     export_destination = audit_export_url()
@@ -545,11 +584,17 @@ async def render_metrics(session: AsyncSession) -> str:
         )
     )
     last_recorded = await reads.database("task_run_last_recorded", _task_run_last_recorded)
-    projects = await reads.database("projects", _projects)
-    scans_by_status = await reads.database("scans", _scans_by_status)
-    open_by_severity = await reads.database("open_findings", _open_findings_by_severity)
-    approvals_pending = await reads.database("approvals", _approvals_pending)
-    accounts = await reads.database("accounts", _active_accounts)
+    lost = await reads.database("lost_uploads", lost_uploads)
+    engine_queued = (
+        await reads.database("engine_scans_queued", _engine_scans_queued)
+        if engine_in_use()
+        else None
+    )
+    projects = await reads.optional("projects", _projects)
+    scans_by_status = await reads.optional("scans", _scans_by_status)
+    open_by_severity = await reads.optional("open_findings", _open_findings_by_severity)
+    approvals_pending = await reads.optional("approvals", _approvals_pending)
+    accounts = await reads.optional("accounts", _active_accounts)
     disk_ratio = await _workspace_used_ratio()
     if disk_ratio is None:
         reads.up["disk"] = False
@@ -634,7 +679,7 @@ async def render_metrics(session: AsyncSession) -> str:
     # O5: what the background scheduler has been doing. Gauges over a fixed
     # window rather than counters, because task_runs has a retention sweep and
     # a counter that goes down reads to a collector as a process restart.
-    outcomes = await reads.database("task_run_outcomes", _task_run_outcomes)
+    outcomes = await reads.optional("task_run_outcomes", _task_run_outcomes)
     document.append(
         _block(
             "bomlens_portal_task_runs_24h",
@@ -650,7 +695,7 @@ async def render_metrics(session: AsyncSession) -> str:
         )
     )
 
-    durations = await reads.database("task_run_durations", _task_run_durations)
+    durations = await reads.optional("task_run_durations", _task_run_durations)
     for _, suffix in _DURATION_QUANTILES:
         document.append(
             _block(
@@ -666,9 +711,14 @@ async def render_metrics(session: AsyncSession) -> str:
             )
         )
 
-    vuln_db_last_update, vuln_db_interval_hours = await asyncio.to_thread(
-        _vuln_db_freshness
-    )
+    try:
+        vuln_db: tuple[float, float] | None = await blocking_read(
+            "metrics.vuln_db", _vuln_db_freshness, seconds=VULN_DB_READ_SECONDS
+        )
+    except Exception as exc:  # noqa: BLE001 - one read must not stop the scrape
+        log.warning("metrics_vuln_db_unreadable", error_type=type(exc).__name__)
+        reads.up["disk"] = False
+        vuln_db = None
     document.append(
         _block(
             "bomlens_portal_vuln_db_last_update_timestamp_seconds",
@@ -676,7 +726,7 @@ async def render_metrics(session: AsyncSession) -> str:
             "0 when none has been downloaded. Scans keep succeeding against a "
             "stale database, so nothing else reports this.",
             "gauge",
-            [({}, vuln_db_last_update)],
+            _value(None if vuln_db is None else vuln_db[0]),
         )
     )
     document.append(
@@ -686,7 +736,7 @@ async def render_metrics(session: AsyncSession) -> str:
             "collector can derive staleness from this deployment's own "
             "cadence rather than a threshold baked in here.",
             "gauge",
-            [({}, vuln_db_interval_hours)],
+            _value(None if vuln_db is None else vuln_db[1]),
         )
     )
     document.append(
@@ -703,7 +753,7 @@ async def render_metrics(session: AsyncSession) -> str:
     # over the same kind of fixed window as the task-run series above. Gauges,
     # not counters: scan rows have retention sweeps. No threshold here; how many
     # skipped stages are too many is the collector's call.
-    finished = await reads.database("scans_finished", _scans_finished)
+    finished = await reads.optional("scans_finished", _scans_finished)
     document.append(
         _block(
             "bomlens_portal_scans_finished_24h",
@@ -713,7 +763,7 @@ async def render_metrics(session: AsyncSession) -> str:
             _labelled("status", finished),
         )
     )
-    degraded = await reads.database("scan_stages", _scan_stages_degraded)
+    degraded = await reads.optional("scan_stages", _scan_stages_degraded)
     document.append(
         _block(
             "bomlens_portal_scan_stages_degraded_24h",
@@ -727,7 +777,7 @@ async def render_metrics(session: AsyncSession) -> str:
             ],
         )
     )
-    scancode = await reads.database("scancode_skipped", _scancode_skipped)
+    scancode = await reads.optional("scancode_skipped", _scancode_skipped)
     document.append(
         _block(
             "bomlens_portal_scan_scancode_skipped_24h",
@@ -738,9 +788,9 @@ async def render_metrics(session: AsyncSession) -> str:
             _labelled("reason", scancode),
         )
     )
-    lookups = await reads.database("license_lookups", _license_lookups_skipped)
-    pair_states = await reads.database("verdict_pairs", _pair_states)
-    rematch = await reads.database("rematch", _rematch)
+    lookups = await reads.optional("license_lookups", _license_lookups_skipped)
+    pair_states = await reads.optional("verdict_pairs", _pair_states)
+    rematch = await reads.optional("rematch", rematch_state_counts)
     document.append(
         _block(
             "bomlens_portal_scan_license_lookups_skipped_24h",
@@ -762,7 +812,7 @@ async def render_metrics(session: AsyncSession) -> str:
             "failing (tried since then without a match), no_sbom (no stored SBOM to match) and "
             "container (never matched again).",
             "gauge",
-            _labelled("state", None if rematch is None else rematch[0]),
+            _labelled("state", rematch),
         )
     )
 
@@ -783,7 +833,7 @@ async def render_metrics(session: AsyncSession) -> str:
     # Stage 2b-12: pairs the cutover beat rolled back for time, by whether
     # they reached the streak at which the beat reports them (Redis, written
     # by the beat). No samples when it cannot be read: unknown is not zero.
-    streaks = await reads.redis("time_budget_streaks", load_time_budget_streaks)
+    streaks = await reads.redis("time_budget_streaks", read_time_budget_streaks)
     document.append(
         _block(
             "bomlens_portal_sca_verdict_time_budget_pairs",
@@ -803,7 +853,7 @@ async def render_metrics(session: AsyncSession) -> str:
     # Stage 2b-10d: the daily consistency check's last result (Redis, written
     # by its task; a scrape never runs the check). No samples until a check
     # has run, or once its result has expired: unknown is not zero.
-    consistency = await reads.redis("verdict_consistency", load_consistency_report)
+    consistency = await reads.redis("verdict_consistency", read_consistency_report)
     document.append(
         _block(
             "bomlens_portal_sca_verdict_consistency_defects",
@@ -842,6 +892,15 @@ async def render_metrics(session: AsyncSession) -> str:
     )
     document.append(
         _block(
+            "bomlens_portal_beat_started_timestamp_seconds",
+            "Unix time the running beat started. No sample when none is recorded or "
+            "the record cannot be read.",
+            "gauge",
+            _timestamp(beat.started_at if beat else None),
+        )
+    )
+    document.append(
+        _block(
             "bomlens_portal_installed_timestamp_seconds",
             "Unix time this installation was set up (its first organization).",
             "gauge",
@@ -860,12 +919,22 @@ async def render_metrics(session: AsyncSession) -> str:
     document.append(
         _block(
             "bomlens_portal_backup_last_restored_timestamp_seconds",
-            "Unix time a backup was last restored in the portal. No sample until one has.",
+            "Unix time a backup was last restored, in the portal or by scripts/restore.sh. "
+            "No sample until one has.",
             "gauge",
             _timestamp(backup.restored_at if backup else None),
         )
     )
     document.extend(_audit_export_blocks(export_destination, export))
+    document.append(
+        _block(
+            "bomlens_portal_engine_scans_queued",
+            "Scans queued for the BomLens engine, counted in the database. No sample "
+            "where the engine runs no scans.",
+            "gauge",
+            _value(engine_queued),
+        )
+    )
     document.append(
         _block(
             "bomlens_portal_schema_at_head",
@@ -879,7 +948,7 @@ async def render_metrics(session: AsyncSession) -> str:
             "bomlens_portal_rematch_uploads_without_original",
             "Newest SBOM uploads whose stored original is gone.",
             "gauge",
-            _value(None if rematch is None else rematch[1]),
+            _value(lost),
         )
     )
     document.append(
@@ -906,7 +975,7 @@ async def render_metrics(session: AsyncSession) -> str:
                 _labelled("queue", backlogs),
             )
         )
-        wait = await reads.database("scan_queue_wait", _oldest_queued_scan_wait_seconds)
+        wait = await reads.optional("scan_queue_wait", _oldest_queued_scan_wait_seconds)
         document.append(
             _block(
                 "bomlens_portal_scan_queue_wait_seconds",
@@ -920,10 +989,25 @@ async def render_metrics(session: AsyncSession) -> str:
     document.append(
         _block(
             "bomlens_portal_metrics_source_up",
-            "1 when every read of this source in this scrape succeeded, 0 when one did "
-            "not. The series it feeds have no sample then.",
+            "1 when the source answered and every value the alert rules use was read "
+            "from it in this scrape, 0 when not. Other database reads are in "
+            "bomlens_portal_metrics_optional_read_up.",
             "gauge",
             [({"source": source}, int(reads.up[source])) for source in SOURCES],
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_metrics_optional_read_up",
+            "1 when this database read succeeded in this scrape, 0 when it did not. "
+            "Its series have no sample then. No sample while the database does not "
+            "answer.",
+            "gauge",
+            [
+                ({"read": name}, int(reads.optional_up[name]))
+                for name in OPTIONAL_READS
+                if name in reads.optional_up
+            ],
         )
     )
 
@@ -967,6 +1051,13 @@ def _audit_export_blocks(destination: str | None, facts: ExportFacts | None) -> 
             "gauge",
             _value(cursor.pending if cursor else None),
         ),
+        _block(
+            "bomlens_portal_audit_export_lag_seconds",
+            "AUDIT_EXPORT_LAG_SECONDS: how old a row must be before it is exported. "
+            "No sample without AUDIT_EXPORT_URL.",
+            "gauge",
+            _value(None if destination is None else audit_export_lag_seconds()),
+        ),
     ]
 
 
@@ -985,13 +1076,13 @@ async def _gate_repost_samples(reads: SourceReads) -> list[tuple[dict[str, str],
 
 def _queue_backlog_samples() -> dict[str, int]:
     """The queues' lengths; raises when the broker cannot be read."""
-    from services.admin_health_checks import engine_in_use
-    from tasks.celery_app import _ENGINE_QUEUE, _SCAN_QUEUE, _SECURITY_CHECK_QUEUE, celery_app
+    from tasks.celery_app import _SCAN_QUEUE, _SECURITY_CHECK_QUEUE, celery_app
 
-    queues = [_SCAN_QUEUE, str(celery_app.conf.task_default_queue), _SECURITY_CHECK_QUEUE]
-    if engine_in_use():
-        queues.append(_ENGINE_QUEUE)
-    return read_queue_lengths(queues)
+    # Not the engine queue: beat also sends the engine worker's reaper there
+    # every five minutes, so its length is not a number of waiting scans.
+    return read_queue_lengths(
+        [_SCAN_QUEUE, str(celery_app.conf.task_default_queue), _SECURITY_CHECK_QUEUE]
+    )
 
 
 async def _workspace_used_ratio() -> float | None:
@@ -1002,9 +1093,7 @@ async def _workspace_used_ratio() -> float | None:
     ``None`` when the mount cannot be read: 0 would say the volume is empty.
     """
     try:
-        item = await asyncio.to_thread(
-            _probe_filesystem, name="workspace", path=_workspace_path()
-        )
+        item = await read_workspace_volume()
     except Exception as exc:  # noqa: BLE001
         log.warning("metrics_workspace_disk_unavailable", error_type=type(exc).__name__)
         return None

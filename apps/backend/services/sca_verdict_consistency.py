@@ -476,14 +476,19 @@ def load_report() -> StoredReport | None:
     """The last stored result, None when there is none (never run, expired,
     or Redis unreachable: logged)."""
     try:
-        client = _client()
-        try:
-            text = client.get(REDIS_KEY)
-        finally:
-            client.close()
+        return read_report()
     except Exception as exc:  # noqa: BLE001 - the readers show "unknown"
         log.warning("sca_verdict_consistency.unavailable", error=str(exc)[:200])
         return None
+
+
+def read_report() -> StoredReport | None:
+    """The same, but raises when Redis cannot be read."""
+    client = _client()
+    try:
+        text = client.get(REDIS_KEY)
+    finally:
+        client.close()
     if not text:
         return None
     try:
@@ -512,6 +517,7 @@ __all__ = [
     "describe",
     "identity_verdict_not_cut_over",
     "load_report",
+    "read_report",
     "old_kind_pending_approvals",
     "open_conflicts",
     "store_report",

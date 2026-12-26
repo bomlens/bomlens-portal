@@ -201,6 +201,12 @@
       "help": "Unix time beat last put a scheduled task on a queue. No sample when none is recorded or the record cannot be read."
     },
     {
+      "name": "bomlens_portal_beat_started_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time the running beat started. No sample when none is recorded or the record cannot be read."
+    },
+    {
       "name": "bomlens_portal_installed_timestamp_seconds",
       "type": "gauge",
       "labels": [],
@@ -216,7 +222,7 @@
       "name": "bomlens_portal_backup_last_restored_timestamp_seconds",
       "type": "gauge",
       "labels": [],
-      "help": "Unix time a backup was last restored in the portal. No sample until one has."
+      "help": "Unix time a backup was last restored, in the portal or by scripts/restore.sh. No sample until one has."
     },
     {
       "name": "bomlens_portal_audit_export_last_run_timestamp_seconds",
@@ -241,6 +247,18 @@
       "type": "gauge",
       "labels": [],
       "help": "Audit rows not yet exported, counted up to 10001."
+    },
+    {
+      "name": "bomlens_portal_audit_export_lag_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "AUDIT_EXPORT_LAG_SECONDS: how old a row must be before it is exported. No sample without AUDIT_EXPORT_URL."
+    },
+    {
+      "name": "bomlens_portal_engine_scans_queued",
+      "type": "gauge",
+      "labels": [],
+      "help": "Scans queued for the BomLens engine, counted in the database. No sample where the engine runs no scans."
     },
     {
       "name": "bomlens_portal_schema_at_head",
@@ -282,7 +300,15 @@
       "labels": [
         "source"
       ],
-      "help": "1 when every read of this source in this scrape succeeded, 0 when one did not. The series it feeds have no sample then."
+      "help": "1 when the source answered and every value the alert rules use was read from it in this scrape, 0 when not. Other database reads are in bomlens_portal_metrics_optional_read_up."
+    },
+    {
+      "name": "bomlens_portal_metrics_optional_read_up",
+      "type": "gauge",
+      "labels": [
+        "read"
+      ],
+      "help": "1 when this database read succeeded in this scrape, 0 when it did not. Its series have no sample then. No sample while the database does not answer."
     }
   ]
 }

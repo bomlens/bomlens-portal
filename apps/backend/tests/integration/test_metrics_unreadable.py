@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import re
 import socket
 import uuid
@@ -21,17 +22,23 @@ from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 import redis
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from core.config import database_url, redis_url
-from models import AuditLog
+from models import AuditLog, Scan
 from models.audit_export import AuditExportCursor
-from services import metrics_service, metrics_sources
+from schemas.admin_ops import SystemHealthOut
+from services import bounded_reads, metrics_service, metrics_sources
+from services.admin_health_service import get_system_health
 from services.beat_signal import REDIS_KEY as BEAT_KEY
+from services.beat_state import STARTED_KEY
 from services.gate_verdict_triggers import REPOST_LAST_RUN_KEY
+from services.rematch_queue import REASON_NO_STORED_SBOM
+from services.sca_verdict_consistency import REDIS_KEY as CONSISTENCY_KEY
+from services.sca_verdict_cutover_budget import REDIS_KEY as STREAKS_KEY
 from tests._db_required import migrate_to_head
-from tests._helpers import make_organization
+from tests._helpers import make_organization, make_project, make_scan, make_team
 
 pytestmark = pytest.mark.integration
 
@@ -49,21 +56,18 @@ def _defaults(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @contextlib.asynccontextmanager
-async def _session(url: str | None = None) -> AsyncIterator[AsyncSession]:
-    # ``pool_pre_ping`` as the application's engine has it.
-    engine = create_async_engine(url or database_url(), pool_pre_ping=True, future=True)
+async def _session() -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(database_url(), future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:
             yield session
     finally:
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(engine.dispose(), 2)
+        await engine.dispose()
 
 
-async def _render(url: str | None = None) -> str:
-    async with _session(url) as session:
-        return await metrics_service.render_metrics(session)
+async def _render() -> str:
+    return await metrics_service.render_metrics()
 
 
 def _samples(body: str, name: str) -> dict[str, float]:
@@ -108,12 +112,14 @@ def _at(url: str, port: int) -> str:
 
 
 class _Proxy:
-    """Forwards to the database until ``hang`` is set, then swallows bytes."""
+    """Forwards to the database. A connection in ``frozen`` swallows bytes."""
 
     def __init__(self) -> None:
         target = urlsplit(database_url())
         self.target = (target.hostname or "localhost", target.port or 5432)
+        self.frozen: set[int] = set()
         self.hang = False
+        self.opened = 0
         self.port = 0
         self._writers: list[asyncio.StreamWriter] = []
 
@@ -131,91 +137,257 @@ class _Proxy:
             writer.transport.abort()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        number = self.opened
+        self.opened += 1
         up_reader, up_writer = await asyncio.open_connection(*self.target)
         self._writers += [writer, up_writer]
 
         async def pump(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
             with contextlib.suppress(Exception):
                 while data := await src.read(65536):
-                    if not self.hang:
+                    if not self.hang and number not in self.frozen:
                         dst.write(data)
                         await dst.drain()
 
         await asyncio.gather(pump(reader, up_writer), pump(up_reader, writer))
 
 
-async def test_a_database_that_refuses_leaves_no_database_sample() -> None:
-    body = await _render(_at(database_url(), _closed_port()))
+async def _sleeping() -> int:
+    """Backends of this database still running a ``pg_sleep``."""
+    async with _session() as session:
+        return int(
+            await session.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND state = 'active' "
+                    "AND pid <> pg_backend_pid() AND query LIKE '%pg_sleep%'"
+                )
+            )
+        )
+
+
+async def _sleep(session: AsyncSession) -> Any:
+    await session.execute(text("SELECT pg_sleep(30)"))
+
+
+def _limits(monkeypatch: pytest.MonkeyPatch, *, each: float, total: float) -> None:
+    monkeypatch.setattr(metrics_sources, "DATABASE_READ_SECONDS", each)
+    monkeypatch.setattr(metrics_sources, "DATABASE_SCRAPE_SECONDS", total)
+
+
+async def _left_over() -> None:
+    if bounded_reads._leaving:
+        await asyncio.wait(set(bounded_reads._leaving), timeout=5)
+    assert not bounded_reads._leaving
+
+
+async def test_a_database_that_refuses_leaves_no_database_sample(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", _at(database_url(), _closed_port()))
+
+    body = await _render()
 
     for name in DATABASE_SERIES:
         assert _samples(body, name) == {}, name
-    assert _source_up(body) == {"database": 0, "redis": 1, "disk": _source_up(body)["disk"]}
+    assert _source_up(body)["database"] == 0
+    assert _source_up(body)["redis"] == 1
     # Rules copied from an earlier release learn of this from build_info.
     assert _samples(body, "bomlens_portal_build_info") == {}
+    # The other reads are not attempted, so they are not reported one by one.
+    assert _samples(body, "bomlens_portal_metrics_optional_read_up") == {}
     # What does not come from the database is still there.
     assert _samples(body, "bomlens_portal_build_time_seconds")
     assert _samples(body, "bomlens_portal_vuln_db_refresh_interval_hours")
 
 
-@pytest.mark.parametrize("pooled", [True, False], ids=["pooled", "new-connection"])
-async def test_a_database_that_stops_answering_does_not_hold_the_scrape(
-    monkeypatch: pytest.MonkeyPatch, pooled: bool
+async def test_a_database_that_never_answers_does_not_hold_the_scrape(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(metrics_sources, "DATABASE_READ_SECONDS", 0.5)
-    monkeypatch.setattr(metrics_sources, "DATABASE_SCRAPE_SECONDS", 1.0)
-    async with _Proxy() as proxy, _session(_at(database_url(), proxy.port)) as session:
-        if pooled:
-            # The pool now holds a connection, which the next checkout pings.
-            async with AsyncSession(session.bind) as warm, AsyncSession(session.bind) as two:
-                await warm.execute(select(1))
-                await two.execute(select(1))
+    _limits(monkeypatch, each=0.5, total=1.0)
+    async with _Proxy() as proxy:
         proxy.hang = True
+        monkeypatch.setenv("DATABASE_URL", _at(database_url(), proxy.port))
 
-        # Not ``wait_for``: it would wait for the cancelled call as well.
-        call = asyncio.create_task(metrics_service.render_metrics(session))
-        done, _ = await asyncio.wait({call}, timeout=6)
-        if not done:
-            proxy.drop()
-            await asyncio.wait({call}, timeout=5)
-            pytest.fail("the scrape was still waiting for a silent server")
-        body = call.result()
-        # A second scrape must not queue up behind the first.
-        again = asyncio.create_task(metrics_service.render_metrics(session))
-        done, _ = await asyncio.wait({again}, timeout=6)
-        assert done
-        assert len(metrics_sources._stuck) <= 1
-        proxy.drop()
-        if metrics_sources._stuck:
-            await asyncio.wait(set(metrics_sources._stuck), timeout=5)
+        body = await asyncio.wait_for(_render(), 6)
+        await _left_over()
 
     assert _source_up(body)["database"] == 0
     assert _samples(body, "bomlens_portal_projects_total") == {}
-    assert _samples(body, "bomlens_portal_build_info") == {}
-    assert _source_up(again.result())["database"] == 0
+
+
+async def test_a_slow_read_leaves_nothing_running_on_the_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _limits(monkeypatch, each=0.5, total=3.0)
+    monkeypatch.setattr(metrics_service, "_scans_by_status", _sleep)
+
+    for _ in range(3):
+        body = await asyncio.wait_for(_render(), 8)
+        assert await _sleeping() == 0
+
+    assert _samples(body, "bomlens_portal_scans_total") == {}
+
+
+async def test_a_connection_that_went_silent_does_not_hide_a_server_that_is_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _limits(monkeypatch, each=0.5, total=1.0)
+    async with _Proxy() as proxy:
+        monkeypatch.setenv("DATABASE_URL", _at(database_url(), proxy.port))
+        assert _source_up(await _render())["database"] == 1
+        # Only the connections opened so far go silent; new ones work.
+        proxy.frozen = set(range(proxy.opened))
+
+        for _ in range(3):
+            assert _source_up(await asyncio.wait_for(_render(), 6))["database"] == 1
 
 
 async def test_a_server_that_goes_silent_during_a_read_is_disconnected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(metrics_sources, "DATABASE_READ_SECONDS", 0.5)
-    monkeypatch.setattr(metrics_sources, "DATABASE_SCRAPE_SECONDS", 1.0)
-    async with _Proxy() as proxy, _session(_at(database_url(), proxy.port)) as session:
+    _limits(monkeypatch, each=0.5, total=1.0)
+    async with _Proxy() as proxy:
+        monkeypatch.setenv("DATABASE_URL", _at(database_url(), proxy.port))
 
         async def silent(own: AsyncSession) -> Any:
             proxy.hang = True
             return await own.execute(select(1))
 
         monkeypatch.setattr(metrics_service, "_scans_by_status", silent)
-        call = asyncio.create_task(metrics_service.render_metrics(session))
-        done, _ = await asyncio.wait({call}, timeout=6)
-        stuck = len(metrics_sources._stuck)
-        proxy.drop()
-        await asyncio.wait({call}, timeout=5)
+        body = await asyncio.wait_for(_render(), 8)
+        await _left_over()
 
-    assert done, "the scrape was still waiting for a silent server"
-    # Closing the connection from this side ended the read; nothing is left.
-    assert stuck == 0
-    assert _samples(call.result(), "bomlens_portal_scans_total") == {}
+        # The next scrape reads again, on a connection of its own.
+        proxy.hang = False
+        monkeypatch.undo()
+        monkeypatch.setenv("DATABASE_URL", _at(database_url(), proxy.port))
+        assert _source_up(await _render())["database"] == 1
+
+    assert _samples(body, "bomlens_portal_scans_total") == {}
+
+
+async def test_scrapes_that_are_cancelled_leave_the_next_one_working(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _limits(monkeypatch, each=1.0, total=2.0)
+    monkeypatch.setattr(metrics_service, "_scans_by_status", _sleep)
+
+    for _ in range(6):
+        call = asyncio.create_task(_render())
+        await asyncio.sleep(0.1)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    # The run those callers shared ends by its own limits.
+    assert metrics_service._run is not None
+    await asyncio.wait_for(asyncio.shield(metrics_service._run), 8)
+    await _left_over()
+    assert await _sleeping() == 0
+
+    monkeypatch.undo()
+    body = await asyncio.wait_for(_render(), 8)
+    assert _source_up(body)["database"] == 1
+    assert _samples(body, "bomlens_portal_scans_total")
+
+
+async def test_scrapes_that_arrive_together_share_one_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = 0
+    real = metrics_service._render
+
+    async def counting() -> str:
+        nonlocal rendered
+        rendered += 1
+        await asyncio.sleep(0.2)
+        return await real()
+
+    monkeypatch.setattr(metrics_service, "_render", counting)
+
+    bodies = await asyncio.gather(*(_render() for _ in range(5)))
+
+    assert rendered == 1
+    assert len(set(bodies)) == 1
+
+
+async def test_the_health_page_and_scrapes_do_not_starve_each_other() -> None:
+    """Both use the same few connections; neither may read as an outage."""
+    health, *bodies = await asyncio.gather(
+        get_system_health(), *(_render() for _ in range(5))
+    )
+    assert isinstance(health, SystemHealthOut)
+
+    assert next(c for c in health.components if c.name == "postgres").status == "ok"
+    for body in bodies:
+        assert _source_up(body)["database"] == 1
+
+
+async def test_all_reads_together_stay_within_the_scrape_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _limits(monkeypatch, each=1.0, total=1.5)
+    for name in ("_projects", "_scans_by_status", "_open_findings_by_severity"):
+        monkeypatch.setattr(metrics_service, name, _sleep)
+    for name in ("_approvals_pending", "_active_accounts", "_task_run_outcomes"):
+        monkeypatch.setattr(metrics_service, name, _sleep)
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    body = await asyncio.wait_for(_render(), 20)
+
+    assert loop.time() - started < 4
+    # What the alert rules use was read first.
+    assert _source_up(body)["database"] == 1
+    assert _samples(body, "bomlens_portal_schema_at_head") == {"": 1}
+
+
+def test_the_scrape_budget_is_under_a_prometheus_scrape_timeout() -> None:
+    assert metrics_sources.DATABASE_SCRAPE_SECONDS + bounded_reads.GRACE_SECONDS < 10
+
+
+async def test_a_slow_optional_read_is_not_a_database_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _limits(monkeypatch, each=0.5, total=4.0)
+    monkeypatch.setattr(metrics_service, "rematch_state_counts", _sleep)
+
+    body = await _render()
+
+    assert _source_up(body)["database"] == 1
+    assert _samples(body, "bomlens_portal_rematch_scans") == {}
+    reads = _samples(body, "bomlens_portal_metrics_optional_read_up")
+    assert reads['read="rematch"'] == 0
+    assert reads['read="scans"'] == 1
+    assert _samples(body, "bomlens_portal_build_info")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["read_backup_facts", "_schema_at_head", "_task_run_last_recorded", "lost_uploads"],
+)
+async def test_a_failed_read_behind_a_rule_marks_the_database(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    async def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("boom")
+
+    target = (
+        "services.admin_health_checks.read_backup_facts"
+        if name == "read_backup_facts"
+        else f"services.metrics_service.{name}"
+    )
+    monkeypatch.setattr(target, broken)
+
+    assert _source_up(await _render())["database"] == 0
+
+
+def test_every_optional_read_is_in_the_label_vocabulary() -> None:
+    source = inspect.getsource(metrics_service)
+    named = set(re.findall(r'reads\.optional\("([a-z_]+)"', source))
+
+    assert named == set(metrics_sources.OPTIONAL_READS)
 
 
 async def test_a_queue_that_cannot_be_read_is_not_empty(
@@ -249,7 +421,7 @@ async def test_one_failed_read_does_not_take_the_others(
     assert _samples(body, "bomlens_portal_vulnerability_findings_open")
     assert _samples(body, "bomlens_portal_schema_at_head") == {"": 1}
     assert _samples(body, "bomlens_portal_build_info")
-    assert _source_up(body)["database"] == 0
+    assert _samples(body, "bomlens_portal_metrics_optional_read_up")['read="scans"'] == 0
 
 
 @pytest.mark.parametrize("broken", ["refused", "silent"])
@@ -281,19 +453,46 @@ async def test_the_queues_are_counted_when_redis_answers(
 
     queues = _samples(body, "bomlens_portal_broker_queue_backlog")
     assert 'queue="trustedoss.scan"' in queues
-    assert 'queue="trustedoss.engine"' not in queues
     assert _source_up(body)["redis"] == 1
 
 
-async def test_the_engine_queue_is_listed_where_the_engine_runs(
+async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The reaper beat sends to the engine queue is not a waiting scan."""
     monkeypatch.setenv("QUEUE_BACKLOG_METRICS_ENABLED", "true")
+    name = "bomlens_portal_engine_scans_queued"
+    assert _samples(await _render(), name) == {}
+
     monkeypatch.setenv("SCAN_ENGINE", "bomlens")
+    before = _samples(await _render(), name)[""]
+    client = redis.Redis.from_url(redis_url())
+    ids: list[uuid.UUID] = []
+    try:
+        client.rpush("trustedoss.engine", *["reaper"] * 20)
+        async with _session() as session:
+            org = await make_organization(session)
+            team = await make_team(session, organization=org)
+            for kind in ("source", "container"):
+                project = await make_project(session, team=team)
+                scan = await make_scan(session, project=project, status="queued", kind=kind)
+                ids.append(scan.id)
+            await session.commit()
+        body = await _render()
+        # Only source scans go to the engine here, so the container one is not counted.
+        assert _samples(body, name)[""] == before + 1
+        assert 'queue="trustedoss.engine"' not in _samples(
+            body, "bomlens_portal_broker_queue_backlog"
+        )
 
-    body = await _render()
-
-    assert 'queue="trustedoss.engine"' in _samples(body, "bomlens_portal_broker_queue_backlog")
+        monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "bomlens")
+        assert _samples(await _render(), name)[""] >= before + 2
+    finally:
+        client.delete("trustedoss.engine")
+        async with _session() as session:
+            for scan_id in ids:
+                await session.delete(await session.get(Scan, scan_id))
+            await session.commit()
 
 
 async def test_beat_publishes_its_time_and_nothing_when_there_is_none() -> None:
@@ -344,7 +543,7 @@ async def test_backup_and_restore_times_come_from_their_audit_rows() -> None:
     async with _session() as session:
         await make_organization(session)
         await session.commit()
-        before = await metrics_service.render_metrics(session)
+        before = await _render()
         rows = [
             AuditLog(
                 target_table="backups",
@@ -363,7 +562,7 @@ async def test_backup_and_restore_times_come_from_their_audit_rows() -> None:
         await session.commit()
         stamps = [r.created_at.timestamp() for r in rows]
 
-        body = await metrics_service.render_metrics(session)
+        body = await _render()
 
     assert _samples(before, "bomlens_portal_installed_timestamp_seconds")
     # The newest of each: the manual backup an hour ago does not count.
@@ -397,7 +596,7 @@ async def test_the_export_series_need_a_destination_and_say_never_as_zero(
         )
         session.add(AuditLog(target_table="backups", target_id="x", action="t", diff={}))
         await session.commit()
-        body = await metrics_service.render_metrics(session)
+        body = await _render()
 
     assert _samples(body, last_run)[""] == pytest.approx(ran.timestamp())
     assert _samples(body, advanced)[""] == pytest.approx(ran.timestamp())
@@ -445,3 +644,79 @@ async def test_an_unreadable_workspace_is_not_an_empty_one(
     body = await _render()
     assert _samples(body, name)[""] > 0
     assert _source_up(body)["disk"] == 1
+
+
+@pytest.mark.parametrize(("key", "value"), [(STREAKS_KEY, "str"), (CONSISTENCY_KEY, "list")])
+async def test_a_redis_value_that_fails_to_read_marks_redis(key: str, value: str) -> None:
+    client = redis.Redis.from_url(redis_url())
+    try:
+        client.delete(key)
+        if value == "str":
+            client.set(key, "not a hash")
+        else:
+            client.rpush(key, "not a string")
+        body = await _render()
+    finally:
+        client.delete(key)
+
+    assert _source_up(body)["redis"] == 0
+
+
+async def test_a_vulnerability_database_that_cannot_be_read_takes_only_its_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken() -> Any:
+        raise OSError("gone")
+
+    monkeypatch.setattr(metrics_service, "get_trivy_db_status_cached", broken)
+
+    body = await _render()
+
+    assert _samples(body, "bomlens_portal_vuln_db_last_update_timestamp_seconds") == {}
+    assert _samples(body, "bomlens_portal_vuln_db_refresh_interval_hours") == {}
+    assert _source_up(body)["disk"] == 0
+    assert _samples(body, "bomlens_portal_projects_total")
+
+
+async def test_beat_publishes_when_it_started() -> None:
+    client = redis.Redis.from_url(redis_url())
+    at = datetime.now(UTC) - timedelta(minutes=2)
+    name = "bomlens_portal_beat_started_timestamp_seconds"
+    try:
+        client.set(STARTED_KEY, at.isoformat())
+        assert _samples(await _render(), name) == {"": pytest.approx(at.timestamp())}
+        client.delete(STARTED_KEY)
+        assert _samples(await _render(), name) == {}
+    finally:
+        client.delete(STARTED_KEY)
+
+
+async def test_the_export_lag_is_published_with_a_destination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "bomlens_portal_audit_export_lag_seconds"
+    monkeypatch.setenv("AUDIT_EXPORT_LAG_SECONDS", "3600")
+    assert _samples(await _render(), name) == {}
+
+    monkeypatch.setenv("AUDIT_EXPORT_URL", f"http://collector.invalid/{uuid.uuid4()}")
+    assert _samples(await _render(), name) == {"": 3600}
+
+
+async def test_a_lost_upload_is_counted() -> None:
+    name = "bomlens_portal_rematch_uploads_without_original"
+    before = _samples(await _render(), name)[""]
+    async with _session() as session:
+        org = await make_organization(session)
+        team = await make_team(session, organization=org)
+        project = await make_project(session, team=team)
+        scan = await make_scan(session, project=project, status="succeeded", kind="sbom")
+        scan.completed_at = datetime.now(UTC)
+        scan.rematch_skip_reason = REASON_NO_STORED_SBOM
+        await session.commit()
+        scan_id = scan.id
+    try:
+        assert _samples(await _render(), name)[""] == before + 1
+    finally:
+        async with _session() as session:
+            await session.delete(await session.get(Scan, scan_id))
+            await session.commit()

@@ -553,8 +553,7 @@ async def test_the_admin_status_and_the_metric_show_the_stored_result(
         "counts": {**only("unlinked_rows", 4), "untargeted_rows": 1},
     }
 
-    async with db_factory() as session:
-        document = await render_metrics(session)
+    document = await render_metrics()
     lines = {
         line.rsplit(" ", 1)[0]: float(line.rsplit(" ", 1)[1])
         for line in document.splitlines()

@@ -298,6 +298,14 @@ async def _read(name: str, path: str | None, probe: Callable[[], AdminDiskItem])
         return _unread(name, path, "did not answer in time")
 
 
+async def read_workspace_volume() -> AdminDiskItem:
+    """The workspace mount alone, for a caller that needs no other volume."""
+    workspace = _workspace_path()
+    return await _read(
+        "workspace", workspace, lambda: _probe_filesystem(name="workspace", path=workspace)
+    )
+
+
 async def read_volumes() -> list[AdminDiskItem]:
     """The workspace, ``trivy_db``, ``root_fs`` and Redis, which need no database.
 
@@ -307,14 +315,11 @@ async def read_volumes() -> list[AdminDiskItem]:
     here, so the reads go through ``blocking_read``, which never starts a
     second one meanwhile.
     """
-    workspace = _workspace_path()
     # M-32: the Trivy DB cache volume (shared with the worker, H-6).
     trivy = str(trivy_cache_dir())
     return list(
         await asyncio.gather(
-            _read(
-                "workspace", workspace, lambda: _probe_filesystem(name="workspace", path=workspace)
-            ),
+            read_workspace_volume(),
             _read("trivy_db", trivy, lambda: _probe_filesystem(name="trivy_db", path=trivy)),
             # The filesystem every other card can be mounted away from. Fixed
             # at ``/`` rather than read from config: this is the one volume
@@ -345,4 +350,5 @@ __all__ = [
     "_strip_credentials",
     "get_disk_telemetry",
     "read_volumes",
+    "read_workspace_volume",
 ]
