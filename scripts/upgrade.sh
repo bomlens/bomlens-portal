@@ -293,6 +293,16 @@ else
   ok "all three images found in ${effective_registry}"
 fi
 
+# An offline install names some images by tag in .env (scripts/install.sh).
+# That value wins over the digest docker-compose.yml pins, now and in every
+# later release, so an install that is no longer offline should drop it.
+while IFS= read -r variable; do
+  value="$(grep -E "^${variable}=" .env | tail -1 | cut -d= -f2- || true)"
+  if [ -n "$value" ] && [[ "$value" != *@sha256:* ]]; then
+    warn "${variable}=${value} in .env replaces the digest docker-compose.yml pins. Unless this host installs from an offline bundle, remove that line."
+  fi
+done < <(sed -n 's/^    image: \${\([A-Z][A-Z0-9_]*_IMAGE\):-.*/\1/p' docker-compose.yml)
+
 # ---------------------------------------------------------------------------
 # 1. Pre-upgrade backup
 # ---------------------------------------------------------------------------
@@ -318,6 +328,33 @@ else
   warn "postgres is not running — skipping the pre-upgrade backup."
   note "There is no live database to dump. Continuing so a stack that is"
   note "already down can be brought back up."
+fi
+
+# What the rollback steps name. After an upgrade that stopped part way, the
+# running release is already the new one and the backup just taken may hold a
+# partly migrated database, so the first run leaves its own answer in a file
+# until an upgrade completes.
+rollback_version="$running_version"
+rollback_backup="${pre_upgrade_backup:-}"
+upgrade_state=backups/.upgrade-in-progress
+upgrade_continued=false
+if [ -f "$upgrade_state" ]; then
+  { read -r state_from; read -r state_target; read -r state_schema; read -r state_backup; } <"$upgrade_state" || true
+  if [ "$state_from" = "$running_version" ] && [ "$state_schema" = "${sca_revision:-}" ]; then
+    :  # nothing has changed since that run started, or it was rolled back
+  elif [ "$state_target" != "$target_version" ]; then
+    warn "an upgrade from ${state_from} to ${state_target} did not finish here. The backup from before it: ${state_backup}. The rollback steps of this run name what is running now instead."
+  elif [ ! -f "${state_backup}/postgres.sql.gz" ]; then
+    warn "an upgrade from ${state_from} did not finish here, and its backup ${state_backup:-(none)} is not there any more. The rollback steps of this run name the backup just taken, which may hold a partly migrated database."
+  else
+    note "continuing an upgrade that did not finish: the way back is ${state_from} with ${state_backup}"
+    rollback_version="$state_from"
+    rollback_backup="$state_backup"
+    upgrade_continued=true
+  fi
+fi
+if [ "$upgrade_continued" = false ] && [ -n "$running_version" ] && [ -n "$rollback_backup" ]; then
+  printf '%s\n' "$running_version" "$target_version" "${sca_revision:-}" "$rollback_backup" >"$upgrade_state"
 fi
 
 # ---------------------------------------------------------------------------
@@ -555,6 +592,10 @@ if ! docker-compose "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=fals
   fail "configuration check failed against the new image; fix the value(s) above in .env before continuing (containers have not been touched)"
 fi
 ok "configuration OK"
+# shellcheck source=scripts/lib/owner_migration.sh
+source "$ROOT_DIR/scripts/lib/owner_migration.sh"
+owner_migration_preflight docker-compose "${COMPOSE_ARGS[@]}" \
+  || fail "the database could not be migrated (see above). Fix that in .env and run upgrade.sh again (containers have not been touched)"
 
 # ---------------------------------------------------------------------------
 # 4. Drain removed-task names from the broker
@@ -645,10 +686,10 @@ esac
 # IMAGE_TAG goes back first, and the guide's Rollback section empties the
 # schema before the restore.
 print_rollback_steps() {
-  note "To go back to ${running_version:-the release you upgraded from}, restore the pre-upgrade backup on that release:"
-  note "  1. Set IMAGE_TAG=${running_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
+  note "To go back to ${rollback_version:-the release you upgraded from}, restore the pre-upgrade backup on that release:"
+  note "  1. Set IMAGE_TAG=${rollback_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
   note "     restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again."
-  note "  2. Follow \"Rollback\" in the upgrade guide with backup=${pre_upgrade_backup:-<the backup taken before this upgrade>}."
+  note "  2. Follow \"Rollback\" in the upgrade guide with backup=${rollback_backup:-<the backup taken before this upgrade>}."
 }
 
 # ---------------------------------------------------------------------------
@@ -687,8 +728,6 @@ docker-compose "${COMPOSE_ARGS[@]}" rm -f
 # previous release and `up -d` to return to it (section 0.6 is there so this
 # does not happen).
 title "Starting the containers and migrating the database"
-# shellcheck source=scripts/lib/owner_migration.sh
-source "$ROOT_DIR/scripts/lib/owner_migration.sh"
 if ! start_stack_and_migrate docker-compose "${COMPOSE_ARGS[@]}"; then
   print_rollback_steps
   fail "the upgrade stopped here (see above). Fix the cause and run upgrade.sh again. Backend log: docker-compose ${COMPOSE_ARGS[*]} logs backend"
@@ -715,6 +754,7 @@ title "Post-upgrade health probe"
 for _ in $(seq 1 30); do
   if docker-compose "${COMPOSE_ARGS[@]}" exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
     ok "backend is healthy"
+    rm -f "$upgrade_state"
     title "Upgrade complete"
     note "If something looks off:"
     print_rollback_steps
