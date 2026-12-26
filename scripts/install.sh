@@ -16,7 +16,8 @@
 # In `--no-prompt` mode every interactive question is replaced by an env-var
 # read with a sane default. The fresh-Linux UAT workflow
 # (.github/workflows/install-uat.yml, Chore E) is the primary consumer:
-#   INSTALL_HOST            public URL (default: http://localhost)
+#   INSTALL_HOST            public URL, https:// in production
+#                           (default: https://localhost)
 #   INSTALL_TLS_EMAIL       Let's Encrypt contact email (HTTPS only)
 #                           (default: admin@<domain> derived from INSTALL_HOST)
 #   INSTALL_ADMIN_EMAIL     super-admin email   (default: admin@trustedoss.local)
@@ -623,13 +624,23 @@ ok "WORKER_CPU_LIMIT=${worker_cpu_limit} (host has ${host_cpus} online CPU(s))"
 title "Network configuration"
 
 current_url=$(grep -E "^CORS_ALLOWED_ORIGINS=" .env | head -1 | cut -d= -f2- || true)
-default_url=${current_url:-http://localhost}
+# shellcheck source=scripts/lib/public_url.sh
+source "$ROOT_DIR/scripts/lib/public_url.sh"
+app_env=$(effective_app_env)
+default_url=$(default_public_url "$current_url" "$app_env")
 if [[ $NO_PROMPT -eq 1 ]]; then
   public_url="${INSTALL_HOST:-$default_url}"
   note "non-interactive: public_url=$public_url"
+  url_error=$(public_url_error "$public_url" "$app_env")
+  [[ -z "$url_error" ]] || fail "$url_error. Set INSTALL_HOST=https://<your-domain> and re-run install.sh"
 else
-  read -r -p "Public URL [$default_url]: " public_url
-  public_url=${public_url:-$default_url}
+  while true; do
+    read -r -p "Public URL [$default_url]: " public_url
+    public_url=${public_url:-$default_url}
+    url_error=$(public_url_error "$public_url" "$app_env")
+    [[ -n "$url_error" ]] || break
+    note "$url_error"
+  done
 fi
 
 # Derive DOMAIN (host without scheme) and decide whether HTTPS / Let's
@@ -639,6 +650,8 @@ domain="${public_url#https://}"
 domain="${domain#http://}"
 domain="${domain%%/*}"
 case "$public_url" in https://*) is_https=1 ;; *) is_https=0 ;; esac
+# Let's Encrypt issues nothing for these; Traefik serves its own certificate.
+case "$domain" in localhost|localhost:*|127.0.0.1|127.0.0.1:*) is_https=0 ;; esac
 
 tls_email=""
 if [[ $is_https -eq 1 ]]; then

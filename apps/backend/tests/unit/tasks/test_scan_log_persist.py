@@ -30,6 +30,7 @@ writes ON (the inverse of the Redis-only suite).
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections.abc import Iterator
@@ -94,6 +95,10 @@ def _read_log_file(workspace: Path, scan_id: str) -> str:
     path = workspace / scan_id / "scan.log"
     return path.read_text(encoding="utf-8")
 
+
+_MAVEN_SETTINGS_ERRORS = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "maven_settings" / "errors.txt"
+)
 
 # ===========================================================================
 # Test_scrub_secrets — credential redactor (publisher-side)
@@ -243,6 +248,78 @@ class Test_scrub_secrets:
         assert must_not_contain not in out, (
             f"raw secret survived — input={raw!r}, output={out!r}"
         )
+
+    def test_xml_values_in_maven_settings_errors_are_hidden(self) -> None:
+        """Recorded output, see ``fixtures/maven_settings/README.md``."""
+        from tasks._progress import _scrub_secrets
+
+        lines = _MAVEN_SETTINGS_ERRORS.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 13
+        # Every fragment of every password in the files, however it was cut.
+        fragments = ("Zx9q", "Key7", "Zz9", "bad-more", "Tst", "ab3D", "DDDD", "cd9", "one two")
+        # The last two lines are about another element: nothing to hide.
+        for line in lines[:-2]:
+            assert any(f in line for f in fragments), line
+            out = _scrub_secrets(line)
+            assert not any(f in out for f in fragments), out
+            assert "***" in out
+            # What an operator needs to fix the file is still there.
+            assert re.search(r"\.\.\. @\d+:\d+\)  @ /settings/\w+\.xml, line \d+", out), out
+        for line in lines[-2:]:
+            assert _scrub_secrets(line) == line
+        # The same text in one piece, as cdxgen's stderr is scrubbed.
+        whole = _scrub_secrets("\n".join(lines))
+        assert not any(f in whole for f in fragments)
+        assert len(whole.splitlines()) == len(lines)
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("<password>hunter2</password>", "<password>***</password>"),
+            ("<PassWord>hunter2</PASSWORD> x", "<PassWord>***</PASSWORD> x"),
+            ('<password a="1">hunter2</password>', '<password a="1">***</password>'),
+            ("<s:password>hunter2</s:password>", "<s:password>***</s:password>"),
+            ("<password> hunter2 </password>", "<password>***</password>"),
+            ("<passphrase>a b c</passphrase>", "<passphrase>***</passphrase>"),
+            ("<privateKey>/k/id</privateKey>", "<privateKey>***</privateKey>"),
+            ("<password>hun<ter2", "<password>***"),
+            ("<password>hun</ter2\nnext", "<password>***\nnext"),
+            (
+                "<password>a1</password><id>x</id><password>b2</password>",
+                "<password>***</password><id>x</id><password>***</password>",
+            ),
+        ],
+    )
+    def test_xml_password_elements(self, raw: str, expected: str) -> None:
+        from tasks._progress import _scrub_secrets
+
+        assert _scrub_secrets(raw) == expected
+
+    @pytest.mark.parametrize(
+        "clean",
+        [
+            "usage: login -u <user> -p <password> registry.example.com",
+            "enter your <password>",
+            "<password/> and <password /> are empty",
+            "<passwordPolicy>strict</passwordPolicy>",
+            "<username>scan-reader</username>",
+            "the class was last seen ... in module core",
+            "Non-parseable POM /p/pom.xml: (position: START_TAG seen ...<version>1.0&<... @6:20)",
+        ],
+    )
+    def test_text_around_xml_words_is_left_alone(self, clean: str) -> None:
+        from tasks._progress import _scrub_secrets
+
+        assert _scrub_secrets(clean) == clean
+
+    @pytest.mark.parametrize("unit", ["<password> ", "<password>a", "<password ", "seen ...a"])
+    def test_repeated_xml_words_stay_cheap(self, unit: str) -> None:
+        from tasks._progress import _scrub_secrets
+
+        payload = unit * (200_000 // len(unit))
+        start = time.perf_counter()
+        _scrub_secrets(payload)
+        assert time.perf_counter() - start < 2
 
     def test_clean_line_passes_through_byte_identical(self) -> None:
         """A line carrying no credentials must come out byte-for-byte unchanged.

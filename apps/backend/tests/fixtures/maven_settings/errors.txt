@@ -1,0 +1,13 @@
+[FATAL] Non-parseable settings /settings/amp.xml: entity reference name can not contain character <' (position: START_TAG seen ...<password>Zx9qLm&Key7Wv2<... @6:32)  @ /settings/amp.xml, line 6, column 32
+[FATAL] Non-parseable settings /settings/ampend.xml: entity reference names can not start with character '<' (position: START_TAG seen ...<password>Zx9qLmKey7Wv2&<... @6:32)  @ /settings/ampend.xml, line 6, column 32
+[FATAL] Non-parseable settings /settings/lt.xml: start tag unexpected character < (position: TEXT seen ...<password>Zx9qLm<Key7Wv2<... @6:32)  @ /settings/lt.xml, line 6, column 32
+[FATAL] Non-parseable settings /settings/typo.xml: end tag name </pasword> must match start tag name <password> from line 6 (position: TEXT seen ...<password>Zx9qLmKey7Wv2</pasword>... @6:40)  @ /settings/typo.xml, line 6, column 40
+[FATAL] Non-parseable settings /settings/multi.xml: entity reference name can not contain character <' (position: START_TAG seen ...<password>Zz9-test\n&bad-more<... @3:11)  @ /settings/multi.xml, line 3, column 11
+[FATAL] Non-parseable settings /settings/attr.xml: entity reference names can not start with character '<' (position: START_TAG seen ...<password foo="1">Tst-attr&<... @6:35)  @ /settings/attr.xml, line 6, column 35
+[FATAL] Non-parseable settings /settings/closing.xml: end tag name </cd9> must match start tag name <password> from line 6 (position: TEXT seen ...<password>Tst-ab</cd9<... @6:29)  @ /settings/closing.xml, line 6, column 29
+[FATAL] Non-parseable settings /settings/space.xml: entity reference names can not start with character '<' (position: START_TAG seen ...<password>Tst one two&<... @6:30)  @ /settings/space.xml, line 6, column 30
+[FATAL] Non-parseable settings /settings/longlt.xml: start tag unexpected character < (position: TEXT seen ...<password>Tst-aaaaBBBB1111<ccccDDDD2222<... @6:47)  @ /settings/longlt.xml, line 6, column 47
+[FATAL] Non-parseable settings /settings/mid.xml: entity reference names can not start with character '<' (position: START_TAG seen ...ord>Tst-ab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3D&<... @6:79)  @ /settings/mid.xml, line 6, column 79
+[FATAL] Non-parseable settings /settings/long.xml: entity reference names can not start with character '<' (position: START_TAG seen ...ab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3Dab3D&<... @6:103)  @ /settings/long.xml, line 6, column 103
+[WARNING] Unrecognised tag: 'token' (position: START_TAG seen ...</username>\n      <token>... @6:14)  @ /settings/token.xml, line 6, column 14
+[WARNING] Unrecognised tag: 'url' (position: START_TAG seen ...</password>\n      <url>... @7:12)  @ /settings/unk.xml, line 7, column 12

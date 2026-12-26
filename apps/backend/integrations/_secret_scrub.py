@@ -78,9 +78,41 @@ def _key_patterns(key: str) -> tuple[tuple[re.Pattern[str], str], ...]:
     )
 
 
+#: Where a value inside an XML element ends when the text is not well-formed:
+#: at the element's own closing tag, at the ``... @<line>:<column>`` that ends
+#: the excerpt in an XML parser's error, or at the end of the line.
+_XML_POSITION = r"\.\.\. @\d+:\d+"
+
+#: ``<password>``, ``<passphrase>`` and ``<privateKey>``, as in a Maven
+#: ``settings.xml``. The value may hold a ``<`` and need not be closed. A tag
+#: followed by a space is a placeholder in a sentence (``login <password> to
+#: continue``) unless something ends the value further on. The look-ahead is
+#: bounded so a line of many such tags stays cheap.
+_XML_ELEMENT = re.compile(
+    r"(?i)(<(?:[\w.\-]+:)?(password|passphrase|privateKey)(?:\s[^<>\r\n]*)?(?<!/)>)"
+    rf"(?=\S|[^\r\n]{{0,400}}?(?:</(?:[\w.\-]+:)?\2\s*>|{_XML_POSITION}))"
+    rf"[^\r\n]*?(?=</(?:[\w.\-]+:)?\2\s*>|{_XML_POSITION}|[\r\n]|$)"
+)
+
+#: The excerpt in an XML parser's error is cut to its last 65 characters, so
+#: with a long value it starts inside the value and the tag is gone
+#: (``seen ...ab3D&<... @6:103``). One that does not start at a tag is hidden
+#: whole; the position stays.
+_XML_CUT_EXCERPT = re.compile(rf"(\bseen \.\.\.)(?!<)[^\r\n]{{1,400}}?(?={_XML_POSITION})")
+
+#: A value with ``</`` in it is read as a closing tag, and the parser names it:
+#: ``end tag name </cd9> must match start tag name <password>``.
+_XML_MISREAD_TAG = re.compile(
+    r"(?i)(\bend tag name </)[^\s>]{1,400}"
+    r"(?=> must match start tag name <(?:[\w.\-]+:)?(?:password|passphrase|privateKey)>)"
+)
+
 _SECRET_PATTERNS_URL = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@(?!sha\d+:)")
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_XML_CUT_EXCERPT, r"\1***"),
+    (_XML_MISREAD_TAG, r"\1***"),
+    (_XML_ELEMENT, r"\1***"),
     # HTTP Authorization schemes Bearer would miss. Verbose Trivy / cdxgen
     # registry round-trips (``--debug``, ``CDXGEN_DEBUG_MODE=debug``) emit
     # ``Authorization: Basic <b64(user:pass)>`` and ``Authorization: token
