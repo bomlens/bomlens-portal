@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts import backfill_self_scan_runs
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BASH = shutil.which("bash")
 
@@ -180,12 +182,25 @@ def test_an_upgrade_runs_to_the_end(host: _Host) -> None:
     assert "own-pw" not in result.stdout + result.stderr + json.dumps(host.calls())
 
 
+def _positions(host: _Host, *words: str) -> list[int]:
+    return [i for i, call in enumerate(host.calls()) if set(words) <= set(call)]
+
+
+def test_the_records_for_earlier_scans_follow_the_migration(host: _Host) -> None:
+    """The step writes to tables the migration creates."""
+    assert host.upgrade().returncode == 0
+    (migration,) = _positions(host, "alembic", "upgrade", "head")
+    (step,) = _positions(host, "exec", "python", "-m", backfill_self_scan_runs.__spec__.name)
+    assert migration < step
+
+
 def test_a_migration_that_fails_stops_the_upgrade(host: _Host) -> None:
     host.set(migration="0120")
     result = host.upgrade()
     assert result.returncode != 0
     assert "the upgrade stopped here" in result.stderr
     assert "Upgrade complete" not in result.stdout
+    assert _positions(host, backfill_self_scan_runs.__spec__.name) == []
     (backup,) = host.backups()
     assert _way_back(result) == (True, f"backups/{backup.name}")
 

@@ -59,10 +59,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - Password reset messages go only to the account's email address.
 - Outgoing request addresses are no longer written to the logs.
-- A restore from `/admin/backup` that fails part way is recorded as failed and
-  changes nothing. `psql` ran without `ON_ERROR_STOP`, so a dump with an error
-  in it was reported as restored and the workspace was replaced after it. A
-  dump that was cut short is refused, as `scripts/restore.sh` does.
+- A restore from `/admin/backup` whose database part fails is recorded as
+  failed, and the database and the workspace stay as they were. `psql` ran
+  without `ON_ERROR_STOP`, so a dump with an error in it was reported as
+  restored and the workspace was replaced after it. A dump that was cut short
+  is refused, as `scripts/restore.sh` does.
 - The workspace archive leaves out `.git`, as `scripts/backup.sh` does.
 - `scripts/upgrade.sh` completes on an installation with separate database
   roles. It ran the migration as the runtime role, which cannot change the
