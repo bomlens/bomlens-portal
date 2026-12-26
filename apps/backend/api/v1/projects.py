@@ -83,6 +83,7 @@ from schemas.webhook_activation import (
 )
 from services.batch_service import create_projects_batch
 from services.dependency_graph_service import get_dependency_graph
+from services.group_role import assert_administers_project
 from services.project_detail_service import (
     get_project_overview,
     list_components_for_project,
@@ -94,6 +95,7 @@ from services.project_restore import update_project
 from services.project_service import (
     ProjectBusy,
     ProjectError,
+    ProjectForbidden,
     archive_project,
     create_project,
     get_project,
@@ -1558,6 +1560,11 @@ async def issue_webhook_secret_endpoint(
 
     try:
         project = await get_project(session, project_id=project_id, actor=actor)
+        # The route's gate reads the highest role held anywhere, and a caller
+        # may administer another group while only viewing this one.
+        await assert_administers_project(
+            session, actor, project.team_id, refuse=ProjectForbidden
+        )
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 

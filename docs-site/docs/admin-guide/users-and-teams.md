@@ -173,8 +173,11 @@ is off by default. Whatever you set it to is the longest a revocation can go
 unfelt: for up to that many seconds, a worker may still be answering with the
 grade somebody had before you changed it. The actions that need `developer` in
 the project's own group, such as creating or archiving a project, starting a
-scan or uploading an SBOM, read the role again each time, so a demotion stops
-those at once.
+scan or uploading an SBOM, read the role again each time, so a demotion to
+`viewer` or a removal from the group stops those at once. Issuing a project's
+webhook secret reads the `team_admin` role again in the same way. Two changes can
+still take up to the lifetime: taking `super_admin` away from somebody, and a
+demotion from `team_admin` for the other actions that need that role.
 
 A change made through the portal does drop the cached answer, but only in the
 worker that handled the request. The shipped deployments run four workers

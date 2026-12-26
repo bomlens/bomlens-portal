@@ -79,9 +79,31 @@ async def assert_may_write_project(
         raise refuse(f"this requires role >= {PROJECT_WRITE_MIN_ROLE} in the project's group")
 
 
+async def assert_administers_project(
+    session: AsyncSession,
+    actor: CurrentUser,
+    group_id: uuid.UUID,
+    *,
+    refuse: Callable[[str], Exception],
+) -> None:
+    """Raise ``refuse(detail)`` unless the caller administers ``group_id``, the
+    project's own group.
+
+    ``require_role("group_admin")`` on a route asks for the highest role the
+    caller holds anywhere, so it is not this check. The role is read from the
+    database as in :func:`assert_may_write_project`, and the call goes in the
+    same place: after the reach check, before reading any state.
+    """
+    from services.security_check_access import effective_project_role
+
+    if await effective_project_role(session, actor, group_id) not in GROUP_ADMIN_ROLES:
+        raise refuse("this requires role >= group_admin in the project's group")
+
+
 __all__ = [
     "GROUP_ADMIN_ROLES",
     "PROJECT_WRITE_MIN_ROLE",
+    "assert_administers_project",
     "assert_may_write_project",
     "is_group_admin",
     "role_in_group",
