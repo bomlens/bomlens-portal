@@ -479,7 +479,10 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
 
-      - name: Use the classic image store
+      # The runner image runs an outbound-proxy on 127.0.0.2:443, so Traefik cannot
+      # bind 0.0.0.0:443. Published ports of new networks bind 127.0.0.1 instead,
+      # as in upgrade-uat.yml; the compose files stay as an operator has them.
+      - name: Use the classic image store, and publish ports on 127.0.0.1 only
         run: |
           set -euo pipefail
           sudo python3 - <<'PY'
@@ -487,6 +490,8 @@ jobs:
           path = pathlib.Path("/etc/docker/daemon.json")
           config = json.loads(path.read_text()) if path.exists() else {}
           config.setdefault("features", {})["containerd-snapshotter"] = False
+          config.setdefault("default-network-opts", {}).setdefault("bridge", {})[
+              "com.docker.network.bridge.host_binding_ipv4"] = "127.0.0.1"
           path.write_text(json.dumps(config))
           PY
           sudo systemctl restart docker
@@ -538,12 +543,21 @@ jobs:
             [ "$state" = "running 0" ] || failed=1
           done
           [ "$failed" = 0 ]
+          # Without this the daemon option could be ignored and the port clash
+          # would come back only on some runners.
+          bound="$(docker port "$(docker-compose ps -q traefik)" 443/tcp)"
+          if [ "$bound" != "127.0.0.1:443" ]; then
+            echo "::error::port 443 is published on ${bound}, not on 127.0.0.1 only"
+            exit 1
+          fi
           grep -E '^(SCAN_ENGINE|SCAN_CONTAINER_ENGINE)=inprocess$' .env | sort -u | wc -l | grep -qx 2
           docker-compose exec -T backend curl -fsS http://localhost:8000/health/ready
 
       - name: Dump compose logs on failure
         if: failure()
-        run: docker-compose logs --tail 80 || true
+        run: |
+          sudo ss -Htanp '( sport = :80 or sport = :443 )' || true
+          docker-compose logs --tail 80 || true
 
   # ===========================================================================
   # install-uat-l1 — the L1 ROLE-SEPARATED deployment path, end-to-end.

@@ -255,6 +255,20 @@ jobs:
           sudo chmod +x /usr/local/bin/docker-compose
           docker-compose --version
 
+      # The runner image runs an outbound-proxy on 127.0.0.2:443, so Traefik
+      # cannot bind 0.0.0.0:443 when upgrade.sh starts it. Published ports of new
+      # networks bind 127.0.0.1 instead, which is where every check connects. The
+      # compose files stay as an operator has them.
+      - name: Publish container ports on 127.0.0.1 only
+        run: |
+          set -euo pipefail
+          conf=/etc/docker/daemon.json
+          [ -s "$conf" ] || echo '{}' | sudo tee "$conf" >/dev/null
+          merged="$(sudo jq '. * {"default-network-opts": {"bridge": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}}}' "$conf")"
+          printf '%s\n' "$merged" | sudo tee "$conf"
+          sudo systemctl restart docker
+          docker version --format '{{.Server.Version}}'
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -315,6 +329,13 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
               echo "previous release is up"
+              # Without this the daemon option could be ignored and the port
+              # clash would come back only on some runners.
+              bound="$(docker port "$(docker ps -q --filter label=com.docker.compose.service=backend)" 8000/tcp)"
+              if [ "$bound" != "127.0.0.1:8000" ]; then
+                echo "::error::the backend port is published on ${bound}, not on 127.0.0.1 only"
+                exit 1
+              fi
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml up -d \
                 postgres redis backend worker-scan worker-default beat frontend
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml ps
@@ -812,7 +833,7 @@ jobs:
       - name: Dump compose logs on failure
         if: failure()
         run: |
-          # Traefik has failed to bind :443 on a fresh runner: name the owner.
+          # Who holds the ports Traefik needs, in case it cannot bind them.
           sudo ss -Htanp '( sport = :80 or sport = :443 )' || true
           docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}' || true
           docker version --format '{{.Server.Version}}' || true
