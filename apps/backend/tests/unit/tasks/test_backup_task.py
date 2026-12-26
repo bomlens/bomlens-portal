@@ -487,6 +487,29 @@ def test_restore_backup_psql_error_emits_failed_audit(
     assert "psql exited 3" in accumulator.all_added[0].diff["error"]
 
 
+def test_a_restore_that_reaches_its_time_limit_emits_failed_audit(
+    monkeypatch: pytest.MonkeyPatch, temp_backups: Path
+) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from tasks import backup as task_module
+
+    name = "manual-20260509T120000Z"
+    _seed_manifest(temp_backups, name)
+    accumulator = _SessionAccumulator()
+    monkeypatch.setattr(task_module, "sync_session_scope", _scope_factory(accumulator))
+
+    def _limit(_src: Path) -> None:
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setattr(task_module, "_run_psql_restore", _limit)
+    with pytest.raises(SoftTimeLimitExceeded):
+        task_module.restore_backup_task.run(name=name, actor_user_id=str(uuid.uuid4()))
+
+    (entry,) = accumulator.all_added
+    assert (entry.action, entry.diff["stage"]) == ("backup.restore_failed", "time_limit")
+
+
 def test_restore_backup_rejects_checksum_mismatch(
     monkeypatch: pytest.MonkeyPatch, temp_backups: Path
 ) -> None:

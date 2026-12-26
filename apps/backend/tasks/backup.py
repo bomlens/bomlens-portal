@@ -80,6 +80,7 @@ from typing import IO, Any, Literal
 from urllib.parse import unquote, urlparse
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 
 from core.config import backup_subprocess_timeout_seconds, database_url
 from core.db import sync_session_scope
@@ -1419,6 +1420,15 @@ def _run_restore(
                 if isinstance(exc, RestoreTaskError):
                     raise
                 raise RestoreTaskError(f"security check extract failed: {exc}") from exc
+    except SoftTimeLimitExceeded:
+        log.error("admin.backup.restore_time_limit", name=name)
+        _emit_audit(
+            actor_user_id=actor_uuid,
+            action="backup.restore_failed",
+            target_id=name,
+            diff={"stage": "time_limit", "error": "the restore reached its time limit"},
+        )
+        raise
     finally:
         structlog.contextvars.unbind_contextvars("task_name", "task_id")
 
