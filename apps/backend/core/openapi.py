@@ -112,19 +112,29 @@ PROBLEM_SCHEMA: dict[str, Any] = {
     "required": ["type", "title", "status", "instance"],
 }
 
-# Routes that answer without a credential. Everything else goes through the
-# auth dependency and can return 401.
+# Routes that answer without a bearer token. Everything else goes through the
+# auth dependency and can return 401. This only describes access: the routes'
+# own dependencies decide it, and tests/unit/test_openapi_public_paths.py
+# compares the two. The webhook routes declare their 401 themselves.
 PUBLIC_PATHS: frozenset[str] = frozenset(
     {
         "/health",
         "/health/ready",
-        "/health/live",
         "/metrics",
         "/auth/login",
         "/auth/register",
         "/auth/refresh",
-        "/auth/password-reset",
-        "/auth/password-reset/confirm",
+        "/auth/logout",
+        "/auth/mfa/verify",
+        "/auth/forgot-password",
+        "/auth/reset-password",
+        # A signed-out visitor can report a crash of the sign-in screen.
+        "/v1/client-errors",
+        # The delivery's signature or token is the credential.
+        "/v1/webhooks/github",
+        "/v1/webhooks/gitlab",
+        "/v1/webhooks/gitlab/projects/{project_id}/pipeline",
+        "/v1/webhooks/github-app",
     }
 )
 
@@ -134,7 +144,7 @@ CREDENTIAL_PATHS: frozenset[str] = frozenset(
     {
         "/auth/login",
         "/auth/refresh",
-        "/auth/password-reset/confirm",
+        "/auth/mfa/verify",
     }
 )
 

@@ -350,8 +350,9 @@ _NOTIFICATION_TEXTS: dict[str, tuple[str, str, dict[str, str | int]]] = {
     ),
     "policy_gate_failed": (
         "Build gate blocked a build",
-        "The build gate blocked demo-app: a forbidden license or a "
-        "critical vulnerability was found.",
+        "The build gate blocked demo-app: a forbidden license, a "
+        "critical vulnerability, a known-malicious package or another gate "
+        "condition was found.",
         {"project_name": "demo-app"},
     ),
     "approval_pending": (

@@ -413,7 +413,7 @@ class TrivyDbStatusOut(BaseModel):
     )
     freshness: TrivyDbFreshness = Field(
         description=(
-            "``fresh`` (< 7d), ``stale`` (7-14d), ``very_stale`` (> 14d), "
+            "``fresh`` (< 7d), ``stale`` (7 to 14 days), ``very_stale`` (> 14d), "
             "or ``unknown`` (DB not yet downloaded)."
         ),
     )
@@ -445,7 +445,7 @@ KevSyncResult = Literal["synced", "skipped"]
 
 class KevFeedStatusOut(BaseModel):
     """
-    Response of ``GET /v1/admin/kev/health`` — Phase C KEV feed panel.
+    Response of ``GET /v1/admin/kev/health`` for the KEV feed panel.
 
     Independent panel schema, deliberately NOT a new arm on the
     ``HealthComponent`` name Literal — the aggregated ``/v1/admin/health``
@@ -557,7 +557,7 @@ MaliciousSyncResult = Literal["synced", "skipped"]
 
 class MaliciousStatusOut(BaseModel):
     """
-    Response of ``GET /v1/admin/malicious/health`` — #26 snapshot panel.
+    Response of ``GET /v1/admin/malicious/health`` for the snapshot panel.
 
     Sibling of :class:`EolStatusOut`. Two fields differ in meaning and are
     worth reading carefully:
@@ -654,7 +654,7 @@ class MaliciousStatusOut(BaseModel):
 
 class EolStatusOut(BaseModel):
     """
-    Response of ``GET /v1/admin/eol/health`` — Phase M EOL snapshot panel.
+    Response of ``GET /v1/admin/eol/health`` for the EOL snapshot panel.
 
     Structural mirror of :class:`KevFeedStatusOut` with the dataset-specific
     additions: the EFFECTIVE snapshot date (max of vendored and fetched — the
@@ -854,7 +854,7 @@ class ScaVerdictConsistencyPair(BaseModel):
 
 
 class ScaVerdictConsistencyOut(BaseModel):
-    """The daily consistency check's last result (unit 2b-10d, plan 4.3)."""
+    """The daily consistency check's last result."""
 
     checked_at: datetime = Field(description="When the check ran.")
     defects: dict[ScaVerdictConsistencyKind, int] = Field(
@@ -881,7 +881,7 @@ class ScaVerdictCutoverStatusOut(BaseModel):
     )
     finalized: dict[ScaVerdictFinalizeReason, int] = Field(
         default_factory=dict,
-        description="Of the `cut_over` pairs, those finalized instead (stage 2b-16b: their "
+        description="Of the `cut_over` pairs, those finalized instead (their "
         "verdict moved without a first resolution or an SLA start, and live judgment takes "
         "them from their next default branch scan), by the reason they were finalized "
         "for, every reason present.",

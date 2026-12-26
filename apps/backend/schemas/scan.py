@@ -683,9 +683,8 @@ class SeveritySummary(BaseModel):
 
 
 class ProjectVerdictCutover(BaseModel):
-    """Where one package gate's vulnerability verdicts of the project live
-    (stage 2b, unit 2b-10a): on the finding layer (``cut_over``), or still on
-    the scan rows, and why."""
+    """Where one package gate's vulnerability verdicts of the project live:
+    on the finding layer (``cut_over``), or still on the scan rows, and why."""
 
     check_type: Literal["sca", "container"]
     state: Literal[
@@ -926,10 +925,10 @@ class ScanCreate(BaseModel):
     """
     Inbound payload for POST /v1/projects/{project_id}/scans.
 
-    `kind` selects the scan pipeline (source = cdxgen + ORT + DT;
-    container = Trivy). All scan inputs (git_ref, image_ref, ORT options)
-    travel inside `metadata` so the schema does not have to grow a field
-    every time the pipeline learns a new knob.
+    `kind` selects the scan pipeline (source tree, container image or
+    uploaded SBOM). All scan inputs (git_ref, image_ref and the options)
+    travel inside `metadata`, so the schema does not have to grow a field
+    every time the pipeline learns a new option.
     """
 
     model_config = ConfigDict(extra="forbid")

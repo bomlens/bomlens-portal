@@ -176,7 +176,7 @@ class ServiceHistoryEntryOut(BaseModel):
 
 class ServiceLinkSuggestionOut(BaseModel):
     """A project whose CI last reported this service and that is not linked
-    to it (unit 3-09).
+    to it.
 
     ``reported_service`` and ``reported_environment`` are what an upload key
     holder sent, not what anybody checked. Linking is a separate request; the

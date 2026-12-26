@@ -91,7 +91,7 @@ class _ServicesRoute(APIRoute):
 
 class _ReportedServiceRoute(_ServicesRoute):
     """A services route that is also not there while
-    ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED`` is off (unit 3-09): the same
+    ``SECURITY_CHECK_REPORTED_SERVICE_ENABLED`` is off: the same
     three places, each reading both flags when it is asked.
     ``core.openapi.install_openapi`` keys its cache on both."""
 

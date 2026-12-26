@@ -206,14 +206,13 @@ class APIKeyListPage(BaseModel):
 
 
 class APIKeyHashMigrationOut(BaseModel):
-    """Response for ``GET /v1/admin/api-keys/hash-migration`` (A5).
+    """Response for ``GET /v1/admin/api-keys/hash-migration``.
 
-    A5: API-key hashing moved
-    from bcrypt to a fast keyed HMAC-SHA256, expand-first. A key issued
-    before that change keeps its bcrypt hash until it is reissued (there is
-    no bulk-migration job), so this endpoint gives an operator the count
-    needed to confirm "every active key has moved" before the follow-up
-    change that drops bcrypt-hash reads from the auth path.
+    API-key hashing moved from bcrypt to a fast keyed HMAC-SHA256. A key issued
+    before that change keeps its bcrypt hash until it is reissued (there is no
+    bulk-migration job), so this endpoint gives an operator the count needed to
+    confirm "every active key has moved" before a release drops bcrypt-hash reads
+    from the auth path.
     """
 
     legacy_bcrypt_count: int = Field(

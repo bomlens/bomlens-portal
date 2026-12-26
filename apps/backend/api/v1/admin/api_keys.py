@@ -34,7 +34,7 @@ log = structlog.get_logger("admin.api_keys.api")
 @router.get(
     "/hash-migration",
     response_model=APIKeyHashMigrationOut,
-    summary="Active API-key count by stored-hash format (bcrypt vs HMAC-SHA256, A5)",
+    summary="Active API-key count by stored-hash format (bcrypt vs HMAC-SHA256)",
 )
 async def get_api_key_hash_migration_endpoint(
     session: AsyncSession = Depends(get_db),

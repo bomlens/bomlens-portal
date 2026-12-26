@@ -30,7 +30,7 @@ log = structlog.get_logger("admin.health.api")
 @router.get(
     "",
     response_model=SystemHealthOut,
-    summary="System health summary (admin) — postgres / redis / celery / DT / disk",
+    summary="System health summary (admin): postgres / redis / celery / disk",
 )
 async def get_health_endpoint(
     request: Request,  # noqa: ARG001

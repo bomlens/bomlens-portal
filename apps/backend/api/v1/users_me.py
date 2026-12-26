@@ -124,9 +124,8 @@ async def put_notification_prefs(
     ignored: Pydantic strips unknown fields by default and the service is
     keyed off ``actor.id``, never the body.
 
-    Chore O / M3 — In-app notifications cannot be disabled. The frontend
-    documents the in-app switch as "rendered but disabled"; this server-
-    side guard closes the API drift where a direct PUT could opt out.
+    In-app notifications cannot be disabled. The screen shows the in-app
+    switch as disabled, and a direct PUT that turns it off is refused.
     """
     if not payload.in_app_enabled:
         return problem_response(

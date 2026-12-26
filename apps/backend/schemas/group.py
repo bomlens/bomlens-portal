@@ -36,9 +36,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class GroupBreadcrumbEntry(BaseModel):
     """One ancestor (or self) hop in a group's path. id/name/slug ONLY.
 
-    Security-review note: this model's field set is the enforcement
-    mechanism for "breadcrumb responses do not leak member/project/stat
-    data", do not add fields here without re-reading the module docstring.
+    This model's field set is the enforcement mechanism for "breadcrumb
+    responses do not leak member/project/stat data", so do not add fields here.
     """
 
     model_config = ConfigDict(from_attributes=True)

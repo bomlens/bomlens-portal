@@ -27,8 +27,7 @@ class SearchFacetBucket(BaseModel):
     Counts are computed over the whole matching set, not the current page —
     a facet that only counted the visible rows would tell the user nothing
     about what clicking it would do. Whole here means "up to
-    ``services.search_results_service.RESULT_COUNT_CAP``" (Q3,
-    2026-08-24): when the page's ``counts_capped`` is true, every bucket's
+    the result cap": when the page's ``counts_capped`` is true, every bucket's
     ``count`` is a floor rather than the true count too, since it was tallied
     from the same bounded window ``total`` was.
     """

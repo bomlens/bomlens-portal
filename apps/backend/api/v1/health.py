@@ -128,14 +128,12 @@ async def health_ready(
 ) -> JSONResponse:
     """Return 200 when the DB schema matches the Alembic HEAD, else 503.
 
-    PUBLIC: no auth dependency by design (probe endpoint — see module docstring
-    and CLAUDE.md core rule #12). The check is read-only (a single SELECT on
-    ``alembic_version`` plus an in-image read of the script tree).
+    PUBLIC: no auth dependency by design (probe endpoint). The check is read-only (a
+    single SELECT on ``alembic_version`` plus an in-image read of the script tree).
 
-    The ``redis`` field is observational only (issue #399): it never changes
-    the status code, so a Redis outage does not pull the backend out of an
-    orchestrator's rotation for a dependency the request path already fails
-    open through. See ``core.readiness`` for the reasoning.
+    The ``redis`` field is observational only: it never changes the status code, so
+    a Redis outage does not pull the backend out of an orchestrator's rotation for a
+    dependency the request path already fails open through.
     """
     result = await check_schema_readiness(session)
     redis_status = await check_redis_status()

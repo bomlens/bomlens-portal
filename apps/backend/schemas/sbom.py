@@ -161,7 +161,7 @@ AiVerdict = Literal["ok", "conditional", "review", "caution"]
 
 
 class AiLicenseReason(BaseModel):
-    """One declared license and what the registry says about it (gap #28)."""
+    """One declared license and what the registry says about it."""
 
     license: str = Field(description="The license string as the document spells it.")
     term_key: str | None = Field(

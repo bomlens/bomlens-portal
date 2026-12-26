@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 """
-Demo SaaS dataset seed — Chore F (GCP Demo SaaS bundle).
+Demo dataset seed.
 
 Populates a fresh database with a realistic-looking demo dataset so a fresh
 visitor lands on a portal that actually has projects, scans, CVEs, and
@@ -19,8 +19,7 @@ super-admin and is therefore guarded behind a runtime ``APP_ENV`` allow-list
 (``dev`` / ``demo``). Any other value (``prod``, ``test``, ``staging``,
 unset) refuses with exit code 1.
 
-We use ``demo`` rather than ``ci`` because the Cloud Run backend deploy
-sets ``APP_ENV=demo`` (see ``terraform/modules/cloud_run_backend/main.tf``).
+A demo deployment sets ``APP_ENV=demo``.
 ``test`` is excluded specifically — the pytest suite must not invoke this
 script as a side-effect.
 
@@ -99,8 +98,8 @@ from services.scan_service import (  # noqa: E402
 from services.scan_service import DEMO_SANDBOX_PROJECT_SLUG  # noqa: E402
 
 # Allowed APP_ENV values for running this script. Mirrors the
-# ``--super-admin`` guard in seed_e2e_user.py with ``demo`` added so the
-# Cloud Run deploy can run a one-off seed Job. ``test`` is intentionally
+# ``--super-admin`` guard in seed_e2e_user.py with ``demo`` added so a
+# demo deployment can run the seed. ``test`` is intentionally
 # excluded — the unit test suite must not invoke this script.
 _ALLOWED_ENVS = frozenset({"dev", "demo"})
 
@@ -130,8 +129,8 @@ _DEMO_SANDBOX_SLUG = DEMO_SANDBOX_PROJECT_SLUG
 # Mirrors the ``DemoTest2026!`` constant used across the in-app demo test
 # accounts ([[project_demo_test_setup]]) so a developer running ``seed_demo``
 # repeatedly never needs to recover a password from a scrolled-away log line.
-# Production / Cloud Run demo deploys ALWAYS pin this via the
-# ``DEMO_SUPER_ADMIN_PASSWORD`` env var (Secret Manager) — this default only
+# A deployed demo must pin this with the
+# ``DEMO_SUPER_ADMIN_PASSWORD`` env var. This default only
 # applies when ``APP_ENV`` is dev or demo AND the env var is unset. The
 # 12-char length satisfies the existing minimum policy check.
 _DEV_DEMO_PASSWORD_DEFAULT = "DemoTest2026!"  # noqa: S105 — dev fixture credential
@@ -166,9 +165,8 @@ def _resolve_demo_password() -> str:
 
     Resolution order:
       1. ``DEMO_SUPER_ADMIN_PASSWORD`` env var if set (must be ≥ 12 chars).
-         This is the **recommended** path for the demo deploy: provision the
-         value in Secret Manager (terraform ``demo_super_admin_password``) so
-         the daily reset Job never has to fall back to the dev default.
+         This is the **recommended** path for a deployed demo, so a re-seed
+         never falls back to the dev default.
       2. ``APP_ENV`` ∈ {``dev``, ``demo``} **without** the env var set →
          the fixed dev default :data:`_DEV_DEMO_PASSWORD_DEFAULT`. The dev
          default is documented across the demo seeding flow so it survives a
@@ -179,10 +177,8 @@ def _resolve_demo_password() -> str:
 
     The fixed default is intentionally stable across runs: an operator running
     ``seed_demo`` repeatedly during local development or after a ``dev-reset``
-    must be able to log back in without hunting through stdout. Production
-    deploys take path (1) via Secret Manager; the default is *never* what
-    runs in ``demo`` / ``prod`` Cloud Run Jobs (those provision the env var
-    via terraform).
+    must be able to log back in without hunting through stdout. A
+    deployed demo takes path (1).
 
     Called at runtime per CLAUDE.md core rule #11 (no module-level env
     caching). The 12-char minimum mirrors the prior policy and the
@@ -204,7 +200,7 @@ def _resolve_demo_password() -> str:
         )
     # Emit a single advisory line so the operator (a) knows which credential
     # is in effect after the seed run and (b) is steered to the env-var path
-    # for any real (Cloud Run) deploy. Masked email per CLAUDE.md §5.
+    # for a deployed demo. Masked email per CLAUDE.md §5.
     from core.logging import mask_pii  # local import — keeps tests dep-light
 
     print(
@@ -215,9 +211,8 @@ def _resolve_demo_password() -> str:
                 "app_env": app_env,
                 "note": (
                     "The dev default demo password is in effect. Set "
-                    "DEMO_SUPER_ADMIN_PASSWORD (via Secret Manager / "
-                    "terraform demo_super_admin_password) to pin a "
-                    "production-grade credential."
+                    "DEMO_SUPER_ADMIN_PASSWORD to pin a production-grade "
+                    "credential."
                 ),
             }
         ),

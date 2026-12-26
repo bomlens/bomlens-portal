@@ -165,7 +165,7 @@ async def export_inventory_components_csv_endpoint(
     team never receives another team's packages.
 
     ``sort``/``order`` are still accepted and validated but no longer decide
-    the exported rows' order (#463): the export walks a fixed key (the
+    the exported rows' order: the export walks a fixed key (the
     component id) instead, since this is the org-wide rollup, the export
     most likely to reach a depth where ``OFFSET``'s cost matters.
     """
