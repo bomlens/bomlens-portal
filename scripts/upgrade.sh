@@ -154,12 +154,19 @@ fi
 # at or past the contract (0117) there is nothing to check; an empty database
 # has nothing to move; anything else runs the check and stops on a non-zero
 # exit. A release older than 0.30.1 has no such script, and that is a stop
-# too: upgrade to 0.30.1 first. There is no bypass; the migration's own check
+# too: upgrade to 0.30.2 first. There is no bypass; the migration's own check
 # would refuse the same database a few steps later.
 title "SCA verdict contract check"
 sca_contract_revision=117
 sca_finalize_revision=116
-sca_guidance="Upgrade to 0.30.1 first (IMAGE_TAG=0.30.1 bash scripts/upgrade.sh). There, run 'docker-compose exec backend python -m scripts.sca_verdict_cutover' to move what can be moved, then '... --finalize' for what the move refuses, until '--check' exits 0. Then upgrade to this release."
+# The way through for a release older than 0.30.1. It names that release's own
+# checkout, because this script refuses such a database whatever IMAGE_TAG
+# says. upgrade-uat follows it from 0.30.0 (scripts/ci/required-stop-smoke.sh).
+# A variable, so tools/release-refs does not move it to the next release.
+sca_stop="0.30.2"
+sca_through="An installation older than 0.30.1 goes through ${sca_stop}: run 'git checkout v${sca_stop}', set IMAGE_TAG=${sca_stop} in .env, and run 'bash scripts/upgrade.sh' of that checkout."
+sca_finish="On 0.30.1 or ${sca_stop}, run 'docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run' to see what the move changes, the same command without --dry-run to move what can be moved, then with --finalize for what the move refuses, until it exits 0 with --check. Then check out this release again, set its version as IMAGE_TAG in .env, and run its scripts/upgrade.sh."
+sca_guidance="${sca_through} ${sca_finish}"
 sca_started_postgres=false
 # What the stop left behind. Nothing is backed up, pulled or recreated before
 # this step; the only thing it may have done is start postgres to read from.
@@ -251,7 +258,7 @@ else
     if ! grep -q '^pairs_left: ' <<<"$sca_output"; then
       sca_fail "the SCA verdict check could not run (exit ${sca_status}, see the lines above), so whether the cutover is finished is unknown. Fix that and re-run. ${sca_guidance}"
     fi
-    sca_fail "the SCA verdict cutover is not finished on this installation (see the lines above). ${sca_guidance}"
+    sca_fail "the SCA verdict cutover is not finished on this installation (see the lines above). ${sca_finish}"
   fi
   ok "SCA verdict contract check passed"
 fi
