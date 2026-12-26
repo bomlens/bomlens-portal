@@ -254,6 +254,14 @@ cosign verify-blob-attestation \
 
    cosign은 개인 키를 저장 시 암호화할 비밀번호를 묻습니다(또는 export된 `COSIGN_PASSWORD`를 읽습니다). 헬퍼는 호스트에서 실행하며 PATH에 cosign이 있어야 합니다([cosign 설치](#2-cosign-설치) 참고). 워커 컨테이너 안에서는 실행할 수 없습니다. 스크립트가 이미지에 들어 있지 않고, `/cosign`은 읽기 전용으로 마운트됩니다.
 
+   cosign은 `cosign.key`를 소유자만 읽을 수 있게 만들고, 워커는 uid 1000으로 실행됩니다. 다른 계정으로 헬퍼를 실행했다면 파일의 소유자를 그 uid로 바꿉니다.
+
+   ```bash
+   sudo chown 1000:1000 ./secrets/cosign/cosign.key
+   ```
+
+   소유자를 자기 계정으로 유지하려면 그룹을 씁니다. `sudo chgrp 1000 ./secrets/cosign/cosign.key && chmod 640 ./secrets/cosign/cosign.key`. 모든 사용자가 읽을 수 있게 만들지는 마세요. 워커가 키를 읽지 못하면 스캔은 서명되지 않은 채 끝나고, 워커 로그에 `permission denied`가 남습니다.
+
 2. 개인 키 비밀번호를 앱의 Fernet 키로 암호화하여 `.env`에 평문이 아닌 ciphertext로 둘 수 있게 합니다. 서명 시 앱이 복호화하는 것과 동일한 키를 쓰도록 워커 **안에서** 실행하십시오.
 
    ```bash

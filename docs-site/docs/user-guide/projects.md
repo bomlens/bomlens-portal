@@ -403,7 +403,7 @@ After creating a project:
 
 ### "Repository URL is invalid"
 
-The wizard validates the URL must start with `http://` or `https://` (HTTPS strongly preferred). `git@…` and `ssh://…` URLs are **not** accepted by the form in this release; use the HTTPS clone URL. The portal does not verify reachability — that happens at scan time. If the URL is rejected at form submission, double-check for typos.
+The wizard validates the URL must start with `http://` or `https://` (HTTPS strongly preferred). `git@…` and `ssh://…` URLs are **not** accepted by the form in this release; use the HTTPS clone URL. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
 
 ### "Project slug already in use"
 

@@ -32,7 +32,7 @@ backups/2026-05-09-030000/
 ```
 
 - **`postgres.sql.gz`** — full logical dump with `--clean --if-exists`. Re-applying it drops + recreates objects, then re-inserts data.
-- **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, or a host directory if an override file mounts one there. `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), the cdxgen SBOM cache (`<scan_id>/cdxgen/`), and the signed SBOM and signature of each project's latest signed scan (`sbom-signatures/`).
+- **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, which an override file can [point at a host directory](./disk-and-health.md#workspace-host-directory). `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), the cdxgen SBOM cache (`<scan_id>/cdxgen/`), and the signed SBOM and signature of each project's latest signed scan (`sbom-signatures/`).
 - **`security-checks.tar.gz`**: the cleaned copies of [security check uploads](./security-check-uploads.md). The `incoming/` directory (uploads not processed yet, which can contain secrets) is never included. Backups started from the UI or the daily job run on `worker-security-check`.
 - **`manifest.json`**: `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`, and a SHA-256 checksum for each file. The restore script checks the files against the checksums before it changes anything, and compares `alembic_head` with the live state afterwards.
 
@@ -293,6 +293,18 @@ If the host is lost entirely:
    docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
    ```
 
+   Then replace the values the installer generated in `.env` with those of the lost host. They are not in the backup, so keep a copy with your other secrets:
+
+   | Value | Without it |
+   |---|---|
+   | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again |
+   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read |
+   | `SECRET_KEY` | Everyone has to sign in again |
+   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes no longer match the older ones |
+   | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have |
+
+   Keep the new `POSTGRES_PASSWORD`: the new database was created with it. Step 5 recreates the containers with the values you put back.
+
 4. **Copy a backup** from off-host storage:
 
    ```bash
@@ -413,7 +425,7 @@ The script runs `pg_dump` inside the postgres container — there should be no h
 <!-- docs-uat: id=backup-troubleshoot-roles kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
 docker-compose exec postgres \
-  psql -U postgres -c '\du'
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\du"'
 ```
 
 ### Restore stops with "checksum mismatch" or "is damaged"
