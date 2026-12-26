@@ -57,6 +57,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- Password reset messages go only to the account's email address.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,

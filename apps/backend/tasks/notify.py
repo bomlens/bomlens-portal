@@ -49,6 +49,7 @@ from typing import Any
 import structlog
 
 from notifications import NotificationDeliveryError
+from notifications.audience import is_shareable
 from notifications.delivery_ledger import (
     UNIT_IN_APP,
     UNIT_TICKET,
@@ -321,12 +322,16 @@ def _run_notification(
         # (N11). Enqueued rather than posted: a tracker having a slow morning
         # must not become a notification that took eleven minutes, and its
         # being down must not become one that failed.
-        _maybe_raise_a_ticket(kind=kind, context=context, ledger=ledger)
+        if is_shareable(kind):
+            _maybe_raise_a_ticket(kind=kind, context=context, ledger=ledger)
 
-        extra = _routing_additions(kind=kind, context=context)
-        if extra.channels or extra.recipients:
-            effective_channels = _union(effective_channels, extra.channels)
-            recipients = _union(list(recipients or []), extra.recipients)
+            extra = _routing_additions(kind=kind, context=context)
+            if extra.channels or extra.recipients:
+                effective_channels = _union(effective_channels, extra.channels)
+                recipients = _union(list(recipients or []), extra.recipients)
+        else:
+            # For one person only: no ticket, no rule, no shared channel.
+            effective_channels = [c for c in effective_channels if c == CHANNEL_EMAIL]
 
         if not effective_channels:
             # Nothing to dispatch — the user has disabled every outbound

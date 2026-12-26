@@ -4668,6 +4668,9 @@ def ticket_webhook_token() -> str | None:
 def ticket_webhook_events() -> frozenset[str]:
     """Which event kinds are worth a ticket. Empty means all of them.
 
+    All of the kinds in ``notifications.audience.SHAREABLE_KINDS``, that is: a
+    kind meant for one person is not posted even when it is listed here.
+
     A ticket is raised for work somebody has to do, and not everything the
     portal announces is that: a finished scan is worth a line in a channel and
     is not worth a ticket anybody will close. Deployments disagree about where
