@@ -15,6 +15,7 @@ import { api } from "@/lib/api";
 
 export const TASK_STATES = [
   "late",
+  "missed",
   "stalled",
   "failed",
   "interrupted",
@@ -25,18 +26,22 @@ export const TASK_STATES = [
   "running",
   "ok",
   "off",
+  "unlisted",
 ] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 
 export const LATE_CAUSES = [
   "beat_not_publishing",
   "not_published",
+  "no_reply",
   "no_worker",
   "queue_backlog",
   "no_record",
   "queue_unknown",
 ] as const;
 export type LateCause = (typeof LATE_CAUSES)[number];
+
+export const BEAT_STATES = ["ok", "started", "stale", "unknown"] as const;
 
 export const RUN_OUTCOMES = [
   "running",
@@ -89,11 +94,11 @@ export interface TaskSchedule {
   due_at: string | null;
   last_run: TaskRun | null;
   last_success_at: string | null;
-  previous_interrupted: boolean;
+  previous_failed: boolean;
 }
 
 export interface BeatStatus {
-  state: "ok" | "stale" | "unknown";
+  state: (typeof BEAT_STATES)[number];
   last_published_at: string | null;
   started_at: string | null;
   stale_after_seconds: number;

@@ -151,9 +151,9 @@ export function AdminTasksPage() {
 function BeatLine({ beat }: { beat: BeatStatus }) {
   const { t } = useTranslation("admin");
   return (
-    <Notice tone={beat.state === "ok" ? "info" : "warning"} data-testid="admin-tasks-beat" data-state={beat.state}>
+    <Notice tone={beat.state === "ok" || beat.state === "started" ? "info" : "warning"} data-testid="admin-tasks-beat" data-state={beat.state}>
       {t(`admin.tasks.beat.${beat.state}`)}{" "}
-      {beat.last_published_at ? (
+      {beat.last_published_at && beat.state !== "started" ? (
         <>
           {t("admin.tasks.beat.last_published")}{" "}
           <RelativeTime value={beat.last_published_at} />

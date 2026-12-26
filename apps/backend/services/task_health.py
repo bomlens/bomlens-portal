@@ -15,18 +15,24 @@ run started since:
 
 * crontab: due is the latest time the crontab names.
 * interval: due is one period after the later of beat's start and the last
-  run's start, because beat counts an interval from its own start again after
-  a restart.
+  run's start. A beat that kept its schedule file sends no later than that, and
+  one that lost it counts from its start, so neither is called late early.
+
+A crontab time that passed before the current beat started is different. A beat
+that kept its schedule file (a container restart) sends it at once, and the
+publish shows: that is ``late`` if it did not run. A beat that lost the file (a
+new container) never sends it: with an earlier run on record, that is
+``missed``. Grace then counts from beat's start.
 
 The grace is a quarter of the period, at least 10 minutes and at most 6 hours.
 The floor covers a five-minute entry that waits behind a long task on a busy
 worker. The ceiling keeps a weekly entry from staying silent for a day and a
 half, while still covering a backup or a scan that holds a worker for hours.
 
-Nothing is called late unless the facts allow it. A crontab time before beat
-started was never sent; a row older than the retention window has been
-deleted; and without beat's start time (Redis unreadable or flushed) the
-answer is ``unknown``.
+Nothing is called late or missed unless the facts allow it. An entry with no
+run on record is only late for a time the current beat was up for, and only if
+retention cannot have removed the row. Without beat's start time (Redis
+unreadable or flushed) an overdue entry with a run on record is ``unknown``.
 """
 
 from __future__ import annotations
@@ -60,6 +66,7 @@ from models.sync_state import (
 #: Worst first: the list is sorted by this order.
 TASK_STATES: Final = (
     "late",
+    "missed",
     "stalled",
     "failed",
     "interrupted",
@@ -70,17 +77,22 @@ TASK_STATES: Final = (
     "running",
     "ok",
     "off",
+    "unlisted",
 )
 
 #: Why a late run did not happen, when it can be told apart.
 LATE_CAUSES: Final = (
     "beat_not_publishing",
     "not_published",
+    "no_reply",
     "no_worker",
     "queue_backlog",
     "no_record",
     "queue_unknown",
 )
+
+#: What the scheduler as a whole is doing.
+BEAT_STATES: Final = ("ok", "started", "stale", "unknown")
 
 #: The feature is switched off or has nowhere to send its work.
 SKIPPED_OFF: Final = frozenset(
@@ -135,9 +147,10 @@ class LastRun:
     started_at: datetime
     outcome: str | None
     skipped_reason: str | None = None
-    #: The run before this one ended ``interrupted``. A task killed on every
-    #: delivery leaves only such rows behind an open one and never ``failed``.
-    after_interrupted: bool = False
+    #: The run before this one ended ``failed`` or ``interrupted``. A task that
+    #: hits its time limit or is killed every time is otherwise only ever seen
+    #: ``running``.
+    previous_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,13 +166,17 @@ class Facts:
     beat_started_at: datetime | None
     #: ``TASK_RUN_RETENTION_DAYS`` as a duration.
     retention: timedelta
+    #: When beat last published this entry.
+    published_at: datetime | None = None
+    #: False for an entry this server's schedule does not have.
+    listed: bool = True
 
 
 @dataclass(frozen=True)
 class Verdict:
     state: str
     needs_attention: bool
-    #: When the missed run was due, for a late one.
+    #: When the run was due, for a late or missed one.
     due_at: datetime | None = None
 
 
@@ -190,23 +207,28 @@ def _overdue_since(facts: Facts, now: datetime) -> datetime | None:
 
 
 def _lateness(facts: Facts, now: datetime) -> tuple[str, datetime | None]:
-    """``("late" | "unknown" | "on_time", due)``."""
+    """``("late" | "missed" | "unknown" | "on_time", due)``."""
+    due = _overdue_since(facts, now)
     if not facts.beat_readable:
         # Judged on the rows alone, with no beat start to lean on.
-        due = _overdue_since(facts, now)
         if due is not None:
             return "unknown", due
         return "unknown" if facts.last_run is None else "on_time", None
-    due = _overdue_since(facts, now)
     if due is None:
         return "on_time", None
-    if facts.beat_started_at is None:
-        return "unknown", due
-    if facts.is_crontab and facts.beat_started_at > due:
-        return "on_time", None
+    started = facts.beat_started_at
+    if started is None:
+        # A new installation: the beat line says there is no scheduler yet.
+        return ("on_time", None) if facts.last_run is None else ("unknown", due)
+    if facts.is_crontab and started > due:
+        # Due before this beat was up.
+        if facts.last_run is None or now <= started + grace_for(facts.period):
+            return "on_time", None
+        sent = facts.published_at is not None and facts.published_at >= due - _CLOCK_SLACK
+        return ("late" if sent else "missed"), due
     # A missing row proves nothing once retention may have deleted it.
     if facts.last_run is None and due <= now - facts.retention:
-        return "unknown", due
+        return "on_time", None
     return "late", due
 
 
@@ -215,20 +237,22 @@ def judge(facts: Facts, now: datetime) -> Verdict:
     if last is not None and last.outcome is None:
         if now - last.started_at > facts.time_limit + _CLOCK_SLACK:
             return Verdict("stalled", True)
-        return Verdict("running", last.after_interrupted)
+        return Verdict("running", last.previous_failed)
 
-    lateness, due = _lateness(facts, now)
-    if lateness == "late":
-        return Verdict("late", True, due)
-    if lateness == "unknown":
-        return Verdict("unknown", True, due)
+    if facts.listed:
+        lateness, due = _lateness(facts, now)
+        if lateness in ("late", "missed"):
+            return Verdict(lateness, True, due)
+        if lateness == "unknown":
+            return Verdict("unknown", True, due)
+    quiet = "never_ran" if facts.listed else "unlisted"
     if last is None:
-        return Verdict("never_ran", False)
+        return Verdict(quiet, False)
     if last.outcome == "succeeded":
-        return Verdict("ok", False)
+        return Verdict("ok" if facts.listed else "unlisted", False)
     if last.outcome == "skipped":
         if last.skipped_reason in SKIPPED_OFF:
-            return Verdict("off", False)
+            return Verdict("off" if facts.listed else "unlisted", False)
         return Verdict("skipped", skipped_needs_attention(last.skipped_reason))
     if last.outcome == "retrying" and now - last.started_at > facts.time_limit + _RETRY_WAIT:
         # No attempt followed, so it is not in progress: the last one failed.
@@ -238,25 +262,69 @@ def judge(facts: Facts, now: datetime) -> Verdict:
     return Verdict("unknown", True)
 
 
+def beat_state_of(
+    published_at: datetime | None,
+    started_at: datetime | None,
+    *,
+    first_interval: timedelta,
+    stale_after: timedelta,
+    now: datetime,
+) -> str:
+    """``ok``, ``started``, ``stale`` or ``unknown`` (nothing on record).
+
+    A beat that started less than ``first_interval`` (the shortest period) ago
+    and has not published since is ``started``: nothing is due from it yet,
+    however old the publish left by the beat before it.
+    """
+    published_since_start = published_at is not None and (
+        started_at is None or published_at >= started_at
+    )
+    if (
+        started_at is not None
+        and not published_since_start
+        and now - started_at <= first_interval + _CLOCK_SLACK
+    ):
+        return "started"
+    if published_at is None:
+        return "unknown"
+    return "stale" if now - published_at > stale_after else "ok"
+
+
+def sent_since(*, is_crontab: bool, due: datetime, last_started: datetime | None) -> datetime:
+    """The earliest publish that can be the one for the run that is missing.
+
+    An interval entry is counted by beat from its own last publish, which is
+    earlier than ``due`` by as long as the last run waited in the queue, so
+    anything published after that run started is a newer message.
+    """
+    if not is_crontab and last_started is not None:
+        return last_started + _CLOCK_SLACK
+    return due - _CLOCK_SLACK
+
+
 @dataclass(frozen=True)
 class CauseFacts:
-    #: When beat last published anything, and this entry.
-    published_at: datetime | None
+    #: One of ``BEAT_STATES``.
+    beat_state: str
     entry_published_at: datetime | None
-    #: Longer than this without any publish means beat is not publishing.
-    stale_after: timedelta
+    #: See ``sent_since``.
+    sent_since: datetime
     #: ``None`` when it could not be read.
     queue_length: int | None
-    #: Whether a worker consumes the queue; ``None`` when it cannot be asked.
+    #: Whether a worker consumes the queue; ``None`` when that cannot be told.
     has_consumer: bool | None
+    #: False when no worker at all answered the question.
+    workers_replied: bool | None = None
 
 
-def late_cause(facts: CauseFacts, due: datetime, now: datetime) -> str:
+def late_cause(facts: CauseFacts) -> str:
     """The most that can be said for certain about why a run is missing."""
-    if facts.published_at is None or now - facts.published_at > facts.stale_after:
+    if facts.beat_state in ("stale", "unknown"):
         return "beat_not_publishing"
-    if facts.entry_published_at is None or facts.entry_published_at < due - _CLOCK_SLACK:
+    if facts.entry_published_at is None or facts.entry_published_at < facts.sent_since:
         return "not_published"
+    if facts.workers_replied is False:
+        return "no_reply"
     if facts.has_consumer is False:
         return "no_worker"
     if facts.queue_length is None:
@@ -267,6 +335,7 @@ def late_cause(facts: CauseFacts, due: datetime, now: datetime) -> str:
 
 
 __all__ = [
+    "BEAT_STATES",
     "LATE_CAUSES",
     "SKIPPED_ATTENTION",
     "SKIPPED_NORMAL",
@@ -276,8 +345,10 @@ __all__ = [
     "Facts",
     "LastRun",
     "Verdict",
+    "beat_state_of",
     "grace_for",
     "judge",
     "late_cause",
+    "sent_since",
     "skipped_needs_attention",
 ]

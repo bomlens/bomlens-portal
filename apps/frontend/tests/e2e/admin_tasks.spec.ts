@@ -36,18 +36,12 @@ const FAILED = task({
 async function fixResponses(page: Page): Promise<void> {
   await page.route("**/v1/admin/tasks/schedules", (route) =>
     route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify(list([FAILED, task()])),
+      json: list([FAILED, task()]),
     }),
   );
   await page.route("**/v1/admin/tasks/runs?*", (route) =>
     route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({ items: [FAILED.last_run], has_more: false, next_cursor: null }),
+      json: { items: [FAILED.last_run], has_more: false, next_cursor: null },
     }),
   );
 }
@@ -76,7 +70,7 @@ test.describe("@critical admin scheduled tasks", () => {
     expect(await tasks.listStates()).toEqual(["failed"]);
 
     await tasks.openTask("trivy-db-refresh-weekly");
-    expect(await tasks.actionText()).toContain("task ID");
+    expect(await tasks.actionText()).toContain("task id");
     await expect(page.getByTestId("admin-task-run-error")).toContainText("download failed");
   });
 

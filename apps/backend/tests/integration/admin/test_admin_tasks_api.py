@@ -10,9 +10,11 @@ database and Redis index this run has to itself.
 
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -54,7 +56,12 @@ def clean() -> Any:
     def wipe() -> None:
         with engine.begin() as conn:
             conn.execute(sa.delete(TaskRun))
-        client.delete(beat_signal.REDIS_KEY, beat_state.STARTED_KEY, beat_state.PUBLISHED_KEY)
+        client.delete(
+            beat_signal.REDIS_KEY,
+            beat_state.STARTED_KEY,
+            beat_state.PUBLISHED_KEY,
+            beat_state.ANCHORS_KEY,
+        )
 
     wipe()
     yield client
@@ -324,7 +331,7 @@ async def test_every_beat_entry_is_listed_with_its_schedule_and_queue(
     assert backup["schedule"]["kind"] == "crontab"
     assert backup["time_limit_seconds"] > 0
     assert _item(body, "toolchain-cache-cleaner-scan-six-hourly")["queue"] == "trustedoss.scan"
-    assert body["beat"]["state"] == "unknown"
+    assert body["beat"]["state"] == "started"
     assert body["beat"]["stale_after_seconds"] == 900
     assert {i["state"] for i in body["items"]} == {"never_ran"}
 
@@ -350,7 +357,7 @@ async def test_an_overdue_entry_says_why_as_far_as_it_can(
 ) -> None:
     from services import admin_task_service
 
-    monkeypatch.setattr(admin_task_service, "_consumed_queues", lambda: set())
+    monkeypatch.setattr(admin_task_service, "_consumed_queues", lambda: (True, set()))
     old = datetime.now(UTC) - timedelta(hours=2)
     _add(schedule_name=ENTRY, outcome="succeeded", started_at=old)
 
@@ -369,7 +376,7 @@ async def test_an_overdue_entry_says_why_as_far_as_it_can(
     _beat(clean, started_ago=timedelta(days=1), published_ago=timedelta(seconds=5))
     assert await cause() == ("late", "no_worker")
     monkeypatch.setattr(
-        admin_task_service, "_consumed_queues", lambda: {"trustedoss.security_check"}
+        admin_task_service, "_consumed_queues", lambda: (True, {"trustedoss.security_check"})
     )
     assert await cause() == ("late", "no_record")
     queue = "trustedoss.security_check"
@@ -419,7 +426,7 @@ async def test_a_run_behind_an_interrupted_one_is_flagged_and_listed_first(
     item = _item(body, ENTRY)
 
     assert (item["state"], item["needs_attention"]) == ("running", True)
-    assert item["previous_interrupted"] is True
+    assert item["previous_failed"] is True
     assert body["items"][0]["name"] == ENTRY
 
 
@@ -451,7 +458,7 @@ async def test_an_entry_only_beat_schedules_is_listed_by_name_and_never_late(
 
     item = _item(await _schedules(client), "beat-only")
 
-    assert (item["state"], item["schedule"], item["next_run_at"]) == ("ok", None, None)
+    assert (item["state"], item["schedule"], item["next_run_at"]) == ("unlisted", None, None)
 
 
 async def test_a_crontab_entry_due_before_the_last_run_is_on_time(
@@ -508,6 +515,268 @@ async def test_the_newest_row_of_an_entry_comes_from_the_entrys_own_index(
     assert "ix_task_runs_started_at" not in plan, plan
 
 
+# --- sequences found in review ----------------------------------------------
+
+
+@pytest.fixture
+def workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No worker answers for real; the queue is there and empty."""
+    from services import admin_task_service
+
+    monkeypatch.setattr(admin_task_service, "_consumed_queues", lambda: (True, set()))
+
+
+async def test_a_next_message_sent_early_by_the_due_time_still_counts_as_sent(
+    client: AsyncClient, clean: Any, workers: None
+) -> None:
+    """Six hours apart; the last run started five minutes after its publish, so
+    the next message went out before ``due`` less the clock slack."""
+    name = "toolchain-cache-cleaner-scan-six-hourly"
+    now = datetime.now(UTC)
+    first = now - timedelta(hours=7, minutes=41)
+    _add(
+        schedule_name=name,
+        task_name="trustedoss.toolchain_cache_cleaner",
+        outcome="succeeded",
+        started_at=first + timedelta(minutes=5),
+    )
+    _beat(clean, started_ago=timedelta(days=2), published_ago=timedelta(seconds=5), entry="other")
+    clean.hset(beat_state.PUBLISHED_KEY, name, (first + timedelta(hours=6)).isoformat())
+
+    item = _item(await _schedules(client), name)
+
+    assert (item["state"], item["late_cause"]) == ("late", "no_worker")
+
+
+async def test_a_task_that_fails_every_time_needs_a_look_while_it_runs(
+    client: AsyncClient, clean: Any
+) -> None:
+    now = datetime.now(UTC)
+    clean.set(beat_state.STARTED_KEY, now.isoformat())
+    _add(schedule_name=ENTRY, outcome="failed", started_at=now - timedelta(minutes=5))
+    _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=5))
+
+    item = _item(await _schedules(client), ENTRY)
+
+    assert (item["state"], item["needs_attention"]) == ("running", True)
+
+
+async def test_a_run_lost_while_beat_was_down_is_missed_not_on_schedule(
+    client: AsyncClient, clean: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new container: no schedule file, so beat never sends the lost run."""
+    from tasks.celery_app import celery_app
+
+    spec = celery_app.conf.beat_schedule[DAILY]["schedule"]
+    due = previous_fire(spec, datetime.now(UTC))
+    assert due is not None
+    _add(
+        schedule_name=DAILY,
+        task_name="trustedoss.backup.run",
+        outcome="succeeded",
+        started_at=due - timedelta(days=1),
+    )
+    started = due + timedelta(seconds=30)
+    clean.set(beat_state.STARTED_KEY, started.isoformat())
+    # Past the grace of that start, whatever the time of day the suite runs.
+    monkeypatch.setattr("services.task_health._GRACE_FLOOR", timedelta(0))
+    monkeypatch.setattr("services.task_health._GRACE_CEILING", timedelta(0))
+
+    item = _item(await _schedules(client), DAILY)
+
+    assert (item["state"], item["needs_attention"]) == ("missed", True)
+    assert datetime.fromisoformat(item["due_at"]) == due
+    assert datetime.fromisoformat(item["next_run_at"]) > datetime.now(UTC)
+    assert item["late_cause"] is None
+
+
+@pytest.mark.parametrize(
+    ("published_ago", "anchor_ago", "next_in"),
+    [
+        (timedelta(hours=2), None, timedelta(hours=4)),
+        (None, timedelta(hours=1), timedelta(hours=5)),
+        (timedelta(hours=3), timedelta(hours=1), timedelta(hours=5)),
+        (None, None, timedelta(hours=6)),
+    ],
+    ids=["published", "kept-file", "later-of-both", "start-only"],
+)
+async def test_the_next_interval_run_counts_from_where_beat_counts(
+    client: AsyncClient,
+    clean: Any,
+    published_ago: timedelta | None,
+    anchor_ago: timedelta | None,
+    next_in: timedelta,
+) -> None:
+    name = "toolchain-cache-cleaner-scan-six-hourly"
+    now = datetime.now(UTC)
+    clean.set(beat_state.STARTED_KEY, now.isoformat())
+    for key, ago in (
+        (beat_state.PUBLISHED_KEY, published_ago),
+        (beat_state.ANCHORS_KEY, anchor_ago),
+    ):
+        if ago is not None:
+            clean.hset(key, name, (now - ago).isoformat())
+
+    item = _item(await _schedules(client), name)
+
+    off = datetime.fromisoformat(item["next_run_at"]) - (now + next_in)
+    assert abs(off) < timedelta(seconds=10), off
+
+
+async def test_a_queue_that_cannot_be_asked_about_is_not_called_workerless(
+    client: AsyncClient, clean: Any, monkeypatch: pytest.MonkeyPatch, workers: None
+) -> None:
+    """The engine worker has remote control off."""
+    from celery.schedules import schedule
+
+    from tasks.celery_app import celery_app
+
+    name = "bomlens-engine-reaper-five-minutely"
+    monkeypatch.setitem(
+        celery_app.conf.beat_schedule,
+        name,
+        {
+            "task": "trustedoss.bomlens_engine_reaper",
+            "schedule": schedule(timedelta(minutes=5)),
+        },
+    )
+    _add(schedule_name=name, outcome="succeeded", started_at=datetime.now(UTC) - timedelta(hours=2))
+    _beat(clean, started_ago=timedelta(days=1), published_ago=timedelta(seconds=5), entry=name)
+
+    item = _item(await _schedules(client), name)
+
+    assert item["queue"] == "trustedoss.engine"
+    assert (item["state"], item["late_cause"]) == ("late", "no_record")
+
+
+@pytest.mark.parametrize(
+    ("replies", "cause"),
+    [(None, "no_reply"), ({}, "no_reply"), ({"w": [{"name": "other"}]}, "no_worker")],
+)
+async def test_silence_from_the_workers_is_not_no_worker(
+    client: AsyncClient,
+    clean: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    replies: dict[str, Any] | None,
+    cause: str,
+) -> None:
+    from tasks.celery_app import celery_app
+
+    monkeypatch.setattr(
+        celery_app.control,
+        "inspect",
+        lambda **_: SimpleNamespace(active_queues=lambda: replies),
+    )
+    old = datetime.now(UTC) - timedelta(hours=2)
+    _add(schedule_name=ENTRY, outcome="succeeded", started_at=old)
+    _beat(clean, started_ago=timedelta(days=1), published_ago=timedelta(seconds=5))
+
+    item = _item(await _schedules(client), ENTRY)
+
+    assert item["late_cause"] == cause
+
+
+async def test_a_beat_just_restarted_is_started_not_stale(
+    client: AsyncClient, clean: Any
+) -> None:
+    now = datetime.now(UTC)
+    clean.set(beat_signal.REDIS_KEY, (now - timedelta(hours=2)).isoformat())
+    clean.set(beat_state.STARTED_KEY, (now - timedelta(minutes=1)).isoformat())
+
+    assert (await _schedules(client))["beat"]["state"] == "started"
+
+
+# --- values the API must survive --------------------------------------------
+
+_EDGES = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"]
+
+
+@pytest.mark.parametrize("edge", _EDGES)
+@pytest.mark.parametrize("field", ["from", "to", "cursor"])
+async def test_a_time_with_no_utc_form_is_a_422(
+    client: AsyncClient, field: str, edge: str
+) -> None:
+    value = edge
+    if field == "cursor":
+        value = base64.urlsafe_b64encode(f"{edge}|{uuid.uuid4()}".encode()).decode()
+
+    response = await client.get(
+        RUNS, params={field: value}, headers=await _user(client, "super_admin")
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.headers["content-type"].startswith(PROBLEM_JSON)
+    assert response.json()["field"] == field
+
+
+@pytest.mark.parametrize(
+    "value",
+    [b"\xff\xfe", b"9999-12-31T23:59:59-14:00", b"9999-12-31T23:00:00+00:00", b"soon"],
+    ids=["not-utf8", "no-utc-form", "far-future", "not-a-time"],
+)
+@pytest.mark.parametrize(
+    "key", [beat_state.STARTED_KEY, beat_state.PUBLISHED_KEY, beat_state.ANCHORS_KEY]
+)
+async def test_a_broken_beat_note_reads_as_unknown(
+    client: AsyncClient, clean: Any, key: str, value: bytes
+) -> None:
+    if key == beat_state.STARTED_KEY:
+        clean.set(key, value)
+    else:
+        clean.hset(key, ENTRY, value)
+    _add(schedule_name=ENTRY, outcome="succeeded", started_at=datetime.now(UTC) - timedelta(days=1))
+
+    body = await _schedules(client)
+
+    assert body["beat"]["state"] == "unknown"
+    assert _item(body, ENTRY)["state"] == "unknown"
+
+
+async def test_names_beat_could_not_have_are_dropped_and_extras_are_capped(
+    client: AsyncClient, clean: Any
+) -> None:
+    now = datetime.now(UTC).isoformat()
+    names = [f"extra-{n:03d}" for n in range(80)]
+    clean.hset(
+        beat_state.PUBLISHED_KEY,
+        mapping={name: now for name in [*names, "x" * 129, "bad\nname", ""]},
+    )
+
+    listed = {i["name"] for i in (await _schedules(client))["items"] if i["schedule"] is None}
+
+    assert listed == set(names[:50])
+
+
+async def test_the_demo_shows_scheduled_runs_only(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add(task_name="trustedoss.scan_source", celery_task_id="somebodys-scan", outcome="succeeded")
+    _add(schedule_name=ENTRY, outcome="succeeded")
+    headers = await _user(client, "super_admin")
+    monkeypatch.setenv("DEMO_READ_ONLY", "true")
+
+    listed = await client.get(RUNS, headers=headers)
+
+    assert [r["schedule_name"] for r in listed.json()["items"]] == [ENTRY]
+    by_id = await client.get(f"{RUNS}?celery_task_id=somebodys-scan", headers=headers)
+    assert by_id.json()["items"] == []
+    # Only unscheduled rows know this task, so the demo does not confirm it ran.
+    by_task = await client.get(f"{RUNS}?task=trustedoss.scan_source", headers=headers)
+    assert by_task.status_code == 422
+
+
+async def test_the_demo_does_not_confirm_a_task_only_unscheduled_rows_know(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add(task_name="trustedoss.gone_task", outcome="succeeded")
+    headers = await _user(client, "super_admin")
+    query = f"{RUNS}?task=trustedoss.gone_task"
+    assert (await client.get(query, headers=headers)).status_code == 200
+    monkeypatch.setenv("DEMO_READ_ONLY", "true")
+
+    assert (await client.get(query, headers=headers)).status_code == 422
+
+
 # --- beat's notes -----------------------------------------------------------
 
 
@@ -516,15 +785,21 @@ def test_beat_notes_its_start_and_each_entry(clean: Any) -> None:
     from tasks.log_context import SCHEDULE_NAME_HEADER
 
     clean.hset(beat_state.PUBLISHED_KEY, "gone-entry", datetime.now(UTC).isoformat())
-    note_beat_start()
+    clean.hset(beat_state.PUBLISHED_KEY, DAILY, datetime.now(UTC).isoformat())
+    anchor = datetime.now(UTC) - timedelta(hours=1)
+    entries = {name: SimpleNamespace(last_run_at=anchor) for name in (ENTRY, DAILY)}
+    note_beat_start(sender=SimpleNamespace(scheduler=SimpleNamespace(schedule=entries)))
     state = beat_state.read_beat_state()
     assert state.started_at is not None
-    assert state.entries == {}
+    # A publish survives a restart; an entry that left the schedule does not.
+    assert set(state.entries) == {DAILY}
+    assert state.anchors == {ENTRY: anchor, DAILY: anchor}
     note_entry_publish(headers={SCHEDULE_NAME_HEADER: ENTRY})
     note_entry_publish(headers={SCHEDULE_NAME_HEADER: DAILY, "retries": 1})
     note_entry_publish(headers={})
     after = beat_state.read_beat_state()
-    assert set(after.entries) == {ENTRY}
+    assert set(after.entries) == {ENTRY, DAILY}
+    assert after.entries[DAILY] == state.entries[DAILY]
     assert after.started_at == state.started_at
 
 

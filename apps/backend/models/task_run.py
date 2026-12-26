@@ -22,10 +22,9 @@ uses in six places.
 Boundaries, so this table does not become a second version of something that
 already exists:
 
-Scans are not recorded here. ``scans`` already carries status, timings and
-``celery_task_id``, and a scan is user-facing domain data while this table is
-operator-facing background bookkeeping. Two homes for one fact means neither
-is authoritative.
+A scan task is a task, so it has a row here too, without a schedule name. The
+scan itself is not described here: ``scans`` is where its status and timings
+are read from, and this row only says how the background execution ended.
 
 The sync-state tables stay. They answer "what is the state right now" from a
 single row, which is cheaper than scanning history for a max. This table

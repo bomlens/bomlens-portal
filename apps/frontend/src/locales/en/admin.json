@@ -802,10 +802,12 @@
         "skipped": "Skipped",
         "retrying": "Retry expected",
         "unknown": "Unknown",
-        "never_ran": "Not run yet",
+        "never_ran": "No run recorded",
         "running": "Running",
         "ok": "On schedule",
-        "off": "Off"
+        "off": "Off",
+        "missed": "Missed",
+        "unlisted": "Not in schedule"
       },
       "outcome": {
         "running": "Running",
@@ -843,11 +845,11 @@
         "ok": "The scheduler is publishing.",
         "stale": "The scheduler has stopped publishing. Check the beat container.",
         "unknown": "It is not known whether the scheduler is running: it has recorded nothing, or Redis cannot be read.",
-        "last_published": "Last published"
+        "last_published": "Last published",
+        "started": "The scheduler has just started. Nothing is due from it yet."
       },
       "drawer": {
         "action_heading": "What to do",
-        "after_interrupted": "The run before this one was interrupted. A task that is killed every time it is delivered never shows as failed.",
         "task": "Task name",
         "queue": "Queue",
         "time_limit": "Time limit",
@@ -857,7 +859,8 @@
         "more": "Load more",
         "history_note": "Runs started by hand and runs recorded before 0.32.0 are not tied to a schedule, so they are not listed here. Rows from before 0.32.0 record no cause and count a retried attempt as failed.",
         "detail": "Result code",
-        "finished_note": "Finished means the task ended without an error, not how much it did."
+        "finished_note": "Finished means the task ended without an error, not how much it did.",
+        "after_failure": "The run before this one failed or was interrupted. A task that hits its time limit or is killed every time can look like it is only running."
       },
       "run": {
         "attempt": "Attempt {{count}}",
@@ -873,7 +876,8 @@
           "no_worker": "The task was published but no worker consumes its queue. Start the worker for this queue.",
           "queue_backlog": "The task was published and messages are waiting in its queue. Look for a long task holding the worker.",
           "no_record": "The task was published and its queue is empty, but no run is recorded. The message may have expired, a busy worker may still hold it, or the history could not be saved. Read the worker log.",
-          "queue_unknown": "The queue could not be read, so the cause cannot be told. Check Redis."
+          "queue_unknown": "The queue could not be read, so the cause cannot be told. Check Redis.",
+          "no_reply": "No worker answered. None may be running, or all of them may be too busy to answer. Check the worker containers for this queue."
         },
         "stalled": "The run is open past its time limit. Read the worker log and check that the worker is still up.",
         "failed": "Read the error below, then look for the task id in the worker log. If the run says it was retried, no further attempt followed.",
@@ -882,10 +886,12 @@
         "skipped_normal": "Nothing to do: the reason below is expected.",
         "retrying": "The attempt failed and another will run. If it stays like this, read the worker log.",
         "unknown": "The scheduler's notes could not be read or are missing, so lateness cannot be judged. Check Redis and the beat container.",
-        "never_ran": "Nothing to do until the first due time.",
+        "never_ran": "No run is recorded for this entry. The history starts at 0.32.0 and is kept for a limited number of days.",
         "running": "The task is running now.",
         "ok": "Nothing to do.",
-        "off": "The feature is switched off. Turn it on if you expect this task to work."
+        "off": "The feature is switched off. Turn it on if you expect this task to work.",
+        "missed": "A due run did not happen while the scheduler was down, and it will not be made up. The next one is at the time below. If you need it now, run the task by hand.",
+        "unlisted": "This server's schedule does not have this entry. Compare the settings of the beat and backend containers."
       },
       "reason": {
         "disabled": "The feature is switched off.",
@@ -956,6 +962,10 @@
         "vuln-sla-sweep-daily": "Alerts teams about vulnerabilities that passed their fix deadline.",
         "vulnerability-rematch-six-hourly": "Re-matches saved SBOMs against the current vulnerability database.",
         "workspace-cleaner-half-hourly": "Removes scan working folders left behind."
+      },
+      "state_attention": {
+        "skipped": "Skipped, needs a look",
+        "running": "Running, needs a look"
       }
     }
   }

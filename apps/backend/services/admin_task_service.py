@@ -51,15 +51,17 @@ from services.beat_schedule import (
     period_of,
     previous_fire,
 )
-from services.beat_state import BeatState, read_beat_state
+from services.beat_state import BeatState, BeatStateUnreadable, read_beat_state
 from services.metrics_service import read_queue_lengths
 from services.task_health import (
     TASK_STATES,
     CauseFacts,
     Facts,
     LastRun,
+    beat_state_of,
     judge,
     late_cause,
+    sent_since,
     skipped_needs_attention,
 )
 from services.task_run_recorder import task_run_retention_days
@@ -85,12 +87,23 @@ DETAIL_PARAM_KEYS: Final = frozenset(
 _STALE_INTERVALS: Final = 3
 _INSPECT_TIMEOUT_SECONDS: Final = 1.0
 _UNLISTED_PERIOD: Final = timedelta(days=3650)
+#: Entries beat knows and this server does not. A handful when their settings
+#: differ; more than this is not something a screen should list.
+_MAX_UNLISTED: Final = 50
 _RUNNING: Final = "running"
 RUN_OUTCOME_FILTERS: Final = (_RUNNING, *TASK_RUN_OUTCOME_VALUES)
 
 
 class InvalidCursor(ValueError):
     """The ``cursor`` query value is not one this API gave out."""
+
+
+class InvalidTime(ValueError):
+    """A time bound that no timestamp can hold once it is in UTC."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
 
 
 def _time_limit(task_name: str) -> timedelta:
@@ -111,16 +124,18 @@ def _queue_of(entry: Mapping[str, Any]) -> str:
     return str(queue or route.get("queue") or celery_app.conf.task_default_queue)
 
 
-def _stale_after(schedule: Mapping[str, Mapping[str, Any]], now: datetime) -> timedelta:
+def _shortest_period(schedule: Mapping[str, Mapping[str, Any]], now: datetime) -> timedelta:
     periods = [period_of(entry["schedule"], now) for entry in schedule.values()]
-    return _STALE_INTERVALS * min(p for p in periods if p is not None)
+    return min(p for p in periods if p is not None)
 
 
-def _consumed_queues() -> set[str] | None:
-    """Queues some worker consumes, or ``None`` when it cannot be asked.
+def _consumed_queues() -> tuple[bool | None, set[str]]:
+    """``(whether any worker answered, the queues those consume)``.
 
-    Blocking; call it in a thread. The engine worker has remote control off, so
-    its queue is never in the answer.
+    ``None`` when the question could not be asked at all. A busy worker may not
+    answer in time, so silence is not "no worker". Blocking; call it in a
+    thread. The engine worker has remote control off, so its queue is never in
+    the answer.
     """
     from tasks.celery_app import celery_app
 
@@ -128,8 +143,10 @@ def _consumed_queues() -> set[str] | None:
         replies = celery_app.control.inspect(timeout=_INSPECT_TIMEOUT_SECONDS).active_queues()
     except Exception as exc:  # noqa: BLE001 - a diagnosis, never worth a 500
         log.warning("admin_tasks.inspect_failed", error_type=type(exc).__name__)
-        return None
-    return {str(q["name"]) for queues in (replies or {}).values() for q in queues}
+        return None, set()
+    if not replies:
+        return False, set()
+    return True, {str(q["name"]) for queues in replies.values() for q in queues}
 
 
 def _queue_length(queue: str) -> int | None:
@@ -143,7 +160,7 @@ def _queue_length(queue: str) -> int | None:
 def _read_beat() -> BeatState | None:
     try:
         return read_beat_state()
-    except _redis.RedisError as exc:
+    except (_redis.RedisError, BeatStateUnreadable) as exc:
         log.warning("admin_tasks.beat_state_unreadable", error_type=type(exc).__name__)
         return None
 
@@ -225,23 +242,32 @@ async def list_schedules(
     now = now or datetime.now(UTC)
     schedule = beat_schedule()
     beat = await asyncio.to_thread(_read_beat)
-    unlisted = sorted(set(beat.entries) - set(schedule)) if beat else []
+    known = (set(beat.entries) | set(beat.anchors)) if beat else set()
+    unlisted = sorted(known - set(schedule))[:_MAX_UNLISTED]
     names = [*schedule, *unlisted]
     recent = await _latest_rows(session, names, count=2)
     needs_success = [n for n, rows in recent.items() if rows[0].outcome != "succeeded"]
     succeeded = await _latest_rows(session, needs_success, outcome="succeeded")
     retention = timedelta(days=task_run_retention_days())
-    stale_after = _stale_after(schedule, now)
+    shortest = _shortest_period(schedule, now)
+    stale_after = _STALE_INTERVALS * shortest
+    beat_state = beat_state_of(
+        beat.published_at if beat else None,
+        beat.started_at if beat else None,
+        first_interval=shortest,
+        stale_after=stale_after,
+        now=now,
+    )
 
     items: list[TaskScheduleOut] = []
-    late: list[tuple[int, str, str, datetime]] = []
+    late: list[tuple[int, str, str, datetime]] = []  # position, queue, name, sent since
     for name in names:
         entry = schedule.get(name)
         rows = recent.get(name, [])
         row = rows[0] if rows else None
-        after_interrupted = len(rows) > 1 and rows[1].outcome == "interrupted"
+        previous_failed = len(rows) > 1 and rows[1].outcome in ("failed", "interrupted")
         last = (
-            LastRun(row.started_at, row.outcome, row.skipped_reason, after_interrupted)
+            LastRun(row.started_at, row.outcome, row.skipped_reason, previous_failed)
             if row
             else None
         )
@@ -262,21 +288,33 @@ async def list_schedules(
                 time_limit=limit,
                 beat_readable=beat is not None,
                 # An unlisted entry has no schedule to be late against.
-                beat_started_at=beat.started_at if beat and entry else None,
+                beat_started_at=beat.started_at if beat else None,
                 retention=retention,
+                published_at=beat.entries.get(name) if beat else None,
+                listed=entry is not None,
             ),
             now,
         )
         queue = _queue_of(entry) if entry else None
         if verdict.state == "late" and verdict.due_at is not None and queue is not None:
-            late.append((len(items), name, queue, verdict.due_at))
+            since = sent_since(
+                is_crontab=cron,
+                due=verdict.due_at,
+                last_started=row.started_at if row else None,
+            )
+            late.append((len(items), name, queue, since))
 
         next_run = None
         if entry:
             if cron:
                 next_run = next_crontab_fire(beat_schedule_value, now)
             elif beat is not None:
-                anchor = beat.entries.get(name) or beat.started_at
+                # Where beat counts from: its last publish, or what its
+                # schedule file said when it started, whichever is later.
+                times = [
+                    t for t in (beat.entries.get(name), beat.anchors.get(name)) if t is not None
+                ]
+                anchor = max(times) if times else beat.started_at
                 if anchor is not None:
                     next_run = max(anchor + period, now)
         last_success = None
@@ -300,34 +338,31 @@ async def list_schedules(
                 due_at=verdict.due_at,
                 last_run=run_out(row, now) if row else None,
                 last_success_at=last_success,
-                previous_interrupted=after_interrupted,
+                previous_failed=previous_failed,
             )
         )
 
     if late and beat is not None:
-        consumed = await asyncio.to_thread(_consumed_queues)
+        replied, consumed = await asyncio.to_thread(_consumed_queues)
         from tasks.celery_app import _ENGINE_QUEUE
 
         lengths = {
             queue: await asyncio.to_thread(_queue_length, queue)
             for queue in {queue for _, _, queue, _ in late}
         }
-        for index, name, queue, due in late:
-            has_consumer = (
-                None if consumed is None or queue == _ENGINE_QUEUE else queue in consumed
-            )
+        for index, name, queue, since in late:
+            asked = queue != _ENGINE_QUEUE
             items[index].late_cause = cast(
                 Any,
                 late_cause(
                     CauseFacts(
-                        published_at=beat.published_at,
+                        beat_state=beat_state,
                         entry_published_at=beat.entries.get(name),
-                        stale_after=stale_after,
+                        sent_since=since,
                         queue_length=lengths[queue],
-                        has_consumer=has_consumer,
-                    ),
-                    due,
-                    now,
+                        has_consumer=queue in consumed if replied and asked else None,
+                        workers_replied=replied if asked else None,
+                    )
                 ),
             )
 
@@ -335,27 +370,27 @@ async def list_schedules(
     items.sort(key=lambda item: (not item.needs_attention, rank(item.state), item.name))
     return TaskScheduleListOut(
         generated_at=now,
-        beat=_beat_status(beat, stale_after, now),
+        beat=_beat_status(beat, beat_state, stale_after),
         retention_days=task_run_retention_days(),
         items=items,
     )
 
 
-def _beat_status(beat: BeatState | None, stale_after: timedelta, now: datetime) -> BeatStatusOut:
-    published = beat.published_at if beat else None
-    state = "unknown"
-    if published is not None:
-        state = "stale" if now - published > stale_after else "ok"
+def _beat_status(beat: BeatState | None, state: str, stale_after: timedelta) -> BeatStatusOut:
     return BeatStatusOut(
         state=cast(Any, state),
-        last_published_at=published,
+        last_published_at=beat.published_at if beat else None,
         started_at=beat.started_at if beat else None,
         stale_after_seconds=int(stale_after.total_seconds()),
     )
 
 
 async def unknown_filter_value(
-    session: AsyncSession, *, schedule: str | None, task: str | None
+    session: AsyncSession,
+    *,
+    schedule: str | None,
+    task: str | None,
+    scheduled_only: bool = False,
 ) -> str | None:
     """Which filter names something this installation has never had, if any.
 
@@ -371,7 +406,10 @@ async def unknown_filter_value(
             if seen.first() is None:
                 return "schedule"
     if task is not None and task not in {str(e["task"]) for e in entries.values()}:
-        seen = await session.execute(select(TaskRun.id).where(TaskRun.task_name == task).limit(1))
+        history = select(TaskRun.id).where(TaskRun.task_name == task)
+        if scheduled_only:
+            history = history.where(TaskRun.schedule_name.is_not(None))
+        seen = await session.execute(history.limit(1))
         if seen.first() is None:
             return "task"
     return None
@@ -389,13 +427,18 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
         at = datetime.fromisoformat(started)
         if at.tzinfo is None:
             raise ValueError("naive")
-        return at, uuid.UUID(run_id)
-    except ValueError as exc:
+        return at.astimezone(UTC), uuid.UUID(run_id)
+    except (ValueError, OverflowError) as exc:
         raise InvalidCursor(cursor) from exc
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
+def _utc(value: datetime, field: str) -> datetime:
+    """A bound without an offset is UTC. ``0001-01-01`` with a positive offset
+    and ``9999-12-31`` with a negative one have no UTC form."""
+    try:
+        return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC)
+    except (ValueError, OverflowError) as exc:
+        raise InvalidTime(field) from exc
 
 
 async def list_runs(
@@ -409,9 +452,14 @@ async def list_runs(
     started_to: datetime | None = None,
     cursor: str | None = None,
     limit: int = 50,
+    scheduled_only: bool = False,
 ) -> TaskRunPageOut:
+    """``scheduled_only`` leaves out runs no beat entry sent: scans and the
+    like, whose ids belong to somebody's project."""
     now = datetime.now(UTC)
     query = select(TaskRun)
+    if scheduled_only:
+        query = query.where(TaskRun.schedule_name.is_not(None))
     if schedule is not None:
         query = query.where(TaskRun.schedule_name == schedule)
     if task is not None:
@@ -423,9 +471,9 @@ async def list_runs(
     elif outcome is not None:
         query = query.where(TaskRun.outcome == outcome)
     if started_from is not None:
-        query = query.where(TaskRun.started_at >= _aware(started_from))
+        query = query.where(TaskRun.started_at >= _utc(started_from, "from"))
     if started_to is not None:
-        query = query.where(TaskRun.started_at <= _aware(started_to))
+        query = query.where(TaskRun.started_at <= _utc(started_to, "to"))
     if cursor is not None:
         at, run_id = decode_cursor(cursor)
         # The first condition lets the started_at index start at the cursor.
@@ -448,6 +496,7 @@ __all__ = [
     "DETAIL_PARAM_KEYS",
     "RUN_OUTCOME_FILTERS",
     "InvalidCursor",
+    "InvalidTime",
     "decode_cursor",
     "encode_cursor",
     "list_runs",

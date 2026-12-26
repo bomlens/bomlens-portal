@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 TaskState = Literal[
     "late",
+    "missed",
     "stalled",
     "failed",
     "interrupted",
@@ -22,10 +23,12 @@ TaskState = Literal[
     "running",
     "ok",
     "off",
+    "unlisted",
 ]
 LateCause = Literal[
     "beat_not_publishing",
     "not_published",
+    "no_reply",
     "no_worker",
     "queue_backlog",
     "no_record",
@@ -71,8 +74,9 @@ class TaskRunOut(BaseModel):
 
 
 class BeatStatusOut(BaseModel):
+    #: ``started``: restarted within the shortest period, nothing due yet.
     #: ``unknown`` when Redis cannot be read or holds nothing.
-    state: Literal["ok", "stale", "unknown"]
+    state: Literal["ok", "started", "stale", "unknown"]
     last_published_at: datetime | None
     started_at: datetime | None
     #: Longer than this without a publish is ``stale``.
@@ -94,8 +98,8 @@ class TaskScheduleOut(BaseModel):
     due_at: datetime | None = None
     last_run: TaskRunOut | None = None
     last_success_at: datetime | None = None
-    #: The run before the last one ended ``interrupted``.
-    previous_interrupted: bool = False
+    #: The run before the last one ended ``failed`` or ``interrupted``.
+    previous_failed: bool = False
 
 
 class TaskScheduleListOut(BaseModel):

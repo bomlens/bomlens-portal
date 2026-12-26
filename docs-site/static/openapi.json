@@ -2478,6 +2478,7 @@
           "state": {
             "enum": [
               "ok",
+              "started",
               "stale",
               "unknown"
             ],
@@ -14274,6 +14275,7 @@
                 "enum": [
                   "beat_not_publishing",
                   "not_published",
+                  "no_reply",
                   "no_worker",
                   "queue_backlog",
                   "no_record",
@@ -14307,9 +14309,9 @@
             ],
             "title": "Next Run At"
           },
-          "previous_interrupted": {
+          "previous_failed": {
             "default": false,
-            "title": "Previous Interrupted",
+            "title": "Previous Failed",
             "type": "boolean"
           },
           "queue": {
@@ -14336,6 +14338,7 @@
           "state": {
             "enum": [
               "late",
+              "missed",
               "stalled",
               "failed",
               "interrupted",
@@ -14345,7 +14348,8 @@
               "never_ran",
               "running",
               "ok",
-              "off"
+              "off",
+              "unlisted"
             ],
             "title": "State",
             "type": "string"

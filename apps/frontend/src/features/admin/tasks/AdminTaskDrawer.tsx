@@ -61,9 +61,9 @@ export function AdminTaskDrawer({ task, generatedAt, onOpenChange }: Props) {
               {t("admin.tasks.drawer.action_heading")}
             </h3>
             <p>{actionText(task, t)}</p>
-            {task.previous_interrupted ? (
-              <p data-testid="admin-task-after-interrupted">
-                {t("admin.tasks.drawer.after_interrupted")}
+            {task.previous_failed ? (
+              <p data-testid="admin-task-after-failure">
+                {t("admin.tasks.drawer.after_failure")}
               </p>
             ) : null}
             {task.last_run?.skipped_reason ? (
@@ -83,6 +83,10 @@ export function AdminTaskDrawer({ task, generatedAt, onOpenChange }: Props) {
                   ? ABSENT
                   : durationText(task.time_limit_seconds, t)
               }
+            />
+            <Meta
+              label={t("admin.tasks.column.next")}
+              value={<RelativeTime value={task.next_run_at} display="absolute" />}
             />
             <Meta
               label={t("admin.tasks.drawer.last_success")}

@@ -16,6 +16,7 @@ from typing import Any, get_args
 from schemas.admin_tasks import LateCause, RunOutcome, TaskState
 from services.admin_task_service import RUN_OUTCOME_FILTERS
 from services.task_health import (
+    BEAT_STATES,
     LATE_CAUSES,
     SKIPPED_ATTENTION,
     SKIPPED_NORMAL,
@@ -58,3 +59,12 @@ def test_the_vocabularies_match_the_api() -> None:
     assert set(held["skipped_off"]) == SKIPPED_OFF
     assert set(held["skipped_normal"]) == SKIPPED_NORMAL
     assert set(held["skipped_attention"]) == SKIPPED_ATTENTION
+
+
+def test_the_scheduler_states_are_the_contract_ones() -> None:
+    from typing import get_args
+
+    from schemas.admin_tasks import BeatStatusOut
+
+    assert list(BEAT_STATES) == contract()["beat_states"]
+    assert list(get_args(BeatStatusOut.model_fields["state"].annotation)) == list(BEAT_STATES)

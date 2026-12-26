@@ -18,12 +18,14 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.config import demo_read_only
 from core.db import get_db
 from core.errors import problem_response
 from core.security import CurrentUser, require_super_admin_or_404
 from schemas.admin_tasks import RunOutcome, TaskRunPageOut, TaskScheduleListOut
 from services.admin_task_service import (
     InvalidCursor,
+    InvalidTime,
     list_runs,
     list_schedules,
     unknown_filter_value,
@@ -86,7 +88,11 @@ async def get_task_runs(
     for name, value in (("schedule", schedule), ("task", task), ("celery_task_id", celery_task_id)):
         if value is not None and "\x00" in value:
             return _unknown(request, name)
-    field = await unknown_filter_value(session, schedule=schedule, task=task)
+    # The public demo shows the schedule's history, not other people's scans.
+    scheduled_only = demo_read_only()
+    field = await unknown_filter_value(
+        session, schedule=schedule, task=task, scheduled_only=scheduled_only
+    )
     if field is not None:
         return _unknown(request, field)
     try:
@@ -100,7 +106,10 @@ async def get_task_runs(
             started_to=to,
             cursor=cursor,
             limit=limit,
+            scheduled_only=scheduled_only,
         )
+    except InvalidTime as exc:
+        return _unknown(request, exc.field)
     except InvalidCursor:
         return _unknown(request, "cursor")
     return _json(page)
