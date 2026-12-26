@@ -143,6 +143,11 @@ STEP_STAGE: Final[dict[str, str | None]] = {
     # They find open source copied into C/C++ sources, the same job as
     # ``vendored``, so they share its stage and its label.
     "vendored-subprojects": "scanoss",
+    # Contract 1.5.0 (BomLens v1.18.0): whether the settings files the caller
+    # mounted were applied. Recorded only with BOMLENS_REQUIRE_CALLER_CONFIG,
+    # which BomLens Portal does not set, and its failure fails the run, so it
+    # never reaches BomLens Portal as a degradation.
+    "caller-config": None,
     "vendored-upstream": "scanoss",
 }
 

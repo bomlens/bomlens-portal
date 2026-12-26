@@ -248,14 +248,16 @@ def test_every_mapped_stage_is_a_recorded_stage() -> None:
     assert {"generate", "normalize", "enrich"} <= targets
 
 
-#: Every step id BomLens v1.16.0 can record after generation: ER_POSTPROCESS_STEPS
-#: in docker/lib/engine-result.sh at the v1.16.0 tag, plus ``generate``. The
+#: Every step id BomLens v1.19.0 can record after generation: ER_POSTPROCESS_STEPS
+#: in docker/lib/engine-result.sh at the v1.19.0 tag, plus ``generate`` and
+#: ``caller-config``, which entrypoint.sh records outside that list. The
 #: bomlens-runner wheel carries no step list and the fixtures hold only steps
 #: that ran for their input, so the list is copied here. When the BomLens pin
 #: moves, copy the new list; a step it adds then fails the test below until
 #: STEP_STAGE names it.
 UPSTREAM_STEP_IDS = frozenset(
-    """generate assess-ai-risk cocoapods cocoapods-licenses component-versions conformance
+    """generate caller-config
+    assess-ai-risk cocoapods cocoapods-licenses component-versions conformance
     declared-components declared-links declared-service declared-sources deep-cve deep-license
     delivered-files describe-input docmeta
     enrich-aibom enrich-cpe enrich-distro-supplier enrich-eol enrich-github-cpe
@@ -275,7 +277,7 @@ def test_step_stage_names_every_step_bomlens_can_record() -> None:
 
 
 #: The BomLens release UPSTREAM_STEP_IDS was copied from.
-UPSTREAM_STEP_IDS_VERSION = "1.16.0"
+UPSTREAM_STEP_IDS_VERSION = "1.19.0"
 
 
 def test_the_step_list_was_copied_from_the_pinned_release() -> None:

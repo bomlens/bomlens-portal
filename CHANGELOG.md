@@ -57,7 +57,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
-- The BomLens scan engine is updated from 1.15.7 to 1.16.0. Results can
+- The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine lists Go modules
   for one target platform, leaves some Maven, Android and Ruby build-only
   packages out, adds OS package vulnerabilities on Oracle Linux, AlmaLinux and
@@ -67,10 +67,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   exception decisions recorded on the old C/C++ purls do not carry over to
   the new ones. Container scans of Debian and Ubuntu images no longer list
   distribution kernel modules as separate `pkg:generic` components, so
-  component counts can drop. A failure of the engine step that identifies
+  component counts can drop. A Maven project whose root `pom.xml` asks for a
+  newer Java than 21 is now built with that release's image, `cdxgen-temurin-java24`
+  or `cdxgen-temurin-java25`, which a registry mirror has to carry. A failure of the engine step that identifies
   that copied code now shows on the Overview as a vendored code
   identification gap instead of passing silently. See the
-  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.16.0/CHANGELOG.md).
+  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.0/CHANGELOG.md).
+- The engine's stage 1 log no longer holds the login of a proxy address the
+  worker was given, or a credential a build tool printed.
 - The scanned image, binary or firmware, which the engine now lists among the
   components of its SBOM, is not counted as a dependency.
 - The engine now names the Go standard library `pkg:github/golang/go@go<version>`.
