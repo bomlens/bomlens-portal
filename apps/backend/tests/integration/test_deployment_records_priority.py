@@ -202,7 +202,7 @@ def _stored(finding_id: uuid.UUID) -> tuple[Any, ...]:
         return tuple(row)
 
 
-def _expected(model: str, deployed: bool) -> tuple[Any, ...]:
+def _expected(model: str, deployed: bool, *, seen: bool = True) -> tuple[Any, ...]:
     result = compute_priority(
         PriorityInputs(
             # A CVE ref absent from the KEV list is known not to be in it.
@@ -210,6 +210,8 @@ def _expected(model: str, deployed: bool) -> tuple[Any, ...]:
             severity="medium",
             kev=False,
             deployed_production=deployed,
+            # A baseline scan saw the finding and named no fixed version.
+            fix_available=False if seen else None,
         ),
         model=model,
     )
@@ -249,7 +251,7 @@ def test_on_a_finding_of_the_deployed_scan_is_raised_and_the_others_are_not(
     assert _stored(deployed) == _expected("p2", True)
     assert _stored(deployed)[0] == "high"
     assert _stored(other) == _expected("p2", False)
-    assert _stored(unseen) == _expected("p2", False)
+    assert _stored(unseen) == _expected("p2", False, seen=False)
     p1_tier = _expected("p1", False)[0]
     assert _stored(other)[0] == p1_tier
 
@@ -324,7 +326,7 @@ def test_a_release_label_resolves_to_the_live_succeeded_scans_carrying_it(
     _record(service, project, release_label="r1")
     _recompute(project)
     assert _stored(hit) == _expected("p2", True)
-    assert _stored(in_failed) == _expected("p2", False)
+    assert _stored(in_failed) == _expected("p2", False, seen=False)
     assert _stored(in_other) == _expected("p2", False)
 
 

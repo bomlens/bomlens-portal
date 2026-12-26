@@ -68,6 +68,9 @@ class _FakeSession:
     def commit(self) -> None:
         self.commits += 1
 
+    def flush(self) -> None:
+        return None
+
     def execute(self, _statement: Any) -> Any:
         """``mark_failed``'s conditional UPDATE: applies while queued/running."""
         changed = self._scan.status in ("queued", "running")

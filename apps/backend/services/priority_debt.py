@@ -49,7 +49,7 @@ portal scan yet, so no delete can hold one.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -71,16 +71,25 @@ from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.orm import Session
 
 from core.config import deployment_priority_enabled, priority_storage_enabled
-from models import Project, SecurityCheckJudgmentState, SecurityFinding
+from models import (
+    Project,
+    Scan,
+    SecurityCheckJudgmentState,
+    SecurityFinding,
+    VulnerabilityFinding,
+)
 from models.security_check_vocab import CHECK_TYPE_VALUES
 from models.security_finding_vocab import (
     PRIORITY_EPSS_PERCENTILE_THRESHOLD,
     PRIORITY_MODEL_DEPLOYMENT,
     PRIORITY_MODEL_VERSION,
 )
+from services.baseline_scan import baseline_scan_condition
+from services.sca_verdict import scan_gate
 
 J = SecurityCheckJudgmentState
 F = SecurityFinding
+VF = VulnerabilityFinding
 
 #: Pairs per upsert statement.
 _BATCH = 1000
@@ -279,13 +288,112 @@ def deployment_inputs_changed(session: Session, project_ids: Iterable[uuid.UUID]
         )
 
 
-def pairs_read_from(session: Session, scan_ids: Sequence[uuid.UUID]) -> list[Pair]:
-    """The pairs whose findings take their reachability and fixed version
-    from one of these scans (the last portal scan that saw them). Read before
-    a scan is deleted: its foreign key empties the reference."""
+def baseline_scans(session: Session, project_id: uuid.UUID, check_type: str) -> list[uuid.UUID]:
+    """The gate's baseline scans that saved rows, newest first. A save computes
+    priorities before its scan is ``succeeded``, so only an ended one is left
+    out: what a failed scan saved is not what the branch holds."""
+    query = (
+        select(Scan.id)
+        .join(Project, Project.id == Scan.project_id)
+        .where(
+            Scan.project_id == project_id,
+            scan_gate(Scan.kind) == check_type,
+            Scan.status.not_in(("failed", "cancelled")),
+            _is_baseline(),
+            select(VF.id).where(VF.scan_id == Scan.id).exists(),
+        )
+        .order_by(Scan.created_at.desc(), Scan.id.desc())
+    )
+    return list(session.execute(query).scalars())
+
+
+def _is_baseline() -> ColumnElement[bool]:
+    return baseline_scan_condition(
+        kind=Scan.kind,
+        metadata=Scan.scan_metadata,
+        scan_ref=Scan.ref,
+        default_branch=Project.default_branch,
+        pins=Scan,
+    )
+
+
+def pairs_read_from(session: Session, scan_ids: Collection[uuid.UUID]) -> list[Pair]:
+    """The pairs with a finding that takes its reachability and fixed version
+    from one of these scans: the newest baseline scan that saw it, else the
+    last portal scan that did (``services.finding_priority_store``). Read
+    before a scan is deleted: its foreign key empties the reference.
+
+    While stored priorities are off the scans' pairs with a settled row,
+    without looking at a finding: nothing reads their tiers, and the mark only
+    has to be there when the setting is turned on again."""
     if not scan_ids:
         return []
-    return _pairs(session, F.portal_last_seen_scan_id.in_(list(scan_ids)))
+    gate = scan_gate(Scan.kind)
+    pairs = select(Scan.project_id, gate).where(Scan.id.in_(scan_ids), gate.is_not(None))
+    if not priority_storage_enabled():
+        pairs = pairs.join(
+            J, and_(J.project_id == Scan.project_id, J.check_type == gate, _same_revision())
+        )
+    found = sorted((row[0], row[1]) for row in session.execute(pairs.distinct()))
+    if not priority_storage_enabled():
+        return found
+    ids = set(scan_ids)
+    return [pair for pair in found if _gives_facts(session, *pair, ids)]
+
+
+def pair_of_dropped_baseline(session: Session, scan_id: uuid.UUID) -> Pair | None:
+    """The pair of a baseline scan that failed or was cancelled after it saved
+    rows: :func:`baseline_scans` counted it until then."""
+    row = session.execute(
+        select(Scan.project_id, scan_gate(Scan.kind))
+        .join(Project, Project.id == Scan.project_id)
+        .where(
+            Scan.id == scan_id,
+            Scan.status.in_(("failed", "cancelled")),
+            scan_gate(Scan.kind).is_not(None),
+            _is_baseline(),
+            select(VF.id).where(VF.scan_id == Scan.id).exists(),
+        )
+    ).one_or_none()
+    return None if row is None else (row[0], row[1])
+
+
+def _gives_facts(
+    session: Session, project_id: uuid.UUID, check_type: str, ids: set[uuid.UUID]
+) -> bool:
+    """Whether a finding of the pair takes its facts from one of ``ids``. The
+    other baseline scans are read newest first until none is left in doubt,
+    which the newest one decides for most."""
+
+    def rows(scan_id: uuid.UUID) -> set[uuid.UUID | None]:
+        query = select(VF.security_finding_id).where(VF.scan_id == scan_id)
+        return set(session.execute(query).scalars()) - {None}
+
+    baseline = baseline_scans(session, project_id, check_type)
+    #: Finding to the place in ``baseline`` of the newest of ``ids`` that saw it.
+    doubt: dict[uuid.UUID | None, int] = dict.fromkeys(
+        session.execute(
+            select(F.id).where(
+                F.project_id == project_id,
+                F.check_type == check_type,
+                F.portal_last_seen_scan_id.in_(ids),
+            )
+        ).scalars(),
+        len(baseline),
+    )
+    for place, scan_id in reversed(list(enumerate(baseline))):
+        if scan_id in ids:
+            doubt.update(dict.fromkeys(rows(scan_id), place))
+    for place, scan_id in enumerate(baseline):
+        if not doubt:
+            break
+        if scan_id in ids:
+            continue
+        if min(doubt.values()) < place:
+            return True
+        for finding_id in rows(scan_id):
+            doubt.pop(finding_id, None)
+    return bool(doubt)
 
 
 def vulnerabilities_changed(session: Session, cve_ids: Collection[str]) -> None:

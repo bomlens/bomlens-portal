@@ -115,7 +115,10 @@ from core.authz import (  # noqa: E402
     super_admin_reaches,
     team_scope_filter,
 )
+from services.baseline_scan import main_line_ref  # noqa: E402
+from services.finding_priority_store import request_recompute_after_commit  # noqa: E402
 from services.group_role import assert_may_write_project  # noqa: E402
+from services.priority_debt import project_inputs_changed  # noqa: E402
 
 # All cross-team guards in this module flow through `assert_team_access`
 # so the `authz.cross_team_attempt` log shape is centralized.
@@ -483,6 +486,7 @@ async def update_project(
     # *fact* a credential changed, never the value).
     audit_fields = list(updates.keys())
     credential_changed = False
+    main_line_before = main_line_ref(project.default_branch)
 
     for field, value in updates.items():
         setattr(project, field, value)
@@ -525,6 +529,13 @@ async def update_project(
         if restore and restore_steps is not None:
             await session.flush()
             await restore_steps.after(session, project_id, actor)
+        if main_line_ref(project.default_branch) != main_line_before:
+            # Another branch's scans give the stored priorities their facts now.
+            await session.flush()
+            await session.run_sync(lambda sync: project_inputs_changed(sync, [project_id]))
+            request_recompute_after_commit(
+                session.sync_session, project_ids=[project_id], cause="default_branch"
+            )
         await session.commit()
     except IntegrityError as exc:
         # Currently no updatable field is unique-constrained, but `name` could

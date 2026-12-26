@@ -78,6 +78,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   was scanned last. The re-match reads the stored SBOM of a scan, and a project
   keeps the archive of its newest default branch scan as well as that of its
   latest scan, so it can hold two, within `SCAN_SOURCE_PROJECT_QUOTA_BYTES`.
+- Stored finding priorities (`PRIORITY_STORAGE_ENABLED`, off by default) read
+  reachability and the fixed version from the newest default branch scan that
+  saw the finding, and a gate's priority threshold follows them. An SBOM uploaded
+  without a ref counts as a default branch scan and carries no reachability, so
+  a finding it holds can change to `reachability_unknown`.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still
