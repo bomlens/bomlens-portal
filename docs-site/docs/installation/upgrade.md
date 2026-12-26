@@ -3,7 +3,6 @@ id: upgrade
 title: Upgrade
 description: "Upgrade an existing BomLens Portal install with the bundled wrapper script: backup, image pull, alembic upgrade, health probe."
 sidebar_label: Upgrade
-sidebar_position: 2
 ---
 
 # Upgrade
@@ -17,15 +16,15 @@ Operators with `sudo` on the host that runs the portal. Familiarity with `docker
 ## Compatibility & policy
 
 - **Forward-only Alembic migrations.** BomLens Portal does not support `alembic downgrade`. To revert, restore the pre-upgrade backup (see [Rollback](#rollback)).
-- **Minor / patch upgrades** within the same major version are always supported in place. **Major upgrades** (e.g., 2.x → 3.x) are documented in dedicated release notes; do not run `scripts/upgrade.sh` blindly across major versions.
+- **Minor / patch upgrades** within the same major version are always supported in place. **Major upgrades** (once a major version exists) are documented in dedicated release notes; do not run `scripts/upgrade.sh` blindly across major versions.
 - **Upgrade workers with or before the API.** A newer API or beat can queue tasks with arguments an older worker does not accept, and those tasks are dropped. `scripts/upgrade.sh` moves every service together. On Kubernetes, roll the worker deployments first or in the same release.
-- **Downtime expectation:** the portal is unavailable while the containers are removed and created again, including PostgreSQL and Redis. Expect about a minute, plus the time new migrations take.
+- **Downtime expectation:** the portal is unavailable while the containers are removed and created again, including PostgreSQL and Redis. Expect about a minute, plus the time new migrations take. `docker-compose stop` waits for running scans to finish, up to 70 minutes, so start when no scan is running.
 
 ## Prerequisites
 
 - A previous successful install (i.e. `docker-compose -f docker-compose.yml ps` shows healthy services).
 - `docker-compose` (V1) on PATH.
-- At least 5 GB free disk for the new image layers and the pre-upgrade backup.
+- Free disk for the new image layers plus the pre-upgrade backup, which holds a database dump and the whole workspace. A busy installation's backup can be several GB (one case was 7.6 GB), so check `du -sh` of the workspace volume first.
 - You know the release you are moving to. If you maintain a private registry, its images must be published there under that version.
 
 ## Step 1 — Inspect the upgrade window
@@ -142,14 +141,14 @@ From 0.31.0 the portal's vulnerability matching reads CycloneDX components typed
 - Packages that cannot be matched are now counted and shown (see [Several distributions in one SBOM](../ci-integration/sbom-upload.md#several-distributions)). With `GATE_INCOMPLETE_SCAN_ENABLED=true` the gate counts such a scan as incomplete, so it can block uploads too.
 - A rematch removes the existing findings of the packages it leaves out. A pending approval on such a finding stays in the queue but no longer links to a finding on the scan.
 
-## Skipping versions
+## Skipping versions {#skipping-versions}
 
-A single `upgrade.sh` run can hop multiple versions provided each intermediate has a forward-only migration path, so 2.0.0 → 2.0.5 in one step is supported. CI exercises the chain both on an empty database and, from the latest published release to the development head, on one populated through the API, so a data migration that only misbehaves when there are rows to migrate is caught before release.
+A single `upgrade.sh` run can hop multiple versions provided each intermediate has a forward-only migration path, so 0.30.1 → 0.31.0 in one step is supported. CI exercises the chain both on an empty database and, from the latest published release to the development head, on one populated through the API, so a data migration that only misbehaves when there are rows to migrate is caught before release.
 
 The wrapper refuses two moves before it changes anything:
 
 - **A downgrade.** Migrations are forward-only, so pointing `IMAGE_TAG` at an older release does not roll anything back; it starts older code against a newer schema. To go back, [restore a backup](#rollback).
-- **A skipped major**, for example 1.x straight to 3.x. Each major's release notes carry the manual steps for that hop, and the wrapper's own migration preludes are keyed to single-major moves.
+- **A skipped major**, once a 2.x or later major exists, for example 1.x straight to 3.x. Each major's release notes carry the manual steps for that hop, and the wrapper's own migration preludes are keyed to single-major moves.
 
 Both checks compare the running backend container's image tag against the `IMAGE_TAG` you are moving to. If either version cannot be read as `X.Y.Z` (a custom tag, or a stack that is currently down), the check reports what it saw and continues rather than blocking the upgrade. Set `UPGRADE_ALLOW_VERSION_SKIP=true` to override a refusal deliberately.
 
@@ -387,7 +386,7 @@ or on 0.30.2, and finalized there before upgrading
 
 ## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}
 
-Until 0.30.2 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
+Until 0.30.2 the [automatic re-match](../admin-guide/vulnerability-data.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
 
 - **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
 - **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
@@ -429,9 +428,9 @@ From 0.30.0 it is kept on one finding per package and vulnerability, which
 every scan's findings link to, and scans of the default branch resolve and
 reopen that finding on their own. The move is made per project and check
 (`sca`, `container`) after the upgrade, not during it. The details are in
-[Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover);
+[Moving the vulnerability verdicts](#sca-verdict-cutover);
 what users see is in
-[Resolved automatically, and back again](../user-guide/vulnerabilities.md#finding-lifecycle).
+[Resolved automatically, and back again](../user-guide/triage.md#finding-lifecycle).
 
 ### What the upgrade does
 
@@ -471,7 +470,7 @@ these counts:
 
 - `pairs_cut_over`: the projects and checks a run would move now, and
   `skipped_<reason>` for the ones it would leave (the states are listed in
-  [Moving the vulnerability verdicts](../admin-guide/security-check-uploads.md#sca-verdict-cutover)).
+  [Moving the vulnerability verdicts](#sca-verdict-cutover)).
 - `verdicts_transferred` and `conflicts`: the persons' verdicts it moves,
   and the findings whose scans disagreed. The latest verdict wins. The audit
   entry of such a finding lists the 20 most recent verdicts that lost and
@@ -510,7 +509,7 @@ To stop the beat, before or after arming, set
 `env.scaVerdictCutover=false`) and create the containers again
 (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`;
 docker-compose 1.29 cannot recreate a container in place). Either way the
-move has to be finished before the next release (below).
+move has to be finished before you upgrade to 0.31.0 (below).
 
 ### Watch the move
 
@@ -541,7 +540,7 @@ scanned. The project's Overview tells its members so.
 On 0.30.x a project and check could be moved back to the scan findings with
 `python -m scripts.sca_verdict_reverse_sync` (turn the beat off first, or it
 moves the check again at its next run); 0.31.0 removes it
-([No way back](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)).
+([No way back](#sca-verdict-reverse-sync)).
 
 ### 0.30.1 is a required stop {#sca-verdict-cutover-required}
 
@@ -565,7 +564,7 @@ finalizes one left in the same state for `SCA_VERDICT_FINALIZE_AFTER_DAYS`
 the upgrade back. A run or `--finalize` also moves the two-person requests.
 To finish sooner than the beat's wait, run `--finalize` once after the
 preview. See
-[Finalized checks](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
+[Finalized checks](#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
 of 0.30.2 and upgrade to it. There, run the preview, the move and then
@@ -574,7 +573,7 @@ the bundle of 0.31.0 across. The move reads only
 the database, so it needs no network access. `upgrade.sh` pulls images, so the
 host needs a registry it can reach that holds them.
 
-## After upgrading past a container-scan identity fix
+## After upgrading past a container-scan identity fix (v0.21.0) {#container-scan-identity}
 
 Container scans used to record every package in every image as an Alpine package — `pkg:apk/{name}@{version}`, package type `apk` — regardless of what the image actually contained. A Rocky image's rpms, a Debian image's debs and a pip package inside a Python image were all inventoried under the wrong ecosystem. Findings were never lost, so the counts were right and only the identity was wrong.
 
@@ -584,6 +583,166 @@ Scans now record the ecosystem the scanner reports. Two consequences, both limit
 - **A re-scan resets that project's vulnerability triage.** The first-detected clock and any analyst verdict (accepted, false positive, …) are keyed on the component, and the corrected package is a different component. Findings on a re-scanned rpm or deb image come back as new, and verdicts have to be entered again.
 
 Deployments that only ever scanned Alpine images are unaffected — those values were already correct.
+
+## Package identities after the upgrade {#package-identity-backfill}
+
+An `sca` or `container` finding is identified by its package and
+vulnerability. From this release the package is read the same way for SARIF
+uploads and for the portal's own scans: an rpm `epoch` qualifier stays in the
+version (`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), and a `/`, `@` or `%`
+inside a name, namespace or version is percent-encoded, so two different
+packages never share an identity. A purl that holds a URL with a user name
+or token (`git+https://user:token@host/...`) is read without that part: its
+path is read again, decoded, without the user name and token. Two such purls
+that differ only in how their parts were encoded can then share one
+identity, which is accepted to keep credentials out of the findings.
+Findings stored before the upgrade are moved to the new form, so a package
+that an upload and a scan both report stays one finding, and no finding
+reappears as new or fixed because of the change. Only findings of rpm packages with an epoch, and of the rare packages
+whose names hold those characters, change.
+
+The task `trustedoss.sca_identity_backfill` does this every 15 minutes on
+`worker-security-check`, with no step needed from you. It also links the scan
+findings that a scan could not link at the time (when an upload of the same
+project and check held the judgment lock for too long). Once nothing is left,
+a pass is two short database reads. Each project and check moves in one
+transaction under its [judgment lock](../admin-guide/security-check-uploads.md#findings-workflow-lock); an upload of
+that check moves it first when the task has not reached it yet. A scan whose
+findings need a finding that does not exist yet is linked again by the link
+task after that transaction, so an upload never relinks whole scans while it
+holds the lock.
+
+An uploaded finding is moved using the purl its latest upload sent, which the
+portal keeps with the finding. When that purl was too large to keep, the
+finding keeps its old identity (`no_raw_input` in the task's log). If it is
+an rpm package with an epoch, the next upload of it then creates a new
+finding and the old one is resolved as no longer seen.
+Snapshot findings that a scan has to link to a new finding are unlinked until
+the link task (or, if it never runs, the next pass of this task) links them.
+
+When an upload's finding and a scan's finding turn out to be the same
+package, they become one finding. The upload's finding keeps its id, status,
+assignment, exceptions, approvals and audit history; the scan's findings are
+linked to it and the other row is removed. Every changed and merged finding is
+recorded in the audit log with the reason `fingerprint_recompute` (up to 500
+rows per project and check, then a count in a summary row). If both findings
+already carry a status or a decision (two uploads that wrote one rpm package
+as `bash@5.1?epoch=1` and as `bash@1:5.1`, for example), neither is removed:
+both keep their identity, the rest of the project and check moves, and the
+conflict is recorded once in the audit log and the log
+(`sca_identity_backfill.merge_conflict`). The next upload of that package
+meets the finding already in the new form, and the older finding (the one the
+upload had judged before) is resolved automatically as no longer seen, with
+its status and history kept.
+The check below counts a conflict as open while both findings exist. If
+this happens, report it as an issue to the BomLens Portal project.
+
+To run the work at once, or to see whether anything is left (exit status 1
+while a project and check is not moved, a scan finding is not linked or a
+conflict is open):
+
+<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_identity_backfill
+docker-compose exec backend python -m scripts.sca_identity_backfill --check
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
+```
+
+## Moving the vulnerability verdicts {#sca-verdict-cutover-removal}
+
+The status, analysis, assignee, ticket and first detection of a project's
+`sca` and `container` vulnerabilities are kept on the one finding that each
+scan's findings are linked to. Until 0.30.x they were kept on the findings of
+each scan until the check was moved there (the cutover of 0.30.0) or
+finalized (0.30.1). 0.31.0 removes those columns from the scan findings
+(migration 0117), and with them the move: the beat
+`trustedoss.sca_verdict_cutover`, the arming preview, `--finalize`, the
+reverse sync script, and the settings `SCA_VERDICT_CUTOVER_ENABLED` and
+`SCA_VERDICT_FINALIZE_AFTER_DAYS`. The upgrade to 0.31.0 checks that every
+project and check was moved or finalized first
+([Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract)).
+
+A project and check seen for the first time, such as a new project's first
+scan or an old project's first container scan, starts finalized
+(`new_pair`) when its first scan saves its findings. Its first default
+branch scan then opens what it reports and starts the deadline
+([Finalized checks](#sca-verdict-finalize)).
+
+What the scan findings held when 0.31.0 removed the columns is kept in the
+table `vulnerability_finding_verdict_archive`, one row per scan finding
+whose status was not `new` or that had an analysis, assignee, deadline or
+ticket: the scan finding, its scan and project, the finding it is linked to,
+and every removed column. The move's audit entries list at most twenty
+differing verdicts per finding and leave out the analysis source and the
+VEX provenance; the table has them all. Nothing in the portal reads it; it
+is there for an audit. A project's deletion removes its rows, and a deleted
+user's name is cleared there as everywhere else.
+
+`bomlens_portal_sca_verdict_pairs`, the admin status and the project page
+still read where each project and check stands. Every one with a scan reads
+`cut_over`; one also finalized is counted under `finalized` by the state it
+was finalized for.
+
+The only mode left of the script is `--check`, which an upgrade runs (see
+the upgrade guide). On 0.31.0 it exits 0, since the columns are gone:
+
+<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+The task `trustedoss.sca_verdict_consistency` checks every day at 03:25 UTC
+that each verdict is kept in one place. The kinds of defect are listed with
+the `bomlens_portal_sca_verdict_consistency_defects` metric in
+[Scraping metrics](../admin-guide/disk-and-health.md#metrics). When it finds a defect,
+every super admin gets a notification with the number of defects and of
+projects and checks, on each day it finds some. The admin status lists them
+by project:
+
+<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
+The vulnerability list of a project's current scan shows the default
+branch's automatic resolution only when that scan is a default branch scan.
+When the newest scan is a pull request scan or an uploaded archive, the list
+shows the persons' verdicts, as for a past scan.
+
+### Finalized checks {#sca-verdict-finalize}
+
+A finalized project and check (by `--finalize` or the beat on 0.30.1, or a
+new one, `new_pair`) has its verdicts on the finding layer like a moved one,
+without what the move added:
+
+- **No first resolution.** Nothing was opened or resolved from the default
+  branch scans, so a finding that had no status keeps none, the same as a
+  finding only a pull request scan reported. The vulnerability list, the
+  finding drawer, the CSV export and the build gate show the person's
+  verdict, or `new` where nobody decided. A person's `fixed` reads as open
+  on scans that are not default branch scans, such as pull request scans.
+- **No deadline.** No remediation deadline started, so these findings are
+  not in the overdue counts or the deadline alerts, and the drawer shows no
+  deadline. The vulnerability list of a scan that is not a default branch
+  scan shows the deadline the first detection and the committed date give,
+  as for a past scan.
+
+The next default branch scan of a finalized check is judged as any moved
+check's: it opens what it reports, with the person's verdict where there is
+one, and starts the deadline; the scans after it resolve what they no longer
+report. A check whose project has no default branch scan stays finalized
+until it has one: set the project's default branch to the branch its scans
+name, or scan the repository from git.
+
+### No way back {#sca-verdict-reverse-sync}
+
+0.30.x could move a project and check back to the scan findings
+(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0 removed the columns
+that held them, and the script with them. To go back to a state before the
+move, restore a backup taken before it on the release it was taken with
+([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## Common issues
 
@@ -601,14 +760,14 @@ The pull may have brought down a service that needs a longer warm-up (e.g. worke
 
 <!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default
+docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default worker-engine worker-security-check
 ```
 
-If the backend is up but the worker is not, scans will queue but never run. Restart the worker manually:
+If the backend is up but the worker is not, scans will queue but never run. With the default engine the scans run in `worker-engine`. Restart the workers manually:
 
 <!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan worker-default beat
+docker-compose -f docker-compose.yml restart worker-scan worker-default worker-engine worker-security-check beat
 ```
 
 ### Image pull rejected (403 / 401)

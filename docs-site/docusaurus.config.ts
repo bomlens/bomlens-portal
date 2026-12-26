@@ -29,6 +29,8 @@ const config: Config = {
   // so the strict setting costs nothing and the docs-build job in ci.yml turns
   // the next one into a failing check on the pull request that introduced it.
   onBrokenLinks: "throw",
+  // The id of a page title does not count as an anchor: link to the page.
+  onBrokenAnchors: "throw",
 
   markdown: {
     mermaid: true,

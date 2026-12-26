@@ -15,7 +15,7 @@ CI 작업은 SARIF 2.1.0 결과를
 요청 필드, 상한, 오류 유형은 [SARIF 업로드 API](../reference/sarif-upload-api.md)
 레퍼런스에 있습니다.
 
-## 작업자
+## 작업자 {#worker}
 
 `worker-security-check`(Compose 서비스이자 Helm Deployment)만
 `trustedoss.security_check` 큐를 소비합니다. 큰 문서 하나가 메모리 대부분을
@@ -27,7 +27,7 @@ CI 작업은 SARIF 2.1.0 결과를
 상한은 `WORKER_SECURITY_CHECK_MEMORY_LIMIT`(Compose) 또는
 `worker.securityCheck.resources`(Helm)로 바꿉니다.
 
-## 저장소
+## 저장소 {#storage}
 
 업로드 파일은 `security-checks-data` 볼륨(Compose) 또는
 `<release>-security-checks` 클레임(Helm)에 저장하며, backend와
@@ -45,7 +45,7 @@ CI 작업은 SARIF 2.1.0 결과를
 볼륨 전체를 스냅샷으로 뜨면 `incoming/`도 담깁니다. 이런 스냅샷은 비밀 값이
 들어 있을 수 있는 자료로 다루십시오.
 
-## 상한
+## 상한 {#limits}
 
 | 상한 | 기본값 |
 |---|---|
@@ -144,72 +144,11 @@ API는 다음 순서에서 처음 해당하는 응답을 돌려줍니다. 인증
 상태를 바꾸지 못하므로 읽지 않습니다. 이때 `last_failure_at`에는 그 기간 안의
 실패만 나타납니다.
 
-## 전사 현황과 ISO/IEC 18974 증적 {#company-wide}
-
-아래 엔드포인트도 로그인한 사용자의 액세스 토큰만 받습니다. `/v1/dashboard`
-아래 두 엔드포인트는 호출한 사용자가 볼 수 있고 보관되지 않은 프로젝트를 모두
-셉니다. 다른 대시보드 엔드포인트와 같은 범위입니다.
-
-| 엔드포인트 | 역할 | 내용 |
-|---|---|---|
-| `GET /v1/dashboard/devsecops` | Viewer | 팀별로 묶은 프로젝트마다 여섯 점검의 상태, 성숙도 분포, 최근 실패, ISO/IEC 18974 요약 |
-| `GET /v1/dashboard/evidence/iso-18974` | Viewer | 항목마다 기록이 있는 프로젝트 수와 대상 프로젝트 수 |
-| `GET /v1/projects/{project_id}/evidence/iso-18974` | Viewer | 프로젝트 하나의 항목별 상태와 기록으로 가는 링크 |
-
-성숙도 분포는 3단계를 두 가지로 나눕니다. 요구하는 점검을 모두 실행하는
-프로젝트와 해당 없음으로 선언한 점검이 있는 채로 3단계가 된 프로젝트입니다.
-최근 실패는 최근 `days`일(1~30, 기본 7) 동안의 실행 가운데 처리에 실패했거나,
-도구가 끝까지 실행되지 않았다고 보고했거나, CI가 실패로 보고한 실행입니다. 목록에는
-최신 20건을 담고 `recent_failure_count`는 전체 건수를 셉니다.
-
-행렬은 팀 50개, 프로젝트 500개까지 보여 주며 성숙도가 낮은 프로젝트가 먼저
-옵니다. 빠진 부분은 `truncated`, `team_count`, `shown_team_count`,
-`project_count`, `shown_project_count`로 알려 줍니다. 합계, 분포, 실패 건수,
-증적 요약은 항상 모든 프로젝트를 기준으로 합니다.
-
-증적 항목의 상태는 `recorded`, `partial`, `none`, `out_of_scope` 넷 중 하나입니다.
-포털은 자기가 가진 기록만 가리킬 수 있으며, 각 프로젝트의 현재 스캔(성공했고
-대체되지 않은 스캔)에서 읽습니다.
-
-| 항목 | 기록 |
-|---|---|
-| 4.1.5.1 | SCA나 컨테이너 점검이 `covered`. 절차 자체는 문서이므로 `partial`까지만 됨 |
-| 4.3.1.1 | 스캔 예약이 동작하고, 성공한 스캔에 릴리스 라벨이 두 개 이상 있음 |
-| 4.3.1.2 | 릴리스 라벨이 있는 성공한 스캔(`partial`: 라벨 없는 현재 성공 스캔) |
-| 4.3.2.1 | SCA나 컨테이너 점검이 성공했고, 새 취약점 데이터로 다시 매칭한 스캔이 있음 |
-| 4.3.2.2 | 상태를 지정한 취약점 결과(`partial`: VEX로 내보낼 현재 성공 스캔) |
-| 4.1.4.2 | 프로그램 지표가 생기기 전까지 `none` |
-| 4.1.1, 4.1.2, 4.1.3, 4.2.1, 4.2.2 | `out_of_scope`: 조직 문서로 준비하며 `organization_documents`에 적혀 있음 |
-
-여러 프로젝트를 합칠 때는 모든 프로젝트에 기록이 있으면 `recorded`, 어느
-프로젝트에도 기록이 전혀 없으면 `none`, 그 밖에는 `partial`입니다. SAST, IaC,
-DAST 실행은 어느 항목에도 세지 않고, 시크릿 탐지는 Trusted OSS 대응표에 연결된
-항목이 없습니다. 이 점검들은 `other_checks`에 따로 나옵니다. 모든 응답에는 인증
-판정이 아니라는 고지가 영어와 한국어로 붙습니다.
-
-<!-- docs-uat: id=devsecops-dashboard-401 kind=api url=/v1/dashboard/devsecops expect=status:401 tier=nightly -->
-- 토큰이 없으면 대시보드는 401입니다.
-
-<!-- docs-uat: id=devsecops-dashboard-200 kind=api auth=admin url=/v1/dashboard/devsecops expect=status:200 tier=nightly -->
-- 토큰이 있으면 업로드가 없어도 대시보드는 200입니다.
-
-<!-- docs-uat: id=devsecops-dashboard-days-422 kind=api auth=admin url=/v1/dashboard/devsecops?days=31 expect=status:422 tier=nightly -->
-- `days`가 1~30을 벗어나면 422입니다.
-
-<!-- docs-uat: id=iso18974-evidence-org-200 kind=api auth=admin url=/v1/dashboard/evidence/iso-18974 expect=status:200 tier=nightly -->
-- 전사 증적은 200입니다.
-
-<!-- docs-uat: id=iso18974-evidence-project-200 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/evidence/iso-18974 expect=status:200 tier=nightly -->
-- 볼 수 있는 프로젝트는 200입니다.
-
-<!-- docs-uat: id=iso18974-evidence-project-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/evidence/iso-18974 expect=status:404 tier=nightly -->
-- 없거나 볼 수 없는 프로젝트는 404입니다.
-
 ## 근거 업로드 키 {#baseline-keys}
 
 Team Admin은 점검마다 업로드를 근거로 인정할 API 키를 지정합니다. 키는 읽기와
-쓰기가 가능하고, 프로젝트를 대상으로 하며, 그 프로젝트의 Team Admin이나 같은
-역할을 가진 서비스 계정이 발급한 것이어야 합니다. 요청할 때는 이 키를 쓰는
+쓰기가 가능하고, 프로젝트를 대상으로 하며, 그 프로젝트의 Team Admin이나 `developer`
+이상의 역할을 가진 서비스 계정이 발급한 것이어야 합니다. 요청할 때는 이 키를 쓰는
 작업이 기본 브랜치에서 실행되고, 전체를 스캔하며, SARIF를 걸러 내지 않는다는
 점도 함께 선언합니다.
 
@@ -254,145 +193,6 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 # Helm
 kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.backfill_self_scan_runs
 ```
-
-## 업그레이드 뒤 패키지 식별 {#package-identity-backfill}
-
-`sca`와 `container` 결과는 패키지와 취약점으로 식별합니다. 이번 릴리스부터는
-SARIF 업로드와 포털 자체 스캔이 패키지를 같은 방식으로 읽습니다. rpm의 `epoch`
-한정자는 버전에 남기고(`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), 이름, 네임스페이스,
-버전 안에 있는 `/`, `@`, `%`는 퍼센트 인코딩합니다. 그래서 서로 다른 두 패키지가
-같은 식별을 갖는 일이 없습니다. 사용자 이름이나 토큰이 든 URL
-(`git+https://user:token@host/...`)이 들어 있는 purl은 그 부분을 빼고 읽습니다.
-이때 경로를 디코딩한 뒤 사용자 이름과 토큰을 빼고 다시 읽으므로, 인코딩 방식만 다른
-두 purl이 같은 식별을 가질 수 있습니다. 자격 정보를 결과에 남기지 않으려고 이 점을
-감수합니다.
-업그레이드 전에 저장한 결과도 새 방식으로 옮기므로,
-업로드와 스캔이 함께 보고한 패키지는 결과 하나로 남고, 이 변경 때문에 결과가 새로
-생기거나 해결된 것으로 보이지 않습니다. 바뀌는 결과는 epoch가 있는 rpm 패키지와,
-이름에 그런 문자가 든 드문 패키지의 결과뿐입니다.
-
-이 일은 `worker-security-check`에서 15분마다 실행하는 작업
-`trustedoss.sca_identity_backfill`이 맡으므로 따로 할 일은 없습니다. 이 작업은 스캔
-당시 연결하지 못한 스캔 결과도 연결합니다(같은 프로젝트와 검사의 업로드가 판정
-잠금을 오래 잡고 있었던 경우). 남은 일이 없으면 한 번 실행할 때 데이터베이스를 짧게
-두 번 읽을 뿐입니다. 프로젝트와 검사마다 [판정 잠금](#findings-workflow-lock)을
-잡은 트랜잭션 하나로 옮깁니다. 작업이 아직 옮기지 않은 검사에 업로드가 들어오면
-업로드 처리가 먼저 옮깁니다. 아직 없는 결과에 연결해야 하는 스캔은 그 트랜잭션이
-끝난 뒤 연결 작업이 다시 연결합니다. 그래서 업로드가 잠금을 잡은 채 스캔 전체를 다시
-연결하는 일은 없습니다.
-
-업로드한 결과는 마지막 업로드가 보낸 purl로 옮기며, 포털은 이 purl을 결과와 함께
-보관합니다. 그 purl이 너무 커서 보관하지 못했다면 결과는 예전 식별을 그대로
-유지합니다(작업 로그의 `no_raw_input`). 그 결과가 epoch가 있는 rpm 패키지라면 다음
-업로드가 새 결과를 만들고, 예전 결과는 더 이상 보이지 않아 해결된 것으로 처리됩니다.
-새 결과에 연결해야 하는 스캔 결과는 연결 작업이 연결할 때까지(그 작업이 실행되지
-않으면 이 작업의 다음 실행 때까지) 연결을 풀어 둡니다.
-
-업로드의 결과와 스캔의 결과가 같은 패키지로 밝혀지면 결과 하나로 합칩니다.
-업로드의 결과가 id, 상태, 담당자, 예외, 승인, 감사 이력을 그대로 지니고, 스캔
-결과는 그 결과에 연결하며, 다른 행은 지웁니다. 바뀌거나 합친 결과는 모두 감사
-로그에 사유 `fingerprint_recompute`로 남습니다(프로젝트와 검사마다 500행까지 남기고,
-넘는 수는 요약 행에 건수로 남깁니다). 두 결과가 모두 상태나 결정을 이미 갖고 있으면(예를 들어 두 업로드가 같은 rpm
-패키지를 `bash@5.1?epoch=1`과 `bash@1:5.1`로 적은 경우) 어느 쪽도 지우지 않습니다.
-두 결과는 각자의 식별을 유지하고, 그 프로젝트와 검사의 나머지는 옮기며, 충돌은 감사
-로그와 로그(`sca_identity_backfill.merge_conflict`)에 한 번만 남습니다. 그 패키지의
-다음 업로드는 이미 새 방식으로 저장된 결과와 만나고, 업로드가 이전에 판정한 예전 결과는
-더 이상 보이지 않아 자동으로 해결 처리됩니다. 예전 결과의 상태와 이력은 그대로
-남습니다. 아래 점검 명령은 두 결과가 모두 남아 있는 동안 충돌을 열린 것으로 셉니다. 이런
-경우가 생기면 BomLens Portal 프로젝트에 이슈로 알려 주십시오.
-
-지금 바로 실행하거나 남은 일이 있는지 보려면 아래 명령을 씁니다. 옮기지 않은
-프로젝트와 검사, 연결하지 않은 스캔 결과, 열린 충돌 중 하나라도 남아 있으면 종료
-코드 1로 끝납니다.
-
-<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-# Docker Compose
-docker-compose exec backend python -m scripts.sca_identity_backfill
-docker-compose exec backend python -m scripts.sca_identity_backfill --check
-# Helm
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
-```
-
-## 취약점 판정 옮기기 {#sca-verdict-cutover}
-
-프로젝트의 `sca`, `container` 취약점의 상태, 분석, 담당자, 티켓, 처음 탐지 시각은
-각 스캔의 결과가 연결된 결과 하나에 둡니다. 0.30.x까지는 검사를 그곳으로
-옮기거나(0.30.0의 전환) 마감하기(0.30.1) 전까지 스캔마다 그 스캔의 결과에
-두었습니다. 0.31.0은 스캔 결과에서 그 열을 지우고(마이그레이션 0117), 옮기는 기능도
-함께 없앴습니다. beat `trustedoss.sca_verdict_cutover`, 켜기 전 미리 보기,
-`--finalize`, 되돌리기 스크립트, 설정 `SCA_VERDICT_CUTOVER_ENABLED`와
-`SCA_VERDICT_FINALIZE_AFTER_DAYS`가 없어졌습니다. 0.31.0으로 올릴 때는 모든
-프로젝트와 검사를 먼저 옮기거나 마감했는지 확인합니다
-([0.31.0으로 올릴 때](../installation/upgrade.md#sca-verdict-contract)).
-
-새 프로젝트의 첫 스캔이나 기존 프로젝트의 첫 컨테이너 스캔처럼 처음 보는
-프로젝트와 검사는 첫 스캔이 결과를 저장할 때 마감한 상태(`new_pair`)로
-시작합니다. 그 뒤 첫 기본 브랜치 스캔이 보고한 결과를 열고 기한을 시작합니다
-([마감한 검사](#sca-verdict-finalize)).
-
-0.31.0이 열을 지울 때 스캔 결과에 있던 값은 테이블
-`vulnerability_finding_verdict_archive`에 남깁니다. 상태가 `new`가 아니거나 분석,
-담당자, 기한, 티켓 중 하나라도 있던 스캔 결과마다 한 행이며, 스캔 결과와 그
-스캔, 프로젝트, 연결된 결과, 지운 열을 모두 담습니다. 옮길 때 남긴 감사 로그
-항목은 결과마다 서로 다른 판정을 20개까지만 적고 분석 출처와 VEX 출처를 빼지만, 이
-테이블에는 모두 있습니다. 포털은 이 테이블을 읽지 않으며 감사를 위해 둡니다.
-프로젝트를 지우면 그 행도 지우고, 사용자를 지우면 다른 곳과 같이 이름을 비웁니다.
-
-`bomlens_portal_sca_verdict_pairs`, 관리자 상태, 프로젝트 페이지는 지금도
-프로젝트와 검사마다 어디에 있는지 읽습니다. 스캔이 있는 프로젝트와 검사는 모두
-`cut_over`이고, 마감한 것은 마감한 이유가 된 상태별로 `finalized`에도 셉니다.
-
-스크립트에 남은 동작은 업그레이드가 실행하는 `--check` 하나입니다(업그레이드
-안내 참고). 0.31.0에서는 열이 이미 없으므로 0으로 끝납니다.
-
-<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-```
-
-작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정마다 한 곳에만
-있는지 점검합니다. 결함 종류는 [메트릭 수집](./disk-and-health.md#metrics)의
-`bomlens_portal_sca_verdict_consistency_defects` 설명에 있습니다. 결함을 찾은
-날에는 모든 super admin이 결함 수와 프로젝트·검사 수를 알림으로 받습니다. 관리자
-상태는 프로젝트별로 보여 줍니다.
-
-<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
-```
-GET /v1/admin/sca-verdict-cutover
-```
-
-프로젝트의 현재 스캔 취약점 목록은 그 스캔이 기본 브랜치 스캔일 때만 기본
-브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나 업로드한
-압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
-
-### 마감한 검사 {#sca-verdict-finalize}
-
-마감한 프로젝트와 검사(0.30.1의 `--finalize`나 beat가 마감한 것, 또는 새로 생긴
-`new_pair`)는 옮긴 검사처럼 판정을 결과 층에 두지만, 옮길 때 더하던 일은
-없습니다.
-
-- **첫 해결이 없습니다.** 기본 브랜치 스캔으로 열거나 해결한 것이 없으므로, 상태가
-  없던 결과는 풀 리퀘스트 스캔만 보고한 결과처럼 계속 상태가 없습니다. 취약점
-  목록, 결과 드로어, CSV 내보내기, 빌드 게이트는 사람의 판정을 보여 주고, 아무도
-  정하지 않은 결과는 `new`로 보여 줍니다. 사람이 정한 `fixed`는 풀 리퀘스트
-  스캔처럼 기본 브랜치가 아닌 스캔에서 열림으로 읽힙니다.
-- **기한이 없습니다.** 조치 기한이 시작되지 않았으므로 기한 초과 수와 기한 알림에
-  들어가지 않고, 드로어에도 기한이 없습니다. 기본 브랜치가 아닌 스캔의 취약점
-  목록은 지난 스캔처럼 처음 탐지 시각과 약속한 날짜로 계산한 기한을 보여 줍니다.
-
-마감한 검사의 다음 기본 브랜치 스캔은 옮긴 검사와 같이 판정합니다. 보고한
-결과를 사람의 판정이 있으면 그 판정으로 열고 기한을 시작하며, 그 뒤 스캔이 더는
-보고하지 않는 결과는 해결합니다. 기본 브랜치 스캔이 없는 프로젝트의 검사는 그런
-스캔이 생길 때까지 마감한 상태로 있습니다. 프로젝트의 기본 브랜치를 스캔이
-가리키는 브랜치로 정하거나 저장소를 git으로 스캔하십시오.
-
-### 없어진 되돌리기 기능 {#sca-verdict-reverse-sync}
-
-0.30.x에서는 프로젝트와 검사를 스캔 결과로 되돌릴 수 있었습니다
-(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0은 판정을 담던 열을 지웠고 그
-스크립트도 함께 없앴습니다. 옮기기 전 상태로 돌아가려면 옮기기 전에 받은 백업을
-그 백업을 받은 릴리스에서 복원하십시오([복원 직후](#after-a-restore)).
 
 ## SCA와 컨테이너의 기준 출처 {#baseline-source}
 
@@ -471,6 +271,8 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 
 ## 보존 기간 {#retention}
 
+Helm: 이 쪽의 `SECURITY_CHECK_*`, `DEVSECOPS_*`, SLA 설정 대부분은 차트에 전용 값이 없습니다. `env.extraEnv`에 넣고(예: `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`) `helm upgrade`를 실행하세요. 알림, 티켓 연동, 승인의 스위치도 같습니다. Compose에서는 `docker-compose.yml`이 넘기는 변수만 `.env`로 설정하고, 그렇지 않은 변수는 override 파일에서 서비스의 `environment`에 추가합니다.
+
 정리 작업은 `worker-security-check`에서 6시간마다 실행합니다.
 
 | 대상 | 보존 기간 |
@@ -479,6 +281,7 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 | 실행 기록과 그 결과 행 | `SECURITY_CHECK_RUN_RETENTION_DAYS`(400일). 위의 최신 실행 결과도 이때 지웁니다. 프로젝트와 검사마다 가장 최근에 성공한 업로드, 가장 최근에 성공한 자체 스캔 기록, 가장 최근에 끝난 실행은 남깁니다 |
 | 근거 실행에서 한 번도 보이지 않은 결과 | 마지막으로 보인 뒤 `SECURITY_CHECK_RESULT_RETENTION_DAYS`. 시크릿 결과는 남깁니다 |
 | 근거 실행에서 보인 결과 | 마지막으로 보인 뒤 `SECURITY_CHECK_RUN_RETENTION_DAYS` |
+| 상태가 있는 결과(해결, 억제 등) | 위 규칙에 더해, 닫힌 뒤 `SECURITY_FINDING_RESOLVED_RETENTION_DAYS`(730일)가 지나야 지웁니다. 아직 열려 있는 결과는 지우지 않습니다 |
 | 업로드 거절 건수 | 48시간 |
 
 저장된 결과 행이 가리키는 동안에는 결과를 지우지 않습니다. 근거 판정에 쓰는
@@ -636,7 +439,7 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
   업로드가 밀리면 보류를 더 작게 나눠 해제하십시오.
 - 상태가 한꺼번에 많이 바뀌는 업로드.
 - 업그레이드 뒤 한 번, 패키지 결과가 많은 프로젝트와 검사에서
-  [패키지 식별 작업](#package-identity-backfill)이 처음 실행될 때.
+  [패키지 식별 작업](../installation/upgrade.md#package-identity-backfill)이 처음 실행될 때.
 
 ### 그룹 규칙 예외와 PostgreSQL 잠금 {#findings-workflow-group-locks}
 
@@ -683,7 +486,15 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 비교하므로 많은 결과를 한꺼번에 해결하거나, 결과가 한꺼번에 많이 사라졌다는 사유로
 보류를 열 수 있습니다.
 
-## 모니터링
+## 옮긴 절 {#moved-sections}
+
+이 쪽의 절 가운데 일부를 다른 쪽으로 옮겼습니다. 이 쪽의 옛 앵커로 연결된 링크는 여기로 옵니다. 새 위치는 다음과 같습니다.
+
+- [전사 현황과 ISO/IEC 18974 증적](./iso-18974-evidence.md)<span id="company-wide"></span><span id="전사-현황과-isoiec-18974-증적"></span><span id="company-wide-view-and-isoiec-18974-evidence"></span>
+- [업그레이드 뒤 패키지 식별](../installation/upgrade.md#package-identity-backfill)<span id="package-identity-backfill"></span><span id="업그레이드-뒤-패키지-식별"></span><span id="package-identities-after-the-upgrade"></span>
+- [취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal)<span id="sca-verdict-cutover"></span><span id="취약점-판정-옮기기"></span><span id="moving-the-vulnerability-verdicts"></span><span id="sca-verdict-finalize"></span><span id="마감한-검사"></span><span id="finalized-checks"></span><span id="sca-verdict-reverse-sync"></span><span id="없어진-되돌리기-기능"></span><span id="no-way-back"></span>
+
+## 모니터링 {#monitoring}
 
 `QUEUE_BACKLOG_METRICS_ENABLED`를 켜면 `/metrics`가 이 큐를
 `bomlens_portal_broker_queue_backlog{queue="trustedoss.security_check"}`로 보고하고,

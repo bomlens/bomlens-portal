@@ -208,7 +208,7 @@ class APIKeyListPage(BaseModel):
 class APIKeyHashMigrationOut(BaseModel):
     """Response for ``GET /v1/admin/api-keys/hash-migration`` (A5).
 
-    concurrency-scaling-plan-2026-08-22.md §3.3 A5: API-key hashing moved
+    A5: API-key hashing moved
     from bcrypt to a fast keyed HMAC-SHA256, expand-first. A key issued
     before that change keeps its bcrypt hash until it is reissued (there is
     no bulk-migration job), so this endpoint gives an operator the count

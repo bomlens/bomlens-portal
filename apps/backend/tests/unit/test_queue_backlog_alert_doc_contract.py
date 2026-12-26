@@ -95,7 +95,12 @@ def test_docker_compose_guide_documents_the_slot_formula_and_the_scale_commands(
         assert "worker-default" in body, f"{guide} does not name worker-default"
         assert "WORKER_REPLICAS" in body, f"{guide} does not name WORKER_REPLICAS"
         assert "CELERY_CONCURRENCY" in body, f"{guide} does not name CELERY_CONCURRENCY"
-        assert "--scale worker-scan=" in body, f"{guide} does not show the scale command"
+        # The scale instruction is the persistent one: a number in `.env`, applied by
+        # `up -d`. A `--scale` flag is reset by the next `up -d`, so it is not the
+        # command the guide must show.
+        assert re.search(
+            r"WORKER_REPLICAS=\d+[^\n]*worker-scan[^\n]*docker-compose up -d", body
+        ), f"{guide} does not show how to set the worker-scan count and apply it"
         assert "QUEUE_BACKLOG_ALERT_ENABLED" in body, (
             f"{guide} does not point at the alert toggle"
         )

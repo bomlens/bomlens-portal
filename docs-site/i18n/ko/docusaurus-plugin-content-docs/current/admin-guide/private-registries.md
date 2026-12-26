@@ -3,7 +3,6 @@ id: private-registries
 title: 의존성 해석용 사설 레지스트리
 description: 소스 스캔에서 cdxgen이 사설 Maven·npm·pip 레지스트리에 인증하도록 설정합니다.
 sidebar_label: 사설 레지스트리 (의존성 해석)
-sidebar_position: 7.5
 ---
 
 # 의존성 해석용 사설 레지스트리
@@ -16,7 +15,7 @@ sidebar_position: 7.5
 의존성이 빠집니다.
 
 이 기능은 [사설 레지스트리](../user-guide/scans.md#사설-레지스트리)와 다른
-기능입니다. 그쪽(ER3)은 **컨테이너** 스캔에서 Trivy가 **컨테이너 이미지**를 pull할
+기능입니다. 그쪽은 **컨테이너** 스캔에서 Trivy가 **컨테이너 이미지**를 pull할
 때 인증합니다. 이 문서는 **소스** 스캔에서 cdxgen이 **프로젝트 의존성**을 해석할
 때 인증하는 방법을 다룹니다. 두 자격증명은 저장 방식도, 쓰이는 도구도 다릅니다.
 
@@ -27,8 +26,8 @@ sidebar_position: 7.5
 컨테이너가 의존성을 해석합니다. 엔진 컨테이너는 이 디렉터리를 마운트하지 않고 워커
 환경에서 프록시 변수, `GOPROXY`, `GOSUMDB`, 빌드 설정만 받으므로 이 파일로는 사설
 패키지를 해석하지 못합니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
-설정하십시오. 두 엔진의 차이는 [동적 스캔 실행기](./dynamic-scan-executor.md#scan-engine)에,
-전환 절차는 [엔진 끄기](./dynamic-scan-executor.md#engine-turn-off)에 있습니다.
+설정하십시오. 두 엔진의 차이는 [스캔 엔진](./scan-engine.md)에,
+전환 절차는 [엔진 끄기](./scan-engine.md#engine-turn-off)에 있습니다.
 :::
 
 ## 규칙
@@ -48,11 +47,11 @@ sidebar_position: 7.5
 하기 위해서입니다. 프로젝트나 스캔 요청의 어떤 값도 이 경로에 무엇이 마운트되는지
 정하지 못하고, 오직 운영자의 배포 설정만 정합니다.
 
-0.27.0 이전에는 이 경로가 `/etc/trusca/registry`였습니다. 한 릴리스 동안 compose
-파일은 같은 디렉터리를 두 경로에 모두 마운트하므로, 옛 경로를 가리키는
+0.27.0 이전에는 이 경로가 `/etc/trusca/registry`였습니다. 0.31.0의 compose
+파일도 같은 디렉터리를 두 경로에 모두 마운트하므로, 옛 경로를 가리키는
 `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` 값도 계속 동작합니다.
-워커는 그런 값마다 `registry_config_path_deprecated`를 기록합니다. 다음 릴리스에서
-옛 마운트가 빠지기 전에 값을 `/etc/bomlens-portal/registry`로 바꾸십시오. Helm에서는
+워커는 그런 값마다 `registry_config_path_deprecated`를 기록합니다. 이후 릴리스에서
+옛 마운트가 빠지므로 값을 `/etc/bomlens-portal/registry`로 바꾸십시오. Helm에서는
 마운트를 직접 작성하므로 values에 적은 경로가 그대로 적용됩니다.
 
 ## 파일 내용 예시
@@ -101,8 +100,10 @@ mirror 없이 `<server>`만 두면 어떤 문제가 생기는지는 아래 "알�
 
 ```ini
 @myorg:registry=https://registry.internal.example.com/
-//registry.internal.example.com/:_authToken=${NPM_TOKEN}
+//registry.internal.example.com/:_authToken=<토큰 값 그대로>
 ```
+
+토큰은 파일에 직접 적습니다. npm은 `${NPM_TOKEN}`을 작업자의 환경에 그 변수가 있을 때만 치환하는데, compose 파일과 차트는 `NPM_TOKEN`을 전달하지 않으므로 참조가 빈 값이 되어 인증이 실패합니다. 이 파일은 운영자만 쓸 수 있는 디렉터리에서 읽기 전용으로 마운트됩니다.
 
 ## 파일 넣기
 
@@ -123,28 +124,37 @@ cp /path/to/.npmrc ./secrets/registry/.npmrc
 방식입니다.
 
 `.netrc`는 가리키는 환경변수가 없는 유일한 파일이라(아래 참고) 별도의 명시적
-마운트가 한 줄 더 필요합니다. `docker-compose.yml`과 `docker-compose.dev.yml`
-모두 디렉터리 마운트 바로 옆에 이 줄을 주석으로 넣어 두었습니다. 파일을 만든
-뒤에만 주석을 해제하세요.
+마운트가 한 줄 더 필요합니다. `docker-compose.yml` 옆의 `docker-compose.override.yml`에
+추가하십시오. 업그레이드가 이 파일은 건드리지 않습니다(`docker-compose.yml`의
+주석을 풀면 파일이 교체될 때 사라집니다). 파일을 먼저 만듭니다.
 
 ```yaml
-- ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
+# docker-compose.override.yml
+services:
+  worker-scan:
+    volumes:
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
 ```
 
-호스트에 파일이 없는 채로 주석만 해제하면 아무 일도 일어나지 않는 게 아니라
+호스트에 파일이 없는 채로 마운트를 추가하면 아무 일도 일어나지 않는 게 아니라
 문제가 생깁니다. Docker는 없는 바인드 마운트 원본을 빈 **디렉터리**로 만들어
 버리고, 그 디렉터리가 해당 경로를 파일로 기대하는 모든 것을 가립니다. 파일을
-먼저 만드세요.
+먼저 만드세요. 개발용 스택에서 in-process 엔진을 쓴다면 `docker-compose.dev.yml`에
+같은 줄이 디렉터리 마운트 옆에 주석으로 들어 있습니다.
 
 ### Helm
 
 Secret을 직접 만들고, 차트가 스캔 워커에만 마운트하게 합니다.
 
 ```bash
-kubectl create secret generic trustedoss-registry-config \
+kubectl -n trustedoss create secret generic trustedoss-registry-config \
   --from-file=settings.xml=./settings.xml \
-  --from-file=.npmrc=./.npmrc
+  --from-file=.npmrc=./.npmrc \
+  --from-file=pip.conf=./pip.conf \
+  --from-file=.netrc=./.netrc
 ```
+
+쓰는 파일만 넣고, 아래의 `worker.scan.extraEnv` 줄과 마운트도 그 파일에 해당하는 것만 남깁니다.
 
 ```yaml
 worker:
@@ -201,6 +211,13 @@ NPM_CONFIG_USERCONFIG=/etc/bomlens-portal/registry/.npmrc
 PIP_CONFIG_FILE=/etc/bomlens-portal/registry/pip.conf
 ```
 
+그다음 컨테이너를 다시 만듭니다. `docker-compose restart`는 `.env`를 다시 읽지 않습니다. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행하십시오. 작업자에 파일과 값이 있는지 확인합니다.
+
+```bash
+docker-compose exec worker-scan ls -a /etc/bomlens-portal/registry
+docker-compose exec worker-scan env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
+```
+
 **`MAVEN_SETTINGS`라는 환경변수는 존재하지 않고, 설정해도 아무 효과가 없습니다.**
 Maven 자체는 `~/.m2/settings.xml`이나 `-s`/`--settings` 명령줄 플래그만 읽습니다.
 환경변수 형태는 없습니다. `MVN_ARGS`는 cdxgen이 대신 실행하는 `mvn` 호출에 추가
@@ -229,7 +246,7 @@ pip가 각자 문서화한, 대체 설정 파일 경로를 가리키는 환경�
   `<mirror mirrorOf="*">` 형태는 프로젝트가 무엇을 선언하든 모든 조회를 URL
   하나에 고정합니다. `<server>`만 두지 말고 이 형태를 쓰세요.
 - **프로젝트나 팀별이 아니라 워커 하나에 자격증명 하나입니다.** 조직별로 나뉘고
-  pull 대상 이미지와 매칭하는 컨테이너 이미지 레지스트리 자격증명(ER3)과 달리,
+  pull 대상 이미지와 매칭하는 컨테이너 이미지 레지스트리 자격증명과 달리,
   `/etc/bomlens-portal/registry` 아래 것은 그 스캔 파이프라인 워커가 실행하는 모든 소스
   스캔에 똑같이 보입니다. 팀마다 다른 사설 레지스트리 자격증명이 필요하다면
   현재는 워커 전체가 하나를 공유합니다. 프로젝트 단위 범위 지정은 구현되어 있지

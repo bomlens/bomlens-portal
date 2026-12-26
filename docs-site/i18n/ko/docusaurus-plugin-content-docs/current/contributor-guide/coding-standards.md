@@ -3,7 +3,6 @@ id: coding-standards
 title: 코딩 표준
 description: 언어 컨벤션, 스키마 마이그레이션 정책, 오류 응답 형태, 구조화된 로깅, i18n 키 규칙.
 sidebar_label: 코딩 표준
-sidebar_position: 2
 ---
 
 # 코딩 표준
@@ -16,7 +15,7 @@ sidebar_position: 2
 
 ## TypeScript — strict 모드, `any` 금지
 
-`apps/frontend/tsconfig.json`은 `"strict": true`와 `"noImplicitAny": true`로 동작합니다. 구체적으로:
+프런트엔드 TypeScript 프로젝트(`apps/frontend/tsconfig.app.json`, `tsconfig.node.json`, `tsconfig.spec.json`)는 `noImplicitAny`를 포함하는 `"strict": true`로 동작합니다. 구체적으로:
 
 - **`any` 캐스팅 금지.** `any`에 손이 간다면 보통 type guard 또는 generic이 빠진 것입니다. `unknown`을 사용하고 의도적으로 좁히세요.
 - **non-null assertion(`!`) 금지** — 해당 시점에 값이 증명적으로 non-null이고 그 이유를 주석으로 설명하지 않는 한.
@@ -52,22 +51,21 @@ from pydantic import BaseModel, Field, model_validator
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     repository_url: str = Field(pattern=r"^(https?|ssh)://")
-    visibility: Literal["team-only", "org-wide"] = "team-only"
+    description: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
-    def visibility_requires_team_admin(self) -> "ProjectCreate":
+    def description_not_blank(self) -> "ProjectCreate":
         # 교차 필드 체크. 위반 시 ValueError raise.
         return self
 ```
 
 ## Alembic — forward-only
 
-마이그레이션 정책은 **forward-only**입니다. `downgrade()`는 구현하지 않습니다.
+마이그레이션 정책은 **forward-only**입니다. `downgrade()`는 구현하지 않습니다. 한 리비전은 스키마나 데이터 중 하나만 바꿉니다. 데이터 마이그레이션은 별도 리비전(또는 일회성 Celery 작업)으로 두고 멱등하게 만듭니다.
 
 ```python
 def upgrade() -> None:
     op.add_column("projects", sa.Column("watch_list", sa.ARRAY(sa.String())))
-    op.execute("UPDATE projects SET watch_list = ARRAY[]::text[]")
 
 def downgrade() -> None:
     raise NotImplementedError("forward-only migrations")
@@ -134,7 +132,7 @@ pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-d
 }
 ```
 
-- `type`은 안정된 URI입니다(URI가 resolve되지 않아도 무방). **기계가 읽는 오류 코드**로 취급합니다.
+- `type`은 resolve되지 않아도 되는 URI입니다. **기계가 읽는 오류 코드**로 취급합니다. 기존 핸들러는 아직 한 가지 형식으로 통일돼 있지 않습니다. 백엔드 곳곳에 `about:blank`, `https://trustedoss.dev/problems/*`, `urn:trustedoss:problem:*`, `https://docs.trustedoss.io/errors/*`가 모두 나옵니다. 새 코드는 다섯 번째 형식을 만들지 말고 이웃 핸들러를 따르십시오.
 - `title`은 짧은 사람용 요약 — 사용자 입력을 보간하지 마세요.
 - `detail`은 사용자 입력을 보간할 수 있지만 비밀값을 흘리지 마세요.
 - `instance`는 오류를 만든 URL 경로입니다(request-id는 본문이 아니라 `X-Request-ID` 헤더).
@@ -155,7 +153,7 @@ class GateFailedProblem(Problem):
 
 로그는 JSON, 한 라인 한 이벤트입니다. `structlog`는 `apps/backend/core/logging.py`에서 구성됩니다. 모든 로그 라인은 다음을 포함합니다.
 
-- `request_id` — 인바운드 헤더 `X-Request-ID`, 또는 미들웨어가 생성한 UUIDv7.
+- `request_id` — 인바운드 헤더 `X-Request-ID`, 또는 미들웨어가 생성한 UUID(버전 4).
 - `user_id`, `team_id` — 인증 미들웨어가 설정. 비인증 호출은 `None`.
 - `task_name`, `task_id`: worker에서 모든 task에 바인드합니다. 전에는 22개 모듈이 `task_name`을, 12개가 `task_id`를 손으로 넣었고, 둘 다 넣지 않은 열 개는 무엇이 돌았는지 로그에 남길 방법이 없었습니다.
 
@@ -180,32 +178,36 @@ async def run_scan(scan_id: str) -> None:
 **평문 PII를 절대 로그에 남기지 마세요.** 값은 `mask_pii()`를 거쳐야 합니다.
 
 ```python
-from core.security import mask_pii
+from core.logging import mask_pii
 
 log.info("auth.login.success", email=mask_pii(email))
-# 출력: { ..., "email": "h****@n****.com" }
+# 출력: { ..., "email": "ha***@example.com" }
 ```
 
 마스킹 대상: 이메일, 풀 네임, raw 토큰, API Key full secret(prefix는 무방), Webhook URL, OAuth `code` 쿼리 파라미터.
 
-## i18n 키 — `<feature>.<screen>.<element>` kebab-case
+## i18n 키: 네임스페이스별 중첩 JSON, snake_case
 
-모든 UI 문자열은 `apps/frontend/src/locales/{en,ko}/<namespace>.json`에 둡니다. 키 형식:
+모든 UI 문자열은 `apps/frontend/src/locales/{en,ko}/<namespace>.json`에 두며, 기능 영역마다 파일 하나입니다. JSON은 중첩 구조이고 가장 안쪽 이름은 snake_case입니다.
 
+```json
+{
+  "login": {
+    "title": "Sign in to BomLens Portal",
+    "email_label": "Email",
+    "forgot_link": "Forgot your password?"
+  }
+}
 ```
-notifications.inbox.empty-state-title
-notifications.inbox.empty-state-body
-notifications.preferences.toggle-email-tooltip
-```
 
-규칙:
+코드에서 키는 경로입니다(예: `login.email_label`). 규칙:
 
-- **세그먼트 최소 3개:** feature → screen → element. 드물게 글로벌 헬퍼는 2개도 허용됩니다.
-- **세그먼트 내 kebab-case.** camelCase·snake_case 회피.
-- **EN과 KO는 서로 mirror.** EN에 키를 추가하고 KO를 누락하면 CI의 `i18next-parser` 드리프트 게이트가 실패합니다.
-- **문자열 연결 금지.** ICU placeholder를 사용하세요 — `"badge.unread-count": "{{count}} unread"`.
+- **기능의 네임스페이스 아래에서 화면, 요소 순으로 묶습니다.** 가장 안쪽 이름은 그 문자열이 무엇인지로 짓습니다(`email_label`, `submit`, `empty_title`).
+- **모든 단계에 snake_case.** camelCase와 kebab-case는 쓰지 않습니다.
+- **EN과 KO는 서로 mirror.** EN에 키를 추가하고 KO를 누락하면 CI의 `npm run i18n:check`(`apps/frontend/scripts/i18n-check.cjs`)가 실패합니다.
+- **문자열 연결 금지.** i18next 보간을 사용하세요: `"unread_count": "{{count}} unread"`. 복수형은 `_one`, `_other` 접미사를 씁니다(`"total_one"`, `"total_other"`).
 
-컴포넌트에서 키를 제거하면 parser 드리프트 게이트가 EN/KO의 고아 키도 잡아냅니다 — 양쪽에서 제거하세요.
+컴포넌트에서 키를 제거하면 같은 검사가 EN/KO의 고아 키도 잡아냅니다. 양쪽에서 제거하세요.
 
 ## 서버가 생성하는 산출물은 영어 전용
 
@@ -228,7 +230,7 @@ expression = re.compile(user_input)  # nosemgrep: regex-from-user-input: `is_saf
 형식:
 
 ```
-# nosem grep: <rule-id>: <한 문장 정당화>
+# nosemgrep: <rule-id>: <한 문장 정당화>
 ```
 
 리뷰어는 정당화가 없거나 룰을 다루지 않는 suppress를 거절합니다. 같은 suppress가 여러 라인에 필요하면 문제 로직을 단일 함수로 추출해 한 곳에서 suppress하세요.
@@ -300,7 +302,7 @@ PR에 **AI security review (findings-driven)** 제목의 코멘트가 붙을 수
 
 ## 프론트엔드 UI — 공용 프리미티브를 쓰세요
 
-프론트엔드는 단일 디자인 시스템을 따릅니다. [디자인 시스템 레퍼런스](../reference/design-system.md)가 토큰, 컴포넌트, 모션의 단일 진실입니다. 프리미티브가 이미 다루는 것을 직접 만들지 마세요:
+프론트엔드는 단일 디자인 시스템을 따릅니다. [디자인 시스템 레퍼런스](./design-system.md)가 토큰, 컴포넌트, 모션의 단일 진실입니다. 프리미티브가 이미 다루는 것을 직접 만들지 마세요:
 
 - **페이지 헤더** — 모든 라우트 헤더를 `PageHeader`(stacked / bar)로 렌더링. bare `<header><h1>` 금지(브레드크럼 detail 페이지만 문서화된 예외).
 - **타이포그래피** — `typography.tsx` 프리미티브(`PageTitle` / `SectionTitle` / `Subtitle` / `Body` / `Caption` / `Eyebrow`)를 쓰고, raw `text-*` 유틸리티는 일회성 인라인 span 에만.
@@ -320,10 +322,10 @@ PR에 **AI security review (findings-driven)** 제목의 코멘트가 붙을 수
 node scripts/refresh-bomlens-tokens.mjs --ref <브랜치, 태그 또는 커밋>
 ```
 
-스크립트는 ref를 커밋으로 확인하고, 그 커밋의 파일을 내려받아 두 파일을 다시 씁니다. 그다음 `npx vitest run tests/unit/design/bomlensTokenParity.test.ts`를 실행합니다. 여기서 실패하면 원본에서 공유 값이 바뀌었거나, 새 토큰 이름이 두 파일에 함께 나타난 것입니다. 항목마다 `src/index.css`를 원본에 맞추거나, 포털 고유 값으로 남기고 테스트에 차이로 기록합니다. 그런 다음 [디자인 시스템 레퍼런스](../reference/design-system.md#shared-with-bomlens)의 영어판과 한국어판을 함께 고칩니다.
+스크립트는 ref를 커밋으로 확인하고, 그 커밋의 파일을 내려받아 두 파일을 다시 씁니다. 그다음 `npx vitest run tests/unit/design/bomlensTokenParity.test.ts`를 실행합니다. 여기서 실패하면 원본에서 공유 값이 바뀌었거나, 새 토큰 이름이 두 파일에 함께 나타난 것입니다. 항목마다 `src/index.css`를 원본에 맞추거나, 포털 고유 값으로 남기고 테스트에 차이로 기록합니다. 그런 다음 [디자인 시스템 레퍼런스](./design-system.md#shared-with-bomlens)의 영어판과 한국어판을 함께 고칩니다.
 
 ## 함께 보기
 
-- [디자인 시스템](../reference/design-system.md) — 토큰, 컴포넌트, 모션, 접근성.
+- [디자인 시스템](./design-system.md) — 토큰, 컴포넌트, 모션, 접근성.
 - [시작하기](./getting-started.md) — dev 스택 띄우기.
 - [테스트 가이드](./testing-guide.md) — pytest, Playwright, coverage 게이트.

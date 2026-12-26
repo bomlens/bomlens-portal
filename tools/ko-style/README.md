@@ -55,7 +55,7 @@ node tools/ko-style/selftest.mjs
 
 ## 어디에 물려 있나
 
-세 갈래로 "앞으로의 문서"에 자동 반영된다 (CI 게이트는 의도적으로 미사용):
+세 갈래로 "앞으로의 문서"에 자동 반영되고, CI(`lint (frontend)`, `ci.yml`)가 머지 시점에 `--all --fail-on S2`로도 강제한다:
 
 1. **Claude 훅** — `.claude/settings.json` 의 `PostToolUse`(Edit|Write|MultiEdit)가
    `hook.mjs` 를 호출. 한국어 문서 `.md` 를 편집하면 그 파일만 즉시 린트해

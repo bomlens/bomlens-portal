@@ -3,7 +3,6 @@ id: upgrade-cadence
 title: Upgrade cadence
 description: "Keep BomLens Portal and its Trivy DB current: reading release notes, forward-only migrations, and the backup-before-upgrade ordering that makes rollback possible."
 sidebar_label: Upgrade cadence
-sidebar_position: 4
 ---
 
 # Upgrade cadence
@@ -25,9 +24,9 @@ The database is the one you do **not** schedule by hand — it refreshes and re-
 
 ### Keep the Trivy DB current {#trivy-db}
 
-The Trivy DB (a bundle of NVD, OSV, GHSA, EPSS, and KEV) downloads on first boot and refreshes weekly; the re-match beat then re-evaluates existing scans against it. All of that is covered operationally in [Vulnerability data](../admin-guide/vulnerability-data.md). For upgrade purposes, two habits matter:
+The Trivy DB (a bundle of NVD, OSV, and GHSA) downloads on first boot and refreshes weekly; the re-match beat then re-evaluates existing scans against it. The portal syncs KEV (daily) and EPSS (daily, only when `EPSS_REFRESH_ENABLED=true`, which is off by default) separately, so a fresh DB does not mean EPSS values are present. All of that is covered operationally in [Vulnerability data](../admin-guide/vulnerability-data.md). For upgrade purposes, two habits matter:
 
-- **Watch the freshness.** The `/admin/health` **Vulnerability data** card shows the last refresh and a `fresh` / `stale` / `very_stale` state. A stale DB means new CVEs stop landing — recover it via [on-call runbook Scenario 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing). This is independent of product upgrades.
+- **Watch the freshness.** The `/admin/health` **Data feeds** card shows the last refresh and a `fresh` / `stale` / `very_stale` state. A stale DB means new CVEs stop landing: recover it via [on-call runbook Scenario 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing). This is independent of product upgrades.
 - **Mind tag drift across a product upgrade.** The DB is an OCI artefact pinned to a schema tag. If a BomLens Portal upgrade bumps the expected tag, an air-gapped mirror must be refreshed to match or scans return empty results. Coordinate the mirror update with the upgrade. See [air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped).
 
 ## Read the release notes first {#release-notes}
@@ -77,7 +76,7 @@ Confirm your upgrade discipline holds:
 <!-- docs-uat: id=bp-upgrade-cadence-2 kind=manual tier=manual -->
 2. You read the target release's notes for behaviour changes and new env vars **before** pulling, not after results look surprising.
 <!-- docs-uat: id=bp-upgrade-cadence-3 kind=manual tier=manual -->
-3. The `/admin/health` **Vulnerability data** card reports a recent Trivy DB refresh, independent of when you last upgraded the product.
+3. The `/admin/health` **Data feeds** card reports a recent Trivy DB refresh, independent of when you last upgraded the product.
 <!-- docs-uat: id=bp-upgrade-cadence-4 kind=manual tier=manual -->
 4. You can name the exact backup you would restore to roll back the most recent upgrade, and its Alembic head matches the pre-upgrade schema.
 <!-- docs-uat: id=bp-upgrade-cadence-5 kind=manual tier=manual -->

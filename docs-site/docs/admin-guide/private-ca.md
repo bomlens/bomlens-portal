@@ -3,7 +3,6 @@ id: private-ca
 title: Private certificate authorities
 description: Make scans and feeds work when your network uses an internal certificate authority or a TLS-intercepting proxy.
 sidebar_label: Private certificate authorities
-sidebar_position: 7
 ---
 
 # Private certificate authorities
@@ -34,6 +33,22 @@ still be wrong, because the tools do not all read the same variable and the
 same variable does not mean the same thing to all of them.
 
 ## Putting the certificate in {#putting-the-certificate-in}
+
+First put the file on the host. It must hold your authority **and** the public
+roots, concatenated. The next section says why. The first path below is the
+public bundle of a Debian or Ubuntu host; on RHEL, Rocky and similar hosts it
+is `/etc/pki/tls/certs/ca-bundle.crt`.
+
+<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
+```bash
+sudo mkdir -p /etc/ssl/corp
+cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
+  | sudo tee /etc/ssl/corp/ca-bundle.pem >/dev/null
+```
+
+Create this file before you apply the override below. If the host path does not
+exist when a container is created, Docker makes a directory there, and the
+variables name something that is not a certificate.
 
 Mount it read-only into the backend, both workers and beat, and set the
 variables that point the tools at it in the same place. With Docker Compose,
@@ -70,9 +85,11 @@ Compose reads `docker-compose.override.yml` automatically, so upgrades that
 replace `docker-compose.yml` leave your settings alone, and it adds these
 variables to each service's own environment rather than replacing it. If you
 run the BomLens engine (the default under compose), add the same entries for
-`worker-engine`.
+`worker-engine`. They reach the worker process itself, not the containers it
+starts for the scans; see the paragraph on the engine's containers under
+"With Helm" below.
 
-Apply the file by creating every container again. Named volumes are kept, and
+Then apply the file by creating every container again. Named volumes are kept, and
 `stop` lets a scan in progress finish first. A plain `docker-compose up -d` is
 not enough: docker-compose 1.29 sees the override as a change to services it
 does not name, such as postgres, and on Docker Engine 26 or later it cannot
@@ -85,22 +102,13 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-The file must hold your authority **and** the public roots, concatenated. The
-next section says why.
-
-<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
-```bash
-cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
-  > /etc/ssl/corp/ca-bundle.pem
-```
-
 ### With Helm
 
 Create the Secret yourself, then let the chart mount it and set the variables:
 
 <!-- docs-uat: id=private-ca-helm-secret kind=shell ctx=kind tier=manual waiver=needs-a-cluster-and-the-organisation-ca -->
 ```bash
-kubectl create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
+kubectl -n trustedoss create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
 ```
 
 ```yaml
@@ -136,6 +144,15 @@ in the engine image's own trust store, which BomLens Portal does not change.
 
 The same bundle rule applies: your authority and the public roots in one file,
 for the reason in the next section.
+
+The limit of the engine's containers holds under Docker Compose as well. The
+engine worker starts a container for each scan stage and hands it only the proxy
+variables, `GOPROXY`, `GOSUMDB` and the BomLens build settings, with the scan
+workspace and the Trivy database mounted. The override above does not reach those
+containers, so a package source or registry behind a private authority needs the
+authority in the engine image's own trust store, which BomLens Portal does not
+change. Scans with `SCAN_ENGINE=inprocess` run in `worker-scan`, which the override
+does cover.
 
 ## Pointing the tools at it
 
@@ -223,6 +240,8 @@ services:
     environment: *proxy-env
   worker-default:
     environment: *proxy-env
+  worker-engine:
+    environment: *proxy-env
   beat:
     environment: *proxy-env
 ```
@@ -243,14 +262,14 @@ rest of this page. With Helm, set the same six names under `env.extraEnv`.
 
 ## Checking it worked
 
-The API, each worker and beat state their own trust set at boot, and name
+The API, each worker (including `worker-engine`) and beat state their own trust set at boot, and name
 themselves. Every line this page is about carries the prefix `tls_trust`,
 which is what to filter on. A worker's own output is mostly scan progress, so
 the line is there and unfindable without it:
 
 <!-- docs-uat: id=private-ca-check-trust kind=shell ctx=host tier=manual waiver=output-depends-on-the-organisation-ca -->
 ```bash
-docker-compose logs backend worker-scan worker-default beat | grep tls_trust
+docker-compose logs backend worker-scan worker-default worker-engine beat | grep tls_trust
 ```
 
 ```
@@ -260,7 +279,7 @@ tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 sour
 tls_trust.outbound  process=beat    authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 ```
 
-Look for all of them, one `process=worker` line from each worker. Compose
+Look for all of them, one `process=worker` line from each worker (`worker-scan`, `worker-default` and `worker-engine`). Compose
 gives each service its own environment, so a certificate configured for one
 and missed on another is an ordinary mistake, and the workers are the ones
 that matter most: the scanners reach the network from there. A

@@ -3,7 +3,6 @@ id: integrations
 title: Integrations
 description: Issue API keys for CI runners and configure GitHub or GitLab webhooks from the /integrations page.
 sidebar_label: Integrations
-sidebar_position: 9
 ---
 
 # Integrations
@@ -31,7 +30,7 @@ Open `/integrations` and scroll to the **API keys** section. The list shows ever
 
 2. Fill in the form:
    - **Name**: free-text reminder of what the key is for (e.g. `github-action-checkout-service`).
-   - **Scope**: the dropdown offers only the scopes you may issue, out of `project`, `team`, and `org`. Lower scopes are stricter; pick the smallest that covers the calls you need to make. The form has plain UUID inputs for `team_id` (required when scope=`team`) and `project_id` (required when scope=`project`); copy the IDs from the corresponding admin pages.
+   - **Scope**: the dropdown offers only the scopes you may issue, out of `project`, `team`, and `org`. Lower scopes are stricter; pick the smallest that covers the calls you need to make. The form has **Team** (required when scope=`team`) and **Project** (required when scope=`project`) pickers.
    - **What this key may do**: Read only (the default) or Read and write. See [Read-only keys](#read-only-keys) below.
    - **Expiration**: **Never expires**, or one of the 30 / 90 / 180 / 365-day presets. After the chosen period the key stops authenticating and CI calls using it fail. A key that leaks into a pipeline log then lapses on its own instead of living until someone revokes it, so CI keys should carry a TTL and be rotated.
 
@@ -67,7 +66,16 @@ A key stops working when the person who issued it is deactivated. That is the ri
 
 A **service account** is an identity for automation. A key issued to one lives as long as the account does, so people coming and going does not touch it.
 
-Create one in the **Service accounts** panel on this page, above the keys. Whoever creates it becomes its **steward**: the person answerable for it. The steward is never part of authenticating; they exist so an unattended credential still has a name against it.
+Create one in the **Service accounts** panel on this page, above the keys. Only a direct Team Admin of the team (or a super admin) can create one. The key-creation form has no service-account field, so issue its key with `POST /v1/api-keys` and `service_account_id`:
+
+<!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
+```bash
+curl -sS -X POST https://<your-host>/v1/api-keys \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "nightly-build", "scope": "team", "team_id": "<team-uuid>", "service_account_id": "<service-account-uuid>"}'
+```
+
+Whoever creates it becomes its **steward**: the person answerable for it. The steward is never part of authenticating; they exist so an unattended credential still has a name against it.
 
 **The steward must be a member of the account's team.** Somebody outside it is a name that makes the check pass rather than a person who could be asked about the credential, so it is refused. The check runs again at issuance, so a steward who later moves off the team stops counting.
 
@@ -85,7 +93,7 @@ A few things a service account deliberately cannot do:
 - **Be made a deployment administrator.** Refused by the database, not only by the code that creates them: the key such an account could then issue would outlive every session involved in making it.
 - **Be added to or removed from a team on the team-members screen.** Its reach is set where it was created. Removing its membership there would leave it holding live keys with no way left to stop them.
 
-The address a service account carries (`<name>@svc.bomlens-portal.internal`) is synthetic and undeliverable. It exists because the audit log prints an address, and a recognisable one is better than a blank.
+The address a service account carries (`<slug>.<12 hex digits>@svc.bomlens-portal.internal`) is synthetic and undeliverable. It exists because the audit log prints an address, and a recognisable one is better than a blank.
 
 The portal opens a **one-time reveal modal** with the full key:
 
@@ -155,7 +163,7 @@ URL to register at GitHub: `https://<your-host>/v1/webhooks/github`.
 - **Signature:** `X-Hub-Signature-256` HMAC-SHA256 over the raw body, with the per-project `webhook_secret` as the key.
 - **Events:** `push` and `pull_request` are the supported triggers.
 
-The portal stores a per-project `webhook_secret` field used to verify incoming deliveries. UI to generate or rotate that secret is not exposed in this release — see [Roadmap](#roadmap). Operators bootstrap the secret server-side today.
+The portal stores a per-project `webhook_secret` used to verify incoming deliveries. A Team Admin creates it with `POST /v1/projects/{id}/webhook-secret`; the value is shown once. There is no screen for it. See [Issuing a webhook secret](../ci-integration/webhooks.md#issuing-a-webhook-secret).
 
 ### GitLab
 
@@ -172,7 +180,7 @@ URL to register at GitLab: `https://<your-host>/v1/webhooks/gitlab`.
 <!-- docs-uat: id=integrations-github-webhook-202 kind=manual tier=manual -->
 - After registering the webhook in GitHub, push a commit and check the **Webhook deliveries** view in GitHub — successful deliveries return HTTP 200.
 <!-- docs-uat: id=integrations-audit-events kind=manual tier=manual -->
-- A super-admin can confirm `target_table=api_keys&action=create` and `target_table=webhook_deliveries&action=create` events on `/admin/audit`. Today the audit log is super-admin only — see [Roadmap](#roadmap).
+- A super admin can confirm a created key in SQL: `SELECT created_at, actor_user_id FROM audit_logs WHERE target_table = 'api_keys' AND action = 'create';`. The audit page filter does not offer `api_keys` or `webhook_deliveries`. A Team Admin reads the team's audit rows with `GET /v1/audit` (no screen).
 
 ## Troubleshooting
 
@@ -187,9 +195,8 @@ URL to register at GitLab: `https://<your-host>/v1/webhooks/gitlab`.
 Items the manual previously promised that are not in this release; tracked for later releases.
 
 - A custom expiry value on the key-creation form. Planned; today the form offers Never plus the 30 / 90 / 180 / 365-day presets, and any other TTL between 1 and 1825 days has to be issued through the API's `expires_in_days`.
-- A team / project picker on the key-creation form — planned; today the form takes plain UUID inputs.
-- **Project Settings → CI/CD** subtab with **Rotate webhook secret** action — planned; today the per-project `webhook_secret` is bootstrapped server-side.
-- Team-scoped audit log at `/audit` for Team Admin users: planned; today the audit log is super-admin only at `/admin/audit`.
+- A screen for the team-scoped audit log: planned. Team Admins read it through `GET /v1/audit` today.
+- A **Rotate webhook secret** action on a project settings screen: planned; today the API above is the only way.
 
 ## See also
 

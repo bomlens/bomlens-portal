@@ -3,7 +3,6 @@ id: policy-design
 title: Policy design
 description: "Design a license and vulnerability gate policy in BomLens Portal: license tiers, the approval workflow for conditional licenses, gate thresholds, and start-permissive-then-tighten."
 sidebar_label: Policy design
-sidebar_position: 2
 ---
 
 # Policy design
@@ -16,13 +15,19 @@ Team Admin designing a team policy, and `super_admin` setting an organization-wi
 
 ## What the gate actually evaluates {#what-the-gate-evaluates}
 
-Two independent conditions fail a build out of the box, plus one optional dimension:
+Three independent conditions fail a build out of the box, plus optional ones:
 
 | Condition | Blocks by default | Tunable |
 |---|---|---|
 | A component with a **forbidden**-tier license | Yes | Per-team [license policy](../reference/license-policies.md) |
-| An open finding at **Critical** severity | Yes | Fixed — not env-driven |
-| An open finding with a high **EPSS** probability | No | `GATE_EPSS_THRESHOLD` (opt-in) |
+| An open finding at **Critical** severity | Yes | The build gate policy can leave out criticals proven unreachable. Criticals that were not analysed still block |
+| A component the **malicious-package** snapshot flags | Yes | The build gate policy, or `GATE_MALICIOUS_ENABLED` for the deployment |
+| An open finding with a high **EPSS** probability | No | The build gate policy, or `GATE_EPSS_THRESHOLD` as the deployment default |
+| An open finding whose CVE is in the **KEV** catalog | No | `GATE_KEV_ENABLED` |
+| A component past **end of life** | No | `GATE_EOL_ENABLED` |
+| A scan known to be **incomplete** | No | `GATE_INCOMPLETE_SCAN_ENABLED` |
+
+[The optional gate axes](../ci-integration/github-actions.md#gate-axes) describe the last three and what each reports when it cannot judge.
 
 Design the license side and the vulnerability side separately — they use different levers.
 
@@ -62,10 +67,10 @@ Because the same component in two projects raises two independent requests, deci
 
 ## Vulnerability gate thresholds {#vuln-thresholds}
 
-The severity model is fixed: **Critical** open findings block, everything below is informational at gate time. See the [severity model](../user-guide/vulnerabilities.md#severity-model). Two levers shape what "open" means and what else blocks:
+The severity model is fixed: **Critical** open findings block (unless the policy leaves out those proven unreachable), everything below is informational at gate time. See the [severity model](../user-guide/vulnerability-signals.md#severity-model). Two levers shape what "open" means and what else blocks:
 
-- **Triage discipline (the main lever).** Only *open* findings count. A finding you have dispositioned through the [VEX state machine](../user-guide/vulnerabilities.md#vex-state-machine) — `Not affected`, `False positive`, `Fixed` — is excluded from the gate. A healthy gate depends on the team actually triaging, not on lowering the bar. VEX is the Vulnerability Exploitability eXchange model that records that triage.
-- **EPSS gate (optional).** Set `GATE_EPSS_THRESHOLD` (0–1) to also fail the build when an open finding's exploit probability crosses the line, even if it is not Critical. Leave it unset until the team is comfortable triaging — see [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate).
+- **Triage discipline (the main lever).** Only *open* findings count. A finding you have dispositioned through the [VEX state machine](../user-guide/triage.md#vex-state-machine): `Not affected`, `False positive`, `Fixed`, is excluded from the gate. A `suppressed` finding is not excluded: the gate still counts it. A healthy gate depends on the team actually triaging, not on lowering the bar. VEX is the Vulnerability Exploitability eXchange model that records that triage.
+- **EPSS gate (optional).** Set the exploit-prediction threshold (0–1) in the **Build gate** section of the **Policies** screen, for the organization or for one team, to also fail the build when an open finding's exploit probability crosses the line, even if it is not Critical. A team with no value follows the nearest parent group that sets one, then the organization. `GATE_EPSS_THRESHOLD` is only the deployment default for where no policy sets one, and changing it needs the backend container created again. Leave the threshold unset until the team is comfortable triaging, see [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate).
 
 ## Start permissive, then tighten {#start-permissive}
 
@@ -73,7 +78,7 @@ A policy that blocks every build on rollout gets disabled or bypassed within a w
 
 1. **Observe.** Roll the gate out in report-only spirit — keep the default thresholds, do not add overrides, and let the team see verdicts on PRs without a wall of red. Watch the dashboard for the real distribution of licenses and severities.
 2. **Codify the house rules.** Author the org-default policy from what you observed: forbid what legal already forbids, set the uncatalogued posture, add exceptions for the handful of waived dependencies you actually ship.
-3. **Tighten per team.** Where a team's risk profile warrants it, override toward `forbidden` and, once triage is a habit, enable the EPSS gate. Each tightening step is a policy edit — no redeploy — so you can move one team at a time.
+3. **Tighten per team.** Where a team's risk profile warrants it, override toward `forbidden` and, once triage is a habit, set an EPSS threshold in the team's build gate policy. Each tightening step is a policy edit (no redeploy), so you can move one team at a time.
 
 :::caution Tightening reclassifies existing components
 Enabling a stricter policy re-evaluates every component's license expression on the next scan. A dependency that passed yesterday can block today. Announce the change, and stage it per team rather than flipping the org default under everyone at once.
@@ -97,12 +102,12 @@ Sanity-check the policy you designed:
 <!-- docs-uat: id=bp-policy-design-4 kind=manual tier=manual -->
 4. The `unknown_license_category` posture is a deliberate choice (default `conditional`), not left unconsidered.
 <!-- docs-uat: id=bp-policy-design-5 kind=manual tier=manual -->
-5. If you enabled the EPSS gate, a finding above `GATE_EPSS_THRESHOLD` fails the build while a lower-probability finding of the same severity does not.
+5. If you set an EPSS threshold, a finding above it fails the build while a lower-probability finding of the same severity does not.
 
 ## See also
 
 - [License policies](../reference/license-policies.md) — tiers, scopes, overrides, exceptions, and the editor
 - [Obligation catalog](../reference/obligation-catalog.md#by-license-category) — duties per license category
 - [Approvals](../user-guide/approvals.md) — the conditional-license workflow
-- [Vulnerabilities](../user-guide/vulnerabilities.md#vex-state-machine) — VEX triage that shapes the gate
+- [Vulnerabilities](../user-guide/triage.md#vex-state-machine) - VEX triage that shapes the gate
 - [Environment variables — Build gate](../reference/env-variables.md#build--policy-gate) — `GATE_EPSS_THRESHOLD`

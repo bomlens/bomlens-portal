@@ -3,7 +3,6 @@ id: sbom
 title: SBOM
 description: Export CycloneDX (JSON/XML) and SPDX (JSON/Tag-Value) SBOMs and generate the NOTICE file in BomLens Portal.
 sidebar_label: SBOM
-sidebar_position: 5
 ---
 
 # SBOM
@@ -14,7 +13,7 @@ The portal generates **Software Bill of Materials** (SBOM) artifacts from the la
 This page is about **exporting** an SBOM that BomLens Portal generated from a scan. To go the other way and **upload** an SBOM your own tooling already produced (CycloneDX or SPDX) so BomLens Portal matches CVEs and scores its conformance, see [Upload an SBOM](../ci-integration/sbom-upload.md) and [Scans → SBOM upload](./scans.md#received-sboms-uploaded).
 :::
 
-![Project detail — SBOM tab with format selector and last-scan summary](/img/screenshots/user-sbom-tab.png)
+![Project detail - Reports tab, SBOM downloads section with the format buttons and last-scan summary](/img/screenshots/user-sbom-tab.png)
 
 :::note Audience
 Engineers shipping releases, compliance leads filing artifacts, customers fulfilling SBOM requests under [EO 14028](https://www.cisa.gov/topics/cyber-threats-and-advisories/cybersecurity-best-practices/secure-by-design/sbom). Read access via team membership.
@@ -93,7 +92,7 @@ The portal achieves byte-stability by:
 2. Click the **Reports** tab and scroll to **SBOM downloads**. The **SBOM** card's **Jump to SBOM downloads** link takes you there.
 3. Click **Download CycloneDX JSON**, the default export and the section's primary button, or one of the other formats (CycloneDX XML, SPDX JSON, SPDX Tag-Value).
 
-![SBOM tab — four format download buttons (CycloneDX JSON/XML, SPDX JSON/Tag-Value)](/img/screenshots/user-sbom-format-buttons.png)
+![Reports tab, SBOM downloads - four format download buttons (CycloneDX JSON/XML, SPDX JSON/Tag-Value)](/img/screenshots/user-sbom-format-buttons.png)
 
 The file name is `sbom-<project-slug>.<ext>`.
 
@@ -153,7 +152,7 @@ to the export, so a distribution SBOM reflects your organization's rules:
 When no team or organization policy is configured, the profile falls back to
 the built-in classification catalog, so a forbidden GPL is still flagged.
 
-Select the profile on the SBOM tab, or pass `profile` on the API:
+Select the profile in the **SBOM downloads** section of the **Reports** tab, or pass `profile` on the API:
 
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
@@ -190,7 +189,7 @@ The file contains:
   credits training data and libraries in the same list, and a dataset's licence
   governs the data, which is a different obligation to reason about.
 - Each license section's attribution obligations (e.g. *attribution*,
-  *no-endorsement*) with a short description and a policy reference link.
+  *notice*) with a short description and a policy reference link.
 - A closing **License Texts** section with the full text of every license
   observed in the project.
 - A **License review needed** section listing any component whose license
@@ -282,7 +281,7 @@ The closed CycloneDX `analysis.justification` enum (`code_not_present`, …) is
 from free-form analyst prose, so the note stays in `analysis.detail`.
 
 Once a project's vulnerability verdicts are moved to the finding layer (see
-[Resolved automatically, and back again](./vulnerabilities.md#finding-lifecycle)),
+[Resolved automatically, and back again](./triage.md#finding-lifecycle)),
 the state is read for the exported scan, the way a past scan shows it:
 
 - It is the verdict a person gave as it is now. A verdict changed after the
@@ -301,21 +300,21 @@ the state is read for the exported scan, the way a past scan shows it:
 1. The downloaded SBOM passes a validator — for CycloneDX, run [`cyclonedx validate`](https://github.com/CycloneDX/cyclonedx-cli):
 
    ```bash
-   cyclonedx validate --input-file checkout-service.sbom.json
+   cyclonedx validate --input-file sbom-checkout-service.json
    ```
 
 <!-- docs-uat: id=sbom-spdx-validate kind=manual tier=manual -->
 2. SPDX validates with [`spdx-tools`](https://github.com/spdx/tools-python):
 
    ```bash
-   pyspdxtools -i checkout-service.sbom.json
+   pyspdxtools -i sbom-checkout-service.json
    ```
 
 <!-- docs-uat: id=sbom-byte-identical kind=manual tier=manual -->
 3. Re-downloading the same scan produces a byte-identical file:
 
    ```bash
-   sha256sum checkout-service.sbom.json checkout-service.sbom.json.again
+   sha256sum sbom-checkout-service.json sbom-checkout-service.json.again
    # → identical hashes
    ```
 
@@ -354,13 +353,13 @@ External auditors typically ask portal operators five questions. This
 table tells you which are answerable today and which require
 workarounds.
 
-| Auditor question | v0.10.0 answer source | Limitation |
+| Auditor question | Answer source | Limitation |
 |------------------|----------------------|------------|
 | "Show me the SBOM as of release X" | `/sbom?release=X`, for a scan that carries a release label | Only labeled scans are kept |
-| "Who downloaded the SBOM / NOTICE in the last quarter?" | `structlog` (Loki / journald) — not `audit_logs` | Audit-row promotion on the roadmap |
+| "Who downloaded the SBOM / NOTICE in the last quarter?" | The **Recent activity** table of the project's **Reports** tab, or `GET /v1/projects/{id}/reports/history` (the `report_downloads` table) | Kept for `REPORT_DOWNLOAD_RETENTION_DAYS` (default 365 days) |
 | "Show me when GPL was first detected on project X" | Not in `audit_logs`. Read the remaining scans from the oldest with `GET /v1/projects/{id}/licenses?scan_id=<id>` | A scan the retention policy removed cannot be checked |
 | "Show me every approval verdict in 2026 Q1" | `audit_logs` on `component_approvals.update` + `decision_note` | Yes — full evidence chain |
-| "Prove no audit row was tampered with" | Append-only trigger (migration 0012) | Super-admin role still has bypass — review [audit-log hardening](../admin-guide/audit-log.md#schema) |
+| "Prove no audit row was tampered with" | Append-only trigger (migration 0012) | See [audit log](../admin-guide/audit-log.md#schema) |
 
 ## Supplier submission compatibility
 
@@ -382,9 +381,8 @@ Two caveats to be aware of before submitting:
 
 Items the manual previously promised that are not in this release; tracked for later releases.
 
-- The **vulnerability report** _is_ implemented — as **PDF**, and since v0.13.0 also as **Excel (`.xlsx`)**; see [Vulnerabilities → Download a report (PDF or Excel)](./vulnerabilities.md#download-a-report-pdf-or-excel) (`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`). Still **not** implemented: a standalone **Components Excel** export and the **Compliance PDF**; those will land in a later release. Stakeholders who need a components table today should consume the SBOM (CycloneDX JSON) via their preferred tooling.
+- The **vulnerability report** _is_ implemented - as **PDF**, and since v0.13.0 also as **Excel (`.xlsx`)**; see [Vulnerabilities → Download a report (PDF or Excel)](./reports.md#download-a-report-pdf-or-excel) (`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`). Still **not** implemented: a standalone **Components Excel** export and the **Compliance PDF**; those will land in a later release. Stakeholders who need a components table today should consume the SBOM (CycloneDX JSON) via their preferred tooling.
 - Manual copyright override in the component drawer for NOTICE assembly — planned.
-- Promote SBOM / NOTICE downloads from `structlog` events to `audit_logs` rows — planned.
 
 ## See also
 

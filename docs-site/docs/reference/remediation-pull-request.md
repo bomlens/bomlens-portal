@@ -3,7 +3,6 @@ id: remediation-pull-request
 title: Automated remediation PR (npm)
 description: Open a pull request on a project's opted-in GitHub repository that bumps its vulnerable npm dependencies, using a GitHub App installation.
 sidebar_label: Remediation PR (auto)
-sidebar_position: 6
 ---
 
 # Automated remediation PR (npm)
@@ -90,7 +89,7 @@ Any team member can read the project's remediation-PR records (newest first), pa
 
 ## Using the portal UI
 
-The same flow is available without the API, from the project's **Remediation** tab (`/projects/:id?tab=remediation`):
+The same flow is available without the API, from the project's **Vulnerabilities** tab: choose **Open remediation** to expand the panel (`/projects/:id?tab=vulnerabilities&vuln_section=remediation`; the old `?tab=remediation` address opens it too):
 
 1. **Preview** — click **Run preview** to compute the dry-run. The proposed bumps are shown as a `package → current → recommended` table, alongside the manifest source (uploaded / preserved scan source / not available) and any warnings — most importantly *"run `npm install` to regenerate package-lock.json"*. A no-change result and a no-manifest result are shown as explicit empty states.
 2. **Open remediation PR** — visible only to **team admins**. Clicking it opens (or idempotently returns) the PR and surfaces the result as a link that opens GitHub in a new tab.

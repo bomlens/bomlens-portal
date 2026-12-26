@@ -12,7 +12,7 @@ super_admin registers it and binds it to the groups whose projects may use it.
 The portal uses a connection to write to that host on a project's behalf:
 commit statuses for the build gate, and later the pull request comment.
 
-Off by default. Set `VCS_CONNECTIONS_ENABLED=true` on the backend to turn it
+Off by default. Set `VCS_CONNECTIONS_ENABLED=true` on the backend (Helm: `env.vcsConnections`) to turn it
 on. While it is off every route on this page answers 404, nothing uses a
 connection, and the screen described next is not shown.
 
@@ -68,11 +68,7 @@ that has no `git_url`, uses no connection.
 
 ### Limit a binding to its namespaces {#namespaces}
 
-Anyone who can edit a project can change its `git_url`. Without a namespace
-list, a developer in a bound group could point `git_url` at another team's
-repository on the same host, and the connection's token would write there.
-Set `allowed_namespaces` on a binding whenever the token reaches repositories
-beyond the group's own.
+The repository a project may write to follows its `git_url`. Set `allowed_namespaces` on every binding whose token reaches repositories beyond the group's own.
 
 Namespaces are compared case-insensitively by whole path segments: `team-a`
 covers `team-a/api` and `team-a/sub/api`, but not `team-ab/api` or

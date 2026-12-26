@@ -15,7 +15,7 @@ integration, in English and Korean. Start there before opening an issue.
 ## Questions and ideas
 
 For usage questions, ideas, and "is this the right approach", open a **GitHub
-Issue**:
+Issue** (GitHub Discussions is not turned on for this repository):
 
 → **https://github.com/bomlens/bomlens-portal/issues/new**
 

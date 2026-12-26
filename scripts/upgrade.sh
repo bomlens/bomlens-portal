@@ -451,7 +451,7 @@ if [[ $dt_env_set -eq 1 || -n "$dt_container" ]]; then
   else
     note "Polling \`celery inspect active\` for up to 10 minutes (set UPGRADE_SKIP_DRAIN=1 to skip)."
     drained=0
-    # S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): the single
+    # S3: the single
     # `worker` service split into `worker-scan` and `worker-default` - poll
     # BOTH, since an in-flight task can be active on either one.
     # Up to 60 polls x 10s = 10 minutes.

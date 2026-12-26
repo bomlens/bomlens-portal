@@ -3,15 +3,14 @@ id: data-retention
 title: 데이터 보존
 description: 포털이 refresh token, 비밀번호 재설정 토큰, 알림, 웹훅 수신 기록, 보고서 다운로드 기록, 감사 로그의 크기를 어떻게 제한하는지 — 무엇을 지우고 무엇을 남기는지, 그리고 감사 로그만 수동 삭제로 남긴 이유.
 sidebar_label: 데이터 보존
-sidebar_position: 8.5
 ---
 
 # 데이터 보존
 
-[스캔 보존](./scan-retention.md)은 `scans` 테이블과 그 결과를 제한합니다. 이 문서는 W9(concurrency-scaling-plan-2026-08-22.md §3.5) 이전까지 보존 정책이 없던 여섯 테이블을 다룹니다 — `refresh_tokens`, `password_reset_tokens`, `notifications`, `webhook_deliveries`, `report_downloads`, `audit_logs`. 이 중 다섯은 매일 도는 자동 정리 작업이 있습니다. 여섯 번째인 `audit_logs`는 의도적으로 자동 삭제가 없습니다. [감사 로그 보존만 수동으로 남긴 이유](#audit-log-retention-why-this-one-stays-manual)를 봅니다.
+[스캔 보존](./scan-retention.md)은 `scans` 테이블과 그 결과를 제한합니다. 이 문서는 매일 도는 정리 작업이 비우는 운영 테이블과 그렇지 않은 한 테이블을 다룹니다. `refresh_tokens`, `password_reset_tokens`, `notifications`, `webhook_deliveries`, `report_downloads`, `commit_status_pendings`, `task_runs`, `gate_verdicts`, `deployment_records`, `posture_daily_snapshots`, `audit_logs`입니다. 마지막 `audit_logs`는 의도적으로 자동 삭제가 없습니다. [감사 로그 보존만 수동으로 남긴 이유](#audit-log-retention-why-this-one-stays-manual)를 봅니다.
 
 :::note 대상 독자
-이 테이블들이 문제가 될 만큼 오래 운영해 온 포털을 다루는 `super_admin`. `.env` 편집과 `docker-compose up -d`에 익숙해야 합니다.
+이 테이블들이 문제가 될 만큼 오래 운영해 온 포털을 다루는 `super_admin`. `.env` 편집과 [컨테이너 다시 만들기](../installation/docker-compose.md#apply-env-changes)에 익숙해야 합니다.
 :::
 
 ## 테이블마다 지우는 것과 남기는 것
@@ -23,15 +22,18 @@ sidebar_position: 8.5
 | `notifications` | `NOTIFICATION_RETENTION_DAYS`(기본 180일)보다 오래된 행. 읽음·안 읽음 무관. | 6개월 치 앱 내 알림 이력. | 매일 03:30 UTC |
 | `webhook_deliveries` | `WEBHOOK_DELIVERY_RETENTION_DAYS`(기본 90일)보다 오래된 행. | CI 디버깅용으로 3개월 치 GitHub·GitLab 웹훅 수신 이력. | 매일 03:30 UTC |
 | `report_downloads` | `REPORT_DOWNLOAD_RETENTION_DAYS`(기본 365일)보다 오래된 행. | SBOM·NOTICE·보고서를 누가 언제 내려받았는지 1년 치 이력. | 매일 03:30 UTC |
+| `commit_status_pendings` | 판정 재게시 기간 `GATE_VERDICT_REPOST_WINDOW_DAYS`(기본 30일)보다 오래된 행. 대기 상태 가드가 읽는 기간입니다. | 가드가 아직 읽을 수 있는 행 전부. | 매일 03:30 UTC |
+| `task_runs` | `TASK_RUN_RETENTION_DAYS`(기본 90일)보다 오래된 행. `0`이면 모두 남깁니다. | 3개월 치 백그라운드 작업 실행 기록. | 매일 03:30 UTC |
 | `audit_logs` | **자동으로는 아무것도 지우지 않습니다.** 매일 도는 리포트가 이미 반출되었고 `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 행의 수만 셉니다. 실제 삭제는 운영자가 직접 손으로 진행합니다. | 운영자가 문서화된 절차를 직접 실행하기 전까지는 모든 감사 로그 행. | 리포트만, 매일 03:45 UTC |
 | `gate_verdicts` | `AUDIT_LOG_RETENTION_DAYS`(기본 90일)보다 오래된 판정. 머리 판정은 `GATE_VERDICT_REPOST_WINDOW_DAYS`보다도 오래됐을 때만 지웁니다. `0`이면 모두 남깁니다. | 보존 기간 안의 판정과 재게시 기간 안의 머리 판정. [게이트 판정](#gate-verdicts)을 봅니다. | 매일 04:20 UTC |
+| `deployment_records` | 같은 서비스, 프로젝트, 환경의 새 기록으로 대체되었고 `AUDIT_LOG_RETENTION_DAYS`보다 오래된 기록. [게이트 판정](#gate-verdicts)을 봅니다. | 각 대상의 현재 기록은 아무리 오래되어도 남깁니다. | 매일 04:25 UTC |
 | `posture_daily_snapshots` | `day`가 `POSTURE_SNAPSHOT_RETENTION_DAYS`(기본 1095일, 최소 400일)보다 오래된 행. | 그룹과 함께 삭제된 프로젝트의 행을 포함해 3년 동안의 [일별 보안 상태 스냅샷](./posture-snapshots.md). | 매일 04:30 UTC |
 
-다섯 자동 정리 작업 모두 스키마 변경이 필요 없습니다. 위 조건은 전부 W9 이전부터 그 테이블에 있던 인덱스(`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`)로 동작합니다. `notifications`와 `report_downloads`는 `user_id`·`project_id`·`team_id`로 시작하는 복합 인덱스만 있어서, 이 정리 작업의 `created_at` 단독 조건은 순차 스캔으로 처리됩니다. 하루 한 번이라면 지금 규모에서는 받아들일 만합니다. 배포 규모가 커져 이 스캔이 부담될 때는 [`tasks/operational_retention.py`](https://github.com/bomlens/bomlens-portal) 모듈 설명을 참고해 인덱스 추가를 검토합니다.
+알림, 웹훅, 보고서 다운로드, 대기 상태, 작업 실행 기록의 정리는 스키마 변경이 필요 없습니다. 토큰 조건은 그 테이블에 이미 있는 인덱스(`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`)로 동작합니다. `notifications`와 `report_downloads`는 `user_id`·`project_id`·`team_id`로 시작하는 복합 인덱스만 있어서, 이 정리 작업의 `created_at` 단독 조건은 순차 스캔으로 처리됩니다. 하루 한 번이라면 지금 규모에서는 받아들일 만합니다. 배포 규모가 커져 이 스캔이 부담될 때는 소스의 `tasks/operational_retention.py` 모듈 설명을 참고해 인덱스 추가를 검토합니다.
 
 ## 설정 {#configuration}
 
-모든 키는 런타임에 `os.getenv`로 읽힙니다. `.env`를 편집한 뒤 Celery beat 서비스를 다시 만들면(`docker-compose -f docker-compose.yml up -d beat`) 값이 적용됩니다(03:15·03:30·03:45 UTC라는 일정 자체는 이 코드베이스의 다른 beat 항목들과 같은 관례로 코드에 고정돼 있습니다). 정식 레퍼런스는 [환경변수 → 운영 데이터 보존](../reference/env-variables.md#operational-data-retention)을 참고합니다.
+모든 키는 런타임에 `os.getenv`로 읽힙니다. 정리 작업은 `beat`가 큐에 넣고 `worker-default`가 실행하며 값도 거기서 읽습니다. `.env`를 편집한 뒤 `worker-default`와 `worker-scan`을 포함해 컨테이너를 다시 만들어야 값이 적용됩니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고. `docker-compose restart`는 `.env`를 다시 읽지 않습니다). 03:15·03:30·03:45 UTC라는 일정 자체는 다른 beat 항목과 마찬가지로 코드에 고정돼 있습니다. 정식 레퍼런스는 [환경변수 → 운영 데이터 보존](../reference/env-variables.md#operational-data-retention)을 참고합니다.
 
 <!-- docs-uat: id=data-retention-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -45,7 +47,7 @@ AUDIT_LOG_RETENTION_DAYS=90
 ```
 
 :::caution 값을 낮추면 더 일찍 회수됩니다
-다섯 자동 정리 작업은 되돌릴 수 없습니다 — 회수된 행은 사라집니다. [스캔 보존](./scan-retention.md#retention-policy-variables)이 그 세 키에 주는 안내와 같습니다. 먼저 값을 올려 며칠 동안 디스크를 관찰한 뒤 낮춥니다.
+자동 정리 작업은 되돌릴 수 없습니다 — 회수된 행은 사라집니다. [스캔 보존](./scan-retention.md#retention-policy-variables)이 그 세 키에 주는 안내와 같습니다. 먼저 값을 올려 며칠 동안 디스크를 관찰한 뒤 낮춥니다.
 :::
 
 ## 감사 로그 보존만 수동으로 남긴 이유 {#audit-log-retention-why-this-one-stays-manual}
@@ -61,7 +63,7 @@ AUDIT_LOG_RETENTION_DAYS=90
 
 <!-- docs-uat: id=data-retention-audit-log-report kind=shell ctx=host tier=manual waiver=log-grep-illustrative-no-deterministic-assertion -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=50 beat \
+docker-compose logs --tail=50 worker-default \
   | grep audit_log_retention_report_done
 ```
 
@@ -93,16 +95,16 @@ docker-compose -f docker-compose.yml logs --tail=50 beat \
 ## 정상 동작 확인
 
 <!-- docs-uat: id=data-retention-verify-expired-token kind=manual tier=manual -->
-1. 만료된 refresh token을 하나 만듭니다. 로그인한 뒤 `psql`로 그 행의 `expires_at`을 과거로 바꿉니다(테스트 전용 단계이고, 이를 위한 API는 없습니다). 다음 `auth-token-retention-daily` 틱(또는 `celery -A tasks.celery_app call trustedoss.auth_token_retention` 수동 호출) 뒤에는 그 행이 사라지고, `SELECT count(*) FROM refresh_tokens WHERE id = '<id>'`는 `0`을 반환합니다.
+1. 만료된 refresh token을 하나 만듭니다. 로그인한 뒤 `psql`로 그 행의 `expires_at`을 과거로 바꿉니다(테스트 전용 단계이고, 이를 위한 API는 없습니다). 다음 `auth-token-retention-daily` 틱(또는 `docker-compose exec worker-default celery -A tasks.celery_app call trustedoss.auth_token_retention` 수동 호출) 뒤에는 그 행이 사라지고, `SELECT count(*) FROM refresh_tokens WHERE id = '<id>'`는 `0`을 반환합니다.
 <!-- docs-uat: id=data-retention-verify-fresh-notification kind=manual tier=manual -->
 2. 알림을 하나 트리거한 뒤(어떤 스캔이든 완료되면 발생합니다) `/notifications`에 여전히 보이는지 확인합니다. 정리 작업은 `NOTIFICATION_RETENTION_DAYS`보다 오래된 행만 건드리므로 방금 만든 알림은 영향받지 않습니다.
 <!-- docs-uat: id=data-retention-verify-report-skipped kind=manual tier=manual -->
-3. `AUDIT_EXPORT_URL`을 설정하지 않은 상태에서 `celery -A tasks.celery_app call trustedoss.audit_log_retention_report`를 직접 실행하고, 로그 줄이 `status=skipped`와 `ready_to_purge=0`을 보이는지 확인합니다.
+3. `AUDIT_EXPORT_URL`을 설정하지 않은 상태에서 `docker-compose exec worker-default celery -A tasks.celery_app call trustedoss.audit_log_retention_report`를 직접 실행하고, `worker-default` 로그의 줄이 `status=skipped`와 `ready_to_purge=0`을 보이는지 확인합니다.
 
 ## 문제 해결
 
 :::info 먼저 확인할 로그
-`docker-compose -f docker-compose.yml logs --tail=200 beat | grep -E 'auth_token_retention_done|operational_retention_done|audit_log_retention_report_done'` — 각 정리 작업의 테이블별 삭제 건수, 또는 감사 리포트의 `ready_to_purge`. dev compose에서는 서비스명이 `beat`가 아니라 `celery-beat`입니다.
+`docker-compose logs --tail=200 worker-default | grep -E 'auth_token_retention_done|operational_retention_done|audit_log_retention_report_done'` — 각 정리 작업의 테이블별 삭제 건수, 또는 감사 리포트의 `ready_to_purge`. 정리 작업은 `beat`가 아니라 작업자가 실행합니다. dev compose에서는 작업자가 `celery-worker`입니다.
 :::
 
 ### 회수될 것으로 기대한 행이 아직 남아 있다

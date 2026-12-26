@@ -1,6 +1,7 @@
 ---
 title: Rotating the encryption key
-sidebar_position: 12
+description: Replace the key that encrypts stored credentials without losing access to them, in the order that keeps every secret readable.
+sidebar_label: Encryption key rotation
 ---
 
 # Rotating the encryption key
@@ -33,8 +34,8 @@ So the sequence below ends with a check, and the check is not optional.
 
 <!-- docs-uat: id=key-rotation-generate kind=shell ctx=host tier=manual waiver=prints-a-key-that-must-not-be-recorded -->
 ```bash
-# Generate one
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Generate one, with the Python of the backend container
+docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 Put it first, keep the current one:

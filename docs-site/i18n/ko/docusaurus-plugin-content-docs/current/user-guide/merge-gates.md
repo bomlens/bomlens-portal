@@ -9,20 +9,31 @@ sidebar_label: 병합 게이트와 판정
 
 병합 게이트는 커밋 하나를 판정합니다. 여섯 보안 검사의 결과를 읽어 검사별 정책을
 적용하고, 판정을 커밋 상태로 그 커밋에 게시합니다. 코드 호스트의 병합 규칙이 이
-상태를 필수로 요구할 수 있습니다. 이 문서는 개발자와 그룹 관리자를 위한 것입니다.
+상태를 필수로 요구할 수 있습니다. 이 문서는 개발자와 팀 관리자를 위한 것입니다.
 호스트 설정과 기능을 켜는 방법은
 [병합 게이트 운영](../admin-guide/merge-gate-operations.md)에 있습니다.
 
 :::note 설정으로 켭니다
-게이트별 정책, 판정, 커밋 상태는 기본적으로 꺼져 있고 최고 관리자가 켭니다. 빌드
+게이트별 정책, 판정, 커밋 상태는 기본적으로 꺼져 있습니다. 화면에서 켜는 것이 아니라
+서버 설정(환경 변수 또는 Helm 값)이며, 서버를 운영하는 사람이 켭니다. 빌드
 게이트가 실패하면 실패하는 CI 잡은 이 기능이 없어도 그대로 동작합니다.
+
+| 기능 | 설정(Helm 값) | 꺼져 있을 때 화면 |
+|---|---|---|
+| 게이트별 정책 | `CHECK_POLICIES_WRITE_ENABLED`(`env.checkPoliciesWrite`) | **정책** 화면에 **검사별 게이트 정책** 구역이 없습니다 |
+| 게이트별 결과 | `GATE_CHECKS_ENABLED`(`env.gateChecks`) | `gate-result`에 게이트별 `checks`가 없습니다 |
+| 판정 | `GATE_VERDICTS_ENABLED`(`env.gateVerdicts`) | **DevSecOps** 탭에 **판정** 보기가 없습니다 |
+| 커밋 상태 | `VCS_CONNECTIONS_ENABLED`(`env.vcsConnections`)와 판정 설정 | 판정은 저장되지만 커밋에 상태를 게시하지 않습니다 |
+| 변경 요청 | `CHANGE_REQUESTS_ENABLED`(`env.changeRequests`) | **승인** 화면에 **변경 요청** 탭이 없습니다. 조직이 정책 변경에 승인을 요구하면 승인이 필요한 변경은 거절되고, 요구하지 않으면(기본값) 바로 적용됩니다 |
+
+켜는 순서는 [병합 게이트 운영](../admin-guide/merge-gate-operations.md)에 있습니다.
 :::
 
 ## 빌드를 막는 두 가지 방식 {#two-ways}
 
 | CI 잡 방식 | 읽는 것 | 병합을 막을 수 있는 게이트 | 예외 |
 |---|---|---|---|
-| 종료 코드(기본) | `GET gate-result`의 `gate` 필드 | SCA 빌드 게이트(critical 취약점, 금지 라이선스 등의 조건) | 0.31 릴리스 동안 `gate`는 예외를 읽지 않습니다 |
+| 종료 코드(기본) | `GET gate-result`의 `gate` 필드 | SCA 빌드 게이트(critical 취약점, 금지 라이선스 등의 조건) | 기본 설정에서 `gate`는 예외를 읽지 않습니다(`GATE_FIELD_REFLECTS_EXCEPTIONS`, 기본 꺼짐. [gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고) |
 | 커밋 상태 | 커밋에 게시한 포털 판정 | 이 릴리스에서는 SCA만 | 승인된 예외는 그 결과 하나를 건수에서 뺍니다. 금지 라이선스 같은 다른 차단 사유가 있으면 상태는 계속 실패입니다 |
 
 커밋 상태 모드에서 나머지 다섯 게이트(시크릿 탐지, SAST, IaC, 컨테이너, DAST)는
@@ -60,7 +71,7 @@ sidebar_label: 병합 게이트와 판정
 | 실행 누락 | `failed`(차단) 또는 `pending`(대기) | `failed` |
 
 조직의 값은 하한입니다. 그룹은 더 엄격하게만 정할 수 있고 느슨하게는 정할 수
-없습니다. 조직이 정하지 않은 항목은 기본값이 하한입니다. 그룹 행은 그룹 관리자가, 조직 행은 최고 관리자가 편집합니다. API는
+없습니다. 조직이 정하지 않은 항목은 기본값이 하한입니다. 그룹 행은 팀 관리자가, 조직 행은 슈퍼 관리자가 편집합니다. API는
 [검사 정책 API](../reference/check-policies-api.md)입니다. EPSS나 승인 상태 같은
 빌드 게이트 조건은 별도의
 [빌드 게이트 정책](../reference/check-policies-api.md#other-writes)입니다.
@@ -144,8 +155,9 @@ API와 GitHub에서는 실패 상태의 값이 `failure`입니다. `HOST_TEXT_LA
 - 예외는 SCA 빌드 게이트의 다른 차단 사유인 금지 라이선스, EPSS, KEV, 지원 종료,
   불완전한 스캔, 악성 패키지를 해제하지 않습니다. 라이선스와 악성 패키지 예외는
   [라이선스 정책](../reference/license-policies.md)에서 다룹니다.
-- 종료 코드 방식의 `gate` 필드는 0.31 릴리스 동안 예외를 읽지 않습니다. `gate`로
-  빌드를 실패시키는 잡은 계속 실패합니다.
+- 기본 설정에서 종료 코드 방식의 `gate` 필드는 예외를 읽지 않습니다. `gate`로
+  빌드를 실패시키는 잡은 계속 실패합니다. 운영자가 `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켠
+  경우는 다릅니다([gate의 예외](../reference/gate-result-checks.md#exceptions-in-gate) 참고).
 
 ## 예외 요청하기 {#request-exception}
 

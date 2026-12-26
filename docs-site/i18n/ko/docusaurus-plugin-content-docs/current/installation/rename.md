@@ -3,7 +3,6 @@ id: rename
 title: BomLens Portal 이름으로 옮기기
 description: 제품 이름이 BomLens Portal로 바뀌면서 기존 설치에서 달라지는 것 - 주소, 이미지, 바뀐 설정, 그대로 남는 이름.
 sidebar_label: 이름 변경
-sidebar_position: 2
 ---
 
 # BomLens Portal 이름으로 옮기기
@@ -36,7 +35,7 @@ Kubernetes에서는 차트 기본값이 이미 새 경로를 씁니다. `image.b
 
 ## 바뀐 설정과 이름 {#settings-and-names-that-changed}
 
-아래 항목은 0.27.0에서 바뀌었습니다. 옛 이름을 계속 읽는 항목은 이번 릴리스에서만 읽고, 읽을 때 경고를 기록합니다.
+아래 항목은 0.27.0에서 바뀌었습니다. 옛 이름을 계속 읽는 항목은 읽을 때 경고를 기록합니다. 0.31.0도 `TRUSCA_INSTANCE_ID`와 `/etc/trusca/registry` 경로를 아직 읽지만 이후 릴리스에서 없어지므로 지금 새 이름으로 옮기십시오.
 
 - **Prometheus.** 시계열 이름이 `trusca_*`에서 `bomlens_portal_*`로 바뀌었습니다. 옛 시계열을 쓰는 규칙과 대시보드는 오류 없이 더는 일치하지 않습니다. 규칙 파일을 `bomlens-portal-alerts.rules.yml`로 교체합니다([알림](../admin-guide/alerting.md) 참고).
 - **인스턴스 ID.** `TRUSCA_INSTANCE_ID` 대신 `BOMLENS_PORTAL_INSTANCE_ID`를 씁니다. 새 변수가 비어 있으면 옛 변수를 읽습니다([환경 변수](../reference/env-variables.md) 참고).

@@ -3,7 +3,6 @@ id: documentation
 title: 문서 작성
 description: 모든 문서 페이지가 하나를 골라야 하는 네 가지 토픽 유형, task 제목 규칙, 스크린샷이 제 값을 하는(그리고 하지 못하는) 경우, 그리고 버전 이력 표기 규칙.
 sidebar_label: 문서 작성
-sidebar_position: 4
 ---
 
 # 문서 작성
@@ -65,9 +64,9 @@ admin-guide 아래에 있습니다.
 
 그래서 `installation/`, `ci-integration/`, `reference/`에 스크린샷이 없는
 것이며, 이는 공백이 아니라 옳습니다. 넣을 때는 손으로 캡처한 스크린샷을
-붙이지 말고 자동 파이프라인(`make screenshots-capture`, [테스트
-가이드](./testing-guide.md) 참고)으로 캡처해, 일관된 1440×900으로 재생성되고
-크기 게이트를 통과하게 하세요.
+붙이지 말고 자동 파이프라인(CI 캡처 실행, 작성하는 동안은 `make screenshots-capture`.
+[시작하기](./getting-started.md#regenerate-guide-screenshots) 참고)으로 캡처해,
+일관된 1440×900으로 재생성되고 크기 게이트를 통과하게 하세요.
 
 ## 기능이 언제 들어왔는지 표기
 
@@ -84,7 +83,7 @@ admin-guide 아래에 있습니다.
 
 이는 버전별 문서 스냅샷(Docusaurus가 소규모 사이트에는 권하지 않는)의 가벼운
 대안입니다. **새** 기능 섹션이 출하될 때 붙이세요 — 기존 트리 전체에 소급할
-필요는 없습니다. [릴리스 노트](../release-notes/v0.14.0.md)가 버전별 전체
+필요는 없습니다. [릴리스 노트](../release-notes/v0.30.2.md)가 버전별 전체
 체인지로그로 남고, 이 표기는 가이드를 읽는 독자가 필요로 하는 "언제부터"를
 그 자리에서 알려줄 뿐입니다.
 
@@ -97,8 +96,28 @@ tools/ko-style/lint.mjs --changed --fail-on S2`)를 통과해야 합니다.
 [ko-style README](https://github.com/bomlens/bomlens-portal/blob/main/tools/ko-style/README.md)
 참고.
 
+새 페이지는 `docs-site/sidebars.ts`에도 등록해야 합니다. 등록하지 않으면 메뉴로는 닿을 수 없습니다. 다른 페이지가 제목으로 링크한다면 그 제목에 영문 id(`## 제목 {#some-id}`)를 **두 언어 모두** 붙이십시오. 붙이지 않으면 한국어 제목에는 한국어 자동 앵커가 생겨, 영문 앵커로 쓴 링크가 어디에도 닿지 않습니다.
+
+## PR을 열기 전에 확인할 것 {#before-the-pr}
+
+작성하는 동안 사이트를 미리 봅니다. `docs-site/`에서 `npm start`는 영어 사이트를, `npm run start:ko`는 한국어 사이트를 띄웁니다. `npm run build`는 두 언어를 모두 빌드하며 CI가 실행하는 것도 이 명령입니다.
+
+아래 검사는 저장소 루트에서 실행합니다. 문서 PR이 CI에서 거치는 검사입니다.
+
+| 검사 | 명령 | 실패하면 |
+|---|---|---|
+| 한국어 문체 | `node tools/ko-style/lint.mjs --all --fail-on S2` | 보고서가 가리키는 문장을 고칩니다. 패턴 목록은 도구의 README에 있습니다. |
+| 줄표 | `node tools/em-dash/lint.mjs --base origin/main` | 추가한 줄의 줄표를 쉼표, 괄호, 하이픈으로 바꿉니다. |
+| 옛 제품명 | `node tools/former-name/lint.mjs` | 현재 이름을 씁니다. |
+| 릴리스 참조 | `node tools/release-refs/lint.mjs` | 명령에 고정한 버전이나 태그가 현재 릴리스와 다릅니다. `--fix`가 고쳐 줍니다. |
+| 명령 | `node tools/docs-uat/extract.mjs --lint` | 아래를 봅니다. |
+| 사이트 빌드 | `docs-site/`에서 `npm run build`(`docs-build` 잡) | 깨진 페이지 링크나 컴파일되지 않는 페이지입니다. |
+
+docs-uat 검사는 가이드에 적은 명령이 사실인지 확인합니다. 명령 코드 블록 바로 윗줄에 `docs-uat:`로 시작하는 HTML 주석을 두고 `id`, `kind=shell`, `ctx=host`, `tier`를 적습니다. 사람이 하는 단계에는 `kind=manual tier=manual`을 씁니다. 같은 가이드에 있는 주석을 본보기로 복사하십시오. CI 호스트에서 실행할 수 없는 명령에는 `waiver=<이유>`를 붙입니다. `id`는 영어 페이지와 한국어 미러가 똑같아야 하고, 표시 없는 bash 블록은 docs-uat 표시가 하나 이상 있는 페이지에서만 검사에 실패합니다. 두 언어의 구조도 함께 비교합니다.
+
 ## 함께 보기
 
 - [릴리스](./releasing.md) — 문서와 코드를 맞추는 태그 전 문서 일괄 점검
-- [테스트 가이드](./testing-guide.md) — 스크린샷 캡처 파이프라인과 docs-uat 단언
+- [시작하기](./getting-started.md#regenerate-guide-screenshots) — 스크린샷 캡처 파이프라인
+- [테스트 가이드](./testing-guide.md) — PR이 거치는 검사
 - [코딩 표준](./coding-standards.md) — i18n 키 규칙과 더 넓은 하우스 스타일

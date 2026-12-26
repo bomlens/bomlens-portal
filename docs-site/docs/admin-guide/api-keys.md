@@ -3,7 +3,6 @@ id: api-keys
 title: API keys
 description: Issue, scope, and rotate API keys for service accounts and CI integrations in BomLens Portal.
 sidebar_label: API keys
-sidebar_position: 6
 ---
 
 # API keys
@@ -20,7 +19,7 @@ Most users issue and revoke their own keys from the [Integrations page](../user-
 
 - Lists every key the signed-in user is permitted to manage.
 - Opens a one-time reveal modal on **Create**, with a copy-to-clipboard button and a hard warning that the full key is shown only once.
-- Offers per-row **Revoke** with a confirmation dialog; revocation propagates within ~5 seconds.
+- Offers per-row **Revoke** with a confirmation dialog; a revoked key is refused from its next request.
 
 ![/integrations — API keys section that admins use to mint and revoke keys](/img/screenshots/user-integrations-keys.png)
 
@@ -40,9 +39,13 @@ Example: `tos_a1b2c3d4_eaff8b91d36c5e0a2f1c4d7e8a9b0c2d`.
 
 - **`tos_`** — fixed prefix.
 - **`<8-char-prefix>`** — random, **public**. Used for lookup and as a display label. Visible in the audit log.
-- **`<32-char-secret>`**: random, private. Stored only as a bcrypt hash on the server. The full key is shown to the operator once, at creation, and never again.
+- **`<32-char-secret>`**: random, private. Stored only as an HMAC-SHA256 digest on the server, computed with the server secret `API_KEY_HMAC_SECRET`. The full key is shown to the operator once, at creation, and never again.
 
-Lookups are constant-time across the prefix; secret comparison uses `bcrypt.checkpw` to defeat timing attacks.
+Lookups are constant-time across the prefix, and the digest comparison is constant-time to defeat timing attacks. Changing `API_KEY_HMAC_SECRET` invalidates every existing key, so treat it like `SECRET_KEY` (see [Environment variables](../reference/env-variables.md)).
+
+## Service accounts {#service-accounts}
+
+A service account is a non-person identity that owns keys, so a pipeline keeps working when the person who created it leaves. A direct Team Admin of the team (or a super admin) creates it and issues its keys. See [Integrations: service accounts](../user-guide/integrations.md#service-accounts) for the steps.
 
 ## Scope model
 
@@ -109,7 +112,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   https://trustedoss.example.com/v1/projects/<project-id>/gate-result
 ```
 
-The portal logs the prefix on every request to help with traceability.
+Use the key's last-used timestamp to trace activity.
 
 ## Rotation
 
@@ -126,7 +129,7 @@ The portal logs the prefix on every request to help with traceability.
 3. **Wait** for one CI cycle to confirm the new key works.
 4. **Revoke** the old key.
 
-The old key is rejected within ~5 seconds of revocation (the auth cache TTL).
+The old key is rejected from its next request after revocation; nothing caches the result.
 
 ## Revocation
 

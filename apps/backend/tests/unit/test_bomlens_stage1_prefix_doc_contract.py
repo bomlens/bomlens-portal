@@ -34,8 +34,8 @@ OFFLINE = (
     KO / "admin-guide/offline-install.md",
 )
 REFERENCES = (
-    Path("docs-site/docs/admin-guide/dynamic-scan-executor.md"),
-    KO / "admin-guide/dynamic-scan-executor.md",
+    Path("docs-site/docs/admin-guide/scan-engine.md"),
+    KO / "admin-guide/scan-engine.md",
     Path("docs-site/docs/reference/env-variables.md"),
     KO / "reference/env-variables.md",
 )

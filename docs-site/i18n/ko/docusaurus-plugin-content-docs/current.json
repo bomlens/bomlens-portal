@@ -30,5 +30,93 @@
   "sidebar.docs.category.Release notes": {
     "message": "릴리스 노트",
     "description": "The label for category Release notes in sidebar docs"
+  },
+  "sidebar.docs.category.Installation.link.generated-index.title": {
+    "message": "설치",
+    "description": "The generated-index page title for category Installation in sidebar docs"
+  },
+  "sidebar.docs.category.Installation.link.generated-index.description": {
+    "message": "BomLens Portal을 설치하고 업그레이드하고 운영하는 방법입니다. Docker Compose, Helm, 읽기 전용 데모를 다룹니다.",
+    "description": "The generated-index page description for category Installation in sidebar docs"
+  },
+  "sidebar.docs.category.User guide.link.generated-index.title": {
+    "message": "사용자 가이드",
+    "description": "The generated-index page title for category User guide in sidebar docs"
+  },
+  "sidebar.docs.category.User guide.link.generated-index.description": {
+    "message": "프로젝트, 스캔, 취약점, 라이선스, SBOM 등 포털을 일상적으로 쓰는 방법입니다.",
+    "description": "The generated-index page description for category User guide in sidebar docs"
+  },
+  "sidebar.docs.category.Contributor guide.link.generated-index.title": {
+    "message": "기여자 가이드",
+    "description": "The generated-index page title for category Contributor guide in sidebar docs"
+  },
+  "sidebar.docs.category.Contributor guide.link.generated-index.description": {
+    "message": "개발 환경을 만들고, 코딩 표준을 따르고, 테스트와 문서를 쓰고, 릴리스를 만드는 방법입니다.",
+    "description": "The generated-index page description for category Contributor guide in sidebar docs"
+  },
+  "sidebar.docs.category.Admin guide.link.generated-index.title": {
+    "message": "관리자 가이드",
+    "description": "The generated-index page title for category Admin guide in sidebar docs"
+  },
+  "sidebar.docs.category.Admin guide.link.generated-index.description": {
+    "message": "사용자, 보안, 데이터, 백업, 모니터링, 연동 등 포털 운영을 다룹니다.",
+    "description": "The generated-index page description for category Admin guide in sidebar docs"
+  },
+  "sidebar.docs.category.Best practices": {
+    "message": "모범 사례",
+    "description": "The label for category Best practices in sidebar docs"
+  },
+  "sidebar.docs.category.Best practices.link.generated-index.title": {
+    "message": "모범 사례",
+    "description": "The generated-index page title for category Best practices in sidebar docs"
+  },
+  "sidebar.docs.category.Best practices.link.generated-index.description": {
+    "message": "팀, 정책, 스캔 주기, 업그레이드를 어떻게 꾸리는 것이 좋은지 권장 방식을 정리했습니다.",
+    "description": "The generated-index page description for category Best practices in sidebar docs"
+  },
+  "sidebar.docs.category.CI integration.link.generated-index.title": {
+    "message": "CI 통합",
+    "description": "The generated-index page title for category CI integration in sidebar docs"
+  },
+  "sidebar.docs.category.CI integration.link.generated-index.description": {
+    "message": "GitHub Actions, GitLab CI, Jenkins, 웹훅, 업로드로 포털을 연결합니다.",
+    "description": "The generated-index page description for category CI integration in sidebar docs"
+  },
+  "sidebar.docs.category.Reference.link.generated-index.title": {
+    "message": "참조",
+    "description": "The generated-index page title for category Reference in sidebar docs"
+  },
+  "sidebar.docs.category.Reference.link.generated-index.description": {
+    "message": "설정, API, 데이터 출처를 모았습니다.",
+    "description": "The generated-index page description for category Reference in sidebar docs"
+  },
+  "sidebar.docs.category.Users and access": {
+    "message": "사용자와 접근",
+    "description": "The label for category Users and access in sidebar docs"
+  },
+  "sidebar.docs.category.Security and keys": {
+    "message": "보안과 키",
+    "description": "The label for category Security and keys in sidebar docs"
+  },
+  "sidebar.docs.category.Scan engine and data": {
+    "message": "스캔 엔진과 데이터",
+    "description": "The label for category Scan engine and data in sidebar docs"
+  },
+  "sidebar.docs.category.Gates and results": {
+    "message": "게이트와 결과 관리",
+    "description": "The label for category Gates and results in sidebar docs"
+  },
+  "sidebar.docs.category.Operations and backup": {
+    "message": "운영과 백업",
+    "description": "The label for category Operations and backup in sidebar docs"
+  },
+  "sidebar.docs.category.Integrations and alerts": {
+    "message": "연동과 알림",
+    "description": "The label for category Integrations and alerts in sidebar docs"
+  },
+  "sidebar.docs.category.Vulnerabilities and DevSecOps": {
+    "message": "취약점과 DevSecOps",
+    "description": "The label for category Vulnerabilities and DevSecOps in sidebar docs"
   }
 }

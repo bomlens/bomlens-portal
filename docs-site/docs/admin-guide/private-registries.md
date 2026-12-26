@@ -3,7 +3,6 @@ id: private-registries
 title: Private registries for dependency resolution
 description: Authenticate cdxgen against a private Maven, npm, or pip registry during a source scan.
 sidebar_label: Private registries (dependency resolution)
-sidebar_position: 7.5
 ---
 
 # Private registries for dependency resolution
@@ -18,7 +17,7 @@ reach.
 
 This is a different feature from
 [Private registries](../user-guide/scans.md#private-registries) in the Scans
-page. That one (ER3) authenticates **Trivy pulling a container image** for a
+page. That one authenticates **Trivy pulling a container image** for a
 **container** scan. This page is about authenticating **cdxgen resolving a
 project's dependencies** for a **source** scan. The two credentials are
 stored differently and used by different tools.
@@ -32,8 +31,8 @@ dependency resolution. It does not mount this directory, and from the worker's
 environment it receives only the proxy variables, `GOPROXY`, `GOSUMDB` and the
 build settings, so private packages are not resolved with these files. To use
 this page, set `SCAN_ENGINE=inprocess`. The differences are in
-[Dynamic scan executor](./dynamic-scan-executor.md#scan-engine), and
-[Turn the engine off](./dynamic-scan-executor.md#engine-turn-off) has the steps.
+[Scan engine](./scan-engine.md), and
+[Turn the engine off](./scan-engine.md#engine-turn-off) has the steps.
 :::
 
 ## The convention
@@ -54,13 +53,13 @@ cannot become an arbitrary-file-read: nothing about a project or a scan
 request chooses what gets mounted there, only the operator's deployment
 configuration does.
 
-Before 0.27.0 the path was `/etc/trusca/registry`. For one release the compose
-files mount the directory at both paths, so `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`
-and `PIP_CONFIG_FILE` values that still name the old path keep working. The
-worker logs `registry_config_path_deprecated` for each such value; change them
-to `/etc/bomlens-portal/registry` before the next release removes the old
-mount. On Helm you write the mount yourself, so the path in your values is the
-one that applies.
+Before 0.27.0 the path was `/etc/trusca/registry`. The compose file in 0.31.0
+still mounts the directory at both paths, so `MVN_ARGS`,
+`NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE` values that still name the old
+path keep working. The worker logs `registry_config_path_deprecated` for each
+such value; change them to `/etc/bomlens-portal/registry`, because a later
+release removes the old mount. On Helm you write the mount yourself, so the path
+in your values is the one that applies.
 
 ## Example file contents
 
@@ -109,8 +108,14 @@ credential you mount into the worker:
 
 ```ini
 @myorg:registry=https://registry.internal.example.com/
-//registry.internal.example.com/:_authToken=${NPM_TOKEN}
+//registry.internal.example.com/:_authToken=<the token itself>
 ```
+
+Write the token into the file. npm expands `${NPM_TOKEN}` only when that
+variable exists in the worker's environment, and the compose file and the chart
+do not pass an `NPM_TOKEN` on, so the reference would stay empty and the
+request would fail authentication. The file is mounted read-only from a
+directory only the operator can write.
 
 ## Putting the files in
 
@@ -131,17 +136,24 @@ scan-pipeline worker (`worker-scan` in production,
 as this repository's cosign key mount.
 
 `.netrc` is the one file with no pointer variable (see below), so it needs a
-second, explicit mount to land at the right place. `docker-compose.yml` and
-`docker-compose.dev.yml` both carry this line commented out next to the
-directory mount - uncomment it only after you have created the file:
+second, explicit mount to land at the right place. Add it in
+`docker-compose.override.yml` next to `docker-compose.yml`, which an upgrade
+leaves alone (a line you uncomment in `docker-compose.yml` is lost when the file
+is replaced). Create the file first:
 
 ```yaml
-- ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
+# docker-compose.override.yml
+services:
+  worker-scan:
+    volumes:
+      - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
 ```
 
-Uncommenting it while the host file does not exist is not a no-op: Docker
+Adding the mount while the host file does not exist is not a no-op: Docker
 creates the missing bind-mount source as an empty **directory**, which then
-shadows the path for anything expecting a file there. Create the file first.
+shadows the path for anything expecting a file there. If you run the in-process
+engine on the development stack, `docker-compose.dev.yml` carries the same line
+commented out next to its directory mount.
 
 ### With Helm
 
@@ -149,20 +161,25 @@ Create the Secret yourself, then let the chart mount it on the scan worker
 alone:
 
 ```bash
-kubectl create secret generic trustedoss-registry-config \
+kubectl -n trustedoss create secret generic trustedoss-registry-config \
   --from-file=settings.xml=./settings.xml \
-  --from-file=.npmrc=./.npmrc
+  --from-file=.npmrc=./.npmrc \
+  --from-file=pip.conf=./pip.conf \
+  --from-file=.netrc=./.netrc
 ```
+
+Include only the files you use, and keep the matching `worker.scan.extraEnv` line and mount
+below only for those.
 
 ```yaml
 worker:
   scan:
     extraVolumes:
- - name: registry-config
+      - name: registry-config
         secret:
           secretName: trustedoss-registry-config
     extraVolumeMounts:
- - name: registry-config
+      - name: registry-config
         mountPath: /etc/bomlens-portal/registry
         readOnly: true
     extraEnv:
@@ -183,7 +200,7 @@ instead of under `/etc/bomlens-portal/registry`:
 
 ```yaml
     extraVolumeMounts:
- - name: registry-config
+      - name: registry-config
         mountPath: /home/trustedoss/.netrc
         subPath: .netrc
         readOnly: true
@@ -207,6 +224,15 @@ Add whichever you need to `.env`:
 MVN_ARGS=--settings /etc/bomlens-portal/registry/settings.xml
 NPM_CONFIG_USERCONFIG=/etc/bomlens-portal/registry/.npmrc
 PIP_CONFIG_FILE=/etc/bomlens-portal/registry/pip.conf
+```
+
+Then create the containers again, because `docker-compose restart` does not read
+`.env`: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`.
+Check that the worker has the files and the values:
+
+```bash
+docker-compose exec worker-scan ls -a /etc/bomlens-portal/registry
+docker-compose exec worker-scan env | grep -E 'MVN_ARGS|NPM_CONFIG_USERCONFIG|PIP_CONFIG_FILE'
 ```
 
 **There is no `MAVEN_SETTINGS` environment variable**, and setting one does
@@ -242,7 +268,7 @@ an environment variable.
   `<mirror mirrorOf="*">` form pins every lookup to one URL regardless of
   what the project declares - use it, not a bare `<server>`.
 - **One shared credential set per worker, not per project or team.** Unlike
-  the container-image registry credentials (ER3), which are scoped per
+  the container-image registry credentials, which are scoped per
   organisation and matched against the image being pulled, everything under
   `/etc/bomlens-portal/registry` is visible to every source scan the scan-pipeline
   worker runs. If different teams need different private-registry

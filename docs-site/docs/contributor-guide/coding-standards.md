@@ -3,7 +3,6 @@ id: coding-standards
 title: Coding standards
 description: Language conventions, schema migration policy, error response shape, structured logging, and i18n key rules for BomLens Portal.
 sidebar_label: Coding standards
-sidebar_position: 2
 ---
 
 # Coding standards
@@ -16,7 +15,7 @@ All contributors. Apply on every PR, including chore and docs PRs that touch cod
 
 ## TypeScript — strict mode, no `any`
 
-`apps/frontend/tsconfig.json` runs with `"strict": true` and `"noImplicitAny": true`. Concretely:
+The frontend TypeScript projects (`apps/frontend/tsconfig.app.json`, `tsconfig.node.json`, `tsconfig.spec.json`) run with `"strict": true`, which includes `noImplicitAny`. Concretely:
 
 - **No `any` casts.** If you reach for `any`, you are usually missing a type guard or a generic. Use `unknown` and narrow it deliberately.
 - **No non-null assertions (`!`)** unless the value is provably non-null at that point and a comment explains why.
@@ -52,22 +51,21 @@ from pydantic import BaseModel, Field, model_validator
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     repository_url: str = Field(pattern=r"^(https?|ssh)://")
-    visibility: Literal["team-only", "org-wide"] = "team-only"
+    description: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
-    def visibility_requires_team_admin(self) -> "ProjectCreate":
+    def description_not_blank(self) -> "ProjectCreate":
         # cross-field check goes here; raise ValueError on violation
         return self
 ```
 
 ## Alembic — forward-only
 
-The migration policy is **forward-only**. `downgrade()` is not implemented:
+The migration policy is **forward-only**. `downgrade()` is not implemented. A revision changes the schema or the data, never both: a data migration goes in a separate revision (or a one-off Celery task) and must be idempotent.
 
 ```python
 def upgrade() -> None:
     op.add_column("projects", sa.Column("watch_list", sa.ARRAY(sa.String())))
-    op.execute("UPDATE projects SET watch_list = ARRAY[]::text[]")
 
 def downgrade() -> None:
     raise NotImplementedError("forward-only migrations")
@@ -171,7 +169,7 @@ Every 4xx and 5xx response uses `application/problem+json`. The base shape:
 }
 ```
 
-- `type` is a stable URI, even if the URI does not resolve. We treat it as a **machine-readable error code**.
+- `type` is a URI that does not have to resolve. We treat it as a **machine-readable error code**. The existing handlers do not yet agree on one form: `about:blank`, `https://trustedoss.dev/problems/*`, `urn:trustedoss:problem:*` and `https://docs.trustedoss.io/errors/*` all occur across the backend. For a new code, follow the neighbouring handlers rather than inventing a fifth form.
 - `title` is a short human-readable summary; do not interpolate user input.
 - `detail` may interpolate user input but never leak secrets.
 - `instance` is the URL path that produced the error (request-id is in the `X-Request-ID` header, not the body).
@@ -192,7 +190,7 @@ The conversion from exception to Problem happens in a single FastAPI `exception_
 
 Logs are JSON, one event per line. `structlog` is configured in `apps/backend/core/logging.py`. Every log line carries:
 
-- `request_id` — `X-Request-ID` from the inbound header, or a UUIDv7 minted by the middleware.
+- `request_id` - `X-Request-ID` from the inbound header, or a UUID (version 4) minted by the middleware.
 - `user_id`, `team_id` — set by the auth middleware, `None` for unauthenticated calls.
 - `task_name`, `task_id`: bound in the worker for every task. Before, 22 task modules bound `task_name` by hand and 12 bound `task_id`, so the ten that bound neither had no way to say what had run.
 
@@ -217,32 +215,36 @@ async def run_scan(scan_id: str) -> None:
 **Never log PII in plaintext.** Pass values through `mask_pii()`:
 
 ```python
-from core.security import mask_pii
+from core.logging import mask_pii
 
 log.info("auth.login.success", email=mask_pii(email))
-# emits: { ..., "email": "h****@n****.com" }
+# emits: { ..., "email": "ha***@example.com" }
 ```
 
 The masked categories are: email, full names, raw tokens, API key full secrets (the prefix is fine), webhook URLs, and OAuth `code` query parameters.
 
-## i18n keys — `<feature>.<screen>.<element>` kebab-case
+## i18n keys - nested JSON per namespace, snake_case
 
-Every UI string lives in `apps/frontend/src/locales/{en,ko}/<namespace>.json`. Keys follow:
+Every UI string lives in `apps/frontend/src/locales/{en,ko}/<namespace>.json`, one file per feature area. The JSON is nested and the leaf names use snake_case:
 
+```json
+{
+  "login": {
+    "title": "Sign in to BomLens Portal",
+    "email_label": "Email",
+    "forgot_link": "Forgot your password?"
+  }
+}
 ```
-notifications.inbox.empty-state-title
-notifications.inbox.empty-state-body
-notifications.preferences.toggle-email-tooltip
-```
 
-Rules:
+In code the key is the path, for example `login.email_label`. Rules:
 
-- **Three segments minimum:** feature → screen → element. Rare edge case (a global helper) may use two.
-- **Kebab-case** within a segment. Avoid camelCase or snake_case.
-- **EN and KO mirror each other.** Adding a key in EN without the corresponding KO key fails the `i18next-parser` drift gate in CI.
-- **No string concatenation.** Use ICU placeholders: `"badge.unread-count": "{{count}} unread"`.
+- **Group by screen, then element,** under the namespace of the feature. Name the leaf after what the string is (`email_label`, `submit`, `empty_title`).
+- **snake_case** for every segment. Avoid camelCase and kebab-case.
+- **EN and KO mirror each other.** Adding a key in EN without the corresponding KO key fails `npm run i18n:check` (`apps/frontend/scripts/i18n-check.cjs`) in CI.
+- **No string concatenation.** Use i18next interpolation, `"unread_count": "{{count}} unread"`. Plurals use the `_one` and `_other` suffixes (`"total_one"`, `"total_other"`).
 
-When you remove a key from a component, the parser drift gate also catches the orphan in EN/KO files; remove it from both.
+When you remove a key from a component, the same check catches the orphan in the EN and KO files; remove it from both.
 
 ## Server-generated output is English-only
 
@@ -265,7 +267,7 @@ expression = re.compile(user_input)  # nosemgrep: regex-from-user-input: validat
 The format is:
 
 ```
-# nosem grep: <rule-id>: <one-sentence justification>
+# nosemgrep: <rule-id>: <one-sentence justification>
 ```
 
 Reviewers reject suppressions that lack a justification or whose justification does not address the rule. If multiple lines need the same suppression, lift the offending logic into a single function and suppress once.
@@ -337,7 +339,7 @@ Agent skills and IDE extensions get the same treatment. They run with your permi
 
 ## Frontend UI — use the shared primitives
 
-The frontend has a single design system; the [Design system reference](../reference/design-system.md) is the source of truth for tokens, components, and motion. Do not hand-roll what a primitive already covers:
+The frontend has a single design system; the [Design system reference](./design-system.md) is the source of truth for tokens, components, and motion. Do not hand-roll what a primitive already covers:
 
 - **Page headers** — render every route header through `PageHeader` (stacked / bar). Never write a bare `<header><h1>` (the breadcrumb detail pages are the one documented exception).
 - **Typography** — use the `typography.tsx` primitives (`PageTitle` / `SectionTitle` / `Subtitle` / `Body` / `Caption` / `Eyebrow`); reach for a raw `text-*` utility only for one-off inline spans.
@@ -357,10 +359,10 @@ To take a newer upstream version, run this in `apps/frontend` (the default ref i
 node scripts/refresh-bomlens-tokens.mjs --ref <branch, tag or commit>
 ```
 
-The script resolves the ref to a commit, downloads the file at that commit and rewrites both files. Then run `npx vitest run tests/unit/design/bomlensTokenParity.test.ts`. A failure there means a shared value moved upstream or a new token name now appears in both files. For each one, either change `src/index.css` to follow it or record the portal's own value as a gap in the test, then update the [design system reference](../reference/design-system.md#shared-with-bomlens) in English and Korean.
+The script resolves the ref to a commit, downloads the file at that commit and rewrites both files. Then run `npx vitest run tests/unit/design/bomlensTokenParity.test.ts`. A failure there means a shared value moved upstream or a new token name now appears in both files. For each one, either change `src/index.css` to follow it or record the portal's own value as a gap in the test, then update the [design system reference](./design-system.md#shared-with-bomlens) in English and Korean.
 
 ## See also
 
-- [Design system](../reference/design-system.md) — tokens, components, motion, accessibility.
+- [Design system](./design-system.md) - tokens, components, motion, accessibility.
 - [Getting started](./getting-started.md) — how to get the dev stack up.
 - [Testing guide](./testing-guide.md) — pytest, Playwright, coverage gates.

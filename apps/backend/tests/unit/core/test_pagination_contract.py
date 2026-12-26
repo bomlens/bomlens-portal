@@ -189,7 +189,13 @@ def _shape_counts() -> dict[str, int]:
         pytest.skip("openapi.json not found above this file")
 
     document = json.loads(spec.read_text(encoding="utf-8"))
-    counts = {"limit+offset": 0, "page+page_size": 0, "page+size": 0}
+    counts = {
+        "limit+offset": 0,
+        "page+page_size": 0,
+        "page+size": 0,
+        "limit+cursor": 0,
+        "limit": 0,
+    }
     for operations in document["paths"].values():
         get = operations.get("get")
         if not get:
@@ -201,6 +207,10 @@ def _shape_counts() -> dict[str, int]:
             counts["page+page_size"] += 1
         elif {"limit", "offset"} <= names:
             counts["limit+offset"] += 1
+        elif {"limit", "cursor"} <= names:
+            counts["limit+cursor"] += 1
+        elif "limit" in names:
+            counts["limit"] += 1
     return counts
 
 
@@ -225,6 +235,8 @@ def test_the_overview_states_the_real_endpoint_counts() -> None:
         ("limit+offset", "Offset"),
         ("page+page_size", "Numbered (`page_size`)"),
         ("page+size", "Numbered (`size`)"),
+        ("limit+cursor", "Cursor"),
+        ("limit", "Limit only"),
     ):
         row = next(
             (line for line in text.splitlines() if line.startswith(f"| {label} |")),
@@ -260,10 +272,16 @@ def test_new_endpoints_did_not_add_a_fourth_spelling() -> None:
         if not get:
             continue
         names = {q["name"] for q in (get.get("parameters") or [])}
-        paging = names & {"page", "page_size", "size", "limit", "offset"}
+        paging = names & {"page", "page_size", "size", "limit", "offset", "cursor"}
         if not paging:
             continue
-        if paging in ({"page", "size"}, {"page", "page_size"}, {"limit", "offset"}):
+        if paging in (
+            {"page", "size"},
+            {"page", "page_size"},
+            {"limit", "offset"},
+            {"limit", "cursor"},
+            {"limit"},
+        ):
             continue
         strays.append((path, sorted(paging)))
 

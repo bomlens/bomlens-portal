@@ -3,7 +3,6 @@ id: scheduled-scans
 title: Scheduled scans
 description: Set a daily or weekly cadence so a project scans itself automatically, at the organization or project level.
 sidebar_label: Scheduled scans
-sidebar_position: 5
 ---
 
 # Scheduled scans
@@ -13,7 +12,7 @@ A scheduled scan is one BomLens Portal starts on its own, on a recurring cadence
 The contract is opt-in both ways: with no schedule configured anywhere, nothing scans on its own, and a fresh install behaves exactly as it did before this feature existed. Configuration in this release is **API-only**; there is no settings-page UI yet.
 
 :::note Audience
-`super_admin` setting an organization-wide default cadence, and Team Admin (or above, within that project's team) setting or clearing a project's own cadence. `developer` and above can read a project's effective schedule.
+`super_admin` setting an organization-wide default cadence, and Team Admin (or above, within that project's team) setting or clearing a project's own cadence. `viewer` and above can read a project's effective schedule.
 :::
 
 ## Prerequisites
@@ -57,8 +56,10 @@ Use [`GET /v1/scan-schedules/effective/{project_id}`](#check-what-will-actually-
 A due schedule enqueues a scan the same way a webhook delivery does:
 
 - The scan is always `kind: "source"`.
-- It passes through the same guards every other scan does: the team's concurrent-scan cap, the workspace disk-usage guard, and the one-active-scan-per-project rule. If a scan is already queued or running for the project, the schedule is skipped for this tick; it does not queue a second one.
+- It passes through the same guards every other scan does: the team's concurrent-scan cap, the workspace disk-usage guard, and the one-active-scan-per-`(project, ref)` rule. A scheduled scan carries no `ref`, so only another scan without a `ref` that is queued or running blocks it; scans of `main` or of a pull request do not. When one does, the schedule is skipped for this tick and does not queue a second scan.
 - Archived projects are excluded before a schedule is ever evaluated: archiving a project stops its scheduled scans without touching its schedule row.
+
+A scheduled scan has no `ref`, so it does not replace the earlier scan of any branch. The project's current result is read from the scan of the default branch ref (`main` when none is set) first. On a project whose CI or webhooks already scan `main`, the scheduled scan therefore does not become the result shown in the overview and used by the gate. For a project with CI, run the periodic scan as a scheduled pipeline of the default branch instead, so it carries that ref. Use a schedule here for projects that no pipeline or webhook scans.
 
 ## Completion notifications
 
@@ -70,7 +71,7 @@ The notification uses the same `scan_completed` / `scan_failed` triggers documen
 
 One Celery beat task, fixed at a **15-minute interval**, evaluates every schedule on every tick. The number of configured schedules does not change this: the poller is one task regardless of whether one project or every project in the deployment has a schedule.
 
-A schedule that is due does not refire on every tick within its due window; the poller tracks the last time it triggered each row and fires once per local day (`daily`) or once per local week (`weekly`).
+A schedule that is due does not refire on every tick within its due window; the poller tracks the last time it triggered each row and fires once per local day (`daily`) or once per local week (`weekly`). A tick that finds the project blocked does not record a run, so the next tick tries again, every 15 minutes while the configured hour lasts. Once that hour has passed, the run for that day or week is lost and the next due window is the following day or week.
 
 ## API endpoints
 
@@ -80,9 +81,9 @@ All paths are under `/v1/scan-schedules`.
 |---|---|---|---|
 | `PUT` | `/org/{organization_id}` | `super_admin` | Create or replace the organization's default schedule. |
 | `PUT` | `/projects/{project_id}` | `group_admin`+ on the project's team | Create or replace that project's own schedule. |
-| `GET` | `/projects/{project_id}` | any team member (`developer`+) | Read the project's own schedule row. `404` if the project has none of its own; see [`effective`](#check-what-will-actually-fire) for "what applies here" instead. |
+| `GET` | `/projects/{project_id}` | `viewer`+ on the project's team | Read the project's own schedule row. `404` if the project has none of its own; see [`effective`](#check-what-will-actually-fire) for "what applies here" instead. |
 | `DELETE` | `/projects/{project_id}` | `group_admin`+ on the project's team | Remove the project's own schedule so it follows the organization default again. `204` on success, `404` if it had none. |
-| `GET` | `/effective/{project_id}` | any team member (`developer`+) | The schedule that actually governs this project, and which scope (`project` / `organization` / `none`) supplied it. |
+| `GET` | `/effective/{project_id}` | `viewer`+ on the project's team | The schedule that actually governs this project, and which scope (`project` / `organization` / `none`) supplied it. |
 
 ## Set the organization default
 
@@ -155,7 +156,7 @@ If the effective view looks correct, check the time zone: `hour` and `day_of_wee
 
 The poller only starts a scan when the project is otherwise clear to scan, the same guards a webhook delivery hits:
 
-- A scan for this project was already queued or running at poll time, so this schedule was skipped for the current window. It fires again at its next due window (next day, or next week), not later in the same one.
+- A scan without a `ref` for this project was already queued or running at poll time, so this schedule was skipped for this tick. The next tick, 15 minutes later, tries again while the configured hour lasts. After that hour the run is lost until the next day or week.
 - The owning team is at its concurrent-scan cap, or the workspace disk guard is tripped. Both clear on their own once capacity frees up or disk usage drops; the schedule does not need to be re-armed.
 - The project is archived. Archived projects are excluded from every poll regardless of any schedule row.
 
@@ -175,4 +176,3 @@ This endpoint returns the project's **own** row only, and 404s when the project 
 
 - [Webhooks](./webhooks.md): the event-triggered counterpart to a scheduled scan; both share the same scan pipeline and guards.
 - [Notifications](../user-guide/notifications.md): channel preferences and organization/team routing rules that apply on top of a completion notification.
-- [API keys](../admin-guide/api-keys.md): issuing a non-interactive credential to call these endpoints from a script rather than a signed-in session.

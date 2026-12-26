@@ -3,7 +3,6 @@ id: alerting
 title: Alerting
 description: Example Prometheus alerting rules covering the /metrics series this deployment already publishes, and which on-call runbook scenarios each one maps to.
 sidebar_label: Alerting
-sidebar_position: 3.6
 ---
 
 # Alerting
@@ -48,11 +47,11 @@ deployment's paging setup is different, and the runbook only needs an alert
 | Rule | Series | Runbook scenario |
 |---|---|---|
 | `TrustedOSSMetricsAbsent` | `bomlens_portal_build_info` (absent for 10 minutes: the scrape stopped, or the rules name series this release does not publish) | (no numbered scenario) |
-| `TrustedOSSVulnDbStale` | `bomlens_portal_vuln_db_last_update_timestamp_seconds`, `bomlens_portal_vuln_db_refresh_interval_hours` | [Scenario 1](./oncall-runbook.md) |
+| `TrustedOSSVulnDbStale` | `bomlens_portal_vuln_db_last_update_timestamp_seconds`, `bomlens_portal_vuln_db_refresh_interval_hours` | [Scenario 1](./oncall-runbook.md#scenario-1--trivy-db-stale-or-missing) |
 | `TrustedOSSTaskRunRecorderStalled` | `bomlens_portal_task_runs_last_recorded_timestamp_seconds` | (no numbered scenario - see disk-and-health.md's own callout on this series) |
-| `TrustedOSSAutoBackupNotSucceeding` | `bomlens_portal_task_runs_24h{task="trustedoss.backup.run"}` | [Scenario 2](./oncall-runbook.md) |
-| `TrustedOSSWorkspaceDiskCritical` | `bomlens_portal_workspace_disk_used_ratio` | [Scenario 4](./oncall-runbook.md) |
-| `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog` (opt-in, `QUEUE_BACKLOG_METRICS_ENABLED`) | [Scenario 5](./oncall-runbook.md) |
+| `TrustedOSSAutoBackupNotSucceeding` | `bomlens_portal_task_runs_24h{task="trustedoss.backup.run"}` | [Scenario 2](./oncall-runbook.md#scenario-2--auto-backup-failed-for-3-days) |
+| `TrustedOSSWorkspaceDiskCritical` | `bomlens_portal_workspace_disk_used_ratio` (the rule fires above 0.95, so exactly 95% does not fire; the scan guard already blocks new scans at 95%) | [Scenario 4](./oncall-runbook.md#scenario-4--host-disk--95) |
+| `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog` (opt-in, `QUEUE_BACKLOG_METRICS_ENABLED`) | [Scenario 5](./oncall-runbook.md#scenario-5---queue-backlog-alert-fired) |
 
 Each threshold either matches a documented app default exactly (the disk and
 queue-backlog rules) or is a starting point the rule file's own comment says
@@ -62,8 +61,14 @@ each `expr:` before trusting the number.
 
 ## What is NOT covered here, and why {#what-is-not-covered-here-and-why}
 
-Three runbook scenarios have no rule above because `/metrics` does not
-publish anything they could alert on:
+Three runbook scenarios and one queue have no rule above because `/metrics`
+does not publish anything they could alert on:
+
+- **The `trustedoss.engine` queue.** In the default installation `worker-engine` runs
+  the scans, and the backlog series does not count its queue. If `worker-engine`
+  stops, no metric and no alert shows it, and `TrustedOSSScanQueueBacklogHigh`
+  stays quiet. Until the series covers it, check `docker-compose ps worker-engine`
+  and `docker-compose exec redis redis-cli LLEN trustedoss.engine`.
 
 - **Scenario 3** (scan stuck running for hours): no series tracks how long
   the oldest running scan has been running. `bomlens_portal_scans_total{status=...}`

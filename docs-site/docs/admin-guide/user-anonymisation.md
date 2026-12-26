@@ -3,7 +3,6 @@ id: user-anonymisation
 title: Erasing a user's personal data
 description: How to request, approve and carry out the anonymisation of a user account, what the operation erases, what it deliberately leaves behind, and how a user takes a copy of their own data.
 sidebar_label: User anonymisation
-sidebar_position: 8.7
 ---
 
 # Erasing a user's personal data
@@ -31,7 +30,7 @@ Two consequences follow, and both are the point rather than an inconvenience:
 
 ### 1. Open a request
 
-Any super admin opens a request against the subject. Nothing is erased.
+Any super admin opens a request against the subject. Nothing is erased. Opening and approving are API only (there is no screen for them); the only screen is the *Anonymization awaiting execution* panel described under "Watching the gap".
 
 ```
 POST /v1/user-anonymisation
@@ -40,7 +39,7 @@ POST /v1/user-anonymisation
 
 A super admin cannot open a request against themselves: the control is that two different people agree, and a self-request leaves only one person to convince. Put no contact details in `reason`; it is stored as written.
 
-**A request stays approvable for seven days, and nothing announces its expiry.** No notification is sent, and a lapsed request appears on no screen. The person who opened it will go on believing a decision is still pending while the erasure sits undone and whatever deadline applies to it runs. Put a periodic check of undecided requests into your own operational procedure; the portal will not prompt you.
+**A request stays approvable for seven days.** Nothing warns you before it lapses. After seven days the daily job at 04:00 UTC marks it expired and sends an in-app notification (kind `approval_pending`) to the person who opened it and to every active super admin. Until then, check undecided requests yourself. A request that was approved never expires: it waits for the operator, or somebody cancels it.
 
 Opening a fresh request for the same subject retires the lapsed one, so a subject is never permanently blocked by a request nobody decided.
 
@@ -72,9 +71,22 @@ The command refuses unless an approved request exists, and the database refuses 
 
 Everything the command does runs in one transaction. A refusal leaves nothing half-done.
 
+On Kubernetes the command runs inside the backend pod. The pod does not carry the owner credential, so pass it in from the secret that holds `DATABASE_URL_OWNER`. Replace the names with yours:
+
+```bash
+kubectl exec deploy/<release>-trustedoss-backend -- env \
+  DATABASE_URL_OWNER="$(kubectl get secret <secret-name> -o jsonpath='{.data.DATABASE_URL_OWNER}' | base64 -d)" \
+  SUBJECT_USER_ID=<user-uuid> CONFIRM=yes \
+  python -m scripts.anonymise_user
+```
+
+### Cancelling a request {#cancelling}
+
+A request that has not run, approved or not, is withdrawn with `DELETE /v1/user-anonymisation/{request_id}`. A request that was already executed, or does not exist, answers `409`. `GET /v1/user-anonymisation/awaiting-execution` lists the approved requests no operator has run.
+
 ### Watching the gap
 
-**Administration → Health** carries an *Anonymization awaiting execution* panel listing every approved request no operator has run, oldest first, with how long each has waited. A request past seven days is marked overdue: at that point it has spent longer waiting for an operator than it was ever allowed to spend waiting for a decision.
+**Administration → System health** carries an *Anonymization awaiting execution* panel listing every approved request no operator has run, oldest first, with how long each has waited. A request past seven days is marked overdue: at that point it has spent longer waiting for an operator than it was ever allowed to spend waiting for a decision.
 
 The panel is neutral when empty rather than green. Nothing has been verified; there is simply nothing owed.
 
@@ -97,7 +109,7 @@ Signing the request row with an application secret was considered and not done. 
 | `refresh_tokens`, `password_reset_tokens` | All of them. Live sessions stop working. |
 | `saved_searches` | The subject's saved queries, which are free text they wrote. |
 | `audit_logs` | `ip` and `user_agent` on rows where the subject is the actor. |
-| Personal team | Renamed to `Personal team (<id prefix>)` and its description cleared, for teams under an organisation flagged personal that the subject belongs to. |
+| Personal team | Renamed to `Personal team (<id prefix>)` and its description cleared, only for a team under an organisation flagged personal in which the subject is the sole member. |
 
 ## The account survives; the login does not
 
@@ -111,7 +123,7 @@ The row stays because audit entries reference it, and that reference is what kee
 
 Read this section before telling anyone their data has been erased.
 
-**Audit `diff` contents.** An audit row records what a change contained, and a row written before this version can hold the subject's old address inside its `diff`. The trigger exception this operation relies on forbids touching `diff` at all. That is deliberate: an exception wide enough to rewrite diffs would end the immutability of the audit trail, which is the property that makes it evidence. Rows written since the masking was added carry a one-way hash instead of the address, but only where the value sat in a column literally named `email` or `full_name`: the masking keys on the column name. An address that reached a diff some other way, such as inside a JSON list of notification recipients, is there in plain text. And a hash prevents reading an address out of the record while still allowing a specific address to be confirmed by comparison, which is pseudonymisation rather than anonymisation and should be described that way.
+**Audit `diff` contents.** An audit row records what a change contained, and a row written before this version can hold the subject's old address inside its `diff`. The trigger exception this operation relies on forbids touching `diff` at all. That is deliberate: an exception wide enough to rewrite diffs would end the immutability of the audit trail, which is the property that makes it evidence. Rows written since the masking was added carry a one-way hash instead of the address where the value sat in a column named `email`, `full_name`, `email_recipients`, `owner_contact`, `username` or `token_username`: the masking works by column name, so an address typed into a free-text field is not masked. Do not enter contact details in such fields. And a hash prevents reading an address out of the record while still allowing a specific address to be confirmed by comparison, which is pseudonymisation rather than anonymisation and should be described that way.
 
 **Shared team names and descriptions.** If someone put the subject's address into a shared team's name or description, it stays. Other people navigate by that name, and an erasure about one person is not a licence to rewrite a record a group depends on. Change it deliberately, by hand, if you decide it should change.
 

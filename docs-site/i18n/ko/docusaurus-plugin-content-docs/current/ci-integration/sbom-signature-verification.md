@@ -3,7 +3,6 @@ id: sbom-signature-verification
 title: SBOM 서명 검증 (cosign)
 description: BomLens Portal의 SBOM 서명 번들을 내려받아 cosign verify-blob으로 외부에서 검증하고, key-based·keyless 서명을 위한 운영자 키를 설정합니다.
 sidebar_label: SBOM 서명 검증
-sidebar_position: 10
 ---
 
 # SBOM 서명 검증 (cosign)
@@ -21,7 +20,7 @@ sidebar_position: 10
 
 검증을 위해서는:
 
-1. 프로젝트가 속한 팀에서 최소 **Developer** [역할](../reference/glossary.md#rbac-역할)을 가진 BomLens Portal 계정. 서명 엔드포인트는 SBOM 내보내기와 동일한 접근 제어를 재사용하므로 외부인은 `404`를 봅니다.
+1. 프로젝트가 속한 팀에서 최소 **Viewer** [역할](../reference/glossary.md#rbac-역할)을 가진 BomLens Portal 계정. 서명 엔드포인트는 SBOM 내보내기와 동일한 접근 제어를 재사용하므로 외부인은 `404`를 봅니다.
 2. 프로젝트에 **성공한(succeeded)** 스캔이 하나 이상 있고, 그 스캔을 실행한 배포에 서명이 설정되어 있어야 합니다([5절](#5-운영자-키-설정) 참고). 서명되지 않은 스캔에는 서명 산출물이 없습니다.
 3. 검증을 수행하는 머신에 [cosign](https://docs.sigstore.dev/cosign/installation/) 설치([2절](#2-cosign-설치) 참고).
 
@@ -113,7 +112,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```
 
-`-OJ`는 서버가 제공하는 이름(`sbom-signature-<slug>.zip`)으로 파일을 저장합니다. `<your-domain>`은 배포 호스트로, `${PROJECT_ID}` / `${TRUSTEDOSS_API_KEY}`는 실제 값으로 치환하십시오.
+`-OJ`는 서버가 제공하는 이름(`sbom-signature-<slug>.zip`)으로 파일을 저장합니다. `<your-domain>`은 배포 호스트로, `${PROJECT_ID}` / `${ACCESS_TOKEN}`은 실제 값으로 치환하십시오.
 
 :::tip VERIFY.md를 먼저 읽으십시오
 각 번들에는 *해당* 번들의 **정확한** 파일명을 사용하는 명령이 담긴 `VERIFY.md`가 들어 있습니다(key-based vs keyless, attestation 포함 여부 반영). 번들 내용과 이 문서가 어긋날 때는 `VERIFY.md`를 신뢰하십시오 — 실제로 받은 산출물로부터 생성됩니다.
@@ -121,7 +120,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 ### 개별 산출물
 
-파일 하나만 필요하면 각각 별도 엔드포인트로도 제공됩니다. 모두 동일한 Developer 접근 권한을 요구하며, 번들과 같은 스캔의 산출물을 반환합니다(없으면 `404`).
+파일 하나만 필요하면 각각 별도 엔드포인트로도 제공됩니다. 모두 동일한 Viewer 접근 권한을 요구하며, 번들과 같은 스캔의 산출물을 반환합니다(없으면 `404`).
 
 | 엔드포인트 | 반환 | 비고 |
 |---|---|---|

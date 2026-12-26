@@ -151,7 +151,7 @@ services:
   # ---------------------------------------------------------------------------
   # Celery workers — the load-bearing caps on this box.
   #
-  # S3 (concurrency-scaling-plan-2026-08-22.md) split the base file's single
+  # S3 split the base file's single
   # `worker:` service into `worker-scan` (forks cdxgen/Trivy) and
   # `worker-default` (notifications, backups, audit export, ticket webhooks,
   # catalog-refresh beats, retention sweeps, the scan-schedule poll — never

@@ -3,7 +3,6 @@ id: projects
 title: Projects
 description: Register, configure, and archive projects in BomLens Portal, the unit that ties together scans, components, vulnerabilities, and obligations.
 sidebar_label: Projects
-sidebar_position: 1
 ---
 
 # Projects
@@ -19,9 +18,9 @@ Engineers and team leads who scan their own services. Requires sign-in. The role
 | Field | Description |
 |---|---|
 | **Name** | Display label (free text). Need not be unique — two projects in the same team may share a name; the **slug** is the unique key. |
-| **Slug** | URL-safe identifier (`[a-z0-9-]+`). Unique within a team — a duplicate slug is rejected with `409`. |
+| **Slug** | URL-safe identifier (`[a-z0-9-]+`). Unique within a team - a duplicate slug is rejected with `409`. The registration screen derives it from the name; over the API you send it. |
 | **Description** | Optional free-text summary surfaced on the project list and Overview tab. |
-| **Git URL** | Git URL the scan pipeline clones from. HTTPS supported. A private repository needs a stored credential. See [Private repositories](#private-repositories). |
+| **Git URL** | Optional. Git URL the scan pipeline clones from; without one, upload a `.zip` or a folder when you scan. Use HTTPS (see [Troubleshooting](#troubleshooting)). A private repository needs a stored credential. See [Private repositories](#private-repositories). |
 | **Default branch** | The project's main line (defaults to `main`). The portal compares each scan's ref with it to tell default branch scans from scans of other refs. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
 | **Visibility** | `team` (the only value accepted in this release — visible to members of the owning team). Set automatically on creation; mutable only via PATCH. |
 | **Owning team** | The team the project belongs to. Defaults to the team selected in the global bar; if you belong to several, the creation form lets you override it. |
@@ -39,13 +38,14 @@ Leave them empty and nothing changes: a project with no attributes appears in ev
 
 Unlike the two above, this is a fixed list, because it is not an organizational label. It is what decides which licence obligations bind: offering a network service and shipping a binary are the difference between AGPL section 13 applying and not.
 
-| Value | Meaning |
-|---|---|
-| **Internal only** | Used inside the organization; not conveyed to anyone outside it. |
-| **Network service** | Offered to users over a network. |
-| **Binary** | Shipped as a compiled artefact. |
-| **Source** | Shipped as source. |
-| **Embedded** | Shipped inside a device. |
+| Setting name (**Project Settings**) | API value | Meaning |
+|---|---|---|
+| Used inside the organization only | `internal` | Used inside the organization; not conveyed to anyone outside it. |
+| Offered as a network service | `saas` | Offered to users over a network. |
+| Shipped as a binary | `binary` | Shipped as a compiled artefact. |
+| Shipped as source | `source` | Shipped as source. |
+| Shipped inside a device | `embedded` | Shipped inside a device. |
+| Not decided | empty | Not stated; see below. |
 
 A misspelt value is rejected rather than stored, so a typo cannot quietly become a sixth category that nothing matches.
 
@@ -54,6 +54,29 @@ A misspelt value is rejected rather than stored, so a typo cannot quietly become
 The project list has a **Distribution** filter with one option that is not a stored value: **Not decided**, which finds the projects still to be filled in. Equality never matches an empty column, so this needs its own option, and it is the one you want while working through a portfolio.
 
 ## Adding a project — UI
+
+1. Sign in.
+2. Click **Projects** in the sidebar.
+3. Click **Register project** in the top-right.
+4. Fill out the form:
+   - **Name** (required, at most 100 characters)
+   - **Description** (optional, at most 500 characters)
+   - **Git URL** (optional). Leave it empty to upload a `.zip` or a folder when you run a scan. See [Private repositories](#private-repositories) for a private repository.
+   - **Default branch** (optional, `main` when empty)
+   - **Team**: the team the project belongs to. It follows the team selected in the global bar, and a team you belong to can be picked here.
+5. Click **Create project**.
+
+   ![New project form - name, description, and Git URL fields](/img/screenshots/user-projects-create-form.png)
+
+The screen derives the project's slug from the name (lowercase, spaces become hyphens, other characters are dropped). A name that gives a slug already used in the team is refused with `409` and the message "A project with this name already exists in the team." Change the name, and keep at least one letter or digit in it. Over the API you choose the slug yourself.
+
+You land on the project's **Overview** tab. From here you can run the first scan - see [Scans](./scans.md).
+
+![Project detail - Overview tab with risk gauge and quick actions](/img/screenshots/user-project-detail-overview.png)
+
+Visibility (`team`) is set by the server. Review the project's settings in **Project Settings**.
+
+### The project list {#project-list}
 
 The **Projects** sidebar entry lands on the project list: every project your team memberships reach, with status badges, severity counts, a **Scan** action (a play icon shown when you hover the row or move focus into it), and a compact per-project meta row showing `n scans · m releases · last scan <relative time>`:
 
@@ -65,7 +88,7 @@ The meta row sums:
 
 - **scans** — total scans this project has ever run (any status; archived runs included).
 - **releases** — count of release snapshots the project has accumulated (see [Releases](#the-releases-tab)).
-- **last scan** — relative time since the last scan moved to a terminal status. `—` until the first scan completes.
+- **last scan** - relative time of the most recent scan attempt, whatever its status. A dash until the first scan is made.
 
 The list endpoint aggregates these three fields server-side in a single query, so the row is cheap to render even on portfolios of hundreds of projects.
 
@@ -73,7 +96,7 @@ The list endpoint aggregates these three fields server-side in a single query, s
 
 The toolbar search box matches a project's **name**, **slug**, or **git URL**, and runs on the server against your whole portfolio — not just the projects currently on screen. Type at least part of any of the three; the term is debounced and mirrored into the URL (`?search=`), so a filtered list is reload-safe and link-shareable.
 
-The page renders one server page at a time. If more projects match than fit on it, a notice above the list says how many matched and how many are shown — narrow the search to reach the rest.
+The page renders one server page at a time: 100 projects, with no next page. If more projects match than fit on it, a notice above the list says how many matched and how many are shown - narrow the search to reach the rest. The status, team, severity and sort controls work on the 100 shown only, so search first.
 
 ### Filters from the dashboard {#queue-filters}
 
@@ -87,37 +110,21 @@ The rows of the dashboard's **Needs attention** box open this list with a filter
 
 An active filter shows as a chip under the filter bar, together with the bar's own filters (Status, Distribution, Team) and a segment chosen in the distribution charts; remove it there, or use **Clear all**. The filters combine with each other and with the search box. Archived projects are left out unless the list includes them.
 
-1. Sign in.
-2. Click **Projects** in the sidebar.
-3. Click **New project** in the top-right.
-4. Fill out the form:
-   - **Name** (required)
-   - **Description** (optional)
-   - **Git URL** (required for source scans)
-5. Click **Create**.
-
-   ![New project form — name, description, and Git URL fields](/img/screenshots/user-projects-create-form.png)
-
-You land on the project's **Overview** tab. From here you can run the first scan — see [Scans](./scans.md).
-
-![Project detail — Overview tab with risk gauge and quick actions](/img/screenshots/user-project-detail-overview.png)
-
-The default branch (`main`), visibility (`team`), and owning team (the team selected in the global bar) are set server-side and can be reviewed from **Project Settings**.
-
 ### Detail-page tabs
 
 The detail page exposes the following tabs, left-to-right:
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | Risk axes (Security + License), the [Build gate verdict](#build-gate-verdict-overview-tab), the **Project info** card (Git URL, default branch, owning team, created-at, last-scan time), and recent scans. |
+| **Overview** | Risk axes (Security + License), the [Build gate verdict](#build-gate-verdict-overview-tab), the **Project info** card (description, repository, default branch, visibility, credential), and recent scans. |
 | **Releases** | Snapshots of the project at each terminal scan — the snapshot list, a "view snapshot" pin action, and per-release diff entry points. See [The Releases tab](#the-releases-tab). |
 | **Components** | Every component the scan discovered. See [Components & licenses](./components-and-licenses.md). |
 | **Vulnerabilities** | Open and triaged CVE findings, plus a remediation panel with per-component upgrade recommendations and the opt-in npm remediation PR flow. See [Vulnerabilities](./vulnerabilities.md). |
 | **Source** | The fetched first-party source tree from the latest succeeded scan, with file-level license findings highlighted. |
 | **Compliance** | Two views of the license data: licenses by SPDX identifier and tier, and per-component obligations with NOTICE-file generation. See [Components & licenses → Obligations](./components-and-licenses.md#obligations). |
+| **DevSecOps** | The state of the six security checks, findings, exceptions and verdicts. See [DevSecOps](./devsecops.md). |
 | **Reports** | Generate-cards for NOTICE, SBOM (CycloneDX / SPDX, byte-stable), Vulnerability PDF, and VEX **plus** the project's unified download / export history. See [The Reports tab](#the-reports-tab) and [SBOM](./sbom.md). |
-| **Settings** | Project metadata, archive action, CI-integration helpers. |
+| **Settings** | Project metadata, Git credential, archive action, CI-integration helpers. |
 
 :::note Older tab links
 Earlier versions had separate Licenses, Obligations, SBOM and Remediation tabs. Bookmarks that still use `?tab=licenses`, `?tab=obligations`, `?tab=sbom` or `?tab=remediation` open the tab that now holds that view.
@@ -144,7 +151,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 The response includes the project's UUID — keep it; it is the value you wire into the GitHub Action's `project-id` input and the GitLab CI variable.
 
-**Required fields**: `team_id`, `name`, and `slug`. Optional: `description`, `git_url`, `default_branch`, and `visibility`. The schema rejects unknown fields (`extra="forbid"`), so omitting `team_id` or `slug` returns `422` (`missing: body.team_id`).
+**Required fields**: `team_id`, `name`, and `slug`. Optional: `description`, `git_url`, `default_branch`, `visibility`, `declared_license`, `ai_usage_context`, `business_unit`, `owner_contact` and `distribution_model`. The schema rejects unknown fields (`extra="forbid"`), so omitting `team_id` or `slug` returns `422` (`missing: body.team_id`).
 
 Finding your `team_id`: in the UI the project-create form has a team selector, so you never type the UUID. Over the API **any** signed-in user reads their teams from `GET /auth/me` (the auth router is mounted at `/auth`, not `/v1`), the response carries a `memberships[]` array, each entry with its `team_id`, `team_name`, and your `role` in that team. (`GET /v1/admin/teams` also lists teams but is **super-admin only**, a Team Admin calling it gets `404`.) In this release the `team_id` field is **not** derived from your session, it must be in the request body.
 
@@ -235,14 +242,14 @@ Above the summary boxes, the Overview tab shows a notice only when something nee
 The Overview tab now surfaces **two** risk axes on the project gauge instead of one composite number, so the two failure modes can be read independently:
 
 - **Security risk** — driven by the project's open vulnerability mix. The band (Critical / High / Medium / Low / Info) is set by the **most severe** open finding; within the band the score scales as `n / (n + 4)` (non-saturating, so the band itself is the primary signal — adding more findings cannot bump you up a band).
-- **License risk** — driven by the project's license-tier mix. **Forbidden** licenses dominate the band; **Conditional** rows raise the score within the band but never promote it to `Critical` on their own (the previous "any conditional component = Risk 100" behaviour was removed in  W1).
+- **License risk** - driven by the project's license-tier mix. **Forbidden** licenses dominate the band; **Conditional** rows raise the score within the band but never promote it to `Critical` on their own (a conditional component alone no longer makes the risk 100).
 
 The legacy single `risk_score` field is still exposed on the API as `max(security_axis, license_axis)` for back-compat with the build gate and CI integrations; the UI uses the two-axis breakdown.
 
 Both axes refresh after every scan and after every CVE re-detection. Read them as relative indicators across your portfolio, not absolute SLAs — drilling into the project shows the per-axis breakdown.
 
 :::note Old "single risk gauge" screenshots
-Screenshots taken before  W1 show a single gauge labelled "Risk". The two-axis card replaces it. The numbers are not strictly comparable between the old single score and either of the two new axes — re-baseline against your portfolio after the upgrade.
+Older screenshots show a single gauge labelled "Risk". The two-axis card replaces it. The numbers are not strictly comparable between the old single score and either of the two new axes - re-baseline against your portfolio after the upgrade.
 :::
 
 ### Risk model v2 {#risk-model-v2}
@@ -303,7 +310,7 @@ The card shows:
 
 | Element | Meaning |
 |---|---|
-| **Pass / Blocked badge** | `Pass` (green, shield-check) when the latest successful scan has no critical CVEs and no forbidden licenses; `Blocked` (red, shield-x) otherwise. |
+| **Pass / Blocked badge** | `Pass` (green, shield-check) when the latest successful scan trips none of the gate's conditions (by default no critical CVEs and no forbidden licenses); `Blocked` (red, shield-x) otherwise. |
 | **Reason** | On `Blocked`, one line per condition that tripped the gate, each with its count. The counts carry the risk colour; the text and the rest of the card keep the normal text colour, so only the badge reads as an alarm. Known-malicious packages come first, with what to do about them. |
 | **Critical CVEs** | Count of open critical-severity findings on the evaluated scan. Open = status not in `not_affected`, `fixed`, `false_positive`. The counts in this and the rows below appear on one line, each label followed by its count. On `Blocked`, a count already listed under **Reason** is not repeated on that line, and the same goes for the forbidden-license and EPSS counts below. |
 | **Forbidden licenses** | Count of distinct components carrying at least one forbidden-tier license. |
@@ -315,19 +322,21 @@ A project that has never had a successful scan shows a neutral **No scan yet** s
 
 CVE — Common Vulnerabilities and Exposures; EPSS — Exploit Prediction Scoring System. See the [Glossary](../reference/glossary.md) for both.
 
+Operators can switch on more conditions (known-exploited CISA KEV findings, end-of-life components, incomplete scans) and the card then lists them with the others; known-malicious packages always count. The conditions are listed in [Merge gates](./merge-gates.md#gate-conditions).
+
 The card is read-only: it reflects the verdict but does not change policy. The severity condition is fixed at Critical and has no setting. The EPSS threshold is an operator setting; see [GitHub Actions](../ci-integration/github-actions.md) and [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate).
 
 ## Project info (Overview tab) {#project-info-card}
 
 The Overview tab has a **Project info** card next to the risk gauges. It collapses the project's identifying metadata into one read-only block, so you do not have to open **Settings** for a quick lookup:
 
-| Field | Source | Notes |
-|---|---|---|
-| **Git URL** | Project `git_url`. | Click-to-copy. The URL is masked when a personal-access token is embedded (the token segment is rendered as `***`); the raw value never appears on read endpoints. |
-| **Default branch** | Project `default_branch`. | Editable from **Settings**. |
-| **Owning team** | Project `team`. | Links to the team's `/admin/teams/{id}` admin view when the viewer is `super_admin`. |
-| **Created** | Project `created_at`. | Absolute timestamp on hover, relative time on the face. |
-| **Last scan** | Project `last_scan_at` (the same value the project list aggregates). | `—` until the first scan reaches a terminal status. |
+| Item | Notes |
+|---|---|
+| **Description** | The project's free-text summary. |
+| **Repository** | A link to the Git URL. The URL is shown without any token embedded in it. |
+| **Default branch** | Editable from **Settings**. |
+| **Visibility** | **Team-only**. |
+| **Credential** | **Credential configured** when a Git credential is stored. See [Private repositories](#private-repositories). |
 
 The card is the same data the project-list meta row exposes, surfaced once at the top of the detail page so the reader does not have to bounce back to the list to remember the project's repo URL.
 
@@ -343,14 +352,16 @@ Every time a scan reaches a terminal `succeeded` status the portal records a **r
 
 | Column | What it shows |
 |---|---|
-| **Snapshot** | The scan completion time (`yyyy-mm-dd HH:MM`) + relative time. |
+| **Version** | The release label, if the scan carried one. |
 | **Branch** | The normalized git ref the scan ran against (`main`, `pr-12`), or `ad-hoc` when the trigger carried no ref. |
-| **Scan kind** | `source` or `container`. |
-| **Severity counts** | Critical / High / Medium / Low at snapshot time. |
-| **License mix** | Allowed / Conditional / Forbidden bars at snapshot time. |
-| **Actions** | **View components** (jumps to the **Components** tab pinned to that scan) and **View snapshot** (pins `?scan=<id>` and reloads the Overview with the snapshot's data). |
+| **Date** | When the scan completed. |
+| **Risk** | The risk score at snapshot time. |
+| **Severity** | Critical / High / Medium / Low counts at snapshot time. |
+| **Gate** | The build gate verdict at snapshot time. |
 
-Click a release row directly to navigate to the **Components** tab with the snapshot pinned. The pin propagates as a `?scan=<id>` URL parameter so the deep link survives reload and can be shared with a teammate — every tab on the project (Components, Vulnerabilities, Licenses, …) reads from the pinned snapshot until you clear the pin in the breadcrumb. Removing the pin restores the *latest succeeded* scan as the data anchor everywhere.
+The tab shows the labeled scans and, for each ref, its newest succeeded scan; a scan that a newer scan of the same ref replaced is not listed. The release count in the project list counts every succeeded scan, so it can be larger than the number of rows here.
+
+Click a release row to open the **Overview** tab pinned to that scan; **Back to latest** in the snapshot banner releases the pin. The pin propagates as a `?scan=<id>` URL parameter so the deep link survives reload and can be shared with a teammate - every tab on the project (Components, Vulnerabilities, Licenses, …) reads from the pinned snapshot until you clear the pin in the breadcrumb. Removing the pin restores the *latest succeeded* scan as the data anchor everywhere.
 
 Downloads follow the pin too. With a release pinned, the **NOTICE** you download is composed from that release's licenses, not from the newest scan — so the attribution document you shipped with an earlier release stays retrievable after later scans succeed. Over the API this is `GET /v1/projects/{id}/notice?scan_id=<id>`; as with every other snapshot-anchored read, an id that is not one of this project's succeeded scans returns `404`.
 
@@ -378,10 +389,10 @@ The **Reports** tab is a single landing page that unifies the project's download
 
 - Four **generate cards** for **NOTICE**, **SBOM**, **Vulnerability PDF**, and **VEX**. The **NOTICE** and **Vulnerability PDF** cards download directly. The other two are links: **Jump to SBOM downloads** scrolls to the SBOM section below, and **Go to Vulnerabilities** opens the Vulnerabilities tab, where VEX export and import live. The currently pinned `?scan=` snapshot is preserved across the jump, and a link opens in a new tab like any other.
 - An **SBOM downloads** section below the cards. **Download CycloneDX JSON**, the default export, is the primary button; CycloneDX XML, SPDX JSON and SPDX Tag-Value sit beside it. Under them, **Signature & verification** offers the signature bundle (`.zip`) and the individual signature artifacts for checking the SBOM with cosign.
-- An **export history table** on the right, with columns **When** (relative + absolute timestamp), **Who** (the actor's email — `—` for anonymized rows kept for audit), **Type** (one of NOTICE / SBOM / Vulnerability PDF / VEX), **Format** (the exact format string — `cyclonedx-json`, `spdx-tv`, `openvex`, etc.), **Scan** (first eight characters of the scan id), and **Size** (humanized; `—` when the renderer did not record a size).
+- A **Recent activity** table on the right, with columns **When** (relative + absolute timestamp), **Who** (the actor's email; **Deleted user** for an account that was removed), **Type** (one of NOTICE / SBOM / Vulnerability PDF / VEX), **Format** (the exact format string - `cyclonedx-json`, `spdx-tv`, `openvex`, etc.), **Scan** (first eight characters of the scan id), and **Size** (humanized; a dash when the renderer did not record a size).
 - A toolbar **Type** multi-select filter and Prev / Next pagination, both mirrored to the URL as `?rpt_type=<type>` / `?rpt_page=<n>` so a filtered view is reload-safe and link-shareable.
 
-Authorisation is the same posture as the SBOM and PDF exports — any team member with at least `developer` can read history; non-members receive `404` (existence-hide). The history table is **append-only**: there is no edit, delete, or replay action. To re-download an artifact, click the relevant generate card and re-export it from the domain tab.
+Authorisation is the same posture as the SBOM and PDF exports - any team member with at least `viewer` can read history; non-members receive `404` (existence-hide). The history table is **append-only**: there is no edit, delete, or replay action. To re-download an artifact, click the relevant generate card and re-export it from the domain tab.
 
 :::note The Reports tab does not duplicate the domain-tab download UX
 Apart from the direct NOTICE and PDF downloads, generate cards link to the place where the format lives (the SBOM section, the Vulnerabilities tab) rather than spawning a generation dialog inside the Reports tab. The intent is to keep one canonical UX per format and avoid drift between two download surfaces. The added value of the tab is the **history** view across all formats in one place.
@@ -417,15 +428,15 @@ After creating a project:
 
 ## Troubleshooting
 
-### "Repository URL is invalid"
+### "Enter a valid repository URL" {#repository-url-is-invalid}
 
-The wizard validates the URL must start with `http://` or `https://` (HTTPS strongly preferred). `git@…` and `ssh://…` URLs are **not** accepted by the form in this release; use the HTTPS clone URL. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
+The registration screen asks for a valid repository URL (`https://`, `ssh://`, `git@host:…` or `git+ssh://`). Use the HTTPS clone URL: the portal has no place to store an SSH key, so a project registered with an SSH URL cannot be cloned. The **Settings** tab accepts `http(s)` URLs only. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
 
-### "Project slug already in use"
+### "A project with this name already exists in the team" {#slug-in-use}
 
-The **slug** (not the name) is unique per team — the `409` fires when another
-project in the same team already uses that slug. Names may repeat. Pick a
-different slug, e.g. `checkout-service-legacy`.
+The **slug** is unique per team, and the registration screen builds it from the
+name, so a name that gives the same slug is refused with `409`. Change the name,
+for example `checkout-service-legacy`. Over the API you send the slug yourself.
 
 ### Forbidden when creating a project
 
@@ -439,7 +450,6 @@ Items the manual previously promised that are not in this release; tracked for l
 - `organization` (org-wide) visibility — planned.
 - SSH deploy-key generation from **Project Settings** — planned.
 - Permanent project delete with typed-name confirmation — under design; soft-delete (archive) is currently the only option.
-- SSH (`git@…`, `ssh://…`) URL acceptance in the create wizard — planned.
 
 ## See also
 

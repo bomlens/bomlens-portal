@@ -3,12 +3,11 @@ id: logs
 title: 로그
 description: BomLens Portal이 로그에 무엇을 남기는지, 한 사건을 컨테이너 여러 개에 걸쳐 어떻게 읽는지, 중앙으로 어떻게 보내는지.
 sidebar_label: 로그
-sidebar_position: 3.5
 ---
 
 # 로그
 
-모든 컨테이너가 stdout에 JSON을 씁니다. 한 줄에 객체 하나입니다. 컨테이너 안의 파일로는
+backend, 작업자, beat가 stdout에 JSON을 씁니다. 한 줄에 객체 하나입니다. 나머지 컨테이너(Postgres, Redis, Traefik, frontend의 웹 서버, Docker 소켓 프록시)는 각자의 형식으로 씁니다. 컨테이너 안의 파일로는
 아무것도 쓰지 않으므로, 로그 수집은 볼륨을 붙여 파일을 따라가는 일이 아니라 Docker의 로깅을
 쓸 만한 곳으로 향하게 하는 일입니다.
 
@@ -42,6 +41,7 @@ task가 자기 값을 더하기도 합니다. 스캔 파이프라인의 `scan_id
 # 요청 하나가 일으킨 모든 것을 백엔드와 worker에서 함께, 오래된 순으로.
 REQ=0199abcd-...
 docker-compose logs --no-color --timestamps backend worker-scan worker-default \
+  worker-engine worker-security-check \
   | grep "\"request_id\": \"$REQ\"" \
   | sort -k1,1
 ```
@@ -50,7 +50,7 @@ beat가 보내는 작업은 뒤에 요청이 없어 `request_id`를 갖지 않�
 있어 임의의 값으로 채우지 않으므로, 그런 작업은 `task_name`으로 거릅니다.
 
 ```bash
-docker-compose logs --no-color beat worker-default \
+docker-compose logs --no-color beat worker-default worker-scan \
   | grep '"task_name": "trustedoss.kev_catalog_refresh"'
 ```
 
@@ -65,9 +65,9 @@ docker-compose logs --no-color beat worker-default \
 
 `INFO`는 요청마다, 그리고 작업 상태가 바뀔 때마다 한 줄을 남깁니다. 위의 결합이 기대는 것이
 이 줄들입니다. `DEBUG`는 애플리케이션 아래 라이브러리들이 그 레벨에서 내는 것까지 더하는데,
-크기를 제한한 로그 링을 금방 채울 만큼 많습니다. 진단할 때만 올리고 끝나면 다시 내리십시오.
+크기를 제한한 로그 파일 묶음을 금방 채울 만큼 많습니다. 진단할 때만 올리고 끝나면 다시 내리십시오.
 
-둘 다 컨테이너가 뜰 때 읽으므로, 바꾸려면 해당 서비스를 다시 시작해야 합니다.
+둘 다 컨테이너가 뜰 때 읽으므로, 바꾸려면 해당 컨테이너를 다시 만들어야 합니다(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). `docker-compose restart`는 `.env`를 다시 읽지 않습니다.
 
 ## 로그에 없는 것
 
@@ -75,7 +75,7 @@ docker-compose logs --no-color beat worker-default \
 민감한 하위 항목이 `***`로 바뀌고, 접속 문자열에 섞인 자격증명은 오류를 기록하기 전에
 제거됩니다.
 
-이것은 바닥이지 여러분이 더할 것까지 보장하지는 않습니다. 앞으로 어떤 연동이 알려지지 않은
+이것은 최소한의 보장이며 여러분이 더한 내용까지 보장하지는 않습니다. 앞으로 어떤 연동이 알려지지 않은
 이름으로 값을 기록하면 저절로 가려지지 않습니다. 로그를 호스트 밖으로 보낸다면 누가 언제
 무엇을 했는지가 담긴 운영 데이터로 취급하고, 그에 맞는 보존 기간과 접근 통제를 두십시오.
 
@@ -83,19 +83,19 @@ docker-compose logs --no-color beat worker-default \
 
 Docker의 기본 `json-file` 드라이버는 모든 줄을 호스트에 영원히 남깁니다. 배포되는 compose
 파일은 그것을 제한합니다. 로그를 남기는 서비스마다 파일당 20 MB, 파일 다섯 개입니다. 서비스당
-100 MB이고 여덟 서비스를 합쳐 800 MB인데, `INFO` 수준이면 며칠치가 담기고 스캔 자체가 쓰는
+100 MB이고 열한 서비스를 합쳐 약 1.1 GB인데, `INFO` 수준이면 며칠치가 담기고 스캔 자체가 쓰는
 작업 공간 볼륨에 비하면 작은 크기입니다.
 
-`LOG_MAX_SIZE`와 `LOG_MAX_FILE`로 파일을 고치지 않고 두 값을 바꿀 수 있습니다. 진단할 때는
+`LOG_MAX_SIZE`와 `LOG_MAX_FILE`로 compose 파일을 고치지 않고 두 값을 바꿀 수 있습니다. 진단할 때는
 올리십시오. `LOG_LEVEL=DEBUG`는 이 공간을 금방 채웁니다.
 
-:::note 링을 넘어선 이력은 사라집니다
-회전은 버리는 것입니다. 링이 담는 것보다 더 오래 거슬러 봐야 한다면, 그때가 오기 전에 답이
+:::note 보관 범위를 넘어선 이력은 사라집니다
+회전은 오래된 로그를 버리는 것입니다. 보관하는 로그 파일 묶음이 담는 것보다 더 오래 거슬러 봐야 한다면, 그때가 오기 전에 답이
 다른 곳에 있어야 합니다. 이 절의 나머지가 그 이야기입니다. 작업 실행 이력은 영향을 받지
 않습니다. 데이터베이스에 있고 자체 보존 기간을 따릅니다.
 :::
 
-그다음, 보낼 중앙 수집처가 있다면 드라이버를 그쪽으로 바꾸십시오. 애플리케이션이 stdout에만
+보낼 중앙 수집처가 있다면 드라이버를 그쪽으로 바꾸십시오. 애플리케이션이 stdout에만
 쓰기 때문에 Docker의 어떤 로깅 드라이버든 씁니다. `syslog`, `gelf`, `awslogs`, `fluentd`,
 또는 컨테이너 소켓을 읽는 Vector나 Promtail 같은 수집기입니다. 실려 나가는 것이 이미 JSON이므로
 수집기가 그 줄을 메시지 문자열로 다루지 말고 JSON으로 파싱하게 설정하십시오. 그러지 않으면 위의

@@ -3,7 +3,6 @@ id: api-overview
 title: API 개요
 description: REST API 표면 — 인증, 경로, 오류, 페이지네이션, 라이브 OpenAPI / Swagger UI 포인터.
 sidebar_label: API 개요
-sidebar_position: 3
 ---
 
 # API 개요
@@ -15,7 +14,7 @@ sidebar_position: 3
 :::
 
 :::tip 전체 레퍼런스
-이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 **[API 레퍼런스 (Redoc)](pathname:///reference/api)**를 참고하세요. 커밋된 OpenAPI 스냅샷에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요).
+이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 **[API 레퍼런스 (Redoc)](pathname:///reference/api)**를 참고하세요. 기본 설치의 OpenAPI 스키마에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요). 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 그 스키마에 들어 있지 않습니다. 이들은 각자의 페이지에 설명되어 있고, Redoc 레퍼런스, [Postman 컬렉션](./postman-collection.md), [Python SDK](./python-sdk.md)에는 없습니다.
 :::
 
 :::info 경로 매핑
@@ -28,7 +27,7 @@ sidebar_position: 3
 https://<your-portal>/v1
 ```
 
-후행 슬래시는 정규화됩니다 — `/projects`와 `/projects/` 모두 동작.
+경로는 끝 슬래시 없이 호출하세요. 끝 슬래시를 붙이면 슬래시 없는 경로로 `307` 리디렉션이 오며, 일부 HTTP 클라이언트는 `POST`에서 이를 따라가지 않습니다.
 
 ## 인증
 
@@ -43,6 +42,14 @@ Authorization: Bearer <access_token>
 ```
 
 `POST /auth/login`이 발급합니다. 기본 30분 수명. 로그인 시 반환되는 회전 쿠키로 refresh.
+
+다중 인증(MFA)을 켠 계정은 두 단계로 로그인합니다. `POST /auth/login`이 토큰 없이 `202`와 다음 본문으로 답합니다.
+
+```json
+{ "mfa_required": true, "mfa_token": "<대기용 토큰>", "expires_in": 300 }
+```
+
+`mfa_token`과 인증 앱의 코드를 `POST /auth/mfa/verify`로 보내면, 일반 로그인과 같이 액세스 토큰과 refresh 쿠키로 답합니다. 첫 호출에서 `200`과 `access_token`을 기대하는 클라이언트는 이 단계에서 멈춥니다. OpenAPI 스키마에는 이 `202`가 선언되어 있지 않습니다.
 
 ### API Key (머신 클라이언트)
 
@@ -81,16 +88,25 @@ Authorization: Bearer tos_<prefix>_<secret>
 다음은 JWT를 **요구하지 않습니다**.
 
 - `GET /health` (백엔드 liveness)
+- `GET /health/ready` (readiness)
 - `GET /healthz` (프론트엔드 컨테이너 liveness; v1 표면 아님)
 - `POST /auth/register`
 - `POST /auth/login`
 - `POST /auth/refresh`
+- `POST /auth/logout`
+- `POST /auth/mfa/verify` (다중 인증을 쓰는 로그인의 두 번째 단계)
 - `POST /auth/forgot-password`
 - `POST /auth/reset-password`
+- `GET  /auth/oauth/providers`
 - `GET  /auth/oauth/{provider}/authorize`
 - `GET  /auth/oauth/{provider}/callback`
+- `POST /v1/client-errors` (브라우저 오류 보고)
 - `POST /v1/webhooks/github` (HMAC 인증)
 - `POST /v1/webhooks/gitlab` (token 인증)
+- `POST /v1/webhooks/github-app`과 `POST /v1/webhooks/gitlab/projects/{project_id}/pipeline` (서명이나 토큰으로 확인하며, 기능을 켠 경우에만 있음)
+- `GET /metrics` (지표가 꺼져 있거나, 설정한 지표 토큰이 없거나 틀리면 `404`)
+
+방화벽이나 프록시 규칙을 이 목록만으로 만들지 말고, 스키마에서 해당 엔드포인트를 확인하세요.
 
 ## 오류 — RFC 7807
 
@@ -98,35 +114,42 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 ```json
 {
-  "type":     "https://trustedoss.io/problems/forbidden",
-  "title":    "Forbidden",
+  "type":     "about:blank",
+  "title":    "this API key is read-only; issue a read-write key to change anything",
   "status":   403,
-  "detail":   "API key 'tos_a1b2c3d4_…' lacks required action 'scan:trigger'.",
-  "instance": "/v1/projects/01H…/scans"
+  "detail":   "this API key is read-only; issue a read-write key to change anything",
+  "instance": "/v1/projects/<프로젝트 UUID>/scans"
 }
 ```
+
+이 예처럼 많은 오류의 `type`은 `about:blank`입니다. 이런 오류는 `type`이 아니라 상태 코드, `title`, 확장 필드로 구분하세요. 고유한 종류가 있는 오류는 세 접두사 중 하나로 `type`을 가집니다. `https://docs.trustedoss.io/errors/`, `https://trustedoss.dev/problems/`, `urn:trustedoss:problem:`입니다. `type`으로 분기하는 클라이언트는 `about:blank`를 흔한 경우로 처리해야 합니다.
 
 `title`과 `detail`은 호출자의 `Accept-Language`나 로그인한 사용자의 UI 언어 설정과 무관하게 항상 영어입니다. 백엔드에는 i18n 프레임워크가 없습니다(gettext·babel도 없고, 요청 경로 어디에서도 `Accept-Language`를 읽지 않습니다). 번역 대상은 `apps/frontend`의 UI 문자열뿐입니다. [서버가 생성하는 산출물은 영어 전용](../contributor-guide/coding-standards.md#서버가-생성하는-산출물은-영어-전용) 참고.
 
 도메인 확장은 `snake_case`이며 OpenAPI 스키마에 모델링됩니다. 잘 알려진 예시 두 가지:
 
-| Type URI | Status | 발생 조건 |
-|---|---|---|
-| `…/last-super-admin` | 409 | 마지막 super-admin 강등 시도. |
-| `…/disk-pressure` | 503 | 디스크가 hard limit를 넘어 새 스캔 거부. |
+| Type | Status | title과 확장 필드 | 발생 조건 |
+|---|---|---|---|
+| `about:blank` | 422 | `Last Super Admin Protected`, `last_super_admin_protected: true` | 마지막 슈퍼 관리자 강등 또는 비활성화 시도. |
+| `about:blank` | 503 | `Workspace Disk Full` | 디스크가 hard limit를 넘어 새 스캔 거부. |
 
 ## 페이지네이션
 
-형태가 하나가 아니라 셋입니다. 이 문서는 이전까지 `limit`/`offset` 한 가지만 설명했는데,
-그것은 8개 엔드포인트에만 해당하고 나머지 21개에는 틀린 설명이었습니다. 호출하려는
-엔드포인트가 어느 형태인지 [OpenAPI 스키마](#openapi-schema)나 아래 표에서 확인하고 쓰세요.
-하나로 가정하면 안 됩니다.
+형태가 하나가 아닙니다. 목록 엔드포인트가 하나의 규약으로 모이지 않았으므로, 호출하려는
+엔드포인트가 어느 형태인지 [OpenAPI 스키마](#openapi-schema)나 아래 표에서 확인하고
+쓰세요. 마지막 열은 이 릴리스의 공개 [OpenAPI 스키마](#openapi-schema)에서 형태별
+엔드포인트 수를 센 값입니다.
 
 | 형태 | 쿼리 파라미터 | 응답 필드 | 엔드포인트 수 |
-|---|---|---|---|
+|---|---|---| --- |
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
-| 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
+| 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 18 |
+| 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
+| 커서 | `limit`, `cursor` | `items`, `next_cursor` | 5 |
+| 한도만 | `limit` | `items` | 3 |
+
+커서 형태는 보안 결과, 예외, 보안 검사 실행, 보류 항목 목록이 씁니다. 한 응답의
+`next_cursor`를 다음 요청의 `cursor`로 보내고, 그 값이 `null`이면 멈춥니다.
 
 같은 형태 안에서도 기본값과 최대값이 갈리므로 값을 코드에 박지 마세요.
 
@@ -136,13 +159,14 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 번호 (`page_size`) | `50`, `/v1/notifications`만 `20` | `200` |
 | 번호 (`size`) | `20`, 검색은 `25`, 소스 트리는 `100` | `100`, 소스 트리만 `500` |
 
-`page`는 1부터 시작하고 `offset`은 0부터 세는 행 오프셋입니다. 둘 다 상한이 있으며,
-상한을 넘긴 요청은 조용히 잘리지 않고 거부됩니다.
+`page`는 1부터 시작하며 상한이 있고, `offset`은 0부터 세는 행 오프셋이며 상한이 없습니다.
+`page`가 상한을 넘기면 조용히 잘리지 않고 거부됩니다.
 
-`sort`는 페이지네이션과 별개이며 10개 엔드포인트가 받습니다(컴포넌트, 라이선스,
-의무사항, 취약점, 컴플라이언스, 인벤토리 목록과 각각의 CSV 내보내기). 콤마로 구분한
-`field` 또는 `-field`를 받고 앞의 빼기 기호가 내림차순입니다. 허용되는 필드는
-엔드포인트마다 다릅니다.
+`sort`는 페이지네이션과 별개이며 컴포넌트, 라이선스, 의무사항, 취약점, 컴플라이언스,
+인벤토리 목록과 각각의 CSV 내보내기가 받습니다. 필드 이름 하나를 받고 방향은
+`order`(`asc` 또는 `desc`)로 정합니다. 예: `?sort=severity&order=desc`. 허용되는 필드는
+엔드포인트마다 다르며, 그 밖의 값은 `422`입니다. 보안 결과 목록도 `sort`를 받지만 값마다
+방향이 정해져 있고 `order`는 없습니다.
 
 오프셋 형태의 응답 envelope입니다.
 
@@ -155,8 +179,8 @@ Authorization: Bearer tos_<prefix>_<secret>
 }
 ```
 
-번호 형태입니다. 쿼리 파라미터가 `page`/`size`인 엔드포인트도 응답 필드는
-`page_size`입니다.
+번호 형태입니다. 응답 필드는 `page`/`page_size` 엔드포인트에서는 `page_size`이고,
+`page`/`size` 엔드포인트(예: `GET /v1/projects`, `GET /v1/scans`)에서는 `size`입니다.
 
 ```json
 {
@@ -167,14 +191,14 @@ Authorization: Bearer tos_<prefix>_<secret>
 }
 ```
 
-### 왜 셋이고 앞으로 어떻게 되는지 {#pagination-convergence}
+### 왜 여럿이고 앞으로 어떻게 되는지 {#pagination-convergence}
 
 설계가 아니라 누적입니다. 새 엔드포인트가 기존 형태를 따르도록 강제하는 장치가 없었고,
 각각은 작성 시점에 나름 합리적이었습니다. 그래도 이것은 결함입니다. 클라이언트
 라이브러리나 내보내기 스크립트가 형태마다 분기를 두어야 하고, 이 절은 그 비용을
 드러내기 위한 것이지 정당화하려는 것이 아닙니다.
 
-새 엔드포인트는 공용 스키마 하나를 쓰므로 위 숫자는 더 늘지 않습니다. 기존 29개는
+새 엔드포인트는 공용 스키마 하나를 쓰므로 형태가 더 늘지 않습니다. 기존 엔드포인트는
 의도적으로 두었습니다. BomLens Portal은 1.0 이전이고
 [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md)가 마이너
 릴리스에서 HTTP API가 바뀔 수 있다고 밝히고 있습니다. 형태를 통일하는 것은 파괴적
@@ -203,8 +227,8 @@ Authorization: Bearer tos_<prefix>_<secret>
 ```json
 {
   "all_succeeded": false,
-  "total": 300,
-  "created": 287,
+  "total": 200,
+  "created": 187,
   "already_existed": 8,
   "failed": 5,
   "failed_by_status": { "forbidden": 4, "rate_limited": 1 },
@@ -243,14 +267,13 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 ## 표면 맵
 
-백엔드 내부 경로(Traefik이 `/api` 제거 후):
+포털 주소에서 호출하는 백엔드 경로의 일부입니다. 전체 목록은 Redoc에 있습니다.
 
 ```
 POST   /auth/register                        익명
 POST   /auth/login                           익명, bearer 발급
 POST   /auth/refresh                         익명, 회전
 POST   /auth/logout
-GET    /auth/me                              self
 POST   /auth/forgot-password                 익명
 POST   /auth/reset-password                  익명
 GET    /auth/oauth/{provider}/authorize      익명
@@ -261,7 +284,7 @@ GET    /v1/users/me/notification-prefs
 PUT    /v1/users/me/notification-prefs
 GET    /v1/users/me/oauth-identities
 DELETE /v1/users/me/oauth-identities/{identity_id}   # last-OAuth + has-password 게이팅
-                                                     # 409 → urn:trustedoss:problem:last-oauth-link
+                                                     # 409 → urn:trustedoss:problem:oauth_unlink_blocks_login
 
 GET    /v1/projects                          목록 (팀 범위). ?gate=blocked, ?kev_due=1, ?stale=1 은
                                              액션 큐 항목 하나로 거름(페이지 나누기 전)
@@ -299,6 +322,7 @@ GET    /v1/gate-policies/effective/{project_id}
 GET    /v1/scans                             목록
 GET    /v1/scans/{id}
 POST   /v1/scans/{id}/post-pr-comment
+POST   /v1/scans/{id}/cancel                 그 스캔을 가진 팀의 developer 이상
 
 GET    /v1/components/{component_id}
 
@@ -313,10 +337,10 @@ POST   /v1/approvals
 PATCH  /v1/approvals/{id}/transition         # If-Match 필수
 DELETE /v1/approvals/{id}
 
-GET    /metrics                                       off by default; 404 when off or on a wrong token
-GET    /v1/notification-rules/org/{organization_id}   who else hears, deployment-wide
-POST   /v1/notification-rules/org/{organization_id}   super_admin only
-GET    /v1/notification-rules/teams/{team_id}         includes the organization's own
+GET    /metrics                                       기본 꺼짐; 꺼져 있거나 토큰이 틀리면 404
+GET    /v1/notification-rules/org/{organization_id}   누가 더 알림을 받는지, 배포 전체
+POST   /v1/notification-rules/org/{organization_id}   super_admin 전용
+GET    /v1/notification-rules/teams/{team_id}         조직 규칙도 함께 보임
 POST   /v1/notification-rules/teams/{team_id}         group_admin
 DELETE /v1/notification-rules/{rule_id}
 GET    /v1/notifications
@@ -346,7 +370,7 @@ DELETE /v1/admin/teams/{id}
 POST   /v1/admin/teams/{id}/members
 DELETE /v1/admin/teams/{id}/members/{user_id}
 GET    /v1/admin/scans                       전역 큐
-POST   /v1/admin/scans/{scan_id}/cancel      실행 중 스캔 취소
+POST   /v1/admin/scans/{scan_id}/cancel      모든 팀의 스캔 취소
 GET    /v1/admin/audit                       감사 로그 쿼리
 GET    /v1/admin/audit/export.csv            스트리밍 CSV
 GET    /v1/admin/health                      컴포넌트 liveness
@@ -359,6 +383,8 @@ DELETE /v1/admin/backup/{name}
 ```
 
 전체 스키마(요청 본문, 응답 형태, 검증 룰)는 [API 레퍼런스](pathname:///reference/api)에 있습니다.
+
+이 레퍼런스의 역할 이름은 포털 화면을 따릅니다. 팀 관리자는 API 요청과 응답에서 역할 값 `group_admin`이고, 슈퍼 관리자는 `super_admin`입니다.
 
 ### Optimistic concurrency
 
@@ -375,7 +401,7 @@ DELETE /v1/admin/backup/{name}
 
 `GET /v1/gate-policies/teams/{team_id}`와 성공한 모든 PUT은 `ETag` 헤더를 돌려줍니다. 다음 PUT에서 이 값을 `If-Match`로 보내면 그사이 다른 사람이 저장한 내용을 덮어쓰지 않습니다. 읽은 결과가 "아직 행 없음"이었다면 대신 `If-None-Match: *`를 보냅니다. 그사이 아무도 행을 만들지 않았을 때만 새로 만듭니다. 두 헤더 모두 선택 사항입니다. 둘 다 없는 PUT은 이 헤더를 지원하기 전과 같이 조건 없이 행을 바꿉니다.
 
-조직이 정책 변경을 승인 대상으로 두면(`policy_change_approval`), 게이트를 약하게 만드는 PUT이나 DELETE는 행을 바꾸지 않고 변경 요청과 함께 `202`로 응답합니다. [게이트 정책, 적용 제외 선언, 기준 업로드 키](check-policies-api.md#other-writes)를 참고하십시오.
+조직이 정책 변경을 승인 대상으로 두면(`policy_change_approval`), 게이트를 약하게 만드는 PUT이나 DELETE는 행을 바꾸지 않고 변경 요청과 함께 `202`로 응답합니다. [게이트 정책, 적용 제외 선언, 근거 업로드 키](check-policies-api.md#other-writes)를 참고하십시오.
 
 | 요청 | 응답 | Problem `type` |
 |---|---|---|
@@ -406,6 +432,8 @@ WSS  /ws/scans/{scan_id}
 ```json
 { "type": "auth", "token": "<JWT access token>" }
 ```
+
+브라우저가 아닌 클라이언트(명령줄 도구나 서버 프로그램)도 `CORS_ALLOWED_ORIGINS`에 있는 값을 `Origin` 헤더로 보내야 합니다. 개발 환경이 아니면 `Origin`이 없는 핸드셰이크는 HTTP `403`으로 거부되며, 목록에 없는 `Origin`도 같은 응답을 받습니다.
 
 게이트웨이는 첫 프레임이 `WEBSOCKET_AUTH_TIMEOUT_SECONDS`(기본 1.0초) 안에 도착하지 않으면 코드 `1008` / 사유 `auth_timeout`으로 연결을 닫습니다.
 
@@ -472,13 +500,29 @@ curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 - 로그인(`/auth/login`) — IP 키 5/분. 429 + `Retry-After: 60`.
 - 비밀번호 재설정(`/auth/forgot-password`) — IP 키 5/분(`PASSWORD_RESET_RATE_LIMIT`로 변경 가능); 주소별 쿨다운은 `Retry-After`로 반환.
 
+통합 클라이언트가 가장 먼저 만나는 한도는 다음과 같습니다. 따로 적지 않은 것은 키나 사용자 단위로 적용되며, "고정값"이라고 적은 줄을 빼면 각 한도는 표의 환경변수에서 읽습니다.
+
+| 한도 | 기본값 | 변수 |
+|---|---|---|
+| 스캔 시작 | `20/minute` | `SCAN_TRIGGER_RATE_LIMIT` |
+| 팀당 동시 스캔(`429`, 유형 `urn:trustedoss:problem:concurrent_scan_limit`) | `10` | `SCAN_CONCURRENCY_CAP_PER_TEAM` |
+| 폴링하는 엔드포인트의 읽기 | `60/minute` | `API_READ_RATE_LIMIT` |
+| 검색 | `20/minute` | `SEARCH_RATE_LIMIT` |
+| CSV 내보내기 | `5/minute` | `CSV_EXPORT_RATE_LIMIT` |
+| Webhook 수신, 출처 IP 단위 | `120/minute` | `WEBHOOK_RATE_LIMIT` |
+| 보안 결과 변경 | `30/minute` | `SECURITY_FINDING_MUTATION_RATE_LIMIT` |
+| 게이트 판정 | `60/minute` | `GATE_VERDICT_RATE_LIMIT` |
+| SARIF 업로드와 배포 기록 보고 | 각각 따로 `60/minute` | 고정값 |
+
+거부된 요청은 `429`와 `Retry-After`로 답합니다.
+
 :::note
 `Idempotency-Key` 요청 처리와 `X-RateLimit-*` 응답 헤더는 로드맵 항목이며 현재 릴리스에서는 구현되어 있지 않습니다.
 :::
 
 ## 스캔 취소
 
-일반 사용자는 스캔을 직접 취소할 수 없습니다. 운영자는 `POST /v1/admin/scans/{scan_id}/cancel`(super-admin 전용)로 취소합니다.
+`developer` 이상의 사용자는 자기 팀의 대기 중이거나 실행 중인 스캔을 `POST /v1/scans/{scan_id}/cancel`로 취소합니다. 다른 팀의 스캔은 `404`입니다. 슈퍼 관리자는 `POST /v1/admin/scans/{scan_id}/cancel`로 모든 팀의 스캔을 취소합니다.
 
 ## 관측성
 
@@ -486,7 +530,7 @@ curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 
 ## 버전 관리
 
-경로에 `/v1`을 포함합니다. Breaking 변경은 `/v2`로 이동. `/v1` 안에서:
+경로에 `/v1`을 포함합니다. 1.0.0부터 breaking 변경은 `/v2`로 이동합니다. 그전에는 [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md)가 밝히듯 마이너 릴리스에서 HTTP API가 바뀔 수 있습니다. `/v1` 안에서:
 
 - 응답에 새 옵셔널 필드 추가는 breaking이 아님.
 - 요청에 새 필수 필드 추가는 새 엔드포인트 또는 feature 헤더 뒤에 게이팅.

@@ -3,7 +3,6 @@ id: approvals
 title: Approvals
 description: Approve component approvals for conditional licenses, finding status changes and exceptions, and integrate with legal review.
 sidebar_label: Approvals
-sidebar_position: 6
 ---
 
 # Approvals
@@ -11,7 +10,7 @@ sidebar_position: 6
 The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
-Engineers with `developer` or higher on the project's team requesting approval; legal / compliance reviewers and Team Admin role members disposing requests.
+Engineers with `developer` or higher in the project's group requesting approval (`POST /v1/approvals` answers `403` below that); a direct Team Admin of that group, or a super admin, disposing requests. A Team Admin who only inherits access from a group above can see a request but gets `403` when deciding it.
 :::
 
 ## State machine
@@ -43,8 +42,6 @@ Each row shows:
 - **Requested at** — the request timestamp.
 - **Open**: a button that appears when you hover the row or move focus into it, and opens the request's drawer. Selecting anywhere in the row does the same.
 
-The list endpoint resolves the component and project display fields with two batched `IN(...)` lookups (the `ComponentApproval` model intentionally does not carry cross-domain relationships), so a queue with hundreds of rows still renders in one round-trip.
-
 ![/approvals queue: table with Pending / Under review / Approved / Rejected status badges, component identity, project, requested-by actor, and per-row Actions](/img/screenshots/user-approvals-inbox.png)
 
 ## Requesting approval
@@ -66,8 +63,22 @@ The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed
 
 1. Open the row to slide in the drawer.
 2. Click **Start review**. The state moves to Under review and the reviewer field is set to you.
-3. Read the license terms and the obligations the portal lists.
-4. Choose **Approve** or **Reject**. Both prompt for an optional **decision note** (`decision_note`, ≤ 2000 chars). The note is stored on the approval row for audit.
+3. The drawer shows the component, project, team, status, requester and decider. It does not show the license or obligations: read them on the project's **Components** tab and **Obligations** tab.
+4. Choose **Approve** or **Reject**. For a component request the drawer has no note field. To keep a note for audit, set `decision_note` (up to 2000 characters) through the API:
+
+   ```bash
+   # Read the current version from the ETag response header
+   curl -sS -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
+     https://<your-host>/v1/approvals/<request-uuid>
+
+   # Send that value in If-Match, quotes included
+   curl -sS -X PATCH https://<your-host>/v1/approvals/<request-uuid>/transition \
+     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -H 'If-Match: "<version>"' \
+     -d '{"action": "approved", "decision_note": "Dynamic linking only, notice added"}'
+   ```
+
+   The request must be **Under review** before it can be approved. `412` means someone changed the request in the meantime: read the version again.
 
 ![Approval drawer — Pending status with Start Review and Reject decision buttons](/img/screenshots/user-approvals-decision-drawer.png)
 
@@ -77,7 +88,7 @@ A successful disposition:
 
 - Locks the verdict on the underlying component for that project.
 - Records the verdict in the audit log.
-- Updates the project's risk score on the next scan.
+- Does not change the project's risk score or the build gate result. Approval is a record: neither calculation reads it, and a new scan does not change that.
 - Notifies the requester when the request is approved or rejected (`approval_state_changed`: in-app, plus Slack or Teams when the requester's switch for that channel is on). No email is sent, the team is not notified, and a request that a scan created has no requester to notify.
 
 ### Rejected verdict {#rejected-verdict}
@@ -85,10 +96,8 @@ A successful disposition:
 :::warning
 An approval marked **Rejected** does **not** currently re-classify the
 underlying component as forbidden in the build gate — the gate
-evaluates the `forbidden` license tier only (see
-`apps/backend/services/policy_gate.py`). The Rejected verdict is
-recorded on the approval row and in the audit log for evidence, but at
-v0.10.0 it does **not** block CI: a subsequent scan still classifies
+evaluates the `forbidden` license tier only (see [Merge gates](./merge-gates.md)). The Rejected verdict is
+recorded on the approval row and in the audit log for evidence, but in this release it does **not** block CI: a subsequent scan still classifies
 the component as `conditional` and the build proceeds. Until
 promotion-on-rejection lands (the roadmap), enforce the verdict
 out-of-band — e.g. open a tracking issue against the project and
@@ -178,7 +187,7 @@ meanwhile, or an upload is being processed (with the seconds to wait).
 
 A request on a vulnerability covers that package and vulnerability in every
 scan of the project (see
-[Resolved automatically, and back again](vulnerabilities.md#finding-lifecycle)),
+[Resolved automatically, and back again](./triage.md#finding-lifecycle)),
 and its link opens the vulnerability as the latest scan that found it shows
 it. The API names such a request `subject_kind` `security_finding` with
 `finding_id` null. Since 0.31.0 there are no `sca_finding` requests: the
@@ -240,7 +249,7 @@ After disposing a request:
 <!-- docs-uat: id=approvals-state-badge-updates kind=ui harness=approvalsDispose tier=nightly -->
 1. The state badge updates immediately.
 <!-- docs-uat: id=approvals-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records `target_table=component_approvals&action=update` with `previous_status`, `new_status`, `decision_note` in the diff.
+2. The audit log records an `update` row for `component_approvals` with `previous_status`, `new_status`, `decision_note` in the diff.
 
    ```sql
    SELECT count(*) FROM audit_logs
@@ -265,7 +274,7 @@ After disposing a request:
 
 ### Approval queue is empty but conditional-license components exist
 
-The request was already disposed (Approved / Rejected). The default queue view filters to Pending + Under review. Switch the state filter to **All**.
+The request was already disposed (Approved / Rejected). The default queue view filters to Pending + Under review. Switch the status filter to **All statuses**.
 
 ### Cannot start review on a request
 
@@ -277,13 +286,13 @@ By design in this release — see the [Rejected verdict caveat](#rejected-verdic
 
 ### Approved verdict still warns in the next scan
 
-The state badge update is immediate, but the project's risk score and the conditional-warning surface only refresh after a new scan completes. If a scan was already in flight when you disposed the request, that scan still reflects the previous state. Trigger a new scan.
+Approval does not change the risk score, the gate result or the conditional-license warning, so a new scan shows the same warnings. The decision is a record of who agreed to the use. The component leaves the queue, and a new request opens only when the set of licenses changes.
 
 ## Roadmap
 
 Items the manual previously promised that are not in this release; tracked for later releases.
 
-- Filter by project / license / component / requested-by on the queue toolbar — planned; today only **status** + **date range** are exposed.
+- Filter by project / license / component / requested-by on the queue toolbar - planned; today the filters are **Status** (including **All statuses**) and a **Requested** date range.
 - License / Reviewer / Justification columns on the queue rows — planned; today these surface inside the drawer only.
 - "New request" UI form (Project / purl / Justification) — planned; the `POST /v1/approvals` endpoint is the only way to seed a manual request today.
 - Multi-select bulk verdict for Team Admin reviewers: planned.

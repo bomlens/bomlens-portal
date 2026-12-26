@@ -3,7 +3,6 @@ id: live-demo
 title: 읽기 전용 데모
 description: 브라우저에서 정적 데모로 BomLens Portal을 둘러보거나, 매일 밤 데이터셋을 초기화하는 읽기 전용 데모 인스턴스를 직접 운영합니다.
 sidebar_label: 데모
-sidebar_position: 4
 ---
 
 # 읽기 전용 데모
@@ -18,8 +17,8 @@ BomLens Portal을 실제로 쓰려고 설치하기 전에 살펴보는 방법은
 있습니다. 릴리스를 만들 때 캡처한 API 응답으로 동작하는 웹 앱 빌드라서, 브라우저
 안에서만 동작하고 서버로는 아무것도 보내지 않습니다.
 
-- **역할 선택**: 로그인 화면에서 역할을 고릅니다. **Continue as administrator**는
-  모든 프로젝트와 관리자 화면을 보고, **Continue as developer**는 한 팀의 프로젝트를
+- **역할 선택**: 로그인 화면에서 역할을 고릅니다. **관리자로 계속**은
+  모든 프로젝트와 관리자 화면을 보고, **개발자로 계속**은 한 팀의 프로젝트를
   봅니다. 계정이나 비밀번호는 필요 없고, 상단 배너에서 두 역할을 바꿀 수 있습니다.
 - **둘러보기**: 프로젝트, 컴포넌트, 취약점, 라이선스, 의무사항, SBOM, 스캔, 승인을
   볼 수 있습니다. 데이터는 시드된 데모 데이터셋과 오픈소스 프로젝트 세 개의 스캔
@@ -51,7 +50,7 @@ BomLens Portal을 실제로 쓰려고 설치하기 전에 살펴보는 방법은
 초기화됩니다.
 
 데모 데이터셋으로 시드한 인스턴스에는 시드된 데모 계정이 있습니다.
-`explore@demo.trustedoss.dev`(Super admin), `dev@demo.trustedoss.dev`(Developer),
+`admin@demo.trustedoss.dev`와 `explore@demo.trustedoss.dev`(Super admin), `dev@demo.trustedoss.dev`(Developer),
 팀별 `*-admin@demo.trustedoss.dev` 계정이며, 비밀번호는 모두
 `DEMO_SUPER_ADMIN_PASSWORD` 값입니다(아래 **데모 비밀번호 고정** 참고). 로그인
 화면에는 `explore@demo.trustedoss.dev`의 자격 증명을 채우는 버튼이 있습니다. 이
@@ -59,11 +58,14 @@ BomLens Portal을 실제로 쓰려고 설치하기 전에 살펴보는 방법은
 따로 알려 주세요. 회원가입은 제공하지 않습니다. 계정을 만드는 것도 쓰기 작업이기
 때문입니다.
 
-두 가지 독립적인 구성 요소로 이루어집니다.
+다음 순서로 구성합니다.
 
-1. **`DEMO_READ_ONLY` 읽기 전용 모드** (모든 배포).
-2. **일일 자동 리셋** (데모 호스트의 systemd 타이머가 리셋 스크립트를 백엔드
+1. 포털을 설치하고([Docker Compose](./docker-compose.md)) `.env`에 `DEMO_READ_ONLY`와 `DEMO_SUPER_ADMIN_PASSWORD`를 설정합니다.
+2. 데모 데이터셋을 한 번 채웁니다.
+3. 일일 자동 리셋을 설치합니다(데모 호스트의 systemd 타이머가 리셋 스크립트를 백엔드
    컨테이너 안에서 실행).
+
+선택 사항으로, 데모 오버레이가 작은 호스트에 맞게 스택 크기를 줄이고 방문자가 제한된 스캔을 실행하게 합니다.
 
 ## 1. 읽기 전용 모드 (`DEMO_READ_ONLY`)
 
@@ -74,7 +76,7 @@ DEMO_READ_ONLY=true
 ```
 
 (허용되는 truthy 값은 `1`, `true`, `yes`, `on`이며 대소문자를 구분하지 않습니다. 요청 시점에
-읽으므로, 값을 바꿀 때 재빌드 없이 프로세스 재시작만 하면 됩니다.)
+읽지만 컨테이너를 다시 만들어야 반영됩니다([`.env` 변경 적용](./docker-compose.md#apply-env-changes) 참고). 재빌드는 필요 없습니다.)
 
 활성화되면 단일 미들웨어가 **API 전체**에 정책을 강제하므로, 개별 엔드포인트가
 정책을 우회할 수 없습니다.
@@ -83,7 +85,7 @@ DEMO_READ_ONLY=true
 - **쓰기는 기본 차단**: 모든 `POST`, `PUT`, `PATCH`, `DELETE`(및 기타 메서드)는
   **허용 목록(allow-list)**에 없으면 거부됩니다.
 - 허용 목록은 데모에 꼭 필요한 인증 흐름뿐입니다: `POST /auth/login`,
-  `POST /auth/refresh`, `POST /auth/logout`. 그 외 회원가입, 비밀번호 재설정·
+  `POST /auth/refresh`, `POST /auth/logout`과, `DEMO_ALLOW_SANDBOX_SCANS`를 켰을 때 아래 두 스캔 쓰기입니다. 그 외 회원가입, 비밀번호 재설정·
   변경, 프로젝트 생성, 스캔 트리거, 승인, 설정, 웹훅, 파일 업로드는 모두
   차단됩니다.
 
@@ -143,7 +145,32 @@ SPA는 공개 `GET /health` 응답(`{"status":"ok","demo_read_only":true}`)에�
 
 실제 경계는 미들웨어이며, UI 게이팅은 막다른 클릭을 줄이는 보조 수단입니다.
 
-## 2. 일일 자동 리셋 (systemd 타이머)
+### 데모 오버레이와 방문자 스캔 {#demo-overlay}
+
+`docker-compose.demo.yml`은 스택을 2 vCPU / 4 GB 호스트에 맞게 줄이고(메모리 상한, 스캔 슬롯 하나, 작은 Postgres) 방문자의 소스 다운로드를 10 MiB로, 팀당 동시 스캔을 하나로 제한합니다. 운영용 파일 위에 겹쳐 씁니다. 파일 이름을 `.env`에 한 번 적어 두면 `scripts/upgrade.sh`와 `scripts/restore.sh`를 포함한 모든 명령이 같은 파일을 씁니다(두 스크립트는 `.env`의 `COMPOSE_FILE`을 읽습니다. `scripts/lib/compose_args.sh` 참고. 명령줄에만 `-f`를 주면 데모 오버레이가 빠집니다).
+
+```bash
+# .env
+COMPOSE_FILE=docker-compose.yml:docker-compose.demo.yml
+```
+
+`COMPOSE_FILE`을 설정하면 `docker-compose`가 `docker-compose.override.yml`을 더는 자동으로 읽지 않습니다. 덮어쓰기 파일이 있으면 맨 뒤에 적습니다. `COMPOSE_FILE=docker-compose.yml:docker-compose.demo.yml:docker-compose.override.yml`. 그다음 `-f` 없이 명령을 실행하고, 바꿀 때마다 컨테이너를 다시 만듭니다.
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+`.env`에 `DEMO_ALLOW_SANDBOX_SCANS=true`도 설정하면(`DEMO_READ_ONLY`와 함께일 때만 동작) 방문자가 시드된 **Demo Sandbox** 프로젝트에 제한된 실시간 스캔을 실행하거나 SBOM을 올릴 수 있습니다. 허용하는 것은 `POST /v1/projects/{id}/scans`와 `POST /v1/projects/{id}/sbom-ingest` 두 가지뿐이고 나머지는 계속 거부됩니다. 샌드박스 프로젝트가 만들어지도록 그 뒤에 시드를 한 번 더 실행하십시오.
+
+## 2. 데이터셋 채우기와 일일 자동 리셋 (systemd 타이머) {#daily-reset}
+
+새로 설치한 인스턴스에는 데모 데이터가 없습니다. 리셋 스크립트를 한 번 직접 실행해 채웁니다.
+
+```bash
+docker-compose -f docker-compose.yml exec -T -e APP_ENV=demo backend python -m scripts.reset_demo
+```
 
 데모 호스트에서는 리셋을 **systemd 타이머**로 실행합니다. 유닛 파일은
 `deploy/systemd/`에 있습니다.
@@ -176,14 +203,18 @@ SPA는 공개 `GET /health` 응답(`{"status":"ok","demo_read_only":true}`)에�
 - `APP_ENV`가 `dev` 또는 `demo`가 아니면 **실행을 거부**합니다(프로덕션
   데이터베이스에는 절대 실행되지 않음).
 
-호스트에서 타이머를 설치하고 활성화합니다.
+복사하기 전에 유닛을 고치십시오. 유닛에는 `User=trustedoss`, `WorkingDirectory=/opt/trustedoss/portal`, `ExecStart`의 `docker-compose` 경로가 적혀 있는데 이 가이드는 그 어느 것도 만들지 않습니다. 이 호스트에서 `docker-compose`를 실행할 수 있는 사용자, 저장소를 복제한 디렉터리, `docker-compose`의 실제 경로(`command -v docker-compose`)로 바꾸십시오. 그렇지 않으면 타이머가 매일 실패하고 데이터가 초기화되지 않습니다. 그다음 호스트에서 타이머를 설치하고 활성화합니다.
 
 ```bash
 sudo cp deploy/systemd/trustedoss-demo-reset.service /etc/systemd/system/
 sudo cp deploy/systemd/trustedoss-demo-reset.timer   /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now trustedoss-demo-reset.timer
+sudo systemctl start trustedoss-demo-reset.service
+systemctl status trustedoss-demo-reset.service --no-pager
 ```
+
+마지막 두 줄은 리셋을 지금 한 번 실행하고 성공했는지 보여 줍니다.
 
 :::note 데모 비밀번호 고정
 호스트 `.env`에 `DEMO_SUPER_ADMIN_PASSWORD`를 설정하세요. 설정하지 않으면 무작위
@@ -206,7 +237,7 @@ docker-compose -f docker-compose.yml exec -T -e APP_ENV=demo backend python -m s
 ## 로컬 읽기 전용 데모 (Docker Compose)
 
 읽기 전용 모드는 모든 배포에서 동작합니다. 로컬 읽기 전용 인스턴스는 `.env`에
-`DEMO_READ_ONLY=true`를 추가하고 백엔드를 다시 만들면(`docker-compose up -d backend`) 됩니다. systemd 타이머는
+`DEMO_READ_ONLY=true`를 추가하고 백엔드를 다시 만들면(`docker-compose -f docker-compose.dev.yml up -d backend`) 됩니다. systemd 타이머는
 데모 호스트용이며, 로컬에서는 깨끗한 데이터셋이 필요할 때마다 백엔드 컨테이너
 안에서 리셋을 다시 실행하세요.
 

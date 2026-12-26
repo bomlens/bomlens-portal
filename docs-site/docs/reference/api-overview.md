@@ -3,7 +3,6 @@ id: api-overview
 title: API overview
 description: REST API surface — auth, paths, errors, pagination, and pointers to the live OpenAPI / Swagger UI.
 sidebar_label: API overview
-sidebar_position: 3
 ---
 
 # API overview
@@ -15,7 +14,7 @@ Engineers integrating with the portal — CI runners, partner tooling, custom da
 :::
 
 :::tip Full reference
-This page is the orientation. For the complete, browsable endpoint-by-endpoint reference — request bodies, response schemas, and validation rules — see the **[API reference (Redoc)](pathname:///reference/api)**. It is rendered from a committed OpenAPI snapshot and ships with the docs site (no running backend required).
+This page is the orientation. For the complete, browsable endpoint-by-endpoint reference (request bodies, response schemas, and validation rules), see the **[API reference (Redoc)](pathname:///reference/api)**. It is rendered from the OpenAPI schema of a default installation and ships with the docs site (no running backend required). Endpoints of features that are off by default, such as services, change requests, check policies, gate verdicts, deployment records and code host connections, are not in that schema. They are described on their own pages and are missing from the Redoc reference, the [Postman collection](./postman-collection.md) and the [Python SDK](./python-sdk.md).
 :::
 
 :::info Path mapping
@@ -28,7 +27,7 @@ Paths start with `/v1`, `/auth`, `/ws` or `/health`, with no prefix in front. Tr
 https://<your-portal>/v1
 ```
 
-Trailing slashes are normalized — both `/projects` and `/projects/` work.
+Call paths without a trailing slash. A request with one is answered with a `307` redirect to the path without it, which some HTTP clients do not follow for a `POST`.
 
 ## Authentication
 
@@ -44,6 +43,14 @@ Authorization: Bearer <access_token>
 ```
 
 Issued by `POST /auth/login`. 30-minute lifetime by default. Refresh via the rotation cookie returned at login.
+
+An account with multi-factor authentication turned on signs in in two steps. `POST /auth/login` answers `202` with a body that has no token:
+
+```json
+{ "mfa_required": true, "mfa_token": "<pending token>", "expires_in": 300 }
+```
+
+Send the `mfa_token` and the code from the authenticator app to `POST /auth/mfa/verify`, which answers with the access token and the refresh cookie as a normal login does. A client that expects `200` and an `access_token` from the first call stops at this step. The OpenAPI schema does not declare the `202`.
 
 ### API key (machine clients)
 
@@ -82,16 +89,25 @@ the SBOM, VEX, NOTICE and report downloads, takes an access token.
 The following do **not** require a JWT:
 
 - `GET /health` (backend liveness)
+- `GET /health/ready` (readiness)
 - `GET /healthz` (frontend container liveness; not a v1 surface)
 - `POST /auth/register`
 - `POST /auth/login`
 - `POST /auth/refresh`
+- `POST /auth/logout`
+- `POST /auth/mfa/verify` (second step of a sign-in with multi-factor authentication)
 - `POST /auth/forgot-password`
 - `POST /auth/reset-password`
+- `GET  /auth/oauth/providers`
 - `GET  /auth/oauth/{provider}/authorize`
 - `GET  /auth/oauth/{provider}/callback`
+- `POST /v1/client-errors` (browser error reports)
 - `POST /v1/webhooks/github` (HMAC-authenticated)
 - `POST /v1/webhooks/gitlab` (token-authenticated)
+- `POST /v1/webhooks/github-app` and `POST /v1/webhooks/gitlab/projects/{project_id}/pipeline` (verified by signature or token, and present only when the feature is on)
+- `GET /metrics` (answers `404` when metrics are off or the configured metrics token is missing or wrong)
+
+Do not build a firewall or proxy rule from this list alone; read the endpoint in the schema.
 
 ## Errors — RFC 7807
 
@@ -99,35 +115,44 @@ All 4xx and 5xx responses carry `Content-Type: application/problem+json` with th
 
 ```json
 {
-  "type":     "https://trustedoss.io/problems/forbidden",
-  "title":    "Forbidden",
+  "type":     "about:blank",
+  "title":    "this API key is read-only; issue a read-write key to change anything",
   "status":   403,
-  "detail":   "API key 'tos_a1b2c3d4_…' lacks required action 'scan:trigger'.",
-  "instance": "/v1/projects/01H…/scans"
+  "detail":   "this API key is read-only; issue a read-write key to change anything",
+  "instance": "/v1/projects/<project UUID>/scans"
 }
 ```
+
+Many errors, like this one, have `type` `about:blank`. Tell them apart by the status code, the `title` and the extension fields rather than by `type`. Errors that have their own kind carry a `type` under one of three prefixes: `https://docs.trustedoss.io/errors/`, `https://trustedoss.dev/problems/` or `urn:trustedoss:problem:`. A client that branches on `type` has to handle `about:blank` as the common case.
 
 `title` and `detail` are always English, regardless of the caller's `Accept-Language` or the signed-in user's UI language preference. The backend has no i18n framework (no gettext/babel, no `Accept-Language` handling anywhere in the request path); only `apps/frontend`'s UI strings are translated. See [Server-generated output is English-only](../contributor-guide/coding-standards.md#server-generated-output-is-english-only).
 
 Domain extensions are `snake_case` and modelled in the OpenAPI schema. Two well-known examples:
 
-| Type URI | Status | Triggered by |
-|---|---|---|
-| `…/last-super-admin` | 409 | Demoting the last super-admin. |
-| `…/disk-pressure` | 503 | New scan rejected because disk is above hard limit. |
+| Type | Status | Title and extension | Triggered by |
+|---|---|---|---|
+| `about:blank` | 422 | `Last Super Admin Protected`, `last_super_admin_protected: true` | Demoting or deactivating the last super admin. |
+| `about:blank` | 503 | `Workspace Disk Full` | New scan rejected because disk is above the hard limit. |
 
 ## Pagination
 
-**There are three shapes, not one.** This page previously described a single
-`limit` / `offset` contract; that was true of eight endpoints and wrong about
-the other twenty-one. Read the shape off the endpoint you are calling, in the
+**There is more than one shape.** The list endpoints did not converge on a single
+contract, so read the shape off the endpoint you are calling, in the
 [OpenAPI schema](#openapi-schema) or the table below, rather than assuming one.
+The last column counts the endpoints with each shape in the published
+[OpenAPI schema](#openapi-schema) of this release.
 
 | Shape | Query params | Response fields | Endpoints |
 |---|---|---|---|
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
-| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
-| Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
+| Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 18 |
+| Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
+| Cursor | `limit`, `cursor` | `items`, `next_cursor` | 5 |
+| Limit only | `limit` | `items` | 3 |
+
+The cursor shape is used by the security results, exceptions, security check runs
+and held-finding lists. Send the `next_cursor` of one response as `cursor` of the
+next request, and stop when it is `null`.
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:
 
@@ -137,13 +162,15 @@ Defaults and maxima vary within each shape as well, so do not hard-code them:
 | Numbered (`page_size`) | `50`, except `20` on `/v1/notifications` | `200` |
 | Numbered (`size`) | `20`, except `25` on search and `100` on the source tree | `100`, except `500` on the source tree |
 
-`page` is 1-based. `offset` is a 0-based row count. Both are capped, and a
-request past the cap is rejected rather than silently clamped.
+`page` is 1-based and capped. `offset` is a 0-based row count with no upper bound. A
+`page` request past the cap is rejected rather than silently clamped.
 
-`sort` is separate from pagination and is accepted by ten endpoints (the
-component, licence, obligation, vulnerability, compliance and inventory lists,
-plus their CSV exports). It takes a comma-separated `field` or `-field`, where
-the leading minus is descending, and the permitted fields are per-endpoint.
+`sort` is separate from pagination and is accepted by the component, licence,
+obligation, vulnerability, compliance and inventory lists, plus their CSV
+exports. It takes one field name, and `order` (`asc` or `desc`) sets the
+direction, for example `?sort=severity&order=desc`. The permitted fields are
+per-endpoint, and any other value answers `422`. The security results list also
+takes `sort`, with a fixed direction for each value and no `order`.
 
 Response envelope, offset shape:
 
@@ -156,8 +183,9 @@ Response envelope, offset shape:
 }
 ```
 
-Numbered shape, including the endpoints whose query params are `page` / `size`.
-The response field is `page_size` in both cases:
+Numbered shape. The response field is `page_size` for the `page` / `page_size`
+endpoints and `size` for the `page` / `size` endpoints (for example
+`GET /v1/projects` and `GET /v1/scans`):
 
 ```json
 {
@@ -168,15 +196,15 @@ The response field is `page_size` in both cases:
 }
 ```
 
-### Why three, and what happens next {#pagination-convergence}
+### Why several, and what happens next {#pagination-convergence}
 
 They accumulated. Nothing forced a new endpoint to match an existing one, and
 each was locally reasonable when written. That is a defect, not a design: a
 client library or an export script needs a branch per shape, which is the cost
 this section exists to make visible rather than to excuse.
 
-New endpoints use one shared schema, so the count above stops growing. The
-existing twenty-nine are left alone deliberately. BomLens Portal is pre-1.0 and
+New endpoints use one shared schema, so no further shape is added. The
+existing endpoints are left alone deliberately. BomLens Portal is pre-1.0 and
 [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md)
 says a minor release may change the HTTP API; converging them is a breaking
 change that belongs at 1.0.0, where callers expect one, rather than spread
@@ -205,8 +233,8 @@ run. That is deliberate, and it is what makes a re-run safe.
 ```json
 {
   "all_succeeded": false,
-  "total": 300,
-  "created": 287,
+  "total": 200,
+  "created": 187,
   "already_existed": 8,
   "failed": 5,
   "failed_by_status": { "forbidden": 4, "rate_limited": 1 },
@@ -249,14 +277,13 @@ rather than held; send it again once the earlier scans finish.
 
 ## Surface map
 
-The backend's internal paths (after Traefik strips `/api`):
+A selection of the backend's paths, as they are called on the portal's address. Redoc has the complete list:
 
 ```
 POST   /auth/register                        anonymous
 POST   /auth/login                           anonymous, bearer issue
 POST   /auth/refresh                         anonymous, rotation
 POST   /auth/logout
-GET    /auth/me                              self
 POST   /auth/forgot-password                 anonymous
 POST   /auth/reset-password                  anonymous
 GET    /auth/oauth/{provider}/authorize      anonymous
@@ -267,7 +294,7 @@ GET    /v1/users/me/notification-prefs
 PUT    /v1/users/me/notification-prefs
 GET    /v1/users/me/oauth-identities
 DELETE /v1/users/me/oauth-identities/{identity_id}   # gates last-OAuth + has-password
-                                                     # 409 → urn:trustedoss:problem:last-oauth-link
+                                                     # 409 → urn:trustedoss:problem:oauth_unlink_blocks_login
 
 GET    /v1/projects                          list (team-scoped); ?gate=blocked, ?kev_due=1, ?stale=1
                                              keep one action-queue bucket, before paging
@@ -305,6 +332,7 @@ GET    /v1/gate-policies/effective/{project_id}
 GET    /v1/scans                             list
 GET    /v1/scans/{id}
 POST   /v1/scans/{id}/post-pr-comment
+POST   /v1/scans/{id}/cancel                 developer+ of the scan's own team
 
 GET    /v1/components/{component_id}
 
@@ -352,7 +380,7 @@ DELETE /v1/admin/teams/{id}
 POST   /v1/admin/teams/{id}/members
 DELETE /v1/admin/teams/{id}/members/{user_id}
 GET    /v1/admin/scans                       global queue
-POST   /v1/admin/scans/{scan_id}/cancel      cancel a running scan
+POST   /v1/admin/scans/{scan_id}/cancel      cancel a scan of any team
 GET    /v1/admin/audit                       query the audit log
 GET    /v1/admin/audit/export.csv            streaming CSV
 GET    /v1/admin/health                      component liveness
@@ -365,6 +393,8 @@ DELETE /v1/admin/backup/{name}
 ```
 
 The full schema (request bodies, response shapes, validation rules) is in the [API reference](pathname:///reference/api).
+
+Role names in this reference follow the portal's screens. Team Admin is the role value `group_admin` in API requests and responses, and Super Admin is `super_admin`.
 
 ### Optimistic concurrency
 
@@ -412,6 +442,8 @@ Authentication is handled by the **first message** the client sends, not by quer
 ```json
 { "type": "auth", "token": "<JWT access token>" }
 ```
+
+A client that is not a browser, such as a command-line tool or a server program, must also send an `Origin` header whose value is in `CORS_ALLOWED_ORIGINS`. Outside a development environment a handshake without `Origin` is refused with HTTP `403`, the same answer an origin that is not in the list gets.
 
 The gateway closes the connection with code `1008` / reason `auth_timeout` if the first frame does not arrive within `WEBSOCKET_AUTH_TIMEOUT_SECONDS` (default 1.0 s).
 
@@ -478,13 +510,29 @@ The schema is regenerated at startup. Pin against a release tag if you generate 
 - Login (`/auth/login`): IP-keyed 5/minute. 429 with `Retry-After: 60`.
 - Forgot password (`/auth/forgot-password`): IP-keyed 5/minute (configurable via `PASSWORD_RESET_RATE_LIMIT`); per-address cooldown returned as `Retry-After`.
 
+The limits an integration meets first are these. They apply per key or per user unless noted, and each is read from the environment variable named in the table, except the row marked fixed:
+
+| Limit | Default | Variable |
+|---|---|---|
+| Starting a scan | `20/minute` | `SCAN_TRIGGER_RATE_LIMIT` |
+| Concurrent scans per team (`429`, type `urn:trustedoss:problem:concurrent_scan_limit`) | `10` | `SCAN_CONCURRENCY_CAP_PER_TEAM` |
+| Reads on the polled endpoints | `60/minute` | `API_READ_RATE_LIMIT` |
+| Search | `20/minute` | `SEARCH_RATE_LIMIT` |
+| CSV export | `5/minute` | `CSV_EXPORT_RATE_LIMIT` |
+| Webhook receivers, per source IP | `120/minute` | `WEBHOOK_RATE_LIMIT` |
+| Changing a security finding | `30/minute` | `SECURITY_FINDING_MUTATION_RATE_LIMIT` |
+| Gate verdicts | `60/minute` | `GATE_VERDICT_RATE_LIMIT` |
+| SARIF upload and deployment report | `60/minute`, each counted on its own | fixed |
+
+A refused request answers `429` with `Retry-After`.
+
 :::note
 `Idempotency-Key` request handling and `X-RateLimit-*` response headers are on the roadmap and are not implemented in this release.
 :::
 
 ## Cancelling scans
 
-Regular users do not cancel scans directly. Operators cancel via `POST /v1/admin/scans/{scan_id}/cancel` (super-admin only).
+A user with the `developer` role or higher cancels a queued or running scan of their own team with `POST /v1/scans/{scan_id}/cancel`. A scan of another team answers `404`. A super admin cancels the scan of any team with `POST /v1/admin/scans/{scan_id}/cancel`.
 
 ## Observability
 
@@ -492,7 +540,7 @@ Set `X-Request-ID` on outbound calls; the portal echoes it in the response and l
 
 ## Versioning
 
-The path includes `/v1`. Breaking changes go to `/v2`. Within `/v1`:
+The path includes `/v1`. From 1.0.0, breaking changes go to `/v2`. Until then a minor release may change the HTTP API, as [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md) says. Within `/v1`:
 
 - New optional fields on responses are not breaking.
 - New required fields on requests are gated behind a new endpoint or behind a feature header.

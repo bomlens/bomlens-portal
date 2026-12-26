@@ -3,7 +3,6 @@ id: glossary
 title: 용어집
 description: BomLens Portal 도메인 용어 — SCA, SBOM, VEX, 라이선스 단계, RBAC 역할, CycloneDX / SPDX 매핑.
 sidebar_label: 용어집
-sidebar_position: 4
 ---
 
 # 용어집
@@ -53,9 +52,10 @@ sidebar_position: 4
   **실제 악용**될 0–1 확률. EPSS는 CVSS를 보완합니다 — CVSS는
   심각도, EPSS는 가능성. BomLens Portal은 score를 백분율로, percentile을
   "상위 N%"로 표시하며 `GATE_EPSS_THRESHOLD`로 빌드 게이트를 구동할 수
-  있습니다. EPSS는 Trivy DB에서 옵니다 — Trivy가 채점하지 않는 CVE에는
-  없습니다. [first.org/epss](https://www.first.org/epss/)와
-  [EPSS 사용자 가이드](../user-guide/vulnerabilities.md#epss--악용-확률)
+  있습니다. 점수는 Trivy DB가 아니라 FIRST의 일일 파일에서 오며, 포털은
+  `EPSS_REFRESH_ENABLED`를 켠 경우에만 이를 동기화합니다(기본 꺼짐). 동기화가
+  없으면 점수가 표시되지 않습니다. [데이터 출처](./data-sources.md)와 [first.org/epss](https://www.first.org/epss/)와
+  [EPSS 사용자 가이드](../user-guide/vulnerability-signals.md#epss--exploitation-probability)
   참고.
 - **OSV — Open Source Vulnerabilities database.** Google이 주도하는
   생태계별(npm, PyPI, Maven 등) 취약점 데이터베이스.
@@ -63,31 +63,12 @@ sidebar_position: 4
 - **GHSA — GitHub Security Advisory.** GitHub의 생태계별 권고문
   피드. CVE ID는 종종 GHSA를 통해 발급됩니다.
 - **VEX — Vulnerability Exploitability eXchange.** 알려진 취약점이
-  특정 제품에 실제로 영향을 미치는지 단언하는 문서 형식. CycloneDX의
-  `analysis.state`와 SPDX VEX 두 가지가 주된 인코딩입니다. BomLens Portal은
-  CycloneDX 7-state 모델을 구현합니다 — `new`, `analyzing`,
-  `exploitable`, `not_affected`, `false_positive`, `suppressed`,
-  `fixed`. [CycloneDX VEX](https://cyclonedx.org/capabilities/vex/)
-  참고.
-
-### VEX 7-state — 상태별 액션 버튼
-
-취약점 드로어의 Analysis 섹션은 현재 상태에 따라 최대 7개의 액션
-버튼을 노출합니다. 매핑은 다음과 같습니다.
-
-| 현재 상태 | 가능한 액션 (버튼 라벨) |
-|---|---|
-| `new` | Move to analyzing, Mark exploitable, Mark not affected, Mark false positive, Suppress, Mark fixed |
-| `analyzing` | Mark exploitable, Mark not affected, Mark false positive, Suppress, Mark fixed |
-| `exploitable` | Mark not affected, Mark false positive, Mark fixed |
-| `not_affected` | Reopen as new, Mark exploitable, Mark fixed |
-| `false_positive` | Reopen as new, Mark exploitable |
-| `suppressed` | Reopen as new |
-| `fixed` | Reopen as new |
-
-각 버튼은 `vulnerability_findings.update` 행을 `audit_logs`에
-기록하며, `diff` 컬럼에 `previous_status` → `new_status` 전환이
-담깁니다.
+  특정 제품에 실제로 영향을 미치는지 단언하는 문서 형식. BomLens Portal은
+  각 결과를 7개 상태(`new`, `analyzing`, `exploitable`, `not_affected`,
+  `false_positive`, `suppressed`, `fixed`)로 추적하고, 그 결과를 OpenVEX 또는
+  CycloneDX 문서로 내보냅니다. 허용되는 전환과 상태별 버튼은
+  [VEX 상태 머신](../user-guide/triage.md#vex-state-machine)에 있습니다.
+  [CycloneDX VEX](https://cyclonedx.org/capabilities/vex/) 참고.
 
 ## 도구
 
@@ -95,7 +76,7 @@ sidebar_position: 4
   파일을 직접 읽어 *detected* SPDX 라이선스를 발신하는 라이선스
   스캐너로, 각 항목에 라이선스가 발견된 파일의 `source_path`를
   태깅합니다. BomLens Portal은 소스 스캔의 두 번째 단계로 scancode를
-  실행합니다(v0.10.0에서 OSS Review Toolkit, ORT를 대체). 서드파티
+  실행합니다(best-effort). 서드파티
   의존성 소스는 스캔하지 않으며 — 그 라이선스는 *declared*(cdxgen
   에서)로 유지됩니다.
   [github.com/aboutcode-org/scancode-toolkit](https://github.com/aboutcode-org/scancode-toolkit) 참고.
@@ -103,11 +84,11 @@ sidebar_position: 4
   매니페스트(`package.json`, `pom.xml`, `requirements.txt`, …)로부터
   CycloneDX SBOM을 생성하는 컴포넌트 탐지기. scancode 이전 첫 번째
   스캔 단계로 실행됩니다.
-- **Trivy.** Aqua Security가 만든 컨테이너 및 OS 패키지 취약점
-  스캐너. BomLens Portal은 컨테이너 스캔 파이프라인에 Trivy를 사용합니다
-  (cdxgen + scancode 소스 스캔 경로와는 분리).
+- **Trivy.** Aqua Security가 만든 취약점 스캐너. BomLens Portal은
+  컨테이너 스캔 파이프라인에 Trivy를 사용하고, `trivy sbom`으로 모든 소스
+  스캔의 SBOM과 업로드한 SBOM도 Trivy DB에 대조합니다.
 - **Trivy DB.** Aqua Security가 `ghcr.io/aquasecurity/trivy-db`에
-  게시하는 NVD + OSV + GHSA + EPSS + KEV 통합 번들. BomLens Portal은 워커
+  게시하는 NVD + OSV + GHSA 권고 번들(EPSS와 KEV는 포털이 따로 동기화). BomLens Portal은 워커
   부팅 시 1회 다운로드하고 주간 갱신합니다(`TRIVY_DB_REPOSITORY`,
   `TRIVY_DB_REFRESH_HOURS`). [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)와
   [데이터 출처](./data-sources.md) 참고.
@@ -143,15 +124,15 @@ sidebar_position: 4
 |---|---|---|
 | `forbidden` | Forbidden | 빌드 실패 — CI 종료 코드 1 |
 | `conditional` | Conditional | 컴포넌트 승인 필요; 승인 전까지 경고 |
-| `permissive` | Allowed | 제한 없음 |
+| `allowed` | Allowed | 제한 없음 |
 | `unknown` | Unknown | 검토 대상으로 노출; 자동 차단 없음 |
 
-분류는 `apps/backend/tasks/scan_source.py`의
-`_LICENSE_CATEGORY_DEFAULTS` 사전이 결정합니다(운영자 측 오버라이드
-경로; ORT 기반 조직별 룰은 로드맵 항목). API 응답·감사 로그·
-빌드 게이트 결정에는 `forbidden` / `conditional` / `permissive` /
-`unknown` 값이, UI 테이블·배지에는 `Forbidden` / `Conditional` /
-`Allowed` / `Unknown` 라벨이 노출됩니다.
+각 라이선스의 기본 단계는 내장 카탈로그가 정하며, 팀이나 조직은
+[라이선스 정책](./license-policies.md)으로 이를 바꿀 수 있습니다.
+카탈로그와 라이선스 정책 API에는 `forbidden` / `conditional` / `allowed` /
+`unknown` 값이 나옵니다(대시보드 JSON은 허용 단계를 `permissive`라고 부릅니다).
+UI 테이블·배지에는 `Forbidden` / `Conditional` / `Allowed` / `Unknown` 라벨이
+노출됩니다.
 [컴포넌트와 라이선스](../user-guide/components-and-licenses.md#라이선스-분류)
 참고.
 
@@ -174,6 +155,8 @@ sidebar_position: 4
   가시성을 관리합니다.
 - **`developer`** — 한 팀의 프로젝트 집합 범위. 스캔 실행·결과 조회·
   승인 검토를 수행합니다.
+- **`viewer`** — 한 팀의 프로젝트 집합 범위. 읽기만 가능하며 스캔을
+  실행하거나 무엇이든 바꿀 수 없습니다.
 
 한 사용자가 소속된 팀마다 다른 역할을 보유할 수 있습니다
 (예: 팀 A에서는 팀 관리자, 팀 B에서는 `developer`). 모든 할당은
@@ -185,13 +168,13 @@ API Key는 단일 **scope**를 가집니다.
 
 | Scope | 발급 권한 | 효과 |
 |---|---|---|
-| `org` | super-admin 전용 | 조직 내 모든 엔드포인트 인증 |
-| `team` | super-admin, team-admin | 한 팀의 프로젝트 범위 |
-| `project` | super-admin, team-admin, developer (본인 팀 프로젝트 한정) | 한 프로젝트 범위 |
+| `org` | 슈퍼 관리자 전용 | 조직 내 모든 엔드포인트 인증 |
+| `team` | 슈퍼 관리자, 팀 관리자 | 한 팀의 프로젝트 범위 |
+| `project` | 슈퍼 관리자, 팀 관리자, developer (본인 팀 프로젝트 한정) | 한 프로젝트 범위 |
 
-v0.10.0 에는 액션 단위 허용 목록이 없습니다 — 올바른 scope의 키로
-인증된 호출자는 API Key를 받는 어떤 엔드포인트라도 호출할 수
-있습니다. 액션 단위 권한은 로드맵 항목입니다.
+키에는 **권한**도 있습니다. 읽기 전용(기본)과 읽기·쓰기입니다. 읽기 전용 키는
+읽기 엔드포인트만 호출할 수 있고, 읽기·쓰기 키는 명시적으로 발급해야 합니다.
+범위와 권한 안에서 키는 API Key를 받는 어떤 엔드포인트라도 호출할 수 있습니다.
 
 ## 운영 용어
 
@@ -201,14 +184,14 @@ v0.10.0 에는 액션 단위 허용 목록이 없습니다 — 올바른 scope�
   조회가 `LICENSE_FETCH_CONSECUTIVE_FAILURE_LIMIT`회 연속으로 응답을 받지
   못하면 스캔은 남은 조회를 건너뛰고 그 사실을 `breaker_open`으로
   기록합니다. 취약점 경로에는 차단기가 없습니다. Trivy DB가 워커 안에
-  있기 때문입니다. v0.10.0 이전 릴리스는 Dependency-Track 클라이언트에
-  차단기를 두었습니다.
-- **`audit_logs`.** 상태를 변경하는 모든 작업(1급 엔티티의 CRUD,
-  명시적 비즈니스 이벤트 포함)을 추가 전용으로 캡처하는 테이블.
+  있기 때문입니다.
+- **`audit_logs`.** 포털이 기록하는 상태 변경 작업과 비즈니스 이벤트를
+  추가 전용으로 담는 테이블.
   [감사 로그](../admin-guide/audit-log.md) 참고.
 - **Workspace.** 스캔당 체크아웃 디렉터리 — 호스트는
-  `/opt/trustedoss/workspace`, 컨테이너는 `/workspace`. 디스크 압박
-  서브시스템이 정리합니다(30일 이상 미사용).
+  `/opt/trustedoss/workspace`, 컨테이너는 `/workspace`. 30분마다 도는
+  정리 작업이, 끝난 스캔의 디렉터리가 `WORKSPACE_ORPHAN_MAX_AGE_SECONDS`(기본 900초)보다
+  오래되면 삭제합니다.
 
 ## 화면 용어 {#screen-terms}
 

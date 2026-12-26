@@ -662,8 +662,7 @@ async def reset_password(
     Limited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,
     same as login): the token is guessable the same way a password is, and
     the verify path costs a bcrypt call per live candidate, so this
-    endpoint needs no less protection than login (F1,
-    concurrency-scaling-plan-2026-08-22.md).
+    endpoint needs no less protection than login (F1).
 
     On success: 204 + every refresh token for the user is revoked.
     On bad / expired / used token: 422 problem+json.

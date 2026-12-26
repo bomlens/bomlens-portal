@@ -3,7 +3,6 @@ id: release-verification
 title: Verify a release image
 description: Prove that a published BomLens Portal container image was built by this repository, and read the SLSA provenance and SBOM that ship inside it.
 sidebar_label: Verify a release image
-sidebar_position: 11
 ---
 
 # Verify a release image

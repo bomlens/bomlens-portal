@@ -3,7 +3,6 @@ id: analysis-types
 title: Analysis types
 description: "The kinds of analysis BomLens Portal runs (source SBOM scan, container image scan, build gate, reachability): what each consumes, the tool behind it, and what it produces."
 sidebar_label: Analysis types
-sidebar_position: 6
 ---
 
 # Analysis types
@@ -15,19 +14,20 @@ New adopters and platform owners choosing which analysis to run, and reviewers m
 :::
 
 :::note This is a matrix of pipelines, not data signals
-This page lists the **analysis pipelines** — source scan, container scan, build gate, reachability. Its companion, [Data sources → Per-finding data signals](./data-sources.md#per-finding-signals), is a matrix of the **data signals** each finding carries (NVD · OSV · GHSA · EPSS · KEV, plus CVSS, CWE, fixed version, and so on). Read the two together: this page is *which analysis runs*; that page is *what data each vulnerability finding carries*.
+This page lists the **analysis pipelines**: source scan, container scan, uploaded check results, build gate, reachability. Its companion, [Data sources → Per-finding data signals](./data-sources.md#per-finding-signals), is a matrix of the **data signals** each finding carries (NVD · OSV · GHSA · EPSS · KEV, plus CVSS, CWE, fixed version, and so on). Read the two together: this page is *which analysis runs*; that page is *what data each vulnerability finding carries*.
 :::
 
 ## The matrix
 
 | Analysis | Consumes (input) | Tool | Produces | When to use | Details |
 |---|---|---|---|---|---|
-| **Source SBOM scan** | A Git repository (or an uploaded source archive) | `cdxgen` → scancode → `trivy sbom` | A CycloneDX SBOM, declared + detected licenses with legal-tier classification, and matched CVEs | The default. You want the full component inventory, licenses, and vulnerabilities for a project's dependency tree. | [Scans → Scan kinds](../user-guide/scans.md#scan-kinds), [SBOM](../user-guide/sbom.md) |
-| **Container image scan** | A built container image reference (`name:tag`) | Trivy | OS-package CVEs and a base-image OS end-of-life (EOSL) verdict | You ship a container and want to know about vulnerabilities in the OS layer, not just your application dependencies. | [Scans → Scan a container image](../user-guide/scans.md#scan-a-container-image), [Container OS end-of-life](../user-guide/scans.md#container-os-eol) |
+| **Source SBOM scan** | A Git repository (or an uploaded source archive) | The BomLens engine (the default under compose and Helm), or the in-process `cdxgen` → scancode → `trivy sbom` pipeline | A CycloneDX SBOM, declared + detected licenses with legal-tier classification, and matched CVEs | The default. You want the full component inventory, licenses, and vulnerabilities for a project's dependency tree. | [Scans → Scan kinds](../user-guide/scans.md#scan-kinds), [SBOM](../user-guide/sbom.md) |
+| **Container image scan** | A built container image reference (`name:tag`) | Trivy | CVEs in the OS packages and in the language packages installed in the image, and a base-image OS end-of-life (EOSL) verdict | You ship a container and want to know about vulnerabilities in the image, not just in your source's dependencies. | [Scans → Scan a container image](../user-guide/scans.md#scan-a-container-image), [Container OS end-of-life](../user-guide/scans.md#container-os-eol) |
+| **Uploaded security check results** | A SARIF document from an external tool (static analysis, secret detection, infrastructure-as-code or dynamic testing) | The upload API; no scanner runs in the portal | Stored security findings with their own states and, optionally, a per-gate policy | Your pipeline already runs these tools and you want their results next to the portal's findings. | [SARIF upload API](./sarif-upload-api.md), [Check policies API](./check-policies-api.md) |
 | **Build gate** | The findings and licenses from a completed scan | Portal gate evaluator | A pass/fail build verdict (CI exit code `0` or `1`) | You want a build to fail automatically on a forbidden license or a vulnerability over threshold — the CI enforcement point. | [Approvals](../user-guide/approvals.md), [License policies](./license-policies.md), [GitHub Actions](../ci-integration/github-actions.md) |
 | **Reachability analysis** | Preserved Go source of a scanned module | `govulncheck` (Go) | A per-finding reachable / not-reachable / not-analysed signal (Go findings only) | You want to prioritise findings whose vulnerable code is actually called. **Go only today; see the status note below.** | [Roadmap](https://github.com/bomlens/bomlens-portal/blob/main/ROADMAP.md) |
 
-All four ship and run today. Reachability ships **for Go** via `govulncheck` — read the note below for its scope: it covers Go modules only, and findings in every other ecosystem are not yet analysed.
+All five ship and run today. Reachability ships **for Go** via `govulncheck`; read the note below for its scope: it covers Go modules only, and findings in every other ecosystem are not yet analysed.
 
 ## Source SBOM scan {#source-detail}
 
@@ -39,15 +39,15 @@ An **uploaded SBOM** (an SBOM your own build already produced) is a variant of t
 
 ## Container image scan {#container-detail}
 
-A container scan targets a **built image** rather than source. Trivy inspects the image's OS packages (Alpine `apk`, Debian `deb`, RHEL `rpm`, and so on) for known CVEs — complementary to a source scan, which covers your application's dependency tree. It also reports whether the image's base OS release is past its **end-of-service-life**: a release that no longer receives upstream security fixes will never be patched for CVEs disclosed after it retired, so the recommendation is to rebuild on a supported release.
+A container scan targets a **built image** rather than source. Trivy inspects the image's OS packages (Alpine `apk`, Debian `deb`, RHEL `rpm`, and so on) and the language packages installed in it for known CVEs. A source scan complements this: it sees your repository's full dependency tree, including development dependencies that never reach the image. It also reports whether the image's base OS release is past its **end-of-service-life**: a release that no longer receives upstream security fixes will never be patched for CVEs disclosed after it retired, so the recommendation is to rebuild on a supported release.
 
 See [Scan a container image](../user-guide/scans.md#scan-a-container-image) and [Base-image OS end-of-life](../user-guide/scans.md#container-os-eol).
 
 ## Build gate {#gate-detail}
 
-The build gate is not a scanner — it **evaluates** the output of a completed scan against your rules to reach a build verdict. It counts components whose license resolves to `forbidden` and vulnerabilities over the configured thresholds, then returns a pass/fail result. In CI, a failing gate exits with code `1` to block the build. Thresholds and posture are set through `GATE_*` environment variables (see [Environment variables](./env-variables.md)) and, per team or organization, through a [license policy](./license-policies.md) that re-classifies licenses dynamically before counting.
+The build gate is not a scanner: it **evaluates** the output of a completed scan against your rules to reach a build verdict. By default it fails on an open Critical vulnerability, a `forbidden` license and a known-malicious package; an operator can add EPSS, CISA KEV, end-of-life and incomplete-scan conditions. [What the build gate counts](../user-guide/merge-gates.md#gate-conditions) lists every condition. It returns a pass/fail result. In CI, a failing gate exits with code `1` to block the build. Thresholds and posture are set through `GATE_*` environment variables (see [Environment variables](./env-variables.md)) and, per team or organization, through a [license policy](./license-policies.md) that re-classifies licenses dynamically before counting.
 
-The gate has one axis that is not a threshold. A component the
+One condition is not a threshold. A component the
 [malicious-package snapshot](../user-guide/components-and-licenses.md#known-malicious-packages)
 flags **blocks regardless of severity**, because a package published to attack
 its installers has no honest version to upgrade to — the response is removal
@@ -68,11 +68,11 @@ See [Approvals](../user-guide/approvals.md) for the human workflow around condit
 ## Reachability analysis {#reachability-detail}
 
 :::note Ships for Go; other ecosystems not yet analysed
-Reachability ships today **for Go**. After every successful source scan, the worker runs `govulncheck` as a best-effort follow-up (`scan_reachability.py`, dispatched from `scan_source`; `govulncheck` is built into the worker image). It is on by default and can be turned off with `REACHABILITY_ENABLED=false` to shed worker load. It never fails the originating scan — if the source is not preserved, the project is not a Go module, or `govulncheck` is missing or times out, findings simply stay "not analysed".
+Reachability ships today **for Go**. After every successful source scan, the worker runs `govulncheck` as a best-effort follow-up (`govulncheck` is built into the worker image). It is on by default and can be turned off with `REACHABILITY_ENABLED=false` to shed worker load. It never fails the originating scan. If the source is not preserved, the project is not a Go module, or `govulncheck` is missing or times out, findings simply stay "not analysed".
 
 For each **Go** finding (a `pkg:golang/` component whose CVE / GHSA / GO id `govulncheck` reported), the analyser stamps a verdict: `reachable = true` (the vulnerable symbol is reachable on the call graph), `reachable = false` (the analyser ran but the symbol is not reachable), or `reachable = null` (not analysed). The signal is surfaced by the reachability badge, the `?reachable=true|false|unknown` filter, and the `sort=reachable` ranking, and it can inform the policy/build gate.
 
-**Findings in other ecosystems (Java, JS/TS, Python, and so on) are not yet analysed**: they stay `reachable = null` and are shown as "potentially affected". Multi-language reachability is the current commercial gap: some commercial tools run proprietary multi-language reachability, whereas BomLens Portal ships Go-only reachability via `govulncheck`.
+**Findings in other ecosystems (Java, JS/TS, Python, and so on) are not yet analysed**: they stay `reachable = null` and are shown as "potentially affected".
 :::
 
 Track the multi-language roadmap on the [roadmap](https://github.com/bomlens/bomlens-portal/blob/main/ROADMAP.md).
@@ -88,7 +88,7 @@ Track the multi-language roadmap on the [roadmap](https://github.com/bomlens/bom
 ## Troubleshooting
 
 - **"Which analysis do I run for licenses and CVEs?"** A source scan — it produces both in one run. The build gate then turns those results into a build verdict.
-- **"My container scan found no application-dependency CVEs."** Container scans cover OS packages only. Run a source scan for the application dependency tree; the two are complementary.
+- **"My container scan did not report a dependency of my application."** A container scan sees what is installed in the image: OS packages and the language packages it carries. Dependencies that exist only in your source tree, such as development dependencies, are not in the image. Run a source scan for the full dependency tree; the two are complementary.
 - **"The reachability badge is blank on every finding."** Expected on non-Go findings, and on Go findings when reachability could not run (source not preserved, `REACHABILITY_ENABLED=false`, or `govulncheck` missing or timed out): the finding stays "not analysed" and the compact list renders nothing for that state. Go findings that were analysed show a reachable / not-reachable badge. See the [status note](#reachability-detail).
 
 ## See also

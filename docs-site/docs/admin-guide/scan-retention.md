@@ -3,7 +3,6 @@ id: scan-retention
 title: Scan retention
 description: How the portal keeps the latest scan per branch / PR, reclaims superseded snapshots after a grace window, preserves release-labelled scans forever, and how to delete a scan by hand.
 sidebar_label: Scan retention
-sidebar_position: 8
 ---
 
 # Scan retention
@@ -26,7 +25,7 @@ scan #2 on main  ──► live, scan #1 becomes superseded ──► reclaimed 
 scan #3 on main  ──► live, scan #2 becomes superseded ──► reclaimed after grace
 ```
 
-- **Live** — the most recent successful scan for a target. Always queryable; never reclaimed by age alone.
+- **Live** - the most recent successful scan for a target. Always queryable; never reclaimed by age.
 - **Superseded** — a previously-live scan replaced by a newer success on the same target. Kept for a grace window (`SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`, default 7 days) so you can diff or roll back, then reclaimed by the sweep.
 - **Release** — a scan whose `metadata.release` label is set. **Permanent** — the sweep never deletes it, regardless of age or supersession. Only another scan claiming the same label can displace it from the Releases list, and even then the row survives. See [Keep a scan forever](#keep-a-scan-forever-release-label).
 - **Ref-less / failed** — scans with no ref target (ad-hoc UI scans) and failed scans are not part of the supersession chain. They are protected by a per-project floor (`SCAN_RETENTION_KEEP_LAST`, default 30) and an age ceiling (`SCAN_RETENTION_MAX_AGE_DAYS`, default 180).
@@ -46,7 +45,7 @@ The [GitHub Action](../ci-integration/github-actions.md#how-the-ref-becomes-a-re
 
 ## Retention policy variables
 
-All four keys are read at runtime via `os.getenv`. Edit `.env` and recreate the Celery worker and beat services with `docker-compose up -d` to apply them (`docker-compose restart` keeps the old values). The service names differ by stack: on the **production** compose (`docker-compose.yml`) they are `worker-scan`, `worker-default` and `beat`; on the **dev** compose (`docker-compose.dev.yml`) they are `celery-worker` and `celery-beat`. See [Environment variables → Scan retention](../reference/env-variables.md#scan-retention) for the canonical reference.
+The three keys are read at runtime via `os.getenv`. Edit `.env` and create the containers again to apply them: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (`docker-compose restart` keeps the old values; see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). The sweep itself is queued by `beat` and runs in `worker-default`, so those two must see the new values. On the **dev** compose (`docker-compose.dev.yml`) the services are `celery-worker` and `celery-beat`. See [Environment variables → Scan retention](../reference/env-variables.md#scan-retention) for the canonical reference.
 
 <!-- docs-uat: id=scan-retention-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -76,7 +75,7 @@ Each sweep:
 2. Among **ref-less successful scans and all failed/cancelled scans**, keeps the newest `SCAN_RETENTION_KEEP_LAST` per project and reclaims the rest that are older than `SCAN_RETENTION_MAX_AGE_DAYS`.
 3. Never touches the **live snapshot of a ref** (managed by retire, not the sweep) or a scan with a `metadata.release` label.
 
-Reclaiming a scan deletes its workspace artefacts (source clone, cdxgen SBOM, scancode output) and its database rows (components, licenses, findings). The audit log records a `scans` `delete` event per reclaimed scan with the reason — `superseded` (step 1) or `aged` (step 2).
+Reclaiming a scan deletes its database rows (components, licenses, findings). The preserved source bundle under `scan-sources/` and the other workspace folders are removed by their own cleaners, on their own schedule (see [Disk & health](./disk-and-health.md#what-to-do-when-disk-fills-up)). The audit log records a `scans` `delete` event per reclaimed scan with the reason - `superseded` (step 1) or `aged` (step 2).
 
 ## Keep a scan forever (release label)
 
@@ -157,7 +156,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 ## Troubleshooting
 
 :::info Logs to check first
-- `docker-compose -f docker-compose.yml logs --tail=200 beat | grep scan_retention_done` — the last sweep's verdict and per-reason counts (`reclaimed_superseded` / `reclaimed_aged`). The resolved policy is logged as `scan_retention_policy` at the start of each sweep. On the dev compose the service is `celery-beat`, not `beat`.
+- `docker-compose logs --tail=200 worker-default worker-scan | grep scan_retention_done` - the last sweep's verdict and per-reason counts (`reclaimed_superseded` / `reclaimed_aged`). The sweep runs in a worker, not in `beat`, which only queues it. The resolved policy is logged as `scan_retention_policy` at the start of each sweep. On the dev compose the worker is `celery-worker`.
 - Audit log filtered to `scans` `delete` — what was reclaimed and why.
 :::
 
@@ -169,7 +168,7 @@ Either they are not on the same normalized target, or one of them carries a `rel
 
 Check, in order:
 
-- It is the **live** snapshot for its target — live scans are never reclaimed by age until they are superseded or exceed `SCAN_RETENTION_MAX_AGE_DAYS`.
+- It is the **live** snapshot of a ref, or the project's latest scan - the sweep does not reclaim these by age, whatever `SCAN_RETENTION_MAX_AGE_DAYS` says. A live snapshot leaves only when a newer success supersedes it and its grace window ends.
 - It carries a `metadata.release` label — release scans are permanent. Inspect the scan's metadata in the UI or API.
 - It is within the `SCAN_RETENTION_KEEP_LAST` floor — a ref-less or failed scan among the newest N per project is protected regardless of age.
 - The grace window has not elapsed — a superseded scan survives `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` before the sweep takes it.

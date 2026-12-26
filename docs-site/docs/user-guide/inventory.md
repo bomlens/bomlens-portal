@@ -3,7 +3,6 @@ id: inventory
 title: Component inventory
 description: Find every project that uses a package, across your whole organization — and see which projects a CVE reaches.
 sidebar_label: Component inventory
-sidebar_position: 4
 ---
 
 # Component inventory
@@ -42,6 +41,8 @@ Archived projects are excluded, and you only ever see projects your team members
 The search box matches the package name or its purl, so you can paste a coordinate straight in. Type filters narrow by ecosystem. **Add filter** reveals the risk axes (severity, license category) and the lifecycle flags (end-of-life only, outdated only) when you need them; they stay out of the way otherwise.
 
 Every filter is mirrored into the URL, so a filtered view can be reloaded, bookmarked, and shared.
+
+**Export CSV** in the toolbar downloads the filtered list. A filtered list of more than 100,000 rows is refused with a message asking you to narrow the filter.
 
 This page reads only each project's latest successful scan, so a package that was removed a few releases ago will not turn up here. The [search page](./search.md) reads the same latest-scan scope, so it will not turn up there either; to confirm a package was ever present, or see when it was removed, open the project and look at its scan history.
 

@@ -3,7 +3,6 @@ id: audit-log
 title: Audit log
 description: Read, filter, and export the append-only audit log of every write operation in BomLens Portal.
 sidebar_label: Audit log
-sidebar_position: 4
 ---
 
 # Audit log
@@ -28,11 +27,11 @@ Each entry has:
 | `created_at` | timestamptz | When the action occurred (server clock, UTC). |
 | `actor_user_id` | UUID | The user who performed the action (null for system jobs). |
 | `team_id` | UUID | Team scope of the action when applicable (null for org-wide writes). |
-| `action` | text | Verb only (`create` / `update` / `delete`). The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
+| `action` | text | `create`, `update`, `delete`, or one of the named actions in [Actions](#actions). The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
 | `target_table` | text | Table the affected object lives in (`projects`, `teams`, `users`, `vulnerability_findings`, …). |
 | `target_id` | String(64) | The affected object's identifier. |
 | `request_id` | text | Correlates with structured logs (`X-Request-ID`). |
-| `diff` | jsonb | Sanitized before / after diff. PII is masked (`mask_pii`). |
+| `diff` | jsonb | The new values of the columns that changed (not the old values). A status change adds `previous_status` and `new_status`; a finding verdict adds `verdict_status`. PII is masked (`mask_pii`). |
 | `ip` | inet | Source IP. |
 | `user_agent` | text | Truncated UA string. |
 
@@ -99,37 +98,42 @@ SELECT count(*)
 
 ## What gets logged
 
-Every authenticated `POST`, `PATCH`, `PUT`, and `DELETE` produces exactly one entry. Read endpoints (`GET`) do not. SBOM exports emit a structlog `sbom_exported` event but **do not** create an `audit_logs` row in this release; integrating exports into the audit table is on the roadmap.
+An authenticated `POST`, `PATCH`, `PUT` or `DELETE` produces one entry for each database row it changes: several rows give several entries, and a request that changes nothing gives none. Read endpoints (`GET`) do not. Eleven tables are left out, among them `security_check_results`, `report_downloads` and `audit_export_cursors`. SBOM exports emit a structlog `sbom_exported` event but **do not** create an `audit_logs` row in this release; integrating exports into the audit table is on the roadmap.
 
-:::note What v0.10.0 does NOT audit
+:::note What is not audited
 The following user-visible operations emit a `structlog` event but
 do **not** create an `audit_logs` row in this release:
 
 - SBOM export (`sbom_exported`)
-- NOTICE file download (no structlog event today either; see roadmap)
+- NOTICE file download
 - API-key revocation explicit event (`api_key.revoked`; the
   underlying `api_keys.update` ORM row IS in `audit_logs`)
 
 For compliance audits of "who downloaded what when", check
 `docker-compose logs backend | grep sbom_exported` and your Loki /
-journald aggregator. Promoting these to `audit_logs` rows is on the
-the roadmap.
+journald aggregator. SBOM and NOTICE downloads are recorded in the project's report history (**Recent activity** on the **Reports** tab).
 :::
 
-System jobs (Celery) also log. Each row carries the bare action verb plus its `target_table`. Examples:
+Background jobs (Celery) are different: the automatic recorder is attached to the API process only, so a worker leaves a row only where its code writes one on purpose (backups, anonymisation, automatic approval enrolment and similar, listed below).
 
-- `target_table=scans&action=create` (system, when a webhook triggers a scan)
-- `target_table=dt_orphans&action=delete`
-- `target_table=backups&action=create`
-- `target_table=notifications&action=create`
+### Actions {#actions}
 
-:::note Filter-visible vs raw-row tables
-The Admin UI filter dropdown for `target_table` is bounded by the
-`AuditTargetTable` whitelist in `apps/backend/schemas/admin_ops.py`.
-Rows with table names outside this whitelist (e.g. `dt_orphans`,
-`backups`, `api_keys`, `notifications`, `dt_breaker`) still land in
-`audit_logs` but can only be queried by raw SQL.
-:::
+Besides the verbs `create`, `update` and `delete`, these actions are written:
+
+| Action | When | Target table |
+|---|---|---|
+| `archive`, `unarchive` | A project is archived or restored | `projects` |
+| `anonymise` | A user is anonymised | `users` |
+| `approvals.auto_enrolled` | A scan enrols a component for approval | `component_approvals` |
+| `backup.requested`, `backup.completed`, `backup.failed`, `backup.deleted`, `backup.pruned` | Backup lifecycle | `backups` |
+| `backup.restore_requested`, `backup.restored`, `backup.restore_failed` | Restore lifecycle | `backups` |
+| `commit_status.forged` | The forgery check found a status the portal did not post | `commit_statuses` |
+| `oauth.identity.unlinked` | A sign-in identity is unlinked | `oauth_identities` |
+| `sca_pr_comment.posted`, `sca_pr_comment.updated` | The scan comment on a pull request or merge request | `projects` |
+| `service.moved_in` | A project is moved into a service | `services` |
+| `source_archive.uploaded` | A source `.zip` is uploaded | `projects` |
+| `user.mfa_cleared` | A second factor is cleared by an administrator | `users` |
+| `user.sign_in_unlocked` | A locked sign-in is unlocked | `users` |
 
 ## The audit log page
 
@@ -140,7 +144,7 @@ Rows with table names outside this whitelist (e.g. `dt_orphans`,
 The inline filter bar in this release:
 
 - **Actor**: a user picker. Type part of a name or email and choose the person; deactivated accounts are listed too. The URL carries the user's id (`actor=<uuid>`), so a shared link selects the same person. Choose **All actors** to clear it.
-- **Target table** — single-select from the enum (`projects`, `teams`, `users`, `vulnerability_findings`, …).
+- **Target table**: single-select over 18 values: `users`, `teams`, `memberships`, `organizations`, `projects`, `scans`, `scan_artifacts`, `components`, `component_versions`, `scan_components`, `vulnerabilities`, `vulnerability_findings`, `licenses`, `license_findings`, `obligations`, `refresh_tokens`, `password_reset_tokens`, `license_fetch_cache`. Any other value is refused with `422`. The page and API have no filter for `target_id` or `request_id` (use SQL). Changes to a team are recorded with `target_table` `groups`; read them with SQL.
 - **Action**: a select over every action the portal writes: the generic verbs `create`, `update`, `delete`, `archive` and `unarchive`, followed by named events such as `backup.restore_requested`, `user.mfa_cleared` or `sca_pr_comment.posted`. The page asks for an exact match (`action_match=exact`, case-insensitive), so `archive` returns only `archive` rows, not `unarchive`, and `update` does not return `sca_pr_comment.updated`. The CSV export uses the same match. The API keeps a substring match as its default; see [Filtering by action over the API](#action-match).
 - **Date range** — `from` and `to` (custom).
 - **Search** — free-text query (`q`). Performs an `ilike` match against the JSON-encoded `diff` column. `action` and `target_table` are separate filter parameters (`action=`, `target_table=`); `q` does not match those columns.
@@ -149,7 +153,7 @@ Filters compose. The URL updates so you can share a filtered view with a teammat
 
 ### Table
 
-Default columns: `created_at`, `actor`, `action`, `target`, `ip`. Click a row to expand the full diff.
+Default columns: time, actor, target table, action, target ID and request ID. Click a row to expand the diff.
 
 The table is virtualized; 10k entries scroll smoothly.
 
@@ -157,7 +161,7 @@ The table is virtualized; 10k entries scroll smoothly.
 
 ## Export to CSV
 
-The **Export CSV** button at the right of the page header exports the **currently filtered** result set, up to 100k rows per export. The CSV is UTF-8 with a leading byte-order mark (`EF BB BF`) so Excel on Korean / Japanese / Chinese locales auto-detects the encoding instead of falling back to CP949 / SJIS / GB18030 and rendering non-ASCII actor emails or audit row diffs as mojibake. Tools that already auto-detect UTF-8 (LibreOffice, awk, Python's `csv` / `utf-8-sig` codecs) silently strip the BOM.
+The **Export CSV** button at the right of the page header exports the **currently filtered** result set, up to 100,000 rows per export; a larger result is refused with `413` and no file is made. The CSV is UTF-8 with a leading byte-order mark (`EF BB BF`) so Excel on Korean / Japanese / Chinese locales auto-detects the encoding instead of falling back to CP949 / SJIS / GB18030 and rendering non-ASCII actor emails or audit row diffs as mojibake. Tools that already auto-detect UTF-8 (LibreOffice, awk, Python's `csv` / `utf-8-sig` codecs) silently strip the BOM.
 
 For larger windows, paginate via the API:
 
@@ -207,11 +211,11 @@ Filter: pick Y in **Actor** by their email, date range last 7 days. The actions 
 
 ### "Who suppressed CVE-2024-12345 across all projects?"
 
-Filter: `target_table=security_findings&action=update`, then expand each row's diff. The rows where `diff.verdict_status` is `suppressed` are suppressions. The diff does not name the CVE: the row's `target_id` is the finding, which you open in its project with `?finding=<target_id>` on the [findings list](../user-guide/devsecops-findings.md#drawer). Changes made before the project's verdicts moved to the findings layer are under `target_table=vulnerability_findings`, with `diff.status`. (A first-class CVE filter is on the roadmap.)
+`security_findings` is not a filter value (the filter takes only the 18 tables listed under [Filters](#filters)), so use SQL: `SELECT created_at, actor_user_id, target_id FROM audit_logs WHERE target_table = 'security_findings' AND diff->>'verdict_status' = 'suppressed';`. Those rows are suppressions. The diff does not name the CVE: the row's `target_id` is the finding, which you open in its project with `?finding=<target_id>` on the [findings list](../user-guide/devsecops-findings.md#drawer). Changes made before the project's verdicts moved to the findings layer are under `target_table=vulnerability_findings`, with `diff.status`. (A first-class CVE filter is on the roadmap.)
 
 ### "Trace one request end-to-end"
 
-When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Filter the audit log by that `request_id` and you get the canonical record of every write the request triggered. Cross-reference with structured logs:
+When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Look that `request_id` up with SQL (`SELECT * FROM audit_logs WHERE request_id = '<id>'`; the page has no `request_id` filter) and you get the canonical record of every write the request triggered. Cross-reference with structured logs:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash
@@ -247,7 +251,7 @@ reach the column, so they cannot reach your collector.
       "actor_user_id": "…", "team_id": "…",
       "action": "update", "target_table": "projects", "target_id": "…",
       "request_id": "…", "ip": "10.0.0.4", "user_agent": "…",
-      "diff": {"name": {"old": "api", "new": "payments-api"}}
+      "diff": {"name": "payments-api"}
     }
   ]
 }
@@ -435,11 +439,11 @@ Three possibilities:
 
 - The action is read-only (no audit row).
 - The action failed before the audit hook fired (a 500 before commit). Check the structured logs by `request_id`.
-- The actor does not have permission to read this row (team-admin scope hides cross-team rows). Use a super-admin session.
+- The actor does not have permission to read this row (team-admin scope hides cross-team rows). Use a super-admin session. A Team Admin reads the rows of their own team with `GET /v1/audit`; there is no screen for it.
 
-### CSV export truncated
+### CSV export refused (413)
 
-The export is capped at 100k rows. Narrow the filter or use the API with pagination.
+The export is capped at 100,000 rows and a larger one is refused, not cut. Narrow the filter, use the API with pagination, the continuous export below, or SQL. The CSV has no `diff`, `ip` or `user_agent` column; read those from the API or SQL.
 
 ### Cannot grep payloads
 
@@ -448,7 +452,7 @@ The `diff` column is `jsonb`. SQL queries against it are fast with the GIN index
 <!-- docs-uat: id=audit-diff-query kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
 SELECT * FROM audit_logs
- WHERE diff @> '{"new_state": "suppressed"}'::jsonb
+ WHERE diff @> '{"verdict_status": "suppressed"}'::jsonb
  ORDER BY created_at DESC LIMIT 100;
 ```
 

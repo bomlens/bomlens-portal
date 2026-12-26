@@ -3,7 +3,6 @@ id: license-policies
 title: License policies
 description: Per-team and per-organization dynamic license policy — override categories, exceptions, and gate posture, with the REST API.
 sidebar_label: License policies
-sidebar_position: 5
 ---
 
 # License policies
@@ -28,7 +27,7 @@ A policy exists at exactly one of two kinds of scope:
 
 | Scope | `team_id` | Applies to | Who can write |
 | --- | --- | --- | --- |
-| **Group** | set | that one group (team) | Team Admin of the group, or `super_admin` |
+| **Group** | set | that one group (team) | Team Admin (`group_admin`) of the group, or `super_admin` |
 | **Org default** | `null` | every group in the org with no applicable group policy | `super_admin` only |
 
 At most one org-default policy exists per organization, and at most one policy
@@ -95,7 +94,7 @@ to a single component instead of every component carrying the license.
   {
     "spdx_id": "GPL-3.0-only",
     "reason": "legal-approved waiver TICKET-123",
-    "expires_at": "2026-12-31T00:00:00Z",
+    "expires_at": "2027-01-31T00:00:00Z",
     "component_purl": "pkg:pypi/somepkg@1.2.3"
   }
 ]
@@ -104,7 +103,10 @@ to a single component instead of every component carrying the license.
 ### `malicious_exceptions`
 
 Each entry needs `component_purl`, `reason` and `expires_at` — the expiry is
-**required** here, unlike a license exception. A license exception can reasonably be
+**required** here, unlike a license exception. It must carry a timezone (for
+example `Z`) and be at most `MALICIOUS_WAIVE_MAX_DAYS` days ahead (default 30),
+otherwise the request fails with `422`. Entries that have already expired are
+removed from the policy when it is next saved. A license exception can reasonably be
 permanent: counsel cleared the dependency and the answer will not change. A
 [malicious flag](../user-guide/components-and-licenses.md#known-malicious-packages)
 always resolves — either the advisory is wrong, in which case challenging it
@@ -117,7 +119,7 @@ sight.
   {
     "component_purl": "pkg:npm/some-package",
     "reason": "advisory challenged upstream, TICKET-456",
-    "expires_at": "2026-08-20T00:00:00Z"
+    "expires_at": "2027-01-15T00:00:00Z"
   }
 ]
 ```
@@ -185,11 +187,11 @@ longer.
 | --- | --- | --- |
 | `super_admin` | any team | yes |
 | `group_admin` (of the team) | that team | no |
-| team member (not admin) | **read-only** | no |
+| team member from Viewer up (not admin) | **read-only** | no |
 
-A team member who is not a Team Admin can open the editor to view the
-**effective** policy, but every control is disabled and a read-only notice is
-shown — the underlying read returns `403`, and the UI degrades gracefully.
+A team member who is not a Team Admin, from Viewer up, can open the editor to
+view the **effective** policy, but every control is disabled and a read-only
+notice is shown. The read answers `403` only to someone outside the team.
 
 ## Gate policy by check {#gate-policy-by-check}
 
@@ -254,13 +256,15 @@ All endpoints are rooted at `/v1/license-policies`, require a JWT, and return RF
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Create / update a team policy. |
-| `GET` | `/v1/license-policies/teams/{team_id}` | team member | Read the **effective** policy for the team. |
+| `GET` | `/v1/license-policies/teams/{team_id}` | team member (Viewer up) | Read the **effective** policy for the team. |
+| `POST` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Add one license exception without rewriting the whole policy (same spdx id and purl updates the entry). |
+| `DELETE` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | Remove one license exception. |
 | `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Reset (delete) the team policy. |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Create / update the org-default policy. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Read the org-default policy. |
 | `GET` | `/v1/license-policies` | authenticated | Paginated list of visible policies. |
 
-The team `GET` returns the **effective** policy (team override, else org default)
+The team `GET` returns the **effective** policy (the team's own, else the nearest parent group's, else the org default)
 and `404`s when neither applies — that `404` means "no policy, falls back to the
 static catalog", not an error. The org endpoints are super-admin only and
 existence-hide (a non-super-admin sees `404`).
