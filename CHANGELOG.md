@@ -40,6 +40,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The re-match of a scan allows for `TRIVY_TIMEOUT_SECONDS`, so a run that
   exceeds it is recorded as a Trivy timeout. A scanner process ends with its
   task when the task reaches its time limit.
+- Trivy gets the time limit the portal applies: 30 minutes for a container image
+  scan or SBOM matching, `TRIVY_DB_BOOTSTRAP_TIMEOUT_SECONDS` for the first
+  download of the vulnerability database and `TRIVY_DB_REFRESH_TIMEOUT_SECONDS`
+  for the weekly one. The worker ends Trivy 30 seconds after that limit when it
+  has not stopped by itself.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

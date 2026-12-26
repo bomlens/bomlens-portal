@@ -351,7 +351,8 @@ def test_run_trivy_sbom_takes_its_limit_from_the_setting(
     monkeypatch.setattr("integrations.trivy.run_with_line_streaming", fake_run)
     with pytest.raises(trivy_adapter.TrivyTimeout, match=f"exceeded {expected}s"):
         trivy_adapter.run_trivy_sbom(sbom_path=sbom_path, output_dir=tmp_path / "trivy")
-    assert limits == [expected]
+    # Trivy stops itself at the setting; the process is given 30 seconds more.
+    assert limits == [expected + 30]
 
 
 def test_run_trivy_sbom_stderr_with_invalid_utf8_does_not_crash(
