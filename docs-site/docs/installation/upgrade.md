@@ -198,8 +198,8 @@ release would read anyway. Remove it when you remove the override, because
 An installation on 0.30.1 or 0.30.2 needs neither step, because the upgrade to
 0.31.0 runs the `upgrade.sh` of 0.31.0.
 
-**Migrations.** 0.31.0 runs 27 migrations from schema `0116` to `0144`: `0117`,
-and `0119` to `0144` (there is no `0118`). They run in one transaction, so if one
+**Migrations.** 0.31.0 runs 28 migrations from schema `0116` to `0145`: `0117`,
+and `0119` to `0145` (there is no `0118`). They run in one transaction, so if one
 fails the schema stays at `0116` and the previous release can be started on it
 again.
 

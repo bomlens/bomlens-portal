@@ -17,7 +17,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `python -m scripts.sca_verdict_cutover --check` exits 1. An installation older
   than 0.30.1 upgrades to 0.30.2 first. See
   [v0.31.0](docs-site/docs/release-notes/v0.31.0.md#upgrade-action).
-- 27 database migrations, `0117` and `0119` to `0144` (there is no `0118`).
+- 28 database migrations, `0117` and `0119` to `0145` (there is no `0118`).
 - Every feature that has a new setting is off by default. Expect more findings,
   notifications and gate failures from the matching fixes below.
 
