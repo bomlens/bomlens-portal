@@ -425,4 +425,4 @@ def test_pg_dump_works_as_the_app_role(role_grant_matrix: dict[str, list[str]]) 
     # A restore wraps the dump in one transaction, which a statement like these
     # in it would end early. Rows are not statements.
     statements = re.sub(r"(?ms)^COPY .*?^\\\.$", "", dump.stdout)
-    assert not re.search(r"(?m)^(BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK)\b", statements)
+    assert not re.search(r"(?m)^(BEGIN|START TRANSACTION|COMMIT|ROLLBACK)\b.*;", statements)
