@@ -90,6 +90,7 @@ from services.project_detail_service import (
 from services.project_diff_service import diff_release_snapshots
 from services.project_governance_service import get_project_governance
 from services.project_list_enrichment import enrich_project_rows
+from services.project_restore import update_project
 from services.project_service import (
     ProjectBusy,
     ProjectError,
@@ -97,7 +98,6 @@ from services.project_service import (
     create_project,
     get_project,
     list_projects,
-    update_project,
 )
 from services.release_snapshot_service import list_release_snapshots
 from services.risk_v2 import project_risk_v2

@@ -177,10 +177,14 @@ What comes back:
 
 What does not:
 
-- Deadlines are not extended by the time the project was archived. A finding whose deadline passed meanwhile is overdue as soon as the project is restored.
+- Deadlines are not extended by the time the project was archived. A finding whose deadline passed meanwhile is overdue as soon as the project is restored. With `FINDING_HISTORY_ENABLED` on, the next hourly run records it as a missed deadline. Deadlines that passed longer ago send no notification and show only in the overdue list.
 - Capacity retries and follow-up scans dropped because of the archive do not run. Start a scan instead.
 - Daily posture snapshots have no rows for the archived days.
 - A project removed with its team cannot be restored: deleting a team deletes its archived projects.
+
+:::caution Archived because a credential leaked?
+The webhook secret, the stored repository credential and the project's API keys work again as they were. If you archived the project because one of them leaked, revoke it at its source and replace it before you rely on the project again.
+:::
 
 The findings are those of the last scan until you scan again. New vulnerabilities published since are matched when the project's turn in the automatic re-match comes, or in the next scan.
 

@@ -4583,12 +4583,8 @@ async def test_project_restore_state_stays_behind_the_permission_gate(
     neither its archive state nor a held lock changes that answer."""
     from schemas.scan import ProjectUpdate
     from services import finding_exception_service
-    from services.project_service import (
-        ProjectBusy,
-        ProjectForbidden,
-        ProjectNotFound,
-        update_project,
-    )
+    from services.project_restore import update_project
+    from services.project_service import ProjectBusy, ProjectForbidden, ProjectNotFound
     from services.security_check_ingest_service import _JUDGMENT_LOCK_SQL, _judgment_lock_params
 
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
