@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { pagePath, render, renderFile, siteAddress } from "./render.mjs";
+import { joinLines, pagePath, render, renderFile, siteAddress } from "./render.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOCS = path.resolve(HERE, "../../docs-site/docs");
@@ -39,7 +39,7 @@ check("front matter", body("---\nid: v2\n---\n\n# T\n"), "# T\n");
 check(
   "links",
   body("[a\nb](../guide/upgrade.md#x) [`c`](./v1.md) [d](../start.md)"),
-  "[a\nb](https://x.test/site/docs/guide/upgrade#x) [`c`](https://x.test/site/docs/release-notes/v1-0) [d](https://x.test/site/docs/begin)",
+  "[a b](https://x.test/site/docs/guide/upgrade#x) [`c`](https://x.test/site/docs/release-notes/v1-0) [d](https://x.test/site/docs/begin)",
 );
 check("link to its own page", body("---\nid: v2-0\n---\n[a](#new)"), "[a](https://x.test/site/docs/release-notes/v2-0#new)");
 check("reference link", body("[a]: ../guide/upgrade.md\n"), "[a]: https://x.test/site/docs/guide/upgrade\n");
@@ -51,6 +51,23 @@ check("box with a title", body(":::caution[Read [this](./v1.md)]\n\ntext\n\n:::\
 check("box with a bare title", body(":::caution Counts drop\ntext\n:::\n"), "**Counts drop**\n\ntext\n");
 check("box without a title", body(":::note\ntext\n:::\n"), "**Note**\n\ntext\n");
 const code = "````md\n```\n:::note\n## A {#a}\n[a](./none.md)\n````";
+for (const [name, text, joined] of [
+  ["paragraph", "a\nb `c\nd`\n\ne\nf", "a b `c d`\n\ne f"],
+  ["list items", "- a\n  b\n- c\n  d\n\n  e\n  f\n1. g\n   h", "- a b\n- c d\n\n  e f\n1. g h"],
+  ["nested list", "- a\n  b\n    - c\n      d", "- a b\n    - c d"],
+  ["quote", "> a\n> b\n>\n> c\nd", "> a b\n>\n> c d"],
+  ["address at the start of a line", "see\n<https://y.test>", "see <https://y.test>"],
+  ["heading", "# A\nb\nc\n## D\ne", "# A\nb c\n## D\ne"],
+  ["underlined heading and rule", "A\n---\nb\n\n***\nc", "A\n---\nb\n\n***\nc"],
+  ["table", "a\n| x |\n|---|\n| y |", "a\n| x |\n|---|\n| y |"],
+  ["comment", "a\n<!-- b\nc\nd -->\ne\nf", "a\n<!-- b\nc\nd -->\ne f"],
+  ["HTML block", "<details>\n<summary>a</summary>\n\nb\nc", "<details>\n<summary>a</summary>\n\nb c"],
+  ["break that is meant", "a  \nb\\\nc<br>\nd", "a  \nb\\\nc<br>\nd"],
+  ["link definitions", "[a]: x\n[b]: y", "[a]: x\n[b]: y"],
+  ["indented code", "a\n\n    b\n    c\n\nd", "a\n\n    b\n    c\n\nd"],
+]) {
+  check(`joined lines: ${name}`, joinLines(text), joined);
+}
 check("fenced code", body(`${code}\n\`[a](./none.md)\``), `${code}\n\`[a](./none.md)\``);
 for (const link of ["[a](./none.md)", "[a](../../outside.md)", "[a]: ./none.md"]) {
   let said = "";

@@ -3,9 +3,10 @@
  * Release notes as the body of a GitHub Release.
  *
  * The notes are a page of the docs site. GitHub renders plain Markdown, so the
- * body needs three changes, all outside code: links relative to the page point
- * at the published site, `:::note` boxes become paragraphs, and heading ids
- * (`{#id}`) and the front matter go.
+ * body needs four changes, all outside code: links relative to the page point
+ * at the published site, `:::note` boxes become paragraphs, heading ids
+ * (`{#id}`) and the front matter go, and the wrapped lines of a paragraph are
+ * joined, because the Releases page shows every line end as a line break.
  *
  *   node tools/release-body/render.mjs docs-site/docs/release-notes/vX.Y.Z.md
  *
@@ -47,6 +48,42 @@ export function pagePath(file, source) {
   return path.posix.join("/docs", dir, isIndex ? "" : (value("id") ?? name)).replace(/\/$/, "");
 }
 
+const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
+// A line that is a block by itself: heading, table row, HTML, rule or setext
+// underline, link definition.
+const OWN_LINE = /^\s*(#{1,6}\s|\||<(!--|\/?[a-z][a-z0-9-]*[\s>/])|([-*_=])(\s*\3)*\s*$|\[[^\]]+\]:)/i;
+
+/** Joins the wrapped lines of paragraphs, list items and quotes. */
+export function joinLines(text) {
+  const out = [];
+  let open = false; // the last line can be continued
+  let inList = false;
+  let inComment = false;
+  for (const line of text.split("\n")) {
+    const last = out[out.length - 1] ?? "";
+    if (inComment || /^\s*<!--/.test(line)) {
+      inComment = !line.includes("-->");
+      open = false;
+      out.push(line);
+      continue;
+    }
+    if (LIST_ITEM.test(line)) inList = true;
+    else if (/^\S/.test(line) && !open) inList = false;
+    const quote = /^\s*>\s?/;
+    const content = line.replace(quote, "");
+    const starts = !content.trim() || LIST_ITEM.test(content) || OWN_LINE.test(content);
+    // Two spaces or a backslash at the end of a line is a break that is meant.
+    if (open && !starts && !/( {2}|\\|<br\s*\/?>)$/i.test(last) && (quote.test(last) || !quote.test(line))) {
+      out[out.length - 1] = `${last.trimEnd()} ${content.trimStart()}`;
+      continue;
+    }
+    const indentedCode = !open && !inList && /^( {4}|\t)/.test(line);
+    open = Boolean(content.trim()) && !indentedCode && (LIST_ITEM.test(content) || !OWN_LINE.test(content));
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 /**
  * @param text  the notes
  * @param file  their path under docs-site/docs
@@ -66,7 +103,8 @@ export function render(text, file, site, read) {
     return site + pagePath(linked, source) + (anchor ?? "");
   };
 
-  const prose = (part) =>
+  const prose = (part) => joinLines(convert(part));
+  const convert = (part) =>
     part
       .replace(/^([ \t]*):::+[ \t]*([a-z]+)[ \t]*(?:\[(.*)\]|(.*))[ \t]*$/gm, (_, indent, kind, a, b) => {
         const title = (a ?? b ?? "").trim() || kind[0].toUpperCase() + kind.slice(1);
