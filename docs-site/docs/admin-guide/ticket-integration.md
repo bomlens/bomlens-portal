@@ -41,6 +41,8 @@ Most deployments name a few kinds. A finished scan is worth a line in a chat
 channel and is usually not worth a ticket anybody will close; a new critical
 CVE or a component waiting on review usually is.
 
+Password reset messages go only to the account's email address.
+
 An event is posted once per notification, and some notifications go to
 several people. The daily consistency check of the vulnerability verdicts
 (`security_check` kind, see

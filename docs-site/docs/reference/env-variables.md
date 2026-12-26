@@ -59,6 +59,7 @@ These must be present and non-empty. The wizard sets them. When you write `.env`
 | `LOG_MAX_FILE` | `5` | `docker-compose.yml` | Rotated files kept per container. With the default size, 100 MB per service. |
 | `DEMO_READ_ONLY` | `false` | `config.py` | When truthy (`1`/`true`/`yes`/`on`), the backend runs as a **read-only demo**: every non-auth mutation (POST/PUT/PATCH/DELETE) is rejected with an RFC 7807 `403`. Surfaces on `GET /health` so the SPA shows a banner. See [Read-only demo](../installation/live-demo.md#run-your-own-read-only-demo). |
 | `IMAGE_TAG` | `0.11.0` | `docker-compose.yml` | Pinned tag for `ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`. |
+| `DOCKER_SOCKET_PROXY_IMAGE` | *(unset)* | `docker-compose.yml` | Another reference for the engine worker's Docker API proxy. Unset, the digest pinned in `docker-compose.yml` is used. `scripts/install.sh --offline` sets it to the tag the bundle holds; remove the line to return to the pinned digest. |
 | `UVICORN_WORKERS` | `4` | `Dockerfile.prod` (uvicorn CLI), `config.py` | Uvicorn worker process count for the backend container. Raising it uses more CPU cores per container instead of running more containers; multiply it into the connection-budget formula below before raising it. |
 
 ## Database

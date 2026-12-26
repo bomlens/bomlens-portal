@@ -59,6 +59,7 @@ sidebar_position: 2
 | `LOG_MAX_FILE` | `5` | `docker-compose.yml` | 컨테이너마다 보관하는 회전 파일 수. 기본 크기와 합치면 서비스당 100 MB입니다. |
 | `DEMO_READ_ONLY` | `false` | `config.py` | 켜면(`1`/`true`/`yes`/`on`) 백엔드가 읽기 전용 데모로 동작합니다. 인증을 뺀 모든 변경 요청(POST/PUT/PATCH/DELETE)을 RFC 7807 형식의 `403`으로 거절합니다. `GET /health`에도 나타나 화면에 안내 배너가 표시됩니다. [읽기 전용 데모](../installation/live-demo.md)를 참고하십시오. |
 | `IMAGE_TAG` | `0.11.0` | `docker-compose.yml` | `ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`의 핀 태그. |
+| `DOCKER_SOCKET_PROXY_IMAGE` | *(설정 안 함)* | `docker-compose.yml` | 엔진 워커가 쓰는 Docker API 프록시의 다른 이미지 참조입니다. 설정하지 않으면 `docker-compose.yml`에 고정된 다이제스트를 씁니다. `scripts/install.sh --offline`은 번들에 든 태그로 설정합니다. 고정된 다이제스트로 돌아가려면 이 줄을 지웁니다. |
 | `UVICORN_WORKERS` | `4` | `Dockerfile.prod`(uvicorn CLI), `config.py` | 백엔드 컨테이너가 띄우는 uvicorn 워커 프로세스 수. 값을 올리면 컨테이너를 늘리는 대신 컨테이너 하나가 쓰는 CPU 코어 수가 늘어나며, 값을 올리기 전에 아래 커넥션 예산 계산식에도 반영해야 한다. |
 
 ## 데이터베이스 {#database}

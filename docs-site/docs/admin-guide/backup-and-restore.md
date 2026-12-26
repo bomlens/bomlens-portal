@@ -134,6 +134,10 @@ Once the typing-gate matches, the destructive **Restore** button enables. The sc
 
 The frontend submits the form with an explicit `X-Confirm-Restore: yes` header alongside the typed confirmation; the backend validates **both** the header and the `super_admin` role before queuing the restore task. Missing or mismatched headers return **HTTP 412 (Precondition Failed)** with a problem document carrying `type=urn:trustedoss:problem:restore_confirmation_required` and `title="Restore confirmation header missing"`. The 412 status matches RFC 9110 §15.5.13 — the request shape is well-formed; what is missing is the destructive-restore precondition. The double-gate is deliberate — restore is destructive and irreversible.
 
+The database is restored in one transaction that stops at the first error, and the workspace is replaced only after it succeeds. A damaged dump, a dump that was cut short, or an SQL error ends the restore as failed, and the database and the workspace stay as they were. The reason is in the audit log (`backup.restore_failed`).
+
+An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
+
 Progress streams the same way as a manual backup. A completed restore flips the row to `succeeded` and the live application reflects the restored state immediately (existing JWTs are revoked because the user table itself is replaced).
 
 ## Schedule automated backups
@@ -224,6 +228,12 @@ limits apply as in [Upload + restore from the UI](#upload--restore-from-the-ui):
 `docker-compose`, so there is no command-line restore for a Helm install; a
 backup beyond these limits cannot be restored through the chart.
 
+A cluster whose portal runs under [separate database roles](./hardening.md)
+cannot restore from this screen. The backups hold a plain `pg_dump`, so restore
+one with `psql` as the owner role, then grant the runtime role its privileges
+again. On `audit_logs` grant it only `SELECT` and `INSERT`, and run
+`REVOKE ALL ON FUNCTION audit_logs_scrub_pii(uuid) FROM PUBLIC`.
+
 **Uninstall.** The chart annotates its PVC with
 `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the backups in
 place. Delete the PVC yourself once you no longer need them, or set
@@ -278,14 +288,14 @@ The script:
 
 1. Checks every file against the checksums in `manifest.json` and checks that each archive reads to the end. A mismatch, a file the manifest does not list, a file the manifest records that is missing, or a damaged archive stops the restore here, before anything is stopped. So does a workspace archive with an entry that would land outside the workspace: an absolute or `..` path, a hard link, a symlink pointing outside it, or more than one top-level directory. So does a database dump that does not end with the line pg_dump writes when it finishes (`-- PostgreSQL database dump complete`), checksums or not, since a dump cut short would otherwise restore as a partial database. A backup whose manifest has no checksums (taken by an older release) is still restored, and the script says the checksum check was skipped.
 
-   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore.
+   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore. The same goes for an archive you upload on `/admin/backup`: a restore runs its dump with `psql`, so upload only backups you trust.
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
 3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
 5. Restarts the application containers.
 6. Verifies the live Alembic head matches `manifest.json` and warns if not.
 
-The containers start with the `IMAGE_TAG` in `.env`. When the backend starts with `AUTO_MIGRATE=true` (the default) on a newer release than the backup, it migrates the restored database to that release's schema. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
+The containers start with the `IMAGE_TAG` in `.env`. On a newer release than the backup, the restored database is migrated to that release's schema: by the backend with `AUTO_MIGRATE=true` (the default), or by `restore.sh` with separate database roles. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
 
 A successful restore prints:
 
@@ -356,7 +366,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer backend has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first.
+1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer release has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first. With [separate database roles](./hardening.md) and a backup that holds no privileges (one the daily job or `/admin/backup` made), run `scripts/upgrade.sh` after emptying the schema and before `scripts/restore.sh`.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.

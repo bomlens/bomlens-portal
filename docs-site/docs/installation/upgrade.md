@@ -61,7 +61,7 @@ Flow:
 2. **`docker-compose pull`** — fetches the new images.
 3. **Worker CPU limit**: keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
-5. **`alembic upgrade head`**: applies any new migrations.
+5. **`alembic upgrade head`**: applies any new migrations. With [separate database roles](../admin-guide/hardening.md) it runs as the owner role (`DATABASE_URL_OWNER`), after postgres, redis and the backend have started and before the workers do. Before any container is stopped, the script checks that this role can sign in and that `AUTO_MIGRATE` is `false`.
 6. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
 7. **Health probe**: polls `/health` for up to 60 seconds.
 
@@ -79,7 +79,7 @@ Upgrade complete
     2. Follow "Rollback" in the upgrade guide with backup=backups/2026-05-09-030000.
 ```
 
-If the backend does not become healthy, the script prints the same steps before it exits.
+If the backend does not become healthy, the script prints the same steps before it exits. When you run it again after a failure, the steps still name the release and the backup from before the first run.
 
 ## Step 3 — Verify the upgrade
 
@@ -92,7 +92,7 @@ If the backend does not become healthy, the script prints the same steps before 
 
 Migrations are forward-only, so going back means running the previous release again with the database it had before the upgrade. `upgrade.sh` took that backup. Run the following, replacing `<previous-version>` with the release you came from, for example `0.23.1`. If a scheduled backup has run since the upgrade, set `backup` to the directory `upgrade.sh` printed instead of the newest one.
 
-Set `IMAGE_TAG` back before `restore.sh` runs, as below. `restore.sh` starts the stack with the tag in `.env`, and the newer backend, with `AUTO_MIGRATE=true`, would migrate the restored database straight back to the newer schema.
+Set `IMAGE_TAG` back before `restore.sh` runs, as below. `restore.sh` starts the stack with the tag in `.env`, and the newer release would migrate the restored database straight back to the newer schema.
 
 Run the restore with the `restore.sh` of the release you are leaving, before `git checkout v<previous-version>`. A `restore.sh` from before this change puts the workspace archive on the host's `WORKSPACE_HOST_PATH`, not in the workspace volume the containers use, and it does not check the backup before replacing the database. The checkout comes after, and the stack is created again from the previous release's compose files.
 

@@ -126,7 +126,7 @@ def test_the_event_list_narrows_what_is_worth_a_ticket(monkeypatch) -> None:
     assert ticket_webhook.should_post("scan_completed") is False
 
 
-def test_an_empty_event_list_means_every_kind(monkeypatch) -> None:
+def test_an_empty_event_list_means_every_shareable_kind(monkeypatch) -> None:
     """The same reading as an absent condition on a routing rule. One
     convention across the settings that filter by kind."""
     from tasks import ticket_webhook
@@ -134,7 +134,10 @@ def test_an_empty_event_list_means_every_kind(monkeypatch) -> None:
     monkeypatch.setenv("TICKET_WEBHOOK_URL", "https://tracker.example/hook")
     monkeypatch.setenv("TICKET_WEBHOOK_EVENTS", "")
 
-    assert ticket_webhook.should_post("anything_at_all") is True
+    from notifications.audience import RECIPIENT_ONLY_KINDS, SHAREABLE_KINDS
+
+    assert all(ticket_webhook.should_post(kind) for kind in SHAREABLE_KINDS)
+    assert not any(ticket_webhook.should_post(kind) for kind in RECIPIENT_ONLY_KINDS)
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +161,7 @@ def test_the_payload_shape_is_the_one_an_adapter_was_written_against() -> None:
 
 
 def test_the_context_is_passed_through_rather_than_reshaped() -> None:
-    """A new event kind needs no change here, and no change on a receiver that
+    """A new event kind needs no change to the payload, and none on a receiver that
     ignores fields it does not know."""
     from integrations.ticket_webhook import build_payload
 
@@ -222,7 +225,7 @@ def test_the_task_swallows_a_rejection_rather_than_failing(monkeypatch) -> None:
 
     monkeypatch.setattr(ticket_webhook, "post_event", _rejected)
 
-    result = ticket_webhook._run(None, "e", {})
+    result = ticket_webhook._run(None, "new_critical_cve", {})
 
     assert result["status"] == "rejected"
 
@@ -240,7 +243,7 @@ def test_a_broker_that_will_not_take_the_message_is_not_the_callers_problem(
 
     monkeypatch.setattr(ticket_webhook.post_ticket_event_task, "delay", _broker_down)
 
-    assert ticket_webhook.enqueue_ticket_event(event="e", context={}) is False
+    assert ticket_webhook.enqueue_ticket_event(event="new_critical_cve", context={}) is False
 
 
 def test_the_notification_survives_a_ticket_hook_that_explodes(monkeypatch) -> None:

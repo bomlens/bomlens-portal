@@ -143,6 +143,8 @@ case "$COMMAND" in
     {
       printf '%s\n' "$override"
       printf '  worker-engine:\n    volumes:\n      - %s:/etc/ssl/corp-ca.pem:ro\n    environment: *corp-ca-env\n' "$CA_BUNDLE"
+      # The stack was started with this, so the scripts need it too.
+      cat scripts/ci/loopback-ports.yml
     } > docker-compose.override.yml
     cat docker-compose.override.yml
     args="$(resolved_compose_args)"

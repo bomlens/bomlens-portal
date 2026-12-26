@@ -62,8 +62,8 @@ def build_payload(
     Deliberately flat and small. Everything here is already visible to anybody
     holding a portal account, and the context is passed through as the
     producer wrote it rather than reshaped per event, so a new event kind
-    needs no change here and no change on the receiver that ignores fields it
-    does not know.
+    needs only its entry in ``notifications.audience``, and no change on a
+    receiver that ignores fields it does not know.
     """
     return {
         "version": PAYLOAD_VERSION,

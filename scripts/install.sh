@@ -31,10 +31,8 @@
 #                           .env.backup-<utc>. Default: 0 (rotate).
 #
 # `--offline <bundle.tar>` (#400 - offline install bundle) points at a tar
-# built by scripts/bundle-offline.sh on a connected host. It carries the six
-# images docker-compose.yml pulls (traefik, postgres, redis,
-# bomlens-portal-backend, bomlens-portal-backend-worker, bomlens-portal-frontend) plus an optional
-# Trivy DB snapshot. Requires the sidecar checksum file bundle-offline.sh
+# built by scripts/bundle-offline.sh on a connected host. It carries every
+# image docker-compose.yml names plus an optional Trivy DB snapshot. Requires the sidecar checksum file bundle-offline.sh
 # writes alongside it (<bundle.tar>.sha256) - this script verifies it before
 # touching the bundle's contents and refuses to proceed without one; a
 # tampered or corrupted bundle must never reach `docker load` (security
@@ -331,27 +329,31 @@ if [[ -n "$OFFLINE_BUNDLE" ]]; then
   title "Offline bundle - pinning .env to the bundle's image tag"
   [[ -n "$OFFLINE_IMAGE_REGISTRY" && -n "$OFFLINE_IMAGE_TAG" ]] \
     || fail "MANIFEST.txt did not record IMAGE_REGISTRY/IMAGE_TAG - was the bundle built by scripts/bundle-offline.sh?"
-  python3 - "$OFFLINE_IMAGE_REGISTRY" "$OFFLINE_IMAGE_TAG" <<'PYTHON'
+  # >>> offline image pins (tests/unit/test_offline_install_bundle.py runs this)
+  # IMAGE_REGISTRY, IMAGE_TAG, and one *_IMAGE line for each image that
+  # docker-compose.yml pins by digest and the bundle holds by tag.
+  python3 - "$OFFLINE_EXTRACT_DIR/MANIFEST.txt" <<'PYTHON' || fail "could not take the image names from the bundle's MANIFEST.txt"
 import re
 import sys
 from pathlib import Path
 
-registry, tag = sys.argv[1], sys.argv[2]
 env = Path(".env")
 text = env.read_text()
-
-
-def upsert(text: str, key: str, value: str) -> str:
+for line in Path(sys.argv[1]).read_text().splitlines():
+    match = re.fullmatch(r"(IMAGE_REGISTRY|IMAGE_TAG|[A-Z][A-Z0-9_]*_IMAGE)=(.*)", line)
+    if match is None:
+        continue
+    key, value = match.groups()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
+        sys.exit(f"MANIFEST.txt: {key} is not an image name")
     pattern = rf"^{key}=.*$"
     if re.search(pattern, text, flags=re.M):
-        return re.sub(pattern, f"{key}={value}", text, flags=re.M)
-    return text.rstrip() + f"\n{key}={value}\n"
-
-
-text = upsert(text, "IMAGE_REGISTRY", registry)
-text = upsert(text, "IMAGE_TAG", tag)
+        text = re.sub(pattern, f"{key}={value}", text, flags=re.M)
+    else:
+        text = text.rstrip() + f"\n{key}={value}\n"
 env.write_text(text)
 PYTHON
+  # <<< offline image pins
   ok "set IMAGE_REGISTRY=$OFFLINE_IMAGE_REGISTRY, IMAGE_TAG=$OFFLINE_IMAGE_TAG in .env (from the bundle's MANIFEST.txt)"
 fi
 
@@ -766,6 +768,19 @@ note "compose files: ${COMPOSE_ARGS[*]}"
 
 if [[ -n "$OFFLINE_BUNDLE" ]]; then
   note "offline install (--offline) - skipping '$DC pull' (images were docker-loaded from the bundle in step 1b)"
+  # >>> offline image check (tests/unit/test_offline_install_bundle.py runs this)
+  # A bundle made by another release's script may lack an image this
+  # docker-compose.yml names. Found here, not when compose tries to pull it.
+  missing_images=""
+  # shellcheck disable=SC2086
+  compose_images="$($DC "${COMPOSE_ARGS[@]}" config | sed -n 's/^    image: *//p' | sort -u)" \
+    || fail "docker-compose could not read the configuration (see above)"
+  while IFS= read -r image_ref; do
+    docker image inspect "$image_ref" >/dev/null 2>&1 || missing_images+=" $image_ref"
+  done <<<"$compose_images"
+  [[ -z "$missing_images" ]] \
+    || fail "the bundle does not have these images docker-compose.yml names:${missing_images}. The stack was not started. Build the bundle again with this release's scripts/bundle-offline.sh."
+  # <<< offline image check
 
   if [[ -n "$OFFLINE_EXTRACT_DIR" && -d "$OFFLINE_EXTRACT_DIR/trivy-db" ]]; then
     title "Seeding the Trivy DB cache volume from the bundle"
@@ -858,16 +873,13 @@ done
 # in the live container environment (the L1 security contract). It is
 # idempotent (already-applied revisions are skipped), so on a single-role stack
 # (where the entrypoint already migrated) this is a harmless no-op confirmation.
+# Without DATABASE_URL_OWNER (one role) it runs with DATABASE_URL. The DSN goes
+# through the environment, never on the command line.
 title "Database migration (owner role)"
-owner_url=$(grep -E "^DATABASE_URL_OWNER=" .env | head -1 | cut -d= -f2- || true)
-if [[ -z "$owner_url" ]]; then
-  # Legacy / single-role deployments: fall back to DATABASE_URL.
-  owner_url=$(grep -E "^DATABASE_URL=" .env | head -1 | cut -d= -f2-)
-fi
+# shellcheck source=scripts/lib/owner_migration.sh
+source "$ROOT_DIR/scripts/lib/owner_migration.sh"
 # shellcheck disable=SC2086
-$DC "${COMPOSE_ARGS[@]}" exec -T \
-  -e DATABASE_URL="$owner_url" \
-  backend alembic upgrade head
+alembic_upgrade_as_owner $DC "${COMPOSE_ARGS[@]}"
 ok "schema is at HEAD"
 
 # Wait for READINESS before starting the fleet. /health/ready flips to 200 once
@@ -936,9 +948,8 @@ fi
 
 # We pipe the password via env to avoid showing it in `ps -ef`.
 # shellcheck disable=SC2086
-$DC "${COMPOSE_ARGS[@]}" exec -T \
-  -e ADMIN_EMAIL="$admin_email" \
-  -e ADMIN_PASSWORD="$admin_pwd" \
+ADMIN_EMAIL="$admin_email" ADMIN_PASSWORD="$admin_pwd" \
+  $DC "${COMPOSE_ARGS[@]}" exec -T -e ADMIN_EMAIL -e ADMIN_PASSWORD \
   backend python -m scripts.create_super_admin
 ok "super admin account ready"
 
@@ -949,7 +960,6 @@ title "Installation complete"
 ok "BomLens Portal is running at: ${BOLD}$public_url${RESET}"
 note "Login:           $admin_email"
 note "Admin panel:     $public_url/admin"
-note "API docs:        $public_url/api/docs"
 note ""
 note "Next steps:"
 note "  1. Vulnerability data: the worker downloads the Trivy DB (~600 MB) on"

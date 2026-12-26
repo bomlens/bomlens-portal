@@ -57,6 +57,36 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- Password reset messages go only to the account's email address.
+- Outgoing request addresses are no longer written to the logs.
+- A restore from `/admin/backup` whose database part fails is recorded as
+  failed, and the database and the workspace stay as they were. `psql` ran
+  without `ON_ERROR_STOP`, so a dump with an error in it was reported as
+  restored and the workspace was replaced after it. A dump that was cut short
+  is refused, as `scripts/restore.sh` does.
+- The workspace archive leaves out `.git`, as `scripts/backup.sh` does.
+- `scripts/upgrade.sh` completes on an installation with separate database
+  roles. It ran the migration as the runtime role, which cannot change the
+  schema, and waited for a backend that is healthy only after the migration.
+  It now runs it as the owner role before the rest of the stack starts, and
+  neither script puts the owner's DSN, nor `install.sh` the first admin's
+  password, on a command line.
+  Before it stops a container it checks the owner's sign-in and `AUTO_MIGRATE`.
+- Daily backups and backups from `/admin/backup` work on an installation with
+  separate database roles. `pg_dump` runs as the runtime role, which could not
+  read `vulnerability_finding_verdict_archive`; migration 0145 lets it read,
+  not change, that table.
+- `/admin/backup` refuses a restore on such an installation before it starts and
+  names `scripts/restore.sh`. That script gives the runtime role its privileges
+  back when the backup holds none, as those two kinds do not.
+- `scripts/upgrade.sh`, run again after a failure, names the release and the
+  backup from before the first run in its rollback steps.
+- `scripts/bundle-offline.sh` packs every image `docker-compose.yml` names. It
+  left out `docker-socket-proxy`, so `install.sh --offline` stopped when the
+  stack started. That image is saved by tag, and the install sets the new
+  `DOCKER_SOCKET_PROXY_IMAGE` to it, because Docker's classic image store cannot
+  find a loaded image by digest. `install.sh --offline` names an image missing
+  from the bundle before it starts anything.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,
