@@ -207,9 +207,7 @@ test.describe("@project-detail project detail page", () => {
 
     // Search for a substring that hits exactly one row: "react-00007".
     await portal.searchComponents("react-00007");
-    const totalAfter = await portal.getTotalComponentCount();
-    expect(totalAfter).toBeGreaterThanOrEqual(1);
-    expect(totalAfter).toBeLessThan(totalBefore);
+    await expect.poll(() => portal.getTotalComponentCount()).toBe(1);
 
     // URL reflects the query — guarantees the next reload restores state.
     // S1-5 — the Components tab mirrors into its own key, not the `?search=`
@@ -220,7 +218,9 @@ test.describe("@project-detail project detail page", () => {
 
     // Clear and verify the count returns to the full set.
     await portal.searchComponents("");
-    expect(await portal.getTotalComponentCount()).toBe(SMALL_FIXTURE_COMPONENTS);
+    await expect
+      .poll(() => portal.getTotalComponentCount())
+      .toBe(SMALL_FIXTURE_COMPONENTS);
   });
 
   test("5) severity filter narrows rows and mirrors to URL", async ({
@@ -242,9 +242,14 @@ test.describe("@project-detail project detail page", () => {
     // Filter to critical + high. The seeded distribution round-robins
     // across 6 buckets, so ~1/3 of rows should remain.
     await portal.filterComponentsBySeverity(["critical", "high"]);
-    const totalAfter = await portal.getTotalComponentCount();
-    expect(totalAfter).toBeGreaterThan(0);
-    expect(totalAfter).toBeLessThan(totalBefore);
+    // 0 is what the count reads while the narrowed list loads.
+    let totalAfter = 0;
+    await expect
+      .poll(async () => {
+        totalAfter = await portal.getTotalComponentCount();
+        return totalAfter > 0 && totalAfter < totalBefore;
+      })
+      .toBe(true);
 
     // URL mirrors the multi-value filter (CSV).
     const sevParam = new URL(page.url()).searchParams.get("severity");

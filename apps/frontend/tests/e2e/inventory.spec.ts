@@ -149,8 +149,10 @@ test.describe("@inventory organization-wide components", () => {
     const unfiltered = await inventory.getTotal();
 
     await inventory.search(`${prefix}-00001`);
+    // The page keeps the old rows until the narrowed ones arrive, so the URL
+    // changes before the total does.
+    await expect.poll(() => inventory.getTotal()).toBeLessThan(unfiltered);
     const filtered = await inventory.getTotal();
-    expect(filtered).toBeLessThan(unfiltered);
     await inventory.expectRowVisible(`${prefix}-00001`);
     await inventory.expectRowAbsent(`${prefix}-00002`);
 

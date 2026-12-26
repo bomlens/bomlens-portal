@@ -1682,10 +1682,14 @@ jobs:
     # shard went from 10m55s to 13m55s for identical tests) pushed scan-flow
     # past it and the job was killed mid-suite with nothing failing.
     #
+    # 45, not 30: on 2026-12-26 the scan-flow shard was cancelled at 30 minutes
+    # with all 205 of its tests passed. The images took 7 minutes and the tests
+    # 21; runs that finished that day took 18 to 25 minutes.
+    #
     # This still guards what a timeout is for. A hung stack or a Playwright
-    # deadlock blows through 30 minutes just as surely; what it no longer does
+    # deadlock blows through 45 minutes just as surely; what it no longer does
     # is fail a suite for finishing at its normal speed on a bad day.
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # The worker's mock backend short-circuits cdxgen/scancode/Trivy. Compose
       # picks this up via the `<<: *backend-env` anchor in
