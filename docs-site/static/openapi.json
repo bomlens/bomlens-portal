@@ -28962,7 +28962,7 @@
             "content": {
               "application/problem+json": {}
             },
-            "description": "Caller is not a member of the project's owning team, or a project-scoped API key targets a different project. RFC 7807."
+            "description": "Caller (for an API key, its issuer) is not a member of the project's owning team or is below developer in it, or a project-scoped API key targets a different project. RFC 7807."
           },
           "404": {
             "content": {

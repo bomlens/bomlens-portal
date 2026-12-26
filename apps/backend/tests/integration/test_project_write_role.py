@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import func, select
@@ -56,6 +57,30 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scans, "enqueue_scan", lambda scan: str(uuid.uuid4()))
 
 
+@pytest.fixture(autouse=True)
+def forge_requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """GitHub, faked at the transport: every request that would leave."""
+    from services import sca_comment
+
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
+        return httpx.Response(201, json={"id": 1, "html_url": "https://github.com/c/1"})
+
+    real = sca_comment.post_pr_comment
+
+    async def post(**kwargs: Any) -> Any:
+        async with AsyncClient(transport=httpx.MockTransport(answer)) as forge:
+            return await real(**kwargs, http_client=forge)
+
+    monkeypatch.setattr("api.v1.policy_gate.post_pr_comment", post)
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    return sent
+
+
 @pytest.fixture
 async def client() -> AsyncIterator[AsyncClient]:
     from main import app
@@ -69,6 +94,7 @@ async def client() -> AsyncIterator[AsyncClient]:
 class _Scene:
     user: User
     team_id: uuid.UUID
+    parent_id: uuid.UUID
     project_id: uuid.UUID
     scan_id: uuid.UUID
     component_id: uuid.UUID
@@ -80,25 +106,37 @@ class _Scene:
         return {"Authorization": f"Bearer {token}"}
 
 
+@dataclass
+class _KeyScene(_Scene):
+    """The same scene, called with an API key."""
+
+    key: str = ""
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.key}"}
+
+
 async def _scene(
     factory: async_sessionmaker[Any],
     *,
     here: str | None,
     above: str | None = None,
+    elsewhere: str | None = "developer",
     superuser: bool = False,
     archived: bool = False,
     scan_status: str = "succeeded",
 ) -> _Scene:
     """A project in a child group. The caller holds ``here`` on that group and
-    ``above`` on its parent, and is a developer of an unrelated group."""
+    ``above`` on its parent and ``elsewhere`` on an unrelated group."""
     async with factory() as session:
         org = await make_organization(session)
         parent = await make_team(session, organization=org)
         team = await make_team(session, organization=org, parent=parent)
         other = await make_team(session, organization=org)
         user = await make_user(session, is_superuser=superuser)
-        if not superuser:
-            await make_membership(session, user=user, team=other, role="developer")
+        if not superuser and elsewhere is not None:
+            await make_membership(session, user=user, team=other, role=elsewhere)
         if here is not None:
             await make_membership(session, user=user, team=team, role=here)
         if above is not None:
@@ -109,7 +147,7 @@ async def _scene(
         component = Component(purl=f"pkg:npm/{name}", package_type="npm", name=name)
         session.add(component)
         await session.commit()
-        return _Scene(user, team.id, project.id, scan.id, component.id)
+        return _Scene(user, team.id, parent.id, project.id, scan.id, component.id)
 
 
 def _zip() -> bytes:
@@ -166,6 +204,12 @@ async def _call(client: AsyncClient, action: str, scene: _Scene) -> Response:
             headers=headers,
             json={"component_id": str(scene.component_id), "project_id": str(pid)},
         )
+    if action == "pr_comment":
+        return await client.post(
+            f"/v1/scans/{sid}/post-pr-comment",
+            headers=headers,
+            json={"repo_full_name": "acme/app", "pr_number": 7, "dry_run": False},
+        )
     raise AssertionError(action)  # pragma: no cover - parametrization guard
 
 
@@ -182,6 +226,7 @@ _ACTIONS = {
     "scan_delete": 204,
     "api_key": 201,
     "approval": 201,
+    "pr_comment": 200,
 }
 #: A batch answers 201 or 207 and puts each outcome in its row.
 _BATCHES = {"create_batch", "scan_batch"}
@@ -237,12 +282,50 @@ def _status_for(action: str) -> str:
 
 @pytest.mark.parametrize("action", sorted(_ACTIONS))
 async def test_a_viewer_of_the_projects_group_is_refused(
-    client: AsyncClient, db_factory: async_sessionmaker[Any], action: str
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    forge_requests: list[httpx.Request],
+    action: str,
 ) -> None:
     scene = await _scene(db_factory, here="viewer", scan_status=_status_for(action))
     before = await _footprint(db_factory, scene)
     _assert_forbidden(action, await _call(client, action, scene))
     assert await _footprint(db_factory, scene) == before
+    assert forge_requests == []
+
+
+@pytest.mark.parametrize("elsewhere", [None, "developer"])
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_a_viewer_may_only_preview_the_comment(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    forge_requests: list[httpx.Request],
+    dry_run: bool,
+    elsewhere: str | None,
+) -> None:
+    scene = await _scene(db_factory, here="viewer", elsewhere=elsewhere)
+    response = await client.post(
+        f"/v1/scans/{scene.scan_id}/post-pr-comment",
+        headers=scene.headers,
+        json={"repo_full_name": "acme/app", "pr_number": 7, "dry_run": dry_run},
+    )
+    if dry_run:
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "dry_run"
+    else:
+        _assert_forbidden("pr_comment", response)
+    assert forge_requests == []
+
+
+async def test_a_developer_posts_the_comment(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    forge_requests: list[httpx.Request],
+) -> None:
+    """What the empty lists above are measured against."""
+    scene = await _scene(db_factory, here="developer")
+    _assert_allowed("pr_comment", await _call(client, "pr_comment", scene))
+    assert [request.method for request in forge_requests][-1] == "POST"
 
 
 @pytest.mark.parametrize("role", ["developer", "group_admin"])
@@ -324,8 +407,78 @@ async def test_the_nearest_role_on_the_group_path_decides(
 
 
 @pytest.mark.parametrize("role", ["viewer", "developer"])
+@pytest.mark.parametrize("action", ["approval", "create"])
+async def test_the_role_is_answered_before_a_duplicate(
+    client: AsyncClient, db_factory: async_sessionmaker[Any], action: str, role: str
+) -> None:
+    """An open approval request, or a slug already taken in the group."""
+    scene = await _scene(db_factory, here=role)
+    if action == "approval":
+        async with db_factory() as session:
+            session.add(
+                ComponentApproval(
+                    component_id=scene.component_id,
+                    project_id=scene.project_id,
+                    team_id=scene.team_id,
+                    status="pending",
+                )
+            )
+            await session.commit()
+        response = await _call(client, action, scene)
+    else:
+        async with db_factory() as session:
+            slug = await session.scalar(select(Project.slug).where(Project.id == scene.project_id))
+        response = await client.post(
+            "/v1/projects",
+            headers=scene.headers,
+            json={"team_id": str(scene.team_id), "name": "Again", "slug": slug},
+        )
+    if role == "viewer":
+        _assert_forbidden(action, response)
+    else:
+        assert response.status_code == 409, response.text
+
+
+@pytest.mark.parametrize("role", ["viewer", "developer"])
+@pytest.mark.parametrize("action", ["scan", "sbom_ingest", "pr_comment"])
+async def test_a_parent_groups_key_acts_with_its_issuers_nearest_role(
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    forge_requests: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    role: str,
+) -> None:
+    """The issuer administers the parent group; the project's own group gives
+    them ``role``, which is the one that counts."""
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "true")
+    scene = await _scene(db_factory, here=role, above="group_admin")
+    issued = await client.post(
+        "/v1/api-keys",
+        headers=scene.headers,
+        json={
+            "name": "ci",
+            "scope": "team",
+            "team_id": str(scene.parent_id),
+            "permission_breadth": "read_write",
+        },
+    )
+    assert issued.status_code == 201, issued.text
+    keyed = _KeyScene(**vars(scene), key=issued.json()["raw_key"])
+    response = await _call(client, action, keyed)
+    if role == "viewer":
+        _assert_forbidden(action, response)
+        assert forge_requests == []
+    else:
+        _assert_allowed(action, response)
+
+
+@pytest.mark.parametrize("role", ["viewer", "developer"])
 async def test_a_service_account_is_held_to_its_role_in_the_group(
-    client: AsyncClient, db_factory: async_sessionmaker[Any], role: str
+    client: AsyncClient,
+    db_factory: async_sessionmaker[Any],
+    forge_requests: list[httpx.Request],
+    role: str,
 ) -> None:
     """The key's principal is the account; an org key carries every membership
     it has, and only the one on the project's group path counts."""
@@ -358,6 +511,16 @@ async def test_a_service_account_is_held_to_its_role_in_the_group(
         _assert_forbidden("scan", response)
     else:
         _assert_allowed("scan", response)
+    commented = await client.post(
+        f"/v1/scans/{scene.scan_id}/post-pr-comment",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"repo_full_name": "acme/app", "pr_number": 7, "dry_run": False},
+    )
+    if role == "viewer":
+        _assert_forbidden("pr_comment", commented)
+        assert forge_requests == []
+    else:
+        _assert_allowed("pr_comment", commented)
     # Archiving takes no API key at all.
     archived = await client.delete(
         f"/v1/projects/{scene.project_id}", headers={"Authorization": f"Bearer {key}"}

@@ -883,7 +883,8 @@ async def _sbom_preflight(request: Request, session: AsyncSession) -> Response |
         401: {"description": "Authentication required"},
         403: {
             "description": (
-                "Caller is not a member of the project's owning team, or a "
+                "Caller (for an API key, its issuer) is not a member of the "
+                "project's owning team or is below developer in it, or a "
                 "project-scoped API key targets a different project. RFC 7807."
             ),
             "content": {"application/problem+json": {}},

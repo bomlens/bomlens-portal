@@ -86,9 +86,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   error is, instead of the start.
 - XML password elements are hidden in scan logs.
 - Archiving or creating a project, starting, cancelling or deleting a scan,
-  uploading an SBOM or a source archive, issuing a project API key and asking
-  for a component approval need `developer` or higher in the project's own
-  group (403 otherwise).
+  uploading an SBOM or a source archive, issuing a project API key, asking for
+  a component approval and posting a pull request comment (a dry run excepted)
+  need `developer` or higher in the project's own group (403 otherwise). An API
+  key acts with its issuer's role.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for
