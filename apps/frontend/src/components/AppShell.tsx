@@ -403,7 +403,7 @@ function SidebarNav({
                 <NavItemLink
                   key={item.to}
                   item={item}
-                  ns="admin"
+                  ns="common"
                   collapsed={collapsed}
                   onNavigate={onNavigate}
                 />

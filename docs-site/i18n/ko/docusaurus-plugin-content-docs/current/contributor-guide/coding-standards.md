@@ -190,6 +190,8 @@ log.info("auth.login.success", email=mask_pii(email))
 
 ## i18n 키 — `<feature>.<screen>.<element>` kebab-case
 
+`admin` 네임스페이스는 첫 화면에서 불러오지 않습니다. `router.tsx`가 `features/admin`에서 불러오는 모듈은 각각 `@/features/admin/adminLocale`을 import하고, 메뉴 이름처럼 관리자 화면 밖에서도 보이는 문구는 `common.json`에 둡니다.
+
 모든 UI 문자열은 `apps/frontend/src/locales/{en,ko}/<namespace>.json`에 둡니다. 키 형식:
 
 ```

@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
 import { useAbout } from "@/features/about/api/useAbout";
 import { AdminNotFound } from "@/features/admin/AdminNotFound";
+import "@/features/admin/adminLocale";
 import { problemMessage } from "@/lib/problemMessage";
 
 import { connectionsKey, listConnections, type VcsConnection } from "./api";

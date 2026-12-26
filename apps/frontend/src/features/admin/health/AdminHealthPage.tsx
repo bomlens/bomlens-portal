@@ -24,6 +24,7 @@ import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { SummaryBox } from "@/components/primer/SummaryBox";
+import "@/features/admin/adminLocale";
 import {
   type HealthComponent,
   type HealthStatus,

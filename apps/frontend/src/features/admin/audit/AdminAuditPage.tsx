@@ -48,6 +48,7 @@ import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Skeleton } from "@/components/primer/Skeleton";
 import RelativeTime from "@/components/RelativeTime";
+import "@/features/admin/adminLocale";
 import { AdminAuditDrawer } from "@/features/admin/audit/AdminAuditDrawer";
 import { AuditActorCombobox } from "@/features/admin/audit/AuditActorCombobox";
 import {
