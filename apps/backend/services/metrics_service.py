@@ -28,11 +28,10 @@ so in ``bomlens_portal_metrics_source_up`` or
 
 Two series (``bomlens_portal_broker_queue_backlog``, ``bomlens_portal_scan_queue_wait_seconds``)
 carry their own switch, ``queue_backlog_metrics_enabled()`` (core.config),
-off by default and separate from the endpoint's own on/off. The other series
-here cost one Postgres query each, which a request to this endpoint already
-pays for six times over; these two open a second connection, to the broker,
-which is a different cost and a different failure mode. A deployment that
-already scrapes this endpoint does not get that trade unless it asks for it.
+off by default and separate from the endpoint's own on/off: they ask the broker
+for every queue's length on each scrape. The endpoint reads Redis without them
+too, for what beat and the periodic comparisons last wrote there, and for the
+engine queue where the engine is in use.
 """
 
 from __future__ import annotations
@@ -588,6 +587,11 @@ async def _document(reads: SourceReads) -> str:
     # Imported here: the health checks import this module's queue reader.
     from services.admin_health_checks import engine_in_use, read_backup_facts, read_export_facts
 
+    # Beside the database reads: a volume that hangs must not use up the time
+    # those have between them. Neither raises, and both end by themselves.
+    workspace = asyncio.create_task(_workspace_used_ratio())
+    vulnerability_database = asyncio.create_task(_vuln_db_or_none())
+
     # Redis first: whether it answers decides the other Redis reads.
     beat = await reads.redis("beat_state", read_beat_state)
     database_answers = await reads.probe_database()
@@ -621,8 +625,24 @@ async def _document(reads: SourceReads) -> str:
     open_by_severity = await reads.optional("open_findings", _open_findings_by_severity)
     approvals_pending = await reads.optional("approvals", _approvals_pending)
     accounts = await reads.optional("accounts", _active_accounts)
-    disk_ratio = await _workspace_used_ratio()
-    if disk_ratio is None:
+    outcomes = await reads.optional("task_run_outcomes", _task_run_outcomes)
+    durations = await reads.optional("task_run_durations", _task_run_durations)
+    finished = await reads.optional("scans_finished", _scans_finished)
+    degraded = await reads.optional("scan_stages", _scan_stages_degraded)
+    scancode = await reads.optional("scancode_skipped", _scancode_skipped)
+    lookups = await reads.optional("license_lookups", _license_lookups_skipped)
+    wait = (
+        await reads.optional("scan_queue_wait", _oldest_queued_scan_wait_seconds)
+        if queue_backlog_metrics_enabled()
+        else None
+    )
+    pair_states = await reads.optional("verdict_pairs", _pair_states)
+    rematch = await reads.optional("rematch", rematch_state_counts)
+
+    # After the last database read: a wait here counts towards their time.
+    disk_ratio = await workspace
+    vuln_db = await vulnerability_database
+    if disk_ratio is None or vuln_db is None:
         reads.up["disk"] = False
 
     document = [
@@ -705,7 +725,6 @@ async def _document(reads: SourceReads) -> str:
     # O5: what the background scheduler has been doing. Gauges over a fixed
     # window rather than counters, because task_runs has a retention sweep and
     # a counter that goes down reads to a collector as a process restart.
-    outcomes = await reads.optional("task_run_outcomes", _task_run_outcomes)
     document.append(
         _block(
             "bomlens_portal_task_runs_24h",
@@ -721,7 +740,6 @@ async def _document(reads: SourceReads) -> str:
         )
     )
 
-    durations = await reads.optional("task_run_durations", _task_run_durations)
     for _, suffix in _DURATION_QUANTILES:
         document.append(
             _block(
@@ -737,14 +755,6 @@ async def _document(reads: SourceReads) -> str:
             )
         )
 
-    try:
-        vuln_db: tuple[float, float] | None = await blocking_read(
-            "metrics.vuln_db", _vuln_db_freshness, seconds=VULN_DB_READ_SECONDS
-        )
-    except Exception as exc:  # noqa: BLE001 - one read must not stop the scrape
-        log.warning("metrics_vuln_db_unreadable", error_type=type(exc).__name__)
-        reads.up["disk"] = False
-        vuln_db = None
     document.append(
         _block(
             "bomlens_portal_vuln_db_last_update_timestamp_seconds",
@@ -779,7 +789,6 @@ async def _document(reads: SourceReads) -> str:
     # over the same kind of fixed window as the task-run series above. Gauges,
     # not counters: scan rows have retention sweeps. No threshold here; how many
     # skipped stages are too many is the collector's call.
-    finished = await reads.optional("scans_finished", _scans_finished)
     document.append(
         _block(
             "bomlens_portal_scans_finished_24h",
@@ -789,7 +798,6 @@ async def _document(reads: SourceReads) -> str:
             _labelled("status", finished),
         )
     )
-    degraded = await reads.optional("scan_stages", _scan_stages_degraded)
     document.append(
         _block(
             "bomlens_portal_scan_stages_degraded_24h",
@@ -803,7 +811,6 @@ async def _document(reads: SourceReads) -> str:
             ],
         )
     )
-    scancode = await reads.optional("scancode_skipped", _scancode_skipped)
     document.append(
         _block(
             "bomlens_portal_scan_scancode_skipped_24h",
@@ -814,9 +821,6 @@ async def _document(reads: SourceReads) -> str:
             _labelled("reason", scancode),
         )
     )
-    lookups = await reads.optional("license_lookups", _license_lookups_skipped)
-    pair_states = await reads.optional("verdict_pairs", _pair_states)
-    rematch = await reads.optional("rematch", rematch_state_counts)
     document.append(
         _block(
             "bomlens_portal_scan_license_lookups_skipped_24h",
@@ -1030,7 +1034,6 @@ async def _document(reads: SourceReads) -> str:
                 _labelled("queue", backlogs),
             )
         )
-        wait = await reads.optional("scan_queue_wait", _oldest_queued_scan_wait_seconds)
         document.append(
             _block(
                 "bomlens_portal_scan_queue_wait_seconds",
@@ -1138,6 +1141,16 @@ def _queue_backlog_samples() -> dict[str, int]:
     return read_queue_lengths(
         [_SCAN_QUEUE, str(celery_app.conf.task_default_queue), _SECURITY_CHECK_QUEUE]
     )
+
+
+async def _vuln_db_or_none() -> tuple[float, float] | None:
+    try:
+        return await blocking_read(
+            "metrics.vuln_db", _vuln_db_freshness, seconds=VULN_DB_READ_SECONDS
+        )
+    except Exception as exc:  # noqa: BLE001 - one read must not stop the scrape
+        log.warning("metrics_vuln_db_unreadable", error_type=type(exc).__name__)
+        return None
 
 
 async def _workspace_used_ratio() -> float | None:

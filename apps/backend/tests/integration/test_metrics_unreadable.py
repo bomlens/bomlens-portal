@@ -25,7 +25,7 @@ import redis
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from core.config import database_url, redis_url
+from core.config import database_url, redis_url, scan_hard_time_limit_seconds
 from models import AuditLog, Scan
 from models.audit_export import AuditExportCursor
 from schemas.admin_ops import SystemHealthOut
@@ -343,6 +343,25 @@ async def test_all_reads_together_stay_within_the_scrape_budget(
     assert _samples(body, "bomlens_portal_schema_at_head") == {"": 1}
 
 
+async def test_a_volume_that_hangs_does_not_use_up_the_database_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def hung() -> Any:
+        await asyncio.sleep(1.5)
+        raise TimeoutError
+
+    _limits(monkeypatch, each=1.0, total=1.2)
+    monkeypatch.setattr(metrics_service, "read_workspace_volume", hung)
+
+    body = await _render()
+
+    assert _source_up(body)["disk"] == 0
+    assert _source_up(body)["database"] == 1
+    reads = _samples(body, "bomlens_portal_metrics_optional_read_up")
+    assert reads
+    assert set(reads.values()) == {1}
+
+
 def test_the_scrape_budget_is_under_a_prometheus_scrape_timeout() -> None:
     assert metrics_sources.DATABASE_SCRAPE_SECONDS + bounded_reads.GRACE_SECONDS < 10
 
@@ -487,14 +506,23 @@ async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
 
         other = "bomlens_portal_engine_queue_non_scan_messages"
         assert _samples(body, other)[""] == 20 - _samples(body, name)[""]
-        assert _samples(body, "bomlens_portal_engine_scan_time_limit_seconds")[""] > 0
+        limit = scan_hard_time_limit_seconds()
+        assert _samples(body, "bomlens_portal_engine_scan_time_limit_seconds") == {"": limit}
         started = "bomlens_portal_engine_scan_started_within_limit"
-        assert _samples(body, started)[""] in (0, 1)
-        async with _session() as session:
-            waiting = await session.get(Scan, ids[0])
-            assert waiting is not None
-            waiting.started_at = datetime.now(UTC)
-            await session.commit()
+
+        async def start(scan_id: uuid.UUID, ago: float) -> None:
+            async with _session() as session:
+                scan = await session.get(Scan, scan_id)
+                assert scan is not None
+                scan.started_at = datetime.now(UTC) - timedelta(seconds=ago)
+                await session.commit()
+
+        # Neither a scan the engine does not run nor one from before the limit counts.
+        assert _samples(body, started) == {"": 0}
+        await start(ids[1], 0)
+        await start(ids[0], limit + 60)
+        assert _samples(await _render(), started) == {"": 0}
+        await start(ids[0], limit - 60)
         assert _samples(await _render(), started) == {"": 1}
 
         monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "bomlens")

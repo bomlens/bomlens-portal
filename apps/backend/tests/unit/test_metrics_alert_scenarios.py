@@ -456,6 +456,24 @@ def test_a_replaced_instance_does_not_fire_late(alert: str) -> None:
     assert not fires(alert, replaced, until=4 * 3600)
 
 
+@pytest.mark.parametrize("alert", ALL_RULES)
+def test_a_range_is_at_most_half_the_for(alert: str) -> None:
+    rule = _rules()[alert]
+    for window in re.findall(r"\[(\w+)\]", rule["expr"]):
+        assert 2 * _seconds(window) <= _seconds(rule["for"]), window
+
+
+@pytest.mark.parametrize("alert", ALL_RULES)
+def test_an_instance_replaced_soon_after_it_broke_does_not_fire(alert: str) -> None:
+    """Its last values stay in the range for a while; that must not fill ``for:``."""
+    broken, _ = STOPPED[alert]
+
+    def replaced(now: float) -> Samples:
+        return broken(now) if now < _T0 + 120 else _healthy(now, instance="b")
+
+    assert not fires(alert, replaced, until=4 * 3600)
+
+
 @pytest.mark.parametrize(
     ("alert", "names"),
     [
@@ -709,6 +727,52 @@ def test_a_read_that_fails_more_often_than_not_is_reported(
         return {**_healthy(now), **_data(_s(series, up, **labels))}
 
     assert fires(alert, flapping, until=2 * 3600)
+
+
+_UP_RULES = [
+    # The alert, its series, and how many minutes of failure it may ignore.
+    ("TrustedOSSMetricsSourceUnreadable", "metrics_source_up", {"source": "database"}, 5),
+    ("TrustedOSSMetricsReadFailing", "metrics_optional_read_up", {"read": "rematch"}, 20),
+]
+
+
+@pytest.mark.parametrize(("alert", "series", "labels", "minutes"), _UP_RULES)
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_failure_that_has_ended_does_not_fire_late(
+    alert: str, series: str, labels: dict[str, str], minutes: int, replaced: bool
+) -> None:
+    """A slow start, or an instance that was replaced while it was failing."""
+    for length in (1, minutes // 2, minutes):
+
+        def ended(now: float, length: int = length) -> Samples:
+            if now < _T0 + length * 60:
+                return {**_healthy(now), **_data(_s(series, 0, **labels))}
+            return _healthy(now, instance="b" if replaced else "a")
+
+        assert not fires(alert, ended, until=3 * 3600), length
+
+
+def test_an_engine_that_stopped_does_not_hide_behind_another() -> None:
+    def two(now: float) -> Samples:
+        return {
+            **_healthy(now),
+            **_healthy(now, instance="b"),
+            **_data(
+                _s("engine_queue_non_scan_messages", 40),
+                _s("engine_scan_started_within_limit", 1, instance="b"),
+            ),
+        }
+
+    assert fires("TrustedOSSEngineNotReading", two, until=3600)
+
+
+def test_an_engine_that_reads_again_clears_within_minutes() -> None:
+    def back(now: float) -> Samples:
+        waiting = 40 if now < _T0 + 3600 else 0
+        return {**_healthy(now), **_data(_s("engine_queue_non_scan_messages", waiting))}
+
+    assert fires("TrustedOSSEngineNotReading", back, until=3600)
+    assert not fires("TrustedOSSEngineNotReading", back, since=3600 + 5 * 60, until=3 * 3600)
 
 
 def test_a_busy_engine_is_a_backlog_and_not_a_stopped_worker() -> None:

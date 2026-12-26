@@ -19,9 +19,10 @@
 #
 # A rule with a `for:` reads its series through `last_over_time` (or an average
 # for the up/down series): one missed scrape would otherwise reset the `for:`
-# count, and a rule watching something stopped could then never fire. The
-# ranges are no longer than the `for:` needs, so a series that goes away on
-# purpose (a feature switched off, a replaced instance) does not fire late.
+# count, and a rule watching something stopped could then never fire. A range
+# is at most half the `for:`, so the last values of an instance that is gone,
+# or of a feature switched off, leave it before the `for:` ends. Keep that
+# relation, and a range of several scrape intervals, when you change either.
 groups:
   - name: bomlens-portal-scrape
     rules:
@@ -47,8 +48,8 @@ groups:
         # A backend older than 0.32.0: it answers, but publishes no
         # source_up, and the series most rules below watch do not exist.
         expr: |
-          last_over_time(bomlens_portal_build_info[10m])
-          unless on(job, instance) last_over_time(bomlens_portal_metrics_source_up[10m])
+          last_over_time(bomlens_portal_build_info[5m])
+          unless on(job, instance) last_over_time(bomlens_portal_metrics_source_up[5m])
         for: 10m
         labels:
           severity: critical
@@ -63,9 +64,10 @@ groups:
         # A store the endpoint reads did not answer, or a value the rules
         # below use could not be read, so those rules are quiet. An average,
         # so that a source that fails more often than not is reported and one
-        # failed scrape is not.
-        expr: avg_over_time(bomlens_portal_metrics_source_up[10m]) < 0.5
-        for: 5m
+        # failed scrape is not. The range is half the `for:`: the zeros of an
+        # instance that is gone, or of a slow start, leave it before that ends.
+        expr: avg_over_time(bomlens_portal_metrics_source_up[5m]) < 0.5
+        for: 10m
         labels:
           severity: critical
         annotations:
@@ -76,8 +78,8 @@ groups:
       - alert: TrustedOSSMetricsReadFailing
         # A count no other rule uses could not be read, typically because it
         # takes too long on a large installation. Not a database outage.
-        expr: avg_over_time(bomlens_portal_metrics_optional_read_up[30m]) < 0.5
-        for: 15m
+        expr: avg_over_time(bomlens_portal_metrics_optional_read_up[10m]) < 0.5
+        for: 30m
         labels:
           severity: warning
         annotations:
@@ -95,8 +97,8 @@ groups:
         # Scenario 1 wording ("last refresh > 14 days") at this app's default
         # weekly (168h) cadence: 168 * 2 = 336h = 14 days.
         expr: |
-          (time() - last_over_time(bomlens_portal_vuln_db_last_update_timestamp_seconds[1h]))
-            > (last_over_time(bomlens_portal_vuln_db_refresh_interval_hours[1h]) * 3600 * 2)
+          (time() - last_over_time(bomlens_portal_vuln_db_last_update_timestamp_seconds[30m]))
+            > (last_over_time(bomlens_portal_vuln_db_refresh_interval_hours[30m]) * 3600 * 2)
         for: 1h
         labels:
           severity: critical
@@ -116,7 +118,7 @@ groups:
         # local fact. 1800s (30 minutes, 6x this app's own busiest built-in
         # beat cadence) is a starting point - retune to your busiest ENABLED
         # schedule, not this repository's busiest possible one.
-        expr: (time() - last_over_time(bomlens_portal_task_runs_last_recorded_timestamp_seconds[10m])) > 1800
+        expr: (time() - last_over_time(bomlens_portal_task_runs_last_recorded_timestamp_seconds[5m])) > 1800
         for: 15m
         labels:
           severity: warning
@@ -139,14 +141,16 @@ groups:
         # `unless`. Nothing fires while the database cannot be read
         # (TrustedOSSMetricsSourceUnreadable reports that). With one Prometheus
         # scraping several installations, each is matched by its own `job` and
-        # `instance` labels.
+        # `instance` labels. An installation started after a stop of more than
+        # 3 days has no recent backup and fires an hour after the start, until
+        # the next scheduled one has finished.
         expr: |
-          (time() - last_over_time(bomlens_portal_installed_timestamp_seconds[1h]) > 3 * 86400)
+          (time() - last_over_time(bomlens_portal_installed_timestamp_seconds[30m]) > 3 * 86400)
           unless on(job, instance)
-            (time() - last_over_time(bomlens_portal_backup_auto_last_completed_timestamp_seconds[1h])
+            (time() - last_over_time(bomlens_portal_backup_auto_last_completed_timestamp_seconds[30m])
               <= 3 * 86400)
           unless on(job, instance)
-            (time() - last_over_time(bomlens_portal_backup_last_restored_timestamp_seconds[1h])
+            (time() - last_over_time(bomlens_portal_backup_last_restored_timestamp_seconds[30m])
               <= 3 * 86400)
         for: 1h
         labels:
@@ -165,10 +169,10 @@ groups:
         # "started") has nothing due yet, however old the record left by the
         # beat before it, for example after the whole stack was down.
         expr: |
-          (time() - last_over_time(bomlens_portal_beat_last_published_timestamp_seconds[10m]) > 900)
+          (time() - last_over_time(bomlens_portal_beat_last_published_timestamp_seconds[5m]) > 900)
           unless on(job, instance)
-            (time() - last_over_time(bomlens_portal_beat_started_timestamp_seconds[10m]) <= 360)
-        for: 5m
+            (time() - last_over_time(bomlens_portal_beat_started_timestamp_seconds[5m]) <= 360)
+        for: 10m
         labels:
           severity: critical
         annotations:
@@ -196,7 +200,7 @@ groups:
       - alert: TrustedOSSGateVerdictRepostStalled
         # Only published while GATE_VERDICTS_ENABLED is on; 0 when no run
         # finished in the last day.
-        expr: (time() - last_over_time(bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds[10m])) > 900
+        expr: (time() - last_over_time(bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds[5m])) > 900
         for: 15m
         labels:
           severity: warning
@@ -211,7 +215,7 @@ groups:
       - alert: TrustedOSSAuditExportNotRunning
         # The export runs every five minutes and only a delivered or empty run
         # moves this time; 0 means none has yet.
-        expr: (time() - last_over_time(bomlens_portal_audit_export_last_run_timestamp_seconds[10m])) > 900
+        expr: (time() - last_over_time(bomlens_portal_audit_export_last_run_timestamp_seconds[5m])) > 900
         for: 15m
         labels:
           severity: critical
@@ -243,7 +247,7 @@ groups:
     rules:
       - alert: TrustedOSSSchemaBehind
         # An upgrade migrates within this time.
-        expr: last_over_time(bomlens_portal_schema_at_head[10m]) == 0
+        expr: last_over_time(bomlens_portal_schema_at_head[5m]) == 0
         for: 15m
         labels:
           severity: critical
@@ -269,7 +273,7 @@ groups:
         # already refuses new scans at this threshold, so a page here is
         # "the thing the app is already doing has kicked in", not a
         # separately-chosen number.
-        expr: last_over_time(bomlens_portal_workspace_disk_used_ratio[10m]) > 0.95
+        expr: last_over_time(bomlens_portal_workspace_disk_used_ratio[5m]) > 0.95
         for: 10m
         labels:
           severity: critical
@@ -288,7 +292,7 @@ groups:
         # database: the engine queue also holds the reaper task beat sends
         # every five minutes, so its length is not a number of scans. Same
         # threshold as the scan queue.
-        expr: last_over_time(bomlens_portal_engine_scans_queued[10m]) > 10
+        expr: last_over_time(bomlens_portal_engine_scans_queued[5m]) > 10
         for: 10m
         labels:
           severity: warning
@@ -304,11 +308,11 @@ groups:
         # two, with no engine scan started in that time, means nothing reads
         # the queue. The health page judges it the same way.
         expr: |
-          (last_over_time(bomlens_portal_engine_queue_non_scan_messages[10m])
-            > last_over_time(bomlens_portal_engine_scan_time_limit_seconds[10m]) / 300 + 2)
+          (last_over_time(bomlens_portal_engine_queue_non_scan_messages[5m])
+            > last_over_time(bomlens_portal_engine_scan_time_limit_seconds[5m]) / 300 + 2)
           unless on(job, instance)
-            (last_over_time(bomlens_portal_engine_scan_started_within_limit[10m]) == 1)
-        for: 5m
+            (last_over_time(bomlens_portal_engine_scan_started_within_limit[5m]) == 1)
+        for: 10m
         labels:
           severity: critical
         annotations:
@@ -327,7 +331,7 @@ groups:
   - name: bomlens-portal-queue-backlog
     rules:
       - alert: TrustedOSSScanQueueBacklogHigh
-        expr: last_over_time(bomlens_portal_broker_queue_backlog{queue="trustedoss.scan"}[10m]) > 10
+        expr: last_over_time(bomlens_portal_broker_queue_backlog{queue="trustedoss.scan"}[5m]) > 10
         for: 10m
         labels:
           severity: warning
@@ -337,7 +341,7 @@ groups:
           runbook_scenario: "5"
 
       - alert: TrustedOSSDefaultQueueBacklogHigh
-        expr: last_over_time(bomlens_portal_broker_queue_backlog{queue="trustedoss.default"}[10m]) > 100
+        expr: last_over_time(bomlens_portal_broker_queue_backlog{queue="trustedoss.default"}[5m]) > 100
         for: 10m
         labels:
           severity: warning
