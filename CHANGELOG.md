@@ -66,6 +66,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   judged for approval, in the group move preview, and in the service tier check
   of a group or service move, since a project can be restored. The change
   request names the exempt projects and marks the archived ones.
+- A group or service move refused because it lowers a service tier now says so
+  on the screen, and the answer names the projects (`lowered_projects`).
 - The empty SLA cell's help text no longer says the severity has no SLA when the
   deadline has not been calculated yet. A newly seeded demo gives its findings SLA
   deadlines; an already seeded one is not updated.

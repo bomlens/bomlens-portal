@@ -425,7 +425,9 @@ async def test_archiving_a_project_does_not_take_its_exemption_out_of_the_judgme
             "hidden": False,
         }
     ]
-    assert 1 <= body["loosened_project_count"] <= body["affected_project_count"]
+    # ``child`` holds p_grand (archived) alone; the organization holds two more.
+    assert body["affected_project_count"] == (1 if scope == "group" else 3)
+    assert body["loosened_project_count"] == 1
     [request] = await _requests_of(client, x)
     assert [
         (item["project_id"], item["project_archived"]) for item in request.payload["loosened"]
