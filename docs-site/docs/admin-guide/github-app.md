@@ -3,19 +3,18 @@ id: github-app
 title: GitHub App connection
 description: Register a GitHub App per team, store its private key encrypted at rest, and opt projects in for fine-grained, per-installation access.
 sidebar_label: GitHub App connection
-sidebar_position: 7
 ---
 
 # GitHub App connection
 
-A **GitHub App** is the credential BomLens Portal uses for fine-grained, per-repository access, for example the upcoming auto-remediation flow that opens dependency-bump pull requests. Unlike a personal access token (PAT), a GitHub App is:
+A **GitHub App** is the credential BomLens Portal uses for fine-grained, per-repository access, for the remediation pull requests described in [Remediation pull request](../reference/remediation-pull-request.md), for posting commit statuses (see [Commit status guard](./commit-status-guard.md)), and for receiving App webhooks at `/v1/webhooks/github-app`. Unlike a personal access token (PAT), a GitHub App is:
 
-- **Installable** per organization / repository, with fine-grained permissions (`contents` + `pull_requests: write`).
+- **Installable** per organization / repository, with fine-grained permissions. Grant only what the purposes you use need: `contents` and `pull_requests` write for remediation pull requests, commit statuses write for statuses, and checks read for the forgery check.
 - **Short-lived** at the token level. BomLens Portal mints a fresh installation access token for each operation; the long-lived secret never leaves the server.
 - **Multi-tenant** — each team registers and manages its own App independently.
 
 :::note Audience
-`group_admin` registers / revokes credentials and links installations for their team. `super_admin` can manage any team's. `developer` can read (list / view) their team's credentials but cannot mutate them.
+`group_admin` registers / revokes credentials and links installations for their team. `super_admin` can manage any team's. `developer` or higher can read (list / view) their team's credentials but cannot mutate them; a `viewer` gets `403`.
 :::
 
 :::info API-only management
@@ -48,7 +47,7 @@ The encryption key is resolved at runtime:
    print(Fernet.generate_key().decode())
    ```
 
-2. If unset, BomLens Portal **derives** a key deterministically from `SECRET_KEY` so local / development bring-up works without extra configuration. A structured `WARNING` is logged whenever the derived key is used.
+2. If unset, outside `APP_ENV=prod`, BomLens Portal **derives** a key deterministically from `SECRET_KEY` so local / development bring-up works without extra configuration, and logs a structured `WARNING` whenever the derived key is used. With `APP_ENV=prod` it refuses instead: registering a credential fails until the key is set. `scripts/install.sh` leaves `GITHUB_APP_ENCRYPTION_KEY` empty, so set it before you register the first App.
 
 :::warning Rotate deliberately
 The derived key shares its fate with `SECRET_KEY`. If you run without a dedicated `GITHUB_APP_ENCRYPTION_KEY`, **rotating `SECRET_KEY` will make every stored GitHub App credential undecryptable** — you would have to re-register each App. Set a dedicated, independently rotatable `GITHUB_APP_ENCRYPTION_KEY` in production.
@@ -81,6 +80,20 @@ All endpoints require JWT authentication and return RFC 7807 `application/proble
 | `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | Unlink an installation. Idempotent. |
 
 A non-member who probes a credential id gets `404` (existence-hide), not `403`, so credential ids cannot be enumerated.
+
+## Example calls {#examples}
+
+`$TOKEN` is a sign-in token of a Team Admin (see [API keys](./api-keys.md) for non-interactive use).
+
+```bash
+# Register a credential
+curl -sS -X POST "https://<your-host>/v1/github-app-credentials?team_id=<team-uuid>" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"app_id": "123456", "app_slug": "my-app", "private_key": "<PEM text>", "webhook_secret": "<secret>"}'
+
+# List the credentials you can see
+curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-credentials
+```
 
 ## Related configuration
 

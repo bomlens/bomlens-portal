@@ -3,7 +3,6 @@ id: env-variables
 title: 환경 변수
 description: BomLens Portal이 읽는 .env 키의 완전한 레퍼런스 — 기본값, 검증, 런타임 시멘틱.
 sidebar_label: 환경 변수
-sidebar_position: 2
 ---
 
 # 환경 변수
@@ -17,7 +16,7 @@ sidebar_position: 2
 ## 읽기 순서
 
 1. 레포 루트의 `.env`를 `docker-compose`가 자동 로드합니다.
-2. 백엔드 코드는 `os.getenv()`를 **런타임에** 호출하며, 모듈 import 시점에 읽지 않습니다. 이는 CLAUDE.md 규칙 #11. Compose는 컨테이너를 만들 때만 `.env`를 읽으므로, 값을 바꾼 뒤에는 `docker-compose up -d`로 설정이 바뀐 서비스를 다시 만들어야 합니다. `docker-compose restart`는 이전 값을 그대로 씁니다. 재빌드는 필요 없습니다.
+2. 백엔드 코드는 `os.getenv()`를 **런타임에** 호출하며, 모듈 import 시점에 읽지 않습니다. Compose는 컨테이너를 만들 때만 `.env`를 읽으므로, 값을 바꾼 뒤에는 `docker-compose up -d`로 설정이 바뀐 서비스를 다시 만들어야 합니다. `docker-compose restart`는 이전 값을 그대로 씁니다. 재빌드는 필요 없습니다.
 3. Compose는 `docker-compose.yml`의 `${VAR}` 참조를 `docker-compose up` 시점에 `.env`에서 치환합니다.
 4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. `.env.example`의 키는 모두 백엔드, 워커, beat에 전달되며, 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
 5. `docker-compose`를 실행하는 셸에 export된 값은 `.env`보다 우선합니다. 그래서 명령줄 도구용으로 export해 둔 개인 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`이 포털에 전달되고, 포털은 그 토큰으로 풀 리퀘스트 코멘트를 게시합니다. 이 변수를 export하지 않은 셸에서 `docker-compose`를 실행하세요. 포털은 일반 이름을 먼저 읽으므로 `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN`을 설정해도 해결되지 않습니다.
@@ -34,7 +33,7 @@ sidebar_position: 2
 
    그런 다음 `docker-compose up -d`로 컨테이너를 다시 만듭니다. 중간에 멈추면 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` 순서로 실행합니다. Helm 설치는 `env.extraEnv`를 씁니다. 가장 영향이 큰 것은 `PASSWORD_RESET_BASE_URL`입니다. 기본값이 `http://localhost:5173`이라 override가 없으면 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다.
 
-아래 모든 키는 `apps/backend/core/config.py`, `docker-compose.yml`, `scripts/*` 중 한 곳에서 읽습니다 — **읽는 위치** 컬럼에 표기되어 있습니다.
+아래 모든 키는 백엔드 코드(`apps/backend/core/config.py`와 열에 적힌 모듈), `docker-compose.yml`, `scripts/*` 중 한 곳에서 읽습니다. 어디서 읽는지는 **읽는 위치** 열에 적혀 있습니다. 이 페이지는 운영자가 설정할 만한 키를 싣습니다. 내부 조정용 키와, 해당 기능의 페이지에만 설명된 일부 운영 키는 모두 싣지 않았습니다.
 
 ## 필수 키 {#required-keys}
 
@@ -53,18 +52,18 @@ sidebar_position: 2
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `APP_ENV` | `dev` | `config.py` | `dev`, `staging`, 또는 `prod`. 일부 CORS / 로그 기본값에 영향. |
+| `APP_ENV` | 코드 기본값은 `dev`, 번들 Compose 파일과 Helm 차트는 `prod` | `config.py` | `dev`, `staging`, `prod` 중 하나입니다. CORS와 로그 기본값 외에 비밀값 시작 검사(`dev`가 아니면 `API_KEY_HMAC_SECRET`이 없을 때 백엔드가 시작하지 않음), refresh 쿠키의 `Secure` 속성(`prod`에서만 붙음), `Origin` 헤더가 없는 WebSocket 핸드셰이크 허용 여부(`dev`에서만 허용)를 정합니다. |
 | `LOG_LEVEL` | `INFO` | `config.py` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 | `LOG_MAX_SIZE` | `20m` | `docker-compose.yml` | 컨테이너 로그 파일이 회전하는 크기. |
 | `LOG_MAX_FILE` | `5` | `docker-compose.yml` | 컨테이너마다 보관하는 회전 파일 수. 기본 크기와 합치면 서비스당 100 MB입니다. |
 | `DEMO_READ_ONLY` | `false` | `config.py` | 켜면(`1`/`true`/`yes`/`on`) 백엔드가 읽기 전용 데모로 동작합니다. 인증을 뺀 모든 변경 요청(POST/PUT/PATCH/DELETE)을 RFC 7807 형식의 `403`으로 거절합니다. `GET /health`에도 나타나 화면에 안내 배너가 표시됩니다. [읽기 전용 데모](../installation/live-demo.md)를 참고하십시오. |
-| `IMAGE_TAG` | `0.11.0` | `docker-compose.yml` | `ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`의 핀 태그. |
+| `IMAGE_TAG` | 릴리스 버전(설치 프로그램이 `.env`에 씁니다) | `docker-compose.yml` | `ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`의 핀 태그. |
 | `DOCKER_SOCKET_PROXY_IMAGE` | *(설정 안 함)* | `docker-compose.yml` | 엔진 워커가 쓰는 Docker API 프록시의 다른 이미지 참조입니다. 설정하지 않으면 `docker-compose.yml`에 고정된 다이제스트를 씁니다. `scripts/install.sh --offline`은 번들에 든 태그로 설정합니다. 고정된 다이제스트로 돌아가려면 이 줄을 지웁니다. |
 | `UVICORN_WORKERS` | `4` | `Dockerfile.prod`(uvicorn CLI), `config.py` | 백엔드 컨테이너가 띄우는 uvicorn 워커 프로세스 수. 값을 올리면 컨테이너를 늘리는 대신 컨테이너 하나가 쓰는 CPU 코어 수가 늘어나며, 값을 올리기 전에 아래 커넥션 예산 계산식에도 반영해야 한다. |
 
 ## 데이터베이스 {#database}
 
-`DATABASE_URL`(위 표)이 표준 설정입니다. 아래 합성 대안은 GCP Cloud Run 모듈이 Secret Manager에서 `DB_PASSWORD`를 마운트할 때 DSN을 Terraform state에 굽지 않도록 제공됩니다. **`DATABASE_URL`** 또는 **네 개의 `DB_*` 키 중 하나만** 설정하고, 둘 다 설정하지 마세요. compose 파일은 `DATABASE_URL`과 `DATABASE_URL_APP`만 전달하므로, compose 배포에서는 `DB_*` 키를 설정해도 효과가 없습니다.
+`DATABASE_URL`(위 표)이 표준 설정입니다. 아래 합성 대안은 데이터베이스 비밀번호를 비밀값 저장소에 두고 시작할 때 접속 문자열을 조립하는 배포를 위해 제공됩니다. **`DATABASE_URL`** 또는 **네 개의 `DB_*` 키 중 하나만** 설정하고, 둘 다 설정하지 마세요. compose 파일은 `DATABASE_URL`과 `DATABASE_URL_APP`만 전달하므로, compose 배포에서는 `DB_*` 키를 설정해도 효과가 없습니다.
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
@@ -98,24 +97,25 @@ sidebar_position: 2
 | `SECRET_KEY` | — | `config.py` | [필수 키](#required-keys) 참고. HS256 서명. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | `config.py` | JWT access token 수명. |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | `config.py` | Refresh token 수명. 회전 + 재사용 탐지 활성화. |
+| `AUTH_REGISTER_CREATES_TEAM` | `true` | `auth_service.py` | 자가 가입이 그 사람의 조직과 팀을 함께 만들지 정합니다. 관리자가 팀을 배정하는 설치에서는 `false`로 둡니다. |
 | `REGISTRATION_RATE_LIMIT` | `5/minute` | `config.py` | bcrypt 비밀번호 해시를 수행하는 `POST /auth/register`의 IP별 slowapi 한도. |
 | `REFRESH_TOKEN_RETENTION_GRACE_DAYS` | `1` | `tasks/auth_token_retention.py` | refresh token 행이 자신의 `expires_at`을 지난 뒤 며칠까지 남아 있다가 매일 도는 정리 작업에서 삭제되는지. 회전·로그아웃·재사용 탐지로 폐기된 행도 `expires_at` 값 자체는 바뀌지 않으므로, `REFRESH_TOKEN_EXPIRE_DAYS` 한 주기 안에 같은 조건으로 함께 삭제됩니다. 폐기 시각을 따로 추적하는 경로는 두지 않았습니다. |
 | `PASSWORD_RESET_TOKEN_RETENTION_GRACE_DAYS` | `1` | `tasks/auth_token_retention.py` | 비밀번호 재설정 토큰 행이 자신의 `expires_at`을 지난 뒤 며칠까지 남아 있다가 삭제되는지. 위 refresh token 항목과 같은 방식입니다. |
 
 ## 취약점 데이터 {#vulnerability-data}
 
-포털은 SBOM을 로컬 **Trivy DB**(NVD + OSV + GHSA + EPSS + KEV 통합 번들)에 대조합니다. 라이프사이클은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
+포털은 SBOM을 로컬 **Trivy DB**(NVD, OSV, GHSA 권고를 묶은 데이터베이스)에 대조합니다. EPSS 점수와 CISA KEV 카탈로그는 이 안에 없고 포털이 따로 동기화합니다([KEV 카탈로그](#kev-catalog), [EPSS](#epss-scores) 참고). 라이프사이클은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `config.py` | Trivy DB를 받아오는 OCI 저장소. air-gapped 사내 미러로 오버라이드 — [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
-| `TRIVY_DB_REFRESH_HOURS` | `168` (주간) | `config.py` | `trivy_db_refresh` 태스크의 Celery Beat 주기. 낮추면 신선도↑, 높이면 egress↓. |
+| `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `integrations/trivy.py` | Trivy DB를 받아오는 OCI 저장소. air-gapped 사내 미러로 오버라이드 — [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
+| `TRIVY_DB_REFRESH_HOURS` | `168` (주간) | `integrations/trivy.py` | 갱신 일정이 아닙니다. Celery beat 태스크 `trivy_db_refresh`는 이 값과 관계없이 일요일 03:00에 실행됩니다. 이 값은 상태 화면의 다음 갱신 시각과, BomLens 엔진 스캔이 허용하는 데이터베이스의 최대 나이(일 단위로 올림한 간격의 2배에 2일을 더한 값, 최대 30일, 기본 16일)를 정합니다. `TRIVY_DB_BOOTSTRAP_ON_START=false`이면 재매칭 대기열 판단에도 쓰입니다. 일정을 바꾸지 않고 이 값만 낮추지 마세요. 데이터베이스가 허용 기간을 넘기면 스캔이 실패합니다. [취약점 데이터](../admin-guide/vulnerability-data.md)를 참고하세요. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | DB가 풀리는 디렉터리. 공유 `trivy-cache` 볼륨이 뒷받침 — 워커(rw)와 backend(ro)가 함께 마운트해 관리자 health/disk 패널이 DB 상태를 읽을 수 있다. |
 | `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | 0.31.0에서는 효과가 없습니다. 이 값을 읽는 코드가 없으며, `trivy sbom` 실행 제한은 30분으로 고정되어 있습니다. |
 
 ### KEV 카탈로그 {#kev-catalog}
 
-포털은 Trivy DB 번들과 별개로 [CISA KEV(Known Exploited Vulnerabilities, 알려진 악용 취약점) 카탈로그](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)를 하루 한 번 취약점 카탈로그에 동기화합니다(Celery beat 태스크 `trustedoss.kev_catalog_refresh`, 약 1,600건, 등재 해제 포함). KEV 등재 결과는 배지와 대응 기한을 표시하고 기본 **우선순위** 정렬을 구동합니다 — [취약점 — KEV](../user-guide/vulnerabilities.md#kev) 참고.
+포털은 Trivy DB 번들과 별개로 [CISA KEV(Known Exploited Vulnerabilities, 알려진 악용 취약점) 카탈로그](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)를 하루 한 번 취약점 카탈로그에 동기화합니다(Celery beat 태스크 `trustedoss.kev_catalog_refresh`, 약 1,600건, 등재 해제 포함). KEV 등재 결과는 배지와 대응 기한을 표시하고 기본 **우선순위** 정렬을 구동합니다 — [취약점 — KEV](../user-guide/vulnerability-signals.md#kev) 참고.
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
@@ -123,9 +123,18 @@ sidebar_position: 2
 | `KEV_REFRESH_ENABLED` | `true` | `config.py` | 일일 refresh 토글. 피드에 접근할 수 없는 air-gapped 배포는 `false`로 설정하십시오 — refresh를 끄면 KEV 데이터가 로드되지 않으므로 **KEV 배지와 대응 기한이 표시되지 않고**, Priority 정렬은 사실상 심각도 → EPSS로 동작합니다. |
 | `KEV_REFRESH_TIMEOUT_SECONDS` | `30` | `config.py` | CISA 피드 다운로드의 아웃바운드 HTTP 타임아웃. |
 
+### EPSS 점수 {#epss-scores}
+
+EPSS 점수는 Trivy DB가 아니라 FIRST 피드에서 오며, 별도의 일일 beat 태스크가 동기화합니다. 동기화는 **기본으로 꺼져 있으므로** 새로 설치한 환경에는 운영자가 켜기 전까지 EPSS 점수가 없습니다. 점수가 없으면 EPSS 정렬과 선택적 [EPSS 빌드 게이트](#build--policy-gate)가 읽을 값이 없습니다.
+
+| 키 | 기본값 | 읽는 위치 | 설명 |
+|---|---|---|---|
+| `EPSS_REFRESH_ENABLED` | `false` | `config.py` | 일일 EPSS 내려받기를 켭니다. `1`, `true`, `yes`, `on`만 켭니다. 꺼 두면 외부 통신을 하지 않고 모든 `epss_score`가 빈 채로 남습니다. |
+| `EPSS_FEED_URL` | `https://epss.empiricalsecurity.com/epss_scores-current.csv.gz` | `config.py` | EPSS CSV를 내려받는 주소입니다. 내부 미러를 쓰려면 바꿉니다. |
+
 ### 취약점 SLA {#vuln-sla}
 
-심각도별 조치 SLA 기간으로, 결과의 프로젝트 단위 **최초 탐지** 시각(재스캔·재매칭을 거쳐도 승계)부터 계산합니다. 취약점 목록은 이 기간으로 기한과 `overdue` / `imminent` / `ok` 상태를 계산하고, 일일 sweep은 미해결 결과가 기한을 넘기면 인앱 알림을 발행합니다. [취약점 — 조치 SLA와 경과시간 추적](../user-guide/vulnerabilities.md#sla) 참고.
+심각도별 조치 SLA 기간으로, 결과의 프로젝트 단위 **최초 탐지** 시각(재스캔·재매칭을 거쳐도 승계)부터 계산합니다. 취약점 목록은 이 기간으로 기한과 `overdue` / `imminent` / `ok` 상태를 계산하고, 일일 sweep은 미해결 결과가 기한을 넘기면 인앱 알림을 발행합니다. [취약점 — 조치 SLA와 경과시간 추적](../user-guide/vulnerability-deadlines.md#sla) 참고.
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
@@ -133,6 +142,7 @@ sidebar_position: 2
 | `VULN_SLA_DAYS_HIGH` | `30` | `config.py` | High 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_MEDIUM` | `90` | `config.py` | Medium 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. |
 | `VULN_SLA_DAYS_LOW` | `180` | `config.py` | Low 결과의 조치 기간(일). 대체 규칙은 위와 같습니다. `Info` / `Unknown` 심각도에는 기간도 키도 없습니다 — SLA를 부여하지 않습니다. |
+| `VULN_SLA_ALERTS_ENABLED` | `true` | `config.py` | 일일 SLA 초과 sweep(Celery beat `trustedoss.vuln_sla_sweep`, 02:45 UTC) 토글. sweep은 외부 송신이 없는 순수 내부 계산이며, 정확히 `false` / `0` / `no` 토큰만 비활성화합니다. |
 
 :::note 창을 좁히면 조용히 초과가 됩니다
 이 값들은 호출 시점에 읽히므로 창을 바꾸려면 설정을 고치고 재시작해야 합니다. 새 창이 기한을 넘긴 것으로 만드는 finding은 전부 과거에 넘긴 것이고, SLA 스윕은 자기 창 안에서 넘은 것만 알리므로 어느 것도 통보되지 않습니다. 아무도 듣지 못하고, 그 변경은 나중에 `?sla=overdue` 목록이 길어진 것으로 드러납니다.
@@ -141,11 +151,10 @@ sidebar_position: 2
 
 로그가 전부입니다. 알림은 없으니 사람이 봐야 하고, 이것을 남기는 이유는 몇 달 뒤에 밀린 것이 왜 이렇게 늘었는지 묻는 사람입니다.
 :::
-| `VULN_SLA_ALERTS_ENABLED` | `true` | `config.py` | 일일 SLA 초과 sweep(Celery beat `trustedoss.vuln_sla_sweep`, 02:45 UTC) 토글. sweep은 외부 송신이 없는 순수 내부 계산이며, 정확히 `false` / `0` / `no` 토큰만 비활성화합니다. |
 
 ## 빌드 게이트 {#build--policy-gate}
 
-CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서 빌드를 실패시키며, 이 조건들은 env로 구동되지 않습니다. 아래 단일 env 노브는 **선택적** EPSS 차원을 더합니다.
+CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니다. 열린 Critical 취약점, 금지 라이선스, 알려진 악성 패키지입니다. 앞의 두 조건은 환경변수로 바꾸지 않고, 세 번째는 `GATE_MALICIOUS_ENABLED`로 끌 수 있습니다. 아래 키는 선택 조건(EPSS, CISA KEV, 지원 종료, 불완전한 스캔)을 더하거나 Critical 조건을 좁힙니다. 모든 조건과 데이터가 없을 때의 동작은 [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions)에 있습니다.
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
@@ -169,8 +178,15 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `GATE_VERDICT_REPOST_WINDOW_DAYS` | `30` | `config.py` | 저장한 게이트 판정이 유효한 기간(일)입니다. 이 기간 안의 머리 판정은 다시 게시할 수 있고, 보존 정리는 그 판정의 근거인 스캔과 보안 검사 실행을 지우지 않습니다. 기간이 지나면 판정의 게이트별 결과만 남습니다. 1에서 3650 사이입니다. [데이터 보존 → 게이트 판정](../admin-guide/data-retention.md#gate-verdicts)을 참고하세요. |
 | `BLOCK_PRIORITY_ENABLED` | `false` | `config.py` | 게이트별 검사 정책의 [우선순위 기준](check-policies-api.md#block-priority)입니다. 저장된 우선순위가 정책의 `block_priority` 이상인 결과도 게이트에 걸리며, 두 기준 중 하나라도 걸리면 차단합니다. `PRIORITY_STORAGE_ENABLED`가 필요합니다. 결과에 저장된 우선순위가 없는 게이트는 통과하지 않고 [기다리거나 근거가 없는 것으로 처리합니다](check-policies-api.md#block-priority). 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있는 동안 [게이트별 결과](gate-result-checks.md)는 열에 무엇이 있든 심각도로만 세고, 검사 정책 API는 `block_priority`를 값이 `null`이어도 422로 거절하며 응답과 OpenAPI 문서에서 이 필드를 뺍니다. 쓰기는 행에 이미 있는 값을 그대로 둡니다. |
 | `GATE_MALICIOUS_ENABLED` | `true` | `policy_gate.py` | 빌드 게이트가 알려진 악성 패키지를 차단할지 정합니다. 다른 `GATE_*` 설정과 달리 기본값이 켜짐입니다. 나머지는 이미 있는 신호를 얼마나 엄격히 읽을지 조정하지만 이것은 공격이 그대로 배포될지를 정하기 때문입니다. 심각도와 무관하게 차단합니다. 악성 패키지에는 올라갈 정상 버전이 없습니다. 끄면 `malicious_component_count`가 0이 되는데 이는 확인하지 않았다는 뜻이며 `malicious_gate_enforced`가 그것을 알려 줍니다. `false` / `0` / `no`만 끕니다. |
-| `GATE_EPSS_THRESHOLD` | (미설정) | `config.py` | 선택적 EPSS 게이트. `0`~`1` 값. 설정 시 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있으면 빌드 게이트도 실패하며, 게이트 결과에 `epss_gate_count` + `epss_threshold`가 실립니다. **미설정(기본)이면 EPSS 게이트는 비활성** — 기존 Critical-CVE / 금지-라이선스 조건만 적용됩니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다. EPSS 데이터는 Trivy DB에서 옵니다 — Trivy가 값을 제공하는 CVE만 대상입니다. |
-| `GATE_EPSS_ON_MISSING_DATA` | `allow` | `config.py` | `GATE_EPSS_THRESHOLD`를 설정했지만 스캔의 열린 결과에 EPSS 점수가 하나도 없어 판단할 수 없을 때의 동작입니다. `allow`(기본값)는 통과시키고, `block`은 빌드를 실패시킵니다. 점수가 전혀 없는 경우에만 적용됩니다. 일부 결과에만 점수가 있는 것은 정상이며 차단하지 않습니다. 게이트 결과의 `epss_outcome`에 어느 경우였는지 나옵니다. |
+| `GATE_EPSS_THRESHOLD` | (미설정) | `policy_gate.py` | 선택적 EPSS 게이트. `0`~`1` 값. 설정 시 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있으면 빌드 게이트도 실패하며, 게이트 결과에 `epss_gate_count` + `epss_threshold`가 실립니다. **미설정(기본)이면 EPSS 게이트는 비활성**이며 기존 Critical-CVE, 금지 라이선스, 악성 패키지 조건만 적용됩니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다. EPSS 값은 별도의 EPSS 동기화(`EPSS_REFRESH_ENABLED`, 기본 꺼짐)에서 옵니다. 동기화하지 않으면 점수가 있는 결과가 없어 임계값은 `GATE_EPSS_ON_MISSING_DATA=block`이 아니면 아무것도 막지 않습니다. |
+| `GATE_REACHABLE_CRITICAL_ONLY` | (미설정, 꺼짐) | `policy_gate.py` | 켜면(`1`, `true`, `yes`, `on`) Critical 취약점 조건이 도달 가능성 분석에서 도달 불가로 증명된 결과를 제외합니다. 분석을 마친 스캔에만 적용되며, 게이트를 더 엄격하게 만들지는 않습니다. |
+| `GATE_KEV_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. CVE가 CISA KEV 카탈로그에 있는 열린 결과가 하나라도 있으면 게이트가 실패합니다. KEV 동기화(`KEV_REFRESH_ENABLED`, 기본 켜짐)가 필요합니다. 켜는 값은 `1`, `true`, `yes`, `on`입니다. |
+| `GATE_KEV_ON_MISSING_DATA` | `allow` | `policy_gate.py` | 카탈로그를 한 번도 동기화하지 못했을 때 KEV 조건의 동작입니다. `allow` 또는 `block`입니다. 알 수 없는 값은 `allow`로 처리하고 로그를 남깁니다. |
+| `GATE_EOL_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. 지원 종료일이 지난 구성요소가 있으면 게이트가 실패합니다. 켜는 값은 같습니다. |
+| `GATE_EOL_ON_MISSING_DATA` | `allow` | `policy_gate.py` | 지원 종료 데이터가 없을 때 이 조건의 동작입니다. `allow` 또는 `block`입니다. |
+| `GATE_INCOMPLETE_SCAN_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. 프로젝트의 일부를 분석하지 못한 스캔이면 게이트가 실패합니다. 켜는 값은 같습니다. |
+| `GATE_INCOMPLETE_SCAN_ON_UNKNOWN` | `allow` | `policy_gate.py` | 완전성을 알 수 없을 때 이 조건의 동작입니다. `allow` 또는 `block`입니다. |
+| `GATE_EPSS_ON_MISSING_DATA` | `allow` | `policy_gate.py` | `GATE_EPSS_THRESHOLD`를 설정했지만 스캔의 열린 결과에 EPSS 점수가 하나도 없어 판단할 수 없을 때의 동작입니다. `allow`(기본값)는 통과시키고, `block`은 빌드를 실패시킵니다. 점수가 전혀 없는 경우에만 적용됩니다. 일부 결과에만 점수가 있는 것은 정상이며 차단하지 않습니다. 게이트 결과의 `epss_outcome`에 어느 경우였는지 나옵니다. |
 
 게이트 모델은 [빌드 게이트](./glossary.md#빌드-게이트), CI 워크스루는 [EPSS로 빌드 게이팅](../ci-integration/github-actions.md#epss로-빌드-게이팅-선택) 참고.
 
@@ -178,7 +194,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `GROUP_CASCADE_ENABLED` | `true` | `config.py` | 그룹에 부여된 멤버십이나 API 키가 그 그룹의 하위 그룹까지 함께 도달할지 정합니다. 기본값은 켜짐입니다. 관리자가 계층 안으로 실제로 옮겨 넣기 전에는 그룹이 하위 그룹으로 확장되지 않으므로, 아직 그룹을 중첩시키지 않은 배포는 이 값을 켜도 동작이 바뀌지 않습니다. `false`로 설정하면 계층 도입 전의 단일 그룹 범위로 되돌립니다. 이 값을 바꾸면 어떤 서비스 연결을 셀지도 바뀌어 변경 요청 없이 실효 서비스 등급이 오르거나 내릴 수 있으므로, 신중하게 바꾸고 바꾼 뒤 서비스를 검토하세요([서비스](services-api.md#link-approval)). |
+| `GROUP_CASCADE_ENABLED` | `true` | `config.py` | 그룹에 부여된 멤버십이나 API 키가 그 그룹의 하위 그룹까지 함께 도달할지 정합니다. 기본값은 켜짐입니다. 관리자가 계층 안으로 실제로 옮겨 넣기 전에는 그룹이 하위 그룹으로 확장되지 않으므로, 아직 그룹을 중첩시키지 않은 배포는 이 값을 켜도 동작이 바뀌지 않습니다. 정확히 `false`(대소문자 무관)로 설정할 때만 계층 도입 전의 단일 그룹 범위로 되돌립니다. 이 값을 바꾸면 어떤 서비스 연결을 셀지도 바뀌어 변경 요청 없이 실효 서비스 등급이 오르거나 내릴 수 있으므로, 신중하게 바꾸고 바꾼 뒤 서비스를 검토하세요([서비스](services-api.md#link-approval)). |
 | `GROUP_SEARCH_RATE_LIMIT` | `20/minute` | `config.py` | `GET /v1/groups`의 검색 모드(`?q=`)에 적용되는 slowapi 제한이며, 인증된 사용자별로 키가 매겨집니다. 이 엔드포인트는 프로젝트 생성 화면의 그룹 선택 combobox가 입력할 때마다 호출하는 대상이라, 드릴다운 모드에서 가끔 읽는 것보다 키 입력 빈도에 맞춘 값입니다. |
 
 캐스케이드의 사용자 관점 동작은 [중첩 그룹](../admin-guide/users-and-teams.md)을 참고합니다.
@@ -187,8 +203,13 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
+| `SCAN_CONCURRENCY_CAP_PER_TEAM` | `10` | `config.py` | 한 팀이 가질 수 있는 대기 중과 실행 중 스캔의 합입니다. 이를 넘기는 스캔은 `429`(유형 `urn:trustedoss:problem:concurrent_scan_limit`)로 거절됩니다. `0`이나 음수면 상한이 없어집니다. |
+| `SCAN_TRIGGER_RATE_LIMIT` | `20/minute` | `config.py` | 스캔 시작의 slowapi 한도로, 키나 사용자 단위입니다. |
+| `SCAN_HARD_TIME_LIMIT_SECONDS` | `3900` | `config.py` | 스캔 태스크의 하드 시간 제한입니다(워커 프로세스를 종료). 소프트 제한과 유예 시간의 합보다 낮게 설정하면 그 합으로 올립니다. |
+| `SBOM_INGEST_MAX_BYTES` | `33554432`(32 MiB) | `config.py` | 업로드할 수 있는 SBOM의 최대 크기입니다. 더 크면 `413`으로 거절합니다. |
+| `VULN_REMATCH_INTERVAL_HOURS` | `6` | `config.py` | 같은 스캔을 현재 취약점 데이터로 자동 재매칭하는 최소 간격(시간)입니다. 1에서 168 사이로 제한됩니다. |
 | `TRUSTEDOSS_SCAN_BACKEND` | `real` | `config.py` | `real`(서브프로세스 `cdxgen` / scancode / Trivy) 또는 `mock`(픽스쳐 JSON). `mock`은 테스트 하네스의 dev / CI 기본값입니다. 프로덕션은 `real` 유지. |
-| `SCAN_ENGINE` | `inprocess` | `config.py` | **코드와 데모의 기본값은 `inprocess`이고 `docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다.** 소스 스캔의 SBOM과 취약점 보고서를 만드는 엔진을 고릅니다. `inprocess`는 워커가 직접 빌드 준비, cdxgen, scancode, Trivy를 실행하고, `bomlens`는 워커가 BomLens 이미지의 실행 계획을 Docker API로 실행한 뒤 그 결과를 엔진 계약에 따라 읽습니다. 스캔이 큐에 들어갈 때 읽으며, `bomlens` 소스 스캔은 엔진 워커 전용 큐로 갑니다. `bomlens`에는 스택과 함께 시작되는 `worker-engine`과 Docker API 프록시, `SCAN_WORKSPACE_VOLUME`, `SCAN_TRIVY_CACHE_VOLUME`(`install.sh`와 `upgrade.sh`가 씁니다)이 필요합니다. 그 밖의 값은 `inprocess`로 읽습니다. [동적 스캔 실행기 → 스캔 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)을 참고하십시오. |
+| `SCAN_ENGINE` | `inprocess` | `config.py` | **코드와 데모의 기본값은 `inprocess`이고 `docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다.** 소스 스캔의 SBOM과 취약점 보고서를 만드는 엔진을 고릅니다. `inprocess`는 워커가 직접 빌드 준비, cdxgen, scancode, Trivy를 실행하고, `bomlens`는 워커가 BomLens 이미지의 실행 계획을 Docker API로 실행한 뒤 그 결과를 엔진 계약에 따라 읽습니다. 스캔이 큐에 들어갈 때 읽으며, `bomlens` 소스 스캔은 엔진 워커 전용 큐로 갑니다. `bomlens`에는 스택과 함께 시작되는 `worker-engine`과 Docker API 프록시, `SCAN_WORKSPACE_VOLUME`, `SCAN_TRIVY_CACHE_VOLUME`(`install.sh`와 `upgrade.sh`가 씁니다)이 필요합니다. 그 밖의 값은 `inprocess`로 읽습니다. [스캔 엔진](../admin-guide/scan-engine.md)을 참고하십시오. |
 | `SCAN_BOMLENS_IMAGE` | 릴리스에 고정된 이미지 | `config.py` | 실행 계획과 2단계에 쓰는 BomLens 이미지(`repo:tag@sha256:...`)입니다. 비워 두면 이 릴리스가 고정한 이미지를 씁니다. 다이제스트나 태그가 없거나 태그가 `latest`이면 거부합니다. |
 | `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` | 릴리스에 고정된 이미지 | `config.py` | scancode를 포함한 BomLens 변형 이미지로, `SCANCODE_ENABLED`가 켜져 있으면 2단계에 씁니다. 형식과 고정 규칙은 `SCAN_BOMLENS_IMAGE`와 같습니다. |
 | `SCAN_BOMLENS_NETWORK` | *(비어 있음)* | `config.py` | 패키지 레지스트리에서 의존성을 해석하는 1단계가 연결할 Docker 네트워크입니다. 비어 있으면 1단계를 거부합니다. `host`, `none`, `bridge`, `default`, `trustedoss`, `trustedoss-docker-api`, 이름 대신 쓴 ID, 워커 자신이 연결된 네트워크(이름이나 ID)도 거부하고, 워커가 자기 네트워크를 읽지 못하면 어떤 값이든 거부합니다. `docker-compose.yml`은 `trustedoss-scan-egress`로 설정하며, 이 네트워크는 한 번 만들어 두어야 합니다(관리자 가이드 참고). |
@@ -210,7 +231,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SCAN_BOMLENS_STAGE1_READ_ONLY_ROOT` | `true` | `config.py` | 1단계를 읽기 전용 루트 파일시스템으로 실행합니다. `false`로 바꾸면 빌드 준비가 언어 이미지 안에 설치할 수 있습니다(Python의 `pip install`). 켜 두면 이 설치가 실패해 해당 전이 의존성이 빠집니다. |
 | `SCAN_BOMLENS_STAGE1_TIMEOUT_SECONDS` | `1800` | `config.py` | 1단계가 실행될 수 있는 시간(초)입니다. 넘기면 강제 종료하고 소스 트리를 복원하며, 2단계는 매니페스트를 직접 읽는 방식으로 대체합니다. 60..21600 범위로 제한합니다. |
 | `SCAN_BOMLENS_STAGE2_TIMEOUT_SECONDS` | `1800` | `config.py` | 2단계가 실행될 수 있는 시간(초)입니다. 2단계가 강제 종료되면 스캔이 실패합니다. 60..21600 범위로 제한합니다. |
-| `SCAN_CONTAINER_ENGINE` | `inprocess` | `config.py` | **코드와 데모의 기본값은 `inprocess`이고 `docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다.** 컨테이너 이미지 스캔을 실행할 엔진을 `SCAN_ENGINE`과 따로 고릅니다. `inprocess`는 워커가 `trivy image`를 실행하고, `bomlens`는 엔진 워커에서 BomLens 이미지를 `MODE=IMAGE`로 실행해 Docker 소켓 없이 레지스트리에서 이미지를 읽습니다. 스캔이 큐에 들어갈 때 읽습니다. `bomlens`에는 `SCAN_ENGINE=bomlens`와 같은 준비가 필요하고, 레지스트리 인증 정보가 저장된 레지스트리의 이미지는 거부합니다. 그 밖의 값은 `inprocess`로 읽습니다. [동적 스캔 실행기 → 엔진으로 실행하는 컨테이너 이미지 스캔](../admin-guide/dynamic-scan-executor.md#engine-container-scans)을 참고하십시오. |
+| `SCAN_CONTAINER_ENGINE` | `inprocess` | `config.py` | **코드와 데모의 기본값은 `inprocess`이고 `docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다.** 컨테이너 이미지 스캔을 실행할 엔진을 `SCAN_ENGINE`과 따로 고릅니다. `inprocess`는 워커가 `trivy image`를 실행하고, `bomlens`는 엔진 워커에서 BomLens 이미지를 `MODE=IMAGE`로 실행해 Docker 소켓 없이 레지스트리에서 이미지를 읽습니다. 스캔이 큐에 들어갈 때 읽습니다. `bomlens`에는 `SCAN_ENGINE=bomlens`와 같은 준비가 필요하고, 레지스트리 인증 정보가 저장된 레지스트리의 이미지는 거부합니다. 그 밖의 값은 `inprocess`로 읽습니다. [동적 스캔 실행기 → 엔진으로 실행하는 컨테이너 이미지 스캔](../admin-guide/scan-engine.md#engine-container-scans)을 참고하십시오. |
 | `SCAN_BOMLENS_IMAGE_TIMEOUT_SECONDS` | `1800` | `config.py` | BomLens 이미지 스캔 한 번이 실행될 수 있는 시간(초)입니다. 넘기면 중지하고 스캔이 실패합니다. 60..21600 범위로 제한합니다. |
 | `SCAN_TRIVY_CACHE_VOLUME` | *(비어 있음)* | `config.py` | 워커의 Trivy 데이터베이스가 있는 명명 볼륨입니다. 네트워크가 없는 2단계에 읽기 전용으로 마운트합니다. `SCAN_DOCKER_VOLUME_STRATEGY=named`에서는 필수입니다(compose: `<project>_trivy-cache`). |
 | `SCAN_LOAD_TEST_DELAY_ENABLED` | `false` | `config.py` | 부하 시험 전용입니다. 켜면 스캔 작업이 cdxgen과 Trivy를 실행하지 않고 `SCAN_LOAD_TEST_DELAY_SECONDS`만큼 기다린 뒤 성공으로 표시합니다. `APP_ENV=dev`가 아니면 켜도 적용되지 않고 경고가 남습니다. 켜져 있는 동안의 스캔은 모두 실제 결과가 아니므로 운영 배포에서는 쓰지 마십시오. |
@@ -256,7 +277,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SECURITY_CHECK_RUN_RETENTION_DAYS` | `400` | `config.py` | 보안 점검 실행 기록과 결과 행을 보존하는 일수입니다. 30에서 3650까지입니다. 0이나 더 작은 값은 무기한이 아니며 기본값을 사용합니다. |
 | `SECURITY_CHECK_RESULT_RETENTION_DAYS` | `90` | `config.py` | 업로드의 결과 행과 정리본을 보존하는 일수입니다(같은 종류의 최신 실행은 제외). 근거 실행에서 보이지 않은 결과의 보존 기간이기도 합니다. 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_RESULT_KEEP_RUNS` | `5` | `config.py` | 도구, 검사 대상, ref마다 결과 보존 기간이 지나도 실행 보존 기간까지 결과를 남기는 최신 완료 실행 수입니다. 1에서 1000까지이며 더 작은 값이면 기본값을 사용합니다. |
-| `SECURITY_CHECK_TARGET_RETIRE_DAYS` | `90` | `config.py` | 이 기간 동안 근거 실행이 없는 검사 대상은 정리에서 보호하지 않습니다. 취약점 판정 옮기기도 기본 브랜치 스캔이 이 기간보다 오래되었고 그 뒤 스캔이 다른 브랜치의 것인 프로젝트와 검사는 옮기지 않습니다(`stale_baseline_scan`, [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover) 참고). 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
+| `SECURITY_CHECK_TARGET_RETIRE_DAYS` | `90` | `config.py` | 이 기간 동안 근거 실행이 없는 검사 대상은 정리에서 보호하지 않습니다. 취약점 판정 옮기기도 기본 브랜치 스캔이 이 기간보다 오래되었고 그 뒤 스캔이 다른 브랜치의 것인 프로젝트와 검사는 옮기지 않습니다(`stale_baseline_scan`, [취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal) 참고). 7에서 3650까지이며 더 작은 값이면 기본값을 사용합니다. |
 | `SECURITY_CHECK_TARGETS_WARN` | `20` | `config.py` | 한 프로젝트와 검사의 활성 검사 대상이 이 수를 넘으면 Team Admin에게 경고합니다. [보존 기간과 경고](../admin-guide/security-check-uploads.md#retention)를 참고하십시오. |
 | `SECURITY_CHECK_DROP_HOLD_MIN` | `20` | `config.py` | 근거 실행 하나가 한 검사 대상의 보안 검사 결과를 이 수 이상 한꺼번에 해결하고, 그 수가 실행 전에 그 검사 대상에 있던 결과의 `SECURITY_CHECK_DROP_HOLD_RATIO` 이상이면 해결로 기록하지 않고 Team Admin의 판단을 기다리도록 보류합니다. 도구 버전이 바뀌어 보류됐다가 이번 실행에서 해결될 결과도 이 수에 포함합니다. 1보다 작은 값은 1로 올리고 100000보다 큰 값은 100000으로 제한합니다. `SECURITY_FINDING_STATES_ENABLED`가 켜져 있을 때만 사용합니다. 기본값은 추정치이므로 프로젝트에 맞게 조정하십시오. |
 | `SECURITY_CHECK_DROP_HOLD_RATIO` | `0.5` | `config.py` | `SECURITY_CHECK_DROP_HOLD_MIN`과 함께 보류 여부를 정하는 비율로, 검사 대상에 있던 결과(원본 결과 건수가 아닙니다) 중 한꺼번에 사라진 몫입니다. 0에서 1까지이며 범위를 벗어난 값은 범위 안으로 맞추고 숫자가 아니면 기본값을 사용합니다. |
@@ -274,8 +295,7 @@ CI 빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스에서
 | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED` | `false` | `config.py` | 업로드의 선택 필드 [`service`, `environment`](sarif-upload-api.md#reported-service)를 받습니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켠 것으로 봅니다. 꺼져 있는 동안 업로드는 두 이름을 `ignored_fields`에 싣고 아무것도 저장하지 않으며, `GET /v1/services/{service_id}/link-suggestions`는 404로 응답합니다. 이 값은 업로드 키를 가진 쪽이 보고한 값이라 서비스 연결 제안으로만 보이고, 우선순위, 노출, 환경, 연결을 바꾸지 않습니다. 백엔드에 설정합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `SECURITY_CHECK_PROXY_MAX_BODY_BYTES` | `11534336` | `docker-compose.yml` | Traefik에서 업로드 경로에 거는 본문 상한입니다. 위 값보다 크게 두십시오. |
 | `WORKER_SECURITY_CHECK_MEMORY_LIMIT` | `3g` | `docker-compose.yml` | `worker-security-check`의 메모리 상한입니다. |
-| `ORT_RULES_PATH` | `/opt/trustedoss/ort/rules.kts` | `docker-compose.yml` | worker 내부 레거시 경로로, ORT 단계 제거 후 잔재입니다. 읽는 곳이 없고 가리키는 파일도 이제 없습니다. 라이선스 단계 분류는 `apps/backend/tasks/scan_source.py`의 `_LICENSE_CATEGORY_DEFAULTS`에서 옵니다. |
-| `JSONB_ROW_SIZE_LIMIT_BYTES` | `262144` (256 KB) | `config.py` | writer가 truncate + warn하기 전 행당 JSON 바이트 상한. I-1 무한 페이로드 클래스 가드. |
+| `JSONB_ROW_SIZE_LIMIT_BYTES` | `262144` (256 KB) | `config.py` | writer가 truncate + warn하기 전 행당 JSON 바이트 상한. 한 행에 지나치게 큰 페이로드가 쌓이는 것을 막습니다. |
 
 ## 스캔 보존(retention) {#scan-retention}
 
@@ -283,9 +303,9 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | `config.py` | superseded 스냅샷이 sweep에 회수되기 전 보존되는 일수입니다. 동일한 `(project, 정규화된 ref)` 타겟에 더 새로운 성공 스캔이 도착하면 기존 스냅샷이 superseded 됩니다. 타겟별 롤백 이력을 더 길게 유지하려면 값을 높이십시오. |
-| `SCAN_RETENTION_KEEP_LAST` | `30` | `config.py` | 나이와 무관하게 **프로젝트당** 보존되는 ref-less·실패 스캔의 최소 개수입니다. sweep은 이 하한 아래로 트림하지 않습니다 — ref 타겟이 없는 ad-hoc·진단 스캔을 보호합니다. |
-| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `config.py` | hard age 상한. release가 아닌 스캔이 이보다 오래되면 해당 타겟의 live 스냅샷이라도 sweep이 회수합니다. `metadata.release` 라벨이 붙은 스캔은 예외이며 영구 보존됩니다. |
+| `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS` | `7` | `tasks/scan_retention.py` | superseded 스냅샷이 sweep에 회수되기 전 보존되는 일수입니다. 동일한 `(project, 정규화된 ref)` 타겟에 더 새로운 성공 스캔이 도착하면 기존 스냅샷이 superseded 됩니다. 타겟별 롤백 이력을 더 길게 유지하려면 값을 높이십시오. |
+| `SCAN_RETENTION_KEEP_LAST` | `30` | `tasks/scan_retention.py` | 나이와 무관하게 **프로젝트당** 보존되는 ref-less·실패 스캔의 최소 개수입니다. sweep은 이 하한 아래로 트림하지 않습니다 — ref 타겟이 없는 ad-hoc·진단 스캔을 보호합니다. |
+| `SCAN_RETENTION_MAX_AGE_DAYS` | `180` | `tasks/scan_retention.py` | hard age 상한. release가 아닌 스캔이 이보다 오래되면 해당 타겟의 live 스냅샷이라도 sweep이 회수합니다. `metadata.release` 라벨이 붙은 스캔은 예외이며 영구 보존됩니다. |
 
 ## 웹훅 수신
 
@@ -303,7 +323,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 |---|---|---|---|
 | `WEBSOCKET_MAX_CONNECTIONS_PER_USER` | `8` | `config.py` | 사용자당 동시 커넥션 상한. 모든 백엔드 프로세스가 공유하는 Redis 기반 레지스트리로 적용되므로 워커나 파드 수와 무관하게 정확합니다(스캔 상세 화면 하나가 탭 하나당 소켓 두 개를 쓰므로, 8이면 탭 네 개를 동시에 열어도 문제없습니다). 사용자를 상한 이상으로 밀어 올리는 커넥션은 받아들이고, 그 사용자의 가장 오래된 커넥션을 close code 1001(`reason="newer_connection"`)로 닫습니다. |
 | `WEBSOCKET_MAX_CONNECTIONS_GLOBAL` | `500` | `config.py` | 전체 사용자를 합친 동시 커넥션 상한. 위와 같은 Redis 기반 레지스트리를 씁니다. 이 상한을 넘기게 될 커넥션은 다른 사용자의 커넥션을 대신 닫는 것이 아니라 그 자체를 거부합니다(close code 4429, `reason="capacity_at_limit"`). |
-| `WEBSOCKET_AUTH_TIMEOUT_SECONDS` | `1.0` | `config.py` | 첫 `{"type":"auth"}` 프레임을 기다리는 시간. 윈도우 내 미수신 시 1008 / `reason="auth_timeout"`으로 닫힘. |
+| `WEBSOCKET_AUTH_TIMEOUT_SECONDS` | `1.0` | `config.py` | 첫 `{"type":"auth"}` 프레임을 기다리는 시간. 그 시간 안에 받지 못하면 1008 / `reason="auth_timeout"`으로 닫힘. |
 
 ## 알림
 
@@ -314,7 +334,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | `SMTP_USER` | (비어있음) | `config.py` | SMTP 사용자명. |
 | `SMTP_PASSWORD` | (비어있음) | `config.py` | SMTP 비밀번호. |
 | `SMTP_USE_STARTTLS` | `true` | `config.py` | 465에서 implicit TLS를 요구하는 SMTP 서버 또는 25 테스트 시에만 `false`. |
-| `SMTP_FROM` | `no-reply@trustedoss.local` | `config.py` | 아웃고잉 알림의 `From:` 헤더. 환경별 오버라이드 권장. |
+| `SMTP_FROM` | `no-reply@trustedoss.local` | `config.py` | 발송하는 알림의 `From:` 헤더. 환경별 오버라이드 권장. |
 | `SMTP_TIMEOUT_SECONDS` | `10` | `config.py` | 호출당 SMTP 소켓 타임아웃. |
 | `SLACK_WEBHOOK_URL` | (비어있음) | `config.py` | `super_admin` 알림용 조직 단위 Slack Webhook. 팀별 Webhook은 UI에서 구성. |
 | `TEAMS_WEBHOOK_URL` | (비어있음) | `config.py` | 조직 단위 MS Teams Webhook. |
@@ -359,7 +379,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | `OIDC_CLIENT_SECRET` | (비어있음) | `config.py` | 클라이언트 비밀입니다. 교환은 기밀 클라이언트 인가 코드 흐름입니다. |
 | `OIDC_SCOPES` | `openid email profile` | `config.py` | 로그인 시 요청할 스코프입니다. `openid`는 빠뜨려도 다시 채웁니다. |
 | `OIDC_GROUPS_CLAIM` | `groups` | `config.py` | 그룹 소속을 담은 userinfo 클레임입니다. 주소와 달리 고집할 표준 클레임이 없습니다. 어느 쪽이든 그룹 목록을 보증해 주는 것이 없기 때문입니다. |
-| `OIDC_GROUP_ROLE_MAP` | (비어있음) | `config.py` | `그룹:등급` 쌍을 쉼표로 나열합니다. 첫 로그인 때 만들어지는 팀에서 그 사람이 받을 등급을 정합니다. 비워 두면 모두 기존 등급을 그대로 받습니다. 설정하면 어느 그룹에도 걸리지 않은 사람은 가장 낮은 등급을 받습니다. 그룹을 매핑한 배포라면 어디에도 속하지 않는다는 것 자체가 답이기 때문입니다. `super_admin`은 적어도 무시합니다. 인정하면 인증 제공자에서 그룹을 만들 수 있는 사람이 포털 관리자를 만들 수 있게 됩니다. |
+| `OIDC_GROUP_ROLE_MAP` | (비어있음) | `config.py` | `그룹:등급` 쌍을 쉼표로 나열합니다(예: `platform-team:group_admin,engineering:developer`). 등급은 `viewer`, `developer`, `group_admin`(팀 관리자) 중 하나이며, 그 밖의 값은 무시하고 가장 낮은 등급으로 처리합니다. 첫 로그인 때 만들어지는 팀에서 그 사람이 받을 등급을 정합니다. 비워 두면 모두 기존 등급을 그대로 받습니다. 설정하면 어느 그룹에도 걸리지 않은 사람은 가장 낮은 등급을 받습니다. 그룹을 매핑한 배포라면 어디에도 속하지 않는다는 것 자체가 답이기 때문입니다. `super_admin`은 적어도 무시합니다. 인정하면 인증 제공자에서 그룹을 만들 수 있는 사람이 포털 관리자를 만들 수 있게 됩니다. |
 | `AUTH_AUTO_REGISTER` | `false` | `config.py` | 자체 인증 공급자로 인증한 모르는 사람을 사용자로 등록할지 정합니다. 끄면 거절되고, 관리자가 한 명씩 또는 일괄로 추가합니다. 사내 디렉터리에 연결하면 회사의 모든 사람이 인증할 수 있지만 계정이 필요한 사람은 일부이므로 기본값이 꺼짐입니다. GitHub와 Google 로그인은 이 설정의 영향을 받지 않고, 첫 로그인 때 계정을 만듭니다. |
 | `DEFAULT_MEMBER_ROLE` | (빈 값) | `config.py` | 역할을 따로 정하지 않은 사람에게 줄 역할입니다. 역할을 적지 않은 일괄 등록 행과, `OIDC_GROUP_ROLE_MAP`을 설정하지 않은 배포에서 자체 인증 공급자로 처음 로그인하는 경우에 쓰입니다. 그룹 매핑을 설정하면 매핑만으로 역할을 정하고, 어느 그룹에도 맞지 않으면 이 설정과 상관없이 `viewer`가 됩니다. 비워 두면 경로마다 기존 역할을 씁니다. 관리자가 추가한 계정은 `developer`, 첫 로그인은 개인 팀의 팀 관리자입니다. 알 수 없는 값은 경고를 남기고 `viewer`로 처리합니다. `super_admin`은 적어도 받아들이지 않습니다. |
 | `TICKET_WEBHOOK_URL` | (빈 값) | `config.py` | 티켓으로 만들 이벤트를 보낼 주소입니다. 비우면 꺼지고 아무것도 호출하지 않습니다. 포털은 구조화된 JSON 이벤트를 보내고, 티켓으로 바꾸는 일은 직접 만든 어댑터가 합니다. 전송은 백그라운드 작업이 합니다. |
@@ -394,9 +414,9 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 |---|---|---|---|
 | `QUEUE_BACKLOG_ALERT_ENABLED` | `false` | `config.py` | 이 알림 스윕 자체의 켬/끔. 기본은 꺼짐이고, `QUEUE_BACKLOG_METRICS_ENABLED`가 함께 켜져 있어야 실제로 의미가 있습니다. |
 | `QUEUE_BACKLOG_ALERT_SCAN_QUEUE_THRESHOLD` | `10` | `config.py` | `trustedoss.scan`이 적체로 판단되기 전까지 허용하는 대기 메시지 수. 스캔 슬롯 하나가 수십 분씩 자리를 차지하므로(`scan_hard_time_limit_seconds()`), 스캔 몇 건이 밀려 있는 것은 보통 정상입니다. |
-| `QUEUE_BACKLOG_ALERT_DEFAULT_QUEUE_THRESHOLD` | `100` | `config.py` | `trustedoss.default`에 대한 같은 값으로, 한 자릿수 더 큽니다. 이 큐는 알림·백업·감사 반출·카탈로그 갱신 베트처럼 짧고 잦은 작업을 나르므로(S3의 큐 분리 참고), 정상 상태라면 몇 초 안에 비웁니다. |
+| `QUEUE_BACKLOG_ALERT_DEFAULT_QUEUE_THRESHOLD` | `100` | `config.py` | `trustedoss.default`에 대한 같은 값으로, 한 자릿수 더 큽니다. 이 큐는 알림·백업·감사 반출·카탈로그 갱신 작업처럼 짧고 잦은 작업을 나르므로(S3의 큐 분리 참고), 정상 상태라면 몇 초 안에 비웁니다. |
 | `QUEUE_BACKLOG_ALERT_SECURITY_CHECK_QUEUE_THRESHOLD` | `50` | `config.py` | `trustedoss.security_check`에 적용하는 같은 기준입니다. 이 큐는 작업자 프로세스 하나가 문서를 한 건씩 처리합니다. |
-| `QUEUE_BACKLOG_ALERT_SUSTAIN_SECONDS` | `600` | `config.py` | 큐가 임계값을 넘은 채 몇 초를 버텨야 알림이 나가는지. 순간적인 폭주(같은 베트 틱에 몰린 웹훅 스캔 여러 건)는 장애가 아니고, 넘긴 뒤에도 이만큼 계속 그 상태면 장애입니다. |
+| `QUEUE_BACKLOG_ALERT_SUSTAIN_SECONDS` | `600` | `config.py` | 큐가 임계값을 넘은 채 몇 초를 버텨야 알림이 나가는지. 순간적인 폭주(같은 beat 실행에 몰린 웹훅 스캔 여러 건)는 장애가 아니고, 넘긴 뒤에도 이만큼 계속 그 상태면 장애입니다. |
 | `QUEUE_BACKLOG_ALERT_COOLDOWN_SECONDS` | `3600` | `config.py` | 같은 큐에 대해 두 알림 사이에 두는 최소 간격. 세 시간짜리 장애라면 5분마다가 아니라 이 간격으로 알립니다. 이 간격을 넘겨서도 여전히 적체 상태면 다시 알립니다 — 한 번만 알리고 마는 방식이 아니라 반복 알림입니다. |
 
 ## 용량 부족 응답 (S7)
@@ -445,7 +465,7 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
 | `BACKUP_RETENTION_DAYS` | `7` | `scripts/backup.sh` | `scripts/backup.sh --no-prune`로 실행별 오버라이드. |
-| `BACKUP_DIR` | `<repo>/backups` | `scripts/backup.sh` | 백업 스크립트가 쓰는 위치. |
+| `BACKUP_DIR` | `backups/<시각>` | `scripts/backup.sh` | 백업 스크립트가 쓰는 폴더입니다. 기본값은 시작 시각을 이름으로 하는 새 폴더입니다. |
 | `BACKUPS_ROOT` | `backups`(작업 디렉터리 기준 상대 경로, 이미지에서는 `/app`) | `services/backup_service.py` | Celery 백업·복원 태스크와 `/admin/backup` API가 백업을 읽고 쓰는 위치. 백엔드와 기본 큐를 소비하는 모든 워커에서 같은 볼륨을 가리켜야 합니다. `docker-compose.yml`과 Helm 차트는 모두 `/opt/trustedoss/backups`로 설정합니다. [Helm 설치의 백업](../admin-guide/backup-and-restore.md#helm)을 봅니다. |
 
 ## 디스크 가드
@@ -467,9 +487,9 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `TICKET_STATUS_REFRESH_RATE_LIMIT` | `10/minute` | `config.py` | `POST /vulnerability_findings/{id}/ticket-status/refresh`와 보안 결과 티켓 확인에 대한 slowapi 한도이며, 두 경로를 합쳐 인증된 사용자별로 셉니다. Jira 자격증명 자체는 환경변수가 아닙니다 - 조직 관리자가 `PUT /v1/admin/organizations/{id}/ticket-credentials`로 Jira Cloud 호스트마다 로그인 정보 하나를 저장합니다(#385). [티켓 상태](../user-guide/vulnerabilities.md#ticket-status) 참고. |
+| `TICKET_STATUS_REFRESH_RATE_LIMIT` | `10/minute` | `config.py` | `POST /vulnerability_findings/{id}/ticket-status/refresh`와 보안 결과 티켓 확인에 대한 slowapi 한도이며, 두 경로를 합쳐 인증된 사용자별로 셉니다. Jira 자격증명 자체는 환경변수가 아닙니다 - 조직 관리자가 `PUT /v1/admin/organizations/{id}/ticket-credentials`로 Jira Cloud 호스트마다 로그인 정보 하나를 저장합니다(#385). [티켓 상태](../user-guide/vulnerability-deadlines.md#ticket-status) 참고. |
 | `SECURITY_FINDING_MUTATION_RATE_LIMIT` | `30/minute` | `config.py` | 보안 결과의 상태 변경, 일괄 변경, 담당자 변경, SCA 결과의 상태 변경, 일괄 변경, 담당자 변경(`PATCH /v1/vulnerability_findings/{id}/status`, `PATCH /v1/vulnerability_findings/{id}/assignment`, `POST /v1/projects/{id}/vulnerabilities:bulk-transition`)과 `POST /v1/transition-approvals` 요청·결정, `PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source`, `POST /v1/projects/{project_id}/vex/import`, 변경 요청의 결정과 철회(`POST /v1/change-requests/{id}/decision`, `.../cancel`), 검사 정책 쓰기(`/v1/check-policies` 아래 `PUT`, `DELETE`)에 대한 slowapi 한도이며, 모두 합쳐 인증된 사용자별로 셉니다. 변경은 같은 검사의 업로드를 기다리는 동안 데이터베이스 연결을 쥔 채 최대 10초까지 기다릴 수 있고, 기준 출처를 바꾸면 검사의 결과 전체를 다시 판정할 수 있으므로, 사용자 한 명이 묶어 둘 수 있는 연결 수를 이 한도로 제한합니다. [보안 결과 API](./security-findings-api.md#rate-limits)와 [SCA와 컨테이너의 기준 출처](../admin-guide/security-check-uploads.md#baseline-source)를 봅니다. |
-| `CLIENT_ERROR_REPORT_RATE_LIMIT` | `30/minute` | `config.py` | `POST /v1/client-errors`(프런트엔드 `ErrorBoundary`의 크래시 리포트 수신, #423)에 대한 slowapi 한도이며, 이 엔드포인트는 인증이 없어 IP별로 셉니다(렌더링 크래시는 토큰을 붙일 수 있기 전에도 일어날 수 있습니다). 위 인증 엔드포인트들보다 여유 있게 잡았습니다 - 깨진 렌더링 경로는 한 방문자에게 재렌더링마다 정당하게 다시 던져질 수 있고, 호출 하나의 비용은 bcrypt 해시가 아니라 로그 한 줄입니다. |
+| `CLIENT_ERROR_REPORT_RATE_LIMIT` | `30/minute` | `config.py` | `POST /v1/client-errors`(프런트엔드 `ErrorBoundary`의 크래시 리포트 수신)에 대한 slowapi 한도이며, 이 엔드포인트는 인증이 없어 IP별로 셉니다(렌더링 크래시는 토큰을 붙일 수 있기 전에도 일어날 수 있습니다). 위 인증 엔드포인트들보다 여유 있게 잡았습니다 - 깨진 렌더링 경로는 한 방문자에게 재렌더링마다 정당하게 다시 던져질 수 있고, 호출 하나의 비용은 bcrypt 해시가 아니라 로그 한 줄입니다. |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | (설정 안 됨) | 서브프로세스 env, 포털 HTTPS | 포털 자신의 호출과 `git clone`, `cdxgen`, scancode, scanoss, Trivy가 쓰는 프록시입니다. 소문자 `http_proxy` / `https_proxy` / `no_proxy`도 필요합니다. `git clone`은 소문자 `http_proxy`만 읽기 때문입니다. Compose에서는 `.env`가 아니라 `~/.docker/config.json`의 `proxies` 항목(Compose가 두 가지 이름을 모두 넣습니다)이나 `docker-compose.override.yml`에 설정합니다. `docker-compose.yml`은 프록시 변수를 `.env`에서 전달하지 않습니다. [사설 인증기관 → 프록시를 거쳐 나가는 경우](../admin-guide/private-ca.md#outbound-proxy)를 참고합니다. |
 | `SSL_CERT_FILE` | (설정 안 됨) | 서브프로세스 env, 포털 HTTPS | Trivy와 cosign과 govulncheck, 그리고 포털 자신의 외부 호출이 쓰는 사설 인증기관입니다. 포털 쪽에서는 신뢰 집합을 갈아치우므로 공용 루트 인증서도 같은 파일에 담아야 합니다. Compose에서는 이 변수와 아래 인증서 변수들을 `.env`가 아니라 `docker-compose.override.yml`에 값과 함께 적습니다. docker-compose 1.29.2 바이너리가 자기 환경의 `SSL_CERT_FILE`을 임시 경로로 설정하므로 `docker-compose.yml`은 이 이름들을 그곳에서 읽지 않습니다. [사설 인증기관](../admin-guide/private-ca.md)을 봅니다. |
 | `SSL_CERT_DIR` | (설정 안 됨) | 서브프로세스 env, 포털 HTTPS | `SSL_CERT_FILE` 대신 쓸 수 있는, 해시 이름이 붙은 인증서 디렉터리입니다. 같은 도구들이 읽으며, 둘 다 설정하면 `SSL_CERT_FILE`이 우선합니다. 설정 방법도 같아서 `docker-compose.override.yml`에 적습니다. |

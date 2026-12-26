@@ -3,7 +3,6 @@ id: api-keys
 title: API Key
 description: 서비스 계정과 CI 통합을 위한 API Key 발급·scope·회전.
 sidebar_label: API Key
-sidebar_position: 6
 ---
 
 # API Key
@@ -20,7 +19,7 @@ API Key는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 �
 
 - 로그인한 사용자가 관리할 권한이 있는 모든 Key 나열.
 - **키 생성** 시 1회 노출 모달과 클립보드 복사 버튼, 전체 Key가 단 한 번만 표시된다는 강한 경고.
-- 행별 **폐기**와 확인 다이얼로그 — 폐기는 ~5초 내에 전파.
+- 행별 **폐기**와 확인 다이얼로그 — 폐기한 Key는 다음 요청부터 거절됩니다.
 
 ![/integrations — admin이 Key를 발급·폐기하는 API keys 섹션](/img/screenshots/user-integrations-keys.png)
 
@@ -40,16 +39,20 @@ tos_<8-char-prefix>_<32-char-secret>
 
 - **`tos_`** — 고정 prefix.
 - **`<8-char-prefix>`** — 랜덤이며 **공개**. 조회와 표시 라벨에 사용. 감사 로그에 노출.
-- **`<32-char-secret>`** — 랜덤이며 비공개. 서버에는 bcrypt 해시로만 저장하고, 전체 Key는 운영자에게 생성 시 한 번만 표시된 뒤 다시 보이지 않습니다.
+- **`<32-char-secret>`** — 랜덤이며 비공개. 서버에는 서버 비밀값 `API_KEY_HMAC_SECRET`으로 계산한 HMAC-SHA256 값으로만 저장하고, 전체 Key는 운영자에게 생성 시 한 번만 표시된 뒤 다시 보이지 않습니다.
 
-조회는 prefix 전반에서 상수 시간이며, secret 비교는 타이밍 공격을 막기 위해 `bcrypt.checkpw`를 사용합니다.
+조회는 prefix 전반에서 상수 시간이며, 해시 비교도 타이밍 공격을 막기 위해 상수 시간입니다. `API_KEY_HMAC_SECRET`을 바꾸면 기존 Key가 모두 무효가 되므로 `SECRET_KEY`처럼 다루세요([환경 변수](../reference/env-variables.md) 참고).
+
+## 서비스 계정 {#service-accounts}
+
+서비스 계정은 키를 소유하는 사람이 아닌 신원입니다. 만든 사람이 떠나도 파이프라인이 계속 동작합니다. 그 팀의 직접 팀 관리자(또는 슈퍼 관리자)가 만들고 키를 발급합니다. 절차는 [연동: 서비스 계정](../user-guide/integrations.md#service-accounts)을 보세요.
 
 ## Scope 모델
 
 각 Key는 권한 경계를 결정하는 단일 **리소스 scope**를 가집니다.
 
 - **`org`** — 조직 전체에서 행위하며, 발급자가 호출할 수 있던 어떤 endpoint 든 호출 가능.
-- **`team`** — 특정 팀을 대신해 행위. 권한 상속이 켜져 있으면(기본값, [중첩 그룹](./users-and-teams.md#중첩-그룹) 참고) 그 팀 아래 중첩된 모든 하위 그룹까지 도달하며, 도달 범위는 직접 소속됐을 때와 같습니다. 이 범위 밖 호출은 403으로 실패.
+- **`team`** — 특정 팀을 대신해 행위. 권한 상속이 켜져 있으면(기본값, [중첩 그룹](./users-and-teams.md#nested-groups) 참고) 그 팀 아래 중첩된 모든 하위 그룹까지 도달하며, 도달 범위는 직접 소속됐을 때와 같습니다. 이 범위 밖 호출은 403으로 실패.
 - **`project`** — 특정 프로젝트에 묶이며, 해당 프로젝트 외의 호출은 403으로 실패.
 
 각 scope 발급 권한:
@@ -109,7 +112,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   https://trustedoss.example.com/v1/projects/<project-id>/gate-result
 ```
 
-포털은 추적성을 돕기 위해 모든 요청에 prefix를 로깅합니다.
+추적하려면 Key의 마지막 사용 시각을 확인하세요.
 
 ## 회전
 
@@ -126,7 +129,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 3. 한 번의 CI 사이클을 **기다려** 새 Key 동작 확인.
 4. 옛 Key를 **폐기**.
 
-폐기 후 ~5초 이내(인증 캐시 TTL)에 옛 Key가 거절됩니다.
+폐기 후 다음 요청부터 옛 Key가 거절됩니다. 결과를 캐시하지 않습니다.
 
 ## 폐기
 

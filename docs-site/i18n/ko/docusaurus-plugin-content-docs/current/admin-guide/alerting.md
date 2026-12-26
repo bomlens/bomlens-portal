@@ -1,19 +1,18 @@
 ---
 id: alerting
-title: 알림
+title: 운영 알림
 description: 이 배포가 이미 발행하는 /metrics 계열을 다루는 예시 Prometheus 알림 규칙과, 각 규칙이 온콜 런북의 어느 시나리오에 대응하는지 정리합니다.
-sidebar_label: 알림
-sidebar_position: 3.6
+sidebar_label: 운영 알림
 ---
 
-# 알림
+# 운영 알림
 
 이 저장소는 운영 [지표 엔드포인트](./disk-and-health.md#metrics)(`/metrics`, 기본
 꺼짐)를 제공하지만 Prometheus 서버, Alertmanager, 페이징 연동은 포함하지
 않습니다 - 이건 직접 운영하고 설정해야 합니다. 이 페이지는 그 빈틈을 메우는
 한 가지를 제공합니다: `/metrics`가 이미 발행하는 계열을 다루는 예시 규칙
 파일입니다. 이렇게 하면 [온콜 런북](./oncall-runbook.md)에 나오는 알림 이름
-뒤에 페이지가 알아서 도착했다는 가정이 아니라 실제 근거가 생깁니다.
+뒤에 호출이 알아서 도착했다는 가정이 아니라 실제 근거가 생깁니다.
 
 다운로드: [`bomlens-portal-alerts.rules.yml`](/prometheus/bomlens-portal-alerts.rules.yml)
 
@@ -36,7 +35,7 @@ scrape_configs:
       - targets: ["backend:8000"]
 ```
 
-발화한 알림을 실제 페이지(Alertmanager 라우트, PagerDuty/Slack 리시버 등)에
+발화한 알림을 실제 호출(Alertmanager 라우트, PagerDuty/Slack 리시버 등)에
 연결하는 건 이 파일이 다루지 않는 별도 단계입니다. 배포마다 페이징 구성이
 다르고, 런북은 특정 리시버가 아니라 알림 *이름*만 참조하면 되기 때문입니다.
 
@@ -45,11 +44,11 @@ scrape_configs:
 | 규칙 | 계열 | 런북 시나리오 |
 |---|---|---|
 | `TrustedOSSMetricsAbsent` | `bomlens_portal_build_info`(10분 동안 없음: 수집이 멈췄거나, 규칙이 이 릴리스가 내보내지 않는 계열을 가리킴) | (번호 붙은 시나리오 없음) |
-| `TrustedOSSVulnDbStale` | `bomlens_portal_vuln_db_last_update_timestamp_seconds`, `bomlens_portal_vuln_db_refresh_interval_hours` | [시나리오 1](./oncall-runbook.md) |
+| `TrustedOSSVulnDbStale` | `bomlens_portal_vuln_db_last_update_timestamp_seconds`, `bomlens_portal_vuln_db_refresh_interval_hours` | [시나리오 1](./oncall-runbook.md#scenario-1--trivy-db-stale-or-missing) |
 | `TrustedOSSTaskRunRecorderStalled` | `bomlens_portal_task_runs_last_recorded_timestamp_seconds` | (번호 붙은 시나리오는 없음 - disk-and-health.md에서 이 계열에 대해 직접 언급하는 대목 참고) |
-| `TrustedOSSAutoBackupNotSucceeding` | `bomlens_portal_task_runs_24h{task="trustedoss.backup.run"}` | [시나리오 2](./oncall-runbook.md) |
-| `TrustedOSSWorkspaceDiskCritical` | `bomlens_portal_workspace_disk_used_ratio` | [시나리오 4](./oncall-runbook.md) |
-| `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog`(옵트인, `QUEUE_BACKLOG_METRICS_ENABLED`) | [시나리오 5](./oncall-runbook.md) |
+| `TrustedOSSAutoBackupNotSucceeding` | `bomlens_portal_task_runs_24h{task="trustedoss.backup.run"}` | [시나리오 2](./oncall-runbook.md#scenario-2--auto-backup-failed-for-3-days) |
+| `TrustedOSSWorkspaceDiskCritical` | `bomlens_portal_workspace_disk_used_ratio`(규칙은 0.95를 넘을 때 발화하므로 정확히 95%에서는 발화하지 않습니다. 스캔 가드는 95%에서 이미 신규 스캔을 막습니다) | [시나리오 4](./oncall-runbook.md#scenario-4--host-disk--95) |
+| `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog`(옵트인, `QUEUE_BACKLOG_METRICS_ENABLED`) | [시나리오 5](./oncall-runbook.md#scenario-5---queue-backlog-alert-fired) |
 
 각 임계값은 문서화된 앱 기본값과 정확히 맞거나(디스크 규칙, 큐 적체 규칙)
 규칙 파일 자체 주석이 재조정 방법을 설명하는 출발점입니다(취약점 DB
@@ -58,8 +57,14 @@ scrape_configs:
 
 ## 여기서 다루지 않는 것과 그 이유 {#what-is-not-covered-here-and-why}
 
-런북 시나리오 셋은 위에 규칙이 없습니다. `/metrics`가 알림을 걸 만한 걸
+런북 시나리오 셋과 큐 하나는 위에 규칙이 없습니다. `/metrics`가 알림을 걸 만한 걸
 아무것도 발행하지 않기 때문입니다.
+
+- **`trustedoss.engine` 큐.** 기본 설치에서는 `worker-engine`이 스캔을 실행하는데,
+  적체 계열이 이 큐를 세지 않습니다. `worker-engine`이 멈춰도 어떤 지표나 알림에도
+  나타나지 않으며 `TrustedOSSScanQueueBacklogHigh`도 조용합니다. 계열이 이 큐를
+  포함할 때까지는 `docker-compose ps worker-engine`과
+  `docker-compose exec redis redis-cli LLEN trustedoss.engine`으로 확인하십시오.
 
 - **시나리오 3**(스캔이 몇 시간째 running으로 멈춤): 가장 오래된 실행 중
   스캔이 얼마나 오래됐는지 추적하는 계열이 없습니다.

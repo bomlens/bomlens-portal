@@ -3,7 +3,6 @@ id: users-and-teams
 title: Users & teams
 description: "Manage BomLens Portal users and teams: RBAC roles, last-super-admin protection, invitations, and the org-vs-team model."
 sidebar_label: Users & teams
-sidebar_position: 1
 ---
 
 # Users & teams
@@ -83,11 +82,9 @@ with no password set, so it cannot be signed into until somebody sets one
 through the reset flow. A password that is present is held to the same policy
 as one chosen at signup.
 
-Rows are independent. One address that already has an account does not stop
-the rows around it, and the result table lists every row, including the ones
-that worked, so you never have to count what is missing.
+A row with a malformed value (an unknown role, for example) makes the whole request fail: the screen refuses to send the file (`unknown_role`) and the API answers `422` for the whole request. Failures at the service step are independent: one address that already has an account does not stop the rows around it, and the result table lists every row. One request takes at most 500 rows, so split larger files. **Export** adds `is_active` and `last_login_at`, writes one team per person, and answers `413` above 50,000 rows.
 
-**Deactivating in bulk** works the same way and keeps the same protections:
+**Deactivating in bulk** is API only (`POST /v1/admin/users/bulk-deactivate`, body `{"user_ids": ["<uuid>", ...]}`), with no screen. It keeps the same protections:
 you cannot deactivate your own account or the last active administrator, and
 either arriving in a list comes back as one failed row rather than refusing
 the batch. Somebody already inactive is reported as unchanged. Deactivating
@@ -102,32 +99,24 @@ to a service account before the person leaves.
 
 ## Onboarding a new user
 
-In this release the portal does not send invitation emails. New users join by **self-registering** at `/register` with their corporate email; the password policy is enforced at registration (≥ 12 chars, bcrypt cost 12, no NIST-banned passwords).
+In this release the portal does not send invitation emails. New users join by **self-registering** at `/register` with their corporate email; the password policy is enforced at registration (at least 8 characters, bcrypt cost 12, no commonly used passwords).
 
 After they register, a `super_admin` adds them to the right team and assigns the role:
 
 1. Ask the user to register at `/register`.
 2. Once they appear under **/admin/users**, open the user drawer.
-3. Use **Add to team** (or the team's **Members → Add member** flow) to grant team membership at the chosen role.
+3. Grant team membership at the chosen role as described in [Onboarding teammates](#onboarding-teammates).
 
-## Onboarding teammates
+## Onboarding teammates {#onboarding-teammates}
 
-The portal does not send invitation emails in this release. The flow is:
+Only a super admin changes team membership; there is no way to delegate it to a Team Admin. The flow is:
 
-1. **Admin** creates the team at `/admin/teams → New team`. (No need
-   to copy the team UUID for the UI flow below — the admin matches
-   teammates by email, not by team id. Scripted mass onboarding is
-   the only path that needs the id; see `GET /v1/admin/teams` and
-   the bulk recipe at the bottom of this section.)
-2. **Teammate** self-registers at `https://<your-host>/register`.
-3. **Admin** opens the teammate's row at `/admin/users → <user>`,
-   drawer → **Memberships** → **Add to team**, picks the team and a
-   role (`developer` is the safe default).
+1. Create the team at `/admin/teams` with **New team**.
+2. The teammate self-registers at `https://<your-host>/register`.
+3. Get the UUID the form asks for from the API: `GET /v1/admin/teams` for the team, `GET /v1/admin/users` for the user (the `id` field). The screens do not show them.
+4. Either open the user's drawer, type the **Team UUID** and a role, and choose **Change role**. The drawer's membership list is read-only. Or open the team's drawer, enter the **User UUID**, choose a role (`developer` is the safe default) and choose **Add member**.
 
-Result: the teammate now sees the team's projects on next login.
-Mass onboarding can be scripted via
-`POST /v1/admin/teams/{team_id}/members {user_id, role}` once each
-teammate has registered.
+Result: the teammate sees the team's projects on next sign-in. Scripted mass onboarding uses `POST /v1/admin/teams/{team_id}/members {user_id, role}`.
 
 ## First sign-in through your identity provider {#auto-registration}
 
@@ -225,16 +214,13 @@ same instant.
 Users can belong to many teams. To add an existing user:
 
 1. As a super admin, open **/admin/teams** → the team → **Members**.
-2. **Add member** → search by email → choose role.
+2. **Add member** → enter the **User UUID** (see [Onboarding teammates](#onboarding-teammates)) → choose a role.
 
 The user is added immediately; no email confirmation step is sent (they already have an account).
 
 ## Changing a user's role
 
-The drawer at **/admin/users → user** exposes a **Role** dropdown plus a **Memberships** section. A user can hold a different role in each team they belong to (`group_admin` in team A, `developer` in team B); the Memberships list shows every assignment and edits them in place. The role dropdown sets the role for the team selected in the Memberships list (or the user's global role when promoting to `super_admin`).
-
-1. **/admin/users** → user → **Role**.
-2. Choose the new role → submit.
+The drawer at **/admin/users → user** shows the user's memberships (read-only) and a role form. A user can hold a different role in each team. To set the role in one team, enter that team's UUID, choose the role and choose **Change role**. `super_admin` is global and needs no team.
 
 The audit log records the change as a `users` write with the role diff under `diff` (the audit row's `target_table` is `users`).
 
@@ -348,7 +334,7 @@ Deactivation revokes all sessions and refresh tokens. The user cannot sign in. T
 
 Reactivation is a single click on the same screen.
 
-Deactivation is the only off-boarding action available in this release — there is no separate user-delete operation. To handle a GDPR erasure request, deactivate the user and contact engineering for a manual purge; a first-class soft-delete with typed-email confirmation is on the roadmap.
+Deactivation is the off-boarding action; erasing personal data is a separate, two-person [anonymisation](./user-anonymisation.md). To handle an erasure request, deactivate the user and follow the anonymisation procedure.
 
 ## Creating a team
 
@@ -449,7 +435,7 @@ Only a `super_admin` can rename a team; anyone else gets `404`. The team's `name
 
 Team archiving (a hidden state that disables new project creation while keeping existing projects readable) is on the roadmap. In this release a team can only be renamed or deleted by a `super_admin`.
 
-Deleting a team is **guarded**: `DELETE /v1/admin/teams/{team_id}` is refused with `409` (RFC 7807 body carries `team_has_projects: true` and `project_count`) while the team still owns any **non-archived** project, and with `422` (`team_has_active_scans: true`) while any project has a queued/running scan. Archive every project first (Project Settings → Archive), then delete the team. Archived projects do not block the delete: the team delete CASCADE-removes them (and their scans/findings) once no live project remains. A delete waits while a policy change, a change request decision or a group move in the same organization is being written; past 10 seconds it returns `503` (`Group Hierarchy Busy`) and nothing is deleted.
+Deleting a team is **guarded**: `DELETE /v1/admin/teams/{team_id}` is refused with `409` (RFC 7807 body carries `team_has_projects: true` and `project_count`) while the team still owns any **non-archived** project, and with `422` (`team_has_active_scans: true`) while any project has a queued/running scan. Archive every project first (Project Settings → Archive), then delete the team. A team that has child groups is refused with `409` (`Team Has Children`): delete or move the child groups first. Removing or demoting a team's last Team Admin is refused with `422` (`last_team_admin_protected`) while other members remain: name another Team Admin first. `GET /v1/admin/teams/{team_id}/delete-preview` lists the projects whose policy the delete would loosen. Archived projects do not block the delete: the team delete CASCADE-removes them (and their scans/findings) once no live project remains. A delete waits while a policy change, a change request decision or a group move in the same organization is being written; past 10 seconds it returns `503` (`Group Hierarchy Busy`) and nothing is deleted.
 
 ## Sessions
 
@@ -490,27 +476,21 @@ After onboarding a user:
 
 ### A new user cannot register
 
-Self-registration is open by default. Check that the user is hitting the correct URL (`/register`), the email passes basic format validation, and the chosen password meets the policy (≥ 12 chars, not in the NIST-banned list). Failed registrations log a structured warning on the backend:
-
-<!-- docs-uat: id=users-troubleshoot-register-log kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-on-production-compose -->
-```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend | grep -i register
-```
+Self-registration is open by default. Check that the user is hitting the correct URL (`/register`), the email passes basic format validation, and the chosen password meets the policy (at least 8 characters, not in the NIST-banned list).
 
 ### Cannot promote my own role
 
-Self-elevation is blocked. Ask another `super_admin` to do it. If you are the only super-admin, sign in as another super-admin (you should always have at least two).
+Self-elevation is blocked. Ask another `super_admin` to do it. If you are the only super admin, the change has to be made by a second super admin, so keep at least two.
 
 ### "User already exists" when adding to a team
 
-The email is already a portal account (possibly already a member of a different team). Use [Adding an existing user to a team](#adding-an-existing-user-to-a-team) — the same flow finds them by email and just attaches the membership.
+The email is already a portal account (possibly already a member of a different team). Use [Onboarding teammates](#onboarding-teammates) with that user's UUID, which only attaches the membership.
 
 ## Roadmap
 
 The following capabilities are described elsewhere in early docs but are **not** shipped in this release. They are tracked for upcoming minor releases:
 
 - Email-based invitation flow with one-time 24-hour activation links and a `pending` user status.
-- Soft-delete user action with typed-email confirmation modal.
 - Team archive state (hide-and-disable while preserving read access).
 
 ## See also

@@ -15,7 +15,7 @@ computed later from those inputs changes as they go.
 `POSTURE_SNAPSHOTS_ENABLED` records the posture of every live project once per
 UTC day in the table `posture_daily_snapshots`. A history starts on the day
 you turn it on: days before that cannot be filled in. No screen reads the rows
-yet; the stage 5 metrics will.
+yet.
 
 :::note Audience
 `super_admin` running the portal, with access to `.env` (or the Helm values)
@@ -24,8 +24,9 @@ and to the database.
 
 ## Turn it on {#enable}
 
-Off by default. Set it and restart the backend, the workers and
-the beat:
+Off by default. Set it, then create the backend, the workers and the beat again
+(`docker-compose restart` does not re-read `.env`; see
+[Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)):
 
 ```bash
 POSTURE_SNAPSHOTS_ENABLED=true
@@ -130,13 +131,12 @@ On Helm, set `env.postureSnapshotRetentionDays`.
 
 After the first run at :48, every live project has a row for today:
 
-```sql
-SELECT state, count(*) FROM posture_daily_snapshots
- WHERE day = (now() AT TIME ZONE 'UTC')::date
- GROUP BY state;
+```bash
+docker-compose exec postgres psql -U trustedoss -d trustedoss -c \
+  "SELECT state, count(*) FROM posture_daily_snapshots WHERE day = (now() AT TIME ZONE 'UTC')::date GROUP BY state;"
 ```
 
-The beat's log line `posture_snapshot.sweep_done` gives the counts of each run:
+The log line `posture_snapshot.sweep_done` of `worker-default` (`docker-compose logs worker-default | grep posture_snapshot.sweep_done`) gives the counts of each run:
 `measured` and `failed` (rows this run left in that state), `skipped`
 (archived or deleted while the run listed it), `kept` (the day was already
 `measured` by another run, so nothing changed), `unchanged` (the reading

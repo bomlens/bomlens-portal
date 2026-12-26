@@ -3,7 +3,6 @@ id: sbom-upload
 title: Upload an SBOM
 description: Upload a CycloneDX or SPDX SBOM that an external tool already produced. BomLens Portal queues a scan that matches CVEs, classifies declared licenses, scores conformance, and runs the build gate.
 sidebar_label: Upload an SBOM
-sidebar_position: 5
 ---
 
 # Upload an SBOM
@@ -22,11 +21,11 @@ BomLens Portal is **not** Dependency-Track API compatible. The Dependency-Track 
 
 ## Prerequisites
 
-- A BomLens Portal API key in the `tos_<prefix>_<secret>` format. Create one at **/integrations → API keys → Create API key**; see [API keys](../admin-guide/api-keys.md) for the scope model.
-- The target **project already exists**. Copy its UUID from **Project Settings → CI/CD**. Uploading an SBOM does not create a project.
-- The API key's scope covers that project — a `project`-scoped key bound to it, or a `team`-scoped key for a project the team owns.
+- A BomLens Portal API key in the `tos_<prefix>_<secret>` format. Create one at **/integrations → API keys → Create API key** and set "What this key may do" to Read and write: a read-only key, which is the default, is refused with `403` because an upload creates a scan. See [API keys](../admin-guide/api-keys.md) for the scope model.
+- The target **project already exists**. Copy its UUID from the project's address: the last part of `/projects/<uuid>`. Uploading an SBOM does not create a project.
+- The API key's scope covers that project: a `project`-scoped key bound to it, or a `team`-scoped key for a project the team owns. The user who issued the key must be `developer` or higher in the project's own group.
 - A **CycloneDX-JSON** document (supported `specVersion` values are `1.2` through `1.7`; 1.7 adds the ML-BOM fields — see [AI SBOM conformance](../user-guide/ai-sbom-conformance.md)) **or** an **SPDX** document in JSON or Tag-Value form. Trivy auto-detects the format for CVE matching; SPDX is mapped to CycloneDX for component persistence. SPDX RDF/XML is not accepted.
-- No scan is currently queued or running for the project (one in-flight scan per project; a second returns `409`).
+- No scan is currently queued or running for the same `ref` of the project (one in-flight scan per project and `ref`; a second for the same `ref` returns `409`, while an upload with another `ref` is accepted at the same time).
 
 ## Upload an SBOM
 
@@ -277,7 +276,7 @@ Some generators name a distribution by the `ID` in its `/etc/os-release`, which 
 
 Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. The same names are translated in SPDX documents, JSON and Tag-Value.
 
-This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
+This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/scan-engine.md) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
 
 ## Several distributions in one SBOM {#several-distributions}
 
@@ -312,9 +311,9 @@ All errors are RFC 7807 (Problem Details for HTTP APIs) responses with the `appl
 
 | Status | When |
 |---|---|
-| `403` | The caller (for an API key, its issuer) is not a member of the project's owning team or is below `developer` in it, or a project-scoped API key targets a different project. |
+| `403` | The API key is read-only, the caller (for an API key, its issuer) is not a member of the project's owning team or is below `developer` in the project's own group, or a project-scoped API key targets a different project. |
 | `404` | The project does not exist, or it is hidden from the caller (existence-hide). |
-| `409` | A scan is already queued or running for this project, or the project is archived. |
+| `409` | A scan is already queued or running for this project and `ref`, or the project is archived. |
 | `413` | The upload exceeds the size cap (`SBOM_INGEST_MAX_BYTES`). |
 | `415` | The upload's media type and filename are both wrong. Use `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`, or a `.json` / `.cdx.json` / `.spdx` / `.tag` filename. |
 | `422` | The upload is not a valid CycloneDX-JSON or SPDX (JSON/Tag-Value) document — wrong `bomFormat`, an unsupported CycloneDX `specVersion`, malformed `components`/`packages`, more than `SBOM_INGEST_MAX_COMPONENTS`, or too deeply nested. |
@@ -328,11 +327,11 @@ The bearer token is missing, malformed, or expired. Confirm the header is `Autho
 
 ### `403 Forbidden`
 
-The API key's scope does not cover the project, or its issuer is below `developer` in the project's team. Re-issue the key with scope `project` bound to that project, or scope `team` for a project the team owns, as a user who is `developer` or higher there. See [API keys](../admin-guide/api-keys.md).
+The `detail` names the cause. The key may be read-only (the default): issue a new key with "What this key may do" set to Read and write. Its scope may not cover the project, or its issuer may be below `developer` in the project's own group. Re-issue the key with scope `project` bound to that project, or scope `team` for a project the team owns, as a user who is `developer` or higher there. See [API keys](../admin-guide/api-keys.md).
 
 ### `409 Conflict`
 
-A scan is already queued or running for this project. BomLens Portal allows one in-flight scan per project. Wait for it to finish (poll `GET /v1/scans/{scan_id}`), then retry. A `409` also fires when the project is archived; restore it first.
+A scan is already queued or running for this project and `ref`. BomLens Portal allows one in-flight scan per `(project, ref)`; an upload without `ref` counts as one `ref` of its own, so two uploads without `ref` collide. Wait for it to finish (poll `GET /v1/scans/{scan_id}`), then retry. A `409` also fires when the project is archived; restore it first.
 
 ### `415 Unsupported Media Type`
 

@@ -3,7 +3,6 @@ id: intro
 title: 소개
 description: 오픈소스 SCA와 보안 현황 관리 포털 BomLens Portal. 의존성, 파이프라인 결과, 증적을 자체 호스팅 UI 한곳에서 관리합니다.
 sidebar_label: 소개
-sidebar_position: 0
 slug: /intro
 ---
 
@@ -15,17 +14,31 @@ CVE 추적, 라이선스 컴플라이언스, SBOM 관리를 한 화면에서 통
 상용 제품과 달리 사용자 수에 따른 라이선스 비용 없이 운영할 수 있습니다.
 DevSecOps 현황도 보여 줍니다. CI가 보안 도구의 결과를 SARIF로 업로드하면 포털이
 이를 프로젝트별 성숙도와 ISO/IEC 18974 증적으로 정리합니다
-([DevSecOps 게이트](./user-guide/devsecops.md)).
+([DevSecOps 검사](./user-guide/devsecops.md)).
+
+:::note 릴리스
+이 문서는 main 브랜치를 기준으로 하므로 최신 릴리스보다 앞설 수 있습니다. 최신 릴리스는 **0.31.0**입니다.
+:::
 
 ## 시작 지점
 
 BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계는 앞 단계를 바탕으로 이어집니다.
 
-1. **5분 안에 체험**: [Quickstart](./quickstart.md)에서 몇 개의 명령으로 데모 데이터셋과 함께 실행합니다.
+1. **체험**: [Quickstart](./quickstart.md)에서 몇 개의 명령으로 데모 데이터셋과 함께 실행합니다.
 2. **실제 프로젝트 첫 스캔**: [Quickstart 5단계](./quickstart.md#first-real-scan)에서 데모 스택 그대로 프로젝트를 등록하고 자기 코드를 스캔합니다.
 3. **프로덕션으로 이행**: [Docker Compose](./installation/docker-compose.md) 또는 [Helm 차트](./installation/helm.md)를 사용합니다.
 
 설치보다 평가가 먼저라면? 설치나 계정 없이 브라우저에서 읽기 전용 [정적 데모](https://bomlens.github.io/bomlens-portal/demo/)를 둘러보십시오([데모에서 볼 수 있는 것](./installation/live-demo.md#try-the-static-demo)).
+
+## 역할별 시작 쪽 {#start-by-role}
+
+| 역할 | 먼저 읽을 쪽 |
+|---|---|
+| 프로젝트를 스캔하는 개발자 | [프로젝트](./user-guide/projects.md), [스캔](./user-guide/scans.md), [취약점](./user-guide/vulnerabilities.md) |
+| 보안 검토 담당자 | [분류](./user-guide/triage.md), [DevSecOps 결과](./user-guide/devsecops-findings.md), [병합 게이트와 게이트 판정](./user-guide/merge-gates.md) |
+| 관리자 | [사용자 및 팀](./admin-guide/users-and-teams.md), [프로덕션 배포 하드닝](./admin-guide/hardening.md), [백업과 복원](./admin-guide/backup-and-restore.md) |
+| CI 담당자 | [GitHub Actions](./ci-integration/github-actions.md) 또는 [GitLab CI](./ci-integration/gitlab-ci.md), [API Key](./admin-guide/api-keys.md) |
+| 기여자 | [시작하기](./contributor-guide/getting-started.md) |
 
 ## 제공 기능
 
@@ -33,7 +46,7 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 |---|---|
 | 컴포넌트 탐지 | 30개 이상의 언어 생태계(npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems 등)에서 패키지를 식별합니다. |
 | 라이선스 분류 | 허용 / 조건부 / 금지 3단계, `NOTICE` 파일 자동 생성. 금지 라이선스는 빌드를 차단합니다. |
-| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). 주간 DB 갱신 시 새로운 CVE가 자동으로 반영됩니다. |
+| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). 주간 DB 갱신 뒤에는 6시간마다 도는 자동 재매칭이 새로운 CVE를 반영합니다. |
 | 컨테이너 스캔 | Trivy가 컨테이너 이미지의 OS 패키지 CVE를 탐지합니다. |
 | SBOM 내보내기 | CycloneDX(JSON / XML) + SPDX(JSON / Tag-Value), byte-stable. |
 | SBOM 받기 | 고객 도구가 만든 CycloneDX 또는 SPDX SBOM을 업로드하면, BomLens Portal이 소스를 복제하지 않고 적합성(pass / warn / fail)을 채점하고 CVE를 매칭합니다. |

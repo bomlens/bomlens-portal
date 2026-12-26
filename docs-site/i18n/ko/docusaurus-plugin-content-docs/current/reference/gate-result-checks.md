@@ -191,8 +191,8 @@ passes pass && ! passes pending && ! passes fail && ! passes null
   `checks[].scan_id`를 비교하십시오.
 
 기존 게이트의 다른 차단 사유(금지 라이선스, EPSS, KEV, 지원 종료, 불완전한 스캔,
-악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. 다음 minor 릴리스부터는
-`gate`도 예외를 반영합니다.
+악성 패키지)는 둘 다 실패시키며, 예외로 풀리지 않습니다. `GATE_FIELD_REFLECTS_EXCEPTIONS`를 켜면
+`gate`도 예외를 반영합니다(아래 참고).
 
 ## gate의 예외 반영 {#exceptions-in-gate}
 

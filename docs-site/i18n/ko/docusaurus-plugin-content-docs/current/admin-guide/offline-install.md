@@ -3,7 +3,6 @@ id: offline-install
 title: 오프라인/망 분리 설치 번들
 description: 이미지 전체와 Trivy DB, Helm 차트, Compose 파일을 하나의 tar로 묶어 인터넷 접근이 전혀 없는 환경에서도 설치합니다.
 sidebar_label: 오프라인 설치 번들
-sidebar_position: 7.6
 ---
 
 # 오프라인/망 분리 설치 번들
@@ -27,8 +26,8 @@ sidebar_position: 7.6
 | 구성요소 | 소스 | 항상 포함되는가? |
 |---|---|---|
 | `docker-compose.yml`에 적힌 모든 이미지 | `docker save` | 예 |
-| Trivy 취약점 DB 스냅샷 | `trivy --download-db-only` | 최선 노력 - 빌드 호스트에 `trivy`가 없거나 다운로드가 실패하면 생략됨 |
-| Trivy Java DB 스냅샷 | `trivy --download-java-db-only` | 최선 노력 - 있으면 더 좋은 부가 요소. 없어도 jar-Maven 좌표 매칭에만 영향 |
+| Trivy 취약점 DB 스냅샷 | `trivy --download-db-only` | 가능하면 포함 - 빌드 호스트에 `trivy`가 없거나 다운로드가 실패하면 생략됨 |
+| Trivy Java DB 스냅샷 | `trivy --download-java-db-only` | 가능하면 포함 - 없어도 jar의 Maven 좌표 매칭에만 영향 |
 | `charts/trustedoss/` | 복사 | 예 |
 | `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example` | 복사 | 예 |
 
@@ -38,6 +37,7 @@ sidebar_position: 7.6
 읽으며, 망 분리된 `docker-compose up`에는 이 이미지가 모두 필요합니다. 0.30.2
 이하에서 만든 번들에는 `docker-socket-proxy`가 없으므로, 이 릴리스의 스크립트로
 번들을 만드십시오.
+`bomlens-portal-backend-worker`는 서비스 다섯 개(`worker-scan`, `worker-default`, `worker-security-check`, `beat`, `worker-engine`)가 씁니다.
 
 ## 1. 연결된 호스트에서 번들 만들기
 
@@ -70,7 +70,7 @@ bash scripts/bundle-offline.sh -o /mnt/usb/bomlens-portal-offline-bundle.tar
 두 이름 모두 받습니다.
 
 스크립트는 로컬에 없는 이미지가 있으면 먼저 pull한 뒤 모든 이미지를
-`docker save`로 하나의 tar에 담고, Trivy DB(및 최선 노력으로 Java DB)를
+`docker save`로 하나의 tar에 담고, Trivy DB(및 가능하면 Java DB)를
 스크래치 캐시 디렉터리로 내려받고, Helm 차트와 세 개의
 Compose/env 파일을 복사한 다음 전체를 하나의 출력 tar로 묶습니다. 진행하는
 동안 각 구성요소의 크기를 출력하고, 마지막에 최종 tar의 내역과 크기를
@@ -116,7 +116,7 @@ bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.0.
 
 완전히 무인으로 진행되는 망 분리 설치를 원하면 `--no-prompt`와 함께
 씁니다(`--no-prompt`가 읽는 `INSTALL_*` 비대화형 값 전체 목록은
-[UAT 체크리스트](./../installation/uat-checklist.md) 참고).
+[UAT 체크리스트](../contributor-guide/uat-checklist.md) 참고).
 
 ```bash
 bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bundle-0.31.0.tar
@@ -147,7 +147,7 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
 4. 번들에 Trivy DB 스냅샷이 있으면, 스택이 시작되기 전에 거기서
    `trivy-cache` 네임드 볼륨을 채웁니다(`worker-scan` 서비스에 대해
    `docker-compose run`을 실행하는 방식이라, 이 배포의
-   `COMPOSE_PROJECT_NAME`이 무엇이든 올바른 볼륨에 안착합니다). 그리고
+   `COMPOSE_PROJECT_NAME`이 무엇이든 올바른 볼륨에 채워집니다). 그리고
    `.env`에 `TRIVY_DB_BOOTSTRAP_ON_START=false`를 설정해, 재시작마다
    워커가 도달할 수 없는 `ghcr.io`를 반복해서 재시도하지 않게 합니다.
 5. 나머지 마법사는 일반 설치와 동일하게 진행됩니다 - 단계별
@@ -157,11 +157,24 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
 실패한 경우) `install.sh`는 워커의 일반 온라인 부트스트랩을 그대로 켜 둔
 채 둡니다 - 그 호스트가 다시 네트워크에 접근할 수 있게 되거나,
 [취약점 데이터의 Path B](./vulnerability-data.md#air-gapped)를 따라 캐시를
-따로 채우기 전까지는 취약점 매칭을 쓸 수 없습니다.
+따로 채우기 전까지는 데이터베이스가 없는 동안 스캔이 실패합니다([데이터베이스가 없거나 너무 오래되었을 때](./vulnerability-data.md#db-missing) 참고).
+
+## 외부 접속이 필요한 피드 {#other-feeds}
+
+Trivy DB 말고도 포털은 피드를 네 가지 더 받을 수 있습니다. 기본값이 서로 다르고, 하나는 기본으로 켜져 있습니다.
+
+| 피드 | 기본값 | 망 분리 설치에서 |
+|---|---|---|
+| CISA KEV | 켜짐 | 매일 시도가 실패하고 로그에 남습니다. `KEV_REFRESH_ENABLED=false`로 끄거나 `KEV_FEED_URL`을 CISA JSON의 사내 미러로 지정합니다. KEV 데이터가 없으면 KEV 배지와 우선순위가 비어 있습니다. |
+| EPSS | 꺼짐 | `EPSS_REFRESH_ENABLED=true`로 켜고 `EPSS_FEED_URL`을 CSV의 사내 미러로 지정하거나, 꺼 둡니다. 꺼져 있는 동안 EPSS 열, 필터, 게이트 기준에는 값이 없습니다. |
+| 악성 패키지 스냅샷 | 릴리스마다 스냅샷이 들어 있고, 실시간 재생성은 꺼짐 | 할 일이 없습니다. 더 새로운 스냅샷은 다음 릴리스와 함께 옵니다. |
+| 수명 종료 스냅샷 | 릴리스마다 스냅샷이 들어 있고, 실시간 수집은 꺼짐 | 할 일이 없습니다. |
+
+변수는 `.env`에 설정하고 [`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes)처럼 컨테이너를 다시 만듭니다. 번들에는 이 피드들이 들어 있지 않습니다. 피드마다의 설명은 [취약점 데이터](./vulnerability-data.md#데이터-출처)와 [데이터 출처](../reference/data-sources.md)를 참고하십시오.
 
 ## BomLens 엔진 이미지 {#bomlens-engine-images}
 
-번들에는 [BomLens 스캔 엔진](./dynamic-scan-executor.md#scan-engine)
+번들에는 [BomLens 스캔 엔진](./scan-engine.md)
 (compose의 기본값)이 들어 있지 않습니다. 엔진 워커는 스캔에 필요할 때
 이미지를 받으므로 망 분리 설치는 기존 방식(in-process) 엔진을 유지합니다.
 `scripts/install.sh --offline`이 `.env`에 `SCAN_ENGINE=inprocess`와
@@ -278,7 +291,7 @@ BomLens Portal은 이 값을 BomLens의 `CDXGEN_IMAGE_PREFIX`로 실행 계획�
 
 이 이미지들을 미러링해 다른 사람이 받을 수 있게 하면, 각 이미지의 라이선스
 의무를 미러링한 사람이 집니다. 이미지별 라이선스와, 각 이미지가 고지 파일과
-소스를 두는 위치는 [엔진 이미지의 라이선스](./dynamic-scan-executor.md#engine-image-licences)에
+소스를 두는 위치는 [엔진 이미지의 라이선스](./scan-engine.md#engine-image-licences)에
 정리되어 있습니다.
 
 ## Helm/Kubernetes
@@ -293,8 +306,8 @@ install` 전에 이미지를 그 레지스트리로 올려야 합니다. Compose
 `docker-socket-proxy`는 빼도 됩니다(번들을
 로컬에서 `docker load`하고, 각 이미지를 사내 레지스트리용으로 재태깅한
 뒤 `docker push`). 그러면 차트의 `image.repository` 값들이 그 사내
-레지스트리를 가리키게 되는데, 이는 [사설 레지스트리](./private-registries.md)
-문서가 컨테이너 스캔 자격증명 경로에서 설명하는 것과 같은 방식입니다.
+레지스트리를 가리키게 됩니다. 사설 레지스트리의 컨테이너 스캔 자격 증명을 포털이
+어떻게 저장하는지는 스캔 안내의 [사설 레지스트리](../user-guide/scans.md#사설-레지스트리)에 있습니다.
 
 Helm 차트는 BomLens 엔진을 기본으로 실행하고 엔진 이미지는 ghcr.io에서 받으므로
 ([BomLens 엔진 이미지](#bomlens-engine-images) 참고), 망 분리 Helm 설치는 기존
@@ -326,16 +339,16 @@ worker:
   실행한 것과 다른 컨테이너 런타임을 쓰는 Compose 호스트)에서는 모든
   노드에 이미지를 전달할 방법이 여전히 필요합니다 - 위 Helm/Kubernetes
   절을 참고하세요.
-- **아키텍처를 탑니다.** 설치하려는 것과 같은 CPU 아키텍처(amd64/arm64)에서
+- **아키텍처에 묶입니다.** 설치하려는 것과 같은 CPU 아키텍처(amd64/arm64)에서
   번들을 만드세요. `docker save`는 로컬 데몬이 pull한 그대로를 담을 뿐,
   멀티 아키텍처 매니페스트를 담지 않습니다.
-- **Trivy DB는 최선 노력이지 보장이 아닙니다.** `trivy`가 없는 빌드
+- **Trivy DB는 가능할 때만 포함되며 보장하지 않습니다.** `trivy`가 없는 빌드
   호스트나 `ghcr.io/aquasecurity/trivy-db` 자체에 접근할 수 없는
   호스트도 유효한 번들을 만들어 내지만, Trivy DB 스냅샷만 빠진
   번들입니다. tar 안의 `MANIFEST.txt`에 포함 여부가 기록됩니다.
 - **압축하지 않습니다.** 이미지와 Trivy DB는 이미 내부적으로 압축돼
   있으므로, 번들은 `.tar.gz`가 아니라 평범한 `tar`입니다. 수 기가바이트짜리
-  콘텐츠를 다시 압축하는 데 CPU를 태우는 것에 비해 얻는 크기 이득이
+  콘텐츠를 다시 압축하는 데 드는 CPU 시간에 비해 줄어드는 크기가
   작기 때문입니다.
 - **저장소 자체는 여전히 필요합니다.** 번들은 세 개의 Compose/env 파일의
   편의용 복사본을 담고 있지만, `scripts/install.sh`와

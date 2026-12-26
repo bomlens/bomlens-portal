@@ -3,7 +3,6 @@ id: hardening
 title: Hardening a production deployment
 description: A checklist for locking down BomLens Portal before production traffic - TLS, authentication, secrets, rate limits, data protection, and supply chain.
 sidebar_label: Hardening
-sidebar_position: 1.5
 ---
 
 # Hardening a production deployment
@@ -23,6 +22,7 @@ Most of what a hardened BomLens Portal deployment needs is already the default: 
 ## Authentication and sessions
 
 - **Password policy is not a config knob.** Every password is checked against an 8-character NIST 800-63B floor and a common-password blocklist at the schema layer, for every registration and reset path. There is nothing to strengthen here; it cannot be weakened either.
+- **`API_KEY_HMAC_SECRET`** is the key behind the hash of every API key (an installation made with `install.sh` has one generated). Losing it, or changing it, makes every issued API key fail with `401`; they have to be issued again. Keep it with your other secrets, apart from the database backups. **`AUDIT_HASH_KEY`**, when set (at least 16 characters), keys the hash of the identity-provider user ids that the audit log records for sign-in links. With a different value, new audit rows no longer match the hashes of the older ones.
 - **`SECRET_KEY`** signs every JWT. It is a required key, refused at boot if shorter than 32 characters outside `dev`. Generate it with `openssl rand -hex 32` and never reuse it across deployments - rotating it invalidates every outstanding refresh token, so treat rotation as a deliberate, communicated event, not a routine one.
 - **`ACCESS_TOKEN_EXPIRE_MINUTES`** (default 30) and **`REFRESH_TOKEN_EXPIRE_DAYS`** (default 7) bound how long a stolen token stays useful. Refresh tokens rotate on use with reuse detection already built in; shortening the defaults trades convenience for a smaller exposure window, it is not fixing a gap.
 - **MFA** (TOTP + recovery codes) is available for any user to turn on for their own account. There is no organization-wide enforcement toggle in this release - encourage `super_admin` and other privileged accounts to enroll themselves.
@@ -36,13 +36,13 @@ Every public-facing endpoint that costs CPU or opens a session already carries a
 
 - A CI runner or NAT'd office triggering scans or refreshing tokens for many users from one address can hit the per-IP limits meant for abuse. Raise the specific limit rather than disabling it.
 - **`RATELIMIT_DISABLED`** is a test-only escape hatch (it exists so a shared-IP CI runner does not trip the login limit while running the end-to-end suite). It has no API or admin surface, so the only way it reaches a production process is a stray environment variable - if it is ever set there, every `slowapi` limit in the backend is off at once. Confirm it is unset on anything serving real traffic.
-- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits).
+- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits). The compose file does not pass these two variables on, so a line in `.env` has no effect there: set them for the backend in `docker-compose.override.yml` (see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on)). On Helm, use `env.extraEnv`.
 - **`WEBSOCKET_MAX_CONNECTIONS_PER_USER`** / **`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`** cap the WebSocket gateway the same way, enforced against a shared registry so the cap holds regardless of how many backend processes you run.
 - The per-team **scan concurrency cap** protects the shared Celery worker pool from one team's burst independently of the per-user trigger limit - see [Docker Compose - Scan capacity](../installation/docker-compose.md#scan-capacity-sizing-and-scaling) for the formula and `SCAN_TRIGGER_RATE_LIMIT` in the reference for the per-user half.
 
 ## Secrets, keys, and least privilege
 
-- **`GITHUB_APP_ENCRYPTION_KEY`** encrypts every secret this deployment stores: GitHub App private keys and webhook secrets, per-project git credentials, private-registry passwords, and project webhook secrets, not only the GitHub App despite the name. Generate it before first boot and read [Rotating the encryption key](./encryption-key-rotation.md) before you ever need to rotate it under pressure.
+- **`GITHUB_APP_ENCRYPTION_KEY`** encrypts every secret this deployment stores: GitHub App private keys and webhook secrets, per-project git credentials, private-registry passwords, project webhook secrets, the secrets of multi-factor authentication, ticket system credentials and the tokens of code host connections, not only the GitHub App despite the name. [Rotating the encryption key](./encryption-key-rotation.md) holds the authoritative list. Generate it before first boot and read [Rotating the encryption key](./encryption-key-rotation.md) before you ever need to rotate it under pressure.
 - Private-registry credentials for cdxgen (Maven `settings.xml`, `.npmrc`, `pip.conf`, `.netrc`) are mounted read-only from a host directory (`REGISTRY_CONFIG_HOST_PATH`), never written into `.env` in plaintext. See [Private registries for dependency resolution](./private-registries.md).
 - API keys are hashed (HMAC), scoped, and independently revocable per service account or CI integration - see [API keys](./api-keys.md) for issuing and rotating them, and prefer one key per integration over sharing a single key across CI pipelines.
 - A GitHub App connection is registered per team, with its private key encrypted at rest and access scoped per installation rather than to every repository the App could technically reach - see [GitHub App connection](./github-app.md).
@@ -57,7 +57,16 @@ A handful of enrichment stages call out to a public registry or feed by design; 
 
 - `SCANOSS_ENABLED` (vendored-OSS fingerprint matching) defaults **off** - it is the one stage here that sends more than a name, so it is opt-in rather than opt-out.
 - `LICENSE_FETCH_ENABLED` and `EXTERNAL_PACKAGE_LOOKUP_ENABLED` default **on** (registry license lookups and the deps.dev catalog search), each sending only a package identifier to a fixed public host.
-- `EOL_REFRESH_ENABLED` defaults **off** (the local end-of-life snapshot vendored with the release still works without it); `KEV_REFRESH_ENABLED` and `MALICIOUS_REFRESH_ENABLED` govern the CISA KEV and known-malicious-package feeds the same way.
+- Four feeds are fetched by their own switches. They differ in their defaults, so check each one:
+
+  | Feed | Variable | Default | Where it connects |
+  |---|---|---|---|
+  | CISA KEV | `KEV_REFRESH_ENABLED` | **on** | `www.cisa.gov`, once a day (`KEV_FEED_URL`) |
+  | EPSS | `EPSS_REFRESH_ENABLED` | off | the host in `EPSS_FEED_URL` |
+  | Known-malicious packages | `MALICIOUS_REFRESH_ENABLED` | off | OSV, to rebuild the snapshot that ships with the release |
+  | End of life | `EOL_REFRESH_ENABLED` | off | `endoflife.date` |
+
+  With a feed off, the snapshot or data that came with the release still works. The compose file does not pass `EOL_REFRESH_ENABLED` on; see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on).
 
 None of these need touching for a standard internet-connected install. For a deployment that must not reach the public internet at all, see [Vulnerability data - Air-gapped operation](./vulnerability-data.md#air-gapped), which covers mirroring the Trivy DB itself alongside these toggles.
 
@@ -72,7 +81,7 @@ None of these need touching for a standard internet-connected install. For a dep
 - `docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting` shows the backend accepted boot with your `.env` - a rejected `CORS_ALLOWED_ORIGINS` or an under-length `SECRET_KEY` crashes the process instead of starting degraded, so a running container already means those two checks passed.
 - Load the portal's public URL in a browser with dev tools open and confirm the API responses carry `Access-Control-Allow-Origin` set to your exact origin, not `*`.
 - `curl -i https://<your-domain>/metrics` should not show metrics. Compose does not route the path, so it returns the web app's HTML. The Helm Ingress does route it: the answer is `404` unless you deliberately enabled it, and also `404` if `METRICS_TOKEN` is set and you omit the bearer token. If metrics appear without a token, set `METRICS_TOKEN`.
-- Attempt a login with an obviously weak password (`password123`) against `/auth/register` in a scratch environment and confirm it is refused with a 422.
+- Attempt a login with an obviously weak password (`password123`) against `/auth/register` in a scratch environment and confirm it is refused with a 422. With `AUTH_SELF_REGISTRATION=false` the same call answers `404` instead, so run this check before you turn self-registration off.
 
 ## Troubleshooting
 

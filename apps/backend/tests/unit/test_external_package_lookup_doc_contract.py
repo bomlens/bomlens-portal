@@ -70,9 +70,13 @@ def test_guide_states_the_current_ecosystem_count_in_both_languages() -> None:
     )
     count = len(fixture["ecosystems"])
 
+    words = {6: "Six"}
     for guide in _GUIDES:
         body = guide.read_text(encoding="utf-8")
-        assert str(count) in body, (
+        # The English page spells the number, the Korean page writes "6개".
+        stated = f"{words.get(count, count)} ecosystems are supported"
+        stated_ko = f"{count}개 생태계를 지원"
+        assert stated in body or stated_ko in body, (
             f"{guide.name} does not state the current ecosystem count "
             f"({count}); tests/contracts/external-package-ecosystems.json "
             "has drifted from what the guide promises"

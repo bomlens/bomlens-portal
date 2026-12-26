@@ -238,6 +238,16 @@ jobs:
           DOCS_UAT_API_BASE: http://localhost:8000
         run: node tools/docs-uat/run.mjs --tier=nightly --doc=admin-guide/security-check-uploads.md
 
+      - name: docs-uat nightly - ISO/IEC 18974 evidence
+        env:
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=admin-guide/iso-18974-evidence.md
+
+      - name: docs-uat nightly - upgrade guide
+        env:
+          DOCS_UAT_API_BASE: http://localhost:8000
+        run: node tools/docs-uat/run.mjs --tier=nightly --doc=installation/upgrade.md
+
       - name: docs-uat nightly - prioritisation settings
         env:
           DOCS_UAT_API_BASE: http://localhost:8000

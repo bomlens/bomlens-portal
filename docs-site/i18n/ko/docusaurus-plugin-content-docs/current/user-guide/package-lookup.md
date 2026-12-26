@@ -3,12 +3,11 @@ id: package-lookup
 title: 패키지 조회
 description: 패키지를 도입하기 전에 라이선스와 알려진 보안 권고를 확인하고, 사내에서 이미 쓰고 있는지 봅니다.
 sidebar_label: 패키지 조회
-sidebar_position: 6
 ---
 
 # 패키지 조회
 
-[검색](./search.md)은 이미 스캔한 것만 다룹니다. 패키지 조회는 그 앞 단계의 질문에 답합니다: *애초에 이 패키지를 써도 되는가*. 외부 패키지 카탈로그([deps.dev](https://deps.dev))에 직접 물어보므로, 한 번도 빌드에 들어간 적 없는 패키지도 라이선스와 알려진 보안 권고를 보여줍니다.
+[검색](./search.md)은 이미 스캔한 것만 다룹니다. 패키지 조회는 그 앞 단계의 질문에 답합니다: *애초에 이 패키지를 써도 되는가*. 외부 패키지 카탈로그([deps.dev](https://deps.dev))에 직접 물어보므로, 한 번도 빌드에 들어간 적 없는 패키지도 라이선스와 알려진 보안 권고를 보여줍니다. 입력한 패키지 이름과 생태계는 그 외부 서비스로 전송됩니다.
 
 명령 팔레트(**⌘K** / **Ctrl+K**, "외부에서 패키지 조회")나 `/packages/lookup`에서 엽니다.
 
@@ -24,7 +23,7 @@ npm, PyPI, Maven, Go, crates.io, NuGet 6개 생태계를 지원합니다.
 
 ## 사내 사용 현황
 
-모든 결과는 그 패키지를 사내 어딘가에서 이미 쓰고 있는지도 함께 알려줍니다. 어떤 프로젝트가, 어떤 버전으로 쓰고 있는지까지 나타납니다. 목록이 비어 있으면 아직 어느 프로젝트도 쓰지 않는다는 뜻이므로, 이 패키지에 대한 사용 전 신청은 중복이 아닙니다.
+모든 결과는 그 패키지를 사내 어딘가에서 이미 쓰고 있는지도 함께 알려줍니다. 어떤 프로젝트가, 어떤 버전으로 쓰고 있는지까지 나타납니다. 이 목록은 보는 사람의 팀 범위에서, 보관하지 않은 프로젝트의 최근 성공한 스캔을 읽습니다. 그래서 목록이 비어 있어도 아무도 쓰지 않는다는 증거는 아니며, 다른 팀이 쓰고 있을 수 있습니다.
 
 이 매칭은 텍스트 검색이 아니라 패키지 식별자(버전 없는 purl)에 대한 정확한 일치입니다. 이름이 비슷한 다른 패키지가 실수로 여기 뜨는 일은 없습니다.
 
@@ -37,7 +36,7 @@ npm, PyPI, Maven, Go, crates.io, NuGet 6개 생태계를 지원합니다.
 <!-- docs-uat: id=external-package-lookup-api kind=api auth=viewer url=/v1/external-packages?ecosystem=npm&name=lodash expect=status:200 tier=nightly -->
 1. `GET /v1/external-packages?ecosystem=npm&name=lodash`는 `found`, `licenses`, `advisory_count`, `internal_projects`를 포함한 200을 반환합니다.
 <!-- docs-uat: id=external-package-lookup-not-found kind=api auth=viewer url=/v1/external-packages?ecosystem=npm&name=this-package-does-not-exist-xyz-123 expect=status:200 tier=nightly -->
-2. 카탈로그가 모르는 패키지는 오류가 아니라 `found: false`를 담은 200을 반환합니다.
+2. 카탈로그가 모르는 패키지는 오류가 아니라 `found: false`를 담은 200을 반환합니다. 그 밖의 응답은 `404`(조회가 꺼져 있음), `422`(조회가 모르는 생태계), `502`(카탈로그가 응답하지 않음)입니다.
 <!-- docs-uat: id=external-package-lookup-rate-limits kind=manual tier=manual waiver=rate-limit-count-not-a-single-check -->
 3. 요청 제한: 패키지 조회는 분당 10회, 보안 권고 조회는 분당 20회(둘 다 인증된 사용자 단위).
 

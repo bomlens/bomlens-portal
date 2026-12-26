@@ -3,12 +3,11 @@ id: upgrade
 title: 업그레이드
 description: 번들 래퍼 스크립트로 기존 BomLens Portal 설치를 업그레이드 — 백업, 이미지 풀, alembic 마이그레이션, health 프로브.
 sidebar_label: 업그레이드
-sidebar_position: 2
 ---
 
 # 업그레이드
 
-`scripts/upgrade.sh` 래퍼는 동작 중인 설치를 **in-place**로 업그레이드합니다. 어떠한 작업 전에도 사전 백업을 먼저 수행하며, 그다음 새 이미지를 받고 컨테이너를 삭제한 뒤 다시 만듭니다. 데이터가 있는 이름 있는 볼륨은 그대로 둡니다.
+`scripts/upgrade.sh` 래퍼는 동작 중인 설치를 **그 자리에서** 업그레이드합니다. 어떠한 작업 전에도 사전 백업을 먼저 수행하며, 그다음 새 이미지를 받고 컨테이너를 삭제한 뒤 다시 만듭니다. 데이터가 있는 이름 있는 볼륨은 그대로 둡니다.
 
 :::note 대상 독자
 포털 호스트의 `sudo` 권한 운영자. `docker-compose ps`/`logs`에 익숙해야 합니다.
@@ -16,16 +15,16 @@ sidebar_position: 2
 
 ## 호환성 및 정책
 
-- **Forward-only Alembic 마이그레이션.** 본 포털은 `alembic downgrade`를 지원하지 않습니다. 되돌리려면 사전 백업을 복원하세요([롤백](#롤백)).
-- **마이너·패치 업그레이드**는 동일 메이저 버전 내에서 항상 in-place 지원됩니다. **메이저 업그레이드**(예: 2.x → 3.x)는 별도 릴리스 노트로 안내되며 `scripts/upgrade.sh`를 무작정 사용하면 안 됩니다.
+- **앞으로만 가는 Alembic 마이그레이션.** 본 포털은 `alembic downgrade`를 지원하지 않습니다. 되돌리려면 사전 백업을 복원하세요([롤백](#롤백)).
+- **마이너·패치 업그레이드**는 동일 메이저 버전 내에서 항상 그 자리에서 지원됩니다. **메이저 업그레이드**(메이저 버전이 생기면)는 별도 릴리스 노트로 안내되며 `scripts/upgrade.sh`를 무작정 사용하면 안 됩니다.
 - **worker는 API와 함께 또는 먼저 올립니다.** 새 API나 beat가 보낸 작업 인자를 이전 worker가 받지 못하면 그 작업은 버려집니다. `scripts/upgrade.sh`는 모든 서비스를 함께 올립니다. Kubernetes에서는 worker 배포를 먼저 갱신하거나 같은 릴리스에서 함께 갱신합니다.
-- **다운타임 예상**: PostgreSQL과 Redis를 포함한 컨테이너를 삭제하고 다시 만드는 동안 포털이 중단됩니다. 1분 정도에 새 마이그레이션 시간이 더해집니다.
+- **다운타임 예상**: PostgreSQL과 Redis를 포함한 컨테이너를 삭제하고 다시 만드는 동안 포털이 중단됩니다. 1분 정도에 새 마이그레이션 시간이 더해집니다. `docker-compose stop`은 실행 중인 스캔이 끝나기를 최대 70분 기다리므로 실행 중인 스캔이 없을 때 시작하십시오.
 
 ## 사전 요구사항
 
 - 직전 정상 설치 상태 (즉, `docker-compose -f docker-compose.yml ps` 출력에서 모든 서비스가 healthy).
 - PATH의 `docker-compose` (V1).
-- 새 이미지 레이어와 사전 백업을 위해 5 GB 이상 여유 디스크.
+- 새 이미지 레이어와 사전 백업을 위한 여유 디스크. 사전 백업에는 데이터베이스 덤프와 작업 공간 전체가 들어가므로 바쁜 설치에서는 수 GB가 될 수 있습니다(7.6 GB였던 사례가 있습니다). 먼저 작업 공간 볼륨의 `du -sh`를 확인하십시오.
 - 올라갈 릴리스 버전을 정해 둡니다. 사설 레지스트리를 운영한다면 그 버전의 이미지가 그곳에 게시되어 있어야 합니다.
 
 ## 1단계 — 업그레이드 시점 점검
@@ -142,14 +141,14 @@ docker-compose up -d
 - 대조할 수 없는 패키지는 이제 개수를 세어 표시합니다([배포판이 여러 개인 SBOM](../ci-integration/sbom-upload.md#several-distributions) 참고). `GATE_INCOMPLETE_SCAN_ENABLED=true`이면 게이트가 그런 스캔을 불완전한 것으로 보므로 업로드도 차단될 수 있습니다.
 - 재대조에서 패키지를 빼면 그 패키지의 기존 결과가 지워집니다. 해당 결과에 대기 중인 승인 요청은 대기 목록에 남지만 스캔의 결과로 연결되지 않습니다.
 
-## 버전 점프
+## 버전 점프 {#skipping-versions}
 
-각 중간 버전이 forward-only 마이그레이션 경로를 가지는 한, 한 번의 `upgrade.sh` 실행으로 여러 버전 점프가 가능하며 한 번에 2.0.0 → 2.0.5는 지원됩니다. CI는 빈 데이터베이스뿐 아니라, 최신 배포 릴리스에서 개발 최신본으로 올릴 때 API로 데이터를 채운 데이터베이스에서도 마이그레이션 체인을 검증합니다. 옮길 행이 있을 때만 어긋나는 데이터 마이그레이션을 릴리스 전에 잡기 위해서입니다.
+각 중간 버전이 forward-only 마이그레이션 경로를 가지는 한, 한 번의 `upgrade.sh` 실행으로 여러 버전 점프가 가능하며 한 번에 0.30.1 → 0.31.0은 지원됩니다. CI는 빈 데이터베이스뿐 아니라, 최신 배포 릴리스에서 개발 최신본으로 올릴 때 API로 데이터를 채운 데이터베이스에서도 마이그레이션 체인을 검증합니다. 옮길 행이 있을 때만 어긋나는 데이터 마이그레이션을 릴리스 전에 잡기 위해서입니다.
 
 래퍼는 다음 두 경우를 아무것도 바꾸기 전에 거부합니다.
 
 - **다운그레이드.** 마이그레이션은 forward-only이므로 `IMAGE_TAG`를 이전 릴리스로 되돌려도 되돌아가지 않습니다. 더 새로운 스키마 위에서 더 오래된 코드가 뜰 뿐입니다. 되돌리려면 [백업을 복원](#롤백)하세요.
-- **메이저 건너뛰기.** 예를 들어 1.x에서 3.x로 바로 가는 경우입니다. 각 메이저의 수동 절차는 그 메이저의 릴리스 노트에 있고, 래퍼 자체의 마이그레이션 사전 작업도 메이저 한 단계씩을 전제합니다.
+- **메이저 건너뛰기.** 2.x 이후의 메이저가 생겼을 때, 예를 들어 1.x에서 3.x로 바로 가는 경우입니다. 각 메이저의 수동 절차는 그 메이저의 릴리스 노트에 있고, 래퍼 자체의 마이그레이션 사전 작업도 메이저 한 단계씩을 전제합니다.
 
 두 검사 모두 실행 중인 백엔드 컨테이너의 이미지 태그와 옮겨 갈 `IMAGE_TAG`를 비교합니다. 둘 중 하나를 `X.Y.Z`로 읽을 수 없으면(사용자 지정 태그이거나 스택이 내려가 있는 경우) 무엇을 봤는지 알리고 업그레이드를 막지 않고 진행합니다. 의도적으로 거부를 넘기려면 `UPGRADE_ALLOW_VERSION_SKIP=true`를 설정하세요.
 
@@ -162,7 +161,7 @@ docker-compose up -d
 | 지금 버전 | 올리는 순서 |
 |---|---|
 | 0.30.1 또는 0.30.2 | [판정 옮기기를 마친 뒤](#sca-verdict-contract) 0.31.0으로 올립니다. 0.30.1에서 0.30.2를 거치지 않아도 됩니다. 0.30.1에서 올린다면 [바꿔야 하는 저장소 토큰](../release-notes/v0.30.2.md#replace-tokens)을 확인하십시오 |
-| 0.30.0 이하 | [먼저 0.30.2로](#upgrade-0-31-0-from-older) 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#버전-점프)) |
+| 0.30.0 이하 | [먼저 0.30.2로](#upgrade-0-31-0-from-older) 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#skipping-versions)) |
 
 ### 0.30.0 이하에서 0.30.2를 거쳐 올리기 {#upgrade-0-31-0-from-older}
 
@@ -369,7 +368,7 @@ kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover 
 
 ## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}
 
-0.30.2까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
+0.30.2까지 [자동 재매칭](../admin-guide/vulnerability-data.md#re-detection)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
 
 - **예전 결과의 취약점이 늘어납니다.** 몇 달 전에 업로드한 SBOM에는 그동안 공개된 CVE가 한 번에 추가됩니다. 그 프로젝트의 게이트 결과와 위험 점수, SLA 건수도 함께 바뀝니다.
 - **알림이 늘어납니다.** 새로 찾은 심각(Critical)과 높음(High) CVE를 알립니다. 스캔 하나는 채널마다 최대 10건과 요약 1건을 보내고, 한 번의 실행(6시간마다)은 최대 `VULN_REMATCH_BATCH_SIZE`개(기본 50)의 스캔을 처리합니다. 알림을 나눠 받으려면 업그레이드 전에 이 값을 낮췄다가 나중에 다시 올리십시오.
@@ -407,9 +406,9 @@ kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover 
 저장하고, 각 스캔의 결과는 그 결과에 연결됩니다. 기본 브랜치 스캔은 그 결과를 스스로
 해결하고 다시 엽니다. 옮기는 일은 업그레이드 중이 아니라 업그레이드 뒤에 프로젝트와
 검사(`sca`, `container`)마다 이루어집니다. 자세한 내용은
-[취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)에,
+[취약점 판정 옮기기](#sca-verdict-cutover)에,
 사용자에게 보이는 변화는
-[자동 해결과 재발](../user-guide/vulnerabilities.md#finding-lifecycle)에
+[자동 해결과 재발](../user-guide/triage.md#finding-lifecycle)에
 있습니다.
 
 ### 업그레이드가 하는 일
@@ -449,7 +448,7 @@ Helm에서 배포 이름은 `<release>-trustedoss-backend`이고, 차트의
 
 - `pairs_cut_over`: 지금 실행하면 옮길 프로젝트와 검사의 수입니다. 남길 것은
   `skipped_<reason>`으로 셉니다(상태 목록은
-  [취약점 판정 옮기기](../admin-guide/security-check-uploads.md#sca-verdict-cutover)에 있습니다).
+  [취약점 판정 옮기기](#sca-verdict-cutover)에 있습니다).
 - `verdicts_transferred`와 `conflicts`: 옮길 사람의 판정 수와, 스캔마다 판정이
   달랐던 결과의 수입니다. 가장 최근 판정을 남깁니다. 그런 결과의 감사 항목에는 밀린
   판정 중 가장 최근 20개를 적고 나머지는 수만 셉니다.
@@ -483,8 +482,8 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 켜기 전이든 뒤든 beat를 멈추려면 `.env`에 `SCA_VERDICT_CUTOVER_ENABLED=false`를
 설정하고(Helm은 `env.scaVerdictCutover=false`) 컨테이너를 다시 만듭니다
 (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`.
-docker-compose 1.29는 컨테이너를 제자리에서 다시 만들지 못합니다). 어느 쪽이든 다음
-릴리스 전에는 옮기기를 끝내야 합니다(아래 참고).
+docker-compose 1.29는 컨테이너를 제자리에서 다시 만들지 못합니다). 어느 쪽이든 0.31.0으로
+올리기 전에 옮기기를 끝내야 합니다(아래 참고).
 
 ### 옮기는 상황 확인하기
 
@@ -514,7 +513,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 0.30.x에서는 `python -m scripts.sca_verdict_reverse_sync`로 프로젝트와 검사를
 스캔 결과로 되돌릴 수 있었습니다(먼저 beat를 꺼야 합니다. 그러지 않으면 다음
 실행에서 다시 옮깁니다). 0.31.0은 이 기능을 없앴습니다
-([없어진 되돌리기 기능](../admin-guide/security-check-uploads.md#sca-verdict-reverse-sync)).
+([없어진 되돌리기 기능](#sca-verdict-reverse-sync)).
 
 ### 0.30.1은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
 
@@ -535,7 +534,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 `upload_only`, `no_baseline_scan`, `stale_baseline_scan`이 더는 업그레이드를 막지
 않습니다. 일반 실행이나 `--finalize`가 두 사람 승인 요청도 옮깁니다. beat의 대기보다
 빨리 끝내려면 미리 보기 뒤 `--finalize`를 한 번 실행하십시오.
-[마감한 검사](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
+[마감한 검사](#sca-verdict-finalize)를
 보십시오.
 
 **에어갭 설치.** 0.30.2의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
@@ -544,7 +543,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 접근이 필요 없습니다. `upgrade.sh`는 이미지를 받아 오므로, 호스트가 접근할 수 있고 해당 이미지가
 있는 레지스트리가 필요합니다.
 
-## 컨테이너 스캔 식별자 교정 이후
+## 컨테이너 스캔 식별자 교정 이후 (v0.21.0) {#container-scan-identity}
 
 지금까지 컨테이너 스캔은 이미지에 무엇이 들어 있든 모든 패키지를 Alpine 패키지로 기록했습니다. `pkg:apk/{이름}@{버전}`에 패키지 타입 `apk` 였습니다. Rocky 이미지의 rpm도, Debian 이미지의 deb도, Python 이미지 안의 pip도 모두 잘못된 생태계로 목록에 올랐습니다. 취약점을 놓치지는 않았기 때문에 개수는 맞고 값만 틀린 상태였습니다.
 
@@ -554,6 +553,145 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 - 다시 스캔하면 그 프로젝트의 취약점 판정이 초기화됩니다. 최초 발견 시각과 분석가가 내린 판정(수용, 오탐 등)은 컴포넌트를 기준으로 이어지는데, 교정된 패키지는 다른 컴포넌트이기 때문입니다. rpm·deb 이미지를 다시 스캔하면 취약점이 새로 발견된 것으로 나오고 판정을 다시 입력해야 합니다.
 
 Alpine 이미지만 스캔해 온 배포는 영향이 없습니다. 그 값은 원래 맞았습니다.
+
+## 업그레이드 뒤 패키지 식별 {#package-identity-backfill}
+
+`sca`와 `container` 결과는 패키지와 취약점으로 식별합니다. 이번 릴리스부터는
+SARIF 업로드와 포털 자체 스캔이 패키지를 같은 방식으로 읽습니다. rpm의 `epoch`
+한정자는 버전에 남기고(`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), 이름, 네임스페이스,
+버전 안에 있는 `/`, `@`, `%`는 퍼센트 인코딩합니다. 그래서 서로 다른 두 패키지가
+같은 식별을 갖는 일이 없습니다. 사용자 이름이나 토큰이 든 URL
+(`git+https://user:token@host/...`)이 들어 있는 purl은 그 부분을 빼고 읽습니다.
+이때 경로를 디코딩한 뒤 사용자 이름과 토큰을 빼고 다시 읽으므로, 인코딩 방식만 다른
+두 purl이 같은 식별을 가질 수 있습니다. 자격 정보를 결과에 남기지 않으려고 이 점을
+감수합니다.
+업그레이드 전에 저장한 결과도 새 방식으로 옮기므로,
+업로드와 스캔이 함께 보고한 패키지는 결과 하나로 남고, 이 변경 때문에 결과가 새로
+생기거나 해결된 것으로 보이지 않습니다. 바뀌는 결과는 epoch가 있는 rpm 패키지와,
+이름에 그런 문자가 든 드문 패키지의 결과뿐입니다.
+
+이 일은 `worker-security-check`에서 15분마다 실행하는 작업
+`trustedoss.sca_identity_backfill`이 맡으므로 따로 할 일은 없습니다. 이 작업은 스캔
+당시 연결하지 못한 스캔 결과도 연결합니다(같은 프로젝트와 검사의 업로드가 판정
+잠금을 오래 잡고 있었던 경우). 남은 일이 없으면 한 번 실행할 때 데이터베이스를 짧게
+두 번 읽을 뿐입니다. 프로젝트와 검사마다 [판정 잠금](../admin-guide/security-check-uploads.md#findings-workflow-lock)을
+잡은 트랜잭션 하나로 옮깁니다. 작업이 아직 옮기지 않은 검사에 업로드가 들어오면
+업로드 처리가 먼저 옮깁니다. 아직 없는 결과에 연결해야 하는 스캔은 그 트랜잭션이
+끝난 뒤 연결 작업이 다시 연결합니다. 그래서 업로드가 잠금을 잡은 채 스캔 전체를 다시
+연결하는 일은 없습니다.
+
+업로드한 결과는 마지막 업로드가 보낸 purl로 옮기며, 포털은 이 purl을 결과와 함께
+보관합니다. 그 purl이 너무 커서 보관하지 못했다면 결과는 예전 식별을 그대로
+유지합니다(작업 로그의 `no_raw_input`). 그 결과가 epoch가 있는 rpm 패키지라면 다음
+업로드가 새 결과를 만들고, 예전 결과는 더 이상 보이지 않아 해결된 것으로 처리됩니다.
+새 결과에 연결해야 하는 스캔 결과는 연결 작업이 연결할 때까지(그 작업이 실행되지
+않으면 이 작업의 다음 실행 때까지) 연결을 풀어 둡니다.
+
+업로드의 결과와 스캔의 결과가 같은 패키지로 밝혀지면 결과 하나로 합칩니다.
+업로드의 결과가 id, 상태, 담당자, 예외, 승인, 감사 이력을 그대로 지니고, 스캔
+결과는 그 결과에 연결하며, 다른 행은 지웁니다. 바뀌거나 합친 결과는 모두 감사
+로그에 사유 `fingerprint_recompute`로 남습니다(프로젝트와 검사마다 500행까지 남기고,
+넘는 수는 요약 행에 건수로 남깁니다). 두 결과가 모두 상태나 결정을 이미 갖고 있으면(예를 들어 두 업로드가 같은 rpm
+패키지를 `bash@5.1?epoch=1`과 `bash@1:5.1`로 적은 경우) 어느 쪽도 지우지 않습니다.
+두 결과는 각자의 식별을 유지하고, 그 프로젝트와 검사의 나머지는 옮기며, 충돌은 감사
+로그와 로그(`sca_identity_backfill.merge_conflict`)에 한 번만 남습니다. 그 패키지의
+다음 업로드는 이미 새 방식으로 저장된 결과와 만나고, 업로드가 이전에 판정한 예전 결과는
+더 이상 보이지 않아 자동으로 해결 처리됩니다. 예전 결과의 상태와 이력은 그대로
+남습니다. 아래 점검 명령은 두 결과가 모두 남아 있는 동안 충돌을 열린 것으로 셉니다. 이런
+경우가 생기면 BomLens Portal 프로젝트에 이슈로 알려 주십시오.
+
+지금 바로 실행하거나 남은 일이 있는지 보려면 아래 명령을 씁니다. 옮기지 않은
+프로젝트와 검사, 연결하지 않은 스캔 결과, 열린 충돌 중 하나라도 남아 있으면 종료
+코드 1로 끝납니다.
+
+<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+# Docker Compose
+docker-compose exec backend python -m scripts.sca_identity_backfill
+docker-compose exec backend python -m scripts.sca_identity_backfill --check
+# Helm
+kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
+```
+
+## 취약점 판정 옮기기 {#sca-verdict-cutover-removal}
+
+프로젝트의 `sca`, `container` 취약점의 상태, 분석, 담당자, 티켓, 처음 탐지 시각은
+각 스캔의 결과가 연결된 결과 하나에 둡니다. 0.30.x까지는 검사를 그곳으로
+옮기거나(0.30.0의 전환) 마감하기(0.30.1) 전까지 스캔마다 그 스캔의 결과에
+두었습니다. 0.31.0은 스캔 결과에서 그 열을 지우고(마이그레이션 0117), 옮기는 기능도
+함께 없앴습니다. beat `trustedoss.sca_verdict_cutover`, 켜기 전 미리 보기,
+`--finalize`, 되돌리기 스크립트, 설정 `SCA_VERDICT_CUTOVER_ENABLED`와
+`SCA_VERDICT_FINALIZE_AFTER_DAYS`가 없어졌습니다. 0.31.0으로 올릴 때는 모든
+프로젝트와 검사를 먼저 옮기거나 마감했는지 확인합니다
+([0.31.0으로 올릴 때](./upgrade.md#sca-verdict-contract)).
+
+새 프로젝트의 첫 스캔이나 기존 프로젝트의 첫 컨테이너 스캔처럼 처음 보는
+프로젝트와 검사는 첫 스캔이 결과를 저장할 때 마감한 상태(`new_pair`)로
+시작합니다. 그 뒤 첫 기본 브랜치 스캔이 보고한 결과를 열고 기한을 시작합니다
+([마감한 검사](#sca-verdict-finalize)).
+
+0.31.0이 열을 지울 때 스캔 결과에 있던 값은 테이블
+`vulnerability_finding_verdict_archive`에 남깁니다. 상태가 `new`가 아니거나 분석,
+담당자, 기한, 티켓 중 하나라도 있던 스캔 결과마다 한 행이며, 스캔 결과와 그
+스캔, 프로젝트, 연결된 결과, 지운 열을 모두 담습니다. 옮길 때 남긴 감사 로그
+항목은 결과마다 서로 다른 판정을 20개까지만 적고 분석 출처와 VEX 출처를 빼지만, 이
+테이블에는 모두 있습니다. 포털은 이 테이블을 읽지 않으며 감사를 위해 둡니다.
+프로젝트를 지우면 그 행도 지우고, 사용자를 지우면 다른 곳과 같이 이름을 비웁니다.
+
+`bomlens_portal_sca_verdict_pairs`, 관리자 상태, 프로젝트 페이지는 지금도
+프로젝트와 검사마다 어디에 있는지 읽습니다. 스캔이 있는 프로젝트와 검사는 모두
+`cut_over`이고, 마감한 것은 마감한 이유가 된 상태별로 `finalized`에도 셉니다.
+
+스크립트에 남은 동작은 업그레이드가 실행하는 `--check` 하나입니다(업그레이드
+안내 참고). 0.31.0에서는 열이 이미 없으므로 0으로 끝납니다.
+
+<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정마다 한 곳에만
+있는지 점검합니다. 결함 종류는 [메트릭 수집](../admin-guide/disk-and-health.md#metrics)의
+`bomlens_portal_sca_verdict_consistency_defects` 설명에 있습니다. 결함을 찾은
+날에는 모든 super admin이 결함 수와 프로젝트·검사 수를 알림으로 받습니다. 관리자
+상태는 프로젝트별로 보여 줍니다.
+
+<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
+```
+GET /v1/admin/sca-verdict-cutover
+```
+
+프로젝트의 현재 스캔 취약점 목록은 그 스캔이 기본 브랜치 스캔일 때만 기본
+브랜치의 자동 해결을 보여 줍니다. 가장 최근 스캔이 풀 리퀘스트 스캔이나 업로드한
+압축 파일이면 지난 스캔처럼 사람의 판정을 보여 줍니다.
+
+### 마감한 검사 {#sca-verdict-finalize}
+
+마감한 프로젝트와 검사(0.30.1의 `--finalize`나 beat가 마감한 것, 또는 새로 생긴
+`new_pair`)는 옮긴 검사처럼 판정을 결과 층에 두지만, 옮길 때 더하던 일은
+없습니다.
+
+- **첫 해결이 없습니다.** 기본 브랜치 스캔으로 열거나 해결한 것이 없으므로, 상태가
+  없던 결과는 풀 리퀘스트 스캔만 보고한 결과처럼 계속 상태가 없습니다. 취약점
+  목록, 결과 드로어, CSV 내보내기, 빌드 게이트는 사람의 판정을 보여 주고, 아무도
+  정하지 않은 결과는 `new`로 보여 줍니다. 사람이 정한 `fixed`는 풀 리퀘스트
+  스캔처럼 기본 브랜치가 아닌 스캔에서 열림으로 읽힙니다.
+- **기한이 없습니다.** 조치 기한이 시작되지 않았으므로 기한 초과 수와 기한 알림에
+  들어가지 않고, 드로어에도 기한이 없습니다. 기본 브랜치가 아닌 스캔의 취약점
+  목록은 지난 스캔처럼 처음 탐지 시각과 약속한 날짜로 계산한 기한을 보여 줍니다.
+
+마감한 검사의 다음 기본 브랜치 스캔은 옮긴 검사와 같이 판정합니다. 보고한
+결과를 사람의 판정이 있으면 그 판정으로 열고 기한을 시작하며, 그 뒤 스캔이 더는
+보고하지 않는 결과는 해결합니다. 기본 브랜치 스캔이 없는 프로젝트의 검사는 그런
+스캔이 생길 때까지 마감한 상태로 있습니다. 프로젝트의 기본 브랜치를 스캔이
+가리키는 브랜치로 정하거나 저장소를 git으로 스캔하십시오.
+
+### 없어진 되돌리기 기능 {#sca-verdict-reverse-sync}
+
+0.30.x에서는 프로젝트와 검사를 스캔 결과로 되돌릴 수 있었습니다
+(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0은 판정을 담던 열을 지웠고 그
+스크립트도 함께 없앴습니다. 옮기기 전 상태로 돌아가려면 옮기기 전에 받은 백업을
+그 백업을 받은 릴리스에서 복원하십시오([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## 흔한 문제
 
@@ -571,14 +709,14 @@ docker-compose 1.29가 Docker Engine 26 이상에서 컨테이너를 재생성�
 
 <!-- docs-uat: id=upgrade-tail-logs kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default
+docker-compose -f docker-compose.yml logs --tail=200 backend worker-scan worker-default worker-engine worker-security-check
 ```
 
-backend는 떠 있는데 worker가 떠 있지 않으면 스캔이 큐에 쌓이기만 합니다. 워커를 수동으로 재시작:
+backend는 떠 있는데 worker가 떠 있지 않으면 스캔이 큐에 쌓이기만 합니다. 기본 엔진에서는 스캔이 `worker-engine`에서 실행됩니다. 워커를 수동으로 재시작:
 
 <!-- docs-uat: id=upgrade-restart-workers kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan worker-default beat
+docker-compose -f docker-compose.yml restart worker-scan worker-default worker-engine worker-security-check beat
 ```
 
 ### 이미지 풀 거부 (403 / 401)

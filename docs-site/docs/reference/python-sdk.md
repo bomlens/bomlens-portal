@@ -3,12 +3,11 @@ id: python-sdk
 title: Python SDK
 description: The official Python client for the BomLens Portal REST API, generated from the OpenAPI spec at every release and attached to the GitHub Release as a wheel.
 sidebar_label: Python SDK
-sidebar_position: 5
 ---
 
 # Python SDK
 
-Every [release](https://github.com/bomlens/bomlens-portal/releases) ships a Python client generated from that exact version's [OpenAPI spec](./api-overview.md), attached as a wheel and an sdist. There is no PyPI package yet (roadmap); download the wheel matching your deployment's version from its release page.
+Every [release](https://github.com/bomlens/bomlens-portal/releases) ships a Python client generated from that exact version's [OpenAPI spec](./api-overview.md), attached as a wheel and an sdist. The spec is the one of a default installation, so endpoints of features that are off by default (services, change requests, check policies, gate verdicts, deployment records, code host connections and similar) have no methods in the client. There is no PyPI package yet (roadmap); download the wheel matching your deployment's version from its release page.
 
 :::note Audience
 Python engineers scripting against the API (CI glue, internal dashboards, bulk operations) who would rather call typed methods than build `requests` calls by hand.
@@ -21,10 +20,10 @@ Python engineers scripting against the API (CI glue, internal dashboards, bulk o
 ## Install
 
 ```bash
-pip install bomlens_portal_client-2.2.0-py3-none-any.whl
+pip install bomlens_portal_client-<version>-py3-none-any.whl
 ```
 
-Pin the wheel's version to your deployment's version. A newer server may have added fields the older client's models don't know about (harmless, extra response fields are ignored) or renamed an operation (which the older client would call under the old name and get a 404 for).
+`<version>` is the release version, for example `0.31.0`. Pin the wheel's version to your deployment's version. A newer server may have added fields the older client's models don't know about (harmless, extra response fields are ignored) or renamed an operation (which the older client would call under the old name and get a 404 for).
 
 The package was called `trusca_client` before 0.27.0. The wheel still contains a `trusca_client` alias that re-exports `bomlens_portal_client` and raises a `DeprecationWarning` on import, so existing scripts keep running. Change the imports to `bomlens_portal_client`; the alias will be removed in a later release.
 
@@ -68,7 +67,9 @@ with bomlens_portal_client.ApiClient(configuration) as api_client:
 
 An API key (`tos_<prefix>_<secret>`, see [API keys](../admin-guide/api-keys.md)) is sent the same way: set `configuration.access_token` to the raw key instead of calling `login_auth_login_post`. It works only for the [endpoints that accept a key](../reference/api-overview.md#api-key-endpoints), such as the scan trigger above; creating a project needs an access token.
 
-The full README bundled in the wheel (`pip show -f bomlens_portal_client`, or read it straight out of the `.whl`, which is a zip) carries the SBOM-export step and the same caveats documented there.
+An account with multi-factor authentication turned on cannot use this login call alone: it answers `202` with an `mfa_token`, and the client's login method does not model that answer. Use an API key for scripts where the endpoint accepts one, or an account without multi-factor authentication.
+
+The full README bundled in the wheel (read the `METADATA` file inside the `.whl`, which is a zip; `pip show -f` lists only file names) carries the SBOM-export step and the same caveats documented there.
 
 ## Method names are the spec's operation ids, not hand-picked
 
@@ -77,10 +78,10 @@ FastAPI derives each operation id from the Python function name that implements 
 ## Regenerating it yourself
 
 ```bash
-bash tools/python-sdk/generate.sh 2.2.0
+bash tools/python-sdk/generate.sh <version>
 ```
 
-Requires Node (the generator's npm wrapper, pinned in `tools/python-sdk/package.json`), a JVM (the generator itself runs on one; this is a build-time-only dependency and never runs in the deployed product), and `pip install build` for the final packaging step. Point it at any commit's `docs-site/static/openapi.json` (regenerate that first with `python scripts/dump_openapi.py` if you want the client to match your working tree rather than the last commit).
+Requires Node (the generator's npm wrapper, pinned in `tools/python-sdk/package.json`), a JVM (the generator itself runs on one; this is a build-time-only dependency and never runs in the deployed product), and `pip install build` for the final packaging step. It reads `docs-site/static/openapi.json`, and the committed copy can be older than the code, so run `python scripts/dump_openapi.py` first; otherwise the client misses endpoints.
 
 ## See also
 

@@ -263,7 +263,7 @@ API key) with the `viewer` role on the project, and are off with the setting.
 
 | Request | Answer |
 |---|---|
-| `GET /v1/projects/{project_id}/gate-verdicts` | The verdicts, newest first, as a page (`page`, `page_size`). `heads_only=true` keeps the verdict in force per commit; `commit_sha` keeps one commit. |
+| `GET /v1/projects/{project_id}/gate-verdicts` | The verdicts, newest first, as a page (`page`, `page_size`). `heads_only=true` keeps the verdict in force per commit; `commit_sha` keeps one commit. Each entry carries `is_head` (the verdict in force for its commit and status name), `failed_checks` (the gates that decide `overall` and failed) and `excepted_count` (findings an exception released), besides the delivery fields. |
 | `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | One verdict with its gates (`checks`), evidence ids, `evaluated_at` and `reevaluation_note`. |
 
 A project the caller may not see, and a verdict that is not the project's,

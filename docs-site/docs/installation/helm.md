@@ -3,7 +3,6 @@ id: helm
 title: Install on Kubernetes with Helm
 description: "Deploy BomLens Portal on Kubernetes with the production-grade Helm chart: bundled or external PostgreSQL & Redis, Ingress TLS, and a migration Job."
 sidebar_label: Helm / Kubernetes
-sidebar_position: 3
 ---
 
 # Install on Kubernetes with Helm
@@ -26,7 +25,7 @@ The chart is not published to a registry yet, so there is no `oci://` install.
 Clone the repository and install the chart from the working tree, as the
 commands below do.
 
-The chart's `appVersion` now tracks the portal release, so a default install
+The chart's `appVersion` tracks the portal release, so a default install
 gets the current images without overriding `image.tag`. Publishing to the
 registry needs a `chart-vX.Y.Z` tag and a one-time package-visibility change,
 which is the remaining half of
@@ -34,7 +33,7 @@ which is the remaining half of
 :::
 
 :::info Vulnerability matching ships in-chart
-The worker pod ships with the Trivy DB and downloads / refreshes it from `ghcr.io/aquasecurity/trivy-db` (or a mirror via `env.trivy.dbRepository`). No external vulnerability engine is required. See [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
+The worker pods download the Trivy DB and refresh it from `ghcr.io/aquasecurity/trivy-db` (or a mirror via `env.trivy.dbRepository`). No external vulnerability engine is required. See [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
 :::
 
 ## What the chart deploys
@@ -42,12 +41,14 @@ The worker pod ships with the Trivy DB and downloads / refreshes it from `ghcr.i
 | Workload | Kind | Notes |
 |---|---|---|
 | backend | Deployment | FastAPI API. `AUTO_MIGRATE=false` — migrations run in the Job. |
-| worker | Deployment (+ optional HPA) | Celery worker (cdxgen / scancode / Trivy). |
-| worker-engine | Deployment, plus a Role, a ServiceAccount and NetworkPolicies | The BomLens engine worker, on by default (`worker.engine.enabled`). It creates one Job per engine container. See [The engine on Helm](../admin-guide/dynamic-scan-executor.md#engine-helm). |
+| worker-scan | Deployment (+ optional HPA) | Celery worker for the scan pipeline (cdxgen / scancode / Trivy). |
+| worker-default | Deployment (+ optional HPA) | Celery worker for the other background work: notifications, audit export, catalog refresh. |
+| worker-engine | Deployment, plus a Role, a ServiceAccount and NetworkPolicies | The BomLens engine worker, on by default (`worker.engine.enabled`). It creates one Job per engine container. See [The engine on Helm](../admin-guide/scan-engine.md#engine-helm). |
 | beat | Deployment (replicas: 1) | Celery scheduler — singleton. |
 | frontend | Deployment | React SPA on nginx (`:8080`). |
 | postgres | StatefulSet | Optional bundle (`postgres.bundled`). |
 | redis | Deployment | Optional bundle (`redis.bundled`). |
+| check-config | Job (pre-install / pre-upgrade hook) | Checks the configuration (`scripts.check_config`) before `migrate`. |
 | migrate | Job (pre-install / pre-upgrade hook) | `alembic upgrade head` as the owner role. |
 | sca-verdict-check | Job (pre-upgrade hook) | `python -m scripts.sca_verdict_cutover --check` before `migrate`: stops an upgrade to 0.31.0 or later over a database 0.30.1 did not finish. See [Upgrading to 0.31.0](./upgrade.md#sca-verdict-contract). |
 | ingress | Ingress | cert-manager TLS; API + SPA routing. |
@@ -77,14 +78,14 @@ The worker pod ships with the Trivy DB and downloads / refreshes it from `ghcr.i
   engine's Jobs that must have no network are not isolated. Confirm that your CNI
   enforces NetworkPolicy and test that a no-network Job cannot open a connection
   outside the cluster; see
-  [Limits of the engine worker's permissions](../admin-guide/dynamic-scan-executor.md#engine-helm).
+  [Limits of the engine worker's permissions](../admin-guide/scan-engine.md#engine-helm).
 - A namespace at **Pod Security `baseline` or looser**. The engine's stage 1
   runs as root with a few capabilities, which `restricted` refuses.
 - The address and port of the Kubernetes API server, from
   `kubectl get endpoints kubernetes`, for `networkPolicy.workerEngine.apiServerEgress`.
 
 To run the in-process engine instead, which needs none of the last three, see
-[Keep the in-process engine](../admin-guide/dynamic-scan-executor.md#engine-helm).
+[Keep the in-process engine](../admin-guide/scan-engine.md#engine-helm).
 
 ## Validate the chart before installing
 
@@ -125,7 +126,7 @@ default and refuses to render without `networkPolicy.enabled` and
 `networkPolicy.workerEngine.apiServerEgress`, so the commands set both; the
 `10.0.0.1/32` address is a placeholder that is enough to render.
 
-## Quick start (bundled datastores, evaluation)
+## Quick start (bundled datastores, evaluation) {#quick-start}
 
 This runs PostgreSQL and Redis in-cluster — fast to stand up, but **not**
 recommended for production data.
@@ -153,28 +154,53 @@ networkPolicy:
             protocol: TCP
 ```
 
+Write the four secrets to a file first, and keep it. Helm stores the values only in the release record, and a later `helm upgrade` that gets any `-f` or `--set` drops the earlier values, so without this file you cannot upgrade without inventing new secrets, which would cut the database connection and make the stored credentials unreadable. Keep the file out of version control and readable by you alone:
+
+<!-- docs-uat: id=helm-secret-values kind=shell ctx=host tier=manual waiver=creates-the-operator-secret-file -->
+```bash
+( umask 077; set -o noclobber; cat > values.secret.yaml <<EOF
+env:
+  secret:
+    secretKey: "$(openssl rand -hex 32)"
+    apiKeyHmacSecret: "$(openssl rand -hex 32)"
+    githubAppEncryptionKey: "$(openssl rand -base64 32 | tr '+/' '-_')"
+postgres:
+  auth:
+    password: "$(openssl rand -hex 24)"
+EOF
+)
+```
+
+If `values.secret.yaml` already exists, the command stops with an error and keeps the file. Use the existing file; writing new secrets over it would cut the database connection and make stored credentials unreadable.
+
 <!-- docs-uat: id=helm-install-bundled kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git && cd bomlens-portal
 helm install trustedoss ./charts/trustedoss \
   --namespace trustedoss --create-namespace \
   -f ../values.engine.yaml \
+  -f ../values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
-  --set env.secret.secretKey="$(openssl rand -hex 32)" \
-  --set env.secret.apiKeyHmacSecret="$(openssl rand -hex 32)" \
-  --set env.secret.githubAppEncryptionKey="$(openssl rand -base64 32 | tr '+/' '-_')" \
-  --set postgres.auth.password="$(openssl rand -hex 24)" \
+  --set trivyCache.persistence.size=5Gi \
   --set ingress.host=trustedoss.example.com \
   --set env.corsAllowedOrigins=https://trustedoss.example.com
 ```
 
 Replace `trustedoss.example.com` with your own hostname, and make sure DNS for
-that host points at your ingress controller. The `-f` path assumes
-`values.engine.yaml` sits next to the checkout; adjust it to where you saved the file.
+that host points at your ingress controller. The `-f` paths assume
+`values.engine.yaml` and `values.secret.yaml` sit next to the checkout ; run every `helm` command in the directory that holds the checkout);
+adjust them to where you saved the files. Every later `helm upgrade` takes the
+same `-f` files and `--set` values. If you installed already with `--set` secrets, read them back with
+`( umask 077; helm get values trustedoss -n trustedoss -o yaml > values.secret.yaml )` and keep that file.
+
+Self-registration is open by default (`AUTH_SELF_REGISTRATION` is `true`), so
+anyone who can reach `/register` can create an account. For an internal
+installation turn it off with `env.extraEnv.AUTH_SELF_REGISTRATION: "false"` (see
+[Settings the chart does not name](#extra-env) and [Hardening](../admin-guide/hardening.md)).
 
 If the install is refused, the message lists every missing value at once. To
 start without the engine, use the three fallback values under
-[Keep the in-process engine](../admin-guide/dynamic-scan-executor.md#engine-helm)
+[Keep the in-process engine](../admin-guide/scan-engine.md#engine-helm)
 and skip `values.engine.yaml`.
 
 :::note The engine needs a namespace that allows it
@@ -214,7 +240,7 @@ unset ADMIN_PASSWORD
 Running it again for the same address keeps the account and reactivates it; it
 does not change the password.
 
-## Production (external managed datastores — recommended)
+## Production (external managed datastores - recommended) {#production}
 
 Prefer Cloud SQL / RDS for PostgreSQL and Memorystore / ElastiCache for Redis
 over the in-cluster bundles. Provide a values file:
@@ -282,7 +308,7 @@ worker:
 ```
 
 Both paths are explained in
-[The engine on Helm](../admin-guide/dynamic-scan-executor.md#engine-helm).
+[The engine on Helm](../admin-guide/scan-engine.md#engine-helm).
 
 ### Checking the database role at startup {#database-role-check}
 
@@ -305,14 +331,6 @@ To make the second case refuse to start rather than warn, set
 `REQUIRE_DB_ROLE_SEPARATION=true`. It is off by default because single-role is
 supported; turn it on where the split is mandatory. If the privilege cannot be
 determined, it fails closed.
-
-:::note Versions before this check
-Earlier versions refused to start whenever `DATABASE_URL_APP` was set and the
-connected role was not literally `trustedoss_app`. Because the chart always
-writes that key, a single-role external database, the configuration
-`values.yaml` recommends, could not start, and the error told operators to
-check `docker-compose` wiring that does not exist on Kubernetes.
-:::
 
 Then install:
 
@@ -432,9 +450,31 @@ container waits for Postgres to accept connections before alembic runs.
 
 ## Upgrade
 
+Update the checkout first:
+
+<!-- docs-uat: id=helm-upgrade-checkout kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+git -C bomlens-portal fetch --tags && git -C bomlens-portal checkout v<new-version>
+```
+
+Then upgrade with the same values you installed with. A `helm upgrade` that gets any `-f` or `--set` drops every earlier value, so give them all again. For the [quick start](#quick-start) install, that is every `-f` file and every `--set`, including `fullnameOverride`:
+
+<!-- docs-uat: id=helm-upgrade-quick-start kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
+  --namespace trustedoss \
+  -f values.engine.yaml \
+  -f values.secret.yaml \
+  --set fullnameOverride=bomlens-portal \
+  --set trivyCache.persistence.size=5Gi \
+  --set ingress.host=trustedoss.example.com \
+  --set env.corsAllowedOrigins=https://trustedoss.example.com
+```
+
+Leaving out `fullnameOverride` changes the name of every object (`trustedoss.fullname` in `charts/trustedoss/templates/_helpers.tpl`), including the PostgreSQL StatefulSet and the workspace claim. The upgrade would then start with an empty database, leave the earlier PostgreSQL behind, and delete the earlier workspace claim with the scan files on it. For the [production](#production) install, use the values file you installed with:
+
 <!-- docs-uat: id=helm-upgrade kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 ```bash
-git -C bomlens-portal pull && git -C bomlens-portal checkout <new-tag>
 helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   --namespace trustedoss \
   -f values.prod.yaml
@@ -460,7 +500,7 @@ install that did not set the engine values fails until you supply them. That
 includes `--reuse-values`, because the old values do not hold the new defaults.
 Either add the engine values (`networkPolicy.enabled`,
 `networkPolicy.workerEngine.apiServerEgress`, and the external datastore rules if
-you use them; see [The engine on Helm](../admin-guide/dynamic-scan-executor.md#engine-helm)),
+you use them; see [The engine on Helm](../admin-guide/scan-engine.md#engine-helm)),
 or keep the in-process engine with `env.scan.engine=inprocess`,
 `env.scan.containerEngine=inprocess` and `worker.engine.enabled=false`. Upgrade
 while no scan is running.
@@ -512,7 +552,7 @@ The values you most often set:
 | `postgres.bundled` | `true` | `false` → use `env.database.*` (external). |
 | `redis.bundled` | `true` | `false` → use `env.redis.url` (external). |
 | `env.trivy.dbRepository` | `ghcr.io/aquasecurity/trivy-db` | Override for an air-gapped internal mirror — see [Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped). |
-| `env.trivy.dbRefreshHours` | `168` | Weekly Trivy DB refresh; lower for fresher feeds. |
+| `env.trivy.dbRefreshHours` | `168` | The refresh interval the admin screen shows. The refresh itself runs every Sunday at 03:00 UTC and this value does not change it. |
 | `trivyCache.persistence.enabled` | `true` | A claim for the Trivy database, shared by the backend and the workers, so restarts do not download it again. |
 | `trivyCache.persistence.size` | `2Gi` | Too small for headroom today; see [Trivy cache size](#trivy-cache-size). |
 | `workspace.persistence.storageClassName` | `""` | RWX class for the shared scan volume on multi-node clusters. |
@@ -592,7 +632,7 @@ image:
 ```
 
 Read a published image's digest with
-`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.23.1` (or
+`crane digest ghcr.io/bomlens/bomlens-portal-backend:0.31.0` (or
 `docker buildx imagetools inspect`). A value that is not `sha256:` followed by
 64 lowercase hex characters fails the render.
 
@@ -633,7 +673,7 @@ token unless that is what you want. The series and their meaning are in
 
 The default BomLens engine requires `networkPolicy.enabled: true`, so on a
 default install this policy is on. The engine's own policies are described in
-[The engine on Helm](../admin-guide/dynamic-scan-executor.md#engine-helm).
+[The engine on Helm](../admin-guide/scan-engine.md#engine-helm).
 
 worker-scan runs cdxgen, which runs the scanned project's own build tooling,
 so it executes code the portal did not write. `networkPolicy.enabled: true`
@@ -755,7 +795,7 @@ client secret does not belong in a file people commit:
 <!-- docs-uat: id=helm-extra-env-secret kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
 
 ```bash
-kubectl create secret generic trustedoss-notifications \
+kubectl -n trustedoss create secret generic trustedoss-notifications \
   --from-literal=SMTP_HOST=smtp.example.com \
   --from-literal=SMTP_USER=portal@example.com \
   --from-literal=SMTP_PASSWORD='...' \
@@ -770,18 +810,32 @@ env:
 ```
 
 This is how a Helm install reaches OAuth sign-in, SMTP / Slack / Teams
-notifications, the vendored-code identification service and the Jira link. None
-of them could be configured on a Helm install before, which is the gap this
-closes.
+notifications, the vendored-code identification service and the Jira link.
+
+## Sizing and what the chart keeps {#sizing}
+
+The volumes the chart asks for by default are the workspace (`workspace.persistence.size`, 20Gi, shared and `ReadWriteMany`), the Trivy cache (2Gi, which is small; see [Trivy cache size](#trivy-cache-size)), the backups (`backups.persistence.size`, 50Gi; one backup is a database dump plus the workspace, so budget roughly their sum times eight), the security check files (10Gi) and the bundled PostgreSQL (10Gi). Together that is about 90Gi plus the Trivy cache, before images. The nodes need to fit the scan worker's memory (a scan peaks at about 6 GB) and the engine's Jobs. The values reference in this page and the chart README list every size and resource request.
+
+The bundled PostgreSQL is recreated by every `helm upgrade`, because it is installed as a hook. Its volume is kept, but the database is unavailable for a short time during each upgrade. Use an external database to avoid it.
+
+## Uninstall {#uninstall}
+
+<!-- docs-uat: id=helm-uninstall kind=shell ctx=host tier=manual waiver=needs-live-cluster -->
+```bash
+helm uninstall trustedoss -n trustedoss
+```
+
+`helm uninstall` does not remove everything. The Secrets, the configuration and the bundled PostgreSQL are installed as hooks, which Helm does not delete on uninstall, so they stay in the namespace. The backups and security check claims are kept on purpose (`backups.persistence.keepOnUninstall` and `securityChecks.persistence.keepOnUninstall`, both `true`). The bundled PostgreSQL claim also stays. The scan workspace claim and the Trivy cache claim are deleted with the release, so scan files and the downloaded vulnerability database are gone; the database is downloaded again on the next install. Before reusing the namespace for a new install, copy what you need out of the backups. `kubectl -n trustedoss get secret,configmap,statefulset,pvc` lists what is left; delete those objects by name, or delete the namespace, which also removes the claims and the backups on them.
 
 ## Verify it worked
 
 <!-- docs-uat: id=helm-verify-migrate-job kind=manual tier=manual -->
-1. The migration Job completed:
+1. The migration Job did not fail:
 
    ```bash
    kubectl -n trustedoss get jobs
-   # the trustedoss migrate Job should show COMPLETIONS 1/1
+   # the migrate Job is deleted when it succeeds, so it is absent from a healthy
+   # install; a Job still listed has failed, so read its log
    ```
 
 <!-- docs-uat: id=helm-verify-pods-ready kind=manual tier=manual -->

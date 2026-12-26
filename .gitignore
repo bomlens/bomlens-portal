@@ -88,7 +88,7 @@ docs-site/static/img/screenshots/staging/
 # Session handoffs, internal planning, agent tooling, scan-bench fixtures,
 # UX work-product, ADRs — kept locally for context restoration across
 # sessions but not part of the public OSS repo. The public source of truth
-# for design decisions is docs-site/docs/reference/design-system.md.
+# for design decisions is docs-site/docs/contributor-guide/design-system.md.
 .claude/
 CLAUDE.md
 # 내부 문서 일체. 계획·조사·감사·런북·ADR·세션 기록 — 공개 저장소에 두지

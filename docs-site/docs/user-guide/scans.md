@@ -3,7 +3,6 @@ id: scans
 title: Scans
 description: "Trigger source and container scans, watch progress in real time, and read terminal status: the full scan lifecycle in BomLens Portal."
 sidebar_label: Scans
-sidebar_position: 2
 ---
 
 # Scans
@@ -22,6 +21,23 @@ Engineers with `developer` or higher on the project's team. Scanning a private r
 | **`container`** | Trivy (Aqua Security container scanner) | The full package inventory of a container image with declared licenses, plus OS-package vulnerabilities and (limited) language-package CVEs. |
 | **`sbom`** | conformance scoring → component persistence → Trivy (`trivy sbom`) | An SBOM your own tooling already produced (CycloneDX-JSON or SPDX). BomLens Portal does not clone or build your source; it scores the SBOM's quality, persists its components, and matches CVEs. See [SBOM upload](#received-sboms-uploaded) below. |
 
+### Which engine runs the scan {#scan-engine}
+
+Compose and Helm installs run source and container scans on the BomLens engine (`worker-engine`). Development compose files, the demo and air-gapped installs run them in process (`worker-scan`). The table lists what differs; the pipeline below describes the in-process engine, and the BomLens engine shows the stages named here.
+
+| | BomLens engine (default) | In process |
+|---|---|---|
+| Runs on | `worker-engine`, in an engine container | `worker-scan` |
+| Source stages shown | `bootstrap`, `fetch`, `prep`, `cdxgen`, `scancode` (also matches vulnerabilities), `sign`, `approvals`, `finalize` | `bootstrap`, `fetch`, `prep`, `cdxgen`, `sign`, `scancode`, `approvals`, `scanoss`, `trivy`, `finalize` |
+| Vulnerability matching fails | The scan fails | The scan fails |
+| The Trivy DB is older than allowed (16 days with the weekly refresh) | The scan fails | The age is not checked |
+| **Verbose logs (debug)** | Not passed to the engine | Applies |
+| Development dependencies | Only test, example and benchmark folders are left out | Maven test scope and npm dev dependencies are also removed |
+| Container scan | A package list plus Trivy | Trivy |
+| Private image registry | Refused when a credential is stored for it; see [Private registries](#private-registries) | Supported with a stored credential |
+
+See [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md) for the operator's view.
+
 **Source** and **Container** are selectable from the UI scan dialog — pick one when you trigger a scan (see [Trigger a scan → From the UI](#from-the-ui)). An **`sbom`** scan is created differently: you upload an existing SBOM to the ingest endpoint rather than picking it in the dialog (see [SBOM upload](#received-sboms-uploaded)). The API accepts all three kinds.
 
 ## Trigger a scan
@@ -36,7 +52,9 @@ Engineers with `developer` or higher on the project's team. Scanning a private r
 4. For a **Source** scan, pick how to provide the source (Git URL, an uploaded `.zip`, or a folder zipped in the browser), then click **Start scan**.
 
 :::tip Verbose logs (debug)
-The scan dialog has a **Verbose logs (debug)** toggle (off by default). Leave it off for the standard progress trace. Turn it on for a single scan to stream the **full** cdxgen / scancode / Trivy diagnostic output into the [per-stage log panel](#watching-scan-progress) — cdxgen runs in debug mode, scancode emits a per-file line, and Trivy switches to `--debug`. Use it when you are debugging why a scan found too few components, missed a license, or matched an unexpected CVE. Verbose output can be large; the per-scan line budget (`SCAN_LOG_MAX_LINES_PER_SCAN`, default 20000) still caps it. Credentials are redacted from the log on the way out, and a verbose **source** scan additionally lists each scanned file's path — visible to anyone on the team who can open the scan, so prefer it on internal/trusted projects when sharing logs widely. Over the API, set `metadata.verbosity` to `"verbose"` (absent or `"normal"` keeps the quiet trace).
+On the in-process engine, the scan dialog's **Verbose logs (debug)** toggle (off by default) works as described here; the BomLens engine does not take it (see [Which engine runs the scan](#scan-engine)).
+
+The toggle is off by default. Leave it off for the standard progress trace. Turn it on for a single scan to stream the **full** cdxgen / scancode / Trivy diagnostic output into the [per-stage log panel](#watching-scan-progress) - cdxgen runs in debug mode, scancode emits a per-file line, and Trivy switches to `--debug`. Use it when you are debugging why a scan found too few components, missed a license, or matched an unexpected CVE. Verbose output can be large; the per-scan line budget (`SCAN_LOG_MAX_LINES_PER_SCAN`, default 20000) still caps it. Credentials are redacted from the log on the way out, and a verbose **source** scan additionally lists each scanned file's path - visible to anyone on the team who can open the scan, so prefer it on internal/trusted projects when sharing logs widely. Over the API, set `metadata.verbosity` to `"verbose"` (absent or `"normal"` keeps the quiet trace).
 :::
 
 A right-slide drawer opens on the project list page with a live progress view backed by a WebSocket connection. You can close the tab — the scan continues on the worker. Reopen the project and reconnect at any time. While a scan is `queued` or `running`, the drawer carries a **Cancel scan** action — see [Cancel a scan](#cancel-a-scan).
@@ -75,7 +93,7 @@ The scan stores every package Trivy lists in the image, not only the ones with a
 The same progress drawer opens. When the scan reaches `succeeded`, the OS-package vulnerabilities appear under the project's **Vulnerabilities** tab.
 
 :::note Container scans on the BomLens engine
-Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is not scanned: the scan is created and then fails before any container starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
+Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Scan engine](../admin-guide/scan-engine.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is not scanned: the scan is created and then fails before any container starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
 :::
 
 #### Allowed registries {#allowed-registries}
@@ -211,6 +229,21 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   -d '{"kind": "container", "metadata": {"image_ref": "alpine:3.19"}}' | jq .
 ```
 
+#### Scanning source that is not on a Git host {#api-source-upload}
+
+Send the `.zip` to `POST /v1/projects/{id}/source-archive` (role `developer` or higher, at most `SOURCE_ARCHIVE_MAX_BYTES`, 100 MiB by default). The answer carries an `archive_id`. Start the scan with `{"kind": "source", "metadata": {"source_type": "upload", "archive_id": "<archive_id>"}}`. The upload is refused with `400` (not a usable archive), `413` (too large), `415` (content type not allowed) or `507` (the project's stored archives exceed `SOURCE_ARCHIVE_PROJECT_QUOTA_BYTES`, 500 MiB by default). The upload needs a user's access token (from `POST /auth/login`); an API key gets `401`. Starting the scan afterwards accepts either.
+
+#### Errors when starting a scan {#api-scan-errors}
+
+| Status | Cause |
+|---|---|
+| `403` | You are not a member of the project's team, your role is below `developer`, or the API key belongs to another project. |
+| `404` | The project or the uploaded archive does not exist. |
+| `409` | A scan is already running for the same branch (the answer names it in `active_scan_id` when that scan is on the commit you asked for), or the project is archived. |
+| `422` | No source to scan, no image name for a container scan, or a registry that is not allowed. |
+| `429` | Too many requests, or the team reached `SCAN_CONCURRENCY_CAP_PER_TEAM`. The answer carries `Retry-After`. |
+| `503` | The scan could not be queued, or the disk is above `DISK_HARD_LIMIT_PCT`. |
+
 ### From CI
 
 The recommended path is the [GitHub Action](../ci-integration/github-actions.md), the [GitLab CI template](../ci-integration/gitlab-ci.md), or the [Jenkinsfile example](../ci-integration/jenkins.md). Each one wraps the API and adds the build gate.
@@ -226,7 +259,7 @@ If your own build or CI already produces an SBOM, you can upload it instead of h
 
 Because a supplier-provided SBOM can be a "shell" with missing versions, PURLs, or no dependency graph, BomLens Portal scores its **quality** on ingest and shows a **pass / warn / fail** badge plus a per-requirement table on the scan detail page. The verdict is **advisory**: a `fail` does not block ingest (CVE matching still runs); it tells you whether to accept the SBOM or send it back to the supplier. Mandatory checks include a timestamp, tool info, a top-level component, 100% component name+version, PURL coverage ≥ 90%, no `pkg:generic` placeholders, and a transitive dependency graph. The component-level ones are measured over package components only. File and dataset entries cannot carry a package version or a PURL, so they are not counted against those fields, and a document made up entirely of such entries is warned rather than passed; license and hash coverage are recommended (warn-only). Read it via the UI panel or `GET /v1/projects/{project_id}/scans/{scan_id}/conformance`; see [Upload an SBOM → Read the conformance verdict](../ci-integration/sbom-upload.md#read-the-conformance-verdict).
 
-On CycloneDX documents the verdict also carries five **regulatory field checks** — SHA-512 checksum, component creator, component filename, source / distribution URI, and delivered-file properties coverage (threshold `SBOM_CONFORMANCE_FIELD_MIN_PCT`, default `80`). They are advisory and verdict-neutral: they never move the pass / warn / fail badge. Instead they feed a **regulatory crosswalk** that cross-references each check to the documentation requirements of four frameworks — BSI TR-03183-2 (EU Cyber Resilience Act), the US minimum elements, EU AI Act Annex IV, and Korea's AI Framework Act — and rolls them up per framework as present / gap / needs human review / failed. The crosswalk is a documentation-preparation aid, not a compliance determination, and the response carries that disclaimer verbatim. See [Upload an SBOM → Regulatory field checks](../ci-integration/sbom-upload.md#regulatory-field-checks-advisory).
+On CycloneDX documents the verdict also carries five **regulatory field checks** - SHA-512 checksum, component creator, component filename, source / distribution URI, and delivered-file properties coverage (threshold `SBOM_CONFORMANCE_FIELD_MIN_PCT`, default `80`). They are advisory and verdict-neutral: they never move the pass / warn / fail badge. Instead they feed a **regulatory crosswalk** that cross-references each check to the documentation requirements of four frameworks - BSI TR-03183-2 (EU Cyber Resilience Act), the CISA 2026 minimum elements, EU AI Act Annex IV, and Korea's AI Framework Act - and rolls them up per framework as present / gap / needs human review / failed. The crosswalk is a documentation-preparation aid, not a compliance determination, and the response carries that disclaimer verbatim. See [Upload an SBOM → Regulatory field checks](../ci-integration/sbom-upload.md#regulatory-field-checks-advisory).
 
 Every CycloneDX document is additionally measured against the **2026 SBOM minimum elements** (17 data fields and 6 practices, 23 advisory checks), which replaced the NTIA elements of 2021 and apply to all software. CycloneDX `specVersion` 1.7 is accepted, and when the uploaded document carries a `machine-learning-model` component the panel appends the advisory **G7 AI SBOM minimum elements** checklist (51 elements in seven clusters) on top. Both baselines are advisory throughout — see [SBOM conformance baselines](./ai-sbom-conformance.md).
 
@@ -245,7 +278,7 @@ queued ─────► running ─────► succeeded
 | `queued` | Enqueued; waiting for a free worker slot. |
 | `running` | A worker has picked up the task and is executing the pipeline. |
 | `succeeded` | Pipeline finished, components and findings are now queryable. |
-| `failed` | The worker raised an error. Inspect `error_detail` in the API response or the worker log. |
+| `failed` | The worker raised an error. Inspect `error_message` in the API response or the worker log. |
 | `cancelled` | A user or admin cancelled the run while it was `queued` or `running`. The worker task was stopped and its workspace reclaimed. See [Cancel a scan](#cancel-a-scan). |
 
 `queued`, `running` are non-terminal; `succeeded`, `failed`, and `cancelled` are terminal. A scan can be cancelled only from a non-terminal state.
@@ -261,11 +294,11 @@ The progress view shows real-time stage transitions:
 5. **Resolving vulnerabilities** — `trivy sbom` matches the CycloneDX SBOM against the local Trivy DB (NVD + OSV + GHSA + EPSS + KEV). No network call per scan.
 6. **Persisting** — components, licenses, and findings are written to PostgreSQL.
 
-:::note ORT was replaced by scancode
-Earlier builds ran the OSS Review Toolkit (ORT) at the license stage. v0.10.0 replaces it with scancode for **first-party** detection. Third-party dependency sources are deliberately not downloaded — that kept per-scan runtime within budget — so dependency licenses stay **declared** (from cdxgen) and scancode adds **detected** licenses for the code your team actually wrote.
+:::note First-party detection uses scancode
+scancode detects licenses in **first-party** code. Third-party dependency sources are deliberately not downloaded - that kept per-scan runtime within budget - so dependency licenses stay **declared** (from cdxgen) and scancode adds **detected** licenses for the code your team actually wrote.
 :::
 
-If the local Trivy DB has not finished downloading when stage 5 runs (most common on a fresh install), the scan completes with **0 vulnerability findings** and a banner on the Vulnerabilities tab pointing operators at [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md). The automatic re-match fills in the findings of source scans and uploaded SBOMs within a few hours of the DB landing. A container scan has to be run again.
+If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason. What each engine does is in [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing); run the scan again once the database is in place.
 
 ### iOS projects (CocoaPods / Swift Package Manager) {#ios-projects}
 
@@ -315,7 +348,7 @@ This is separate from under-reporting. A project with a `package.json` and no co
 
 Two stages are best-effort: looking up licenses for components the SBOM did not describe, and detecting licenses in the project's own source files with `scancode`. When either does not finish, the scan still succeeds, and the project's Overview tab shows a warning saying what was skipped. Nothing is shown when both ran, or when an administrator turned `scancode` off on purpose.
 
-Other optional steps are reported the same way, in one warning titled **Some scan steps did not complete** that lists each step with its cause (failed, timed out, tool not installed, or input too large): build preparation, the CocoaPods fill-in, the runtime scope filter, SBOM document metadata, signing, attestation, saving detected licenses, the approval queue, vendored code identification, source preservation, and reachability analysis. With the preview BomLens scan engine (`SCAN_ENGINE`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#scan-engine)) three more can appear, SBOM generation, license and identifier normalization, and identifier and license enrichment, with four more causes: a simpler method was used (for example, a manifest-only reader that lists direct dependencies only), the data the step reads was unavailable, the step reached its work limit, or the source declares dependencies (a manifest or lock file lists some) but SBOM generation produced no component. That last case is reported by the default engine too, as SBOM generation with the cause "dependencies declared but none found". When the engine recorded its own explanation, such as `manifests found: build.gradle`, it is shown as plain text under the step. The list also includes vulnerability matching when distribution packages were [left out of it](../ci-integration/sbom-upload.md#several-distributions), with the count of each kind. A step that ran normally leaves nothing, so the list is never drawn on a clean scan. The scan record also keeps when each step that actually ran started and ended (`stage_timings` in the scan metadata); a step announced without doing any work, as when an unchanged dependency set reuses the previous SBOM, has no entry.
+Other optional steps are reported the same way, in one warning titled **Some scan steps did not complete** that lists each step with its cause (failed, timed out, tool not installed, or input too large): build preparation, the CocoaPods fill-in, the runtime scope filter, SBOM document metadata, signing, attestation, saving detected licenses, the approval queue, vendored code identification, source preservation, and reachability analysis. With the BomLens scan engine (`SCAN_ENGINE`, see [Scan engine](../admin-guide/scan-engine.md)) three more can appear, SBOM generation, license and identifier normalization, and identifier and license enrichment, with four more causes: a simpler method was used (for example, a manifest-only reader that lists direct dependencies only), the data the step reads was unavailable, the step reached its work limit, or the source declares dependencies (a manifest or lock file lists some) but SBOM generation produced no component. That last case is reported by the in-process engine too, as SBOM generation with the cause "dependencies declared but none found". When the engine recorded its own explanation, such as `manifests found: build.gradle`, it is shown as plain text under the step. The list also includes vulnerability matching when distribution packages were [left out of it](../ci-integration/sbom-upload.md#several-distributions), with the count of each kind. A step that ran normally leaves nothing, so the list is never drawn on a clean scan. The scan record also keeps when each step that actually ran started and ended (`stage_timings` in the scan metadata); a step announced without doing any work, as when an unchanged dependency set reuses the previous SBOM, has no entry.
 
 | Warning | What it means | What to do |
 |---|---|---|
@@ -339,8 +372,6 @@ Visit **Scans** in the left sidebar for an organization-wide view of every runni
 The **Actions** column shows only while a listed scan can still be cancelled (`queued` or `running`); on a page of finished scans it is hidden.
 
 ![Global /scans queue — Running / Queued / Succeeded / Failed / All status tabs above a recent-runs table with project, kind, and started-at columns](/img/screenshots/user-scans-queue.png)
-
-<!-- screenshot above predates the project-name column added in P1 #5; refresh post-merge -->
 
 The **Project** column shows the project's display name and links to its detail page; rows where the underlying project name could not be resolved (a foreign-key fallback path) fall back to the first 8 characters of the project UUID. The list endpoint batch-loads the project relationship in a single round-trip, so the column populates without per-row lookups even on a queue of hundreds of scans.
 
@@ -369,7 +400,7 @@ To cancel:
 
 What happens on the server when you confirm:
 
-- The worker task is stopped (the Celery task is revoked with `SIGTERM`).
+- On the in-process engine the worker task is stopped (the Celery task is revoked with `SIGTERM`). On the default BomLens engine the engine container is cleaned up and the task stops at the next stage, so it takes a moment for the resources to free up.
 - The scan's workspace (the cloned source tree) is reclaimed.
 - The status becomes `cancelled`, with a completion timestamp and `error_message = "cancelled by user"`.
 - The action is recorded in the [audit log](../admin-guide/audit-log.md) as a `scans` `update`.
@@ -428,17 +459,30 @@ The log is kept on the workspace volume for a limited time after the scan ends. 
 
 The UI subscribes to `ws(s)://<host>/ws/scans/{scan_id}` for live stage and percentage updates. The connection auto-reconnects with exponential backoff if the network drops. Reconnect re-emits the latest stage so the UI converges quickly.
 
-If you build a custom client, the message shape is:
+If you build a custom client, two kinds of message arrive on the connection. Tell them apart by `type`:
 
 ```json
 {
+  "type": "progress",
   "step": "trivy",
   "percent": 90,
   "ts": "2026-05-09T13:42:11Z"
 }
 ```
 
-`percent` is an integer 0–100. `step` is one of the pipeline slugs (`bootstrap`, `fetch`, `prep`, `cdxgen`, `sign`, `scancode`, `approvals`, `scanoss`, `trivy`, `finalize`) plus the two terminal states (`succeeded`, `failed`). The `scancode` slug replaced the former `ort` slug, and `trivy` replaced the former `dt_upload`/`dt_findings` pair after the Dependency-Track removal (ADR-0001). The frame does not echo `scan_id` — the subscriber already knows it from the URL.
+```json
+{
+  "type": "log",
+  "stage": "cdxgen",
+  "stream": "stdout",
+  "line": "...",
+  "ts": "2026-05-09T13:42:12Z"
+}
+```
+
+A client that expects only the first shape can fail on a `log` message, so ignore a type you do not use.
+
+`percent` is an integer 0–100. `step` is one of the pipeline slugs (`bootstrap`, `fetch`, `prep`, `cdxgen`, `sign`, `scancode`, `approvals`, `scanoss`, `trivy`, `finalize`) plus the two terminal states (`succeeded`, `failed`). The frame does not echo `scan_id` - the subscriber already knows it from the URL.
 
 ## Where a scan's results came from {#provenance}
 
@@ -510,7 +554,7 @@ Which worker runs a scan depends on the scan engine. On a Compose or Helm instal
 | Source scan, container scan (BomLens engine, the default) | `worker-engine` | `ENGINE_CONCURRENCY` (default 2) |
 | Uploaded SBOM; every scan when `SCAN_ENGINE` and `SCAN_CONTAINER_ENGINE` are `inprocess` | `worker-scan` | `CELERY_CONCURRENCY` (default 2) |
 
-The commands in this section use `<worker>`: replace it with the worker from the table. Among scans, `worker-scan` only handles uploaded SBOMs on a default install, so its logs say nothing about a stuck source scan. The engine's own log events are `bomlens_engine_start`, `bomlens_container_start` and `bomlens_container_exit`; see [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
+The commands in this section use `<worker>`: replace it with the worker from the table. Among scans, `worker-scan` only handles uploaded SBOMs on a default install, so its logs say nothing about a stuck source scan. The engine's own log events are `bomlens_engine_start`, `bomlens_container_start` and `bomlens_container_exit`; see [Which worker runs what](../admin-guide/scan-engine.md#engine-workers).
 
 ### Scan stuck in `Queued`
 
@@ -549,7 +593,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
   ls -lh /var/lib/trivy/db/
 ```
 
-An empty or absent `db/` directory means the boot-time download has not completed. The first download takes 1–3 minutes; the automatic re-match then fills in the findings of source scans and uploaded SBOMs within a few hours. A container scan has to be run again. See [Vulnerability data: Troubleshooting](../admin-guide/vulnerability-data.md#troubleshooting).
+An empty or absent `db/` directory means the boot-time download has not completed. The first download takes 1–3 minutes; run the scan again after it finishes. See [Vulnerability data: Troubleshooting](../admin-guide/vulnerability-data.md#troubleshooting).
 
 ### Scan stuck running for ≥ 4 hours
 
@@ -570,10 +614,6 @@ The scan reached a terminal state (`succeeded` / `failed` / `cancelled`) between
 ### A second scan won't start — the **Scan** button is greyed out
 
 The project already has an ad-hoc (`queued` or `running`) scan, and the button triggers another of the same kind. Only one active scan per branch is allowed, and every ref-less trigger shares one bucket. Open the in-progress chip in the project header (or the row in the global queue) to see the existing run, wait for it to finish, or **Cancel** it before starting another. A scan running on a named branch does not disable the button — see [One scan at a time per branch](#from-the-ui).
-
-### A completed scan's drawer shows a spinner that never finishes
-
-Older builds (pre-P1) left the **Finalizing** step's spinner animating after the scan had already reached `succeeded`. The fix freezes the spinner on the terminal state when the drawer is opened on a completed run. If you still see the symptom, force-reload the project page to refresh the cached scan record.
 
 ### Detected (first-party) licenses are missing
 

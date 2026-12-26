@@ -3,12 +3,11 @@ id: remediation-dry-run
 title: Remediation dry-run (npm)
 description: Preview the package.json dependency-bump edit for a project's vulnerable npm dependencies — no PR, no persistence.
 sidebar_label: Remediation dry-run
-sidebar_position: 5
 ---
 
 # Remediation dry-run (npm)
 
-The remediation dry-run turns a project's vulnerability findings into a concrete, reviewable **`package.json` edit**: it computes the minimum-safe upgrade for each vulnerable npm dependency and shows you the exact lines that would change. It does **not** open a pull request and does **not** persist anything — it is a preview you can inspect before automated PR creation (a later feature) acts on it.
+The remediation dry-run turns a project's vulnerability findings into a concrete, reviewable **`package.json` edit**: it computes the minimum-safe upgrade for each vulnerable npm dependency and shows you the exact lines that would change. It does **not** open a pull request and does **not** persist anything - it is a preview you can inspect before the [remediation pull request](./remediation-pull-request.md) acts on it.
 
 :::note Audience
 Developers and CI integrators previewing dependency remediation for an npm project.
@@ -32,7 +31,7 @@ A user's access token is required; API keys are not accepted. The caller must be
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `manifest` | string \| null | Raw `package.json` text to edit. When omitted, the endpoint best-effort reads the manifest from the project's latest **preserved scan source**. Supply it explicitly when no source was preserved (or it was swept). |
+| `manifest` | string \| null | Raw `package.json` text to edit. When omitted, the endpoint best-effort reads the manifest from the project's latest **preserved scan source**; only the `package.json` at the repository root is read. Supply it explicitly when no source was preserved (or it was swept). |
 
 ### Response
 
@@ -98,5 +97,6 @@ The dry-run **never edits `package-lock.json`** — integrity hashes are not han
 All errors are RFC 7807 `application/problem+json`:
 
 - `401` — authentication required.
+- `403` - the caller's role on the project's team is below `developer` (for example `viewer`).
 - `404` — project not found / not accessible.
 - `422` — the supplied or fetched `package.json` could not be edited (invalid JSON, non-object root, no dependency section, oversized).

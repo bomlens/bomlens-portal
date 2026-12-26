@@ -3,7 +3,6 @@ id: testing-guide
 title: Testing guide
 description: pytest layout, the Playwright PortalPage harness, adversarial-input parametrize, and the 80% coverage merge gate.
 sidebar_label: Testing guide
-sidebar_position: 3
 ---
 
 # Testing guide
@@ -14,20 +13,20 @@ Tests are first-class. The PR merge gate is **≥ 80 % line coverage on changed 
 All contributors. Apply on every PR that touches `apps/backend/` or `apps/frontend/`.
 :::
 
-## Backend — pytest
+## Backend - pytest {#backend--pytest}
 
 Tests live in `apps/backend/tests/` and split into three tiers:
 
 ```
 apps/backend/tests/
 ├── unit/             # pure-function tests, no DB, no network
-├── integration/      # FastAPI TestClient + Postgres (testcontainers)
-└── e2e/              # backend-only black-box flows; not the Playwright suite
+├── integration/      # FastAPI TestClient + a real PostgreSQL you start yourself
+└── e2e/              # golden/: scans real fixtures with the real tools; not the Playwright suite
 ```
 
-`conftest.py` at each level exposes the right fixtures. The top-level `conftest.py` provides the cross-tier helpers (factories, time freezing).
+The shared fixtures live in `apps/backend/tests/conftest.py`; a few directories add their own. It also holds the cross-tier helpers (factories, time freezing).
 
-### Run a focused set
+### Run a focused set {#run-a-focused-set}
 
 ```bash
 cd apps/backend
@@ -42,12 +41,12 @@ pytest -q tests/unit
 pytest -q -k "api_key and revoke"
 
 # Single test, with prints
-pytest -s tests/integration/test_api_key_endpoints.py::test_revoke_immediate
+pytest -s tests/integration/test_api_keys_api.py -k revoke
 ```
 
-### Working in a git worktree
+### Working in a git worktree {#working-in-a-git-worktree}
 
-Two things surprise people here.
+Three things surprise people here.
 
 Repository tooling under `tools/` resolves the repository root differently
 depending on the tool. `tools/em-dash/lint.mjs` asks git, so it follows where
@@ -79,7 +78,7 @@ line from `.git/info/exclude` at the same time. A stale line there is not
 harmless: it is shared, it names a path nobody can see any more, and the next
 person has to work out what it was protecting.
 
-### A database a placeholder touched is spent
+### A database a placeholder touched is spent {#a-database-a-placeholder-touched-is-spent}
 
 Applying a placeholder migration stamps its revision as done without running
 any of its DDL. When the real revision later lands, alembic sees the id in
@@ -94,7 +93,7 @@ So keep one throwaway database for work that needs a placeholder and drop it
 afterwards. The stamping cannot be avoided, since resolving the chain is the
 whole point of the stub; reuse can.
 
-### Check for absence with a query you have seen return something
+### Check for absence with a query you have seen return something {#check-for-absence-with-a-query-you-have-seen-return-something}
 
 A query that finds nothing and a query that asks the wrong question give the
 same answer. Confirming the poisoning above, a check queried
@@ -105,7 +104,7 @@ to catch: the answer was right and the reasoning was empty.
 
 Point the same query at something you know exists first. Without that
 positive control, a zero means nothing at all.
-### Say in the assertion what it is protecting
+### Say in the assertion what it is protecting {#say-in-the-assertion-what-it-is-protecting}
 
 A red test means one of two things: you broke something the test was put there
 to hold, or the test describes a world that no longer exists. They look
@@ -122,7 +121,7 @@ became a slot the surface fills.
 
 Write the reason where the failure will be read, not in a commit message.
 
-### A screen that is half right is harder than one that is all wrong
+### A screen that is half right is harder than one that is all wrong {#a-screen-that-is-half-right-is-harder-than-one-that-is-all-wrong}
 
 Nothing fails, no error appears, and part of the interface updates correctly.
 A wrong cache-invalidation key does this: the mutation succeeds, the drawer
@@ -172,7 +171,7 @@ reproduced the private gate that ER66 exists to remove. Nothing pointed at the
 gate, because it arrived attached to something that was fine. When you bring
 over more than one thing, ask of each separately whether it belongs to you.
 
-### Running locally: give each run its own Postgres and its own Redis
+### Running locally: give each run its own Postgres and its own Redis {#running-locally}
 
 The suite talks to a real Postgres and a real Redis, and neither is isolated
 for you. Two runs pointed at the same database or the same Redis index will
@@ -253,7 +252,7 @@ To see what CI sees, set the flag:
 BOMLENS_PORTAL_TESTS_REQUIRE_DB=1 pytest tests/integration
 ```
 
-### Coverage
+### Coverage {#coverage}
 
 ```bash
 pytest --cov=. --cov-report=term-missing --cov-report=xml
@@ -261,7 +260,7 @@ pytest --cov=. --cov-report=term-missing --cov-report=xml
 
 Aim for ≥ 80 % line coverage on **changed lines**. CI runs the two suites as separate jobs (`test (backend-unit)`, `test (backend-integration)`), and `coverage-gate (backend)` combines their data and judges both numbers: the whole tree against `fail_under = 80`, and the lines your branch changed against the same 80 % via `diff-cover`. Either one under threshold fails the job.
 
-### Shards and the per-test timeout
+### Shards and the per-test timeout {#shards-and-the-per-test-timeout}
 
 CI splits `tests/unit` and `tests/integration` into shards, each a separate job with its own PostgreSQL and Redis. `pytest --shard K/N` runs whole files only, weighted by `tests/unit/shard_durations.json` and `tests/integration/shard_durations.json`. The jobs named `test (backend-unit)` and `test (backend-integration)` collect their shards' results: each passes only when every shard passed and the shards between them ran every collected file exactly once. Two things follow for anyone writing a backend test:
 
@@ -270,7 +269,7 @@ CI splits `tests/unit` and `tests/integration` into shards, each a separate job 
 
 To refresh the weights, download the `backend-unit-durations` and `backend-integration-durations` artifacts from a recent run and copy them over `tests/unit/shard_durations.json` and `tests/integration/shard_durations.json`. Stale weights only make the shards less even. A unit file missing from the weights gets the median weight of the files that are listed.
 
-### Frontend-only pull requests
+### Frontend-only pull requests {#frontend-only-pull-requests}
 
 When every file a pull request changes is under `apps/frontend/`, CI skips the jobs that only read the backend: the backend legs of `lint` and `typecheck` (the leg starts and passes without running its steps), the integration shards, `postgres-init L1 role contract`, `image-scan (worker)` and `coverage-gate (backend)`. A skipped job counts as passing for branch protection, and `test (backend-integration)` passes with a notice saying the shards were skipped on purpose. The backend unit shards still run, because unit tests read files under `apps/frontend` (the catalog mirrors, the locale files and the license scan of `apps/frontend/src`). A change to `docs-site/` or to anything outside `apps/frontend/` runs every job, and so do pushes to `main`, the nightly schedule and a manual dispatch.
 
@@ -278,64 +277,60 @@ If you add a backend test that reads `apps/frontend`, put it under `tests/unit`.
 
 CI also runs every backend test under a per-test timeout (`--timeout`, pytest-timeout, thread method). A test that runs past it ends the run and prints every thread's stack; the main thread's stack is headed `MainThread running <test id>`, which names the test even when the hang is in a fixture.
 
-### Layout rule of thumb
+### Layout rule of thumb {#layout-rule-of-thumb}
 
 - **Unit:** the function under test takes no database, no HTTP, no Celery. Mock at the boundary.
-- **Integration:** the route is exercised end-to-end via FastAPI TestClient, with a real PostgreSQL via `pytest-testcontainers`. **No mocking of SQLAlchemy.**
-- **E2E (backend):** drives the API as a black box using HTTPX, with the worker actually running in another fixture. Used sparingly — Playwright is the primary E2E.
+- **Integration:** the route is exercised end-to-end via FastAPI TestClient, against a real PostgreSQL that is already running (see [Running locally](#running-locally)). **No mocking of SQLAlchemy.**
+- **E2E (backend):** `tests/e2e/golden/` scans fixture projects with the real tools and compares the result with committed baselines (see [The golden gate](./golden-and-ui-gates.md#golden-trivy-db)). Playwright is the primary browser E2E.
 
-## Frontend — Playwright with the `PortalPage` harness
+## Frontend - Playwright with the `PortalPage` harness {#frontend--playwright-with-the-portalpage-harness}
 
 `apps/frontend/tests/_harness/PortalPage.ts` defines a domain-language Page Object. **Test code never calls `page.click(...)` directly.**
 
-### Why the harness
+### Why the harness {#why-the-harness}
 
 Tests phrased in domain verbs survive UI churn. The same scenario reads:
 
 ```ts
-// ❌ brittle — breaks when the modal markup changes
-await page.click("button:has-text('New API key')");
-await page.fill("input[name='label']", "ci-runner");
-await page.click("button:has-text('Create')");
+// ❌ brittle - breaks when the markup changes
+await page.goto("/projects");
+await page.click("a:has-text('Projects')");
+await page.waitForSelector("table");
 
 // ✅ stable — speaks the product's language
-await portal.createApiKey({ label: "ci-runner", scope: "team", expiryDays: 90 });
+await portal.gotoProjects();
 ```
 
-### Add a verb to the harness
+### Add a verb to the harness {#add-a-verb-to-the-harness}
 
 When you add a new screen or a new flow, **add a verb to `PortalPage` first**, then write the scenario:
 
 ```ts
 // apps/frontend/tests/_harness/PortalPage.ts
-async createApiKey(opts: { label: string; scope: ApiKeyScope; expiryDays: number }) {
-  await this.page.getByRole("button", { name: "New API key" }).click();
-  await this.page.getByLabel("Label").fill(opts.label);
-  await this.page.getByLabel("Scope").selectOption(opts.scope);
-  await this.page.getByLabel("Expiry").selectOption(`${opts.expiryDays}d`);
-  await this.page.getByRole("button", { name: "Create" }).click();
-  return this.captureKeyFromOneTimeRevealModal();
+async gotoProjects(): Promise<void> {
+  await this.page.goto(`${this.baseUrl}/projects`);
+  await this.expectProjectListVisible();
 }
 ```
 
-The harness has ~17 verbs today; a contributor reading `PortalPage.ts` should be able to retell the product's user journey.
+The harness has grown to well over a hundred verbs, split between `PortalPage.ts` and the per-screen harness classes next to it. Read the verbs of the screen you are testing before you add one; a contributor reading them should be able to retell the product's user journey.
 
-### Run
+### Run {#run}
 
 ```bash
 cd apps/frontend
 npm run test:e2e          # all scenarios
 npm run test:e2e -- --grep "api keys"   # filtered
-npm run test:e2e:headed   # visible browser, useful when debugging
+npm run test:e2e -- --headed   # visible browser, useful when debugging
 ```
 
 The dev stack must be up (`docker-compose -f docker-compose.dev.yml up -d`) before E2E runs.
 
-## Adversarial input — parametrize is mandatory
+## Adversarial input - parametrize is mandatory {#adversarial-input--parametrize-is-mandatory}
 
 Any code that parses **untrusted input** must be exercised against a parametrized matrix of adversarial cases. The portal has been bitten by this before — chore PR #7's recursive `normalize_spdx_id` was 88 % covered and still admitted a DoS via separator-only tokens.
 
-### Surfaces in scope
+### Surfaces in scope {#surfaces-in-scope}
 
 - Registry metadata parsers (`packages/`, `npm`, `pypi`, `cargo`, `go.mod`).
 - Webhook URL / payload parsers (GitHub, GitLab, Slack, Teams).
@@ -343,7 +338,7 @@ Any code that parses **untrusted input** must be exercised against a parametrize
 - OAuth `state` and `code` parsers.
 - Anywhere user content is interpolated into a regex, a path, or a shell.
 
-### The matrix
+### The matrix {#the-matrix}
 
 For each surface, parametrize over **at minimum** these adversarial inputs:
 
@@ -362,558 +357,43 @@ Use `pytest.mark.parametrize` and label each case so failure messages are diagno
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        pytest.param("MIT AND Apache-2.0", ["MIT", "Apache-2.0"], id="happy-path"),
-        pytest.param("AND", [], id="separator-only-token"),
-        pytest.param("javascript:alert(1)", [], id="scheme-abuse"),
-        pytest.param("(" * 10_000 + "MIT" + ")" * 10_000, ["MIT"], id="deep-nesting"),
-        pytest.param("MIT\r\nApache-2.0", ["MIT", "Apache-2.0"], id="crlf-injection"),
-        pytest.param("MIT\x00Apache-2.0", ["MIT"], id="null-byte"),
+        pytest.param("MIT", "MIT", id="happy-path"),
+        pytest.param("MIT OR Apache-2.0", "MIT", id="or-takes-the-first"),
+        pytest.param("MIT AND Apache-2.0", None, id="and-is-refused"),
+        pytest.param("AND", None, id="separator-only-token"),
+        pytest.param("javascript:alert(1)", None, id="scheme-abuse"),
     ],
 )
-def test_normalize_spdx_id(raw: str, expected: list[str]) -> None:
+def test_normalize_spdx_id(raw: str, expected: str | None) -> None:
     assert normalize_spdx_id(raw) == expected
 ```
 
 Adversarial parametrize is not a substitute for fuzzing — it complements it. We rely on parametrize for regression-pinning the cases we already know about.
 
-## Hardening rules — what the 2026-06 validation campaign taught us
+## Sections that moved {#moved-sections}
 
-An external verification team executed 1,360 guide-derived cases against the
-live portal and surfaced 70 unique defects that our unit / functional / e2e
-suites — all green — had missed. The post-mortem traced them to a handful of
-structural blind spots; each rule below closes one and names the defect class
-that proved it. These rules are binding for new PRs (they mirror CLAUDE.md §2).
-Rules 6 to 8 came later, from the 2026-09 adoption-readiness review.
+Sections of this page moved to other pages. A link that still uses an old anchor of this page lands here. Use the new place:
 
-### 1. Security assertions are permission × state matrices
-
-We had an "other team → 404" test and a "terminal → 409" test — but never
-their cross product, and a real leak lived exactly at that intersection (a
-non-member probing another team's *finished* scan got a 409 that confirmed it
-existed). The permission denial (404 existence-hide / 403) must always fire
-before any state-derived 409. New 409 surfaces add a case to
-`apps/backend/tests/integration/test_existence_hide_state_matrix.py`.
-
-The rule has a second half at the route level. `tests/contracts/permission-matrix.json`
-declares the gate every route carries, and
-`apps/backend/tests/unit/test_permission_baseline.py` asserts it in both
-directions: a route with no row fails (a surface shipped without anyone
-classifying it), and a row with no route fails (the matrix went stale and
-stopped being an oracle). Adding a route means adding its row. Changing a gate
-means changing the fixture, which is what puts the change in front of a
-reviewer instead of leaving it spread across the API modules. Assert both
-allow and deny for each role: a denial-only test stays green when a gate is
-widened, and an unknown role is denied everywhere, so a missing role reads as
-"secure" while the product is broken.
-
-### 2. Duplicated vocabularies require a contract test
-
-When the same closed vocabulary lives in two places — a DB enum and a
-dispatcher catalog, an emitter and an advertised list, a backend enum and a
-frontend mirror constant — per-module tests stay green while the pair drifts
-(the notification-kind drift sat dormant until the approval trigger was
-wired). Import both sides and assert set equality:
-`apps/backend/tests/unit/test_catalog_contracts.py` is the pattern.
-
-### 3. Persistence-boundary tests use recorded real tool output
-
-Hand-built minimal fixtures are too clean. A real container image carries
-several CVEs per package as the *norm*, and the container-scan persist bug
-lived exactly in that density — our one-CVE-per-package fixtures could never
-reach it. Record real tool output (`tests/fixtures/trivy/`) and derive
-expected counts from the fixture so re-recording never breaks assertions.
-
-### 4. The docs are an oracle
-
-34 of the 70 findings were guide–implementation mismatches — invisible to
-code-derived tests by construction, because the code is self-consistently
-wrong. Every documented promise (a status code, a CLI command, a config key)
-gets a docs-uat assertion or a guard test as part of the feature's DoD.
-
-Config keys have that guard already:
-`apps/backend/tests/unit/test_config_key_contract.py` holds the keys the code
-reads, `.env.example`, and the reference page to one list. A new key needs an
-entry in the template or the page, and a key that stops being read has to lose
-its entry, so an operator is never offered a setting that does nothing. Two
-shapes are invisible to the check and are declared in that file instead: a key
-assembled at runtime, and a key forwarded to a child process rather than read.
-
-### 5. Lifecycle sequences are a test category
-
-Single-operation tests passed while revoke → re-register was a permanent 409
-(the unique constraint counted revoked rows). Create → revoke → re-create,
-archive → restore → use: test the sequence, not just each verb.
-
-### 6. Code that writes owns a test that runs it
-
-Two maintenance tasks reported success while writing nothing. They mutated
-rows in memory, put the mutated count in their summary, and never called
-`session.commit()`, so `sync_session_scope` closed and dropped the work (the
-helper does not auto-commit, and its docstring says so). Neither task had a
-test that executed it, and a test that only imports a task, or asserts on a
-helper the task calls, cannot see this.
-
-This rule first said "background task", and the narrower wording let the same
-defect through again somewhere else. The user-anonymisation service flushed
-and never committed, and `get_db` does not commit either, so all four of its
-routes answered with a populated object and persisted nothing: opening a
-request returned 201 with a real id for a row that was gone a moment later,
-the two-person approval flow was inert end to end, the operator command
-always refused for want of an approved request, and the admin panel built to
-show overdue erasures reported "nothing outstanding" permanently. Every test
-it had called the service functions directly and committed the session
-itself, so every one of them passed.
-
-The defect does not live in tasks. It lives in a write that is never
-committed, and a route, a service, a script or a task can all host one. Any
-code that writes gets at least one test that drives it the way production
-does and then asks again, in a separate read, whether the write survived.
-
-### 7. Break what a new assertion guards, and watch it fail
-
-A passing test does not tell you what it holds. Five assertions in the
-adoption-readiness review held nothing: a limit check that passed because the
-same number appeared in the docs with a different meaning; a call check that
-passed on the name appearing in a comment; a blocking check that passed
-because deleting the block still failed the scan for a different reason; a
-naming check that passed with the email still inside the name; an
-invalidation check that only ever read the last token a loop captured. Watch
-for containment checks, for assertions that ask whether something failed but
-not why, and for a value captured in a loop. Write the assertion, then break
-the thing it guards and confirm the test goes red.
-
-`tools/mutate/mutate.py` is one safe way to do that, and is not required. It
-edits one file and refuses when the anchor is missing, when it is ambiguous,
-or when the replacement leaves the file unchanged, exiting non-zero so a `&&`
-chain stops before the tests run. The last refusal is the one worth having: an
-anchor can match while the edit changes nothing, and the green run that follows
-reads as evidence the assertion is weak. `--restore` puts the file back from a
-backup rather than through `git checkout`, which would also discard
-uncommitted work in that file.
-
-That restore checks the file first rather than overwriting it outright. If a
-real fix lands in the same file while a mutation is still live, an outright
-overwrite would erase that fix along with the mutation, with nothing to say
-so. `--restore` compares the file's current hash to a hash it took right
-after the mutation: unchanged, it restores from the backup as before; changed,
-it looks for the mutated text and reverses only that one substitution,
-leaving whatever else changed during the window in place. If the mutated text
-is gone or now appears more than once, which occurrence to reverse is not
-stated, so it refuses and points at the backup for a manual diff, rather than
-guess.
-
-The ways an assertion stops being able to fail repeat, and six have shown up
-often enough to name:
-
-- **The manipulation never reached the target**, so nothing changed and the
-  test passed on an unchanged system. See rule 8.
-- **The code that writes and the code that reads are the same**, so any
-  implementation agrees with itself.
-- **A tool found nothing**, and the result alone cannot say whether there was
-  nothing to find or whether the tool was not looking there. A repository lint
-  run from the wrong tree reports zero findings for a file it never opened.
-  *The pattern only finds the notation you imagined.* `gh` and
-  `EXPLAIN` return JSON, and a name like `lint (backend)` or a plan node
-  nested under `SubPlan` does not match a pattern built without expecting
-  parentheses or nesting, so parentheses, brackets and dots inside a value
-  mean something else to a regex than they do to you. And counting things in
-  source has the same problem: `grep` found three of the five five-element
-  tuples in a test file, the two it missed written in shapes the pattern did
-  not anticipate, one of them inside a second helper. A pattern finds the
-  notation you imagined; a parse finds what is there. Parse the structure or
-  compare exact strings; this repository already asserts over ASTs in several
-  places, so it is not a new tool to reach for.
-
-  *A parse can be read as text again.* A census searched `ast.dump()` output
-  for `"alembic"` in double quotes and reported zero, since dump writes
-  apostrophes. Read the nodes.
-
-  *What you erase in order to compare is what counts as the same.* That
-  decision, not the comparison after it, produces the answer. Erasing string
-  literals to compare fixtures merged eight unrelated ones, the strings being
-  the payload; erasing decorators would have merged different lifetimes.
-  *A wider definition needs a fresh sample.* Counting a second way of
-  reaching the database swept in eighty-three modules that never open a
-  connection, so re-read what a census catches after every change to what it
-  counts. That one was wrong six times, five of them right after it grew.
-
-  *A specific wrong answer is more dangerous than an empty one.* Nobody trusts a
-  tool that returns nothing, but "13 of 17 checks never ran" carries a count
-  and a list, and the detail is what makes it credible: it looks like
-  arithmetic, and it is arithmetic on a broken premise. Counting is the common
-  way to arrive at one, because a count discards the relationships it counted
-  over: rendering a chart with a certificate mounted produced four mount
-  paths, which was the expected number, while one of the four had no volume
-  behind it and would have been refused by Kubernetes. When a new check
-  produces a plausible answer, feed it one input you know it should match and
-  confirm it does. If the answer is a number, check what the number is
-  attached to.
-
-  *The counterpart: a tool that says what it does not do.* `tools/static-checks`
-  names the CI steps it deliberately omits and why, because a local runner that
-  silently skips a check and reports success is worse than one admitting the
-  gap. Its contract test against the workflow is what caught a later change
-  adding a CI step without registering it - not review.
-
-  *Testing the checker has its own version of this.* The input you plant has to
-  be something the checker declares it catches, or "it did not fire" means
-  both "the checker is not running" and "that was never a violation". A
-  clumsy Korean sentence planted to prove a style lint was reading a new file
-  went uncaught because no rule in its catalogue covered that shape; a real
-  rule from the catalogue was caught immediately.
-- **A rule was induced from a single example**, so that example's accidents are
-  inside it. An exemption list with one entry asserted that exempt modules have
-  no database gate, true of that one by coincidence; the next three keep their
-  gates deliberately and it failed for all three. A second instance is what
-  separates the essential from the incidental, in a rule as much as in data.
-- **A fixture never populated the field**, so a guard over that field is blind
-  and reports success for every input.
-- **Isolation removed a condition rather than removing noise.** Running one
-  file alone, using a minimal fixture, mocking a dependency and testing a
-  function directly all change the conditions instead of clearing them. A
-  celery registration check failed when its file ran alone and passed in the
-  full suite, and the single-file failure was read as the clean result; the
-  imports performed by other test modules were part of what the assertion
-  depended on. Before drawing a conclusion from an isolated run, name what
-  the isolation took away.
-
-  The direction reverses too, and the reversal is easy to miss because
-  accumulated state is usually discussed as what breaks a run. It can equally
-  be what makes one pass. A reset test failed on a freshly migrated database
-  and passed on one earlier runs had filled, because deleting the demo super
-  admin trips a "last active super admin cannot be removed" trigger unless
-  another exists - and the used database held 155 of them, left by unrelated
-  modules. Nothing declared that dependency; the suite had simply always
-  supplied it. Passing against accumulated state is not evidence of
-  correctness, so run both ways, and treat either side passing alone as the
-  question rather than the answer.
-- **A comparison was read past what it can answer.** Running the same test on
-  your branch and on `main` says whether your change caused the result and
-  nothing about what did: whatever both sides share, the invocation included,
-  is invisible to it. The same celery check failed identically on both
-  branches, which established "not mine" and was then read as "not the way I
-  ran it" as well. Any A/B has this limit, whether the pair is two branches,
-  two environments or two configurations.
-
-### 8. When a mutation survives for no clear reason, check it landed, then look for a second layer
-
-First confirm the mutation actually took effect. A mutation that never
-applied hands you a green run as evidence, and the conclusion you draw from
-it is the opposite of the truth. Two cases in the adoption-readiness review:
-an added compose block that became a duplicate key the parser resolved to
-the other one, and an UPDATE that changed nothing because the target row
-already held the value being written. Both read as "the guard does not
-catch this" when the guard was fine.
-
-The mutation is subject to everything on the list above, including the string
-matching it is often testing. Checking that a documentation contract noticed a
-variable disappearing from a page, the "removal" renamed `GIT_SSL_CAPATH` to
-`GIT_SSL_CAPATH_REMOVED_FROM_DOCS`, which still contains the original as a
-substring, so the containment check passed and read as a weak contract. Assert
-the state the mutation was supposed to produce, not that the text changed:
-here, that the old name is absent.
-
-Did it land is worth asking before a bulk change too. Declare how many files an
-edit must touch and stop with nothing written on a mismatch, because a pattern
-matching nothing reports "nothing to do", which reads as "not applicable". Over
-193 modules that stopped three runs, all three the operator's arithmetic rather
-than the tool - twice `wc -l` on a list with no trailing newline, which counts
-newlines and is short by one - and never the transformation, which says which
-input was weaker. Count independently of the tool, or the two always agree and
-nothing is checked, and hold the same bar whatever the size: one file edited by
-hand is not safer than a hundred edited by a transformation already run against
-the whole tree.
-
-A declared number can also disagree with you. A prediction that a batch would
-shrink by one came back unchanged, the model of which list the file belonged to
-being wrong; unwritten, the correct result would have read as confirmation. And
-two identical failures mean the thing being changed is not the variable: three
-repairs to a docstring each moved the insertion point and each failed the same
-way, because the inserted fragment carried a stray terminator.
-
-Two layers that can produce the same outcome hide each other: delete either
-and the result is unchanged, so neither is verified. The reverse also
-happens, where an outer check keeps the inner one unreachable, so what looks
-like two defences is one and relaxing the outer silently removes the inner.
-Three cases in the adoption-readiness review: a checksum verification the
-manifest pre-check kept unreachable; a sign-in throttle where the router's
-early rejection and the counter's guard covered for each other; an audit
-trigger the GRANT layer had kept from ever being exercised. Assert separately
-that each layer is reached and that it works alone.
-
-### Which modules read the SCA verdict {#judgment-read-sites}
-
-The SCA verdict (`status`, the `analysis_*` columns, `vex_origin`,
-`analyst_user_id`, `analyzed_at`), the assignment and deadline (`assignee_user_id`,
-`due_on`, `ticket_url`, `ticket_key`), the last ticket check (`ticket_status`,
-`ticket_resolved`, `ticket_checked_at`, `ticket_check_error`) and
-`first_detected_at` lived on the per-scan `vulnerability_findings` rows and
-moved to `security_findings` during stage 2b; migration 0117 (0.31.0) dropped
-them from the scan rows. `analysis_response` is not among them: it is Trivy's
-own entry for the match and stays on the scan.
-`apps/backend/services/sca_verdict.py` reads and writes them: one SQL view
-over the identity rows, with a required read mode (`scan_pinned` or
-`current`), and one write entry point.
-
-Since 0.31.0 the list below is empty, and the test fails on any read or
-write of one of those columns on `VulnerabilityFinding`: an attribute, a
-constructor keyword (`VulnerabilityFinding(status=...)`), a `.values()`
-keyword on a statement of the class, an attribute store on a row, or SQL
-naming the table and the column. A second test asserts that the model has
-none of them, which catches what the scan cannot resolve.
-
-`apps/backend/tests/unit/judgment_read_sites.json` lists every backend module
-that reads those columns, with a one-line reason, three flags (whether the
-module will read `security_findings` after the move, whether it is on the PR
-gate path, whether it reads `security_findings.active_exception_id`), the 2b
-unit that moves it, and the read modes it will use. The accessor itself is on
-the list.
-`tests/unit/test_judgment_read_sites.py` keeps the list exact. It parses each
-module with `ast` and reports a read only when the owner resolves to
-`VulnerabilityFinding` (class attribute, `__table__.c` or a name bound to the
-table, an instance whose type it can follow, `filter_by`, or SQL in `text()`
-that names the table), so `Scan.status` and `SecurityFinding.status` are not
-hits. A read in an unlisted module fails with the module, line and column. A
-listed module with no read left fails as stale. The `active_exception_id` flag
-is checked against the code, because the PR gate starting to read it changes
-the threat model; the PR gate path modules are held to not reading it after
-they leave the list, too. The accessor's `SITE_READ_MODES` table must equal the
-read modes on the list, plus, for each module that has moved (it reads
-through the view and has left the list), the modes of its view calls. A PR
-gate path module must read `scan_pinned`.
-
-The read scan also follows `__table__.c["column"]`, `getattr` with a literal
-column name, and SQL given to `literal_column()` or `exec_driver_sql()`.
-
-The same file lists, under `status_write_sites`, every module that writes
-`security_findings.status` or `verdict_status`. On a package finding the two
-are a person's verdict and the lifecycle, so a writer that sets one without
-the other fails the test until it is listed with a reason or goes through the
-accessor. The write scan counts `update()` and `insert()` under any imported
-name, the table's own `update()` and `insert()`, bulk mappings, new rows,
-`setattr` and attribute stores on rows, keyword arguments and dict keys (a
-string, `F.status`, `table.c.status`, or a comprehension key resolved through
-a module-level map; an unresolved one counts as `?`), and SQL with `ONLY`, a
-schema or an alias.
-
-Calls of the accessor's `verdict_view` and `verdict_select` are checked as
-well. The read mode must be a literal or a `VERDICT_READ_*` name, the module
-must be in `SITE_READ_MODES` with that mode, and a module on the PR gate path
-reads `scan_pinned` only. The PR gate path list lives in the test, so a module
-that stops reading the snapshot directly stays held to it.
-
-Known limits: a column name computed at run time (`getattr(VF, name)`, SQL
-built from variables), a row reached through an unannotated name, and a write
-made by a helper in another module are not seen.
-
-When the test fails on your change, read the verdict through
-`services/sca_verdict.py` instead; the scan row has no such column. A module
-that calls the view keeps its row in `SITE_READ_MODES`, which the test holds
-to the module's view calls. The guarded column set must equal migration
-0117's `DROPPED_COLUMNS`.
-
-### One function writes the finding history {#finding-episode-write-sites}
-
-Every write of `security_findings.status` or `resolved_at` reports the change
-to `services/finding_episodes.record_episodes`, in the same transaction and in
-the same function as the write. The three writers today are the scan
-judgment (`write_finding_transitions` in `services/security_finding_ingest.py`,
-which the upload and portal judgments share), a person's change in
-`services/security_finding_write_service.py` and the package verdict write in
-`services/sca_verdict.py`. A caller passes, per finding, whether it was open
-before the write (the open set of `services/security_finding_sla.is_open`),
-whether a scan or a person moved it, and the time; `record_episodes` reads the
-finding after the write and decides itself whether an episode opens, closes,
-is reversed or nothing happens. It returns before any statement while
-`FINDING_HISTORY_ENABLED` is off.
-
-`tests/unit/test_finding_episode_write_sites.py` holds this with `ast`: a
-function that writes either column (the same write scan as
-[the verdict list](#judgment-read-sites)) must call `record_episodes`, directly
-or through `run_sync`, in its own body, where every write reaches it: in the
-block of the write or a block around it. A call only in another branch
-(`if`/`else`, `try`/`except`) or only in a nested function or lambda does not
-count. The test cannot see which findings the call reports: a call given a
-filtered event list, for example a comprehension with an `if` that drops some
-of the rows written, passes, and so does a `return` between the write and the
-call. The integration tests in `tests/integration/test_finding_episodes*.py`
-hold each writer to the rows it writes. The
-exemptions are listed in the test with a reason each (a statement builder
-whose only caller records, a write that cannot change the open state), and an
-exemption with no write left fails as stale. The statement builder's exemption is
-checked on its callers with the same rule, and a call to it inside a lambda
-counts for the function around the lambda, so a second caller such as
-`(lambda: session.execute(_transition_statement(...)))()` fails the test. When the test fails on your
-change, call `record_episodes` in the writing function with the state you read
-before the write; do not add an exemption for a write that can open or close a
-finding.
-
-### Two regression nets, on purpose
-
-`tests/verify-specs/` vendors the verification team's deterministic spec
-modules (see its `PROVENANCE.md`) and runs them nightly
-(`verify-specs-nightly.yml`) against a freshly seeded stack. That nightly is
-our internal regression net — it does **not** replace the verification team's
-independent Tier-3 re-verification, whose value is precisely that the oracle
-is not ours.
-
-### The golden gate and its pinned advisory database {#golden-trivy-db}
-
-`golden-nightly.yml` scans the fixtures in `apps/backend/tests/e2e/golden/`
-with the real tools and diffs the result against committed baselines,
-including every vulnerability finding (`id|component@version|severity`) and
-the gate verdict. The daily run scans with the BomLens engine, the one a
-Compose installation runs (baselines in `baselines-bomlens/`). A weekly run
-scans with the in-process engine that air-gapped installations keep
-(`baselines/`). A dispatch picks one with `-f engine=bomlens` (the default) or
-`-f engine=inprocess`. Those findings come from the Trivy database, which gains
-advisories every day, so the nightly does not read the live one.
-`apps/backend/tests/e2e/golden/trivy-db.lock.json` records the sha256 of a
-database tarball kept in this repository's GitHub Actions cache (key
-`golden-trivy-db-<sha256>`, never published elsewhere). Each shard restores it
-by that exact key, checks the sha256, unpacks it into the worker's cache
-volume before the worker starts, and runs
-the worker with `TRIVY_DB_BOOTSTRAP_ON_START=false`, the same pre-populated
-cache mode an offline installation uses. A newly published advisory against a
-fixture pin therefore cannot fail the gate (issue #549), while a matcher that
-stops reporting a component still does.
-
-Only the golden workflow does this. The product's own database download and
-weekly refresh are unchanged, and a shadow run (`shadow=true`) keeps the live
-database because the BomLens engine rejects an old one. For the same reason a
-BomLens gate run sets `UpdatedAt` in the seeded copy's `metadata.json` to the
-time of the run; the database file itself stays the pinned one.
-
-To move to a newer database, for example to cover a matcher change that
-needs recent advisories:
-
-```bash
-gh workflow run golden-nightly.yml --ref main -f refresh_trivy_db=true
-```
-
-The `trivy-db snapshot` job downloads the current upstream database, saves it
-in the Actions cache under its sha256, and every shard regenerates the
-selected engine's baselines against it. For the other engine, commit the new
-lock on a branch and dispatch `update_baselines=true` with that `engine` on it.
-Download the `golden-trivy-db-lock` and
-`golden-baselines-*` artifacts and commit them in one pull request. Review the
-baseline diff as you would any other: new findings should be new advisories,
-not lost ones. Never commit a new lock without the baselines recorded against
-it, or the nightly fails the next morning.
-
-Dispatch on `main`. A cache entry is visible to runs on the branch that saved
-it and on branches based on it, so an entry saved from a feature branch is
-invisible to the nightly.
-
-There is no fallback to the live database. GitHub evicts an entry nobody has
-restored for 7 days, and it also evicts the least recently used entries
-whenever the repository's caches pass their size limit, so the entry can be
-gone a day after the nightly last read it. The `trivy-db snapshot` job
-therefore checks the locked key on every gate run and, when it is missing,
-reseeds it: it downloads the upstream digest recorded in the lock, fails if
-the bytes no longer match the sha256, and saves them under the locked key,
-with no change to the baselines. A shard still fails, naming the key, if the
-entry is not there when it restores. A manual reseed is the same dispatch on
-`main` with `-f reseed_trivy_db=true`. If upstream no longer serves that
-digest, the snapshot job fails; run a refresh instead.
-
-After the change that introduced the pin is merged, run this once before
-the next nightly. The first lock and its cache entry were made on the
-feature branch, so `main` has no entry yet:
-
-```bash
-gh workflow run golden-nightly.yml --ref main -f reseed_trivy_db=true
-```
-
-The same dispatch also runs the gate, so a green run means the entry is in
-place. The same step applies whenever a lock reaches `main` from a refresh
-dispatched on another branch.
-
-At the end of every shard, the gate compares the database the worker
-actually used with the one it seeded (the lock's `db_updated_at`, or the
-restamped value in a BomLens run) and fails if they differ.
-This check catches a worker that downloaded a database of its own.
-
-## Design gates — colour and pixels
-
-Two rules that used to live only in review comments are now enforced.
-
-**Design tokens.** `npm run token:lint` fails on a raw hex or a Tailwind
-palette class (`bg-amber-50`, `text-emerald-700`) anywhere under
-`apps/frontend/src/`. Use a token: the shadcn semantic set, `risk-*` for
-finding severity, or `status-*` for entity and operation state — see the
-[design system reference](../reference/design-system.md).
-
-Pre-existing debt is frozen per file in `scripts/token-lint-baseline.json`
-and the gate is a ratchet: new bypasses fail, files that grow fail, and
-files that shrink also fail, asking for the lowered baseline to be
-committed. That last direction is the point — a budget you paid down but
-did not record is a budget someone else can spend.
-
-A raw colour class you can see in `apps/frontend/src` is not evidence that
-raw colour classes are allowed: it may be a baseline entry. Check the
-baseline before following a neighbour. See
-[A neighbour that passes is not permission](#neighbour-passing).
-
-```bash
-npm run token:lint          # check
-npm run token:lint:update   # after paying debt down, commit the result
-```
-
-**Visual baselines.** `ui-gates.yml` runs on every PR touching the
-frontend and blocks on pixel drift. Which screens it guards is decided in
-`tests/visual/coverage-manifest.ts`, where every screen the router mounts is
-either represented (with a baseline) or exempt (with a reason);
-`visualCoverage.test.ts` fails if a screen is missing from that register.
-The set is intentionally one-per-layout-template rather than one-per-route —
-each baseline is a maintenance liability, and a wall of flaky diffs teaches
-reviewers to skim past red.
-
-After an intentional UI change, refresh the baselines from CI rather than
-locally — macOS font hinting diverges from the linux runner by 5–20 % on
-text-heavy frames:
-
-```bash
-gh workflow run ui-gates.yml --ref <branch> -f update_baselines=true
-# then download the `visual-baselines` artifact and commit the PNGs
-```
-
-There is deliberately no skip label. Anything volatile enough to need one
-(relative timestamps, the dev-server devtools launcher) is masked or hidden
-in the spec instead.
-
-**Accessibility.** The same workflow runs axe-core (WCAG 2.1 A/AA) over the
-same screens. `color-contrast` is the reason it needs a real browser: axe
-cannot evaluate it in jsdom, which is why the older `badgeContrast.test.tsx`
-computes ratios by hand for one component.
-
-It is a ratchet like the token lint, not a demand for zero — the app had
-never been scanned, and a gate that cannot be satisfied is one that gets
-switched off. Violations are frozen per screen and rule in
-`tests/a11y/a11y-baseline.json`, and the numbers only go down. Every run
-publishes what it observed (counts plus the offending selectors) as the
-`a11y-observed` artifact, so a failure tells you where to look instead of
-leaving you to re-derive it.
-
-Refresh it the same way as the visual baselines — the `update_baselines`
-dispatch covers both, since pixels and rule counts drift for the same
-reasons.
-
-Both gates walk one screen register (`tests/_harness/screenIds.ts`), so
-they cannot disagree about what is covered.
+- [Hardening rules - what the 2026-06 validation campaign taught us](./test-hardening-rules.md)<span id="hardening-rules--what-the-2026-06-validation-campaign-taught-us"></span><span id="1-security-assertions-are-permission--state-matrices"></span><span id="2-duplicated-vocabularies-require-a-contract-test"></span><span id="3-persistence-boundary-tests-use-recorded-real-tool-output"></span><span id="4-the-docs-are-an-oracle"></span><span id="5-lifecycle-sequences-are-a-test-category"></span><span id="6-code-that-writes-owns-a-test-that-runs-it"></span><span id="7-break-what-a-new-assertion-guards-and-watch-it-fail"></span><span id="8-when-a-mutation-survives-for-no-clear-reason-check-it-landed-then-look-for-a-second-layer"></span>
+- [Which modules read the SCA verdict](./verdict-access-contract.md#judgment-read-sites)<span id="judgment-read-sites"></span><span id="which-modules-read-the-sca-verdict"></span><span id="finding-episode-write-sites"></span><span id="one-function-writes-the-finding-history"></span>
+- [Two regression nets, on purpose](./golden-and-ui-gates.md#two-regression-nets-on-purpose)<span id="two-regression-nets-on-purpose"></span><span id="golden-trivy-db"></span><span id="the-golden-gate-and-its-pinned-advisory-database"></span>
+- [Design gates - colour and pixels](./golden-and-ui-gates.md#design-gates)<span id="design-gates"></span><span id="design-gates---colour-and-pixels"></span>
 
 ## Coverage gate, concretely {#coverage-gate}
 
 The merge gate is enforced in `.github/workflows/ci.yml`:
 
 - **Unit + integration combined:** ≥ 80 % line coverage overall, and ≥ 80 % on the **lines the pull request changed**. The two suites run as separate jobs; `coverage-gate (backend)` combines them before judging, because neither leg's number means anything alone.
-- **E2E (Playwright):** NOT part of the pull-request gate. The suite runs on the nightly schedule and on a manual `workflow_dispatch`, so opening a PR does not exercise it. Core scenarios live in `apps/frontend/tests/e2e/_core/` and are added with the relevant feature; if your change touches a user-visible flow, run them yourself or ask a maintainer to dispatch the workflow.
-- **Design tokens:** `token:lint` ratchet, above.
-- **Visual + accessibility:** `ui-gates.yml`, above.
+- **E2E (Playwright):** NOT part of the pull-request gate. The suite runs on the nightly schedule and on a manual `workflow_dispatch`, so opening a PR does not exercise it. Core scenarios live in `apps/frontend/tests/e2e/` and are added with the relevant feature; if your change touches a user-visible flow, run them yourself or ask a maintainer to dispatch the workflow.
+- **Design tokens:** `token:lint` ratchet, described in [Golden and design gates](./golden-and-ui-gates.md#design-gates).
+- **Visual + accessibility:** `ui-gates.yml`, described in [Golden and design gates](./golden-and-ui-gates.md#design-gates).
 
 The combined `coverage.xml` is attached to the run as the `backend-coverage` artifact, and the `coverage-gate` log lists the missing lines. Reproduce a diff-coverage failure locally with `diff-cover coverage.xml --compare-branch=origin/main` from `apps/backend`.
 
-## See also
+## See also {#see-also}
 
 - [Getting started](./getting-started.md) — bring up the dev stack first.
 - [Coding standards](./coding-standards.md) — the rules tests verify.
+- [Test hardening rules](./test-hardening-rules.md) - the rules new tests follow
+- [Verdict and history access rules](./verdict-access-contract.md) - the modules that read the SCA verdict
+- [Golden and design gates](./golden-and-ui-gates.md) - the nightly nets and the design gates

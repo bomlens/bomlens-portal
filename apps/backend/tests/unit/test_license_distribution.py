@@ -686,11 +686,11 @@ def test_system_python_chardet_is_below_7_and_in_the_notices(
 # fails until the documents name the new repository and drop the old one.
 ENGINE_IMAGE_DOC_SECTIONS = (
     (Path("THIRD_PARTY_NOTICES.md"), "## 4. Images BomLens Portal runs but does not distribute"),
-    (Path("docs-site/docs/admin-guide/dynamic-scan-executor.md"), "{#engine-image-licences}"),
+    (Path("docs-site/docs/admin-guide/scan-engine.md"), "{#engine-image-licences}"),
     (
         Path(
             "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/"
-            "admin-guide/dynamic-scan-executor.md"
+            "admin-guide/scan-engine.md"
         ),
         "{#engine-image-licences}",
     ),

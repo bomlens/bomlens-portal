@@ -598,7 +598,7 @@ services:
     image: trustedoss/backend-worker:dev
     restart: unless-stopped
     logging: *logging
-    # `-Q` explicit since S3 (concurrency-scaling-plan-2026-08-22.md) split
+    # `-Q` explicit since S3 split
     # scan-pipeline tasks onto a dedicated `trustedoss.scan` queue via
     # `task_routes` (tasks/celery_app.py) - a worker started with no `-Q`
     # only binds the implicit `task_default_queue` (`trustedoss.default`),

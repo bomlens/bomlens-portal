@@ -288,14 +288,14 @@ def test_an_ipv4_mapped_loopback_is_recognised_on_an_older_python(
 
 _DOCS = Path(__file__).resolve().parents[6] / "docs-site"
 _GUIDES = (
-    _DOCS / "docs" / "admin-guide" / "dynamic-scan-executor.md",
+    _DOCS / "docs" / "admin-guide" / "scan-engine.md",
     _DOCS
     / "i18n"
     / "ko"
     / "docusaurus-plugin-content-docs"
     / "current"
     / "admin-guide"
-    / "dynamic-scan-executor.md",
+    / "scan-engine.md",
 )
 
 

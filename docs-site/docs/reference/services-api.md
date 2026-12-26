@@ -115,7 +115,8 @@ you cannot see:
 3. 409 for the state: a taken name (`service-name-taken`), an archived project
    (`service-project-archived`, restore it first), a project already linked
    (`service-project-already-linked`), a move that would leave a link outside
-   (`service-owner-move-leaves-link`), or a move to another organization that
+   (`service-owner-move-leaves-link`), a move that would lower the service tier of a
+   linked project (`service-owner-move-lowers-service-tier`, see [below](#approval)), or a move to another organization that
    change approval holds back (`service-organization-move-refused`, see
    [below](#approval)).
 

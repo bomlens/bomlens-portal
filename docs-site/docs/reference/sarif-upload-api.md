@@ -68,7 +68,7 @@ JSON, a SARIF version other than 2.1.0, no run, a run without
 | Runs per document | 20 | Processing fails |
 | Stored results | 25,000 per run, 100,000 per document | The most severe are stored, the run is `truncated` |
 | Uploads per key or user, per minute | 60 | 429 with `Retry-After` |
-| Uploads in progress per key or user | 6 | 429 |
+| Uploads in progress per key or user, counted in each API process on its own | 6 | 429 |
 | Uploads in progress per API process | 24 | 503 |
 | Runs of one project waiting to be processed | 200 | 503 |
 | Receiving the body | 120 s in total, 30 s between data | 408 |

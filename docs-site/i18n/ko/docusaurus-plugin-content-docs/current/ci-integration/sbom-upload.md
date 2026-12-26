@@ -3,7 +3,6 @@ id: sbom-upload
 title: SBOM 업로드
 description: 외부 도구가 이미 생성한 CycloneDX 또는 SPDX SBOM을 업로드하면 BomLens Portal이 CVE를 매칭하고 선언 라이선스를 분류하며 적합성을 채점하고 빌드 게이트를 실행하는 스캔을 큐에 넣습니다.
 sidebar_label: SBOM 업로드
-sidebar_position: 5
 ---
 
 # SBOM 업로드
@@ -22,11 +21,11 @@ BomLens Portal은 Dependency-Track API 호환이 **아닙니다**. Dependency-Tr
 
 ## 사전 조건
 
-- `tos_<prefix>_<secret>` 형식의 BomLens Portal API Key. **/integrations → API keys → Create API key**에서 생성하며, 스코프 모델은 [API keys](../admin-guide/api-keys.md) 참고.
-- 대상 **프로젝트가 이미 존재**. UUID는 **Project Settings → CI/CD**에서 복사합니다. SBOM 업로드는 프로젝트를 생성하지 않습니다.
+- `tos_<prefix>_<secret>` 형식의 BomLens Portal API Key. **통합** 화면의 **API 키 생성**에서 만들고 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 설정하세요. 기본값인 읽기 전용 키는 업로드가 스캔을 만들기 때문에 `403`으로 거부됩니다. 스코프 모델은 [API keys](../admin-guide/api-keys.md) 참고.
+- 대상 **프로젝트가 이미 존재**. UUID는 프로젝트 주소 `/projects/<uuid>`의 마지막 부분입니다. SBOM 업로드는 프로젝트를 생성하지 않습니다.
 - API Key의 스코프가 그 프로젝트를 커버 — 프로젝트에 바인딩된 `project` 스코프 키이거나, 팀이 소유한 프로젝트라면 `team` 스코프 키.
 - **CycloneDX-JSON** 문서(지원하는 `specVersion`은 `1.2`부터 `1.7`. 1.7이 ML-BOM 필드를 담는 버전입니다 — [AI SBOM 적합성](../user-guide/ai-sbom-conformance.md) 참고) 또는 JSON·Tag-Value 형식의 **SPDX** 문서. CVE 매칭에서는 Trivy가 포맷을 자동 감지하고, 컴포넌트 적재를 위해 SPDX는 CycloneDX로 변환됩니다. SPDX RDF/XML은 받지 않습니다.
-- 프로젝트에 큐 대기 중이거나 실행 중인 스캔이 없음(프로젝트당 진행 스캔 1개, 두 번째는 `409` 반환).
+- 프로젝트의 같은 `ref`에 큐 대기 중이거나 실행 중인 스캔이 없음(프로젝트와 `ref`당 진행 스캔 1개이며, 같은 `ref`로 두 번째를 올리면 `409`를 반환하고 다른 `ref`로 올리면 동시에 받습니다).
 
 ## SBOM 업로드 방법
 
@@ -277,7 +276,7 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 
 CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서(JSON과 Tag-Value)에서도 같은 이름을 바꿉니다.
 
-이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전은 `rhel`과 `sles` 네임스페이스만 읽습니다.
+이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/scan-engine.md)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전은 `rhel`과 `sles` 네임스페이스만 읽습니다.
 
 ## 배포판이 여러 개인 SBOM {#several-distributions}
 
@@ -312,9 +311,9 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 | 상태 | 발생 시점 |
 |---|---|
-| `403` | 호출자(API Key라면 발급자)가 프로젝트 소유 팀의 멤버가 아니거나 그 팀에서 `developer` 미만이거나, project 스코프 API Key가 다른 프로젝트를 가리킴. |
+| `403` | API Key가 읽기 전용이거나, 호출자(API Key라면 발급자)가 프로젝트 소유 팀의 멤버가 아니거나 프로젝트가 속한 그룹에서 `developer` 미만이거나, project 스코프 API Key가 다른 프로젝트를 가리킴. |
 | `404` | 프로젝트가 없거나, 호출자에게 숨겨짐(존재 은닉). |
-| `409` | 이 프로젝트에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
+| `409` | 이 프로젝트와 `ref`에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
 | `413` | 업로드가 용량 상한(`SBOM_INGEST_MAX_BYTES`)을 초과. |
 | `415` | 업로드의 콘텐츠 타입과 파일명이 모두 잘못됨. `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`를 쓰거나, `.json` / `.cdx.json` / `.spdx` / `.tag` 파일명을 쓰세요. |
 | `422` | 업로드가 유효한 CycloneDX-JSON 또는 SPDX(JSON/Tag-Value) 문서가 아님 — `bomFormat`이 잘못됐거나, 지원하지 않는 CycloneDX `specVersion`이거나, `components`/`packages`가 잘못됐거나, `SBOM_INGEST_MAX_COMPONENTS`보다 많거나, 지나치게 깊게 중첩됨. |
@@ -328,11 +327,11 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 ### `403 Forbidden`
 
-API Key의 스코프가 프로젝트를 커버하지 않거나, 발급자의 역할이 프로젝트 소유 팀에서 `developer` 미만입니다. 그 팀의 `developer` 이상인 사용자가 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
+응답의 `detail`이 원인을 알려 줍니다. 키가 읽기 전용(기본값)일 수 있으니 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 한 키를 새로 발급하세요. API Key의 스코프가 프로젝트를 커버하지 않거나, 발급자의 역할이 프로젝트가 속한 그룹에서 `developer` 미만일 수도 있습니다. 그 그룹의 `developer` 이상인 사용자가 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### `409 Conflict`
 
-이 프로젝트에 스캔이 이미 큐 대기 중이거나 실행 중입니다 — BomLens Portal은 프로젝트당 진행 스캔 1개만 허용합니다. 끝날 때까지 기다린 다음(`GET /v1/scans/{scan_id}` 폴링) 다시 시도하세요. 프로젝트가 archived 상태일 때도 `409`가 발생합니다. 먼저 복원하세요.
+이 프로젝트와 `ref`에 스캔이 이미 큐 대기 중이거나 실행 중입니다 — BomLens Portal은 `(project, ref)`당 진행 스캔 1개만 허용합니다. `ref`를 보내지 않은 업로드는 그 자체로 하나의 `ref`로 취급되어 `ref` 없는 업로드 둘이 충돌합니다. 끝날 때까지 기다린 다음(`GET /v1/scans/{scan_id}` 폴링) 다시 시도하세요. 프로젝트가 archived 상태일 때도 `409`가 발생합니다. 먼저 복원하세요.
 
 ### `415 Unsupported Media Type`
 

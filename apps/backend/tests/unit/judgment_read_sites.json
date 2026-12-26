@@ -1,5 +1,5 @@
 {
-  "_comment": "Since migration 0117 (stage 2b-17) no module reads the dropped SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at): 'sites' stays empty and tests/unit/test_judgment_read_sites.py fails on any read. 'status_write_sites' lists the modules that write security_findings.status or verdict_status. See docs-site contributor-guide testing-guide.",
+  "_comment": "Since migration 0117 (stage 2b-17) no module reads the dropped SCA columns of vulnerability_findings (verdict, assignment, deadline, ticket, ticket check, first_detected_at): 'sites' stays empty and tests/unit/test_judgment_read_sites.py fails on any read. 'status_write_sites' lists the modules that write security_findings.status or verdict_status. See docs-site contributor-guide verdict-access-contract.",
   "sites": [],
   "status_write_sites": [
     {

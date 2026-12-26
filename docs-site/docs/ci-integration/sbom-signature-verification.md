@@ -3,7 +3,6 @@ id: sbom-signature-verification
 title: Verify SBOM signatures (cosign)
 description: Download a BomLens Portal SBOM signature bundle and verify it externally with cosign verify-blob, plus operator key setup for key-based and keyless signing.
 sidebar_label: Verify SBOM signatures
-sidebar_position: 10
 ---
 
 # Verify SBOM signatures (cosign)
@@ -21,7 +20,7 @@ Two readers:
 
 For verification:
 
-1. A BomLens Portal account with at least the **Developer** [role](../reference/glossary.md#rbac-roles) on the project's team (the signature endpoints reuse the same access control as the SBOM export, so an outsider sees `404`).
+1. A BomLens Portal account with at least the **Viewer** [role](../reference/glossary.md#rbac-roles) on the project's team (the signature endpoints reuse the same access control as the SBOM export, so an outsider sees `404`).
 2. The project has at least one **succeeded** scan, and signing was configured on the deployment that ran it (see [section 5](#5-operator-key-setup)). A scan that was never signed has no signature artifacts.
 3. [cosign](https://docs.sigstore.dev/cosign/installation/) installed on the machine that verifies (see [section 2](#2-install-cosign)).
 
@@ -113,7 +112,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```
 
-`-OJ` saves the file under the server-supplied name (`sbom-signature-<slug>.zip`). Substitute `<your-domain>` with your deployment's host and `${PROJECT_ID}` / `${TRUSTEDOSS_API_KEY}` with your values.
+`-OJ` saves the file under the server-supplied name (`sbom-signature-<slug>.zip`). Substitute `<your-domain>` with your deployment's host and `${PROJECT_ID}` / `${ACCESS_TOKEN}` with your values.
 
 :::tip Read VERIFY.md first
 Each bundle ships a `VERIFY.md` whose commands name the **exact** files in *that* bundle (key-based vs keyless, attestation present or not). When the bundle's contents and this page disagree, trust `VERIFY.md` — it is generated from the artifacts you actually received.
@@ -121,7 +120,7 @@ Each bundle ships a `VERIFY.md` whose commands name the **exact** files in *that
 
 ### Individual artifacts
 
-If you only need one file, each is also a discrete endpoint. All require the same Developer access and return the artifact of the same scan as the bundle (or `404` if it does not exist).
+If you only need one file, each is also a discrete endpoint. All require the same Viewer access and return the artifact of the same scan as the bundle (or `404` if it does not exist).
 
 | Endpoint | Returns | Notes |
 |---|---|---|

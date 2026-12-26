@@ -3,7 +3,6 @@ id: postgres-tuning
 title: Postgres sizing and connection tuning
 description: Size Postgres max_connections against BomLens Portal's own pool knobs across the backend, worker, and beat processes, using the formula the backend enforces at boot.
 sidebar_label: Postgres sizing and tuning
-sidebar_position: 8.6
 ---
 
 # Postgres sizing and connection tuning
@@ -43,6 +42,8 @@ require: total <= Postgres max_connections
 ```
 
 `worker_replicas` is the sum of your `worker-scan` and `worker-default` containers - `worker-scan` and `worker-default` both open the same per-process connection count (they share the one `DB_SYNC_*` config), so the formula treats them as one pool of replicas rather than tracking the two queues separately. The fixed 5-connection admin headroom covers the migration job's `NullPool` connection plus a `psql` session or two from an operator's shell; it is not itself a knob.
+
+The formula counts one pool for each container or pod. A Celery worker runs `--concurrency` child processes, and each child that uses the database opens a pool of its own, so for a worker with a concurrency above 1 the real maximum can be higher than the formula says. Check the real count under load with the `pg_stat_activity` query in [Verify it worked](#verify-it-worked) and keep headroom.
 
 This is the same formula the backend's own boot-time check runs against Postgres' actual `SHOW max_connections`, and the same one the Helm chart's `NOTES.txt` computes in template arithmetic - a test cross-checks the two stay in agreement, so this page is not describing a separate, docs-only model.
 
@@ -86,7 +87,7 @@ total   = 8 + 6 + 2 + 5 = 21   (fits max_connections=100 comfortably)
 1. Count your actual process shape: backend containers/pods, `UVICORN_WORKERS`, and the sum of your scan and default worker containers (both queues if you use the split), plus the engine and security check workers.
 2. Run the formula above with your `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_SYNC_POOL_SIZE` / `DB_SYNC_MAX_OVERFLOW` (defaults if unset).
 3. Compare `total` against your Postgres instance's `max_connections`. If it does not fit, either raise `max_connections` (roughly 10 MB of RAM per connection) or bring the fleet shape down before scaling further.
-4. If you cannot read your own replica count from an env var (plain Compose has no such variable), set `CONN_BUDGET_BACKEND_REPLICAS` / `CONN_BUDGET_WORKER_REPLICAS` / `CONN_BUDGET_ENGINE_REPLICAS` to match how you actually deploy, so the backend's own boot-time warning stays accurate instead of assuming its 1-container default. These knobs only feed that estimate - they do not change how many containers run.
+4. If you cannot read your own replica count from an env var (plain Compose has no such variable), set `CONN_BUDGET_BACKEND_REPLICAS` / `CONN_BUDGET_WORKER_REPLICAS` / `CONN_BUDGET_SECURITY_CHECK_REPLICAS` / `CONN_BUDGET_ENGINE_REPLICAS` to match how you actually deploy, so the backend's own boot-time warning stays accurate instead of assuming its 1-container default. These knobs only feed that estimate - they do not change how many containers run.
 
 Each pool knob is independently clamped (200 for a pool size, 200 for overflow) so a single fat-fingered value cannot exhaust `max_connections` on its own; raising a knob past that ceiling is logged at WARNING and clamped down rather than applied.
 
@@ -121,7 +122,7 @@ The Helm chart's bundled Postgres is a single Pod with no replication - suitable
 
 ### Boot log shows `connection_budget.over_max_connections`
 
-The logged fields (`backend_conns`, `worker_conns`, `engine_conns`, `beat_conns`, `total_with_headroom`, `max_connections`) show exactly which term pushed the total over. Either raise Postgres' `max_connections` or reduce the offending replica count / pool size before scaling further. This is a warning, not a boot failure - the backend still starts, because the estimate is based on the `CONN_BUDGET_*` hints an operator sets, not a live count, and a wrong hint should not take the deployment down.
+The logged fields (`backend_conns`, `worker_conns`, `security_check_conns`, `engine_conns`, `beat_conns`, `total_with_headroom`, `max_connections`) show exactly which term pushed the total over. Either raise Postgres' `max_connections` or reduce the offending replica count / pool size before scaling further. This is a warning, not a boot failure - the backend still starts, because the estimate is based on the `CONN_BUDGET_*` hints an operator sets, not a live count, and a wrong hint should not take the deployment down.
 
 ### `QueuePool limit of size X overflow Y reached` at runtime
 

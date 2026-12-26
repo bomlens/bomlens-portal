@@ -15,11 +15,11 @@ sidebar_label: 대기 상태와 위조 알림
 
 두 설정이 이 빈틈을 막습니다. 둘 다 기본값은 꺼짐입니다.
 
-- `COMMIT_STATUS_PENDING_ENABLED`: 파이프라인이 시작되면 포털이 파이프라인
+- `COMMIT_STATUS_PENDING_ENABLED`(Helm: `env.commitStatusPending`): 파이프라인이 시작되면 포털이 파이프라인
   커밋에 게이트 이름으로 `pending` 상태를 게시합니다. 판정이 나오면 판정이 그
   자리를 대신합니다. 판정이 끝내 오지 않으면 상태는 `pending`으로 남고 병합도
   막힌 채로 남습니다.
-- `COMMIT_STATUS_FORGERY_CHECK_ENABLED`: 포털이 5분마다 최근 커밋의 상태를
+- `COMMIT_STATUS_FORGERY_CHECK_ENABLED`(Helm: `env.commitStatusForgeryCheck`): 포털이 5분마다 최근 커밋의 상태를
   읽습니다. 다른 계정이 게이트 이름으로 상태를 썼으면 포털 상태를 다시 게시하고,
   감사 기록을 남기고, 그룹 관리자에게 알립니다.
 
@@ -82,7 +82,7 @@ GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 포털에 자격 증명을 등록한 GitHub App의 설정에서 웹훅 URL을
 `https://<portal>/v1/webhooks/github-app`으로, 웹훅 비밀값을 자격 증명에 등록한
 값으로 정하고, 앱이 **Pull request** 이벤트를 받도록 구독합니다. 포털은 풀 리퀘스트가
-열리거나 다시 열리거나 갱신될 때 머리 커밋에 대기 상태를 게시합니다.
+열리거나 다시 열리거나 갱신될 때 헤드 커밋에 대기 상태를 게시합니다.
 
 ### 수신 경로의 확인 절차 {#webhook-checks}
 
@@ -101,7 +101,7 @@ GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 - 요청 수는 보낸 주소마다 제한합니다. Pipeline Hook은 `PIPELINE_WEBHOOK_RATE_LIMIT`
   (기본값 `1200/minute`)를 따릅니다. 모든 파이프라인의 상태가 바뀔 때마다 GitLab
   인스턴스의 한 주소에서 전송되기 때문입니다. 앱은 `WEBHOOK_RATE_LIMIT`를 따릅니다.
-  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다.
+  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다. 제공되는 `docker-compose.yml`은 `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBHOOK_RATE_LIMIT`, `WEBHOOK_MAX_BODY_BYTES`를 백엔드에 넘기지 않으므로, compose에서는 override 파일로 백엔드 `environment`에 추가하지 않으면 기본값이 적용됩니다. Helm에서는 `env.extraEnv`를 씁니다.
 - 비밀값과 토큰은 로그에 남기지 않습니다.
 
 ### GitLab이 전송을 멈출 때 {#webhook-disabled}
@@ -143,7 +143,7 @@ GitLab을 직접 운영한다면 이 동작은 `auto_disabling_web_hooks` 기능
 - 포털이 판정을 게시하지 못했습니다. DevSecOps 탭에서 판정의 전달 상태를 볼 수
   있습니다.
 
-커밋의 병합을 풀려면 작업을 커밋 상태 모드로 돌립니다. 관리자가 API로 그 커밋의
+커밋의 병합을 풀려면 작업을 커밋 상태 모드로 돌립니다. 개발자, 팀 관리자, 프로젝트 키가 API로 그 커밋의
 판정을 게시할 수도 있습니다.
 
 ## 위조 알림 {#forgery}

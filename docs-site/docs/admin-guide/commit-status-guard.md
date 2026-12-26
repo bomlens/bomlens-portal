@@ -16,11 +16,11 @@ gate's name.
 
 Two settings close these gaps. Both are off by default.
 
-- `COMMIT_STATUS_PENDING_ENABLED`: when a pipeline starts, the portal posts a
+- `COMMIT_STATUS_PENDING_ENABLED` (Helm: `env.commitStatusPending`): when a pipeline starts, the portal posts a
   `pending` status under the gate's name on the pipeline's commit. The verdict
   replaces it. If the verdict never comes, the status stays `pending` and the
   merge stays blocked.
-- `COMMIT_STATUS_FORGERY_CHECK_ENABLED`: every 5 minutes the portal reads the
+- `COMMIT_STATUS_FORGERY_CHECK_ENABLED` (Helm: `env.commitStatusForgeryCheck`): every 5 minutes the portal reads the
   statuses on recent commits. Where another account wrote a status under the
   gate's name, it posts its own again, records an audit entry and notifies the
   group admins.
@@ -109,7 +109,7 @@ pull request's head commit when it is opened, reopened or updated.
   `PIPELINE_WEBHOOK_RATE_LIMIT` (default `1200/minute`, because the hook fires
   on every status change of every pipeline, all from the GitLab instance's
   address), the app by `WEBHOOK_RATE_LIMIT`. The body is limited by
-  `WEBHOOK_MAX_BODY_BYTES`.
+  `WEBHOOK_MAX_BODY_BYTES`. The shipped `docker-compose.yml` does not pass `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBHOOK_RATE_LIMIT` or `WEBHOOK_MAX_BODY_BYTES` to the backend, so on compose the defaults apply unless you add them to the backend's `environment` in an override file; on Helm use `env.extraEnv`.
 - Secrets and tokens are never written to the log.
 
 ### When GitLab stops sending {#webhook-disabled}
@@ -154,7 +154,7 @@ If it stays `pending`:
 - the portal could not post the verdict; the DevSecOps tab shows the delivery
   state of the verdict.
 
-To unblock a commit, run the job in commit status mode. An admin can also post
+To unblock a commit, run the job in commit status mode. A developer, a Team Admin or a project key can also post
 a verdict for the commit from the API.
 
 ## Forgery alerts {#forgery}

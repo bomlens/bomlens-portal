@@ -3,7 +3,6 @@ id: oncall-runbook
 title: On-call runbook
 description: First-response playbook for PagerDuty / production alerts targeting BomLens Portal.
 sidebar_label: On-call runbook
-sidebar_position: 99
 ---
 
 # On-call runbook
@@ -43,10 +42,10 @@ For an account with multi-factor authentication turned on, the login answers `20
 ## Scenario 1 — Trivy DB stale or missing
 
 ### Symptom
-PagerDuty: `TrustedOSSVulnDbStale` (example rule, see [Alerting](./alerting.md)) or `BomLens Portal Trivy DB missing on worker`. The `/admin/health → Vulnerability data` card's Trivy DB panel shows the same freshness classification.
+PagerDuty: `TrustedOSSVulnDbStale` (example rule, see [Alerting](./alerting.md)) or `BomLens Portal Trivy DB missing on worker`. The Trivy DB row of the **Data feeds** box on `/admin/health` shows the same freshness classification.
 
 ### Customer impact
-- New scans CAN still be queued — `cdxgen` + scancode still produce SBOMs and licence findings.
+- New scans CAN still be queued, but while the database is missing they fail at vulnerability matching and leave no result ([what each engine does](./vulnerability-data.md#db-missing)). A database that is only old does not stop scans on the in-process engine; the BomLens engine fails them past the allowed age.
 - New CVE detections stop landing until the DB refresh succeeds.
 - Existing `vulnerability_findings` rows are unchanged — the gap is forward-only.
 
@@ -67,9 +66,10 @@ docker-compose -f docker-compose.yml exec worker-scan \
 # 3. Recent download / refresh logs
 docker-compose -f docker-compose.yml logs --tail=500 worker-scan worker-default | grep trivy_db
 docker-compose -f docker-compose.yml logs --tail=500 beat | grep trivy_db_refresh
-# 4. Outbound HTTPS to ghcr.io reachable?
+# 4. Outbound HTTPS to ghcr.io reachable? 401 means the connection works
+#    (the registry root asks for credentials); no number or a timeout is the fault.
 docker-compose -f docker-compose.yml exec worker-scan \
-  curl -fsS https://ghcr.io/v2/ -o /dev/null -w "%{http_code}\n"
+  curl -sS https://ghcr.io/v2/ -o /dev/null -w "%{http_code}\n"
 ```
 
 ### Recover (in order)
@@ -87,7 +87,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
      rm -rf /var/lib/trivy/db
    docker-compose -f docker-compose.yml restart worker-scan
    ```
-   The boot-time `trivy --download-db-only` runs and re-populates the directory within 1–3 minutes.
+   The boot-time `trivy --download-db-only` runs and re-populates the directory within 1–3 minutes. With `TRIVY_DB_BOOTSTRAP_ON_START=false` (air-gapped installs) nothing downloads on boot, so the directory stays empty and scans have no vulnerability database until you put one back; do not wipe it there, replace it as described in [Vulnerability data](./vulnerability-data.md#air-gapped).
 3. **Mirror fallback** (if `ghcr.io` is unreachable from the worker): point `TRIVY_DB_REPOSITORY` at your internal mirror — see [Vulnerability data — Air-gapped operation](./vulnerability-data.md#air-gapped).
 
 After recovery, the automatic re-match finds the missed CVEs of source scans and uploaded SBOMs over its next runs. Container images have to be scanned again.
@@ -140,14 +140,15 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
    `scripts/backup.sh` is a **host** script: it shells out to
    `docker-compose ... exec` for `pg_dump` and tars the workspace mount, so run
    it on the host (not inside a container). It writes to `BACKUP_DIR` when set,
-   otherwise `backups/<stamp>` under the repo root (mounted at
-   `/opt/trustedoss/backups`).
+   otherwise `backups/<stamp>` under the repo root on the host. That directory is
+   not the `backups-data` volume the daily job and the UI write to; see
+   [Backup & restore](./backup-and-restore.md#what-is-in-a-backup).
    ```bash
    # From the deploy directory on the host (where docker-compose.yml + .env live).
    BACKUP_DIR=backups/debug-$(date +%Y%m%d-%H%M%S) bash scripts/backup.sh --no-prune 2>&1
    ```
    - `.env not found` → run from the deploy directory, or the install is incomplete.
-   - Server version mismatch → `postgresql-client-17` missing in the postgres image (regression — escalate).
+   - `pg_dump` errors → `pg_dump` runs inside the postgres container, so the host needs no PostgreSQL client. Read `docker-compose logs postgres` and the script's output.
    - Disk full → see Scenario 4.
 
 ### Escalate
@@ -168,10 +169,14 @@ PagerDuty: `BomLens Portal scan running > 4h for project X`. No rule in [Alertin
 ```bash
 # 1. Which stage is it stuck at?
 curl -fsS "https://<your-host>/v1/scans/<scan_id>" \
-  -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.progress_payload, .latest_log_frame'
-# 2. Celery active tasks
+  -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.status, .progress_percent, .current_step'
+# 2. In the default installation the BomLens engine runs the scan on worker-engine
+#    (SCAN_ENGINE=bomlens). Look at its log; `celery inspect` does not reach it,
+#    because remote control is turned off on that worker.
+docker-compose logs --tail=200 worker-engine
+docker-compose exec worker-engine ps -ef
+# 3. With SCAN_ENGINE=inprocess the scan runs on worker-scan instead:
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-# 3. Worker process tree (look for orphaned subprocesses)
 docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 ```
 
@@ -183,8 +188,10 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
    ```
 2. **If cancel doesn't release the task (worker truly hung)**:
    ```bash
-   # Last resort — kills all in-flight tasks on this worker.
-   docker-compose restart worker-scan
+   # Last resort - stops all in-flight tasks on this worker. Use worker-scan
+   # instead of worker-engine when SCAN_ENGINE=inprocess. Without -t, the
+   # stop waits up to the scan time limit (70 minutes) for the running scans.
+   docker-compose restart -t 60 worker-engine
    ```
    Other in-flight scans on the same worker will be marked failed and require manual re-run.
 
@@ -197,7 +204,7 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 PagerDuty: `TrustedOSSWorkspaceDiskCritical` (example rule, see [Alerting](./alerting.md); covers only the workspace mount; a host-wide disk alert needs a node-level exporter, since `/metrics` does not publish that).
 
 ### Customer impact
-- In-flight scans continue. New scans are **blocked** at the `DISK_HARD_LIMIT_PCT` threshold (default 95%) — `/admin/scans` shows them as queued indefinitely.
+- In-flight scans continue. New scans are **rejected** at the `DISK_HARD_LIMIT_PCT` threshold (default 95%): `POST /v1/projects/{id}/scans` answers `503` ("Workspace Disk Full"), and nothing is queued. A CI job retries later. The portal reads `DISK_HARD_LIMIT_PCT` from the backend container, which Compose does not fill from `.env` (see step 4).
 
 ### Diagnose
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
@@ -206,8 +213,8 @@ PagerDuty: `TrustedOSSWorkspaceDiskCritical` (example rule, see [Alerting](./ale
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep bomlens_portal_workspace_disk_used_ratio
-# 1. Host-wide
-df -h /opt/trustedoss
+# 1. Host-wide: the filesystem that holds Docker's data, and Docker's own usage
+df -h "$(docker info -f '{{.DockerRootDir}}')"
 docker system df
 # 2. Per-card breakdown via the portal
 curl -fsS "https://<your-host>/v1/admin/disk" \
@@ -225,19 +232,30 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
    Then shrink the part that is large: shorten [scan retention](./scan-retention.md), lower `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (per-project ceiling on preserved source, default 1 GiB) or set `SCAN_SOURCE_RETENTION=sbom-only` (keeps only the SBOM, so re-matching keeps working but the file tree is not kept), or lower `SOURCE_ARCHIVE_RETENTION_HOURS` (default 24). Apply a changed value by creating the containers again, as in step 4 below, so that `worker-engine` reads it too.
-2. **Postgres bloat** (if `pg_database_size` > 2 GB and growth is recent): VACUUM the heavy tables.
+2. **Postgres bloat** (if `pg_database_size` > 2 GB and growth is recent): VACUUM the heavy tables. A plain `VACUUM` marks the space reusable without locking the tables. `VACUUM FULL` returns space to the disk, but it locks the table and needs free space for a full copy of it, so run it only in a maintenance window and not on a nearly full disk.
    ```bash
    docker-compose exec postgres psql -U trustedoss -d trustedoss \
-     -c "VACUUM FULL audit_logs, vulnerability_findings;"
+     -c "VACUUM audit_logs, vulnerability_findings;"
    ```
-3. **Trivy DB volume** (if `/admin/disk` shows `trivy_db` at fault): the Trivy DB is ~500 MB and should not grow further; if it has, prune the cache and re-download (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`).
+3. **Trivy DB volume** (if `/admin/disk` shows `trivy_db` at fault): the Trivy DB is ~500 MB and should not grow further; if it has, prune the cache and re-download (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). Do not do this with `TRIVY_DB_BOOTSTRAP_ON_START=false`: nothing downloads on boot there, and the database stays missing.
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
-   # Edit .env: DISK_HARD_LIMIT_PCT=98
+   # docker-compose.override.yml, next to docker-compose.yml:
+   #   services:
+   #     backend:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
+   #     worker-default:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
+   #     worker-scan:
+   #       environment:
+   #         DISK_HARD_LIMIT_PCT: "98"
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
+   A line `DISK_HARD_LIMIT_PCT=98` in `.env` alone does nothing, because the compose file does not pass that variable on. Set it on all three services: scheduled scans, retries and follow-up scans are started by the workers and stay blocked if only `backend` has the new value. See [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on).
 
 ### Escalate
 - After workspace cleanup, disk still > 90%, OR
@@ -261,7 +279,11 @@ docker-compose -f docker-compose.yml exec -T backend \
   | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
 # 2. Are the worker-scan replicas actually up and consuming?
 docker-compose -f docker-compose.yml ps worker-scan
-docker-compose -f docker-compose.yml exec worker-scan celery -A apps.backend.tasks.celery_app inspect active
+docker-compose -f docker-compose.yml exec worker-scan celery -A tasks.celery_app inspect active
+# 2b. The default engine's queue, trustedoss.engine, is not measured by the
+#     metrics above. Count it in Redis and check the engine worker:
+docker-compose exec redis redis-cli LLEN trustedoss.engine
+docker-compose ps worker-engine
 # 3. Recent scan throughput - are scans finishing, or piling up?
 curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.total'
@@ -270,8 +292,10 @@ curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
 ### Recover
 1. **This is arrival rate over capacity (the common case)**: scale the worker service the alert named. `worker-scan` for scan throughput, `worker-default` for everything else; scaling the wrong one does nothing (see the capacity guide linked above):
    ```bash
-   docker-compose -f docker-compose.yml up -d --scale worker-scan=4
+   # .env: WORKER_REPLICAS=4 (WORKER_DEFAULT_REPLICAS=N for worker-default), then
+   docker-compose up -d
    ```
+   In the default installation scans do not run on `worker-scan`. The BomLens engine runs them on `worker-engine`, whose concurrency is `ENGINE_CONCURRENCY` (default 2): raise it in `.env` and create the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). Scaling `worker-scan` speeds up scans only with `SCAN_ENGINE=inprocess`. The alert above does not measure the `trustedoss.engine` queue, so no alert comes when `worker-engine` falls behind.
 2. **This is a stuck worker, not real load**: if `celery inspect active` shows a task that has been running far longer than a normal scan (compare against `SCAN_HARD_TIME_LIMIT_SECONDS`), follow Scenario 3's recovery steps for that scan first. Clearing the stuck task frees the slot without permanently adding capacity you don't need.
 3. **Confirm it clears**: the alert re-fires on a cooldown (`QUEUE_BACKLOG_ALERT_COOLDOWN_SECONDS`, default 1h) while still breached, and stops once the backlog drops back at or under its threshold on a later beat tick (checked every 5 minutes).
 
@@ -326,7 +350,7 @@ docker-compose -f docker-compose.yml run --rm --entrypoint python worker-scan \
 ```
 
 The second command prints the count the guard would see. A healthy image prints
-a number in the twenties or thirties. Zero, or a traceback, is the fault.
+a number in the dozens. Zero, or a traceback, is the fault.
 
 ### Recover
 1. **A mismatched or partial image**: pull the tagged image again and recreate
@@ -425,12 +449,27 @@ Only if `degraded` persists for an extended period (hours) with no
 corresponding Redis outage found in steps 2-3 above. That is a bug in the
 probe itself, not an infrastructure incident.
 
+## Commands on Kubernetes {#kubernetes}
+
+The scenarios above show Compose commands. On a Helm install the same checks use `kubectl`. Every workload carries the label `app.kubernetes.io/component=<service>`, where `<service>` is the Compose service name (`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`), so the commands do not depend on the release name:
+
+| Compose | Kubernetes |
+|---|---|
+| `docker-compose logs --tail=200 worker-engine` | `kubectl -n trustedoss logs -l app.kubernetes.io/component=worker-engine --tail=200` |
+| `docker-compose exec backend <command>` | `kubectl -n trustedoss exec $(kubectl -n trustedoss get deploy -l app.kubernetes.io/component=backend -o name) -- <command>` |
+| `docker-compose restart worker-engine` | `kubectl -n trustedoss rollout restart deployment -l app.kubernetes.io/component=worker-engine` |
+| `docker-compose ps` | `kubectl -n trustedoss get pods` |
+| `WORKER_REPLICAS=4` in `.env` | set `worker.scan.replicaCount` (scans with `SCAN_ENGINE=inprocess`) or `worker.engine.replicaCount` (the default engine) and run `helm upgrade` with the values you installed with, see [Helm](../installation/helm.md) |
+| change a value in `.env` | change the Helm values (or `env.extraEnv`) and run `helm upgrade` |
+
+Settings that the chart has no value for, such as `DISK_HARD_LIMIT_PCT`, go into the `env.extraEnv` map of the values file, which reaches the backend, the workers and the beat.
+
 ## Standard escalation form
 
 When paging the portal dev team, attach:
 
-- Scenario number (1-5) and PagerDuty alert URL.
-- Portal version: `docker-compose -f docker-compose.yml exec backend python -c "from main import app; print(app.version)"`
+- Scenario number (1-7) and PagerDuty alert URL.
+- Portal version: the `IMAGE_TAG` in `.env`, or the `bomlens_portal_build_info` series on `/metrics`. (The application's own `app.version` is a fixed string and does not follow the release.)
 - Last 2000 lines of the relevant container: `docker-compose logs --tail=2000 <svc>`
 - For Trivy DB issues: the worker's `/var/lib/trivy/db/metadata.json` content and `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.
 - For scan issues: `<scan_id>` and `/v1/scans/<scan_id>` full JSON.

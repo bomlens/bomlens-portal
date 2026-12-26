@@ -3,7 +3,6 @@ id: live-demo
 title: Read-only demo
 description: Try BomLens Portal in the static demo in your browser, or run your own read-only demo instance with a nightly dataset reset.
 sidebar_label: Demo
-sidebar_position: 4
 ---
 
 # Read-only demo
@@ -58,18 +57,21 @@ licenses, SBOMs and reports, but **all writes are disabled**, and the dataset
 is reset to a clean state every night.
 
 An instance seeded with the demo dataset has the seeded demo accounts:
-`explore@demo.trustedoss.dev` (a super admin), `dev@demo.trustedoss.dev` (a
+`admin@demo.trustedoss.dev` and `explore@demo.trustedoss.dev` (super admins), `dev@demo.trustedoss.dev` (a
 developer) and the per-team `*-admin@demo.trustedoss.dev` accounts, all with
 the password from `DEMO_SUPER_ADMIN_PASSWORD` (see **Pin a stable demo
 password** below). The login page shows a **Fill demo credentials** button for
 `explore@demo.trustedoss.dev`; it fills the published default password, so
 once you pin your own, give visitors that one instead. There is no self-service sign-up: creating an account is a write.
 
-This is built from two independent pieces:
+This is built from these steps, in order:
 
-1. **`DEMO_READ_ONLY` read-only mode** (any deploy).
-2. **A daily reset** (a systemd timer on the demo host that runs the reset
+1. Install the portal ([Docker Compose](./docker-compose.md)) and set `DEMO_READ_ONLY` and `DEMO_SUPER_ADMIN_PASSWORD` in `.env`.
+2. Fill the demo dataset once.
+3. Install the daily reset (a systemd timer on the demo host that runs the reset
    script inside the backend container).
+
+Optionally, a demo overlay sizes the stack for a small host and lets visitors run bounded scans.
 
 ## 1. Read-only mode (`DEMO_READ_ONLY`)
 
@@ -80,7 +82,7 @@ DEMO_READ_ONLY=true
 ```
 
 (Accepted truthy values: `1`, `true`, `yes`, `on` — case-insensitive. Read at
-request time, so flipping it only needs a process restart, not a rebuild.)
+request time, so it needs the containers created again (see [Apply a change to `.env`](./docker-compose.md#apply-env-changes)), not a rebuild.)
 
 When enabled, a single middleware enforces the policy for the **whole API**, so
 no individual endpoint can escape it:
@@ -90,7 +92,7 @@ no individual endpoint can escape it:
 - **Writes are blocked by default** — every `POST` / `PUT` / `PATCH` / `DELETE`
   (and any other verb) is rejected unless it is on a tiny **allow-list**.
 - The allow-list is exactly the auth flows a demo still needs:
-  `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`. Everything else
+  `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, plus the two scan writes below when `DEMO_ALLOW_SANDBOX_SCANS` is on. Everything else
   — including self-registration, password reset/change, project creation, scan
   triggers, approvals, settings, webhooks, and file uploads — is blocked.
 
@@ -155,7 +157,32 @@ The SPA reads the flag from the public `GET /health` response
 
 The middleware is the real boundary; the UI gating only avoids dead-end clicks.
 
-## 2. Daily reset (systemd timer)
+### Demo overlay and visitor scans {#demo-overlay}
+
+`docker-compose.demo.yml` sizes the stack for a 2 vCPU / 4 GB host (memory caps, one scan slot, a modest Postgres) and caps a visitor's source download at 10 MiB, one scan at a time per team. It is layered on top of the production file. Name the files once in `.env`, so that every command, including `scripts/upgrade.sh` and `scripts/restore.sh`, uses them (those scripts read `COMPOSE_FILE` from `.env`, see `scripts/lib/compose_args.sh`; with `-f` on the command line only, they would drop the demo overlay):
+
+```bash
+# .env
+COMPOSE_FILE=docker-compose.yml:docker-compose.demo.yml
+```
+
+When `COMPOSE_FILE` is set, `docker-compose` no longer reads `docker-compose.override.yml` by itself. If you have an override file, list it last: `COMPOSE_FILE=docker-compose.yml:docker-compose.demo.yml:docker-compose.override.yml`. Then run the commands without `-f` and create the containers again after each change:
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+Set `DEMO_ALLOW_SANDBOX_SCANS=true` in `.env` as well (it works only together with `DEMO_READ_ONLY`) to let a visitor run a bounded live scan or upload an SBOM against the seeded **Demo Sandbox** project: it permits exactly `POST /v1/projects/{id}/scans` and `POST /v1/projects/{id}/sbom-ingest`, and everything else stays refused. Run the seed once more afterwards so the sandbox project exists.
+
+## 2. Fill the dataset and reset it daily (systemd timer)
+
+A normal installation has no demo data. Fill it once, by running the reset script by hand:
+
+```bash
+docker-compose -f docker-compose.yml exec -T -e APP_ENV=demo backend python -m scripts.reset_demo
+```
 
 On a demo host, run the reset on a **systemd timer**. The unit files ship in
 `deploy/systemd/`:
@@ -190,14 +217,18 @@ The reset (`apps/backend/scripts/reset_demo.py`):
 - **refuses to run** unless `APP_ENV` is `dev` or `demo` (it can never run
   against a production database).
 
-Install and enable the timer on the host:
+Before you copy the unit, edit it: it names `User=trustedoss`, `WorkingDirectory=/opt/trustedoss/portal` and the `docker-compose` path in `ExecStart`, and this guide creates none of them. Set the user that may run `docker-compose` on this host, the directory of your clone and the real path of `docker-compose` (`command -v docker-compose`); otherwise the timer fails every day and the data is never reset. Then install and enable the timer on the host:
 
 ```bash
 sudo cp deploy/systemd/trustedoss-demo-reset.service /etc/systemd/system/
 sudo cp deploy/systemd/trustedoss-demo-reset.timer   /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now trustedoss-demo-reset.timer
+sudo systemctl start trustedoss-demo-reset.service
+systemctl status trustedoss-demo-reset.service --no-pager
 ```
+
+The last two lines run one reset now and show whether it worked.
 
 :::note Pin a stable demo password
 Set `DEMO_SUPER_ADMIN_PASSWORD` in the host `.env`. Leaving it unset does
@@ -220,7 +251,7 @@ docker-compose -f docker-compose.yml exec -T -e APP_ENV=demo backend python -m s
 ## Local read-only demo (Docker Compose)
 
 The read-only mode works on any deploy — for a local read-only instance, add
-`DEMO_READ_ONLY=true` to your `.env` and recreate the backend (`docker-compose up -d backend`). The systemd timer
+`DEMO_READ_ONLY=true` to your `.env` and recreate the backend (`docker-compose -f docker-compose.dev.yml up -d backend`). The systemd timer
 is for the demo host; locally, re-run the reset inside the backend container
 whenever you want a clean dataset:
 

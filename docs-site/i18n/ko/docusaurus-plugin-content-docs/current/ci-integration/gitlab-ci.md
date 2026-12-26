@@ -3,7 +3,6 @@ id: gitlab-ci
 title: GitLab CI
 description: include 가능한 templates/gitlab-ci.yml로 BomLens Portal을 GitLab CI에 연결합니다 — 트리거·폴링·게이트·코멘트.
 sidebar_label: GitLab CI
-sidebar_position: 2
 ---
 
 # GitLab CI
@@ -47,7 +46,7 @@ include:
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  TRUSTEDOSS_PROJECT_ID: '<프로젝트 UUID>'
   # TRUSTEDOSS_API_KEY는 masked CI/CD 변수입니다 — 여기에 절대 적지 마세요.
 ```
 
@@ -96,7 +95,7 @@ variables:
 
 ### 1. API Key 생성
 
-포털에서 **/integrations → API keys → Create API key**. 이 파이프라인이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 읽기 및 쓰기로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
+포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 이 파이프라인이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### 2. masked CI/CD 변수로 Key 저장
 
@@ -129,6 +128,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_API_KEY` | yes | — | API Key(masked CI/CD 변수). |
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | 프로젝트 UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` 또는 `container`. |
+| `TRUSTEDOSS_IMAGE_REF` | `container`일 때 | — | 포털이 받아 올 이미지입니다. 예: `registry.example.com/acme/api:1.4.0`. 잡이 실행되기 전에 푸시해 두세요. |
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | `false`(대소문자 무관)일 때만 권고 모드입니다. 게이트가 실패해도 잡은 계속되고 그 사실을 출력합니다. 그 밖의 값은 게이트 실패 시 1로 종료합니다. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | 최종 상태까지 기다리는 최대 초. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | 폴링 간격(초). |
@@ -150,25 +150,31 @@ include:
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  TRUSTEDOSS_PROJECT_ID: '<프로젝트 UUID>'
   TRUSTEDOSS_FAIL_ON_GATE: 'false'
+
+sca:
+  extends: .trustedoss-sca
 ```
 
 잡은 green을 유지하고 MR 노트는 그대로 게시됩니다.
 
-### 보호된 브랜치에서만 실행
+### 보호된 브랜치와 머지 요청에서만 실행
 
-include한 잡의 rules를 오버라이드:
+include한 잡의 rules를 오버라이드합니다. 이 잡을 확장하는 잡이 있어야 실행됩니다.
 
 ```yaml
 include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
-.trustedoss-sca:
+sca:
+  extends: .trustedoss-sca
   rules:
     - if: '$CI_COMMIT_REF_PROTECTED == "true"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 ```
+
+두 번째 규칙은 모든 머지 요청 파이프라인에서도 스캔을 실행합니다. 보호된 브랜치만 스캔하려면 이 규칙을 빼세요.
 
 ### 컨테이너 스캔을 별도 잡으로
 
@@ -180,7 +186,10 @@ trustedoss:scan-container:
   extends: .trustedoss-sca
   variables:
     TRUSTEDOSS_SCAN_KIND: 'container'
+    TRUSTEDOSS_IMAGE_REF: '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA'
 ```
+
+컨테이너 스캔에는 `TRUSTEDOSS_IMAGE_REF`가 필수입니다. 없으면 잡이 요청을 보내기 전에 `FATAL: TRUSTEDOSS_SCAN_KIND is 'container' but TRUSTEDOSS_IMAGE_REF is empty.`로 멈춥니다. 이미지는 포털이 직접 받아 오므로 앞선 잡에서 푸시해 두고, 포털이 그 레지스트리를 읽을 수 있어야 합니다.
 
 ### 태그 핀
 
@@ -188,36 +197,17 @@ trustedoss:scan-container:
 
 ## 템플릿 해부 (고급)
 
-러너가 `include`를 위해 GitHub에 도달하지 못하는 등의 이유로 잡을 복사·인라인해야 한다면 표준 형태는 다음과 같습니다.
+러너가 `include`를 위해 GitHub에 도달하지 못한다면 템플릿을 자기 저장소에 복사해 그 복사본을 include하세요.
 
 ```yaml
-.trustedoss-sca:
-  image: alpine:3.20
-  stage: test
-  environment:
-    name: trusca-upload
-    action: access
-  before_script:
-    - apk add --no-cache curl jq bash ca-certificates
-  script:
-    - bash -c '
-        set -euo pipefail;
-        SCAN_ID=$(printf "header = \"Authorization: Bearer %s\"\n" "${TRUSTEDOSS_API_KEY}" |
-          curl -q -K - -fsS -X POST
-          -H "Content-Type: application/json"
-          -d "{\"kind\": \"${TRUSTEDOSS_SCAN_KIND:-source}\"}"
-          "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/scans"
-          | jq -r .id);
-        echo "scan_id=$SCAN_ID";
-        # 최종 상태까지 폴링 …
-        # 게이트 평가, MR 노트 게시, 0/1 종료
-      '
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+include:
+  - local: 'ci/trustedoss-sca.yml'   # templates/gitlab-ci.yml의 복사본
+
+sca:
+  extends: .trustedoss-sca
 ```
 
-전체 표준 버전은 [`templates/gitlab-ci.yml`](https://github.com/bomlens/bomlens-portal/blob/main/templates/gitlab-ci.yml)에 있습니다. fork 전에 읽어 보세요. 다시 구현하고 싶지 않은 엣지 케이스(폴링 중 네트워크 단절, masked-token 회전)를 다룹니다.
+템플릿은 [`templates/gitlab-ci.yml`](https://github.com/bomlens/bomlens-portal/blob/main/templates/gitlab-ci.yml)입니다. 잡을 직접 작성하지 말고, 사용하는 릴리스 태그의 파일 전체를 복사하세요. 폴링, 게이트, 머지 요청 노트, 폴링 중 네트워크 단절, masked 토큰 회전 같은 엣지 케이스를 이미 다루고 있어 다시 구현할 필요가 없습니다. 이 파일은 숨은 잡 `.trustedoss-sca`를 정의하며(`image`, `environment`, `before_script`, `script`, `rules`), 여러분의 잡이 이를 확장합니다.
 
 ## ref가 보존 키가 되는 방식 {#how-the-ref-becomes-a-retention-key}
 
@@ -225,7 +215,7 @@ trustedoss:scan-container:
 
 워커가 체크아웃하는 것도 이 ref입니다. 그래서 스캔은 저장소의 기본 HEAD가 아니라 그 브랜치의 코드를 봅니다. 워커가 시작할 시점에 그 ref가 사라졌다면(머지 후 브랜치가 삭제된 경우 등) 기본 브랜치로 넘어가고 원하던 ref를 `metadata.ref_fallback`에 기록합니다.
 
-템플릿은 MR IID도 `metadata.merge_request_iid`로 함께 보내지만 이 값은 참고용으로 기록될 뿐 보존 키가 되지 않습니다. 그래서 MR의 스캔은 `mr-<iid>`가 아니라 소스 브랜치 이름으로 묶입니다. MR 단위로 묶고 싶다면 트리거와 게이트 조회 양쪽에서 ref로 `refs/merge-requests/$CI_MERGE_REQUEST_IID/head`를 보내세요. 이 형태로 보내면 워커가 소스 브랜치 끝이 아니라 머지 결과를 체크아웃합니다.
+템플릿은 MR IID도 `metadata.merge_request_iid`로 함께 보내지만 이 값은 참고용으로 기록될 뿐 보존 키가 되지 않습니다. 그래서 MR의 스캔은 `mr-<iid>`가 아니라 소스 브랜치 이름으로 묶입니다. MR 단위로 묶고 싶다면 트리거와 게이트 조회 양쪽에서 ref로 `refs/merge-requests/$CI_MERGE_REQUEST_IID/head`를 보내세요. 이 ref는 머지 요청의 소스 브랜치 헤드이므로 워커는 이 형태로 받아도 소스 브랜치 끝을 체크아웃합니다. 이 템플릿은 병합 결과를 스캔하지 않습니다. 병합 결과 파이프라인에서는 `TRUSTEDOSS_PIN_COMMIT`을 켜지 마세요. 이때 `CI_COMMIT_SHA`는 머지 커밋인데, 고정할 커밋은 [ref에 들어 있어야](../reference/commit-pinned-scans.md#request) 하고 머지 커밋은 소스 브랜치에 없으므로 스캔이 실패합니다.
 
 같은 ref가 게이트 조회에도 쓰이고, 이것이 MR의 판정을 그 MR의 것으로 지켜 줍니다. ref가 없으면 포털은 프로젝트 메인 라인에서 가장 최근에 성공한 스캔으로 답하므로, 자기 스캔이 끝나기를 기다린 MR 파이프라인이 정작 `main` 기준으로 판정됩니다.
 
@@ -272,7 +262,7 @@ GitLab은 빈 변수를 제거합니다. 관련 환경 / 브랜치에 `TRUSTEDOS
 
 ### `POST /scans`에서 "Forbidden"
 
-Key에는 동작별 권한이 없으므로 `scan:trigger` 누락이 원인일 수 없습니다. 셋 중 하나입니다. 발급한 사용자가 그 프로젝트의 팀 구성원이 아니거나, 그 팀에서의 역할이 `developer` 미만이거나, Key가 `TRUSTEDOSS_PROJECT_ID`와 다른 프로젝트에 묶여 있습니다. **/integrations → API keys**에서 Key의 scope를, 그리고 프로젝트 팀에서 발급자의 역할을 확인하세요.
+Key에는 동작별 권한이 없으므로 `scan:trigger` 누락이 원인일 수 없습니다. 응답 본문의 `detail`이 원인을 알려 주며, 넷 중 하나입니다. Key가 읽기 전용이거나(기본값입니다. "이 키가 할 수 있는 일"을 "읽기·쓰기"로 한 키를 발급하세요), 발급한 사용자가 그 프로젝트의 팀 구성원이 아니거나, 프로젝트가 속한 그룹에서 그 사용자의 역할이 `developer` 미만이거나, Key가 `TRUSTEDOSS_PROJECT_ID`와 다른 프로젝트에 묶여 있습니다. **통합** 화면에서 Key의 scope를, 그리고 프로젝트가 속한 그룹에서 발급자의 역할을 확인하세요.
 
 참고로 `GET /gate-result`는 다른 프로젝트를 겨냥한 요청에 403이 아니라 404로 답합니다. 프로젝트의 존재 자체를 감추기 때문이고, 두 엔드포인트의 차이는 의도된 것입니다.
 

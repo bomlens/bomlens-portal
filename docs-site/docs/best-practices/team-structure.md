@@ -1,14 +1,13 @@
 ---
 id: team-structure
 title: Team structure
-description: "Organize BomLens Portal Organizations, Teams, and roles: Super Admin / Team Admin / Developer, project visibility, and when to split a team."
+description: "Organize BomLens Portal Organizations, Teams, and roles: Super Admin / Team Admin / Developer / Viewer, project visibility, and when to split a team."
 sidebar_label: Team structure
-sidebar_position: 3
 ---
 
 # Team structure
 
-BomLens Portal models authorization as one **Organization**, many **Teams**, and three **Roles**. Projects belong to teams; roles are granted per team. The structure decides who can scan what, who can dispose approvals, and who sees which projects, so it is worth designing rather than growing by accident. This page helps you choose a team layout that matches how your engineering org actually works.
+BomLens Portal models authorization as one **Organization**, many **Teams**, and four **Roles**. Projects belong to teams; roles are granted per team. The structure decides who can scan what, who can dispose approvals, and who sees which projects, so it is worth designing rather than growing by accident. This page helps you choose a team layout that matches how your engineering org actually works.
 
 :::note Audience
 `super_admin` laying out the organization at install time, and Team Admin deciding whether their team should split. Familiarity with the [RBAC model](../admin-guide/users-and-teams.md). RBAC is Role-Based Access Control: permissions attach to roles, not individuals.
@@ -21,7 +20,8 @@ Organization (one per deployment)
 ├── Super Admin        — system-wide: all /admin screens, create/delete teams, edit any project
 ├── Team A
 │   ├── Team Admin     - manages Team A's projects, policy, API keys; disposes approvals
-│   └── Developer      — runs scans, triages findings in Team A's projects
+│   ├── Developer      - runs scans, triages findings in Team A's projects
+│   └── Viewer         - reads Team A's projects, changes nothing
 └── Team B
     └── ...
 ```
@@ -38,7 +38,8 @@ Grant the least role that lets someone do their job:
 |---|---|---|
 | **`super_admin`** | The operators who run the deployment — install, upgrade, backup, Trivy DB, org-wide policy. | Ordinary engineers. A super-admin can read every team's data. |
 | **Team Admin** | A team's tech lead or compliance owner: manages the team's projects, policy and API keys, and disposes approvals. A super admin adds and removes members. | Every engineer on the team. |
-| **`developer`** | Engineers who scan and triage. | Anyone who only needs to read a report — reading is already covered by team membership. |
+| **`developer`** | Engineers who scan and triage. | Anyone who only needs to read a report: give them `viewer`. |
+| **`viewer`** | People who only read results: auditors, managers, engineers of other teams who consume a component. | Anyone who has to start a scan or triage a finding. |
 
 :::caution Keep at least two super-admins
 The portal refuses to demote or deactivate the *last* active `super_admin`, but that guard is a floor, not a plan. Always have a second super-admin so an off-boarding or a forgotten password never locks you out of `/admin`. See [last-super-admin protection](../admin-guide/users-and-teams.md#last-super-admin-protection).
@@ -77,7 +78,7 @@ When the same dependency shows up in several teams' projects, each project raise
 Review the layout you chose:
 
 <!-- docs-uat: id=bp-team-structure-1 kind=manual tier=manual -->
-1. Every engineer holds the least role that lets them work — `developer` unless they manage members, policy, or approvals.
+1. Every person holds the least role that lets them work: `viewer` to read only, `developer` to scan and triage, Team Admin only to manage policy, API keys, or approvals.
 <!-- docs-uat: id=bp-team-structure-2 kind=manual tier=manual -->
 2. At least two active `super_admin` accounts exist.
 <!-- docs-uat: id=bp-team-structure-3 kind=manual tier=manual -->

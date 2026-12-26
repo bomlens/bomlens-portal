@@ -3,7 +3,6 @@ id: notifications
 title: 알림
 description: 스캔·게이트·CVE·SLA·승인 이벤트에 대한 인앱·이메일·Slack·Teams 알림을 읽고, 설정하고, 무음 처리합니다.
 sidebar_label: 알림
-sidebar_position: 8
 ---
 
 # 알림
@@ -12,7 +11,7 @@ sidebar_position: 8
 알림 시스템은 관심 있는 프로젝트의 이벤트를 알려 줍니다. 예약 스캔의 완료와 실패, 내가 올린 승인 요청의 결정, 조치 기한을 넘긴 결과, 새로 공개된 악성 패키지 권고, [트리거](#트리거)에 나열한 보안 검사 이벤트입니다. 알림은 **네 채널**(인앱·이메일·Slack·Microsoft Teams)로 나가며, 어떤 채널로 받을지는 전역으로 정합니다. 현재 어떤 이벤트가 어느 채널로 가는지는 [채널별로 보내는 알림](#channels-today)에 정리했습니다.
 
 :::note 대상 독자
-로그인된 모든 사용자. 헤더 종 아이콘과 `/notifications` 페이지는 모든 역할에 표시됩니다. admin은 추가로 SMTP / Slack / Teams 전송 경로를 [디스크·시스템 health](../admin-guide/disk-and-health.md)에서 구성합니다.
+로그인된 모든 사용자. 헤더 종 아이콘과 `/notifications` 페이지는 모든 역할에 표시됩니다. 운영자는 [환경 변수](../reference/env-variables.md)에 나온 `SMTP_*`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL` 설정으로 전송 경로를 구성합니다. 알림은 180일 뒤 삭제됩니다(`NOTIFICATION_RETENTION_DAYS`).
 :::
 
 :::note
@@ -43,12 +42,12 @@ sidebar_position: 8
 
 - **제목** - 읽지 않은 동안 굵게.
 - **본문** - 한두 줄.
-- **채널 아이콘** — 본인에게 이 이벤트를 어떤 채널로 전달했는지(인앱은 항상 표시; 이메일·Slack·Teams는 옵트인한 경우만).
+- **종류 아이콘**: 알림의 종류(스캔, 승인, 보안 등)를 나타내며 전달 채널을 뜻하지 않습니다.
 - **타임스탬프** — 호버 시 절대시각, 평소에는 상대시각.
 - **읽음 처리** — 행의 어디든 클릭하면 읽음 처리되며 행이 흐리게 표시됩니다.
 - **열기** — 클릭하면 원본 리소스로 이동하며 도중에 읽음 처리됩니다.
 
-일괄 동작: **Mark all as read**(현재 페이지의 읽지 않음 배지를 정리).
+일괄 동작: **모두 읽음 표시**는 보이는 페이지만이 아니라 읽지 않은 알림 전체를 읽음으로 바꿉니다.
 
 제목과 본문은 포털에서 고른 언어로 표시됩니다. 알림은 어떤 메시지인지와
 그 안에 들어갈 값(프로젝트 이름, 건수, 날짜)을 함께 저장하고, 화면이 이를
@@ -56,15 +55,15 @@ sidebar_position: 8
 이번 릴리스 이전에 저장된 알림과 현재 버전이 아직 모르는 메시지는 저장된
 영어 문장 그대로 표시됩니다.
 
-## 환경설정
+## 알림 채널 {#preferences}
 
-인박스 아래의 **Preferences** 섹션은 트리거별로 **전역·채널별** 토글 4개를 나열합니다. 선택은 모든 트리거에 동일하게 적용됩니다 — 현재 릴리스에서는 트리거별 매트릭스가 없습니다([이 릴리스에 없는 것](#roadmap) 참고).
+인박스 아래의 **알림 채널** 섹션에는 **전역·채널별** 토글 4개가 있습니다. 선택은 모든 트리거에 동일하게 적용됩니다 — 현재 릴리스에서는 트리거별 매트릭스가 없습니다([이 릴리스에 없는 것](#roadmap) 참고).
 
 ![알림 환경설정 — 이메일·Slack·Teams 채널 토글과 항상 켜진 인앱 행 — KO locale](/img/screenshots/user-notifications-prefs-ko.png)
 
 | 채널 | 기본값 | 비고 |
 |---|---|---|
-| 인앱 | 켜짐 | 폴백 채널. 항상 사용 가능; 대칭성을 위해 토글은 노출됩니다. |
+| 인앱 | 켜짐 | 폴백 채널. 끌 수 없습니다. |
 | 이메일 | 켜짐 | 운영자가 `SMTP_*`를 구성해야 동작. 대부분의 알림은 이메일로 가지 않습니다. [채널별로 보내는 알림](#channels-today)을 참고하세요. |
 | Slack | 꺼짐 | `SLACK_WEBHOOK_URL` 구성 필요. |
 | Teams | 꺼짐 | `TEAMS_WEBHOOK_URL` 구성 필요. |
@@ -119,7 +118,21 @@ sidebar_position: 8
 
 규칙을 하나도 쓰지 않으면 아무것도 달라지지 않습니다. 모든 알림이 지금까지와
 똑같은 곳으로 갑니다.
+
 :::
+
+### 규칙 쓰기 {#writing-a-rule}
+
+규칙을 만드는 화면은 없으므로 API를 씁니다. 필드는 `name`(필수, 200자 이하), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients`(최대 50개), `is_active`입니다. 알 수 없는 종류, 심각도, 채널은 `422`로 거절합니다. 규칙은 프로젝트 정보가 있는 이벤트에만 적용되므로 `approval_state_changed`, `malicious_detected` 같은 이벤트에는 닿지 않습니다. `kinds`는 `new_critical_cve`를 거절하고, `cve_detected`는 받지만 맞는 이벤트가 없으므로 새 CVE를 받으려면 `kinds`를 생략하세요. 한 팀의 High 이상 새 CVE를 보안 팀에 메일로 보내는 예시입니다.
+
+<!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
+```bash
+curl -sS -X POST https://<your-host>/v1/notification-rules/teams/<team-uuid> \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "Security team: high CVEs", "min_severity": "high", "channels": ["email"], "email_recipients": ["security@example.com"]}'
+```
+
+규칙은 `DELETE /v1/notification-rules/{rule_id}`로 지웁니다(`204`).
 
 ## 종 아이콘은 얼마나 신선한가?
 
@@ -138,12 +151,12 @@ sidebar_position: 8
 |---|---|
 | `scan_completed` | 프로젝트의 **예약** 스캔이 성공으로 끝났을 때. 프로젝트 팀의 모든 구성원이 받습니다. 직접 시작한 스캔이나 웹훅·CI가 시작한 스캔은 알림을 보내지 않습니다. |
 | `scan_failed` | 프로젝트의 **예약** 스캔이 실패했을 때. 받는 사람과 제한은 `scan_completed`와 같습니다. |
-| `cve_detected` | 발송하지 않습니다. 재매칭이 찾은 새 CVE는 알림함이 아니라 배포에 설정한 Slack·Teams 웹훅으로 갑니다. [재탐지](./vulnerabilities.md#재탐지)를 참고하세요. |
+| `cve_detected` | 발송하지 않습니다. 재매칭이 찾은 새 CVE는 알림함이 아니라 배포에 설정한 Slack·Teams 웹훅으로 갑니다. [재탐지](../admin-guide/vulnerability-data.md#re-detection)를 참고하세요. |
 | `license_violation` | 발송하지 않습니다. 금지 라이선스는 프로젝트의 **라이선스** 탭에 표시되고 빌드 게이트를 실패시킵니다. |
 | `approval_pending` | 컴포넌트 승인 요청을 만들 때는 발송하지 않습니다. 검토자는 **승인** 화면에서 대기 중인 요청을 확인합니다. 이 종류는 사용자 익명화 요청이 만료될 때 쓰이며, 컴포넌트 승인과는 관계가 없습니다. |
 | `approval_state_changed` | 내가 올린 컴포넌트 승인 요청이 승인되거나 반려됐을 때. 검토 단계로 옮기는 것은 알리지 않습니다. 스캔이 자동으로 만든 요청에는 요청자가 없어 결과를 알리는 사람이 없습니다. |
 | `policy_gate_failed` | 발송하지 않습니다. CI 잡은 종료 코드로, 커밋 상태 모드에서는 커밋 상태로 게이트 실패를 알립니다. |
-| `vuln_sla_breach` | 프로젝트 최신 성공 스캔의 미해결 결과가 직전 일일 sweep(02:45 UTC) 이후 조치 SLA 기한을 넘김. 놓친 실행은 다음 실행이 최대 7일 전까지 채웁니다. 알림은 프로젝트당 1건이며, 해당 프로젝트 취약점 탭을 기한 초과로 미리 필터한 링크를 담습니다. 소유 팀의 활성 멤버 모두에게 전달됩니다. 아카이브된 프로젝트는 건너뜁니다. [조치 SLA와 경과시간 추적](./vulnerabilities.md#sla) 참고. |
+| `vuln_sla_breach` | 프로젝트 최신 성공 스캔의 미해결 결과가 직전 일일 sweep(02:45 UTC) 이후 조치 SLA 기한을 넘김. 놓친 실행은 다음 실행이 최대 7일 전까지 채웁니다. 알림은 프로젝트당 1건이며, 해당 프로젝트 취약점 탭을 기한 초과로 미리 필터한 링크를 담습니다. 소유 팀의 활성 멤버 모두에게 전달됩니다. 아카이브된 프로젝트는 건너뜁니다. [조치 SLA와 경과시간 추적](./vulnerability-deadlines.md#sla) 참고. |
 | `malicious_detected` | 프로젝트 최신 성공 스캔에 이미 들어 있던 컴포넌트가 새로 나온 악성 패키지 권고에서 지목됨(주간 재확인, 일요일 02:40 UTC). 아무도 지난 릴리스를 다시 스캔하지 않으므로 스캔으로는 나오지 않는 결과입니다. 소유 팀의 모든 멤버에게 전달합니다. 버전 올리기로 끝낼 일이 아니라 사고로 다루십시오 — 배포된 산출물 자체가 공격이므로 해당 패키지를 제거하고 빌드가 접근할 수 있었던 자격 증명을 모두 교체해야 합니다. [악성 패키지](./components-and-licenses.md#known-malicious-packages) 참고. |
 | `security_check` | 보안 검사 업로드와 그 결과에 사람의 판단이 필요할 때 보냅니다. 근거 업로드 키가 곧 만료되거나 유효하지 않게 되었을 때, 해결이 보류되었을 때, 예외가 끝났을 때, 결과가 조치 기한을 넘겼을 때, 검사의 기준 출처가 바뀌었을 때입니다. 메시지별 내용과 받는 사람은 [보안 검사 알림](#security-check-notifications)에 있습니다. |
 | `account_security` | 로그인 방식이 바뀌었을 때 보냅니다. 2단계 로그인이 켜졌을 때, 새 복구 코드가 발급되었을 때, 관리자가 두 번째 인증 수단을 해제했을 때입니다. 해당 계정에 가며 프로필로 연결됩니다. 본인이 한 변경이 아니면 비밀번호를 바꾸고 관리자에게 알리십시오. |
@@ -152,7 +165,7 @@ sidebar_position: 8
 | `exception_requested` | 누군가 [탐지 결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
 | `exception_decided` | 내가 요청한 탐지 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
 
-채널 선택은 전역입니다. **Preferences** 탭이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며(인앱 알림 설정은 그대로 존중), 이메일·Slack·Teams로는 나가지 않습니다. `account_security`는 인앱 스위치를 꺼도 항상 알림함에 남습니다.
+채널 선택은 전역입니다. **알림 채널** 섹션이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며 이메일·Slack·Teams로는 나가지 않습니다.
 
 예외 관련 두 트리거는 `SECURITY_FINDING_STATES_ENABLED`와 `GATE_VERDICTS_ENABLED`가 모두 켜져 있을 때만 보냅니다. 게이트 판정이 꺼져 있으면 결정을 기다리는 병합이 없으므로, 승인자는 **승인** 화면을 직접 엽니다.
 
@@ -182,7 +195,7 @@ sidebar_position: 8
 <!-- docs-uat: id=notifications-mark-read-decrements kind=ui harness=notificationsMarkReadDecrements tier=nightly -->
 - 두 번째 탭에서 `/notifications`를 열고 한 행을 읽음 처리하면 첫 번째 탭의 종 배지가 60초 내에 감소합니다.
 <!-- docs-uat: id=notifications-email-disable-inapp-only kind=ui harness=notificationsEmailDisableInappOnly tier=nightly -->
-- **Preferences**에서 Slack 채널을 전역 비활성화(스위치는 바꾸는 즉시 저장됨)한 뒤 다음 `approval_state_changed` 이벤트가 오면, 그 알림은 인앱으로만 도착합니다.
+- **알림 채널**에서 Slack 채널을 전역 비활성화(스위치는 바꾸는 즉시 저장됨)한 뒤 다음 `approval_state_changed` 이벤트가 오면, 그 알림은 인앱으로만 도착합니다.
 
 ## 트러블슈팅
 

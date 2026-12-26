@@ -19,7 +19,7 @@ sidebar_label: 변경 요청 API
 약하게 만들면 정책 쓰기는 정책을 바꾸는 대신 요청을 기록하고, 요청자가 아닌
 관리자가 그 요청을 적용하거나 거절합니다. 게이트별 정책과 조직의 변경 설정은
 [검사 정책 API](check-policies-api.md)가 요청을 만들고, 빌드 게이트 정책, 적용 제외
-선언, 기준 업로드 키 쓰기도 요청을 만듭니다([자세히](check-policies-api.md#other-writes)).
+선언, 근거 업로드 키 쓰기도 요청을 만듭니다([자세히](check-policies-api.md#other-writes)).
 서비스의 노출이나 환경을 낮추는 변경과, 프로젝트의 서비스 등급을 낮추는 연결이나 해제도 요청을 엽니다([자세히](services-api.md#approval)). 이 문서는 요청을 읽고 결정하는 방법을 다룹니다.
 
 ```
@@ -32,17 +32,26 @@ POST  /v1/change-requests/{change_request_id}/cancel
 모든 엔드포인트는 로그인한 사용자가 필요합니다. 오류는 Problem Details
 (`application/problem+json`) 형식이며 `reason` 값을 함께 보냅니다.
 
+`GET /v1/change-requests`는 `state`를 필터로 받으며, 이 파라미터는 반복할 수
+있습니다(`?state=pending&state=applied`). 응답은 `{"items": [...], "total": N}`이고
+볼 수 있는 요청을 한 번에 모두 돌려줍니다. 목록은 페이지로 나뉘지 않으며 `total`은
+돌려준 항목 수입니다.
+
 ## 요청에 기록되는 내용 {#fields}
 
 | 필드 | 뜻 |
 |---|---|
 | `target_kind` | 무엇을 바꾸는 요청인지 나타냅니다. `gate_policy`, `check_policy`, `not_applicable`, `baseline_key`, `org_setting`, `service_attribute`, `service_link` 중 하나입니다. |
 | `target_id`, `target_key` | 변경 대상인 그룹, 프로젝트, 서비스 또는 조직입니다. 대상 하나에 여러 부분이 있으면 `target_key`가 그 부분(검사 종류, 설정 이름)을 가리킵니다. |
-| `group_id` | 결정하는 관리자가 속한 그룹입니다. 조직 전체에 걸친 변경이면 비어 있고 super admin이 결정합니다. |
+| `group_id` | 결정하는 관리자가 속한 그룹입니다. 조직 전체에 걸친 변경이면 비어 있고 슈퍼 관리자가 결정합니다. |
 | `payload` | 요청한 변경 내용입니다. |
 | `base_revision` | 변경 내용을 계산할 때 기준으로 삼은 조직 정책 리비전입니다. 그사이 다른 정책 변경이 반영되면 승인 시 409(`revision_conflict`)로 응답합니다. |
 | `classification` | 변경이 어디서든 차단을 약하게 만들면 `loosening`, 아니면 `other`입니다. |
 | `state` | `pending`, `applied`, `rejected`, `cancelled`, `expired` 중 하나입니다. |
+| `justification` | 요청자가 적은 사유입니다. 없으면 null입니다. |
+| `requested_by_user_id` | 요청을 연 사용자입니다. 그 계정이 삭제되었으면 null입니다. |
+| `decided_by_user_id`, `decision_note` | 결정한 사용자와 그가 남긴 메모입니다. 대기 중에는 null입니다. |
+| `created_at`, `closed_at` | 요청을 연 시각과 `pending`을 벗어난 시각입니다(대기 중에는 `closed_at`이 null). |
 | `expires_at` | 요청 후 14일입니다. 이 시각이 지난 대기 요청은 한 시간 안에 `expired`로 닫히고 결정할 수 없습니다. |
 
 대상 하나에는 대기 중인 요청이 하나만 있을 수 있습니다. 대기 중인 요청이 있을 때
@@ -51,19 +60,19 @@ POST  /v1/change-requests/{change_request_id}/cancel
 ## 보는 사람과 결정하는 사람 {#who-decides}
 
 요청은 그 그룹의 구성원, 중첩 그룹이 아래로 이어질 때 상위 그룹의 구성원,
-super admin이 볼 수 있습니다. 요청 그룹의 그룹 관리자와 super admin이 결정합니다.
-그룹 관리자가 요청자 한 명뿐이면 super admin이 결정합니다.
+슈퍼 관리자가 볼 수 있습니다. 요청 그룹의 팀 관리자와 슈퍼 관리자가 결정합니다.
+팀 관리자가 요청자 한 명뿐이면 슈퍼 관리자가 결정합니다.
 
 요청 대상이 다른 그룹으로 옮겨지면(예: 프로젝트를 다른 그룹 아래로 옮긴 경우)
 요청도 따라갑니다. 다음 결정이나 철회 때 호출한 사람을 대상이 지금 속한 그룹
 기준으로 다시 확인하고, 요청에 새 그룹을 기록합니다. 그 뒤로는 목록과 승인
 대기열에서도 새 그룹 사람에게 보입니다. 조직 전체로 옮겨지거나 조직 전체에서
-그룹으로 옮겨지는 경우도 같습니다. 대상이 조직 전체로 옮겨진 요청에 대해 그룹 관리자는
+그룹으로 옮겨지는 경우도 같습니다. 대상이 조직 전체로 옮겨진 요청에 대해 팀 관리자는
 볼 수 없는 그룹의 요청과 같이 404를 받습니다.
 
-요청자는 super admin이라도 자기 요청을 결정할 수 없습니다. 그래서 관리자가 super
-admin 한 명뿐인 배포에서는 혼자서 정책을 완화할 수 없습니다. 그룹에 관리자를 한 명
-더 두거나 super admin을 한 명 더 두고, 그 사람이 결정하게 하십시오.
+요청자는 슈퍼 관리자라도 자기 요청을 결정할 수 없습니다. 그래서 관리자가 슈퍼 관리자
+한 명뿐인 배포에서는 혼자서 정책을 완화할 수 없습니다. 그룹에 관리자를 한 명
+더 두거나 슈퍼 관리자를 한 명 더 두고, 그 사람이 결정하게 하십시오.
 
 ## 결정하기 {#decide}
 
@@ -73,6 +82,8 @@ Content-Type: application/json
 
 {"approve": true, "note": "Agreed for the release freeze"}
 ```
+
+`note`는 선택이며 2000자까지 쓸 수 있습니다.
 
 승인하면 같은 트랜잭션 안에서 변경이 적용되고, 조직의 정책 리비전이 1 올라가며,
 요청은 `applied`가 되고, 요청자에게 알림이 갑니다. 거절은 요청만 바꿉니다.
@@ -97,7 +108,7 @@ Content-Type: application/json
 | 409 | `requester_gone` | 요청자 계정이 삭제되었습니다. 다시 요청하십시오. |
 | 409 | `revision_conflict` | 요청 이후 정책이 바뀌었습니다. 요청은 대기 상태로 남습니다. 요청을 철회하고 현재 정책을 기준으로 다시 요청하십시오. |
 | 409 | `requester_not_authorized` | 요청자가 변경이 미치는 그룹 중 일부를 더는 관리하지 않습니다. 요청은 대기 상태로 남고 아무것도 바뀌지 않습니다. |
-| 409 | `apply_unavailable` | 이 종류의 요청은 아직 적용할 수 없거나, [검사 정책 API](check-policies-api.md)가 꺼져 있거나, 요청 이후 그룹 상속 설정이 바뀌었거나, 요청한 변경을 더는 할 수 없습니다(읽기 전용이 된 기준 업로드 키, 사라진 프로젝트나 서비스, 다른 조직으로 옮긴 서비스, 요청이 `previous`에 기록한 값을 더는 갖지 않은 서비스나 프로젝트, 요청 이후 연결된 프로젝트가 바뀐 서비스, 더는 맞지 않는 연결), `service_attribute`나 `service_link` 요청인데 서비스 기능이 꺼져 있습니다. 요청은 대기 상태로 남고 아무것도 바뀌지 않습니다. |
+| 409 | `apply_unavailable` | 이 종류의 요청은 아직 적용할 수 없거나, [검사 정책 API](check-policies-api.md)가 꺼져 있거나, 요청 이후 그룹 상속 설정이 바뀌었거나, 요청한 변경을 더는 할 수 없습니다(읽기 전용이 된 근거 업로드 키, 사라진 프로젝트나 서비스, 다른 조직으로 옮긴 서비스, 요청이 `previous`에 기록한 값을 더는 갖지 않은 서비스나 프로젝트, 요청 이후 연결된 프로젝트가 바뀐 서비스, 더는 맞지 않는 연결), `service_attribute`나 `service_link` 요청인데 서비스 기능이 꺼져 있습니다. 요청은 대기 상태로 남고 아무것도 바뀌지 않습니다. |
 | 429 | | 짧은 시간에 결정과 철회가 너무 많습니다. 다른 승인·결과 변경과 같은 한도(`SECURITY_FINDING_MUTATION_RATE_LIMIT`)를 씁니다. |
 | 503 | `busy` | 다른 결정이 요청을 잡고 있습니다. `Retry-After` 뒤에 다시 시도하십시오. |
 
@@ -105,7 +116,7 @@ Content-Type: application/json
 
 `POST /v1/change-requests/{change_request_id}/cancel`은 대기 중인 요청을
 철회합니다. 요청자만 철회할 수 있고, 다른 사람은 403(`not_requester`)을 받습니다.
-닫혔거나 만료된 요청은 409로 응답합니다. 요청자는 super admin이 아니어도 자기가 낸
+닫혔거나 만료된 요청은 409로 응답합니다. 요청자는 슈퍼 관리자가 아니어도 자기가 낸
 조직 전체 요청을 철회할 수 있습니다. 다만 그 요청을 조회하거나 결정할 수는 없습니다.
 대상이 지금 속한 그룹을 더는 볼 수 없는 요청자는 404를 받습니다.
 

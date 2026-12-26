@@ -72,7 +72,7 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 
 ## 서비스 바꾸기 {#changes}
 
-모든 변경에는 소유 그룹의 Team Admin 또는 super admin 권한이 필요합니다. 서비스 생성,
+모든 변경에는 소유 그룹의 팀 관리자 또는 슈퍼 관리자 권한이 필요합니다. 서비스 생성,
 이름 변경, 소유 팀 문구, 노출, 환경, 데이터 등급 설정, 프로젝트 연결과 해제가 모두
 해당합니다. 서비스는 삭제하지 않습니다.
 
@@ -82,7 +82,7 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 
 `PATCH /v1/services/{service_id}`는 보낸 필드만 바꿉니다. `owner_team: null`은 문구를
 지웁니다. `owner_group_id`를 보내면 서비스를 다른 그룹으로 옮기며, 지금 그룹과 새 그룹
-양쪽의 Team Admin 권한이 필요합니다. 이미 지금 소유 그룹의 트리나 조직 밖에 있는 연결은
+양쪽의 팀 관리자 권한이 필요합니다. 이미 지금 소유 그룹의 트리나 조직 밖에 있는 연결은
 이동하면서 지우고, 지운 연결마다 지금 소유 그룹의 감사 기록에 남깁니다. 아직 트리 안에 있는
 연결이 새 그룹 트리 밖에 놓이게 되면 409로 거절합니다. 먼저 그 연결을 해제하십시오. 이동은
 새 그룹의 감사 기록에도 남고, 이전 그룹에 남은 기록은 그대로 둡니다.
@@ -94,12 +94,13 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 
 1. 서비스, 옮겨 갈 그룹, 연결할 프로젝트를 볼 수 없으면 404입니다. 볼 수 있는
    프로젝트라도 소유 그룹 트리나 조직 밖에 있으면 같은 404입니다.
-2. 모두 볼 수 있지만 그룹의 Team Admin이 아니면 403입니다. 연결 해제에서는 연결을
+2. 모두 볼 수 있지만 그룹의 팀 관리자가 아니면 403입니다. 연결 해제에서는 연결을
    찾기 전에 이 검사를 하므로, 403 응답으로는 어떤 연결이 있는지 알 수 없습니다.
 3. 상태 때문에 거절하면 409입니다. 이미 쓰는 이름(`service-name-taken`), 보관된
    프로젝트(`service-project-archived`, 먼저 복원하십시오), 이미 연결된
    프로젝트(`service-project-already-linked`), 연결이 트리 밖에 남는
-   이동(`service-owner-move-leaves-link`), 변경 승인 때문에 막힌 다른 조직으로의
+   이동(`service-owner-move-leaves-link`), 연결된 프로젝트의 서비스 등급을 낮추는
+   이동(`service-owner-move-lowers-service-tier`, [아래](#approval) 참고), 변경 승인 때문에 막힌 다른 조직으로의
    이동(`service-organization-move-refused`, [아래](#approval) 참고)이 해당합니다.
 
 같은 서비스나 연결하려는 프로젝트에 아직 끝나지 않은 다른 변경이 있으면, 변경은 그것이
@@ -129,11 +130,11 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 `CHANGE_REQUESTS_ENABLED`가 꺼져 있으면 요청이 필요한 변경은 적용하지 않고
 409(`change_requests_disabled`)로 거절합니다.
 
-소유 그룹의 다른 Team Admin이나 super admin이 요청을 승인합니다. 승인하면 직접 바꿀 때와
+소유 그룹의 다른 팀 관리자나 슈퍼 관리자가 요청을 승인합니다. 승인하면 직접 바꿀 때와
 같은 감사 행과 이력 항목을 남기며 변경을 적용하고, 다음 조회부터 서비스의 등급에 새 값이
 반영됩니다. 요청 이후 정책이 바뀌었으면 승인은 409(`revision_conflict`)입니다. 노출이나
 환경을 적용하는 모든 변경은 직접이든 승인이든 조직의 `policy_revision`을 올립니다.
-요청자가 더는 소유 그룹의 Team Admin이 아니면 409(`requester_not_authorized`)이고 요청은
+요청자가 더는 소유 그룹의 팀 관리자가 아니면 409(`requester_not_authorized`)이고 요청은
 대기 상태로 남습니다. 서비스가 사라졌거나, 요청이 `previous`에 기록한 값을 더는 갖고 있지
 않거나, 다른 조직에 있거나, 서비스 기능이 꺼져 있으면 409(`apply_unavailable`)입니다.
 요청 이후 서비스에 연결된 프로젝트가 바뀌어도 `apply_unavailable`입니다. 요청은 연결된
@@ -171,8 +172,8 @@ DELETE /v1/services/{service_id}/projects/{project_id}
 `POST .../projects`는 선택 항목 `justification`을, `DELETE .../projects/{project_id}`는
 선택 쿼리 매개변수 `justification`을 받습니다. 쿼리 매개변수는 URL의 일부라서 접근 로그와
 중간 프록시에 기록되므로, 연결 해제 사유에는 민감한 내용을 넣지 마세요. 서비스와 프로젝트 쌍마다 요청 하나만 대기할
-수 있습니다. `service_attribute` 요청의 규칙이 그대로 적용됩니다. 소유 그룹의 다른 Team
-Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, revision을 확인하고, 적용할 때
+수 있습니다. `service_attribute` 요청의 규칙이 그대로 적용됩니다. 소유 그룹의 다른 팀
+관리자나 슈퍼 관리자가 승인하고, 요청자는 결정하지 않으며, revision을 확인하고, 적용할 때
 연결을 다시 확인합니다. 프로젝트의 서비스가 `previous`에 기록한 것과 다르거나, 프로젝트가
 보관되었거나 소유 그룹 트리 밖으로 옮겨졌거나, 연결이 사라졌으면 409(`apply_unavailable`)입니다.
 
@@ -209,7 +210,7 @@ Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, re
 `GET /v1/services/{service_id}/history`는 서비스가 처음 가진 값과 그 뒤 노출이나 환경의
 모든 변경을 최신순으로 감사 기록에서 읽어 보여 줍니다. 서비스를 볼 수 있으면 누구나 읽을
 수 있습니다. 각 항목에는 새 값과 바뀐 속성의 이전 값이 들어 있습니다. 변경한 사람을
-나타내는 `actor_user_id`는 소유 그룹의 Team Admin과 super admin에게만 채워지고, 그 밖의
+나타내는 `actor_user_id`는 소유 그룹의 팀 관리자와 슈퍼 관리자에게만 채워지고, 그 밖의
 호출자에게는 `null`입니다.
 
 항목은 변경할 당시 서비스를 소유한 그룹에 묶여 남습니다. 소유 그룹을 옮긴 뒤에는 이전 소유
@@ -235,7 +236,7 @@ Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, re
 `SECURITY_CHECK_REPORTED_SERVICE_ENABLED`도 켜야 합니다. 둘 중 하나라도 꺼져 있으면 없는
 경로와 똑같이 404로 응답하고 OpenAPI 스키마에서도 빠집니다.
 
-응답 순서는 연결과 같습니다. 서비스를 볼 수 없으면 404, 소유 그룹의 Team Admin(또는
+응답 순서는 연결과 같습니다. 서비스를 볼 수 없으면 404, 소유 그룹의 팀 관리자(또는
 슈퍼 관리자)이 아니면 403입니다. 다음을 모두 만족하는 프로젝트가 목록에 나옵니다.
 
 - 내가 연결할 수 있는 프로젝트입니다. 읽을 수 있고, 지금 소유 그룹의 조직과 트리 안에

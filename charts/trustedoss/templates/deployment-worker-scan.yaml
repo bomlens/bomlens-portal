@@ -3,7 +3,7 @@ SPDX-License-Identifier: Apache-2.0
 Copyright 2026 BomLens Portal contributors
 */ -}}
 {{- /*
-S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): the scan-pipeline
+S3: the scan-pipeline
 worker. Split out of the single `worker` Deployment this chart used to
 render (see values.yaml's worker.scan block for why). Runs
 scan_source/scan_container/ingest_sbom/scan_reachability -- the only tasks
@@ -40,7 +40,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      # S4 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): give a
+      # S4: give a
       # terminating scan-worker pod enough time to finish the scan it is
       # already running instead of being SIGKILLed mid-scan (see
       # worker.scan.terminationGracePeriodSeconds in values.yaml for why this

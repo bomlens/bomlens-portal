@@ -31,7 +31,7 @@ from services.sca_verdict import ASSIGNMENT_COLUMNS
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 GUIDE_EN = (
-    REPO_ROOT / "docs-site" / "docs" / "user-guide" / "vulnerabilities.md"
+    REPO_ROOT / "docs-site" / "docs" / "user-guide" / "vulnerability-deadlines.md"
 )
 GUIDE_KO = (
     REPO_ROOT
@@ -41,7 +41,7 @@ GUIDE_KO = (
     / "docusaurus-plugin-content-docs"
     / "current"
     / "user-guide"
-    / "vulnerabilities.md"
+    / "vulnerability-deadlines.md"
 )
 
 #: The sentence the carry-forward exists to make true, in both mirrors.
@@ -50,7 +50,7 @@ PROMISE = {
         "A finding can carry who is fixing it, by when, and where the work is "
         "tracked"
     ),
-    GUIDE_KO: "finding 에는 누가 고치는지, 언제까지인지, 어디서 추적하는지를 담을 수 있습니다.",
+    GUIDE_KO: "결과에는 누가 고치는지, 언제까지인지, 어디서 추적하는지를 담을 수 있습니다.",
 }
 
 

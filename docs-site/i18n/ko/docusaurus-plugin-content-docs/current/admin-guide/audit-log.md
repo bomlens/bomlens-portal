@@ -3,7 +3,6 @@ id: audit-log
 title: 감사 로그
 description: BomLens Portal에서 모든 쓰기 작업의 추가 전용 감사 로그를 읽고 필터하고 내보냅니다.
 sidebar_label: 감사 로그
-sidebar_position: 4
 ---
 
 # 감사 로그
@@ -28,11 +27,11 @@ sidebar_position: 4
 | `created_at` | timestamptz | 작업 발생 시각(서버 시계, UTC). |
 | `actor_user_id` | UUID | 작업 수행 사용자(시스템 작업은 null). |
 | `team_id` | UUID | 해당 시 작업의 팀 범위(조직 단위 쓰기는 null). |
-| `action` | text | 동사만(`create` / `update` / `delete`). 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
+| `action` | text | `create`, `update`, `delete` 또는 [동작 목록](#actions)의 이름 있는 동작. 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
 | `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `teams`, `users`, `vulnerability_findings` 등). |
 | `target_id` | String(64) | 영향 받은 객체의 식별자. |
 | `request_id` | text | 구조화 로그(`X-Request-ID`)와 상관. |
-| `diff` | jsonb | 정제된 before/after diff. PII는 마스킹(`mask_pii`). |
+| `diff` | jsonb | 바뀐 열의 새 값만 담습니다(이전 값은 없음). 상태 변경에는 `previous_status`, `new_status`가, 결과 판정에는 `verdict_status`가 더해집니다. PII는 마스킹(`mask_pii`). |
 | `ip` | inet | 출처 IP. |
 | `user_agent` | text | 잘린 UA 문자열. |
 
@@ -97,32 +96,45 @@ SELECT count(*)
 
 ## 무엇이 기록되는가
 
-인증된 모든 `POST`, `PATCH`, `PUT`, `DELETE`가 정확히 하나의 항목을 생성합니다. 읽기 엔드포인트(`GET`)는 기록하지 않습니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
+인증된 `POST`, `PATCH`, `PUT`, `DELETE`는 바뀐 데이터베이스 행마다 항목 하나를 만듭니다. 행이 여러 개 바뀌면 항목도 여럿이고, 아무것도 바꾸지 않은 요청은 항목이 없습니다. 읽기 엔드포인트(`GET`)는 기록하지 않습니다. `security_check_results`, `report_downloads`, `audit_export_cursors` 등 11개 테이블은 제외됩니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
 
-:::note v0.10.0이 감사하지 **않는** 항목
-다음 사용자 가시 작업은 `structlog` 이벤트를 발신하지만 v0.10.0 에서는
+:::note 감사하지 **않는** 항목
+다음 사용자 가시 작업은 `structlog` 이벤트를 발신하지만 이번 릴리스에서는
 `audit_logs` 행을 **생성하지 않습니다**:
 
 - SBOM 내보내기(`sbom_exported`)
-- NOTICE 파일 다운로드(오늘은 structlog 이벤트도 없음; 로드맵 참고)
+- NOTICE 파일 다운로드
 - API Key 폐기 명시 이벤트(`api_key.revoked`; 기저 `api_keys.update`
   ORM 행은 `audit_logs`에 들어갑니다)
 
 "누가 언제 무엇을 다운로드했나" 컴플라이언스 감사 시
 `docker-compose logs backend | grep sbom_exported`와 Loki / journald
-집계기를 확인하세요. 이를 `audit_logs` 행으로 승격하는 작업은
-로드맵 항목입니다.
+집계기를 확인하세요. SBOM과 NOTICE 다운로드는 프로젝트의 보고서 이력(**Reports** 탭의 최근 활동)에도 남습니다.
 :::
 
-시스템 작업(Celery)도 기록합니다. 각 행은 동사만 담고 `target_table`을 별도로 가집니다. 예시:
+백그라운드 작업(Celery)은 다릅니다. 자동 기록기는 API 프로세스에만 붙어 있으므로, 작업자는 코드가 명시적으로 기록하는 경우(백업, 익명화, 승인 자동 등록 등. 아래 표)에만 행을 남깁니다.
 
-- `target_table=scans&action=create`(시스템, Webhook이 스캔 트리거)
-- `target_table=dt_orphans&action=delete`
-- `target_table=backups&action=create`
-- `target_table=notifications&action=create`
+### 동작 목록 {#actions}
+
+`create`, `update`, `delete` 외에 다음 동작이 기록됩니다.
+
+| 동작 | 시점 | 대상 테이블 |
+|---|---|---|
+| `archive`, `unarchive` | 프로젝트 보관 또는 복원 | `projects` |
+| `anonymise` | 사용자 익명화 | `users` |
+| `approvals.auto_enrolled` | 스캔이 컴포넌트를 승인 대상으로 자동 등록 | `component_approvals` |
+| `backup.requested`, `backup.completed`, `backup.failed`, `backup.deleted`, `backup.pruned` | 백업 수명 주기 | `backups` |
+| `backup.restore_requested`, `backup.restored`, `backup.restore_failed` | 복원 수명 주기 | `backups` |
+| `commit_status.forged` | 포털이 게시하지 않은 상태를 위조 검사가 발견 | `commit_statuses` |
+| `oauth.identity.unlinked` | 로그인 신원 연결 해제 | `oauth_identities` |
+| `sca_pr_comment.posted`, `sca_pr_comment.updated` | 풀 리퀘스트나 머지 리퀘스트의 스캔 댓글 | `projects` |
+| `service.moved_in` | 프로젝트가 서비스로 이동 | `services` |
+| `source_archive.uploaded` | 소스 `.zip` 업로드 | `projects` |
+| `user.mfa_cleared` | 관리자가 2단계 인증 해제 | `users` |
+| `user.sign_in_unlocked` | 잠긴 로그인 해제 | `users` |
 
 :::note 필터 노출 vs raw 행 테이블
-Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_ops.py`의 `AuditTargetTable` 화이트리스트로 제한됩니다. 이 화이트리스트에 없는 테이블 이름(예: `dt_orphans`, `backups`, `api_keys`, `notifications`, `dt_breaker`)을 가진 행은 `audit_logs`에 그대로 기록되지만 raw SQL 로만 조회 가능합니다.
+Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_ops.py`의 `AuditTargetTable` 화이트리스트로 제한됩니다. 이 화이트리스트에 없는 테이블 이름(예: `backups`, `api_keys`, `notifications`)을 가진 행은 `audit_logs`에 그대로 기록되지만 raw SQL 로만 조회 가능합니다.
 :::
 
 ## 감사 로그 페이지
@@ -134,7 +146,7 @@ Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_op
 현재 릴리스의 상단 인라인 필터 바:
 
 - **행위자**: 사용자 선택 목록입니다. 이름이나 이메일 일부를 입력한 뒤 사람을 고릅니다. 비활성화된 계정도 목록에 나옵니다. URL에는 사용자 id(`actor=<uuid>`)가 남으므로, 링크를 공유하면 같은 사람이 선택됩니다. **모든 행위자**를 고르면 선택이 해제됩니다.
-- **대상 테이블** — enum 단일 선택(`projects`, `teams`, `users`, `vulnerability_findings` 등).
+- **대상 테이블**: 18개 값 중 하나를 고릅니다. `users`, `teams`, `memberships`, `organizations`, `projects`, `scans`, `scan_artifacts`, `components`, `component_versions`, `scan_components`, `vulnerabilities`, `vulnerability_findings`, `licenses`, `license_findings`, `obligations`, `refresh_tokens`, `password_reset_tokens`, `license_fetch_cache`. 다른 값은 `422`로 거절합니다. 화면과 API에는 `target_id`, `request_id` 필터가 없으므로 SQL을 쓰세요. 팀 변경은 `target_table`이 `groups`로 기록되므로 SQL로 읽으세요.
 - **동작**: 포털이 기록하는 모든 동작을 고르는 선택 목록입니다. 일반 동작인 `create`, `update`, `delete`, `archive`, `unarchive` 다음에 `backup.restore_requested`, `user.mfa_cleared`, `sca_pr_comment.posted` 같은 이름 있는 이벤트가 이어집니다. 이 화면은 대소문자를 구분하지 않는 정확한 일치(`action_match=exact`)로 조회합니다. 그래서 `archive`를 고르면 `archive` 행만 나오고 `unarchive` 행은 나오지 않으며, `update`를 골라도 `sca_pr_comment.updated` 행은 나오지 않습니다. CSV 내보내기도 같은 방식으로 비교합니다. API는 기본값으로 부분 문자열 비교를 유지합니다. 자세한 내용은 [API에서 동작으로 거르기](#action-match)를 참고하세요.
 - **날짜 범위** — `from`과 `to`(사용자 지정).
 - **검색** — 자유 텍스트 쿼리(`q`). JSON 인코딩된 `diff` 컬럼에 대해 `ilike` 매칭을 수행합니다. `action`과 `target_table`은 별도 필터 파라미터(`action=`, `target_table=`)이며 `q`는 이 두 컬럼을 매칭하지 않습니다.
@@ -143,7 +155,7 @@ Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_op
 
 ### 테이블
 
-기본 컬럼: `created_at`, `행위자`, `동작`, `대상`, `ip`. 행을 클릭하면 전체 diff가 펼쳐집니다.
+기본 컬럼: 시각, 행위자, 대상 테이블, 동작, 대상 ID, 요청 ID. 행을 클릭하면 diff가 펼쳐집니다.
 
 테이블은 가상화 — 1만 항목도 부드럽게 스크롤.
 
@@ -151,7 +163,7 @@ Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_op
 
 ## CSV 내보내기
 
-페이지 머리글 오른쪽의 **CSV 내보내기**는 **현재 필터된** 결과 집합을 한 번에 최대 10만 행까지 내보냅니다. CSV는 UTF-8 이며 선두에 byte-order mark (`EF BB BF`)가 붙어 있습니다 — 한국어 / 일본어 / 중국어 로케일의 Excel이 CP949 / SJIS / GB18030으로 폴백하지 않고 UTF-8을 자동 인식하므로, 비ASCII actor 이메일이나 감사 행 diff가 mojibake로 깨지지 않습니다. 이미 UTF-8을 자동 인식하는 도구(LibreOffice, awk, Python `csv` / `utf-8-sig` 코덱)는 BOM을 자동으로 제거합니다.
+페이지 머리글 오른쪽의 **CSV 내보내기**는 **현재 필터된** 결과 집합을 한 번에 최대 100,000행까지(넘으면 `413`으로 거절하고 파일을 만들지 않습니다) 내보냅니다. CSV는 UTF-8 이며 선두에 byte-order mark (`EF BB BF`)가 붙어 있습니다 — 한국어 / 일본어 / 중국어 로케일의 Excel이 CP949 / SJIS / GB18030으로 폴백하지 않고 UTF-8을 자동 인식하므로, 비ASCII actor 이메일이나 감사 행 diff가 mojibake로 깨지지 않습니다. 이미 UTF-8을 자동 인식하는 도구(LibreOffice, awk, Python `csv` / `utf-8-sig` 코덱)는 BOM을 자동으로 제거합니다.
 
 더 큰 윈도는 API로 페이지네이션:
 
@@ -201,11 +213,11 @@ curl -sS \
 
 ### "모든 프로젝트에 걸쳐 CVE-2024-12345를 누가 억제했나?"
 
-필터: `target_table=security_findings&action=update`를 적용한 뒤 각 행의 diff를 펼칩니다. `diff.verdict_status`가 `suppressed`인 행이 억제한 기록입니다. diff에는 CVE ID가 없습니다. 행의 `target_id`가 결과의 ID이므로, 해당 프로젝트의 [결과 목록](../user-guide/devsecops-findings.md#drawer)에서 `?finding=<target_id>`로 열어 확인합니다. 프로젝트의 판정을 결과 층으로 옮기기 전의 변경은 `target_table=vulnerability_findings`에 `diff.status`로 남아 있습니다. (1급 CVE 필터는 로드맵 항목)
+`security_findings`는 필터 값이 아니므로(필터는 [필터](#필터)의 18개 테이블만 받습니다) SQL을 씁니다. `SELECT created_at, actor_user_id, target_id FROM audit_logs WHERE target_table = 'security_findings' AND diff->>'verdict_status' = 'suppressed';` 쿼리가 돌려주는 행들이 억제한 기록입니다. diff에는 CVE ID가 없습니다. 행의 `target_id`가 결과의 ID이므로, 해당 프로젝트의 [결과 목록](../user-guide/devsecops-findings.md#drawer)에서 `?finding=<target_id>`로 열어 확인합니다. 프로젝트의 판정을 결과 층으로 옮기기 전의 변경은 `target_table=vulnerability_findings`에 `diff.status`로 남아 있습니다. (1급 CVE 필터는 로드맵 항목)
 
 ### "한 요청을 end-to-end 추적"
 
-사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 본 `request_id`로 감사 로그를 필터하면 요청이 트리거한 모든 쓰기의 정식 기록을 얻습니다. 구조화 로그와 교차 참조:
+사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 본 `request_id`를 SQL(`SELECT * FROM audit_logs WHERE request_id = '<id>'`)로 조회하면(화면에는 `request_id` 필터가 없습니다) 요청이 트리거한 모든 쓰기의 정식 기록을 얻습니다. 구조화 로그와 교차 참조:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash
@@ -240,7 +252,7 @@ docker-compose -f docker-compose.yml logs backend \
       "actor_user_id": "…", "team_id": "…",
       "action": "update", "target_table": "projects", "target_id": "…",
       "request_id": "…", "ip": "10.0.0.4", "user_agent": "…",
-      "diff": {"name": {"old": "api", "new": "payments-api"}}
+      "diff": {"name": "payments-api"}
     }
   ]
 }
@@ -340,7 +352,7 @@ docker-compose -f docker-compose.yml exec -T postgres \
 
 `gzip -t`나 `grep`이 실패하거나 보관본의 행 수가 3번의 값보다 적으면 진행하지 마십시오. 보관본은 데이터베이스가 있는 호스트가 아닌 다른 곳에 둡니다. 가능하면 임시 데이터베이스에 복원해 한 번 열어 봅니다.
 
-삭제를 위한 UI는 없으며 의도적으로 수동 SQL 세션이 필요합니다. immutability 트리거가 `DELETE`를 **DB 레이어에서 차단합니다**([스키마](#스키마) 참고). 의도된 retention purge 시에는 소유자 역할로 `psql` 세션을 열어, 한 유지보수 트랜잭션 안에서 두 트리거를 drop하고 `DELETE`를 실행한 뒤 commit 전에 트리거를 다시 만듭니다.
+삭제를 위한 UI는 없으며 의도적으로 수동 SQL 세션이 필요합니다. immutability 트리거가 `DELETE`를 **DB 레이어에서 차단합니다**([스키마](#schema) 참고). 의도된 retention purge 시에는 소유자 역할로 `psql` 세션을 열어, 한 유지보수 트랜잭션 안에서 두 트리거를 drop하고 `DELETE`를 실행한 뒤 commit 전에 트리거를 다시 만듭니다.
 
 <!-- docs-uat: id=audit-retention-purge kind=sql ctx=postgres tier=nightly waiver=destructive-drops-triggers-and-deletes-rows -->
 ```sql
@@ -424,11 +436,11 @@ curl -fsS -X POST http://localhost:8000/v1/admin/teams \
 
 - 동작이 읽기 전용(감사 행 없음).
 - 동작이 감사 hook 발신 전 실패(commit 전 500). `request_id`로 구조화 로그 확인.
-- 행위자가 본 행을 읽을 권한 없음(team-admin 범위는 다른 팀 행을 숨김). super-admin 세션 사용.
+- 행위자가 본 행을 읽을 권한 없음(team-admin 범위는 다른 팀 행을 숨김). super-admin 세션 사용. 팀 관리자는 `GET /v1/audit`로 자기 팀의 행을 읽습니다(화면은 없음).
 
-### CSV 내보내기가 잘림
+### CSV 내보내기가 거절됨(413)
 
-내보내기는 10만 행 상한입니다. 필터를 좁히거나 페이지네이션 API를 사용하세요.
+내보내기는 100,000행 상한이며 넘으면 잘라 주지 않고 거절합니다. 필터를 좁히거나 페이지네이션 API, 상시 반출, SQL을 쓰세요. CSV에는 `diff`, `ip`, `user_agent` 열이 없으므로 이 값은 API나 SQL로 읽으세요.
 
 ### diff grep 불가
 
@@ -437,7 +449,7 @@ curl -fsS -X POST http://localhost:8000/v1/admin/teams \
 <!-- docs-uat: id=audit-diff-query kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
 SELECT * FROM audit_logs
- WHERE diff @> '{"new_state": "suppressed"}'::jsonb
+ WHERE diff @> '{"verdict_status": "suppressed"}'::jsonb
  ORDER BY created_at DESC LIMIT 100;
 ```
 
@@ -445,7 +457,7 @@ SELECT * FROM audit_logs
 
 ## 로드맵
 
-다음 기능들은 초기 문서에 언급되었으나 v0.10.0 에는 **반영되지 않았습니다**.
+다음 기능들은 초기 문서에 언급되었으나 이번 릴리스에는 **반영되지 않았습니다**.
 
 - `/admin/audit`의 다중 선택 필터(Action 다중 선택, Target table 다중 선택), 프리셋 날짜 범위(지난 1시간 / 오늘 / 지난 7일), 정확 일치 Target ID 필터, Request ID 필터.
 - `actor_kind` 컬럼 / 필터(현재는 감사 행의 행위자가 `actor_user_id`로 식별되며 API Key 행위자는 동작 컨텍스트에서 추론).

@@ -176,7 +176,9 @@
       "docs-site/docs/reference/env-variables.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/reference/env-variables.md",
       "docs-site/docs/admin-guide/dynamic-scan-executor.md",
-      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/dynamic-scan-executor.md"
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/dynamic-scan-executor.md",
+      "docs-site/docs/admin-guide/scan-engine.md",
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/scan-engine.md"
     ],
     "patterns": [
       "TRUSCA_INSTANCE_ID"
@@ -190,7 +192,9 @@
       "apps/backend/tasks/bomlens_engine_reaper.py",
       "apps/backend/tests/integration/scan/test_bomlens_engine_reaper.py",
       "docs-site/docs/admin-guide/dynamic-scan-executor.md",
-      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/dynamic-scan-executor.md"
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/dynamic-scan-executor.md",
+      "docs-site/docs/admin-guide/scan-engine.md",
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/scan-engine.md"
     ],
     "patterns": [
       "trusca\\.(instance|role)"
@@ -371,9 +375,12 @@
       "docs-site/docs/contributor-guide/releasing.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/contributor-guide/releasing.md",
       "docs-site/docs/installation/helm.md",
-      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/installation/helm.md"
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/installation/helm.md",
+      "docs-site/docs/release-notes/summary-0-20-to-0-23.md",
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/release-notes/summary-0-20-to-0-23.md"
     ],
     "patterns": [
+      "`(trustedoss/)?trusca-\\*`",
       "trusca-offline-bundle-<tag>\\.tar",
       "trusca-X\\.Y\\.Z\\.cdx\\.json",
       "fullnameOverride=trusca",

@@ -3,7 +3,6 @@ id: obligation-catalog
 title: Obligation catalog
 description: The structured per-license obligation catalog that powers the obligations view of the Compliance tab and the NOTICE file generator, and lists what each license requires you to do.
 sidebar_label: Obligation catalog
-sidebar_position: 7
 ---
 
 # Obligation catalog
@@ -14,8 +13,8 @@ license text, disclose source, and so on. BomLens Portal ships a structured,
 per-license **obligation catalog** so the obligations view of the **Compliance** tab and the generated
 **NOTICE** file are populated from real scans, not just demo seed data.
 
-The catalog covers 50+ well-known SPDX licenses the portal classifies (the same
-set used by the license categoriser). For each license it records the concrete
+The catalog covers 56 well-known SPDX licenses the portal classifies (28 allowed,
+17 conditional and 11 forbidden; the same set used by the license categoriser). For each license it records the concrete
 obligations a consumer must satisfy, derived from the license text. The set is
 kept in lock-step across three places by a contract test: the categoriser's
 tier map, the obligation catalog, and the bundled full-text files must name the
@@ -40,9 +39,6 @@ project's latest scan actually observed:
   the same `(license, kind)` pair.
 - Only licenses that appear in the scan are enriched — the catalog is not bulk
   written to every project.
-
-There is no schema change and no migration: obligations already had a table and
-a read surface; this feature simply fills it for real scans.
 
 ## Structured obligation fields
 
@@ -87,6 +83,7 @@ obligations view distribution and the NOTICE):
 - `copyleft` — keep the derivative / conveyed work under the same license.
 - `modifications` — mark and document changed files.
 - `patent` — the license's express patent grant and its termination terms.
+- `dynamic-linking`: the LGPL right to relink or replace the library.
 
 ## By license category
 
@@ -95,9 +92,9 @@ The obligation set tracks the `allowed | conditional | forbidden` categories
 
 | Category | Typical obligations |
 | --- | --- |
-| **Allowed** (permissive) | Attribution + license-text inclusion. Apache-2.0 adds NOTICE-file propagation, a modification notice, and a patent grant. Public-domain dedications (0BSD, CC0-1.0, Unlicense, WTFPL) carry no obligations. |
+| **Allowed** (permissive) | Attribution + license-text inclusion. Apache-2.0 adds NOTICE-file propagation, a modification notice, and a patent grant. Public-domain dedications and no-attribution licenses (0BSD, MIT-0, CC0-1.0, Unlicense, WTFPL) carry no obligations. |
 | **Conditional** (weak copyleft) | Attribution + library-scoped source disclosure + modification notices; LGPL adds a relink/replace right for the library; MPL/EPL/CDDL add an express patent grant. |
-| **Forbidden** (strong copyleft / source-available) | Whole-program source disclosure + same-license copyleft + modification notices; AGPL/SSPL extend the duty to network/service use; BUSL is source-available with a use restriction until its Change Date. |
+| **Forbidden** (strong copyleft / source-available / non-commercial) | For most of them: whole-program source disclosure + same-license copyleft + modification notices; AGPL/SSPL extend the duty to network/service use. Two groups differ. BUSL is source-available with a use restriction until its Change Date. The three CC-BY-NC licenses withhold the grant for commercial use. The catalog lists that restriction with their attribution and modification terms, plus same-license distribution for CC-BY-NC-SA-4.0; none of them requires source disclosure. |
 
 ## Examples
 
@@ -109,11 +106,10 @@ The obligation set tracks the `allowed | conditional | forbidden` categories
 | LGPL-2.1 | yes | yes | no | library | no |
 | GPL-3.0 | yes | yes | yes | library | yes |
 | AGPL-3.0 | yes | yes | yes | network | yes |
-| SSPL-1.0 | yes | yes | no | network | yes |
 
 ## Unknown and compound licenses
 
-- An **unknown / custom** SPDX id (for example an ORT `LicenseRef-*`) produces
+- An **unknown / custom** SPDX id (for example a `LicenseRef-*`) produces
   **no obligations** — it is skipped rather than guessed.
 - A **compound expression** (`MIT OR GPL-3.0-only`,
   `Apache-2.0 WITH LLVM-exception`) resolves to the **union** of the obligations

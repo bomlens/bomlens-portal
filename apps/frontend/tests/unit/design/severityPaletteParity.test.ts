@@ -94,24 +94,24 @@ const SOURCES: Array<[string, () => Palette]> = [
   ["report_service.py _SEVERITY_COLOR", fromReportService],
   [
     "design-system.md (EN)",
-    () => fromDesignSystem("docs-site/docs/reference/design-system.md"),
+    () => fromDesignSystem("docs-site/docs/contributor-guide/design-system.md"),
   ],
   [
     "design-system.md (KO)",
     () =>
       fromDesignSystem(
-        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/reference/design-system.md",
+        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/contributor-guide/design-system.md",
       ),
   ],
   [
-    "user-guide/vulnerabilities.md (EN)",
-    () => fromUserGuide("docs-site/docs/user-guide/vulnerabilities.md"),
+    "user-guide/vulnerability-signals.md (EN)",
+    () => fromUserGuide("docs-site/docs/user-guide/vulnerability-signals.md"),
   ],
   [
-    "user-guide/vulnerabilities.md (KO)",
+    "user-guide/vulnerability-signals.md (KO)",
     () =>
       fromUserGuide(
-        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerabilities.md",
+        "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerability-signals.md",
       ),
   ],
 ];

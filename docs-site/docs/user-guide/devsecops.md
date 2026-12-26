@@ -6,12 +6,22 @@ description: Read the state of six security checks on a project, set up CI uploa
 # DevSecOps checks
 
 The **DevSecOps** tab of a project shows which security checks run for it: secret
-detection, SAST, SCA, container, IaC and DAST. It has three views: Status, CI
-integration and Evidence. Where finding statuses are enabled, a fourth view,
-Findings, lists what the checks found (see
-[DevSecOps findings](devsecops-findings.md)). CI uploads each tool's result as
+detection, SAST, SCA, container, IaC and DAST. It has up to five views,
+listed in the table below. CI uploads each tool's result as
 SARIF, and the portal records its own SCA and container scans. Results, commits
 and run times are the values CI reported.
+
+| View | Shows | Needs |
+|------|-------|-------|
+| Status | The state of each check; this page | Always |
+| CI integration | Upload setup and baseline keys; this page | Always |
+| Evidence | The evidence behind each check; this page | Always |
+| Findings | What the checks found, see [DevSecOps findings](devsecops-findings.md) | `SECURITY_FINDING_STATES_ENABLED` (on by default) |
+| Verdicts | The verdict in force for each commit, see [Merge gates and gate verdicts](merge-gates.md#verdicts) | `GATE_VERDICTS_ENABLED` (off by default) |
+
+A view that needs a setting is missing from the selector while the setting is
+off. A direct link to that view still opens it and says the server does not
+have the feature turned on.
 
 ## Status view {#status-view}
 
@@ -19,8 +29,8 @@ Each check is in one state.
 
 | State | Meaning |
 |-------|---------|
-| Applied | A successful run arrived within the last 30 days. |
-| Stale | The last successful run is older than 30 days. |
+| Applied | A successful run arrived within the last 30 days (the default; an operator sets it with `DEVSECOPS_APPLIED_WINDOW_DAYS`). |
+| Stale | The last successful run is older than that window. |
 | Last run failed | The most recent run ended in a failure. |
 | No runs | Nothing has arrived. |
 | Not applicable | A Team Admin declared that the check does not apply. |

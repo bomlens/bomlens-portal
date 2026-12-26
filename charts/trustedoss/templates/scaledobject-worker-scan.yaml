@@ -31,7 +31,7 @@ spec:
       key: {{ $q.redis.passwordSecretKey }}
 ---
 {{- end }}
-# S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): split out of the
+# S3: split out of the
 # single worker ScaledObject this chart used to render -- scopes to
 # worker-scan only (see worker.scan.autoscaling.mode's comment in
 # values.yaml for why queue-depth scaling is a scan-worker-only judgment

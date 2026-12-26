@@ -371,7 +371,7 @@ function checkDesign(update) {
     console.error("              node scripts/token-lint.mjs --update\n");
     for (const { file: key, count, budget } of result.shrank) console.error(`  ${key}  ${budget} -> ${count}`);
   }
-  console.error("\nSee docs-site/docs/reference/design-system.md#composition-principles.\n");
+  console.error("\nSee docs-site/docs/contributor-guide/design-system.md#composition-principles.\n");
   return 1;
 }
 

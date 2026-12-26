@@ -3,12 +3,11 @@ id: search
 title: Search
 description: Search projects, packages, CVEs, and licenses across everything you can see — then save the searches you keep coming back to.
 sidebar_label: Search
-sidebar_position: 5
 ---
 
 # Search
 
-Press **⌘K** (macOS) / **Ctrl+K** (Windows, Linux) for a quick look. The same palette opens the full page: the first row under Pages, "Open full search," carries whatever you have typed. They answer different questions on purpose: the palette shows a few of everything so you can jump somewhere, the page shows all of one thing so you can work through it.
+Press **⌘K** (macOS) / **Ctrl+K** (Windows, Linux) for a quick look. A search starts once you have typed at least 3 characters. The same palette opens the full page: the first row under Pages, "Open full search," carries whatever you have typed. They answer different questions on purpose: the palette shows a few of everything so you can jump somewhere, the page shows all of one thing so you can work through it.
 
 Every group of results in the palette also ends with **See all results**, which lands you on the page with the same term applied and that group's tab already selected.
 
@@ -43,7 +42,7 @@ This keeps a broad, popular term (a package name that shows up in most of your p
 
 ## External advisory details
 
-On the Vulnerabilities tab, typing a term shaped like a CVE (`CVE-2021-23337`) or GHSA id shows an extra card above the results: the advisory's title, CVSS score and vector, and any other ids it goes by. This comes from the external catalog, not your scans, so it appears whether or not any project here has a match; it answers "what is this," while the results table below it answers "are we affected." See [Package lookup](./package-lookup.md) for the same catalog used the other way, before a package is pulled in.
+On the Vulnerabilities tab, typing a term shaped like a CVE (`CVE-2021-23337`) or GHSA id shows an extra card above the results: the advisory's title, CVSS score and vector, and any other ids it goes by. The card appears only where the external package lookup is on (`EXTERNAL_PACKAGE_LOOKUP_ENABLED`); where it is off, the API answers `404` and no card is shown. This comes from the external catalog, not your scans, so it appears whether or not any project here has a match; it answers "what is this," while the results table below it answers "are we affected." See [Package lookup](./package-lookup.md) for the same catalog used the other way, before a package is pulled in.
 
 ## Saving a search
 

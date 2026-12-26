@@ -3,15 +3,14 @@ id: python-sdk
 title: Python SDK
 description: BomLens Portal REST API의 공식 Python 클라이언트. 릴리스마다 OpenAPI 스펙에서 새로 생성해 GitHub Release에 wheel로 첨부한다.
 sidebar_label: Python SDK
-sidebar_position: 5
 ---
 
 # Python SDK
 
-모든 [릴리스](https://github.com/bomlens/bomlens-portal/releases)는 그 버전의 [OpenAPI 스펙](./api-overview.md)에서 생성한 Python 클라이언트를 wheel과 sdist로 첨부합니다. 아직 PyPI 패키지는 없으며(로드맵), 배포한 인스턴스의 버전에 맞는 wheel을 해당 릴리스 페이지에서 내려받으면 됩니다.
+모든 [릴리스](https://github.com/bomlens/bomlens-portal/releases)는 그 버전의 [OpenAPI 스펙](./api-overview.md)에서 생성한 Python 클라이언트를 wheel과 sdist로 첨부합니다. 스펙은 기본 설치의 것이므로, 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 클라이언트에 메서드가 없습니다. 아직 PyPI 패키지는 없으며(로드맵), 배포한 인스턴스의 버전에 맞는 wheel을 해당 릴리스 페이지에서 내려받으면 됩니다.
 
 :::note 대상 독자
-API를 손으로 `requests` 호출을 짜는 대신 타입이 있는 메서드로 부르고 싶은 Python 엔지니어(CI 연동, 사내 대시보드, 일괄 작업 등).
+`requests` 호출을 손으로 작성하는 대신 타입이 있는 메서드로 부르고 싶은 Python 엔지니어(CI 연동, 사내 대시보드, 일괄 작업 등).
 :::
 
 ## `bomlens-portal` 저장소에 들어 있지 않은 이유
@@ -21,10 +20,10 @@ API를 손으로 `requests` 호출을 짜는 대신 타입이 있는 메서드�
 ## 설치
 
 ```bash
-pip install bomlens_portal_client-2.2.0-py3-none-any.whl
+pip install bomlens_portal_client-<버전>-py3-none-any.whl
 ```
 
-wheel의 버전은 배포한 인스턴스의 버전과 맞추세요. 서버가 더 새 버전이면 이전 클라이언트의 모델이 모르는 필드가 추가됐을 수 있고(응답의 여분 필드는 무시되므로 무해합니다), 반대로 어떤 동작의 이름이 바뀌었다면 이전 클라이언트는 옛 이름으로 호출해 404를 받게 됩니다.
+`<버전>`은 릴리스 버전입니다(예: `0.31.0`). wheel의 버전은 배포한 인스턴스의 버전과 맞추세요. 서버가 더 새 버전이면 이전 클라이언트의 모델이 모르는 필드가 추가됐을 수 있고(응답의 여분 필드는 무시되므로 무해합니다), 반대로 어떤 동작의 이름이 바뀌었다면 이전 클라이언트는 옛 이름으로 호출해 404를 받게 됩니다.
 
 0.27.0 이전에는 패키지 이름이 `trusca_client`였습니다. wheel에는 아직 `trusca_client` 별칭이 들어 있어 기존 스크립트도 그대로 동작합니다. 이 별칭은 `bomlens_portal_client`를 다시 내보내고, 가져올 때 `DeprecationWarning`을 냅니다. 별칭은 이후 릴리스에서 제거되므로 import 문을 `bomlens_portal_client`로 바꾸세요.
 
@@ -68,7 +67,9 @@ with bomlens_portal_client.ApiClient(configuration) as api_client:
 
 API 키(`tos_<prefix>_<secret>` 형식, [API keys](../admin-guide/api-keys.md) 참고)도 같은 방식으로 보냅니다. `login_auth_login_post`를 부르는 대신 `configuration.access_token`에 키 원문을 그대로 넣으면 됩니다. 다만 위의 스캔 시작처럼 [API 키를 받는 주소](../reference/api-overview.md#api-key-endpoints)에서만 동작하며, 프로젝트 생성에는 액세스 토큰이 필요합니다.
 
-wheel에 함께 들어 있는 전체 README(`pip show -f bomlens_portal_client`로 확인하거나, `.whl`이 zip 파일이니 그대로 열어 봐도 됩니다)에는 SBOM 다운로드 단계와 그때 주의할 점까지 함께 적혀 있습니다.
+다중 인증을 켠 계정은 이 로그인 호출만으로는 로그인할 수 없습니다. 로그인이 `202`와 `mfa_token`으로 답하는데 클라이언트의 로그인 메서드가 이 응답을 모델로 갖고 있지 않기 때문입니다. 엔드포인트가 API 키를 받는 스크립트라면 API 키를 쓰거나, 다중 인증을 켜지 않은 계정을 쓰세요.
+
+wheel에 함께 들어 있는 전체 README(`.whl`이 zip 파일이니 그 안의 `METADATA` 파일을 읽으세요. `pip show -f`는 파일 이름만 보여 줍니다)에는 SBOM 다운로드 단계와 그때 주의할 점까지 함께 적혀 있습니다.
 
 ## 메서드 이름은 스펙의 operation id이지, 사람이 고른 이름이 아닙니다
 
@@ -77,10 +78,10 @@ FastAPI는 각 operation id를 그 동작을 구현한 Python 함수 이름에�
 ## 직접 다시 생성하기
 
 ```bash
-bash tools/python-sdk/generate.sh 2.2.0
+bash tools/python-sdk/generate.sh <버전>
 ```
 
-Node(생성기의 npm 래퍼, `tools/python-sdk/package.json`에 버전 고정), JVM(생성기 자체가 JVM 위에서 동작합니다. 빌드 시점에만 쓰는 도구이며 배포된 제품에는 전혀 들어가지 않습니다), 그리고 마지막 패키징 단계를 위한 `pip install build`가 필요합니다. 마지막 커밋이 아니라 지금 작업 중인 트리에 맞는 클라이언트를 만들고 싶다면 `python scripts/dump_openapi.py`로 `docs-site/static/openapi.json`을 먼저 재생성하세요.
+Node(생성기의 npm 래퍼, `tools/python-sdk/package.json`에 버전 고정), JVM(생성기 자체가 JVM 위에서 동작합니다. 빌드 시점에만 쓰는 도구이며 배포된 제품에는 전혀 들어가지 않습니다), 그리고 마지막 패키징 단계를 위한 `pip install build`가 필요합니다. 생성기는 `docs-site/static/openapi.json`을 읽는데 커밋된 사본이 코드보다 오래됐을 수 있으므로, 먼저 `python scripts/dump_openapi.py`로 재생성하세요. 그렇지 않으면 클라이언트에 빠진 엔드포인트가 생깁니다.
 
 ## 함께 보기
 

@@ -3,7 +3,6 @@ id: policy-design
 title: 정책 설계
 description: BomLens Portal에서 라이선스·취약점 게이트 정책을 설계합니다 — 라이선스 티어, 조건부 라이선스 승인 워크플로우, 게이트 임계값, 그리고 처음엔 느슨하게 뒤에 조입니다.
 sidebar_label: 정책 설계
-sidebar_position: 2
 ---
 
 # 정책 설계
@@ -16,13 +15,19 @@ sidebar_position: 2
 
 ## 게이트가 실제로 평가하는 것 {#what-the-gate-evaluates}
 
-두 가지 독립 조건이 기본값으로 빌드를 차단하며, 선택적 차원이 하나 더 있습니다.
+세 가지 독립 조건이 기본값으로 빌드를 차단하며, 선택적 조건이 더 있습니다.
 
 | 조건 | 기본 차단 | 조정 |
 |---|---|---|
 | **금지** 티어 라이선스를 가진 컴포넌트 | 예 | 팀별 [라이선스 정책](../reference/license-policies.md) |
-| **Critical** 심각도의 열린 발견 항목 | 예 | 고정 — 환경변수로 조정 불가 |
-| **EPSS** 악용 확률이 높은 열린 발견 항목 | 아니요 | `GATE_EPSS_THRESHOLD`(선택) |
+| **Critical** 심각도의 열린 발견 항목 | 예 | 빌드 게이트 정책에서 도달할 수 없다고 확인된 Critical을 뺄 수 있습니다. 분석하지 않은 Critical은 계속 막습니다 |
+| 악성 패키지 스냅샷이 표시한 컴포넌트 | 예 | 빌드 게이트 정책, 또는 배포 전체에는 `GATE_MALICIOUS_ENABLED` |
+| **EPSS** 악용 확률이 높은 열린 발견 항목 | 아니요 | 빌드 게이트 정책, 또는 배포 기본값인 `GATE_EPSS_THRESHOLD` |
+| CVE가 **KEV** 목록에 있는 열린 발견 항목 | 아니요 | `GATE_KEV_ENABLED` |
+| **지원이 끝난** 컴포넌트 | 아니요 | `GATE_EOL_ENABLED` |
+| 불완전한 것으로 확인된 스캔 | 아니요 | `GATE_INCOMPLETE_SCAN_ENABLED` |
+
+마지막 셋과 각 조건이 판단하지 못할 때 보고하는 값은 [선택 게이트 축](../ci-integration/github-actions.md#gate-axes)에 있습니다.
 
 라이선스 쪽과 취약점 쪽은 다른 레버를 쓰므로 따로 설계하십시오.
 
@@ -62,10 +67,10 @@ sidebar_position: 2
 
 ## 취약점 게이트 임계값 {#vuln-thresholds}
 
-심각도 모델은 고정입니다. **Critical** 열린 발견 항목이 차단하고 그 아래는 게이트 시점에 정보성입니다. [심각도 모델](../user-guide/vulnerabilities.md#심각도-모델)을 참고하십시오. "열린"의 의미와 추가 차단 조건을 두 레버가 형성합니다.
+심각도 모델은 고정입니다. **Critical** 열린 발견 항목이 차단하고(정책이 도달할 수 없다고 확인된 항목을 빼도록 하지 않은 경우) 그 아래는 게이트 시점에 정보성입니다. [심각도 모델](../user-guide/vulnerability-signals.md#severity-model)을 참고하십시오. "열린"의 의미와 추가 차단 조건을 두 레버가 형성합니다.
 
-- **분류 규율(핵심 레버).** *열린* 발견 항목만 셉니다. [VEX 상태 기계](../user-guide/vulnerabilities.md#vex-상태-머신)로 처리한 항목 — `영향 없음`, `오탐`, `수정됨` — 은 게이트에서 제외됩니다. 건강한 게이트는 기준을 낮추는 것이 아니라 팀이 실제로 분류하는가에 달려 있습니다. VEX는 그 분류를 기록하는 취약점 악용 가능성 교환 모델입니다.
-- **EPSS 게이트(선택).** `GATE_EPSS_THRESHOLD`(0–1)를 설정하면 Critical이 아니어도 열린 발견 항목의 악용 확률이 선을 넘을 때 빌드를 실패시킵니다. 팀이 분류에 익숙해질 때까지는 설정하지 마십시오 — [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate) 참고.
+- **분류 규율(핵심 레버).** *열린* 발견 항목만 셉니다. [VEX 상태 기계](../user-guide/triage.md#vex-state-machine)로 처리한 항목 — `영향 없음`, `오탐`, `수정됨` — 은 게이트에서 제외됩니다. `억제됨`(suppressed) 항목은 제외되지 않으며 게이트가 계속 셉니다. 건강한 게이트는 기준을 낮추는 것이 아니라 팀이 실제로 분류하는가에 달려 있습니다. VEX는 그 분류를 기록하는 취약점 악용 가능성 교환 모델입니다.
+- **EPSS 게이트(선택).** **정책** 화면의 **빌드 게이트** 영역에서 조직 전체 또는 팀 하나의 악용 예측 임계값(0–1)을 정하면 Critical이 아니어도 열린 발견 항목의 악용 확률이 선을 넘을 때 빌드를 실패시킵니다. 값을 정하지 않은 팀은 값을 정한 가장 가까운 상위 그룹을 따르고, 그런 그룹이 없으면 조직 설정을 따릅니다. `GATE_EPSS_THRESHOLD`는 정책이 임계값을 정하지 않은 곳에 쓰이는 배포 기본값일 뿐이며, 바꾸려면 백엔드 컨테이너를 다시 만들어야 합니다. 팀이 분류에 익숙해질 때까지는 임계값을 정하지 마십시오 — [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate) 참고.
 
 ## 처음엔 느슨하게, 뒤에 조입니다 {#start-permissive}
 
@@ -73,7 +78,7 @@ sidebar_position: 2
 
 1. **관찰.** 사실상 보고 전용으로 게이트를 내보내십시오 — 기본 임계값을 유지하고 재정의를 추가하지 말며, 빨간 벽 없이 팀이 PR에서 판정을 보게 하십시오. 대시보드에서 라이선스와 심각도의 실제 분포를 관찰하십시오.
 2. **하우스 규칙 성문화.** 관찰한 내용에서 조직 기본 정책을 작성하십시오 — 법무가 이미 금지한 것을 금지하고, 미분류 태도를 정하고, 실제 배포 중인 소수의 예외 의존성을 추가하십시오.
-3. **팀별로 조이기.** 팀의 리스크 프로파일이 타당하면 `forbidden` 쪽으로 재정의하고, 분류가 습관이 된 뒤 EPSS 게이트를 켜십시오. 각 조이기 단계는 정책 편집이라 재배포가 없으므로 한 팀씩 옮길 수 있습니다.
+3. **팀별로 조이기.** 팀의 리스크 프로파일이 타당하면 `forbidden` 쪽으로 재정의하고, 분류가 습관이 된 뒤 팀의 빌드 게이트 정책에 EPSS 임계값을 정하십시오. 각 조이기 단계는 정책 편집이라 재배포가 없으므로 한 팀씩 옮길 수 있습니다.
 
 :::caution 조이면 기존 컴포넌트가 재분류됩니다
 더 엄격한 정책을 켜면 다음 스캔에서 모든 컴포넌트의 라이선스 표현을 다시 평가합니다. 어제 통과한 의존성이 오늘 차단될 수 있습니다. 변경을 알리고, 조직 기본을 한 번에 모두에게 뒤집기보다 팀별로 단계화하십시오.
@@ -97,12 +102,12 @@ sidebar_position: 2
 <!-- docs-uat: id=bp-policy-design-4 kind=manual tier=manual -->
 4. `unknown_license_category` 태도가 방치된 값이 아니라 의도적 선택입니다(기본 `conditional`).
 <!-- docs-uat: id=bp-policy-design-5 kind=manual tier=manual -->
-5. EPSS 게이트를 켰다면, `GATE_EPSS_THRESHOLD`를 넘는 발견 항목은 빌드를 실패시키고 같은 심각도의 낮은 확률 항목은 그렇지 않습니다.
+5. EPSS 임계값을 정했다면, 그 값을 넘는 발견 항목은 빌드를 실패시키고 같은 심각도의 낮은 확률 항목은 그렇지 않습니다.
 
 ## 함께 보기
 
 - [라이선스 정책](../reference/license-policies.md) — 티어, 범위, 재정의, 예외와 편집기
 - [의무 카탈로그](../reference/obligation-catalog.md#라이선스-카테고리별-정리) — 라이선스 분류별 의무
 - [승인](../user-guide/approvals.md) — 조건부 라이선스 워크플로우
-- [취약점](../user-guide/vulnerabilities.md#vex-상태-머신) — 게이트를 형성하는 VEX 분류
+- [취약점](../user-guide/triage.md#vex-state-machine) — 게이트를 형성하는 VEX 분류
 - [환경변수 — 빌드 게이트](../reference/env-variables.md#build--policy-gate) — `GATE_EPSS_THRESHOLD`

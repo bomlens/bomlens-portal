@@ -3,7 +3,6 @@ id: faq
 title: FAQ
 description: BomLens Portal에 대한 자주 묻는 질문 — 설치, 스캔, 에어갭 운영, Trivy 데이터베이스, 라이선스와 정책, 빌드 게이트, CI 연동. 각 항목은 전체 답이 있는 페이지로 연결됩니다.
 sidebar_label: FAQ
-sidebar_position: 12
 ---
 
 # 자주 묻는 질문
@@ -40,7 +39,7 @@ sidebar_position: 12
 
 ### 스캔은 끝났는데 취약점이 하나도 없습니다 — 결함인가요? {#no-vulns}
 
-대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(자동 재매칭이 기존 SBOM을 다시 비교), 컨테이너 이미지가 아니면 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
+데이터베이스가 없거나 오래되었다고 목록이 비는 일은 없습니다. 스캔이 실패하거나 다운로드를 기다립니다([엔진별 동작](../admin-guide/vulnerability-data.md#db-missing)). 그래서 성공한 스캔에 취약점이 없다면 사용한 데이터베이스에서 찾지 못한 것입니다. [알려진 CVE가 목록에 없는 이유](../user-guide/vulnerabilities.md#troubleshooting)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
 
 ### 스캔은 얼마나 걸리나요? {#scan-duration}
 
@@ -54,11 +53,11 @@ sidebar_position: 12
 
 ### BomLens Portal을 완전히 오프라인·에어갭으로 운영할 수 있나요? {#offline}
 
-가능합니다. 취약점 매칭은 Trivy의 번들 데이터베이스를 사용하며, 이를 내부에 미러링할 수 있습니다(`TRIVY_DB_REPOSITORY`). 네트워크에 접근하는 기능(핑거프린트 기반 스니펫 매칭, 라이선스 보강 조회)은 게이트로 제어하며 끌 수 있습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [환경 변수](./env-variables.md)를 참고하세요.
+가능합니다. 취약점 매칭은 Trivy의 번들 데이터베이스를 사용하며, 이를 내부에 미러링할 수 있습니다(`TRIVY_DB_REPOSITORY`). 네트워크에 접근하는 기능은 끄거나 내부 사본으로 돌려야 합니다. 라이선스 조회(`LICENSE_FETCH_ENABLED=false`), 매일 도는 CISA KEV 동기화(`KEV_REFRESH_ENABLED=false`), 외부 패키지 조회(`EXTERNAL_PACKAGE_LOOKUP_ENABLED=false`), 선택 기능인 EPSS·악성 패키지·지원 종료 동기화(기본 꺼짐), SCANOSS 스니펫 매칭(기본 꺼짐)이 그것입니다. 스캐너의 의존성 해석과 소스의 git clone도 내부 레지스트리와 저장소에 접근해야 합니다. [데이터 출처](./data-sources.md)와 [환경 변수](./env-variables.md)를 참고하세요.
 
 ### 스캔 중에 네트워크 밖으로 나가는 데이터가 있나요? {#egress}
 
-기본적으로 스캔 데이터는 네트워크 밖으로 나가지 않습니다. 라이선스 보강은 공개 레지스트리에서 declared 라이선스를 가져올 수 있으며, 에어갭 배포에서는 `LICENSE_FETCH_ENABLED=false`로 끌 수 있습니다. [컴포넌트와 라이선스](../user-guide/components-and-licenses.md)와 [환경 변수](./env-variables.md)를 참고하세요.
+일부 나갑니다. 스캔은 저장소를 clone하고, 스캐너는 패키지 레지스트리에서 의존성을 해석할 수 있습니다. 라이선스 보강은 기본으로 켜져 있어 패키지 이름과 버전을 해당 공개 레지스트리에 보내며, `LICENSE_FETCH_ENABLED=false`로 끌 수 있습니다. 취약점 매칭 자체는 로컬에서 하지만, Trivy 데이터베이스 내려받기와 매일 도는 CISA KEV 동기화는 네트워크에 접근합니다. 외부 패키지 조회는 기본으로 켜져 있어 사용자가 조회한 패키지 이름을 deps.dev에 보냅니다. `EXTERNAL_PACKAGE_LOOKUP_ENABLED=false`로 끌 수 있습니다. EPSS·악성 패키지·지원 종료 동기화와 SCANOSS는 기본으로 꺼져 있습니다. [컴포넌트와 라이선스](../user-guide/components-and-licenses.md)와 [환경 변수](./env-variables.md)를 참고하세요.
 
 ### 에어갭 설치에서 Trivy 데이터베이스를 어떻게 최신으로 유지하나요? {#airgap-db}
 
@@ -68,7 +67,7 @@ sidebar_position: 12
 
 ### 라이선스는 어떻게 분류되나요? {#license-tiers}
 
-세 tier로 나뉩니다 — 금지(빌드 차단), 조건부(검토·승인 필요), 허용입니다. [라이선스 정책](./license-policies.md)과 [모범 사례 → 정책 설계](../best-practices/policy-design.md#license-tiers)를 참고하세요.
+세 단계로 나뉩니다 — 금지(빌드 차단), 조건부(검토·승인 필요), 허용입니다. 카탈로그가 모르는 라이선스는 알 수 없음(unknown)으로 두고 검토 대상으로 보여 줍니다. [라이선스 정책](./license-policies.md)과 [모범 사례 → 정책 설계](../best-practices/policy-design.md#license-tiers)를 참고하세요.
 
 ### 허용 라이선스 목록을 바꿀 수 있나요? {#change-policy}
 
@@ -94,7 +93,7 @@ SPDX 식별자로 키가 붙은 내장 카탈로그에서 오며, 프로젝트�
 
 ### Critical은 아니지만 위험도가 높은 CVE로 빌드를 실패시킬 수 있나요? {#epss-gate}
 
-가능합니다. 선택적 EPSS 차원을 추가하면 확률이 높은 CVE가 심각도와 무관하게 실패합니다. [GitHub Actions → EPSS로 빌드 게이팅](../ci-integration/github-actions.md#epss로-빌드-게이팅-선택)을 참고하세요.
+가능합니다. 선택적 EPSS 차원을 추가하면 확률이 높은 CVE가 심각도와 무관하게 실패합니다. EPSS 점수는 동기화를 켜야(`EPSS_REFRESH_ENABLED=true`, 기본 꺼짐) 생기며, 그 전에는 `GATE_EPSS_ON_MISSING_DATA=block`이 아니면 아무것도 막지 않습니다. [데이터 출처](./data-sources.md)를 참고하세요. [GitHub Actions → EPSS로 빌드 게이팅](../ci-integration/github-actions.md#epss로-빌드-게이팅-선택)을 참고하세요.
 
 ### 스캔을 CI에 어떻게 연결하나요? {#ci-wiring}
 
@@ -102,17 +101,17 @@ API 키를 쓰는 REST API([키를 받는 주소](./api-overview.md#api-key-endp
 
 ### API 키는 어떻게 발급하나요? {#api-key}
 
-관리자가 API 키 관리 화면에서 생성합니다. [관리자 → API 키](../admin-guide/api-keys.md)를 참고하세요.
+Developer, 팀 관리자, 슈퍼 관리자가 API 키 관리 화면에서 생성합니다. 발급할 수 있는 범위는 역할에 따라 다르며, Developer는 자기 팀 프로젝트용 프로젝트 범위 키를 발급합니다. [관리자 → API 키](../admin-guide/api-keys.md)를 참고하세요.
 
 ## Triage {#triage}
 
 ### VEX가 무엇인가요? {#vex}
 
-VEX(Vulnerability Exploitability eXchange)는 CVE가 제품에 실제로 영향을 주는지 기록하는 표준 어휘로, finding이 triage 중에 거치는 상태들입니다. [취약점 → VEX 상태 머신](../user-guide/vulnerabilities.md#vex-상태-머신)을 참고하세요.
+VEX(Vulnerability Exploitability eXchange)는 CVE가 제품에 실제로 영향을 주는지 기록하는 표준 어휘로, finding이 triage 중에 거치는 상태들입니다. [취약점 → VEX 상태 머신](../user-guide/triage.md#vex-state-machine)을 참고하세요.
 
 ### CVE가 우리에게 영향을 주지 않는다고 어떻게 표시하나요? {#not-affected}
 
-finding을 `Not affected`, `False positive`, `Fixed`로 옮기면 새 스캔 없이 다음에 게이트를 평가할 때 빌드 게이트 카운트에서 빠집니다. `Suppressed`는 카운트에서 빠지지 않습니다. [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md), [취약점](../user-guide/vulnerabilities.md#vex-상태-머신)을 참고하세요.
+finding을 `Not affected`, `False positive`, `Fixed`로 옮기면 새 스캔 없이 다음에 게이트를 평가할 때 빌드 게이트 카운트에서 빠집니다. `Suppressed`는 카운트에서 빠지지 않습니다. [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md), [취약점](../user-guide/triage.md#vex-state-machine)을 참고하세요.
 
 ### VEX 문서를 생성하거나 가져올 수 있나요? {#vex-export}
 
@@ -132,7 +131,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ### 역할에는 무엇이 있나요? {#roles}
 
-Super Admin(배포 전체), Team Admin(팀의 프로젝트·정책·승인), Developer(스캔 실행·결과 조회)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
+슈퍼 관리자(배포 전체), 팀 관리자(팀의 프로젝트·정책·승인), Developer(스캔 실행·결과 조회), Viewer(읽기 전용)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
 
 ### 백업과 복원은 어떻게 하나요? {#backup}
 
