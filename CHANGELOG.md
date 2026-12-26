@@ -62,6 +62,7 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   changes nothing. `psql` ran without `ON_ERROR_STOP`, so a dump with an error
   in it was reported as restored and the workspace was replaced after it. A
   dump that was cut short is refused, as `scripts/restore.sh` does.
+- The workspace archive leaves out `.git`, as `scripts/backup.sh` does.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,

@@ -568,6 +568,37 @@ def test_extract_workspace_rejects_oversized_member(
         task_module._extract_workspace_archive(archive)
 
 
+def test_create_workspace_archive_leaves_out_git(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The same rule as ``scripts/backup.sh`` (``tar --exclude=.git``)."""
+    from tasks import backup as task_module
+
+    source = tmp_path / "workspace" / "scan-1" / "source"
+    for repo in (source, source / "vendor" / "lib"):
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".git" / "config").write_text("[core]\n")
+        (repo / ".github").mkdir()
+        (repo / ".github" / "ci.yml").write_text("on: push\n")
+        (repo / ".gitignore").write_text("*.o\n")
+        (repo / "main.c").write_text("int main;\n")
+    # A submodule's .git is a file.
+    (source / "sub").mkdir()
+    (source / "sub" / ".git").write_text("gitdir: ../.git/modules/sub\n")
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path / "workspace"))
+
+    target = tmp_path / "workspace.tar.gz"
+    assert task_module._create_workspace_archive(target) is True
+
+    with tarfile.open(target) as tf:
+        names = {m.name for m in tf.getmembers() if m.isfile()}
+    assert names == {
+        f"workspace/scan-1/source/{inner}{name}"
+        for inner in ("", "vendor/lib/")
+        for name in ("main.c", ".gitignore", ".github/ci.yml")
+    }
+
+
 def test_create_workspace_archive_skips_when_path_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -819,16 +819,18 @@ def _create_workspace_archive(
     timeout = backup_subprocess_timeout_seconds()
     deadline = clock() + timeout
 
-    def _stop_when_out_of_time(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    def _choose(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if clock() > deadline:
             raise BackupTaskError(f"workspace tar timed out after {timeout}s")
-        return info
+        # Leaves the entry out, and everything below it. The same rule as
+        # scripts/backup.sh.
+        return None if info.name.rpartition("/")[2] == ".git" else info
 
     # Use a deterministic arcname (= the workspace dir's basename) so the
     # restore mirrors the legacy script's ``tar -C parent -xzf …`` layout.
     arcname = workspace.name
     with tarfile.open(target_tar_gz, "w:gz") as tf:
-        tf.add(str(workspace), arcname=arcname, filter=_stop_when_out_of_time)
+        tf.add(str(workspace), arcname=arcname, filter=_choose)
     return True
 
 
