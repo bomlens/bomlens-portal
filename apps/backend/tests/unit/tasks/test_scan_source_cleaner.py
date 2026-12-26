@@ -62,6 +62,7 @@ def _run(
     exists: bool,
     latest: str | None,
     active: set[str],
+    default_branch: str | None = None,
 ) -> dict[str, Any]:
     """Invoke the task with the three DB helpers stubbed."""
     from tasks import scan_source_cleaner as mod
@@ -69,6 +70,7 @@ def _run(
     monkeypatch.setattr(mod, "_project_exists", lambda _s, _p: exists)
     monkeypatch.setattr(mod, "_latest_scan_id", lambda _s, _p: latest)
     monkeypatch.setattr(mod, "_active_scan_ids", lambda _s, _p: set(active))
+    monkeypatch.setattr(mod, "_default_branch_scan_id", lambda _s, _p: default_branch)
 
     @contextmanager
     def _fake_scope():  # type: ignore[no-untyped-def]
@@ -94,6 +96,28 @@ def test_latest_kept_others_swept(
     assert not old_path.exists()
     assert result["deleted"] == 1
     assert result["reclaimed_bytes"] > 0
+
+
+@pytest.mark.parametrize("latest_on_disk", [True, False])
+@pytest.mark.parametrize("fits", [True, False])
+def test_the_default_branch_archive_is_kept_while_both_fit(
+    _workspace: Path, monkeypatch: pytest.MonkeyPatch, fits: bool, latest_on_disk: bool
+) -> None:
+    """Over the ceiling a third archive could not be written, so the second one
+    goes and the project is where it was before."""
+    pid = uuid.uuid4()
+    latest, main, branch, old = (uuid.uuid4() for _ in range(4))
+    kept = _write_tarball(pid, latest if latest_on_disk else branch, age_seconds=10)
+    main_path = _write_tarball(pid, main, age_seconds=5000)
+    old_path = _write_tarball(pid, old, age_seconds=9000)
+    both = kept.stat().st_size + main_path.stat().st_size
+    monkeypatch.setenv("SCAN_SOURCE_PROJECT_QUOTA_BYTES", str(both + 1 if fits else both))
+
+    _run(
+        monkeypatch, exists=True, latest=str(latest), active=set(), default_branch=str(main)
+    )
+
+    assert (kept.exists(), main_path.exists(), old_path.exists()) == (True, fits, False)
 
 
 def test_active_scan_tarball_protected_even_if_not_latest(
