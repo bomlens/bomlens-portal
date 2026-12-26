@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.authz import assert_team_access, is_super_admin
+from core.authz import assert_team_access
 from core.security import CurrentUser
 from models import (
     OBLIGATION_FULFILMENT_STATUSES,
@@ -35,6 +35,7 @@ from models import (
     Project,
 )
 from services.assignee import is_assignable_to_team
+from services.group_role import assert_may_write_project
 
 log = structlog.get_logger("services.obligation_fulfilment")
 
@@ -58,6 +59,17 @@ class FulfilmentForbidden(FulfilmentError):
     title = "Forbidden"
 
 
+class FulfilmentProjectArchived(FulfilmentError):
+    """An archived project's records are read-only until it is restored."""
+
+    title = "Project Archived"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the project is archived; change its obligation records after restoring it"
+        )
+
+
 class FulfilmentInvalid(FulfilmentError):
     status_code = 422
     title = "Unprocessable"
@@ -70,21 +82,6 @@ class FulfilmentEtagMismatch(FulfilmentError):
 
 def _now() -> datetime:
     return datetime.now(tz=UTC)
-
-
-def _can_write(actor: CurrentUser, team_id: uuid.UUID) -> bool:
-    """Who may record obligation work.
-
-    Any member of the team, not only an administrator. The person who publishes
-    the notice or adds the attribution file is usually the engineer doing the
-    release, and a record only their manager can update is a record that stays
-    empty while the work happens.
-    """
-    # Role lookup only: callers pass ``assert_team_access`` for this team
-    # first, which is where a super admin's reach is decided.
-    if is_super_admin(actor):
-        return True
-    return actor.team_roles.get(team_id) in {"developer", "group_admin", "super_admin"}
 
 
 async def _load_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
@@ -147,10 +144,11 @@ async def record_fulfilment(
         resource_id=str(project_id),
         deny=lambda: FulfilmentNotFound(f"project {project_id} not found"),
     )
-    if not _can_write(actor, project.team_id):
-        raise FulfilmentForbidden(
-            "recording obligation work requires membership of the project's team"
-        )
+    # Developer, not only an administrator: the person who publishes the notice
+    # is usually the engineer doing the release.
+    await assert_may_write_project(session, actor, project.team_id, refuse=FulfilmentForbidden)
+    if project.archived_at is not None:
+        raise FulfilmentProjectArchived()
 
     obligation_exists = (
         await session.execute(
@@ -293,10 +291,9 @@ async def clear_fulfilment(
         resource_id=str(project_id),
         deny=lambda: FulfilmentNotFound(f"project {project_id} not found"),
     )
-    if not _can_write(actor, project.team_id):
-        raise FulfilmentForbidden(
-            "recording obligation work requires membership of the project's team"
-        )
+    await assert_may_write_project(session, actor, project.team_id, refuse=FulfilmentForbidden)
+    if project.archived_at is not None:
+        raise FulfilmentProjectArchived()
     row = (
         await session.execute(
             select(ObligationFulfilment).where(

@@ -454,7 +454,8 @@ async def test_sync_populates_obligations_for_observed_licenses(db_session: Asyn
         await db_session.execute(select(Obligation).where(Obligation.license_id == mit.id))
     ).scalars().first()
     assert one is not None
-    assert one.link == "https://spdx.org/licenses/MIT.html"
+    # Another test may have stored the shared MIT row first, with its SBOM's URL.
+    assert one.link == (mit.reference_url or "https://spdx.org/licenses/MIT.html")
 
 
 @pytest.mark.asyncio

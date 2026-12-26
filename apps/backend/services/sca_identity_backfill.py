@@ -1025,8 +1025,17 @@ def open_conflicts(session: Session) -> int:
             AuditLog.diff["event"].astext == CONFLICT_EVENT,
         )
     ).scalars()
-    groups = {frozenset(str(i) for i in (diff or {}).get("finding_ids") or []) for diff in rows}
-    groups.discard(frozenset())
+    groups: set[frozenset[str]] = set()
+    for diff in rows:
+        ids = (diff or {}).get("finding_ids")
+        if not isinstance(ids, list) or not ids:
+            continue
+        try:
+            groups.add(frozenset(str(uuid.UUID(str(i))) for i in ids))
+        except ValueError:
+            # As in sca_verdict_consistency: a row edited by hand names no rows
+            # that exist, so it counts nothing and stops nothing.
+            log.warning("sca_identity_backfill.malformed_conflict")
     if not groups:
         return 0
     named = sorted({uuid.UUID(i) for group in groups for i in group})

@@ -452,8 +452,11 @@ __all__ = ["router"]
     summary="Record what has been done about an obligation",
     responses={
         200: {"description": "Recorded. The notice this obligation feeds is unchanged."},
-        403: {"description": "Caller is not a member of the project's team."},
+        403: {"description": "Needs developer or higher in the project's group."},
         404: {"description": "No such project or obligation, or not the caller's to see."},
+        409: {
+            "description": "The project is archived, or somebody recorded this at the same time."
+        },
         412: {"description": "The If-Match version is stale; reload and retry."},
         422: {"description": "Unknown status, or an assignee who is not on the team."},
     },
@@ -531,8 +534,9 @@ async def list_fulfilments_endpoint(
                 "this is for a row created by mistake."
             )
         },
-        403: {"description": "Caller is not a member of the project's team."},
+        403: {"description": "Needs developer or higher in the project's group."},
         404: {"description": "No such project, or not the caller's to see."},
+        409: {"description": "The project is archived."},
     },
 )
 async def delete_fulfilment_endpoint(

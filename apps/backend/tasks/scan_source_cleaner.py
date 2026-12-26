@@ -8,7 +8,14 @@ gzip tarball of the scanned tree (+ the scancode result JSON) under
 ``{workspace_root()}/scan-sources/{project_id}/{scan_id}.tar.gz`` so a later UI
 can render a file tree + per-line license matches.
 
-Retention is **latest-succeeded-per-project**. The preservation stage overwrites
+Retention is **latest-succeeded-per-project**, plus the project's newest
+default branch scan when that is another one. The re-match reads the stored SBOM
+out of the archive, so without the second archive a scan of another branch, or
+of an older commit, would end the matching of the default branch until its next
+scan. The second one is kept only while both fit under
+``SCAN_SOURCE_PROJECT_QUOTA_BYTES``: over it, no new archive could be written.
+
+The preservation stage overwrites
 the tarball atomically on re-run, but it does NOT delete a *previous* scan's
 tarball — a new scan id produces a new file name. Without a sweep, every
 succeeded scan would leave its own tarball forever, an unbounded disk leak. This
@@ -17,8 +24,9 @@ beat is the reclaimer.
 Deletion policy (conservative — never races a non-terminal scan):
   A ``*.tar.gz`` is removed when EITHER
     (1) its owning project no longer exists, OR
-    (2) it is NOT the project's ``latest_scan_id`` tarball AND no scan in a
-        non-terminal state (``queued`` / ``running``) carries its ``scan_id``.
+    (2) it is NOT the project's ``latest_scan_id`` tarball, nor the newest
+        default branch scan's (above), AND no scan in a non-terminal state
+        (``queued`` / ``running``) carries its ``scan_id``.
   An empty ``scan-sources/{project_id}/`` directory left behind is removed too.
 
 Edge case — ``latest_scan_id`` points at a scan with no tarball: ``latest_scan_id``
@@ -27,8 +35,7 @@ tarball is only written for *succeeded* scans. If the latest scan failed / is
 running, ``latest_scan_id`` matches no file on disk — naively that would sweep the
 previously-preserved succeeded tarball and leave the project with nothing. To
 avoid that data loss we KEEP the newest-mtime tarball as a fallback whenever the
-``latest_scan_id`` tarball is absent. The result is still "at most one retained
-tarball per project" while never deleting the last good one.
+``latest_scan_id`` tarball is absent, which never deletes the last good one.
 
 The same task sweeps ``sbom-signatures/{project_id}/{scan_id}/``, the signed SBOM
 and signature of a scan (``services.signature_preservation_service``). It keeps
@@ -60,9 +67,14 @@ from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.config import scan_source_retention, workspace_root
+from core.config import (
+    scan_source_project_quota_bytes,
+    scan_source_retention,
+    workspace_root,
+)
 from core.db import sync_session_scope
 from models import Project, Scan
+from services.baseline_scan import baseline_scan_condition
 from services.ingested_sbom_store import ingested_sboms_root, scan_id_of
 from services.sbom_signature import signed_scan_stmt
 from services.signature_preservation_service import signatures_root
@@ -96,6 +108,7 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     # otherwise apply to some projects and not others, and the next run is
     # six hours away, so the inconsistency would be visible for that long.
     retention = scan_source_retention()
+    quota = scan_source_project_quota_bytes()
 
     scanned = 0
     deleted = 0
@@ -114,15 +127,19 @@ def scan_source_cleaner_task() -> dict[str, Any]:
                 # A directory that is not a UUID is not one of ours — leave it.
                 continue
 
+            # Listed before the queries, and the active scans read first, as in
+            # _sweep_project_signing_files: a scan that starts after them has no
+            # archive in this list, and one that succeeds between two reads is
+            # in the first set rather than in neither.
+            archives = list(project_dir.glob("*.tar.gz"))
             with sync_session_scope() as session:
+                active_scan_ids = _active_scan_ids(session, project_id)
                 project_exists = _project_exists(session, project_id)
                 latest_scan_id = (
                     None if not project_exists else _latest_scan_id(session, project_id)
                 )
-                active_scan_ids = (
-                    set()
-                    if not project_exists
-                    else _active_scan_ids(session, project_id)
+                default_branch_scan_id = (
+                    None if not project_exists else _default_branch_scan_id(session, project_id)
                 )
 
             keep = _ids_to_keep(
@@ -130,10 +147,12 @@ def scan_source_cleaner_task() -> dict[str, Any]:
                 project_exists=project_exists,
                 latest_scan_id=latest_scan_id,
                 active_scan_ids=active_scan_ids,
+                default_branch_scan_id=default_branch_scan_id,
+                quota_bytes=quota,
                 retention=retention,
             )
 
-            for tar_path in project_dir.glob("*.tar.gz"):
+            for tar_path in archives:
                 scanned += 1
                 size, removed = _maybe_delete(tar_path, keep=keep)
                 if removed:
@@ -294,6 +313,32 @@ def _latest_scan_id(session: Session, project_id: uuid.UUID) -> str | None:
     return str(row) if row is not None else None
 
 
+def _default_branch_scan_id(session: Session, project_id: uuid.UUID) -> str | None:
+    """The newest succeeded source scan of what the default branch holds
+    (:mod:`services.baseline_scan`), whose archive the re-match reads."""
+    row = session.execute(
+        select(Scan.id)
+        .join(Project, Project.id == Scan.project_id)
+        .where(
+            Scan.project_id == project_id,
+            Scan.kind == "source",
+            Scan.status == "succeeded",
+            baseline_scan_condition(
+                kind=Scan.kind,
+                metadata=Scan.scan_metadata,
+                scan_ref=Scan.ref,
+                default_branch=Project.default_branch,
+                pins=Scan,
+            ),
+        )
+        .order_by(
+            Scan.created_at.desc(), Scan.completed_at.desc().nulls_last(), Scan.id.desc()
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    return str(row) if row is not None else None
+
+
 def _active_scan_ids(session: Session, project_id: uuid.UUID) -> set[str]:
     """Return ``scan.id`` values for the project's non-terminal scans.
 
@@ -315,6 +360,8 @@ def _ids_to_keep(
     project_exists: bool,
     latest_scan_id: str | None,
     active_scan_ids: set[str],
+    default_branch_scan_id: str | None,
+    quota_bytes: int,
     retention: str = "latest",
 ) -> set[str]:
     """Compute the set of scan-id stems whose tarball must be retained.
@@ -331,8 +378,11 @@ def _ids_to_keep(
     setting would otherwise have its temp-published tarball deleted from under
     it. They drain within one scan, and the next sweep takes them.
 
-    ``sbom-only`` keeps the same one-per-project shape as ``latest``, since
-    only the contents of each tarball differ, so it is not named here.
+    ``default_branch_scan_id`` is kept too when the archives kept with it stay
+    under ``quota_bytes``.
+
+    ``sbom-only`` keeps the same archives as ``latest``, since only the contents
+    of each tarball differ, so it is not named here.
     """
     if not project_exists:
         return set()
@@ -351,7 +401,27 @@ def _ids_to_keep(
         if newest is not None:
             keep.add(newest)
 
+    if default_branch_scan_id in on_disk and default_branch_scan_id not in keep:
+        with_it = {*keep, default_branch_scan_id}
+        size = sum(_size_of(project_dir / f"{stem}.tar.gz") for stem in with_it & on_disk)
+        if size < quota_bytes:
+            keep = with_it
+        else:
+            log.warning(
+                "scan_source_default_branch_archive_over_quota",
+                scan_id=default_branch_scan_id,
+                bytes=size,
+                quota_bytes=quota_bytes,
+            )
+
     return keep
+
+
+def _size_of(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:  # pragma: no cover - vanished mid-walk
+        return 0
 
 
 def _newest_tarball_stem(project_dir: Path) -> str | None:

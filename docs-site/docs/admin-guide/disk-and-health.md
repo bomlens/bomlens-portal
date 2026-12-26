@@ -55,7 +55,7 @@ The portal does not separately probe `backend`, `worker-scan`, `worker-default`,
 ### CVE re-matching row {#cve-re-matching}
 
 - **Scans stay behind**: check that the beat and the workers run. If they do, there are more scans than the runs get through, about 600 in 72 hours by default. Raise `VULN_REMATCH_BATCH_SIZE` and recreate the worker containers.
-- **Scans without a stored SBOM** are counted next to the others. Some are normal, because one archive is kept per project. When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
+- **Scans without a stored SBOM** are counted next to the others. Some are normal, because a project keeps two archives at most: the latest scan's, and the newest default branch scan's when that is another scan. The second is dropped when the two together reach `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (default 1 GiB). When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
 - **Container scans** are never matched again and not counted.
 - If the beat stops and no new database arrives either, this row stays `ok`. The Trivy DB row of the **Data feeds** box then reports the old database.
 

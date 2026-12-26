@@ -7,6 +7,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- A project whose latest scan is not one of its default branch keeps a second
+  preserved archive from the next default branch scan on. An archive was 13.8 MB
+  on average where we measured, and 512 MiB is the most one can take. To use less
+  disk, set `SCAN_SOURCE_RETENTION=sbom-only`: the archive then holds the SBOM
+  without the source tree, and the file view is not available.
+
 ### Changed
 
 - Password reset mails and sign-ins through a provider use the portal's public
@@ -53,6 +61,28 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   password.
 - Starting an OIDC sign-in while the issuer's discovery document cannot be read
   answers 503 with `oauth_provider_unreachable`.
+- Recording that an obligation was met, or removing the record, uses the role
+  from the project's group path, as the other project writes do, so a
+  `developer` or higher in a group above can record. The records of an archived
+  project are read-only: a change answers 409 until the project is restored.
+- `python -m scripts.sca_identity_backfill --check` skips an audit row that
+  holds an invalid finding id, with a warning.
+- The obligation catalog's patent entries follow the license texts. GPL-2.0
+  lists no express patent grant; LGPL-3.0, SSPL-1.0 and Artistic-2.0 do. The
+  entries of MPL, CDDL and AFL-3.0 state what ends the grant, and those of
+  UPL-1.0 and BlueOak-1.0.0 state that no clause ends it when a patent claim is
+  made. Stored rows are updated when a Compliance tab or a NOTICE is next opened;
+  fulfilment records and text you wrote are kept. NOTICE files downloaded earlier
+  do not change; download them again. The entry is called **Patent terms**.
+- New CVEs reach the default branch also when another branch, or an older commit,
+  was scanned last. The re-match reads the stored SBOM of a scan, and a project
+  keeps the archive of its newest default branch scan as well as that of its
+  latest scan, so it can hold two, within `SCAN_SOURCE_PROJECT_QUOTA_BYTES`.
+- Stored finding priorities (`PRIORITY_STORAGE_ENABLED`, off by default) read
+  reachability and the fixed version from the newest default branch scan that
+  saw the finding, and a gate's priority threshold follows them. An SBOM uploaded
+  without a ref counts as a default branch scan and carries no reachability, so
+  a finding it holds can change to `reachability_unknown`.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

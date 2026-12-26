@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from core.security import create_access_token
@@ -245,3 +245,127 @@ async def test_concurrent_first_reads_insert_each_row_once(
     expected = sorted(str(ob_id) for ob_id in persisted.values())
     assert sorted(item["id"] for item in first.json()["items"]) == expected
     assert sorted(item["id"] for item in second.json()["items"]) == expected
+
+
+_FORMER_GPL = (
+    "Contributors grant an express patent license; do not impose further patent "
+    "restrictions on downstream recipients."
+)
+
+
+async def _stored_patent_rows(client: AsyncClient, project_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """Patent rows as an earlier version left them, one of them recorded as met,
+    and one an operator wrote. The licenses are shared by the whole database."""
+    from models import License, Obligation, ObligationFulfilment, Project
+
+    texts = {
+        "GPL-2.0-only": _FORMER_GPL,
+        "GPL-3.0-only": _FORMER_GPL,
+        "GPL-2.0-or-later": "Ask the legal team before shipping.",
+        "SSPL-1.0": None,
+    }
+    ids: dict[str, uuid.UUID] = {}
+    async with _app_factory(client)() as session:
+        for spdx_id, text in texts.items():
+            lic = await session.scalar(select(License).where(License.spdx_id == spdx_id))
+            if lic is None:
+                lic = License(spdx_id=spdx_id, name=spdx_id, category="forbidden")
+                session.add(lic)
+                await session.flush()
+            await session.execute(
+                delete(Obligation).where(
+                    Obligation.license_id == lic.id, Obligation.kind == "patent"
+                )
+            )
+            if text is not None:
+                row = Obligation(license_id=lic.id, kind="patent", text=text)
+                session.add(row)
+                await session.flush()
+                ids[spdx_id] = row.id
+        project = await session.get_one(Project, project_id)
+        session.add(
+            ObligationFulfilment(
+                project_id=project_id,
+                team_id=project.team_id,
+                obligation_id=ids["GPL-2.0-only"],
+                status="in_progress",
+            )
+        )
+        await session.commit()
+    return ids
+
+
+async def _texts(ids: dict[str, uuid.UUID]) -> dict[str, str]:
+    from core.config import database_url
+    from models import Obligation
+
+    engine = create_async_engine(database_url())
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                select(Obligation.id, Obligation.text).where(Obligation.id.in_(ids.values()))
+            )
+            by_id = {row_id: text for row_id, text in rows}
+    finally:
+        await engine.dispose()
+    return {name: by_id[row_id] for name, row_id in ids.items()}
+
+
+@pytest.mark.parametrize("screen", ["obligations", "compliance", "notice"])
+async def test_an_earlier_patent_text_is_corrected_in_place(
+    screen: str, client: AsyncClient, monkeypatch: pytest.MonkeyPatch, demo_mode: bool
+) -> None:
+    from models import ObligationFulfilment
+
+    seeded = await _seed(client, monkeypatch)
+    url = f"/v1/projects/{seeded['project_id']}/{screen}"
+    # Opened before the upgrade, so no row is missing and only the text is.
+    assert (await client.get(url, headers=_bearer_for(seeded["user"]))).status_code == 200
+    ids = await _stored_patent_rows(client, seeded["project_id"])
+    before = await _texts(ids)
+    # Two at once, as when a page asks for both the list and the NOTICE.
+    answers = await asyncio.gather(
+        *(client.get(url, headers=_bearer_for(seeded["user"])) for _ in range(2))
+    )
+    assert [answer.status_code for answer in answers] == [200, 200]
+
+    after = await _texts(ids)
+    assert after.pop("GPL-2.0-only").startswith("GPL-2.0 has no clause that expressly grants")
+    before.pop("GPL-2.0-only")
+    assert after == before
+    async with _app_factory(client)() as session:
+        kept = await session.scalar(
+            select(ObligationFulfilment.status).where(
+                ObligationFulfilment.obligation_id == ids["GPL-2.0-only"],
+                ObligationFulfilment.project_id == seeded["project_id"],
+            )
+        )
+    assert kept == "in_progress"
+
+
+async def test_a_license_that_gained_a_patent_row_gets_it_on_the_next_view(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored license whose patent row is missing gets it."""
+    from models import License, LicenseFinding, Obligation
+
+    seeded = await _seed(client, monkeypatch)
+    await _stored_patent_rows(client, seeded["project_id"])
+    async with _app_factory(client)() as session:
+        sspl = await session.scalar(select(License.id).where(License.spdx_id == "SSPL-1.0"))
+        await session.execute(
+            update(LicenseFinding)
+            .where(LicenseFinding.license_id == seeded["license_id"])
+            .values(license_id=sspl)
+        )
+        await session.commit()
+    answer = await client.get(
+        f"/v1/projects/{seeded['project_id']}/notice", headers=_bearer_for(seeded["user"])
+    )
+    assert answer.status_code == 200
+    assert "Section 11 has each contributor grant a patent license" in " ".join(
+        answer.text.split()
+    )
+    async with _app_factory(client)() as session:
+        kinds = await session.scalars(select(Obligation.kind).where(Obligation.license_id == sspl))
+        assert "patent" in set(kinds)

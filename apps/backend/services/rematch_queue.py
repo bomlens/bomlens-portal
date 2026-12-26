@@ -109,10 +109,11 @@ def _live() -> ColumnElement[bool]:
 def live_result() -> ColumnElement[bool]:
     """The scan is a current result people should hear about.
 
-    For a source scan the file system narrows this further: one archive is
-    kept per project. The original of every upload is kept as long as its scan,
-    so for uploads the branch's newest is asked for here. Without that, each
-    earlier upload of a project would be matched and announced again.
+    For a source scan the file system narrows this further: only the archives
+    of a project's latest scan and of its newest default branch scan are kept.
+    The original of every upload is kept as long as its scan, so for uploads the
+    branch's newest is asked for here. Without that, each earlier upload of a
+    project would be matched and announced again.
     """
     return and_(_live(), or_(Scan.kind != "sbom", _newest_of_its_branch()))
 
@@ -338,10 +339,11 @@ async def stored_sboms_lost(session: AsyncSession, counts: dict[str, int]) -> bo
     """Whether nothing can be matched any more because the files are gone.
 
     No scan is behind then, so :func:`needs_attention` stays quiet. One scan
-    without its file is ordinary: a project keeps one archive for all of its
-    branches. All of them at once is a volume that is not mounted or a restore
-    without it. A source scan does not count where preservation is turned off,
-    nor does an archive that never held an SBOM.
+    without its file is ordinary: a project keeps the archives of its latest
+    scan and of its newest default branch scan only. All of them at once is a
+    volume that is not mounted or a restore without it. A source scan does not
+    count where preservation is turned off, nor does an archive that never held
+    an SBOM.
     """
     if not counts[STATE_NO_SBOM] or any(
         counts[state] for state in (STATE_CURRENT, STATE_OVERDUE, STATE_FAILING)

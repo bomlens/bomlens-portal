@@ -229,7 +229,7 @@ _OBLIGATION_TEXT_KO: dict[str, str] = {
         "자료를 수정한 형태로는 배포할 수 없습니다. 패치, 포크, 다시 묶은 빌드는 "
         "이 라이선스가 허용하는 범위 밖입니다."
     ),
-    # ----- Patent grants -------------------------------------------------------
+    # ----- Patent terms --------------------------------------------------------
     "The license includes an express patent grant from contributors; asserting a "
     "covered patent against the work can terminate your patent rights.": (
         "이 라이선스는 기여자의 명시적 특허 허여를 포함합니다. 대상 특허를 이 "
@@ -239,6 +239,86 @@ _OBLIGATION_TEXT_KO: dict[str, str] = {
     "restrictions on downstream recipients.": (
         "기여자는 명시적 특허 라이선스를 허여합니다. 하위 수령자에게 추가적인 특허 "
         "제한을 부과해서는 안 됩니다."
+    ),
+    "GPL-2.0 has no clause that expressly grants a patent license. Section 7 says that if a "
+    "patent license would not permit royalty-free redistribution by everyone who receives "
+    "copies, the program may not be distributed.": (
+        "GPL-2.0에는 특허 라이선스를 명시적으로 부여하는 조항이 없습니다. 제7조는 "
+        "특허 라이선스가 사본을 받은 모든 사람의 무상 재배포를 허용하지 않는다면 프로그램을"
+        " 배포할 수 없다고 정합니다."
+    ),
+    "LGPL-3.0 incorporates the terms of GPL-3.0. Section 11 of GPL-3.0 has each contributor "
+    "grant a patent license under its essential patent claims, and section 10 does not allow "
+    "litigation alleging that the program infringes a patent.": (
+        "LGPL-3.0은 GPL-3.0의 조건을 포함합니다. GPL-3.0 제11조는 각 "
+        "기여자가 자신의 필수 특허 청구항에 대해 특허 라이선스를 부여한다고 정하고, "
+        "제10조는 프로그램이 특허를 침해한다고 주장하는 소송을 허용하지 않습니다."
+    ),
+    "Section 11 has each contributor grant a patent license under its essential patent "
+    "claims. Section 10 does not allow litigation alleging that the program infringes a "
+    "patent.": (
+        "제11조는 각 기여자가 자신의 필수 특허 청구항에 대해 특허 라이선스를 부여한다고 "
+        "정합니다. 제10조는 프로그램이 특허를 침해한다고 주장하는 소송을 허용하지 "
+        "않습니다."
+    ),
+    "Section 13 includes a patent license for claims licensable by the copyright holder that "
+    "the package necessarily infringes. The license terminates for a party that files patent "
+    "litigation alleging that the package infringes a patent.": (
+        "제13조는 패키지가 필연적으로 침해하는 특허 가운데 저작권자가 허락할 수 있는 "
+        "청구항에 대한 특허 라이선스를 포함합니다. 패키지가 특허를 침해한다고 주장하는 "
+        "소송을 제기한 당사자에게는 이 라이선스가 종료됩니다."
+    ),
+    "The license grants rights under patents that each licensor owns or can freely license, "
+    "covering the software and the larger works listed with it. The text has no clause that "
+    "ends the grant when a patent claim is made.": (
+        "각 라이선스 제공자가 보유하거나 자유롭게 허락할 수 있는 특허에 대한 권리를, "
+        "소프트웨어와 함께 명시된 더 큰 저작물까지 포함해 부여합니다. 특허 주장을 이유로 "
+        "허여를 종료하는 조항은 없습니다."
+    ),
+    "Each contributor licenses the patent claims it can license, or becomes able to license, "
+    "that the software would otherwise infringe. The text has no clause that ends the grant "
+    "when a patent claim is made.": (
+        "각 기여자는 자신이 현재 또는 이후에 허락할 수 있는 특허 청구항 가운데 "
+        "소프트웨어가 침해하게 될 것을 허락합니다. 특허 주장을 이유로 허여를 종료하는 "
+        "조항은 없습니다."
+    ),
+    "Each contributor grants a patent license for its contributions (section 2.1(b)). Under "
+    "section 5.2, all rights granted by section 2.1 terminate for a party that starts "
+    "litigation alleging that a contributor version infringes a patent.": (
+        "각 기여자는 자신의 기여분에 대해 특허 라이선스를 부여합니다(제2.1조 (b)). "
+        "제5.2조에 따라, 기여자 버전이 특허를 침해한다고 주장하는 소송을 시작한 "
+        "당사자에게는 제2.1조로 부여된 모든 권리가 종료됩니다."
+    ),
+    "The initial developer and each contributor grant a patent license (sections 2.1(b) and "
+    "2.2(b)). Section 8.2 sets out when a party that starts patent litigation against them "
+    "loses rights granted by sections 2.1 and 2.2.": (
+        "최초 개발자와 각 기여자는 특허 라이선스를 부여합니다(제2.1조 (b), 제2.2조"
+        " (b)). 제8.2조는 이들을 상대로 특허 소송을 시작한 당사자가 제2.1조와 "
+        "제2.2조로 받은 권리를 잃는 경우를 정합니다."
+    ),
+    "The initial developer and each contributor grant a patent license (sections 2.1(b) and "
+    "2.2(b)). Under section 6.2, a patent infringement claim against them ends the rights "
+    "granted by sections 2.1 and 2.2 after 60 days' notice unless the claim is withdrawn.": (
+        "최초 개발자와 각 기여자는 특허 라이선스를 부여합니다(제2.1조 (b), 제2.2조"
+        " (b)). 제6.2조에 따라 이들을 상대로 특허 침해를 주장하면, 60일의 통지 "
+        "기간 안에 주장을 철회하지 않는 한 제2.1조와 제2.2조로 부여된 권리가 "
+        "종료됩니다."
+    ),
+    "The licensor grants a patent license for claims embodied in the original work (section "
+    "2). Under section 10, the whole license terminates for a party that brings an action "
+    "alleging that the original work infringes a patent.": (
+        "라이선스 제공자는 원저작물에 구현된 특허 청구항에 대해 특허 라이선스를 "
+        "부여합니다(제2조). 제10조에 따라, 원저작물이 특허를 침해한다고 주장하는 소송을"
+        " 제기한 당사자에게는 라이선스 전체가 종료됩니다."
+    ),
+    "GPL-2.0 has no clause that expressly grants a patent license. Section 7 says that if a "
+    "patent license would not permit royalty-free redistribution by everyone who receives "
+    "copies, the program may not be distributed. Section 9 lets the recipient choose a later "
+    "version of the GPL, which has its own patent terms.": (
+        "GPL-2.0에는 특허 라이선스를 명시적으로 부여하는 조항이 없습니다. 제7조는 "
+        "특허 라이선스가 사본을 받은 모든 사람의 무상 재배포를 허용하지 않는다면 프로그램을"
+        " 배포할 수 없다고 정합니다. 제9조에 따라 수령자는 이후 버전의 GPL을 선택할 "
+        "수 있으며, 그 버전에는 별도의 특허 조항이 있습니다."
     ),
     # ----- Weak copyleft (MPL / EPL / CDDL / MS-RL) ----------------------------
     "Retain all copyright, patent, trademark, and attribution notices from the "

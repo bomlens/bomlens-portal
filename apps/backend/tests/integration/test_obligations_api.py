@@ -917,6 +917,40 @@ async def test_a_viewer_may_read_but_not_record(client) -> None:
     assert recorded.status_code == 403, recorded.text
 
 
+@pytest.mark.parametrize(
+    ("above", "own", "expected"),
+    [
+        ("developer", None, 200),
+        ("group_admin", None, 200),
+        ("viewer", None, 403),
+        # The nearest membership decides, in both directions.
+        ("group_admin", "viewer", 403),
+        ("viewer", "developer", 200),
+    ],
+)
+async def test_a_role_held_in_a_group_above_counts(
+    client, above: str, own: str | None, expected: int
+) -> None:
+    factory = await _factory(client)
+    async with factory() as session:
+        org = await make_organization(session)
+        parent = await make_team(session, organization=org)
+        team = await make_team(session, organization=org, parent=parent)
+        user = await make_user(session)
+        await make_membership(session, user=user, team=parent, role=above)
+        if own is not None:
+            await make_membership(session, user=user, team=team, role=own)
+    project_id, scan_id, _name = await _seed_scanned_project(client, team_id=team.id)
+    _lic, ob_id = await _seed_obligation(client, scan_id=scan_id)
+    path = f"/v1/projects/{project_id}/obligations/{ob_id}/fulfilment"
+
+    recorded = await client.put(path, headers=_bearer_for(user), json={"status": "done"})
+    cleared = await client.delete(path, headers=_bearer_for(user))
+
+    assert recorded.status_code == expected, recorded.text
+    assert cleared.status_code == (204 if expected == 200 else 403), cleared.text
+
+
 async def test_recording_leaves_an_audit_row(client) -> None:
     """Who said the obligation was met, and when they said it.
 

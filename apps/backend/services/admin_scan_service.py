@@ -41,6 +41,7 @@ from schemas.admin_ops import (
 )
 from schemas.scan import ScanKind
 from services import demo_scope
+from services.finding_priority_store import drop_facts_of_ended_scan
 from services.group_role import assert_may_write_project
 
 log = structlog.get_logger("admin.scan.service")
@@ -474,6 +475,7 @@ async def _revoke_and_mark_cancelled(
     scan.error_message = reason
     scan.updated_at = now
 
+    await session.run_sync(lambda sync: drop_facts_of_ended_scan(sync, scan_id))
     await session.commit()
     await session.refresh(scan)
 

@@ -56,6 +56,7 @@ from core.config import deployment_priority_enabled
 from core.db import sync_session_scope
 from models import Membership, Project, Scan, User
 from services import scan_outcome
+from services.finding_priority_store import drop_facts_of_ended_scan
 from services.sca_identity_link import ScanIdentityLinkBusy, acquire_pair_lock, link_after_commit
 from services.sca_portal_judgment import judge_scan_safely, wants_judgment
 from services.security_check_self_scan import record_self_scan_run
@@ -169,6 +170,8 @@ def mark_failed(session: Session, scan: Scan, message: str) -> bool:
         )
         .execution_options(synchronize_session=False)
     ).rowcount
+    if changed:
+        drop_facts_of_ended_scan(session, scan.id)
     session.commit()
     if not changed:
         log.info("scan_failure_not_recorded_over_terminal_state", scan_id=str(scan.id))

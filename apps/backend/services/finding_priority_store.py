@@ -28,8 +28,12 @@ The inputs, per finding of one ``(project_id, check_type)`` pair:
 * KEV and EPSS from :func:`services.vulnerability_ref_resolution.
   load_vulnerability_inputs`: a CVE ref reads the KEV list and the
   catalogue, an alias (GHSA, distribution ids) or an empty ref is unknown;
-* reachability and the fixed version from the snapshot rows of the
-  portal's last scan that saw the finding (``portal_last_seen_scan_id``).
+* reachability and the fixed version from the snapshot rows of one portal
+  scan (:func:`_snapshot_facts`): the newest baseline scan that saw the
+  finding (:mod:`services.baseline_scan`), so a scan of another branch does
+  not change what the default branch's priorities stand on. For a finding no
+  baseline scan saw, the portal's last scan that did
+  (``portal_last_seen_scan_id``).
   Reachable when any such row is, unreachable when every one was analysed
   unreachable, unknown otherwise; a fix is available when any row names a
   fixed version and not available when none does. A finding no portal scan
@@ -106,12 +110,14 @@ from typing import Any
 import structlog
 from sqlalchemy import (
     BigInteger,
+    ColumnElement,
     String,
     and_,
     cast,
     column,
     event,
     func,
+    or_,
     select,
     update,
     values,
@@ -247,24 +253,60 @@ class SnapshotFacts:
 def _snapshot_facts(
     session: Session, project_id: uuid.UUID, check_type: str, ids: Sequence[uuid.UUID] | None
 ) -> dict[uuid.UUID, SnapshotFacts]:
-    """One statement: the snapshot rows of each finding's last portal scan."""
-    any_reachable = func.bool_or(VF.reachable.is_(True))
-    all_unreachable = func.bool_and(VF.reachable.is_(False))
-    any_fix = func.bool_or(func.nullif(VF.fixed_version, "").is_not(None))
-    query = (
-        select(F.id, any_reachable, all_unreachable, any_fix)
-        .join(VF, and_(VF.security_finding_id == F.id, VF.scan_id == F.portal_last_seen_scan_id))
-        .where(F.project_id == project_id, F.check_type == check_type)
-        .group_by(F.id)
-    )
+    """Each finding's snapshot rows of the newest baseline scan that saw it,
+    else of the last portal scan that did.
+
+    Three reads instead of one statement: the last portal scan's rows, the
+    newest baseline scan's rows, and, only for the findings those two leave
+    open, the rows of the earlier baseline scans. In one statement PostgreSQL
+    estimates one baseline scan and reads every row of each scan again per
+    finding (13 s for 10,000 findings and 60 scans, with the pair's lock held).
+    """
+    pair = [F.project_id == project_id, F.check_type == check_type]
     if ids is not None:
-        query = query.where(F.id.in_(ids))
-    facts: dict[uuid.UUID, SnapshotFacts] = {}
-    for finding_id, reachable, unreachable, fix in session.execute(query):
-        facts[finding_id] = SnapshotFacts(
-            reachable=True if reachable else (False if unreachable else None),
-            fix_available=bool(fix),
+        pair.append(F.id.in_(ids))
+    baseline = priority_debt.baseline_scans(session, project_id, check_type)
+
+    def read(*rows: ColumnElement[bool]) -> dict[uuid.UUID, SnapshotFacts]:
+        """Per finding, from the newest baseline scan among ``rows``."""
+        newest_first = func.array_position(cast(baseline, ARRAY(UUID(as_uuid=True))), VF.scan_id)
+        query = (
+            select(
+                F.id,
+                func.bool_or(VF.reachable.is_(True)),
+                func.bool_and(VF.reachable.is_(False)),
+                func.bool_or(func.nullif(VF.fixed_version, "").is_not(None)),
+            )
+            .join(VF, and_(VF.security_finding_id == F.id, *rows))
+            .where(*pair)
+            .group_by(F.id, VF.scan_id)
+            .order_by(F.id, newest_first)
+            .distinct(F.id)
         )
+        return {
+            finding_id: SnapshotFacts(
+                reachable=True if reachable else (False if unreachable else None),
+                fix_available=bool(fix),
+            )
+            for finding_id, reachable, unreachable, fix in session.execute(query)
+        }
+
+    facts = read(VF.scan_id == F.portal_last_seen_scan_id)
+    if not baseline:
+        return facts
+    newest = read(VF.scan_id == baseline[0])
+    facts.update(newest)
+
+    # A finding a baseline scan saw last has that scan's facts already.
+    seen_by_others = select(F.id).where(
+        *pair,
+        or_(F.portal_last_seen_scan_id.is_(None), F.portal_last_seen_scan_id.not_in(baseline)),
+    )
+    open_ids = [i for i in session.execute(seen_by_others).scalars() if i not in newest]
+    if len(baseline) > 1:
+        for start in range(0, len(open_ids), BATCH_SIZE):
+            batch = open_ids[start : start + BATCH_SIZE]
+            facts.update(read(VF.security_finding_id.in_(batch), VF.scan_id.in_(baseline[1:])))
     return facts
 
 
@@ -752,6 +794,28 @@ def request_recompute(
         )
     except Exception:  # noqa: BLE001 - the daily backfill catches up
         log.warning("finding_priority.enqueue_failed", cause=cause, exc_info=True)
+
+
+def drop_facts_of_ended_scan(session: Session, scan_id: uuid.UUID) -> None:
+    """Ask for the priorities again when a scan failed or was cancelled after
+    its rows gave them facts. Called in the transaction that writes the ending,
+    which the caller commits. A failure here never stops that commit.
+
+    A save still open holds the scan row (the scope triggers read it ``FOR
+    SHARE``), so the ending waits for it and sees its rows here."""
+    session.flush()  # a failure of the ending itself is the caller's
+    try:
+        with session.begin_nested():
+            pair = priority_debt.pair_of_dropped_baseline(session, scan_id)
+            if pair is not None:
+                priority_debt.inputs_changed(session, [pair])
+    except Exception:  # noqa: BLE001 - see above
+        log.warning("finding_priority.ended_scan_failed", scan_id=str(scan_id), exc_info=True)
+        return
+    if pair is not None:
+        request_recompute_after_commit(
+            session, project_ids=[pair[0]], check_types=[pair[1]], cause="scan_ended"
+        )
 
 
 def request_recompute_after_commit(

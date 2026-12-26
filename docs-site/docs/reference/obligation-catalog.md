@@ -36,7 +36,9 @@ project's latest scan actually observed:
   ensures every catalog license present in the scan has its obligation rows.
 - Population is **idempotent and additive**: it only ever *adds* missing rows
   and **never overwrites** an obligation you (or a seed) authored by hand for
-  the same `(license, kind)` pair.
+  the same `(license, kind)` pair. The one exception is a patent text that an
+  earlier version of the catalog wrote and a later one revised: it is replaced
+  in place, and the fulfilment record stays.
 - Only licenses that appear in the scan are enriched — the catalog is not bulk
   written to every project.
 
@@ -82,7 +84,7 @@ obligations view distribution and the NOTICE):
 - `source-disclosure` — make source available (scope per the table above).
 - `copyleft` — keep the derivative / conveyed work under the same license.
 - `modifications` — mark and document changed files.
-- `patent` — the license's express patent grant and its termination terms.
+- `patent` - what the license says about patents, such as an express grant and when it ends.
 - `dynamic-linking`: the LGPL right to relink or replace the library.
 
 ## By license category
@@ -92,8 +94,8 @@ The obligation set tracks the `allowed | conditional | forbidden` categories
 
 | Category | Typical obligations |
 | --- | --- |
-| **Allowed** (permissive) | Attribution + license-text inclusion. Apache-2.0 adds NOTICE-file propagation, a modification notice, and a patent grant. Public-domain dedications and no-attribution licenses (0BSD, MIT-0, CC0-1.0, Unlicense, WTFPL) carry no obligations. |
-| **Conditional** (weak copyleft) | Attribution + library-scoped source disclosure + modification notices; LGPL adds a relink/replace right for the library; MPL/EPL/CDDL add an express patent grant. |
+| **Allowed** (permissive) | Attribution + license-text inclusion. Apache-2.0 adds NOTICE-file propagation, a modification notice, and a patent grant. Artistic-2.0 has a patent grant too. Public-domain dedications and no-attribution licenses (0BSD, MIT-0, CC0-1.0, Unlicense, WTFPL) carry no obligations. |
+| **Conditional** (weak copyleft) | Attribution + library-scoped source disclosure + modification notices; LGPL adds a relink/replace right for the library; MPL/EPL/CDDL and LGPL-3.0 have an express patent grant. |
 | **Forbidden** (strong copyleft / source-available / non-commercial) | For most of them: whole-program source disclosure + same-license copyleft + modification notices; AGPL/SSPL extend the duty to network/service use. Two groups differ. BUSL is source-available with a use restriction until its Change Date. The three CC-BY-NC licenses withhold the grant for commercial use. The catalog lists that restriction with their attribution and modification terms, plus same-license distribution for CC-BY-NC-SA-4.0; none of them requires source disclosure. |
 
 ## Examples
@@ -106,6 +108,7 @@ The obligation set tracks the `allowed | conditional | forbidden` categories
 | LGPL-2.1 | yes | yes | no | library | no |
 | GPL-3.0 | yes | yes | yes | library | yes |
 | AGPL-3.0 | yes | yes | yes | network | yes |
+| SSPL-1.0 | yes | yes | yes | network | yes |
 
 ## Unknown and compound licenses
 

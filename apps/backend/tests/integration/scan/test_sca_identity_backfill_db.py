@@ -515,6 +515,37 @@ def test_two_anchored_rows_are_never_merged_and_the_rest_moves(
         assert backfill.open_conflicts(session) == open_before
 
 
+@pytest.mark.parametrize("ids", [None, "text", [], {}, ["OPEN", "not-a-uuid"], ["OPEN", None]])
+def test_a_conflict_row_without_usable_ids_counts_nothing(world: World, ids: Any) -> None:
+    upload_rocky(world.project.id)
+    row_id = next(iter(findings(world.s, world.project.id)))
+    with sync_session_scope() as session:
+        before = backfill.open_conflicts(session)
+
+    def conflict(finding_ids: Any) -> None:
+        world.s.add(
+            AuditLog(
+                action="update",
+                target_table="security_findings",
+                target_id=str(row_id),
+                diff={
+                    "reason": backfill.AUDIT_REASON,
+                    "event": backfill.CONFLICT_EVENT,
+                    "project_id": str(world.project.id),
+                    "check_type": "container",
+                    "finding_ids": finding_ids,
+                },
+            )
+        )
+        world.s.commit()
+
+    conflict([str(row_id) if i == "OPEN" else i for i in ids] if isinstance(ids, list) else ids)
+    # A usable row beside it still counts.
+    conflict([str(row_id)])
+    with sync_session_scope() as session:
+        assert backfill.open_conflicts(session) == before + 1
+
+
 def test_two_upload_rows_rule_1_kept_apart_are_a_conflict(world: World) -> None:
     """``bash@5.1?epoch=1`` and ``bash@1:5.1`` are two rows under rule 1 and
     one value under rule 2; both are upload rows, so neither goes."""

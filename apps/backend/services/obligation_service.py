@@ -63,7 +63,7 @@ from html import escape as html_escape
 from typing import Any, cast
 
 import structlog
-from sqlalchemy import String, func, or_, select
+from sqlalchemy import String, func, or_, select, update
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,7 +86,12 @@ from models import (
 from schemas.obligation_detail import KNOWN_OBLIGATION_KINDS
 from services.license_texts import is_safe_spdx_id, license_text, spdx_ids_for_expression
 from services.license_translations import obligation_text_ko
-from services.obligation_catalog import obligations_for
+from services.obligation_catalog import (
+    FORMER_PATENT_TEXTS,
+    KIND_PATENT,
+    corrected_patent_row,
+    obligations_for,
+)
 from services.project_detail_service import _license_rank_case
 from services.project_service import ProjectError, ProjectNotFound
 from services.sbom_conformance import sanitize_jsonb_text
@@ -280,14 +285,16 @@ async def sync_catalog_obligations(
         existing ``uq_obligations_license_kind`` constraint, so re-running is a
         no-op and any obligation a seed script / operator authored by hand for
         the SAME ``(license, kind)`` is NEVER overwritten. We only ADD missing
-        rows. The ``link`` defaults to the license's ``reference_url`` so the
-        drawer / NOTICE can deep-link to the canonical text.
+        rows, and update a patent text an earlier catalog wrote
+        (:func:`_correct_patent_rows`). The ``link`` defaults to the license's
+        ``reference_url`` so the drawer / NOTICE can deep-link to the canonical
+        text.
 
     Scope: only licenses present in the given scan are considered, so the upsert
     cost is bounded by the project's license surface, not the whole 30-entry
     catalog × every license row in the database.
 
-    Returns the number of obligation rows inserted (0 when nothing was missing).
+    Returns the number of obligation rows inserted or corrected.
     The caller is responsible for the surrounding transaction; this function
     flushes but does not commit so it composes inside a read request.
     """
@@ -322,6 +329,7 @@ async def sync_catalog_obligations(
             )
     if not values:
         return 0
+    corrected = await _correct_patent_rows(session)
     # A fixed row order makes concurrent first reads of the same scan take the
     # unique-index locks in the same order, so they wait on each other instead
     # of deadlocking. ``DISTINCT`` above gives no ordering guarantee.
@@ -346,7 +354,48 @@ async def sync_catalog_obligations(
             licenses=len(lic_rows),
             inserted=inserted,
         )
-    return inserted
+    return inserted + corrected
+
+
+async def _correct_patent_rows(session: AsyncSession) -> int:
+    """Bring patent texts an earlier catalog wrote up to date, in place.
+
+    The row stays, because fulfilment records hang on it. Only a row that still
+    holds exactly the earlier text of its own license changes, so text an
+    operator wrote is kept, and a second run finds nothing. Every license is
+    looked at, not only this scan's: other screens read the rows without
+    filling the catalog first.
+    """
+    stmt = (
+        select(
+            Obligation.id,
+            Obligation.text,
+            Obligation.link,
+            LicenseModel.spdx_id,
+            LicenseModel.reference_url,
+        )
+        .join(LicenseModel, LicenseModel.id == Obligation.license_id)
+        .where(Obligation.kind == KIND_PATENT, Obligation.text.in_(FORMER_PATENT_TEXTS))
+        # The same order everywhere, so concurrent reads wait instead of
+        # deadlocking.
+        .order_by(Obligation.id)
+    )
+    corrected = 0
+    for row_id, text, link, spdx_id, reference_url in (await session.execute(stmt)).all():
+        now = corrected_patent_row(spdx_id, text=text, link=link, reference_url=reference_url)
+        if now is None:
+            continue
+        changed = await session.execute(
+            update(Obligation)
+            .where(Obligation.id == row_id, Obligation.text == text)
+            .values(text=now[0], link=now[1])
+            .returning(Obligation.id)
+            .execution_options(synchronize_session=False)
+        )
+        corrected += len(changed.fetchall())
+    if corrected:
+        log.info("obligation.catalog.patent_text_corrected", rows=corrected)
+    return corrected
 
 
 async def persist_catalog_obligations(

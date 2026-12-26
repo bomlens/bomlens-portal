@@ -549,8 +549,8 @@ and answers 412 when somebody else has changed the record since.
 Marking an obligation *Done* stamps who did it and when. Reopening it clears
 that stamp, so a record never reads "not done, finished on Tuesday".
 
-Any member of the project's team can record fulfilment, not only a team
-administrator: the person who ships the release is usually the person who added
+A `developer` or higher in the project's group can record fulfilment, not only
+a team administrator, and a role held in a group above it counts: the person who ships the release is usually the person who added
 the attribution. A viewer may read the record but not write it.
 
 :::note The record does not change the NOTICE

@@ -2211,20 +2211,21 @@ def scan_source_retention() -> str:
     Three values, in decreasing order of what is kept:
 
     ``latest`` (default)
-        A new succeeded scan supersedes the project's prior tarball, and the
-        retention beat keeps exactly the tarball matching
-        ``Project.latest_scan_id`` (plus any referenced by a non-terminal
-        scan). The tarball holds the source tree, the scancode result and the
-        cdxgen SBOM, so both the file-tree viewer and the vulnerability rematch
-        beat have what they read.
+        The retention beat keeps the tarball matching
+        ``Project.latest_scan_id`` and the newest default branch scan's, which
+        the vulnerability rematch reads (plus any referenced by a non-terminal
+        scan). The second is dropped when the kept ones reach
+        :func:`scan_source_project_quota_bytes`. The tarball holds the source
+        tree, the scancode result and the cdxgen SBOM, so both the file-tree
+        viewer and the vulnerability rematch beat have what they read.
 
     ``sbom-only``
-        The same one-per-project retention, but the tarball holds only the
+        The same retention, but the tarball holds only the
         cdxgen SBOM. Rematch still works; the file tree is not kept. The source
         tree is essentially all of the bytes, so this is the setting for a
-        deployment whose corpus does not fit: measured at 13.8 MB per project
-        against tens of KB for the SBOM, which is the difference between 830 GB
-        and a few GB across 60,000 projects.
+        deployment whose corpus does not fit: measured at 13.8 MB per tarball
+        against tens of KB for the SBOM, which is the difference between
+        830 GB and a few GB across 60,000 projects that keep one each.
 
     ``none``
         Nothing is preserved and the beat reclaims what earlier policies left.
@@ -2246,10 +2247,11 @@ def scan_source_project_quota_bytes() -> int:
 
     Mirrors ``SOURCE_ARCHIVE_PROJECT_QUOTA_BYTES``: a project that scans a huge
     tree repeatedly must not fill the workspace volume. With retention=latest a
-    project normally holds a single tarball, but a re-run that has not yet
-    superseded the prior one, or a sweep that lost a race, can transiently leave
-    two — the quota bounds that. On exceed the preservation stage skips + logs;
-    it NEVER raises into the scan. Read at call time (rule #11).
+    project holds one tarball, or two when its latest scan is not its newest
+    default branch scan, and more until the next sweep. The sweep drops the
+    default branch's when the kept ones reach this size. On exceed the
+    preservation stage skips + logs; it NEVER raises into the scan. Read at
+    call time (rule #11).
     """
     return int(os.getenv("SCAN_SOURCE_PROJECT_QUOTA_BYTES", str(1024**3)))
 
