@@ -44,6 +44,7 @@ from core.config import (
     audit_export_url,
     notification_http_timeout_seconds,
 )
+from models.sync_state import TASK_SKIPPED_NOT_CONFIGURED
 from services.audit_export_service import (
     Batch,
     advance_cursor,
@@ -143,7 +144,12 @@ def _run(self: Any) -> dict[str, Any]:
     """Body of the task, callable without Celery's self-injection."""
     url = audit_export_url()
     if url is None:
-        return {"status": "skipped", "reason": "not_configured", "exported": 0}
+        return {
+            "status": "skipped",
+            "reason": "not_configured",
+            "skipped_reason": TASK_SKIPPED_NOT_CONFIGURED,
+            "exported": 0,
+        }
 
     from core.db import get_sync_session_factory, sync_session_scope
 

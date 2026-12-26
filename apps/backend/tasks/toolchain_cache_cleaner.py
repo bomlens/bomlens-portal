@@ -59,6 +59,7 @@ from core.config import (
     toolchain_cache_max_bytes,
     toolchain_cache_roots,
 )
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.toolchain_cache_cleaner")
@@ -125,6 +126,7 @@ def toolchain_cache_cleaner_task() -> dict[str, Any]:
                 "reclaimed": [],
                 "skipped_busy": [],
                 "reclaimed_bytes": 0,
+                "skipped_reason": SYNC_SKIPPED_DISABLED,
             }
 
         now = time.time()

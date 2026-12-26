@@ -40,7 +40,7 @@ from models import (
     User,
 )
 from models.security_check_vocab import CHECK_TYPE_VALUES
-from models.task_run import TaskRun
+from models.task_run import TASK_RUN_OUTCOME_VALUES, TaskRun
 from services import security_finding_sla as sla
 from services.due_date import security_finding_due_on
 from tests._db_required import migrate_to_head
@@ -650,19 +650,22 @@ async def test_the_sweep_starts_where_the_last_succeeded_run_ended(
                 },
             )
         )
-        # A failed run is never an anchor, however recent.
-        s.add(
-            TaskRun(
-                task_name=SWEEP_TASK_NAME,
-                started_at=datetime.now(tz=UTC) + timedelta(seconds=10),
-                finished_at=datetime.now(tz=UTC) + timedelta(seconds=11),
-                outcome="failed",
-                result={
-                    "detail_code": DETAIL_CODE,
-                    "detail_params": {"window_end": datetime.now(tz=UTC).isoformat()},
-                },
+        # A run that ended any other way is never an anchor, however recent.
+        for outcome in TASK_RUN_OUTCOME_VALUES:
+            if outcome == "succeeded":
+                continue
+            s.add(
+                TaskRun(
+                    task_name=SWEEP_TASK_NAME,
+                    started_at=datetime.now(tz=UTC) + timedelta(seconds=10),
+                    finished_at=datetime.now(tz=UTC) + timedelta(seconds=11),
+                    outcome=outcome,
+                    result={
+                        "detail_code": DETAIL_CODE,
+                        "detail_params": {"window_end": datetime.now(tz=UTC).isoformat()},
+                    },
+                )
             )
-        )
         await s.commit()
     try:
         summary = _sweep()
@@ -892,7 +895,7 @@ async def test_turning_the_setting_on_after_the_expiry_adds_only_real_days(
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
     from tasks.security_finding_sla import security_finding_sla_refresh_task
 
-    assert security_finding_sla_refresh_task() == {"enabled": False}
+    assert security_finding_sla_refresh_task() == {"enabled": False, "skipped_reason": "disabled"}
     assert (await _row(client, finding_id)).sla_paused_days == 0
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "true")
     _refresh()

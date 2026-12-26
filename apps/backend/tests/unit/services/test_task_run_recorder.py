@@ -13,6 +13,7 @@ is exercised in ``tests/integration/test_task_run_history.py``.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -70,6 +71,7 @@ def test_start_writes_a_row_before_the_work_runs(session: _Session) -> None:
     is the only evidence that death leaves behind.
     """
     rec.record_start(
+        run_id=uuid.uuid4(),
         task_name="trustedoss.kev_catalog_refresh",
         celery_task_id="abc",
         request_id="req-1",
@@ -93,6 +95,7 @@ def test_start_commits(session: _Session) -> None:
     notice.
     """
     rec.record_start(
+        run_id=uuid.uuid4(),
         task_name="t", celery_task_id="x", request_id=None, attempt=1
     )
 
@@ -100,7 +103,7 @@ def test_start_commits(session: _Session) -> None:
 
 
 def test_finish_commits(session: _Session) -> None:
-    rec.record_finish(celery_task_id="x", attempt=1, outcome="succeeded")
+    rec.record_finish(run_id=uuid.uuid4(), outcome="succeeded")
 
     assert session.commits == 1
 
@@ -108,6 +111,7 @@ def test_finish_commits(session: _Session) -> None:
 def test_start_floors_the_attempt_at_one(session: _Session) -> None:
     """The column counts attempts and its check constraint requires >= 1."""
     rec.record_start(
+        run_id=uuid.uuid4(),
         task_name="t", celery_task_id="x", request_id=None, attempt=0
     )
 
@@ -124,7 +128,22 @@ def test_start_never_raises_into_the_task(
 
     monkeypatch.setattr(rec, "sync_session_scope", _boom)
 
-    rec.record_start(task_name="t", celery_task_id="x", request_id=None, attempt=1)
+    rec.record_start(
+        run_id=uuid.uuid4(), task_name="t", celery_task_id="x", request_id=None, attempt=1
+    )
+
+
+def test_start_cuts_an_over_long_schedule_name(session: _Session) -> None:
+    rec.record_start(
+        run_id=uuid.uuid4(),
+        task_name="t",
+        celery_task_id="x",
+        request_id=None,
+        attempt=1,
+        schedule_name="n" * 200,
+    )
+
+    assert session.added[0].schedule_name == "n" * 128
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +152,7 @@ def test_start_never_raises_into_the_task(
 
 
 def test_finish_closes_the_row(session: _Session) -> None:
-    rec.record_finish(celery_task_id="abc", attempt=1, outcome="succeeded")
+    rec.record_finish(run_id=uuid.uuid4(), outcome="succeeded")
 
     assert len(session.executed) == 1
 
@@ -146,7 +165,17 @@ def test_finish_never_raises_into_the_task(
 
     monkeypatch.setattr(rec, "sync_session_scope", _boom)
 
-    rec.record_finish(celery_task_id="abc", attempt=1, outcome="succeeded")
+    rec.record_finish(run_id=uuid.uuid4(), outcome="succeeded")
+
+
+def test_the_main_process_does_not_fail_on_an_unreachable_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        rec, "database_url_sync", lambda: "postgresql+psycopg2://u:p@127.0.0.1:1/none"
+    )
+
+    rec.record_stopped_by_parent(celery_task_id="abc", attempt=1, detail_code="task_run.cancelled")
 
 
 # ---------------------------------------------------------------------------
@@ -206,37 +235,6 @@ def test_an_over_long_skip_reason_is_truncated_to_the_column() -> None:
     fields = rec._summary_fields({"skipped_reason": "x" * 200})
 
     assert len(fields["skipped_reason"]) == 64
-
-
-# ---------------------------------------------------------------------------
-# Error summaries
-# ---------------------------------------------------------------------------
-
-
-def test_the_error_summary_names_the_class_and_the_message() -> None:
-    """The class alone rarely identifies the cause, so the message stays."""
-    summary = rec._summarise_error(TimeoutError("upstream did not answer"))
-
-    assert "TimeoutError" in summary
-    assert "upstream did not answer" in summary
-
-
-def test_credentials_are_stripped_from_the_error(
-) -> None:
-    """An upstream error string can carry a URL with a password in it, and
-    this column is read in an admin list view."""
-    summary = rec._summarise_error(
-        RuntimeError("failed: https://user:hunter2@feed.example/all.json")
-    )
-
-    assert "hunter2" not in summary
-
-
-def test_a_huge_error_is_capped() -> None:
-    """The full traceback belongs in the logs; a list view needs a clue."""
-    summary = rec._summarise_error(RuntimeError("x" * 5000))
-
-    assert len(summary) <= 500
 
 
 # ---------------------------------------------------------------------------

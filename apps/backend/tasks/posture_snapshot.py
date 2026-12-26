@@ -32,6 +32,7 @@ import structlog
 
 from core.config import posture_snapshot_retention_days, posture_snapshots_enabled
 from core.db import build_engine, sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.posture_snapshot_service import (
     SweepSummary,
     prune_old_snapshots,
@@ -57,7 +58,7 @@ async def _sweep() -> SweepSummary:
 def posture_snapshot_task() -> dict[str, Any]:
     """Today's snapshots that are still owed. Idempotent, safe to re-run."""
     if not posture_snapshots_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     structlog.contextvars.bind_contextvars(task_name="posture_snapshot")
     try:
         summary = asyncio.run(_sweep())

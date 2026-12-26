@@ -24,8 +24,10 @@ import structlog
 
 from core.config import security_finding_states_enabled
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.finding_exception_expiry import Expired, due_exception_ids, expire_one, is_busy
 from services.security_check_alerts import EXCEPTION_EXPIRED, KIND
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.security_finding_exception_expiry")
@@ -80,7 +82,7 @@ def _notify(expired: Expired) -> int:
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def security_finding_exception_expiry_task() -> dict[str, Any]:
     if not security_finding_states_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     now = datetime.now(tz=UTC)
     today = now.date()
     with sync_session_scope() as session:
@@ -123,7 +125,7 @@ def security_finding_exception_expiry_task() -> dict[str, Any]:
         summary["notifications"] += _notify(expired)
     log.info("security_finding.exception_expiry.done", **summary)
     if summary["failed"]:
-        raise RuntimeError(f"exception expiry failed for {summary['failed']} exceptions")
+        raise TaskPartsFailed(f"exception expiry failed for {summary['failed']} exceptions")
     return summary
 
 

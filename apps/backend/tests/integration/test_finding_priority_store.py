@@ -453,8 +453,11 @@ def test_with_the_setting_off_nothing_writes(
         finding_priority_recompute_task,
     )
 
-    assert finding_priority_backfill_task() == {"enabled": False}
-    assert finding_priority_recompute_task(project_ids=[str(project_id)]) == {"enabled": False}
+    assert finding_priority_backfill_task() == {"enabled": False, "skipped_reason": "disabled"}
+    assert finding_priority_recompute_task(project_ids=[str(project_id)]) == {
+        "enabled": False,
+        "skipped_reason": "disabled",
+    }
     assert _recompute(project_id, "sca").pairs == 0
     store.request_recompute(project_ids=[project_id], cause="test")
     with sync_session_scope() as s:

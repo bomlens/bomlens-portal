@@ -78,6 +78,7 @@ from models import (
     SecurityFindingTarget,
 )
 from models.security_finding_vocab import INITIAL_STATUS, RESOLVED_STATUS
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services import security_finding_judgment as judgment
 from services.security_check_baseline_source import (
     freeze_automatic,
@@ -175,7 +176,7 @@ class RunSummary:
 
     def as_dict(self) -> dict[str, Any]:
         if not self.enabled:
-            return {"enabled": False}
+            return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
         return {
             "enabled": True,
             "pairs": self.pairs,

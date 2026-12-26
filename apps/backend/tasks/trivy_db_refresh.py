@@ -53,11 +53,18 @@ from typing import Any
 
 import structlog
 
-from core.config import trivy_db_refresh_timeout_seconds
+from core.config import scan_backend_mode, trivy_db_refresh_timeout_seconds
 from integrations.trivy import (
     TrivyDbDownloadResult,
     download_db_only,
     get_trivy_db_status,
+)
+from models.sync_state import (
+    SYNC_SKIPPED_DISABLED,
+    TASK_SKIPPED_TRIVY_FAILED,
+    TASK_SKIPPED_TRIVY_NOT_INSTALLED,
+    TASK_SKIPPED_TRIVY_TIMEOUT,
+    unexpected_reason,
 )
 from notifications.dispatcher import (
     CHANNEL_SLACK,
@@ -184,6 +191,19 @@ def refresh_trivy_db() -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 — post-snapshot is best-effort
             log.info("trivy_db_refresh_snapshot_after_failed", error=str(exc)[:300])
 
+        # The task never raises, so this is what tells its task_runs row that
+        # no new database arrived.
+        if result.status == "timeout":
+            summary["skipped_reason"] = TASK_SKIPPED_TRIVY_TIMEOUT
+        elif result.status == "failed":
+            summary["skipped_reason"] = TASK_SKIPPED_TRIVY_FAILED
+        elif result.status == "skipped":
+            summary["skipped_reason"] = (
+                SYNC_SKIPPED_DISABLED
+                if scan_backend_mode().lower() == "mock"
+                else TASK_SKIPPED_TRIVY_NOT_INSTALLED
+            )
+
         if result.status in _NOTIFIABLE_FAILURE_STATUSES:
             summary["notification_enqueued"] = _dispatch_failure_notification(result)
             log.warning(
@@ -223,6 +243,7 @@ def refresh_trivy_db() -> dict[str, Any]:
         # WARNING (not ERROR) because the underlying refresh path is
         # already best-effort.
         summary["status"] = "failed"
+        summary["skipped_reason"] = unexpected_reason(exc)
         summary["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
         log.warning(
             "trivy_db_refresh_unexpected_error",

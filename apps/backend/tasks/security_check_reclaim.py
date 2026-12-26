@@ -49,6 +49,7 @@ from core.db import sync_session_scope
 from models import SecurityCheckRun
 from services import security_check_files as files
 from services.security_check_ingest_service import PENDING_STATUSES, TERMINAL_STATUSES
+from services.task_run_errors import TaskPartsFailed
 from tasks import enqueue_security_check_ingest
 from tasks._broker_inventory import broker_known_task_ids
 from tasks.celery_app import celery_app
@@ -347,7 +348,7 @@ def security_check_reclaim_task() -> dict[str, Any]:
         failed_passes=errors,
     )
     if errors:
-        raise RuntimeError(f"security check reclaim passes failed: {', '.join(errors)}")
+        raise TaskPartsFailed(f"security check reclaim passes failed: {', '.join(errors)}")
     return summary
 
 

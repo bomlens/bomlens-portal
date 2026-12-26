@@ -47,6 +47,14 @@ _MAVEN = Path(__file__).resolve().parents[2] / "fixtures" / "maven_settings"
             "hunter2secret",
         ),
         ("password 'hunter2secret'", "password '***'", "hunter2secret"),
+        # A command option and its value, on a line and in a printed list.
+        ("tool --password hunter2secret -v", "tool --password *** -v", "hunter2secret"),
+        ("tool --api-key hunter2secret", "tool --api-key ***", "hunter2secret"),
+        (
+            "['tool', '--access-token', 'hunter2secret', '-v']",
+            "['tool', '--access-token', '***', '-v']",
+            "hunter2secret",
+        ),
     ],
 )
 def test_a_credential_is_redacted(raw: str, expected: str, secret: str) -> None:
@@ -64,6 +72,7 @@ PREFIXED_TOKENS = [
     ("github_pat_", "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz"),
     ("glpat-", "Ab12Cd34Ef56Gh78Ij90"),
     ("AKIA", "IOSFODNN7EXAMPLE"),
+    ("tos_", "abcdefgh_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6"),
     ("xoxb-", "1234567890-abcdefghijklmn"),
     ("xoxp-", "1234567890-abcdefghijklmn"),
     ("npm_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"),
