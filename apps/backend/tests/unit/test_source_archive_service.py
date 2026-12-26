@@ -63,11 +63,14 @@ class _FakeResult:
     def first(self) -> Any:
         return self._value
 
+    def __iter__(self) -> Any:
+        return iter(self._value)
+
 
 class _FakeSession:
     """Minimal stand-in for AsyncSession.execute(...).
 
-    Phase 2 PR 2-C: `_load_accessible_project` now issues a SECOND query
+    Phase 2 PR 2-C: `_load_writable_project` now issues a SECOND query
     after the project load. `core.authz.can_access_group` (wired in to
     replace the old, pure-Python `_can_access_team`) calls
     `services.group_service.can_access_group`, which does
@@ -80,6 +83,10 @@ class _FakeSession:
     actor's direct memberships" (cascade OFF and ON agree once ``path`` is
     empty). These tests were never about the group hierarchy, only about
     upload validation, and this keeps them that way.
+
+    The role check after it reads the group's path (call #3, empty) and the
+    caller's memberships along it (call #4, ``developer`` on the project's
+    team).
     """
 
     def __init__(self, project: Any) -> None:
@@ -91,6 +98,10 @@ class _FakeSession:
         if self._calls == 1:
             return _FakeResult(self._project)
         team_id = getattr(self._project, "team_id", None)
+        if self._calls == 3:
+            return _FakeResult([])
+        if self._calls == 4:
+            return _FakeResult([SimpleNamespace(team_id=team_id, role="developer")])
         return _FakeResult(SimpleNamespace(id=team_id, path=[]))
 
 

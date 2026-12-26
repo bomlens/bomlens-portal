@@ -11,7 +11,7 @@ sidebar_position: 6
 The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
-Engineers requesting approval; legal / compliance reviewers and Team Admin role members disposing requests.
+Engineers with `developer` or higher on the project's team requesting approval; legal / compliance reviewers and Team Admin role members disposing requests.
 :::
 
 ## State machine

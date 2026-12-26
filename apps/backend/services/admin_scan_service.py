@@ -41,6 +41,7 @@ from schemas.admin_ops import (
 )
 from schemas.scan import ScanKind
 from services import demo_scope
+from services.group_role import assert_may_write_project
 
 log = structlog.get_logger("admin.scan.service")
 
@@ -105,6 +106,11 @@ class AdminScanNotFound(AdminScanError):
     title = "Scan Not Found"
     type_uri = "https://docs.trustedoss.io/errors/scan-not-found"
     extensions = {"scan_not_found": True}
+
+
+class AdminScanForbidden(AdminScanError):
+    status_code = 403
+    title = "Forbidden"
 
 
 class ScanAlreadyCancelled(AdminScanError):
@@ -334,10 +340,10 @@ async def cancel_scan_for_actor(
         )
     ).scalar_one_or_none()
     # Low #3 (policy note, preserved from the removed `_actor_can_access_team`):
-    # scan cancellation is intentionally *membership*-gated (any team member,
-    # i.e. developer), NOT team_admin-gated like project writes
-    # (`project_service._can_write_project`). `can_access_group` is the
-    # membership/cascade check, not a role check, so that policy is unchanged.
+    # scan cancellation is intentionally developer-gated, NOT team_admin-gated
+    # like project settings (`project_service._can_write_project`).
+    # `can_access_group` decides who may see the scan (404); the developer role
+    # in the project's team is checked right after it (403).
     #
     # team_id is None only when the parent project vanished underfoot; a
     # None group_id can't be passed to `can_access_group` (it always exists
@@ -352,6 +358,8 @@ async def cancel_scan_for_actor(
     elif not await can_access_group(session, actor, team_id):
         # Existence-hide: same shape as a non-existent scan.
         raise AdminScanNotFound(f"scan {scan_id} not found")
+    else:
+        await assert_may_write_project(session, actor, team_id, refuse=AdminScanForbidden)
 
     # Terminal-state guard only after the actor is known to be allowed to see
     # the scan at all (the 409 would otherwise leak existence cross-team).

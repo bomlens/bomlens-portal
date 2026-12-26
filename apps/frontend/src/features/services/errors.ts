@@ -24,6 +24,7 @@ const APPROVAL_REASONS: Record<string, string> = {
   attribute_change_alone: "attribute_change_alone",
   already_open: "request_already_open",
   change_requests_disabled: "change_requests_disabled",
+  service_tier_lowered: "service_tier_lowered",
 };
 
 export function serviceErrorToken(error: unknown, call: ServiceCall): string | null {

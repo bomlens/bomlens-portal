@@ -312,7 +312,7 @@ All errors are RFC 7807 (Problem Details for HTTP APIs) responses with the `appl
 
 | Status | When |
 |---|---|
-| `403` | The caller is not a member of the project's owning team, or a project-scoped API key targets a different project. |
+| `403` | The caller (for an API key, its issuer) is not a member of the project's owning team or is below `developer` in it, or a project-scoped API key targets a different project. |
 | `404` | The project does not exist, or it is hidden from the caller (existence-hide). |
 | `409` | A scan is already queued or running for this project, or the project is archived. |
 | `413` | The upload exceeds the size cap (`SBOM_INGEST_MAX_BYTES`). |
@@ -328,7 +328,7 @@ The bearer token is missing, malformed, or expired. Confirm the header is `Autho
 
 ### `403 Forbidden`
 
-The API key's scope does not cover the project. Re-issue the key with scope `project` bound to that project, or scope `team` for a project the team owns. See [API keys](../admin-guide/api-keys.md).
+The API key's scope does not cover the project, or its issuer is below `developer` in the project's team. Re-issue the key with scope `project` bound to that project, or scope `team` for a project the team owns, as a user who is `developer` or higher there. See [API keys](../admin-guide/api-keys.md).
 
 ### `409 Conflict`
 
