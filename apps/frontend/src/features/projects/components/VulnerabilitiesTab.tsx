@@ -1175,7 +1175,9 @@ export function VulnerabilitiesTab({
         // sticks to its nearest scroller.
         <div
           ref={setScrollParent}
-          className="overflow-auto"
+          // `isolate` keeps the z-index of the sticky cells inside this area.
+          // Without it they are drawn over a filter menu opened above it.
+          className="isolate overflow-auto"
           style={{ height: "calc(100vh - var(--layout-header) - 280px)" }}
           data-testid="vulnerabilities-scroll"
         >

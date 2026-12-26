@@ -253,7 +253,7 @@ export function CheckMatrix({
         {t("portfolio.matrix.legend")}
       </p>
 
-      <div className="overflow-x-auto border-t">
+      <div className="isolate overflow-x-auto border-t">
         <table className="w-full min-w-[1040px] text-sm" data-testid="devsecops-matrix">
           <caption className="sr-only">{t("portfolio.matrix.caption")}</caption>
           <thead>

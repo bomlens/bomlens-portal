@@ -40,7 +40,9 @@ export function TableFrame({
   return (
     <div
       className={cn(
-        "relative overflow-auto rounded-md border",
+        // `isolate` keeps the z-index of the sticky cells inside the frame, so
+        // they are not drawn over a menu opened above the table.
+        "relative isolate overflow-auto rounded-md border",
         stickyHeader && "table-sticky-head",
         stickyFirstColumn && "table-sticky-first",
         className,

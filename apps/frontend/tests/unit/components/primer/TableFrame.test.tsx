@@ -24,6 +24,8 @@ describe("TableFrame", () => {
     expect(frame.className).toContain("overflow-auto");
     expect(frame.className).not.toContain("overflow-x-clip");
     expect(frame.className).toContain("rounded-md");
+    // Keeps the header's z-index in the frame, below a menu opened over it.
+    expect(frame).toHaveClass("isolate");
   });
 
   it("scrolls sideways when the first column is fixed, or when it has a height", () => {
