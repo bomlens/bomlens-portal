@@ -197,15 +197,18 @@ bash scripts/upgrade.sh
 `.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
 `ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
 대신 아래 명령을 하나씩 실행합니다. `stop`부터 마지막 명령이 끝날 때까지 포털을 쓸 수 없습니다.
+PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-compose start postgres`를, 컨테이너가
+없으면 `docker-compose up -d postgres`를 실행하십시오.
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+
 bash scripts/backup.sh
 docker-compose pull
 docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
-
-owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2-)"
-[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2-)"
 DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
 
 bash scripts/upgrade.sh
@@ -213,11 +216,15 @@ bash scripts/upgrade.sh
 
 - `upgrade.sh`는 마이그레이션 뒤에 백업을 한 번 더 받습니다. 되돌릴 때는 스크립트가 끝에 무엇을
   안내하든 첫 번째 백업을 쓰십시오. [롤백 명령](#롤백)을 실행하기 전에 0.31.0 태그를 체크아웃하십시오.
-  0.30.2의 `restore.sh`는 실행 역할의 권한을 되돌려 놓지 않습니다.
-- 마이그레이션이 실패하면 스키마는 그대로입니다. `docker-compose start`로 이전 컨테이너를 다시
-  시작하십시오.
-- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner=` 줄부터 실행하십시오. 되돌릴 때
-  쓸 백업은 그 실행이 받은 것입니다.
+  0.30.2의 `restore.sh`는 덤프에서 오류가 나도 계속 진행하고, `docker-compose.override.yml`을 읽지 않습니다.
+- 0.21.0 이하에는 `worker` 컨테이너가 하나뿐이며 `stop` 줄에 들어 있지 않습니다. 그 줄 바로 다음에
+  `docker ps`로 이름을 찾아 `docker stop <이름>`으로 멈추십시오.
+- 0.25.0 이상에서 올리다 마이그레이션이 실패하면 스키마는 그대로이므로, `docker-compose start`로 이전
+  컨테이너를 다시 시작하십시오. 0.24.0 이하에서 올리는 중이면 마이그레이션 일부가 이미 적용됐을 수
+  있으니 이전 릴리스를 시작하지 마십시오. 원인을 고치고 마지막 두 명령을 다시 실행하거나, 첫 번째 백업으로
+  되돌립니다.
+- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner`가 나오는 세 줄을 실행한 뒤 마지막 두
+  명령을 실행하십시오. 되돌릴 때 쓸 백업은 그 실행이 받은 것입니다.
 
 ### 0.30.2로 올린 다음 {#upgrade-0-31-0-after-0-30-2}
 

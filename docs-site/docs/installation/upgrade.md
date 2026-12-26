@@ -197,16 +197,19 @@ bash scripts/upgrade.sh
 Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
 if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
 run these commands one at a time in place of `bash scripts/upgrade.sh`. The portal is
-down from the `stop` until the last one ends:
+down from the `stop` until the last one ends. PostgreSQL has to be running: if it is
+not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
+its container is gone.
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+
 bash scripts/backup.sh
 docker-compose pull
 docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
-
-owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2-)"
-[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2-)"
 DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
 
 bash scripts/upgrade.sh
@@ -215,11 +218,18 @@ bash scripts/upgrade.sh
 - `upgrade.sh` takes a second backup, after the migration. To go back, use the
   first one, whatever the script prints at its end. Check out the tag of 0.31.0
   before you run the [rollback commands](#rollback): the `restore.sh` of 0.30.2
-  does not give the runtime role its privileges back.
-- If the migration fails, the schema is unchanged. `docker-compose start` starts
-  the old containers again.
+  goes on after an error in the dump, and does not read `docker-compose.override.yml`.
+- 0.21.0 and older have one `worker` container, which the `stop` line does not name.
+  Stop it right after that line: find its name with `docker ps` and run
+  `docker stop <name>`.
+- If the migration fails, the schema is unchanged when you come from 0.25.0 or
+  later, and `docker-compose start` starts the old containers again. From 0.24.0
+  or older, part of the migrations may have been kept: do not start the old
+  release. Correct the cause and run the last two commands again, or go back with
+  the first backup.
 - If you ran `upgrade.sh` first and it stopped with an unhealthy backend, run the
-  commands from `owner=` on. The backup to go back with is the one that run took.
+  three `owner` lines and then the last two commands. The backup to go back with is
+  the one that run took.
 
 ### After 0.30.2 {#upgrade-0-31-0-after-0-30-2}
 

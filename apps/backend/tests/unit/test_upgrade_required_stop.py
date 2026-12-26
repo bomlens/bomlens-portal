@@ -130,10 +130,10 @@ def test_the_guide_migrates_as_the_owner_before_the_script(root: str) -> None:
     guide = (REPO_ROOT / "docs-site" / root / "installation/upgrade.md").read_text()
     section = guide.split(f"{{#{ANCHOR}}}\n", 1)[1].split("\n### ", 1)[0]
     steps = [
+        "^DATABASE_URL_OWNER=",
         "bash scripts/backup.sh",
         "docker-compose pull",
         "docker-compose stop backend",
-        "^DATABASE_URL_OWNER=",
         'DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend '
         "alembic upgrade head",
         "bash scripts/upgrade.sh\n```",
@@ -141,6 +141,42 @@ def test_the_guide_migrates_as_the_owner_before_the_script(root: str) -> None:
     commands = section.split("```bash\n", 1)[1]
     at = [commands.index(step) for step in steps]
     assert at == sorted(at)
+
+
+@pytest.mark.parametrize("root", ["docs", "i18n/ko/docusaurus-plugin-content-docs/current"])
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("DATABASE_URL_OWNER={}", "{}"),
+        ("DATABASE_URL_OWNER='{}'", "{}"),
+        ('DATABASE_URL_OWNER="{}"', "{}"),
+        ("DATABASE_URL_OWNER=\nDATABASE_URL={}", "{}"),
+        ("DATABASE_URL='{}'", "{}"),
+        ("DATABASE_URL_OWNER=old\nDATABASE_URL_OWNER={}", "{}"),
+        ("OTHER={}", ""),
+    ],
+)
+def test_the_guide_reads_the_owner_address(
+    tmp_path: Path, root: str, line: str, expected: str
+) -> None:
+    """A quote left in the address makes the migration fail after the stop."""
+    address = "postgresql+asyncpg://owner:a%26b=c$d@postgres:5432/db?ssl=disable"
+    (tmp_path / ".env").write_text(line.format(address) + "\n")
+    guide = (REPO_ROOT / "docs-site" / root / "installation/upgrade.md").read_text()
+    section = guide.split(f"{{#{ANCHOR}}}\n", 1)[1]
+    lines = section.split("```bash\n", 1)[1].split("\n\n", 1)[0]
+    assert BASH is not None
+    done = subprocess.run(  # noqa: S603 - fixed argv, test only
+        [BASH, "-c", lines + "\nprintf '%s' \"$owner\" >value"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    value = (tmp_path / "value").read_text() if (tmp_path / "value").exists() else ""
+    assert value == expected.format(address), done.stderr
+    assert "owner:a" not in done.stdout + done.stderr
+    assert ("owner address found" in done.stdout) is bool(expected)
 
 
 def test_an_unfinished_move_is_finished_where_it_is(tmp_path: Path) -> None:
