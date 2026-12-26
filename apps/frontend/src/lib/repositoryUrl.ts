@@ -27,3 +27,29 @@ export function hasSshPassword(value: string): boolean {
 export function isSshRepositoryUrl(value: string): boolean {
   return SSH.test(value.trim());
 }
+
+const DEFAULT_PORTS: Record<string, string> = {
+  http: "80",
+  https: "443",
+  ssh: "22",
+  git: "9418",
+};
+
+/**
+ * The server an address names, as `scheme://host:port`, or null for no address.
+ * Mirrors `git_url_server` in `apps/backend/core/url_guard.py`, which decides.
+ */
+export function repositoryServer(value: string | null | undefined): string | null {
+  const address = (value ?? "").trim();
+  if (address === "") return null;
+  const url = /^(?:git\+)?([a-z][a-z0-9.-]*):\/\/([^/?#]*)/i.exec(address);
+  if (url === null) {
+    const scp = /^[^@/]+@([^:/]+):/.exec(address);
+    return scp === null ? address : `ssh://${scp[1].toLowerCase()}:22`;
+  }
+  const scheme = url[1].toLowerCase();
+  const [, host, port] = /^(.*?)(?::(\d*))?$/.exec(
+    url[2].slice(url[2].lastIndexOf("@") + 1).toLowerCase(),
+  ) as RegExpExecArray;
+  return `${scheme}://${host}:${port ? String(Number(port)) : (DEFAULT_PORTS[scheme] ?? "")}`;
+}

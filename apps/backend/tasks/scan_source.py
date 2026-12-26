@@ -102,6 +102,7 @@ from core.db import sync_session_scope
 from core.pii_mask import mask_pii, redact_url_userinfo
 from core.url_guard import (
     GitUrlValidationError,
+    git_url_server,
     is_ssh_git_url,
     validate_git_url_with_ip,
 )
@@ -1118,7 +1119,7 @@ def _scrub_clone_stderr(stderr: str, credential: str | None) -> str:
 
 
 def _decrypt_project_credential(
-    *, scan_uuid: uuid.UUID, project_id: uuid.UUID | None
+    *, scan_uuid: uuid.UUID, project_id: uuid.UUID | None, clone_url: str
 ) -> str | None:
     """Load + decrypt the project's git credential, or ``None`` if not configured.
 
@@ -1126,8 +1127,12 @@ def _decrypt_project_credential(
     ``project_id`` and decrypts it via :func:`core.crypto.decrypt_secret`.
     Returns ``None`` when no project / no credential is configured.
 
+    ``clone_url`` is the address the scan read when it started. The credential
+    is for the server of the address stored beside it.
+
     Raises:
-        _FetchAborted: a decrypt failure (rotated/unset key, corrupted ciphertext)
+        _FetchAborted: the project's address moved to another server since the
+            scan started, or a decrypt failure (rotated/unset key, corrupted ciphertext)
             with a credential-free message. The credential is NEVER logged.
     """
     if project_id is None:
@@ -1136,12 +1141,19 @@ def _decrypt_project_credential(
     from core.crypto import SecretDecryptionError, decrypt_secret
 
     with sync_session_scope() as session:
-        ciphertext = session.execute(
-            select(Project.git_credential_encrypted).where(Project.id == project_id)
-        ).scalar_one_or_none()
+        row = session.execute(
+            select(Project.git_credential_encrypted, Project.git_url).where(
+                Project.id == project_id
+            )
+        ).one_or_none()
 
-    if not ciphertext:
+    if row is None or not row[0]:
         return None
+    ciphertext, git_url = row
+    if git_url_server(git_url) != git_url_server(clone_url):
+        raise _FetchAborted(
+            "the project's repository address changed after this scan started; run the scan again"
+        )
 
     try:
         return decrypt_secret(ciphertext)
@@ -1319,7 +1331,7 @@ def _fetch_source(
     # `clone_url` from here on; every log line below uses `normalized_url`
     # (userinfo-free) or routes through `redact_url_userinfo`.
     credential = _decrypt_project_credential(  # pragma: no cover
-        scan_uuid=scan_uuid, project_id=project_id
+        scan_uuid=scan_uuid, project_id=project_id, clone_url=git_url
     )
     clone_url = build_authenticated_clone_url(normalized_url, credential)  # pragma: no cover
     credential_injected = clone_url != normalized_url  # pragma: no cover

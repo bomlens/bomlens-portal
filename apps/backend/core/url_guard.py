@@ -200,6 +200,29 @@ def is_ssh_git_url(url: str) -> bool:
     return _strip_scp_form(candidate) is not None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ssh": 22, "git": 9418}
+
+
+def git_url_server(url: str | None) -> tuple[str, str, int | None] | None:
+    """The server an address names, as ``(scheme, host, port)``; None for no address.
+
+    A default port and the ``user@host:path`` form compare equal to their
+    written-out forms. An address that names no server equals only itself.
+    """
+    candidate = (url or "").strip()
+    if not candidate:
+        return None
+    try:
+        parts = urlsplit(_strip_scp_form(candidate) or candidate)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return ("", candidate, None)
+    if not host:
+        return ("", candidate, None)
+    scheme = parts.scheme.lower().removeprefix("git+")
+    return (scheme, host, _DEFAULT_PORTS.get(scheme) if port is None else port)
+
+
 def _scp_split_differs(url: str) -> bool:
     """Whether ``git`` would split this SCP-style URL differently from us.
 
@@ -529,6 +552,7 @@ __all__ = [
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
+    "git_url_server",
     "is_ssh_git_url",
     "validate_git_url_with_ip",
     "screen_code_host",

@@ -552,7 +552,9 @@ class ProjectUpdate(BaseModel):
             "Write-only plaintext git credential (PAT / deploy token) for cloning "
             "a private repo. Encrypted at rest; NEVER returned in any response. "
             "Provide a non-empty value to set/rotate it. Omit to leave it "
-            "unchanged. Use `clear_git_credential: true` to remove it."
+            "unchanged. Use `clear_git_credential: true` to remove it. "
+            "While one is stored, a `git_url` on another server (scheme, host or "
+            "port), or a null one, needs one of the two in the same request."
         ),
     )
     clear_git_credential: bool = Field(

@@ -134,11 +134,13 @@ _BUSY_RETRY_AFTER_SECONDS = 5
 
 
 def _problem_for_project_error(request: Request, exc: ProjectError) -> Response:
+    extensions = {"reason": exc.reason} if exc.reason is not None else {}
     response = problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=str(exc) or exc.title,
         instance=request.url.path,
+        **extensions,
     )
     if isinstance(exc, ProjectBusy):
         response.headers["Retry-After"] = str(_BUSY_RETRY_AFTER_SECONDS)

@@ -28,6 +28,7 @@ from core.pii_mask import redact_url_userinfo
 from tasks.scan_source import build_authenticated_clone_url
 
 _TOKEN = "ghp_TopSecretToken1234567890"
+_ADDRESS = "https://git.example.com/acme/api.git"
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +40,7 @@ class _FakeResult:
     def __init__(self, value: Any) -> None:
         self._value = value
 
-    def scalar_one_or_none(self) -> Any:
+    def one_or_none(self) -> Any:
         return self._value
 
 
@@ -48,7 +49,7 @@ class _FakeSession:
         self._ciphertext = ciphertext
 
     def execute(self, _stmt: Any) -> _FakeResult:
-        return _FakeResult(self._ciphertext)
+        return _FakeResult((self._ciphertext, "https://git.example.com/acme/api"))
 
 
 def _patch_session(monkeypatch: pytest.MonkeyPatch, ciphertext: Any) -> None:
@@ -160,9 +161,27 @@ def test_decrypt_credential_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_session(monkeypatch, ciphertext)
 
     plaintext = _decrypt_project_credential(
-        scan_uuid=uuid.uuid4(), project_id=uuid.uuid4()
+        scan_uuid=uuid.uuid4(), project_id=uuid.uuid4(), clone_url=_ADDRESS
     )
     assert plaintext == _TOKEN
+
+
+@pytest.mark.parametrize(
+    "clone_url", ["https://other.example/acme/api", "http://git.example.com/acme/api"]
+)
+def test_the_credential_is_not_used_for_another_server(
+    monkeypatch: pytest.MonkeyPatch, clone_url: str
+) -> None:
+    """The address changed, with a new credential, while the scan was starting."""
+    from core.crypto import encrypt_secret
+    from tasks.scan_source import _decrypt_project_credential, _FetchAborted
+
+    _patch_session(monkeypatch, encrypt_secret(_TOKEN))
+    with pytest.raises(_FetchAborted, match="run the scan again") as aborted:
+        _decrypt_project_credential(
+            scan_uuid=uuid.uuid4(), project_id=uuid.uuid4(), clone_url=clone_url
+        )
+    assert _TOKEN not in str(aborted.value)
 
 
 def test_decrypt_credential_none_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -170,7 +189,9 @@ def test_decrypt_credential_none_when_unset(monkeypatch: pytest.MonkeyPatch) -> 
 
     _patch_session(monkeypatch, None)
     assert (
-        _decrypt_project_credential(scan_uuid=uuid.uuid4(), project_id=uuid.uuid4())
+        _decrypt_project_credential(
+            scan_uuid=uuid.uuid4(), project_id=uuid.uuid4(), clone_url=_ADDRESS
+        )
         is None
     )
 
@@ -180,7 +201,10 @@ def test_decrypt_credential_none_when_no_project_id() -> None:
 
     # No DB access at all when there is no project id.
     assert (
-        _decrypt_project_credential(scan_uuid=uuid.uuid4(), project_id=None) is None
+        _decrypt_project_credential(
+            scan_uuid=uuid.uuid4(), project_id=None, clone_url=_ADDRESS
+        )
+        is None
     )
 
 
@@ -195,7 +219,9 @@ def test_decrypt_credential_failure_aborts_credential_free(
     _patch_session(monkeypatch, bogus_ciphertext)
 
     with pytest.raises(_FetchAborted) as excinfo:
-        _decrypt_project_credential(scan_uuid=uuid.uuid4(), project_id=uuid.uuid4())
+        _decrypt_project_credential(
+            scan_uuid=uuid.uuid4(), project_id=uuid.uuid4(), clone_url=_ADDRESS
+        )
 
     message = str(excinfo.value)
     # The message must be credential-free AND ciphertext-free.

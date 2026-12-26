@@ -23,6 +23,9 @@ reach a state-derived 409:
                                           ScanScheduleForbidden (viewer, developer)
                                           (not the row or the "none to delete" a
                                           group admin gets)
+  - project address × stored git credential, no credential
+                                       → ProjectForbidden (not the 422 a group
+                                          admin gets)
   - scan trigger  × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
   - scan trigger with a commit × scan-in-progress (any pin, unit 4-06)
                                        → ScanForbidden (not ScanInProgressConflict)
@@ -4812,3 +4815,53 @@ async def test_obligation_record_state_stays_behind_the_permission_gate(
             await act("developer", version)
     else:
         assert (await act("developer")).status == "done"
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("masked", [True, False])
+async def test_an_address_change_hides_the_stored_credential(
+    db_session: AsyncSession, stored: bool, masked: bool
+) -> None:
+    """Whether a project has a git credential, and which server it is for, is
+    answered to a group admin of its group only."""
+    from core.crypto import encrypt_secret
+    from schemas.scan import ProjectUpdate
+    from services.project_service import (
+        ProjectForbidden,
+        ProjectGitCredentialRequired,
+        ProjectGitUrlMasked,
+        update_project,
+    )
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    other = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team, git_url="https://8.8.8.8/o/r")
+    project_id = project.id
+    if stored:
+        project.git_credential_encrypted = encrypt_secret("matrix-value")
+        await db_session.commit()
+    payload = ProjectUpdate(git_url=f"https://{'***@' if masked else ''}1.1.1.1/o/r")
+
+    messages = set()
+    for group, role in ((other, "group_admin"), (team, "viewer"), (team, "developer")):
+        user = await make_user(db_session)
+        await make_membership(db_session, user=user, team=group, role=role)
+        actor = await principal_loaded_from_db(db_session, user=user)
+        with pytest.raises(ProjectForbidden) as denied:
+            await update_project(db_session, project_id=project_id, payload=payload, actor=actor)
+        messages.add(str(denied.value))
+    assert len(messages) == 1
+
+    user = await make_user(db_session)
+    await make_membership(db_session, user=user, team=team, role="group_admin")
+    actor = await principal_loaded_from_db(db_session, user=user)
+    if masked or stored:
+        expected = ProjectGitUrlMasked if masked else ProjectGitCredentialRequired
+        with pytest.raises(expected):
+            await update_project(db_session, project_id=project_id, payload=payload, actor=actor)
+    else:
+        changed = await update_project(
+            db_session, project_id=project_id, payload=payload, actor=actor
+        )
+        assert changed.git_url == "https://1.1.1.1/o/r"
