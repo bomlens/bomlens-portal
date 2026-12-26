@@ -429,6 +429,7 @@ async def test_admin_health_super_admin_returns_components(client: AsyncClient) 
         "disk",
         "active_scans",
         "last_24h_errors",
+        "vulnerability_rematch",
     }
 
     # The two counter rows must serialise a numeric reading, not just a

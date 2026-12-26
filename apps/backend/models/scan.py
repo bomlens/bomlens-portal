@@ -402,13 +402,20 @@ class Scan(Base):
     current_step: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # W6-#42 — watermark for the vulnerability rematch beat. NULL means "never
-    # rematched yet"; the beat's due-scan query treats NULL as "due now" (NULLS
-    # FIRST in the partial index). Set after each successful Trivy re-run by
-    # ``tasks.vulnerability_rematch.rematch_scan_findings``.
+    # When Trivy last matched this scan again. NULL means "not since the scan
+    # itself". Set only by a completed rematch
+    # (``tasks.vulnerability_rematch.rematch_scan_findings``): users and the
+    # ISO/IEC 18974 evidence read it as "matched at".
     last_rematched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # When the rematch beat last had its turn with this scan, matched or not,
+    # and why that turn did not end in a match (0143). They order the queue;
+    # see ``services.rematch_queue``.
+    rematch_attempted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rematch_skip_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     scan_metadata: Mapped[dict[str, Any]] = mapped_column(
         # Column name in DB is `metadata` — but that attribute clashes with
@@ -589,13 +596,10 @@ class Scan(Base):
             postgresql_nulls_not_distinct=True,
             postgresql_where=text("status IN ('queued','running')"),
         ),
-        # W6-#42 — rematch beat's "due succeeded scans" hot path. Partial on
-        # status='succeeded' keeps the index proportional to the eligible
-        # cohort; NULLS FIRST (default for ASC) surfaces never-rematched scans
-        # at the front so the first beat after deploy fans them out first.
-        # scan-retention: also exclude superseded scans — a superseded snapshot
-        # has a newer winner for the same ref, so re-matching it would waste work
-        # and could fire stale notifications.
+        # W6-#42: made for the rematch beat when it ordered its queue by
+        # ``last_rematched_at``. The queue (``services.rematch_queue``) now goes
+        # by an expression over several columns and does not use this index: it
+        # reads the table, 0.4 s for 60,000 scans every six hours (2026-12-25).
         Index(
             "ix_scans_rematch_due",
             "last_rematched_at",

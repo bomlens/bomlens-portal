@@ -37,7 +37,8 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Button } from "@/components/primer/Button";
 import { useSbomSignature } from "@/features/projects/api/useSbomSignature";
 import { docsPageUrl } from "@/lib/docsUrl";
-import type { SbomSignatureArtifact } from "@/lib/projectsApi";
+import { formatAbsoluteTime } from "@/lib/absoluteTime";
+import type { SbomSignatureArtifact, SignedScan } from "@/lib/projectsApi";
 import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
 
@@ -90,16 +91,22 @@ const SECONDARY_ARTIFACTS: SecondaryArtifactRow[] = [
 const VERIFY_DOCS_PATH = "docs/ci-integration/sbom-signature-verification";
 
 export function SbomSignatureSection({ projectId }: SbomSignatureSectionProps) {
-  const { t } = useTranslation("project_detail");
+  const { t, i18n } = useTranslation("project_detail");
   const signature = useSbomSignature(projectId);
-  // Flips to true when the bundle endpoint 404s for an unsigned scan — the
-  // whole feature is then "not available" for this project's latest scan.
+  // Flips to true when the bundle endpoint 404s: the project has no signed
+  // scan, or the signed scan's files are not stored.
   const [unsigned, setUnsigned] = useState(false);
+  // The scan the last downloaded file belongs to.
+  const [signedScan, setSignedScan] = useState<SignedScan | null>(null);
 
   const onDownloadBundle = useCallback(() => {
     setUnsigned(false);
+    setSignedScan(null);
     signature
       .download("bundle")
+      .then((result) => {
+        setSignedScan(result?.signedScan ?? null);
+      })
       .catch((err: unknown) => {
         // An unsigned scan 404s the bundle: surface the calm "no signature"
         // state instead of the destructive error alert. Clear the error the
@@ -114,9 +121,15 @@ export function SbomSignatureSection({ projectId }: SbomSignatureSectionProps) {
 
   const onDownloadArtifact = useCallback(
     (artifact: SbomSignatureArtifact) => {
-      signature.download(artifact).catch(() => {
-        // Surfaced inline via signature.error / signature.lastNotApplicable.
-      });
+      setSignedScan(null);
+      signature
+        .download(artifact)
+        .then((result) => {
+          setSignedScan(result?.signedScan ?? null);
+        })
+        .catch(() => {
+          // Surfaced inline via signature.error / signature.lastNotApplicable.
+        });
     },
     [signature],
   );
@@ -194,6 +207,26 @@ export function SbomSignatureSection({ projectId }: SbomSignatureSectionProps) {
           ))}
         </ul>
       </div>
+
+      {signedScan ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-testid="sbom-signature-scan"
+          aria-live="polite"
+        >
+          {t(
+            signedScan.ref
+              ? "sbom.signature.signed_scan_ref"
+              : "sbom.signature.signed_scan",
+            {
+              id: signedScan.id,
+              time: formatAbsoluteTime(signedScan.createdAt, i18n.language),
+              ref: signedScan.ref,
+              interpolation: { escapeValue: false },
+            },
+          )}
+        </p>
+      ) : null}
 
       {notApplicableLabel ? (
         <p

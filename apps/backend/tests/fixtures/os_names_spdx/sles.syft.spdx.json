@@ -1,0 +1,226 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "registry.suse.com/bci/bci-base",
+ "documentNamespace": "https://anchore.com/syft/image/registry.suse.com/bci/bci-base-45669053-c8bf-459a-924a-7057a5f74a22",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.2"
+  ],
+  "created": "2026-12-25T15:41:56Z"
+ },
+ "packages": [
+  {
+   "name": "bash",
+   "SPDXID": "SPDXRef-Package-rpm-bash-13e354827d45c8d0",
+   "versionInfo": "4.4-150400.27.3.2",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "a65c7702b63c2dedb8f6f237551767536c29a4fb"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /usr/lib/sysimage/rpm/Packages.db",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "GPL-3.0-or-later",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:susellc:bash:4.4-150400.27.3.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bash:bash:4.4-150400.27.3.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/sles/bash@4.4-150400.27.3.2?arch=x86_64&distro=sles-15.5&upstream=bash-4.4-150400.27.3.2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "glibc",
+   "SPDXID": "SPDXRef-Package-rpm-glibc-9ec0d88a8ee94125",
+   "versionInfo": "2.31-150300.89.2",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "68fe0ffab6d1524efa7dbc741b47a21d5359506d"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /usr/lib/sysimage/rpm/Packages.db",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "(LGPL-2.1-or-later AND LGPL-2.1-or-later WITH GCC-exception-2.0 AND GPL-2.0-or-later)",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:susellc:glibc:2.31-150300.89.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:glibc:glibc:2.31-150300.89.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/sles/glibc@2.31-150300.89.2?arch=x86_64&distro=sles-15.5&upstream=glibc-2.31-150300.89.2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "libopenssl1_1",
+   "SPDXID": "SPDXRef-Package-rpm-libopenssl1-1-7f56ebb6c4b5486a",
+   "versionInfo": "1.1.1l-150500.17.37.1",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "cb310ac057ebaee6f477814a5defb3488bf59b8f"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /usr/lib/sysimage/rpm/Packages.db",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "OpenSSL",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1-1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1-1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1_1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1_1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:libopenssl1:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:susellc:libopenssl1-1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:susellc:libopenssl1_1:1.1.1l-150500.17.37.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/sles/libopenssl1_1@1.1.1l-150500.17.37.1?arch=x86_64&distro=sles-15.5&upstream=openssl-1_1-1.1.1l-150500.17.37.1.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "registry.suse.com/bci/bci-base",
+   "SPDXID": "SPDXRef-DocumentRoot-Image-registry.suse.com-bci-bci-base",
+   "versionInfo": "sha256:b1df9c4c96fea213cf91cd12a1ec9f62427d6418b0c5dccb99a5be6b0fd59479",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "7dfb81d716daa76b24ffde36dc2052ea4a6cb5c3"
+   },
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "d9566b7970d05e7a0773130e5c8c6b7ee52897e9ad031e41822c8731b0aeb2ed"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "primaryPackagePurpose": "CONTAINER"
+  }
+ ],
+ "files": [
+  {
+   "fileName": "usr/share/bash/helpfiles/dirs",
+   "SPDXID": "SPDXRef-File-usr-share-bash-helpfiles-dirs-0542505bd361af57",
+   "fileTypes": [
+    "TEXT"
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA1",
+     "checksumValue": "fc042e96ec43562d067063ff422ea52e3ae61be1"
+    },
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "446c7ef64a394d2ba07dda354981862e15dc89fc4b1c870af99718658cb53635"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseInfoInFiles": [
+    "NOASSERTION"
+   ],
+   "copyrightText": "NOASSERTION",
+   "comment": "layerID: sha256:64e78f4664e5aa1e3d3e109289d3466959ee6ac82e7c72a28a8468c247de23a6"
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-bash-13e354827d45c8d0",
+   "relatedSpdxElement": "SPDXRef-File-usr-share-bash-helpfiles-dirs-0542505bd361af57",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-glibc-9ec0d88a8ee94125",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-13e354827d45c8d0",
+   "relationshipType": "DEPENDENCY_OF"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-glibc-9ec0d88a8ee94125",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-libopenssl1-1-7f56ebb6c4b5486a",
+   "relationshipType": "DEPENDENCY_OF"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.suse.com-bci-bci-base",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-13e354827d45c8d0",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.suse.com-bci-bci-base",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-glibc-9ec0d88a8ee94125",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-registry.suse.com-bci-bci-base",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-libopenssl1-1-7f56ebb6c4b5486a",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-DocumentRoot-Image-registry.suse.com-bci-bci-base",
+   "relationshipType": "DESCRIBES"
+  }
+ ]
+}

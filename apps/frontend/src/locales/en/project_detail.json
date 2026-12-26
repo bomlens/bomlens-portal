@@ -187,7 +187,7 @@
       "scancode_reason_too_large": "The source tree has more files than the scanner limit allows.",
       "scancode_effect": "Licenses declared by dependencies are still listed, but license headers in the project's own files were not detected, so a copyleft license there would not reach the license gate.",
       "stages_title": "Some scan steps did not complete",
-      "stages_intro": "The scan finished, but these optional steps did not do all of their work:",
+      "stages_intro": "The scan finished, but these steps did not do all of their work:",
       "stage_generate": "SBOM generation: the dependency list may be incomplete, for example direct dependencies only.",
       "stage_prep": "Build preparation: transitive dependencies of some ecosystems may be missing.",
       "stage_cocoapods": "CocoaPods fill-in: pods from Podfile.lock may be missing.",
@@ -202,6 +202,7 @@
       "stage_scanoss": "Vendored code identification: copied open-source files may be unidentified.",
       "stage_preserve": "Source preservation: the scanned source was not kept for the file viewer.",
       "stage_reachability": "Reachability analysis: it was not started.",
+      "stage_matching": "Vulnerability matching: some distribution packages were not matched, so their vulnerabilities are missing. One operating system is matched per SBOM.",
       "reason_failed": "failed",
       "reason_timeout": "timed out",
       "reason_not_installed": "tool not installed",
@@ -210,6 +211,8 @@
       "reason_unavailable": "data unavailable",
       "reason_budget_exhausted": "work limit reached",
       "reason_no_components": "dependencies declared but none found",
+      "reason_unmatched_distribution": "no operating system they can be matched under",
+      "left_out_label": "Not matched: {{kinds}}",
       "engine_detail_label": "Scan engine says:",
       "merged_title": "This scan did not do all of its work"
     },
@@ -261,7 +264,7 @@
     },
     "gate_card": {
       "incomplete_scan_term": "Scan completeness",
-      "incomplete_scan_incomplete": "This scan is incomplete: components or dependencies may be missing, so the counts above can understate the risk.",
+      "incomplete_scan_incomplete": "This scan is incomplete: components, dependencies or vulnerability matches may be missing, so the counts above can understate the risk.",
       "incomplete_scan_unknown": "This scan could not vouch for its own completeness, so the counts above may be smaller than the real ones.",
       "empty_scan_empty_with_manifests": "No components were found, although the source declares dependencies. Every count here is 0 for that reason, so this verdict is not a clean result. Check the scan log.",
       "empty_scan_empty_no_manifests": "No components were found: the source has no dependency manifest BomLens Portal reads. Check that this build system is supported before treating this verdict as a clean result.",
@@ -291,7 +294,7 @@
       "pass": "Pass",
       "pass_detail": "No critical CVEs or forbidden licenses block this build.",
       "reason": {
-        "incomplete_scan_incomplete": "The scan is incomplete, so components or dependencies may be missing and the counts understate the risk",
+        "incomplete_scan_incomplete": "The scan is incomplete, so components, dependencies or vulnerability matches may be missing and the counts understate the risk",
         "incomplete_scan_unknown": "The scan's completeness could not be established, and the gate is set to block in that case",
         "intro": "This build is blocked because:",
         "critical_cve": "<count>{{count}}</count> open critical CVE",
@@ -599,8 +602,8 @@
       "due": "Deadline {{date}}",
       "tooltip": "Remediation SLA — counted from when this finding was first detected in the project, with a per-severity remediation window.",
       "tooltip_with_due": "Remediation SLA due {{date}} — counted from when this finding was first detected in the project, with a per-severity remediation window.",
-      "tooltip_filter": "Filter findings by their remediation-SLA state. Findings without an SLA (Info / Unknown severity) never match.",
-      "empty": "No SLA for this severity",
+      "tooltip_filter": "Filter findings by their remediation-SLA state. Findings without an SLA deadline never match.",
+      "empty": "No SLA deadline: none applies to this finding, or it has not been calculated yet",
       "manual": "Deadline set by a person",
       "manual_tooltip": "This is the date a person committed to, earlier than the policy deadline.",
       "person_date_label": "Set by a person, not an SLA",
@@ -1225,7 +1228,7 @@
     },
     "signature": {
       "title": "Signature & verification",
-      "subtitle": "Download everything needed to verify this project's signed SBOM offline with cosign.",
+      "subtitle": "Download what cosign needs to verify the signed SBOM stored for this project. It can be from another scan than the one shown here.",
       "download_bundle": "Download signature bundle (.zip)",
       "downloading": "Downloading…",
       "individual_label": "Individual artifacts",
@@ -1237,7 +1240,9 @@
         "attestation_certificate": "Attestation certificate"
       },
       "not_applicable": "{{artifact}} is only available for keyless (sigstore) signing. For key-based signing, verify with the public key instead.",
-      "unsigned": "The latest scan has no signature. SBOM signing may be disabled, or this scan was not signed.",
+      "unsigned": "There is no signature to download. SBOM signing may be off, or no signature files are stored for this project. If signing is on, run a new source scan.",
+      "signed_scan": "Signature of scan {{id}}, created {{time}}.",
+      "signed_scan_ref": "Signature of scan {{id}} on {{ref}}, created {{time}}.",
       "verify_hint": "The bundle includes a VERIFY.md with step-by-step cosign verify-blob instructions.",
       "verify_docs_link": "Verification guide",
       "errors": {
@@ -1252,7 +1257,7 @@
         "policy_filtered": "Policy filtered"
       },
       "hint": {
-        "default": "The canonical SBOM. This is the only export that carries a cosign signature.",
+        "default": "The canonical SBOM. The signed file is in the signature bundle.",
         "profiled": "Applies your team's license policy. Profile exports are not signed."
       }
     }
@@ -1563,7 +1568,7 @@
     },
     "sbom": {
       "heading": "SBOM downloads",
-      "subheading": "Download a CycloneDX or SPDX SBOM for the latest scan, along with its signature and verification bundle."
+      "subheading": "Download a CycloneDX or SPDX SBOM for the latest scan, or the signature bundle stored for this project."
     },
     "cards": {
       "notice": {

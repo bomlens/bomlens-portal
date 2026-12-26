@@ -45,7 +45,7 @@ The job fails when the gate fails. This is what the template does when
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
@@ -149,7 +149,7 @@ The gate result's `gate` is `pass` or `fail`. Any other value stops the job with
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
@@ -165,7 +165,7 @@ Override the rules of the included job:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
 
 .trustedoss-sca:
   rules:
@@ -177,7 +177,7 @@ include:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -187,7 +187,7 @@ trustedoss:scan-container:
 
 ### Pin to a tag
 
-Pin the `include` URL to a release tag (`v0.30.1`) instead of `main` for reproducible pipelines.
+Pin the `include` URL to a release tag (`v0.30.2`) instead of `main` for reproducible pipelines.
 
 ## Anatomy of the template (advanced)
 

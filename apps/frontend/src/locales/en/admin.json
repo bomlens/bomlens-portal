@@ -354,6 +354,7 @@
         "disk": "Disk",
         "active_scans": "Active scans",
         "last_24h_errors": "Errors (last 24h)",
+        "vulnerability_rematch": "CVE re-matching",
         "gate_verdict_repost": "Gate verdict repost"
       },
       "status": {
@@ -382,6 +383,19 @@
         "last_24h_errors": {
           "count": "{{count}} failed scan in the last 24h",
           "count_other": "{{count}} failed scans in the last 24h"
+        },
+        "vulnerability_rematch": {
+          "up_to_date": "{{count}} scan up to date",
+          "up_to_date_other": "{{count}} scans up to date",
+          "up_to_date_and_no_sbom": "{{count}} scan up to date, {{no_sbom}} without a stored SBOM",
+          "up_to_date_and_no_sbom_other": "{{count}} scans up to date, {{no_sbom}} without a stored SBOM",
+          "overdue": "{{overdue}} of {{count}} scans waiting too long for a match. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
+          "overdue_and_no_sbom": "{{overdue}} of {{count}} scans waiting too long for a match, {{no_sbom}} without a stored SBOM. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
+          "failing": "{{failing}} of {{count}} scans could not be matched",
+          "failing_and_no_sbom": "{{failing}} of {{count}} scans could not be matched, {{no_sbom}} without a stored SBOM",
+          "overdue_and_failing": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
+          "overdue_and_failing_and_no_sbom": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched, {{no_sbom}} without a stored SBOM. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
+          "no_sbom": "No scan can be matched: {{no_sbom}} without a stored SBOM. Check that the workspace volume is mounted and was restored"
         },
         "gate_verdict_repost": {
           "last_run": "Last run {{count}} minute ago",

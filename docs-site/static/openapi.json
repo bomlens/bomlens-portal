@@ -4018,7 +4018,7 @@
         "type": "object"
       },
       "DiffComponentAdded": {
-        "description": "A package present in target but NOT in base (newly introduced).",
+        "description": "A component_version in target that base lacks and that no change pairs.",
         "properties": {
           "name": {
             "title": "Name",
@@ -4054,7 +4054,7 @@
         "type": "object"
       },
       "DiffComponentChanged": {
-        "description": "The same package present in BOTH snapshots at a DIFFERENT version (bump).",
+        "description": "A component_version of one package replaced by another (bump).",
         "properties": {
           "base_version": {
             "title": "Base Version",
@@ -4095,7 +4095,7 @@
         "type": "object"
       },
       "DiffComponentRemoved": {
-        "description": "A package present in base but NOT in target (removed, e.g. log4j dropped).",
+        "description": "A component_version in base that target lacks and that no change pairs.",
         "properties": {
           "name": {
             "title": "Name",
@@ -12108,7 +12108,7 @@
                 "type": "null"
               }
             ],
-            "description": "The scan that produced this artefact. NULL for ``vex_export`` rows by design (VEX summarises the project's current finding state and is not scan-bound), and NULL when the originating scan was later pruned (the FK is ``ON DELETE SET NULL``).",
+            "description": "The scan that produced this artefact. NULL for a ``vex_export`` made without ``release`` or ``scan_id`` (it summarises the project's current finding state), and NULL when the originating scan was later pruned (the FK is ``ON DELETE SET NULL``).",
             "title": "Scan Id"
           },
           "size_bytes": {
@@ -16197,7 +16197,7 @@
     },
     "securitySchemes": {
       "bearerAuth": {
-        "description": "A JWT access token from POST /auth/login or /auth/refresh, or an API key (`tos_<prefix>_<secret>`, see POST /v1/api-keys). Both are sent the same way: `Authorization: Bearer <token>`.",
+        "description": "A JWT access token from POST /auth/login or /auth/refresh. A few operations also take an API key (`tos_<prefix>_<secret>`, see POST /v1/api-keys); the rest answer a key with 401. Either is sent as `Authorization: Bearer <token>`.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -30045,6 +30045,44 @@
               "title": "Format",
               "type": "string"
             }
+          },
+          {
+            "description": "Optional release-snapshot anchor. Read this surface as of ONE specific succeeded scan instead of the project's current state. Must belong to this project and be succeeded, else 404. Takes precedence over ``release``.",
+            "in": "query",
+            "name": "scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional release-snapshot anchor. Read this surface as of ONE specific succeeded scan instead of the project's current state. Must belong to this project and be succeeded, else 404. Takes precedence over ``release``.",
+              "title": "Scan Id"
+            }
+          },
+          {
+            "description": "Optional version anchor — read this surface as of the release carrying this label (e.g. '4.0'). Equivalent to looking the label up on ``/releases?release=`` and pinning the ``scan_id`` it returns, but as one permanent URL. Matched exactly, whitespace trimmed. Unknown label → 404, and so does a label in a project you cannot read. Ignored when ``scan_id`` is also given.",
+            "in": "query",
+            "name": "release",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional version anchor — read this surface as of the release carrying this label (e.g. '4.0'). Equivalent to looking the label up on ``/releases?release=`` and pinning the ``scan_id`` it returns, but as one permanent URL. Matched exactly, whitespace trimmed. Unknown label → 404, and so does a label in a project you cannot read. Ignored when ``scan_id`` is also given.",
+              "title": "Release"
+            }
           }
         ],
         "responses": {
@@ -30068,7 +30106,7 @@
             "description": "Not permitted for this caller"
           },
           "404": {
-            "description": "Project not found or not accessible"
+            "description": "Project or release snapshot not found or not accessible"
           },
           "422": {
             "content": {

@@ -55,9 +55,9 @@ export interface ReportDownloadEntry {
   id: string;
   project_id: string;
   /**
-   * NULL for VEX export rows by design (VEX summarises the current state and is
-   * not scan-bound), and NULL when the originating scan was later pruned (FK is
-   * ``ON DELETE SET NULL``).
+   * NULL only for a VEX export made without ``release`` or ``scan_id`` (it
+   * summarises the current state), and when the originating scan was later
+   * pruned (FK is ``ON DELETE SET NULL``).
    */
   scan_id: string | null;
   /** Denormalised tenant pointer mirrored from the parent project at emit time. */

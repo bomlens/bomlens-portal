@@ -16,11 +16,12 @@ vi.mock("@/lib/api", () => ({
 }));
 
 import {
+  componentLimit,
   SbomIngestDialog,
   sbomIngestErrorKey,
 } from "@/features/scan/SbomIngestDialog";
 import { api } from "@/lib/api";
-import { ProblemError } from "@/lib/problem";
+import { parseProblemBody, ProblemError } from "@/lib/problem";
 import type { ProjectPublic } from "@/lib/projectsApi";
 
 const mockedPost = vi.mocked(api.post);
@@ -74,12 +75,18 @@ function renderDialog(onIngestStarted = vi.fn()) {
   return { onIngestStarted };
 }
 
-function problem(status: number): ProblemError {
+function problem(
+  status: number,
+  extensions: Record<string, unknown> = {},
+): ProblemError {
   return new ProblemError("boom", {
     status,
     title: "t",
     detail: "d",
-    problem: null,
+    problem: parseProblemBody(
+      { type: "about:blank", title: "t", status, detail: "d", ...extensions },
+      { status },
+    ).problem,
   });
 }
 
@@ -103,10 +110,34 @@ describe("sbomIngestErrorKey", () => {
     expect(sbomIngestErrorKey(problem(500))).toBe("sbom_ingest.errors.unknown");
     expect(sbomIngestErrorKey(new Error("x"))).toBe("sbom_ingest.errors.unknown");
   });
+
+  it("tells a component-limit 422 apart by the extension, not the detail", () => {
+    const over = problem(422, { sbom_component_limit: 50000 });
+    expect(sbomIngestErrorKey(over)).toBe(
+      "sbom_ingest.errors.too_many_components",
+    );
+    expect(componentLimit(over)).toBe(50000);
+    expect(componentLimit(problem(422))).toBeNull();
+  });
 });
 
 describe("SbomIngestDialog", () => {
   beforeEach(() => mockedPost.mockReset());
+
+  it("names the component limit instead of calling the SBOM invalid", async () => {
+    mockedPost.mockRejectedValueOnce(
+      problem(422, { sbom_component_limit: 50000 }),
+    );
+    renderDialog();
+    await userEvent.upload(
+      screen.getByTestId("sbom-ingest-input"),
+      new File(["{}"], "sbom.cdx.json", { type: "application/json" }),
+    );
+    await userEvent.click(screen.getByTestId("sbom-ingest-submit"));
+    const err = await screen.findByTestId("sbom-ingest-error");
+    expect(err).toHaveTextContent(/more components than.*50,000/i);
+    expect(err).not.toHaveTextContent(/not a valid CycloneDX/i);
+  });
 
   it("shows the shared public sandbox warning before upload", () => {
     renderDialog();

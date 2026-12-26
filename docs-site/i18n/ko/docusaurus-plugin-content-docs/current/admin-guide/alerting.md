@@ -30,7 +30,10 @@ scrape_configs:
     metrics_path: /metrics
     # bearer_token: "<METRICS_TOKEN을 설정했다면 그 값>"
     static_configs:
-      - targets: ["<your-host>:443"]
+      # Compose는 /metrics를 공개 주소로 연결하지 않으므로 Prometheus를
+      # `trustedoss` 네트워크에 붙입니다. Helm Ingress를 거친다면
+      # `scheme: https`와 "<your-host>:443"을 씁니다.
+      - targets: ["backend:8000"]
 ```
 
 발화한 알림을 실제 페이지(Alertmanager 라우트, PagerDuty/Slack 리시버 등)에

@@ -1,0 +1,60 @@
+{
+ "SchemaVersion": 2,
+ "Metadata": {
+  "OS": {
+   "Family": "amazon",
+   "Name": "2023"
+  }
+ },
+ "Results": [
+  {
+   "Target": "/in/amazonlinux.spdx.json (amazon 2023)",
+   "Class": "os-pkgs",
+   "Type": "amazon",
+   "Vulnerabilities": [
+    {
+     "VulnerabilityID": "CVE-2026-141596",
+     "PkgID": "expat@2.11.0-1.amzn2023.0.1",
+     "PkgName": "expat",
+     "PkgIdentifier": {
+      "PURL": "pkg:rpm/amazon/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm",
+      "UID": "21fe7c0e29f255f4"
+     },
+     "InstalledVersion": "2.11.0-1.amzn2023.0.1",
+     "FixedVersion": "2.11.0-1.amzn2023.0.2",
+     "Status": "fixed",
+     "SeveritySource": "amazon",
+     "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-141596",
+     "DataSource": {
+      "ID": "amazon",
+      "Name": "Amazon Linux Security Center",
+      "URL": "https://alas.aws.amazon.com/"
+     },
+     "Fingerprint": "sha256:580a52c7db3e6aa22d5663f9ca9200e3b0d152aab999bc0cd1f66cac830be09a",
+     "Title": "libexpat through 2.11.0 contains a NULL pointer dereference vulnerabil ...",
+     "Description": "libexpat through 2.11.0 contains a NULL pointer dereference vulnerability in doContent() in lib/xmlparse.c that mishandles parser suspension inside CDATA sections within internal general entities. Attackers can supply a crafted XML document to applications whose handlers suspend the parser inside the CDATA section, corrupting parser state and causing a crash.",
+     "Severity": "HIGH",
+     "CweIDs": [
+      "CWE-476"
+     ],
+     "VendorSeverity": {
+      "amazon": 3,
+      "azure": 2,
+      "ubuntu": 2
+     },
+     "References": [
+      "https://github.com/libexpat/libexpat/blob/R_2_11_0/expat/lib/xmlparse.c#L4203-L4208",
+      "https://github.com/libexpat/libexpat/issues/1419",
+      "https://github.com/libexpat/libexpat/pull/1545",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-141596",
+      "https://ubuntu.com/security/notices/USN-9720-1",
+      "https://www.cve.org/CVERecord?id=CVE-2026-141596",
+      "https://www.vulncheck.com/advisories/libexpat-through-2.11.0-null-pointer-dereference-via-entity-cdata-suspension"
+     ],
+     "PublishedDate": "2026-12-02T02:17:42.857Z",
+     "LastModifiedDate": "2026-12-02T17:17:33.893Z"
+    }
+   ]
+  }
+ ]
+}

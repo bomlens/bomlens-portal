@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +89,7 @@ from tasks._scan_pipeline import (
     run_save_step,
     set_stage,
 )
-from tasks._trivy_input import prepare_trivy_sbom
+from tasks._trivy_input import prepare_trivy_sbom, save_left_out
 from tasks.celery_app import celery_app
 from tasks.scan_source import (
     _mark_running,
@@ -380,6 +381,7 @@ def _run_pipeline(
         workspace=workspace,
         scan_uuid=scan_uuid,
         line_callback=make_line_callback(scan_uuid, stage="trivy"),
+        on_left_out=partial(save_left_out, scan_uuid),
     )
     # Trivy does not match the new stdlib purl, so it reads a copy naming the
     # one the components were stored under. A copy that cannot be written fails

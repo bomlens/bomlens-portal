@@ -116,6 +116,7 @@ describe("SbomSignatureSection", () => {
       blob: new Blob(["zip"], { type: "application/zip" }),
       filename: "sbom-signature-acme.zip",
       artifact: "bundle",
+      signedScan: null,
     });
     const user = userEvent.setup();
     render(<SbomSignatureSection projectId="proj-1" />);
@@ -140,6 +141,7 @@ describe("SbomSignatureSection", () => {
       }),
       filename: "cosign.pub",
       artifact: "public-key",
+      signedScan: null,
     });
     const user = userEvent.setup();
     render(<SbomSignatureSection projectId="proj-1" />);
@@ -148,6 +150,27 @@ describe("SbomSignatureSection", () => {
       expect(mockedDownload).toHaveBeenCalledWith("proj-1", "public-key");
     });
     expect(createObjectURLCalls()).toBeGreaterThanOrEqual(1);
+  });
+
+  it("names the scan the downloaded signature belongs to", async () => {
+    mockedDownload.mockResolvedValue({
+      blob: new Blob(["zip"]),
+      filename: "sbom-signature-acme.zip",
+      artifact: "bundle",
+      signedScan: {
+        id: "11111111-2222-3333-4444-555555555555",
+        createdAt: "2026-12-25T03:04:05+00:00",
+        ref: "release/1.x",
+      },
+    });
+    const user = userEvent.setup();
+    render(<SbomSignatureSection projectId="proj-1" />);
+    expect(screen.queryByTestId("sbom-signature-scan")).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("sbom-signature-download-bundle"));
+    const line = await screen.findByTestId("sbom-signature-scan");
+    expect(line).toHaveTextContent("11111111-2222-3333-4444-555555555555");
+    expect(line).toHaveTextContent("release/1.x");
+    expect(line).toHaveTextContent("2026");
   });
 
   it("flips to the calm 'unsigned' state when the bundle 404s (no signature)", async () => {
@@ -233,6 +256,7 @@ describe("SbomSignatureSection", () => {
       blob: new Blob(["zip"], { type: "application/zip" }),
       filename: "sbom-signature-acme.zip",
       artifact: "bundle",
+      signedScan: null,
     });
     await waitFor(() => {
       expect(

@@ -37,6 +37,13 @@ export interface SbomIngestDialogProps {
   onIngestStarted: (scan: ScanPublic, project: ProjectPublic) => void;
 }
 
+/** The component limit a 422 names, or null when it refused for another reason. */
+export function componentLimit(err: unknown): number | null {
+  const limit =
+    err instanceof ProblemError ? err.problem?.sbom_component_limit : undefined;
+  return typeof limit === "number" ? limit : null;
+}
+
 /** Map an ingest failure onto an i18n key under `scans:sbom_ingest.errors`. */
 export function sbomIngestErrorKey(err: unknown): string {
   if (err instanceof ProblemError) {
@@ -46,7 +53,9 @@ export function sbomIngestErrorKey(err: unknown): string {
       case 415:
         return "sbom_ingest.errors.unsupported_type";
       case 422:
-        return "sbom_ingest.errors.invalid_document";
+        return componentLimit(err) === null
+          ? "sbom_ingest.errors.invalid_document"
+          : "sbom_ingest.errors.too_many_components";
       case 409:
         return "sbom_ingest.errors.scan_in_progress";
       case 404:
@@ -107,7 +116,9 @@ export function SbomIngestDialog({
 
   const isBusy = mutation.isPending;
   const errorMessage = mutation.error
-    ? t(sbomIngestErrorKey(mutation.error))
+    ? t(sbomIngestErrorKey(mutation.error), {
+        max: componentLimit(mutation.error)?.toLocaleString(),
+      })
     : null;
 
   return (

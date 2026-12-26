@@ -183,6 +183,36 @@ async def test_record_report_download_xff_preferred_over_client_host(
     assert str(row.client_ip) == "203.0.113.99"
 
 
+@pytest.mark.parametrize(
+    ("forwarded", "stored"),
+    [
+        ("203.0.113.99:5123", "203.0.113.99"),
+        ("[2001:db8::1]:44", "2001:db8::1"),
+        ("unknown", "10.0.0.1"),
+    ],
+)
+async def test_a_forwarded_value_that_is_not_an_address_does_not_lose_the_row(
+    db_session: AsyncSession, forwarded: str, stored: str
+) -> None:
+    _, user, project, _ = await _seed_project(db_session)
+    await record_report_download(
+        db_session,
+        project=project,
+        scan_id=None,
+        user=user,
+        report_type="notice",
+        fmt="text",
+        size_bytes=1,
+        request=_FakeRequest(ip="10.0.0.1", forwarded_for=forwarded),
+    )
+    row = (
+        await db_session.execute(
+            select(ReportDownload).where(ReportDownload.project_id == project.id)
+        )
+    ).scalar_one()
+    assert str(row.client_ip) == stored
+
+
 async def test_record_report_download_team_id_mirrored_from_project(
     db_session: AsyncSession,
 ) -> None:

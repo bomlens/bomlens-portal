@@ -47,7 +47,8 @@ PagerDuty: `TrustedOSSVulnDbStale`(예시 규칙, [알림](./alerting.md) 참고
 ```bash
 # 0. METRICS_ENABLED라면 이게 실제로 알림을 울린 값입니다. worker를 보러 가기 전에
 #    먼저 확인합니다.
-curl -fsS "https://<your-host>/metrics" \
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep -E 'bomlens_portal_vuln_db_(last_update_timestamp_seconds|refresh_interval_hours)'
 # 1. DB가 디스크에 있는가?
 docker-compose -f docker-compose.yml exec worker-scan \
@@ -81,7 +82,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
    부팅 시 `trivy --download-db-only`가 실행되어 1~3분 내 디렉터리를 재채움.
 3. **미러 폴백**(워커에서 `ghcr.io` 도달 불가 시): `TRIVY_DB_REPOSITORY`를 사내 미러로 설정 — [취약점 데이터 — Air-gapped 운영](./vulnerability-data.md#air-gapped) 참조.
 
-복구 후 자동 재매칭 beat이 다음 사이클에서 기존 스캔에 대해 누락된 CVE를 가져옵니다 — 운영자 액션 불필요.
+복구 후 자동 재매칭이 다음 실행들에서 소스 스캔과 업로드한 SBOM의 누락된 CVE를 찾습니다. 컨테이너 이미지는 다시 스캔해야 합니다.
 
 ### 에스컬레이션
 - 두 번의 refresh 시도가 같은 오류로 실패하거나,
@@ -101,15 +102,19 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 ### 진단
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. METRICS_ENABLED라면 이게 실제로 알림을 울린 값입니다.
-curl -fsS "https://<your-host>/metrics" \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="success",task="trustedoss.backup.run"'
+# 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
+#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. curl 오류는
+#    다른 경우입니다. 404는 METRICS_ENABLED가 꺼져 있다는 뜻입니다. Compose는
+#    /metrics를 공개 주소로 연결하지 않으므로 백엔드에 직접 요청합니다.
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat 스케줄 하트비트
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. 워커 로그에서 백업 태스크 실행
-docker-compose logs --tail=2000 worker-scan worker-default | grep -E 'backup\.(completed|failed)' | tail -20
-# 3. 가장 최근 백업 행 + 상태
-curl -fsS "https://<your-host>/v1/admin/backup/list" \
+docker-compose logs --tail=2000 worker-security-check | grep 'backup\.' | tail -20
+# 3. 디스크에 있는 백업(최신순)과 각각의 완료 여부
+curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. 백업 볼륨의 디스크 여유 공간(BACKUPS_ROOT는 백엔드 컨테이너에서
 #    /opt/trustedoss/backups에 마운트됨)
@@ -119,7 +124,7 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
 ### 복구
 1. **수동 트리거**(UI: `/admin/backup` → **지금 수동 백업 실행**, 또는):
    ```bash
-   curl -fsS -X POST "https://<your-host>/v1/admin/backup/trigger" \
+   curl -fsS -X POST "https://<your-host>/v1/admin/backup" \
      -H "Authorization: Bearer $ACCESS_TOKEN"
    ```
 2. **수동도 실패하면 — 호스트 백업 스크립트를 직접 실행**:
@@ -190,7 +195,9 @@ PagerDuty: `TrustedOSSWorkspaceDiskCritical`(예시 규칙, [알림](./alerting.
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
 ```bash
 # 0. METRICS_ENABLED라면 이게 알림을 울린 값 중 workspace 마운트 쪽입니다.
-curl -fsS "https://<your-host>/metrics" | grep bomlens_portal_workspace_disk_used_ratio
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep bomlens_portal_workspace_disk_used_ratio
 # 1. 호스트 전체
 df -h /opt/trustedoss
 docker system df
@@ -238,7 +245,9 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 <!-- docs-uat: id=oncall-queue-backlog-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-worker -->
 ```bash
 # 1. 현재 적체량과 가장 오래 기다린 스캔의 대기 시간(METRICS_ENABLED도 필요)
-curl -fsS "https://<your-host>/metrics" | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
 # 2. worker-scan 레플리카가 실제로 떠서 소비하고 있는가?
 docker-compose -f docker-compose.yml ps worker-scan
 docker-compose -f docker-compose.yml exec worker-scan celery -A apps.backend.tasks.celery_app inspect active

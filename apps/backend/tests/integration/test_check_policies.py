@@ -1040,6 +1040,30 @@ async def test_a_loosening_the_floor_hides_today_is_still_a_loosening(
     )
 
 
+async def test_the_loosened_groups_are_listed_in_creation_order(client: AsyncClient) -> None:
+    """Whatever order the rows are stored in: the list is cut at a limit, so
+    its order decides which groups it shows."""
+    world = await _world(client)
+    await _put_row(client, world, None, "sast", enforcement_mode="block")
+    async with _factory(client)() as session:
+        # An UPDATE of an indexed column stores the oldest group's row anew,
+        # after the others.
+        await session.execute(
+            update(Team).where(Team.id == world.root.id).values(slug=f"{world.root.slug}-moved")
+        )
+        await session.commit()
+        judgment, _before = await cps.judge_write(
+            session,
+            organization_id=world.org.id,
+            group_id=None,
+            check_type="sast",
+            values=cps.RowValues(enforcement_mode="observe"),
+        )
+    listed = [item.group_id for item in judgment.loosened if item.group_id is not None]
+    created = [world.root, world.child, world.grand, world.empty, world.sibling]
+    assert listed == [group.id for group in created]
+
+
 async def test_a_request_judged_with_the_cascade_off_does_not_apply_with_it_on(
     client: AsyncClient, enabled: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -193,6 +193,8 @@ export interface VulnerabilitiesToolbarProps {
   projectId: string;
   /** Project name (download filename fallback). */
   projectName?: string | null;
+  /** Pinned release snapshot, passed on to the VEX export. */
+  scanId?: string;
   /** The actor's project-team-scoped role — gates the VEX import button. */
   projectRole?: TeamScopedRole;
   /**
@@ -299,6 +301,7 @@ export function VulnerabilitiesToolbar({
   onVexSuppressedOnlyChange,
   projectId,
   projectName,
+  scanId,
   projectRole = "developer",
   readOnly = false,
   severity,
@@ -827,6 +830,7 @@ export function VulnerabilitiesToolbar({
               <VexMenu
                 projectId={projectId}
                 projectName={projectName}
+                scanId={scanId}
                 projectRole={projectRole}
                 readOnly={readOnly}
               />

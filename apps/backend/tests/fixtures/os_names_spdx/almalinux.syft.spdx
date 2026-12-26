@@ -1,0 +1,208 @@
+SPDXVersion: SPDX-2.3
+DataLicense: CC0-1.0
+SPDXID: SPDXRef-DOCUMENT
+DocumentName: docker.io/library/almalinux
+DocumentNamespace: https://anchore.com/syft/image/docker.io/library/almalinux-20a5bc2e-37ec-4a3a-9f59-828578bd852b
+LicenseListVersion: 3.29
+Creator: Organization: Anchore, Inc
+Creator: Tool: syft-1.57.2
+Created: 2026-12-25T15:41:42Z
+
+##### Unpackaged files
+
+FileName: usr/lib64/ossl-modules/legacy.so
+SPDXID: SPDXRef-File-usr-lib64-ossl-modules-legacy.so-1aae5e07ef8ee766
+FileType: APPLICATION
+FileType: BINARY
+FileChecksum: SHA1: 1510482ebebbcd40efea709e6bdb2ba92c8e8c83
+FileChecksum: SHA256: 7ea1084a8db8c1d437e9a034330816fddd93f034aaec78b9f493d37b22f47a9f
+LicenseConcluded: NOASSERTION
+LicenseInfoInFile: NOASSERTION
+FileCopyrightText: NOASSERTION
+FileComment: layerID: sha256:1abc8020bacbcc35335b2e74e5189553eb64ae81336bce283a140d0e96af7524
+
+PackageName: docker.io/library/almalinux
+SPDXID: SPDXRef-DocumentRoot-Image-docker.io-library-almalinux
+PackageVersion: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+PackageSupplier: NOASSERTION
+PackageDownloadLocation: NOASSERTION
+PrimaryPackagePurpose: CONTAINER
+FilesAnalyzed: false
+PackageChecksum: SHA256: 9e471b79649f4892cf7614652aefca33904523da2f2f4d34f8fdbe1c10ae43e4
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: NOASSERTION
+PackageCopyrightText: NOASSERTION
+
+PackageName: bash
+SPDXID: SPDXRef-Package-rpm-bash-b2b7b67ba771b248
+PackageVersion: 5.1.8-9.el9
+PackageSupplier: Organization: AlmaLinux
+PackageOriginator: Organization: AlmaLinux
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: true
+PackageVerificationCode: b109470bf30310c37fdf73da40b8d4c21ebb1282
+PackageSourceInfo: acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: LicenseRef-GPLv3-
+PackageCopyrightText: NOASSERTION
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:almalinux:bash:5.1.8-9.el9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:bash:bash:5.1.8-9.el9:*:*:*:*:*:*:*
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/almalinux/bash@5.1.8-9.el9?arch=x86_64&distro=almalinux-9.9&upstream=bash-5.1.8-9.el9.src.rpm
+
+PackageName: krb5-libs
+SPDXID: SPDXRef-Package-rpm-krb5-libs-fe7d582a98a42b20
+PackageVersion: 1.21.1-10.el9_8.1
+PackageSupplier: Organization: AlmaLinux
+PackageOriginator: Organization: AlmaLinux
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: true
+PackageVerificationCode: 151796350dbbfeb3577b37d377e9a7a053a95ff3
+PackageSourceInfo: acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: MIT
+PackageCopyrightText: NOASSERTION
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:almalinux:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:almalinux:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5-libs:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5-libs:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5_libs:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5_libs:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5:krb5-libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:krb5:krb5_libs:1.21.1-10.el9_8.1:*:*:*:*:*:*:*
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/almalinux/krb5-libs@1.21.1-10.el9_8.1?arch=x86_64&distro=almalinux-9.9&upstream=krb5-1.21.1-10.el9_8.1.src.rpm
+
+PackageName: openssl-libs
+SPDXID: SPDXRef-Package-rpm-openssl-libs-3edb3dde90a81a03
+PackageVersion: 1:3.5.9-1.el9_9
+PackageSupplier: Organization: AlmaLinux
+PackageOriginator: Organization: AlmaLinux
+PackageDownloadLocation: NOASSERTION
+FilesAnalyzed: true
+PackageVerificationCode: a68a06691b9a58b7b37f0b9697a91d0c23fd6919
+PackageSourceInfo: acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite
+PackageLicenseConcluded: NOASSERTION
+PackageLicenseDeclared: Apache-2.0
+PackageCopyrightText: NOASSERTION
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl-libs:openssl-libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl-libs:openssl_libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl_libs:openssl-libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl_libs:openssl_libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:almalinux:openssl-libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:almalinux:openssl_libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl:openssl-libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: SECURITY cpe23Type cpe:2.3:a:openssl:openssl_libs:1\:3.5.9-1.el9_9:*:*:*:*:*:*:*
+ExternalRef: PACKAGE-MANAGER purl pkg:rpm/almalinux/openssl-libs@3.5.9-1.el9_9?arch=x86_64&distro=almalinux-9.9&epoch=1&upstream=openssl-3.5.9-1.el9_9.src.rpm
+
+##### Other Licenses
+
+##### Relationships
+
+Relationship: SPDXRef-Package-rpm-openssl-libs-3edb3dde90a81a03 CONTAINS SPDXRef-File-usr-lib64-ossl-modules-legacy.so-1aae5e07ef8ee766
+Relationship: SPDXRef-Package-rpm-openssl-libs-3edb3dde90a81a03 DEPENDENCY_OF SPDXRef-Package-rpm-krb5-libs-fe7d582a98a42b20
+Relationship: SPDXRef-Package-rpm-bash-b2b7b67ba771b248 DEPENDENCY_OF SPDXRef-Package-rpm-krb5-libs-fe7d582a98a42b20
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+RelationshipComment: evident-by: indicates the package's existence is evident by the given file
+Relationship: SPDXRef-DocumentRoot-Image-docker.io-library-almalinux CONTAINS SPDXRef-Package-rpm-bash-b2b7b67ba771b248
+Relationship: SPDXRef-DocumentRoot-Image-docker.io-library-almalinux CONTAINS SPDXRef-Package-rpm-krb5-libs-fe7d582a98a42b20
+Relationship: SPDXRef-DocumentRoot-Image-docker.io-library-almalinux CONTAINS SPDXRef-Package-rpm-openssl-libs-3edb3dde90a81a03
+Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-DocumentRoot-Image-docker.io-library-almalinux

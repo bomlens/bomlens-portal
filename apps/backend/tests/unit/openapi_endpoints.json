@@ -705,7 +705,9 @@
   ],
   "GET /v1/projects/{project_id}/vex": [
     "format",
-    "project_id"
+    "project_id",
+    "release",
+    "scan_id"
   ],
   "GET /v1/projects/{project_id}/vulnerabilities": [
     "assignee",

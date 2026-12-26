@@ -84,6 +84,23 @@ def _inventory_verdict(
     return COMPLETE, "no_known_gap"
 
 
+def with_matching_gap(verdict: Completeness, metadata: dict[str, Any] | None) -> Completeness:
+    """The gate's reading of ``verdict``: packages left unmatched count too.
+
+    Only the gate reads this. The exported SBOM's compositions speak of the
+    component list and the dependency graph, and neither lost anything. A
+    verdict already incomplete keeps its own reason.
+    """
+    stages = {entry["stage"] for entry in scan_outcome.degraded_stages(metadata)}
+    if scan_outcome.MATCHING_STAGE not in stages or verdict.assemblies == INCOMPLETE:
+        return verdict
+    return Completeness(
+        assemblies=INCOMPLETE,
+        dependencies=verdict.dependencies,
+        basis=f"stage_degraded:{scan_outcome.MATCHING_STAGE}",
+    )
+
+
 def assess(
     *,
     scan_kind: str | None,

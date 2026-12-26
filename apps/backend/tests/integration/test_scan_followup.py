@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import ANY, MagicMock
 
@@ -330,6 +331,27 @@ async def test_the_last_attempt_drops_the_row(
         "reason": "active_scan",
     }
     assert await _rows(db_session, project_id) == []
+
+
+async def test_an_archived_project_drops_the_follow_up(
+    db_session: AsyncSession, dispatched: list[dict[str, Any]]
+) -> None:
+    project_id, scan_id = await _project_with_active_scan(db_session, active_sha=SHA_A)
+    _queue(project_id, _metadata(SHA_B))
+    await _finish(db_session, scan_id)
+    project = await db_session.get(Project, project_id)
+    assert project is not None
+    project.archived_at = datetime.now(UTC)
+    await db_session.commit()
+
+    assert _process(project_id) == {"outcome": "project_archived"}
+    assert await _rows(db_session, project_id) == []
+    assert len(await _scans(db_session, project_id)) == 1
+
+    # Restoring does not bring the follow-up back.
+    project.archived_at = None
+    await db_session.commit()
+    assert _process(project_id) == {"outcome": "nothing_pending"}
 
 
 async def test_the_capacity_retry_queues_the_follow_up_too(

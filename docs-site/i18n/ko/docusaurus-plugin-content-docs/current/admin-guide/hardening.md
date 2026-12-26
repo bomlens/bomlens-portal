@@ -71,7 +71,7 @@ CPU를 쓰거나 세션을 여는 공개 엔드포인트에는 처음부터 `slo
 
 - `docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting`로 백엔드가 여러분의 `.env`로 부팅을 통과했는지 확인하십시오 - 거부된 `CORS_ALLOWED_ORIGINS`나 길이가 모자란 `SECRET_KEY`는 성능이 떨어진 채로 뜨는 대신 프로세스 자체를 크래시시키므로, 컨테이너가 떠 있다는 것 자체가 두 검사를 통과했다는 뜻입니다.
 - 개발자 도구를 켠 브라우저에서 포털의 공개 URL을 열어, API 응답의 `Access-Control-Allow-Origin`이 `*`가 아니라 여러분의 정확한 origin으로 찍히는지 확인하십시오.
-- `curl -I https://<your-domain>/metrics`는 일부러 켜지 않는 한 `404`를 돌려주고, `METRICS_TOKEN`을 설정한 채 토큰 없이 호출하면 본문 대신 `401`/`403`을 돌려줍니다.
+- `curl -i https://<your-domain>/metrics`에 지표가 나오지 않아야 합니다. Compose는 이 경로를 연결하지 않아 웹 화면의 HTML을 돌려줍니다. Helm Ingress는 연결하므로 일부러 켜지 않는 한 `404`를 돌려주고, `METRICS_TOKEN`을 설정한 채 토큰 없이 호출해도 `404`를 돌려줍니다. 토큰 없이 지표가 보이면 `METRICS_TOKEN`을 설정하십시오.
 - 실습용 환경에서 `/auth/register`에 뻔히 약한 비밀번호(`password123`)로 가입을 시도해 422로 거부되는지 확인하십시오.
 
 ## 트러블슈팅

@@ -672,31 +672,6 @@ def extract_preserved_sbom(
     return dest
 
 
-def preserved_tarball_has_sbom(
-    *, scan_id: uuid.UUID, project_id: uuid.UUID
-) -> bool:
-    """Cheap predicate: does this scan's preserved tarball carry an SBOM member?
-
-    Opens the tarball directory header only (no extract). Returns ``False`` for
-    any failure mode (missing tarball, malformed gzip, no member) — the caller
-    treats this as "ineligible for rematch" and moves on without raising. Used
-    by the beat's due-scan filter so we never enqueue a rematch task for a scan
-    that we already know has no SBOM to feed Trivy.
-    """
-    tar_path = scan_source_tarball_path(project_id, scan_id)
-    if not tar_path.is_file():
-        return False
-    try:
-        with tarfile.open(tar_path, mode="r:gz") as tar:
-            try:
-                member = tar.getmember(SBOM_MEMBER_NAME)
-            except KeyError:
-                return False
-            return member.isfile()
-    except (tarfile.TarError, OSError):
-        return False
-
-
 __all__ = [
     "SBOM_MEMBER_NAME",
     "SCANCODE_MEMBER_NAME",
@@ -706,7 +681,6 @@ __all__ = [
     "SourcePreservationError",
     "extract_preserved_sbom",
     "preserve_scan_source",
-    "preserved_tarball_has_sbom",
     "scan_source_tarball_path",
     "scan_sources_dir_for_project",
 ]

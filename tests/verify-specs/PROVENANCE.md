@@ -8,7 +8,8 @@
   - `specs/*.json` (26 modules, ~320 checks) — **byte-faithful, never edited here**
   - `verify-runner.mjs` — 1-line edit: helpers import `../testrun-helpers.mjs` → `./testrun-helpers.mjs` (directory flattening)
   - `testrun-helpers.mjs` — 2 edits: `API` and `COMPOSE` now read `VERIFY_API_URL` / `VERIFY_COMPOSE_FILE` env vars (CI portability; defaults preserve the original local-dev values). A third edit lived here undocumented until 2026-08-13 — the `explorer` account this copy added when the product gained it. That belonged in the source, and now is there. `diff -r` against the source should show exactly the two edits above and nothing else; anything more means rule 1 was broken again.
-- **Ours, not vendored**: `run-modules.mjs` (nightly entrypoint), `excluded.json`, this file.
+- **Ours, not vendored**: `run-modules.mjs` (nightly entrypoint), `excluded.json`,
+  `specs.sha256` (checksums of `specs/` as received), this file.
 - **Copyright**: assigned to the TRUSCA project. The verification team transferred
   copyright in these specs, so they carry no third-party attribution obligation and
   are deliberately absent from `THIRD_PARTY_NOTICES.md` — unlike the BomLens material
@@ -21,7 +22,9 @@
    check doesn't fit our environment, the resolution is (in order): seed the
    assumption (`scripts/seed_demo.py` `_seed_verify_baseline`), ask the team
    to re-key the spec, or exclude WITH a reason in `excluded.json`. Never
-   "fix" a spec locally — that silently forks the oracle.
+   "fix" a spec locally, which silently forks the oracle. The backend unit
+   test `test_verify_specs_checksums.py` fails when `specs/` no longer matches
+   `specs.sha256`; updating that list is part of a re-sync and of nothing else.
 2. **Exclusions are shared.** `excluded.json` is part of the seed-baseline
    agreement: every entry is visible to the verification team and treated as
    a gap to close, not a permanent carve-out. The nightly summary prints
@@ -43,6 +46,8 @@ git -C ~/projects/bug-hunter rev-parse --short HEAD   # record below
 cp ~/projects/bug-hunter/scripts/verify/specs/*.json tests/verify-specs/specs/
 cp ~/projects/bug-hunter/scripts/verify/verify-runner.mjs tests/verify-specs/
 cp ~/projects/bug-hunter/scripts/testrun-helpers.mjs tests/verify-specs/
+# only here: record the new files in the checksum list
+(cd tests/verify-specs && LC_ALL=C sha256sum specs/*.json > specs.sha256)
 # re-apply the 3 portability edits (see "Vendored files" above), then
 # update the snapshot commit in this file and re-run the nightly via
 # workflow_dispatch before merging.

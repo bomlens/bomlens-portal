@@ -284,32 +284,3 @@ def test_a_merged_run_that_fails_leaves_its_work_taken_but_unfinished(
     finally:
         task.pop_request()
     assert (taken, finished) == (["task-7"], [])
-
-
-@pytest.mark.parametrize(
-    ("requested", "scanned", "tip", "superseded", "live"),
-    [
-        (None, None, None, False, True),  # unpinned
-        ("a" * 40, "a" * 40, "a" * 40, False, True),  # the tip's scan
-        ("a" * 40, "a" * 40, "b" * 40, False, False),  # an older commit
-        ("a" * 40, None, None, False, False),  # neither commit known
-        ("a" * 40, None, "a" * 40, False, False),
-        (None, None, None, True, False),  # superseded
-    ],
-)
-def test_a_live_result_needs_the_scanned_commit_to_be_the_tip(
-    requested: str | None, scanned: str | None, tip: str | None, superseded: bool, live: bool
-) -> None:
-    """Verification 3: as in SQL, two missing commits are not equal."""
-    from datetime import UTC, datetime
-
-    from models import Scan
-    from tasks.vulnerability_rematch import _live_result
-
-    scan = Scan(
-        requested_sha=requested,
-        scanned_sha=scanned,
-        ref_tip_sha=tip,
-        superseded_at=datetime.now(tz=UTC) if superseded else None,
-    )
-    assert _live_result(scan) is live

@@ -132,6 +132,16 @@ docker-compose up -d
 위 명령은 라이브 데이터베이스 내용을 **교체**하며, 백업에 workspace 압축 파일이 있으면 `restore.sh`가 스캔 작업 공간도 교체합니다. 백업 이후에 기록한 데이터는 사라집니다. `rm`이나 `down`에 `-v`를 붙이지 마세요. 볼륨이 삭제됩니다.
 :::
 
+## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
+
+이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
+
+- SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
+- 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).
+- Docker Compose와 Helm의 기본인 BomLens 엔진을 쓰면 포털은 스캔에 엔진이 만든 보고서를 그대로 쓰며, 이 보고서에는 해당 타입의 컴포넌트가 여전히 빠져 있습니다. 새 스캔도 마찬가지입니다. 첫 주기 재대조 때 대조되므로 그때 게이트 결과가 바뀌고 알림이 갈 수 있습니다.
+- 대조할 수 없는 패키지는 이제 개수를 세어 표시합니다([배포판이 여러 개인 SBOM](../ci-integration/sbom-upload.md#several-distributions) 참고). `GATE_INCOMPLETE_SCAN_ENABLED=true`이면 게이트가 그런 스캔을 불완전한 것으로 보므로 업로드도 차단될 수 있습니다.
+- 재대조에서 패키지를 빼면 그 패키지의 기존 결과가 지워집니다. 해당 결과에 대기 중인 승인 요청은 대기 목록에 남지만 스캔의 결과로 연결되지 않습니다.
+
 ## 버전 점프
 
 각 중간 버전이 forward-only 마이그레이션 경로를 가지는 한, 한 번의 `upgrade.sh` 실행으로 여러 버전 점프가 가능하며 한 번에 2.0.0 → 2.0.5는 지원됩니다. CI는 빈 데이터베이스뿐 아니라, 최신 배포 릴리스에서 개발 최신본으로 올릴 때 API로 데이터를 채운 데이터베이스에서도 마이그레이션 체인을 검증합니다. 옮길 행이 있을 때만 어긋나는 데이터 마이그레이션을 릴리스 전에 잡기 위해서입니다.
@@ -213,6 +223,26 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 
 0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
+
+## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}
+
+0.30.1까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
+
+- **예전 결과의 취약점이 늘어납니다.** 몇 달 전에 업로드한 SBOM에는 그동안 공개된 CVE가 한 번에 추가됩니다. 그 프로젝트의 게이트 결과와 위험 점수, SLA 건수도 함께 바뀝니다.
+- **알림이 늘어납니다.** 새로 찾은 심각(Critical)과 높음(High) CVE를 알립니다. 스캔 하나는 채널마다 최대 10건과 요약 1건을 보내고, 한 번의 실행(6시간마다)은 최대 `VULN_REMATCH_BATCH_SIZE`개(기본 50)의 스캔을 처리합니다. 알림을 나눠 받으려면 업그레이드 전에 이 값을 낮췄다가 나중에 다시 올리십시오.
+- **`/admin/health`에 `degraded` 행이 보입니다.** **CVE 재매칭** 행은 아직 기다리는 스캔을 셉니다. 기본값으로 하루에 200개씩 처리하면서 없어집니다. 대상 스캔이 약 600개를 넘으면 계속 남을 수 있습니다. 이때는 `VULN_REMATCH_BATCH_SIZE`를 올리고(Helm은 `env.extraEnv`에 설정) 작업자 컨테이너를 다시 만드십시오.
+
+브랜치나 태그마다 가장 최근에 업로드한 SBOM만 재매칭하므로, 릴리스 라벨이 있어도 예전 업로드는 제외합니다. 이 SBOM들은 다시 업로드하지 않아도 됩니다. 마이그레이션 0143은 `scans`에 NULL을 허용하는 열 두 개를 추가합니다.
+
+## 0.31.0으로 올릴 때: 한 저장소를 등록한 여러 프로젝트의 Webhook {#webhook-delivery-key}
+
+마이그레이션 0144는 `webhook_deliveries`의 unique 인덱스를 바꿔 중복 전송을 프로젝트마다 따로 확인하게 합니다. 기존 행은 그대로 남고 따로 할 일은 없습니다. 새 인덱스를 만드는 동안에는 이 테이블에 쓸 수 없지만, 최근 `WEBHOOK_DELIVERY_RETENTION_DAYS`(90)일의 전송만 들어 있어 금방 끝납니다.
+
+[여러 프로젝트가 한 저장소를 등록](../ci-integration/webhooks.md#shared-repository)했고 Git 호스트에 프로젝트마다 Webhook이 있다면, 이제 푸시할 때마다 모든 프로젝트를 스캔합니다. 전에는 그중 하나만 스캔했습니다. 이런 저장소에서는 스캔이 늘어납니다.
+
+## 0.31.0으로 올릴 때: 감사 로그에 이미 남은 계정 이름 {#audit-plaintext-rows}
+
+0.31.0부터 감사 로그는 레지스트리, 티켓 시스템, 코드 호스트 연결의 계정 이름과 소셜 로그인의 프로필 사진 링크, 제공자 ID, 증빙 링크에 든 자격 증명을 가려서 기록합니다. 비밀번호에 인코딩하지 않은 `/`가 있으면 가리지 못합니다. 업그레이드 전에 기록된 행은 바뀌지 않습니다. 감사 행은 수정할 수 없고, `AUDIT_LOG_RETENTION_DAYS`만으로는 삭제되지도 않습니다. [내보낸 행을 직접 정리](../admin-guide/audit-log.md#retention)할 때까지 남아 있습니다. 이런 행이 몇 개인지 세는 쿼리는 [계정 이름과 주소](../admin-guide/audit-log.md#account-names)에 있습니다. 이렇게 기록된 토큰은 폐기하세요.
 
 ## 마이그레이션 0123 이후로 올릴 때: 결과 우선순위 저장 {#priority-columns}
 
@@ -352,7 +382,8 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 1이면 멈춥니다([0.31.0으로 올릴 때](#sca-verdict-contract)). 0.30.0만으로는 부족합니다. 0.30.1로 올리고
 옮기기와 마감이 끝나 `--check`가 `pairs_left: 0`과 `approvals_left_finding_id: 0`을
 출력하고 0으로 끝난 뒤에 다음으로 넘어가십시오. 여러 버전을 한 번의 `upgrade.sh`로
-건너뛸 때도 0.30.1을 빠뜨리지 마십시오.
+건너뛸 때도 0.30.1을 빠뜨리지 마십시오. 0.30.2는 0.30.1의 내용을 모두 담고 있어
+대신 쓸 수 있습니다.
 
 아무것도 옮길 수 없는 프로젝트와 검사는 마감합니다. 0.30.1의
 `python -m scripts.sca_verdict_cutover --finalize`는 첫 해결과 기한 없이 판정을

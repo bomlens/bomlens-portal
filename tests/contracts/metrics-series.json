@@ -156,6 +156,14 @@
       "help": "License lookups not made by scans finished in the last 24h, summed, by reason. Those components stay license-unknown."
     },
     {
+      "name": "bomlens_portal_rematch_scans",
+      "type": "gauge",
+      "labels": [
+        "state"
+      ],
+      "help": "Current scan results by where they stand with the vulnerability rematch: current, overdue, failing, no_sbom, container."
+    },
+    {
       "name": "bomlens_portal_sca_verdict_pairs",
       "type": "gauge",
       "labels": [

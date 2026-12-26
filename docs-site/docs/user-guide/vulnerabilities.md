@@ -21,7 +21,7 @@ Engineers triaging individual findings; security leads tracking SLA. Mutating th
 A blue **Vulnerability data unavailable** banner appears at the top of the Vulnerabilities tab when the portal can show you the *components* a scan discovered but no findings — typically because the local Trivy DB has not finished downloading yet (a fresh deployment whose worker just booted), or the DB download failed. The banner explains the cause and lists the next steps:
 
 - An admin should check the worker's Trivy DB on disk; see [Vulnerability data: Verify it worked](../admin-guide/vulnerability-data.md#verify-it-worked) for the exact command. The Trivy DB row of the **Data feeds** box on `/admin/health` shows its freshness in the UI.
-- Once the Trivy DB lands, the automatic re-match beat picks up findings on every project's most-recent SBOM — no in-app action is required from you. The banner clears automatically on the next page load that returns at least one finding.
+- Once the Trivy DB lands, the automatic re-match beat fills in the findings of source scans and uploaded SBOMs within a few hours, with no action from you. [Container scans](#re-detection) need a new scan. The banner clears automatically on the next page load that returns at least one finding.
 
 The banner is *informational*, not an error — `0 findings` on a project that is actually clean looks identical at the API level, so the message intentionally points you at the diagnostic surfaces instead of asserting a verdict.
 
@@ -161,7 +161,7 @@ Columns:
 - **Title** — short summary from the advisory.
 - **Affected** — the affected component (`name@version`).
 - **Status** — current VEX status.
-- **SLA due** — the remediation-SLA due date, graded **Overdue** / **Due soon** / **On track**; `—` when the severity carries no SLA. See [Remediation SLA and aging](#sla).
+- **SLA due** - the remediation-SLA due date, graded **Overdue** / **Due soon** / **On track**; a dash when there is no deadline: none applies to the finding, or it has not been calculated yet. See [Remediation SLA and aging](#sla).
 - **Discovered** — when *this* scan recorded the finding. A re-scan resets it; the SLA clock uses **First detected** instead — see [First detected vs. Discovered](#first-detected-vs-discovered).
 
 Title, Owner and Discovered start hidden so the default columns fit a 1440 px screen with the sidebar open. Turn them on from the **View** menu's **Columns** list; the table widens and scrolls sideways when they do not fit, and your choice is remembered in this browser. The header row stays at the top while you scroll down, and the select box and CVE column stay at the left while you scroll sideways. The same menu sets the row height (compact 32 px or comfortable 40 px) for every table. Hovering a row, or moving focus into it, shows a button that copies its CVE id.
@@ -341,9 +341,12 @@ The score and percentile appear in the findings table's **EPSS** column and in t
 <!-- docs-uat: id=vulns-list-epss-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc expect=status:200 tier=nightly -->
 Sort by EPSS, highest first:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=vulns-api-list-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc"
 ```
@@ -352,7 +355,7 @@ Return only findings the model predicts have at least a 50% exploitation probabi
 
 <!-- docs-uat: id=vulns-api-list-min-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?min_epss=0.5"
 ```
@@ -694,7 +697,7 @@ drawer always shows the finding layer's).
 
 ### Filter and sort by SLA
 
-- **Filter** — the toolbar's **SLA** control narrows the table to one state (`sla=overdue`, `sla=imminent`, or `sla=ok`). Findings without an SLA (Info / Unknown severity) never match any token.
+- **Filter** - the toolbar's **SLA** control narrows the table to one state (`sla=overdue`, `sla=imminent`, or `sla=ok`). Findings without a deadline (none applies to the finding, or it has not been calculated yet) never match any of these.
 - **Sort** — pick **SLA due** in the sort control (`sort=sla_due`). Ascending puts the most urgent finding on top; findings without an SLA always sort last (`NULLS LAST`), regardless of order.
 
 Only **open** work ages against the clock in practice: a finding you disposition (`Not affected`, `False positive`, `Fixed`) keeps its computed dates in the API, but it is out of the build gate and out of the breach sweep below.
@@ -720,9 +723,12 @@ Operators can mute the sweep deployment-wide with `VULN_SLA_ALERTS_ENABLED=false
 <!-- docs-uat: id=vulns-list-sla-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue expect=status:200 tier=nightly -->
 List only the findings that are past their deadline:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=vulns-api-list-sla-overdue kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue"
 ```
@@ -731,7 +737,7 @@ Order the whole backlog by deadline, most urgent first:
 
 <!-- docs-uat: id=vulns-api-list-sla-sort kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=sla_due&order=asc"
 ```
@@ -785,10 +791,13 @@ A blank fixed version means **"no fix version is known"**, not "no fix exists" �
 
 The fixed version appears as `fixed_version` on the finding detail's affected components and on the component drawer's nested CVE references:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=vulns-api-finding-detail kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # finding detail — fixed_version on each affected component
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/vulnerability_findings/${FINDING_ID}"
 ```
@@ -895,9 +904,12 @@ Only **open** findings are clustered, which is exactly the set the [build gate](
 <!-- docs-uat: id=vulns-upgrade-clusters-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters expect=status:200 tier=nightly -->
 The view is served by a single endpoint:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=vulns-api-upgrade-clusters kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
 ```
@@ -948,9 +960,12 @@ Cell values sourced from scanned third-party metadata (component names, purls, C
 <!-- docs-uat: id=vulns-report-pdf-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerability-report.pdf expect=status:200 retry=5x2s tier=nightly -->
 Fetch the report over the API. The PDF endpoint returns the PDF bytes:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=vulns-api-report-pdf kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
 ```
@@ -960,7 +975,7 @@ The Excel endpoint returns the `.xlsx` workbook bytes:
 
 <!-- docs-uat: id=vulns-api-report-xlsx kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
 ```
@@ -991,9 +1006,19 @@ their own page — see [VEX documents — export & import](./vex.md).
 
 ## Re-detection
 
-When the Trivy DB is refreshed and new CVEs land, the **automatic re-match** Celery beat task walks every project's most-recent SBOM and re-correlates. New findings appear automatically — no re-scan required.
+The **automatic re-match** compares the stored SBOM of a project's current results with the vulnerability database again, so new CVEs appear without a re-scan. A Celery beat task starts it every 6 hours, with whatever database the last refresh (`TRIVY_DB_REFRESH_HOURS`, default 168) left on the worker.
 
-The re-match runs after every successful weekly refresh (cadence `TRIVY_DB_REFRESH_HOURS`, default 168). The re-match updates each scan's `vulnerability_findings` rows in place: a finding still reported keeps its id, status, assignment and any [request for a second person](#transition-approvals); a new match is added; a finding no longer reported is removed. Operators can monitor `/admin/scans` and the per-project Vulnerabilities tab.
+| Scan | Re-matched? |
+|---|---|
+| Source scan | Yes, from the SBOM preserved with the source. One archive is kept per project, normally the latest scan's, so older scans of other branches are not re-matched. Not at all with `SCAN_SOURCE_RETENTION=none`. |
+| Uploaded SBOM | Yes, from the file you uploaded, while it is the newest result of its branch or tag. Scans without a ref count as one group whatever their kind, so a newer container scan without a ref also ends the re-match of an upload without one. An older upload of the same ref is left out even if it has a release label. |
+| Container image | **No.** The image's package list is not stored in a form that can be matched again. Scan the image again to find new CVEs, for example [on a weekly schedule](../best-practices/scan-frequency.md#container-images). |
+
+Archived projects and results replaced by a newer scan are not re-matched, except a scan that a [gate verdict](../reference/gate-verdicts-api.md#reevaluation) stands on.
+
+Each run takes up to `VULN_REMATCH_BATCH_SIZE` scans (default 50), those waiting longest first. A scan that fails waits for its next turn and does not hold up the others. An administrator sees how many scans are behind in the **CVE re-matching** row of [`/admin/health`](../admin-guide/disk-and-health.md#health).
+
+The re-match updates each scan's `vulnerability_findings` rows in place: a finding still reported keeps its id, status, assignment and any [request for a second person](#transition-approvals); a new match is added; a finding no longer reported is removed.
 
 If the **Notify on new CVE** trigger is enabled (see [admin notifications](../admin-guide/vulnerability-data.md#notifications)), the assigned team or watchers receive an email / Slack / Teams message.
 
@@ -1048,7 +1073,7 @@ Upstream feeds occasionally re-score CVEs (NVD analyst review, vendor advisories
 Possible causes:
 
 - The component's `purl` does not match the Trivy DB's normalization (rare; Maven `groupId:artifactId` style is the most common culprit). File an issue with the scan report.
-- The Trivy DB had not finished downloading when the scan ran — the automatic re-match beat repopulates findings on the next refresh cycle.
+- The Trivy DB had not finished downloading when the scan ran. The automatic re-match fills them in within a few hours, except for container scans, which need a new scan.
 - The CVE is in an ecosystem the Trivy DB does not yet cover. See [Data sources — Ecosystem coverage](../reference/data-sources.md#ecosystem-coverage).
 
 ### PDF report download returns `500`

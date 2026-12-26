@@ -30,6 +30,14 @@ avoid that data loss we KEEP the newest-mtime tarball as a fallback whenever the
 ``latest_scan_id`` tarball is absent. The result is still "at most one retained
 tarball per project" while never deleting the last good one.
 
+The same task sweeps ``sbom-signatures/{project_id}/{scan_id}/``, the signed SBOM
+and signature of a scan (``services.signature_preservation_service``). It keeps
+the scan the signature endpoints serve and any queued or running scan.
+
+It also sweeps ``sbom-ingest/{project_id}/{scan_id}.cdx.json``, the original of
+an uploaded SBOM (``services.ingested_sbom_store``). An original goes when its
+scan row is gone; how long a row stays is ``tasks.scan_retention``'s decision.
+
 CLAUDE.md compliance:
   - Core rule #3: runs in Celery, never on the request path.
   - Core rule #11: every limit / setting is read via ``os.getenv`` at call time.
@@ -40,17 +48,24 @@ CLAUDE.md compliance:
 
 from __future__ import annotations
 
+import shutil
+import stat
+import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import scan_source_retention, workspace_root
 from core.db import sync_session_scope
 from models import Project, Scan
+from services.ingested_sbom_store import ingested_sboms_root, scan_id_of
+from services.sbom_signature import signed_scan_stmt
+from services.signature_preservation_service import signatures_root
 from services.source_preservation_service import (
     _unlink_quietly,
     scan_sources_dir_for_project,
@@ -62,6 +77,10 @@ log = structlog.get_logger("tasks.scan_source_cleaner")
 # Scan states in which a tarball may still be in flux — never delete one whose
 # scan_id is referenced by a scan in one of these states regardless of retention.
 _ACTIVE_SCAN_STATES: frozenset[str] = frozenset({"queued", "running"})
+
+#: An uploaded original younger than this is left alone: the upload writes the
+#: file before it commits the scan row.
+_UPLOAD_MIN_AGE_SECONDS = 24 * 3600
 
 
 @celery_app.task(name="trustedoss.scan_source_cleaner")  # type: ignore[misc]
@@ -83,6 +102,8 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     reclaimed_bytes = 0
 
     try:
+        _sweep_signing_files()
+        _sweep_uploaded_sboms()
         if not sources_root.is_dir():
             log.info("scan_source_cleaner_no_root", root=str(sources_root))
             return {"scanned": 0, "deleted": 0, "reclaimed_bytes": 0}
@@ -132,14 +153,123 @@ def scan_source_cleaner_task() -> dict[str, Any]:
     return {"scanned": scanned, "deleted": deleted, "reclaimed_bytes": reclaimed_bytes}
 
 
+def _sweep_signing_files() -> None:
+    """Remove every scan's signing files the download endpoints no longer serve.
+
+    A failure stops neither the other projects nor the source sweep.
+    """
+    root = signatures_root()
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        project_dirs = _iter_project_dirs(root)
+    except OSError as exc:
+        log.warning("signing_files_sweep_failed", error=str(exc)[:300])
+        return
+    for project_dir in project_dirs:
+        project_id = _parse_project_id(project_dir.name)
+        if project_id is None:
+            continue
+        try:
+            _sweep_project_signing_files(project_dir, project_id)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the next project still gets its sweep
+            log.warning(
+                "signing_files_sweep_failed", project_id=str(project_id), error=str(exc)[:300]
+            )
+
+
+def _sweep_uploaded_sboms() -> None:
+    """Remove the originals of uploads whose scan row is gone.
+
+    A failure stops neither the other projects nor the source sweep.
+    """
+    root = ingested_sboms_root()
+    try:
+        if root.is_symlink() or not root.is_dir():
+            return
+        project_dirs = _iter_project_dirs(root)
+    except OSError as exc:
+        log.warning("uploaded_sbom_sweep_failed", error=str(exc)[:300])
+        return
+    for project_dir in project_dirs:
+        if _parse_project_id(project_dir.name) is None:
+            continue
+        try:
+            _sweep_project_uploaded_sboms(project_dir)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the next project still gets its sweep
+            log.warning(
+                "uploaded_sbom_sweep_failed", project_id=project_dir.name, error=str(exc)[:300]
+            )
+
+
+def _sweep_project_uploaded_sboms(project_dir: Path) -> None:
+    written_before = time.time() - _UPLOAD_MIN_AGE_SECONDS
+    settled: dict[uuid.UUID, Path] = {}
+    for path in project_dir.iterdir():
+        scan_id = scan_id_of(path)
+        if scan_id is None:
+            continue
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            # Not something the portal wrote, and unlink would end the sweep of
+            # this project here every time.
+            log.warning("uploaded_sbom_is_a_directory", scan_id=str(scan_id))
+        elif info.st_mtime < written_before:
+            settled[scan_id] = path
+    if settled:
+        with sync_session_scope() as session:
+            kept = set(session.scalars(select(Scan.id).where(Scan.id.in_(settled))))
+        for scan_id, path in settled.items():
+            if scan_id not in kept:
+                path.unlink(missing_ok=True)
+                log.info("uploaded_sbom_reclaimed", scan_id=str(scan_id))
+    _remove_dir_if_empty(project_dir)
+
+
+def _sweep_project_signing_files(project_dir: Path, project_id: uuid.UUID) -> None:
+    # Listed before the queries: a scan that starts after them is not in
+    # ``keep``, and its files must not be in this list either.
+    entries = list(project_dir.iterdir())
+    with sync_session_scope() as session:
+        # Active scans first: one that succeeds between the two reads is
+        # then in the first set rather than in neither. The rows of a scan
+        # stay when its files go: what is stored is read from the disk.
+        active = _active_scan_ids(session, project_id)
+        served = session.scalars(signed_scan_stmt(project_id)).first()
+    keep = active if served is None else active | {str(served.id)}
+    for entry in entries:
+        # ``{scan_id}.{token}.tmp`` is a copy in progress. It is a leftover once
+        # its scan is not active, also when that scan is the served one.
+        scan_id, _, unfinished = entry.name.partition(".")
+        if _parse_project_id(scan_id) is None or scan_id in (active if unfinished else keep):
+            continue
+        if entry.is_symlink():
+            # The portal makes no links here. Drop the link, not its target.
+            entry.unlink()
+        elif entry.is_dir():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            continue
+        log.info("signing_files_reclaimed", scan_id=scan_id)
+    _remove_dir_if_empty(project_dir)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
 def _iter_project_dirs(sources_root: Path) -> list[Path]:
-    """Return the per-project subdirectories under ``scan-sources/``."""
-    return [child for child in sources_root.iterdir() if child.is_dir()]
+    """Return the per-project subdirectories, links left out."""
+    return [
+        child
+        for child in sources_root.iterdir()
+        if child.is_dir() and not child.is_symlink()
+    ]
 
 
 def _parse_project_id(name: str) -> uuid.UUID | None:

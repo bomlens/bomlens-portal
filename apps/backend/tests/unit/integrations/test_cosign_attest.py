@@ -7,7 +7,7 @@ for the real-mode argv / env / branch / failure-mode contract.
 
 Coverage focus mirrors the s1 ``test_cosign.py`` signing suite:
   - key-based vs keyless argv (D2: key-based is the default), `attest-blob` +
-    `--predicate` + `--type` + `--output-attestation`,
+    `--predicate` + `--type` + `--output-signature`,
   - graceful skip on every failure mode (not installed / no key / key missing /
     decrypt fails / encryption misconfigured / predicate write fails / non-zero
     exit / timeout / no attestation file),
@@ -70,7 +70,7 @@ def _capture_run(monkeypatch: pytest.MonkeyPatch, *, write_outputs: bool = True)
         captured["shell"] = kwargs.get("shell", False)
         if write_outputs:
             for i, tok in enumerate(cmd):
-                if tok in ("--output-attestation", "--output-certificate"):
+                if tok in ("--output-signature", "--output-certificate"):
                     Path(cmd[i + 1]).parent.mkdir(parents=True, exist_ok=True)
                     Path(cmd[i + 1]).write_text("attestation-bytes")
         return _FakeCompleted(returncode=0)
@@ -333,7 +333,7 @@ def test_keyless_skips_when_certificate_missing(
     def _fake_run(cmd: list[str], **kwargs: Any) -> _FakeCompleted:
         # Write the attestation but deliberately NOT the certificate.
         for i, tok in enumerate(cmd):
-            if tok == "--output-attestation":
+            if tok == "--output-signature":
                 Path(cmd[i + 1]).parent.mkdir(parents=True, exist_ok=True)
                 Path(cmd[i + 1]).write_text("att")
         return _FakeCompleted(returncode=0)
@@ -396,7 +396,9 @@ def test_key_based_argv_uses_attest_blob_and_predicate_and_type(
     assert cmd[0] == "cosign" and cmd[1] == "attest-blob"
     assert "--predicate" in cmd
     assert "--type" in cmd and SLSA_TYPE in cmd
-    assert "--output-attestation" in cmd
+    # The signed envelope. --output-attestation would write the bare statement.
+    assert "--output-signature" in cmd
+    assert "--output-attestation" not in cmd
     assert "--key" in cmd
     assert "--" in cmd  # blob after sentinel
     # The PASSWORD never appears on argv.
@@ -416,7 +418,7 @@ def test_keyless_argv_requests_attestation_and_certificate_no_key(
     cmd = captured["cmd"]
     assert "--key" not in cmd
     assert "--yes" in cmd
-    assert "--output-attestation" in cmd
+    assert "--output-signature" in cmd
     assert "--output-certificate" in cmd
     assert "COSIGN_PASSWORD" not in captured["env"]
 
@@ -454,7 +456,7 @@ def test_attest_env_strips_worker_secrets(
 @pytest.mark.parametrize(
     "hostile_name",
     [
-        "--output-attestation",
+        "--output-signature",
         "-rf",
         "; rm -rf /",
         "$(touch pwned)",
@@ -481,7 +483,7 @@ def test_real_file_named_like_a_flag_passed_after_double_dash(
 ) -> None:
     from integrations import cosign
 
-    weird = tmp_path / "--output-attestation"
+    weird = tmp_path / "--output-signature"
     weird.write_bytes(b"{}")
     captured = _capture_run(monkeypatch)
     monkeypatch.setenv("COSIGN_KEYLESS", "true")

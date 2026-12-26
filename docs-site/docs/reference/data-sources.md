@@ -69,9 +69,9 @@ One component-level source sits outside the Trivy DB:
 | Upstream Trivy DB rebuild | ~6 hours (Aqua publishes a new OCI tag) | — |
 | Portal worker pulls the new DB | Weekly | `TRIVY_DB_REFRESH_HOURS` (default `168`) |
 | Per-scan match against local DB | Per scan (no network) | — |
-| Automatic re-match of existing SBOMs | After every successful DB refresh | Celery beat task `tasks.rematch.run_rematch` |
+| Automatic re-match of existing SBOMs | Every 6 hours | Celery beat task `trustedoss.vulnerability_rematch_enqueue` |
 
-The **automatic re-match beat** is the killer feature DT could not deliver in our deployment: when a new CVE lands in the refreshed DB, the beat task walks every project's most-recent SBOM and writes new `vulnerability_findings` rows where they match. Users see fresh findings on the Vulnerabilities tab without re-triggering a scan.
+The **automatic re-match** compares the stored SBOMs of source scans and SBOM uploads with the database again and writes the new matches, so users see them on the Vulnerabilities tab without another scan. Container scans are not re-matched.
 
 For the user-facing view of re-detection (banner, notification triggers), see [Re-detection](../user-guide/vulnerabilities.md#re-detection).
 

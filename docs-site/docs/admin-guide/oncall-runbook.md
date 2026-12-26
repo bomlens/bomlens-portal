@@ -53,7 +53,8 @@ PagerDuty: `TrustedOSSVulnDbStale` (example rule, see [Alerting](./alerting.md))
 ```bash
 # 0. If METRICS_ENABLED, this is what actually fired the alert - confirms the
 #    page before you go looking at the worker.
-curl -fsS "https://<your-host>/metrics" \
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
   | grep -E 'bomlens_portal_vuln_db_(last_update_timestamp_seconds|refresh_interval_hours)'
 # 1. Is the DB on disk?
 docker-compose -f docker-compose.yml exec worker-scan \
@@ -87,7 +88,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
    The boot-time `trivy --download-db-only` runs and re-populates the directory within 1–3 minutes.
 3. **Mirror fallback** (if `ghcr.io` is unreachable from the worker): point `TRIVY_DB_REPOSITORY` at your internal mirror — see [Vulnerability data — Air-gapped operation](./vulnerability-data.md#air-gapped).
 
-After recovery, the automatic re-match beat picks up missed CVEs against existing scans on its next cycle — no operator action.
+After recovery, the automatic re-match finds the missed CVEs of source scans and uploaded SBOMs over its next runs. Container images have to be scanned again.
 
 ### Escalate
 - If two refresh attempts fail with the same error, OR
@@ -107,15 +108,19 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 ### Diagnose
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. If METRICS_ENABLED, this is what actually fired the alert.
-curl -fsS "https://<your-host>/metrics" \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="success",task="trustedoss.backup.run"'
+# 0. If METRICS_ENABLED, no output here is what fired the alert:
+#    a task with no successful run in the last day has no sample. A curl
+#    error is different: 404 means METRICS_ENABLED is off. Ask the backend
+#    directly, because Compose does not route /metrics to the public address.
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
 # 1. Celery Beat schedule heartbeat
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. Worker logs for backup task runs
-docker-compose logs --tail=2000 worker-scan worker-default | grep -E 'backup\.(completed|failed)' | tail -20
-# 3. Most recent backup row + status
-curl -fsS "https://<your-host>/v1/admin/backup/list" \
+docker-compose logs --tail=2000 worker-security-check | grep 'backup\.' | tail -20
+# 3. Backups on disk, newest first, and whether each is complete
+curl -fsS "https://<your-host>/v1/admin/backup" \
   -H "Authorization: Bearer $ACCESS_TOKEN" | jq '.items[0:5]'
 # 4. Disk free on the backup volume (BACKUPS_ROOT is mounted at
 #    /opt/trustedoss/backups in the backend container)
@@ -125,7 +130,7 @@ docker-compose -f docker-compose.yml exec backend df -h /opt/trustedoss/backups
 ### Recover
 1. **Manual trigger** (UI: `/admin/backup` → **Run manual backup now**, or):
    ```bash
-   curl -fsS -X POST "https://<your-host>/v1/admin/backup/trigger" \
+   curl -fsS -X POST "https://<your-host>/v1/admin/backup" \
      -H "Authorization: Bearer $ACCESS_TOKEN"
    ```
 2. **If manual also fails — run the host backup script directly**:
@@ -196,7 +201,9 @@ PagerDuty: `TrustedOSSWorkspaceDiskCritical` (example rule, see [Alerting](./ale
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
 ```bash
 # 0. If METRICS_ENABLED, this is the workspace-mount half of what fired.
-curl -fsS "https://<your-host>/metrics" | grep bomlens_portal_workspace_disk_used_ratio
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep bomlens_portal_workspace_disk_used_ratio
 # 1. Host-wide
 df -h /opt/trustedoss
 docker system df
@@ -244,7 +251,9 @@ A Slack/Teams message titled "Queue backlog alert" for `trustedoss.scan` or `tru
 <!-- docs-uat: id=oncall-queue-backlog-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-worker -->
 ```bash
 # 1. Current backlog and oldest-queued-scan wait (needs METRICS_ENABLED too)
-curl -fsS "https://<your-host>/metrics" | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
 # 2. Are the worker-scan replicas actually up and consuming?
 docker-compose -f docker-compose.yml ps worker-scan
 docker-compose -f docker-compose.yml exec worker-scan celery -A apps.backend.tasks.celery_app inspect active

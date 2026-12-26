@@ -5,8 +5,8 @@ API Key + Webhook delivery models — Phase 5 PR #16.
 
 Tables:
   - ``api_keys``           — long-lived bearer credentials issued to CI / users
-  - ``webhook_deliveries`` — per-delivery idempotency table (provider + delivery_id
-                             unique) so a re-sent GitHub / GitLab webhook is a no-op
+  - ``webhook_deliveries`` - per-delivery idempotency table (provider + project +
+                             delivery_id unique) so a re-sent GitHub / GitLab webhook is a no-op
 
 Conventions (CLAUDE.md core rules + existing model files):
   - PostgreSQL only. UUID PKs default to ``gen_random_uuid()`` (pgcrypto).
@@ -33,8 +33,8 @@ Security contract for ``api_keys``:
     space is not part of the persistent data contract.
 
 Security contract for ``webhook_deliveries``:
-  - The unique index on ``(provider, delivery_id)`` is the canonical "is this
-    a duplicate retry?" gate. Service code attempts an INSERT and treats a
+  - The unique index on ``(provider, project_id, delivery_id)`` is the canonical
+    "is this a duplicate retry?" gate. Service code attempts an INSERT and treats a
     unique-violation as the idempotent ``200 OK`` path. There is no SELECT-then-
     INSERT — it would be a TOCTOU race.
   - ``payload_hash`` (sha256 of the request body) lets investigators correlate
@@ -228,9 +228,11 @@ class WebhookDelivery(Base):
     """
     One inbound webhook delivery from GitHub / GitLab.
 
-    The unique index on ``(provider, delivery_id)`` is the canonical
-    idempotency gate: a duplicate retry collides with the existing row and
-    the service treats the unique-violation as ``200 OK`` (idempotent no-op).
+    The unique index on ``(provider, project_id, delivery_id)`` is the
+    canonical idempotency gate: a duplicate retry collides with the existing
+    row and the service treats the unique-violation as ``200 OK`` (idempotent
+    no-op). GitHub sends one delivery id to every webhook of a repository, so
+    each project checks for duplicates on its own.
 
     ``payload_hash`` is sha256(request body) — investigators can correlate
     the row with whatever the body landed in (forwarded blob storage, audit
@@ -294,10 +296,23 @@ class WebhookDelivery(Base):
         # double-enqueue a scan. The service catches the IntegrityError and
         # returns a 200 OK with ``{"status": "duplicate"}``.
         Index(
-            "ix_webhook_deliveries_provider_id",
+            "uq_webhook_deliveries_provider_project_delivery",
             "provider",
+            "project_id",
             "delivery_id",
             unique=True,
+        ),
+        # A GitHub App delivery serves several projects and names none, and
+        # NULLs do not collide in the index above. Limited to the app's id
+        # prefix: rows of deleted projects have a NULL project too, and two of
+        # them may hold the same id.
+        Index(
+            "uq_webhook_deliveries_app_delivery",
+            "delivery_id",
+            unique=True,
+            postgresql_where=text(
+                "provider = 'github' AND project_id IS NULL AND delivery_id LIKE 'app:%'"
+            ),
         ),
         Index("ix_webhook_deliveries_received_at", "received_at"),
         # "which deliveries went unscanned in the last day, and why" is the

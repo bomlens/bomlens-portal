@@ -34,7 +34,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from core.security import create_access_token
-from services.webhook_service import _find_project_by_git_url
+from services.webhook_service import _find_projects_by_git_url
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -176,10 +176,10 @@ async def test_following_the_guide_makes_the_gateway_find_the_project(
 
     assert project.webhook_secret_encrypted is None
     assert (
-        await _find_project_by_git_url(
+        await _find_projects_by_git_url(
             session, project.git_url, expected_provider=provider
         )
-        is None
+        == []
     ), "the project matched before activation, so the check below proves nothing"
 
     response = await client.post(
@@ -192,15 +192,15 @@ async def test_following_the_guide_makes_the_gateway_find_the_project(
     assert body["secret"], "the response carried no secret to paste into the SCM"
     assert body["replaced_existing"] is False
 
-    found = await _find_project_by_git_url(
+    found = await _find_projects_by_git_url(
         session, project.git_url, expected_provider=provider
     )
-    assert found is not None, (
+    assert found, (
         "an operator who followed the documented procedure still has a project "
         "the gateway cannot find, so every delivery is refused and the only "
         "symptom is that scans never start"
     )
-    assert found.id == project.id
+    assert [p.id for p in found] == [project.id]
 
 
 async def test_the_call_sets_both_fields(

@@ -13,7 +13,8 @@ export type HealthComponentName =
   | "dt"
   | "disk"
   | "active_scans"
-  | "last_24h_errors";
+  | "last_24h_errors"
+  | "vulnerability_rematch";
 
 export type HealthStatus = "ok" | "degraded" | "down";
 

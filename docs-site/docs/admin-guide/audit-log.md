@@ -59,6 +59,44 @@ The function's approval check is a check that a row exists, not proof that two p
 
 One thing worth knowing before testing this yourself: the trigger compares values, so an UPDATE that writes a column the value it already holds changes nothing and passes. Aim a forged scrub at a row whose `ip` is already NULL and Postgres answers `UPDATE 1`, which reads like a bypass and is not.
 
+## Account names and links in `diff` {#account-names}
+
+The account name of a registry, ticket tracker or code host connection
+(`username`, `token_username`) is recorded as `{"sha256": "…"}`, so two rows can
+still be matched. The profile picture link of a social sign-in (`avatar_url`)
+and the id at the sign-in provider (`provider_user_id`) are recorded as `***`.
+In an obligation's evidence link, a user name or token in front of the
+host is recorded as `***`, and everything from the first `?` or `#` is left
+out. A password that contains an unescaped `/` cannot be told apart from a
+path and is recorded as entered, so do not put a credential in an evidence
+link; the obligation itself always keeps the link as you typed it.
+
+Rows written before your install had this masking can still hold these values
+in plain text. Audit rows cannot be edited, so they stay as long as you keep
+the log, and they are included in the CSV export, in
+[continuous export](#continuous-export) (copies already sent stay at your
+collector) and in database backups. This counts them without printing a value
+(it includes evidence links with a harmless `?` or `#`, and misses a password
+with an unescaped `/`);
+replace `count(*)` with `id, target_table, created_at` to list the rows. A
+token that was recorded this way is best revoked.
+
+<!-- docs-uat: id=audit-plaintext-before-masking kind=sql ctx=postgres expect=rows:0 tier=nightly -->
+```sql
+SELECT count(*)
+  FROM audit_logs
+ WHERE (target_table IN ('registry_credentials', 'ticket_credentials')
+        AND jsonb_typeof(diff -> 'username') = 'string')
+    OR (target_table = 'vcs_connections'
+        AND jsonb_typeof(diff -> 'token_username') = 'string')
+    OR (target_table = 'oauth_identities'
+        AND (diff ->> 'avatar_url' <> '***'
+             OR diff ->> 'provider_user_id' <> '***'))
+    OR (target_table = 'obligation_fulfilments'
+        AND (diff ->> 'evidence_url' ~ '[?#]'
+             OR diff ->> 'evidence_url' ~ '^([^/@]*:/+)?[^/@]*[^/@*][^/@]*@'));
+```
+
 ## What gets logged
 
 Every authenticated `POST`, `PATCH`, `PUT`, and `DELETE` produces exactly one entry. Read endpoints (`GET`) do not. SBOM exports emit a structlog `sbom_exported` event but **do not** create an `audit_logs` row in this release; integrating exports into the audit table is on the roadmap.

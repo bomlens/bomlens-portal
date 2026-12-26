@@ -8,7 +8,7 @@ The backend container runs as a NON-root user (uid 1000, see
 volume: the worker writes per-scan trees there as root, and the backend's
 SBOM-ingest endpoint writes the uploaded document under
 ``{workspace_root()}/sbom-ingest/<project_id>/`` (see
-``services.sbom_ingest_service.sbom_ingest_path``).
+``services.ingested_sbom_store.sbom_ingest_path``).
 
 On a FRESH named volume the mount root is created owned by ``root:root`` with
 mode ``0755``, so the non-root backend cannot create the ``sbom-ingest``

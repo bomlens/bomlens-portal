@@ -1517,6 +1517,22 @@ async def test_unknown_fails_when_the_operator_asks(client, monkeypatch) -> None
     assert "not_recorded" in body["reason"]
 
 
+async def test_packages_left_out_of_matching_fail_an_upload_when_the_axis_is_on(
+    client, monkeypatch
+) -> None:
+    monkeypatch.setenv("GATE_INCOMPLETE_SCAN_ENABLED", "true")
+    metadata = _recorded(
+        stage_outcomes={
+            "matching": {"reason": "unmatched_distribution", "left_out": {"apk": 2}}
+        }
+    )
+    user, project_id = await _project_with_scan(client, metadata, kind="sbom")
+    body = await _gate(client, user, project_id)
+    assert body["incomplete_scan_outcome"] == "incomplete"
+    assert body["incomplete_scan_basis"] == "stage_degraded:matching"
+    assert body["gate"] == "fail"
+
+
 async def test_an_uploaded_sbom_is_unknown_not_incomplete(client, monkeypatch) -> None:
     monkeypatch.setenv("GATE_INCOMPLETE_SCAN_ENABLED", "true")
     user, project_id = await _project_with_scan(client, _recorded(), kind="sbom")

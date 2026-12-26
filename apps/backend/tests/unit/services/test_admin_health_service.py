@@ -344,6 +344,7 @@ async def test_get_system_health_returns_seven_components_in_order(
         "disk",
         "active_scans",
         "last_24h_errors",
+        "vulnerability_rematch",
     ]
 
 

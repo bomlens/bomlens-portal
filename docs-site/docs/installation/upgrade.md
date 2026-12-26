@@ -132,6 +132,16 @@ The schema has to be emptied first. A dump restored over a newer schema cannot d
 These commands **replace** the live database content, and `restore.sh` also replaces the scan workspace when the backup has a workspace archive. Anything written after the backup is lost. Never add `-v` to `rm` or `down`; it deletes volumes.
 :::
 
+## Vulnerabilities that appear after the component matching fixes {#component-types-rematch}
+
+From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now, and [distribution names](../ci-integration/sbom-upload.md#distribution-names) such as `almalinux`, `amzn` or `rhel`, whose OS packages had no vulnerability before. The names are translated in SPDX uploads too, and SPDX uploads are counted for unmatched packages like CycloneDX ones. Those can add many findings at the next rematch.
+
+- An upload that failed because its subject has one of these types has no result to match again. Upload it again.
+- An uploaded SBOM that is the newest result of its branch or tag, and a source scan that has its SBOM preserved, can gain findings at their next scheduled rematch. The gate result can change and notifications can be sent. An older upload is [not rematched](#rematch-uploads).
+- With the BomLens engine, the default on Docker Compose and Helm, the portal uses the engine's own report for a scan, which still leaves out components of those types. This applies to new scans too: they are matched at their first scheduled rematch, with the same effect on the gate and notifications.
+- Packages that cannot be matched are now counted and shown (see [Several distributions in one SBOM](../ci-integration/sbom-upload.md#several-distributions)). With `GATE_INCOMPLETE_SCAN_ENABLED=true` the gate counts such a scan as incomplete, so it can block uploads too.
+- A rematch removes the existing findings of the packages it leaves out. A pending approval on such a finding stays in the queue but no longer links to a finding on the scan.
+
 ## Skipping versions
 
 A single `upgrade.sh` run can hop multiple versions provided each intermediate has a forward-only migration path, so 2.0.0 → 2.0.5 in one step is supported. CI exercises the chain both on an empty database and, from the latest published release to the development head, on one populated through the API, so a data migration that only misbehaves when there are rows to migrate is caught before release.
@@ -219,6 +229,26 @@ What the upgrade does:
 A backup taken before 0.31.0 is restored on the release it was taken with,
 or on 0.30.1, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
+
+## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}
+
+Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
+
+- **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
+- **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
+- **A `degraded` row on `/admin/health`.** The **CVE re-matching** row counts the scans still waiting. It clears as the runs work through them, 200 scans a day by default. With more than about 600 scans to match it can stay: raise `VULN_REMATCH_BATCH_SIZE` (with Helm, through `env.extraEnv`) and recreate the worker containers.
+
+Only the newest upload of each branch or tag is matched, so an older one with a release label is not. You do not have to upload these again. Migration 0143 adds two nullable columns to `scans`.
+
+## Upgrading to 0.31.0: webhooks of several projects on one repository {#webhook-delivery-key}
+
+Migration 0144 replaces the unique index of `webhook_deliveries`, so that each project checks for duplicate deliveries on its own. Existing rows are kept unchanged and there is nothing to do. The table cannot be written while the new indexes are built, which takes moments: it holds the deliveries of the last `WEBHOOK_DELIVERY_RETENTION_DAYS` (90) days.
+
+If [several projects register one repository](../ci-integration/webhooks.md#shared-repository) and each has its webhook on the Git host, every one of them is scanned on a push from now on. Before, only one was. Expect more scans on those repositories.
+
+## Upgrading to 0.31.0: account names already in the audit log {#audit-plaintext-rows}
+
+From 0.31.0 the audit log masks the account names of registry, ticket tracker and code host connections, the picture links and provider ids of social sign-ins, and credentials in evidence links (except a password with an unescaped `/`). The upgrade does not change rows written before it: audit rows cannot be edited, and `AUDIT_LOG_RETENTION_DAYS` does not delete them on its own. They stay until you [purge exported rows by hand](../admin-guide/audit-log.md#retention). [Account names and links](../admin-guide/audit-log.md#account-names) has a query that counts them. Revoke a token that was recorded this way.
 
 ## Upgrading past migration 0123: stored finding priorities {#priority-columns}
 
@@ -368,7 +398,8 @@ still names a scan finding, and its `upgrade.sh` and Helm upgrade run
 ([Upgrading to 0.31.0](#sca-verdict-contract)). 0.30.0 alone is not enough: upgrade to 0.30.1, let the
 move and the finalize finish, and continue only when `--check` prints
 `pairs_left: 0` and `approvals_left_finding_id: 0` and exits 0. Do not skip
-0.30.1, even in a single `upgrade.sh` run over several versions.
+0.30.1, even in a single `upgrade.sh` run over several versions. 0.30.2
+contains all of 0.30.1 and can take its place.
 
 Projects and checks that nothing can move are finalized: 0.30.1 adds
 `python -m scripts.sca_verdict_cutover --finalize`, which moves their

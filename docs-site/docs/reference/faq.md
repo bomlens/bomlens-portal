@@ -40,7 +40,7 @@ Component detection uses cdxgen, which covers 30+ language and build systems. Li
 
 ### My scan finished but there are no vulnerabilities — is that a bug? {#no-vulns}
 
-Most often the Trivy database had not finished downloading when the scan ran. The findings appear automatically once the database arrives (the re-match beat re-scans existing SBOMs); no re-scan is needed. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
+Most often the Trivy database had not finished downloading when the scan ran. The findings appear automatically once the database arrives (the automatic re-match compares existing SBOMs again); no re-scan is needed, except for container images. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
 
 ### How long does a scan take? {#scan-duration}
 
@@ -48,7 +48,7 @@ A source scan is dominated by the cdxgen walk and scancode; a container scan is 
 
 ### How often should I scan? {#scan-frequency}
 
-Scan on source change (every PR/push via CI); let the re-match beat handle new CVEs on unchanged code. See [Best practices → Scan frequency](../best-practices/scan-frequency.md).
+Scan on source change (every PR/push via CI); let the re-match beat handle new CVEs on unchanged code. Scan container images on a schedule, because they are not re-matched. See [Best practices → Scan frequency](../best-practices/scan-frequency.md).
 
 ## Air-gapped and offline {#air-gapped}
 
@@ -62,7 +62,7 @@ By default, no scan data leaves your network. License enrichment can fetch decla
 
 ### How do I keep the Trivy database current in an air-gapped install? {#airgap-db}
 
-Point `TRIVY_DB_REPOSITORY` at an internal mirror and refresh it on your own schedule; the worker re-matches existing SBOMs after each refresh. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and [Best practices → Upgrade cadence](../best-practices/upgrade-cadence.md#trivy-db).
+Point `TRIVY_DB_REPOSITORY` at an internal mirror and refresh it on your own schedule; the worker re-matches existing SBOMs every 6 hours. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and [Best practices → Upgrade cadence](../best-practices/upgrade-cadence.md#trivy-db).
 
 ## Licenses and policy {#licenses-policy}
 
@@ -98,7 +98,7 @@ Yes — add the optional EPSS dimension so a high-probability CVE fails regardle
 
 ### How do I wire a scan into CI? {#ci-wiring}
 
-Use the REST API with an API key, or the ready-made CI templates. See [CI integration → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), and [Jenkins](../ci-integration/jenkins.md).
+Use the REST API with an API key ([which endpoints accept one](./api-overview.md#api-key-endpoints)), or the ready-made CI templates. See [CI integration → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), and [Jenkins](../ci-integration/jenkins.md).
 
 ### How do I get an API key? {#api-key}
 
@@ -126,7 +126,7 @@ CycloneDX (JSON/XML) and SPDX (JSON/Tag-Value), with optional policy-annotated a
 
 ### Can I verify an SBOM was signed by BomLens Portal? {#sbom-verify}
 
-Yes — default SBOM exports are signed with cosign and can be verified offline. Note that export profiles are unsigned. See [SBOM signature verification](../ci-integration/sbom-signature-verification.md).
+Yes, for source scans on a deployment with a signing key. Download the signature bundle: it holds the signed SBOM and the files cosign needs. SBOM exports are separate documents and are not signed. See [SBOM signature verification](../ci-integration/sbom-signature-verification.md).
 
 ## Administration and operations {#admin-ops}
 

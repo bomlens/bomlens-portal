@@ -35,7 +35,7 @@ def _root_ref(sbom: dict[str, Any]) -> str | None:
     return ref if isinstance(ref, str) else None
 
 
-def _engine_scan_targets(sbom: dict[str, Any], components: list[Any]) -> list[Any]:
+def engine_scan_targets(sbom: dict[str, Any], components: list[Any]) -> list[Any]:
     """The marked components that sit where the engine puts its scan target.
 
     The mark alone is only a property anyone can write. BomLens lists the
@@ -72,7 +72,7 @@ def without_uploaded_scan_targets(
     refs and graph entries. Edges to and from it are dropped, as the product
     root's only edge leads to it.
     """
-    targets = _engine_scan_targets(sbom, components)
+    targets = engine_scan_targets(sbom, components)
     dependencies = sbom.get("dependencies")
     if not targets:
         return components, dependencies, 0
@@ -107,4 +107,4 @@ def without_uploaded_scan_targets(
     return kept, pruned, len(targets)
 
 
-__all__ = ["is_scan_target", "without_uploaded_scan_targets"]
+__all__ = ["engine_scan_targets", "is_scan_target", "without_uploaded_scan_targets"]

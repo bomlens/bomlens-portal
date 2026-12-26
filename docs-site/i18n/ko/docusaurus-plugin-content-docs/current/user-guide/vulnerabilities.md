@@ -21,7 +21,7 @@ sidebar_position: 4
 Vulnerabilities 탭 상단에 파란색 **Vulnerability data unavailable** 배너가 나타나는 경우는, 포털이 스캔에서 발견한 *컴포넌트*는 보여줄 수 있지만 finding이 0 건일 때 — 보통 로컬 Trivy DB의 다운로드가 아직 끝나지 않았거나(워커가 막 부팅한 신규 배포), DB 다운로드가 실패한 경우입니다. 배너는 원인을 설명하고 다음 절차를 안내합니다.
 
 - 관리자는 워커 디스크의 Trivy DB를 확인해야 합니다 — 정확한 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인) 참조. `/admin/health`의 **데이터 피드** 상자에 있는 Trivy DB 행이 UI에서 신선도를 보여 줍니다.
-- Trivy DB가 자리 잡으면 자동 재매칭 beat이 모든 프로젝트의 최신 SBOM에서 finding을 가져옵니다 — 사용자 측 인앱 액션은 필요 없습니다. 배너는 적어도 한 건의 finding이 반환되는 다음 페이지 로드에서 자동으로 사라집니다.
+- Trivy DB가 자리 잡으면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채우므로 따로 할 일은 없습니다. [컨테이너 스캔](#재탐지)은 다시 스캔해야 합니다. 배너는 적어도 한 건의 finding이 반환되는 다음 페이지 로드에서 자동으로 사라집니다.
 
 배너는 *정보성* 이지 에러가 아닙니다 — 실제로 깨끗한 프로젝트의 `0 findings`는 API 레벨에서 동일하게 보이므로, 메시지는 의도적으로 단정하지 않고 진단 표면을 가리킵니다.
 
@@ -145,7 +145,7 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 - **제목 (Title)** — 권고문의 짧은 요약.
 - **영향 (Affected)** — 영향 받는 컴포넌트(`name@version`).
 - **상태 (Status)** — 현재 VEX 상태.
-- **SLA 기한 (SLA due)** — 조치 SLA 기한을 **기한 초과** / **임박** / **여유** 세 상태로 구분해 표시합니다. SLA가 없는 심각도는 `—`로 표시됩니다. [조치 SLA와 경과시간 추적](#sla) 참고.
+- **SLA 기한 (SLA due)** — 조치 SLA 기한을 **기한 초과** / **임박** / **여유** 세 상태로 구분해 표시합니다. 기한이 없으면(적용되지 않거나 아직 계산하지 않은 경우) 대시로 표시됩니다. [조치 SLA와 경과시간 추적](#sla) 참고.
 - **발견 시각 (Discovered)** — *이번* 스캔이 결과를 기록한 시점. 재스캔하면 초기화됩니다. SLA 시계는 이 값이 아니라 **최초 탐지** 시각을 씁니다 — [최초 탐지 vs. 발견 시각](#first-detected-vs-discovered) 참고.
 
 제목, 담당자, 발견 시각 열은 처음에 숨겨져 있습니다. 사이드바를 펼친 1440px 화면에 기본 열이 다 들어가게 하기 위해서입니다. **보기** 메뉴의 **열** 목록에서 켜면 나타나고, 화면에 다 들어가지 않으면 표가 넓어져 가로로 스크롤됩니다. 선택은 이 브라우저에 저장됩니다. 아래로 스크롤해도 머리글 행은 위에 남고, 가로로 스크롤해도 선택 상자와 CVE 열은 왼쪽에 남습니다. 같은 메뉴에서 모든 표의 행 높이(촘촘함 32px, 보통 40px)를 고릅니다. 행에 마우스를 올리거나 행 안으로 포커스를 옮기면 CVE ID를 복사하는 버튼이 나타납니다.
@@ -308,9 +308,12 @@ score와 percentile은 결과 테이블의 **EPSS** 컬럼과 드로어의 **요
 <!-- docs-uat: id=vulns-list-epss-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc expect=status:200 tier=nightly -->
 EPSS로 정렬, 높은 순:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-list-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=epss&order=desc"
 ```
@@ -319,7 +322,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 <!-- docs-uat: id=vulns-api-list-min-epss kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?min_epss=0.5"
 ```
@@ -624,7 +627,7 @@ SELECT CASE WHEN count(*) = 0 THEN -1
 
 ### SLA 필터·정렬
 
-- **필터** — 툴바의 **SLA** 컨트롤로 테이블을 한 상태로 좁힙니다(`sla=overdue`, `sla=imminent`, `sla=ok`). SLA가 없는 결과(Info / Unknown 심각도)는 어떤 값에도 걸리지 않습니다.
+- **필터** - 툴바의 **SLA** 컨트롤로 테이블을 한 상태로 좁힙니다(`sla=overdue`, `sla=imminent`, `sla=ok`). SLA 기한이 없는 결과(적용되지 않거나 아직 계산하지 않은 경우)는 이 세 값 어디에도 걸리지 않습니다.
 - **정렬** — 정렬 컨트롤에서 **SLA 기한**(`sort=sla_due`)을 선택합니다. 오름차순이면 가장 급한 결과가 맨 위로 오고, SLA가 없는 결과는 정렬 순서와 무관하게 항상 마지막입니다(`NULLS LAST`).
 
 실무에서 시계 대비로 관리할 대상은 **미해결** 작업입니다. 디스포지션을 내린 결과(`Not affected`, `False positive`, `Fixed`)도 API에서는 계산된 날짜를 유지하지만, 빌드 게이트와 아래 초과 알림에서는 제외됩니다.
@@ -650,9 +653,12 @@ SELECT CASE WHEN count(*) = 0 THEN -1
 <!-- docs-uat: id=vulns-list-sla-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue expect=status:200 tier=nightly -->
 기한을 넘긴 결과만 나열:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-list-sla-overdue kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sla=overdue"
 ```
@@ -661,7 +667,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 <!-- docs-uat: id=vulns-api-list-sla-sort kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities?sort=sla_due&order=asc"
 ```
@@ -715,10 +721,13 @@ EU 사이버 복원력법(CRA)은 취약점을 "지체 없이" 조치할 것을 
 
 수정 버전은 결과 상세의 영향 컴포넌트와 컴포넌트 드로어의 중첩 CVE 참조에 `fixed_version`으로 노출됩니다.
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-finding-detail kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # 결과 상세 — 각 영향 컴포넌트의 fixed_version
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/vulnerability_findings/${FINDING_ID}"
 ```
@@ -825,9 +834,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 <!-- docs-uat: id=vulns-upgrade-clusters-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters expect=status:200 tier=nightly -->
 이 보기는 단일 엔드포인트가 제공합니다:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-upgrade-clusters kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
 ```
@@ -878,9 +890,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 <!-- docs-uat: id=vulns-report-pdf-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerability-report.pdf expect=status:200 retry=5x2s tier=nightly -->
 보고서를 API로 받습니다. PDF 엔드포인트는 PDF 바이트를 반환합니다:
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=vulns-api-report-pdf kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
 ```
@@ -890,7 +905,7 @@ Excel 엔드포인트는 `.xlsx` 워크북 바이트를 반환합니다:
 
 <!-- docs-uat: id=vulns-api-report-xlsx kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
 ```
@@ -920,9 +935,19 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 
 ## 재탐지
 
-Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery beat 태스크가 모든 프로젝트의 최신 SBOM을 순회하며 재상관합니다. 새 결과는 자동으로 등장하므로 재스캔이 필요하지 않습니다.
+**자동 재매칭**은 프로젝트의 현재 결과가 가진 SBOM을 취약점 데이터베이스와 다시 비교합니다. 그래서 새 CVE가 재스캔 없이 나타납니다. Celery beat 태스크가 6시간마다 시작하며, 마지막 갱신(`TRIVY_DB_REFRESH_HOURS`, 기본 168)으로 워커에 받아 둔 데이터베이스를 씁니다.
 
-재매칭은 주간 refresh 성공 후 매번 실행됩니다(주기 `TRIVY_DB_REFRESH_HOURS`, 기본 168). 재매칭은 각 스캔의 `vulnerability_findings` 행을 그 자리에서 갱신합니다. 계속 보고되는 항목은 ID·상태·담당 배정과 [다른 사람의 승인 요청](#transition-approvals)을 그대로 유지하고, 새로 매칭된 항목은 추가되며, 더 이상 보고되지 않는 항목은 삭제됩니다. 운영자는 `/admin/scans`와 프로젝트별 Vulnerabilities 탭으로 모니터링합니다.
+| 스캔 | 재매칭 여부 |
+|---|---|
+| 소스 스캔 | 합니다. 소스와 함께 보존한 SBOM을 씁니다. 보존 파일은 프로젝트마다 하나이고 보통 최신 스캔의 것이므로, 다른 브랜치의 이전 스캔은 재매칭하지 않습니다. `SCAN_SOURCE_RETENTION=none`이면 전혀 하지 않습니다. |
+| 업로드한 SBOM | 합니다. 업로드한 파일을 쓰며, 그 브랜치나 태그의 최신 결과일 때만 합니다. ref가 없는 스캔은 종류와 관계없이 한 묶음으로 보므로, ref 없는 컨테이너 스캔이 더 새로우면 ref 없이 업로드한 SBOM은 재매칭하지 않습니다. 같은 ref의 예전 업로드는 릴리스 라벨이 있어도 제외합니다. |
+| 컨테이너 이미지 | **하지 않습니다.** 이미지의 패키지 목록을 다시 비교할 수 있는 형태로 저장하지 않기 때문입니다. 새 CVE를 찾으려면 이미지를 다시 스캔하십시오. [주간 예약](../best-practices/scan-frequency.md#container-images)을 쓸 수 있습니다. |
+
+보관한 프로젝트와 더 새로운 스캔으로 대체된 결과는 재매칭하지 않습니다. 다만 [게이트 판정](../reference/gate-verdicts-api.md#reevaluation)의 근거가 된 스캔은 계속 재매칭합니다.
+
+한 번에 `VULN_REMATCH_BATCH_SIZE`개(기본 50)까지, 가장 오래 기다린 스캔부터 처리합니다. 실패한 스캔은 다음 차례를 기다리며 다른 스캔을 막지 않습니다. 관리자는 [`/admin/health`](../admin-guide/disk-and-health.md#health)의 **CVE 재매칭** 행에서 밀린 스캔 수를 확인할 수 있습니다.
+
+재매칭은 각 스캔의 `vulnerability_findings` 행을 그 자리에서 갱신합니다. 계속 보고되는 항목은 ID·상태·담당 배정과 [다른 사람의 승인 요청](#transition-approvals)을 그대로 유지하고, 새로 매칭된 항목은 추가되며, 더 이상 보고되지 않는 항목은 삭제됩니다.
 
 **신규 CVE 알림** 트리거가 활성화되어 있으면([admin 알림](../admin-guide/vulnerability-data.md#알림) 참고) 담당 팀 또는 워처에게 이메일·Slack·Teams 메시지가 발송됩니다.
 
@@ -978,7 +1003,7 @@ Trivy DB가 갱신되어 새 CVE가 도착하면 **자동 재매칭** Celery bea
 가능 원인:
 
 - 컴포넌트의 `purl`이 Trivy DB의 정규화와 일치하지 않음(드물지만 Maven `groupId:artifactId` 스타일이 가장 흔한 원인). 스캔 보고서와 함께 이슈를 등록.
-- 스캔 실행 시 Trivy DB가 다운로드 중이었음 — 자동 재매칭 beat이 다음 refresh 사이클에서 finding을 재채움.
+- 스캔 실행 시 Trivy DB가 다운로드 중이었음 — 자동 재매칭이 몇 시간 안에 결과를 채웁니다. 컨테이너 스캔은 다시 스캔해야 합니다.
 - Trivy DB가 아직 커버하지 않는 생태계의 CVE. [데이터 출처 — 생태계 커버리지](../reference/data-sources.md#생태계-커버리지) 참조.
 
 ### PDF 보고서 다운로드가 `500`을 반환

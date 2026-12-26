@@ -354,6 +354,7 @@
         "disk": "디스크",
         "active_scans": "실행 중 스캔",
         "last_24h_errors": "최근 24시간 오류",
+        "vulnerability_rematch": "CVE 재매칭",
         "gate_verdict_repost": "게이트 판정 재게시"
       },
       "status": {
@@ -382,6 +383,19 @@
         "last_24h_errors": {
           "count": "최근 24시간 실패한 스캔 {{count}}건",
           "count_other": "최근 24시간 실패한 스캔 {{count}}건"
+        },
+        "vulnerability_rematch": {
+          "up_to_date": "스캔 {{count}}개 최신 상태",
+          "up_to_date_other": "스캔 {{count}}개 최신 상태",
+          "up_to_date_and_no_sbom": "스캔 {{count}}개 최신 상태, 저장된 SBOM이 없는 스캔 {{no_sbom}}개",
+          "up_to_date_and_no_sbom_other": "스캔 {{count}}개 최신 상태, 저장된 SBOM이 없는 스캔 {{no_sbom}}개",
+          "overdue": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
+          "overdue_and_no_sbom": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
+          "failing": "스캔 {{count}}개 중 {{failing}}개를 재매칭하지 못함",
+          "failing_and_no_sbom": "스캔 {{count}}개 중 {{failing}}개를 재매칭하지 못함, 저장된 SBOM이 없는 스캔 {{no_sbom}}개",
+          "overdue_and_failing": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, {{failing}}개는 재매칭하지 못함. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
+          "overdue_and_failing_and_no_sbom": "스캔 {{count}}개 중 {{overdue}}개가 재매칭을 너무 오래 기다리는 중, {{failing}}개는 재매칭하지 못함, 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 계속되면 beat가 실행 중인지 확인하고 VULN_REMATCH_BATCH_SIZE를 올리세요",
+          "no_sbom": "재매칭할 수 있는 스캔이 없음: 저장된 SBOM이 없는 스캔 {{no_sbom}}개. 작업 공간 볼륨이 마운트되고 복원됐는지 확인하세요"
         },
         "gate_verdict_repost": {
           "last_run": "마지막 실행 {{count}}분 전",

@@ -40,7 +40,7 @@ sidebar_position: 12
 
 ### 스캔은 끝났는데 취약점이 하나도 없습니다 — 결함인가요? {#no-vulns}
 
-대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(재매칭 beat이 기존 SBOM을 다시 스캔), 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
+대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(자동 재매칭이 기존 SBOM을 다시 비교), 컨테이너 이미지가 아니면 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
 
 ### 스캔은 얼마나 걸리나요? {#scan-duration}
 
@@ -48,7 +48,7 @@ sidebar_position: 12
 
 ### 얼마나 자주 스캔해야 하나요? {#scan-frequency}
 
-소스가 바뀔 때(CI를 통해 매 PR/push마다) 스캔하고, 바뀌지 않은 코드의 새 CVE는 재매칭 beat에 맡기세요. [모범 사례 → 스캔 빈도](../best-practices/scan-frequency.md)를 참고하세요.
+소스가 바뀔 때(CI를 통해 매 PR/push마다) 스캔하고, 바뀌지 않은 코드의 새 CVE는 재매칭 beat에 맡기세요. 컨테이너 이미지는 재매칭하지 않으므로 예약으로 스캔하세요. [모범 사례 → 스캔 빈도](../best-practices/scan-frequency.md)를 참고하세요.
 
 ## 에어갭·오프라인 {#air-gapped}
 
@@ -62,7 +62,7 @@ sidebar_position: 12
 
 ### 에어갭 설치에서 Trivy 데이터베이스를 어떻게 최신으로 유지하나요? {#airgap-db}
 
-`TRIVY_DB_REPOSITORY`를 내부 미러로 지정하고 자체 일정에 따라 갱신하면, 워커가 갱신 후 기존 SBOM을 다시 매칭합니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [모범 사례 → 업그레이드 주기](../best-practices/upgrade-cadence.md#trivy-db)를 참고하세요.
+`TRIVY_DB_REPOSITORY`를 내부 미러로 지정하고 자체 일정에 따라 갱신하면, 워커가 6시간마다 기존 SBOM을 다시 매칭합니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [모범 사례 → 업그레이드 주기](../best-practices/upgrade-cadence.md#trivy-db)를 참고하세요.
 
 ## 라이선스와 정책 {#licenses-policy}
 
@@ -98,7 +98,7 @@ SPDX 식별자로 키가 붙은 내장 카탈로그에서 오며, 프로젝트�
 
 ### 스캔을 CI에 어떻게 연결하나요? {#ci-wiring}
 
-API 키를 쓰는 REST API를 사용하거나 준비된 CI 템플릿을 사용하세요. [CI 연동 → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), [Jenkins](../ci-integration/jenkins.md)를 참고하세요.
+API 키를 쓰는 REST API([키를 받는 주소](./api-overview.md#api-key-endpoints))를 사용하거나 준비된 CI 템플릿을 사용하세요. [CI 연동 → GitHub Actions](../ci-integration/github-actions.md), [GitLab CI](../ci-integration/gitlab-ci.md), [Jenkins](../ci-integration/jenkins.md)를 참고하세요.
 
 ### API 키는 어떻게 발급하나요? {#api-key}
 
@@ -126,7 +126,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ### SBOM이 BomLens Portal로 서명되었는지 검증할 수 있나요? {#sbom-verify}
 
-가능합니다. 기본 SBOM 수출은 cosign으로 서명되며 오프라인에서 검증할 수 있습니다. 수출 프로파일은 서명되지 않습니다. [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)을 참고하세요.
+서명 키를 설정한 배포에서 실행한 소스 스캔이면 가능합니다. 서명 번들을 내려받으면 서명된 SBOM과 cosign 검증에 필요한 파일이 들어 있습니다. 내보낸 SBOM은 별도 문서라서 서명이 없습니다. [SBOM 서명 검증](../ci-integration/sbom-signature-verification.md)을 참고하세요.
 
 ## 운영·관리 {#admin-ops}
 

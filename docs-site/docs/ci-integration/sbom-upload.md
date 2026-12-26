@@ -134,7 +134,7 @@ All five are **advisory and verdict-neutral**: they are `required: false` and ad
 | `artifact-uri` | Components carrying a `vcs` or `distribution` external reference (source or distribution URI). | Package components. |
 | `file-properties` | Components carrying all three `bsi:component:executable` / `bsi:component:archive` / `bsi:component:structured` properties. | Package components. |
 
-Nested components count. A CycloneDX component may declare its own `components` array — a bundled dependency, an image layer's packages — and every entry in it is persisted, scored and matched exactly like a top-level one. It has to be: Trivy reads the uploaded file directly and can raise a finding against a nested component, and a component we never persisted has no row for that finding to attach to.
+Nested components count. A CycloneDX component may declare its own `components` array (a bundled dependency, or the packages of an image layer), and every entry in it is persisted and scored exactly like a top-level one. It is matched against vulnerabilities too; see [Nested components](#nested-components).
 
 "Package components" means every component except `"type": "data"` and `"type": "file"`. Neither can answer a package question — a file on disk has no package version, and purl defines no type for one — so counting them would report a document as short on fields its entries cannot hold. File entries are asked instead for the identifier they can carry, by the recommended `file-hash` check. The coverage details name how many components were measured and how many sat outside, because a percentage alone cannot tell you whether it was measured over two components or fifty.
 
@@ -242,11 +242,60 @@ When an uploaded SBOM has distribution packages but no such component, BomLens P
 
 Three things bound this:
 
-- The upload is never modified. The document you sent is what the conformance verdict scores, what the signature bundle serves, and what the SBOM download returns. The enriched copy exists only for the duration of the scan.
+- The upload is never modified. The document you sent is what the conformance verdict scores. The SBOM download is written from the scan's results, and an upload has no signature bundle because it is not signed. The enriched copy exists only for the duration of the scan.
 - A distribution is inferred, never guessed. An rpm states its major release in an `.elN` suffix or a `distro=` qualifier; a deb or apk states it only in `distro=`. Packages that state nothing, or that name a distribution BomLens Portal has no mapping for, contribute nothing and the document is scanned as it arrived. A wrong distribution would produce findings against packages that were never affected, which is worse than producing none.
 - A document that already carries an `operating-system` component is left alone.
 
-SPDX uploads work the same way, with one exception: Tag-Value documents are not rewritten, so an OS-less Tag-Value upload keeps the gap. Use SPDX-JSON or CycloneDX if your producer omits the operating system.
+SPDX uploads work the same way, with one exception: no operating system is added to a Tag-Value document. The distribution packages of an OS-less Tag-Value upload are [counted as left out](#several-distributions). Use SPDX-JSON or CycloneDX if your producer omits the operating system.
+
+In SPDX, the operating system is a package whose `SPDXID` begins `SPDXRef-OperatingSystem`; `primaryPackagePurpose` alone does not make one.
+
+## Firmware and device SBOMs {#component-types}
+
+CycloneDX lets a component be typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`. The vulnerability scanner does not read these types: on the SBOM's subject (`metadata.component`) they fail the scan, and on an entry in `components` they leave that entry out of the matching. BomLens Portal scans a copy that types the subject as `application` and such entries as `library`, and writes one line in the scan log saying how many it renamed. As with the operating-system component above, your upload is not modified.
+
+## Nested components {#nested-components}
+
+The vulnerability scanner does not match a component that sits inside another component's `components` array. BomLens Portal scans a copy that lists every such component at the top level, up to 64 levels deep, and your upload is not modified. A `bom-ref` used by several components is made unique in that copy.
+
+## Distribution names {#distribution-names}
+
+Some generators name a distribution by the `ID` in its `/etc/os-release`, which the vulnerability scanner does not read. In the copy it scans, BomLens Portal renames the operating system and the `rpm` purl namespace. Your upload, the component list and exported SBOMs keep the names you sent.
+
+| Written as | Scanned as |
+| --- | --- |
+| `almalinux` | `alma` |
+| `amzn` | `amazon` |
+| `rhel` | `redhat` |
+| `ol` | `oracle` |
+| `mariner` | `cbl-mariner` |
+| `sle-micro`, `sl-micro`, `sle-micro-rancher` | `slem` (namespace `suse`) |
+| `opensuse-leap`, `opensuse-tumbleweed` (namespace) | `opensuse` |
+| `sles` (namespace) | `suse` |
+| `opensuse` (operating system) | `opensuse-leap` |
+| `azure-linux` (namespace) | the operating system's `azurelinux` or `cbl-mariner` |
+
+Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. The same names are translated in SPDX documents, JSON and Tag-Value.
+
+This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
+
+## Several distributions in one SBOM {#several-distributions}
+
+The vulnerability scanner matches one operating system per SBOM. It applies that system's advisories to the distribution packages of its kind (`rpm`, `deb` or `apk`) whose purl namespace is its own, or empty. This applies to flat documents as well as nested ones.
+
+- An operating system on the SBOM's subject (`metadata.component`) or at the top level of `components` wins over nested ones. Otherwise the distribution with the most packages is used, counting those under its nested operating system and those outside any image that name it. On a tie, the one named outside the images wins, then the first in the document.
+- Ubuntu and Alpine releases are told apart by major and minor version, openSUSE Leap and SUSE Linux Enterprise by the whole version, others by major version.
+- Packages under a nested operating system of another distribution or release are left out of the matching.
+- Only packages of the operating system's kind are matched. With no operating system, none is.
+- A package whose purl namespace names another distribution is left out: `pkg:deb/ubuntu/...` under Debian, or `pkg:rpm/redhat/...` under Rocky Linux. SUSE Linux Enterprise uses the namespace `suse` and openSUSE `opensuse`. [Other names for one distribution](#distribution-names) are renamed first.
+- Packages under an operating system the scanner does not support, such as Fedora, are not matched. CentOS Stream is one when the operating system is named `centos-stream`; named `centos`, as in its os-release, it is matched as CentOS.
+- Red Hat Enterprise Linux and CentOS are matched for releases 6 to 9. Packages of any other release, 10 included, or of one with no version, are left out, and the rest of the SBOM is scanned.
+- The operating system name is read as written. `Debian` with a capital letter is not recognised, and no distribution package is matched under it.
+- The release is not checked for packages outside a nested operating system. A flat document that mixes releases of one distribution is matched against one of them.
+
+In SPDX, the packages left out are removed from the scanned copy together with the relationships and `documentDescribes` entries that name them. The rules above about nested operating systems are about CycloneDX.
+
+When packages are left out, the scan log and the project overview say how many of each kind, and the scan counts as incomplete for the [build gate](github-actions.md#gate-axes) when the incomplete-scan check is on. Upload one SBOM per image to match them all.
 
 ## Limits
 
@@ -291,7 +340,7 @@ BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the 
 
 ### `422 Unprocessable Entity`
 
-The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason.
+The upload is not an ingestible CycloneDX or SPDX SBOM. For CycloneDX, check that `bomFormat` is `CycloneDX` and `specVersion` is between `1.2` and `1.7`; for SPDX, that the document carries `spdxVersion` (JSON) or a `SPDXVersion:` line (Tag-Value). The component/package count must be within `SBOM_INGEST_MAX_COMPONENTS`, and the document must not be pathologically nested. The `detail` field names the specific reason. When the document is over the component limit, the body also carries `sbom_component_limit`, the limit as a number.
 
 ### `429 Too Many Requests`
 

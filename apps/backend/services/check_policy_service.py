@@ -454,8 +454,12 @@ def any_priority_threshold(session: Session, check_type: str) -> bool:
 async def _organization_groups(
     session: AsyncSession, organization_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, Sequence[uuid.UUID] | None]]:
+    # In creation order: the judgment's ``loosened`` list follows this order and
+    # is cut at LOOSENED_LIST_LIMIT, so without one what it shows would vary.
     rows = await session.execute(
-        select(Team.id, Team.path).where(Team.organization_id == organization_id)
+        select(Team.id, Team.path)
+        .where(Team.organization_id == organization_id)
+        .order_by(Team.created_at, Team.id)
     )
     return [(row.id, row.path) for row in rows]
 

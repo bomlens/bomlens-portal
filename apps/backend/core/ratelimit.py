@@ -67,6 +67,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from core import redis_degradation
+from core.client_ip import resolve_client_ip
 from core.config import (
     redis_url,
     security_finding_mutation_rate_limit,
@@ -205,15 +206,11 @@ def _client_ip_for_limit(request: Request) -> str:
     """
     H-4: prefer the leftmost X-Forwarded-For entry (reverse proxies set this
     to the real client IP), fall back to the ASGI client tuple via slowapi's
-    `get_remote_address`. Mirrors `core.middleware._extract_client_ip` so
-    audit + rate-limit see the same IP for any given request.
+    `get_remote_address`. Resolved by `core.client_ip`, so audit + rate-limit
+    see the same IP for any given request.
     """
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        first = fwd.split(",", 1)[0].strip()
-        if first:
-            return first
-    return get_remote_address(request)
+    peer = get_remote_address(request)
+    return resolve_client_ip(request.headers.get("x-forwarded-for"), peer) or peer
 
 
 def _authenticated_user_key(request: Request) -> str:

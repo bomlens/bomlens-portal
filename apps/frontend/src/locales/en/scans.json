@@ -201,6 +201,7 @@
       "too_large": "The SBOM is too large to ingest. Upload a smaller document.",
       "unsupported_type": "Only CycloneDX or SPDX SBOMs are supported.",
       "invalid_document": "This file is not a valid CycloneDX or SPDX SBOM.",
+      "too_many_components": "This SBOM lists more components than this server accepts ({{max}}). Ask your administrator to raise the limit.",
       "scan_in_progress": "A scan is already running for this project. Wait for it to finish, then upload again.",
       "not_found": "Project not found.",
       "rate_limited": "Too many uploads. Wait a moment and try again.",

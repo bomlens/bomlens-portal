@@ -187,7 +187,7 @@
       "scancode_reason_too_large": "소스 트리의 파일 수가 스캐너 제한을 넘습니다.",
       "scancode_effect": "의존성이 선언한 라이선스는 그대로 표시되지만, 프로젝트 자체 파일의 라이선스 헤더는 탐지하지 못했습니다. 그 파일에 카피레프트 라이선스가 있어도 라이선스 게이트에 반영되지 않습니다.",
       "stages_title": "스캔 단계 일부가 끝까지 실행되지 않았습니다",
-      "stages_intro": "스캔은 끝났지만, 다음 선택 단계는 작업을 모두 마치지 못했습니다.",
+      "stages_intro": "스캔은 끝났지만, 다음 단계는 작업을 모두 마치지 못했습니다.",
       "stage_generate": "SBOM 생성: 의존성 목록이 불완전할 수 있습니다(예: 직접 의존성만 포함).",
       "stage_prep": "빌드 준비: 일부 생태계의 전이 의존성이 빠졌을 수 있습니다.",
       "stage_cocoapods": "CocoaPods 보완: Podfile.lock의 pod가 빠졌을 수 있습니다.",
@@ -202,6 +202,7 @@
       "stage_scanoss": "복사된 코드 식별: 복사해 넣은 오픈소스 파일이 식별되지 않았을 수 있습니다.",
       "stage_preserve": "소스 보존: 스캔한 소스가 파일 보기용으로 보관되지 않았습니다.",
       "stage_reachability": "도달 가능성 분석: 시작되지 않았습니다.",
+      "stage_matching": "취약점 대조: 일부 배포판 패키지를 대조하지 않아 해당 취약점이 빠져 있습니다. SBOM 하나에서 운영체제는 하나만 대조합니다.",
       "reason_failed": "실패",
       "reason_timeout": "시간 초과",
       "reason_not_installed": "도구 미설치",
@@ -210,6 +211,8 @@
       "reason_unavailable": "데이터 없음",
       "reason_budget_exhausted": "작업 한도 도달",
       "reason_no_components": "선언된 의존성을 찾지 못함",
+      "reason_unmatched_distribution": "대조할 운영체제 없음",
+      "left_out_label": "대조하지 않은 패키지: {{kinds}}",
       "engine_detail_label": "스캔 엔진이 남긴 설명:",
       "merged_title": "이 스캔은 일부 작업을 끝내지 못했습니다"
     },
@@ -261,7 +264,7 @@
     },
     "gate_card": {
       "incomplete_scan_term": "스캔 완전성",
-      "incomplete_scan_incomplete": "이 스캔은 완전하지 않습니다. 컴포넌트나 의존성이 빠졌을 수 있어 위의 수치가 실제 위험보다 작을 수 있습니다.",
+      "incomplete_scan_incomplete": "이 스캔은 완전하지 않습니다. 컴포넌트, 의존성 또는 취약점 대조가 빠졌을 수 있어 위의 수치가 실제 위험보다 작을 수 있습니다.",
       "incomplete_scan_unknown": "이 스캔은 스스로 완전성을 보증하지 못합니다. 위의 수치가 실제보다 작을 수 있습니다.",
       "empty_scan_empty_with_manifests": "소스에 의존성이 선언돼 있는데 컴포넌트를 하나도 찾지 못했습니다. 여기 수치가 모두 0인 것은 그 때문이므로, 이 판정을 이상 없다는 뜻으로 보면 안 됩니다. 스캔 로그를 확인하세요.",
       "empty_scan_empty_no_manifests": "BomLens Portal이 읽는 의존성 매니페스트가 소스에 없어 컴포넌트를 찾지 못했습니다. 이 판정을 이상 없다는 뜻으로 보기 전에 이 빌드 시스템을 지원하는지 확인하세요.",
@@ -291,7 +294,7 @@
       "pass": "통과",
       "pass_detail": "이 빌드를 차단하는 치명 CVE나 금지 라이선스가 없습니다.",
       "reason": {
-        "incomplete_scan_incomplete": "스캔이 완전하지 않아 컴포넌트나 의존성이 빠졌을 수 있고, 수치가 위험을 실제보다 작게 보여 줍니다",
+        "incomplete_scan_incomplete": "스캔이 완전하지 않아 컴포넌트, 의존성 또는 취약점 대조가 빠졌을 수 있고, 수치가 위험을 실제보다 작게 보여 줍니다",
         "incomplete_scan_unknown": "스캔의 완전성을 확인할 수 없고, 게이트가 이 경우 차단하도록 설정되어 있습니다",
         "intro": "다음 사유로 이 빌드가 차단되었습니다:",
         "critical_cve": "미해결 치명 CVE <count>{{count}}</count>건",
@@ -599,8 +602,8 @@
       "due": "마감일 {{date}}",
       "tooltip": "조치 SLA — 이 취약점이 프로젝트에서 처음 탐지된 시각부터 심각도별 조치 기간을 적용해 계산합니다.",
       "tooltip_with_due": "조치 SLA 기한 {{date}} — 이 취약점이 프로젝트에서 처음 탐지된 시각부터 심각도별 조치 기간을 적용해 계산합니다.",
-      "tooltip_filter": "조치 SLA 상태로 취약점을 필터링합니다. SLA가 없는 취약점(Info/Unknown 심각도)은 어떤 상태에도 해당하지 않습니다.",
-      "empty": "이 심각도에는 SLA가 없습니다",
+      "tooltip_filter": "조치 SLA 상태로 취약점을 필터링합니다. SLA 기한이 없는 취약점은 어떤 상태에도 해당하지 않습니다.",
+      "empty": "SLA 기한이 없습니다. 이 항목에 적용되지 않거나 아직 계산하지 않았습니다",
       "manual": "사람이 정한 기한",
       "manual_tooltip": "사람이 약속한 날짜이며 정책 기한보다 이릅니다.",
       "person_date_label": "사람이 정한 날짜(SLA 기한 아님)",
@@ -1225,7 +1228,7 @@
     },
     "signature": {
       "title": "서명 및 검증",
-      "subtitle": "cosign으로 이 프로젝트의 서명된 SBOM을 오프라인에서 검증하는 데 필요한 모든 파일을 다운로드합니다.",
+      "subtitle": "이 프로젝트에 보관된 서명된 SBOM을 cosign으로 검증하는 데 필요한 파일을 내려받습니다. 이 화면에 보이는 스캔과 다른 스캔의 서명일 수 있습니다.",
       "download_bundle": "서명 번들 다운로드 (.zip)",
       "downloading": "다운로드 중…",
       "individual_label": "개별 산출물",
@@ -1237,7 +1240,9 @@
         "attestation_certificate": "어테스테이션 인증서"
       },
       "not_applicable": "{{artifact}}은(는) keyless(sigstore) 서명에서만 제공됩니다. 키 기반 서명은 공개 키로 검증하세요.",
-      "unsigned": "최근 스캔에 서명이 없습니다. SBOM 서명이 비활성화되었거나 이 스캔이 서명되지 않았습니다.",
+      "unsigned": "내려받을 서명이 없습니다. SBOM 서명이 꺼져 있거나, 이 프로젝트에 보관된 서명 파일이 없습니다. 서명이 켜져 있다면 소스 스캔을 새로 실행하십시오.",
+      "signed_scan": "스캔 {{id}}의 서명입니다. 스캔 생성 시각: {{time}}",
+      "signed_scan_ref": "{{ref}}에서 실행한 스캔 {{id}}의 서명입니다. 스캔 생성 시각: {{time}}",
       "verify_hint": "번들에는 cosign verify-blob 단계별 안내가 담긴 VERIFY.md가 포함됩니다.",
       "verify_docs_link": "검증 가이드",
       "errors": {
@@ -1252,7 +1257,7 @@
         "policy_filtered": "정책 필터"
       },
       "hint": {
-        "default": "표준 SBOM입니다. cosign 서명이 붙는 유일한 내보내기입니다.",
+        "default": "표준 SBOM입니다. 서명된 파일은 서명 번들에 들어 있습니다.",
         "profiled": "팀의 라이선스 정책을 반영합니다. 프로파일 내보내기에는 서명이 붙지 않습니다."
       }
     }
@@ -1563,7 +1568,7 @@
     },
     "sbom": {
       "heading": "SBOM 다운로드",
-      "subheading": "최신 스캔의 CycloneDX 또는 SPDX SBOM과 서명·검증 번들을 다운로드합니다."
+      "subheading": "최신 스캔의 CycloneDX 또는 SPDX SBOM이나 이 프로젝트에 보관된 서명 번들을 다운로드합니다."
     },
     "cards": {
       "notice": {

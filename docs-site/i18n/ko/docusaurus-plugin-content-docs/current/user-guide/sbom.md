@@ -69,6 +69,8 @@ CycloneDX 내보내기(JSON, XML)에는 스캔의 의존성 그래프를 담은 
 | `incomplete` | SBOM 생성이 대체 방식으로 진행됐거나, 빌드 준비나 CocoaPods 보완이 열화됐거나, 매니페스트가 있는데 아무것도 찾지 못했거나, `policy-filtered` 프로파일이 컴포넌트를 제거했습니다. | `stage_degraded:<단계>`, `empty_with_manifests`, `profile_filter` |
 | `unknown` | 스캔이 단계 기록보다 먼저 만들어졌거나(다시 스캔하면 판정이 나옵니다), 소스에 매니페스트가 없거나, 생성이 아니라 업로드한 문서이거나, 컴포넌트만 있고 그래프가 없습니다(그래프 문장에 한함). | `not_recorded`, `no_manifests`, `ingested_document`, `no_graph` |
 
+이 판정은 컴포넌트 목록과 그래프에 대한 것입니다. 취약점 대조에서 [뺀 패키지](../ci-integration/sbom-upload.md#several-distributions)는 판정을 바꾸지 않지만, [빌드 게이트](../ci-integration/github-actions.md#gate-axes)는 그런 스캔을 불완전한 것으로 봅니다.
+
 `incomplete`의 근거가 되는 단계는 개요 탭의 [스캔이 작업 일부를 건너뛰었을 때](./scans.md#scan-gaps)에 나오는 것들입니다.
 
 ## Byte-stable 출력
@@ -100,15 +102,18 @@ API는 SBOM을 CycloneDX JSON으로 제공합니다:
 <!-- docs-uat: id=sbom-spdx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=spdx-json expect=status:200 tier=nightly -->
 …그리고 SPDX JSON으로도 제공합니다(같은 엔드포인트, `format`만 다름):
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
@@ -146,9 +151,12 @@ GPL은 그래도 표시됩니다.
 
 SBOM 탭에서 프로파일을 선택하거나 API에 `profile`을 전달합니다.
 
+여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+토큰(유효 시간 30분)을 보냅니다.
+
 <!-- docs-uat: id=sbom-profile-annotated-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated expect=status:200 tier=nightly -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
@@ -157,12 +165,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 파일명이 구분되게 지정되어(`sbom-<project>-<profile>.<ext>`) 표준 내보내기와
 혼동되지 않습니다.
 
-:::caution 프로파일 내보내기에는 서명이 붙지 않습니다
-cosign [서명](../ci-integration/sbom-signature-verification.md)은 **기본** SBOM —
-스캔 시점에 생성된 정확한 바이트 — 에만 적용됩니다. 정책 프로파일은 요청 시점에
-생성되므로 **서명이 없으며**, 프로파일 내보내기에 대해 `cosign verify-blob`을
-실행하면 실패합니다. 검증 가능한 서명 산출물이 필요하면 기본 내보내기를 쓰고,
-프로파일 내보내기는 검토·배포용 편의로 취급하십시오.
+:::caution 내보낸 파일에는 서명이 없습니다
+cosign [서명](../ci-integration/sbom-signature-verification.md)의 대상은 스캔이 만든
+SBOM 파일입니다. 내보내기는 프로파일을 쓰든 쓰지 않든 요청할 때 새로 만드는
+문서라서 **서명이 없으며**, `cosign verify-blob`을 실행하면 실패합니다. 검증할 수
+있는 SBOM이 필요하면 서명된 파일이 든 서명 번들을 내려받으십시오.
 :::
 
 ## NOTICE 파일
@@ -212,14 +219,17 @@ NOTICE 엔드포인트는 `format` 쿼리 값을 받습니다(기본 `text`).
 - **UI:** 프로젝트 → **컴플라이언스** 탭 → 툴바 오른쪽 끝의 **NOTICE 파일** 묶음 → 형식 선택(**텍스트** 또는 **HTML**) → **다운로드**. **보고서** 탭의 **NOTICE** 카드에서도 같은 파일을 내려받습니다. 브라우저가 `NOTICE-<project>.<ext>`로 저장합니다. markdown 변형은 API에서 제공됩니다.
 - **API:**
 
+  여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
+  토큰(유효 시간 30분)을 보냅니다.
+
   ```bash
   # 일반 텍스트(기본)
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
-  printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
     "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```

@@ -105,7 +105,7 @@ Fetch the three files the compose stack needs (the compose file, the env templat
 
 ```bash
 mkdir -p trustedoss && cd trustedoss
-BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1
+BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2
 
 # 1. The self-contained production compose file (no `build:` section — pulls
 #    images from ghcr.io) and the env template.
@@ -121,7 +121,7 @@ chmod +x scripts/postgres-init.sh
 # 3. Edit .env — at minimum set SECRET_KEY (openssl rand -hex 32), strong
 #    POSTGRES_PASSWORD / POSTGRES_APP_PASSWORD, DOMAIN, TLS_EMAIL, and
 #    CORS_ALLOWED_ORIGINS=https://<your-domain>. Set IMAGE_TAG to the release
-#    you want to run (defaults to 0.30.1).
+#    you want to run (defaults to 0.30.2).
 $EDITOR .env
 
 # 4. Pull and start.
@@ -196,7 +196,7 @@ cd bomlens-portal
 If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs:
 
 ```bash
-git checkout v0.30.1
+git checkout v0.30.2
 ```
 
 ## Step 2 — Run the install wizard
@@ -268,10 +268,11 @@ stack runs two Celery worker services, not one:
   occupy a slot for up to `SCAN_HARD_TIME_LIMIT_SECONDS` (default 3900s,
   65 minutes), so its capacity is the one that matters for scan
   throughput.
-- **`worker-default`** - runs everything else (notifications, backups,
+- **`worker-default`** - runs the other background work (notifications,
   audit export, ticket webhooks, catalog-refresh beats, the scan-schedule
   poll). Short, frequent work that must never queue behind an hour-long
-  scan. Scaling this service does NOT increase scan throughput.
+  scan. Scaling this service does NOT increase scan throughput. Backups
+  run in `worker-security-check`, not here.
 
 **The capacity formula.** A scan slot is one worker process's ability to
 run one scan pipeline at a time. The number of slots is:
@@ -313,7 +314,7 @@ prefer replicas: more containers spread the cdxgen/scancode/Trivy memory
 load across more cgroups rather than piling it into one. `worker-default`
 scales the same way (`--scale worker-default=N`) when its own queue
 backs up. That is rare, since its work is short, but a stalled downstream
-integration (a slow ticket webhook, a stuck backup) can hold it up.
+integration (a slow ticket webhook) can hold it up.
 
 :::danger Never scale `beat`
 Scale the workers, never the scheduler. `beat` must run as exactly one

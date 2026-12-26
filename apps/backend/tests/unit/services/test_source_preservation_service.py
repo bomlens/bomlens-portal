@@ -37,7 +37,6 @@ from services.source_preservation_service import (
     PreservedSbomMissing,
     extract_preserved_sbom,
     preserve_scan_source,
-    preserved_tarball_has_sbom,
     scan_source_tarball_path,
     scan_sources_dir_for_project,
 )
@@ -569,39 +568,6 @@ def test_extract_preserved_sbom_size_cap_raises(
     assert not (dest_dir / "cdxgen.cdx.json").exists()
 
 
-def test_preserved_tarball_has_sbom_predicate(tmp_path: Path) -> None:
-    """Predicate returns True iff the tarball carries the SBOM member."""
-    src = _make_source_tree(tmp_path)
-    sbom = _make_cdxgen_sbom(tmp_path)
-    project_id = uuid.uuid4()
-
-    # No tarball at all → False (the predicate must not raise for the beat).
-    assert not preserved_tarball_has_sbom(
-        scan_id=uuid.uuid4(), project_id=project_id
-    )
-
-    # Tarball without SBOM → False (legacy scan predating W6-#42).
-    legacy_id = uuid.uuid4()
-    preserve_scan_source(
-        scan_id=legacy_id,
-        project_id=project_id,
-        source_dir=src,
-        scancode_json_path=None,
-    )
-    assert not preserved_tarball_has_sbom(scan_id=legacy_id, project_id=project_id)
-
-    # Tarball with SBOM → True (W6-#42-era scan eligible for rematch).
-    modern_id = uuid.uuid4()
-    preserve_scan_source(
-        scan_id=modern_id,
-        project_id=project_id,
-        source_dir=src,
-        scancode_json_path=None,
-        sbom_path=sbom,
-    )
-    assert preserved_tarball_has_sbom(scan_id=modern_id, project_id=project_id)
-
-
 def test_extract_preserved_sbom_rejects_symlink_member(tmp_path: Path) -> None:
     """security review finding: a SYMTYPE/LNKTYPE member named SBOM_MEMBER_NAME
     must NOT be honoured even if ``TarInfo.isfile()`` returns True for it.
@@ -709,7 +675,6 @@ def test_retention_sbom_only_still_feeds_the_rematch_beat(
         sbom_path=_make_cdxgen_sbom(tmp_path, content=payload),
     )
 
-    assert preserved_tarball_has_sbom(scan_id=scan_id, project_id=project_id)
     extracted = extract_preserved_sbom(
         scan_id=scan_id,
         project_id=project_id,

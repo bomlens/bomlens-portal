@@ -98,7 +98,7 @@ compose 스택에 필요한 세 파일(compose 파일, env 템플릿, 1회용 Po
 
 ```bash
 mkdir -p trustedoss && cd trustedoss
-BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.1
+BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2
 
 # 1. 자기완결적 프로덕션 compose 파일(`build:` 섹션 없음 — ghcr.io에서 이미지 pull)
 #    과 env 템플릿.
@@ -114,7 +114,7 @@ chmod +x scripts/postgres-init.sh
 # 3. .env 편집 — 최소한 SECRET_KEY(openssl rand -hex 32), 강력한
 #    POSTGRES_PASSWORD / POSTGRES_APP_PASSWORD, DOMAIN, TLS_EMAIL,
 #    CORS_ALLOWED_ORIGINS=https://<도메인> 을 설정. 실행할 릴리스를
-#    IMAGE_TAG 에 지정(기본값 0.30.1).
+#    IMAGE_TAG 에 지정(기본값 0.30.2).
 $EDITOR .env
 
 # 4. pull 후 기동.
@@ -188,7 +188,7 @@ cd bomlens-portal
 포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다.
 
 ```bash
-git checkout v0.30.1
+git checkout v0.30.2
 ```
 
 ## 2단계 — 설치 마법사 실행
@@ -259,10 +259,11 @@ Compose 배포에 오케스트레이터를 얹지 않기로 했고, 그래서 �
   `SCAN_HARD_TIME_LIMIT_SECONDS`(기본 3900초, 65분)까지 슬롯 하나를
   차지할 수 있으므로, 스캔 처리량과 직결되는 것은 이 서비스의
   용량입니다.
-- **`worker-default`** - 그 외 나머지(알림, 백업, 감사 반출, 티켓
-  웹훅, 카탈로그 갱신 beat, 스캔 일정 폴링)를 실행합니다. 짧고 잦은
+- **`worker-default`** - 그 밖의 백그라운드 작업(알림, 감사 반출, 티켓
+  웹훅, 카탈로그 갱신 beat, 스캔 일정 폴링)을 실행합니다. 짧고 잦은
   작업이라 시간 단위로 도는 스캔 뒤에 절대 줄 서면 안 됩니다. 이
-  서비스를 확장해도 스캔 처리량은 늘지 않습니다.
+  서비스를 확장해도 스캔 처리량은 늘지 않습니다. 백업은 여기가 아니라
+  `worker-security-check`에서 실행합니다.
 
 **용량 계산식.** 스캔 슬롯 하나는 워커 프로세스 하나가 스캔
 파이프라인 하나를 동시에 처리할 수 있는 자리입니다. 슬롯 수는 다음과
@@ -304,7 +305,7 @@ docker-compose -f docker-compose.yml up -d --scale worker-scan=4
 메모리가 여러 cgroup에 나뉘어 실리지만, 동시성만 올리면 한 컨테이너에
 몰립니다. `worker-default`도 같은 방식으로 확장합니다
 (`--scale worker-default=N`). 이 서비스는 작업이 짧아 드물지만, 느린
-티켓 웹훅이나 멈춘 백업처럼 하류 연동이 막히면 여기도 밀릴 수
+티켓 웹훅처럼 하류 연동이 막히면 여기도 밀릴 수
 있습니다.
 
 :::danger `beat`은 절대 늘리지 마세요

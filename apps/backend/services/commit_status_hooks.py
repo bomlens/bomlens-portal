@@ -65,6 +65,7 @@ from models import CommitStatusHookReceipt, GitHubAppCredential, GitHubAppInstal
 from services.commit_status_guard import pending_status_name, record_pending
 from services.gate_verdict_service import repository_key
 from services.webhook_service import (
+    GITHUB_APP_DELIVERY_PREFIX,
     WebhookError,
     WebhookHeaderMissing,
     WebhookSignatureInvalid,
@@ -174,7 +175,7 @@ async def _read(read_body: BodyReader) -> bytes:
 def _delivery_id(value: str | None, prefix: str) -> str:
     if not value or len(value) > _DELIVERY_ID_MAX or not value.isprintable():
         raise WebhookHeaderMissing("a delivery id header is required")
-    return f"{prefix}:{value}"
+    return f"{prefix}{value}"
 
 
 async def record_receipt(
@@ -219,7 +220,7 @@ def gitlab_delivery_id(
         # take a key another project's delivery will use.
         if len(idempotency_key) > _RETRY_KEY_MAX:
             raise WebhookHeaderMissing("the Idempotency-Key header is too long")
-        return _delivery_id(idempotency_key, f"pipeline:key:{project_id.hex}")
+        return _delivery_id(idempotency_key, f"pipeline:key:{project_id.hex}:")
     attributes = payload.get("object_attributes")
     if not isinstance(attributes, dict):
         return None
@@ -422,7 +423,7 @@ async def receive_github_app(
         log.warning("commit_status_hooks.signature_invalid", provider="github_app")
         raise WebhookSignatureInvalid("HMAC verification failed")
 
-    delivery_id = _delivery_id(delivery_header, "app")
+    delivery_id = _delivery_id(delivery_header, GITHUB_APP_DELIVERY_PREFIX)
     payload = _parse(body)
     delivery, is_new = await _record_delivery(
         session,

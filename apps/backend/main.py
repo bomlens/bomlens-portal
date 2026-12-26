@@ -412,7 +412,16 @@ app.add_middleware(
     # back to "try again in a few seconds" (lib/api.ts reads it into
     # ProblemError.retryAfterSeconds).
     # `x-risk-model` names the model of a report's risk numbers.
-    expose_headers=["content-disposition", "etag", "retry-after", "x-risk-model"],
+    # `x-signed-scan-*` name the scan a signature download belongs to.
+    expose_headers=[
+        "content-disposition",
+        "etag",
+        "retry-after",
+        "x-risk-model",
+        "x-signed-scan-at",
+        "x-signed-scan-id",
+        "x-signed-scan-ref",
+    ],
 )
 
 # Added LAST so it becomes the outermost middleware — wraps CORS preflight

@@ -66,10 +66,10 @@ from core.audit import bind_audit_team
 from core.config import (
     sbom_ingest_max_bytes,
     sbom_ingest_max_components,
-    workspace_root,
 )
 from core.security import CurrentUser
 from models import Scan
+from services.ingested_sbom_store import sbom_ingest_path
 from services.sbom_conformance import (
     FORMAT_CYCLONEDX,
     FORMAT_SPDX_JSON,
@@ -165,6 +165,19 @@ class SbomIngestInvalid(SbomIngestError):
     type_uri = "https://docs.trustedoss.io/errors/sbom-ingest-invalid"
 
 
+class SbomIngestTooManyComponents(SbomIngestInvalid):
+    """More components (or SPDX packages) than the ingest accepts.
+
+    The same 422 and problem ``type`` as any other refused document, plus the
+    ``sbom_component_limit`` extension, so a client can tell this apart without
+    reading ``detail``: the document is well formed, only too large.
+    """
+
+    def __init__(self, message: str, *, limit: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+
+
 class SbomIngestStorageError(SbomIngestError):
     """The validated SBOM could not be persisted to disk (transient infra fault).
 
@@ -177,27 +190,6 @@ class SbomIngestStorageError(SbomIngestError):
     status_code = 503
     title = "SBOM Storage Unavailable"
     type_uri = "https://docs.trustedoss.io/errors/sbom-ingest-storage"
-
-
-# ---------------------------------------------------------------------------
-# Path helpers
-# ---------------------------------------------------------------------------
-
-
-def sbom_ingest_dir_for_project(project_id: uuid.UUID) -> Path:
-    """Directory holding a project's durably-stored ingested SBOMs.
-
-    Lives under ``workspace_root()`` but OUTSIDE any per-scan workspace
-    (``{workspace_root()}/{scan_id}``), which the Celery task rmtrees on
-    completion. The ingest task points its ``sbom_cyclonedx`` ScanArtifact at
-    this durable copy so the SBOM signature/bundle download surface keeps working.
-    """
-    return Path(workspace_root()) / "sbom-ingest" / str(project_id)
-
-
-def sbom_ingest_path(project_id: uuid.UUID, scan_id: uuid.UUID) -> Path:
-    """Resolve the on-disk path for one ingested SBOM (keyed by scan id)."""
-    return sbom_ingest_dir_for_project(project_id) / f"{scan_id}.cdx.json"
 
 
 # ---------------------------------------------------------------------------
@@ -357,9 +349,10 @@ def validate_cyclonedx_document(raw: bytes) -> dict[str, Any]:
             raise SbomIngestInvalid("'components' must be a JSON array when present")
         max_components = sbom_ingest_max_components()
         if len(components) > max_components:
-            raise SbomIngestInvalid(
+            raise SbomIngestTooManyComponents(
                 f"SBOM declares {len(components)} components; the maximum is "
-                f"{max_components}"
+                f"{max_components}",
+                limit=max_components,
             )
 
     return parsed
@@ -375,8 +368,9 @@ def _validate_spdx_json_packages(doc: dict[str, Any]) -> None:
         raise SbomIngestInvalid("SPDX 'packages' must be a JSON array when present")
     max_packages = sbom_ingest_max_components()
     if len(packages) > max_packages:
-        raise SbomIngestInvalid(
-            f"SBOM declares {len(packages)} packages; the maximum is {max_packages}"
+        raise SbomIngestTooManyComponents(
+            f"SBOM declares {len(packages)} packages; the maximum is {max_packages}",
+            limit=max_packages,
         )
 
 
@@ -421,8 +415,9 @@ def validate_uploaded_sbom(raw: bytes) -> str:
         package_count = len(re.findall(r"(?m)^PackageName:", text))
         max_packages = sbom_ingest_max_components()
         if package_count > max_packages:
-            raise SbomIngestInvalid(
-                f"SBOM declares {package_count} packages; the maximum is {max_packages}"
+            raise SbomIngestTooManyComponents(
+                f"SBOM declares {package_count} packages; the maximum is {max_packages}",
+                limit=max_packages,
             )
         return fmt
     raise SbomIngestInvalid(
@@ -502,8 +497,8 @@ async def ingest_sbom(
         unique index), we delete the just-written file before re-raising the 409,
         so no orphan SBOM is left for a scan row that does not exist.
       * If enqueue fails, the row is flipped to ``failed`` (the durable SBOM is
-        left in place — it is small, keyed by the failed scan id, and the orphan
-        workspace/retention sweep reclaims it; deleting it here would race a
+        left in place: it goes with the scan row, see
+        ``services.ingested_sbom_store``; deleting it here would race a
         retry that re-dispatches the same row). This matches ``trigger_scan``'s
         "mark failed, surface 503" behaviour.
     """
@@ -674,7 +669,5 @@ __all__ = [
     "SbomIngestTooLarge",
     "SbomIngestUnsupportedType",
     "ingest_sbom",
-    "sbom_ingest_dir_for_project",
-    "sbom_ingest_path",
     "validate_cyclonedx_document",
 ]

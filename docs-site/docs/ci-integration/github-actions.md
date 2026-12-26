@@ -15,7 +15,7 @@ Engineers maintaining a GitHub repository that uses GitHub Actions. You need an 
 :::
 
 :::note Action source
-Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.30.1` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
+Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.30.2` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
 :::
 
 ## Before you begin
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+        uses: bomlens/bomlens-portal/actions/scan@v0.30.2
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -188,7 +188,7 @@ Use them in subsequent steps:
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -209,7 +209,7 @@ Use them in subsequent steps:
 Useful while you are seeding policies and don't want to block PRs yet:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -222,7 +222,7 @@ The PR comment still posts; the check stays green.
 ### Container scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -241,7 +241,7 @@ Run two steps with different `id`s:
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -249,7 +249,7 @@ Run two steps with different `id`s:
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -267,7 +267,7 @@ Both steps scan the same portal project, and the portal allows one active scan p
 Apply the gate only on `main`, advisory on PRs:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -285,7 +285,7 @@ recreate the backend with `docker-compose up -d backend`):
 |---|---|
 | `GATE_KEV_ENABLED=true` | Any open finding whose CVE is in the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog: somebody is exploiting it right now, whatever it scores. |
 | `GATE_EOL_ENABLED=true` | Any component past end of life. Its CVE count understates the risk, because the flaws that will never be patched are the ones not yet found. |
-| `GATE_INCOMPLETE_SCAN_ENABLED=true` | A scan that is known to be incomplete: build preparation or the CocoaPods fill-in degraded, or the scan found nothing although the source declared dependency manifests. Every other count on such a scan is smaller for the same reason, so it passes the other axes. The verdict is the one the [SBOM export states](../user-guide/sbom.md#completeness). |
+| `GATE_INCOMPLETE_SCAN_ENABLED=true` | A scan that is known to be incomplete: build preparation or the CocoaPods fill-in degraded, distribution packages were [left out of matching](./sbom-upload.md#several-distributions), or the scan found nothing although the source declared dependency manifests. Every other count on such a scan is smaller for the same reason, so it passes the other axes. The verdict is the one the [SBOM export states](../user-guide/sbom.md#completeness), except for packages left out of matching: the gate counts them, and the export does not, because its component list and dependency graph lost nothing. |
 
 All three are off by default, and switching one on changes which builds fail.
 
@@ -429,7 +429,7 @@ A release tag names one commit today, but a tag can be moved or deleted.
 Pin to the commit itself for reproducibility:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1334bec191be9a5a09f31d1be6bb814ad3afbae7  # v0.30.1
+- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.30.2
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}

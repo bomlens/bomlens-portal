@@ -335,11 +335,10 @@
   "pr_comment_markers": {
     "$reason": "Review comments posted before the rename carry the old HTML marker. The workflows still match it so they update their own comment instead of adding a second one.",
     "paths": [
-      ".github/workflows/ai-review.yml",
-      ".github/workflows/external-pr-review.yml"
+      ".github/workflows/ai-review.yml"
     ],
     "patterns": [
-      "<!-- trusca:(ai-review|external-pr-review) -->"
+      "<!-- trusca:ai-review -->"
     ]
   },
 

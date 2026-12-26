@@ -1,0 +1,149 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "docker.io/library/amazonlinux",
+ "documentNamespace": "https://anchore.com/syft/image/docker.io/library/amazonlinux-3f05d12a-3cf7-4594-af6d-86df891080d9",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.2"
+  ],
+  "created": "2026-12-25T15:41:46Z"
+ },
+ "packages": [
+  {
+   "name": "bash",
+   "SPDXID": "SPDXRef-Package-rpm-bash-93252b72f8338a8d",
+   "versionInfo": "5.2.15-1.amzn2023.0.2",
+   "supplier": "Organization: Amazon Linux",
+   "originator": "Organization: Amazon Linux",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "47cc7b2ce012dc214135646cb01d77d117191deb"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "LicenseRef-GPLv3-",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:amazonlinux:bash:5.2.15-1.amzn2023.0.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:bash:bash:5.2.15-1.amzn2023.0.2:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/amzn/bash@5.2.15-1.amzn2023.0.2?arch=x86_64&distro=amzn-2023&upstream=bash-5.2.15-1.amzn2023.0.2.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "expat",
+   "SPDXID": "SPDXRef-Package-rpm-expat-b09a3f2e2337401e",
+   "versionInfo": "2.11.0-1.amzn2023.0.1",
+   "supplier": "Organization: Amazon Linux",
+   "originator": "Organization: Amazon Linux",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": true,
+   "packageVerificationCode": {
+    "packageVerificationCodeValue": "bbf83486dad6f3e5489340c0c988fe153326a461"
+   },
+   "sourceInfo": "acquired package info from RPM DB: /var/lib/rpm/rpmdb.sqlite",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "MIT",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:amazonlinux:expat:2.11.0-1.amzn2023.0.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:expat:expat:2.11.0-1.amzn2023.0.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:rpm/amzn/expat@2.11.0-1.amzn2023.0.1?arch=x86_64&distro=amzn-2023&upstream=expat-2.11.0-1.amzn2023.0.1.src.rpm"
+    }
+   ]
+  },
+  {
+   "name": "docker.io/library/amazonlinux",
+   "SPDXID": "SPDXRef-DocumentRoot-Image-docker.io-library-amazonlinux",
+   "versionInfo": "sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "2c31e8c003651b82e6aefae0b7cc4cd745d4bf63f6ee4dda5e5e6c083294fb6e"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "primaryPackagePurpose": "CONTAINER"
+  }
+ ],
+ "files": [
+  {
+   "fileName": "usr/share/man/man1/eval.1.gz",
+   "SPDXID": "SPDXRef-File-usr-share-man-man1-eval.1.gz-001829bb97473f15",
+   "fileTypes": [
+    "APPLICATION",
+    "ARCHIVE"
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA1",
+     "checksumValue": "a5134267eef06437244e0fb253de7aa62f66fe4d"
+    },
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "55e10cb00b262abf4a13e91e0bbb6040e1da2e428c9fb844430f4d0650c21ec0"
+    }
+   ],
+   "licenseConcluded": "NOASSERTION",
+   "licenseInfoInFiles": [
+    "NOASSERTION"
+   ],
+   "copyrightText": "NOASSERTION",
+   "comment": "layerID: sha256:e4369d51b6f84adb95b35b7cef8a575c8ef40f05b3010ac52257865a9f46c158"
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-rpm-bash-93252b72f8338a8d",
+   "relatedSpdxElement": "SPDXRef-File-usr-share-man-man1-eval.1.gz-001829bb97473f15",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-docker.io-library-amazonlinux",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-bash-93252b72f8338a8d",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DocumentRoot-Image-docker.io-library-amazonlinux",
+   "relatedSpdxElement": "SPDXRef-Package-rpm-expat-b09a3f2e2337401e",
+   "relationshipType": "CONTAINS"
+  },
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relatedSpdxElement": "SPDXRef-DocumentRoot-Image-docker.io-library-amazonlinux",
+   "relationshipType": "DESCRIBES"
+  }
+ ]
+}

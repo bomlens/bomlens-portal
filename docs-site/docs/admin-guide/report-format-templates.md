@@ -27,9 +27,12 @@ One row per organization, covering the PDF/HTML report only; the separate Excel 
 
 The PDF endpoint also accepts `vulnerability_columns` / `component_columns` as repeated query parameters. When given, they override the organization's stored default **for that request only**; the priority is request-time selection, then the organization default, then every column:
 
+API keys are not accepted here. Send the access token that `POST /auth/login`
+returns (valid for 30 minutes).
+
 <!-- docs-uat: id=report-format-request-override kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
   "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
 ```

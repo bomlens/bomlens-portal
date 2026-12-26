@@ -66,6 +66,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -159,6 +160,19 @@ from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_name
 from services.malicious import malicious_catalog
 from services.sbom_conformance import sanitize_jsonb_text
+from services.sbom_signature import (
+    KIND_ATTEST_CERT,
+    KIND_ATTESTATION,
+    KIND_CERTIFICATE,
+    KIND_PUBLIC_KEY,
+    KIND_SBOM,
+    KIND_SIGNATURE,
+    read_public_key,
+)
+from services.signature_preservation_service import (
+    discard_signing_files,
+    preserve_signing_files,
+)
 from services.source_archive_service import (
     SourceArchiveError,
     delete_archive,
@@ -191,7 +205,7 @@ from tasks._scan_pipeline import (
     run_save_step,
     set_stage,
 )
-from tasks._trivy_input import prepare_trivy_sbom
+from tasks._trivy_input import prepare_trivy_sbom, save_left_out
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.scan_source")
@@ -821,6 +835,7 @@ def _run_pipeline(
         workspace=workspace,
         scan_uuid=scan_uuid,
         line_callback=_make_line_callback(scan_uuid, stage="trivy"),
+        on_left_out=partial(save_left_out, scan_uuid),
     )
     trivy_result = run_trivy_sbom(
         sbom_path=trivy_input,
@@ -869,6 +884,7 @@ def _run_pipeline(
         scancode_json_path=scancode_json_path,
         sbom_path=cdxgen_result.sbom_path,
     )
+    _preserve_signing_files(scan_uuid=scan_uuid, project_id=project_id)
 
     # S8: stamp the fingerprint computed above onto the scan row NOW. A scan
     # that does not reach this point (any terminal failure) keeps
@@ -1434,10 +1450,12 @@ def run_git_fetch_commands(
             credential=credential,
             source_dir=source_dir,
         )
+        forget_remote_credential(target, clone_url=clone_url, credential=credential)
         confirm_checkout(
             scan_uuid=scan_uuid, target=target, pinned_sha=None, sha_source="ref_fallback"
         )
         return source_dir
+    forget_remote_credential(target, clone_url=clone_url, credential=credential)
     confirm_checkout(
         scan_uuid=scan_uuid,
         target=target,
@@ -1445,6 +1463,50 @@ def run_git_fetch_commands(
         sha_source="default_branch" if ref is None else "ref_head",
     )
     return source_dir
+
+
+def _without_userinfo(url: str) -> str:
+    """*url* without ``user:password@``. Other schemes (``git@host``) stay as they are."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def forget_remote_credential(target: Path, *, clone_url: str, credential: str | None) -> None:
+    """Take the clone URL's credential out of the checkout, before anything reads it.
+
+    git writes the remote's URL to ``.git/config``, and the scan's tools and the
+    project's own build run on this tree. Nothing fetches from it again. A
+    checkout whose credential cannot be removed fails the scan.
+    """
+    clean = _without_userinfo(clone_url)
+    if clean == clone_url:
+        return
+    completed = run_git(
+        ["git", "-C", str(target), "remote", "set-url", "origin", clean],
+        timeout=60,
+        credential=credential,
+    )
+    urls = run_git(
+        ["git", "-C", str(target), "config", "--local", "--get-all", "remote.origin.url"],
+        timeout=60,
+        credential=credential,
+    )
+    userinfo = urlsplit(clone_url).netloc.rpartition("@")[0]
+    try:
+        config = (target / ".git" / "config").read_text(errors="replace")
+    except OSError:
+        config = None
+    # The clean URL is taken out first: a user name can also be a word in it.
+    left = (
+        completed.returncode != 0
+        or urls.stdout.splitlines() != [clean]
+        or config is None
+        or f"{userinfo}@" in config.replace(clean, "")
+    )
+    if left:
+        raise _FetchAborted("the checkout could not be prepared: its remote was not reset")
 
 
 class GitResult(NamedTuple):
@@ -1780,10 +1842,13 @@ def fetch_pinned_commit(
         finally:
             # It holds the clone URL (with any credential) in its config.
             shutil.rmtree(probe, ignore_errors=True)
+        if probe.exists():
+            raise _FetchAborted("the ref's history could not be removed after the check")
     checkout = ["git", "-C", str(target), "checkout", "--quiet", "--detach", pinned_sha]
     completed = run_git(checkout, timeout=600, credential=credential)
     if completed.returncode != 0:
         raise _FetchAborted(f"git checkout exited {completed.returncode}: {completed.stderr}")
+    forget_remote_credential(target, clone_url=clone_url, credential=credential)
     # The ref's tip goes on the row: a scan of an older commit of the ref is
     # that commit's result but does not replace the ref's current one
     # (tasks._scan_pipeline.mark_succeeded).
@@ -3186,6 +3251,78 @@ def _preserve_source_tree(
             error=str(exc)[:300],
         )
         record_stage_outcome(scan_uuid, "preserve")
+
+
+def _preserve_signing_files(*, scan_uuid: uuid.UUID, project_id: uuid.UUID) -> None:
+    """Keep the signed SBOM and its signature past the end of the scan.
+
+    The download endpoints serve these exact bytes, and the workspace they were
+    written to is emptied when the task returns. The artifact rows are pointed
+    at the kept copies. An unsigned scan keeps nothing. Best-effort like the
+    source tarball: a failure is recorded on the ``sign`` stage and the scan
+    still succeeds.
+    """
+    try:
+        with sync_session_scope() as session:
+            rows = {
+                row.kind: row
+                for row in session.scalars(
+                    select(ScanArtifact).where(
+                        ScanArtifact.scan_id == scan_uuid,
+                        ScanArtifact.kind.in_(
+                            (
+                                KIND_SBOM,
+                                KIND_SIGNATURE,
+                                KIND_CERTIFICATE,
+                                KIND_ATTESTATION,
+                                KIND_ATTEST_CERT,
+                            )
+                        ),
+                    )
+                )
+            }
+            if KIND_SIGNATURE not in rows:
+                return
+            # A keyless signature is verified with its certificate instead.
+            public_key = None if KIND_CERTIFICATE in rows else read_public_key()
+            kept = preserve_signing_files(
+                project_id=project_id,
+                scan_id=scan_uuid,
+                files={kind: Path(row.storage_path) for kind, row in rows.items()},
+                sbom_sha256=rows[KIND_SIGNATURE].sha256,
+                public_key=public_key,
+            )
+            for kind, row in rows.items():
+                row.storage_path = str(kept[kind])
+            if public_key is not None:
+                session.add(
+                    ScanArtifact(
+                        scan_id=scan_uuid,
+                        kind=KIND_PUBLIC_KEY,
+                        storage_path=str(kept[KIND_PUBLIC_KEY]),
+                        byte_size=len(public_key),
+                    )
+                )
+            session.commit()
+        log.info("signing_files_preserved", scan_id=str(scan_uuid), files=len(kept))
+    except SoftTimeLimitExceeded:
+        # The scan is over its limit; the task's own handler ends it.
+        _discard_signing_files(scan_uuid=scan_uuid, project_id=project_id)
+        raise
+    except Exception as exc:  # noqa: BLE001 - preservation must never fail a scan
+        # No row points at a copy made before the failure.
+        _discard_signing_files(scan_uuid=scan_uuid, project_id=project_id)
+        log.warning(
+            "signing_files_preserve_failed", scan_id=str(scan_uuid), error=str(exc)[:300]
+        )
+        record_stage_outcome(scan_uuid, "sign")
+
+
+def _discard_signing_files(*, scan_uuid: uuid.UUID, project_id: uuid.UUID) -> None:
+    try:
+        discard_signing_files(project_id=project_id, scan_id=scan_uuid)
+    except OSError as exc:
+        log.warning("signing_files_discard_failed", scan_id=str(scan_uuid), error=str(exc)[:300])
 
 
 # ---------------------------------------------------------------------------

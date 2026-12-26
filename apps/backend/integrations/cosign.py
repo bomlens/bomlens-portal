@@ -392,7 +392,9 @@ def _attest_key_based(
         str(predicate_path),
         "--type",
         predicate_type,
-        "--output-attestation",
+        # --output-signature is the signed DSSE envelope. --output-attestation
+        # writes only the statement inside it, which nobody can verify.
+        "--output-signature",
         str(attestation_path),
         # Blob validated as a regular file above; after ``--`` so a path that
         # looks like an option cannot be parsed as one.
@@ -452,7 +454,9 @@ def _attest_keyless(
         str(predicate_path),
         "--type",
         predicate_type,
-        "--output-attestation",
+        # --output-signature is the signed DSSE envelope. --output-attestation
+        # writes only the statement inside it, which nobody can verify.
+        "--output-signature",
         str(attestation_path),
         "--output-certificate",
         str(certificate_path),

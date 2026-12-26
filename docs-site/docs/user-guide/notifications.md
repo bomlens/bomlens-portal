@@ -1,7 +1,7 @@
 ---
 id: notifications
 title: Notifications
-description: Read, configure, and silence in-app, email, Slack, and Teams notifications for scan, gate, CVE, SLA, approval, and disk events.
+description: Read, configure, and silence in-app, email, Slack, and Teams notifications for scan, gate, CVE, SLA, and approval events.
 sidebar_label: Notifications
 sidebar_position: 8
 ---
