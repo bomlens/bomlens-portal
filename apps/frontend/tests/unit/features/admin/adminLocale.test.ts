@@ -36,4 +36,24 @@ describe("admin translations", () => {
     expect(i18n.hasResourceBundle("en", "admin")).toBe(true);
     expect(i18n.hasResourceBundle("ko", "admin")).toBe(true);
   });
+
+  it("is not used outside the admin screens", () => {
+    // The shared test setup registers the namespace for every test, so a key
+    // used elsewhere would render in tests and show raw in the product.
+    const uses =
+      /useTranslation\([^)]*["'`]admin["'`]|["'`]admin:|\bns\s*[:=]\s*[{[]*\s*["'`]admin["'`]|getFixedT\([^)]*["'`]admin["'`]/;
+    expect(uses.test('useTranslation(["common", "admin"])')).toBe(true);
+    expect(uses.test('t("admin:nav.users")')).toBe(true);
+    expect(uses.test('<Trans ns="admin" />')).toBe(true);
+
+    const sources = import.meta.glob<string>("/src/**/*.{ts,tsx}", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    });
+    const paths = Object.keys(sources);
+    const inside = (path: string) => path.startsWith("/src/features/admin/");
+    expect(paths.some((path) => inside(path) && uses.test(sources[path]))).toBe(true);
+    expect(paths.filter((path) => !inside(path) && uses.test(sources[path]))).toEqual([]);
+  });
 });
