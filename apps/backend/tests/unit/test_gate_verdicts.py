@@ -410,6 +410,7 @@ def test_the_retention_task_skips_when_the_audit_retention_is_zero(
     monkeypatch.setattr(task, "prune_old_verdicts", boom)
     assert task.gate_verdict_retention_task.run() == {
         "status": "skipped",
+        "skipped_reason": "disabled",
         "deleted": 0,
         "retention_days": 0,
     }

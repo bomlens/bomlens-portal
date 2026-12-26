@@ -114,6 +114,7 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import User
+from models.sync_state import unexpected_reason
 from models.user_anonymisation_request import UserAnonymisationRequest
 from services.user_anonymisation_service import _select_and_expire_due
 from tasks.celery_app import celery_app
@@ -262,7 +263,11 @@ def anonymisation_expiry_sweep() -> dict[str, Any]:
             "anonymisation_expiry_sweep_unexpected_error",
             error=str(exc)[:300],
         )
-        return {"expired": 0, "notifications_enqueued": 0}
+        return {
+            "expired": 0,
+            "notifications_enqueued": 0,
+            "skipped_reason": unexpected_reason(exc),
+        }
     finally:
         structlog.contextvars.unbind_contextvars("task_name")
 

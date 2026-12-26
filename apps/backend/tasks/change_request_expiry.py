@@ -20,7 +20,9 @@ import structlog
 
 from core.config import change_requests_enabled
 from core.db import sync_session_scope
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.change_request_service import due_request_ids, expire_one, notify_sync
+from services.task_run_errors import TaskPartsFailed
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.change_request_expiry")
@@ -31,7 +33,7 @@ TASK_NAME = "trustedoss.change_request_expiry"
 @celery_app.task(name=TASK_NAME)  # type: ignore[misc]
 def change_request_expiry_task() -> dict[str, Any]:
     if not change_requests_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     now = datetime.now(tz=UTC)
     with sync_session_scope() as session:
         due = due_request_ids(session, now)
@@ -54,7 +56,7 @@ def change_request_expiry_task() -> dict[str, Any]:
             )
     log.info("change_request.expiry.done", **summary)
     if summary["failed"]:
-        raise RuntimeError(f"change request expiry failed for {summary['failed']} requests")
+        raise TaskPartsFailed(f"change request expiry failed for {summary['failed']} requests")
     return summary
 
 

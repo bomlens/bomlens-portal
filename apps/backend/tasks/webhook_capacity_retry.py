@@ -53,6 +53,7 @@ from sqlalchemy.orm import Session
 
 from core.db import sync_session_scope
 from models import Project, WebhookDelivery
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.webhook_capacity_retry")
@@ -131,7 +132,7 @@ def _process_capacity_retry(
             delivery_id=str(delivery_id),
             attempt=attempt,
         )
-        return {"outcome": "disabled"}
+        return {"outcome": "disabled", "skipped_reason": SYNC_SKIPPED_DISABLED}
 
     delivery = session.get(WebhookDelivery, delivery_id)
     project = session.get(Project, project_id)

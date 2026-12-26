@@ -63,11 +63,29 @@ UUID_PK = UUID(as_uuid=True)
 GEN_UUID = text("gen_random_uuid()")
 NOW = text("now()")
 
-#: Terminal outcomes. A row with ``NULL`` here is still running, which is a
-#: state rather than a value: the worker was killed before ``task_postrun``
-#: could fire, or the task is in flight right now. The admin view shows those
-#: as running, and a stale one is itself a finding.
-TASK_RUN_OUTCOME_VALUES = ("succeeded", "failed", "skipped")
+#: How a run ended. A row with ``NULL`` here is still running, which is a
+#: state rather than a value: the task is in flight right now, or its worker
+#: was killed and nothing has reported it yet. A stale one is itself a finding.
+#:
+#: ``retrying``     this attempt failed and Celery will run another one.
+#: ``failed``       it failed and nothing will run it again.
+#: ``skipped``      it did no work; ``skipped_reason`` says why. That includes
+#:                  tasks that catch their own failure and return a reason
+#:                  (``trivy_failed``, ``feed_unavailable``, ``unexpected:...``).
+#: ``interrupted``  the portal learned that this run will not report an end:
+#:                  its message was delivered again, or it was cancelled.
+#:                  ``finished_at`` is then when the portal learned it, not
+#:                  when the run stopped, which nobody recorded. A run that
+#:                  turns out to be alive replaces this with its own result.
+#:
+#: Rows written before 0.32.0 hold ``failed`` for attempts that were retried,
+#: and no ``error``.
+TASK_RUN_OUTCOME_VALUES = ("succeeded", "failed", "skipped", "retrying", "interrupted")
+
+#: ``result.detail_code`` of an ``interrupted`` row: how the portal learned it.
+TASK_RUN_REDELIVERED = "task_run.redelivered"
+TASK_RUN_CANCELLED = "task_run.cancelled"
+TASK_RUN_EXPIRED = "task_run.expired"
 
 
 class TaskRun(Base):
@@ -88,6 +106,12 @@ class TaskRun(Base):
 
     #: The request that dispatched this, when there was one. Beat has none.
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    #: The beat entry that sent this run, e.g. ``daily-auto-backup``. The task
+    #: name does not say it: one task can have several entries and can also be
+    #: run by hand. NULL for a run a person or another task started, and for
+    #: every row written before 0.32.0.
+    schedule_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     #: 1 for a first run, 2 for the first retry, and so on. A count column
     #: instead of a row per attempt would lose why the third try failed when
@@ -112,18 +136,28 @@ class TaskRun(Base):
     #: render EN and KO without storing prose in the database.
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
-    #: Failure summary, credential-stripped. Never the full traceback: that is
-    #: in the logs, and this column is read in a list view.
+    #: What a ``failed`` or ``retrying`` run raised, as
+    #: ``services.task_run_errors.describe_error`` writes it: exception types,
+    #: fixed phrases and where in the portal's code it was raised. Never the
+    #: full traceback, and the message only for the types listed there.
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         CheckConstraint(
-            "outcome IS NULL OR outcome IN ('succeeded', 'failed', 'skipped')",
+            "outcome IS NULL OR outcome IN "
+            "('succeeded', 'failed', 'skipped', 'retrying', 'interrupted')",
             name="ck_task_runs_outcome",
         ),
         CheckConstraint("attempt >= 1", name="ck_task_runs_attempt_positive"),
         # The admin list is "this task, most recent first".
         Index("ix_task_runs_name_started", "task_name", text("started_at DESC")),
+        # The newest run of each schedule entry.
+        Index(
+            "ix_task_runs_schedule_started",
+            "schedule_name",
+            text("started_at DESC"),
+            postgresql_where=text("schedule_name IS NOT NULL"),
+        ),
         # The retention sweep deletes by age across all tasks.
         Index("ix_task_runs_started_at", "started_at"),
         # Grouping the attempts of one dispatch for the drawer.

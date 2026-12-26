@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import GATE_VERDICT_REPOST_TASK, gate_verdicts_enabled
 from core.db import build_engine
+from models.sync_state import SYNC_SKIPPED_DISABLED
 from services.gate_verdict_reevaluation import (
     HeadKey,
     RunSummary,
@@ -93,7 +94,7 @@ def gate_verdict_repost_task() -> dict[str, Any]:
     """Reposts that are due, then the safety net batch. Notes the time it
     finished for the admin health panel."""
     if not gate_verdicts_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     summary = asyncio.run(_sweep())
     record_repost_run(datetime.now(tz=UTC))
     result: dict[str, Any] = {"enabled": True, **summary.as_dict()}
@@ -118,7 +119,7 @@ def gate_verdict_reevaluate_task(
     Groups and organisations are resolved to their projects once, and a
     next chunk carries the project ids."""
     if not gate_verdicts_enabled():
-        return {"enabled": False}
+        return {"enabled": False, "skipped_reason": SYNC_SKIPPED_DISABLED}
     run_id = str(self.request.id or "local")
     if pending:
         taken = take_pending(run_id)

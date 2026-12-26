@@ -147,6 +147,9 @@ async def _task_run_durations(
     Computed in the database with ``percentile_cont`` rather than by pulling
     rows into Python: this runs on every scrape and the row count grows with
     scheduler traffic.
+
+    An interrupted run is left out: its ``finished_at`` is when the portal
+    learned that it had stopped, which can be hours after it did.
     """
     cutoff = datetime.now(UTC) - _TASK_RUN_WINDOW
     seconds = func.extract("epoch", TaskRun.finished_at - TaskRun.started_at)
@@ -157,7 +160,11 @@ async def _task_run_durations(
     rows = (
         await session.execute(
             select(TaskRun.task_name, *columns)
-            .where(TaskRun.started_at >= cutoff, TaskRun.finished_at.is_not(None))
+            .where(
+                TaskRun.started_at >= cutoff,
+                TaskRun.finished_at.is_not(None),
+                TaskRun.outcome.is_distinct_from("interrupted"),
+            )
             .group_by(TaskRun.task_name)
         )
     ).all()
@@ -524,7 +531,9 @@ async def render_metrics(session: AsyncSession) -> str:
         _block(
             "bomlens_portal_task_runs_24h",
             "Background task runs in the last 24h by task and outcome. "
-            "outcome=running counts runs that started and never reported an end.",
+            "outcome=running counts runs that started and never reported an end; "
+            "retrying counts attempts that failed and are run again, failed the "
+            "ones that are not, interrupted the ones whose worker was stopped.",
             "gauge",
             [
                 ({"task": task, "outcome": outcome}, float(count))

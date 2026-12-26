@@ -33,6 +33,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `false` of a chart that had the keys, and a chart without them (0.30.1) gets
   both on. With change requests off, a change that needs approval is refused,
   and the answer now names the settings to turn on.
+- `bomlens_portal_task_runs_24h` has two more outcomes. An attempt that is
+  retried counts as `retrying`; it counted as `failed` before, so
+  `outcome="failed"` now shows only runs that are not run again, and an alert
+  on it fires less often. A run whose worker was stopped counts as
+  `interrupted` once the portal learns of it, and is left out of the durations.
+  Migration 0146 adds the outcomes and a nullable column to `task_runs`;
+  existing rows do not change. See
+  [How a run ended](docs-site/docs/admin-guide/disk-and-health.md#task-run-outcomes).
 - Saving a build gate or per-gate check policy without changing anything no
   longer raises the organization's `policy_revision`, so it no longer refuses
   the approvals that are waiting.
@@ -87,6 +95,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The background task history says why a run failed: the exception's type, its
+  causes and where it was raised. The column was always empty. It also records
+  which schedule entry sent a run, gives a redelivered run a result of its own,
+  and marks a scheduled task that is switched off as `skipped` instead of
+  `succeeded`. A failed vulnerability database refresh, and a failed sweep for
+  expired anonymisation requests, are `skipped` with a reason too; they read
+  `succeeded` before.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for

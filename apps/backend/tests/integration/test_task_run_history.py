@@ -67,6 +67,18 @@ def _rows(session: Session, task_id: str) -> list[TaskRun]:
     )
 
 
+def _start(task_id: str, attempt: int = 1) -> uuid.UUID:
+    run_id = uuid.uuid4()
+    rec.record_start(
+        run_id=run_id,
+        task_name="trustedoss.test_probe",
+        celery_task_id=task_id,
+        request_id=None,
+        attempt=attempt,
+    )
+    return run_id
+
+
 def test_a_failure_then_a_success_leaves_two_rows(
     session: Session, task_id: str
 ) -> None:
@@ -76,34 +88,22 @@ def test_a_failure_then_a_success_leaves_two_rows(
     timed out. Two rows keep both stories, and the second attempt's success
     does not erase the first attempt's cause.
     """
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id="req-x",
-        attempt=1,
-    )
+    first_run = _start(task_id)
     rec.record_finish(
-        celery_task_id=task_id,
-        attempt=1,
-        outcome="failed",
+        run_id=first_run,
+        outcome="retrying",
         error=TimeoutError("upstream did not answer"),
     )
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id="req-x",
-        attempt=2,
-    )
+    second_run = _start(task_id, attempt=2)
     rec.record_finish(
-        celery_task_id=task_id,
-        attempt=2,
+        run_id=second_run,
         outcome="succeeded",
         retval={"detail_code": "probe.ok", "detail_params": {"listed": 3}},
     )
 
     first, second = _rows(session, task_id)
 
-    assert (first.attempt, first.outcome) == (1, "failed")
+    assert (first.attempt, first.outcome) == (1, "retrying")
     assert "TimeoutError" in (first.error or "")
     assert (second.attempt, second.outcome) == (2, "succeeded")
     assert second.result == {"detail_code": "probe.ok", "detail_params": {"listed": 3}}
@@ -118,15 +118,9 @@ def test_a_skip_is_recorded_as_a_skip_not_a_success(
     Storing that verbatim would make a feed that has been unreachable for a
     week look like seven healthy runs.
     """
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id=None,
-        attempt=1,
-    )
+    run_id = _start(task_id)
     rec.record_finish(
-        celery_task_id=task_id,
-        attempt=1,
+        run_id=run_id,
         outcome="succeeded",
         retval={"skipped_reason": "feed_unavailable"},
     )
@@ -143,12 +137,7 @@ def test_an_unfinished_run_stays_open(session: Session, task_id: str) -> None:
     The open row is the only trace that death leaves, so it must not be
     mistaken for a run that completed.
     """
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id=None,
-        attempt=1,
-    )
+    _start(task_id)
 
     (row,) = _rows(session, task_id)
 
@@ -161,21 +150,81 @@ def test_closing_twice_does_not_reopen_a_finished_row(
 ) -> None:
     """Celery can fire postrun more than once in some failure modes.
 
-    The update is scoped to rows that are still open, so a second call finds
-    nothing and the first verdict stands.
+    Only an open row or an ``interrupted`` one is written, so a second call
+    finds nothing and the first verdict stands.
     """
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id=None,
-        attempt=1,
-    )
-    rec.record_finish(celery_task_id=task_id, attempt=1, outcome="failed")
-    rec.record_finish(celery_task_id=task_id, attempt=1, outcome="succeeded")
+    run_id = _start(task_id)
+    rec.record_finish(run_id=run_id, outcome="failed")
+    rec.record_finish(run_id=run_id, outcome="succeeded")
 
     (row,) = _rows(session, task_id)
 
     assert row.outcome == "failed"
+
+
+def test_a_second_delivery_closes_the_first_row_and_not_other_attempts(
+    session: Session, task_id: str
+) -> None:
+    other_attempt = _start(task_id, attempt=2)
+    first = _start(task_id)
+    second = _start(task_id)
+
+    rows = {row.id: row for row in _rows(session, task_id)}
+    assert rows[first].outcome == "interrupted"
+    assert rows[first].result == {"detail_code": "task_run.redelivered"}
+    assert rows[first].finished_at is not None
+    assert (rows[second].outcome, rows[other_attempt].outcome) == (None, None)
+
+
+def test_a_run_taken_for_dead_reports_its_own_end(session: Session, task_id: str) -> None:
+    first = _start(task_id)
+    second = _start(task_id)
+    rec.record_finish(run_id=second, outcome="succeeded", retval={"detail_code": "probe.two"})
+    before = next(r for r in _rows(session, task_id) if r.id == second).finished_at
+
+    rec.record_finish(run_id=first, outcome="failed", error=TimeoutError("late"))
+
+    rows = {row.id: row for row in _rows(session, task_id)}
+    assert (rows[first].outcome, rows[first].result) == ("failed", None)
+    assert (rows[first].error or "").startswith("TimeoutError")
+    assert (rows[second].outcome, rows[second].finished_at) == ("succeeded", before)
+    # SQL NULL, not the JSON value null.
+    assert session.scalar(
+        text("SELECT result IS NULL FROM task_runs WHERE id = :i"), {"i": first}
+    )
+
+
+@pytest.mark.parametrize("child_first", [True, False])
+def test_a_cancel_keeps_its_reason_whichever_process_writes_first(
+    session: Session, task_id: str, child_first: bool
+) -> None:
+    run_id = _start(task_id)
+
+    def child() -> None:
+        rec.record_finish(run_id=run_id, outcome="interrupted")
+
+    def parent() -> None:
+        rec.record_stopped_by_parent(
+            celery_task_id=task_id, attempt=1, detail_code="task_run.cancelled"
+        )
+
+    for write in (child, parent) if child_first else (parent, child):
+        write()
+
+    (row,) = _rows(session, task_id)
+    assert row.outcome == "interrupted"
+    assert row.result == {"detail_code": "task_run.cancelled"}
+
+
+def test_a_cancel_leaves_a_run_that_had_ended(session: Session, task_id: str) -> None:
+    rec.record_finish(run_id=_start(task_id), outcome="succeeded")
+
+    rec.record_stopped_by_parent(
+        celery_task_id=task_id, attempt=1, detail_code="task_run.cancelled"
+    )
+
+    (row,) = _rows(session, task_id)
+    assert row.outcome == "succeeded"
 
 
 def test_the_retention_sweep_deletes_aged_rows_only(
@@ -203,15 +252,44 @@ def test_the_retention_sweep_deletes_aged_rows_only(
     )
     session.commit()
 
-    rec.record_start(
-        task_name="trustedoss.test_probe",
-        celery_task_id=task_id,
-        request_id=None,
-        attempt=1,
-    )
+    _start(task_id)
 
     monkeypatch.setenv("TASK_RUN_RETENTION_DAYS", "90")
     operational_retention_task()
 
     assert _rows(session, old_id) == []
     assert len(_rows(session, task_id)) == 1
+
+
+def test_a_cancel_adds_its_reason_and_keeps_the_time_the_run_wrote(
+    session: Session, task_id: str
+) -> None:
+    """The child can get to its row before the main process does."""
+    rec.record_finish(run_id=_start(task_id), outcome="interrupted")
+    (before,) = _rows(session, task_id)
+    ended = before.finished_at
+
+    rec.record_stopped_by_parent(
+        celery_task_id=task_id, attempt=1, detail_code="task_run.cancelled"
+    )
+
+    (after,) = _rows(session, task_id)
+    assert (after.outcome, after.result) == ("interrupted", {"detail_code": "task_run.cancelled"})
+    assert after.finished_at == ended
+
+
+def test_a_header_the_column_cannot_hold_does_not_cost_the_row(
+    session: Session, task_id: str
+) -> None:
+    rec.record_start(
+        run_id=uuid.uuid4(),
+        task_name="trustedoss.test_probe",
+        celery_task_id=task_id,
+        request_id="r" * 65,
+        attempt=1,
+        schedule_name="night\x00ly\x1b[31m\n" + "s" * 200,
+    )
+
+    (row,) = _rows(session, task_id)
+    assert row.request_id == "r" * 64
+    assert row.schedule_name == ("nightly[31m" + "s" * 200)[:128]

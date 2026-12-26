@@ -229,7 +229,10 @@ def test_the_sweep_does_nothing_with_the_flag_off(monkeypatch: pytest.MonkeyPatc
     summary = sweep.run_sweep(now=NOW)
     assert summary["skipped_reason"] == "disabled"
     assert "detail_code" not in summary
-    assert sweep.security_finding_sla_refresh_task() == {"enabled": False}
+    assert sweep.security_finding_sla_refresh_task() == {
+        "enabled": False,
+        "skipped_reason": "disabled",
+    }
 
 
 def test_an_unexpected_error_is_no_anchor(monkeypatch: pytest.MonkeyPatch) -> None:

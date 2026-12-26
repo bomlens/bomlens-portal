@@ -187,7 +187,7 @@ def test_the_sweep_does_nothing_while_states_are_off(world, monkeypatch) -> None
     upload(project.id, CHECKOV, gate="iac", hours=0)
     monkeypatch.setenv("SECURITY_FINDING_STATES_ENABLED", "false")
 
-    assert sweep() == {"enabled": False}
+    assert sweep() == {"enabled": False, "skipped_reason": "disabled"}
     [unit] = units_of(project.id)
     assert unit.retired_at is None
 

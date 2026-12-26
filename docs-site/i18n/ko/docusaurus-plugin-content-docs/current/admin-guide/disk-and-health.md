@@ -234,7 +234,7 @@ docker-compose -f docker-compose.yml exec backend \
 | `bomlens_portal_users_active` | | 로그인할 수 있는 계정 수 |
 | `bomlens_portal_service_accounts_active` | | 아직 인증되는 자동화 주체 수 |
 | `bomlens_portal_workspace_disk_used_ratio` | | 작업 공간 볼륨 사용률, 0에서 1 |
-| `bomlens_portal_task_runs_24h` | `task`, `outcome` | 최근 하루 동안의 배경 작업 실행 수. `outcome=running`은 시작한 뒤 종료를 보고하지 않은 실행입니다 |
+| `bomlens_portal_task_runs_24h` | `task`, `outcome` | 최근 하루 동안의 배경 작업 실행 수. `outcome=running`은 시작한 뒤 종료를 보고하지 않은 실행입니다. 나머지 값은 [실행이 끝난 방식](#task-run-outcomes)에서 설명합니다 |
 | `bomlens_portal_task_run_duration_seconds_p50_24h` | `task` | 최근 하루 동안 끝난 실행의 소요 시간 중앙값 |
 | `bomlens_portal_task_run_duration_seconds_p95_24h` | `task` | 같은 값의 95 백분위수 |
 | `bomlens_portal_vuln_db_last_update_timestamp_seconds` | | 취약점 데이터베이스가 업스트림에서 마지막으로 갱신된 유닉스 시각. 내려받은 적이 없으면 `0` |
@@ -295,6 +295,49 @@ docker-compose -f docker-compose.yml exec backend \
 이 엔드포인트는 포털 세션을 요구하지 않습니다. 세션을 요구하면 모니터링
 시스템이 계정을 하나 갖게 되고, 그것은 설정 파일에 남기기에 토큰보다 나쁜
 자격 증명입니다.
+
+### 실행이 끝난 방식 {#task-run-outcomes}
+
+백그라운드 작업을 한 번 실행할 때마다 `task_runs` 테이블에 한 행이 남고, `outcome`이 어떻게
+끝났는지를 나타냅니다.
+
+| `outcome` | 뜻 |
+| --- | --- |
+| `succeeded` | 작업이 끝났습니다 |
+| `skipped` | 실행됐지만 한 일이 없습니다. 이유는 `skipped_reason`에 있습니다. 예를 들어 꺼 둔 작업은 `disabled`입니다. 자기 실패를 이 값으로 남기는 작업도 있습니다(아래 설명) |
+| `retrying` | 이번 시도는 실패했고 다음 시도가 이어집니다. 다음 시도는 별도 행에 남습니다. 기다리는 동안 작업이 취소되거나 만료되면 다음 시도는 없습니다 |
+| `failed` | 실패했고 다시 실행하지 않습니다. 실패한 실행에 대한 경보는 `retrying`이 아니라 이 값에 겁니다 |
+| `interrupted` | 실행이 종료를 보고하지 못한다는 것을 포털이 알게 됐습니다. 알게 된 경위를 알 수 있으면 `result.detail_code`에 적습니다. `task_run.redelivered`(워커가 중단돼 큐가 작업을 다시 전달함), `task_run.cancelled`(취소), `task_run.expired`(만료) 중 하나입니다 |
+| 비어 있음 | 아직 실행 중이거나, 워커가 중단됐지만 아직 확인되지 않았습니다 |
+
+카탈로그나 취약점 데이터베이스를 갱신하는 예약 작업과 그 밖의 몇몇 작업은 실패해도 `failed`로
+끝나지 않습니다. 가지고 있던 데이터를 그대로 두고 `skipped`로 끝나며, 이유에 `trivy_failed`,
+`trivy_timeout`, `feed_unavailable`이나 `unexpected:`와 예외 종류를 남깁니다.
+`outcome="failed"`에 건 경보는 이런 실패를 잡지 못하고 지표에는 이유가 없으므로, 꺼 둔
+작업(`disabled`)과 구분하려면 `skipped_reason`을 확인하십시오. 취약점 데이터베이스는 마지막
+갱신 이후 지난 시간에 경보를 겁니다. 예시 규칙 `TrustedOSSVulnDbStale`이 이 방식입니다.
+
+`interrupted` 행의 `finished_at`은 포털이 알게 된 시각입니다. 실제로는 그 시각이나 그 전에
+멈췄으므로 소요 시간 계열에서는 이 실행을 제외합니다. 큐의 전달 제한 시간보다 오래 걸리는
+작업은 아직 실행 중인데도 다시 전달됩니다. 이때 먼저 시작한 실행의 행은 `interrupted`로
+바뀌었다가, 그 실행이 끝나면 자기 결과로 고쳐집니다. 작업 완료를 큐에 알리는 순간에 워커가
+중단되면 작업이 다시 전달되지 않으므로 그 행은 열린 채로 남습니다.
+
+`schedule_name`은 실행을 보낸 스케줄 항목의 이름입니다. 사람이나 다른 작업이 시작한
+실행에서는 비어 있습니다.
+
+`error`에는 `failed`나 `retrying`으로 끝난 실행의 예외가 남습니다. 예외의 종류, 그 예외를
+일으킨 앞선 오류, 포털 코드에서 발생한 위치를 적습니다. 예외 메시지는 알림 전송 실패처럼
+포털이 문구를 직접 만드는 몇 가지 종류만 저장합니다. 그 밖의 예외는 메시지에 데이터베이스
+값이나 URL, 명령줄이 들어 있을 수 있어서 종류와 상태 값(HTTP 상태, 시스템 오류, SQL 오류
+코드)만 남깁니다. 저장하는 메시지에서는 비밀번호, 토큰, API 키를 `***`로 바꿉니다. 이 처리는
+미리 정해 둔 형식만 알아보므로 이 컬럼도 로그와 같은 수준으로 다루십시오. 전체 메시지는 워커
+로그에서 행의 `celery_task_id`로 찾습니다. `Task <이름>[<id>] raised ...` 형태의 일반 텍스트
+줄에 있고, 재시도한 시도는 `Task <이름>[<id>] retry: ...` 줄에 있습니다.
+
+0.32.0 이전에 기록된 행은 바뀌지 않습니다. `error`와 `schedule_name`이 비어 있고, 재시도한
+시도가 `failed`로 남아 있습니다. 꺼 둔 작업이 `succeeded`로 남아 있을 수 있고, 워커가 중단된
+실행의 행에 그다음 실행의 결과가 들어 있을 수도 있습니다.
 
 ## 정상 동작 확인
 

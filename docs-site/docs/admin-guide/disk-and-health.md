@@ -242,7 +242,7 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_users_active` | | Accounts that can sign in |
 | `bomlens_portal_service_accounts_active` | | Automation identities that can still authenticate |
 | `bomlens_portal_workspace_disk_used_ratio` | | Workspace volume in use, 0 to 1 |
-| `bomlens_portal_task_runs_24h` | `task`, `outcome` | Background task runs in the last day. `outcome=running` counts runs that started and never reported an end |
+| `bomlens_portal_task_runs_24h` | `task`, `outcome` | Background task runs in the last day. `outcome=running` counts runs that started and never reported an end. The other values are under [How a run ended](#task-run-outcomes) |
 | `bomlens_portal_task_run_duration_seconds_p50_24h` | `task` | Median duration of runs that finished in the last day |
 | `bomlens_portal_task_run_duration_seconds_p95_24h` | `task` | Same at the 95th percentile |
 | `bomlens_portal_vuln_db_last_update_timestamp_seconds` | | Unix time the vulnerability database was last updated upstream, `0` when none has been downloaded |
@@ -312,6 +312,57 @@ scrapers differ.
 The endpoint takes no portal session. Requiring one would mean the monitoring
 system holds an account, which is a worse credential to leave in a config file
 than the optional token.
+
+### How a run ended {#task-run-outcomes}
+
+Each execution of a background task is one row in the `task_runs` table, and
+`outcome` says how it ended:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `succeeded` | The task finished |
+| `skipped` | It ran and did no work. `skipped_reason` says why, for example `disabled` for a task that is switched off. Some tasks also report their own failure this way, see below |
+| `retrying` | This attempt failed and another one follows, in a row of its own. None follows if the task is cancelled or expires while it waits |
+| `failed` | It failed and is not run again. An alert on failed runs belongs here, not on `retrying` |
+| `interrupted` | The portal learned that the run will not report an end. `result.detail_code` says how, when that is known: `task_run.redelivered` (its worker was stopped and the queue delivered the task again), `task_run.cancelled` or `task_run.expired` |
+| empty | Still running, or its worker was stopped and nothing has noticed yet |
+
+Scheduled tasks that refresh a catalog or the vulnerability database, and a few
+others, do not end as `failed` when their work fails. They keep the data they have and
+end as `skipped`, with a reason such as `trivy_failed`, `trivy_timeout`,
+`feed_unavailable` or `unexpected:` and the exception's type. An alert on
+`outcome="failed"` does not see these, and the metric does not carry the
+reason, so read `skipped_reason` to tell them from `disabled`. For the
+vulnerability database, alert on its age: the example rule
+`TrustedOSSVulnDbStale` does.
+
+For an interrupted run `finished_at` is when the portal noticed, so the run
+stopped at that time or earlier; the duration series leaves these runs out. A
+task that runs longer than the queue's delivery timeout is delivered again
+while it is still working. Its row then reads `interrupted` until it ends and
+writes its own result. No later delivery comes for a task whose worker was
+stopped just as the task was being acknowledged, so such a row stays open.
+
+`schedule_name` is the schedule entry that sent the run. It is empty for a run
+that a person or another task started.
+
+`error` says what a `failed` or `retrying` run raised: the exception's type,
+the errors that caused it, and the place in the portal's code. The exception's
+own message is stored only for a few types whose text the portal writes itself,
+such as a notification that could not be delivered. For the others you see the
+type and at most a status (an HTTP status, a system error, an SQL error code),
+because a message can contain database values, URLs or command lines. In the
+stored messages, passwords, tokens and API keys are replaced with `***`. Such a
+filter knows only the forms it was written for, so treat the column as
+you treat the logs. The full message is in the worker's log: search
+it for the row's `celery_task_id`. The message is on the plain-text line
+`Task <name>[<id>] raised ...`, or `Task <name>[<id>] retry: ...` for an attempt
+that was retried.
+
+Rows written before 0.32.0 are not changed: `error` and `schedule_name` are
+empty in them, a retried attempt reads `failed`, a task that was switched off
+can read `succeeded`, and a run whose worker was stopped can hold the result of
+the run after it.
 
 ## Verify it worked
 

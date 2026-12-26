@@ -232,4 +232,8 @@ def test_task_entry_point_never_raises_on_unexpected_error(
 
     result = sweep_module.anonymisation_expiry_sweep()
 
-    assert result == {"expired": 0, "notifications_enqueued": 0}
+    assert result == {
+        "expired": 0,
+        "notifications_enqueued": 0,
+        "skipped_reason": "unexpected:RuntimeError",
+    }
