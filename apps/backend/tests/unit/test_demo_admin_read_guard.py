@@ -57,6 +57,8 @@ EXPECTED_ALLOWED: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/v1/admin/users"),
         ("GET", "/v1/admin/users/{user_id}"),
         ("GET", "/v1/admin/audit"),
+        ("GET", "/v1/admin/tasks/schedules"),
+        ("GET", "/v1/admin/tasks/runs"),
     }
 )
 

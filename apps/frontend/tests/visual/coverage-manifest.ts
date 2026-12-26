@@ -201,6 +201,9 @@ export const VISUAL_COVERAGE: Record<string, VisualCoverage> = {
   },
   AdminTeamsPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminScansPage: { exempt: "Same admin list template as AdminUsersPage." },
+  AdminTasksPage: {
+    exempt: "Admin table on shared parts; its rows and times change with the schedule.",
+  },
   AdminAuditPage: { exempt: "Same admin list template as AdminUsersPage." },
   AdminDiskPage: {
     exempt: "Panel content is live disk usage — volatile by nature.",

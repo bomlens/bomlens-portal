@@ -391,6 +391,10 @@ _DEMO_ADMIN_READ_ALLOWLIST: tuple[re.Pattern[str], ...] = tuple(
         r"^/v1/admin/users$",
         rf"^/v1/admin/users/{_UUID_SEGMENT}$",
         r"^/v1/admin/audit$",
+        # Task names, times and recorded exception types of the platform's own
+        # background work: nothing of any organization.
+        r"^/v1/admin/tasks/schedules$",
+        r"^/v1/admin/tasks/runs$",
     )
 )
 

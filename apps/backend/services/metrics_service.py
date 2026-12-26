@@ -814,14 +814,22 @@ def _broker_queue_backlogs() -> dict[str, int]:
     default_queue = str(celery_app.conf.task_default_queue)
     queues = [_SCAN_QUEUE, default_queue, _SECURITY_CHECK_QUEUE]
     try:
-        client = _redis.Redis.from_url(redis_url(), decode_responses=True)
-        try:
-            return {queue: int(client.llen(queue)) for queue in queues}  # type: ignore[arg-type]
-        finally:
-            client.close()  # type: ignore[no-untyped-call]
+        return read_queue_lengths(queues)
     except Exception as exc:  # noqa: BLE001
         log.warning("metrics_broker_backlog_unavailable", error=str(exc)[:200])
         return dict.fromkeys(queues, 0)
+
+
+def read_queue_lengths(queues: list[str]) -> dict[str, int]:
+    """``LLEN`` of each queue. Raises when the broker cannot be read, for a
+    caller that must not show that as an empty queue."""
+    client = _redis.Redis.from_url(
+        redis_url(), decode_responses=True, socket_timeout=2.0, socket_connect_timeout=2.0
+    )
+    try:
+        return {queue: int(client.llen(queue)) for queue in queues}  # type: ignore[arg-type]
+    finally:
+        client.close()  # type: ignore[no-untyped-call]
 
 
 async def _oldest_queued_scan_wait_seconds(session: AsyncSession) -> float:

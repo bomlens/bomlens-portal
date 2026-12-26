@@ -106,6 +106,9 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 - All in-portal data is at risk if the host crashes (no recent backup to restore from). Plan downstream tasks (compliance freezes, etc.) accordingly until a fresh backup lands.
 
 ### Diagnose
+
+[Scheduled tasks](./scheduled-tasks.md) shows whether `daily-auto-backup` is late and why.
+
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. If METRICS_ENABLED, no output here is what fired the alert:

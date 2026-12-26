@@ -21,6 +21,7 @@ export const SHIFTED_KEYS: ReadonlySet<string> = new Set([
   "date",
   "decided_at",
   "discovered_at",
+  "due_at",
   "due_on",
   "effective_due_date",
   "end_date",
@@ -30,12 +31,15 @@ export const SHIFTED_KEYS: ReadonlySet<string> = new Set([
   "first_detected_at",
   "generated_at",
   "last_login_at",
+  "last_published_at",
   "last_refresh_at",
   "last_scan_at",
   "last_succeeded_scan_at",
+  "last_success_at",
   "last_updated_at",
   "last_used_at",
   "next_refresh_at",
+  "next_run_at",
   "reachability_analyzed_at",
   "read_at",
   "requested_at",
@@ -46,6 +50,8 @@ export const SHIFTED_KEYS: ReadonlySet<string> = new Set([
   "start_date",
   "started_at",
   "updated_at",
+  "window_end",
+  "window_start",
 ]);
 
 const DAY_MS = 86_400_000;

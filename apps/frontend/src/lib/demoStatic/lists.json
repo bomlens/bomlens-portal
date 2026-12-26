@@ -198,6 +198,19 @@
         "max": 100
       },
       "fixed": ""
+    },
+    {
+      "name": "admin-task-runs",
+      "path": "/v1/admin/tasks/runs",
+      "source": null,
+      "paging": {
+        "style": "keyset",
+        "size": "limit",
+        "cursor": "cursor",
+        "next": "next_cursor",
+        "max": 100
+      },
+      "fixed": ""
     }
   ]
 }

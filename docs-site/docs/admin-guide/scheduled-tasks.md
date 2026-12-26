@@ -1,0 +1,102 @@
+---
+id: scheduled-tasks
+title: Scheduled tasks
+description: Check that background schedules are running, what has been failing and why a run did nothing.
+sidebar_label: Scheduled tasks
+---
+
+# Scheduled tasks
+
+**Administration > Scheduled tasks** (`/admin/tasks`) lists every entry of the
+background schedule: how often it runs, how the last run ended, when the next
+one is due, and what needs a hand. Only a super admin can open it. The screen
+reads; it does not start or stop anything.
+
+The list is one row per schedule entry, not per task, so a task with two
+entries appears twice. Entries that need attention come first. Schedule times
+are in UTC.
+
+<!-- docs-uat: id=scheduled-tasks-api kind=api auth=admin url=/v1/admin/tasks/schedules expect=status:200 tier=nightly -->
+The same data is at `GET /v1/admin/tasks/schedules`.
+
+<!-- docs-uat: id=scheduled-tasks-unknown-filter kind=api auth=admin url=/v1/admin/tasks/runs?outcome=bogus expect=status:422 tier=nightly -->
+`GET /v1/admin/tasks/runs` lists runs, newest first, and can be narrowed by
+`schedule`, `task`, `celery_task_id`, `outcome`, `from` and `to`. An unknown
+value is answered with 422. The page holds `limit` rows (50 unless set, 100 at
+most); pass `next_cursor` back as `cursor` for the next one. There is no total
+count.
+
+## States {#states}
+
+| State | Meaning | What to do |
+| --- | --- | --- |
+| On schedule | The last run finished without an error and the next one is not overdue | Nothing |
+| Running | A run is open and within the task's time limit | Nothing. If the run before it was interrupted, the entry is flagged: see Interrupted |
+| Not run yet | No run is recorded and none is overdue | Wait for the first due time |
+| Off | The task ran and did nothing because the feature is switched off or not configured | Turn the feature on if you expect it |
+| Skipped | The task ran and did nothing. Flagged when work that should have happened did not, such as a feed that could not be downloaded or a failed database refresh | Read the reason in the drawer |
+| Failed | The last run raised an error and will not run again | Read the error, then search the worker log for the task id |
+| Retry expected | The last attempt failed and another one is due. If none has come an hour past the time limit, the entry reads Failed | Watch it |
+| Interrupted | The last run never reported its end: its worker stopped or was killed | Check the worker for restarts and memory kills. A task killed every time it is delivered shows only interrupted runs, never failed |
+| Stalled | A run has been open longer than the task's time limit | Check that the worker is alive |
+| Late | A run was due and none started | See below |
+| Unknown | Lateness cannot be judged: Redis cannot be read, or the scheduler has not noted when it started | Check Redis and the beat container |
+
+An entry is late when its due time, plus a grace of a quarter of its period
+(at least 10 minutes, at most 6 hours), has passed without a run. A crontab
+time that passed before the scheduler started does not count, and an interval
+entry counts again from the scheduler's start, so a restart or an upgrade does
+not show everything late.
+
+The drawer says which of these applies to a late entry:
+
+- **The scheduler is not publishing.** Check the beat container.
+- **This entry was not published**, while others were. The beat and backend
+  containers may have different settings; compare their environment and
+  restart beat.
+- **No worker consumes the queue.** Start the worker for that queue.
+- **Messages are waiting in the queue.** A long task may be holding the worker.
+- **Published, queue empty, no run.** The message may have expired, a busy
+  worker may still hold it, or the history could not be saved.
+- **The queue could not be read.** Check Redis.
+
+## Run history {#history}
+
+Finished means the task ended without an error, not how much it did. An audit
+export that found another one running, an engine reaper that could not read the
+container list and a stale scan reaper that could not read the broker read as
+finished too. A result code is shown when the run recorded one.
+
+Selecting an entry opens its recent runs, with the error or the skip reason of
+each. An open run shows how long it has been open. An interrupted run shows no
+duration, because nobody recorded when it stopped.
+
+Run history is kept for `TASK_RUN_RETENTION_DAYS` days (90 by default), and the
+entry states rely on it: an entry whose period is longer than the retention can
+show as unknown.
+
+Runs that a person or another task started are not tied to a schedule entry.
+Runs recorded before 0.32.0 are not either, carry no error, and show a retried
+attempt as failed. Scans are recorded as task runs too, but they have no
+schedule entry; follow them in the [scan queue](./disk-and-health.md).
+
+## When the scheduler has stopped {#beat-stopped}
+
+The line above the table says whether the scheduler is still publishing. It
+reads as stopped when nothing has been published for 15 minutes, three times
+the shortest period.
+
+<!-- docs-uat: id=scheduled-tasks-beat-check kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
+```bash
+docker-compose -f docker-compose.yml ps beat
+docker-compose -f docker-compose.yml logs --tail=100 beat
+```
+
+After a restart, crontab entries wait for their next time and interval entries
+count again from the start. What should have run while it was down is not run
+later.
+
+## See also
+
+- [How a run ended](./disk-and-health.md#task-run-outcomes)
+- [On-call runbook](./oncall-runbook.md)

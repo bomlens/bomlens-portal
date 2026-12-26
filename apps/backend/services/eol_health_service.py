@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import eol_enabled, eol_feed_url_template, eol_refresh_enabled
 from models import ComponentVersion, EolSyncState
 from schemas.admin_ops import EolStatusOut, EolSyncResult
+from services.beat_schedule import next_fire_of_entry
 from services.eol.eol_catalog import load_dataset, load_rules
 
 log = structlog.get_logger("admin.eol_health.service")
@@ -52,15 +53,9 @@ def _feed_host() -> str | None:
 def compute_next_refresh_at(now: datetime | None = None) -> datetime | None:
     """Next fire of the EOL beat, from the live schedule (KEV idiom)."""
     try:
-        from tasks.celery_app import EOL_BEAT_ENTRY_NAME, celery_app
+        from tasks.celery_app import EOL_BEAT_ENTRY_NAME
 
-        entry = celery_app.conf.beat_schedule.get(EOL_BEAT_ENTRY_NAME)
-        if not entry:
-            return None
-        schedule = entry["schedule"]
-        reference = now if now is not None else _now()
-        start, delta, _ = schedule.remaining_delta(reference)
-        return cast(datetime, start + delta)
+        return next_fire_of_entry(EOL_BEAT_ENTRY_NAME, now if now is not None else _now())
     except Exception as exc:  # noqa: BLE001 — panel field, never worth a 500
         log.warning("eol_next_refresh_derivation_failed", error=str(exc)[:300])
         return None

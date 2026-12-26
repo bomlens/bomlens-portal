@@ -21,7 +21,6 @@ the least useful answer at that moment.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from typing import cast
 
 import structlog
 from sqlalchemy import func, select
@@ -34,6 +33,7 @@ from core.config import (
 )
 from models import ComponentVersion, MaliciousSyncState
 from schemas.admin_ops import MaliciousStatusOut
+from services.beat_schedule import next_fire_of_entry
 from services.malicious import malicious_catalog
 
 log = structlog.get_logger("admin.malicious_health.service")
@@ -46,15 +46,9 @@ def _now() -> datetime:
 def compute_next_refresh_at(now: datetime | None = None) -> datetime | None:
     """Next fire of the malicious beat, from the live schedule (KEV idiom)."""
     try:
-        from tasks.celery_app import MALICIOUS_BEAT_ENTRY_NAME, celery_app
+        from tasks.celery_app import MALICIOUS_BEAT_ENTRY_NAME
 
-        entry = celery_app.conf.beat_schedule.get(MALICIOUS_BEAT_ENTRY_NAME)
-        if not entry:
-            return None
-        schedule = entry["schedule"]
-        reference = now if now is not None else _now()
-        start, delta, _ = schedule.remaining_delta(reference)
-        return cast(datetime, start + delta)
+        return next_fire_of_entry(MALICIOUS_BEAT_ENTRY_NAME, now if now is not None else _now())
     except Exception as exc:  # noqa: BLE001 — panel field, never worth a 500
         log.warning(
             "malicious_next_refresh_derivation_failed", error=str(exc)[:300]

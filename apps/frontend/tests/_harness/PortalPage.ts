@@ -20,6 +20,7 @@ import { readToggleOn } from "./ariaState";
 import { AdminDiskHarness } from "./AdminDiskHarness";
 import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
+import { AdminTasksHarness } from "./AdminTasksHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
 import { AdminUsersHarness } from "./AdminUsersHarness";
 
@@ -2360,6 +2361,13 @@ export class PortalPage {
   /** Navigate to ``/admin/disk`` and return the {@link AdminDiskHarness}. */
   async gotoAdminDisk(): Promise<AdminDiskHarness> {
     const harness = new AdminDiskHarness(this.page, this.baseUrl);
+    await harness.goto();
+    return harness;
+  }
+
+  /** Navigate to ``/admin/tasks`` and return the {@link AdminTasksHarness}. */
+  async gotoAdminTasks(): Promise<AdminTasksHarness> {
+    const harness = new AdminTasksHarness(this.page, this.baseUrl);
     await harness.goto();
     return harness;
   }

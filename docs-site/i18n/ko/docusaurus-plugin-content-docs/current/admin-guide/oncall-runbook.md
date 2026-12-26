@@ -100,6 +100,9 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 - 호스트가 크래시하면 포털의 모든 데이터가 위험합니다(복원할 최근 백업 없음). 신선한 백업이 도착할 때까지 다운스트림 작업(컴플라이언스 동결 등)을 계획하세요.
 
 ### 진단
+
+[예약 작업](./scheduled-tasks.md)에서 `daily-auto-backup`이 늦었는지와 그 이유를 볼 수 있습니다.
+
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
 # 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.

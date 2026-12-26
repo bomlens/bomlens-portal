@@ -7,6 +7,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Administration > Scheduled tasks** shows, per background schedule, whether it
+  ran, how it ended, why it did nothing and what has been late, with the same
+  data at `GET /v1/admin/tasks/schedules` and `/v1/admin/tasks/runs`.
+
 ### Changed
 
 - A new organization holds a change that weakens one of these until a second
