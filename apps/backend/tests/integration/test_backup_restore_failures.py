@@ -201,7 +201,7 @@ def test_a_role_that_does_not_own_the_tables_cannot_restore(
         install.sql(f"GRANT ALL ON restore_probe TO {role}")
         runtime = install.url.set(username=role, password="probe")  # noqa: S106
         monkeypatch.setenv("DATABASE_URL", runtime.render_as_string(hide_password=False))
-        install.assert_failed_and_unchanged("must be owner")
+        install.assert_failed_and_unchanged("scripts/restore.sh")
     finally:
         install.sql(f"DROP OWNED BY {role}")
         install.sql(f"DROP ROLE {role}")

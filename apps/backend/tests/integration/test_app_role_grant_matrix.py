@@ -53,6 +53,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -133,6 +134,8 @@ def _is_duplicate_object_error(exc: ProgrammingError) -> bool:
 
 #: Filled by the fixture below, from the same migrated throwaway database.
 _RUN_KEY_PRINCIPAL_GRANTS: dict[str, bool] = {}
+_UNREADABLE_SEQUENCES: list[str] = []
+_DUMP_AS_THE_APP_ROLE: list[subprocess.CompletedProcess[str]] = []
 
 
 @pytest.fixture(scope="module")
@@ -252,8 +255,40 @@ def role_grant_matrix() -> Iterator[dict[str, list[str]]]:
                             {"role": _APP_ROLE, "priv": priv},
                         ).scalar()
                     )
+                _UNREADABLE_SEQUENCES[:] = (
+                    conn.execute(
+                        text(
+                            "SELECT c.relname FROM pg_class c "
+                            "WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S' "
+                            "AND NOT has_table_privilege(:role, c.oid, 'SELECT')"
+                        ),
+                        {"role": _APP_ROLE},
+                    )
+                    .scalars()
+                    .all()
+                )
         finally:
             matrix_engine.dispose()
+
+        _DUMP_AS_THE_APP_ROLE.clear()
+        if shutil.which("pg_dump"):
+            _DUMP_AS_THE_APP_ROLE.append(
+                subprocess.run(
+                    [
+                        "pg_dump",
+                        f"--role={_APP_ROLE}",
+                        "--schema=public",
+                        "--no-owner",
+                        "--no-privileges",
+                        *("-h", owner["host"], "-p", owner["port"]),
+                        *("-U", owner["user"], "-d", tmp_db),
+                    ],
+                    env={**os.environ, "PGPASSWORD": owner["password"]},
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+            )
 
         yield matrix
     finally:
@@ -367,3 +402,22 @@ def test_the_app_role_can_use_run_key_principal(
 ) -> None:
     """Added by 0096 without a GRANT of its own: the table grant covers it."""
     assert _RUN_KEY_PRINCIPAL_GRANTS == {"SELECT": True, "INSERT": True, "UPDATE": True}
+
+
+def test_the_app_role_can_read_every_table_and_sequence(
+    role_grant_matrix: dict[str, list[str]],
+) -> None:
+    """The daily backup and the one on the admin screen run as this role, and
+    pg_dump stops at the first table it may not read. A table the runtime must
+    not change keeps SELECT and loses the rest."""
+    unreadable = [name for name, granted in role_grant_matrix.items() if "SELECT" not in granted]
+    assert unreadable + _UNREADABLE_SEQUENCES == [], "GRANT SELECT on these to trustedoss_app"
+
+
+def test_pg_dump_works_as_the_app_role(role_grant_matrix: dict[str, list[str]]) -> None:
+    if not _DUMP_AS_THE_APP_ROLE:
+        pytest.skip("pg_dump not on PATH")
+    (dump,) = _DUMP_AS_THE_APP_ROLE
+    assert dump.returncode == 0, dump.stderr[-1000:]
+    for name in role_grant_matrix:
+        assert f"COPY public.{name} (" in dump.stdout, name

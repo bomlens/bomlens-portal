@@ -68,6 +68,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   schema, and waited for a backend that is healthy only after the migration.
   It now runs it as the owner role before the rest of the stack starts, and
   neither script puts the owner's DSN on a command line.
+- Daily backups and backups from `/admin/backup` work on an installation with
+  separate database roles. `pg_dump` runs as the runtime role, which could not
+  read `vulnerability_finding_verdict_archive`; migration 0145 lets it read,
+  not change, that table.
+- `/admin/backup` refuses a restore on such an installation before it starts and
+  names `scripts/restore.sh`. That script gives the runtime role its privileges
+  back when the backup holds none, as those two kinds do not.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,

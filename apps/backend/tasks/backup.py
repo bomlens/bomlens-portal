@@ -701,6 +701,51 @@ def _require_whole_dump(source_gz: Path) -> None:
         )
 
 
+_TABLES_OF_ANOTHER_ROLE = (
+    "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+    "AND relkind IN ('r', 'p') AND NOT pg_has_role(current_user, relowner, 'USAGE')"
+)
+
+
+def _require_table_owner() -> None:
+    """Refuse where the portal's role does not own the tables.
+
+    On an installation with separate database roles the dump's first DROP
+    would fail. Asked before the dump is replayed, so the reason names the way
+    that works instead of a table.
+    """
+    pg_args, pg_env = _pg_connection_args()
+    try:
+        asked = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [  # noqa: S607
+                "psql",
+                "-X",
+                *("-v", "ON_ERROR_STOP=1"),
+                *("-tAc", _TABLES_OF_ANOTHER_ROLE),
+                *pg_args,
+            ],
+            env={**os.environ, **pg_env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except FileNotFoundError as exc:
+        raise RestoreTaskError(
+            "psql binary not found on PATH; "
+            "rebuild the worker image with postgresql-client-17"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RestoreTaskError("the database did not answer within 60s") from exc
+    if asked.returncode != 0:
+        raise RestoreTaskError(f"psql exited {asked.returncode}: {asked.stderr[-2048:]}")
+    if asked.stdout.strip() != "0":
+        raise RestoreTaskError(
+            "this installation has separate database roles, and the portal's own role does "
+            "not own the tables, so it cannot restore them. Restore on the host with "
+            "scripts/restore.sh, which connects as the owner"
+        )
+
+
 def _run_psql_restore(source_gz: Path) -> None:
     """Stream gunzipped SQL into ``psql`` to restore the database.
 
@@ -712,6 +757,7 @@ def _run_psql_restore(source_gz: Path) -> None:
     so a multi-GB restore blocks concurrent writes; document the
     operator implication in admin-guide.
     """
+    _require_table_owner()
     _require_whole_dump(source_gz)
     pg_args, pg_env = _pg_connection_args()
     cmd = ["psql", "-v", "ON_ERROR_STOP=1", "--quiet", "--single-transaction", *pg_args]

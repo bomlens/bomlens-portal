@@ -121,7 +121,7 @@ def test_a_dump_that_floods_stderr_still_completes(
 
 
 def test_a_restore_whose_child_writes_to_stdout_still_completes(
-    stand_in_bin: Path, tmp_path: Path
+    stand_in_bin: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The restore opens stdout as a pipe and reads it nowhere.
 
@@ -131,7 +131,11 @@ def test_a_restore_whose_child_writes_to_stdout_still_completes(
     """
     import gzip
 
+    from tasks import backup
     from tasks.backup import _run_psql_restore
+
+    # Asks psql a question of its own, which this stand-in cannot answer.
+    monkeypatch.setattr(backup, "_require_table_owner", lambda: None)
 
     _install_stand_in(
         stand_in_bin,

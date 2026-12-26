@@ -257,6 +257,25 @@ done
 [[ -n "$PSQL_SERVICE" ]] \
   || fail "${COMPOSE_ARGS[*]} has neither worker-security-check nor celery-worker, so there is no psql to restore with. A release before 0.25.0 is restored with the restore.sh of that release."
 
+# A backup made on the admin screen or by the daily job holds no privileges.
+# With separate database roles, replaying one recreates the tables without the
+# runtime role's rights, and the portal could then change nothing. The rights
+# this database has now are read first and given back after the replay.
+# shellcheck source=scripts/lib/owner_migration.sh
+source "$ROOT_DIR/scripts/lib/owner_migration.sh"
+saved_privileges=""
+if is_role_separated; then
+  app_role="${POSTGRES_APP_USER:-trustedoss_app}"
+  in_dump="$(gunzip -c "$BACKUP_DIR/postgres.sql.gz" | grep -cE "^GRANT .* TO ${app_role};\$" || true)"
+  if [[ "$in_dump" == 0 ]]; then
+    # A schema dump has no rows in it, so these lines are all pg_dump's own.
+    saved_privileges="$(dc exec -T postgres pg_dump --schema-only --schema=public -U trustedoss trustedoss \
+      | grep -E '^(GRANT|REVOKE) .*;$' || true)"
+    grep -qE "^GRANT .*UPDATE.* TO ${app_role};\$" <<<"$saved_privileges" \
+      || fail "this backup holds no privileges for ${app_role}, and the database has none to keep, so the portal could not change data after the restore. Nothing was restored. Install the release the backup was taken on into this database first (scripts/install.sh), or restore a backup made by scripts/backup.sh."
+  fi
+fi
+
 # Confirm with the operator before destructive ops. The ``--confirm``
 # flag skips the interactive prompt for automated callers (CI / Celery
 # wrapper); direct CLI use without the flag still pauses for [y/N].
@@ -325,6 +344,15 @@ if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
   fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
 fi
 ok "database restored"
+if [[ -n "$saved_privileges" ]]; then
+  # Without ON_ERROR_STOP: a table this release has and the backup does not is
+  # an error on its own line, and the lines after it still run.
+  unapplied="$( { printf 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %s;\n' "$app_role"
+                  printf '%s\n' "$saved_privileges"; } \
+    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
+        psql -q -h postgres -U trustedoss -d trustedoss 2>&1 >/dev/null | grep -c 'ERROR:' || true)"
+  ok "the runtime role's privileges are back (${unapplied} for objects the backup does not have)"
+fi
 
 # ---------------------------------------------------------------------------
 # 3. Workspace restore (optional)
@@ -384,7 +412,12 @@ fi
 # 4. Restart application
 # ---------------------------------------------------------------------------
 title "Restarting application"
-dc up -d
+if is_role_separated; then
+  start_stack_and_migrate dc \
+    || fail "the data is restored, but the application did not start (see above). Backend log: docker-compose ${COMPOSE_ARGS[*]} logs backend"
+else
+  dc up -d
+fi
 ok "application restarted"
 
 # ---------------------------------------------------------------------------

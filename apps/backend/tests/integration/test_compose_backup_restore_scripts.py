@@ -67,6 +67,9 @@ if sub in ("stop", "rm", "up", "pull", "ps"):
     for name in rest:
         if not name.startswith("-") and name not in services:
             sys.exit("No such service: " + name)
+    if sub == "ps" and rest == ["-q", "backend"]:
+        print("backend-container")
+        sys.exit(0)
     if sub == "ps":
         # docker-compose warns on stderr on every call for some compose files.
         print("Some networks were defined but are not used", file=sys.stderr)
@@ -220,6 +223,10 @@ class Install:
         fake = bin_dir / "docker-compose"
         fake.write_text(FAKE_COMPOSE.format(python=sys.executable))
         fake.chmod(0o755)
+        # `docker inspect` of the backend's health, after the start.
+        docker = bin_dir / "docker"
+        docker.write_text("#!/bin/sh\necho healthy\n")
+        docker.chmod(0o755)
         if not _host_tar_is_gnu():
             shim = bin_dir / "tar"
             shim.write_text(BSDTAR_SHIM)
@@ -370,6 +377,85 @@ def test_a_dump_that_fails_part_way_leaves_the_database_as_it_was(
     assert source.sql("SELECT string_agg(note, ',' ORDER BY note) FROM restore_probe") == (
         "after-backup,from-backup"
     ), "the failed restore changed the database"
+
+
+@pytest.fixture
+def runtime_role(
+    installs: tuple[Install, Install], scratch_databases: list[str], server_env: dict[str, str]
+) -> Iterator[str]:
+    """Both installs with separate database roles, as install.sh writes them."""
+    role = f"restore_app_{uuid.uuid4().hex[:8]}"
+    main = server_env["PGMAINTDB"]
+    _psql(server_env, main, f"CREATE ROLE {role} NOLOGIN")
+    for install in installs:
+        with (install.root / ".env").open("a") as env:
+            env.write(
+                f"POSTGRES_APP_USER={role}\n"
+                "DATABASE_URL_OWNER=postgresql+asyncpg://trustedoss:o@postgres:5432/trustedoss\n"
+                f"DATABASE_URL_APP=postgresql+asyncpg://{role}:a@postgres:5432/trustedoss\n"
+            )
+    yield role
+    for database in scratch_databases:
+        _psql(server_env, database, f"DROP OWNED BY {role}")
+    _psql(server_env, main, f"DROP ROLE {role}")
+
+
+def _strip_privileges(backup: Path) -> None:
+    """What the admin screen's and the daily backup hold (--no-privileges)."""
+    dump = backup / "postgres.sql.gz"
+    lines = gzip.decompress(dump.read_bytes()).decode().splitlines(keepends=True)
+    kept = [ln for ln in lines if not ln.startswith(("GRANT ", "REVOKE "))]
+    assert len(kept) < len(lines), "the dump held no privileges to begin with"
+    dump.write_bytes(gzip.compress("".join(kept).encode()))
+    _rewrite_checksum(backup, "postgres.sql.gz")
+
+
+def _rights(install: Install, role: str, table: str) -> list[str]:
+    return [
+        right
+        for right in ("SELECT", "INSERT", "UPDATE", "DELETE")
+        if install.sql(f"SELECT has_table_privilege('{role}', '{table}', '{right}')") == "t"
+    ]
+
+
+def test_the_runtime_role_keeps_its_rights_after_a_dump_without_privileges(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql("CREATE TABLE restore_read_only (id int)")
+    source.sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON restore_probe TO {runtime_role}")
+    source.sql(f"GRANT SELECT ON restore_read_only TO {runtime_role}")
+    # As migration 0014 does: a table made later may be read and added to.
+    source.sql(f"ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT ON TABLES TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rights(source, runtime_role, "restore_probe") == [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+    ]
+    assert _rights(source, runtime_role, "restore_read_only") == ["SELECT"]
+    ups = [c["argv"] for c in source.calls() if c["argv"][0] == "up"]
+    assert ups == [["up", "-d", "postgres", "redis", "backend"], ["up", "-d"]]
+
+
+def test_a_dump_without_privileges_is_refused_where_there_are_none_to_keep(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, target = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "Nothing was restored" in result.stderr, result.stdout + result.stderr
+    assert [c for c in target.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
 
 
 @pytest.mark.parametrize("keep_checksums", [True, False], ids=["checksummed", "no-checksums"])
