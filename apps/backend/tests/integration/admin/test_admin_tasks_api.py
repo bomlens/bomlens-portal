@@ -561,6 +561,42 @@ async def test_a_task_that_fails_every_time_needs_a_look_while_it_runs(
     assert (item["state"], item["needs_attention"]) == ("running", True)
 
 
+async def test_a_run_behind_one_whose_worker_died_needs_a_look(
+    client: AsyncClient, clean: Any
+) -> None:
+    """The worker's container goes with the run, so nothing closes the row."""
+    now = datetime.now(UTC)
+    clean.set(beat_state.STARTED_KEY, now.isoformat())
+    _add(schedule_name=ENTRY, started_at=now - timedelta(days=1))
+    _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=5))
+
+    item = _item(await _schedules(client), ENTRY)
+
+    assert (item["state"], item["needs_attention"]) == ("running", True)
+
+
+async def test_a_run_still_within_its_limit_is_not_a_failure_of_the_one_before(
+    client: AsyncClient, clean: Any
+) -> None:
+    now = datetime.now(UTC)
+    clean.set(beat_state.STARTED_KEY, now.isoformat())
+    _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=30))
+    _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=5))
+
+    assert not _item(await _schedules(client), ENTRY)["needs_attention"]
+
+
+async def test_an_entry_beat_only_counts_can_be_listed_and_opened(
+    client: AsyncClient, clean: Any
+) -> None:
+    clean.hset(beat_state.ANCHORS_KEY, "only-counted", datetime.now(UTC).isoformat())
+    headers = await _user(client, "super_admin")
+
+    assert _item(await _schedules(client), "only-counted")["state"] == "unlisted"
+    response = await client.get(RUNS, params={"schedule": "only-counted"}, headers=headers)
+    assert (response.status_code, response.json()["items"]) == (200, [])
+
+
 async def test_a_run_lost_while_beat_was_down_is_missed_not_on_schedule(
     client: AsyncClient, clean: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,6 +624,13 @@ async def test_a_run_lost_while_beat_was_down_is_missed_not_on_schedule(
     assert datetime.fromisoformat(item["due_at"]) == due
     assert datetime.fromisoformat(item["next_run_at"]) > datetime.now(UTC)
     assert item["late_cause"] is None
+
+    # The same rows, but beat did send it on starting: it is not lost.
+    monkeypatch.setattr("services.admin_task_service._consumed_queues", lambda: (True, set()))
+    clean.hset(beat_state.PUBLISHED_KEY, DAILY, started.isoformat())
+    clean.set(beat_signal.REDIS_KEY, datetime.now(UTC).isoformat())
+    item = _item(await _schedules(client), DAILY)
+    assert (item["state"], item["late_cause"]) == ("late", "no_worker")
 
 
 @pytest.mark.parametrize(
@@ -707,6 +750,7 @@ async def test_a_time_with_no_utc_form_is_a_422(
     assert response.status_code == 422, response.text
     assert response.headers["content-type"].startswith(PROBLEM_JSON)
     assert response.json()["field"] == field
+    assert response.json()["type"] == "urn:trustedoss:problem:task_filter_invalid"
 
 
 @pytest.mark.parametrize(
@@ -811,3 +855,13 @@ def test_a_flushed_start_time_is_written_again_no_earlier_than_now(clean: Any) -
 
     assert started is not None
     assert started >= before - timedelta(seconds=1)
+
+
+def test_a_start_clears_a_note_that_cannot_be_read(clean: Any) -> None:
+    clean.hset(beat_state.PUBLISHED_KEY, b"\xff\xfe", datetime.now(UTC).isoformat())
+
+    beat_state.record_beat_start({ENTRY: datetime.now(UTC)})
+
+    state = beat_state.read_beat_state()
+    assert state.started_at is not None
+    assert state.entries == {}

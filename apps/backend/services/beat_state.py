@@ -15,8 +15,9 @@ three more facts, and all live in Redis for the same reasons:
   restart, so only entries that left the schedule are removed.
 
 All are written by the beat process. A flushed Redis loses them; the next
-publish writes a start time again (``SET NX``), later than the real one, which
-can only hide lateness for one period and never invent it.
+publish writes a start time again (``SET NX``), later than the real one. That
+hides lateness for one period, and a run lost before the flush then reads as
+due before beat was up.
 
 A value this module cannot make sense of makes the whole state unreadable,
 because a judgement on half of it would claim something.
@@ -81,8 +82,13 @@ def record_beat_start(anchors: Mapping[str, datetime] | None = None) -> None:
     """
     try:
         with _client() as client:
-            gone = [n for n in client.hkeys(PUBLISHED_KEY) if anchors and n not in anchors]
             pipe = client.pipeline()
+            gone: list[str] = []
+            try:
+                gone = [n for n in client.hkeys(PUBLISHED_KEY) if anchors and n not in anchors]
+            except UnicodeDecodeError:
+                # Not written by the portal, and it makes every read fail.
+                pipe.delete(PUBLISHED_KEY)
             if gone:
                 pipe.hdel(PUBLISHED_KEY, *gone)
             pipe.delete(ANCHORS_KEY)

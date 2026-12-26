@@ -34,6 +34,7 @@ from services.admin_task_service import (
 router = APIRouter(prefix="/tasks", tags=["admin"])
 
 UNKNOWN_FILTER_TYPE = "urn:trustedoss:problem:task_filter_unknown"
+INVALID_VALUE_TYPE = "urn:trustedoss:problem:task_filter_invalid"
 
 
 def _json(out: TaskScheduleListOut | TaskRunPageOut) -> Response:
@@ -51,6 +52,17 @@ def _unknown(request: Request, field: str) -> Response:
         detail=f"The {field} filter names nothing this installation has.",
         instance=request.url.path,
         type_=UNKNOWN_FILTER_TYPE,
+        field=field,
+    )
+
+
+def _invalid(request: Request, field: str) -> Response:
+    return problem_response(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        title="Invalid value",
+        detail=f"The {field} value cannot be read.",
+        instance=request.url.path,
+        type_=INVALID_VALUE_TYPE,
         field=field,
     )
 
@@ -87,7 +99,7 @@ async def get_task_runs(
 ) -> Response:
     for name, value in (("schedule", schedule), ("task", task), ("celery_task_id", celery_task_id)):
         if value is not None and "\x00" in value:
-            return _unknown(request, name)
+            return _invalid(request, name)
     # The public demo shows the schedule's history, not other people's scans.
     scheduled_only = demo_read_only()
     field = await unknown_filter_value(
@@ -109,9 +121,9 @@ async def get_task_runs(
             scheduled_only=scheduled_only,
         )
     except InvalidTime as exc:
-        return _unknown(request, exc.field)
+        return _invalid(request, exc.field)
     except InvalidCursor:
-        return _unknown(request, "cursor")
+        return _invalid(request, "cursor")
     return _json(page)
 
 

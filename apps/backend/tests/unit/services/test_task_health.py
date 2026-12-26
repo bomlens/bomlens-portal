@@ -154,7 +154,7 @@ def before_beat(published: datetime | None, *, up_for: timedelta) -> Facts:
 
 
 def test_a_run_nobody_sent_because_beat_was_down_is_missed() -> None:
-    up_for = grace_for(DAY) + SEC
+    up_for = timedelta(minutes=10) + SEC
 
     verdict = judge(before_beat(None, up_for=up_for), NOW)
 
@@ -162,8 +162,15 @@ def test_a_run_nobody_sent_because_beat_was_down_is_missed() -> None:
     assert verdict.due_at == NOW - timedelta(hours=10)
 
 
-def test_nothing_is_missed_within_the_grace_of_a_start() -> None:
-    assert judge(before_beat(None, up_for=grace_for(DAY)), NOW).state == "ok"
+def test_nothing_is_missed_until_beat_had_time_to_send_it() -> None:
+    assert judge(before_beat(None, up_for=timedelta(minutes=10)), NOW).state == "ok"
+
+
+def test_a_time_beat_sent_on_starting_has_its_grace_from_then() -> None:
+    grace = grace_for(DAY)
+
+    assert judge(before_beat(NOW - grace, up_for=grace), NOW).state == "ok"
+    assert judge(before_beat(NOW - grace - SEC, up_for=grace + SEC), NOW).state == "late"
 
 
 def test_a_missed_time_that_beat_sent_after_its_start_is_late() -> None:
@@ -326,7 +333,7 @@ def test_an_interval_publish_after_the_last_run_started_is_the_next_message() ->
         (timedelta(hours=2), timedelta(minutes=1), "started"),
         (timedelta(hours=2), FIVE + 60 * SEC, "started"),
         (timedelta(hours=2), FIVE + 61 * SEC, "stale"),
-        (None, timedelta(hours=1), "unknown"),
+        (None, timedelta(hours=1), "stale"),
         (SEC, timedelta(minutes=1), "ok"),
         (SEC, None, "ok"),
         (timedelta(minutes=15, seconds=1), None, "stale"),
