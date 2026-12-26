@@ -98,7 +98,8 @@ class TaskScheduleOut(BaseModel):
     due_at: datetime | None = None
     last_run: TaskRunOut | None = None
     last_success_at: datetime | None = None
-    #: The run before the last one ended ``failed`` or ``interrupted``.
+    #: A run before the last one ended ``failed`` or ``interrupted``, or was
+    #: left open past its time limit.
     previous_failed: bool = False
 
 

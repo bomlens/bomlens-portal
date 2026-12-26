@@ -32,7 +32,7 @@ count.
 | State | Meaning | What to do |
 | --- | --- | --- |
 | On schedule | The last run finished without an error and the next one is not overdue | Nothing |
-| Running | A run is open and within the task's time limit | Nothing. If the run before it failed or was interrupted, the entry reads **Running, needs a look** |
+| Running | A run is open and within the task's time limit | Nothing. If an earlier run failed, was interrupted, or stayed open past the time limit, the entry reads **Running, needs a look** |
 | No run recorded | The history has no run of this entry and none is overdue. This is how every entry reads right after the upgrade to 0.32.0 | Nothing |
 | Off | The task ran and did nothing because the feature is switched off or not configured | Turn the feature on if you expect it |
 | Skipped | The task ran and did nothing. Reads **Skipped, needs a look** when work that should have happened did not, such as a feed that could not be downloaded or a failed database refresh | Read the reason in the drawer |
@@ -92,7 +92,8 @@ schedule entry; follow them in the [scan queue](./disk-and-health.md).
 The line above the table says whether the scheduler is still publishing. It
 reads as stopped when nothing has been published for 15 minutes, three times
 the shortest period. For the first 5 minutes after a start it says that the
-scheduler has just started.
+scheduler has just started; if it has still published nothing a minute after
+that, it reads as stopped.
 
 <!-- docs-uat: id=scheduled-tasks-beat-check kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
