@@ -67,7 +67,7 @@ sidebar_label: 용어집
   각 결과를 7개 상태(`new`, `analyzing`, `exploitable`, `not_affected`,
   `false_positive`, `suppressed`, `fixed`)로 추적하고, 그 결과를 OpenVEX 또는
   CycloneDX 문서로 내보냅니다. 허용되는 전환과 상태별 버튼은
-  [VEX 상태 머신](../user-guide/triage.md#vex-state-machine)에 있습니다.
+  <span id="vex-7-state--상태별-액션-버튼"></span>[VEX 상태 머신](../user-guide/triage.md#vex-state-machine)에 있습니다.
   [CycloneDX VEX](https://cyclonedx.org/capabilities/vex/) 참고.
 
 ## 도구

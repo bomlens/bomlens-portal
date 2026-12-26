@@ -65,6 +65,8 @@ The **KEV deadlines** count on the Overview tab opens this table filtered to the
 
 The **Group by** control at the right of the chips swaps the flat findings table for the upgrade-centric remediation worklist; see [Group by upgrade](./fixing-vulnerabilities.md#group-by-upgrade).
 
+<span id="the-drawer--finding-detail"></span>
+
 ## The drawer: finding detail {#the-drawer-finding-detail}
 
 Click any row to open the drawer. It shows these parts, in this order:

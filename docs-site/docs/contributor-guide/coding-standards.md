@@ -223,6 +223,8 @@ log.info("auth.login.success", email=mask_pii(email))
 
 The masked categories are: email, full names, raw tokens, API key full secrets (the prefix is fine), webhook URLs, and OAuth `code` query parameters.
 
+<span id="i18n-keys---kebab-case"></span>
+
 ## i18n keys - nested JSON per namespace, snake_case
 
 The `admin` namespace is not loaded with the first page: each module `router.tsx` loads from `features/admin` imports `@/features/admin/adminLocale`, and text shown outside the admin screens (menu names, for example) goes in `common.json`.

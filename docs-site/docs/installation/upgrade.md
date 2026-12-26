@@ -594,6 +594,8 @@ the bundle of 0.31.0 across. The move reads only
 the database, so it needs no network access. `upgrade.sh` pulls images, so the
 host needs a registry it can reach that holds them.
 
+<span id="after-upgrading-past-a-container-scan-identity-fix"></span>
+
 ## After upgrading past a container-scan identity fix (v0.21.0) {#container-scan-identity}
 
 Container scans used to record every package in every image as an Alpine package — `pkg:apk/{name}@{version}`, package type `apk` — regardless of what the image actually contained. A Rocky image's rpms, a Debian image's debs and a pip package inside a Python image were all inventoried under the wrong ecosystem. Findings were never lost, so the counts were right and only the identity was wrong.

@@ -28,6 +28,8 @@ BomLens Portal is a **risk-first, information-dense, modern enterprise SCA** too
 3. **Read as a modern enterprise product.** Warm near-black (`#18181b`) text and global bar; a navy accent (`#1d4ed8`) shared by the primary button, the focus ring and active marks; a white canvas and card shared with BomLens, the card marked by a hairline border and a subtle shadow; semibold headings; visible focus rings.
 4. **Move only as much as needed.** Motion is short and ease-out - 150 ms for hover / focus, 200 ms for drawer slide, 250 ms for page-level chrome. No bounce, no fade-in delays.
 
+<span id="w11-2026-05-27--visual-refresh"></span>
+
 ### W11 (2026-05-27) - visual refresh
 
 The W11 milestone replaced the previous "enterprise-style 2015" aesthetic with the current Vercel+Linear blend. The structural decisions (sidebar nav, 40 px row, drawer-for-detail, risk semantics) carry over unchanged. What changed:
@@ -688,6 +690,8 @@ The W11-F polish phase standardised the timing and easing of every interactive t
 ## Accessibility
 
 The portal targets **WCAG 2.1 Level AA**. Three policies make this concrete.
+
+<span id="contrast--body-text-451-ui-31"></span>
 
 ### Contrast - body text 4.5:1, UI 3:1
 

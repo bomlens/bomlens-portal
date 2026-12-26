@@ -124,6 +124,8 @@ helm template trustedoss charts/trustedoss --namespace trustedoss \
 렌더를 거부하므로 두 값을 함께 설정합니다. `10.0.0.1/32`는 렌더만 통과시키는
 자리표시자 주소입니다.
 
+<span id="빠른-시작-번들-데이터스토어-평가용"></span>
+
 ## 빠른 시작 (번들 데이터스토어, 평가용) {#quick-start}
 
 PostgreSQL과 Redis를 클러스터 내부에서 실행합니다. 빠르게 띄울 수 있지만
@@ -234,6 +236,8 @@ unset ADMIN_PASSWORD
 
 같은 이메일로 다시 실행하면 계정을 그대로 두고 활성 상태로 되돌립니다. 비밀번호는
 바꾸지 않습니다.
+
+<span id="프로덕션외부-관리형-데이터스토어-권장"></span>
 
 ## 프로덕션(외부 관리형 데이터스토어 권장) {#production}
 

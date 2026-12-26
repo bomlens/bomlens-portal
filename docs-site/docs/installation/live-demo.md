@@ -176,6 +176,8 @@ docker-compose up -d
 
 Set `DEMO_ALLOW_SANDBOX_SCANS=true` in `.env` as well (it works only together with `DEMO_READ_ONLY`) to let a visitor run a bounded live scan or upload an SBOM against the seeded **Demo Sandbox** project: it permits exactly `POST /v1/projects/{id}/scans` and `POST /v1/projects/{id}/sbom-ingest`, and everything else stays refused. Run the seed once more afterwards so the sandbox project exists.
 
+<span id="2-daily-reset-systemd-timer"></span>
+
 ## 2. Fill the dataset and reset it daily (systemd timer)
 
 A normal installation has no demo data. Fill it once, by running the reset script by hand:

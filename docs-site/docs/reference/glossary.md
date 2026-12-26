@@ -72,7 +72,7 @@ guides.
   `new`, `analyzing`, `exploitable`, `not_affected`, `false_positive`,
   `suppressed`, `fixed`, and exports the result as an OpenVEX or a CycloneDX
   document. The allowed transitions and the buttons for each state are in
-  [VEX state machine](../user-guide/triage.md#vex-state-machine). See
+  <span id="vex-7-state--action-buttons-per-state"></span>[VEX state machine](../user-guide/triage.md#vex-state-machine). See
   [CycloneDX VEX](https://cyclonedx.org/capabilities/vex/).
 
 ## Tools

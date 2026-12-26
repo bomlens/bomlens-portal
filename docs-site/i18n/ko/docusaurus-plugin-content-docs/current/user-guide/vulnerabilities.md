@@ -27,6 +27,8 @@ sidebar_label: 취약점
 
 0건은 스캔이 취약점을 찾지 못했다는 뜻입니다. 새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시되며, 빈 목록으로 끝나지 않습니다. 엔진별 동작은 [데이터베이스가 없거나 너무 오래되었을 때](../admin-guide/vulnerability-data.md#db-missing)에 있습니다. 디스크의 DB를 확인하는 명령은 [동작 확인](../admin-guide/vulnerability-data.md#verify-it-worked)에 있습니다.
 
+<span id="결과-테이블"></span>
+
 ## 결과 테이블 {#the-findings-table}
 
 열은 다음과 같습니다.
@@ -64,6 +66,8 @@ sidebar_label: 취약점
 <!-- docs-uat: id=vulns-list-kev-due-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?kev_due=true expect=status:200 tier=nightly -->
 
 칩 오른쪽의 **그룹화** 컨트롤로 **구분 없음** 결과 테이블을 업그레이드 중심의 조치 작업 목록으로 바꿔 볼 수 있습니다. [업그레이드별 보기](./fixing-vulnerabilities.md#group-by-upgrade) 참고.
+
+<span id="드로어--결과-상세"></span>
 
 ## 드로어: 결과 상세 {#the-drawer-finding-detail}
 
@@ -121,6 +125,8 @@ sidebar_label: 취약점
 
 상태 변경(한 건 또는 일괄), 담당 변경, 티켓 상태 다시 가져오기는 같은 프로젝트에서 같은 종류의 스캔 결과를 저장하는 동안 최대 10초까지 기다립니다. 저장이 더 오래 걸리면 요청은 `503`과 `Retry-After` 헤더로 답하고 아무것도 바꾸지 않습니다. 헤더가 알려 주는 초만큼 기다린 뒤 다시 요청합니다. 변경마다 이렇게 기다릴 수 있으므로 상태 변경과 담당 변경은 보안 결과 변경과 사용자별 한도(`SECURITY_FINDING_MUTATION_RATE_LIMIT`, 기본 `30/minute`)를 함께 씁니다. 한도를 넘은 요청은 `429`로 답합니다. 티켓 상태 다시 가져오기는 따로 정한 한도(`TICKET_STATUS_REFRESH_RATE_LIMIT`)를 그대로 씁니다. 역할은 기다리기 전에 확인하고, 그사이 프로젝트가 다른 그룹으로 옮겨진 경우에만 다시 확인합니다. 그래서 기다리는 몇 초 사이에 역할이 낮아져도 그 변경 한 건은 막히지 않습니다.
 
+<span id="vex-문서--내보내기와-가져오기"></span>
+
 ## VEX 문서 — 내보내기와 가져오기 {#vex-documents--export--import}
 
 트리아지는 표준 문서로 포털을 나갔다가 돌아올 수 있습니다. 프로젝트의 현재
@@ -129,9 +135,13 @@ sidebar_label: 취약점
 statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 별도 페이지에서
 다룹니다 — [VEX 문서 — 내보내기와 가져오기](./vex.md) 참고.
 
+<span id="재탐지"></span>
+
 ## 재탐지 {#re-detection}
 
 포털은 6시간마다 각 프로젝트의 현재 결과에 저장된 SBOM을 취약점 데이터베이스와 다시 대조하므로, 새 스캔 없이도 새 CVE가 나타납니다. 소스 스캔과 업로드한 SBOM은 다시 대조하지만 컨테이너 이미지는 대상이 아니므로, 새 CVE를 찾으려면 이미지를 다시 스캔하세요. 어떤 스캔을 다시 대조하는지와 새 Critical·High CVE가 생겼을 때 무엇이 전송되는지는 [재탐지](../admin-guide/vulnerability-data.md#re-detection)에 있습니다.
+
+<span id="정상-동작-확인"></span>
 
 ## 정상 동작 확인 {#verify-it-worked}
 
@@ -162,15 +172,21 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 <!-- docs-uat: id=vulns-excluded-build-gate kind=manual tier=manual -->
 4. 제외한 결과는 새 스캔 없이, 게이트를 다시 평가할 때 빌드 게이트에서 빠집니다.
 
+<span id="트러블슈팅"></span>
+
 ## 트러블슈팅 {#troubleshooting}
 
 ### 기본 브랜치가 아닌 스캔에서 수정됨이 신규로 보임 {#a-fixed-finding-shows-as-new-on-another-branch}
 
 판정은 스캔 하나가 아니라 프로젝트의 결과에 속합니다. 사람이 준 `Fixed`는 기본 브랜치가 아닌 스캔에서 `New`로 읽힙니다. 기본 브랜치에서 패키지를 고쳤다고 해서 옛 버전이 남은 브랜치도 고쳐진 것은 아니기 때문입니다. 기본 브랜치에서는 `Fixed`가 그대로입니다. [자동 해결과 재발](./triage.md#finding-lifecycle)을 참고하세요.
 
+<span id="스캔-간-심각도-변경"></span>
+
 ### 스캔 간 심각도 변경 {#severity-changed-between-scans}
 
 상위 피드는 가끔 CVE를 재점수화합니다(NVD 분석가 검토, 벤더 권고). 포털은 스캔 시점 심각도를 저장하고 다음 동기화에서 갱신합니다.
+
+<span id="보고서에서-cve-누락"></span>
 
 ### 보고서에서 CVE 누락 {#a-cve-is-missing-from-the-report}
 
@@ -178,6 +194,8 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 
 - 컴포넌트의 `purl`이 Trivy DB의 정규화와 일치하지 않음(드물지만 Maven `groupId:artifactId` 스타일이 가장 흔한 원인). 스캔 보고서와 함께 이슈를 등록.
 - Trivy DB가 아직 커버하지 않는 생태계의 CVE. [데이터 출처 — 생태계 커버리지](../reference/data-sources.md#생태계-커버리지) 참조.
+
+<span id="pdf-보고서-다운로드가-500을-반환"></span>
 
 ### PDF 보고서 다운로드가 `500`을 반환 {#pdf-report-download-returns-500}
 
@@ -200,6 +218,8 @@ PDF는 요청 시점에 weasyprint로 렌더링됩니다. `500`(본문은 `appli
 - [보고서 다운로드 (PDF 또는 Excel)](./reports.md#download-a-report-pdf-or-excel)<span id="download-a-report-pdf-or-excel"></span><span id="보고서-다운로드-pdf-또는-excel"></span><span id="download-from-the-ui"></span><span id="ui에서-다운로드"></span><span id="download-from-the-api"></span><span id="api에서-다운로드"></span>
 - [억제됨, 영향 없음, 수정됨의 차이](./triage.md#suppression-vs-not-affected-vs-fixed)<span id="suppression-vs-not-affected-vs-fixed"></span>
 
+
+<span id="함께-보기"></span>
 
 ## 함께 보기 {#see-also}
 

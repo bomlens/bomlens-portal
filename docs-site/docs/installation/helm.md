@@ -126,6 +126,8 @@ default and refuses to render without `networkPolicy.enabled` and
 `networkPolicy.workerEngine.apiServerEgress`, so the commands set both; the
 `10.0.0.1/32` address is a placeholder that is enough to render.
 
+<span id="quick-start-bundled-datastores-evaluation"></span>
+
 ## Quick start (bundled datastores, evaluation) {#quick-start}
 
 This runs PostgreSQL and Redis in-cluster — fast to stand up, but **not**
@@ -239,6 +241,8 @@ unset ADMIN_PASSWORD
 
 Running it again for the same address keeps the account and reactivates it; it
 does not change the password.
+
+<span id="production-external-managed-datastores--recommended"></span>
 
 ## Production (external managed datastores - recommended) {#production}
 

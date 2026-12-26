@@ -369,6 +369,8 @@ Restore complete
 
 사고 복구 시 옵션 (1) 권장, 의도된 계획 단계에서만 옵션 (2) 권장.
 
+<span id="암호화된-백업"></span>
+
 ## 암호화된 백업 {#encrypted-backups}
 
 덤프는 평문 SQL입니다. 저장 시 암호화:

@@ -41,6 +41,8 @@ CRA를 준수하게 되는 것은 아니며, 이 문서는 법률 자문이 아�
 업데이트 배포 인프라, 규제 신고를 실제로 제출하는 행위는 스캐너가 아니라
 제품과 조직의 책임입니다.
 
+<span id="의무--bomlens-portal-기능-대응"></span>
+
 ## 의무와 BomLens Portal 기능의 대응
 
 | CRA 의무(Annex I Part II / Art. 14) | BomLens Portal이 돕는 방식 | 위치 |
@@ -51,6 +53,8 @@ CRA를 준수하게 되는 것은 아니며, 이 문서는 법률 자문이 아�
 | 4호·6호: 수정된 취약점을 공개하고 취약점 정보를 공유한다 | VEX 내보내기가 결과별 악용 가능성 상태(`not_affected`, `under_investigation` 등)를 OpenVEX와 CycloneDX로 전달하므로, 하류 소비자가 원시 CVE 목록 대신 정확한 상태를 받습니다. 4호와 6호에 도움이 되지만 이를 충족하지는 않습니다. 수정된 취약점의 공개(설명, 영향받는 제품, 영향, 심각도, 조치 안내)와 연락처는 제품이 직접 제공해야 합니다. | [VEX](../user-guide/vex.md) |
 | Art. 14: 악용이 확인된 취약점을 식별한다 | KEV 표시(CISA Known Exploited Vulnerabilities)는 실제 악용이 확인된 사실을 표시하고, EPSS는 악용 가능성을 점수화합니다(EPSS 동기화를 켜야 하며 기본은 꺼짐). 24시간 신고의 근거가 될 결과를 가려내는 두 신호입니다. BomLens Portal은 신호를 드러낼 뿐 신고서를 제출하지는 않습니다. | [데이터 출처](./data-sources.md), [분류](../user-guide/triage.md) |
 | 증거와 감사 추적 | 포털이 기록하는 상태 변경 작업이 감사 로그에 남고(검색·CSV 내보내기), 보고서는 Excel·PDF로 내보내 증거 묶음을 만듭니다. | [감사 로그](../admin-guide/audit-log.md) |
+
+<span id="한계--bomlens-portal이-대신해-주지-않는-것"></span>
 
 ## 한계: BomLens Portal이 대신해 주지 않는 것
 

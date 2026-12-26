@@ -13,9 +13,11 @@ sidebar_label: 아키텍처
 아키텍트, 플랫폼 엔지니어, 보안 검토 담당자. FastAPI, PostgreSQL, Celery, Docker에 익숙하다고 가정합니다.
 :::
 
+<span id="서비스"></span>
+
 ## 서비스와 네트워크 {#services}
 
-운영용 compose 구성은 서비스 11개를 네트워크 둘에서 실행합니다. `trustedoss`에는 소켓 프록시를 뺀 모든 서비스가 있습니다. `docker-api`는 바깥으로 나가는 경로가 없는 내부 네트워크이고, 엔진 작업자와 소켓 프록시만 여기에 있습니다. <span id="network"></span>세 번째 네트워크 `trustedoss-scan-egress`는 `install.sh`와 `upgrade.sh`가 만들며, BomLens 소스 스캔의 1단계와 이미지 스캔이 씁니다. 자세한 내용은 [스캔 엔진](../admin-guide/scan-engine.md)에 있습니다.
+운영용 compose 구성은 서비스 11개를 네트워크 둘에서 실행합니다. `trustedoss`에는 소켓 프록시를 뺀 모든 서비스가 있습니다. `docker-api`는 바깥으로 나가는 경로가 없는 내부 네트워크이고, 엔진 작업자와 소켓 프록시만 여기에 있습니다. <span id="network"></span><span id="네트워크"></span>세 번째 네트워크 `trustedoss-scan-egress`는 `install.sh`와 `upgrade.sh`가 만들며, BomLens 소스 스캔의 1단계와 이미지 스캔이 씁니다. 자세한 내용은 [스캔 엔진](../admin-guide/scan-engine.md)에 있습니다.
 
 | 서비스 | 이미지 | 역할 |
 |---|---|---|
@@ -64,6 +66,8 @@ flowchart TB
 백엔드에는 `/metrics` 엔드포인트가 있습니다. 기본은 꺼져 있고 `METRICS_ENABLED`를 켜기 전에는 `404`로 응답하며, `METRICS_TOKEN`으로 보호할 수 있습니다. Helm 차트에는 이를 위한 `ServiceMonitor`와 Ingress 경로가 있습니다. [환경 변수](./env-variables.md)를 참고하세요.
 :::
 
+<span id="데이터-레이아웃"></span>
+
 ## 데이터를 두는 곳 {#data-layout}
 
 화면에 보이는 모든 것의 기준 저장소는 PostgreSQL입니다. 표에 맞지 않는 파일은 이름 붙인 볼륨에 둡니다.
@@ -78,6 +82,8 @@ flowchart TB
 | 볼륨 `postgres-data`, `redis-data`, `traefik-acme` | 데이터베이스 파일, Redis append-only 파일, Let's Encrypt 인증서. |
 
 `audit_logs`에는 추가만 가능합니다. 데이터베이스 트리거와 애플리케이션 역할의 권한이 모두 수정과 삭제를 거부합니다. 백업에 무엇이 들어 있는지는 [백업과 복원](../admin-guide/backup-and-restore.md)을 참고하세요.
+
+<span id="스캔-파이프라인"></span>
 
 ## 스캔 경로 {#scan-pipeline}
 

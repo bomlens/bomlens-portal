@@ -168,6 +168,8 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 때까지 그 비밀들은 읽을 수 없고, 그것을 쓰는 기능이 실패합니다. 웹훅 전송이 거부되고,
 사설 레지스트리 인증이 실패하고, GitHub App이 서명하지 못합니다.
 
+<span id="암호화-컬럼을-새로-추가할-때"></span>
+
 ## 암호화 컬럼을 새로 추가할 때 {#adding-a-new-encrypted-column}
 
 `apps/backend/core/encrypted_columns.py`가 암호문을 담는 컬럼과 그것을 여는 키를 전부

@@ -432,6 +432,8 @@ After creating a project:
 
 The registration screen asks for a valid repository URL (`https://`, `ssh://`, `git@host:…` or `git+ssh://`). Use the HTTPS clone URL: the portal has no place to store an SSH key, so a project registered with an SSH URL cannot be cloned. The **Settings** tab accepts `http(s)` URLs only. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
 
+<span id="project-slug-already-in-use"></span>
+
 ### "A project with this name already exists in the team" {#slug-in-use}
 
 The **slug** is unique per team, and the registration screen builds it from the

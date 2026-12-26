@@ -586,6 +586,8 @@ docker-compose -f docker-compose.yml exec worker-scan \
 먼저 드로어나 `/scans` 큐에서 **스캔 취소**를 시도하세요([스캔 취소](#스캔-취소) 참고). 예를 들어 브로커가 도달 불가하여 스캔이 `cancelled`로 이동하지 않으면, 강제 취소 + 워커 점검은 온콜 플레이북을 사용하세요:
 [온콜 런북 → 스캔 멈춤](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours).
 
+<span id="cancel-scan을-눌러도-아무-일이-없음--스캔이-계속-실행됨"></span>
+
 ### "스캔 취소"를 눌러도 아무 일이 없음 / 스캔이 계속 실행됨
 
 취소 요청은 API에 도달했으나 워커가 제때 멈추지 않았습니다.
@@ -593,9 +595,13 @@ docker-compose -f docker-compose.yml exec worker-scan \
 - 브로커(Redis)가 잠깐 도달 불가였다면, 스캔은 여전히 `cancelled`로 표시되고 워크스페이스는 고아-워크스페이스 정리기와 워커 hard-limit 백스톱이 회수합니다 — 재시도할 필요가 없습니다.
 - 1분 후에도 행이 `running`으로 표시되면, 워커가 떠 있는지 확인하고(`docker-compose -f docker-compose.yml ps <worker>`) [온콜 런북](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours)으로 에스컬레이션하세요.
 
+<span id="this-scan-already-finished-and-can-no-longer-be-cancelled"></span>
+
 ### "이미 종료된 스캔이라 더 이상 취소할 수 없습니다"
 
 페이지가 로드된 시점과 **스캔 취소**를 클릭한 시점 사이에 스캔이 종단 상태(`succeeded` / `failed` / `cancelled`)에 도달했습니다. 큐를 새로 고침하여 최신 상태를 확인하세요 — 별도 조치는 필요 없습니다.
+
+<span id="두-번째-스캔이-시작되지-않음--scan-버튼이-비활성"></span>
 
 ### 두 번째 스캔이 시작되지 않음 — **스캔** 버튼이 비활성
 
