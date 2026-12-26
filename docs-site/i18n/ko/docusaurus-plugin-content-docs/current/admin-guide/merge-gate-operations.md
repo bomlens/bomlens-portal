@@ -122,7 +122,10 @@ GitLab에는 필수 상태 이름 목록이 없습니다. 외부 상태는 파�
    추가합니다. 게이트가 요청에 적은 커밋을 판정하도록 스캔을 커밋에
    고정합니다(`TRUSTEDOSS_PIN_COMMIT: "true"`, Action은 `pin-commit: 'true'`). GitLab 병합 결과 파이프라인에서
    종료 코드 모드의 업로드 잡은 원본 브랜치의 헤드를 기록하므로, 업로드 게이트는
-   병합 결과 커밋에 실행이 없는 것으로 나옵니다.
+   병합 결과 커밋에 실행이 없는 것으로 나옵니다. 0.31.0에서는 이 파이프라인에서 커밋에
+   고정한 소스 스캔이 실패합니다. 이 단계 전에 프로젝트의 병합 결과 파이프라인을 끄거나,
+   그 프로젝트는 종료 코드 잡을 계속 쓰십시오
+   ([자세히](../ci-integration/gate-mode.md#merged-results)).
 4. 몇 주 뒤 **정책** 화면이나
    [`observation-counts`](../reference/gate-result-checks.md#observation-counts)에서
    건수를 읽습니다. `would_block_commits`가 `block`이었다면 막혔을 커밋 수입니다.

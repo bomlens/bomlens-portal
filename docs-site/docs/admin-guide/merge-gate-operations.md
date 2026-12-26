@@ -131,7 +131,10 @@ they are zero until verdicts are stored.
    `pin-commit: 'true'` in the Action), so the
    gate judges the commit the request names. In a GitLab merged results pipeline
    the upload jobs of the exit code mode record the source branch head, so the
-   upload gates read as no run for the merge result commit.
+   upload gates read as no run for the merge result commit. A pinned source scan
+   fails there in 0.31.0, so turn merged results pipelines off for the project
+   before this step, or leave the project on its exit code job
+   ([details](../ci-integration/gate-mode.md#merged-results)).
 4. After a few weeks, read the counts on the **Policies** screen or from
    [`observation-counts`](../reference/gate-result-checks.md#observation-counts).
    `would_block_commits` is what `block` would have stopped. Fix or except those

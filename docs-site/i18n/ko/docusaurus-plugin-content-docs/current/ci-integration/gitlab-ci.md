@@ -73,7 +73,9 @@ variables:
   TRUSTEDOSS_GATE_MODE: status
 ```
 
-그러면 BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시합니다.
+그러면 BomLens Portal이 `CI_COMMIT_SHA`에 커밋 상태를 게시합니다. 0.31.0에서는
+[병합 결과 파이프라인](gate-mode.md#merged-results)을 쓰는 프로젝트의 소스 스캔에 이
+모드를 쓸 수 없습니다.
 
 커밋 상태 모드의 잡은 판정과 상관없이 통과하므로, 1번부터 3번까지 마치기 전에는 아무것도
 막지 않습니다. 종료 코드 잡을 그대로 두고 다음 순서로 바꾸십시오.

@@ -122,6 +122,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   is unchanged: the same requests, output and exit codes as before.
 - `TRUSTEDOSS_PIN_COMMIT` (GitLab, Jenkins) and `pin-commit` (action), off by
   default, pin an exit code mode scan to the built commit.
+- Known limit: in a GitLab merged results pipeline or merge train, a source scan
+  in commit status mode or with `TRUSTEDOSS_PIN_COMMIT` fails, because the merge
+  result commit is not on the source branch. Use exit code mode without the pin,
+  which scans the source branch, or merge request pipelines without merged
+  results. Container scans are not affected.
 - `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
   BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
   leaves the scanned image out of the components and stores the Go standard
