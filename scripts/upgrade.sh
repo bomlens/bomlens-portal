@@ -571,15 +571,13 @@ for path in (".env", ".env.example"):
 PYTHON
   ok "DT_* keys in .env (and .env.example) are commented out"
 
-  # ── 2.5 Reminder: 1-click full re-match (admin UI) ────────────────────────
+  # ── 2.5 Reminder: what the re-match does after the upgrade ───────────────
   title "Step 2.5 — Post-upgrade reminder"
   note "After the upgrade completes, the worker downloads the Trivy DB on"
   note "first boot (1-3 minutes) and the rematch beat re-walks every"
   note "project's most-recent SBOM on its 6-hourly schedule."
   note ""
-  note "To force an IMMEDIATE re-match of every project:"
-  note "  1. open /admin/health in the portal"
-  note "  2. click \"Trigger full re-match\" (W6-#43e — lands in v2.4.0 GA)"
+  note "The admin health page (/admin/health) shows how far it has got."
   ok "v2.3 → v2.4 prelude complete"
 else
   note "no DT artefacts detected — skipping v2.3 → v2.4 prelude."
