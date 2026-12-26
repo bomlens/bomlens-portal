@@ -1076,7 +1076,12 @@ def build_authenticated_clone_url(normalized_url: str, credential: str | None) -
 # token-level urlsplit sees the leading ``'`` as a path, finds no userinfo, and
 # leaks the credential. Matching the scheme://userinfo@ shape anywhere in the
 # string is robust against any surrounding quoting / punctuation.
-_USERINFO_IN_URL_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://)[^/@\s]+@")
+# Up to the last ``@`` before the next slash or space: a password can hold an
+# ``@``, ``?`` or ``#`` too. The lookbehind and the possessive quantifiers keep
+# the scan linear.
+_USERINFO_IN_URL_RE = re.compile(
+    r"((?<![A-Za-z0-9+.-])[0-9+.-]*+[A-Za-z][A-Za-z0-9+.-]*+://)[^/\s]+@"
+)
 
 
 def _scrub_clone_stderr(stderr: str, credential: str | None) -> str:

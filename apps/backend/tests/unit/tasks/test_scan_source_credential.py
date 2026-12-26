@@ -17,6 +17,7 @@ clone. The contract under test:
 
 from __future__ import annotations
 
+import time
 import uuid
 from contextlib import contextmanager
 from typing import Any
@@ -288,6 +289,35 @@ def test_scrub_clone_stderr_credential_none_still_redacts_via_regex() -> None:
     out = _scrub_clone_stderr(stderr, None)
     assert "ghp_SECRET" not in out
     assert "***@github.com/o/r.git" in out
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected"),
+    [
+        ("fatal: 'https://u:a@b@c@host/r.git/': no", "fatal: 'https://***@host/r.git/': no"),
+        ("from https://u:a@b@h/r to ssh://x:c@d@i/s", "from https://***@h/r to ssh://***@i/s"),
+        # An @ after the host, or in the sentence, belongs to neither address.
+        ("https://h/r@v1 failed, ask me@example.com", "https://h/r@v1 failed, ask me@example.com"),
+        ("https://h failed, ask me@example.com", "https://h failed, ask me@example.com"),
+        ("https://u:p?b@h/r and https://u:p#b@h", "https://***@h/r and https://***@h"),
+        ("url='1https://u:a@h/r'", "url='1https://***@h/r'"),
+    ],
+)
+def test_scrub_clone_stderr_masks_up_to_the_last_at_of_each_address(
+    stderr: str, expected: str
+) -> None:
+    from tasks.scan_source import _scrub_clone_stderr
+
+    assert _scrub_clone_stderr(stderr, None) == expected
+
+
+def test_scrub_clone_stderr_is_linear_in_a_long_run_of_scheme_characters() -> None:
+    from tasks.scan_source import _scrub_clone_stderr
+
+    started = time.perf_counter()
+    _scrub_clone_stderr("a" * 200_000, None)
+    _scrub_clone_stderr("a://" * 50_000, None)
+    assert time.perf_counter() - started < 2
 
 
 def test_scrub_clone_stderr_truncates_to_500_chars() -> None:
