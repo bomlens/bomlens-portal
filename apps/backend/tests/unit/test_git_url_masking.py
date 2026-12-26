@@ -23,7 +23,11 @@ from core.pii_mask import (
     mask_git_url,
     url_userinfo_is_redacted,
 )
-from core.url_guard import GitUrlValidationError, validate_git_url
+from core.url_guard import (
+    GitUrlValidationError,
+    validate_git_url,
+    validate_git_url_with_ip,
+)
 from schemas.scan import ProjectPublic
 from schemas.search_results import ProjectResult
 
@@ -154,6 +158,16 @@ def test_an_address_with_a_control_character_is_refused(character: str) -> None:
     with pytest.raises(GitUrlValidationError, match="control character") as refused:
         validate_git_url(f"https://8.8.8.8/o/pw-SECRET{character}r")
     assert "SECRET" not in str(refused.value)
+
+
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u3000"])
+def test_white_space_is_refused_in_a_new_address_only(space: str) -> None:
+    address = f"https://8.8.8.8/o/my{space}repo"
+    with pytest.raises(GitUrlValidationError, match="space"):
+        validate_git_url(address)
+    # The scan of an address stored before reads it as it did.
+    assert validate_git_url_with_ip(address) == (address, "8.8.8.8")
+    assert validate_git_url("  https://8.8.8.8/o/r ") == "https://8.8.8.8/o/r"
 
 
 @pytest.mark.parametrize("raw", [url for url, _ in _CREDENTIALED_URLS] + _CLEAN_URLS)

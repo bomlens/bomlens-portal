@@ -35,7 +35,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import bind_audit_team as _bind_audit_team
 from core.crypto import SecretEncryptionError, encrypt_secret
-from core.pii_mask import url_userinfo_is_redacted
+from core.pii_mask import mask_git_url, url_userinfo_is_redacted
 from core.security import CurrentUser
 from core.sql_safety import escape_like, git_url_without_credentials
 from core.url_guard import git_url_server
@@ -509,10 +509,10 @@ async def update_project(
     # supplies a fresh URL (no ``***`` userinfo) and flows through normally.
     incoming_git_url = updates.get("git_url")
     if isinstance(incoming_git_url, str) and url_userinfo_is_redacted(incoming_git_url):
-        if git_url_server(incoming_git_url) != git_url_server(project.git_url):
+        if incoming_git_url != mask_git_url(project.git_url):
             raise ProjectGitUrlMasked(
-                "git_url holds *** in place of a user name or password and names another"
-                " server than the stored address; send the address without that part"
+                "git_url holds *** in place of a user name or password and is not the"
+                " stored address; send the whole address"
             )
         updates.pop("git_url")
         log.info("project_update_ignored_redacted_git_url", project_id=str(project.id))

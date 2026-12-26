@@ -5,7 +5,7 @@
  * `apps/backend/schemas/scan.py`, which decides), and which of them are SSH.
  */
 const ACCEPTED =
-  /^(https?:\/\/|ssh:\/\/|git\+ssh:\/\/|git:\/\/|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:).+/i;
+  /^(https?:\/\/|ssh:\/\/|git\+ssh:\/\/|git:\/\/|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:)\S+\s*$/i;
 const SSH = /^(ssh:\/\/|git\+ssh:\/\/|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:)/i;
 
 export function isRepositoryUrl(value: string): boolean {

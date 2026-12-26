@@ -107,12 +107,38 @@ describe("SettingsTab", () => {
       await user.type(name, "Renamed");
       await user.click(screen.getByTestId("settings-save-button"));
       await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
-      expect(mockedUpdate.mock.calls[0]?.[1]).toMatchObject({
-        name: "Renamed",
-        git_url: address,
-      });
+      const sent = mockedUpdate.mock.calls[0]?.[1];
+      expect(sent).toMatchObject({ name: "Renamed" });
+      expect(sent).not.toHaveProperty("git_url");
     },
   );
+
+  it.each([
+    "https://github.com/org/my\trepo.git",
+    "https://github.com/org/my repo.git",
+    "https://github.com:port/org/repo.git",
+    "https://***@github.com/org/repo.git",
+  ])("saves other settings without sending the stored address %j", async (address) => {
+    const user = userEvent.setup();
+    const stored = project({ git_url: address, has_git_credential: true });
+    mockedUpdate.mockResolvedValue(stored);
+    renderTab(stored);
+    await user.type(screen.getByTestId("settings-name-input"), " two");
+    await user.click(screen.getByTestId("settings-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+    expect(mockedUpdate.mock.calls[0]?.[1]).not.toHaveProperty("git_url");
+  });
+
+  it("refuses a space in a new address", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    const url = screen.getByTestId("settings-git-url-input");
+    await user.clear(url);
+    await user.type(url, "https://github.com/org/my repo.git");
+    await user.click(screen.getByTestId("settings-save-button"));
+    expect(await screen.findByTestId("settings-git-url-error")).toBeInTheDocument();
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
 
   it.each(["ssh", "git"])("refuses a password in an %s:// address", async (scheme) => {
     const user = userEvent.setup();

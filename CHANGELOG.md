@@ -138,7 +138,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   take no password in an SSH or `git://` address, and project responses and the
   audit log show one as `***`.
 - A repository or ticket address with a tab, a line break or another control
-  character in it is refused.
+  character in it is refused, and a new repository address with a space.
+- A repository address sent back with `***` in it is taken only when it is the one
+  the project shows. With another path or server the API answers 422 with
+  `git_url_masked`.
 - The published OpenAPI document and Postman collection match the code: CI
   fails when either committed file is out of date.
 - Project search returns the repository address in the form the project page

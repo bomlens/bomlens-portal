@@ -82,6 +82,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
   const [confirmingArchive, setConfirmingArchive] = useState(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
 
+  const storedGitUrl = project?.git_url ?? "";
   const formSchema = z.object({
     name: z
       .string()
@@ -91,7 +92,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
     git_url: z
       .string()
       .refine(
-        (v) => v === "" || isRepositoryUrl(v),
+        (v) => v === "" || v === storedGitUrl || isRepositoryUrl(v),
         t("settings.errors.git_url_invalid"),
       )
       .refine((v) => !hasSshPassword(v), t("settings.errors.git_url_password")),
@@ -178,7 +179,11 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
       updateProject(projectId, {
         name: values.name,
         description: values.description || null,
-        git_url: values.git_url || null,
+        // Sent only when it changed: an address stored before a rule on new
+        // ones existed must not stop the other settings from being saved.
+        ...(values.git_url !== storedGitUrl
+          ? { git_url: values.git_url || null }
+          : {}),
         default_branch: values.default_branch || null,
         // Empty clears the declaration; the server normalises "" to null.
         declared_license: values.declared_license,

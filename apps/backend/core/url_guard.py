@@ -287,6 +287,7 @@ def _resolve_host_addresses(
 
 # A tab or line break inside an address: ``urlsplit`` drops it and ``git`` does
 # not, so the two would read different addresses.
+_WHITE_SPACE = re.compile(r"[\s\x00-\x1f\x7f]")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598
@@ -415,6 +416,8 @@ def validate_git_url(url: str) -> str:
     This is the schema-layer entry point. The worker-side fetch path uses
     :func:`validate_git_url_with_ip` so it can pin the resolved address
     into the ``git`` invocation and close the DNS-rebinding TOCTOU window.
+
+    White space is refused here only, so an address stored before still scans.
     """
     normalized, _ip = _validate_and_resolve(
         url,
@@ -423,6 +426,8 @@ def validate_git_url(url: str) -> str:
         allowed_schemes=_GIT_ALLOWED_SCHEMES,
         strip_scp_form=True,
     )
+    if _WHITE_SPACE.search(normalized):
+        raise GitUrlValidationError("git_url must not contain a space")
     return normalized
 
 

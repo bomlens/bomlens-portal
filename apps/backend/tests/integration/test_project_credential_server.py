@@ -162,15 +162,21 @@ async def test_the_shown_address_sent_back_changes_nothing(db_session: AsyncSess
     assert api.project.name == "renamed"
 
 
-async def test_a_masked_address_on_another_server_is_refused(db_session: AsyncSession) -> None:
-    """The address would be dropped and the credential for it kept."""
-    api = await _api(db_session, git_url=_STORED, credential=_OLD)
-    refused = await api.patch(
-        git_url="https://***@1.1.1.1/acme/api.git", git_credential=_NEW
-    )
-    assert refused.status_code == 422, refused.text
-    assert refused.json()["reason"] == "git_url_masked"
-    assert await api.stored() == (_STORED, _OLD)
+@pytest.mark.parametrize(
+    "sent", ["https://***@1.1.1.1/acme/api.git", "https://***@8.8.8.8/acme/other.git"]
+)
+async def test_a_masked_address_that_is_not_the_stored_one_is_refused(
+    db_session: AsyncSession, sent: str
+) -> None:
+    """The change would be dropped, and the credential sent for it kept."""
+    stored = "https://user:tok@8.8.8.8/acme/api.git"
+    api = await _api(db_session, git_url=stored, credential=_OLD)
+    for extra in ({}, {"git_credential": _NEW}):
+        refused = await api.patch(git_url=sent, **extra)
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["reason"] == "git_url_masked"
+        assert "tok" not in refused.text
+    assert await api.stored() == (stored, _OLD)
 
 
 async def test_a_credential_saved_meanwhile_is_seen(db_session: AsyncSession) -> None:
