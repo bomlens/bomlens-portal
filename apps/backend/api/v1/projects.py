@@ -113,7 +113,7 @@ from services.scan_service import (
 from services.source_archive_service import (
     ArchiveTooLarge,
     SourceArchiveError,
-    _load_accessible_project,
+    _load_writable_project,
     save_uploaded_archive,
 )
 from services.source_archive_service import (
@@ -1285,7 +1285,7 @@ async def _source_archive_preflight(
     if refusal is not None or project_id is None:
         return refusal
     try:
-        await _load_accessible_project(session, project_id=project_id, actor=actor)
+        await _load_writable_project(session, project_id=project_id, actor=actor)
     except SourceArchiveError as exc:
         return _problem_for_archive_error(request, exc)
     return None

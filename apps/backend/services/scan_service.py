@@ -47,6 +47,7 @@ from models import (
 )
 from schemas.scan import ScanCreate
 from services.dependency_scope import SCOPE_RULE_KEY
+from services.group_role import assert_may_write_project
 from services.source_archive_service import (
     SourceArchiveError,
     resolve_existing_archive,
@@ -818,7 +819,8 @@ async def prepare_scan_target(
     Guard order (CLAUDE.md §2 rule 1 — authz / existence ALWAYS before state):
 
       1. existence + team access — :class:`ProjectMissingForScan` (404) for an
-         unknown id; :class:`ScanForbidden` (403) for a project in another team.
+         unknown id; :class:`ScanForbidden` (403) for a project in another team,
+         and for a role below developer in the project's own team.
       2. project-scoped API-key boundary — a single-project CI key targeting a
          different project raises :class:`ScanForbidden` (403). (M-2)
       3. archived project — :class:`ScanArchivedConflict` (409). (H-7)
@@ -838,6 +840,7 @@ async def prepare_scan_target(
         raise ScanForbidden(
             f"actor is not a member of team {project.team_id}",
         )
+    await assert_may_write_project(session, actor, project.team_id, refuse=ScanForbidden)
 
     # feat/demo-sandbox-scan (H-2) — in public-demo sandbox mode, confine writes
     # to the seeded "Demo Sandbox" project. A no-op when the carve-out is off.
@@ -1238,6 +1241,7 @@ async def _delete_scan_once(
     if not await can_access_group(session, actor, project.team_id):
         # Existence-hide: a scan in another team reads as "not found".
         raise ScanNotFound(f"scan {scan_id} not found")
+    await assert_may_write_project(session, actor, project.team_id, refuse=ScanForbidden)
 
     if scan.status in ("queued", "running"):
         raise ScanDeleteConflict(

@@ -12,12 +12,17 @@ ask the question without importing the findings service.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import is_super_admin
-from core.security import CurrentUser
+from core.security import CurrentUser, _has_at_least
 
 #: Roles that administer a group.
 GROUP_ADMIN_ROLES = frozenset({"group_admin", "super_admin"})
+#: Lowest role that may change a project of the group.
+PROJECT_WRITE_MIN_ROLE = "developer"
 
 
 def role_in_group(
@@ -52,4 +57,32 @@ def is_group_admin(actor: CurrentUser, group_id: uuid.UUID, *, role: str | None 
     return role_in_group(actor, group_id, role=role) in GROUP_ADMIN_ROLES
 
 
-__all__ = ["GROUP_ADMIN_ROLES", "is_group_admin", "role_in_group"]
+async def assert_may_write_project(
+    session: AsyncSession,
+    actor: CurrentUser,
+    group_id: uuid.UUID,
+    *,
+    refuse: Callable[[str], Exception],
+) -> None:
+    """Raise ``refuse(detail)`` unless the caller holds at least
+    :data:`PROJECT_WRITE_MIN_ROLE` in ``group_id``, the project's own group.
+
+    The role is the nearest membership on the group path
+    (:func:`services.security_check_access.effective_project_role`). Call it
+    after the reach check, which owns the answer an outsider gets, and before
+    reading any state.
+    """
+    from services.security_check_access import effective_project_role
+
+    role = await effective_project_role(session, actor, group_id)
+    if role is None or not _has_at_least(role, PROJECT_WRITE_MIN_ROLE):
+        raise refuse(f"this requires role >= {PROJECT_WRITE_MIN_ROLE} in the project's group")
+
+
+__all__ = [
+    "GROUP_ADMIN_ROLES",
+    "PROJECT_WRITE_MIN_ROLE",
+    "assert_may_write_project",
+    "is_group_admin",
+    "role_in_group",
+]
