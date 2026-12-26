@@ -168,7 +168,8 @@ def record_stopped_by_parent(
     Uses a connection of its own, closed before returning. The main process
     forks the pool's children, and a child must not inherit an open one from
     ``core.db``'s pool. The waits are bounded because the main process does
-    nothing else meanwhile.
+    nothing else meanwhile. One is not: a peer that takes the query and then
+    never answers.
     """
     try:
         if timed_out_run is not None:

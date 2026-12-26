@@ -265,3 +265,17 @@ def test_a_negative_retention_is_floored_at_zero(
     monkeypatch.setenv("TASK_RUN_RETENTION_DAYS", "-5")
 
     assert rec.task_run_retention_days() == 0
+
+
+def test_the_main_process_connects_with_bounded_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def refuse(*_: Any, **kwargs: Any) -> None:
+        seen.update(kwargs["connect_args"])
+        raise RuntimeError("stop here")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@localhost/db")
+    monkeypatch.setattr(rec, "create_engine", refuse)
+    rec.record_stopped_by_parent(celery_task_id="x", attempt=1, detail_code="task_run.cancelled")
+
+    assert seen == {"connect_timeout": 3, "tcp_user_timeout": 3000}

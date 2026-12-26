@@ -327,8 +327,8 @@ Each execution of a background task is one row in the `task_runs` table, and
 | `interrupted` | The portal learned that the run will not report an end. `result.detail_code` says how, when that is known: `task_run.redelivered` (its worker was stopped and the queue delivered the task again), `task_run.cancelled` or `task_run.expired` |
 | empty | Still running, or its worker was stopped and nothing has noticed yet |
 
-Tasks that refresh a catalog or the vulnerability database, and a few others,
-do not end as `failed` when their work fails. They keep the data they have and
+Scheduled tasks that refresh a catalog or the vulnerability database, and a few
+others, do not end as `failed` when their work fails. They keep the data they have and
 end as `skipped`, with a reason such as `trivy_failed`, `trivy_timeout`,
 `feed_unavailable` or `unexpected:` and the exception's type. An alert on
 `outcome="failed"` does not see these, and the metric does not carry the
@@ -354,8 +354,10 @@ type and at most a status (an HTTP status, a system error, an SQL error code),
 because a message can contain database values, URLs or command lines. In the
 stored messages, passwords, tokens and API keys are replaced with `***`. Such a
 filter knows only the forms it was written for, so treat the column as
-you treat the logs. The full message is in the worker's log, where
-`task_id` has the value of the row's `celery_task_id`.
+you treat the logs. The full message is in the worker's log: search
+it for the row's `celery_task_id`. The message is on the plain-text line
+`Task <name>[<id>] raised ...`, or `Task <name>[<id>] retry: ...` for an attempt
+that was retried.
 
 Rows written before 0.32.0 are not changed: `error` and `schedule_name` are
 empty in them, a retried attempt reads `failed`, a task that was switched off

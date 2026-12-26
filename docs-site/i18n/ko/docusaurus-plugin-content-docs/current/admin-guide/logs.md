@@ -56,7 +56,7 @@ docker-compose logs --no-color beat worker-default \
 
 "이 작업이 요즘 어땠는가"는 로그보다 관리자 화면의 작업 실행 이력이 더 잘 답합니다. 실행마다
 한 행이 결과, 소요 시간, 오류 종류와 함께 남고, 로그가 회전돼도 사라지지 않습니다. 전체 오류
-메시지는 로그에만 있으며, 로그의 `task_id`가 그 행의 `celery_task_id`입니다.
+메시지는 로그에만 있으며, 그 행의 `celery_task_id`로 찾습니다.
 [실행이 끝난 방식](disk-and-health.md#task-run-outcomes)을 참고하십시오.
 
 ## 레벨
