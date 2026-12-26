@@ -175,7 +175,7 @@ Look at these in particular:
 
 If people sign in through GitHub, Google or OIDC, check the callback registered with the provider. The portal now announces `https://<your domain>/auth/oauth/<provider>/callback` (`PORTAL_PUBLIC_URL` in place of `https://<your domain>` when it is set). Behind a proxy that ends TLS it used to announce `http://`, so add the `https://` address before the upgrade, or the provider refuses the sign-in. A GitHub OAuth app that holds a single callback address cannot carry both: change it at the time of the upgrade.
 
-`PORTAL_PUBLIC_URL` on another host name than the one people use changes the callback too, so register that one. With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a provider answers 503 instead of taking the address from the request. If the portal is opened over `http://`, set `PORTAL_PUBLIC_URL` to that address; on Helm this is the case to check when `ingress.tls.enabled` is `false`.
+`PORTAL_PUBLIC_URL` on another host name than the one people use changes the callback too, so register that one. A sign-in through a provider that starts on another host name moves to the public address first and ends there, so people must be able to reach it. With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a provider answers 503 instead of taking the address from the request. If the portal is opened over `http://`, set `PORTAL_PUBLIC_URL` to that address so that links in mails work; on Helm this is the case to check when `ingress.tls.enabled` is `false`. Signing in through a provider needs `https://`: the browser does not keep the sign-in's cookies on an `http://` portal.
 
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 

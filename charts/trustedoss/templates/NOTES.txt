@@ -115,8 +115,8 @@ WARNING: env.corsAllowedOrigins is empty. Production CORS MUST enumerate origins
 
 WARNING: ingress.tls.enabled=false and env.portalPublicUrl is empty, so links in
 mails and the callback of a sign-in provider use https://{{ .Values.ingress.host }}.
-If the portal is opened over http, set env.portalPublicUrl to that address, or
-signing in through a provider fails.
+If the portal is opened over http, set env.portalPublicUrl to that address for
+the links. Signing in through a provider needs https.
 {{- end }}
 {{- else -}}
 Ingress is disabled — port-forward to reach the portal:

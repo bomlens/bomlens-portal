@@ -53,8 +53,10 @@ async def test_the_provider_returns_to_the_public_address(
 
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    # The same host, over the http a proxy that ends TLS passes on. Another
+    # host is first moved to this one (test_oauth_login_binding.py).
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://asked.example"
+        transport=ASGITransport(app=app), base_url=f"http://{urlsplit(callback).hostname}"
     ) as client:
         response = await client.get("/auth/oauth/github/authorize")
     assert response.status_code == 302, response.text

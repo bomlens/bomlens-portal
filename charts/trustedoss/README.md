@@ -476,7 +476,7 @@ first place.
 | `ingress.annotations` | cert-manager + nginx timeouts | `cert-manager.io/cluster-issuer` drives TLS issuance. |
 | `ingress.uploads.enabled` | `true` | One more Ingress per large upload path, ingress-nginx only. |
 | `ingress.uploads.<name>.bodySize` | `11m` / `33m` / `101m` / `10241m` | `securityCheck`, `sbom`, `sourceArchive`, `backupRestore`. |
-| `ingress.tls.enabled` | `true` | With `false`, set `env.portalPublicUrl` too: links in mails and the callback of a sign-in provider otherwise use `https://`. |
+| `ingress.tls.enabled` | `true` | With `false`, set `env.portalPublicUrl` too: links in mails and the callback of a sign-in provider otherwise use `https://`. Signing in through a provider needs https. |
 | `ingress.tls.secretName` | `""` | Defaults to `<fullname>-tls`. |
 
 ### Metrics and ServiceMonitor (`metrics.*`)

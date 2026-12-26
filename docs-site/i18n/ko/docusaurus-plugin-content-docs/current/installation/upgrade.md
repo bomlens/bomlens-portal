@@ -175,7 +175,7 @@ grep -nE '^(DISK_GUARD_EXTRA_PATHS|DISK_HARD_LIMIT_PCT|EOL_|JSONB_ROW_SIZE_LIMIT
 
 GitHub, Google, OIDC로 로그인한다면 제공자에 등록한 콜백 주소를 확인하세요. 이제 포털은 `https://<도메인>/auth/oauth/<제공자>/callback`을 보냅니다(`PORTAL_PUBLIC_URL`을 설정했으면 `https://<도메인>` 대신 그 주소). 전에는 TLS를 끝내는 프록시 뒤에서 `http://`로 보냈으므로, 업그레이드하기 전에 `https://` 주소를 등록해 두지 않으면 제공자가 로그인을 거부합니다. 콜백 주소를 하나만 등록할 수 있는 GitHub OAuth 앱은 두 주소를 함께 둘 수 없으므로 업그레이드하는 시점에 바꾸세요.
 
-`PORTAL_PUBLIC_URL`이 사용자가 접속하는 주소와 다른 호스트이면 콜백도 그 주소로 바뀌므로 그 주소를 등록하세요. `DOMAIN`과 `PORTAL_PUBLIC_URL`을 모두 설정하지 않으면 요청의 주소를 쓰지 않고, 제공자를 통한 로그인은 503을 반환합니다. 포털을 `http://`로 연다면 `PORTAL_PUBLIC_URL`에 그 주소를 설정하세요. Helm에서 `ingress.tls.enabled`가 `false`이면 이 경우에 해당하는지 확인하세요.
+`PORTAL_PUBLIC_URL`이 사용자가 접속하는 주소와 다른 호스트이면 콜백도 그 주소로 바뀌므로 그 주소를 등록하세요. 다른 호스트에서 시작한 제공자 로그인은 먼저 공개 주소로 옮겨 가서 그곳에서 끝나므로, 사용자가 공개 주소에 접속할 수 있어야 합니다. `DOMAIN`과 `PORTAL_PUBLIC_URL`을 모두 설정하지 않으면 요청의 주소를 쓰지 않고, 제공자를 통한 로그인은 503을 반환합니다. 포털을 `http://`로 연다면 메일의 링크가 동작하도록 `PORTAL_PUBLIC_URL`에 그 주소를 설정하세요. Helm에서 `ingress.tls.enabled`가 `false`이면 이 경우에 해당하는지 확인하세요. 제공자를 통한 로그인에는 `https://`가 필요합니다. `http://` 포털에서는 브라우저가 로그인 쿠키를 보관하지 않습니다.
 
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 

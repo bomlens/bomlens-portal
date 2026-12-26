@@ -151,6 +151,39 @@ def _delete_login_cookie(response: Response, name: str) -> None:
     )
 
 
+#: Set on the one redirect of :func:`_start_at_public_address`.
+MOVED_PARAM = "at_public_address"
+
+
+def _start_at_public_address(
+    request: Request, provider: str, redirect_after: str | None
+) -> RedirectResponse | None:
+    """Send a sign-in opened on another host name to the public address, once.
+
+    The provider returns to the public address and the cookie stays with the
+    host that set it, so a sign-in started elsewhere cannot finish. Ports are
+    not compared, since cookies ignore them, nor is the scheme, which a proxy
+    that ends TLS changes. A proxy that rewrites Host always looks like another
+    host name, so a request that was already moved goes on from here.
+
+    The target is built from the configuration alone; ``redirect_after`` is
+    checked where it is used (``safe_redirect_after``).
+    """
+    base = portal_public_base_url()
+    if base is None or MOVED_PARAM in request.query_params:
+        return None
+    if (request.url.hostname or "").lower() == (urlsplit(base).hostname or "").lower():
+        return None
+    query = {MOVED_PARAM: "1"}
+    if redirect_after is not None:
+        query["redirect_after"] = redirect_after
+    path = request.app.url_path_for("oauth_authorize", provider=provider)
+    log.info("oauth_authorize_moved_to_public_address", provider=provider)
+    return RedirectResponse(
+        f"{base}{path}?{urlencode(query)}", status_code=status.HTTP_302_FOUND
+    )
+
+
 def _set_login_cookie(
     request: Request, response: Response, *, state: str, browser_secret: str
 ) -> None:
@@ -310,7 +343,9 @@ async def authorize(
     """
     Public — no authentication required.
 
-    302 → provider's authorize URL with a signed state. Returns:
+    302 → provider's authorize URL with a signed state, or first to this
+    route on the portal's public address when it was opened on another host
+    name (:func:`_start_at_public_address`). Returns:
       - 503 + ``oauth_provider_disabled`` Problem Details when the
         provider's client id/secret is not configured.
       - 503 Problem Details when the portal's own address is unknown (see
@@ -329,6 +364,10 @@ async def authorize(
     """
     if demo_read_only():
         return _demo_read_only_blocked(request, provider=provider)
+
+    moved = _start_at_public_address(request, provider, redirect_after)
+    if moved is not None:
+        return moved
 
     try:
         callback_uri = _redirect_uri_for(request, provider)

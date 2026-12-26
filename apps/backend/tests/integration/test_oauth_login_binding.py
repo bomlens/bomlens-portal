@@ -235,6 +235,7 @@ async def test_the_cookie_is_out_of_reach_of_scripts_and_other_hosts(
 ) -> None:
     monkeypatch.setenv("APP_ENV", env)
     monkeypatch.setenv("OAUTH_STATE_TTL_SECONDS", "120")
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example")
     client = browser()
     response = await client.get("/auth/oauth/github/authorize")
     (morsel,) = SimpleCookie(response.headers["set-cookie"]).values()
@@ -322,3 +323,96 @@ async def test_a_second_factor_still_completes_the_sign_in(
     )
     assert done.status_code == 200, done.text
     assert "refresh_token" in done.cookies
+
+
+# ---------------------------------------------------------------------------
+# A portal opened on another host name than its public address
+# ---------------------------------------------------------------------------
+
+
+async def test_a_sign_in_opened_on_another_host_moves_and_finishes(
+    browser: Callable[[], AsyncClient],
+    exchanged: list[dict[str, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example")
+    client = browser()
+    page = "/projects?q=a&b=c#x"
+    first = await client.get(
+        "https://10.0.0.7:8443/auth/oauth/github/authorize", params={"redirect_after": page}
+    )
+    assert first.status_code == 302
+    target = urlsplit(first.headers["location"])
+    assert (target.scheme, target.netloc, target.path) == (
+        "https",
+        "portal.example",
+        "/auth/oauth/github/authorize",
+    )
+    assert parse_qs(target.query) == {"at_public_address": ["1"], "redirect_after": [page]}
+    assert "set-cookie" not in first.headers
+
+    second = await client.get(first.headers["location"])
+    sent = parse_qs(urlsplit(second.headers["location"]).query)
+    assert sent["redirect_uri"] == ["https://portal.example/auth/oauth/github/callback"]
+    assert _signed_in(await _return(client, sent["state"][0], _person()))
+
+
+@pytest.mark.parametrize(
+    ("public", "opened"),
+    [
+        ("https://portal.example", "https://portal.example"),
+        ("https://portal.example", "http://PORTAL.example:8080"),
+        ("https://portal.example:8443", "https://portal.example"),
+        (None, "https://elsewhere.example"),
+    ],
+)
+async def test_a_sign_in_on_the_public_host_is_not_moved(
+    browser: Callable[[], AsyncClient],
+    exchanged: list[dict[str, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    public: str | None,
+    opened: str,
+) -> None:
+    monkeypatch.delenv("DOMAIN", raising=False)
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", public or "")
+    response = await browser().get(f"{opened}/auth/oauth/github/authorize")
+    assert response.headers["location"].startswith("https://github.com/")
+
+
+async def test_a_sign_in_is_moved_only_once(
+    browser: Callable[[], AsyncClient],
+    exchanged: list[dict[str, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Behind a proxy that rewrites Host, every request looks like another host."""
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example")
+    client = browser()
+    first = await client.get("https://backend:8000/auth/oauth/github/authorize")
+    again = first.headers["location"].replace("https://portal.example", "https://backend:8000")
+    second = await client.get(again)
+    assert second.headers["location"].startswith("https://github.com/")
+
+
+@pytest.mark.parametrize("page", ["https://evil.example/", "//evil.example", "/\\evil.example"])
+async def test_moving_a_sign_in_never_leaves_the_configured_address(
+    browser: Callable[[], AsyncClient],
+    exchanged: list[dict[str, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    page: str,
+) -> None:
+    """Neither the Host header nor ``redirect_after`` chooses the target, and
+    the page is still checked before anybody is sent to it."""
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "https://portal.example")
+    client = browser()
+    first = await client.get(
+        "https://evil.example/auth/oauth/github/authorize",
+        params={"redirect_after": page},
+        headers={"x-forwarded-host": "evil.example"},
+    )
+    assert urlsplit(first.headers["location"]).netloc == "portal.example"
+    second = await client.get(first.headers["location"])
+    state = parse_qs(urlsplit(second.headers["location"]).query)["state"][0]
+    done = await _return(client, state, _person())
+    assert _signed_in(done)
+    assert "evil" not in done.headers["location"]
