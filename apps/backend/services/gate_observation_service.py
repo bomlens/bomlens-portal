@@ -17,8 +17,8 @@ What is counted:
   ``warn``: one observed commit, and one would-block commit when its stored
   ``verdict`` is ``fail``. A gate that already blocks is not counted.
 * Live projects the caller can read, attributed to the group each one is in
-  now. Archived projects are left out, as ``policy_loosening_preview`` leaves
-  them out.
+  now. Archived projects are left out: these are the commits being judged now.
+  ``policy_loosening_preview`` counts them, since a restore brings them back.
 
 ``verdict`` answers for the policy's mode. The commit status of an upload gate
 can be capped to observe whatever the mode (``commit_status_observe_reason``,

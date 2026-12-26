@@ -320,7 +320,7 @@ async def test_a_project_key_counts_its_project_only(db_factory, world: PolicyWo
     assert [gid for gid, _ in found.groups] == [world.root.id]
 
 
-async def test_archived_projects_are_left_out_as_the_preview_leaves_them_out(
+async def test_archived_projects_are_left_out_though_the_preview_counts_them(
     client: AsyncClient, db_factory, world: PolicyWorld
 ) -> None:
     async with db_factory() as session:
@@ -339,7 +339,7 @@ async def test_archived_projects_are_left_out_as_the_preview_leaves_them_out(
 
     body = await _get(client, world.super_admin, group_id=world.child.id)
     assert _by_type(body["totals"])["sast"] == (2, 2, 2, 2)
-    assert preview.affected_project_count == 2
+    assert preview.affected_project_count == 3
 
 
 async def test_the_query_reads_what_check_record_writes(
