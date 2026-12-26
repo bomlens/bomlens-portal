@@ -190,6 +190,40 @@ async def test_signed_sbom_is_downloadable_after_cleanup(
     assert not any(b"PRIVATE-KEY" in data for data in kept)
 
 
+@pytest.mark.parametrize(("setting", "logged"), [(None, False), ("false", False), ("true", True)])
+async def test_the_bundle_says_how_this_signature_is_verified(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, setting: str | None, logged: bool
+) -> None:
+    monkeypatch.delenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", raising=False)
+    if setting is not None:
+        monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", setting)
+    project_id, headers, _ = await _seed_project(client)
+    scan_id = await _run_scan(project_id)
+    # Changed after the scan: the bundle describes the signature, not the setting.
+    monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", "false" if logged else "true")
+
+    with sync_session_scope() as session:
+        assert session.get_one(Scan, scan_id).scan_metadata["signature_public_log"] is logged
+    response = await client.get(
+        f"/v1/projects/{project_id}/sbom/signature-bundle", headers=headers
+    )
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        readme = zf.read("VERIFY.md").decode()
+    assert ("      --insecure-ignore-tlog=true \\" in readme) is not logged
+
+
+async def test_an_unreadable_upload_setting_leaves_the_scan_unsigned(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", "nonsense")
+    project_id, headers, _ = await _seed_project(client)
+    scan_id = await _run_scan(project_id)
+    assert (await _statuses(client, project_id, headers))["signature"] == 404
+    with sync_session_scope() as session:
+        outcomes = session.get_one(Scan, scan_id).scan_metadata["stage_outcomes"]
+    assert outcomes["sign"] == {"reason": "failed"}
+
+
 async def test_another_team_gets_the_same_answer_as_for_an_unknown_project(
     client: AsyncClient, workspace: Path
 ) -> None:

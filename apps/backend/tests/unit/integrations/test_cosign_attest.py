@@ -387,6 +387,8 @@ def test_key_based_argv_uses_attest_blob_and_predicate_and_type(
     monkeypatch.setenv("GITHUB_APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
     secret_pw = "sup3r-s3cret-passphrase"
     monkeypatch.setenv("COSIGN_KEY_PASSWORD_ENCRYPTED", encrypt_secret(secret_pw))
+    # The command without the log: test_cosign_public_log.py.
+    monkeypatch.setenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", "true")
 
     captured = _capture_run(monkeypatch)
     result = _attest(tmp_path, keyless=False)

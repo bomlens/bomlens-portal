@@ -2311,6 +2311,26 @@ def cosign_key_password_encrypted() -> str | None:
     return raw.strip()
 
 
+def cosign_key_rekor_upload_enabled() -> bool:
+    """Whether a key-based signature is also written to the public Rekor log.
+
+    Default ``false``: an entry in that log is public and can never be deleted,
+    and a network without internet access could not sign at all. Keyless signing
+    ignores this, because its signatures cannot be verified without the log.
+
+    Raises:
+        ValueError: the value is neither a true nor a false spelling. Reading it
+            as one of them would sign in a way the operator did not ask for, so
+            the caller leaves the SBOM unsigned. Read at call time (rule #11).
+    """
+    raw = os.getenv("COSIGN_KEY_REKOR_UPLOAD_ENABLED", "false").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("", "0", "false", "no", "off"):
+        return False
+    raise ValueError("COSIGN_KEY_REKOR_UPLOAD_ENABLED must be true or false")
+
+
 def cosign_timeout_seconds() -> int:
     """Hard wall-clock limit (seconds) for one cosign invocation.
 

@@ -57,8 +57,13 @@ Security
 
 Outputs (key-based)
 -------------------
-``cosign sign-blob --key <key> --output-signature <sig> <blob>`` produces a
-detached signature file. We persist it as the ``sbom_cyclonedx_sig`` artifact.
+A detached signature file, persisted as the ``sbom_cyclonedx_sig`` artifact.
+
+By default nothing is sent to the public Rekor log
+(``COSIGN_KEY_REKOR_UPLOAD_ENABLED``). cosign is then run with a
+``--signing-config`` that names no service, see :func:`_cosign_unlogged`. The
+signature is taken out of the bundle cosign writes, so the stored files are the
+same whether or not the log was used.
 
 Outputs (keyless)
 -----------------
@@ -73,6 +78,7 @@ import json
 import re
 import shutil
 import subprocess  # noqa: S404 — running a vetted local binary, not user input
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -82,6 +88,7 @@ import structlog
 from core.config import (
     cosign_key_password_encrypted,
     cosign_key_path,
+    cosign_key_rekor_upload_enabled,
     cosign_keyless,
     cosign_timeout_seconds,
     scan_backend_mode,
@@ -108,6 +115,8 @@ class SignResult:
       - ``signature_path`` always points at the detached signature file.
       - ``certificate_path`` is set only for the keyless flow (Fulcio cert).
       - ``mode`` is ``"key"`` or ``"keyless"``.
+      - ``public_log`` tells whether the signature is in the public Rekor log,
+        which decides how it is verified.
     """
 
     signed: bool
@@ -115,6 +124,7 @@ class SignResult:
     signature_path: Path | None = None
     certificate_path: Path | None = None
     skip_reason: str | None = None
+    public_log: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,6 +175,18 @@ _SKIP_PREDICATE_WRITE = "predicate_write_failed"
 # NOT report success in that case — treat it as a skip rather than silently dropping
 # the trust anchor. Key-based flows are unaffected (their trust anchor is the key).
 _SKIP_NO_CERTIFICATE = "keyless_certificate_missing"
+_SKIP_UPLOAD_SETTING = "rekor_upload_setting_invalid"
+_SKIP_SIGN_FILES = "signing_files_not_usable"
+# Too late to undo, but the scan must not claim that nothing was published.
+_SKIP_UNEXPECTED_LOG_ENTRY = "unexpected_public_log_entry"
+
+#: What ``cosign signing-config create`` writes when no service is named: no
+#: transparency log and no timestamp authority.
+_NO_SERVICES_SIGNING_CONFIG = {
+    "mediaType": "application/vnd.dev.sigstore.signingconfig.v0.2+json",
+    "rekorTlogConfig": {},
+    "tsaConfig": {},
+}
 
 
 # ---------------------------------------------------------------------------
@@ -214,12 +236,19 @@ def sign_blob(
     signature_path = output_dir / "sbom.cdx.json.sig"
     certificate_path = output_dir / "sbom.cdx.json.cert"
 
+    try:
+        public_log = use_keyless or cosign_key_rekor_upload_enabled()
+    except ValueError as exc:
+        log.warning("cosign_sign_skipped", reason=_SKIP_UPLOAD_SETTING, detail=str(exc))
+        return SignResult(signed=False, skip_reason=_SKIP_UPLOAD_SETTING)
+
     if mode_backend == "mock":
         return _write_mock_signature(
             blob_path=blob_path,
             signature_path=signature_path,
             certificate_path=certificate_path,
             keyless=use_keyless,
+            public_log=public_log,
         )
 
     if shutil.which("cosign") is None:
@@ -238,6 +267,7 @@ def sign_blob(
     return _sign_key_based(
         blob_path=blob_path,
         signature_path=signature_path,
+        public_log=public_log,
         timeout=timeout,
     )
 
@@ -297,6 +327,12 @@ def attest_blob(
     attestation_path = output_dir / "sbom.intoto.jsonl"
     certificate_path = output_dir / "sbom.attest.cert"
 
+    try:
+        public_log = use_keyless or cosign_key_rekor_upload_enabled()
+    except ValueError as exc:
+        log.warning("cosign_attest_skipped", reason=_SKIP_UPLOAD_SETTING, detail=str(exc))
+        return AttestResult(attested=False, skip_reason=_SKIP_UPLOAD_SETTING)
+
     # Serialize the predicate to disk first — cosign reads it via --predicate.
     # A write failure is its own skip token (distinct from a cosign exit).
     try:
@@ -336,6 +372,7 @@ def attest_blob(
         predicate_path=predicate_path,
         predicate_type=predicate_type,
         attestation_path=attestation_path,
+        public_log=public_log,
         timeout=timeout,
     )
 
@@ -346,6 +383,7 @@ def _attest_key_based(
     predicate_path: Path,
     predicate_type: str,
     attestation_path: Path,
+    public_log: bool,
     timeout: int,
 ) -> AttestResult:
     """Key-based ``cosign attest-blob --key <key>`` flow (the D2 default).
@@ -375,6 +413,31 @@ def _attest_key_based(
 
     env = scrubbed_env_for_cosign()
     env["COSIGN_PASSWORD"] = password
+
+    if not public_log:
+        log.info("cosign_attest_start", mode="key", public_log=False, blob=str(blob_path))
+        try:
+            bundle = _cosign_unlogged(
+                ["attest-blob", "--predicate", str(predicate_path), "--type", predicate_type],
+                key_path=key_path,
+                blob_path=blob_path,
+                env=env,
+                timeout=timeout,
+            )
+            envelope = bundle.get("dsseEnvelope")
+            if not (isinstance(envelope, dict) and envelope.get("signatures")):
+                raise _UnloggedSigningError(_SKIP_FAILED, "no attestation in the bundle")
+            attestation_path.write_text(json.dumps(envelope), encoding="utf-8")
+        except _UnloggedSigningError as exc:
+            _log_unlogged_failure("cosign_attest_skipped", exc)
+            return AttestResult(attested=False, skip_reason=exc.reason)
+        except OSError as exc:
+            log.warning(
+                "cosign_attest_skipped", reason=_SKIP_SIGN_FILES, detail=str(exc)[:200]
+            )
+            return AttestResult(attested=False, skip_reason=_SKIP_SIGN_FILES)
+        log.info("cosign_attest_succeeded", mode="key", attestation=str(attestation_path))
+        return AttestResult(attested=True, mode="key", attestation_path=attestation_path)
 
     cmd = [
         "cosign",
@@ -514,10 +577,99 @@ def _attest_keyless(
 # ---------------------------------------------------------------------------
 
 
+class _UnloggedSigningError(Exception):
+    """:func:`_cosign_unlogged` got no usable signature. ``detail`` holds no secret."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def _log_unlogged_failure(event: str, exc: _UnloggedSigningError) -> None:
+    """An unsigned scan is a warning. A public record nobody asked for is an error."""
+    write = log.error if exc.reason == _SKIP_UNEXPECTED_LOG_ENTRY else log.warning
+    write(event, reason=exc.reason, mode="key", detail=exc.detail)
+
+
+def _cosign_unlogged(
+    args: list[str], *, key_path: Path, blob_path: Path, env: dict[str, str], timeout: int
+) -> dict[str, Any]:
+    """Run a cosign signing command that contacts no service; return its bundle.
+
+    ``--signing-config`` lists the services cosign may use, and ours lists none.
+    That holds across cosign upgrades better than ``--tlog-upload=false``:
+    that flag, ``--use-signing-config`` and the old output format are all
+    deprecated, and once cosign fetches its default signing config regardless,
+    a signature would go to the public log again. A cosign that drops
+    ``--signing-config`` exits with an unknown flag instead. ``--yes`` is left
+    out on purpose: it is the consent to a public log entry, and cosign 2.6
+    asks for it because it ignores the config here. With no terminal the answer
+    is no.
+
+    The config and the bundle are kept out of the scan workspace, which the
+    scanned project's own build can write to.
+
+    cosign reads any ``COSIGN_<OPTION>`` variable as that option. Those meant
+    for keyless signing (``COSIGN_OIDC_ISSUER``) make it refuse the config, and
+    ``COSIGN_YES`` would be the consent left out above, so only the password is
+    passed on.
+
+    Raises:
+        _UnloggedSigningError: cosign failed, or the bundle is not the expected one.
+        OSError: the temporary files could not be written or read.
+    """
+    env = {
+        name: value
+        for name, value in env.items()
+        if name == "COSIGN_PASSWORD" or not name.startswith(("COSIGN_", "SIGSTORE_"))
+    }
+    with tempfile.TemporaryDirectory(prefix="cosign-") as tmp:
+        config_path = Path(tmp) / "signing-config.json"
+        bundle_path = Path(tmp) / "bundle.json"
+        config_path.write_text(json.dumps(_NO_SERVICES_SIGNING_CONFIG), encoding="utf-8")
+        cmd = [
+            "cosign",
+            *args,
+            "--signing-config",
+            str(config_path),
+            "--key",
+            str(key_path),
+            "--bundle",
+            str(bundle_path),
+            # After ``--`` so a path that looks like an option is not one.
+            "--",
+            str(blob_path),
+        ]
+        completed = _run_cosign(cmd, env=env, timeout=timeout)
+        if completed is None:
+            raise _UnloggedSigningError(_SKIP_TIMEOUT)
+        if completed.returncode != 0:
+            raise _UnloggedSigningError(
+                _SKIP_FAILED,
+                f"exit {completed.returncode}: {_safe_stderr(completed.stderr)}",
+            )
+        if not bundle_path.exists():
+            raise _UnloggedSigningError(_SKIP_FAILED, "no bundle")
+        try:
+            bundle = json.loads(bundle_path.read_bytes())
+        except ValueError as exc:
+            raise _UnloggedSigningError(_SKIP_FAILED, "the bundle is not JSON") from exc
+    material = bundle.get("verificationMaterial") if isinstance(bundle, dict) else None
+    if not isinstance(material, dict):
+        raise _UnloggedSigningError(_SKIP_FAILED, "not a Sigstore bundle")
+    if material.get("tlogEntries"):
+        raise _UnloggedSigningError(
+            _SKIP_UNEXPECTED_LOG_ENTRY, "cosign wrote a transparency log entry"
+        )
+    return dict(bundle)
+
+
 def _sign_key_based(
     *,
     blob_path: Path,
     signature_path: Path,
+    public_log: bool,
     timeout: int,
 ) -> SignResult:
     """Key-based ``cosign sign-blob --key <key>`` flow (the D2 default)."""
@@ -557,10 +709,30 @@ def _sign_key_based(
     # An empty string is the correct value for a passwordless key.
     env["COSIGN_PASSWORD"] = password
 
+    if not public_log:
+        log.info("cosign_sign_start", mode="key", public_log=False, blob=str(blob_path))
+        try:
+            bundle = _cosign_unlogged(
+                ["sign-blob"], key_path=key_path, blob_path=blob_path, env=env, timeout=timeout
+            )
+            message = bundle.get("messageSignature")
+            signature = message.get("signature") if isinstance(message, dict) else None
+            if not (isinstance(signature, str) and signature):
+                raise _UnloggedSigningError(_SKIP_FAILED, "no signature in the bundle")
+            signature_path.write_text(signature, encoding="utf-8")
+        except _UnloggedSigningError as exc:
+            _log_unlogged_failure("cosign_sign_skipped", exc)
+            return SignResult(signed=False, skip_reason=exc.reason)
+        except OSError as exc:
+            log.warning("cosign_sign_skipped", reason=_SKIP_SIGN_FILES, detail=str(exc)[:200])
+            return SignResult(signed=False, skip_reason=_SKIP_SIGN_FILES)
+        log.info("cosign_sign_succeeded", mode="key", signature=str(signature_path))
+        return SignResult(signed=True, mode="key", signature_path=signature_path)
+
     cmd = [
         "cosign",
         "sign-blob",
-        "--yes",  # non-interactive: do not prompt to confirm
+        "--yes",  # consents to the public log entry the operator asked for
         # cosign v3 changed the defaults: sign-blob/attest-blob emit the new
         # bundle format and consult a signing config unless told otherwise.
         # Our verify path (and stored artifacts) expect the v2-style detached
@@ -597,7 +769,7 @@ def _sign_key_based(
         return SignResult(signed=False, skip_reason=_SKIP_FAILED)
 
     log.info("cosign_sign_succeeded", mode="key", signature=str(signature_path))
-    return SignResult(signed=True, mode="key", signature_path=signature_path)
+    return SignResult(signed=True, mode="key", signature_path=signature_path, public_log=True)
 
 
 # ---------------------------------------------------------------------------
@@ -682,6 +854,7 @@ def _sign_keyless(
         mode="keyless",
         signature_path=signature_path,
         certificate_path=certificate_path,
+        public_log=True,
     )
 
 
@@ -699,6 +872,9 @@ def verify_blob(
     timeout_seconds: int | None = None,
 ) -> bool:
     """Verify a detached key-based signature over ``blob_path``.
+
+    Checks the signature against the key alone. The Rekor log is not consulted:
+    by default a key-based signature is not in it.
 
     Returns ``True`` iff cosign reports a valid signature. NEVER raises — any
     error (missing binary, bad inputs, non-zero exit) returns ``False``. Keyless
@@ -726,6 +902,7 @@ def verify_blob(
         str(key_path),
         "--signature",
         str(signature_path),
+        "--insecure-ignore-tlog=true",
         "--",
         str(blob_path),
     ]
@@ -753,6 +930,8 @@ def _run_cosign(
     try:
         return subprocess.run(  # noqa: S603 — fixed args list, no shell
             cmd,
+            # cosign must never find somebody to answer a prompt.
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
             timeout=timeout,
@@ -895,6 +1074,7 @@ def _write_mock_signature(
     signature_path: Path,
     certificate_path: Path,
     keyless: bool,
+    public_log: bool,
 ) -> SignResult:
     """Write deterministic fixture signature bytes without invoking cosign.
 
@@ -922,6 +1102,7 @@ def _write_mock_signature(
         mode=mode,
         signature_path=signature_path,
         certificate_path=cert,
+        public_log=public_log,
     )
 
 

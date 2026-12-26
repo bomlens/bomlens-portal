@@ -224,10 +224,13 @@ def test_the_signature_bundle_readme_names_the_product() -> None:
     from services.sbom_signature import _verification_readme
 
     project = SimpleNamespace(name="shop", slug="shop", id=uuid.uuid4())
-    scan = SimpleNamespace(id=uuid.uuid4(), created_at=datetime.now(UTC), ref=None)
+    scan = SimpleNamespace(
+        id=uuid.uuid4(), created_at=datetime.now(UTC), ref=None, scan_metadata={}
+    )
     readme = _verification_readme(
         project=project,  # type: ignore[arg-type]
         scan=scan,  # type: ignore[arg-type]
+        keyless=False,
         has_public_key=True,
         has_attestation=False,
     )

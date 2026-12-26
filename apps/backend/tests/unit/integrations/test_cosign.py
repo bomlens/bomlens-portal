@@ -311,6 +311,10 @@ def _capture_run(monkeypatch: pytest.MonkeyPatch, *, write_outputs: bool = True)
                 if tok in ("--output-signature", "--output-certificate"):
                     Path(cmd[i + 1]).parent.mkdir(parents=True, exist_ok=True)
                     Path(cmd[i + 1]).write_text("sig-bytes")
+                elif tok == "--bundle":
+                    Path(cmd[i + 1]).write_text(
+                        '{"verificationMaterial": {}, "messageSignature": {"signature": "c2ln"}}'
+                    )
         return _FakeCompleted(returncode=0)
 
     monkeypatch.setattr("integrations.cosign.subprocess.run", _fake_run)

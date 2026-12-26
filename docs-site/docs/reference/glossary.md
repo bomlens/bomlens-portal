@@ -130,10 +130,11 @@ column.
   [docs.sigstore.dev/cosign](https://docs.sigstore.dev/cosign/overview/).
 - **Sigstore / Fulcio / Rekor.** The services cosign draws on:
   **Fulcio** issues a short-lived signing certificate bound to an OIDC
-  identity, and **Rekor** is the public transparency log every
-  signature is recorded in for good. Fulcio is used only when
-  `COSIGN_KEYLESS=true`; Rekor is used with a key pair too. See
-  [Signing uses a Rekor log](../ci-integration/sbom-signature-verification.md#rekor) and
+  identity, and **Rekor** is a public transparency log whose entries
+  can never be deleted. Both are used when `COSIGN_KEYLESS=true`. With a
+  key pair, Fulcio is not used, and Rekor only when
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true`. See
+  [The public Rekor log](../ci-integration/sbom-signature-verification.md#rekor) and
   [sigstore.dev](https://www.sigstore.dev/).
 - **Attestation / provenance (in-toto, SLSA).** A signed statement about
   *how* an artifact was produced. BomLens Portal emits an
