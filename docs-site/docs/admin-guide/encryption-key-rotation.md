@@ -11,7 +11,7 @@ webhook secrets, per-project git credentials, private registry passwords, and
 project webhook secrets.
 
 The variable takes a comma-separated list. The **first** key encrypts; **every**
-key can decrypt. That is what makes a rotation possible without downtime, and
+key can decrypt. That is what makes a rotation possible without re-entering any secret, and
 it is also what makes it possible to lose data by removing a key one step too
 early.
 
@@ -43,8 +43,54 @@ Put it first, keep the current one:
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-Restart. From this moment every new write uses the new key and both keys can
-read, so nothing breaks and no secret needs re-entering.
+Recreate the containers so they read the new `.env`. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove first (see [the upgrade guide](../installation/upgrade.md#keyerror-containerconfig)). The portal is unavailable from `stop` until `up -d` finishes, and `stop` waits for running scans, up to 70 minutes, so do this when no scan is running:
+
+<!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+`docker-compose restart` is not enough. It starts the same containers with the
+environment they were created with, so they keep the old key list. Only
+creating them again applies a changed `.env`. Without `-f`, the commands also
+read `docker-compose.override.yml` when you have one. Never add `-v` to `rm`.
+
+Then check, in every container that reads the key, that it loaded all the keys
+you listed:
+
+<!-- docs-uat: id=key-rotation-check-keys kind=manual tier=manual -->
+```bash
+for s in backend beat worker-scan worker-default worker-security-check worker-engine; do
+  echo "== $s"
+  docker-compose exec -T "$s" env MODE=count python -m scripts.reencrypt_secrets | grep '^keys configured'
+done
+```
+
+Each line must show the number of keys you listed (2 here: `keys configured: 2`).
+A different number means that container did not get the new value: do not go
+on, and do not remove anything. At this point the same command also reports
+rows still on the older key and exits non-zero. That is expected before step 2.
+
+**On Helm.** Put the comma-separated list in `env.secret.githubAppEncryptionKey`
+in your values file (`--set` splits at the comma, so use a file), or in the
+`GITHUB_APP_ENCRYPTION_KEY` entry of your existing Secret, then run
+`helm upgrade`. A changed Secret does not restart pods, so restart them:
+
+<!-- docs-uat: id=key-rotation-helm-restart kind=manual tier=manual -->
+```bash
+kubectl -n trustedoss rollout restart deployment \
+  -l 'app.kubernetes.io/component in (backend,beat,worker-scan,worker-default,worker-security-check,worker-engine)'
+```
+
+Run the check and the re-encryption in the same way, for example
+`kubectl -n trustedoss exec deploy/bomlens-portal-backend -- env MODE=count python -m scripts.reencrypt_secrets`.
+The name assumes `fullnameOverride=bomlens-portal`; without it, it is
+`<release>-trustedoss-backend`.
+
+From this moment every new write uses the new key and both keys can read, so
+nothing breaks and no secret needs re-entering.
 
 ### 2. Re-encrypt what is already stored
 
@@ -78,13 +124,30 @@ whenever more than one key is configured. The person who runs the re-encryption
 and the person who edits the environment are often not the same person, and the
 command's output was only ever on the first one's terminal.
 
+If you sign SBOMs with a cosign key, `COSIGN_KEY_PASSWORD_ENCRYPTED` in `.env` is
+encrypted under the same key, and the count does not see it. While both keys are
+loaded, print it again under the new key. If you skip this, SBOM signing can no
+longer read the password after step 4. If the variable is empty in `.env`, there
+is nothing to convert and the command fails with `SecretDecryptionError`:
+
+<!-- docs-uat: id=key-rotation-cosign-password kind=manual tier=manual -->
+```bash
+docker-compose exec -T backend python -c "import os; from core.crypto import decrypt_secret, encrypt_secret; print(encrypt_secret(decrypt_secret(os.environ['COSIGN_KEY_PASSWORD_ENCRYPTED'])))"
+```
+
+Put the output in `.env` as the new `COSIGN_KEY_PASSWORD_ENCRYPTED` before step 4.
+
 ### 4. Remove the old key
 
 ```
 GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
-Restart.
+Recreate the containers the same way (`docker-compose stop`, `docker-compose rm -f`,
+`docker-compose up -d`, not `restart`; on Helm, `helm upgrade` and the restart above),
+then run the check loop again. Every line must show `keys configured: 1`, and the
+count must report `Nothing is on an older key`. Removing the old key only takes effect, and only becomes risky, at
+the moment the containers are recreated, so step 3 has to have passed before this one.
 
 ## How long to keep the old key
 

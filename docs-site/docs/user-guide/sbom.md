@@ -123,15 +123,15 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 `format` accepts: `cyclonedx-json`, `cyclonedx-xml`, `spdx-json`, `spdx-tv`.
 
-Endpoint always exports the **latest succeeded** scan's SBOM; pinning to a specific historical scan id is on the roadmap.
+By default the endpoint exports the **latest succeeded** scan's SBOM. To export an earlier version, add `?release=v4.0` (the release label you gave the scan) or `?scan_id=<id>`. The same two parameters work on `/notice`. When both are given, `scan_id` wins.
 
-:::caution Audit evidence — pin scans externally
-The SBOM export always reflects the latest succeeded scan. External
-auditors typically ask for the SBOM at a specific release point
-(e.g. "what shipped on 2026-01-15?"). Until historical-scan pinning
-lands, capture the SBOM artifact at each release boundary and
-store it in your release archive. Treat the portal as the *current*
-SBOM, not the *historical* one.
+:::caution Audit evidence: label the scans you ship
+External auditors typically ask for the SBOM at a specific release point
+(e.g. "what shipped in 4.0?"). Give the scan of each shipped version a release
+label when you trigger it, and export it later with `?release=<label>`. A scan
+that carries a release label is not removed by the retention policy. A scan
+without a label is removed after the grace period (7 days by default) once a newer scan of the same ref replaces it, so a
+version you may need to prove later has to be labeled.
 :::
 
 ## Policy profiles {#policy-profiles}
@@ -356,9 +356,9 @@ workarounds.
 
 | Auditor question | v0.10.0 answer source | Limitation |
 |------------------|----------------------|------------|
-| "Show me the SBOM as of release X" | Manual archive; portal only retains latest | Historical pinning on the roadmap |
+| "Show me the SBOM as of release X" | `/sbom?release=X`, for a scan that carries a release label | Only labeled scans are kept |
 | "Who downloaded the SBOM / NOTICE in the last quarter?" | `structlog` (Loki / journald) — not `audit_logs` | Audit-row promotion on the roadmap |
-| "Show me when GPL was first detected on project X" | `audit_logs` on `scans.create` + per-scan `vulnerability_findings.create` | Yes — full evidence chain |
+| "Show me when GPL was first detected on project X" | Not in `audit_logs`. Read the remaining scans from the oldest with `GET /v1/projects/{id}/licenses?scan_id=<id>` | A scan the retention policy removed cannot be checked |
 | "Show me every approval verdict in 2026 Q1" | `audit_logs` on `component_approvals.update` + `decision_note` | Yes — full evidence chain |
 | "Prove no audit row was tampered with" | Append-only trigger (migration 0012) | Super-admin role still has bypass — review [audit-log hardening](../admin-guide/audit-log.md#schema) |
 
@@ -384,7 +384,6 @@ Items the manual previously promised that are not in this release; tracked for l
 
 - The **vulnerability report** _is_ implemented — as **PDF**, and since v0.13.0 also as **Excel (`.xlsx`)**; see [Vulnerabilities → Download a report (PDF or Excel)](./vulnerabilities.md#download-a-report-pdf-or-excel) (`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`). Still **not** implemented: a standalone **Components Excel** export and the **Compliance PDF**; those will land in a later release. Stakeholders who need a components table today should consume the SBOM (CycloneDX JSON) via their preferred tooling.
 - Manual copyright override in the component drawer for NOTICE assembly — planned.
-- Historical-scan pinning on the SBOM and NOTICE exports — planned.
 - Promote SBOM / NOTICE downloads from `structlog` events to `audit_logs` rows — planned.
 
 ## See also

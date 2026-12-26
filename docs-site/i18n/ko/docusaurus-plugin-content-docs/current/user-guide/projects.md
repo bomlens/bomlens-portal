@@ -11,7 +11,7 @@ sidebar_position: 1
 **프로젝트**는 포털이 인지하는 소스 추적 단위입니다. 스캔, 컴포넌트, 취약점, 라이선스 결과, 의무사항, 자동 생성된 `NOTICE` 파일을 보유합니다. 대부분의 워크플로우는 프로젝트 추가에서 시작합니다.
 
 :::note 대상 독자
-자체 서비스를 스캔하는 엔지니어와 팀 리드. 로그인 필요. 생성·아카이브는 프로젝트 소속 팀의 `developer` 이상, 보관 해제와 가시성 변경은 `team_admin` 권한이 필요합니다.
+자체 서비스를 스캔하는 엔지니어와 팀 리드. 로그인 필요. 생성·아카이브는 프로젝트 소속 팀의 `developer` 이상, 보관 해제와 가시성 변경은 팀 관리자 권한이 필요합니다.
 :::
 
 ## 프로젝트 구성 요소
@@ -21,8 +21,8 @@ sidebar_position: 1
 | **이름 (Name)** | 표시용 라벨(자유 텍스트). 유일할 필요는 없습니다 — 같은 팀의 두 프로젝트가 이름을 공유할 수 있고, 유일 키는 **슬러그**입니다. |
 | **슬러그 (Slug)** | URL-safe 식별자(`[a-z0-9-]+`). 팀 내에서 유일하며, 중복 슬러그는 `409`로 거부됩니다. |
 | **설명 (Description)** | 선택. 프로젝트 목록과 Overview 탭에 노출되는 자유 텍스트 요약. |
-| **Git URL** | 스캔 파이프라인이 클론할 git URL. HTTPS 지원. 사설 저장소는 URL에 자격증명을 포함해야 합니다 — [사설 저장소](#사설-저장소)를 보세요. |
-| **기본 브랜치 (Default branch)** | 스캔 파이프라인이 체크아웃할 브랜치(기본값 `main`). 생성 후 **프로젝트 설정**에서 수정. |
+| **Git URL** | 스캔 파이프라인이 클론할 git URL. HTTPS 지원. 사설 저장소에는 저장한 자격 증명이 필요합니다 — [사설 저장소](#사설-저장소)를 보세요. |
+| **기본 브랜치 (Default branch)** | 프로젝트의 주 브랜치(기본값 `main`). 포털은 각 스캔의 ref를 이 값과 비교해 기본 브랜치 스캔과 다른 ref의 스캔을 구분합니다. **스캔** 버튼이 클론하는 브랜치를 정하지는 않습니다. [소스 스캔의 브랜치 선택](./scans.md#ui에서)을 참고하세요. 생성 후 **프로젝트 설정**에서 수정. |
 | **가시성 (Visibility)** | `team` (v0.10.0 시점에서 허용되는 유일한 값 — 소속 팀 멤버만 조회). 생성 시 자동 설정되며 PATCH로만 변경 가능. |
 | **소속 팀 (Owning team)** | 프로젝트가 속한 팀. 글로벌 바에서 선택한 팀이 기본값이며, 여러 팀에 속해 있으면 생성 폼에서 바꿀 수 있습니다. |
 | **소유 조직** | 선택 항목. 본부, 부서, 팀 등 조직에서 부르는 단위를 자유롭게 적습니다. 프로젝트 목록을 좁히는 데 씁니다. |
@@ -146,7 +146,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 **필수 필드**: `team_id`, `name`, `slug`. 선택: `description`, `git_url`, `default_branch`, `visibility`. 스키마는 알 수 없는 필드를 거부합니다(`extra="forbid"`). `team_id`나 `slug`를 빠뜨리면 `422`(`missing: body.team_id`)가 반환됩니다.
 
-`team_id` 찾기: UI의 프로젝트 생성 폼에는 팀 선택기가 있어 UUID를 직접 입력할 필요가 없습니다. API에서는 **로그인한 모든 사용자**가 `GET /auth/me`로 자기 팀을 읽습니다(auth 라우터는 `/v1`이 아니라 `/auth`에 마운트됩니다) — 응답의 `memberships[]` 배열 각 항목에 `team_id`·`team_name`과 해당 팀에서의 `role`이 담깁니다. (`GET /v1/admin/teams`도 팀 목록을 주지만 **super-admin 전용**이라 `team_admin`이 호출하면 `404`입니다.) 이번 릴리스에서 `team_id`는 세션에서 도출되지 **않으며** 요청 본문에 담아야 합니다.
+`team_id` 찾기: UI의 프로젝트 생성 폼에는 팀 선택기가 있어 UUID를 직접 입력할 필요가 없습니다. API에서는 **로그인한 모든 사용자**가 `GET /auth/me`로 자기 팀을 읽습니다(auth 라우터는 `/v1`이 아니라 `/auth`에 마운트됩니다) — 응답의 `memberships[]` 배열 각 항목에 `team_id`·`team_name`과 해당 팀에서의 `role`이 담깁니다. (`GET /v1/admin/teams`도 팀 목록을 주지만 **super-admin 전용**이라 팀 관리자가 호출하면 `404`입니다.) 이번 릴리스에서 `team_id`는 세션에서 도출되지 **않으며** 요청 본문에 담아야 합니다.
 
 ## 가시성
 
@@ -166,7 +166,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 ### 보관한 프로젝트 복원 {#restore}
 
-프로젝트를 열고(그룹 화면에서 **보관된 프로젝트 포함**을 선택하면 목록에 나옵니다) 프로젝트 설정의 보관 영역에서 보관 해제 버튼을 누르세요. API로는 `PATCH /v1/projects/{id}`에 `{"archived": false}`를 보냅니다. 보관은 `developer`도 할 수 있지만 보관 해제는 소속 팀의 `team_admin`이나 `super_admin`만 할 수 있고, 그 밖의 사용자는 `403`을 받습니다. 활성 프로젝트를 복원하면 아무것도 바뀌지 않습니다. `"archived": true`는 `422`로 거부되니 보관은 `DELETE`로 하세요. `Retry-After`가 붙은 `503`은 업로드를 판정하는 중이거나 그룹을 변경하는 중이라는 뜻입니다. 복원되지 않았으니 잠시 뒤 다시 시도하세요. 복원은 감사 로그에 `unarchive` 한 행으로 남습니다.
+프로젝트를 열고(그룹 화면에서 **보관된 프로젝트 포함**을 선택하면 목록에 나옵니다) 프로젝트 설정의 보관 영역에서 보관 해제 버튼을 누르세요. API로는 `PATCH /v1/projects/{id}`에 `{"archived": false}`를 보냅니다. 보관은 `developer`도 할 수 있지만 보관 해제는 소속 팀의 팀 관리자나 `super_admin`만 할 수 있고, 그 밖의 사용자는 `403`을 받습니다. 활성 프로젝트를 복원하면 아무것도 바뀌지 않습니다. `"archived": true`는 `422`로 거부되니 보관은 `DELETE`로 하세요. `Retry-After`가 붙은 `503`은 업로드를 판정하는 중이거나 그룹을 변경하는 중이라는 뜻입니다. 복원되지 않았으니 잠시 뒤 다시 시도하세요. 복원은 감사 로그에 `unarchive` 한 행으로 남습니다.
 
 복원되는 것:
 
@@ -190,24 +190,17 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 ## 사설 저장소
 
-소스 스캔은 워커 컨테이너 안에서 저장소를 클론합니다. 현재 릴리스에서 지원되는 인증 옵션:
+소스 스캔은 워커 컨테이너 안에서 저장소를 클론합니다. 사설 저장소는 프로젝트에 저장해 둔 읽기 전용 토큰으로 스캔합니다.
 
-- **HTTPS + Personal Access Token** — URL을 `https://<token>@github.com/acme/checkout-service.git` 형태로 설정. 토큰은 `git_url`의 일부로 저장되며, 읽기 엔드포인트가 평문으로 반환하지 않습니다.
+1. 토큰을 **뺀** HTTPS URL로 프로젝트를 등록합니다. 예: `https://github.com/acme/checkout-service.git`.
+2. 프로젝트의 **설정** 탭을 엽니다. **Git 자격 증명 (비공개 저장소)** 아래 **액세스 토큰**에 토큰을 붙여 넣고 **자격 증명 저장**을 누릅니다. 프로젝트 소속 팀의 팀 관리자(또는 슈퍼 관리자)가 할 수 있습니다. `developer`는 프로젝트를 등록할 수 있지만 토큰 저장은 팀 관리자에게 요청해야 합니다.
+3. 프로젝트를 스캔합니다.
 
-:::caution v0.10.0의 사설 저장소
-현재 지원되는 자격증명 모델은 **git URL에 PAT를 임베드한 HTTPS**
-(`https://<token>@github.com/acme/payment-service.git`) 뿐입니다.
-PAT는 프로젝트 행에 영구 저장됩니다(읽기 엔드포인트가 평문 PAT를
-절대 반환하지 않으며, `git_url`은 감사 로그에서 마스킹됩니다).
+토큰은 저장할 때 암호화되고 다시 표시되지 않으며, 탭에는 **자격 증명 설정됨**만 보입니다. 새 토큰은 **교체**로 저장하고 **삭제**로 지웁니다. API로는 `PATCH /v1/projects/{id}`에 `git_credential`(최대 8192자)을 보내거나, 지울 때는 `clear_git_credential: true`를 보냅니다. 둘을 함께 보내면 `422`입니다. 프로젝트 응답에는 `has_git_credential`만 담깁니다.
 
-함의:
-- 유출된 DB 스냅샷은 임베드된 모든 PAT를 함께 유출합니다.
-  read-only scope의 단기 PAT를 사용하세요.
-- SSH key와 GitHub-App 설치는 로드맵 항목입니다;
-  그때까지 적극적으로 회전하세요.
-:::
+저장한 토큰은 `https` URL에만 쓰입니다. URL에 이미 토큰이 들어 있는 경우(`https://<token>@github.com/...`)에는 URL을 그대로 쓰고 저장한 토큰은 쓰지 않으므로, URL에 토큰을 넣지 마세요. 이미 넣었다면 토큰을 뺀 URL로 바꾸고, **설정**에 토큰을 저장한 뒤, Git 호스트에서 예전 토큰을 폐기하세요. 포털의 암호화 키(`GITHUB_APP_ENCRYPTION_KEY`)의 형식이 올바르지 않거나 운영 환경에서 비어 있으면 자격 증명 저장이 `503`을 반환합니다. [암호화 키 교체](../admin-guide/encryption-key-rotation.md)를 참고하세요.
 
-SSH 배포 키는 [로드맵](#로드맵)을 보세요.
+저장한 자격 증명은 SSH URL에 쓸 수 없습니다.
 
 ## 탭 위와 개요 탭의 프로젝트 상태 {#project-status}
 
@@ -322,7 +315,7 @@ API에서는 CI 작업이 자기 브랜치를 지정하는 편이 좋습니다. 
 
 CVE — Common Vulnerabilities and Exposures, EPSS — Exploit Prediction Scoring System. 둘 다 [용어집](../reference/glossary.md)을 보세요.
 
-이 카드는 읽기 전용입니다. 판정을 보여 줄 뿐 정책을 바꾸지는 않습니다. 심각도 조건은 Critical로 고정되어 있고 설정 항목이 없습니다. EPSS 임계값은 운영자 설정입니다. [GitHub Actions](../ci-integration/github-actions.md)와 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#빌드--정책-게이트)를 보세요.
+이 카드는 읽기 전용입니다. 판정을 보여 줄 뿐 정책을 바꾸지는 않습니다. 심각도 조건은 Critical로 고정되어 있고 설정 항목이 없습니다. EPSS 임계값은 운영자 설정입니다. [GitHub Actions](../ci-integration/github-actions.md)와 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate)를 보세요.
 
 ## 프로젝트 정보 (Overview 탭) {#project-info-card}
 
@@ -434,7 +427,7 @@ NOTICE와 PDF를 바로 내려받는 경우를 빼면, generate card는 Reports 
 
 ### 프로젝트 생성 시 Forbidden
 
-소속 팀에서 본인의 역할이 `developer` 미만입니다. 팀 admin에게 적절한 역할로 초대를 요청하세요 — [사용자 및 팀](../admin-guide/users-and-teams.md).
+소속 팀에서 본인의 역할이 `developer` 미만입니다. 슈퍼 관리자에게 알맞은 역할을 요청하세요. [사용자 및 팀](../admin-guide/users-and-teams.md)을 참고하십시오.
 
 ## 로드맵
 

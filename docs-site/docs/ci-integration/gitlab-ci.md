@@ -139,7 +139,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true` makes an exit_code mode scan check out exactly `CI_COMMIT_SHA` instead of the branch. |
 | `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true` makes the SARIF upload job of exit_code mode record `CI_COMMIT_SHA`, as status mode does, instead of the merge request's source branch head. Set it for the whole pipeline. Planned default from 0.32.0. See [SARIF upload](sarif-upload.md#gitlab-ci). |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | Status mode: seconds to wait while a gate is still running. |
-| `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | Reserved for the upcoming GitLab Notes API integration. In this release the request stages but the backend cannot deliver — see the warning above. |
+| `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | `true` posts the SCA report as a note on the merge request in merge request pipelines. The portal needs `GITLAB_TOKEN` (see the note at the top of the page). Any other value skips the step. |
 
 The gate result's `gate` is `pass` or `fail`. Any other value stops the job with a `FATAL:` line and exit code 1 before the verdict is recorded, even when `TRUSTEDOSS_FAIL_ON_GATE` is `false`, the same as an unexpected HTTP status from the gate endpoint: a verdict the template cannot read is never treated as a pass.
 
@@ -262,7 +262,12 @@ GitLab strips empty variables. Confirm `TRUSTEDOSS_API_KEY` is defined for the r
 
 ### MR note is not posted
 
-This is expected in this release — the GitLab Notes API client has not shipped (see the warning at the top of the page). Use the build-gate exit code (`TRUSTEDOSS_FAIL_ON_GATE=true`) on the GitLab side to surface the verdict.
+The step only runs in merge request pipelines (`CI_PIPELINE_SOURCE` is `merge_request_event`) and when `TRUSTEDOSS_POST_MR_COMMENT` is `true`. The job log prints `MR comment ...` when the portal accepted the request and a `WARN:` line when it did not; a failed note never fails the job. If the pipeline is a merge request pipeline and the note is still missing, check in this order:
+
+1. `GITLAB_TOKEN` is set on the portal and has not expired.
+2. The token's user may write notes on the project you scan.
+3. On a self-hosted GitLab, `GITLAB_API_BASE` points at your instance (`https://gitlab.example.com/api/v4`).
+4. The `WARN:` line in the job log names the reason the portal gave.
 
 ### Job runs out of time at the polling step
 

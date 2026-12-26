@@ -30,6 +30,24 @@ pipeline {
   stages {
     stage('BomLens Portal SCA') {
       steps {
+        script {
+          // ref를 한 번만 정합니다. 멀티브랜치 PR 빌드는 CHANGE_ID를 설정하고
+          // (이때 BRANCH_NAME은 "PR-12"여서 저장소에 없는 ref입니다), 태그
+          // 빌드는 TAG_NAME을 설정하며, SCM 파이프라인 잡에는 GIT_BRANCH
+          // ("origin/main")만 있습니다. 포털이 가져올 수 없는 ref를 보내면
+          // 기본 브랜치를 대신 스캔하므로 게이트가 엉뚱한 코드를 채점합니다.
+          // GitLab 머지 요청은 "refs/merge-requests/${env.CHANGE_ID}/head"를
+          // 씁니다.
+          if (env.CHANGE_ID) {
+            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+          } else if (env.TAG_NAME) {
+            env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
+          } else if (env.BRANCH_NAME) {
+            env.SCAN_REF = env.BRANCH_NAME
+          } else {
+            env.SCAN_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+          }
+        }
         withCredentials([string(credentialsId: 'trustedoss-api-key',
                                 variable: 'TRUSTEDOSS_API_KEY')]) {
           sh '''
@@ -38,10 +56,15 @@ pipeline {
             curl --version >/dev/null
             jq --version  >/dev/null
 
+            # ref는 위 script 블록에서 정해 SCAN_REF로 전달됩니다. ref가
+            # 비어 있으면 요청에서 뺍니다.
+            SCAN_REF="${SCAN_REF:-}"
+            BODY=$(jq -nc --arg ref "${SCAN_REF}" \
+              '{kind: "source", metadata: ({source: "jenkins"} + (if $ref == "" then {} else {ref: $ref} end))}')
             SCAN_ID=$(printf 'header = "Authorization: Bearer %s"\\n' "${TRUSTEDOSS_API_KEY}" |
               curl -q -K - -fsS -X POST \
               -H "Content-Type: application/json" \
-              -d '{"kind": "source"}' \
+              -d "${BODY}" \
               "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/scans" \
               | jq -r .id)
             echo "scan_id=${SCAN_ID}"

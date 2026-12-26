@@ -614,7 +614,7 @@ The license could not be parsed, or the SPDX ID was not in the classifier's exac
 - The package has no `LICENSE` file and no metadata declaration (rare in well-maintained ecosystems).
 - A custom license string the classifier does not recognize. The component drawer surfaces the raw string for legal review.
 - The source emitted a deprecated SPDX alias (e.g. `LGPL-3.0` instead of `LGPL-3.0-or-later`); the exact-match dictionary does not yet normalize these.
-- Metadata fetch failed for that ecosystem. Check `docker-compose logs worker-scan` for `cdxgen` per-ecosystem warnings.
+- Metadata fetch failed for that ecosystem. Check the log of the worker that ran the scan (`worker-engine` on the default BomLens engine, `worker-scan` on the `inprocess` engine) for `cdxgen` per-ecosystem warnings. See [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
 
 ### Classification looks wrong
 
@@ -631,7 +631,7 @@ Items the manual previously promised that are not in this release; tracked for l
 - Standalone **Type** (ecosystem) and **Classification** columns on the components table — for v0.10.0 the type is encoded inside the `purl` shown in the drawer's Identity row, and the classification surfaces via the **Severity** color legend.
 - Exact-SPDX **License** filter and **Has open CVE** toggle — planned; the current **License category** multi-select and the search box cover most workflows.
 - **Approval status** row inside the component drawer — planned; the project-level [Approvals](./approvals.md) page is the source of truth today.
-- Manual **Override concluded license** action in the drawer (`team_admin`) — planned.
+- Manual **Override concluded license** action in the drawer (Team Admin): planned.
 - Fuzzy SPDX normalization for suffix-less variants (`LGPL-3.0` → `LGPL-3.0-or-later`) — planned.
 - Per-organization license-classification rule customization — planned; today classification uses the built-in catalog.
 - Richer obligation taxonomy (network-use disclosure, patent-grant termination, trademark restrictions, field-of-use) — planned; today these are read from the license text via the drawer.

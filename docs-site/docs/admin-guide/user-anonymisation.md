@@ -20,7 +20,7 @@ This page is the procedure. It also states plainly what the operation does not e
 
 The account row cannot simply be deleted. Audit rows reference it, and the reference is what makes them evidence of who did what. Deleting the user would either take those rows with it or leave the trail saying "somebody" where it used to say a name. So the account survives, stripped.
 
-The audit rows themselves are append-only, enforced by a database trigger. Clearing the client details on them needs an exception to that rule, and the exception is a `SECURITY DEFINER` function that only the database owner may execute. The application never holds that credential: `docker-compose.yml` withholds it so a compromise of the running portal cannot rewrite the record of its own actions.
+The audit rows themselves are append-only, enforced by a database trigger. Clearing the client details on them needs an exception to that rule, and the exception is a `SECURITY DEFINER` function that only the database owner may execute. On an install with separated database roles (a `POSTGRES_APP_PASSWORD` set), the application never holds that credential: `docker-compose.yml` withholds it so a compromise of the running portal cannot rewrite the record of its own actions. An install without it, the default, runs the application as the database owner. There that boundary does not exist and only the two-person procedure protects the record; see [The one exception, and its shape](./audit-log.md#the-one-exception-and-its-shape). Separate the roles before you rely on this process.
 
 Two consequences follow, and both are the point rather than an inconvenience:
 

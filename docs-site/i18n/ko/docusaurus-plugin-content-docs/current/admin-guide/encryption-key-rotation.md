@@ -10,7 +10,7 @@ sidebar_position: 12
 레지스트리 비밀번호, 프로젝트 웹훅 시크릿에 걸립니다.
 
 이 변수는 콤마로 구분한 목록을 받습니다. 첫 번째 키가 암호화하고 모든 키가 복호화합니다.
-그래서 중단 없이 교체할 수 있고, 같은 이유로 한 단계 일찍 키를 빼면 데이터를 잃습니다.
+그래서 비밀을 다시 입력하지 않고 교체할 수 있고, 같은 이유로 한 단계 일찍 키를 빼면 데이터를 잃습니다.
 
 ## 되돌릴 수 없는 것 하나
 
@@ -38,7 +38,52 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-재시작합니다. 이때부터 새로 쓰는 것은 전부 새 키를 쓰고 두 키 모두 읽을 수 있습니다.
+컨테이너를 다시 만들어 새 `.env`를 읽게 합니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있으므로, 먼저 멈추고 삭제합니다([업그레이드 가이드](../installation/upgrade.md#keyerror-containerconfig) 참고). `stop`부터 `up -d`가 끝날 때까지 포털을 쓸 수 없습니다. `stop`은 실행 중인 스캔을 최대 70분까지 기다리므로 스캔이 없을 때 진행하십시오.
+
+<!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+`docker-compose restart`로는 부족합니다. restart는 만들어질 때의 환경을 그대로 가진
+컨테이너를 다시 시작할 뿐이라 옛 키 목록을 유지합니다. 컨테이너를 다시 만들어야 바뀐
+`.env`가 적용됩니다. `-f`를 붙이지 않으면 `docker-compose.override.yml`이 있을 때 그
+파일도 함께 읽습니다. `rm`에 `-v`를 붙이지 마십시오.
+
+그다음 키를 읽는 모든 컨테이너에서 나열한 키를 모두 로드했는지 확인합니다.
+
+<!-- docs-uat: id=key-rotation-check-keys kind=manual tier=manual -->
+```bash
+for s in backend beat worker-scan worker-default worker-security-check worker-engine; do
+  echo "== $s"
+  docker-compose exec -T "$s" env MODE=count python -m scripts.reencrypt_secrets | grep '^keys configured'
+done
+```
+
+각 줄이 나열한 키의 개수(여기서는 2, 즉 `keys configured: 2`)여야 합니다. 다른 숫자면
+그 컨테이너가 새 값을 받지 못한 것입니다. 다음 단계로 가지 말고 아무것도 제거하지
+마십시오. 이 시점에는 같은 명령이 옛 키에 남은 행도 보고하고 0이 아닌 코드로 끝납니다.
+2단계 전에는 정상입니다.
+
+**Helm인 경우.** 콤마로 구분한 목록을 values 파일의 `env.secret.githubAppEncryptionKey`에
+넣거나(`--set`은 콤마에서 값을 나누므로 파일을 씁니다), 기존 Secret의
+`GITHUB_APP_ENCRYPTION_KEY` 항목에 넣은 뒤 `helm upgrade`를 실행합니다. Secret이 바뀌어도
+파드는 다시 시작되지 않으므로 직접 다시 시작합니다.
+
+<!-- docs-uat: id=key-rotation-helm-restart kind=manual tier=manual -->
+```bash
+kubectl -n trustedoss rollout restart deployment \
+  -l 'app.kubernetes.io/component in (backend,beat,worker-scan,worker-default,worker-security-check,worker-engine)'
+```
+
+확인과 재암호화도 같은 방식으로 실행합니다. 예를 들어
+`kubectl -n trustedoss exec deploy/bomlens-portal-backend -- env MODE=count python -m scripts.reencrypt_secrets`입니다.
+이 이름은 `fullnameOverride=bomlens-portal`로 설치한 경우이고, 지정하지 않았다면
+`<release>-trustedoss-backend`입니다.
+
+이때부터 새로 쓰는 것은 전부 새 키를 쓰고 두 키 모두 읽을 수 있습니다.
 깨지는 것이 없고 비밀을 다시 입력할 필요도 없습니다.
 
 ### 2. 이미 저장된 것을 다시 암호화합니다
@@ -71,13 +116,29 @@ docker-compose -f docker-compose.yml exec backend \
 때만입니다. 재암호화를 돌린 사람과 환경변수를 고치는 사람이 다를 수 있고, 명령 출력은
 앞사람의 터미널에만 있었습니다.
 
+cosign 키로 SBOM에 서명한다면 `.env`의 `COSIGN_KEY_PASSWORD_ENCRYPTED`도 같은 키로
+암호화되어 있고, 개수 확인에는 잡히지 않습니다. 두 키가 모두 로드된 동안 새 키로 다시 출력합니다.
+건너뛰면 4단계 뒤에 SBOM 서명이 비밀번호를 읽지 못합니다. 이 값이 `.env`에 비어 있으면
+바꿀 것이 없고 아래 명령은 `SecretDecryptionError`로 끝납니다.
+
+<!-- docs-uat: id=key-rotation-cosign-password kind=manual tier=manual -->
+```bash
+docker-compose exec -T backend python -c "import os; from core.crypto import decrypt_secret, encrypt_secret; print(encrypt_secret(decrypt_secret(os.environ['COSIGN_KEY_PASSWORD_ENCRYPTED'])))"
+```
+
+출력을 4단계 전에 `.env`의 새 `COSIGN_KEY_PASSWORD_ENCRYPTED`로 넣습니다.
+
 ### 4. 옛 키를 뺍니다
 
 ```
 GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
-재시작합니다.
+같은 방법으로 컨테이너를 다시 만들고(`restart`가 아니라 `docker-compose stop`,
+`docker-compose rm -f`, `docker-compose up -d`. Helm은 `helm upgrade`와 위의 다시 시작),
+확인 반복문을 다시 실행합니다. 모든 줄이 `keys configured: 1`이어야 하고 개수 확인은
+`Nothing is on an older key`를 보고해야 합니다. 옛 키 제거는 컨테이너를 다시 만드는 시점에 적용되고 위험해지므로, 3단계가 통과한 뒤에만
+이 단계를 진행하십시오.
 
 ## 옛 키를 언제까지 두어야 하나
 

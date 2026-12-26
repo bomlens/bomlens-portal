@@ -11,7 +11,7 @@ sidebar_position: 6
 The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
-Engineers with `developer` or higher on the project's team requesting approval; legal / compliance reviewers and `team_admin` role members disposing requests.
+Engineers with `developer` or higher on the project's team requesting approval; legal / compliance reviewers and Team Admin role members disposing requests.
 :::
 
 ## State machine
@@ -24,7 +24,7 @@ Pending ──► Under review ──► Approved
 | State | Set by | Meaning |
 |---|---|---|
 | **Pending** | Auto, when a conditional-license component is first detected. | Awaiting a reviewer to claim it. |
-| **Under review** | Reviewer (`team_admin` or higher). | A reviewer has claimed the request and is investigating. |
+| **Under review** | Reviewer (Team Admin or higher). | A reviewer has claimed the request and is investigating. |
 | **Approved** | Reviewer. | Use of the component is approved subject to the noted obligations. |
 | **Rejected** | Reviewer. | Component should be removed; verdict is recorded for audit. See the [Rejected verdict caveat](#rejected-verdict) — the build gate does **not** auto-block on a Rejected verdict in this release. |
 
@@ -78,7 +78,7 @@ A successful disposition:
 - Locks the verdict on the underlying component for that project.
 - Records the verdict in the audit log.
 - Updates the project's risk score on the next scan.
-- (If notification triggers are enabled) emails the requester and the team.
+- Notifies the requester when the request is approved or rejected (`approval_state_changed`: in-app, plus Slack or Teams when the requester's switch for that channel is on). No email is sent, the team is not notified, and a request that a scan created has no requester to notify.
 
 ### Rejected verdict {#rejected-verdict}
 
@@ -221,13 +221,17 @@ group. The kinds and their rules are listed in the
 
 ## Integration with external review systems
 
-The portal can post approval requests to an external system (e.g., Jira) via webhooks. See [admin notifications](../admin-guide/vulnerability-data.md#notifications) — the **approval requested** trigger wires the same event to email, Slack, Teams, and an outbound HTTP POST.
+Creating a component approval request sends no notification and no outbound event. Reviewers find waiting requests on the **Approvals** screen, or read them from the API with a signed-in user's access token (see [API overview](../reference/api-overview.md)):
 
-A typical flow:
+<!-- docs-uat: id=approvals-pending-queue-api kind=api auth=admin url=/v1/approvals?status=pending expect=status:200 tier=nightly -->
+```bash
+curl -sS -H "Authorization: Bearer <access-token>" \
+  "https://<your-portal>/v1/approvals?status=pending"
+```
 
-1. Scan pipeline creates a Pending request → portal POSTs to your Jira automation.
-2. Jira creates a ticket and assigns a legal reviewer.
-3. Reviewer dispositions in the portal; portal POSTs the verdict back to Jira; Jira closes the ticket.
+An integration with an external review system is built on that call: poll the list, and create the ticket for each new request in your tracker.
+
+The portal sends one event when a request is decided. When a person opened the request, approving or rejecting it sends `approval_state_changed` to that requester and, when `TICKET_WEBHOOK_URL` is set, to your [ticket webhook](../admin-guide/ticket-integration.md).
 
 ## Verify it worked
 
@@ -248,7 +252,7 @@ After disposing a request:
    ```
 
 <!-- docs-uat: id=approvals-requester-notified kind=sql ctx=postgres expect=rows:>0 retry=10x3s tier=nightly -->
-3. The original requester (if any) receives a notification per the team's notification settings.
+3. The original requester (if any) receives an in-app notification, and a Slack or Teams message when that channel is configured and on in their preferences.
 
    ```sql
    SELECT count(*) FROM notifications
@@ -265,7 +269,7 @@ The request was already disposed (Approved / Rejected). The default queue view f
 
 ### Cannot start review on a request
 
-You need `team_admin` or higher on the project's owning team. Ask a team admin to delegate, or change the project's owning team.
+You need Team Admin or higher on the project's owning team. Ask a team admin to delegate, or change the project's owning team.
 
 ### Rejected verdict did not block the next CI build
 
@@ -282,7 +286,7 @@ Items the manual previously promised that are not in this release; tracked for l
 - Filter by project / license / component / requested-by on the queue toolbar — planned; today only **status** + **date range** are exposed.
 - License / Reviewer / Justification columns on the queue rows — planned; today these surface inside the drawer only.
 - "New request" UI form (Project / purl / Justification) — planned; the `POST /v1/approvals` endpoint is the only way to seed a manual request today.
-- Multi-select bulk verdict for `team_admin` reviewers — planned.
+- Multi-select bulk verdict for Team Admin reviewers: planned.
 
 ## See also
 

@@ -11,7 +11,7 @@ sidebar_position: 6
 API keys are credentials for **non-interactive** clients — CI runners, webhooks, scripts, and the GitHub Action. They authenticate machine-to-machine traffic without consuming a user's JWT session.
 
 :::note Audience
-`developer` (issues project-scoped keys for their own team's projects), `team_admin` (adds team-scoped keys) and `super_admin` (adds org-scoped keys).
+`developer` (issues project-scoped keys for their own team's projects), `group_admin` (adds team-scoped keys) and `super_admin` (adds org-scoped keys).
 :::
 
 ## Manage with the /integrations UI

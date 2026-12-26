@@ -15,11 +15,11 @@ A **GitHub App** is the credential BomLens Portal uses for fine-grained, per-rep
 - **Multi-tenant** — each team registers and manages its own App independently.
 
 :::note Audience
-`team_admin` registers / revokes credentials and links installations for their team. `super_admin` can manage any team's. `developer` can read (list / view) their team's credentials but cannot mutate them.
+`group_admin` registers / revokes credentials and links installations for their team. `super_admin` can manage any team's. `developer` can read (list / view) their team's credentials but cannot mutate them.
 :::
 
 :::info API-only management
-There is no in-portal form for registering a GitHub App credential in this release — the registration / linking endpoints listed below are the only management surface. A `team_admin`-facing UI is on the roadmap. Until then, the audit trail of any registration is visible under [Audit log](./audit-log.md) (with the encrypted columns masked to `***`).
+There is no in-portal form for registering a GitHub App credential in this release; the registration / linking endpoints listed below are the only management surface. A `group_admin`-facing UI is on the roadmap. Until then, the audit trail of any registration is visible under [Audit log](./audit-log.md) (with the encrypted columns masked to `***`).
 :::
 
 ## What it stores
@@ -72,13 +72,13 @@ All endpoints require JWT authentication and return RFC 7807 `application/proble
 
 | Method | Path | Role | Purpose |
 |--------|------|------|---------|
-| `POST` | `/v1/github-app-credentials?team_id=…` | `team_admin` | Register a credential (201). Private key never returned. |
+| `POST` | `/v1/github-app-credentials?team_id=…` | `group_admin` | Register a credential (201). Private key never returned. |
 | `GET` | `/v1/github-app-credentials` | member | List credentials visible to the caller. |
 | `GET` | `/v1/github-app-credentials/{id}` | member | Fetch one credential's metadata. |
-| `DELETE` | `/v1/github-app-credentials/{id}` | `team_admin` | Revoke (soft-delete). Idempotent. |
-| `POST` | `/v1/github-app-credentials/{id}/installations` | `team_admin` | Link / opt-in an installation. Idempotent on re-link. |
+| `DELETE` | `/v1/github-app-credentials/{id}` | `group_admin` | Revoke (soft-delete). Idempotent. |
+| `POST` | `/v1/github-app-credentials/{id}/installations` | `group_admin` | Link / opt-in an installation. Idempotent on re-link. |
 | `GET` | `/v1/github-app-credentials/{id}/installations` | member | List installations under a credential. |
-| `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `team_admin` | Unlink an installation. Idempotent. |
+| `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | Unlink an installation. Idempotent. |
 
 A non-member who probes a credential id gets `404` (existence-hide), not `403`, so credential ids cannot be enumerated.
 

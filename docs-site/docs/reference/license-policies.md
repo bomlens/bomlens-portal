@@ -28,7 +28,7 @@ A policy exists at exactly one of two kinds of scope:
 
 | Scope | `team_id` | Applies to | Who can write |
 | --- | --- | --- | --- |
-| **Group** | set | that one group (team) | `team_admin` of the group, or `super_admin` |
+| **Group** | set | that one group (team) | Team Admin of the group, or `super_admin` |
 | **Org default** | `null` | every group in the org with no applicable group policy | `super_admin` only |
 
 At most one org-default policy exists per organization, and at most one policy
@@ -84,8 +84,10 @@ simply continues to whichever ancestor (or the org default) is next.
 
 ### `license_exceptions`
 
-Each entry needs `spdx_id` and `reason`. `expires_at` (RFC 3339, optional) lets
-the gate treat an exception as expired; `component_purl` (optional) scopes the exception
+Each entry needs `spdx_id` and `reason`. `expires_at` (RFC 3339) lets
+the gate treat an exception as expired. It is optional, except for an exception on a
+license that resolves to `forbidden`: there it is **required** and must be at most
+`LICENSE_WAIVE_MAX_DAYS` days ahead (default 90), otherwise the request fails with `422`; `component_purl` (optional) scopes the exception
 to a single component instead of every component carrying the license.
 
 ```json
@@ -182,10 +184,10 @@ longer.
 | Role | Team policy | Org default |
 | --- | --- | --- |
 | `super_admin` | any team | yes |
-| `team_admin` (of the team) | that team | no |
+| `group_admin` (of the team) | that team | no |
 | team member (not admin) | **read-only** | no |
 
-A team member who is not a `team_admin` can open the editor to view the
+A team member who is not a Team Admin can open the editor to view the
 **effective** policy, but every control is disabled and a read-only notice is
 shown — the underlying read returns `403`, and the UI degrades gracefully.
 
@@ -251,9 +253,9 @@ All endpoints are rooted at `/v1/license-policies`, require a JWT, and return RF
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `PUT` | `/v1/license-policies/teams/{team_id}` | `team_admin` | Create / update a team policy. |
+| `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Create / update a team policy. |
 | `GET` | `/v1/license-policies/teams/{team_id}` | team member | Read the **effective** policy for the team. |
-| `DELETE` | `/v1/license-policies/teams/{team_id}` | `team_admin` | Reset (delete) the team policy. |
+| `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Reset (delete) the team policy. |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Create / update the org-default policy. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Read the org-default policy. |
 | `GET` | `/v1/license-policies` | authenticated | Paginated list of visible policies. |
@@ -273,13 +275,16 @@ curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
         "name": "Engineering policy",
         "category_overrides": {"MPL-2.0": "forbidden"},
         "license_exceptions": [
-          {"spdx_id": "GPL-3.0-only", "reason": "legal waiver TICKET-123"}
+          {"spdx_id": "GPL-3.0-only", "reason": "legal waiver TICKET-123",
+           "expires_at": "<a date within 90 days, RFC 3339, e.g. 2027-01-31T00:00:00Z>"}
         ],
         "unknown_license_category": "conditional",
         "enabled": true
       }'
 ```
 
-The full request / response schemas (with examples) are in the live OpenAPI
-document at `/api/docs`. See also the [license classification table](../user-guide/components-and-licenses.md)
+`GPL-3.0-only` is a forbidden license, so this example carries an `expires_at`. Replace
+the placeholder with a real date.
+
+The full request / response schemas (with examples) are in the [API reference](pathname:///reference/api). See also the [license classification table](../user-guide/components-and-licenses.md)
 for the built-in catalog the policy overrides.
