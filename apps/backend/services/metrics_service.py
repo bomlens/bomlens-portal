@@ -53,8 +53,6 @@ from core.config import (
     gate_verdicts_enabled,
     queue_backlog_metrics_enabled,
     redis_url,
-    scan_container_engine,
-    scan_engine,
     scan_hard_time_limit_seconds,
     security_finding_states_enabled,
     slsa_builder_version,
@@ -497,38 +495,6 @@ async def _schema_at_head(session: AsyncSession) -> bool:
     return result.ready
 
 
-def _engine_kinds() -> list[str]:
-    return [
-        kind
-        for kind, engine in (("source", scan_engine()), ("container", scan_container_engine()))
-        if engine == "bomlens"
-    ]
-
-
-async def _engine_scans(session: AsyncSession) -> tuple[int, bool]:
-    """``(scans waiting for the engine, whether one started within the time limit)``.
-
-    A slot is held for at most the scan time limit, so a working engine has
-    started a scan within it whenever one waits.
-    """
-    kinds = _engine_kinds()
-    limit = timedelta(seconds=scan_hard_time_limit_seconds())
-    row = (
-        await session.execute(
-            select(
-                select(func.count())
-                .select_from(Scan)
-                .where(Scan.status == "queued", Scan.kind.in_(kinds))
-                .scalar_subquery(),
-                select(Scan.id)
-                .where(Scan.started_at > func.now() - limit, Scan.kind.in_(kinds))
-                .exists(),
-            )
-        )
-    ).one()
-    return int(row[0]), bool(row[1])
-
-
 def _engine_queue_length() -> int:
     from tasks.celery_app import _ENGINE_QUEUE
 
@@ -585,7 +551,12 @@ async def _document(reads: SourceReads) -> str:
     has no sample (``services.metrics_sources``).
     """
     # Imported here: the health checks import this module's queue reader.
-    from services.admin_health_checks import engine_in_use, read_backup_facts, read_export_facts
+    from services.admin_health_checks import (
+        engine_in_use,
+        read_backup_facts,
+        read_engine_facts,
+        read_export_facts,
+    )
 
     # Beside the database reads: a volume that hangs must not use up the time
     # those have between them. Neither raises, and both end by themselves.
@@ -615,7 +586,7 @@ async def _document(reads: SourceReads) -> str:
     lost = await reads.database("lost_uploads", lost_uploads)
     engine_on = engine_in_use()
     engine_scans = (
-        await reads.database("engine_scans", _engine_scans) if engine_on else None
+        await reads.database("engine_scans", read_engine_facts) if engine_on else None
     )
     engine_messages = (
         await reads.redis("engine_queue", _engine_queue_length) if engine_on else None
@@ -962,7 +933,7 @@ async def _document(reads: SourceReads) -> str:
             "Scans queued for the BomLens engine, counted in the database. No sample "
             "where the engine runs no scans.",
             "gauge",
-            _value(None if engine_scans is None else engine_scans[0]),
+            _value(None if engine_scans is None else engine_scans.queued),
         )
     )
     document.append(
@@ -974,7 +945,7 @@ async def _document(reads: SourceReads) -> str:
             _value(
                 None
                 if engine_scans is None or engine_messages is None
-                else max(engine_messages - engine_scans[0], 0)
+                else max(engine_messages - engine_scans.queued, 0)
             ),
         )
     )
@@ -983,7 +954,7 @@ async def _document(reads: SourceReads) -> str:
             "bomlens_portal_engine_scan_started_within_limit",
             "1 when an engine scan started within the longest a scan may run, else 0.",
             "gauge",
-            _value(None if engine_scans is None else int(engine_scans[1])),
+            _value(None if engine_scans is None else int(engine_scans.started_recently)),
         )
     )
     document.append(
