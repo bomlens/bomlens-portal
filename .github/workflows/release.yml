@@ -630,6 +630,14 @@ jobs:
             awk 'NR==1 && $0=="---" {infm=1; next}
                  infm && $0=="---" {infm=0; next}
                  !infm {print}' "$NOTES_FILE" > "$BODY_FILE"
+            # Links relative to the docs page, `:::` boxes and heading ids mean
+            # nothing on the Releases page. A failed conversion does not hold
+            # the release: the body is then the notes as written.
+            if node tools/release-body/render.mjs "$NOTES_FILE" > "$BODY_FILE.converted"; then
+              mv "$BODY_FILE.converted" "$BODY_FILE"
+            else
+              echo "::warning::could not convert $NOTES_FILE for the Release body; using it as written"
+            fi
             gh release create "$TAG" --draft --title "$TAG" --notes-file "$BODY_FILE"
           else
             echo "no curated notes for $TAG — auto-generating from history"

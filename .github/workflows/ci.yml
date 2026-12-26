@@ -409,6 +409,12 @@ jobs:
         if: matrix.target == 'frontend'
         run: node tools/release-refs/lint.mjs
 
+      # The release notes become the body of the GitHub Release. This converts
+      # every note, so a link that names no page is found before the tag.
+      - name: Run release-body selftest
+        if: matrix.target == 'frontend'
+        run: node tools/release-body/selftest.mjs
+
       # The product was renamed in 0.27.0. The former names may stay only
       # where tools/former-name/allowed.json or a `former-name-allow:` marker
       # says why (history, recordings, upgrade fallbacks). `--all` rather than

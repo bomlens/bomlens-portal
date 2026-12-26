@@ -23,7 +23,8 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
    붙입니다(`X.Y.Z`는 불변, `X.Y`는 이동 가능이며 `:latest`는 절대 쓰지 않습니다).
 3. **`release`** — GitHub Release를 **draft**로 생성합니다. 릴리스 노트는
    `docs-site/docs/release-notes/vX.Y.Z.md`가 있으면 그것을, 없으면 GitHub가
-   자동 생성한 노트를 씁니다. 이 잡은 릴리스 자신의 소스 트리에 대한
+   자동 생성한 노트를 씁니다. 노트는 `tools/release-body`가 GitHub에 맞게 바꿉니다.
+   상대 링크는 이 사이트의 주소로, `:::` 상자는 일반 문단으로 바뀝니다. 이 잡은 릴리스 자신의 소스 트리에 대한
    CycloneDX SBOM도 생성해(syft) Release 자산으로
    첨부합니다(`bomlens-portal-X.Y.Z.cdx.json`, 0.26.0까지는
    `trusca-X.Y.Z.cdx.json`), 생성한 Python SDK 패키지도 첨부합니다. 이미지에는 빌드 출처
