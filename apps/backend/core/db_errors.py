@@ -62,13 +62,13 @@ def _is_conversion_error(exc: BaseException) -> bool:
 
 
 def _chain(exc: BaseException) -> list[BaseException]:
-    """``exc`` and what a traceback prints above it."""
+    """``exc`` and its causes. Not ``__context__``: that is what the application
+    was handling when the statement failed, and it keeps its text."""
     chain: list[BaseException] = []
     current: BaseException | None = exc
     while current is not None and current not in chain and len(chain) < _CHAIN_LIMIT:
         chain.append(current)
-        above = None if current.__suppress_context__ else current.__context__
-        current = current.__cause__ or above
+        current = current.__cause__
     return chain
 
 

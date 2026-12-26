@@ -97,6 +97,22 @@ def test_the_conversion_error_under_a_driver_error_holds_no_value() -> None:
     assert "ValueError" in shown and "query argument $1" in shown
 
 
+def test_what_the_application_was_handling_keeps_its_text() -> None:
+    dbapi = AsyncAdapt_asyncpg_dbapi(asyncpg)
+    try:
+        try:
+            raise ValueError("the application's own reason")
+        except ValueError:
+            raise dbapi.Error("duplicate key\nDETAIL:  Key (a)=(x)")  # noqa: B904
+    except dbapi.Error as error:
+        context: Any = SimpleNamespace(
+            original_exception=error, sqlalchemy_exception=DBAPIError("S", None, error)
+        )
+        db_errors._omit_values(context)
+        assert str(error) == "duplicate key"
+        assert str(error.__context__) == "the application's own reason"
+
+
 @pytest.mark.parametrize(
     ("error", "kept"), [(RuntimeError(_VALUE), True), (LookupError(_VALUE), False)]
 )

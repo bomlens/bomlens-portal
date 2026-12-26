@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 import uuid
 from collections.abc import AsyncIterator, Iterator
 
@@ -94,6 +95,28 @@ def test_a_sync_serialization_failure_keeps_its_code(sync_engine: Engine, table:
         assert getattr(caught.value.orig, "pgcode", None) == "40001"
         second.rollback()
         second.execute(text(_UPDATE.format(t=table, id=1)))
+
+
+@pytest.mark.parametrize("driver", ["asyncpg", "psycopg2"])
+async def test_an_error_met_while_handling_another_leaves_that_one_alone(
+    async_engine: AsyncEngine, sync_engine: Engine, driver: str
+) -> None:
+    """And neither driver leaves the value in a ``__context__`` of its own."""
+    secret = uuid.uuid4().hex
+    statement, values = text("SELECT CAST(CAST(:v AS text) AS uuid)"), {"v": secret}
+    with pytest.raises(DBAPIError) as caught:
+        try:
+            raise ValueError("the application's own reason")
+        except ValueError:
+            if driver == "asyncpg":
+                async with async_engine.connect() as connection:
+                    await connection.execute(statement, values)
+            else:
+                with sync_engine.connect() as sync_connection:
+                    sync_connection.execute(statement, values)
+    logged = "".join(traceback.format_exception(caught.value))
+    assert "the application's own reason" in logged
+    assert secret not in logged
 
 
 async def test_a_deadlock_is_recognised(async_engine: AsyncEngine, table: str) -> None:
