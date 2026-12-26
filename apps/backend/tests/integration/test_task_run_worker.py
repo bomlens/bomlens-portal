@@ -396,5 +396,8 @@ def test_beat_names_its_runs_and_notes_its_publishing(probe: Probe) -> None:
         assert beat_signal.last_beat_publish() == stopped
     finally:
         probe.redis.delete(
-            beat_signal.REDIS_KEY, beat_state.STARTED_KEY, beat_state.PUBLISHED_KEY
+            beat_signal.REDIS_KEY,
+            beat_state.STARTED_KEY,
+            beat_state.PUBLISHED_KEY,
+            beat_state.ANCHORS_KEY,
         )

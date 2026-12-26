@@ -165,6 +165,13 @@ def _read_beat() -> BeatState | None:
         return None
 
 
+def _went_wrong(row: TaskRun, limit: timedelta, now: datetime) -> bool:
+    """Failed, interrupted, or left open by a worker that died with it."""
+    if row.outcome is None:
+        return now - row.started_at > limit
+    return row.outcome in ("failed", "interrupted")
+
+
 def _detail(result: Mapping[str, Any] | None) -> tuple[str | None, dict[str, int | str] | None]:
     if not result:
         return None, None
@@ -265,12 +272,6 @@ async def list_schedules(
         entry = schedule.get(name)
         rows = recent.get(name, [])
         row = rows[0] if rows else None
-        previous_failed = len(rows) > 1 and rows[1].outcome in ("failed", "interrupted")
-        last = (
-            LastRun(row.started_at, row.outcome, row.skipped_reason, previous_failed)
-            if row
-            else None
-        )
         task_name = str(entry["task"]) if entry else (row.task_name if row else None)
         beat_schedule_value = entry["schedule"] if entry else None
         period = (
@@ -279,6 +280,12 @@ async def list_schedules(
         cron = entry is not None and is_crontab(beat_schedule_value)
         due = previous_fire(cast(Any, beat_schedule_value), now) if cron else None
         limit = _time_limit(task_name) if task_name else timedelta(0)
+        previous_failed = len(rows) > 1 and _went_wrong(rows[1], limit, now)
+        last = (
+            LastRun(row.started_at, row.outcome, row.skipped_reason, previous_failed)
+            if row
+            else None
+        )
         verdict = judge(
             Facts(
                 period=period,
@@ -399,7 +406,7 @@ async def unknown_filter_value(
     entries = beat_schedule()
     if schedule is not None and schedule not in entries:
         beat = await asyncio.to_thread(_read_beat)
-        if not (beat and schedule in beat.entries):
+        if not (beat and (schedule in beat.entries or schedule in beat.anchors)):
             seen = await session.execute(
                 select(TaskRun.id).where(TaskRun.schedule_name == schedule).limit(1)
             )

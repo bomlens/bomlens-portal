@@ -22,7 +22,7 @@ A crontab time that passed before the current beat started is different. A beat
 that kept its schedule file (a container restart) sends it at once, and the
 publish shows: that is ``late`` if it did not run. A beat that lost the file (a
 new container) never sends it: with an earlier run on record, that is
-``missed``. Grace then counts from beat's start.
+``missed``, said as soon as beat has been up long enough to have sent it.
 
 The grace is a quarter of the period, at least 10 minutes and at most 6 hours.
 The floor covers a five-minute entry that waits behind a long task on a busy
@@ -147,9 +147,9 @@ class LastRun:
     started_at: datetime
     outcome: str | None
     skipped_reason: str | None = None
-    #: The run before this one ended ``failed`` or ``interrupted``. A task that
-    #: hits its time limit or is killed every time is otherwise only ever seen
-    #: ``running``.
+    #: The run before this one ended ``failed`` or ``interrupted``, or is open
+    #: past its time limit. A task that hits its limit or is killed every time
+    #: is otherwise only ever seen ``running``.
     previous_failed: bool = False
 
 
@@ -222,10 +222,14 @@ def _lateness(facts: Facts, now: datetime) -> tuple[str, datetime | None]:
         return ("on_time", None) if facts.last_run is None else ("unknown", due)
     if facts.is_crontab and started > due:
         # Due before this beat was up.
-        if facts.last_run is None or now <= started + grace_for(facts.period):
+        if facts.last_run is None:
             return "on_time", None
-        sent = facts.published_at is not None and facts.published_at >= due - _CLOCK_SLACK
-        return ("late" if sent else "missed"), due
+        sent = facts.published_at
+        if sent is not None and sent >= due - _CLOCK_SLACK:
+            in_grace = now <= sent + grace_for(facts.period)
+            return ("on_time", None) if in_grace else ("late", due)
+        # A beat that kept its schedule file sends within seconds of its start.
+        return ("on_time", None) if now <= started + _GRACE_FLOOR else ("missed", due)
     # A missing row proves nothing once retention may have deleted it.
     if facts.last_run is None and due <= now - facts.retention:
         return "on_time", None
@@ -286,7 +290,8 @@ def beat_state_of(
     ):
         return "started"
     if published_at is None:
-        return "unknown"
+        # Up for longer than its shortest interval with nothing sent.
+        return "unknown" if started_at is None else "stale"
     return "stale" if now - published_at > stale_after else "ok"
 
 

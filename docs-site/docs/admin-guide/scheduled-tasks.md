@@ -41,7 +41,7 @@ count.
 | Interrupted | The last run never reported its end: its worker stopped or was killed | Check the worker for restarts and memory kills. A task killed every time it is delivered shows only interrupted runs, never failed |
 | Stalled | A run has been open longer than the task's time limit | Check that the worker is alive |
 | Late | A run was due and none started | See below |
-| Missed | A crontab time passed while the scheduler was down and it was not sent afterwards | Run the task by hand if you need it before the next time |
+| Missed | A crontab time passed while the scheduler was down and it was not sent afterwards | Run the task by hand if you need it before the next time. A run by hand is not tied to the entry, so it stays Missed until its next scheduled run. An upgrade that moved the time can show it once |
 | Unknown | Lateness cannot be judged: Redis cannot be read or holds values the portal did not write, or the scheduler has not noted when it started | Check Redis and the beat container |
 | Not in schedule | The scheduler sends an entry this server's schedule does not have | Compare the settings of the beat and backend containers |
 
@@ -111,7 +111,9 @@ container.
   image or settings, or a new pod on Kubernetes). The file is gone. Nothing is
   made up: crontab entries wait for their next time and interval entries count
   from the start. A crontab entry that ran before and lost a time reads
-  **Missed** once the grace has passed since the start.
+  **Missed** once its grace has passed and the scheduler has been up for 10
+  minutes. Interval entries never read Missed: one that is overdue reads late
+  a period and its grace after the start.
 
 On Kubernetes the Helm chart's default keeps the file for as long as the pod
 lives. With `beat.containerSecurityContext.readOnlyRootFilesystem` off, every
