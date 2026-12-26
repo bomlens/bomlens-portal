@@ -75,6 +75,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `/admin/backup` refuses a restore on such an installation before it starts and
   names `scripts/restore.sh`. That script gives the runtime role its privileges
   back when the backup holds none, as those two kinds do not.
+- `scripts/bundle-offline.sh` packs every image `docker-compose.yml` names. It
+  left out `docker-socket-proxy`, so `install.sh --offline` stopped when the
+  stack started. That image is saved by tag, and the install sets the new
+  `DOCKER_SOCKET_PROXY_IMAGE` to it, because Docker's classic image store cannot
+  find a loaded image by digest.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,

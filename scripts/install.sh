@@ -31,10 +31,8 @@
 #                           .env.backup-<utc>. Default: 0 (rotate).
 #
 # `--offline <bundle.tar>` (#400 - offline install bundle) points at a tar
-# built by scripts/bundle-offline.sh on a connected host. It carries the six
-# images docker-compose.yml pulls (traefik, postgres, redis,
-# bomlens-portal-backend, bomlens-portal-backend-worker, bomlens-portal-frontend) plus an optional
-# Trivy DB snapshot. Requires the sidecar checksum file bundle-offline.sh
+# built by scripts/bundle-offline.sh on a connected host. It carries every
+# image docker-compose.yml names plus an optional Trivy DB snapshot. Requires the sidecar checksum file bundle-offline.sh
 # writes alongside it (<bundle.tar>.sha256) - this script verifies it before
 # touching the bundle's contents and refuses to proceed without one; a
 # tampered or corrupted bundle must never reach `docker load` (security
@@ -331,27 +329,31 @@ if [[ -n "$OFFLINE_BUNDLE" ]]; then
   title "Offline bundle - pinning .env to the bundle's image tag"
   [[ -n "$OFFLINE_IMAGE_REGISTRY" && -n "$OFFLINE_IMAGE_TAG" ]] \
     || fail "MANIFEST.txt did not record IMAGE_REGISTRY/IMAGE_TAG - was the bundle built by scripts/bundle-offline.sh?"
-  python3 - "$OFFLINE_IMAGE_REGISTRY" "$OFFLINE_IMAGE_TAG" <<'PYTHON'
+  # >>> offline image pins (tests/unit/test_offline_install_bundle.py runs this)
+  # IMAGE_REGISTRY, IMAGE_TAG, and one *_IMAGE line for each image that
+  # docker-compose.yml pins by digest and the bundle holds by tag.
+  python3 - "$OFFLINE_EXTRACT_DIR/MANIFEST.txt" <<'PYTHON' || fail "could not take the image names from the bundle's MANIFEST.txt"
 import re
 import sys
 from pathlib import Path
 
-registry, tag = sys.argv[1], sys.argv[2]
 env = Path(".env")
 text = env.read_text()
-
-
-def upsert(text: str, key: str, value: str) -> str:
+for line in Path(sys.argv[1]).read_text().splitlines():
+    match = re.fullmatch(r"(IMAGE_REGISTRY|IMAGE_TAG|[A-Z][A-Z0-9_]*_IMAGE)=(.*)", line)
+    if match is None:
+        continue
+    key, value = match.groups()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
+        sys.exit(f"MANIFEST.txt: {key} is not an image name")
     pattern = rf"^{key}=.*$"
     if re.search(pattern, text, flags=re.M):
-        return re.sub(pattern, f"{key}={value}", text, flags=re.M)
-    return text.rstrip() + f"\n{key}={value}\n"
-
-
-text = upsert(text, "IMAGE_REGISTRY", registry)
-text = upsert(text, "IMAGE_TAG", tag)
+        text = re.sub(pattern, f"{key}={value}", text, flags=re.M)
+    else:
+        text = text.rstrip() + f"\n{key}={value}\n"
 env.write_text(text)
 PYTHON
+  # <<< offline image pins
   ok "set IMAGE_REGISTRY=$OFFLINE_IMAGE_REGISTRY, IMAGE_TAG=$OFFLINE_IMAGE_TAG in .env (from the bundle's MANIFEST.txt)"
 fi
 

@@ -18,33 +18,28 @@ run `install.sh --offline` against it, asserting it fails during checksum
 verification or extraction - well before it would ever reach a `docker`
 call.
 
-Six images, not the issue's approximate "four": #400's Direction section says
-"packages the four images", but docker-compose.yml (measured, not assumed)
-pulls six distinct image references - traefik, postgres, redis,
-bomlens-portal-backend, bomlens-portal-backend-worker, bomlens-portal-frontend. An air-gapped
-`docker-compose up` needs all six or it stalls on whichever one is missing,
-so test_bundle_references_all_six_compose_images pins the actual count.
+The images come from docker-compose.yml itself, so an image added there is in
+the next bundle. The tests at the end run the script against a stand-in
+``docker`` and compare what it saves with what compose would look for.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import shutil
 import subprocess
+import sys
+import tarfile
 from pathlib import Path
+
+import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BUNDLE_SH = REPO_ROOT / "scripts" / "bundle-offline.sh"
 INSTALL_SH = REPO_ROOT / "scripts" / "install.sh"
-
-# The six image references docker-compose.yml pulls, in the form each
-# appears literally in docker-compose.yml (image / tag pinned separately).
-_COMPOSE_IMAGE_NAMES = (
-    "traefik",
-    "postgres",
-    "redis",
-    "bomlens-portal-backend",
-    "bomlens-portal-backend-worker",
-    "bomlens-portal-frontend",
-)
 
 
 def _bundle_source() -> str:
@@ -293,41 +288,11 @@ def test_both_scripts_use_strict_mode() -> None:
         assert "set -euo pipefail" in source, f"{path} is missing 'set -euo pipefail'"
 
 
-def test_bundle_references_all_six_compose_images() -> None:
-    source = _bundle_source()
-    for name in _COMPOSE_IMAGE_NAMES:
-        assert name in source, (
-            f"scripts/bundle-offline.sh no longer references {name!r} -- an "
-            "air-gapped docker-compose up would stall pulling this image"
-        )
-
-
 def test_bundle_has_no_latest_tag() -> None:
     """CLAUDE.md core rule #9 -- every image pin carries an explicit
     version, never `:latest`."""
     source = _bundle_source()
     assert ":latest" not in source
-
-
-def test_bundle_pins_the_three_third_party_images_by_exact_tag() -> None:
-    """traefik / postgres / redis are not templated through
-    IMAGE_REGISTRY/IMAGE_TAG like the bomlens-portal-* images -- they must carry the
-    exact tag docker-compose.yml pins, or the bundle could silently drift
-    from what the compose file actually pulls."""
-    source = _bundle_source()
-    assert "traefik:v3.6.1" in source
-    assert "postgres:17.2-alpine" in source
-    assert "redis:7.4-alpine" in source
-
-
-def test_bundle_reads_image_tag_and_registry_at_runtime_not_hardcoded() -> None:
-    """CLAUDE.md core rule #11 -- IMAGE_TAG / IMAGE_REGISTRY must be read
-    from the environment / .env at run time, never baked into the script as
-    a fixed literal for the bomlens-portal-* images."""
-    source = _bundle_source()
-    assert "${IMAGE_REGISTRY}/bomlens-portal-backend:${IMAGE_TAG}" in source
-    assert "${IMAGE_REGISTRY}/bomlens-portal-backend-worker:${IMAGE_TAG}" in source
-    assert "${IMAGE_REGISTRY}/bomlens-portal-frontend:${IMAGE_TAG}" in source
 
 
 def test_bundle_downloads_trivy_db_and_java_db() -> None:
@@ -438,15 +403,140 @@ def test_install_sh_offline_verifies_every_manifest_image_after_load() -> None:
     assert "MANIFEST.txt" in source
 
 
-def test_install_sh_offline_pins_env_to_the_bundles_own_tag() -> None:
-    """#400-S2 follow-up (found by running the feature end-to-end, not just
-    reviewing the diff): .env's IMAGE_REGISTRY/IMAGE_TAG must be overwritten
-    to match what the bundle's MANIFEST.txt recorded, or docker-compose.yml
-    resolves a DIFFERENT tag than what was just docker-loaded and falls back
-    to a network pull - reproduced locally against a real bundle before this
-    fix existed."""
+# ---------------------------------------------------------------------------
+# The whole bundle-offline.sh against a stand-in docker, and what install.sh
+# makes of its manifest.
+# ---------------------------------------------------------------------------
+
+_FAKE_DOCKER = """#!{python}
+import json, sys
+args = sys.argv[1:]
+with open({calls!r}, "a") as fh:
+    fh.write(json.dumps(args) + "\\n")
+if args[:2] == ["image", "inspect"]:
+    sys.exit(1)
+if args[:2] == ["save", "-o"]:
+    open(args[2], "w").close()
+"""
+
+
+def _bundle(root: Path, compose: str) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    (root / "scripts").mkdir()
+    shutil.copy(BUNDLE_SH, root / "scripts")
+    shutil.copytree(REPO_ROOT / "charts" / "trustedoss", root / "charts" / "trustedoss")
+    (root / "docker-compose.yml").write_text(compose)
+    for name in ("docker-compose.dev.yml", ".env.example"):
+        shutil.copy(REPO_ROOT / name, root / name)
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    calls = root / "calls"
+    calls.touch()
+    (bin_dir / "docker").write_text(_FAKE_DOCKER.format(python=sys.executable, calls=str(calls)))
+    (bin_dir / "docker").chmod(0o755)
+    out = root / "bundle.tar"
+    result = subprocess.run(
+        ["bash", str(root / "scripts" / "bundle-offline.sh"), "--tag", "9.9.9", "-o", str(out)],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "TMPDIR": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return result, out, calls
+
+
+def _manifest(bundle: Path) -> str:
+    with tarfile.open(bundle) as tar:
+        member = tar.extractfile("./MANIFEST.txt")
+        assert member is not None
+        return member.read().decode()
+
+
+def _compose_images(env: dict[str, str]) -> set[str]:
+    """Every image docker-compose.yml names, with its variables filled in."""
+    services = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())["services"]
+    return {
+        re.sub(r"\$\{(\w+):-([^}]*)\}", lambda m: env.get(m[1]) or m[2], service["image"])
+        for service in services.values()
+    }
+
+
+def test_the_bundle_holds_exactly_the_images_compose_looks_for(tmp_path: Path) -> None:
+    result, out, calls = _bundle(tmp_path, (REPO_ROOT / "docker-compose.yml").read_text())
+    assert result.returncode == 0, result.stdout + result.stderr
+    manifest = _manifest(out)
+    # What install.sh --offline puts into .env.
+    env = dict(re.findall(r"^(IMAGE_REGISTRY|IMAGE_TAG|\w+_IMAGE)=(.*)$", manifest, re.M))
+    wanted = _compose_images(env)
+    saved = next(
+        json.loads(line)[3:]
+        for line in calls.read_text().splitlines()
+        if json.loads(line)[0] == "save"
+    )
+    assert set(saved) == wanted
+    assert set(re.findall(r"^  - (.*)$", manifest, re.M)) == wanted
+    # `docker load` restores tags, not digests, on Docker's classic image store.
+    assert [image for image in saved if "@" in image] == []
+
+
+def test_an_image_pinned_by_digest_is_pulled_by_its_digest(tmp_path: Path) -> None:
+    result, _, calls = _bundle(tmp_path, (REPO_ROOT / "docker-compose.yml").read_text())
+    assert result.returncode == 0, result.stdout + result.stderr
+    argv = [json.loads(line) for line in calls.read_text().splitlines()]
+    pinned = [image for image in _compose_images({}) if "@sha256:" in image]
+    assert pinned, "no image is pinned by digest any more; this test guards nothing"
+    for image in pinned:
+        assert ["pull", image] in argv
+        assert ["tag", image, image.split("@")[0]] in argv
+
+
+@pytest.mark.parametrize(
+    "image",
+    ["example.com/a:1@sha256:" + "0" * 64, "example.com/a:${SOME_TAG}"],
+    ids=["digest-that-env-cannot-replace", "unknown-variable"],
+)
+def test_an_image_the_offline_host_could_not_find_stops_the_bundle(
+    tmp_path: Path, image: str
+) -> None:
+    compose = (REPO_ROOT / "docker-compose.yml").read_text()
+    compose = compose.replace("    image: traefik:", f"    image: {image}\n    x-was: ", 1)
+    result, out, _ = _bundle(tmp_path, compose)
+    assert result.returncode != 0
+    assert image in result.stderr
+    assert not out.exists()
+
+
+def _pin(manifest: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
     source = _install_source()
-    assert "OFFLINE_IMAGE_REGISTRY" in source
-    assert "OFFLINE_IMAGE_TAG" in source
-    assert '"IMAGE_REGISTRY"' in source
-    assert '"IMAGE_TAG"' in source
+    start = source.index("# >>> offline image pins")
+    block = source[start : source.index("# <<< offline image pins", start)]
+    (tmp_path / "MANIFEST.txt").write_text(manifest)
+    (tmp_path / ".env").write_text("IMAGE_TAG=old\nPROXY_IMAGE=old\nKEEP=1\n")
+    return subprocess.run(
+        ["bash", "-c", 'set -euo pipefail; fail() { echo "$1" >&2; exit 1; }\n' + block],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "OFFLINE_EXTRACT_DIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_install_points_env_at_the_bundled_images(tmp_path: Path) -> None:
+    """Otherwise compose resolves another tag than the one just loaded and
+    pulls it, which an offline host cannot."""
+    result = _pin(
+        "IMAGE_REGISTRY=r.example/x\nIMAGE_TAG=9.9.9\nPROXY_IMAGE=r.example/p:1\n", tmp_path
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / ".env").read_text().splitlines() == [
+        "IMAGE_TAG=9.9.9",
+        "PROXY_IMAGE=r.example/p:1",
+        "KEEP=1",
+        "IMAGE_REGISTRY=r.example/x",
+    ]
+
+
+def test_install_refuses_a_manifest_value_that_is_no_image(tmp_path: Path) -> None:
+    result = _pin("IMAGE_REGISTRY=r\nIMAGE_TAG=1\nPROXY_IMAGE=$(id)\n", tmp_path)
+    assert result.returncode != 0
+    assert "PROXY_IMAGE=old" in (tmp_path / ".env").read_text()

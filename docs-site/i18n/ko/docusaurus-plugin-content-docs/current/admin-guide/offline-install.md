@@ -26,20 +26,18 @@ sidebar_position: 7.6
 
 | 구성요소 | 소스 | 항상 포함되는가? |
 |---|---|---|
-| `docker-compose.yml`이 pull하는 이미지 6개 | `docker save` | 예 |
+| `docker-compose.yml`에 적힌 모든 이미지 | `docker save` | 예 |
 | Trivy 취약점 DB 스냅샷 | `trivy --download-db-only` | 최선 노력 - 빌드 호스트에 `trivy`가 없거나 다운로드가 실패하면 생략됨 |
 | Trivy Java DB 스냅샷 | `trivy --download-java-db-only` | 최선 노력 - 있으면 더 좋은 부가 요소. 없어도 jar-Maven 좌표 매칭에만 영향 |
 | `charts/trustedoss/` | 복사 | 예 |
 | `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example` | 복사 | 예 |
 
-여섯 개 이미지는 traefik, postgres, redis, `bomlens-portal-backend`,
-`bomlens-portal-backend-worker`, `bomlens-portal-frontend`입니다. 이 기능이 시작된 이슈는
-"이미지 네 개"라고 적었지만, 짐작이 아니라 `docker-compose.yml`을 실측한
-결과 compose 스택이 실제로 pull하는 이미지 참조는 여섯 개입니다
-(backend-worker 이미지는 `worker-scan`·`worker-default`·`beat` 세 서비스가
-재사용하지만, save·load할 이미지로는 여전히 하나입니다). 망 분리된
-`docker-compose up`은 이 여섯 개가 전부 있어야 하고, 하나라도 없으면
-그 지점에서 멈추므로 번들은 여섯 개를 모두 담습니다.
+이미지는 traefik, postgres, redis, `docker-socket-proxy`,
+`bomlens-portal-backend`, `bomlens-portal-backend-worker`,
+`bomlens-portal-frontend`입니다. 스크립트가 `docker-compose.yml`에서 목록을
+읽으며, 망 분리된 `docker-compose up`에는 이 이미지가 모두 필요합니다. 0.30.2
+이하에서 만든 번들에는 `docker-socket-proxy`가 없으므로, 이 릴리스의 스크립트로
+번들을 만드십시오.
 
 ## 1. 연결된 호스트에서 번들 만들기
 
@@ -71,7 +69,7 @@ bash scripts/bundle-offline.sh -o /mnt/usb/bomlens-portal-offline-bundle.tar
 `install.sh --offline`은 파일 이름이 아니라 번들 안의 `MANIFEST.txt`를 읽으므로
 두 이름 모두 받습니다.
 
-스크립트는 로컬에 없는 이미지가 있으면 먼저 pull한 뒤 여섯 개를 모두
+스크립트는 로컬에 없는 이미지가 있으면 먼저 pull한 뒤 모든 이미지를
 `docker save`로 하나의 tar에 담고, Trivy DB(및 최선 노력으로 Java DB)를
 스크래치 캐시 디렉터리로 내려받고, Helm 차트와 세 개의
 Compose/env 파일을 복사한 다음 전체를 하나의 출력 tar로 묶습니다. 진행하는
@@ -130,7 +128,7 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
    없으면 즉시 중단됩니다 - 검증 안 된 번들로는 아래 어떤 단계도 진행하지
    않습니다). 그리고 무엇도 풀기 전에 tar 안의 모든 멤버 경로가 경로 조작이나
    절대경로 형태인지 확인합니다.
-2. 번들을 스크래치 디렉터리에 풀고 여섯 개 이미지를 `docker load`한 뒤, 번들
+2. 번들을 스크래치 디렉터리에 풀고 이미지를 `docker load`한 뒤, 번들
    자체의 `MANIFEST.txt`가 나열한 모든 이미지가 실제로 로컬 Docker 데몬에
    있는지 확인합니다 - 이 단계가 `docker-compose pull`을 완전히 대체하므로,
    일반 설치 흐름의 어떤 부분도 레지스트리에 접근하지 않습니다.
@@ -138,7 +136,10 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
    값으로 고정합니다 - `.env.example`의 기본값(또는 `INSTALL_*` 오버라이드)이
    번들이 실제로 빌드된 태그와 같을 이유가 없고, `docker-compose.yml`은
    방금 로드된 이미지로 정확히 해석돼야 하지, 어긋난 태그를 네트워크에서
-   다시 pull하면 안 됩니다.
+   다시 pull하면 안 됩니다. `DOCKER_SOCKET_PROXY_IMAGE`도 번들에 든 태그로
+   설정합니다. `docker-compose.yml`은 이 이미지를 다이제스트로 고정하는데, 불러온
+   이미지를 다이제스트로 찾을 수 있는지는 Docker의 이미지 저장 방식에 따라 다르기
+   때문입니다.
 4. 번들에 Trivy DB 스냅샷이 있으면, 스택이 시작되기 전에 거기서
    `trivy-cache` 네임드 볼륨을 채웁니다(`worker-scan` 서비스에 대해
    `docker-compose run`을 실행하는 방식이라, 이 배포의
@@ -168,9 +169,6 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
 - BomLens 이미지 `ghcr.io/sktelecom/bomlens-deep-license`
 - 실행 계획이 1단계용으로 고르는 `ghcr.io/cdxgen/` 아래의 cdxgen 언어
   이미지([1단계 이미지](#bomlens-stage1-images) 참고)
-
-엔진 워커가 Docker에 접근하는 통로인 `docker-socket-proxy` 이미지도
-번들에 들어 있지 않습니다.
 
 BomLens Portal은 BomLens 이미지를 다이제스트로 실행합니다. 각 이미지는 멀티 플랫폼
 인덱스이므로 인덱스 전체를 복사해야 합니다. 플랫폼 하나의 이미지만 복사하면
@@ -287,7 +285,8 @@ BomLens Portal은 이 값을 BomLens의 `CDXGEN_IMAGE_PREFIX`로 실행 계획�
 `docker load`가 아니라 각자의 컨테이너 런타임을 통해 레지스트리에서
 이미지를 pull하기 때문입니다. 망 분리 환경에서 Helm으로 설치하려면
 모든 노드가 접근할 수 있는 사내 레지스트리가 추가로 필요하고, `helm
-install` 전에 여섯 개 이미지를 그 레지스트리로 올려야 합니다(번들을
+install` 전에 이미지를 그 레지스트리로 올려야 합니다. Compose만 쓰는
+`docker-socket-proxy`는 빼도 됩니다(번들을
 로컬에서 `docker load`하고, 각 이미지를 사내 레지스트리용으로 재태깅한
 뒤 `docker push`). 그러면 차트의 `image.repository` 값들이 그 사내
 레지스트리를 가리키게 되는데, 이는 [사설 레지스트리](./private-registries.md)
