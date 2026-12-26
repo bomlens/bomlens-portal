@@ -570,6 +570,8 @@ def engine_in_use() -> bool:
 
 @dataclass(frozen=True)
 class EngineFacts:
+    #: Scans the engine has not started yet.
+    queued: int
     #: How long the longest-waiting queued engine scan has waited.
     oldest_seconds: int
     #: Whether an engine scan started within the longest a scan may run.
@@ -582,8 +584,12 @@ def judge_engine(waiting: int, facts: EngineFacts) -> HealthComponent:
     The queue is worked in order, so a scan can wait for hours behind others
     without a fault. But a slot is held for at most the scan time limit: when
     nothing has started for that long while a scan waits, no slot came free.
+
+    ``waiting`` is the queue's length, and holds more than scans: beat puts the
+    engine's own clean-up there every five minutes, behind them.
     """
     limit = scan_hard_time_limit_seconds()
+    waiting = min(waiting, facts.queued)
 
     def answer(
         status: HealthStatus, code: str, detail: str, **more: str | int | float
@@ -597,13 +603,14 @@ def judge_engine(waiting: int, facts: EngineFacts) -> HealthComponent:
         return answer(
             "degraded",
             "engine.not_picked_up",
-            f"{waiting} waiting, and no engine scan has started for {minutes} min, "
+            f"{waiting} scans waiting, and no engine scan has started for {minutes} min, "
             "the longest a scan may run. Check the engine worker",
             minutes=minutes,
         )
+    detail = f"{waiting} scans waiting for the engine worker"
     if waiting >= max(queue_backlog_alert_scan_queue_threshold(), 1):
-        return answer("degraded", "engine.backlog", f"{waiting} waiting for the engine worker")
-    return answer("ok", "engine.waiting", f"{waiting} waiting for the engine worker")
+        return answer("degraded", "engine.backlog", detail)
+    return answer("ok", "engine.waiting", detail)
 
 
 async def read_engine_facts(session: AsyncSession) -> EngineFacts:
@@ -619,13 +626,19 @@ async def read_engine_facts(session: AsyncSession) -> EngineFacts:
                 select(func.max(func.extract("epoch", func.now() - Scan.created_at)))
                 .where(Scan.status == "queued", Scan.kind.in_(kinds))
                 .scalar_subquery(),
+                select(func.count())
+                .select_from(Scan)
+                .where(Scan.status == "queued", Scan.kind.in_(kinds))
+                .scalar_subquery(),
                 select(Scan.id)
                 .where(Scan.started_at > func.now() - limit, Scan.kind.in_(kinds))
                 .exists(),
             )
         )
     ).one()
-    return EngineFacts(oldest_seconds=int(row[0] or 0), started_recently=bool(row[1]))
+    return EngineFacts(
+        oldest_seconds=int(row[0] or 0), queued=int(row[1]), started_recently=bool(row[2])
+    )
 
 
 __all__ = [

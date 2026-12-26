@@ -98,14 +98,18 @@ class DatabaseReads:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        connection, driver = self._connection, self._driver
+        connection = self._connection
         self._connection = self._driver = None
+        closing = None if connection is None else self._leave(connection.close())
         try:
-            if connection is not None:
-                await asyncio.wait({self._leave(connection.close())}, timeout=GRACE_SECONDS)
+            if closing is not None:
+                await asyncio.wait({closing}, timeout=GRACE_SECONDS)
         finally:
-            if driver is not None:
-                driver.terminate()
+            # A server that went silent since the last read. asyncpg drops the
+            # socket when its close is cancelled; ``terminate()`` does nothing
+            # once a close has begun.
+            if closing is not None and not closing.done():
+                closing.cancel()
             if self._slot is not None:
                 self._slot.release()
                 self._slot = None

@@ -190,6 +190,13 @@ async def test_silence_at_any_point_of_a_connection_leaves_nothing(
     await _nothing_left(proxy)
 
 
+async def test_silence_after_the_last_read_leaves_nothing(proxy: StallingProxy) -> None:
+    async with DatabaseReads(each=2, total=5) as database:
+        assert await database.read(_one) == 1
+        proxy.stalled = True
+    await _nothing_left(proxy)
+
+
 async def test_a_refused_connection_is_not_tried_again(
     proxy: StallingProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:

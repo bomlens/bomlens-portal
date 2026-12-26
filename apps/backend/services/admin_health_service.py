@@ -162,7 +162,7 @@ def _asking_app() -> Any:
     return app
 
 
-def _ask_workers() -> dict[str, list[dict[str, Any]]]:
+def ask_workers() -> dict[str, list[dict[str, Any]]]:
     """The queues of every worker that answers within two seconds.
 
     The engine's worker has remote control off and never answers, so the
@@ -494,7 +494,7 @@ async def _collect() -> SystemHealthOut:
     answers = redis.status == "ok"
     volumes, replies, beat, lengths = await asyncio.gather(
         read_volumes(),
-        _ask("celery", _ask_workers, when=answers),
+        _ask("celery", ask_workers, when=answers),
         _ask("beat", _read_beat, when=answers),
         _ask("queues", _read_queues, when=answers),
     )

@@ -25,6 +25,7 @@ import base64
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from typing import Any, Final, cast
 
 import redis as _redis
@@ -52,6 +53,7 @@ from services.beat_schedule import (
     previous_fire,
 )
 from services.beat_state import BeatState, BeatStateUnreadable, read_beat_state
+from services.bounded_reads import blocking_read
 from services.metrics_service import read_queue_lengths
 from services.task_health import (
     TASK_STATES,
@@ -85,10 +87,10 @@ DETAIL_PARAM_KEYS: Final = frozenset(
 #: Publishes are missed for this many of the shortest interval before beat is
 #: taken to have stopped.
 _STALE_INTERVALS: Final = 3
-_INSPECT_TIMEOUT_SECONDS: Final = 1.0
-#: Newest runs read per entry: enough to reach one past its time limit when
-#: every run was left open (45 minutes at one every five, plus the newest).
-RECENT_RUNS: Final = 12
+#: Longer than the question's own socket limits together.
+_ASK_WORKERS_SECONDS: Final = 8.0
+#: Most runs read back per entry, whatever the limits are set to.
+_MAX_RECENT_RUNS: Final = 200
 _UNLISTED_PERIOD: Final = timedelta(days=3650)
 #: Entries beat knows and this server does not. A handful when their settings
 #: differ; more than this is not something a screen should list.
@@ -132,6 +134,20 @@ def _shortest_period(schedule: Mapping[str, Mapping[str, Any]], now: datetime) -
     return min(p for p in periods if p is not None)
 
 
+def _recent_runs(schedule: Mapping[str, Mapping[str, Any]], now: datetime) -> int:
+    """How many runs to read back per entry to reach one past its time limit.
+
+    The newest, one per period until the limit, and the one beyond it: when a
+    worker dies with every run, all of them are left open.
+    """
+    needed = [2]
+    for entry in schedule.values():
+        period = period_of(entry["schedule"], now)
+        if period:
+            needed.append(ceil(_time_limit(str(entry["task"])) / period) + 2)
+    return min(max(needed), _MAX_RECENT_RUNS)
+
+
 def _consumed_queues() -> tuple[bool | None, set[str]]:
     """``(whether any worker answered, the queues those consume)``.
 
@@ -140,10 +156,11 @@ def _consumed_queues() -> tuple[bool | None, set[str]]:
     thread. The engine worker has remote control off, so its queue is never in
     the answer.
     """
-    from tasks.celery_app import celery_app
+    # Late: that module reads beat's status from this one.
+    from services.admin_health_service import ask_workers
 
     try:
-        replies = celery_app.control.inspect(timeout=_INSPECT_TIMEOUT_SECONDS).active_queues()
+        replies = ask_workers()
     except Exception as exc:  # noqa: BLE001 - a diagnosis, never worth a 500
         log.warning("admin_tasks.inspect_failed", error_type=type(exc).__name__)
         return None, set()
@@ -263,7 +280,7 @@ async def list_schedules(
     known = (set(beat.entries) | set(beat.anchors)) if beat else set()
     unlisted = sorted(known - set(schedule))[:_MAX_UNLISTED]
     names = [*schedule, *unlisted]
-    recent = await _latest_rows(session, names, count=RECENT_RUNS)
+    recent = await _latest_rows(session, names, count=_recent_runs(schedule, now))
     needs_success = [n for n, rows in recent.items() if rows[0].outcome != "succeeded"]
     succeeded = await _latest_rows(session, needs_success, outcome="succeeded")
     retention = timedelta(days=task_run_retention_days())
@@ -361,7 +378,12 @@ async def list_schedules(
         )
 
     if late and beat is not None:
-        replied, consumed = await asyncio.to_thread(_consumed_queues)
+        try:
+            replied, consumed = await blocking_read(
+                "tasks.consumed_queues", _consumed_queues, seconds=_ASK_WORKERS_SECONDS
+            )
+        except TimeoutError:
+            replied, consumed = None, set()
         from tasks.celery_app import _ENGINE_QUEUE
 
         lengths = {

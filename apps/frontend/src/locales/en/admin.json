@@ -634,12 +634,12 @@
           "unreadable": "The queues could not be read"
         },
         "engine": {
-          "waiting": "{{count}} message waiting for the engine worker",
-          "waiting_other": "{{count}} messages waiting for the engine worker",
-          "backlog": "Backed up: {{count}} message waiting for the engine worker",
-          "backlog_other": "Backed up: {{count}} messages waiting for the engine worker",
-          "not_picked_up": "{{count}} message waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
-          "not_picked_up_other": "{{count}} messages waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
+          "waiting": "{{count}} scan waiting for the engine worker",
+          "waiting_other": "{{count}} scans waiting for the engine worker",
+          "backlog": "Backed up: {{count}} scan waiting for the engine worker",
+          "backlog_other": "Backed up: {{count}} scans waiting for the engine worker",
+          "not_picked_up": "{{count}} scan waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
+          "not_picked_up_other": "{{count}} scans waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
           "unreadable": "The engine queue could not be read"
         },
         "probe": {
@@ -1205,7 +1205,7 @@
         "late": {
           "beat_not_publishing": "The scheduler is not publishing. Check that the beat container is running and read its log.",
           "not_published": "The scheduler publishes other tasks but not this one. Compare the environment of the beat and backend containers, then restart beat.",
-          "no_worker": "The task was published but no worker consumes its queue. Start the worker for this queue.",
+          "no_worker": "The task was published but none of the workers that answered consumes its queue. Check that the worker for this queue is running.",
           "queue_backlog": "The task was published and messages are waiting in its queue. Look for a long task holding the worker.",
           "no_record": "The task was published and its queue is empty, but no run is recorded. The message may have expired, a busy worker may still hold it, or the history could not be saved. Read the worker log.",
           "queue_unknown": "The queue could not be read, so the cause cannot be told. Check Redis.",

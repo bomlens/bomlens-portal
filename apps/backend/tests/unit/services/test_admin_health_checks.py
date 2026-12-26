@@ -36,7 +36,13 @@ from models.task_run import TaskRun
 from schemas.admin_ops import AdminDiskItem, HealthComponent
 from schemas.admin_tasks import BeatStatusOut
 from services import admin_health_checks as checks
-from services import admin_health_service, beat_signal, beat_state, bounded_reads
+from services import (
+    admin_health_service,
+    admin_task_service,
+    beat_signal,
+    beat_state,
+    bounded_reads,
+)
 from services.admin_task_service import current_beat_status
 from tests._db_required import migrate_to_head
 from tests._helpers import make_organization, make_project, make_scan, make_team
@@ -276,7 +282,7 @@ def test_a_live_worker_names_its_queues(broker: Any) -> None:
     with start_worker(
         app, pool="solo", perform_ping_check=False, queues=list(_QUEUES[:2]), loglevel="ERROR"
     ):
-        replies = admin_health_service._ask_workers()
+        replies = admin_health_service.ask_workers()
     assert [{q["name"] for q in queues} for queues in replies.values()] == [set(_QUEUES[:2])]
 
 
@@ -621,25 +627,29 @@ _LIMIT = 3900
 
 
 @pytest.mark.parametrize(
-    ("waiting", "oldest", "started", "status", "code"),
+    ("waiting", "queued", "oldest", "started", "status", "code"),
     [
-        (0, 0, False, "ok", "engine.waiting"),
-        (2, 600, False, "ok", "engine.waiting"),
-        (10, 60, True, "degraded", "engine.backlog"),
-        (1, _LIMIT + 1, False, "degraded", "engine.not_picked_up"),
+        (0, 0, 0, False, "ok", "engine.waiting"),
+        (2, 2, 600, False, "ok", "engine.waiting"),
+        (10, 10, 60, True, "degraded", "engine.backlog"),
+        (1, 1, _LIMIT + 1, False, "degraded", "engine.not_picked_up"),
         # Eight waiting behind two slots of twenty-minute scans: the last one
         # waits longer than any scan may run, and nothing is wrong.
-        (8, _LIMIT + 1, True, "ok", "engine.waiting"),
+        (8, 8, _LIMIT + 1, True, "ok", "engine.waiting"),
+        # Beat's clean-up messages pile up behind them, every five minutes.
+        (19, 8, _LIMIT + 1, True, "ok", "engine.waiting"),
+        (16, 0, 0, True, "ok", "engine.waiting"),
         # A queued row with no message is the reaper's business, not this row's.
-        (0, 9000, False, "ok", "engine.waiting"),
+        (0, 1, 9000, False, "ok", "engine.waiting"),
     ],
 )
 def test_engine_judgment(
-    waiting: int, oldest: int, started: bool, status: str, code: str
+    waiting: int, queued: int, oldest: int, started: bool, status: str, code: str
 ) -> None:
-    facts = checks.EngineFacts(oldest_seconds=oldest, started_recently=started)
+    facts = checks.EngineFacts(queued=queued, oldest_seconds=oldest, started_recently=started)
     component = checks.judge_engine(waiting, facts)
     assert (component.status, component.detail_code) == (status, code)
+    assert component.value == min(waiting, queued)
 
 
 @pytest.mark.parametrize(
@@ -686,6 +696,7 @@ async def test_engine_facts_are_of_the_kinds_the_engine_scans(
     )
     facts = await checks.read_engine_facts(session)
     assert (facts.oldest_seconds, facts.started_recently) == (oldest, started)
+    assert facts.queued == (1 if oldest else 0)
 
 
 @pytest.mark.parametrize(
@@ -873,6 +884,20 @@ async def test_a_silent_redis_leaves_the_database_rows_and_no_thread(
     await _nothing_left(silent_redis)
 
 
+async def test_the_task_list_asks_a_silent_redis_without_leaving_threads(
+    silent_redis: StallingProxy,
+) -> None:
+    """The schedule screen asks the workers too, for a run that is late."""
+    silent_redis.stalled = True
+    started = time.monotonic()
+    answered = await asyncio.wait_for(
+        asyncio.to_thread(admin_task_service._consumed_queues), timeout=10
+    )
+    assert answered == (None, set())
+    assert time.monotonic() - started < admin_task_service._ASK_WORKERS_SECONDS
+    assert silent_redis.wait_until_empty()
+
+
 async def test_a_redis_that_goes_silent_after_the_ping(
     silent_redis: StallingProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -904,7 +929,7 @@ async def test_a_blocking_probe_that_never_ends_costs_its_budget(
     def _hangs() -> Any:
         release.wait(30)
 
-    monkeypatch.setattr(admin_health_service, "_ask_workers", _hangs)
+    monkeypatch.setattr(admin_health_service, "ask_workers", _hangs)
     try:
         started = time.monotonic()
         rows = await _rows()

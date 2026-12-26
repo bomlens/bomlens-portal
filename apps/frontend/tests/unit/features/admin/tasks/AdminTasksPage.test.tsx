@@ -156,7 +156,7 @@ describe("AdminTasksPage", () => {
     respond([task({ state: "late", needs_attention: true, late_cause: "no_worker" })], []);
     renderPage("/admin/tasks?task=kev-catalog-refresh-daily");
     expect(await screen.findByTestId("admin-task-action")).toHaveTextContent(
-      "no worker consumes its queue",
+      "none of the workers that answered consumes its queue",
     );
   });
 

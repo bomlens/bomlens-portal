@@ -135,9 +135,9 @@ def test_redis_row_does_not_claim_an_async_client(guide: pathlib.Path) -> None:
 
 def _celery_reply_timeout() -> str:
     """The reply budget, read off the probe so the docs cannot drift from it."""
-    body = _probe_body("_ask_workers")
+    body = _probe_body("ask_workers")
     match = re.search(r"control\.inspect\(timeout=([0-9.]+)", body)
-    assert match, "could not find the control.inspect timeout in _ask_workers"
+    assert match, "could not find the control.inspect timeout in ask_workers"
     return match.group(1).rstrip("0").rstrip(".")
 
 

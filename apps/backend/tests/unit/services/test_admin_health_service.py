@@ -180,7 +180,7 @@ async def test_celery_control_failure_is_unknown_not_a_count(
     def _fails() -> Any:
         raise ConnectionError("redis://u:secret@h refused")
 
-    monkeypatch.setattr(admin_health_service, "_ask_workers", _fails)
+    monkeypatch.setattr(admin_health_service, "ask_workers", _fails)
     payload = await get_system_health()
     (component,) = [c for c in payload.components if c.name == "celery"]
     assert (component.status, component.detail_code) == ("degraded", "probe.unreadable")
@@ -326,7 +326,7 @@ async def test_get_system_health_returns_the_components_in_order(
         lambda _url, **_kw: _OkRedis(),
     )
 
-    monkeypatch.setattr(admin_health_service, "_ask_workers", _replies)
+    monkeypatch.setattr(admin_health_service, "ask_workers", _replies)
     monkeypatch.delenv("AUDIT_EXPORT_URL", raising=False)
     monkeypatch.setenv("SCAN_ENGINE", "inprocess")
     monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "inprocess")
@@ -390,7 +390,7 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
         lambda _url, **_kw: _RecordingRedis(),
     )
 
-    monkeypatch.setattr(admin_health_service, "_ask_workers", _recording_question)
+    monkeypatch.setattr(admin_health_service, "ask_workers", _recording_question)
     await get_system_health()
 
     assert set(probe_threads) == {"redis", "celery"}
@@ -456,7 +456,7 @@ async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_o
 
     probe = HealthComponent(name="gate_verdict_repost", status="ok", detail=None, value=1)
     monkeypatch.setattr(admin_health_service, "_probe_gate_verdict_repost", lambda: probe)
-    monkeypatch.setattr(admin_health_service, "_ask_workers", _replies)
+    monkeypatch.setattr(admin_health_service, "ask_workers", _replies)
 
     monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: False)
     off = await get_system_health()
