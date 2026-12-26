@@ -728,3 +728,57 @@ async def test_a_key_request_leaves_nothing_behind_for_the_issuer(
     )
 
     assert started.status_code == 202, started.text
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("change", ["demoted", "removed"])
+async def test_recording_an_obligation_reads_the_role_again(
+    client, monkeypatch, method: str, change: str
+) -> None:
+    """The role is read from the database."""
+    monkeypatch.setenv("PERMISSION_CACHE_TTL_SECONDS", "300")
+    from core import security
+    from models import License, Obligation, ObligationFulfilment
+    from tests._helpers import make_project
+
+    team, user = await _seed_member(client, role="developer")
+    factory = await _factory(client)
+    async with factory() as session:
+        project = await make_project(session, team=team)
+        suffix = uuid.uuid4().hex[:10]
+        lic = License(spdx_id=f"SPDX-{suffix}", name=f"License {suffix}", category="allowed")
+        session.add(lic)
+        await session.flush()
+        obligation = Obligation(license_id=lic.id, kind="attribution", text="keep the notice")
+        session.add(obligation)
+        await session.commit()
+        project_id, obligation_id = project.id, obligation.id
+    path = f"/v1/projects/{project_id}/obligations/{obligation_id}/fulfilment"
+    headers = _bearer_for(user)
+
+    recorded = await client.put(path, headers=headers, json={"status": "done"})
+    assert recorded.status_code == 200, recorded.text
+    if change == "demoted":
+        await _demote_in_the_database(client, user, "viewer")
+    else:
+        async with factory() as session:
+            row = (
+                await session.execute(select(Membership).where(Membership.user_id == user.id))
+            ).scalar_one()
+            await session.delete(row)
+            await session.commit()
+    assert security._principal_cache[user.id][0].team_roles == {team.id: "developer"}
+
+    body = {"json": {"status": "not_applicable"}} if method == "PUT" else {}
+    refused = await client.request(method, path, headers=headers, **body)
+
+    assert refused.status_code == 403, refused.text
+    async with factory() as session:
+        kept = (
+            await session.execute(
+                select(ObligationFulfilment.status).where(
+                    ObligationFulfilment.project_id == project_id
+                )
+            )
+        ).scalar_one()
+    assert kept == "done"

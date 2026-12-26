@@ -4634,3 +4634,107 @@ async def test_project_restore_state_stays_behind_the_permission_gate(
             )
             assert restored.archived_at is None
         await holder.rollback()
+
+
+@pytest.mark.parametrize("state", ["none", "recorded", "stale", "no-obligation", "archived"])
+@pytest.mark.parametrize("operation", ["record", "clear"])
+async def test_obligation_record_state_stays_behind_the_permission_gate(
+    db_session: AsyncSession, operation: str, state: str
+) -> None:
+    """Visibility (404), then the grade (403), then the archive (409), then
+    whether a record or the obligation exists. A viewer of the group who is a developer elsewhere is
+    still a viewer here."""
+    from models import License, Obligation
+    from services import obligation_fulfilment_service as service
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    other = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team, archived=state == "archived")
+    project_id = project.id
+    suffix = uuid.uuid4().hex[:10]
+    lic = License(spdx_id=f"SPDX-{suffix}", name=f"License {suffix}", category="allowed")
+    db_session.add(lic)
+    await db_session.flush()
+    obligation = Obligation(license_id=lic.id, kind="attribution", text="keep the notice")
+    db_session.add(obligation)
+    await db_session.commit()
+    obligation_id = uuid.uuid4() if state == "no-obligation" else obligation.id
+
+    actors = {}
+    for name, roles in (
+        ("stranger", {other: "group_admin"}),
+        ("viewer", {team: "viewer"}),
+        ("viewer-developer-elsewhere", {team: "viewer", other: "developer"}),
+        ("developer", {team: "developer"}),
+    ):
+        user = await make_user(db_session)
+        for group, role in roles.items():
+            await make_membership(db_session, user=user, team=group, role=role)
+        actors[name] = await principal_loaded_from_db(db_session, user=user)
+
+    async def act(who: str, version: int | None = None, target: uuid.UUID = project_id) -> Any:
+        if operation == "clear":
+            return await service.clear_fulfilment(
+                db_session, actors[who], project_id=target, obligation_id=obligation_id
+            )
+        return await service.record_fulfilment(
+            db_session,
+            actors[who],
+            project_id=target,
+            obligation_id=obligation_id,
+            status="done",
+            assignee_user_id=None,
+            due_on=None,
+            evidence_note=None,
+            evidence_url=None,
+            if_match_version=version,
+        )
+
+    if state in ("recorded", "stale"):
+        await service.record_fulfilment(
+            db_session,
+            actors["developer"],
+            project_id=project_id,
+            obligation_id=obligation_id,
+            status="in_progress",
+            assignee_user_id=None,
+            due_on=None,
+            evidence_note=None,
+            evidence_url=None,
+            if_match_version=None,
+        )
+    version = 99 if state == "stale" else None
+
+    with pytest.raises(service.FulfilmentNotFound) as hidden:
+        await act("stranger", version)
+    assert str(hidden.value) == f"project {project_id} not found"
+    nowhere = uuid.uuid4()
+    with pytest.raises(service.FulfilmentNotFound) as absent:
+        await act("stranger", version, nowhere)
+    assert str(absent.value) == f"project {nowhere} not found"
+
+    refusals = set()
+    for who in ("viewer", "viewer-developer-elsewhere"):
+        with pytest.raises(service.FulfilmentForbidden) as denied:
+            await act(who, version)
+        refusals.add(str(denied.value))
+    assert refusals == {"this requires role >= developer in the project's group"}
+
+    if state == "archived":
+        with pytest.raises(service.FulfilmentProjectArchived) as archived:
+            await act("developer", version)
+        assert archived.value.status_code == 409
+        assert await service.list_fulfilments(
+            db_session, actors["viewer"], project_id=project_id
+        ) == []
+    elif operation == "clear":
+        assert await act("developer") is (state in ("recorded", "stale"))
+    elif state == "no-obligation":
+        with pytest.raises(service.FulfilmentNotFound):
+            await act("developer")
+    elif state == "stale":
+        with pytest.raises(service.FulfilmentEtagMismatch):
+            await act("developer", version)
+    else:
+        assert (await act("developer")).status == "done"

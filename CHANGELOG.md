@@ -53,6 +53,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   password.
 - Starting an OIDC sign-in while the issuer's discovery document cannot be read
   answers 503 with `oauth_provider_unreachable`.
+- Recording that an obligation was met, or removing the record, uses the role
+  from the project's group path, as the other project writes do, so a
+  `developer` or higher in a group above can record. The records of an archived
+  project are read-only: a change answers 409 until the project is restored.
+- `python -m scripts.sca_identity_backfill --check` skips an audit row that
+  holds an invalid finding id, with a warning.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still
