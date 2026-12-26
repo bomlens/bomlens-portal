@@ -27,8 +27,9 @@
 #                closing block from pg_dump), and a whole dump with one broken
 #                COPY row (psql fails part way and the transaction rolls back).
 # legacy-backup  Runs the previous release's own scripts/backup.sh against the
-#                previous release's running stack, with its workspace on a
-#                host directory as that release documented.
+#                previous release's running stack, with a file where that
+#                release keeps the workspace: a host directory before
+#                0.31.0, /workspace of the backend from then on.
 # legacy-restore Restores that backup with this tree's restore.sh on the
 #                upgraded stack, after emptying the schema as the upgrade
 #                guide's Rollback does, and checks the data comes back.
@@ -262,20 +263,28 @@ PYTHON
     host_workspace="${RUNNER_TEMP}/legacy-workspace"
     out="${RUNNER_TEMP}/legacy-backup"
     project="$(project_id_from "$state")"
+    in_backend() { docker exec -u 0 "$(container_of backend)" "$@"; }
     # The project name compose gave the running stack, so the old script's
     # docker-compose calls from another directory reach the same containers.
     compose_project="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$(container_of postgres)")"
     git worktree add --detach "$previous" "v${tag}"
-    # That release's backup.sh archived WORKSPACE_HOST_PATH on the host. A
-    # file there is what a host-path install held.
-    mkdir -p "$host_workspace/q106"
-    echo before > "$host_workspace/q106/marker"
     printf 'WORKSPACE_HOST_PATH=%s\n' "$host_workspace" > "$previous/.env"
+    if [ "$(printf '%s\n' 0.31.0 "$tag" | sort -V | head -1)" = 0.31.0 ]; then
+      # From 0.31.0 backup.sh reads the workspace through the backend.
+      in_backend sh -c 'mkdir -p /workspace/q106 && echo before > /workspace/q106/marker'
+      member=workspace/q106/marker
+    else
+      # Before that it archived WORKSPACE_HOST_PATH on the host. A file there is
+      # what a host-path install held.
+      mkdir -p "$host_workspace/q106"
+      echo before > "$host_workspace/q106/marker"
+      member=legacy-workspace/q106/marker
+    fi
     (cd "$previous" && COMPOSE_PROJECT_NAME="$compose_project" BACKUP_DIR="$out" \
       bash scripts/backup.sh --no-prune)
     ls -la "$out"
-    tar -tzf "$out/workspace.tar.gz" | grep -qx 'legacy-workspace/q106/marker' \
-      || die "the previous release's backup does not hold the host workspace file"
+    tar -tzf "$out/workspace.tar.gz" | grep -qx "$member" \
+      || die "the previous release's backup does not hold the workspace file"
     [ -s "$out/postgres.sql.gz" ] || die "the previous release's backup has no dump"
     name="$(psql_value "select name from projects where id = '${project}'")"
     [ -n "$name" ] || die "the seeded project has no name"
@@ -327,7 +336,7 @@ PYTHON
     in_backend curl -fsS http://localhost:8000/health/ready >/dev/null \
       || die "the backend did not become ready on the restored database"
     [ "$(in_backend cat /workspace/q106/marker)" = before ] \
-      || die "the host workspace file from the previous release's backup is not in the workspace volume"
+      || die "the workspace file from the previous release's backup is not in the workspace volume"
     ! in_backend test -e /workspace/legacy-after-backup \
       || die "a file written after the previous release's backup survived the restore"
     [ "$(psql_value "select name from projects where id = '${project}'")" = "$name" ] \
