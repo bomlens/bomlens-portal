@@ -74,6 +74,9 @@ data:
   DOMAIN: {{ .Values.ingress.host | quote }}
   {{- end }}
   HOST_TEXT_LANGUAGE: {{ .Values.env.hostTextLanguage | quote }}
+  # The GitLab that merge request comments go to. Empty: gitlab.com.
+  GITLAB_API_BASE: {{ .Values.env.gitlabApiBase | default "" | quote }}
+  GITLAB_HOST_ALIASES: {{ .Values.env.gitlabHostAliases | default "" | quote }}
   # The gate verdict endpoint (stage 4). Off by default: the route is 404.
   GATE_VERDICTS_ENABLED: {{ .Values.env.gateVerdicts | quote }}
   GATE_VERDICT_REPOST_WINDOW_DAYS: {{ .Values.env.gateVerdictRepostWindowDays | quote }}

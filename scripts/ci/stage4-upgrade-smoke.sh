@@ -124,7 +124,7 @@ post_comment() {
   status="$(curl -sS -o "$WORK_DIR/comment.json" -w '%{http_code}' \
     -X POST "${BASE_URL}/v1/scans/${scan}/post-pr-comment" \
     -H "Authorization: Bearer ${key}" -H "Content-Type: application/json" \
-    -d "{\"provider\":\"gitlab\",\"repo_full_name\":\"upgrade-uat/smoke\",\"pr_number\":${MR_IID},\"dry_run\":false}")"
+    -d "{\"provider\":\"gitlab\",\"repo_full_name\":\"trustedoss-e2e/install-uat-smoke\",\"pr_number\":${MR_IID},\"dry_run\":false}")"
   if [ "$status" != "200" ]; then
     echo "::error::post-pr-comment returned HTTP ${status}"
     cat "$WORK_DIR/comment.json"

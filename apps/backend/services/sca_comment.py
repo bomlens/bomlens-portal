@@ -37,8 +37,10 @@ Design choices
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -48,6 +50,7 @@ from integrations.vcs import VcsCredential, VcsError, VcsUnauthorized, adapter_f
 from integrations.vcs.github import github_headers
 from integrations.vcs.gitlab import gitlab_headers
 from services.gate_checks import Violation
+from services.gate_verdict_service import repository_key
 from services.host_text import violation_lines, words
 from services.policy_gate import GateResult
 
@@ -77,6 +80,46 @@ def gitlab_api_base() -> str:
     import os
 
     return (os.getenv("GITLAB_API_BASE") or "https://gitlab.com/api/v4").rstrip("/")
+
+
+def gitlab_host_aliases() -> frozenset[str]:
+    """Other host names of the GitLab at ``GITLAB_API_BASE``, read at call time.
+
+    For an installation whose projects clone from another name than the one the
+    portal calls. Host names alone, separated by commas; empty by default. An
+    entry with a scheme, a port or a path can match nothing and is left out
+    with a warning, which gives its position only: the entry may hold a
+    password. Ports are not compared, so two GitLab servers on one host are not
+    told apart.
+    """
+    import os
+
+    names: set[str] = set()
+    ignored: list[int] = []
+    for position, entry in enumerate((os.getenv("GITLAB_HOST_ALIASES") or "").split(","), 1):
+        name = entry.strip().lower().removesuffix(".")
+        # One colon is a port; an IPv6 address has more.
+        if "/" in name or "@" in name or name.count(":") == 1:
+            ignored.append(position)
+        elif name:
+            names.add(name)
+    if ignored:
+        log.warning(
+            "gitlab_host_aliases_ignored",
+            env_var="GITLAB_HOST_ALIASES",
+            ignored_positions=ignored,
+            hint="host names only: no scheme, port or path",
+        )
+    return frozenset(names)
+
+
+#: ``git@host:/path``: the leading slash is one git accepts.
+_SCP_ABSOLUTE = re.compile(r"^([^/\s:]+:)/(?!/)")
+#: The ``.git`` at the end in any letter case, which ``repository_key`` drops
+#: in lower case.
+_GIT_SUFFIX = re.compile(r"\.git(?=/*$)", re.IGNORECASE)
+#: github.com, the name that redirects to it, and its SSH address on port 443.
+_GITHUB_HOSTS = frozenset({"github.com", "www.github.com", "ssh.github.com"})
 
 
 # The marker is a literal HTML comment so it never renders, and it is unique
@@ -115,6 +158,65 @@ class SCACommentUnauthorized(SCACommentError):
 
     status_code = 502  # surfaced as upstream-auth failure to the caller
     title = "GitHub Authentication Failed"
+
+
+class SCACommentRepositoryMismatch(SCACommentError):
+    """The named repository is not the project's own."""
+
+    status_code = 422
+    title = "Repository Mismatch"
+
+
+def _repository_mismatch(git_url: str | None, provider: str, repo_full_name: str) -> str | None:
+    """Why ``repo_full_name`` is not the project's repository, or None."""
+    try:
+        url = _SCP_ABSOLUTE.sub(r"\1", (git_url or "").strip())
+        own = repository_key(_GIT_SUFFIX.sub(".git", url))
+    except ValueError:
+        own = None
+    if own is None:
+        return "this project has no usable git_url; set it in the project settings to post comments"
+    own_host, _, own_path = own.partition("/")
+    # A host name may end in the dot of the DNS root.
+    own_host = own_host.removesuffix(".")
+    path = repo_full_name.lower()
+    if provider == "gitlab":
+        api = urlsplit(gitlab_api_base())
+        if own_host not in {
+            (api.hostname or "").lower().removesuffix("."),
+            *gitlab_host_aliases(),
+        }:
+            return (
+                "the host of this project's git_url is not the one in GITLAB_API_BASE; "
+                "correct the git_url in the project settings, or add the host to "
+                "GITLAB_HOST_ALIASES if it is the same GitLab"
+            )
+        prefix = api.path.removesuffix("/api/v4").strip("/").lower()
+        if prefix and (git_url or "").strip().lower().startswith(("http://", "https://")):
+            path = f"{prefix}/{path}"
+    elif own_host not in _GITHUB_HOSTS:
+        return "this project's git_url is not on github.com; correct it in the project settings"
+    if own_path != path:
+        return (
+            "repo_full_name is not the repository of this project's git_url; correct the "
+            "git_url in the project settings if the repository was renamed or moved"
+        )
+    return None
+
+
+def assert_comment_repository(git_url: str | None, *, provider: str, repo_full_name: str) -> None:
+    """Raise unless ``repo_full_name`` on ``provider`` is the repository of the
+    project's ``git_url``: the same host and the same path, letter case aside.
+
+    An http(s) ``git_url`` carries the path a GitLab is served under
+    (``https://host/gitlab/group/app.git``); an SSH one does not. A project
+    without a usable ``git_url`` has no repository to comment on. A GitLab
+    known by other host names lists them in ``GITLAB_HOST_ALIASES``; the path
+    has to match all the same.
+    """
+    reason = _repository_mismatch(git_url, provider, repo_full_name)
+    if reason is not None:
+        raise SCACommentRepositoryMismatch(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -571,7 +673,9 @@ __all__ = [
     "RecommendedUpgrade",
     "SCACommentBadGateway",
     "SCACommentError",
+    "SCACommentRepositoryMismatch",
     "SCACommentUnauthorized",
+    "assert_comment_repository",
     "build_pr_comment_markdown",
     "deployment_default_credential",
     "post_pr_comment",

@@ -19,6 +19,15 @@ be set on the portal for that to work:
   `https://gitlab.com/api/v4`, and a self-hosted instance is
   `https://gitlab.example.com/api/v4`.
 
+The note goes to the repository in the project's **Git URL**, on the host of
+`GITLAB_API_BASE`. The portal answers `422` for any other repository, or when the
+project has no Git URL, and the job log shows the reason. If projects clone from
+another host name of the same GitLab, list those names in `GITLAB_HOST_ALIASES`,
+separated by commas (`gitlab.example.com,git.internal.example`). Do not list
+another GitLab server: a project there would be treated as the project with the
+same path on this one. Ports are not compared, so two GitLab servers on one host
+are not told apart.
+
 If that instance presents a certificate from an internal authority, this call
 verifies it the same way every other outbound call does: see
 [Private certificate authorities](../admin-guide/private-ca.md).

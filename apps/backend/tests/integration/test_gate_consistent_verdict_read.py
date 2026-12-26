@@ -38,7 +38,7 @@ from sqlalchemy.orm import Session
 
 import api.v1.policy_gate as gate_api
 from core.security import create_access_token
-from models import KevSyncState, Membership, Scan, User, VulnerabilityFinding
+from models import KevSyncState, Membership, Project, Scan, User, VulnerabilityFinding
 from models import Vulnerability as VulnerabilityModel
 from services import policy_gate, sca_comment
 from services.policy_gate import GateResult, evaluate_gate
@@ -251,6 +251,13 @@ async def test_the_pr_comment_snapshot_ends_before_the_forge_call(
     sync_session.add(user)
     sync_session.flush()
     sync_session.add(Membership(user_id=user.id, team_id=world.group.id, role="developer"))
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None
+    sync_session.execute(
+        sa.update(Project)
+        .where(Project.id == scan.project_id)
+        .values(git_url="https://github.com/bomlens/portal.git")
+    )
     sync_session.commit()
 
     started = sync_session.execute(sa.text("SELECT clock_timestamp()")).scalar_one()

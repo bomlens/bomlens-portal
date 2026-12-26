@@ -61,6 +61,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   calls `POST /v1/projects/{id}/vulnerabilities:bulk-transition` for these three
   statuses send `justification`, and check `failed` in the answer: a row without
   one is a per-row 422 with the code `justification_required` inside a 200.
+- A pull request or merge request comment goes to the repository in the project's
+  `git_url`. Another repository, or a project without a `git_url`, answers 422 (a
+  dry run excepted). **Before upgrading**, check that the Git URL in the project
+  settings names the repository whose requests get comments. A GitLab with
+  several host names lists the others in the new `GITLAB_HOST_ALIASES`.
 - Trivy gets the time limit the portal applies: 30 minutes for a container image
   scan or SBOM matching, `TRIVY_DB_BOOTSTRAP_TIMEOUT_SECONDS` for the first
   download of the vulnerability database and `TRIVY_DB_REFRESH_TIMEOUT_SECONDS`

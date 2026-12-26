@@ -116,6 +116,8 @@ from services.sca_comment import (
     CommitStatusNote,
     RecommendedUpgrade,
     SCACommentError,
+    SCACommentRepositoryMismatch,
+    assert_comment_repository,
     post_pr_comment,
 )
 from services.sca_verdict import verdict_view
@@ -1070,6 +1072,14 @@ async def post_pr_comment_endpoint(
             await assert_may_write_project(session, actor, project.team_id, refuse=ProjectForbidden)
         except ProjectForbidden as exc:
             return _problem_for_project_error(request, exc)
+        try:
+            assert_comment_repository(
+                project.git_url,
+                provider=payload.provider,
+                repo_full_name=payload.repo_full_name,
+            )
+        except SCACommentRepositoryMismatch as exc:
+            return _problem_for_sca_comment_error(request, exc)
 
     # Comment on the scan the caller named, when that scan actually carries a
     # verdict. CI posts this immediately after polling its own scan to

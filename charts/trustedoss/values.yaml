@@ -140,6 +140,12 @@ env:
   # HOST_TEXT_LANGUAGE: language of the text written on a code host (commit
   # status description, merge request comment, job log summary): en or ko.
   hostTextLanguage: en
+  # GITLAB_API_BASE: API address of the GitLab that merge request comments are
+  # posted to. Empty: https://gitlab.com/api/v4.
+  gitlabApiBase: ""
+  # GITLAB_HOST_ALIASES: other host names of that same GitLab, separated by
+  # commas, for projects that clone from another name. Not other servers.
+  gitlabHostAliases: ""
   # GATE_VERDICTS_ENABLED: POST /v1/projects/{id}/gate-verdicts, which stores
   # a commit's verdict and posts it as a commit status (needs vcsConnections
   # to post). Off by default; off means the route answers 404.

@@ -141,7 +141,9 @@ async def _scene(
             await make_membership(session, user=user, team=team, role=here)
         if above is not None:
             await make_membership(session, user=user, team=parent, role=above)
-        project = await make_project(session, team=team, archived=archived)
+        project = await make_project(
+            session, team=team, archived=archived, git_url="https://github.com/acme/app.git"
+        )
         scan = await make_scan(session, project=project, status=scan_status)
         name = f"pkg-{unique_suffix()}"
         component = Component(purl=f"pkg:npm/{name}", package_type="npm", name=name)

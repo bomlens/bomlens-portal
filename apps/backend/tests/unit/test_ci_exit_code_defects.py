@@ -188,6 +188,35 @@ def test_jenkins_shows_an_error_body_on_one_line(case: str, tmp_path: Path, port
     assert run.code == (0 if case.startswith("comment") else 1)
 
 
+@pytest.mark.parametrize("git_url", [None, "https://other.example/acme/app", "git@git.example:a/b"])
+@pytest.mark.parametrize("ci", ["action", "gitlab", "jenkins"])
+def test_the_reason_a_comment_was_refused_is_shown_whole(
+    ci: str,
+    git_url: str | None,
+    tmp_path: Path,
+    portal: Portal,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It names the setting to correct."""
+    from services.sca_comment import SCACommentRepositoryMismatch, assert_comment_repository
+
+    monkeypatch.setenv("GITLAB_API_BASE", "https://git.example/api/v4")
+    with pytest.raises(SCACommentRepositoryMismatch) as refused:
+        assert_comment_repository(git_url, provider="gitlab", repo_full_name="acme/app")
+    problem = {"title": refused.value.title, "status": 422, "detail": str(refused.value)}
+    portal.answers = {"comment": [(422, json.dumps(problem))]}
+
+    if ci == "action":
+        run = run_action(tmp_path, portal)[0]
+    elif ci == "gitlab":
+        run = run_gitlab(tmp_path, portal)
+    else:
+        run = run_jenkins("comment", tmp_path, portal)
+
+    assert f": {refused.value.title}: {refused.value}\n" in _output(run)
+    assert run.code == 0
+
+
 # ---------------------------------------------------------------------------
 # A trigger answer without a scan id (PR #886 review)
 # ---------------------------------------------------------------------------
