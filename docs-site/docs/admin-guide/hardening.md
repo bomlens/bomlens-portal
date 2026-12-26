@@ -95,7 +95,7 @@ Raise the specific `*_RATE_LIMIT` env var for that endpoint rather than reaching
 
 ### An operator forgot which secrets `GITHUB_APP_ENCRYPTION_KEY` actually covers
 
-It is every encrypted column, not only GitHub App keys. See [Adding a new encrypted column](./encryption-key-rotation.md#adding-a-new-encrypted-column) for the authoritative list.
+It is every encrypted column, not only GitHub App keys. See [Rotating the encryption key](./encryption-key-rotation.md) for the list.
 
 ## See also
 

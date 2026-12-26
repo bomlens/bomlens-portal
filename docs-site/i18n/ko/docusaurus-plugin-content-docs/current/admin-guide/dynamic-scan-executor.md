@@ -78,12 +78,12 @@ SCAN_LOCAL_DOCKER_ENVS=all
 
 ### 2. 사이드카 egress 격리 {#isolate-sidecar-egress}
 
-Gradle 빌드는 패키지 레지스트리(Google Maven, Maven Central)에 도달해야 하므로 사이드카는 인터넷 egress를 유지합니다 — 다만 `postgres`, `redis`, 백엔드에는 도달할 수 없어야 합니다. `SCAN_SIDECAR_NETWORK`를 전용 `scan-egress` 네트워크(compose에 정의)로 설정해 사이드카를 앱 서비스와 **분리된** 네트워크에 두십시오.
+Gradle 빌드는 패키지 레지스트리(Google Maven, Maven Central)에 도달해야 하므로 사이드카는 인터넷 egress를 유지합니다. 다만 `postgres`, `redis`, 백엔드에는 도달할 수 없어야 합니다. `SCAN_SIDECAR_NETWORK`를 전용 `scan-egress` 네트워크로 설정해 사이드카를 앱 서비스와 **분리된** 네트워크에 두십시오. compose는 이 네트워크를 외부 네트워크로 취급합니다. `install.sh`와 `upgrade.sh`가 만들며, 직접 만들 수도 있습니다([스캔 엔진](./scan-engine.md) 참고).
 
 <!-- docs-uat: id=dynamic-scan-executor-network kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
 # 포털의 .env — <project>는 compose 프로젝트 prefix
-SCAN_SIDECAR_NETWORK=trustedoss-scan-egress   # 먼저 직접 만들어야 합니다. 아래 엔진 절 참고
+SCAN_SIDECAR_NETWORK=trustedoss-scan-egress   # 워커를 시작하기 전에 있어야 함
 ```
 
 `SCAN_SIDECAR_NETWORK`를 설정하지 않으면 사이드카가 기본 브리지에 올라가 내부 서비스에 도달할 수 있고, 워커가 시작 시 **경고**를 로그에 남깁니다. 프로덕션에서는 방화벽이나 egress 프록시로 필요한 레지스트리(Google, Maven)로만 egress를 더 제한하십시오.
@@ -100,7 +100,7 @@ SCAN_WORKSPACE_VOLUME=<project>_workspace   # `workspace` 볼륨의 compose 접�
 SCAN_ANDROID_IMAGE_TAG=<semver>                   # 직접 고른 버전이나 sha256:<digest>. compose 기본값 latest는 거부됩니다
 ```
 
-`.env` 편집 후 워커를 다시 만드십시오(`docker-compose -f docker-compose.yml up -d worker-scan worker-default`). 실행기 키는 런타임에 `os.getenv`로 읽힙니다.
+`.env`를 고친 뒤 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). 실행기 키는 런타임에 `os.getenv`로 읽힙니다.
 
 ## 동작 확인 {#verify-it-worked}
 
@@ -128,7 +128,7 @@ SCAN_ANDROID_IMAGE_TAG=<semver>                   # 직접 고른 버전이나 s
 
 ## 환경변수 레퍼런스 {#environment-variable-reference}
 
-다음은 `.env.example`의 **Dynamic scan executor** 섹션을 반영합니다. 모두 런타임에 `os.getenv`로 읽힙니다. `.env`를 편집한 뒤 `docker-compose up -d`로 워커를 다시 만드십시오. 정식 레퍼런스는 [환경변수 → 스캔 파이프라인](../reference/env-variables.md#scan-pipeline)을 참고하십시오.
+다음은 `.env.example`의 **Dynamic scan executor** 섹션을 반영합니다. 모두 런타임에 `os.getenv`로 읽힙니다. `.env`를 편집한 뒤 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). 정식 레퍼런스는 [환경변수 → 스캔 파이프라인](../reference/env-variables.md#scan-pipeline)을 참고하십시오.
 
 BomLens 엔진의 설정(`SCAN_ENGINE`, `SCAN_CONTAINER_ENGINE`, `SCAN_BOMLENS_*`, `SCAN_TRIVY_CACHE_VOLUME`)은 [스캔 엔진](./scan-engine.md#engine-environment)에 있습니다.
 

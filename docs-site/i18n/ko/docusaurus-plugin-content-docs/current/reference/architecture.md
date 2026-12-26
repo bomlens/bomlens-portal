@@ -280,7 +280,7 @@ Admin 엔드포인트는 추가로 **404-existence-hide** 패턴(존재 은닉)�
 - **Health** — `/health`(backend), `/healthz`(frontend 컨테이너), 운영자 대시보드용 `/admin/health` UI.
 - **Metrics** — `METRICS_ENABLED`를 켜면 백엔드가 Prometheus `/metrics` 엔드포인트를 제공합니다(기본 꺼짐). Traefik도 액세스 로그를 남깁니다.
 
-OpenTelemetry tracing exporter와 번들 Jaeger 오버레이는 GA 이후 로드맵(Phase B) 항목이며 — 이 릴리스에는 `docker-compose.tracing.yml` 파일이 없습니다.
+OpenTelemetry 추적은 이 릴리스에 없습니다.
 
 ## 배포 토폴로지
 

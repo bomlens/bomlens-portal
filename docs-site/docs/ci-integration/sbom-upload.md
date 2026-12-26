@@ -209,7 +209,7 @@ An uploaded SBOM carries only what the producing tool wrote into it, so BomLens 
 - Vulnerabilities — CVE findings, matched by Trivy against the components by PURL.
 - Declared licenses — the license each component declares in the SBOM.
 - Dependency graph — built from the SBOM's `dependencies`.
-- Build gate — Critical CVEs and forbidden-classification licenses trip the gate, so a CI step that calls this endpoint and then checks the gate can block a build the same way a source scan does.
+- Build gate: Critical CVEs, forbidden-classification licenses and known-malicious packages trip the gate, so a CI step that calls this endpoint and then checks the gate can block a build the same way a source scan does.
 
 **Not filled in (these come only from a source or repository scan):**
 

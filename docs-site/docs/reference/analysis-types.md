@@ -31,7 +31,7 @@ All five ship and run today. Reachability ships **for Go** via `govulncheck`; re
 
 ## Source SBOM scan {#source-detail}
 
-A source scan is the default analysis. `cdxgen` (a CycloneDX SBOM generator covering 30+ ecosystems) walks the repository and emits an SBOM of the dependency tree with **declared** licenses read from each package's metadata. scancode then reads your own first-party source for **detected** licenses (best-effort). Finally `trivy sbom` matches the SBOM against the local Trivy DB to produce CVE findings, and the built-in classifier assigns each license a legal tier (`permissive` / `conditional` / `forbidden` / `unknown`).
+A source scan is the default analysis. `cdxgen` (a CycloneDX SBOM generator covering 30+ ecosystems) walks the repository and emits an SBOM of the dependency tree with **declared** licenses read from each package's metadata. scancode then reads your own first-party source for **detected** licenses (best-effort). Finally `trivy sbom` matches the SBOM against the local Trivy DB to produce CVE findings, and the built-in classifier assigns each license a legal tier (`allowed` / `conditional` / `forbidden` / `unknown`).
 
 The result feeds every project tab — Components, Licenses, Vulnerabilities, SBOM. See [Architecture → Scan pipeline](./architecture.md#scan-pipeline) for the stage-by-stage flow and [Scans](../user-guide/scans.md) for how to trigger one.
 
@@ -80,10 +80,10 @@ Track the multi-language roadmap on the [roadmap](https://github.com/bomlens/bom
 ## Verify it worked
 
 <!-- docs-uat: id=analysis-types-pipelines-match-scans kind=manual tier=manual -->
-1. The three shipped analysis kinds on this page (source, container, build gate) match the scan kinds and gate documented in [Scans → Scan kinds](../user-guide/scans.md#scan-kinds) and [License policies → Dynamic gate evaluation](./license-policies.md#dynamic-gate-evaluation) — no pipeline appears here that is not documented there.
+1. Run a source scan of a Go project. The **Components** and **Vulnerabilities** tabs fill in.
 
 <!-- docs-uat: id=analysis-types-reachability-go kind=manual tier=manual -->
-2. The reachability row and its status note describe a **Go-only, best-effort** signal that ships today: a Go finding can carry a `reachable = true / false / null` verdict from `govulncheck`, while non-Go findings stay "not analysed". This is consistent with [Data sources](./data-sources.md) (reachability is not a Trivy-DB signal but a separate `govulncheck` pipeline for Go).
+2. Open a finding of a Go module. Its reachability reads **Reachable**, **Not reachable** or **Not analyzed**.
 
 ## Troubleshooting
 

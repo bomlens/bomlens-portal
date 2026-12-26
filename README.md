@@ -25,7 +25,7 @@ BomLens Portal was formerly named TRUSCA.
 
 - **Self-hosted, no vendor lock-in.** Apache-2.0, deployable via `docker-compose` or Helm. No per-seat licensing.
 - **Unified risk view.** CVEs, licenses, and SBOM in one project page — no context switching.
-- **CI/CD native.** REST API + GitHub/GitLab webhooks + build-blocking gate (Critical CVE / forbidden license → exit 1).
+- **CI/CD native.** REST API + GitHub/GitLab webhooks + build-blocking gate (Critical CVE / forbidden license / known-malicious package → exit 1).
 - **Enterprise-grade workflows.** Component approval, license obligations + auto-NOTICE generation, append-only audit log, RBAC.
 - **Internationalized from day one.** English and Korean UI — and this documentation — shipped together.
 
@@ -51,7 +51,7 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 - Dynamic per-environment scanning (opt-in, on-prem): `SCAN_EXECUTOR=local_docker` launches a per-environment cdxgen sidecar for toolchains the worker does not carry; closes the Android gap (no SDK in the worker → 0 components) by routing to the Android SDK image. See the [admin guide](https://bomlens.github.io/bomlens-portal/docs/admin-guide/dynamic-scan-executor)
 - License classification with allowed / conditional / forbidden tiers, with the classification changeable per group and per organization, and exceptions where you need them
 - Vulnerability detection via Trivy's DB (NVD + OSV + GitHub Advisory) with weekly DB refresh, CISA KEV and EPSS fetched separately (EPSS is off by default; set `EPSS_REFRESH_ENABLED=true`), automatic re-detection of new CVEs, 7-state VEX triage, EPSS prioritization (column / sort / filter / policy-gate threshold), and per-finding `fixed_version`
-- Container image scanning for OS-package CVEs (Trivy)
+- Container image scanning for CVEs in OS packages and installed language packages (Trivy)
 - SBOM export — CycloneDX (JSON/XML) + SPDX (JSON/Tag-Value), byte-stable; VEX export **and** VEX consumption (import OpenVEX / CycloneDX VEX to auto-suppress findings)
 - SBOM ingest: upload a CycloneDX or SPDX SBOM your own tooling produced (`POST /v1/projects/{id}/sbom-ingest`); BomLens Portal scores its conformance (pass/warn/fail, advisory) and matches CVEs without cloning or building your source
 - Vulnerability report as PDF (`GET /v1/projects/{id}/vulnerability-report.pdf`) and Excel (`GET /v1/projects/{id}/vulnerability-report.xlsx`)

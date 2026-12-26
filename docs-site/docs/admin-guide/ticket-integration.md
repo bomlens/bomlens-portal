@@ -34,7 +34,7 @@ tracker's own API.
 |---|---|
 | `TICKET_WEBHOOK_URL` | Where to post. Empty means off. |
 | `TICKET_WEBHOOK_TOKEN` | Optional bearer token. Empty means none, which is right when the URL already carries a secret in its path. |
-| `TICKET_WEBHOOK_EVENTS` | Which event kinds are worth a ticket, comma separated. Name the kinds you want (see [Event names](#event-names)). Empty means all. |
+| `TICKET_WEBHOOK_EVENTS` | Which event kinds are worth a ticket, comma separated. Name the kinds you want (see [Event names](#event-names)). Empty means all of them. Kinds meant for one person (`account_security`, `password_reset`, `user_deactivated`) are never sent. |
 
 Most deployments name a few kinds. A finished scan is worth a line in a chat
 channel and is usually not worth a ticket anybody will close; a new critical

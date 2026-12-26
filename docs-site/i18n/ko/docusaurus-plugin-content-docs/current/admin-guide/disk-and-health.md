@@ -62,7 +62,7 @@ sidebar_label: 디스크·health
 ### endoflife.date 스냅샷 행 {#eol-panel}
 
 <!-- docs-uat: id=eol-health-api kind=api auth=admin url=/v1/admin/eol/health expect=status:200 tier=nightly -->
-**데이터 피드** 상자의 Trivy DB·KEV 피드 행 아래에 있는 **endoflife.date 스냅샷** 행은 Components 탭
+**데이터 피드** 상자의 Trivy DB·KEV 피드 행 아래에 있는 **endoflife.date 스냅샷** 행은 컴포넌트 탭
 [EOL 배지](../user-guide/components-and-licenses.md#end-of-life-flagging)의
 데이터셋 상태를 보여줍니다.
 
@@ -248,7 +248,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 
 ## /admin/scans — 스캔 큐와 워커 모니터링
 
-`/admin/scans` 페이지(super-admin 전용)는 조직 전체의 실행 중·대기·성공·실패 스캔을 나열합니다. 운영자는 다음을 수행할 수 있습니다.
+`/admin/scans` 페이지(슈퍼 관리자 전용)는 조직 전체의 실행 중·대기·성공·실패 스캔을 나열합니다. 운영자는 다음을 수행할 수 있습니다.
 
 - 임의 태스크의 전체 progress 페이로드 + 마지막 로그 프레임 검사.
 - 멈춘 스캔 강제 취소(`POST /v1/admin/scans/{scan_id}/cancel`).
@@ -362,6 +362,8 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 - `/admin/disk` API — 카드별 분해 JSON(workspace, trivy_db, postgres, redis).
 - 호스트: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. 앞 명령은 Docker 볼륨이 있는 파일시스템을 보여 주며, 작업 공간이 여기에 있습니다.
 :::
+
+Kubernetes에서는 [Kubernetes에서의 명령](./oncall-runbook.md#kubernetes)을 참고하세요.
 
 ### Health 페이지는 모두 `healthy`인데 사용자가 불만
 

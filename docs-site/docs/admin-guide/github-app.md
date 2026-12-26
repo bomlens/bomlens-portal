@@ -50,7 +50,7 @@ The encryption key is resolved at runtime:
 2. If unset, outside `APP_ENV=prod`, BomLens Portal **derives** a key deterministically from `SECRET_KEY` so local / development bring-up works without extra configuration, and logs a structured `WARNING` whenever the derived key is used. With `APP_ENV=prod` it refuses instead: registering a credential fails until the key is set. `scripts/install.sh` leaves `GITHUB_APP_ENCRYPTION_KEY` empty, so set it before you register the first App.
 
 :::warning Rotate deliberately
-The derived key shares its fate with `SECRET_KEY`. If you run without a dedicated `GITHUB_APP_ENCRYPTION_KEY`, **rotating `SECRET_KEY` will make every stored GitHub App credential undecryptable** — you would have to re-register each App. Set a dedicated, independently rotatable `GITHUB_APP_ENCRYPTION_KEY` in production.
+With `APP_ENV=prod` nothing is derived: the portal refuses to store a credential until the dedicated key is set. Outside `APP_ENV=prod`, the derived key changes together with `SECRET_KEY`. If you run without a dedicated `GITHUB_APP_ENCRYPTION_KEY`, **rotating `SECRET_KEY` will make every stored GitHub App credential undecryptable**, and you would have to re-register each App. Set a dedicated, independently rotatable `GITHUB_APP_ENCRYPTION_KEY` in production.
 :::
 
 A credential that cannot be decrypted (because the key was rotated away) surfaces a clean error when used — never a key leak.
@@ -72,11 +72,11 @@ All endpoints require JWT authentication and return RFC 7807 `application/proble
 | Method | Path | Role | Purpose |
 |--------|------|------|---------|
 | `POST` | `/v1/github-app-credentials?team_id=…` | `group_admin` | Register a credential (201). Private key never returned. |
-| `GET` | `/v1/github-app-credentials` | member | List credentials visible to the caller. |
-| `GET` | `/v1/github-app-credentials/{id}` | member | Fetch one credential's metadata. |
+| `GET` | `/v1/github-app-credentials` | `developer` or higher | List credentials visible to the caller. |
+| `GET` | `/v1/github-app-credentials/{id}` | `developer` or higher | Fetch one credential's metadata. |
 | `DELETE` | `/v1/github-app-credentials/{id}` | `group_admin` | Revoke (soft-delete). Idempotent. |
 | `POST` | `/v1/github-app-credentials/{id}/installations` | `group_admin` | Link / opt-in an installation. Idempotent on re-link. |
-| `GET` | `/v1/github-app-credentials/{id}/installations` | member | List installations under a credential. |
+| `GET` | `/v1/github-app-credentials/{id}/installations` | `developer` or higher | List installations under a credential. |
 | `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | Unlink an installation. Idempotent. |
 
 A non-member who probes a credential id gets `404` (existence-hide), not `403`, so credential ids cannot be enumerated.
@@ -99,5 +99,5 @@ curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-cre
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `GITHUB_APP_ENCRYPTION_KEY` | _(derived from `SECRET_KEY`)_ | Fernet key for credential encryption at rest. |
+| `GITHUB_APP_ENCRYPTION_KEY` | (none; required when `APP_ENV=prod`. Other environments derive it from `SECRET_KEY`) | Fernet key for credential encryption at rest. Accepts several keys separated by commas for [rotation](./encryption-key-rotation.md). |
 | `GITHUB_API_URL` | `https://api.github.com` | GitHub REST base; override for GitHub Enterprise Server. |

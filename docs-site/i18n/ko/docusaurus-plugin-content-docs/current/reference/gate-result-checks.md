@@ -22,6 +22,26 @@ sidebar_label: 게이트별 결과
 0.31 patch 릴리스 동안 `gate`, `critical_cve_count` 등은 예외를 반영하지 않으므로,
 `gate`로 판정하는 빌드는 이전과 같이 동작합니다.
 
+## 필드 {#fields}
+
+다음 필드는 `GATE_CHECKS_ENABLED` 설정과 상관없이 나옵니다.
+
+| 필드 | 뜻 |
+|---|---|
+| `gate` | `pass` 또는 `fail` |
+| `reason` | 실패한 이유. 통과하면 `null` |
+| `critical_cve_count` | 미해결 Critical 취약점 수(상태가 `not_affected`, `false_positive`, `fixed`가 아닌 것) |
+| `forbidden_license_count` | 금지 라이선스가 있는 컴포넌트 버전 수 |
+| `epss_gate_count`, `epss_threshold` | EPSS 임계값 이상인 취약점 수와 그 임계값. 조건이 꺼져 있으면 임계값은 `null` |
+| `kev_gate_count`, `eol_gate_count` | CISA KEV에 등재된 미해결 취약점 수, 지원이 끝난 컴포넌트 수 |
+| `kev_gate_enabled`, `eol_gate_enabled`, `malicious_gate_enforced` | `false`는 그 조건이 꺼져 있다는 뜻이라 0건에 의미가 없음 |
+| `epss_outcome`, `kev_outcome`, `eol_outcome` | `not_configured`, `evaluated`, `partial`, `no_data`. `evaluated`일 때만 0건을 빠짐없는 결과로 볼 수 있음 |
+| `epss_on_missing_data`, `kev_on_missing_data`, `eol_on_missing_data` | `allow` 또는 `block`. 결과가 `no_data`일 때 게이트의 동작 |
+| `incomplete_scan_outcome`, `incomplete_scan_basis` | `not_configured`, `complete`, `incomplete`, `unknown`과 그 이유 |
+| `malicious_component_count` | 알려진 악성 패키지 수 |
+| `malicious_scan_assessed` | `false`는 찾은 것이 없다는 뜻이 아니라 확인하지 않았다는 뜻 |
+| `component_outcome` | `components_found`, `empty_no_manifests`, `empty_with_manifests`. 스캔에 기록이 없으면 `null` |
+
 ## 요청 {#request}
 
 이전처럼 API 키나 사용자의 액세스 토큰을 받고, 쿼리 매개변수는 다음과 같습니다.

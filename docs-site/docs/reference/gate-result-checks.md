@@ -24,6 +24,26 @@ their meaning: `gate`, `critical_cve_count` and the rest do not read
 exceptions during the 0.31 patch releases, so a build that relies on `gate`
 behaves as it did.
 
+## Fields {#fields}
+
+These fields are returned whether or not `GATE_CHECKS_ENABLED` is on:
+
+| Field | Meaning |
+|---|---|
+| `gate` | `pass` or `fail` |
+| `reason` | Why the gate failed; `null` on a pass |
+| `critical_cve_count` | Open Critical findings (status not `not_affected`, `false_positive` or `fixed`) |
+| `forbidden_license_count` | Component versions with a forbidden license |
+| `epss_gate_count`, `epss_threshold` | Findings at or above the EPSS threshold, and the threshold; the threshold is `null` when the condition is off |
+| `kev_gate_count`, `eol_gate_count` | Open findings listed in CISA KEV; components past end of life |
+| `kev_gate_enabled`, `eol_gate_enabled`, `malicious_gate_enforced` | `false` means the condition is off, so its count of 0 says nothing |
+| `epss_outcome`, `kev_outcome`, `eol_outcome` | `not_configured`, `evaluated`, `partial` or `no_data`. Only `evaluated` means a count of 0 is complete |
+| `epss_on_missing_data`, `kev_on_missing_data`, `eol_on_missing_data` | `allow` or `block`: what the gate does when the outcome is `no_data` |
+| `incomplete_scan_outcome`, `incomplete_scan_basis` | `not_configured`, `complete`, `incomplete` or `unknown`, and the reason |
+| `malicious_component_count` | Known-malicious packages |
+| `malicious_scan_assessed` | `false` means nothing was checked, not that nothing was found |
+| `component_outcome` | `components_found`, `empty_no_manifests` or `empty_with_manifests`; `null` when the scan did not record it |
+
 ## Request {#request}
 
 The endpoint takes an API key or a user's access token, as before, and

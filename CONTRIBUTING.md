@@ -213,8 +213,8 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `perf`
 Examples:
 ```
 feat(auth): add refresh token rotation with reuse detection
-fix(dt): retry on 502 with exponential backoff
-docs(install): document upgrade path for v2.0.1
+fix(scan): retry the image pull on 502 with exponential backoff
+docs(install): describe the upgrade to 0.31.0
 ```
 
 Squash-merged PRs inherit the PR title — make it conventional.

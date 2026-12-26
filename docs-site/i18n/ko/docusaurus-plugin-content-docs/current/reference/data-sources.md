@@ -1,7 +1,7 @@
 ---
 id: data-sources
 title: 취약점 데이터 출처
-description: Trivy DB의 출처별 커버리지 매트릭스 — NVD, OSV, GHSA, EPSS, KEV — 갱신 주기, 생태계 커버리지, 분석 유형.
+description: Trivy DB의 출처(NVD, OSV, GHSA)와 따로 받는 CISA KEV·EPSS 피드의 커버리지, 갱신 주기, 지원 생태계, 분석 유형.
 sidebar_label: 데이터 출처
 ---
 
@@ -33,8 +33,8 @@ EPSS와 KEV는 스캐너에서 오지 않습니다. 스캐너 출력에 둘 다 
 일간 CSV에서 받습니다.
 
 두 동기화 모두 네트워크를 쓰므로 끌 수 있고, `EPSS_REFRESH_ENABLED`는 **기본값이
-꺼짐**입니다. 꺼져 있는 동안 `epss_score`와 `epss_percentile`은 비어 있고, 이를 읽는
-표면도 함께 빕니다. Vulnerabilities 탭의 EPSS 열과 `min_epss` 필터, `sort=priority`의
+꺼짐**입니다. 꺼져 있는 동안 `epss_score`와 `epss_percentile`은 비어 있고, 이를 쓰는
+화면도 비어 있습니다. 취약점 탭의 EPSS 열과 `min_epss` 필터, `sort=priority`의
 EPSS 항목, Excel·PDF 보고서의 EPSS 열, 그리고 선택적 `GATE_EPSS_THRESHOLD` 빌드
 게이트입니다. 특히 게이트는 임계를 아무리 낮춰도 모든 빌드를 통과시킵니다. 이 기능들에
 기대기 전에 동기화를 켜거나 `EPSS_FEED_URL`을 사내 미러로 지정하세요.
@@ -72,14 +72,14 @@ Trivy DB 밖에도 출처가 있습니다. 먼저 컴포넌트 수준의 수명 
 
 ## 포털에서의 갱신 주기
 
-| 레이어 | 주기 | 노브 |
+| 레이어 | 주기 | 설정 |
 |---|---|---|
 | 업스트림 Trivy DB 재빌드 | 약 6시간 (Aqua가 새 OCI 태그 게시) | — |
 | 포털 워커가 새 DB pull | 주간 | 일요일 03:00 고정. `TRIVY_DB_REFRESH_HOURS`(기본 `168`)는 일정이 아니라, BomLens 엔진 스캔이 허용하는 데이터베이스의 최대 나이를 정하는 값입니다 |
 | 로컬 DB에 대한 스캔별 매칭 | 스캔당 (네트워크 없음) | — |
 | 기존 SBOM 자동 재매칭 | 6시간마다 | Celery beat 태스크 `trustedoss.vulnerability_rematch_enqueue` |
 
-**자동 재매칭**은 소스 스캔과 업로드한 SBOM의 저장된 SBOM을 데이터베이스와 다시 비교해 새로 일치한 결과를 기록합니다. 사용자는 재스캔 없이 Vulnerabilities 탭에서 확인합니다. 컨테이너 스캔은 재매칭하지 않습니다.
+**자동 재매칭**은 소스 스캔과 업로드한 SBOM의 저장된 SBOM을 데이터베이스와 다시 비교해 새로 일치한 결과를 기록합니다. 사용자는 재스캔 없이 취약점 탭에서 확인합니다. 컨테이너 스캔은 재매칭하지 않습니다.
 
 재탐지의 사용자 뷰(배너·알림 트리거)는 [재탐지](../admin-guide/vulnerability-data.md#re-detection)를 참조하세요.
 
@@ -109,7 +109,7 @@ Trivy DB는 컴포넌트를 **package URL**(`purl`)로 매칭합니다. 아래 �
 
 ## finding별 데이터 신호 {#per-finding-signals}
 
-Trivy DB와 포털의 자체 동기화는 finding별로 다음 신호를 제공합니다. 포털은 Vulnerabilities 탭과 API로 모두 노출합니다.
+Trivy DB와 포털의 자체 동기화는 finding별로 다음 신호를 제공합니다. 포털은 취약점 탭과 API로 모두 노출합니다.
 
 | 신호 | 출처 | 포털 위치 |
 |---|---|---|
@@ -134,8 +134,8 @@ Trivy DB와 포털의 자체 동기화는 finding별로 다음 신호를 제공�
 
 위 매트릭스는 모든 분석가가 **자동으로** 받는 입력입니다. 다음 두 관행이 신호 대 잡음을 높입니다.
 
-1. **CVSS 위에 EPSS를 겹쳐 보세요.** EPSS 백분위 `> 95`인 `medium`은 EPSS `< 5`인 `critical`보다 먼저 봐야 합니다. 컬럼 정렬 또는 `GATE_EPSS_THRESHOLD` env로 게이트.
-2. **KEV로 필터링하세요.** Vulnerabilities 탭은 KEV 필터를 제공합니다 — CISA 카탈로그에 있는 것은 실환경 익스플로잇이 확인된 것이며, severity 단독 순위보다 먼저 패치해야 합니다.
+1. **CVSS 위에 EPSS를 겹쳐 보세요.** EPSS 백분위 `> 95`인 `medium`은 EPSS `< 5`인 `critical`보다 먼저 봐야 합니다. 컬럼 정렬을 쓰거나 `GATE_EPSS_THRESHOLD`로 게이트에 반영하세요. EPSS 값은 `EPSS_REFRESH_ENABLED=true`인 배포에만 있습니다(기본 꺼짐).
+2. **KEV로 필터링하세요.** 취약점 탭은 KEV 필터를 제공합니다. CISA 카탈로그에 있는 것은 실환경 익스플로잇이 확인된 것이며, severity 단독 순위보다 먼저 패치해야 합니다.
 
 사용자 흐름(drawer, VEX 상태 머신, suppression)은 [Vulnerabilities](../user-guide/vulnerabilities.md)를 참조하세요.
 

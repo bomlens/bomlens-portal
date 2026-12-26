@@ -175,7 +175,7 @@ Try these in order, and stop at the first that works.
    change in your ticket system; the host keeps its own audit log.
 
 Do not post `success` under the gate's name yourself: with the forgery check on,
-the portal replaces it at its next run and alerts the group admins. Turning
+the portal replaces it at its next run and alerts the Team Admins. Turning
 `GATE_VERDICTS_ENABLED` off is not a bypass either: the last status stays on the
 host and the requirement still applies.
 

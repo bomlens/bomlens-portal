@@ -24,7 +24,7 @@ EPSS, the Helm chart, the design system), is in [`CHANGELOG.md`](CHANGELOG.md).
 - **Automated remediation pull requests**, with a dry run, on top of the minimum-safe-upgrade engine and a "group by upgrade" view of the findings one bump resolves
 - **Dynamic license policy** — per-team and per-organization category overrides, exceptions, and gate posture
 - **Signed SBOMs** — cosign signatures plus an in-toto / SLSA provenance attestation on every source scan, verifiable outside the portal
-- **SBOM conformance scoring** for uploaded documents, with a regulatory crosswalk (BSI TR-03183-2 for the EU CRA, the NTIA minimum elements, EU AI Act Annex IV, the Korean AI Framework Act) and CycloneDX 1.7 ML-BOM support
+- **SBOM conformance scoring** for uploaded documents, with a regulatory crosswalk (BSI TR-03183-2 for the EU CRA, the CISA 2026 minimum elements, EU AI Act Annex IV, the Korean AI Framework Act) and CycloneDX 1.7 ML-BOM support
 - **CISA KEV** badges and remediation due dates, with a KEV-first Priority sort
 - **Vulnerability SLA / aging** — a first-detection clock that survives re-scans, severity-based due dates, and a daily breach sweep
 - **End-of-life components**, a "behind latest patch" signal, and base-image OS end-of-service-life on container scans
@@ -66,7 +66,7 @@ Close the biggest remaining gaps vs commercial SCA, reusing best-of-breed open s
 
 ## Explicitly out of scope
 
-- **Building our own vulnerability database** — we aggregate through Trivy's unified DB (NVD + OSV + GHSA + EPSS + KEV) and augment with VEX.
+- **Building our own vulnerability database**: we match against Trivy's DB (NVD + OSV + GHSA), add CISA KEV and EPSS from their own feeds, and record exploitability decisions as VEX.
 
 ## Backlog (not yet scheduled)
 

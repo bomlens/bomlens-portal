@@ -31,7 +31,7 @@ sidebar_label: 티켓 연동
 |---|---|
 | `TICKET_WEBHOOK_URL` | 보낼 주소. 비우면 꺼짐입니다. |
 | `TICKET_WEBHOOK_TOKEN` | 선택적 토큰. 비우면 없음이고, 주소 자체에 비밀이 들어 있는 형태라면 그것이 맞습니다. |
-| `TICKET_WEBHOOK_EVENTS` | 티켓을 낼 사건 종류, 쉼표로 구분. 받을 종류를 지정하세요([사건 이름](#event-names) 참고). 비우면 전부입니다. |
+| `TICKET_WEBHOOK_EVENTS` | 티켓을 낼 사건 종류, 쉼표로 구분. 받을 종류를 지정하세요([사건 이름](#event-names) 참고). 비우면 전부입니다. 한 사람에게만 가는 종류(`account_security`, `password_reset`, `user_deactivated`)는 보내지 않습니다. |
 
 대개는 몇 가지만 지정합니다. 스캔 완료는 채팅 채널에 한 줄 남길 일이지 누군가
 닫을 티켓을 만들 일은 아니고, 새 critical CVE는 대개 그렇습니다. 처음에는

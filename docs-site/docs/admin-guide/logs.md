@@ -42,6 +42,8 @@ later inside a worker. `request_id` is what joins those halves: it is copied
 onto the Celery message when the task is dispatched and bound again on the
 other side.
 
+On Kubernetes, see [Commands on Kubernetes](./oncall-runbook.md#kubernetes).
+
 ```bash
 # Everything one request caused, backend and workers together, oldest first.
 REQ=0199abcd-...

@@ -253,7 +253,7 @@ docker-compose -f docker-compose.yml exec -T -e APP_ENV=demo backend python -m s
 ## Local read-only demo (Docker Compose)
 
 The read-only mode works on any deploy — for a local read-only instance, add
-`DEMO_READ_ONLY=true` to your `.env` and recreate the backend (`docker-compose -f docker-compose.dev.yml up -d backend`). The systemd timer
+`DEMO_READ_ONLY=true` to your `.env` and create the containers again: `docker-compose -f docker-compose.dev.yml stop`, `docker-compose -f docker-compose.dev.yml rm -f`, `docker-compose -f docker-compose.dev.yml up -d` (see [Apply a change to `.env`](./docker-compose.md#apply-env-changes)). The systemd timer
 is for the demo host; locally, re-run the reset inside the backend container
 whenever you want a clean dataset:
 

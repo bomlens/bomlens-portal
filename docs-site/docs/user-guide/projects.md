@@ -304,13 +304,13 @@ The **Overview** tab shows a **Build gate** card next to the risk gauge. It surf
 
 Over the API, a CI job should name its own branch: `GET /v1/projects/{id}/gate-result?ref=<branch>` evaluates that branch alone, so a release branch's critical CVE cannot block `main`'s pipeline. Fully-qualified refs (`refs/heads/main`, `$GITHUB_REF`) are normalized the same way scan triggers normalize them. A branch with no successful scan returns the no-signal pass rather than borrowing another branch's findings.
 
-The **build gate** (also called the **policy gate**) is the CI-blocking mechanism that exits non-zero when a build carries critical CVEs or forbidden-tier licenses. The concept and how to wire it into a pipeline live in [GitHub Actions → the build gate](../ci-integration/github-actions.md#outputs) and [Glossary → Build gates](../reference/glossary.md#build-gates); this card is the read-only, in-UI view of the same verdict.
+The **build gate** (also called the **policy gate**) is the CI-blocking mechanism that exits non-zero when a build carries critical CVEs, forbidden-tier licenses or, by default, known-malicious packages. The concept and how to wire it into a pipeline live in [GitHub Actions → the build gate](../ci-integration/github-actions.md#outputs) and [Glossary → Build gates](../reference/glossary.md#build-gates); this card is the read-only, in-UI view of the same verdict.
 
 The card shows:
 
 | Element | Meaning |
 |---|---|
-| **Pass / Blocked badge** | `Pass` (green, shield-check) when the latest successful scan trips none of the gate's conditions (by default no critical CVEs and no forbidden licenses); `Blocked` (red, shield-x) otherwise. |
+| **Pass / Blocked badge** | `Pass` (green, shield-check) when the latest successful scan trips none of the gate's conditions (by default no critical CVEs, no forbidden licenses and no known-malicious packages); `Blocked` (red, shield-x) otherwise. |
 | **Reason** | On `Blocked`, one line per condition that tripped the gate, each with its count. The counts carry the risk colour; the text and the rest of the card keep the normal text colour, so only the badge reads as an alarm. Known-malicious packages come first, with what to do about them. |
 | **Critical CVEs** | Count of open critical-severity findings on the evaluated scan. Open = status not in `not_affected`, `fixed`, `false_positive`. The counts in this and the rows below appear on one line, each label followed by its count. On `Blocked`, a count already listed under **Reason** is not repeated on that line, and the same goes for the forbidden-license and EPSS counts below. |
 | **Forbidden licenses** | Count of distinct components carrying at least one forbidden-tier license. |

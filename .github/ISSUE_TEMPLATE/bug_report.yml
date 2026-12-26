@@ -86,7 +86,7 @@ body:
         - OS and architecture (e.g. Ubuntu 24.04 / x86_64)
         - Docker / Docker Compose V1 version (`docker --version`, `docker-compose --version`)
         - PostgreSQL version (if external)
-        - Dependency-Track version and connection mode (bundled / external)
+        - Scan engine (`SCAN_ENGINE`: bomlens / inprocess)
         - Browser and version (for UI bugs)
       render: text
     validations:

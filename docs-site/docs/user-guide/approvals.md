@@ -63,7 +63,7 @@ The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed
 
 1. Open the row to slide in the drawer.
 2. Click **Start review**. The state moves to Under review and the reviewer field is set to you.
-3. The drawer shows the component, project, team, status, requester and decider. It does not show the license or obligations: read them on the project's **Components** tab and **Obligations** tab.
+3. The drawer shows the component, project, team, status, requester and decider. It does not show the license or obligations: read them on the project's **Components** and **Compliance** tabs.
 4. Choose **Approve** or **Reject**. For a component request the drawer has no note field. To keep a note for audit, set `decision_note` (up to 2000 characters) through the API:
 
    ```bash

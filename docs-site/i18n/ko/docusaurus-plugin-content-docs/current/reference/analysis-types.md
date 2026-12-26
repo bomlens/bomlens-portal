@@ -31,7 +31,7 @@ BomLens Portal은 코드와 그 의존성에 대해 서로 다른 여러 **종�
 
 ## 소스 SBOM 스캔 {#source-detail}
 
-소스 스캔은 기본 분석입니다. `cdxgen`(30개 이상 생태계를 커버하는 CycloneDX SBOM 생성기)이 저장소를 순회해 의존성 트리의 SBOM을 내며, 각 패키지의 메타데이터에서 읽은 **declared** 라이선스를 함께 담습니다. 이어서 scancode가 팀이 직접 작성한 first-party 소스를 읽어 **detected** 라이선스를 찾습니다(베스트에포트). 마지막으로 `trivy sbom`이 SBOM을 로컬 Trivy DB에 대조해 CVE finding을 내고, 내장 분류기가 각 라이선스에 법적 tier(`permissive` / `conditional` / `forbidden` / `unknown`)를 부여합니다.
+소스 스캔은 기본 분석입니다. `cdxgen`(30개 이상 생태계를 커버하는 CycloneDX SBOM 생성기)이 저장소를 순회해 의존성 트리의 SBOM을 내며, 각 패키지의 메타데이터에서 읽은 **declared** 라이선스를 함께 담습니다. 이어서 scancode가 팀이 직접 작성한 first-party 소스를 읽어 **detected** 라이선스를 찾습니다(가능한 범위에서). 마지막으로 `trivy sbom`이 SBOM을 로컬 Trivy DB에 대조해 CVE finding을 내고, 내장 분류기가 각 라이선스에 법적 tier(`allowed` / `conditional` / `forbidden` / `unknown`)를 부여합니다.
 
 결과는 모든 프로젝트 탭 — Components, Licenses, Vulnerabilities, SBOM — 으로 흘러갑니다. 단계별 흐름은 [아키텍처 → 스캔 파이프라인](./architecture.md#scan-pipeline)을, 실행 방법은 [스캔](../user-guide/scans.md)을 참조하세요.
 
@@ -66,7 +66,7 @@ BomLens Portal은 코드와 그 의존성에 대해 서로 다른 여러 **종�
 ## Reachability 분석 {#reachability-detail}
 
 :::note Go는 제공, 다른 생태계는 아직 미분석
-Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔마다 워커가 베스트에포트 후속 단계로 `govulncheck`를 실행합니다(`govulncheck`는 워커 이미지에 내장). 기본으로 켜져 있으며, 워커 부하를 덜려면 `REACHABILITY_ENABLED=false`로 끌 수 있습니다. 원래 스캔을 실패시키지 않습니다 — 소스가 보존되지 않았거나 프로젝트가 Go 모듈이 아니거나 `govulncheck`가 없거나 시간이 초과되면 finding은 그대로 "not analysed"로 남습니다.
+Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔마다 워커가 후속 단계로 `govulncheck`를 가능한 범위에서 실행합니다(`govulncheck`는 워커 이미지에 내장). 기본으로 켜져 있으며, 워커 부하를 덜려면 `REACHABILITY_ENABLED=false`로 끌 수 있습니다. 원래 스캔을 실패시키지 않습니다. 소스가 보존되지 않았거나 프로젝트가 Go 모듈이 아니거나 `govulncheck`가 없거나 시간이 초과되면 finding은 그대로 "not analysed"로 남습니다.
 
 각 **Go** finding(`govulncheck`가 보고한 CVE / GHSA / GO id를 지닌 `pkg:golang/` 컴포넌트)에 분석기가 판정을 찍습니다: `reachable = true`(콜 그래프에서 취약 심볼에 도달 가능), `reachable = false`(분석기는 실행됐으나 심볼에 도달 불가), `reachable = null`(미분석). 이 신호는 reachability 배지, `?reachable=true|false|unknown` 필터, `sort=reachable` 순위로 노출되며, 정책·빌드 게이트에도 반영될 수 있습니다.
 
@@ -78,10 +78,10 @@ Reachability는 현재 **Go에 대해** 제공됩니다. 성공한 소스 스캔
 ## 동작 확인
 
 <!-- docs-uat: id=analysis-types-pipelines-match-scans kind=manual tier=manual -->
-1. 본 페이지의 제공되는 세 분석 종류(소스, 컨테이너, 빌드 게이트)는 [스캔 → 스캔 종류](../user-guide/scans.md#스캔-종류)와 [라이선스 정책 → 동적 게이트 평가](./license-policies.md#동적-게이트-평가)에 문서화된 스캔 종류·게이트와 일치합니다 — 그곳에 문서화되지 않은 파이프라인이 여기 등장하지 않습니다.
+1. Go 프로젝트를 소스 스캔합니다. **컴포넌트**와 **취약점** 탭에 결과가 나옵니다.
 
 <!-- docs-uat: id=analysis-types-reachability-go kind=manual tier=manual -->
-2. reachability 행과 그 상태 안내는 현재 제공되는 **Go 전용 베스트에포트** 신호를 기술합니다: Go finding은 `govulncheck`의 `reachable = true / false / null` 판정을 담을 수 있고, non-Go finding은 "not analysed"로 남습니다. 이는 [데이터 출처](./data-sources.md)(reachability는 Trivy DB 신호가 아니라 Go를 위한 별도 `govulncheck` 파이프라인)와 일관됩니다.
+2. Go 모듈의 취약점을 엽니다. 도달 가능성이 **도달 가능**, **도달 불가**, **미분석** 가운데 하나로 나옵니다.
 
 ## 트러블슈팅
 

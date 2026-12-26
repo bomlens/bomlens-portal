@@ -37,7 +37,7 @@ pipeline {
     agent any
 
     options {
-        // Real ORT runs typically take 5-60 minutes. 35 minutes covers the
+        // Scans of large repositories can take up to 60 minutes. 35 minutes covers the
         // action's default poll-timeout (30 min) plus setup. Bump together
         // with TRUSTEDOSS_POLL_TIMEOUT below if your projects are larger.
         timeout(time: 35, unit: 'MINUTES')

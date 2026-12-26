@@ -44,6 +44,18 @@ Open `/integrations` and scroll to the **API keys** section. The list shows ever
 
 3. Click **Create**.
 
+The portal opens a **one-time reveal modal** with the full key:
+
+```text
+tos_a1b2c3d4_eaff8b91d36c5e0a2f1c4d7e8a9b0c2d
+```
+
+:::caution One-time reveal
+The full key is shown **once**. After you close the modal, only the prefix is visible. Copy it now and paste it into your CI's secret store before you click **Done**.
+:::
+
+The modal has a **Copy** button and an explicit warning: *"This is the only time the key is shown."*
+
 :::caution A key with no expiry lives until you revoke it
 **Never expires** is the default in the form, and a key issued that way stays valid until someone clicks **Revoke**. Treat it like any other long-lived secret: store it in your CI's secret manager, never in source control. Choosing a preset instead puts a deadline on the damage a leaked key can do.
 :::
@@ -95,18 +107,6 @@ A few things a service account deliberately cannot do:
 
 The address a service account carries (`<slug>.<12 hex digits>@svc.bomlens-portal.internal`) is synthetic and undeliverable. It exists because the audit log prints an address, and a recognisable one is better than a blank.
 
-The portal opens a **one-time reveal modal** with the full key:
-
-```text
-tos_a1b2c3d4_eaff8b91d36c5e0a2f1c4d7e8a9b0c2d
-```
-
-:::caution One-time reveal
-The full key is shown **once**. After you close the modal, only the prefix is visible. Copy it now and paste it into your CI's secret store before you click **Done**.
-:::
-
-The modal has a **Copy** button and an explicit warning: *"This is the only time you will see the full key. If you lose it, you must create a new one."*
-
 ### Use a key
 
 Pass the key in the `Authorization` header of every request using the `Bearer` scheme. API keys authenticate CI calls such as **triggering a scan** and **polling its status**. The [full list](../reference/api-overview.md#api-key-endpoints) is short; they are not accepted anywhere else (e.g. `GET /v1/projects` is JWT-only and returns `401` for a key).
@@ -147,7 +147,7 @@ stage('Scan') {
 
 ### Revoke a key
 
-In the API keys list, hover the row and click **Revoke**. Confirm in the dialog. Revocation is immediate (auth cache TTL ~5 seconds) and irreversible.
+In the API keys list, hover the row and click **Revoke**. Confirm in the dialog. Revocation applies from the next request and is irreversible.
 
 ## Webhooks
 

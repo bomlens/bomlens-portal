@@ -25,7 +25,8 @@ Both endpoints are public (no JWT) but require the project's webhook secret. The
 ### Issuing a webhook secret
 
 Ask the portal for one. The secret is stored encrypted, so it cannot be written
-by hand in SQL, and this is the only way to produce it.
+by hand in SQL, and this is the only way to produce it. A production install refuses
+to store it until `GITHUB_APP_ENCRYPTION_KEY` is set.
 
 <!-- docs-uat: id=webhooks-secret-issue kind=manual tier=manual -->
 ```http

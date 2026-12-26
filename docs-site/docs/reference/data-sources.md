@@ -1,7 +1,7 @@
 ---
 id: data-sources
 title: Vulnerability data sources
-description: Per-source coverage matrix for the Trivy DB — NVD, OSV, GHSA, EPSS, KEV — refresh cadence, ecosystem coverage, and analysis types.
+description: Coverage of the Trivy DB sources (NVD, OSV, GHSA) and of the separate CISA KEV and EPSS feeds, with refresh cadence, ecosystem coverage and analysis types.
 sidebar_label: Data sources
 ---
 
@@ -136,7 +136,7 @@ The portal **does not** consume:
 
 The matrix above is what is **automatically** in front of every analyst. Two practices keep triage signal-to-noise high:
 
-1. **Layer EPSS over CVSS.** A `medium` CVE with EPSS percentile `> 95` deserves a faster look than a `critical` with EPSS `< 5`. Use the column sort or the `GATE_EPSS_THRESHOLD` env to gate.
+1. **Layer EPSS over CVSS.** A `medium` CVE with EPSS percentile `> 95` deserves a faster look than a `critical` with EPSS `< 5`. Use the column sort or the `GATE_EPSS_THRESHOLD` env to gate. EPSS values exist only where `EPSS_REFRESH_ENABLED=true` (off by default).
 2. **Filter by KEV.** The Vulnerabilities tab carries a KEV filter — anything in the CISA catalogue has confirmed exploitation and should be patched ahead of severity-only ranking.
 
 For the user-facing flow (drawer, VEX state machine, suppression), see [Vulnerabilities](../user-guide/vulnerabilities.md).

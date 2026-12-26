@@ -22,7 +22,7 @@ sidebar_label: 온콜 런북
 :::tip Super-admin 토큰 발급(대부분 curl 예시에서 사용)
 <!-- docs-uat: id=oncall-auth-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-placeholder-creds -->
 ```bash
-# EMAIL/PASSWORD 를 설치 시 생성한 super-admin 으로 교체하세요.
+# EMAIL/PASSWORD 를 설치 시 생성한 슈퍼 관리자로 교체하세요.
 EMAIL=admin@example.com
 PASSWORD=...
 ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
@@ -173,7 +173,7 @@ docker-compose logs --tail=200 worker-engine
 docker-compose exec worker-engine ps -ef
 # 3. SCAN_ENGINE=inprocess이면 스캔은 worker-scan에서 실행됩니다.
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
+docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|scancode|trivy'
 ```
 
 ### 복구
@@ -283,6 +283,8 @@ curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
 1. **도착률이 용량을 넘어선 경우(흔한 경우)**: 알림이 지목한 워커 서비스를 확장하세요. 스캔 처리량은 `worker-scan`, 나머지는 `worker-default`입니다 - 엉뚱한 쪽을 확장하면 아무것도 나아지지 않습니다(위에 링크한 용량 가이드 참고):
    ```bash
    # .env: WORKER_REPLICAS=4 (worker-default는 WORKER_DEFAULT_REPLICAS=N), 그다음
+   docker-compose stop
+   docker-compose rm -f
    docker-compose up -d
    ```
    기본 설치에서는 스캔이 `worker-scan`에서 실행되지 않습니다. BomLens 엔진이 `worker-engine`에서 실행하며 그 동시 실행 수는 `ENGINE_CONCURRENCY`(기본 2)입니다. `.env`에서 값을 올리고 컨테이너를 다시 만드십시오(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). `worker-scan`을 늘려 스캔이 빨라지는 경우는 `SCAN_ENGINE=inprocess`일 때뿐입니다. 위 알림은 `trustedoss.engine` 큐를 재지 않으므로 `worker-engine`이 밀려도 알림이 오지 않습니다.
@@ -414,7 +416,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 
 ### 복구
 1. **Redis 컨테이너가 죽었거나 재시작 중인 경우**: 다시 올리고
-   (`docker-compose -f docker-compose.yml up -d redis`) 위 2번 명령이
+   (`docker-compose up -d redis`) 위 2번 명령이
    `True`를 반환하는지 확인합니다. `/health/ready`의 `redis` 필드는 다음
    요청에서 바로 `"ok"`로 바뀝니다. 백엔드 쪽에서 따로 지울 캐시나
    재시작할 서비스는 없습니다. 이 필드는 요청마다 실시간으로 읽습니다.
@@ -444,7 +446,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 | `docker-compose restart worker-engine` | `kubectl -n trustedoss rollout restart deployment -l app.kubernetes.io/component=worker-engine` |
 | `docker-compose ps` | `kubectl -n trustedoss get pods` |
 | `.env`의 `WORKER_REPLICAS=4` | `worker.scan.replicaCount`(`SCAN_ENGINE=inprocess`의 스캔) 또는 `worker.engine.replicaCount`(기본 엔진)를 설정하고, 설치할 때 쓴 values로 `helm upgrade`를 실행합니다. [Helm](../installation/helm.md)을 참고하십시오 |
-| `.env` 값 변경 | Helm values(또는 `env.extraEnv`)를 바꾸고 `helm upgrade`를 실행합니다 |
+| `.env` 값 변경 | Helm values(또는 `env.extraEnv`)를 바꾸고, 설치할 때 쓴 `-f` 파일과 `--set` 값을 모두 넣어 `helm upgrade`를 실행합니다 |
 
 차트에 값이 없는 설정(예: `DISK_HARD_LIMIT_PCT`)은 values 파일의 `env.extraEnv` 맵에 넣습니다. 이 맵은 backend, 작업자, beat에 전달됩니다.
 

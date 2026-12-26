@@ -45,7 +45,7 @@ The same operations are available over the API, described below.
 ## Who can manage connections {#who}
 
 Only a super_admin. A host token usually reaches far more repositories than
-one group owns, so attaching one is not a group admin's decision. Every route
+one group owns, so attaching one is not a Team Admin's decision. Every route
 below is under `/v1/admin` and answers 404 to anyone else, the same answer as
 a path that does not exist.
 
@@ -116,7 +116,8 @@ Content-Type: application/json
 
 The token is stored encrypted with the same key as other stored credentials
 (see [Encryption key rotation](./encryption-key-rotation.md)) and no route
-returns it. The response carries the connection's id, address, posting
+returns it. A production install refuses to
+store it until `GITHUB_APP_ENCRYPTION_KEY` is set. The response carries the connection's id, address, posting
 account and bound groups.
 
 ### Code hosts behind a proxy {#proxy}
@@ -172,7 +173,7 @@ checked against.
 The screen described in [Manage connections on screen](#screen) lists these
 credentials and sets the same two values.
 
-A [GitHub App](./github-app.md) credential that a group admin registered can
+A [GitHub App](./github-app.md) credential that a Team Admin registered can
 also post commit statuses, but only after a super_admin allows it:
 
 ```http

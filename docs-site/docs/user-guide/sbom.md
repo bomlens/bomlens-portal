@@ -39,7 +39,7 @@ detected for it:
   per-component `licenses` array (preferring the *concluded* verdict, then
   *declared*, then *detected*); SPDX fills `licenseDeclared` and
   `licenseConcluded` as SPDX license expressions. Components with no detected
-  license — and licenses with no SPDX identifier (ORT `LicenseRef-*`) — emit the
+  license, and licenses with no SPDX identifier (`LicenseRef-*`), emit the
   spec sentinel `NOASSERTION` in SPDX (CycloneDX still carries the license
   name). `copyrightText` is currently always `NOASSERTION`.
 - **Top-level version** — `metadata.component.version` reflects the scanned

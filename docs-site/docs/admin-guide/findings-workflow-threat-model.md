@@ -377,7 +377,7 @@ the connection an account nobody else uses, with the narrowest access that posts
 **Forged statuses.** The portal cannot prevent another actor with write access
 from posting under the gate's name. With
 `COMMIT_STATUS_FORGERY_CHECK_ENABLED` it judges a status by its author, posts
-its own again, records an audit entry and notifies the group admins
+its own again, records an audit entry and notifies the Team Admins
 ([Forgery alerts](./commit-status-guard.md#forgery)). On GitHub a check run of
 the same name is reported but cannot be replaced; pin the expected source of the
 required check to the portal's app. Accepted: the forged status is visible until

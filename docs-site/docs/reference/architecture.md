@@ -274,7 +274,7 @@ Out of the box:
 - **Health** — `/health` (backend), `/healthz` (frontend container), `/admin/health` UI for the operator dashboard.
 - **Metrics**: the backend serves a Prometheus `/metrics` endpoint when `METRICS_ENABLED` is on (off by default). Traefik also writes an access log.
 
-OpenTelemetry tracing exporter and a bundled Jaeger overlay are on the post-GA roadmap (Phase B) — there is no `docker-compose.tracing.yml` in this release.
+OpenTelemetry tracing is not in this release.
 
 ## Deployment topologies
 

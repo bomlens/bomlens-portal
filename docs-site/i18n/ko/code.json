@@ -51,7 +51,7 @@
     "message": "위험한 빌드를 CI에서 차단"
   },
   "homepage.feature.ci.desc": {
-    "message": "GitHub Actions용 액션, GitLab CI 템플릿, 그리고 동작하는 Jenkinsfile 예제. Critical CVE 또는 금지 라이선스에서 빌드 실패(`exit 1`)와 함께 PR · MR 코멘트가 결과별 상세와 함께 자동 게시됩니다."
+    "message": "GitHub Actions용 액션, GitLab CI 템플릿, 그리고 동작하는 Jenkinsfile 예제. Critical CVE, 금지 라이선스, 알려진 악성 패키지가 있으면 빌드가 실패하고(`exit 1`), 결과별 상세를 담은 PR·MR 코멘트가 자동으로 달립니다."
   },
   "homepage.feature.license.audience": {
     "message": "법무 · 컴플라이언스"

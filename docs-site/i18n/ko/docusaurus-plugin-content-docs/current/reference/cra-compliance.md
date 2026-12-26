@@ -83,7 +83,7 @@ CRA 프로그램 안에서 BomLens Portal을 실용적으로 쓰는 방법입니
 
 1. 릴리스마다 SBOM(CycloneDX 또는 SPDX)을 생성해 보관하고, 이를 문서화된
    구성요소 인벤토리로 삼습니다.
-2. CI 빌드 게이트를 켜서 열린 Critical CVE나 금지 라이선스가 있는 빌드가 실패하게 하고,
+2. CI 빌드 게이트를 켜서 열린 Critical CVE나 금지 라이선스, 알려진 악성 패키지가 있는 빌드가 실패하게 하고,
    Trivy DB 갱신과 자동 재매칭을 계속 돌려 출하된 SBOM에 대한 새 CVE가 자동으로
    드러나게 합니다.
 3. EPSS 동기화를 켠 다음(`EPSS_REFRESH_ENABLED=true`) KEV와 EPSS로 분류해, Article 14

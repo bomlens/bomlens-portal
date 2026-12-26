@@ -293,10 +293,12 @@ services:
 ```
 
 ```bash
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
-With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and run `docker-compose up -d`. Scaling `worker-default` does nothing for scan
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). Scaling `worker-default` does nothing for scan
 throughput. Do not put `-f docker-compose.yml` on `up`: it would skip the
 override file. A `--scale` on the command line works only until the next
 `docker-compose up -d`, including the one in `scripts/upgrade.sh`, which

@@ -380,6 +380,8 @@ After making changes:
 - Host: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. The first command shows the filesystem that holds Docker's volumes, which is where the workspace lives.
 :::
 
+On Kubernetes, see [Commands on Kubernetes](./oncall-runbook.md#kubernetes).
+
 ### Health page says everything is `healthy` but users complain
 
 The dashboard is a snapshot of liveness, not full functionality. Liveness can pass while:

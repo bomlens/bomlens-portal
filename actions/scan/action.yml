@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
 name: 'BomLens Portal Scan'
-description: 'Trigger a BomLens Portal scan and gate the build on Critical CVEs / forbidden licenses.'
+description: 'Trigger a BomLens Portal scan and gate the build on Critical CVEs, forbidden licenses and known-malicious packages.'
 author: 'TrustedOSS'
 branding:
   icon: 'shield'

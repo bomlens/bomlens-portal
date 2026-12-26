@@ -76,7 +76,7 @@ Below the inbox, the **Delivery preferences** section shows four **global, per-c
 |---|---|
 | In-app | Every notification in the [Triggers](#triggers) table that has a sender. |
 | Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed` and, when the rule names no kinds, new Critical and High CVEs found by the re-match and exhausted webhook retries. A person's own notifications are not sent to the email address on their account. |
-| Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. |
+| Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. A routing rule can add messages, such as `scan_completed`. |
 
 A routing rule applies only to an event that names a project, and only to kinds that have external message text. `scan_failed` and `vuln_sla_breach` stay in-app even when a rule matches.
 
@@ -157,7 +157,7 @@ These triggers fire notifications:
 | `scan_completed` | A **scheduled** scan of a project finishes successfully. Every member of the project's team receives it. A scan you start yourself, or one started by a webhook or CI, sends nothing. |
 | `scan_failed` | A **scheduled** scan of a project fails. Same recipients and same limit as `scan_completed`. |
 | `cve_detected` | Not sent. A new CVE found by the re-match goes to the deployment's Slack and Teams webhooks, not to the inbox; see [Re-detection](../admin-guide/vulnerability-data.md#re-detection). |
-| `license_violation` | Not sent. A forbidden license shows on the project's **Licenses** tab and fails the build gate. |
+| `license_violation` | Not sent. A forbidden license shows on the project's **Compliance** tab and fails the build gate. |
 | `approval_pending` | Not sent when a component approval request is created: the reviewer finds waiting requests on the **Approvals** screen. The kind is used when a user anonymisation request expires, which is not a component approval. |
 | `approval_state_changed` | A component approval request that you filed is approved or rejected. Moving a request to review sends nothing. A request that a scan created has no requester, so nobody is told about its outcome. |
 | `policy_gate_failed` | Not sent. The CI job reports a failed gate through its exit code, or, in commit status mode, through the commit status. |

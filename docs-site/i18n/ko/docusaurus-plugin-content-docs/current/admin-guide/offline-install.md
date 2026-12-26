@@ -151,7 +151,7 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
    `.env`에 `TRIVY_DB_BOOTSTRAP_ON_START=false`를 설정해, 재시작마다
    워커가 도달할 수 없는 `ghcr.io`를 반복해서 재시도하지 않게 합니다.
 5. 나머지 마법사는 일반 설치와 동일하게 진행됩니다 - 단계별
-   기동, alembic 마이그레이션, 슈퍼관리자 부트스트랩은 그대로입니다.
+   기동, alembic 마이그레이션, 슈퍼 관리자 부트스트랩은 그대로입니다.
 
 번들에 Trivy DB가 없다면(빌드 호스트에 `trivy`가 없었거나 다운로드가
 실패한 경우) `install.sh`는 워커의 일반 온라인 부트스트랩을 그대로 켜 둔

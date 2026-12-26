@@ -190,8 +190,8 @@ helm install trustedoss ./charts/trustedoss \
 
 Replace `trustedoss.example.com` with your own hostname, and make sure DNS for
 that host points at your ingress controller. The `-f` paths assume
-`values.engine.yaml` and `values.secret.yaml` sit next to the checkout ; run every `helm` command in the directory that holds the checkout);
-adjust them to where you saved the files. Every later `helm upgrade` takes the
+`values.engine.yaml` and `values.secret.yaml` sit next to the checkout, in the directory where you run
+every `helm` command; adjust them to where you saved the files. Every later `helm upgrade` takes the
 same `-f` files and `--set` values. If you installed already with `--set` secrets, read them back with
 `( umask 077; helm get values trustedoss -n trustedoss -o yaml > values.secret.yaml )` and keep that file.
 

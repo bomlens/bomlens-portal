@@ -101,8 +101,9 @@ intentionally weak - never reuse it on a host that anyone else can reach.
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → the Frontend team's project** — the richest dataset; click the
   **Vulnerabilities** tab to see the 7-state VEX triage flow.
-- **Compliance** tab - the donut shows the allowed / conditional /
-  forbidden mix.
+- **Compliance** tab: one row per license with its category (allowed,
+  conditional, forbidden). The license distribution chart is on the
+  **Overview** tab.
 - **Reports** tab - download CycloneDX or SPDX.
 
 ![Project list — five seeded projects with severity roll-up](/img/screenshots/user-projects-list.png)
@@ -118,12 +119,15 @@ your own code. Still on the demo stack:
    works - then click **Create project**.
 3. Click **Scan** (on the project row in the list, or in the project detail
    header), keep the **Source** scan type, and click **Start scan**.
-4. A drawer streams the pipeline stages live (fetch → cdxgen → scancode →
-   vuln match → finalize). A small repository takes a few minutes; you can
+4. A drawer streams the pipeline stages live (fetch → prep → cdxgen → sign →
+   scancode → approvals → trivy → finalize). A small repository takes a few minutes; you can
    close the tab — the scan keeps running on the worker.
 5. When the scan succeeds, the **Components** tab lists what was found and the
    **Vulnerabilities** tab shows the open findings — switch it to the
    **By upgrade** view for the exact version bumps that would clear them.
+
+The development stack skips the scancode stage (`SCANCODE_MAX_FILES` is `0`
+there), so no licenses are detected from your own source files.
 
 :::note First boot downloads the vulnerability DB
 On a fresh stack the worker downloads the Trivy vulnerability database in the

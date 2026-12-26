@@ -65,16 +65,16 @@ answers 409 (`already_open`).
 ## Who sees and who decides {#who-decides}
 
 A request is visible to members of its group, members of the groups above it
-when nested groups reach down, and super admins. Group administrators of the
-request's group decide it, and so do super admins. When the only group
-administrator is the requester, a super admin decides.
+when nested groups reach down, and super admins. Team Admins of the
+request's group decide it, and so do super admins. When the only Team
+Admin is the requester, a super admin decides.
 
 When the target of a request moves to another group (a project moved under
 another group, say), the request follows it. The next decision or withdrawal
 checks the caller against the group the target is in now and records the new
 group on the request, so the lists and the approvals queue show it to that
 group from then on. This holds for a move to or from organization-wide too: a
-group administrator gets 404 for a request whose target has become
+Team Admin gets 404 for a request whose target has become
 organization-wide, as for a request in a group they cannot see.
 
 The requester never decides their own request, a super admin included. A

@@ -118,6 +118,15 @@ pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-d
 
 `lint (backend)`가 둘 다 다시 만들어 커밋된 것과 비교합니다. `.lock`이 낡았으면 고칠 명령까지 담아 PR을 실패시킵니다. 위와 같은 `--output-file` 이름으로 다시 만드세요. pip-compile은 자신을 호출한 명령 자체를 파일 헤더 주석에 남기는데, 출력 경로가 다르면 실제 pin이 안 바뀌었어도 그 헤더 줄 하나 때문에 "낡음"으로 잡힙니다.
 
+## 암호화 컬럼 {#encrypted-columns}
+
+`apps/backend/core/encrypted_columns.py`가 암호문을 담는 컬럼과 그것을 여는 키를 전부
+적습니다. 교체는 그 목록을 훑으므로, 목록에 없는 컬럼은 교체가 건너뛰고 그 행들은 운영자가
+곧 빼려는 키에 남습니다.
+
+목록과 코드가 어긋나거나, 재암호화 마이그레이션 없이 컬럼의 키가 바뀌면 계약 테스트가
+실패합니다.
+
 ## RFC 7807 — `application/problem+json`
 
 모든 4xx·5xx 응답은 `application/problem+json`을 사용합니다. 기본 형태:
@@ -127,7 +136,7 @@ pip-compile --generate-hashes --output-file=requirements-dev.lock requirements-d
   "type": "https://trustedoss.dev/problems/forbidden",
   "title": "Forbidden",
   "status": 403,
-  "detail": "API key 'tos_a1b2c3d4_…' lacks the scan:trigger permission.",
+  "detail": "API key 'tos_a1b2c3d4_…' is read-only and cannot start a scan.",
   "instance": "/v1/projects/42/scans"
 }
 ```
@@ -212,6 +221,22 @@ log.info("auth.login.success", email=mask_pii(email))
 - **문자열 연결 금지.** i18next 보간을 사용하세요: `"unread_count": "{{count}} unread"`. 복수형은 `_one`, `_other` 접미사를 씁니다(`"total_one"`, `"total_other"`).
 
 컴포넌트에서 키를 제거하면 같은 검사가 EN/KO의 고아 키도 잡아냅니다. 양쪽에서 제거하세요.
+
+## 화면 문구를 쓰는 규칙 {#screen-text}
+
+- 영어 제목, 버튼, 라벨, 상태 이름은 첫 단어만 대문자로 씁니다. 고유명사와
+  약어는 원래 표기를 따릅니다.
+- 버튼에는 그 버튼이 하는 일을 적습니다(**백업 삭제**, **스캔 취소**). **확인**만
+  적지 않습니다. 확인 영역에 버튼이 둘이면, 둘 중 하나를 그 동작과 헷갈릴 수 있는
+  **취소**로만 적지 않습니다.
+- 실패 문구는 무엇을 하지 못했는지와 다음에 할 일을 적습니다. 사용자를 탓하거나
+  작업 대기열, 백엔드 같은 내부 구성 요소의 이름을 드러내지 않습니다.
+- 빈 화면은 왜 비었는지와 다음에 할 일(스캔 실행, 필터 변경이나 해제, 누구에게
+  물을지)을 적습니다.
+- 한국어는 개수에 단위(개, 건, 회)를 붙이고 형태를 하나만 씁니다. 영어는 1일 때
+  단수형을 따로 두거나 "라벨: 숫자" 꼴로 씁니다.
+- 영어와 한국어 모두 줄표(em dash)를 쓰지 않습니다. 마침표, 쉼표, 쌍점, 괄호를
+  씁니다.
 
 ## 서버가 생성하는 산출물은 영어 전용
 

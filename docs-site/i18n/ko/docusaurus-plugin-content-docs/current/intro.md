@@ -46,11 +46,11 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 |---|---|
 | 컴포넌트 탐지 | 30개 이상의 언어 생태계(npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems 등)에서 패키지를 식별합니다. |
 | 라이선스 분류 | 허용 / 조건부 / 금지 3단계, `NOTICE` 파일 자동 생성. 금지 라이선스는 빌드를 차단합니다. |
-| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). 주간 DB 갱신 뒤에는 6시간마다 도는 자동 재매칭이 새로운 CVE를 반영합니다. |
-| 컨테이너 스캔 | Trivy가 컨테이너 이미지의 OS 패키지 CVE를 탐지합니다. |
+| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). DB는 매주 갱신하고, 6시간마다 실행되는 자동 재매칭이 새 CVE를 반영합니다. |
+| 컨테이너 스캔 | Trivy가 컨테이너 이미지의 OS 패키지와 설치된 언어 패키지에서 CVE를 탐지합니다. |
 | SBOM 내보내기 | CycloneDX(JSON / XML) + SPDX(JSON / Tag-Value), byte-stable. |
 | SBOM 받기 | 고객 도구가 만든 CycloneDX 또는 SPDX SBOM을 업로드하면, BomLens Portal이 소스를 복제하지 않고 적합성(pass / warn / fail)을 채점하고 CVE를 매칭합니다. |
-| CI/CD 통합 | GitHub Action, GitLab CI 템플릿, Jenkinsfile 예제, REST API + API Key. Critical CVE 또는 금지 라이선스 발견 시 빌드 게이트가 `exit 1`을 반환합니다. |
+| CI/CD 통합 | GitHub Action, GitLab CI 템플릿, Jenkinsfile 예제, REST API + API Key. Critical CVE, 금지 라이선스, 알려진 악성 패키지가 있으면 빌드 게이트가 `exit 1`을 반환합니다. |
 | 워크플로 | 컴포넌트 승인, 추가 전용 감사 로그, 이메일·Slack·Teams 알림. |
 | 다국어 | 영어·한국어. UI·오류 메시지·본 문서 모두 지원합니다. |
 

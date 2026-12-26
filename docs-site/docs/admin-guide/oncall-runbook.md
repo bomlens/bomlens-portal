@@ -177,7 +177,7 @@ docker-compose logs --tail=200 worker-engine
 docker-compose exec worker-engine ps -ef
 # 3. With SCAN_ENGINE=inprocess the scan runs on worker-scan instead:
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
+docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|scancode|trivy'
 ```
 
 ### Recover
@@ -283,6 +283,8 @@ curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
 1. **This is arrival rate over capacity (the common case)**: scale the worker service the alert named. `worker-scan` for scan throughput, `worker-default` for everything else; scaling the wrong one does nothing (see the capacity guide linked above):
    ```bash
    # .env: WORKER_REPLICAS=4 (WORKER_DEFAULT_REPLICAS=N for worker-default), then
+   docker-compose stop
+   docker-compose rm -f
    docker-compose up -d
    ```
    In the default installation scans do not run on `worker-scan`. The BomLens engine runs them on `worker-engine`, whose concurrency is `ENGINE_CONCURRENCY` (default 2): raise it in `.env` and create the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). Scaling `worker-scan` speeds up scans only with `SCAN_ENGINE=inprocess`. The alert above does not measure the `trustedoss.engine` queue, so no alert comes when `worker-engine` falls behind.
@@ -421,7 +423,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 
 ### Recover
 1. **Redis container down or restarting**: bring it back
-   (`docker-compose -f docker-compose.yml up -d redis`) and confirm step 2
+   (`docker-compose up -d redis`) and confirm step 2
    above returns `True`. `/health/ready`'s `redis` field flips to `"ok"` on
    the next poll: there is no cache to clear or service to restart on the
    backend side, the field is read live on every request.
@@ -450,7 +452,7 @@ The scenarios above show Compose commands. On a Helm install the same checks use
 | `docker-compose restart worker-engine` | `kubectl -n trustedoss rollout restart deployment -l app.kubernetes.io/component=worker-engine` |
 | `docker-compose ps` | `kubectl -n trustedoss get pods` |
 | `WORKER_REPLICAS=4` in `.env` | set `worker.scan.replicaCount` (scans with `SCAN_ENGINE=inprocess`) or `worker.engine.replicaCount` (the default engine) and run `helm upgrade` with the values you installed with, see [Helm](../installation/helm.md) |
-| change a value in `.env` | change the Helm values (or `env.extraEnv`) and run `helm upgrade` |
+| change a value in `.env` | change the Helm values (or `env.extraEnv`) and run `helm upgrade` with the same `-f` files and `--set` values you installed with |
 
 Settings that the chart has no value for, such as `DISK_HARD_LIMIT_PCT`, go into the `env.extraEnv` map of the values file, which reaches the backend, the workers and the beat.
 

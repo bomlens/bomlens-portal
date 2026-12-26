@@ -19,9 +19,8 @@ Super admins and operators of a deployment. What users see is described in
 | `RISK_V2_ENABLED` | `env.riskV2` | `false` | The project overview and governance responses carry `risk_v2`, and the Overview tab shows it | 0.32.0 |
 
 Only `true`, `1`, `yes` or `on` turns a setting on. Set each one in `.env` and
-run `docker-compose up -d`, which recreates the containers that changed
-(`restart` keeps the old values), or set the Helm value and upgrade the
-release. `PRIORITY_STORAGE_ENABLED` has to reach the backend, the workers and
+create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)).
+With Helm, set the value and upgrade the release. `PRIORITY_STORAGE_ENABLED` has to reach the backend, the workers and
 beat.
 
 All three build on the findings workflow, `SECURITY_FINDING_STATES_ENABLED`

@@ -173,7 +173,7 @@ A verdict belongs to the finding of the project, not to one scan. A person's `Fi
 
 ### Severity changed between scans {#severity-changed-between-scans}
 
-Upstream feeds occasionally re-score CVEs (NVD analyst review, vendor advisories). The portal stores the severity at scan time and updates on the next resync.
+Upstream feeds occasionally re-score CVEs (NVD analyst review, vendor advisories). The portal stores the severity at scan time and updates it at the next scan or re-match (every 6 hours by default).
 
 ### A CVE is missing from the report {#a-cve-is-missing-from-the-report}
 

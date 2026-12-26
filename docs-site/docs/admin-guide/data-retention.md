@@ -54,7 +54,7 @@ The automated sweeps are irreversible; reclaimed rows are gone. Raise a value fi
 
 ## Audit log retention: why this one stays manual
 
-`audit_logs` is **append-only at the database layer**. Migration `0012` attaches triggers that raise on any `UPDATE`, `DELETE`, or `TRUNCATE` against the table; see [Audit log → Schema](./audit-log.md#schema). That is a deliberate compliance control: an unattended task that can silently mass-delete the compliance trail removes exactly the human-accountability property the trigger exists to guarantee. W9 does not weaken it.
+`audit_logs` is **append-only at the database layer**. Migration `0012` attaches triggers that raise on any `UPDATE`, `DELETE`, or `TRUNCATE` against the table; see [Audit log → Schema](./audit-log.md#schema). That is a deliberate compliance control: an unattended task that can silently mass-delete the compliance trail removes exactly the human-accountability property the trigger exists to guarantee. The automated retention does not weaken it.
 
 Instead, a daily task (`trustedoss.audit_log_retention_report`) answers the question the [documented manual purge](./audit-log.md#retention) needs answered before an operator opens that session: **how many rows are actually safe to delete right now.** A row counts only when it is both
 

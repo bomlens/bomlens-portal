@@ -167,7 +167,7 @@ bash scripts/install.sh
 9. `postgres`, `redis`, `backend`만 먼저 올리고, 백엔드 `/health`가 200 응답할 때까지 60초 폴링.
 10. **owner** 역할(`DATABASE_URL_OWNER`)로 `alembic upgrade head`를 한 번 실행합니다. L1에서는 권위 있는 DDL 패스(런타임 컨테이너는 DML 전용 app DSN만 보유)이고, 단일 역할 스택에서 entrypoint가 이미 마이그레이션한 경우 멱등 재확인이므로 이미 적용된 리비전은 건너뜁니다.
 11. `docker-compose up -d`로 나머지(워커, beat, frontend)를 기동.
-12. 첫 super-admin 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다. `--no-prompt`에서 `INSTALL_ADMIN_PASSWORD`가 없으면 비밀번호를 생성해 한 번 출력합니다.
+12. 첫 슈퍼 관리자 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다. `--no-prompt`에서 `INSTALL_ADMIN_PASSWORD`가 없으면 비밀번호를 생성해 한 번 출력합니다.
 13. 최종 URL과 다음 단계 안내 출력.
 
 ### 마법사 직후에 정할 두 가지 {#after-the-wizard}
@@ -191,7 +191,7 @@ Installation complete
 ## 3단계 — 로그인 및 검증
 
 1. 마법사가 출력한 URL을 엽니다.
-2. super-admin 자격증명으로 로그인.
+2. 슈퍼 관리자 자격증명으로 로그인.
 3. **/admin/health** 방문. backend, postgres, redis, worker, beat 모두 **녹색**이어야 합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
 
 Trivy DB 운영(갱신 주기, air-gapped 미러, 트러블슈팅)은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
@@ -282,10 +282,12 @@ services:
 ```
 
 ```bash
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
-`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose up -d`를 실행합니다. `worker-default`를 늘려도 스캔
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). `worker-default`를 늘려도 스캔
 처리량은 늘지 않습니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오.
 덮어쓰기 파일이 적용되지 않습니다. 명령줄의 `--scale`은 다음
 `docker-compose up -d`(`scripts/upgrade.sh` 안의 것 포함)까지만 유효하고, 그 뒤에는
@@ -329,7 +331,7 @@ docker-compose up -d
 
 - [ ] `https://<your-host>` 열기 — 로그인 화면이 렌더링되고
   브라우저가 유효한 TLS 자물쇠를 표시(HTTPS 인 경우).
-- [ ] 설치할 때 정한 super-admin 이메일과 비밀번호로 로그인.
+- [ ] 설치할 때 정한 슈퍼 관리자 이메일과 비밀번호로 로그인.
 - [ ] 워커가 **첫 Trivy DB 다운로드**를 마치기를 대기 —
   `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   가 첫 부팅 후 1~3분 내에 `trivy_db_download_complete`를 보여줍니다.

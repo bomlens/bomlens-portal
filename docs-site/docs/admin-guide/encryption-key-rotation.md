@@ -8,8 +8,9 @@ sidebar_label: Encryption key rotation
 
 `GITHUB_APP_ENCRYPTION_KEY` encrypts every secret this deployment stores at
 rest. The name is narrower than the job: it covers GitHub App private keys and
-webhook secrets, per-project git credentials, private registry passwords, and
-project webhook secrets.
+webhook secrets, per-project git credentials, private registry passwords,
+project webhook secrets, ticket tracker tokens, code host connection tokens,
+and two-factor secrets.
 
 The variable takes a comma-separated list. The **first** key encrypts; **every**
 key can decrypt. That is what makes a rotation possible without re-entering any secret, and
@@ -77,7 +78,7 @@ rows still on the older key and exits non-zero. That is expected before step 2.
 **On Helm.** Put the comma-separated list in `env.secret.githubAppEncryptionKey`
 in your values file (`--set` splits at the comma, so use a file), or in the
 `GITHUB_APP_ENCRYPTION_KEY` entry of your existing Secret, then run
-`helm upgrade`. A changed Secret does not restart pods, so restart them:
+`helm upgrade` with the same `-f` files and `--set` values you installed with. A changed Secret does not restart pods, so restart them:
 
 <!-- docs-uat: id=key-rotation-helm-restart kind=manual tier=manual -->
 ```bash
@@ -145,7 +146,7 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
 Recreate the containers the same way (`docker-compose stop`, `docker-compose rm -f`,
-`docker-compose up -d`, not `restart`; on Helm, `helm upgrade` and the restart above),
+`docker-compose up -d`, not `restart`; on Helm, the same `helm upgrade` and restart as above),
 then run the check loop again. Every line must show `keys configured: 1`, and the
 count must report `Nothing is on an older key`. Removing the old key only takes effect, and only becomes risky, at
 the moment the containers are recreated, so step 3 has to have passed before this one.
@@ -182,10 +183,5 @@ registry pull fails to authenticate, a GitHub App cannot sign.
 
 ## Adding a new encrypted column
 
-`apps/backend/core/encrypted_columns.py` lists every column holding ciphertext
-and the key that opens it. Rotation walks that list, so a column missing from
-it is a column rotation skips, and its rows stay on a key the operator is about
-to remove.
-
-A contract test fails if the list and the code disagree, or if a column changes
-which key opens it without a migration that re-encrypts the existing rows.
+This is a development task: see [Encrypted columns](../contributor-guide/coding-standards.md#encrypted-columns)
+in the contributor guide.

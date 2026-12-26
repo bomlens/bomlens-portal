@@ -23,7 +23,7 @@ API Key는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 �
 
 ![/integrations — admin이 Key를 발급·폐기하는 API keys 섹션](/img/screenshots/user-integrations-keys.png)
 
-생성 다이얼로그는 모든 역할이 동일한 화면을 사용합니다. scope 드롭다운에는 로그인한 사용자가 발급할 수 있는 scope만 나열되므로 developer에게는 `project` 하나만, super-admin에게는 셋 모두 보입니다.
+생성 다이얼로그는 모든 역할이 동일한 화면을 사용합니다. scope 드롭다운에는 로그인한 사용자가 발급할 수 있는 scope만 나열되므로 developer에게는 `project` 하나만, 슈퍼 관리자에게는 셋 모두 보입니다.
 
 ![/integrations — Label과 scope 입력이 있는 API key 생성 다이얼로그](/img/screenshots/user-integrations-key-create.png)
 
@@ -59,17 +59,17 @@ tos_<8-char-prefix>_<32-char-secret>
 
 | Scope    | 발급 가능 주체            |
 |----------|---------------------------|
-| `org`    | super-admin 만            |
-| `team`   | super-admin, team-admin   |
-| `project`| super-admin, team-admin, developer (소속 팀의 프로젝트 한정) |
+| `org`    | 슈퍼 관리자만            |
+| `team`   | 슈퍼 관리자, 팀 관리자   |
+| `project`| 슈퍼 관리자, 팀 관리자, developer (소속 팀의 프로젝트 한정) |
 
 Key는 요청 시점에 발급한 사용자의 역할을 상속하되, 자신의 **권한 범위**(아래)로 그 역할을 좁힙니다. v0.10.0에는 이보다 더 세분화된 "effective role"이나 개별 동작 단위 허용 목록은 없습니다. 권한 검사는 JWT로 인증된 요청과 동일한 RBAC 코드 경로를 따릅니다.
 
 ### 권한 범위
 
-각 Key는 읽기 전용(기본값)이거나 읽기 및 쓰기 중 하나입니다. 읽기 전용 Key는 스캔 실행을 포함해 무언가를 바꾸는 모든 요청을 거부당하므로, 결과를 조회하기만 하는 파이프라인은 이 값으로 충분하지만 스캔을 실행하는 파이프라인은 그럴 수 없습니다. 권한 범위는 생애 주기 동안 좁아지는 방향으로만 바뀝니다. 읽기 및 쓰기 Key를 읽기 전용으로 낮출 수는 있어도 그 반대는 안 되므로, 넓혀야 한다면 새 Key를 발급하세요. 호출자가 실제로 쓰기를 해야 할 때만 읽기 및 쓰기를 고르세요. 대부분의 CI 스캔 트리거는 필요하지만, 이전 스캔의 게이트 결과만 읽는 파이프라인은 필요하지 않습니다.
+각 Key는 읽기 전용(기본값)이거나 읽기·쓰기 중 하나입니다. 읽기 전용 Key는 스캔 실행을 포함해 무언가를 바꾸는 모든 요청을 거부당하므로, 결과를 조회하기만 하는 파이프라인은 이 값으로 충분하지만 스캔을 실행하는 파이프라인은 그럴 수 없습니다. 권한 범위는 생애 주기 동안 좁아지는 방향으로만 바뀝니다. 읽기·쓰기 Key를 읽기 전용으로 낮출 수는 있어도 그 반대는 안 되므로, 넓혀야 한다면 새 Key를 발급하세요. 호출자가 실제로 쓰기를 해야 할 때만 읽기·쓰기를 고르세요. 대부분의 CI 스캔 트리거는 필요하지만, 이전 스캔의 게이트 결과만 읽는 파이프라인은 필요하지 않습니다.
 
-Key는 선택적 만료(TTL)를 지원합니다. 발급 시 `expires_in_days`(1-1825)를 지정하면 그만큼의 일수가 지난 뒤 인증이 거부되므로, 유출된 CI 키(파이프라인 로그, 포크 PR 러너)가 수동 폐기 없이 스스로 만료됩니다. 생략하면 만료 없는 Key(기존 기본값)가 됩니다. CI 키는 TTL을 설정하고 회전하는 것을 권장합니다. 위 읽기 전용/읽기 및 쓰기 구분보다 더 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download` 등)는 여전히 로드맵입니다.
+Key는 선택적 만료(TTL)를 지원합니다. 발급 시 `expires_in_days`(1-1825)를 지정하면 그만큼의 일수가 지난 뒤 인증이 거부되므로, 유출된 CI 키(파이프라인 로그, 포크 PR 러너)가 수동 폐기 없이 스스로 만료됩니다. 생략하면 만료 없는 Key(기존 기본값)가 됩니다. CI 키는 TTL을 설정하고 회전하는 것을 권장합니다. 위 읽기 전용/읽기·쓰기 구분보다 더 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download` 등)는 여전히 로드맵입니다.
 
 <!-- docs-uat: id=apikeys-create-ttl kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
@@ -89,7 +89,7 @@ curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
    - **이름**(예: `github-action-checkout-service`)
    - **범위** — `project`(기본). 팀 관리자라면 `team`도 함께 표시됩니다
    - **프로젝트**: scope가 `project`일 때 필수이며 목록에서 이름으로 고릅니다(입력하면 검색). scope가 `team`이면 **팀**
-   - **이 키가 할 수 있는 일** — Read only(기본값, 권장) 또는 Read and write. 스캔을 실행할 Key라면 읽기 및 쓰기를 고릅니다
+   - **이 키가 할 수 있는 일** — 읽기 전용(기본값, 권장) 또는 읽기·쓰기. 스캔을 실행할 Key라면 읽기·쓰기를 고릅니다
    - **만료 기간** — **만료 없음** 또는 30 / 90 / 180 / 365일 프리셋. `expires_in_days`로 전송됩니다
 5. **키 생성**.
 
@@ -140,7 +140,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 ## Key 목록 {#listing-keys}
 
-UI는 라벨, prefix, scope(`org` / `team` / `project`), 권한 범위(읽기 전용 / 읽기 및 쓰기), 발급자, 생성 시각, 마지막 사용 시각, 만료(`expires_at`, 만료 없으면 null), 폐기 상태를 표시합니다. 기존 Key의 secret을 복구할 방법은 없습니다. 의도된 설계입니다. 마지막 사용 IP 컬럼과 위에서 말한 더 세분화된 `allowed_actions` taxonomy는 로드맵입니다.
+UI는 라벨, prefix, scope(`org` / `team` / `project`), 권한 범위(읽기 전용 / 읽기·쓰기), 발급자, 생성 시각, 마지막 사용 시각, 만료(`expires_at`, 만료 없으면 null), 폐기 상태를 표시합니다. 기존 Key의 secret을 복구할 방법은 없습니다. 의도된 설계입니다. 마지막 사용 IP 컬럼과 위에서 말한 더 세분화된 `allowed_actions` taxonomy는 로드맵입니다.
 
 마지막 사용 시각은 `API_KEY_LAST_USED_AT_UPDATE_INTERVAL_SECONDS`(기본 15분) 단위로 반올림됩니다. 인증할 때마다 정확한 순간을 기록하지 않습니다 — "그 구간 안에서 사용됨"을 뜻하지, "바로 이 초에 사용됨"을 뜻하지 않습니다. 하나의 CI 실행이 20분 동안 같은 Key로 수십 번 폴링해도 시각 갱신은 한두 번만 일어납니다. 이 정도 해상도면 "이 Key가 아직 쓰이고 있는가"라는, 이 컬럼이 실제로 답하는 질문에는 충분합니다. 요청 단위 감사 기록이 필요하면 구조화된 백엔드 로그(`api_key.auth_failed`, 그리고 그 Key의 요청이 남기는 도메인 감사 행)를 참고하세요.
 
@@ -169,7 +169,7 @@ Key 발급 후:
 <!-- docs-uat: id=apikeys-verify-curl kind=manual tier=manual -->
 1. `printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" | curl -q -K - -sS .../v1/projects/<project-id>/gate-result`가 200과 게이트 결과를 반환.
 <!-- docs-uat: id=apikeys-verify-audit-row kind=manual tier=manual -->
-2. 감사 로그가 prefix와 함께 `target_table=api_keys&action=create` 행을 기록. Admin UI 에서는 `target_table=api_keys`로 필터링할 수 없습니다 — `api_keys`가 `AuditTargetTable` 화이트리스트에 없기 때문입니다([감사 로그 → 필터 노출 vs raw 행 테이블](./audit-log.md#무엇이-기록되는가) 참고). 검증은 raw SQL 로:
+2. 감사 로그가 prefix와 함께 `target_table=api_keys&action=create` 행을 기록. Admin UI 에서는 `target_table=api_keys`로 필터링할 수 없습니다 — `api_keys`가 `AuditTargetTable` 화이트리스트에 없기 때문입니다([감사 로그 → 필터 노출 vs raw 행 테이블](./audit-log.md#what-gets-logged) 참고). 검증은 raw SQL 로:
 
    ```sql
    SELECT * FROM audit_logs

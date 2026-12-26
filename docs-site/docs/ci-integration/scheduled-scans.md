@@ -65,7 +65,7 @@ A scheduled scan has no `ref`, so it does not replace the earlier scan of any br
 
 When a schedule-triggered scan reaches a terminal state (`succeeded` or `failed`), every member of the owning team is notified, except service accounts, which have no inbox to deliver to. This is the one place a scheduled scan behaves differently from a manual, webhook, or CI-triggered scan: those are already being watched by whoever (or whatever) started them, so they do not add this extra notification.
 
-The notification uses the same `scan_completed` / `scan_failed` triggers documented in [Notifications → Triggers](../user-guide/notifications.md#triggers); a scheduled scan simply reaches every team member unconditionally instead of only the person who started it. Delivery still goes through your own channel [Preferences](../user-guide/notifications.md#preferences), and if the organization or team has [routing rules](../user-guide/notifications.md#routing-rules) configured, those rules can still add outbound recipients or channels on top.
+The notification uses the same `scan_completed` / `scan_failed` triggers documented in [Notifications → Triggers](../user-guide/notifications.md#triggers), which are sent for scheduled scans only. A scan that a person, a webhook or CI starts sends no such notification. Delivery still goes through your own channel [Preferences](../user-guide/notifications.md#preferences), and if the organization or team has [routing rules](../user-guide/notifications.md#routing-rules) configured, those rules can still add outbound recipients or channels on top.
 
 ## The poller
 

@@ -17,8 +17,8 @@ sidebar_label: 스캔
 
 | 종류 | 파이프라인 | 탐지 대상 |
 |---|---|---|
-| **`source`** | `cdxgen` → scancode(first-party 라이선스 탐지) → Trivy(`trivy sbom`) | 컴포넌트와 그 **declared** 라이선스(의존성 메타데이터에서), **detected** 라이선스(scancode가 직접 스캔한 first-party 소스), 로컬 Trivy DB가 NVD + OSV + GHSA + EPSS + KEV로 매칭한 CVE(Common Vulnerabilities and Exposures). |
-| **`container`** | Trivy | 컨테이너 이미지의 전체 패키지 목록과 선언된 라이선스, OS 패키지 취약점(언어 패키지 CVE는 제한적). |
+| **`source`** | `cdxgen` → scancode(first-party 라이선스 탐지) → Trivy(`trivy sbom`) | 컴포넌트와 그 **declared** 라이선스(의존성 메타데이터에서), **detected** 라이선스(scancode가 직접 스캔한 first-party 소스), 로컬 Trivy DB가 NVD + OSV + GHSA로 매칭한 CVE(Common Vulnerabilities and Exposures). EPSS와 KEV는 포털이 따로 받습니다. |
+| **`container`** | Trivy | 컨테이너 이미지의 전체 패키지 목록과 선언된 라이선스, 그리고 OS 패키지와 이미지에 설치된 언어 패키지의 CVE. |
 | **`sbom`** | 적합성 채점 → 컴포넌트 적재 → Trivy(`trivy sbom`) | 고객 도구가 이미 생성한 SBOM(CycloneDX-JSON 또는 SPDX). BomLens Portal은 소스를 복제·빌드하지 않고 SBOM의 품질을 채점하고 컴포넌트를 적재하며 CVE를 매칭합니다. 아래 [SBOM 업로드](#받은-sbom-업로드) 참고. |
 
 ### 어떤 엔진이 스캔을 실행하는가 {#scan-engine}
@@ -57,7 +57,7 @@ in-process 엔진에서는 스캔 다이얼로그의 **상세 로그 (디버그)
 
 프로젝트 목록 페이지에서 우측 슬라이드 드로어가 열리며 WebSocket 기반의 실시간 진행 뷰가 표시됩니다. 탭을 닫아도 스캔은 워커에서 계속됩니다. 프로젝트를 다시 열면 언제든 재연결됩니다. 스캔이 `queued` 또는 `running` 인 동안 드로어에는 **스캔 취소** 동작이 함께 표시됩니다 — [스캔 취소](#스캔-취소) 참고.
 
-![스캔 진행 드로어 — bootstrap → fetch → cdxgen → scancode → vuln_match → finalize 단계, WebSocket 실시간 표시](/img/screenshots/user-scans-progress-drawer.png)
+![스캔 단계를 실시간으로 보여 주는 진행 드로어](/img/screenshots/user-scans-progress-drawer.png)
 
 :::note 브랜치당 동시 스캔은 하나
 한 프로젝트에서 여러 브랜치를 동시에 스캔할 수 있습니다. `main`과 `release/1.x`에 함께 push해도 한쪽 CI가 다른 쪽 스캔을 기다리지 않습니다. 두 브랜치는 서로 다른 스냅샷에 쓰기 때문입니다. 여전히 직렬화되는 것은 같은 브랜치입니다. 이미 `queued` 또는 `running` 스캔이 있는 브랜치에 두 번째 스캔을 트리거하면 `409 Conflict`와 RFC 7807 확장 필드 `scan_already_in_progress: true`를 반환하고, detail에 어느 브랜치가 사용 중인지 밝힙니다.
@@ -79,7 +79,7 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 
 ### 컨테이너 이미지 스캔
 
-스캔 다이얼로그에서 **컨테이너**를 선택하면 소스 대신 빌드된 이미지를 스캔합니다. Trivy(Aqua Security 컨테이너 스캐너)가 이미지의 **OS 패키지**에서 알려진 취약점을 검사합니다 — 애플리케이션 의존성 트리를 다루는 소스 스캔과 상호 보완적입니다.
+스캔 다이얼로그에서 **컨테이너**를 선택하면 소스 대신 빌드된 이미지를 스캔합니다. Trivy(Aqua Security 컨테이너 스캐너)가 이미지의 **OS 패키지와 설치된 언어 패키지**에서 알려진 취약점을 검사합니다. 애플리케이션의 전체 의존성 트리는 소스 스캔이 다루므로 둘은 서로 보완합니다.
 
 스캔은 CVE가 있는 패키지만이 아니라 Trivy가 이미지에서 찾은 모든 패키지를 저장합니다. 각 패키지는 선언된 라이선스(라이선스마다 소견 하나)와 패키지 사이의 의존 관계를 갖춘 컴포넌트로 나타나므로, 프로젝트의 SBOM 내보내기와 라이선스 화면이 이미지 전체를 다룹니다. 라이선스를 여러 개 적은 패키지도 전부 남습니다. 이 변경 전에 기록된 스캔에는 취약한 패키지만 들어 있으니, 전체 목록이 필요하면 이미지를 다시 스캔하십시오.
 
@@ -88,7 +88,7 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 3. **컨테이너 이미지** 참조를 `name:tag` 형식으로 입력합니다. 예: `alpine:3.19` 또는 `ghcr.io/org/app:1.2.3`. 워커가 풀할 수 있는 이미지여야 합니다. 공개 레지스트리는 그대로 동작하고, 사설 레지스트리는 관리자가 그 레지스트리의 자격증명을 저장해 두어야 합니다(아래 [사설 레지스트리](#사설-레지스트리) 참고). 운영자가 허용 레지스트리를 제한해 둘 수도 있으며([허용 레지스트리](#허용-레지스트리) 참고), 그 경우 목록에 없는 이미지는 스캔을 시작할 때 거부됩니다.
 4. **스캔 시작**을 클릭합니다.
 
-동일한 진행 드로어가 열립니다. 스캔이 `succeeded`에 도달하면 OS 패키지 취약점이 프로젝트의 **취약점** 탭에 나타납니다.
+동일한 진행 드로어가 열립니다. 스캔이 `succeeded`에 도달하면 이미지에서 찾은 취약점이 프로젝트의 **취약점** 탭에 나타납니다.
 
 :::note BomLens 엔진으로 실행하는 컨테이너 스캔
 Docker Compose와 Helm 설치는 컨테이너 스캔을 기본으로 BomLens 스캔 엔진에서 실행합니다(`SCAN_CONTAINER_ENGINE=bomlens`, [스캔 엔진](../admin-guide/scan-engine.md#engine-container-scans) 참고). 스캔 대화 상자와 결과 화면은 in-process 엔진과 같습니다. 다른 점은 두 가지입니다. 이미지 참조는 일반 레지스트리 참조(`[registry/]name[:tag][@sha256:digest]`)여야 하고, 인증 정보가 저장된 레지스트리([사설 레지스트리](#사설-레지스트리))의 이미지는 스캔되지 않습니다. 스캔은 만들어진 뒤 컨테이너가 시작되기 전에 실패하며, 레지스트리 이름과 함께 `inprocess` 엔진을 쓰라는 메시지가 나옵니다. 빌드한 바로 그 이미지를 스캔하려면 다이제스트를 지정하십시오.
@@ -275,12 +275,12 @@ queued ─────► running ─────► succeeded
 
 진행 뷰는 단계 전환을 실시간 표시합니다.
 
-1. **Bootstrapping** — 작업 공간 준비.
-2. **Fetching source** — `git clone`(또는 기존 작업 공간이면 `git fetch` + checkout).
-3. **Detecting components** — `cdxgen`이 레포를 탐색하여 CycloneDX SBOM을 생성하고, 각 의존성의 패키지 메타데이터에서 **declared** 라이선스를 읽습니다. 직후 **런타임 스코프 필터**가 배포되지 않는 의존성(Maven `test`/`provided`, npm `devDependencies`)을 제거하여, 이후 모든 단계 — 서명·저장·취약점 매칭 — 가 배포 세트만 보게 합니다([컴포넌트·라이선스 → 런타임 스코프 필터링](./components-and-licenses.md#runtime-scope-filtering) 참고).
-4. **Detecting first-party licenses** — scancode가 프로젝트 자체 소스 파일을 스캔하여 발견한 **detected** 라이선스를 기록하며, 각 항목에 라이선스가 발견된 파일의 `source_path`를 함께 태깅합니다([컴포넌트·라이선스 → declared vs. detected](./components-and-licenses.md#declared-vs-detected) 참고). 이 단계는 best-effort 입니다: scancode가 미설치이거나 타임아웃이거나 트리가 너무 크면 declared 라이선스만으로 스캔을 계속합니다 — 저하되었으나 비치명적인 결과입니다. 이후 법적 단계 분류는 내장 분류 카탈로그에서 적용됩니다([컴포넌트·라이선스 → 분류 출처](./components-and-licenses.md#라이선스-분류) 참고).
-5. **Resolving vulnerabilities** — `trivy sbom`이 CycloneDX SBOM을 로컬 Trivy DB(NVD + OSV + GHSA + EPSS + KEV)에 매칭. 스캔당 네트워크 호출 없음.
-6. **Persisting** — 컴포넌트·라이선스·결과를 PostgreSQL에 저장.
+1. **워크스페이스 준비**: 작업 공간을 준비합니다.
+2. **소스 가져오기**: `git clone`(또는 기존 작업 공간이면 `git fetch` + checkout).
+3. **cdxgen (SBOM 생성)**: `cdxgen`이 레포를 탐색하여 CycloneDX SBOM을 생성하고, 각 의존성의 패키지 메타데이터에서 **declared** 라이선스를 읽습니다. 직후 **런타임 스코프 필터**가 배포되지 않는 의존성(Maven `test`/`provided`, npm `devDependencies`)을 제거하여, 이후 모든 단계(서명·저장·취약점 매칭)가 배포 세트만 보게 합니다([컴포넌트·라이선스 → 런타임 스코프 필터링](./components-and-licenses.md#runtime-scope-filtering) 참고).
+4. **ScanCode (라이선스)**: scancode가 프로젝트 자체 소스 파일을 스캔하여 발견한 **detected** 라이선스를 기록하며, 각 항목에 라이선스가 발견된 파일의 `source_path`를 함께 태깅합니다([컴포넌트·라이선스 → declared vs. detected](./components-and-licenses.md#declared-vs-detected) 참고). 이 단계는 best-effort 입니다: scancode가 미설치이거나 타임아웃이거나 트리가 너무 크면 declared 라이선스만으로 스캔을 계속합니다. 저하되었으나 비치명적인 결과입니다. 이후 법적 단계 분류는 내장 분류 카탈로그에서 적용됩니다([컴포넌트·라이선스 → 분류 출처](./components-and-licenses.md#라이선스-분류) 참고).
+5. **Trivy (취약점 매칭)**: `trivy sbom`이 CycloneDX SBOM을 로컬 Trivy DB(NVD + OSV + GHSA)에 매칭. 스캔당 네트워크 호출 없음. EPSS와 KEV는 포털이 따로 받습니다.
+6. **마무리**: 컴포넌트·라이선스·결과를 PostgreSQL에 저장.
 
 :::note first-party 탐지는 scancode가 맡음
 scancode는 **first-party** 코드의 라이선스를 탐지합니다. 서드파티 의존성 소스는 의도적으로 다운로드하지 않으며 — 이는 스캔당 실행 시간을 예산 내로 유지하기 위함입니다 — 따라서 의존성 라이선스는 **declared**(cdxgen에서)로 유지되고, scancode는 팀이 실제로 작성한 코드에 대한 **detected** 라이선스를 추가합니다.
@@ -312,7 +312,7 @@ Swift 툴체인, CocoaPods CLI가 필요하지 않습니다.
 
 스캔이 성공하고도 컴포넌트가 하나도 나오지 않을 수 있습니다. 이것은 프로젝트에 의존성이 없다는 뜻이 아니며, 포털은 빈 화면만 보여 주고 짐작하게 두는 대신 둘 중 어느 경우인지 알려 줍니다.
 
-이때도 스캔은 성공으로 끝납니다. `cdxgen`이 모든 빌드 시스템을 인식하지는 못하고, 읽지 못하는 트리에서 결과가 비는 것은 올바른 답이기 때문입니다. 여기서 실패로 처리하면 정상적으로 돌아가던 파이프라인이 깨집니다. 대신 프로젝트 개요 탭의 안내, Components 탭의 다른 빈 상태 문구, 그리고 CI 액션이 출력하는 게이트 결과의 `component_outcome` 필드로 드러납니다.
+이때도 스캔은 성공으로 끝납니다. `cdxgen`이 모든 빌드 시스템을 인식하지는 못하고, 읽지 못하는 트리에서 결과가 비는 것은 올바른 답이기 때문입니다. 여기서 실패로 처리하면 정상적으로 돌아가던 파이프라인이 깨집니다. 대신 프로젝트 개요 탭의 안내, 컴포넌트 탭의 다른 빈 상태 문구, 그리고 CI 액션이 출력하는 게이트 결과의 `component_outcome` 필드로 드러납니다.
 
 | 상황 | 뜻 | 할 일 |
 |---|---|---|
@@ -369,7 +369,7 @@ Swift 툴체인, CocoaPods CLI가 필요하지 않습니다.
 아직 `queued` 또는 `running` 상태인 스캔을 중단할 수 있습니다 — 예: 잘못된 브랜치에 대해 트리거했거나, 큰 레포의 스캔이 예상보다 오래 걸려 워커 슬롯을 비우고 싶을 때.
 
 :::note 대상 독자
-**소유 팀**의 `developer` 이상 권한 보유 팀 멤버. 본인 팀의 스캔만 취소할 수 있으며, 다른 팀에 속한 스캔은 보이지 않고 취소할 수도 없습니다. super-admin은 [관리자 스캔 큐](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours)에서 모든 스캔을 취소할 수 있습니다.
+**소유 팀**의 `developer` 이상 권한 보유 팀 멤버. 본인 팀의 스캔만 취소할 수 있으며, 다른 팀에 속한 스캔은 보이지 않고 취소할 수도 없습니다. 슈퍼 관리자는 [관리자 스캔 큐](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours)에서 모든 스캔을 취소할 수 있습니다.
 :::
 
 ### UI에서
@@ -510,7 +510,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 <!-- docs-uat: id=scans-vulns-tab-ready kind=ui harness=vulnerabilitiesTabReady(portal-web) tier=nightly -->
 3. 취약점 수가 표시(프로젝트가 정말 깨끗하면 0일 수도 있음).
 <!-- docs-uat: id=scans-last-scan-timestamp kind=sql ctx=postgres expect=rows:>0 fixture=seed_demo tier=nightly -->
-4. Overview 탭의 마지막 스캔 타임스탬프가 "방금"을 반영.
+4. 개요 탭의 마지막 스캔 타임스탬프가 "방금"을 반영.
 
    ```sql
    SELECT count(*) FROM scans s
@@ -559,7 +559,7 @@ docker-compose -f docker-compose.yml logs --tail=200 <worker>
 docker-compose -f docker-compose.yml restart <worker>
 ```
 
-큐가 포화면 표의 설정(`ENGINE_CONCURRENCY` 또는 `CELERY_CONCURRENCY`)을 `.env`에서 늘리고 `docker-compose up -d <worker>`로 스케일 업합니다. `worker-scan`은 동시 슬롯당 ~2 GB RAM이 필요합니다.
+큐가 포화면 표의 설정(`ENGINE_CONCURRENCY` 또는 `CELERY_CONCURRENCY`)을 `.env`에서 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). `worker-scan`은 동시 슬롯당 ~2 GB RAM이 필요합니다.
 
 ### `git clone` 오류로 스캔 실패
 
