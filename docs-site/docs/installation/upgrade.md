@@ -166,7 +166,7 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 
 ### From 0.30.0 or older: through 0.30.2 {#upgrade-0-31-0-from-older}
 
-This runs the `upgrade.sh` of 0.30.2, which differs from the one in 0.31.0 in two
+This runs the `upgrade.sh` of 0.30.2, which differs from the one in 0.31.0 in three
 ways:
 
 - **It does not read `docker-compose.override.yml` by itself.** A private CA, a
@@ -175,6 +175,9 @@ ways:
 - **It overwrites `WORKER_CPU_LIMIT` in `.env`** with the host's CPU count, at most
   4. If you chose another value, note it and set it again before you go on to
   0.31.0, which keeps it.
+- **It does not finish with separate database roles.** If `DATABASE_URL_APP` in `.env`
+  names another database user than `DATABASE_URL_OWNER`, migrate the database
+  [before you run it](#upgrade-0-31-0-separate-roles), or the portal stays down.
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
@@ -185,8 +188,40 @@ echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
 git fetch --tags
 git checkout "v$through"
 sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+# With separate database roles, run the commands of the next section instead
 bash scripts/upgrade.sh
 ```
+
+#### With separate database roles {#upgrade-0-31-0-separate-roles}
+
+Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
+if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
+run these commands one at a time in place of `bash scripts/upgrade.sh`. The portal is
+down from the `stop` until the last one ends:
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+bash scripts/backup.sh
+docker-compose pull
+docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2-)"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2-)"
+DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
+
+bash scripts/upgrade.sh
+```
+
+- `upgrade.sh` takes a second backup, after the migration. To go back, use the
+  first one, whatever the script prints at its end. Check out the tag of 0.31.0
+  before you run the [rollback commands](#rollback): the `restore.sh` of 0.30.2
+  does not give the runtime role its privileges back.
+- If the migration fails, the schema is unchanged. `docker-compose start` starts
+  the old containers again.
+- If you ran `upgrade.sh` first and it stopped with an unhealthy backend, run the
+  commands from `owner=` on. The backup to go back with is the one that run took.
+
+### After 0.30.2 {#upgrade-0-31-0-after-0-30-2}
 
 Then [finish the verdict move](#sca-verdict-contract) and upgrade to 0.31.0 as in
 [Step 2](#step-2--run-the-upgrade-wrapper).
@@ -195,7 +230,7 @@ You can leave the `COMPOSE_FILE` line in place on 0.31.0: it names the files tha
 release would read anyway. Remove it when you remove the override, because
 `docker-compose` stops on a file that is missing.
 
-An installation on 0.30.1 or 0.30.2 needs neither step, because the upgrade to
+An installation on 0.30.1 or 0.30.2 needs none of this, because the upgrade to
 0.31.0 runs the `upgrade.sh` of 0.31.0.
 
 **Migrations.** 0.31.0 runs 28 migrations from schema `0116` to `0145`: `0117`,
@@ -526,7 +561,8 @@ preview. See
 of 0.30.2 and upgrade to it. There, run the preview, the move and then
 `--finalize` for what the move refuses, until `--check` exits 0, before you bring
 the bundle of 0.31.0 across. The move reads only
-the database, so it needs no network access.
+the database, so it needs no network access. `upgrade.sh` pulls images, so the
+host needs a registry it can reach that holds them.
 
 ## After upgrading past a container-scan identity fix
 

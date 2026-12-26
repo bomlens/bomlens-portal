@@ -30,7 +30,9 @@ MOVE = "python -m scripts.sca_verdict_cutover"
 pytestmark = pytest.mark.skipif(BASH is None, reason="bash is not installed")
 
 
-def _upgrade(tmp_path: Path, *, revision: str, tag: str) -> tuple[int, str, str]:
+def _upgrade(
+    tmp_path: Path, *, revision: str, tag: str, env_lines: str = ""
+) -> tuple[int, str, str]:
     """upgrade.sh over a running stack at ``revision`` whose --check exits 1."""
     project = tmp_path / "portal"
     (project / "scripts").mkdir(parents=True)
@@ -38,7 +40,7 @@ def _upgrade(tmp_path: Path, *, revision: str, tag: str) -> tuple[int, str, str]
     shutil.copy(REPO_ROOT / "scripts" / "upgrade.sh", project / "scripts" / "upgrade.sh")
     for name in ("docker-compose.yml", ".env.example"):
         shutil.copy(REPO_ROOT / name, project / name)
-    (project / ".env").write_text(f"IMAGE_TAG={tag}\n")
+    (project / ".env").write_text(f"IMAGE_TAG={tag}\n{env_lines}")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "calls.log"
@@ -100,6 +102,45 @@ def test_an_old_schema_is_sent_to_another_checkout(tmp_path: Path, tag: str) -> 
     assert at == sorted(at), out
     assert not re.search(r"IMAGE_TAG=\S+ bash", out)
     assert " pull" not in calls and " stop" not in calls
+
+
+OWNER = "DATABASE_URL_OWNER=postgresql+asyncpg://owner:s3cret-a@postgres:5432/db\n"
+RUNTIME = "DATABASE_URL_APP=postgresql+asyncpg://{}:s3cret-b@postgres:5432/db\n"
+ANCHOR = "upgrade-0-31-0-separate-roles"
+
+
+@pytest.mark.parametrize(("runtime_user", "told"), [("app", True), ("owner", False)])
+def test_separate_roles_are_sent_to_their_own_steps_first(
+    tmp_path: Path, runtime_user: str, told: bool
+) -> None:
+    """0.30.2's upgrade.sh migrates as the runtime role, after it stopped the stack."""
+    code, out, _ = _upgrade(
+        tmp_path, revision="0115", tag="0.31.0", env_lines=OWNER + RUNTIME.format(runtime_user)
+    )
+    assert code != 0
+    assert "schema revision 0115 is older than 0.30.1" in out
+    assert (f"installation/upgrade#{ANCHOR}" in out) is told
+    if told:
+        assert out.index(ANCHOR) < out.index("bash scripts/upgrade.sh")
+    assert "s3cret" not in out
+
+
+@pytest.mark.parametrize("root", ["docs", "i18n/ko/docusaurus-plugin-content-docs/current"])
+def test_the_guide_migrates_as_the_owner_before_the_script(root: str) -> None:
+    guide = (REPO_ROOT / "docs-site" / root / "installation/upgrade.md").read_text()
+    section = guide.split(f"{{#{ANCHOR}}}\n", 1)[1].split("\n### ", 1)[0]
+    steps = [
+        "bash scripts/backup.sh",
+        "docker-compose pull",
+        "docker-compose stop backend",
+        "^DATABASE_URL_OWNER=",
+        'DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend '
+        "alembic upgrade head",
+        "bash scripts/upgrade.sh\n```",
+    ]
+    commands = section.split("```bash\n", 1)[1]
+    at = [commands.index(step) for step in steps]
+    assert at == sorted(at)
 
 
 def test_an_unfinished_move_is_finished_where_it_is(tmp_path: Path) -> None:

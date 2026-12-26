@@ -166,7 +166,7 @@ docker-compose up -d
 
 ### 0.30.0 이하에서 0.30.2를 거쳐 올리기 {#upgrade-0-31-0-from-older}
 
-이때는 0.30.2의 `upgrade.sh`를 실행합니다. 0.31.0의 스크립트와 두 가지가 다릅니다.
+이때는 0.30.2의 `upgrade.sh`를 실행합니다. 0.31.0의 스크립트와 세 가지가 다릅니다.
 
 - **`docker-compose.override.yml`을 스스로 읽지 않습니다.** 그 파일에 둔 사설 인증서, 프록시,
   볼륨 설정이 새로 만드는 컨테이너에서 빠집니다. 이 파일이 있고 `.env`에 `COMPOSE_FILE`이
@@ -174,6 +174,10 @@ docker-compose up -d
 - **`.env`의 `WORKER_CPU_LIMIT`를 덮어씁니다.** 호스트의 CPU 수로 바꾸며 최대 4입니다. 다른
   값을 쓰고 있었다면 적어 두었다가 0.31.0으로 올리기 전에 다시 넣으십시오. 0.31.0은 그 값을
   유지합니다.
+- **데이터베이스 역할을 나눈 설치에서는 끝까지 실행되지 않습니다.** `.env`의
+  `DATABASE_URL_APP`과 `DATABASE_URL_OWNER`에 적힌 데이터베이스 사용자가 다르면, 이 스크립트를
+  [실행하기 전에 마이그레이션을 먼저](#upgrade-0-31-0-separate-roles) 하십시오. 그러지 않으면 포털이
+  내려간 채 멈춥니다.
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
@@ -184,8 +188,38 @@ echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
 git fetch --tags
 git checkout "v$through"
 sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+# 데이터베이스 역할을 나눴다면 이 줄 대신 다음 절의 명령을 실행
 bash scripts/upgrade.sh
 ```
+
+#### 데이터베이스 역할을 나눈 설치 {#upgrade-0-31-0-separate-roles}
+
+`.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
+`ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
+대신 아래 명령을 하나씩 실행합니다. `stop`부터 마지막 명령이 끝날 때까지 포털을 쓸 수 없습니다.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+bash scripts/backup.sh
+docker-compose pull
+docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2-)"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2-)"
+DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
+
+bash scripts/upgrade.sh
+```
+
+- `upgrade.sh`는 마이그레이션 뒤에 백업을 한 번 더 받습니다. 되돌릴 때는 스크립트가 끝에 무엇을
+  안내하든 첫 번째 백업을 쓰십시오. [롤백 명령](#롤백)을 실행하기 전에 0.31.0 태그를 체크아웃하십시오.
+  0.30.2의 `restore.sh`는 실행 역할의 권한을 되돌려 놓지 않습니다.
+- 마이그레이션이 실패하면 스키마는 그대로입니다. `docker-compose start`로 이전 컨테이너를 다시
+  시작하십시오.
+- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner=` 줄부터 실행하십시오. 되돌릴 때
+  쓸 백업은 그 실행이 받은 것입니다.
+
+### 0.30.2로 올린 다음 {#upgrade-0-31-0-after-0-30-2}
 
 그다음 [판정 옮기기를 마치고](#sca-verdict-contract) [2단계](#2단계--업그레이드-래퍼-실행)와 같이 0.31.0으로 올립니다.
 
@@ -193,7 +227,7 @@ bash scripts/upgrade.sh
 다만 override 파일을 없앨 때는 이 줄도 지우십시오. `docker-compose`는 적힌 파일이 없으면
 멈춥니다.
 
-0.30.1이나 0.30.2에서 올릴 때는 0.31.0의 `upgrade.sh`를 실행하므로 두 가지 모두 필요하지
+0.30.1이나 0.30.2에서 올릴 때는 0.31.0의 `upgrade.sh`를 실행하므로 이 절차가 필요하지
 않습니다.
 
 **마이그레이션.** 0.31.0은 스키마를 `0116`에서 `0145`로 올리는 마이그레이션 28개를
@@ -500,7 +534,8 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 **에어갭 설치.** 0.30.2의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
 업그레이드합니다. 그곳에서 미리 보기와 옮기기를 실행하고, 옮기지 못한 것은 `--finalize`로
 마감해 `--check`가 0으로 끝난 뒤에 0.31.0의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
-접근이 필요 없습니다.
+접근이 필요 없습니다. `upgrade.sh`는 이미지를 받아 오므로, 호스트가 접근할 수 있고 해당 이미지가
+있는 레지스트리가 필요합니다.
 
 ## 컨테이너 스캔 식별자 교정 이후
 
