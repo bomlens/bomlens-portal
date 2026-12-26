@@ -16,7 +16,7 @@ import { Textarea } from "@/components/primer/Textarea";
 import { PageTitle, Subtitle } from "@/components/primer/typography";
 import { createProject } from "@/lib/projectsApi";
 import { problemMessage } from "@/lib/problemMessage";
-import { isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
+import { hasSshPassword, isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
 import { useActiveTeam } from "@/hooks/useActiveTeam";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useAuthStore } from "@/stores/authStore";
@@ -102,7 +102,8 @@ export function ProjectCreatePage() {
       .refine(
         (v) => v === "" || isRepositoryUrl(v),
         t("create.error_git_url_invalid"),
-      ),
+      )
+      .refine((v) => !hasSshPassword(v), t("create.error_git_url_password")),
     default_branch: z
       .string()
       .refine(

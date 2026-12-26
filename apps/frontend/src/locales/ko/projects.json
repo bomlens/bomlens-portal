@@ -121,6 +121,7 @@
     "error_name_max": "이름은 100자 이하여야 합니다",
     "error_description_max": "설명은 500자 이하여야 합니다",
     "error_git_url_invalid": "유효한 저장소 URL을 입력하세요 (https://, ssh://, git@host:…, git+ssh://)",
+    "error_git_url_password": "SSH 주소에서 비밀번호를 빼세요. 예: ssh://git@host/org/repo",
     "error_default_branch_invalid": "브랜치 이름은 영문·숫자와 . _ / - 만 사용할 수 있습니다",
     "error_failed": "프로젝트를 등록하지 못했습니다.",
     "errors": {

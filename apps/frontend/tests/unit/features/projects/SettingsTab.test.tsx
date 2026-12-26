@@ -114,6 +114,27 @@ describe("SettingsTab", () => {
     },
   );
 
+  it("refuses a password in an SSH address", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    const url = screen.getByTestId("settings-git-url-input");
+    await user.clear(url);
+    await user.type(url, "ssh://git:hunter2@github.com/org/repo.git");
+    await user.click(screen.getByTestId("settings-save-button"));
+    expect(await screen.findByTestId("settings-git-url-error")).toHaveTextContent(/password/i);
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("saves other settings when the stored SSH address comes back masked", async () => {
+    const user = userEvent.setup();
+    const stored = project({ git_url: "ssh://git:***@github.com/org/repo.git" });
+    mockedUpdate.mockResolvedValue(stored);
+    renderTab(stored);
+    await user.type(screen.getByTestId("settings-name-input"), " two");
+    await user.click(screen.getByTestId("settings-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+  });
+
   it("shows no SSH hint for an HTTPS address", () => {
     renderTab();
     expect(screen.queryByTestId("settings-git-url-ssh-hint")).toBeNull();

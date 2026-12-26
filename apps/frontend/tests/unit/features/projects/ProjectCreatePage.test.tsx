@@ -168,6 +168,21 @@ describe("ProjectCreatePage", () => {
     expect(screen.queryByTestId("project-git-url-ssh-hint")).toBeNull();
   });
 
+  it("refuses a password in an SSH address", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(screen.getByTestId("project-name-input"), "My Project");
+    await user.type(
+      screen.getByTestId("project-git-url-input"),
+      "ssh://git:hunter2@github.com/org/repo.git",
+    );
+    await user.click(screen.getByTestId("project-create-submit"));
+    await waitFor(() =>
+      expect(screen.getByTestId("project-git-url-input")).toHaveAttribute("aria-invalid", "true"),
+    );
+    expect(mockedCreateProject).not.toHaveBeenCalled();
+  });
+
   it("navigates to the new project after successful submission", async () => {
     const user = userEvent.setup();
     mockedCreateProject.mockResolvedValueOnce({

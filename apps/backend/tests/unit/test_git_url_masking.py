@@ -107,3 +107,21 @@ def test_masked_value_is_detected_for_round_trip_guard(raw: str, _secret: str) -
 def test_real_values_are_not_flagged_as_redacted(clean: str) -> None:
     # ...while genuine new URLs (and junk) are NOT, so real edits still apply.
     assert url_userinfo_is_redacted(clean) is False
+
+
+_SSH_PASSWORDS = [
+    ("ssh://git:pw-SECRET@github.com/o/r.git", "ssh://git:***@github.com/o/r.git"),
+    ("SSH://git:pw-SECRET@github.com:2222/o/r", "SSH://git:***@github.com:2222/o/r"),
+    ("git+ssh://git:pw-SECRET@github.com/o/r", "git+ssh://git:***@github.com/o/r"),
+    ("ssh://:pw-SECRET@github.com/o/r", "ssh://:***@github.com/o/r"),
+    ("ssh://git:pw@SECRET@[2001:db8::1]:22/o/r", "ssh://git:***@[2001:db8::1]:22/o/r"),
+]
+
+
+@pytest.mark.parametrize("raw, shown", _SSH_PASSWORDS)
+def test_the_password_of_an_ssh_address_is_masked_and_the_user_kept(raw: str, shown: str) -> None:
+    assert _project_public(raw)["git_url"] == shown
+    assert mask_sensitive_columns({"git_url": raw})["git_url"] == shown
+    # A save that sends the shown value back keeps the stored one.
+    assert url_userinfo_is_redacted(shown)
+    assert not url_userinfo_is_redacted(raw)

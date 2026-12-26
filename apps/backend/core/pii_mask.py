@@ -148,19 +148,30 @@ def redact_url_userinfo(url: str) -> str:
 
 
 # Schemes where a credential legitimately lives in the URL userinfo
-# (``https://<token>@github.com/...``). SSH/git URLs carry a conventional,
-# non-secret ``git@host`` user and authenticate via keys, so masking their
-# userinfo would corrupt the displayed URL without any security benefit.
+# (``https://<token>@github.com/...``). SSH URLs carry a conventional,
+# non-secret ``git@host`` user, so only a password after it is masked.
 _CREDENTIAL_URL_SCHEMES = frozenset({"http", "https"})
+_SSH_URL_SCHEMES = frozenset({"ssh", "git+ssh"})
+
+
+def _mask_ssh_password(url: str) -> str:
+    """``ssh://user:password@host`` with the password masked, the rest as is."""
+    scheme, _, rest = url.partition("://")
+    netloc = urlsplit(url).netloc
+    userinfo, at, host = netloc.rpartition("@")
+    user, colon, _ = userinfo.partition(":")
+    if not at or not colon:
+        return url
+    return f"{scheme}://{user}:{REDACTED_USERINFO_USERNAME}@{host}{rest[len(netloc) :]}"
 
 
 def mask_git_url(url: str | None) -> str | None:
     """Redact an embedded credential from a git URL, scheme-aware (C-2).
 
-    Only ``http`` / ``https`` userinfo is redacted — that is where embedded
-    PATs live (``https://<token>@github.com/org/repo``). ``ssh://git@host`` and
-    scp-style ``git@host:org/repo`` keep their conventional ``git`` user (not a
-    secret), so the URL the operator sees stays accurate.
+    The whole ``http`` / ``https`` userinfo is redacted, because embedded
+    PATs live there (``https://<token>@github.com/org/repo``). ``ssh://git@host``
+    and scp-style ``git@host:org/repo`` keep their conventional ``git`` user (not
+    a secret); a password in an ``ssh://`` URL is redacted.
 
     None / empty pass through unchanged. On a parse failure we fall back to the
     unconditional :func:`redact_url_userinfo` (which masks) rather than risk
@@ -174,6 +185,8 @@ def mask_git_url(url: str | None) -> str | None:
         return redact_url_userinfo(url)
     if scheme in _CREDENTIAL_URL_SCHEMES:
         return redact_url_userinfo(url)
+    if scheme in _SSH_URL_SCHEMES:
+        return _mask_ssh_password(url)
     return url
 
 
@@ -268,8 +281,8 @@ def _mask_readable_scan_target(value: str) -> str:
 def url_userinfo_is_redacted(url: str) -> bool:
     """Return True iff ``url`` carries the redaction marker as its userinfo.
 
-    A masked URL produced by :func:`redact_url_userinfo` has username
-    ``***`` and no password. The project-update path uses this to detect a
+    A masked URL produced by :func:`mask_git_url` has username ``***``, or, for
+    an SSH URL, password ``***``. The project-update path uses this to detect a
     client re-submitting a masked git_url (the settings form prefills git_url
     from the masked read response) so it can preserve the real stored
     credential URL instead of overwriting it with the mask.
@@ -281,7 +294,11 @@ def url_userinfo_is_redacted(url: str) -> bool:
     if not isinstance(url, str) or not url:
         return False
     try:
-        return urlsplit(url).username == REDACTED_USERINFO_USERNAME
+        parts = urlsplit(url)
+        return parts.username == REDACTED_USERINFO_USERNAME or (
+            parts.scheme in _SSH_URL_SCHEMES
+            and parts.password == REDACTED_USERINFO_USERNAME
+        )
     except ValueError:
         return False
 

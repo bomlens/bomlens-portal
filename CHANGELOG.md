@@ -133,7 +133,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   buttons that exist.
 - A project can keep an SSH repository address: the Settings tab saves it, the
   registration and Settings screens say that source scans need the HTTPS clone
-  URL, and a source scan of such a project fails with that reason.
+  URL, and a source scan of such a project fails with that reason. The screens
+  take no password in an SSH address, and project responses and the audit log
+  show one as `***`.
 - The published OpenAPI document and Postman collection match the code: CI
   fails when either committed file is out of date.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can

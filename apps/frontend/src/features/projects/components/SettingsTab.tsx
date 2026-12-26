@@ -35,7 +35,7 @@ import { TabSection } from "@/features/projects/components/TabSection";
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
 import { problemMessage } from "@/lib/problemMessage";
 import { DISTRIBUTION_MODELS } from "@/lib/projectConstants";
-import { isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
+import { hasSshPassword, isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
 import {
   AI_USAGE_SCENARIOS,
   archiveProject,
@@ -78,7 +78,8 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
       .refine(
         (v) => v === "" || isRepositoryUrl(v),
         t("settings.errors.git_url_invalid"),
-      ),
+      )
+      .refine((v) => !hasSshPassword(v), t("settings.errors.git_url_password")),
     default_branch: z
       .string()
       .max(255, t("settings.errors.default_branch_max")),
