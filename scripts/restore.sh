@@ -263,16 +263,46 @@ done
 # this database has now are read first and given back after the replay.
 # shellcheck source=scripts/lib/owner_migration.sh
 source "$ROOT_DIR/scripts/lib/owner_migration.sh"
-saved_privileges=""
+privileges_sql=""
 if is_role_separated; then
   app_role="${POSTGRES_APP_USER:-trustedoss_app}"
-  in_dump="$(gunzip -c "$BACKUP_DIR/postgres.sql.gz" | grep -cE "^GRANT .* TO ${app_role};\$" || true)"
+  # The name goes into SQL below; the same rule as scripts/postgres-init.sh.
+  [[ "$app_role" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || fail "illegal POSTGRES_APP_USER in .env: $app_role"
+  owner_migration_preflight dc || fail "the application could not be started again after a restore (see above), so nothing was restored."
+  # pg_dump quotes a name with a capital letter.
+  app_ident="$app_role"
+  [[ "$app_role" != *[A-Z]* ]] || app_ident="\"$app_role\""
+  in_dump="$(gunzip -c "$BACKUP_DIR/postgres.sql.gz" | grep -cE "^GRANT .* TO ${app_ident};\$" || true)"
   if [[ "$in_dump" == 0 ]]; then
     # A schema dump has no rows in it, so these lines are all pg_dump's own.
     saved_privileges="$(dc exec -T postgres pg_dump --schema-only --schema=public -U trustedoss trustedoss \
       | grep -E '^(GRANT|REVOKE) .*;$' || true)"
-    grep -qE "^GRANT .*UPDATE.* TO ${app_role};\$" <<<"$saved_privileges" \
-      || fail "this backup holds no privileges for ${app_role}, and the database has none to keep, so the portal could not change data after the restore. Nothing was restored. Install the release the backup was taken on into this database first (scripts/install.sh), or restore a backup made by scripts/backup.sh."
+    grep -qE "^GRANT .*UPDATE.* TO ${app_ident};\$" <<<"$saved_privileges" \
+      || fail "this backup holds no privileges for ${app_role}, and the database has none to keep, so the portal could not change data after the restore. Nothing was restored. Either restore a backup made by scripts/backup.sh, or build the privileges first: with IMAGE_TAG set to the release the backup was taken on, empty the schema as under Rollback in the upgrade guide, run scripts/upgrade.sh, then run this restore again."
+    # Given back in the transaction that replays the dump, so an interrupted
+    # or failed restore leaves the database with the ones it has. A table or
+    # function the backup does not have is skipped with a warning; any other
+    # error rolls everything back. The last block refuses a result in which
+    # the runtime role can change nothing, or can change the audit log.
+    privileges_sql="$(
+      printf 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %s;\n' "$app_ident"
+      while IFS= read -r line; do
+        # shellcheck disable=SC2016  # dollar quotes of PostgreSQL
+        printf 'DO $restore$BEGIN EXECUTE $line$%s$line$; EXCEPTION WHEN undefined_table OR undefined_function THEN RAISE WARNING $msg$not in this backup, skipped: %%$msg$, $line$%s$line$; END$restore$;\n' "${line%;}" "${line%;}"
+      done <<<"$saved_privileges"
+      cat <<SQL
+DO \$restore\$BEGIN
+  IF NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
+                 AND has_table_privilege('${app_role}', oid, 'UPDATE')) THEN
+    RAISE EXCEPTION 'the runtime role ${app_role} could change no table';
+  END IF;
+  IF coalesce(has_table_privilege('${app_role}', to_regclass('public.audit_logs'), 'UPDATE'), false)
+     OR coalesce(has_function_privilege('${app_role}', to_regprocedure('public.audit_logs_scrub_pii(uuid)'), 'EXECUTE'), false) THEN
+    RAISE EXCEPTION 'the runtime role ${app_role} could change the audit log; revoke that right in this database first';
+  END IF;
+END\$restore\$;
+SQL
+    )"
   fi
 fi
 
@@ -334,25 +364,20 @@ title "Restoring PostgreSQL"
 # never on a command line.
 # One transaction, stopped at the first error. The dump starts by dropping
 # every object (--clean), so without both a failure part way through left
-# those drops committed, and psql still exited 0. If the file stops reading
-# part way through, the lines after it end any COPY in progress and make an
-# error of their own, so what was read is rolled back instead of committed.
-if ! { gunzip -c "$BACKUP_DIR/postgres.sql.gz" \
+# those drops committed, and psql still exited 0. COMMIT goes last and only
+# after the whole file was read: psql takes the end of its input for the end
+# of the script, so with --single-transaction it committed what it had been
+# given when this script was killed part way. If the file stops reading, the
+# lines after it end any COPY in progress and make an error of their own.
+if ! { printf 'BEGIN;\n'
+        gunzip -c "$BACKUP_DIR/postgres.sql.gz" && printf '\n%s\nCOMMIT;\n' "$privileges_sql" \
         || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
     | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
-        psql -v ON_ERROR_STOP=1 --single-transaction -h postgres -U trustedoss -d trustedoss; then
+        psql -v ON_ERROR_STOP=1 -h postgres -U trustedoss -d trustedoss; then
   fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
 fi
 ok "database restored"
-if [[ -n "$saved_privileges" ]]; then
-  # Without ON_ERROR_STOP: a table this release has and the backup does not is
-  # an error on its own line, and the lines after it still run.
-  unapplied="$( { printf 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %s;\n' "$app_role"
-                  printf '%s\n' "$saved_privileges"; } \
-    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
-        psql -q -h postgres -U trustedoss -d trustedoss 2>&1 >/dev/null | grep -c 'ERROR:' || true)"
-  ok "the runtime role's privileges are back (${unapplied} for objects the backup does not have)"
-fi
+[[ -z "$privileges_sql" ]] || ok "the runtime role ${app_role} has its privileges back"
 
 # ---------------------------------------------------------------------------
 # 3. Workspace restore (optional)

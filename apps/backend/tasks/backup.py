@@ -449,7 +449,12 @@ def _drain_to_memory(stream: IO[bytes], into: list[bytes], *, cap: int = 64 * 10
 def _feed_stdin(
     source: IO[bytes], sink: IO[bytes], proc: subprocess.Popen[bytes], failed: list[Exception]
 ) -> None:
-    """Pump a file into a child's stdin, then close it so the child can finish.
+    """Pump a dump into psql's stdin as one transaction, then close it.
+
+    The COMMIT goes last and only after the whole source was sent. psql takes
+    the end of its input for the end of the script, so with
+    ``--single-transaction`` a worker that was killed part way left psql to
+    commit what it had been given.
 
     On its own thread for the same reason the drains are: a child that has
     stopped reading (because its own output pipe is full) leaves this write
@@ -457,11 +462,11 @@ def _feed_stdin(
     timeout.
 
     A source that stops reading part way is put in ``failed`` and the child is
-    killed before its stdin closes: psql takes the end of its input for the
-    end of the dump and would commit the part it was given. A child that has
+    killed, since without the COMMIT it would exit 0. A child that has
     gone away is not a failure of the source; its exit status says why.
     """
     try:
+        sink.write(b"BEGIN;\n")
         while True:
             try:
                 chunk = source.read(65536)
@@ -470,6 +475,7 @@ def _feed_stdin(
                 proc.kill()
                 return
             if not chunk:
+                sink.write(b"\nCOMMIT;\n")
                 return
             sink.write(chunk)
     except (OSError, ValueError):
@@ -741,8 +747,9 @@ def _require_table_owner() -> None:
     if asked.stdout.strip() != "0":
         raise RestoreTaskError(
             "this installation has separate database roles, and the portal's own role does "
-            "not own the tables, so it cannot restore them. Restore on the host with "
-            "scripts/restore.sh, which connects as the owner"
+            "not own the tables, so it cannot restore them. With docker-compose, restore on "
+            "the host with scripts/restore.sh, which connects as the owner. On Kubernetes "
+            "this release has no restore for such an installation (see the backup guide)"
         )
 
 
@@ -751,16 +758,18 @@ def _run_psql_restore(source_gz: Path) -> None:
 
     Streaming (M1 fix): we open the gzip stream lazily and pump it into
     psql's stdin via ``shutil.copyfileobj`` so the full SQL never lands
-    in worker RAM. ``--single-transaction`` makes the restore atomic
-    (all-or-nothing) together with ``ON_ERROR_STOP``: without it psql carries
-    on past an error and exits 0 whatever failed. Note this holds DB locks for the full duration,
-    so a multi-GB restore blocks concurrent writes; document the
-    operator implication in admin-guide.
+    in worker RAM. The one transaction (``_feed_stdin``) and ``ON_ERROR_STOP``
+    make the restore all-or-nothing: without the second, psql carries on past
+    an error and exits 0 whatever failed. The transaction holds its locks for
+    the full duration, so a multi-GB restore blocks concurrent writes.
+
+    ``VERBOSITY=terse`` keeps DETAIL and CONTEXT out of the error, which goes
+    to the log and the audit entry: for a failed COPY they quote the row.
     """
     _require_table_owner()
     _require_whole_dump(source_gz)
     pg_args, pg_env = _pg_connection_args()
-    cmd = ["psql", "-v", "ON_ERROR_STOP=1", "--quiet", "--single-transaction", *pg_args]
+    cmd = ["psql", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "--quiet", *pg_args]
     env = {**os.environ, **pg_env}
     timeout = backup_subprocess_timeout_seconds()
     proc: subprocess.Popen[bytes] | None = None
@@ -870,7 +879,13 @@ def _create_workspace_archive(
             raise BackupTaskError(f"workspace tar timed out after {timeout}s")
         # Leaves the entry out, and everything below it. The same rule as
         # scripts/backup.sh.
-        return None if info.name.rpartition("/")[2] == ".git" else info
+        if info.name.rpartition("/")[2] != ".git":
+            return info
+        # tarfile stores a later hard link to the same file as a link to this
+        # name, which will not be in the archive.
+        for inode in [key for key, name in tf.inodes.items() if name == info.name]:
+            del tf.inodes[inode]
+        return None
 
     # Use a deterministic arcname (= the workspace dir's basename) so the
     # restore mirrors the legacy script's ``tar -C parent -xzf …`` layout.
@@ -1320,7 +1335,8 @@ def _run_restore(
         if (backup_path / "workspace.tar.gz").is_file():
             try:
                 _extract_workspace_archive(backup_path / "workspace.tar.gz")
-            except (OSError, tarfile.TarError, RestoreTaskError) as exc:
+            # KeyError: a hard link whose target is not in the archive.
+            except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error("admin.backup.workspace_extract_failed", name=name, error=str(exc))
                 _emit_audit(
                     actor_user_id=actor_uuid,
@@ -1337,7 +1353,8 @@ def _run_restore(
         if (backup_path / SECURITY_CHECK_ARCHIVE).is_file():
             try:
                 _extract_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
-            except (OSError, tarfile.TarError, RestoreTaskError) as exc:
+            # KeyError: a hard link whose target is not in the archive.
+            except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error(
                     "admin.backup.security_checks_extract_failed", name=name, error=str(exc)
                 )

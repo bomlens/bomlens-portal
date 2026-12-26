@@ -127,7 +127,7 @@ The frontend submits the form with an explicit `X-Confirm-Restore: yes` header a
 
 The database is restored in one transaction that stops at the first error, and the workspace is replaced only after it succeeds. A damaged dump, a dump that was cut short, or an SQL error ends the restore as failed, and the database and the workspace stay as they were. The reason is in the audit log (`backup.restore_failed`).
 
-An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. On a database without the portal's tables there are none to give back, and the script stops before it changes anything. Install the release the backup was made on first, then restore.
+An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
 
 Progress streams the same way as a manual backup. A completed restore flips the row to `succeeded` and the live application reflects the restored state immediately (existing JWTs are revoked because the user table itself is replaced).
 
@@ -214,7 +214,11 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
 
 **Restore.** Use **Upload and restore** on `/admin/backup` (archives up to
 10 GB). The uploaded archive is staged on the same PVC before the worker
-restores it.
+restores it. A cluster whose portal runs under
+[separate database roles](./hardening.md) cannot restore this way, and
+`scripts/restore.sh` is for docker-compose only. The backups hold a plain
+`pg_dump`, so restore one with `psql` as the owner role, then grant the runtime
+role its privileges again.
 
 **Uninstall.** The chart annotates its PVC with
 `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the backups in
@@ -259,14 +263,14 @@ The script:
 
 1. Checks every file against the checksums in `manifest.json` and checks that each archive reads to the end. A mismatch, a file the manifest does not list, a file the manifest records that is missing, or a damaged archive stops the restore here, before anything is stopped. So does a workspace archive with an entry that would land outside the workspace: an absolute or `..` path, a hard link, a symlink pointing outside it, or more than one top-level directory. So does a database dump that does not end with the line pg_dump writes when it finishes (`-- PostgreSQL database dump complete`), checksums or not, since a dump cut short would otherwise restore as a partial database. A backup whose manifest has no checksums (taken by an older release) is still restored, and the script says the checksum check was skipped.
 
-   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore.
+   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore. The same goes for an archive you upload on `/admin/backup`: a restore runs its dump with `psql`, so upload only backups you trust.
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
 3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
 5. Restarts the application containers.
 6. Verifies the live Alembic head matches `manifest.json` and warns if not.
 
-The containers start with the `IMAGE_TAG` in `.env`. When the backend starts with `AUTO_MIGRATE=true` (the default) on a newer release than the backup, it migrates the restored database to that release's schema. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
+The containers start with the `IMAGE_TAG` in `.env`. On a newer release than the backup, the restored database is migrated to that release's schema: by the backend with `AUTO_MIGRATE=true` (the default), or by `restore.sh` with separate database roles. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
 
 A successful restore prints:
 

@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -421,3 +422,7 @@ def test_pg_dump_works_as_the_app_role(role_grant_matrix: dict[str, list[str]]) 
     assert dump.returncode == 0, dump.stderr[-1000:]
     for name in role_grant_matrix:
         assert f"COPY public.{name} (" in dump.stdout, name
+    # A restore wraps the dump in one transaction, which a statement like these
+    # in it would end early. Rows are not statements.
+    statements = re.sub(r"(?ms)^COPY .*?^\\\.$", "", dump.stdout)
+    assert not re.search(r"(?m)^(BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK)\b", statements)

@@ -10,6 +10,12 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
+import subprocess
+import sys
+import tarfile
+import textwrap
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -205,3 +211,89 @@ def test_a_role_that_does_not_own_the_tables_cannot_restore(
     finally:
         install.sql(f"DROP OWNED BY {role}")
         install.sql(f"DROP ROLE {role}")
+
+
+def test_a_failed_row_is_not_quoted_in_the_reason(install: _Install) -> None:
+    """psql's CONTEXT line for a COPY error holds the row."""
+
+    def _break(sql: str) -> str:
+        row = "\nfrom-backup\n"
+        at = sql.index(row, sql.index("COPY public.restore_probe")) + len(row)
+        return sql[:at] + "a-stored-secret\tone-column-too-many\n" + sql[at:]
+
+    install.edit_dump(_break)
+    install.assert_failed_and_unchanged("extra data after last expected column")
+    (entry,) = install.audit.all_added
+    assert "a-stored-secret" not in str(entry.diff)
+
+
+def test_a_worker_killed_during_the_restore_commits_nothing(install: _Install) -> None:
+    """psql outlives the worker, sees the end of its input and must not take
+    it for the end of the dump, however much of the dump it has."""
+    script = textwrap.dedent(
+        """
+        import gzip, os, signal, sys
+        from pathlib import Path
+        from tasks import backup
+
+        class _KilledAtTheEnd:
+            def __init__(self, source): self.source = source
+            def read(self, size):
+                chunk = self.source.read(size)
+                if not chunk:
+                    os.kill(os.getpid(), signal.SIGKILL)
+                return chunk
+
+        feed = backup._feed_stdin
+        backup._feed_stdin = lambda source, *rest: feed(_KilledAtTheEnd(source), *rest)
+        backup._run_psql_restore(Path(sys.argv[1]))
+        """
+    )
+    killed = subprocess.run(
+        [sys.executable, "-c", script, str(install.backup / "postgres.sql.gz")],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert killed.returncode == -9, killed.stderr
+    others = (
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+    )
+    for _ in range(100):
+        if install.sql(others) == [0]:
+            break
+        time.sleep(0.1)
+    assert install.sql(others) == [0], "the restore's session is still open"
+    assert install.notes() == ["after-backup", "from-backup"]
+
+
+def test_a_hard_link_to_a_file_left_out_is_kept_as_a_file(install: _Install) -> None:
+    from tasks import backup as task_module
+
+    (install.workspace / ".git").write_text("gitdir: elsewhere")
+    os.link(install.workspace / ".git", install.workspace / "same-file")
+    archive = install.backup / "workspace.tar.gz"
+    task_module._create_workspace_archive(archive)
+    with tarfile.open(archive) as tar:
+        names = tar.getnames()
+    assert "workspace/.git" not in names and "workspace/same-file" in names
+    install.write_manifest()
+    install.restore()
+    assert (install.workspace / "same-file").read_text() == "gitdir: elsewhere"
+
+
+def test_a_link_to_nothing_in_the_archive_is_a_recorded_failure(install: _Install) -> None:
+    from tasks.backup import RestoreTaskError
+
+    link = tarfile.TarInfo("workspace/link")
+    link.type = tarfile.LNKTYPE
+    link.linkname = "workspace/.git"
+    with tarfile.open(install.backup / "workspace.tar.gz", "w:gz") as tar:
+        tar.addfile(link)
+    install.write_manifest()
+    with pytest.raises(RestoreTaskError, match="workspace extract failed"):
+        install.restore()
+    (entry,) = install.audit.all_added
+    assert (entry.action, entry.diff["stage"]) == ("backup.restore_failed", "workspace_extract")
