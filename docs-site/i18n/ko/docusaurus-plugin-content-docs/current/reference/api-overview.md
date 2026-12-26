@@ -350,6 +350,7 @@ POST   /v1/admin/scans/{scan_id}/cancel      실행 중 스캔 취소
 GET    /v1/admin/audit                       감사 로그 쿼리
 GET    /v1/admin/audit/export.csv            스트리밍 CSV
 GET    /v1/admin/health                      컴포넌트 liveness
+GET    /v1/admin/database                    연결, 오래 열린 트랜잭션, 잠금 대기, 테이블
 GET    /v1/admin/disk
 GET    /v1/admin/backup                      백업 목록
 POST   /v1/admin/backup                      수동 백업 트리거

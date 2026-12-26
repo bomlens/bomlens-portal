@@ -200,6 +200,29 @@ test.describe("@critical admin scans / disk / audit / health", () => {
     }
   });
 
+  test("5b) Database diagnostics - opened from the PostgreSQL card", async ({
+    page,
+  }, testInfo) => {
+    const seed = tryAcquireSeed(testInfo, {
+      projectNames: ["admin-e2e-database"],
+      superAdmin: true,
+    });
+    if (seed === null) return;
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+
+    const portal = new PortalPage(page);
+    const database = await portal.gotoAdminDatabase();
+
+    for (const section of ["connections", "long", "waits", "tables"] as const) {
+      await database.expectSectionRead(section);
+    }
+    await database.expectTableRows();
+    await database.refresh();
+  });
+
   test("6) KEV feed panel — renders on /admin/health with never-ran or a valid status (Phase C)", async ({
     page,
   }, testInfo) => {

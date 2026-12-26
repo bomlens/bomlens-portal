@@ -12,9 +12,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminHealthPage } from "@/features/admin/health/AdminHealthPage";
+
+const demoMode = vi.hoisted(() => ({ demoReadOnly: false }));
+
+vi.mock("@/hooks/useDemoMode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useDemoMode")>()),
+  useDemoMode: () => ({
+    demoReadOnly: demoMode.demoReadOnly,
+    demoSandboxScans: false,
+    isResolving: false,
+  }),
+}));
 
 vi.mock("@/features/admin/health/api/adminHealthApi", async () => {
   return {
@@ -84,7 +96,9 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={client}>
-      <AdminHealthPage />
+      <MemoryRouter>
+        <AdminHealthPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -92,6 +106,35 @@ function renderPage() {
 describe("AdminHealthPage", () => {
   beforeEach(() => {
     mockedGet.mockReset();
+  });
+
+  it("links the PostgreSQL card, and only it, to the diagnostics page", async () => {
+    mockedGet.mockResolvedValue(
+      fixture([component("postgres"), component("redis")]),
+    );
+    renderPage();
+    const link = await screen.findByTestId("admin-health-database-link");
+    expect(link).toHaveAttribute("href", "/admin/health/database");
+    expect(link.closest("[data-component]")).toHaveAttribute("data-component", "postgres");
+    expect(screen.getAllByTestId("admin-health-database-link")).toHaveLength(1);
+  });
+
+  it("drops the diagnostics link in the static demo", async () => {
+    vi.stubEnv("VITE_DEMO_DATA_BASE", "/demo-data");
+    mockedGet.mockResolvedValue(fixture([component("postgres")]));
+    renderPage();
+    await screen.findByTestId("admin-health-card");
+    expect(screen.queryByTestId("admin-health-database-link")).toBeNull();
+    vi.unstubAllEnvs();
+  });
+
+  it("drops the diagnostics link in the read-only public demo", async () => {
+    demoMode.demoReadOnly = true;
+    mockedGet.mockResolvedValue(fixture([component("postgres")]));
+    renderPage();
+    await screen.findByTestId("admin-health-card");
+    expect(screen.queryByTestId("admin-health-database-link")).toBeNull();
+    demoMode.demoReadOnly = false;
   });
 
   it("renders one card per backend component", async () => {

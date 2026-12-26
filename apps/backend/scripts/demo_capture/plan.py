@@ -672,6 +672,7 @@ EXCLUDED: Mapping[str, str] = {
     "/v1/admin/users/export": "Forbidden: the user roster export.",
     "/v1/admin/audit/export.csv": "Forbidden: the audit log export.",
     "/v1/user-anonymisation/awaiting-execution": "Forbidden: the anonymisation queue.",
+    "/v1/admin/database": "Describes the running server; the static demo has none.",
     "/v1/search": "Typed search; answers depend on the visitor's text (later PR).",
     "/v1/search/results": "Typed search; answers depend on the visitor's text (later PR).",
     "/v1/external-packages": "Package lookup by a typed name; asks outside registries.",

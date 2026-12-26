@@ -410,7 +410,8 @@
         "title": "Data feeds",
         "subtitle": "The data scan results are matched against, and when each was last updated.",
         "source": "Source: the last update each feed recorded on this deployment."
-      }
+      },
+      "database_link": "Database diagnostics"
     },
     "trivy_db": {
       "heading": "Trivy vulnerability DB",
@@ -772,6 +773,82 @@
         "saved": "Saved.",
         "empty": "No GitHub App credentials are registered."
       }
+    },
+    "database": {
+      "title": "Database",
+      "subtitle": "Connections, long transactions, lock waits and the largest tables of the portal's database. Read-only.",
+      "back": "Back to system health",
+      "refresh": "Refresh",
+      "read_at": "Read",
+      "demo": "Database diagnostics are not shown in the demo.",
+      "cannot_see": "Cannot see",
+      "at_least": "At least {{value}}",
+      "visibility_link": "How to let the portal see these",
+      "section_failed": "This part could not be read. The database may be busy or a table may be locked. Refresh to try again.",
+      "never": "Never",
+      "connections": {
+        "title": "Connections",
+        "hint": "Sessions on this database and on the others. The state counts leave out the session reading this page.",
+        "item": "Item",
+        "count": "Count",
+        "running": "Running a statement",
+        "idle": "Idle",
+        "idle_in_transaction": "Idle inside a transaction",
+        "hidden": "State cannot be seen",
+        "this_database": "All sessions on this database",
+        "other_databases": "All sessions on other databases",
+        "max_connections": "Server limit (max_connections)",
+        "reserved": "Reserved for privileged accounts",
+        "hidden_note": "Some sessions belong to other accounts, so their state is hidden. The counts can include those accounts' parallel workers, which take no connection slot.",
+        "tracking_off": "The server has track_activities turned off, so session states are not recorded."
+      },
+      "long": {
+        "title": "Long transactions",
+        "hint": "Open for more than {{seconds}} seconds, oldest first, up to 20.",
+        "empty": "No transaction has been open that long. This is normal.",
+        "hidden": "Open transactions of other accounts whose age is hidden: {{value}}. Their parallel workers can be among them.",
+        "portal": "Portal",
+        "other": "Another account",
+        "column": {
+          "pid": "Process ID",
+          "state": "State",
+          "transaction": "Transaction",
+          "statement": "Statement",
+          "wait": "Waiting on",
+          "account": "Account"
+        },
+        "tracking_off": "The server has track_activities turned off, so transaction ages are not recorded. Open transactions: {{value}}.",
+        "keep": "A backup, a restore or a migration keeps a transaction open for as long as it runs. That is normal: do not end it."
+      },
+      "waits": {
+        "title": "Lock waits",
+        "hint": "Sessions waiting for a lock that another session holds, up to 20.",
+        "empty": "No session is waiting for a lock. This is normal.",
+        "column": {
+          "waiting": "Waiting process",
+          "blocking": "Blocking process",
+          "table": "Table",
+          "lock": "Lock",
+          "waited": "Waited"
+        },
+        "prepared": "Prepared transaction",
+        "prepared_note": "A prepared transaction has no process. It holds its locks until it is committed or rolled back with COMMIT PREPARED or ROLLBACK PREPARED."
+      },
+      "tables": {
+        "title": "Largest tables",
+        "hint": "The 20 largest by total size, including indexes.",
+        "empty": "There are no tables yet. This is normal on a new database.",
+        "column": {
+          "name": "Table",
+          "total": "Total size",
+          "indexes": "Indexes",
+          "rows": "Rows (estimate)",
+          "dead": "Dead rows",
+          "autovacuum": "Last autovacuum",
+          "analyze": "Statistics updated"
+        }
+      },
+      "not_recorded": "Not recorded"
     }
   }
 }

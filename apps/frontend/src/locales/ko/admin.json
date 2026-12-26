@@ -410,7 +410,8 @@
         "title": "데이터 피드",
         "subtitle": "스캔 결과를 대조하는 데이터와 각 데이터의 마지막 갱신 시점입니다.",
         "source": "출처: 이 배포에서 데이터 피드마다 마지막으로 기록한 갱신입니다."
-      }
+      },
+      "database_link": "데이터베이스 진단"
     },
     "trivy_db": {
       "heading": "Trivy 취약점 DB",
@@ -772,6 +773,82 @@
         "saved": "저장했습니다.",
         "empty": "등록한 GitHub App 자격 증명이 없습니다."
       }
+    },
+    "database": {
+      "title": "데이터베이스",
+      "subtitle": "포털 데이터베이스의 연결, 오래 열린 트랜잭션, 잠금 대기, 큰 테이블을 보여 줍니다. 읽기 전용입니다.",
+      "back": "시스템 상태로 돌아가기",
+      "refresh": "새로 고침",
+      "read_at": "읽은 시각",
+      "demo": "데모에서는 데이터베이스 진단을 보여 주지 않습니다.",
+      "cannot_see": "볼 수 없음",
+      "at_least": "{{value}} 이상",
+      "visibility_link": "포털이 볼 수 있게 하는 방법",
+      "section_failed": "이 부분을 읽지 못했습니다. 데이터베이스가 바쁘거나 테이블이 잠겨 있을 수 있습니다. 새로 고쳐 다시 시도해 주세요.",
+      "never": "없음",
+      "connections": {
+        "title": "연결",
+        "hint": "이 데이터베이스와 다른 데이터베이스의 세션입니다. 상태별 수에는 이 화면을 읽는 세션이 빠집니다.",
+        "item": "항목",
+        "count": "수",
+        "running": "문장 실행 중",
+        "idle": "대기",
+        "idle_in_transaction": "트랜잭션을 연 채 대기",
+        "hidden": "상태를 볼 수 없음",
+        "this_database": "이 데이터베이스의 전체 세션",
+        "other_databases": "다른 데이터베이스의 전체 세션",
+        "max_connections": "서버 한도 (max_connections)",
+        "reserved": "권한 있는 계정용 예약",
+        "hidden_note": "일부 세션은 다른 계정의 것이어서 상태가 보이지 않습니다. 세션 수에는 그 계정의 병렬 작업자가 포함될 수 있으며, 병렬 작업자는 연결 한도를 차지하지 않습니다.",
+        "tracking_off": "서버의 track_activities 설정이 꺼져 있어 세션 상태가 기록되지 않습니다."
+      },
+      "long": {
+        "title": "오래 열린 트랜잭션",
+        "hint": "{{seconds}}초 넘게 열려 있는 트랜잭션을 오래된 순으로 20개까지 보여 줍니다.",
+        "empty": "그만큼 오래 열린 트랜잭션이 없습니다. 정상입니다.",
+        "hidden": "다른 계정이 열어 둔 트랜잭션 중 시간을 볼 수 없는 것: {{value}}개. 그 계정의 병렬 작업자가 포함될 수 있습니다.",
+        "portal": "포털",
+        "other": "다른 계정",
+        "column": {
+          "pid": "프로세스 ID",
+          "state": "상태",
+          "transaction": "트랜잭션",
+          "statement": "현재 문장",
+          "wait": "대기 종류",
+          "account": "계정"
+        },
+        "tracking_off": "서버의 track_activities 설정이 꺼져 있어 트랜잭션이 열린 시간이 기록되지 않습니다. 열려 있는 트랜잭션: {{value}}개.",
+        "keep": "백업, 복원, 마이그레이션은 실행되는 동안 트랜잭션을 계속 열어 둡니다. 정상이므로 끊지 마세요."
+      },
+      "waits": {
+        "title": "잠금 대기",
+        "hint": "다른 세션이 잡은 잠금을 기다리는 세션을 20개까지 보여 줍니다.",
+        "empty": "잠금을 기다리는 세션이 없습니다. 정상입니다.",
+        "column": {
+          "waiting": "기다리는 프로세스",
+          "blocking": "막고 있는 프로세스",
+          "table": "테이블",
+          "lock": "잠금",
+          "waited": "기다린 시간"
+        },
+        "prepared": "준비된 트랜잭션",
+        "prepared_note": "준비된 트랜잭션은 프로세스가 없습니다. COMMIT PREPARED나 ROLLBACK PREPARED로 끝낼 때까지 잠금을 유지합니다."
+      },
+      "tables": {
+        "title": "큰 테이블",
+        "hint": "색인을 포함한 전체 크기가 큰 20개입니다.",
+        "empty": "아직 테이블이 없습니다. 새 데이터베이스에서는 정상입니다.",
+        "column": {
+          "name": "테이블",
+          "total": "전체 크기",
+          "indexes": "색인",
+          "rows": "행 수 (추정)",
+          "dead": "죽은 행",
+          "autovacuum": "마지막 자동 정리",
+          "analyze": "통계 갱신"
+        }
+      },
+      "not_recorded": "기록되지 않음"
     }
   }
 }

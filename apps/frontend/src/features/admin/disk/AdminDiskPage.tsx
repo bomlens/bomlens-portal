@@ -43,7 +43,7 @@ import { cn } from "@/lib/utils";
 /** One decimal, on every percentage this card shows. */
 const PCT_DIGITS = 1;
 
-function formatBytes(bytes: number | null): string {
+export function formatBytes(bytes: number | null): string {
   if (bytes == null || Number.isNaN(bytes)) return "—";
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
   let value = bytes;

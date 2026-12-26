@@ -64,6 +64,7 @@ EXPECTED_ALLOWED: frozenset[tuple[str, str]] = frozenset(
 # so a regex widened by accident cannot quietly admit one of them.
 NEVER_ALLOWED: tuple[str, ...] = (
     "/v1/admin/backup",
+    "/v1/admin/database",
     f"/v1/admin/backup/{'x' * 8}/download",
     "/v1/admin/users/export",
     "/v1/admin/audit/export.csv",

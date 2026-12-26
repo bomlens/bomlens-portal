@@ -385,7 +385,12 @@ describe("App smoke (authenticated)", () => {
     await screen.findByTestId("nav-admin-users");
     await screen.findByTestId("nav-admin-connections");
 
+    // Sub-pages opened from another admin page, not from the sidebar. Their
+    // link is asserted by that page's own test (AdminHealthPage.test.tsx).
+    const linkedFromAPage = ["/admin/health/database"];
+
     for (const route of adminRoutesFromRouter()) {
+      if (linkedFromAPage.includes(route)) continue;
       const link = screen
         .getAllByRole("link")
         .find((el) => el.getAttribute("href") === route);

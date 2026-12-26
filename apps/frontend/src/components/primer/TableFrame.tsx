@@ -25,6 +25,12 @@ export interface TableFrameProps {
   /** Make the frame its own vertical scroll area, e.g. "60vh". */
   maxHeight?: CSSProperties["maxHeight"];
   className?: string;
+  /**
+   * Name of the scroll area. Given one, the frame takes keyboard focus, so a
+   * table wider than the screen can be scrolled without a pointer (axe
+   * scrollable-region-focusable).
+   */
+  scrollLabel?: string;
   children: ReactNode;
   "data-testid"?: string;
 }
@@ -34,6 +40,7 @@ export function TableFrame({
   stickyFirstColumn = false,
   maxHeight,
   className,
+  scrollLabel,
   children,
   "data-testid": testId,
 }: TableFrameProps) {
@@ -43,8 +50,13 @@ export function TableFrame({
         "relative overflow-auto rounded-md border",
         stickyHeader && "table-sticky-head",
         stickyFirstColumn && "table-sticky-first",
+        scrollLabel !== undefined &&
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         className,
       )}
+      {...(scrollLabel !== undefined
+        ? { role: "group", "aria-label": scrollLabel, tabIndex: 0 }
+        : {})}
       style={maxHeight !== undefined ? { maxHeight } : undefined}
       data-testid={testId}
     >

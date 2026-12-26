@@ -17,6 +17,7 @@ import {
   SyncIcon,
 } from "@primer/octicons-react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 import { PageHeader } from "@/components/PageHeader";
 import { Alert, AlertDescription } from "@/components/primer/alert";
@@ -40,6 +41,7 @@ import { KevFeedPanel } from "@/features/admin/health/KevFeedPanel";
 import { TrivyDBPanel } from "@/features/admin/health/TrivyDBPanel";
 import { useAdminHealth } from "@/features/admin/health/api/useAdminHealth";
 import { adminErrorMessageKey } from "@/features/admin/lib/adminErrorMessage";
+import { useDemoMode } from "@/hooks/useDemoMode";
 import { formatRelativeToNow } from "@/lib/relativeTime";
 import { isStaticDemo } from "@/lib/staticDemo";
 import { cn } from "@/lib/utils";
@@ -108,6 +110,10 @@ function HealthCard({ component }: { component: HealthComponent }) {
   const { t } = useTranslation("admin");
   const visuals = statusVisuals(component.status);
   const Icon = visuals.icon;
+  const { demoReadOnly } = useDemoMode();
+  // The diagnostics page is not part of either demo.
+  const hasDiagnostics =
+    component.name === "postgres" && !isStaticDemo() && !demoReadOnly;
 
   return (
     <article
@@ -140,6 +146,17 @@ function HealthCard({ component }: { component: HealthComponent }) {
           data-testid="admin-health-value"
         >
           {component.value}
+        </p>
+      ) : null}
+      {hasDiagnostics ? (
+        <p className="mt-2 text-xs">
+          <Link
+            className="underline"
+            to="/admin/health/database"
+            data-testid="admin-health-database-link"
+          >
+            {t("admin.health.database_link")}
+          </Link>
         </p>
       ) : null}
     </article>
