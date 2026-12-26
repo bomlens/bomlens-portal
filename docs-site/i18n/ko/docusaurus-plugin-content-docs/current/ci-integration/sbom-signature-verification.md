@@ -260,7 +260,7 @@ cosign verify-blob-attestation \
    sudo chown 1000:1000 ./secrets/cosign/cosign.key
    ```
 
-   소유자를 자기 계정으로 유지하려면 그룹을 씁니다. `sudo chgrp 1000 ./secrets/cosign/cosign.key && chmod 640 ./secrets/cosign/cosign.key`. 모든 사용자가 읽을 수 있게 만들지는 마세요. 워커가 키를 읽지 못하면 스캔은 서명되지 않은 채 끝나고, 워커 로그에 `permission denied`가 남습니다.
+   소유자를 자기 계정으로 유지하려면 그룹을 씁니다. `sudo chgrp 1000 ./secrets/cosign/cosign.key && chmod 640 ./secrets/cosign/cosign.key`. 모든 사용자가 읽을 수 있게 만들지는 마세요. 이 번호는 호스트의 번호이기도 하므로, 호스트에서 uid가 1000이거나 그룹 1000에 속한 다른 계정도 키를 읽을 수 있습니다. `getent passwd 1000`과 `getent group 1000`으로 확인하세요. 워커가 키를 읽지 못하면 스캔은 서명되지 않은 채 끝나고, 워커 로그에 `permission denied`가 남습니다.
 
 2. 개인 키 비밀번호를 앱의 Fernet 키로 암호화하여 `.env`에 평문이 아닌 ciphertext로 둘 수 있게 합니다. 서명 시 앱이 복호화하는 것과 동일한 키를 쓰도록 워커 **안에서** 실행하십시오.
 
