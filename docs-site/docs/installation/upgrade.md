@@ -181,10 +181,21 @@ depend on the size of your database:
 
 These are local measurements; a slower disk takes longer. The affected tables are
 locked until the last migration ends. `upgrade.sh` has the workers stopped by
-then. A Helm upgrade runs the migrations while the old pods still serve, so
-uploads and scans wait during that time: choose a quiet moment.
+then.
 
-**Going back.** The migrations cannot be undone. Restore the backup that
+A Helm upgrade runs the migrations while the old pods still serve. `0117` locks
+the scan findings for reads too, so vulnerability pages, gate requests and scans
+wait until the migrations end. After that the old pods look for columns that are
+gone: their vulnerability pages, gate requests and scans can fail until the new
+pods are ready. Upgrade when no scan is running, and expect CI jobs to need a
+retry.
+
+**If the upgrade is refused or a migration fails**, the schema is unchanged and
+the previous release can run again. If `IMAGE_TAG` in `.env` already names
+0.31.0, set it back to that release and check out its tag before you start the
+stack. Otherwise the next start runs 0.31.0, which tries the migrations again.
+
+**Going back after a finished upgrade.** The migrations cannot be undone. Restore the backup that
 `upgrade.sh` took, on the release you came from, as in [Rollback](#rollback).
 Anything written after the upgrade is lost. With Helm, `helm rollback` does not
 bring the database back: take a backup before the upgrade and restore it with the
@@ -206,21 +217,36 @@ layer since 0.30.0. It can only be installed over a database on which
 0.30.1 moved or finalized every project and check with findings, archived
 projects included, and on which no two-person request names a scan finding
 any more. That is what `python -m scripts.sca_verdict_cutover --check` of
-0.30.1 reports, so check there first:
+0.30.1 or 0.30.2 reports, so check there first:
 
 <!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-# Docker Compose, on 0.30.1
+# Docker Compose, on 0.30.1 or 0.30.2
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-# Helm, on 0.30.1
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+# Helm, on 0.30.1 or 0.30.2
+kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
+  python -m scripts.sca_verdict_cutover --check
 ```
 
 Continue when it prints `pairs_left: 0` and `approvals_left_finding_id: 0`
-and exits 0. If it exits 1, run the move there,
-`python -m scripts.sca_verdict_cutover`, then `--finalize` for what the move
-refuses ([0.30.1 is a required stop](#sca-verdict-cutover-required)), and
-check again. `--finalize` alone leaves a project and check the move can take
+and exits 0. If it exits 1, finish the move there. The
+[release notes](../release-notes/v0.31.0.md#upgrade-action) explain what each
+step changes and have the Docker Compose commands. With Helm:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+backend=deploy/<release>-trustedoss-backend
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
+```
+
+If you set `fullnameOverride`, the names are `<fullnameOverride>-backend` and
+`<fullnameOverride>-sca-verdict-check`.
+
+`--finalize` alone leaves a project and check the move can take
 (`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.2 first, which contains 0.30.1.
 
 Three checks stop an upgrade that would meet an unfinished database:
@@ -268,7 +294,7 @@ What the upgrade does:
   moved or finalized before the upgrade.
 
 A backup taken before 0.31.0 is restored on the release it was taken with,
-or on 0.30.1, and finalized there before upgrading
+or on 0.30.2, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}

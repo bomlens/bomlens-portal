@@ -31,9 +31,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `env.scaVerdictCutover`, `env.scaVerdictFinalizeAfterDays`), which are now
   ignored. The old values are kept in `vulnerability_finding_verdict_archive`.
 - `GET /v1/admin/sca-verdict-cutover` no longer returns `armed`, `arming`,
-  `time_budget_pairs` and `old_kind_approvals`, and approval requests no longer
-  have the subject kind `sca_finding`. A request may still name a scan finding
-  in `finding_id`; it is stored on the finding it links to.
+  `time_budget_pairs`, `time_budget_streak_limit` and `old_kind_approvals`, and
+  approval requests no longer have the subject kind `sca_finding`. A request may
+  still name a scan finding in `finding_id`; it is stored on the finding it
+  links to, and in answers `finding_id` is always null: read
+  `security_finding_id`.
 
 ### Added
 

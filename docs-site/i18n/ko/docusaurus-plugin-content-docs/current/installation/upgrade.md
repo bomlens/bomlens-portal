@@ -179,11 +179,20 @@ docker-compose up -d
 | `0132` | 보존 기간이 지나 결과가 지워진 업로드를 표시합니다 | 그런 업로드 200,000건에 약 6초 |
 
 로컬에서 측정한 값이며 디스크가 느리면 더 걸립니다. 관련 테이블은 마지막 마이그레이션이
-끝날 때까지 잠깁니다. `upgrade.sh`는 이때 작업자를 멈춘 상태입니다. Helm 업그레이드는 이전
-파드가 요청을 처리하는 동안 마이그레이션을 실행하므로 그동안 업로드와 스캔이 기다립니다.
-한가한 때에 올리십시오.
+끝날 때까지 잠깁니다. `upgrade.sh`는 이때 작업자를 멈춘 상태입니다.
 
-**되돌리기.** 마이그레이션은 취소할 수 없습니다. [롤백](#롤백)에 따라 `upgrade.sh`가 받아 둔
+Helm 업그레이드는 이전 파드가 요청을 처리하는 동안 마이그레이션을 실행합니다. `0117`은 스캔
+결과를 읽는 것도 막으므로, 마이그레이션이 끝날 때까지 취약점 화면, 게이트 조회, 스캔이
+기다립니다. 그 뒤에도 이전 파드는 없어진 열을 찾기 때문에, 새 파드가 준비될 때까지 이전
+파드의 취약점 화면, 게이트 조회, 스캔이 실패할 수 있습니다. 진행 중인 스캔이 없을 때
+올리십시오. 그동안 실행된 CI 잡은 다시 실행해야 할 수 있습니다.
+
+**업그레이드가 거부되거나 마이그레이션이 실패하면** 스키마는 바뀌지 않으므로 이전 릴리스를
+다시 실행할 수 있습니다. `.env`의 `IMAGE_TAG`를 이미 0.31.0으로 바꿨다면, 스택을 시작하기 전에
+이전 릴리스로 되돌리고 그 태그를 체크아웃하십시오. 그대로 두면 다음에 시작할 때 0.31.0이
+실행되어 마이그레이션을 다시 시도합니다.
+
+**업그레이드를 마친 뒤 되돌리기.** 마이그레이션은 취소할 수 없습니다. [롤백](#롤백)에 따라 `upgrade.sh`가 받아 둔
 백업을 이전 릴리스에서 복원하십시오. 업그레이드 뒤에 쓴 내용은 사라집니다. Helm에서는
 `helm rollback`이 데이터베이스를 되돌리지 않으므로, 업그레이드 전에 백업을 받아 두었다가 이전
 차트 버전으로 복원하십시오.
@@ -200,23 +209,38 @@ docker-compose up -d
 0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션
 0117). 판정은 0.30.0부터 결과 층에 있습니다. 0.30.1이 보관된 프로젝트를 포함해
 결과가 있는 모든 프로젝트와 검사를 옮기거나 마감했고, 스캔 결과를 가리키는 두
-사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1의
+사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1이나 0.30.2의
 `python -m scripts.sca_verdict_cutover --check`가 알려 주므로 먼저 그곳에서
 확인하십시오.
 
 <!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-# Docker Compose, 0.30.1에서
+# Docker Compose, 0.30.1이나 0.30.2에서
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-# Helm, 0.30.1에서
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+# Helm, 0.30.1이나 0.30.2에서
+kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
+  python -m scripts.sca_verdict_cutover --check
 ```
 
 `pairs_left: 0`과 `approvals_left_finding_id: 0`을 출력하고 0으로 끝나면
-진행하십시오. 1로 끝나면 그곳에서 먼저 `python -m scripts.sca_verdict_cutover`로
-옮기고, 옮기지 못한 것은 `--finalize`로 마감한 뒤
-([0.30.1은 반드시 거쳐야 하는 버전입니다](#sca-verdict-cutover-required)) 다시
-확인하십시오. `--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
+진행하십시오. 1로 끝나면 그곳에서 옮기기를 마칩니다. 단계마다 무엇이 바뀌는지와 Docker
+Compose 명령은 [릴리스 노트](../release-notes/v0.31.0.md#upgrade-action)에 있습니다. Helm에서는
+다음을 실행합니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+backend=deploy/<release>-trustedoss-backend
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
+```
+
+`fullnameOverride`를 설정했다면 이름은 `<fullnameOverride>-backend`와
+`<fullnameOverride>-sca-verdict-check`입니다.
+
+`--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
 그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1의 내용을 담은 0.30.2로 올립니다.
 
 끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
@@ -259,7 +283,7 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
   등록하지 않으므로 작업자가 등록되지 않은 작업으로 버립니다. 업그레이드 전에 모든
   프로젝트와 검사를 옮기거나 마감했으므로 잃는 것은 없습니다.
 
-0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
+0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.2에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}

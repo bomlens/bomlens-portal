@@ -24,7 +24,7 @@ and to the database.
 
 ## Turn it on {#enable}
 
-Off by default until 0.31.1. Set it and restart the backend, the workers and
+Off by default. Set it and restart the backend, the workers and
 the beat:
 
 ```bash

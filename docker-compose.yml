@@ -605,11 +605,11 @@ x-backend-env: &backend-env
   # `-`, not `:-`: an empty value in .env reaches the backend, which reads
   # it as off; only an unset variable takes the default.
   SECURITY_FINDING_STATES_ENABLED: ${SECURITY_FINDING_STATES_ENABLED-true}
-  # The finding episode record (stage 5, unit 5-01a). Off until 0.31.1; off
+  # The finding episode record (stage 5, unit 5-01a). Off by default; off
   # means no episode row is written. Retention: 1095 days, at least 400.
   FINDING_HISTORY_ENABLED: ${FINDING_HISTORY_ENABLED:-false}
   FINDING_HISTORY_RETENTION_DAYS: ${FINDING_HISTORY_RETENTION_DAYS:-1095}
-  # Services API (stage 3). Off until 0.31.0; off means every route is 404.
+  # Services API (stage 3). Off by default; off means every route is 404.
   SERVICES_ENABLED: ${SERVICES_ENABLED:-false}
   # Policy change requests (stage 4, unit 4-03). Off until the release that
   # turns them on; only true/1/yes/on turns them on.
@@ -646,7 +646,7 @@ x-backend-env: &backend-env
   # Pending: the pipeline and app webhook routes answer 404 while off.
   COMMIT_STATUS_PENDING_ENABLED: ${COMMIT_STATUS_PENDING_ENABLED:-false}
   COMMIT_STATUS_FORGERY_CHECK_ENABLED: ${COMMIT_STATUS_FORGERY_CHECK_ENABLED:-false}
-  # Daily posture snapshots (stage 5, unit 5-02). Off until 0.31.1; off means
+  # Daily posture snapshots (stage 5, unit 5-02). Off by default; off means
   # the snapshot beat writes nothing. Rows are kept 1,095 days (at least 400).
   POSTURE_SNAPSHOTS_ENABLED: ${POSTURE_SNAPSHOTS_ENABLED:-false}
   POSTURE_SNAPSHOT_RETENTION_DAYS: ${POSTURE_SNAPSHOT_RETENTION_DAYS:-1095}
@@ -656,7 +656,7 @@ x-backend-env: &backend-env
   # BomLens 1.15.13+ SBOM shape in uploaded SBOMs and imported VEX (backend
   # and workers). Off by default.
   BOMLENS_FORMAT_COMPAT_ENABLED: ${BOMLENS_FORMAT_COMPAT_ENABLED:-false}
-  # Stored finding priorities (stage 3). Off until 0.31.0; off writes nothing.
+  # Stored finding priorities (stage 3). Off by default; off writes nothing.
   PRIORITY_STORAGE_ENABLED: ${PRIORITY_STORAGE_ENABLED:-false}
   # Per-axis risk model (stage 3, unit 3-08). Off by default; off means the
   # overview and governance responses carry no risk_v2.

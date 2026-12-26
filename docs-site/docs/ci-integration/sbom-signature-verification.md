@@ -326,7 +326,7 @@ The signature endpoints return `404` when the project has no signed scan with st
 - **The worker has no cosign binary** — only the worker image ships cosign; a custom worker may have dropped it. Check the worker logs for a `cosign_not_found` / signing warning.
 - **The project has no source scan**: container scans and uploaded SBOMs are not signed.
 - **The worker could not reach the Rekor log**: cosign fails and the scan is left unsigned. See [Signing uses a Rekor log](#rekor).
-- **No signature files are stored**: the `detail` says so. Run a new scan. The files are gone if the scan ran on 0.30.1 or earlier, which removed them when the scan finished, if the scan they belonged to was deleted, or if a backup was restored without the workspace.
+- **No signature files are stored**: the `detail` says so. Run a new scan. The files are gone if the scan ran on 0.30.2 or earlier, which removed them when the scan finished, if the scan they belonged to was deleted, or if a backup was restored without the workspace.
 - **The files could not be kept**: the same `detail`, when no earlier scan has its files. The files may be larger than `SBOM_DOWNLOAD_MAX_BYTES` in total (default 64 MiB), or the copy failed. The worker logs `signing_files_preserve_failed` with the reason, and the scan's **Overview** lists SBOM signing as failed.
 - **No succeeded scan yet** — run a scan and wait for it to reach `Completed`.
 
