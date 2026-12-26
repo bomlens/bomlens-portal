@@ -190,6 +190,12 @@ Anything written after the upgrade is lost. With Helm, `helm rollback` does not
 bring the database back: take a backup before the upgrade and restore it with the
 old chart version.
 
+**API keys that post pull request comments.** If the person or service account
+that issued the key is below `developer` in the project's group, the comments
+stop while the build still passes, with only a warning in the job log, so check
+that role after the upgrade
+([who may change a project](../release-notes/v0.31.0.md#changes)).
+
 The sections below say what else changes.
 
 ## Upgrading to 0.31.0: the scan findings' verdict columns go {#sca-verdict-contract}
