@@ -175,8 +175,6 @@
       "apps/backend/tests/unit/test_config_key_contract.py",
       "docs-site/docs/reference/env-variables.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/reference/env-variables.md",
-      "docs-site/docs/admin-guide/dynamic-scan-executor.md",
-      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/dynamic-scan-executor.md",
       "docs-site/docs/admin-guide/scan-engine.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/scan-engine.md"
     ],
