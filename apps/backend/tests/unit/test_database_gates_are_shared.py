@@ -49,6 +49,9 @@ TESTS_ROOT = Path(__file__).resolve().parent.parent
 #   and test_bootstrap_from_empty.py does exactly that, migrating to head
 #   through the helper and then truncating.)
 EXEMPT: dict[str, str] = {
+    "unit/test_alembic_env_url.py": (
+        "runs alembic only with a URL it must refuse, before any connection"
+    ),
     "unit/core/test_config_database_url.py": (
         "Tests the tool itself: core.config.database_url is the subject, and it "
         "is exercised by deleting DATABASE_URL from the environment. Gating on "

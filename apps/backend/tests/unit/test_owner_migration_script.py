@@ -264,7 +264,7 @@ def test_one_role_starts_everything_and_then_migrates(tmp_path: Path) -> None:
 def _owner_check(dsn: str) -> subprocess.CompletedProcess[str]:
     """The program the preflight runs in the backend image."""
     source = SCRIPT.read_text()
-    program = source.split("backend python -c '", 1)[1].split("\n'\n", 1)[0]
+    program = source.split("--entrypoint python backend -c '", 1)[1].split("\n'\n", 1)[0]
     return subprocess.run(  # noqa: S603 - fixed argv, test only
         [sys.executable, "-c", program],
         cwd=SCRIPT.parents[2] / "apps" / "backend",

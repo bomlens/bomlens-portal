@@ -883,8 +883,8 @@ def _create_workspace_archive(
             return info
         # tarfile stores a later hard link to the same file as a link to this
         # name, which will not be in the archive.
-        for inode in [key for key, name in tf.inodes.items() if name == info.name]:
-            del tf.inodes[inode]
+        for inode in [key for key, name in tf.inodes.items() if name == info.name]:  # type: ignore[attr-defined]
+            del tf.inodes[inode]  # type: ignore[attr-defined]
         return None
 
     # Use a deterministic arcname (= the workspace dir's basename) so the

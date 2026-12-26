@@ -89,8 +89,9 @@ owner_migration_preflight() {
     return 1
   fi
   # The URL is read as alembic/env.py reads it. The messages name no part of it:
-  # the drivers quote pieces of one they cannot parse.
-  DATABASE_URL="$(owner_dsn)" "$@" run --rm --no-deps -T -e DATABASE_URL -e DATABASE_URL_OWNER= -e AUTO_MIGRATE=false backend python -c '
+  # the drivers quote pieces of one they cannot parse. Without the entrypoint,
+  # which would print this program.
+  DATABASE_URL="$(owner_dsn)" "$@" run --rm --no-deps -T -e DATABASE_URL -e DATABASE_URL_OWNER= --entrypoint python backend -c '
 import sys
 from sqlalchemy import create_engine
 from core.config import database_url_owner_sync

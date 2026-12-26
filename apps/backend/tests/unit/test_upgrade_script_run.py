@@ -69,7 +69,7 @@ elif sub == "up":
 elif sub == "rm":
     put("backend", "")
 elif sub == "run":
-    if "python" in args and args[args.index("python") + 1] == "-c" and get("owner-check"):
+    if "--entrypoint" in args and get("owner-check"):
         sys.exit(get("owner-check"))
 elif sub == "exec":
     if "postgres" in args:
