@@ -52,6 +52,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   as `ignored`.
 - Every schedule route of a project answers 404 when the caller cannot see it.
   Writing needs `team_admin` by the nearest membership on the group path.
+- Reading a project's webhook status needs `team_admin` in the project's own
+  group.
 - Trivy gets the time limit the portal applies: 30 minutes for a container image
   scan or SBOM matching, `TRIVY_DB_BOOTSTRAP_TIMEOUT_SECONDS` for the first
   download of the vulnerability database and `TRIVY_DB_REFRESH_TIMEOUT_SECONDS`

@@ -1496,6 +1496,9 @@ async def get_webhook_status_endpoint(
     """
     try:
         project = await get_project(session, project_id=project_id, actor=actor)
+        await assert_administers_project(
+            session, actor, project.team_id, refuse=ProjectForbidden
+        )
     except ProjectError as exc:
         return _problem_for_project_error(request, exc)
 

@@ -370,3 +370,32 @@ async def test_a_demoted_admin_is_refused_while_the_role_cache_is_on(
     assert "project's group" in refused.json()["detail"]
     await session.refresh(project)
     assert project.webhook_secret_encrypted == before
+
+
+@pytest.mark.parametrize(
+    ("role", "detail"),
+    [
+        ("viewer", "role >= group_admin in the project's group"),
+        ("developer", "role >= group_admin in the project's group"),
+        (None, "actor is not a member of team"),
+    ],
+)
+async def test_an_admin_of_another_group_cannot_read_the_status(
+    session: AsyncSession,
+    client: AsyncClient,
+    role: str | None,
+    detail: str,
+) -> None:
+    org = await make_organization(session)
+    team = await make_team(session, organization=org)
+    project = await make_project(session, team=team)
+    url = f"/v1/projects/{project.id}/webhook"
+
+    refused = await client.get(url, headers=await _admin_elsewhere(session, org, team, role))
+    assert refused.status_code == 403, refused.text
+    assert "configured" not in refused.json()
+    assert detail in refused.json()["detail"]
+
+    allowed = await client.get(url, headers=await _team_admin_of(session, team))
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["configured"] is False
