@@ -580,10 +580,28 @@ async def test_a_run_still_within_its_limit_is_not_a_failure_of_the_one_before(
 ) -> None:
     now = datetime.now(UTC)
     clean.set(beat_state.STARTED_KEY, now.isoformat())
-    _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=30))
+    # Sent every 5 minutes, may run for 45: a slow stretch overlaps itself.
+    for minutes in (40, 20, 5):
+        _add(schedule_name=ENTRY, started_at=now - timedelta(minutes=minutes))
+    _add(schedule_name=ENTRY, outcome="succeeded", started_at=now - timedelta(minutes=50))
     _add(schedule_name=ENTRY, started_at=now - timedelta(seconds=5))
 
     assert not _item(await _schedules(client), ENTRY)["needs_attention"]
+
+
+async def test_runs_that_never_end_are_not_shown_as_only_running(
+    client: AsyncClient, clean: Any
+) -> None:
+    """The worker dies with every run, so nothing closes any of the rows."""
+    now = datetime.now(UTC)
+    _beat(clean, started_ago=timedelta(days=1), published_ago=timedelta(seconds=5))
+    for n in range(40):
+        _add(schedule_name=ENTRY, started_at=now - timedelta(minutes=5 * n, seconds=4))
+
+    item = _item(await _schedules(client), ENTRY)
+
+    assert (item["state"], item["needs_attention"]) == ("running", True)
+    assert item["previous_failed"] is True
 
 
 async def test_an_entry_beat_only_counts_can_be_listed_and_opened(

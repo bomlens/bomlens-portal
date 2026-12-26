@@ -126,7 +126,7 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
 | 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
-| 커서 | `cursor`, `limit` | `items`, `next_cursor` (`total` 없음) | 1 |
+| 커서 | `cursor`, `limit` | `items`, `has_more`, `next_cursor` (`total` 없음) | 1 |
 
 같은 형태 안에서도 기본값과 최대값이 갈리므로 값을 코드에 박지 마세요.
 

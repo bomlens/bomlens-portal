@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, cast
 
@@ -86,6 +86,9 @@ DETAIL_PARAM_KEYS: Final = frozenset(
 #: taken to have stopped.
 _STALE_INTERVALS: Final = 3
 _INSPECT_TIMEOUT_SECONDS: Final = 1.0
+#: Newest runs read per entry: enough to reach one past its time limit when
+#: every run was left open (45 minutes at one every five, plus the newest).
+RECENT_RUNS: Final = 12
 _UNLISTED_PERIOD: Final = timedelta(days=3650)
 #: Entries beat knows and this server does not. A handful when their settings
 #: differ; more than this is not something a screen should list.
@@ -165,11 +168,19 @@ def _read_beat() -> BeatState | None:
         return None
 
 
-def _went_wrong(row: TaskRun, limit: timedelta, now: datetime) -> bool:
-    """Failed, interrupted, or left open by a worker that died with it."""
-    if row.outcome is None:
-        return now - row.started_at > limit
-    return row.outcome in ("failed", "interrupted")
+def _earlier_run_went_wrong(rows: Sequence[TaskRun], limit: timedelta, now: datetime) -> bool:
+    """Whether the runs before the newest say the task is in trouble.
+
+    Reads back to the newest run that has ended. An open one on the way may
+    still be working, as entries sent more often than they may run overlap,
+    until it is past the limit: then its worker died with it.
+    """
+    for row in rows[1:]:
+        if row.outcome is not None:
+            return row.outcome in ("failed", "interrupted")
+        if now - row.started_at > limit:
+            return True
+    return False
 
 
 def _detail(result: Mapping[str, Any] | None) -> tuple[str | None, dict[str, int | str] | None]:
@@ -252,7 +263,7 @@ async def list_schedules(
     known = (set(beat.entries) | set(beat.anchors)) if beat else set()
     unlisted = sorted(known - set(schedule))[:_MAX_UNLISTED]
     names = [*schedule, *unlisted]
-    recent = await _latest_rows(session, names, count=2)
+    recent = await _latest_rows(session, names, count=RECENT_RUNS)
     needs_success = [n for n, rows in recent.items() if rows[0].outcome != "succeeded"]
     succeeded = await _latest_rows(session, needs_success, outcome="succeeded")
     retention = timedelta(days=task_run_retention_days())
@@ -280,7 +291,7 @@ async def list_schedules(
         cron = entry is not None and is_crontab(beat_schedule_value)
         due = previous_fire(cast(Any, beat_schedule_value), now) if cron else None
         limit = _time_limit(task_name) if task_name else timedelta(0)
-        previous_failed = len(rows) > 1 and _went_wrong(rows[1], limit, now)
+        previous_failed = _earlier_run_went_wrong(rows, limit, now)
         last = (
             LastRun(row.started_at, row.outcome, row.skipped_reason, previous_failed)
             if row

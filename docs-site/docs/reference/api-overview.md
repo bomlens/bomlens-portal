@@ -126,7 +126,7 @@ Domain extensions are `snake_case` and modelled in the OpenAPI schema. Two well-
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
-| Cursor | `cursor`, `limit` | `items`, `next_cursor`; no `total` | 1 |
+| Cursor | `cursor`, `limit` | `items`, `has_more`, `next_cursor`; no `total` | 1 |
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:
 

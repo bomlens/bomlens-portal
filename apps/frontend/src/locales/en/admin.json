@@ -860,7 +860,7 @@
         "history_note": "Runs started by hand and runs recorded before 0.32.0 are not tied to a schedule, so they are not listed here. Rows from before 0.32.0 record no cause and count a retried attempt as failed.",
         "detail": "Result code",
         "finished_note": "Finished means the task ended without an error, not how much it did.",
-        "after_failure": "The run before this one failed or was interrupted. A task that hits its time limit or is killed every time can look like it is only running."
+        "after_failure": "An earlier run failed, was interrupted, or never reported an end. A task that hits its time limit or is killed every time can look like it is only running."
       },
       "run": {
         "attempt": "Attempt {{count}}",

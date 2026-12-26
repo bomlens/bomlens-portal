@@ -68,3 +68,23 @@ def test_the_scheduler_states_are_the_contract_ones() -> None:
 
     assert list(BEAT_STATES) == contract()["beat_states"]
     assert list(get_args(BeatStatusOut.model_fields["state"].annotation)) == list(BEAT_STATES)
+
+
+def test_enough_runs_are_read_to_reach_one_past_its_limit() -> None:
+    """Runs that never end must show, however often the entry is sent."""
+    from datetime import UTC, datetime
+    from math import ceil
+
+    from services.admin_task_service import RECENT_RUNS, _time_limit
+    from services.beat_schedule import beat_schedule, period_of
+
+    now = datetime.now(UTC)
+    needed = {}
+    for name, entry in beat_schedule().items():
+        period = period_of(entry["schedule"], now)
+        assert period is not None, name
+        # The newest, one per period until the limit, and the one beyond it.
+        needed[name] = ceil(_time_limit(str(entry["task"])) / period) + 2
+
+    assert needed
+    assert max(needed.values()) <= RECENT_RUNS, needed

@@ -2,7 +2,7 @@
 # Copyright 2026 BomLens Portal contributors
 """``core.pagination``: the one shape new list endpoints use.
 
-The API has three pagination spellings, counted from the published OpenAPI
+The API has three numbered pagination spellings, counted from the published OpenAPI
 schema: ``limit``/``offset`` on eight endpoints, ``page``/``page_size`` on
 fifteen, and ``page``/``size`` on six, with defaults and maxima varying inside
 each group. Nothing made a new endpoint match an existing one, so a client
