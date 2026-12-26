@@ -1,12 +1,12 @@
 {
   "contract": {
     "name": "bomlens-engine-plan",
-    "version": "1.4.0"
+    "version": "1.6.0"
   },
   "engine": {
-    "version": "1.16.0",
-    "image": "ghcr.io/sktelecom/bomlens:1.16.0",
-    "image_digest": "sha256:4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a"
+    "version": "1.19.0",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.0",
+    "image_digest": "sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
   },
   "input": {
     "kind": "source",
@@ -18,14 +18,14 @@
   "output_file": "app_1.0_bom.json",
   "input_fingerprint": {
     "algorithm": "bomlens-input-1",
-    "sha256": "1a5527916314d1b17599b379bf79f6b1c5edb0347d03bcdaf3d9036eca1970e8",
+    "sha256": "12e700f42d82cce3fbb9d740ecedb354b9c1d6a4258bad458f3761b1fe0e7efb",
     "reusable": true,
     "reasons": [],
     "components": [
       {
         "kind": "engine",
         "name": "build-prep.sh",
-        "sha256": "b4a565f839c59683497b1cbf1257c777540a7e09efa776e22857d205a5ca35c3"
+        "sha256": "db685846f860d1625f8cda882c7f186220616ee8851bff1c540f12f1af6560c2"
       },
       {
         "kind": "engine",
@@ -35,7 +35,7 @@
       {
         "kind": "engine",
         "name": "make-plan.sh",
-        "sha256": "91b448b46da4672ff97ff523705e3601d2fd7470a3dfbd36fa17eb9ccc57625b"
+        "sha256": "6877ed66ce2cf23e3fd6bf31f730d02d15fd04f72685460f1f8ce15666d0a713"
       },
       {
         "kind": "engine",
@@ -51,7 +51,7 @@
       {
         "kind": "image",
         "name": "bomlens",
-        "sha256": "4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a"
+        "sha256": "f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
       },
       {
         "kind": "image",
@@ -116,6 +116,11 @@
       {
         "kind": "setting",
         "name": "BOMLENS_LICENSE_PROBE_TIMEOUT",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "kind": "setting",
+        "name": "BOMLENS_MAVEN_ARGS",
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       {
@@ -327,18 +332,24 @@
           "target": "/bomlens-user-cache/gradle-wrapper",
           "mode": "ro",
           "optional": true
+        },
+        {
+          "role": "npm-userconfig",
+          "target": "/bomlens-settings/npm/npmrc",
+          "mode": "ro",
+          "optional": true
         }
       ],
       "input_fingerprint": {
         "algorithm": "bomlens-input-1",
-        "sha256": "1a5527916314d1b17599b379bf79f6b1c5edb0347d03bcdaf3d9036eca1970e8",
+        "sha256": "12e700f42d82cce3fbb9d740ecedb354b9c1d6a4258bad458f3761b1fe0e7efb",
         "reusable": true,
         "reasons": [],
         "components": [
           {
             "kind": "engine",
             "name": "build-prep.sh",
-            "sha256": "b4a565f839c59683497b1cbf1257c777540a7e09efa776e22857d205a5ca35c3"
+            "sha256": "db685846f860d1625f8cda882c7f186220616ee8851bff1c540f12f1af6560c2"
           },
           {
             "kind": "engine",
@@ -348,7 +359,7 @@
           {
             "kind": "engine",
             "name": "make-plan.sh",
-            "sha256": "91b448b46da4672ff97ff523705e3601d2fd7470a3dfbd36fa17eb9ccc57625b"
+            "sha256": "6877ed66ce2cf23e3fd6bf31f730d02d15fd04f72685460f1f8ce15666d0a713"
           },
           {
             "kind": "engine",
@@ -364,7 +375,7 @@
           {
             "kind": "image",
             "name": "bomlens",
-            "sha256": "4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a"
+            "sha256": "f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
           },
           {
             "kind": "image",
@@ -429,6 +440,11 @@
           {
             "kind": "setting",
             "name": "BOMLENS_LICENSE_PROBE_TIMEOUT",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "kind": "setting",
+            "name": "BOMLENS_MAVEN_ARGS",
             "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
           },
           {
@@ -554,6 +570,7 @@
         "BOMLENS_LICENSE_PROBE_TIMEOUT",
         "BOMLENS_LICENSE_FETCH_TIMEOUT",
         "BOMLENS_BUILD_TOOL",
+        "BOMLENS_MAVEN_ARGS",
         "BOMLENS_MAVEN_USER_REPOSITORY",
         "BOMLENS_MAVEN_PROBE_TIMEOUT",
         "BOMLENS_PYTHON_VENV",
@@ -572,7 +589,9 @@
         "HOST_GID"
       ],
       "env_from_caller": {
-        "BOMLENS_GUARD_ID": "a unique id for this scan, used with the guard-state mount"
+        "BOMLENS_GUARD_ID": "a unique id for this scan, used with the guard-state mount",
+        "BOMLENS_CALLER_CONFIG_ROLES": "the settings roles you mounted (maven-settings, maven-settings-security, gradle-properties, gradle-init-script, gradle-init-script-kts, gradle-init, npm-userconfig), separated by spaces, so stage 1 reports one it cannot find",
+        "BOMLENS_REQUIRE_CALLER_CONFIG": "true to have stage 1 stop (exit 78) when a mounted settings file cannot be applied, and stage 2 fail the run"
       },
       "network": {
         "required": true,
@@ -586,8 +605,8 @@
     {
       "id": "postprocess",
       "stage": 2,
-      "image": "ghcr.io/sktelecom/bomlens:1.16.0",
-      "image_digest": "sha256:4f9f9968e91dc9fb338d3beca9a052cfa1f1b3b5b25c4370cad73cf37f1fe57a",
+      "image": "ghcr.io/sktelecom/bomlens:1.19.0",
+      "image_digest": "sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e",
       "user": null,
       "entrypoint": null,
       "args": [],
@@ -645,6 +664,7 @@
         "BOMLENS_LICENSE_PROBE_TIMEOUT",
         "BOMLENS_LICENSE_FETCH_TIMEOUT",
         "BOMLENS_BUILD_TOOL",
+        "BOMLENS_MAVEN_ARGS",
         "BOMLENS_MAVEN_USER_REPOSITORY",
         "BOMLENS_MAVEN_PROBE_TIMEOUT",
         "BOMLENS_PYTHON_VENV",
@@ -683,6 +703,10 @@
         "BOMLENS_STAGE1_OOM": "true when the stage 1 container was killed for memory",
         "BOMLENS_STAGE1_LOG": "bomlens-stage1.log (stage 1 output, saved in the output folder)",
         "BOMLENS_STAGE1_REUSED": "1 when stage 1 did not run and the SBOM, exit code and log of an earlier stage 1 with the same input_fingerprint.sha256 were used"
+      },
+      "env_from_caller": {
+        "BOMLENS_CALLER_CONFIG_ROLES": "the same value as for stage 1, so a role stage 1 did not report fails a required run",
+        "BOMLENS_REQUIRE_CALLER_CONFIG": "the same value as for stage 1: true fails the run when stage 1 did not apply a mounted settings file, or wrote no valid record of them"
       },
       "network": {
         "required": false,
