@@ -249,11 +249,11 @@ def test_the_overview_states_the_real_endpoint_counts() -> None:
         )
 
 
-def test_new_endpoints_did_not_add_a_fourth_spelling() -> None:
-    """Every paginated GET uses one of the three shapes the overview lists.
+def test_new_endpoints_did_not_add_another_spelling() -> None:
+    """Every paginated GET uses one of the shapes the overview lists.
 
-    A fourth would be invisible to the table above, which only counts the
-    three it knows, so it is asserted separately.
+    Another would be invisible to the table above, which only counts the
+    ones it knows, so it is asserted separately.
     """
     import json
     from pathlib import Path
