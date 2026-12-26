@@ -48,6 +48,8 @@ from core.config import (
     security_check_ingest_soft_time_limit_seconds,
     trivy_db_refresh_task_soft_time_limit_seconds,
     trivy_db_refresh_task_time_limit_seconds,
+    vuln_rematch_task_soft_time_limit_seconds,
+    vuln_rematch_task_time_limit_seconds,
 )
 from core.logging import configure_logging
 
@@ -439,6 +441,10 @@ _TASK_ANNOTATIONS = [
         "trustedoss.trivy_db_refresh": {
             "time_limit": trivy_db_refresh_task_time_limit_seconds(),
             "soft_time_limit": trivy_db_refresh_task_soft_time_limit_seconds(),
+        },
+        "trustedoss.vulnerability_rematch_one": {
+            "time_limit": vuln_rematch_task_time_limit_seconds(),
+            "soft_time_limit": vuln_rematch_task_soft_time_limit_seconds(),
         },
         # Stage 4 (4-13): a run stops starting heads after 120 seconds and one
         # head takes at most about 16 (lock wait and post), so a hung run is

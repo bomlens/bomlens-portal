@@ -111,6 +111,13 @@ Reach the portal:
 WARNING: env.corsAllowedOrigins is empty. Production CORS MUST enumerate origins
 (CLAUDE.md core rule #13). Set it to "https://{{ .Values.ingress.host }}".
 {{- end }}
+{{- if and (not .Values.ingress.tls.enabled) (not .Values.env.portalPublicUrl) }}
+
+WARNING: ingress.tls.enabled=false and env.portalPublicUrl is empty, so links in
+mails and the callback of a sign-in provider use https://{{ .Values.ingress.host }}.
+If the portal is opened over http, set env.portalPublicUrl to that address, or
+signing in through a provider fails.
+{{- end }}
 {{- else -}}
 Ingress is disabled — port-forward to reach the portal:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trustedoss.fullname" . }}-frontend 8080:{{ .Values.frontend.port }}

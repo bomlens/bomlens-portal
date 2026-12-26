@@ -352,6 +352,20 @@ def test_436_trivy_db_refresh_gets_its_own_time_limit_not_the_fallback() -> None
     assert cls.soft_time_limit == trivy_db_refresh_task_soft_time_limit_seconds()
 
 
+def test_a_rematch_carries_the_pair_derived_from_the_trivy_limit() -> None:
+    from core.config import (
+        vuln_rematch_task_soft_time_limit_seconds,
+        vuln_rematch_task_time_limit_seconds,
+    )
+    from tasks.celery_app import _TASK_ANNOTATIONS
+
+    by_task = _TASK_ANNOTATIONS[0]
+    assert isinstance(by_task, dict)
+    limits = by_task["trustedoss.vulnerability_rematch_one"]
+    assert limits["soft_time_limit"] == vuln_rematch_task_soft_time_limit_seconds()
+    assert limits["time_limit"] == vuln_rematch_task_time_limit_seconds()
+
+
 def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> None:
     """Every registered task outside the scan/backup/trivy-refresh exceptions
     above must get exactly default_task_time_limit_seconds() / _soft_ - the
@@ -373,6 +387,8 @@ def test_436_every_other_default_queue_task_gets_the_fallback_time_limit() -> No
         | set(_BACKUP_TASK_NAMES)
         | {
             "trustedoss.trivy_db_refresh",
+            # Its own pair, asserted in the test above.
+            "trustedoss.vulnerability_rematch_one",
             "trustedoss.scan_source_engine",
             "trustedoss.scan_container_engine",
             "trustedoss.security_check_ingest",

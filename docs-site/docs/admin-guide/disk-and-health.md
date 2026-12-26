@@ -136,21 +136,12 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 Separately, the **scan disk-guard** uses a single `DISK_HARD_LIMIT_PCT` (default `95`) to **block new scans** when the workspace volume crosses that line. The two are separate on purpose: the dashboard warns earlier (80% / 90%), and the scan guard acts later (95%) so that the volume does not fill up completely.
 
-The compose file does not pass `DISK_HARD_LIMIT_PCT` on, so a line in `.env` has no effect. Set it for `backend`, `worker-default` and `worker-scan` in `docker-compose.override.yml` (scheduled scans, retries and follow-up scans are started by the workers, so `backend` alone leaves them blocked at the default) and create the containers again (see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on)). On Helm, put it in `env.extraEnv`.
+Set it in `.env` and create the containers again with `docker-compose up -d`. On Helm, put it in `env.extraEnv`.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
-```yaml
-# docker-compose.override.yml
-services:
-  backend:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-default:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-scan:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
+```bash
+# .env
+DISK_HARD_LIMIT_PCT=95
 ```
 
 The accepted range is `50` to `100`. Below 50 the guard would refuse every scan on a volume that is mostly empty, which reads as "nothing is scanning" rather than as a threshold; 100 leaves it effectively off. A value outside the range is clamped to the nearest bound, and a value that is not a number falls back to `95.0`. Both cases log a WARNING naming the variable, so `docker-compose logs backend | grep DISK_HARD_LIMIT_PCT` tells you whether the deployment is running the number you wrote.

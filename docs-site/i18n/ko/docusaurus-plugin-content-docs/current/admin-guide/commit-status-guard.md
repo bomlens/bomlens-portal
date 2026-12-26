@@ -101,7 +101,7 @@ GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 - 요청 수는 보낸 주소마다 제한합니다. Pipeline Hook은 `PIPELINE_WEBHOOK_RATE_LIMIT`
   (기본값 `1200/minute`)를 따릅니다. 모든 파이프라인의 상태가 바뀔 때마다 GitLab
   인스턴스의 한 주소에서 전송되기 때문입니다. 앱은 `WEBHOOK_RATE_LIMIT`를 따릅니다.
-  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다. 제공되는 `docker-compose.yml`은 `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBHOOK_RATE_LIMIT`, `WEBHOOK_MAX_BODY_BYTES`를 백엔드에 넘기지 않으므로, compose에서는 override 파일로 백엔드 `environment`에 추가하지 않으면 기본값이 적용됩니다. Helm에서는 `env.extraEnv`를 씁니다.
+  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다. `.env`에 설정하고, Helm에서는 `env.extraEnv`에 넣습니다.
 - 비밀값과 토큰은 로그에 남기지 않습니다.
 
 ### GitLab이 전송을 멈출 때 {#webhook-disabled}

@@ -156,6 +156,27 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 0.31.1로 올릴 때: 이제 적용되는 `.env` 설정 {#settings-now-passed}
+
+Docker Compose에서는 문서에 있는 설정 가운데 약 서른 개가 컨테이너에 전달되지 않아 `.env`에 적어도 효과가 없었습니다. 0.31.1부터는 전달하므로, 전에 적어 둔 값이 업그레이드할 때부터 적용됩니다. 업그레이드하기 전에 적어 둔 값을 확인하고 필요 없는 것은 지우세요.
+
+<!-- docs-uat: id=upgrade-settings-now-passed kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+grep -nE '^(DISK_GUARD_EXTRA_PATHS|DISK_HARD_LIMIT_PCT|EOL_|JSONB_ROW_SIZE_LIMIT_BYTES|NOTIFICATION_HTTP_TIMEOUT_SECONDS|OAUTH_|PASSWORD_RESET_|(PIPELINE_)?WEBHOOK_(RATE|MAX)|REFRESH_RATE_LIMIT|REGISTRATION_RATE_LIMIT|SBOM_AUTHOR|SCAN_SCOPE_FILTER_|SMTP_(FROM|TIMEOUT|USE_)|TRIVY_TIMEOUT_SECONDS|WEBSOCKET_AUTH)' .env
+```
+
+특히 다음을 확인하세요.
+
+- `TRIVY_TIMEOUT_SECONDS`: `1800`보다 작은 값은 지우세요. 전에는 문서가 기본값을 `300`으로 적고 `600`~`900`을 권했지만 실제 제한은 늘 30분이었습니다. 이제 이런 값은 제한 시간을 줄입니다. Helm의 `env.trivy.timeoutSeconds`는 여전히 읽지 않으며, 키는 `env.trivy.sbomTimeoutSeconds`입니다.
+- `*_RATE_LIMIT`: `5/minute` 형식으로 적고 0은 쓰지 않습니다. 다른 형식이면 `upgrade.sh`가 컨테이너를 다시 만들기 전에 멈춥니다.
+- `DISK_HARD_LIMIT_PCT`: 디스크 사용률이 이 값에 이르면 새 스캔을 막습니다. 설정하지 않으면 `95`입니다. 장애 대응 런북이 `98`을 안내한 적이 있는데, 그 값이 `.env`에 남아 있으면 이제 보호 기준이 느슨해집니다. `95`보다 낮은 값은 지금보다 일찍 스캔을 막습니다.
+- `SMTP_USE_STARTTLS=false`: 메일과 메일 서버 비밀번호가 암호화되지 않은 채 전송됩니다.
+- `OAUTH_*`, `PASSWORD_RESET_BASE_URL`: `localhost` 주소는 지우세요. 이제 비워 두면 포털의 주소를 씁니다.
+
+GitHub, Google, OIDC로 로그인한다면 제공자에 등록한 콜백 주소를 확인하세요. 이제 포털은 `https://<도메인>/auth/oauth/<제공자>/callback`을 보냅니다(`PORTAL_PUBLIC_URL`을 설정했으면 `https://<도메인>` 대신 그 주소). 전에는 TLS를 끝내는 프록시 뒤에서 `http://`로 보냈으므로, 업그레이드하기 전에 `https://` 주소를 등록해 두지 않으면 제공자가 로그인을 거부합니다. 콜백 주소를 하나만 등록할 수 있는 GitHub OAuth 앱은 두 주소를 함께 둘 수 없으므로 업그레이드하는 시점에 바꾸세요.
+
+`PORTAL_PUBLIC_URL`이 사용자가 접속하는 주소와 다른 호스트이면 콜백도 그 주소로 바뀌므로 그 주소를 등록하세요. `DOMAIN`과 `PORTAL_PUBLIC_URL`을 모두 설정하지 않으면 요청의 주소를 쓰지 않고, 제공자를 통한 로그인은 503을 반환합니다. 포털을 `http://`로 연다면 `PORTAL_PUBLIC_URL`에 그 주소를 설정하세요. Helm에서 `ingress.tls.enabled`가 `false`이면 이 경우에 해당하는지 확인하세요.
+
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 
 | 지금 버전 | 올리는 순서 |

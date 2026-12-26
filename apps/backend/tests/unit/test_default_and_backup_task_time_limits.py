@@ -167,3 +167,37 @@ def test_backup_task_pair_exceeds_the_default_fallback_pair() -> None:
 
     assert backup_task_soft_time_limit_seconds() > default_task_soft_time_limit_seconds()
     assert backup_task_time_limit_seconds() > default_task_time_limit_seconds()
+
+
+# ---------------------------------------------------------------------------
+# The re-match of one scan: derived from TRIVY_TIMEOUT_SECONDS
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("trivy_limit", ["", "60", "1800", "2400", "21600"])
+def test_a_rematch_outlasts_its_trivy_run(
+    trivy_limit: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Celery stopping first would record another reason than the timeout, and
+    a broker that gave up on the task would hand it to a second worker."""
+    from core import config
+
+    monkeypatch.setenv("TRIVY_TIMEOUT_SECONDS", trivy_limit)
+    soft = config.vuln_rematch_task_soft_time_limit_seconds()
+    hard = config.vuln_rematch_task_time_limit_seconds()
+    assert soft >= config.trivy_timeout_seconds() + 600
+    assert hard >= soft + config.DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS
+    assert config.broker_visibility_timeout_seconds() > hard
+
+
+def test_a_rematch_keeps_the_general_limits_when_those_are_longer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import config
+
+    assert config.vuln_rematch_task_soft_time_limit_seconds() == 2400
+    assert config.vuln_rematch_task_time_limit_seconds() == 2700
+    monkeypatch.setenv("DEFAULT_TASK_SOFT_TIME_LIMIT_SECONDS", "5000")
+    monkeypatch.setenv("DEFAULT_TASK_TIME_LIMIT_SECONDS", "6000")
+    assert config.vuln_rematch_task_soft_time_limit_seconds() == 5000
+    assert config.vuln_rematch_task_time_limit_seconds() == 6000

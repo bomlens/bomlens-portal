@@ -9,6 +9,37 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- Password reset mails and sign-ins through a provider use the portal's public
+  address. With `PASSWORD_RESET_BASE_URL`, `OAUTH_LOGIN_REDIRECT_DEFAULT` and
+  `OAUTH_LOGIN_REDIRECT_FAILURE` empty, both use `PORTAL_PUBLIC_URL`, else
+  `DOMAIN` (Helm `ingress.host`). `scripts.check_config` and the startup log
+  warn when neither is set, and when `PORTAL_PUBLIC_URL` is not https.
+- The callback address sent to a sign-in provider is built from the same public
+  address. If the provider has an `http://` callback registered, or one on another
+  host name, register `<portal address>/auth/oauth/<provider>/callback` before
+  upgrading. A sign-in opened on another host name moves to that address first.
+  It needs https. A portal served under a path returns to the page asked for there.
+  With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a
+  provider answers 503 outside development.
+- `docker-compose.yml` passes 31 more documented settings from `.env`: outgoing
+  mail (`SMTP_FROM`, `SMTP_USE_STARTTLS`), sign-in and webhook rate limits,
+  end-of-life flagging, the scope filter, the disk guard and others. A value
+  already in `.env` takes effect on the next `docker-compose up -d`; the upgrade
+  guide has a command that lists yours. `SMTP_USE_STARTTLS=false` sends mail and
+  the SMTP password unencrypted.
+- A mistyped number in the mail, sign-in, WebSocket and row size settings falls
+  back to the default with a warning, and a value out of range is moved to the
+  nearest allowed one.
+- A rate limit setting that cannot be parsed (`5`, `5/min`, `off`) keeps the
+  default, with a warning in the log. The configuration check run by
+  `install.sh`, `upgrade.sh` and the Helm hook stops on such a value.
+- `TRIVY_TIMEOUT_SECONDS` limits a `trivy sbom` run, 30 minutes by default. On
+  Helm it is `env.trivy.sbomTimeoutSeconds`; `env.trivy.timeoutSeconds` is not
+  read. On Docker Compose, remove a value below 1800 from `.env` unless you want
+  that shorter limit.
+- The re-match of a scan allows for `TRIVY_TIMEOUT_SECONDS`, so a run that
+  exceeds it is recorded as a Trivy timeout. A scanner process ends with its
+  task when the task reaches its time limit.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

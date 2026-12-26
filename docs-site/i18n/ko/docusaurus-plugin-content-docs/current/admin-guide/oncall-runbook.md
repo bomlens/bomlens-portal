@@ -198,7 +198,7 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 PagerDuty: `TrustedOSSWorkspaceDiskCritical`(예시 규칙, [알림](./alerting.md) 참고. workspace 마운트만 다룹니다. 호스트 전체 디스크 알림은 노드 단위 exporter가 필요합니다 - `/metrics`는 그건 발행하지 않습니다).
 
 ### 고객 영향
-- 실행 중 스캔은 계속 진행됩니다. 신규 스캔은 `DISK_HARD_LIMIT_PCT` 임계(기본 95%)에서 **거절**됩니다. `POST /v1/projects/{id}/scans`가 `503`("Workspace Disk Full")으로 응답하고 큐에는 아무것도 들어가지 않습니다. CI 작업은 나중에 다시 시도합니다. 포털은 `DISK_HARD_LIMIT_PCT`를 backend 컨테이너에서 읽는데, compose 파일은 이 값을 `.env`에서 채우지 않습니다(4번 참고).
+- 실행 중 스캔은 계속 진행됩니다. 신규 스캔은 `DISK_HARD_LIMIT_PCT` 임계(기본 95%)에서 **거절**됩니다. `POST /v1/projects/{id}/scans`가 `503`("Workspace Disk Full")으로 응답하고 큐에는 아무것도 들어가지 않습니다. CI 작업은 나중에 다시 시도합니다.
 
 ### 진단
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
@@ -234,22 +234,12 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 3. **Trivy DB 볼륨**(`/admin/disk`가 `trivy_db`를 원인으로 표시): Trivy DB는 약 500 MB이며 더 이상 자라선 안 됩니다. 만약 커졌다면 캐시를 비우고 재다운로드 (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). `TRIVY_DB_BOOTSTRAP_ON_START=false`에서는 이렇게 하지 마십시오. 부팅 때 내려받지 않으므로 데이터베이스가 없는 채로 남습니다.
 4. **일시적인 임계 상향**(임시 방편일 뿐, 근본 해결책이 아닙니다):
    ```bash
-   # docker-compose.yml 옆의 docker-compose.override.yml:
-   #   services:
-   #     backend:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
-   #     worker-default:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
-   #     worker-scan:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
+   # .env에 DISK_HARD_LIMIT_PCT=98
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
-   `.env`에 `DISK_HARD_LIMIT_PCT=98` 줄만 적으면 아무 일도 일어나지 않습니다. compose 파일이 이 변수를 전달하지 않기 때문입니다. 세 서비스 모두에 설정하십시오. 예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로 `backend`에만 새 값을 주면 계속 막힙니다. [compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on)를 참고하십시오.
+   backend와 작업자는 컨테이너를 만들 때 이 값을 읽습니다. 공간을 확보하면 이 줄을 지우십시오.
 
 ### 에스컬레이션
 - workspace 정리 후에도 디스크가 90% 초과로 남아 있거나,

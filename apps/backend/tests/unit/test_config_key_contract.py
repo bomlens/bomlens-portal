@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -54,6 +55,12 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 BACKEND_ROOT = REPO_ROOT / "apps" / "backend"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 ENV_REFERENCE = REPO_ROOT / "docs-site" / "docs" / "reference" / "env-variables.md"
+ENV_REFERENCE_KO = (
+    REPO_ROOT
+    / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current"
+    / "reference/env-variables.md"
+)
+CHART = REPO_ROOT / "charts" / "trustedoss"
 COMPOSE_PROD = REPO_ROOT / "docker-compose.yml"
 COMPOSE_DEV = REPO_ROOT / "docker-compose.dev.yml"
 
@@ -85,6 +92,10 @@ DYNAMIC_KEY_PREFIXES = {
 # they were removed from .env.example and the reference page rather than
 # kept reserved for a shape the feature never took.
 DECLARED_UNREAD: set[str] = set()
+
+# Read by the backend, for people working on it. core.config refuses them
+# outside APP_ENV=dev, so the operators' reference leaves them out.
+DEVELOPMENT_ONLY = {"SCAN_LOAD_TEST_DELAY_ENABLED", "SCAN_LOAD_TEST_DELAY_SECONDS"}
 
 
 # ---------------------------------------------------------------------------
@@ -202,11 +213,10 @@ def _keys_in_env_example() -> set[str]:
     return set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", ENV_EXAMPLE.read_text(), re.M))
 
 
-def _keys_in_reference() -> set[str]:
-    return {
-        m.group(1)
-        for m in re.finditer(r"^\|\s*`([A-Z][A-Z0-9_]*)`\s*\|", ENV_REFERENCE.read_text(), re.M)
-    }
+def _keys_in_reference(page: Path = ENV_REFERENCE) -> set[str]:
+    """Every name in the first column, rows naming several included."""
+    first_column = re.findall(r"^\|\s*(`[A-Z][^|]*)\|", page.read_text(), re.M)
+    return {key for cell in first_column for key in re.findall(r"`([A-Z][A-Z0-9_]*)`", cell)}
 
 
 def _keys_used_by_infrastructure() -> str:
@@ -237,7 +247,7 @@ def _dynamic_keys() -> set[str]:
 
 def test_every_key_the_backend_reads_is_declared_for_operators() -> None:
     """A key with no entry is a setting only its author knows exists."""
-    declared = _keys_in_env_example() | _keys_in_reference()
+    declared = _keys_in_env_example() | _keys_in_reference() | DEVELOPMENT_ONLY
     read = _keys_read_by_backend()
     undeclared = sorted(key for key in read if key not in declared)
     detail = [f"{key} ({sorted(read[key])[0]})" for key in undeclared]
@@ -343,7 +353,6 @@ NOT_PASSED_TO_CONTAINERS: dict[str, str] = {
     "ENGINE_CONCURRENCY": "compose",
     "COSIGN_KEYS_HOST_PATH": "compose",
     "DOCKER_SOCKET_PROXY_IMAGE": "compose",
-    "DOMAIN": "compose",
     "IMAGE_REGISTRY": "compose",
     "IMAGE_TAG": "compose",
     "LOG_MAX_FILE": "compose",
@@ -414,6 +423,9 @@ def _toolchain_cache_roots_default() -> str:
 # cleaner then reclaims nothing.
 COMPOSE_DEFAULTS_FROM_CODE: dict[str, Callable[[], str]] = {
     "TOOLCHAIN_CACHE_ROOTS": _toolchain_cache_roots_default,
+    "DISK_GUARD_EXTRA_PATHS": lambda: ",".join(_config("disk_guard_extra_paths")()),
+    "JSONB_ROW_SIZE_LIMIT_BYTES": lambda: str(_config("jsonb_row_size_limit_bytes")()),
+    "WEBHOOK_MAX_BODY_BYTES": lambda: str(_config("webhook_max_body_bytes")()),
 }
 
 
@@ -533,6 +545,7 @@ EMPTY_READS_AS_UNSET: dict[str, tuple[Callable[[], Any], str]] = {
     "PORTAL_PUBLIC_URL": (_portal_url, "https://portal.example"),
     "CONTAINER_SCAN_ALLOWED_REGISTRIES": (_registries, "registry.example"),
     "OSORI_SNAPSHOT_PATH": (_osori_path, "/data/osori.json"),
+    "SBOM_AUTHOR": (_config("sbom_author"), "Example Co."),
     # The name before 0.27.0, read by renamed_env while the new one is empty.
     "TRUSCA_INSTANCE_ID": (_config("portal_instance_id"), "an-old-instance"),
     # Read through a constant name in core.crypto, so the tree walk misses it.
@@ -655,9 +668,9 @@ def _dockerfile_env_keys() -> set[str]:
 
 def _anchor_defaults() -> dict[str, str | None]:
     """Anchor keys written `${KEY:-default}` or `${KEY-default}` (the default)
-    or `${KEY}` (None)."""
+    or `${KEY}` (None), and the ones the backend service adds of its own."""
     found: dict[str, str | None] = {}
-    for key, raw in (_compose(COMPOSE_PROD).get("x-backend-env") or {}).items():
+    for key, raw in _compose(COMPOSE_PROD)["services"]["backend"]["environment"].items():
         match = _COMPOSE_DEFAULT.match(str(raw))
         if match and match.group("key") == key:
             found[key] = match.group("default") if match.group("op") else None
@@ -679,6 +692,358 @@ def test_every_template_key_is_passed_or_declared_not_passed() -> None:
     assert not both, f"declared not passed, but docker-compose.yml passes them: {both}"
     gone = sorted(declared - template)
     assert not gone, f"NOT_PASSED_TO_CONTAINERS lists keys .env.example no longer offers: {gone}"
+
+
+# Settings the reference documents and docker-compose.yml passes to no
+# container, besides NOT_PASSED_TO_CONTAINERS (which lists template keys).
+DOCUMENTED_NOT_PASSED: dict[str, str] = {
+    **dict.fromkeys(
+        ("ADMIN_EMAIL", "ADMIN_PASSWORD", "CONFIRM", "MODE", "SUBJECT_USER_ID"),
+        "given to one run of an administration script with `-e`",
+    ),
+    "BACKUP_DIR": "an argument of the host's backup script",
+    "SCAN_ENGINE_BACKEND": "the chart sets it; compose runs engine steps through Docker",
+    **dict.fromkeys(
+        (
+            "SCAN_ENGINE_K8S_FS_GROUP",
+            "SCAN_ENGINE_K8S_IMAGE_PULL_SECRETS",
+            "SCAN_ENGINE_K8S_NAMESPACE",
+            "SCAN_ENGINE_K8S_NODE_SELECTOR",
+            "SCAN_ENGINE_K8S_PRIORITY_CLASS",
+            "SCAN_ENGINE_K8S_SECRET_NAME",
+            "SCAN_ENGINE_K8S_SERVICE_ACCOUNT",
+            "SCAN_ENGINE_K8S_TRIVY_CLAIM",
+            "SCAN_ENGINE_K8S_WORKSPACE_CLAIM",
+        ),
+        "Kubernetes only",
+    ),
+    # The docker-compose V1 binary exports SSL_CERT_FILE for itself, so a
+    # substitution would hand its own temporary path to the containers. The
+    # private CA page sets these in docker-compose.override.yml.
+    **dict.fromkeys(
+        (
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "NODE_EXTRA_CA_CERTS",
+            "REQUESTS_CA_BUNDLE",
+            "GIT_SSL_CAINFO",
+            "GIT_SSL_CAPATH",
+        ),
+        "set in docker-compose.override.yml, with explicit values",
+    ),
+    **dict.fromkeys(
+        ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"),
+        "set in docker-compose.override.yml or the Docker client's config",
+    ),
+}
+
+
+def test_every_documented_setting_reaches_a_container_or_says_why_not() -> None:
+    passed = _keys_passed_to_containers(COMPOSE_PROD)
+    documented = _keys_in_reference()
+    excepted = set(NOT_PASSED_TO_CONTAINERS) | set(DOCUMENTED_NOT_PASSED)
+    unreachable = sorted(documented - passed - excepted)
+    assert not unreachable, (
+        "the reference documents these, but docker-compose.yml passes them to no "
+        f"container, so writing them in .env does nothing: {unreachable}"
+    )
+    stale = sorted(key for key in DOCUMENTED_NOT_PASSED if key in passed or key not in documented)
+    assert not stale, f"DOCUMENTED_NOT_PASSED entries passed or no longer documented: {stale}"
+
+
+# Settings one service of the backend image gets and the backend does not.
+_OWN_SETTINGS = {"worker-engine": {"DOCKER_HOST"}}
+# Shared settings a service is given a value of its own for: how it runs, not
+# what an operator wrote in .env for the whole installation.
+_OWN_VALUES = {
+    "TRIVY_DB_BOOTSTRAP_ON_START",
+    "DB_SYNC_POOL_SIZE",
+    "DB_SYNC_MAX_OVERFLOW",
+    "CELERY_WORKER_REMOTE_CONTROL",
+}
+
+
+def test_a_setting_reaches_the_services_that_read_it() -> None:
+    """Passed to some container is not enough: a key added to one worker alone
+    satisfied the checks around this one while the backend ran the default."""
+    document = _compose(COMPOSE_PROD)
+    shared = document["x-backend-env"]
+    read = _keys_read_by_backend()
+    users = {
+        name: environment
+        for name, service in document["services"].items()
+        if isinstance(environment := service.get("environment") or {}, dict)
+        and set(environment) & set(shared) >= {"DATABASE_URL", "REDIS_URL"}
+    }
+    assert {"backend", "beat", "worker-scan", "worker-default", "worker-engine"} <= set(users)
+    for name, environment in users.items():
+        assert not set(shared) - set(environment), name
+        own = {key for key in environment if key in read and key not in shared}
+        if name != "backend":
+            assert own == _OWN_SETTINGS.get(name, set()), name
+        changed = {key for key in shared if environment[key] != shared[key]}
+        assert changed <= _OWN_VALUES, f"{name}: {sorted(changed - _OWN_VALUES)}"
+
+
+# Written `${KEY-default}` in docker-compose.yml: an empty value in .env is a
+# choice (no extra path, no state) and reaches the code. Everything else is
+# `${KEY:-default}`, where an empty value means the default.
+EMPTY_IS_A_CHOICE = {"DISK_GUARD_EXTRA_PATHS", "SECURITY_FINDING_STATES_ENABLED"}
+
+
+def test_an_empty_value_means_the_default_except_where_it_is_a_choice() -> None:
+    environment = _compose(COMPOSE_PROD)["services"]["backend"]["environment"]
+    single_dash = {
+        match.group("key")
+        for raw in environment.values()
+        if (match := _COMPOSE_DEFAULT.match(str(raw))) and match.group("op") == "-"
+    }
+    assert single_dash == EMPTY_IS_A_CHOICE
+
+
+def _documented_defaults(page: Path) -> list[tuple[str, str]]:
+    """Each key with the text of its row's second column."""
+    rows = []
+    for line in page.read_text().splitlines():
+        if line.startswith("| `"):
+            cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+            rows += [(key, cells[1]) for key in re.findall(r"`([A-Z][A-Z0-9_]*)`", cells[0])]
+    return rows
+
+
+# Rows whose default is not the code's, on purpose.
+DOCUMENTED_DEFAULT_DIFFERS = {
+    "BOMLENS_PORTAL_INSTANCE_ID": "read with the former name as the fallback; default after that",
+    "CORS_ALLOWED_ORIGINS": "the wizard writes it; the code's default is for dev",
+    "SCANCODE_ENABLED": "the row names both the compose and the code default",
+    "TRIVY_CACHE_DIR": "docker-compose.yml passes the path of the cache volume",
+}
+
+
+def _as_env_text(value: object) -> str:
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _defaults_from_accessors() -> dict[str, set[str]]:
+    """What each ``core.config`` accessor that names one key returns while the
+    key is unset, for keys whose default is not a literal at the read."""
+    from core import config
+
+    tree = _source_trees()[BACKEND_ROOT / "core" / "config.py"]
+    found: dict[str, set[str]] = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.FunctionDef) or fn.args.args or fn.args.kwonlyargs:
+            continue
+        keys = {
+            node.args[0].value
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Call)
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and KEY_PATTERN.match(str(node.args[0].value))
+        }
+        if len(keys) != 1:
+            continue
+        try:
+            value = getattr(config, fn.name)()
+        except Exception:  # noqa: BLE001, S112 - a required key has no default
+            continue
+        texts = {_as_env_text(value)}
+        if isinstance(value, list | tuple):
+            parts = [_as_env_text(part) for part in value]
+            texts |= {",".join(parts), " ".join(parts)}
+        found.setdefault(keys.pop(), set()).update(texts)
+    return found
+
+
+def _module_default(module: str, function: str, *args: str) -> Callable[[], str]:
+    def read() -> str:
+        return _as_env_text(getattr(importlib.import_module(module), function)(*args))
+
+    return read
+
+
+# Defaults neither of the two readings above finds: read outside core.config
+# with a constant for the default.
+DEFAULTS_READ_ELSEWHERE: dict[str, Callable[[], str]] = {
+    **{
+        key: _module_default("services.policy_gate", "_resolve_axis_on_missing_data", key)
+        for key in (
+            "GATE_EOL_ON_MISSING_DATA",
+            "GATE_INCOMPLETE_SCAN_ON_UNKNOWN",
+            "GATE_KEV_ON_MISSING_DATA",
+        )
+    },
+    "GATE_EPSS_ON_MISSING_DATA": _module_default(
+        "services.policy_gate", "_resolve_epss_on_missing_data"
+    ),
+    "MALICIOUS_WAIVE_MAX_DAYS": _module_default(
+        "services.license_policy_service", "_max_malicious_waive_days"
+    ),
+    "TRIVY_DB_REFRESH_HOURS": _module_default(
+        "integrations.trivy", "trivy_db_refresh_interval_hours"
+    ),
+    "VEX_IMPORT_MAX_BYTES": _module_default("services.vex_import", "_max_document_bytes"),
+}
+
+
+def test_the_reference_shows_the_code_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TRIVY_TIMEOUT_SECONDS was documented as 300 while the code ran 1800, and
+    a file that repeated the documented value changed the behaviour once the
+    key was passed."""
+    for key in _keys_read_by_backend():
+        if key not in {"SECRET_KEY", "API_KEY_HMAC_SECRET", "DATABASE_URL"}:
+            monkeypatch.delenv(key, raising=False)
+    literal, computed = _code_defaults(), _defaults_from_accessors()
+    wrong: list[str] = []
+    unfound: set[str] = set()
+    read_elsewhere: set[str] = set()
+    checked = 0
+    for page in (ENV_REFERENCE, ENV_REFERENCE_KO):
+        for key, cell in _documented_defaults(page):
+            if key in DOCUMENTED_DEFAULT_DIFFERS or key not in literal:
+                continue
+            shown = re.match(r"`([^`]*)`", cell)
+            in_code = _literal_defaults(literal[key]) - {""}
+            if not in_code and shown:
+                in_code = computed.get(key, set())
+                if key in DEFAULTS_READ_ELSEWHERE:
+                    in_code = {DEFAULTS_READ_ELSEWHERE[key]()}
+                    read_elsewhere.add(key)
+                if not in_code:
+                    unfound.add(key)
+                    continue
+            if in_code:
+                checked += 1
+                if shown is None or shown.group(1) not in in_code:
+                    wrong.append(f"{page.parts[-6]} {key}: {cell[:60]!r}, code {sorted(in_code)}")
+    assert checked > 300
+    assert not wrong, "\n".join(wrong)
+    assert not unfound, f"add these to DEFAULTS_READ_ELSEWHERE: {sorted(unfound)}"
+    assert read_elsewhere == set(DEFAULTS_READ_ELSEWHERE)
+
+
+def test_every_key_the_backend_reads_reaches_a_container_or_says_why_not() -> None:
+    excepted = set(NOT_PASSED_TO_CONTAINERS) | set(DOCUMENTED_NOT_PASSED) | DEVELOPMENT_ONLY
+    lost = set(_keys_read_by_backend()) - _keys_passed_to_containers(COMPOSE_PROD) - excepted
+    assert not lost, sorted(lost)
+
+
+def test_development_only_keys_do_nothing_outside_dev(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.config import scan_load_test_delay_seconds
+
+    monkeypatch.setenv("SCAN_LOAD_TEST_DELAY_ENABLED", "true")
+    monkeypatch.setenv("SCAN_LOAD_TEST_DELAY_SECONDS", "9")
+    monkeypatch.setenv("APP_ENV", "dev")
+    assert scan_load_test_delay_seconds() == 9
+    monkeypatch.setenv("APP_ENV", "prod")
+    assert scan_load_test_delay_seconds() == 0
+
+
+def test_the_two_languages_document_the_same_keys() -> None:
+    english, korean = _keys_in_reference(), _keys_in_reference(ENV_REFERENCE_KO)
+    assert (
+        english == korean
+    ), f"only in English: {sorted(english - korean)}, only in Korean: {sorted(korean - english)}"
+
+
+# Where a setting the backend service alone gets may be read: code that runs
+# while a request is answered. A reader in tasks/ would see the default.
+_REQUEST_CODE = ("api/", "core/", "main.py", "integrations/oauth/", "scripts/")
+_REQUEST_SERVICES = {"services/oauth_service.py", "services/password_reset_service.py"}
+
+
+def test_settings_only_the_backend_gets_are_read_only_there() -> None:
+    document = _compose(COMPOSE_PROD)
+    own = set(document["services"]["backend"]["environment"]) - set(document["x-backend-env"])
+    assert {"DOMAIN", "PASSWORD_RESET_BASE_URL", "WEBHOOK_RATE_LIMIT"} <= own
+    config_tree = _source_trees()[BACKEND_ROOT / "core" / "config.py"]
+    functions = [n for n in ast.walk(config_tree) if isinstance(n, ast.FunctionDef)]
+    readers = {
+        fn.name
+        for fn in functions
+        for node in ast.walk(fn)
+        if isinstance(node, ast.Constant) and node.value in own
+    }
+    # Accessors that call one of those accessors read the setting as well.
+    for _ in range(3):
+        readers |= {
+            fn.name
+            for fn in functions
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Call) and _callee(node) in readers
+        }
+    assert {"password_reset_base_url", "webhook_rate_limit"} <= readers
+    elsewhere = sorted(
+        f"{where}: {node.id}"
+        for path, tree in _source_trees().items()
+        if not (where := path.relative_to(BACKEND_ROOT).as_posix()).startswith(_REQUEST_CODE)
+        and where not in _REQUEST_SERVICES
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id in readers
+    )
+    assert not elsewhere, f"move the setting to x-backend-env, a worker reads it: {elsewhere}"
+
+
+# ---------------------------------------------------------------------------
+# The Helm chart
+# ---------------------------------------------------------------------------
+
+
+def _chart_env_keys() -> set[str]:
+    """Names the chart's shared ConfigMap gives every backend container."""
+    text = (CHART / "templates" / "configmap-env.yaml").read_text()
+    return set(re.findall(r"^  ([A-Z][A-Z0-9_]*):", text, re.M))
+
+
+def test_the_chart_sets_only_keys_something_reads() -> None:
+    chart = _chart_env_keys()
+    assert {"APP_ENV", "TRIVY_TIMEOUT_SECONDS", "DOMAIN"} <= chart
+    # AUTO_MIGRATE is read by docker-entrypoint.sh.
+    unread = chart - set(_keys_read_by_backend()) - _keys_forwarded_to_subprocesses()
+    assert unread <= {"AUTO_MIGRATE"}, sorted(unread)
+
+
+def test_every_chart_workload_with_the_settings_takes_the_extra_ones() -> None:
+    """`env.extraEnv` is how a Helm install sets a documented key the chart has
+    no value for, so each pod that gets the shared settings has to take it."""
+    users = {
+        path.name: path.read_text()
+        for path in (CHART / "templates").glob("*.yaml")
+        if '"trustedoss.fullname" . }}-env' in path.read_text()
+        and path.name != "configmap-env.yaml"
+    }
+    assert {"deployment-backend.yaml", "deployment-worker-default.yaml"} <= set(users)
+    missing = sorted(
+        name
+        for name, text in users.items()
+        if 'include "trustedoss.extraEnv"' not in text
+        or 'include "trustedoss.extraEnvFrom"' not in text
+    )
+    assert not missing, missing
+
+
+def test_the_chart_keeps_the_code_default_of_the_trivy_limit() -> None:
+    """Under a key of its own, with the default in the template as well.
+
+    Charts before 0.31.1 had `timeoutSeconds: 300`, which nothing read. Values
+    kept from one (`--reuse-values`, or a file that repeats it) would cut
+    matching from 30 minutes to 5, and hold no value for the new key.
+    """
+    trivy = yaml.safe_load((CHART / "values.yaml").read_text())["env"]["trivy"]
+    default = str(trivy["sbomTimeoutSeconds"])
+    assert _code_defaults()["TRIVY_TIMEOUT_SECONDS"] == {default}
+    assert "timeoutSeconds" not in trivy
+    templates = "\n".join(p.read_text() for p in (CHART / "templates").iterdir())
+    assert ".trivy.timeoutSeconds" not in templates
+    assert (
+        f"TRIVY_TIMEOUT_SECONDS: {{{{ .Values.env.trivy.sbomTimeoutSeconds | default {default} |"
+        in templates
+    )
 
 
 def _reason_problems(key: str, reason: str) -> list[str]:
@@ -753,7 +1118,7 @@ def test_dockerfile_env_reading_ignores_build_args() -> None:
 
 
 def test_every_anchor_entry_the_default_check_skips_is_pinned() -> None:
-    anchor = set(_compose(COMPOSE_PROD).get("x-backend-env") or {})
+    anchor = set(_compose(COMPOSE_PROD)["services"]["backend"]["environment"])
     skipped = anchor - set(_anchor_defaults())
     assert skipped == set(UNPARSED_ANCHOR_ENTRIES), (
         f"not compared with the code's default: {sorted(skipped - set(UNPARSED_ANCHOR_ENTRIES))}; "
@@ -761,9 +1126,11 @@ def test_every_anchor_entry_the_default_check_skips_is_pinned() -> None:
     )
 
 
-def test_compose_defaults_are_the_code_defaults() -> None:
+def test_compose_defaults_are_the_code_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     """`${KEY:-x}` is what the container gets when .env leaves KEY out, and the
     code's own default never applies once the variable exists."""
+    for key in COMPOSE_DEFAULTS_FROM_CODE:
+        monkeypatch.delenv(key, raising=False)
     code = _code_defaults()
     mismatched: list[str] = []
     for key, given in sorted(_anchor_defaults().items()):

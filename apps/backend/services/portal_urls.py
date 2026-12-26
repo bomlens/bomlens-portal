@@ -5,32 +5,19 @@
 from __future__ import annotations
 
 import os
-import re
 import uuid
-from urllib.parse import urlsplit
+
+from core.config import clean_public_address
 
 #: GitLab limits a status ``target_url`` to 255 characters; a longer link is
 #: left out rather than failing the whole post.
 URL_MAX = 255
 
-_AUTHORITY_RE = re.compile(r"\A[A-Za-z0-9.\-]+(:[0-9]{1,5})?\Z|\A\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?\Z")
-_PATH_RE = re.compile(r"\A[A-Za-z0-9._~/%\-]*\Z")
-
 
 def _public_base() -> str | None:
     """``PORTAL_PUBLIC_URL``, read at call time, when it is an https address
     without user information, query or fragment; otherwise None."""
-    base = (os.getenv("PORTAL_PUBLIC_URL") or "").strip()
-    try:
-        parts = urlsplit(base)
-        _ = parts.port
-    except ValueError:
-        return None
-    if parts.scheme != "https" or parts.query or parts.fragment:
-        return None
-    if not _AUTHORITY_RE.match(parts.netloc) or not _PATH_RE.match(parts.path):
-        return None
-    return f"https://{parts.netloc}{parts.path.rstrip('/')}"
+    return clean_public_address(os.getenv("PORTAL_PUBLIC_URL"), schemes=("https",))
 
 
 def gate_verdict_url(project_id: uuid.UUID, verdict_id: uuid.UUID) -> str | None:

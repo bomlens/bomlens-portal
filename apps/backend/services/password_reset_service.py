@@ -148,8 +148,8 @@ def _now() -> datetime:
 def _build_reset_url(token: str) -> str:
     """Embed the plaintext token in the frontend reset-password URL.
 
-    The base URL is ``PASSWORD_RESET_BASE_URL`` (defaults to the Vite dev
-    server). Production deployments override via env.
+    The base is ``PASSWORD_RESET_BASE_URL``, else the portal's own public
+    address (:func:`core.config.password_reset_base_url`).
     """
     base = password_reset_base_url()
     return f"{base}/reset-password?token={token}"

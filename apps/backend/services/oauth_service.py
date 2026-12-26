@@ -132,6 +132,13 @@ class OAuthProviderUnavailable(OAuthError):
     extensions = {"oauth_provider_disabled": True}
 
 
+class OAuthAddressUnknown(OAuthError):
+    """The portal does not know the address the provider should return to."""
+
+    status_code = 503
+    title = "Portal Address Unknown"
+
+
 class OAuthInvalidState(OAuthError):
     status_code = 400
     title = "Invalid OAuth State"

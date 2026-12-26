@@ -7,7 +7,7 @@ sidebar_label: 환경 변수
 
 # 환경 변수
 
-포털은 설정을 `.env`에서 읽습니다. 번들된 `.env.example`은 `docker-compose.yml`이 컨테이너에 전달하는 키를 열거합니다. 전달하지 않는 설정은 아래 읽기 순서에서 따로 나열합니다. 설치 마법사(`scripts/install.sh`)가 필수 키를 강한 기본값으로 채워 주고 나머지는 필요에 따라 설정합니다.
+포털은 설정을 `.env`에서 읽습니다. 번들된 `.env.example`은 `docker-compose.yml`이 컨테이너에 전달하는 키를 열거합니다. 전달하지 않는 키는 아래 읽기 순서에 적었습니다. 설치 마법사(`scripts/install.sh`)가 필수 키를 강한 기본값으로 채워 주고 나머지는 필요에 따라 설정합니다.
 
 :::note 대상 독자
 배포를 튜닝하는 운영자. `.env` 파일과 Docker Compose의 변수 치환에 익숙해야 합니다.
@@ -18,20 +18,9 @@ sidebar_label: 환경 변수
 1. 레포 루트의 `.env`를 `docker-compose`가 자동 로드합니다.
 2. 백엔드 코드는 `os.getenv()`를 **런타임에** 호출하며, 모듈 import 시점에 읽지 않습니다. Compose는 컨테이너를 만들 때만 `.env`를 읽으므로, 값을 바꾼 뒤에는 `docker-compose up -d`로 설정이 바뀐 서비스를 다시 만들어야 합니다. `docker-compose restart`는 이전 값을 그대로 씁니다. 재빌드는 필요 없습니다.
 3. Compose는 `docker-compose.yml`의 `${VAR}` 참조를 `docker-compose up` 시점에 `.env`에서 치환합니다.
-4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. `.env.example`의 키는 모두 백엔드, 워커, beat에 전달되며, 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
+4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. `.env.example`의 키는 모두 백엔드, 워커, beat에 전달되고 API 요청에만 쓰는 키는 백엔드에만 전달됩니다. 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
 5. `docker-compose`를 실행하는 셸에 export된 값은 `.env`보다 우선합니다. 그래서 명령줄 도구용으로 export해 둔 개인 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`이 포털에 전달되고, 포털은 그 토큰으로 풀 리퀘스트 코멘트를 게시합니다. 이 변수를 export하지 않은 셸에서 `docker-compose`를 실행하세요. 포털은 일반 이름을 먼저 읽으므로 `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN`을 설정해도 해결되지 않습니다.
-
-6. 이 문서의 설정 가운데 `docker-compose.yml`에도 `.env.example`에도 없는 것이 있습니다. Docker Compose에서는 `.env`에 적어도 효과가 없습니다. `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_RATE_LIMIT`, `PASSWORD_RESET_CONFIRM_RATE_LIMIT`, `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS`, `REFRESH_RATE_LIMIT`, `REGISTRATION_RATE_LIMIT`, `SMTP_FROM`, `SMTP_USE_STARTTLS`, `SMTP_TIMEOUT_SECONDS`, `NOTIFICATION_HTTP_TIMEOUT_SECONDS`, `OAUTH_LOGIN_REDIRECT_DEFAULT`, `OAUTH_LOGIN_REDIRECT_FAILURE`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_HTTP_TIMEOUT_SECONDS`, `SBOM_AUTHOR`, `SCAN_SCOPE_FILTER_ENABLED`, `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED`, `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED`, `EOL_ENABLED`, `EOL_SNAPSHOT_PATH`, `EOL_FEED_URL_TEMPLATE`, `EOL_REFRESH_ENABLED`, `EOL_REFRESH_TIMEOUT_SECONDS`, `DISK_HARD_LIMIT_PCT`, `DISK_GUARD_EXTRA_PATHS`, `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT`, `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBSOCKET_AUTH_TIMEOUT_SECONDS`, `JSONB_ROW_SIZE_LIMIT_BYTES`, `SCAN_LOAD_TEST_DELAY_ENABLED`, `SCAN_LOAD_TEST_DELAY_SECONDS`입니다. 표의 기본값이 적용됩니다. 값을 바꾸려면 `docker-compose.yml` 옆의 `docker-compose.override.yml`에 값을 명시해 넣습니다. 해당 설정을 써야 하는 서비스마다 넣어야 합니다. API 요청에 작용하는 설정(비밀번호 재설정, 요청 제한 키 등)은 `backend`에, 스캔과 백그라운드 작업에 작용하는 설정은 워커(`worker-scan`, `worker-default`, `worker-engine`, `worker-security-check`)와 `beat`에 넣습니다. 확실하지 않으면 모두에 넣으세요. override는 각 서비스의 기존 environment에 더해집니다.
-
-   ```yaml
-   # docker-compose.override.yml
-   services:
-     backend:
-       environment:
-         PASSWORD_RESET_BASE_URL: https://<your-domain>
-   ```
-
-   그런 다음 `docker-compose up -d`로 컨테이너를 다시 만듭니다. 중간에 멈추면 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` 순서로 실행합니다. Helm 설치는 `env.extraEnv`를 씁니다. 가장 영향이 큰 것은 `PASSWORD_RESET_BASE_URL`입니다. 기본값이 `http://localhost:5173`이라 override가 없으면 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다.
+6. 요청 횟수 제한은 `5/minute`, `100/hour`처럼 횟수와 기간으로 적습니다. 기간은 `second`, `minute`, `hour`, `day`, `month`, `year` 중 하나입니다. 다른 형식(`5`, `5/min`, `off`)이면 포털은 기본값을 쓰고 로그에 `config.rate_limit_invalid`를 남깁니다. `install.sh`, `upgrade.sh`, Helm 훅이 시작 전에 돌리는 설정 검사는 실패하고 그 키를 알려 줍니다.
 
 아래 모든 키는 백엔드 코드(`apps/backend/core/config.py`와 열에 적힌 모듈), `docker-compose.yml`, `scripts/*` 중 한 곳에서 읽습니다. 어디서 읽는지는 **읽는 위치** 열에 적혀 있습니다. 이 페이지는 운영자가 설정할 만한 키를 싣습니다. 내부 조정용 키와, 해당 기능의 페이지에만 설명된 일부 운영 키는 모두 싣지 않았습니다.
 
@@ -44,7 +33,7 @@ sidebar_label: 환경 변수
 | `SECRET_KEY` | 마법사(`openssl rand -hex 32`) | `config.py` | JWT 서명 키 (HS256). 비-dev에서 최소 32자. 회전 시 모든 refresh token 무효. |
 | `DATABASE_URL` | 마법사 | `config.py`, `docker-compose.yml` | `postgresql+asyncpg://user:pass@postgres:5432/trustedoss`. compose 서비스명 `postgres` 호스트 사용. |
 | `CORS_ALLOWED_ORIGINS` | 마법사 | `config.py` | 콤마 분리. 프로덕션은 origin을 명시적으로 열거해야 하며 `allow_credentials=true`와 함께 `*` 사용 시 부팅에서 거부됩니다. |
-| `DOMAIN` | 마법사 | `docker-compose.yml` | Traefik의 host-rule이 사용하는 호스트명. scheme과 path는 제거. |
+| `DOMAIN` | 마법사 | `docker-compose.yml`, `config.py` | Traefik의 host-rule이 쓰는 호스트명입니다. 다른 주소를 설정하지 않았을 때 포털이 보내는 링크에도 씁니다. scheme과 path는 뺍니다. |
 | `API_KEY_HMAC_SECRET` | 마법사 | `config.py` | 저장된 API 키를 보호하는 키. 32자 이상. `APP_ENV`가 `dev`가 아니면 필수이며, 없으면 백엔드가 시작을 거부합니다. 값을 바꾸면 이전 값으로 발급한 API 키가 인증되지 않으므로 한 번 정하고 유지하세요. |
 | `POSTGRES_PASSWORD` | 마법사 | `docker-compose.yml` | 번들 `postgres` 서비스의 PostgreSQL 슈퍼유저(소유자 역할) 비밀번호. `trustedoss`는 자리 표시 값일 뿐이므로, 마법사 없이 `.env`를 작성한다면 실제 값을 정하세요. `$`와 공백은 피합니다. |
 
@@ -52,7 +41,7 @@ sidebar_label: 환경 변수
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `APP_ENV` | 코드 기본값은 `dev`, 번들 Compose 파일과 Helm 차트는 `prod` | `config.py` | `dev`, `staging`, `prod` 중 하나입니다. CORS와 로그 기본값 외에 비밀값 시작 검사(`dev`가 아니면 `API_KEY_HMAC_SECRET`이 없을 때 백엔드가 시작하지 않음), refresh 쿠키의 `Secure` 속성(`prod`에서만 붙음), `Origin` 헤더가 없는 WebSocket 핸드셰이크 허용 여부(`dev`에서만 허용)를 정합니다. |
+| `APP_ENV` | `dev`(코드 기본값). 번들 Compose 파일과 Helm 차트는 `prod` | `config.py` | `dev`, `staging`, `prod` 중 하나입니다. CORS와 로그 기본값 외에 비밀값 시작 검사(`dev`가 아니면 `API_KEY_HMAC_SECRET`이 없을 때 백엔드가 시작하지 않음), refresh 쿠키의 `Secure` 속성(`prod`에서만 붙음), `Origin` 헤더가 없는 WebSocket 핸드셰이크 허용 여부(`dev`에서만 허용)를 정합니다. |
 | `LOG_LEVEL` | `INFO` | `config.py` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 | `LOG_MAX_SIZE` | `20m` | `docker-compose.yml` | 컨테이너 로그 파일이 회전하는 크기. |
 | `LOG_MAX_FILE` | `5` | `docker-compose.yml` | 컨테이너마다 보관하는 회전 파일 수. 기본 크기와 합치면 서비스당 100 MB입니다. |
@@ -111,7 +100,7 @@ sidebar_label: 환경 변수
 | `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `integrations/trivy.py` | Trivy DB를 받아오는 OCI 저장소. air-gapped 사내 미러로 오버라이드 — [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
 | `TRIVY_DB_REFRESH_HOURS` | `168` (주간) | `integrations/trivy.py` | 갱신 일정이 아닙니다. Celery beat 태스크 `trivy_db_refresh`는 이 값과 관계없이 일요일 03:00에 실행됩니다. 이 값은 상태 화면의 다음 갱신 시각과, BomLens 엔진 스캔이 허용하는 데이터베이스의 최대 나이(일 단위로 올림한 간격의 2배에 2일을 더한 값, 최대 30일, 기본 16일)를 정합니다. `TRIVY_DB_BOOTSTRAP_ON_START=false`이면 재매칭 대기열 판단에도 쓰입니다. 일정을 바꾸지 않고 이 값만 낮추지 마세요. 데이터베이스가 허용 기간을 넘기면 스캔이 실패합니다. [취약점 데이터](../admin-guide/vulnerability-data.md)를 참고하세요. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | DB가 풀리는 디렉터리. 공유 `trivy-cache` 볼륨이 뒷받침 — 워커(rw)와 backend(ro)가 함께 마운트해 관리자 health/disk 패널이 DB 상태를 읽을 수 있다. |
-| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | 0.31.0에서는 효과가 없습니다. 이 값을 읽는 코드가 없으며, `trivy sbom` 실행 제한은 30분으로 고정되어 있습니다. |
+| `TRIVY_TIMEOUT_SECONDS` | `1800` | `config.py` | `trivy sbom` 한 번에 허용하는 최대 시간(초)이며 60에서 21600까지입니다. in-process 소스 스캔과 SBOM 업로드의 취약점 매칭, 재매칭에 적용합니다. 스캔 자체의 시간 제한(`SCAN_SOFT_TIME_LIMIT_SECONDS`)도 그대로 적용됩니다. `3000`을 넘기면 기본 워커가 멈출 때 기다리는 시간(`docker-compose.yml`에서 `worker-default`의 `stop_grace_period`, Helm은 `worker.default.terminationGracePeriodSeconds`, 둘 다 3900초)도 이 값에 900을 더한 값 이상으로 올리세요. 그러지 않으면 재시작할 때 재매칭이 중간에 끊기고 처음부터 다시 실행됩니다. BomLens 엔진은 `SCAN_BOMLENS_STAGE2_TIMEOUT_SECONDS`를 씁니다. |
 
 ### KEV 카탈로그 {#kev-catalog}
 
@@ -168,7 +157,7 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `VCS_CONNECTIONS_ENABLED` | `false` | `config.py` | [코드 호스트 연결](../admin-guide/vcs-connections.md)입니다. super_admin이 GitHub나 GitLab 호스트용 액세스 토큰을 등록해 그룹에 연결하고, GitHub App 자격 증명이 커밋 상태를 게시하도록 허용합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있는 동안 `/v1/admin/vcs-connections` 경로와 앱 자격 증명의 커밋 상태 허용 경로는 모두 404를 응답하고 OpenAPI 문서에서도 빠지며, 어떤 프로젝트도 연결을 쓰지 않습니다. 풀 리퀘스트 코멘트는 설정과 상관없이 지금처럼 `GITHUB_TOKEN`과 `GITLAB_TOKEN`을 씁니다. 연결 호출은 환경의 프록시가 그 호스트에 적용되면(`HTTPS_PROXY`나 `ALL_PROXY` 설정, `NO_PROXY`에 없는 호스트) 프록시를 거치고, 그렇지 않으면 호스트 이름을 확인한 주소로 바로 접속합니다. |
 | `DEPLOYMENT_RECORDS_ENABLED` | `false` | `config.py` | [배포 기록](deployment-records-api.md)입니다. 사람이나 CI가 어떤 서비스가 어느 환경에서 프로젝트의 어떤 스캔이나 릴리스를 돌리는지 보고합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있는 동안 배포 경로 두 개는 404를 응답하고 OpenAPI 문서에서도 빠지며, 기록은 쓰이지 않고, 결과 목록 필터는 `priority_reason=deployed_production`을 모르는 값처럼 거절하며, 저장된 우선순위는 지금처럼 모델 p1로 계산합니다. 모델 p2는 이 변수와 `SERVICES_ENABLED`가 모두 켜져 있을 때만 적용됩니다. 서비스가 꺼져 있으면 이 값과 상관없이 모델 p1 그대로입니다. 이때 `PRIORITY_STORAGE_ENABLED`도 켜져 있으면, 아직 연결된 서비스의 현재 기록이 운영에서 돈다고 보고한 스캔에 있는 결과는 근거 코드 `deployed_production`을 받고 등급이 한 단계 올라갑니다. 경로를 쓰려면 `SERVICES_ENABLED`도 켜야 합니다. 켜거나 끄면 모델이 바뀌고, 저장된 값은 다음 재계산 계기나 매일 도는 보강 작업 때 바뀐 모델로 다시 계산됩니다. |
 | `GATE_VERDICTS_ENABLED` | `false` | `config.py` | [게이트 판정](gate-verdicts-api.md)입니다. `POST /v1/projects/{id}/gate-verdicts`가 커밋의 모든 게이트를 평가해 판정을 저장하고, 프로젝트의 코드 호스트 연결로 커밋 상태를 게시합니다. 게시하려면 `VCS_CONNECTIONS_ENABLED`도 켜야 하고, 연결이 없으면 판정만 저장하고 `posted: false`로 답합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있으면 이 경로는 404로 답하고 OpenAPI 문서에서 빠집니다. 결과를 모르거나 실패한 상태를 다시 게시하고 저장된 판정을 다시 평가하는 `trustedoss.gate_verdict_repost`(5분마다, 기본 일정에 포함)를 beat 프로세스가 돌려야 하며, beat 일정에 이 작업이 없으면 설정해도 꺼진 상태로 남고 로그에 설정 오류 `config.gate_verdicts_without_repost`를 남깁니다. [재평가와 재게시](gate-verdicts-api.md#reevaluation)를 봅니다. |
-| `PORTAL_PUBLIC_URL` | _(비어 있음)_ | `policy_gate.py`, `portal_urls.py` | 코드 호스트에 보내는 링크에 쓰는 이 포털의 주소입니다. 머지 요청·풀 리퀘스트 코멘트의 프로젝트 링크와, 게이트 판정 커밋 상태에서 판정 화면으로 가는 링크에 씁니다. 커밋 상태 링크는 사용자 정보, 쿼리, 조각이 없는 https 주소일 때만 보냅니다. 비어 있으면 링크가 없습니다. |
+| `PORTAL_PUBLIC_URL` | _(비어 있음)_ | `policy_gate.py`, `portal_urls.py` | 코드 호스트에 보내는 링크에 쓰는 이 포털의 주소입니다. 머지 요청·풀 리퀘스트 코멘트의 프로젝트 링크와, 게이트 판정 커밋 상태에서 판정 화면으로 가는 링크에 씁니다. 커밋 상태 링크는 사용자 정보, 쿼리, 조각이 없는 https 주소일 때만 보냅니다. 비어 있으면 링크가 없습니다. 비밀번호 재설정 메일과 로그인 뒤 돌아가는 주소에도 씁니다. `APP_ENV=dev`가 아닐 때 `http://` 주소이거나 주소 형식이 아니면 `python -m scripts.check_config`와 시작할 때의 백엔드 로그에 경고가 나옵니다. |
 | `HOST_TEXT_LANGUAGE` | `en` | `config.py` | 포털이 코드 호스트에 쓰는 글의 언어입니다. 게이트 판정 커밋 상태 설명, 머지 요청·풀 리퀘스트 코멘트, CI 잡 로그 요약에 적용합니다. `en` 또는 `ko`이며, 다른 값은 `en`으로 처리하고 한 번 로그에 남깁니다. 배포 전체에 하나의 값을 씁니다. 코멘트의 게이트 사유 줄과 탐지 결과의 값은 영어 그대로입니다. |
 | `GATE_VERDICT_RATE_LIMIT` | `60/minute` | `config.py` | [게이트 판정](gate-verdicts-api.md#limits) 쓰기 횟수 한도입니다. API 키마다, 사용자 토큰이면 사람마다 세며 권한 확인 뒤에 검사합니다(429와 `Retry-After`). 쓰기 하나는 커밋 잠금을 기다리는 동안과 게시하는 동안 데이터베이스 연결 하나를 씁니다. |
 | `COMMIT_STATUS_PENDING_ENABLED` | `false` | `config.py` | [대기 상태](../admin-guide/commit-status-guard.md)입니다. GitLab 파이프라인 훅이 `POST /v1/webhooks/gitlab/projects/{id}/pipeline`으로, GitHub App의 `pull_request` 이벤트가 `POST /v1/webhooks/github-app`으로 들어오면 파이프라인 커밋에 게이트 이름으로 `pending` 상태를 게시하고, 판정이 나오면 판정이 그 자리를 대신합니다. 이미 판정을 게시하고 차단 게이트가 있는 프로젝트에만 적용합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있으면 두 경로 모두 404로 답하고 OpenAPI 문서에서 빠집니다. `GATE_VERDICTS_ENABLED`가 적용 중이고 beat 프로세스가 `trustedoss.commit_status_guard`(5분마다, 기본 일정에 포함)를 돌릴 때만 켜진 것으로 봅니다. 이 작업은 첫 게시에 실패한 대기 상태도 다시 게시합니다. 조건이 맞지 않으면 꺼진 상태로 남고 로그에 설정 오류 `config.commit_status_guard_missing`을 남깁니다. |
@@ -234,8 +223,6 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `SCAN_CONTAINER_ENGINE` | `inprocess` | `config.py` | **코드와 데모의 기본값은 `inprocess`이고 `docker-compose.yml`과 Helm 차트는 `bomlens`로 설정합니다.** 컨테이너 이미지 스캔을 실행할 엔진을 `SCAN_ENGINE`과 따로 고릅니다. `inprocess`는 워커가 `trivy image`를 실행하고, `bomlens`는 엔진 워커에서 BomLens 이미지를 `MODE=IMAGE`로 실행해 Docker 소켓 없이 레지스트리에서 이미지를 읽습니다. 스캔이 큐에 들어갈 때 읽습니다. `bomlens`에는 `SCAN_ENGINE=bomlens`와 같은 준비가 필요하고, 레지스트리 인증 정보가 저장된 레지스트리의 이미지는 거부합니다. 그 밖의 값은 `inprocess`로 읽습니다. [동적 스캔 실행기 → 엔진으로 실행하는 컨테이너 이미지 스캔](../admin-guide/scan-engine.md#engine-container-scans)을 참고하십시오. |
 | `SCAN_BOMLENS_IMAGE_TIMEOUT_SECONDS` | `1800` | `config.py` | BomLens 이미지 스캔 한 번이 실행될 수 있는 시간(초)입니다. 넘기면 중지하고 스캔이 실패합니다. 60..21600 범위로 제한합니다. |
 | `SCAN_TRIVY_CACHE_VOLUME` | *(비어 있음)* | `config.py` | 워커의 Trivy 데이터베이스가 있는 명명 볼륨입니다. 네트워크가 없는 2단계에 읽기 전용으로 마운트합니다. `SCAN_DOCKER_VOLUME_STRATEGY=named`에서는 필수입니다(compose: `<project>_trivy-cache`). |
-| `SCAN_LOAD_TEST_DELAY_ENABLED` | `false` | `config.py` | 부하 시험 전용입니다. 켜면 스캔 작업이 cdxgen과 Trivy를 실행하지 않고 `SCAN_LOAD_TEST_DELAY_SECONDS`만큼 기다린 뒤 성공으로 표시합니다. `APP_ENV=dev`가 아니면 켜도 적용되지 않고 경고가 남습니다. 켜져 있는 동안의 스캔은 모두 실제 결과가 아니므로 운영 배포에서는 쓰지 마십시오. |
-| `SCAN_LOAD_TEST_DELAY_SECONDS` | `5` | `config.py` | 부하 시험 모드의 스캔 작업이 끝나기 전에 기다리는 시간(초)입니다(`SCAN_LOAD_TEST_DELAY_ENABLED` 참고). `[0.1, 3600]` 범위로 제한됩니다. 위 설정이 켜져 있고 `APP_ENV=dev`일 때만 적용됩니다. |
 | `SCANCODE_ENABLED` | Docker Compose에서는 `true`, 그 밖에는 꺼짐 | `config.py`, `docker-compose.yml` | 프로젝트 자체 소스 파일의 라이선스를 scancode로 탐지할지 정합니다. `docker-compose.yml`은 `.env`에 값이 없으면 `true`를 전달합니다. compose 없이 실행하면 코드 기본값은 꺼짐이고 Helm 차트도 이 키를 설정하지 않으므로, Helm 설치에서 켜려면 `env.extraEnv`에 넣어야 합니다. 취약점 매칭에는 쓰이지 않으므로, 탐지된 자체 소스 라이선스를 쓰지 않는다면 꺼 두세요. `true` / `1` / `yes`일 때만 켜집니다. |
 | `SCANCODE_TIMEOUT_SECONDS` | `600` | `config.py` | scancode first-party 라이선스 단계의 hard wall-clock 한도. 타임아웃 시 declared 라이선스만으로 스캔을 계속합니다(best-effort). |
 | `SCANCODE_MAX_FILES` | `20000` | `config.py` | 적격 first-party 파일(제외 필터 적용 후) 상한. 초과 시 scancode를 건너뛰고 declared 라이선스만 유지합니다. |
@@ -263,7 +250,7 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `MALICIOUS_WAIVE_MAX_DAYS` | `30` | `license_policy_service.py` | 악성 패키지 면제의 최대 수명입니다. `LICENSE_WAIVE_MAX_DAYS`보다 짧게 잡았습니다. 라이선스 면제는 결론일 수 있지만 악성 면제는 권고에 이의를 제기하는 동안 시간을 버는 장치이기 때문입니다. 값을 낮춰도 이미 작성된 면제가 짧아지지는 않습니다. |
 | `MALICIOUS_SNAPSHOT_STALE_DAYS` | `60` | `config.py` | 관리자 화면이 악성 스냅샷을 오래됐다고 표시하는 기준입니다. 권고가 매일 나오므로 지원 종료 화면의 180일보다 짧습니다. |
 | `EOL_ENABLED` | `true` | `config.py` | 지원 종료(EOL) 표시: endoflife.date 추적 제품 목록에 맞는 컴포넌트를 공유 카탈로그에 `eol` / `supported` / `unknown`으로 기록합니다. 완전 오프라인 — 판정은 릴리스에 포함된 스냅샷에서 나오며 외부 전송이 없습니다. 정확히 `false` / `0` / `no` 만 끕니다. [컴포넌트·라이선스 → 지원 종료 표시](../user-guide/components-and-licenses.md#end-of-life-flagging) 참고. |
-| `EOL_SNAPSHOT_PATH` | *(빈 값 — 벤더 파일)* | `config.py` | endoflife.date 스냅샷 재정의. air-gapped 설치에서는 연결된 호스트에서 더 신선한 스냅샷을 만들어(`python3 scripts/refresh_eol_snapshot.py`) 마운트한 뒤 이 변수로 지정합니다. |
+| `EOL_SNAPSHOT_PATH` | *(비어 있음: 릴리스에 포함된 파일)* | `config.py` | endoflife.date 스냅샷 재정의. air-gapped 설치에서는 연결된 호스트에서 더 신선한 스냅샷을 만들어(`python3 scripts/refresh_eol_snapshot.py`) 백엔드, 워커, beat에 마운트한 뒤 컨테이너 안의 경로를 이 변수에 적습니다. |
 | `EOL_REFRESH_ENABLED` | `false` | `config.py` | 실시간 수집 opt-in: 주간 beat가 `EOL_FEED_URL_TEMPLATE`에서 신선한 라이프사이클 데이터를 내려받습니다. **기본 꺼짐** — 새로운 외부 전송이기 때문입니다. beat의 로컬 재기록 패스는 이 값과 무관하게 실행됩니다. 정확히 `true` / `1` / `yes` 토큰만 켭니다(fail-closed, SCANOSS 방식). |
 | `EOL_FEED_URL_TEMPLATE` | `https://endoflife.date/api/{product}.json` | `config.py` | 실시간 수집용 제품별 API 템플릿(`{product}` 치환). 내부 미러를 지정하면 전송이 사내에 머뭅니다. |
 | `EOL_REFRESH_TIMEOUT_SECONDS` | `15` | `config.py` | 실시간 수집 시 제품 요청당 HTTP 타임아웃. `[1, 120]` 범위이며, 전체 수집은 별도로 60초 wall-clock으로 제한됩니다. |
@@ -295,7 +282,7 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED` | `false` | `config.py` | 업로드의 선택 필드 [`service`, `environment`](sarif-upload-api.md#reported-service)를 받습니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켠 것으로 봅니다. 꺼져 있는 동안 업로드는 두 이름을 `ignored_fields`에 싣고 아무것도 저장하지 않으며, `GET /v1/services/{service_id}/link-suggestions`는 404로 응답합니다. 이 값은 업로드 키를 가진 쪽이 보고한 값이라 서비스 연결 제안으로만 보이고, 우선순위, 노출, 환경, 연결을 바꾸지 않습니다. 백엔드에 설정합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `SECURITY_CHECK_PROXY_MAX_BODY_BYTES` | `11534336` | `docker-compose.yml` | Traefik에서 업로드 경로에 거는 본문 상한입니다. 위 값보다 크게 두십시오. |
 | `WORKER_SECURITY_CHECK_MEMORY_LIMIT` | `3g` | `docker-compose.yml` | `worker-security-check`의 메모리 상한입니다. |
-| `JSONB_ROW_SIZE_LIMIT_BYTES` | `262144` (256 KB) | `config.py` | writer가 truncate + warn하기 전 행당 JSON 바이트 상한. 한 행에 지나치게 큰 페이로드가 쌓이는 것을 막습니다. |
+| `JSONB_ROW_SIZE_LIMIT_BYTES` | `262144` (256 KB) | `config.py` | writer가 truncate + warn하기 전 행당 JSON 바이트 상한. 한 행에 지나치게 큰 페이로드가 쌓이는 것을 막습니다. 1024~209715200. |
 
 ## 스캔 보존(retention) {#scan-retention}
 
@@ -323,35 +310,35 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 |---|---|---|---|
 | `WEBSOCKET_MAX_CONNECTIONS_PER_USER` | `8` | `config.py` | 사용자당 동시 커넥션 상한. 모든 백엔드 프로세스가 공유하는 Redis 기반 레지스트리로 적용되므로 워커나 파드 수와 무관하게 정확합니다(스캔 상세 화면 하나가 탭 하나당 소켓 두 개를 쓰므로, 8이면 탭 네 개를 동시에 열어도 문제없습니다). 사용자를 상한 이상으로 밀어 올리는 커넥션은 받아들이고, 그 사용자의 가장 오래된 커넥션을 close code 1001(`reason="newer_connection"`)로 닫습니다. |
 | `WEBSOCKET_MAX_CONNECTIONS_GLOBAL` | `500` | `config.py` | 전체 사용자를 합친 동시 커넥션 상한. 위와 같은 Redis 기반 레지스트리를 씁니다. 이 상한을 넘기게 될 커넥션은 다른 사용자의 커넥션을 대신 닫는 것이 아니라 그 자체를 거부합니다(close code 4429, `reason="capacity_at_limit"`). |
-| `WEBSOCKET_AUTH_TIMEOUT_SECONDS` | `1.0` | `config.py` | 첫 `{"type":"auth"}` 프레임을 기다리는 시간. 그 시간 안에 받지 못하면 1008 / `reason="auth_timeout"`으로 닫힘. |
+| `WEBSOCKET_AUTH_TIMEOUT_SECONDS` | `1.0` | `config.py` | 첫 `{"type":"auth"}` 프레임을 기다리는 시간. 그 시간 안에 받지 못하면 1008 / `reason="auth_timeout"`으로 닫힘. 0.1~60. |
 
 ## 알림
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
 | `SMTP_HOST` | (비어있음) | `config.py` | SMTP 서버. 없으면 이메일 알림이 `NotificationDisabled`를 raise하고 채널은 건너뜁니다. |
-| `SMTP_PORT` | `587` | `config.py` | SMTP 포트. 587에서 STARTTLS 기대. |
+| `SMTP_PORT` | `587` | `config.py` | SMTP 포트입니다. 보통 STARTTLS를 쓰는 `587`입니다. 465 포트(처음부터 TLS로 연결)는 지원하지 않습니다. |
 | `SMTP_USER` | (비어있음) | `config.py` | SMTP 사용자명. |
 | `SMTP_PASSWORD` | (비어있음) | `config.py` | SMTP 비밀번호. |
-| `SMTP_USE_STARTTLS` | `true` | `config.py` | 465에서 implicit TLS를 요구하는 SMTP 서버 또는 25 테스트 시에만 `false`. |
+| `SMTP_USE_STARTTLS` | `true` | `config.py` | 로그인하기 전에 STARTTLS로 연결을 암호화합니다. `false`면 메일과 SMTP 비밀번호가 암호화되지 않은 채 전송되므로, 같은 호스트의 릴레이나 테스트 서버에만 쓰세요. 처음부터 TLS로 연결하는 방식(465 포트)은 어느 값으로도 지원하지 않습니다. |
 | `SMTP_FROM` | `no-reply@trustedoss.local` | `config.py` | 발송하는 알림의 `From:` 헤더. 환경별 오버라이드 권장. |
-| `SMTP_TIMEOUT_SECONDS` | `10` | `config.py` | 호출당 SMTP 소켓 타임아웃. |
+| `SMTP_TIMEOUT_SECONDS` | `10` | `config.py` | 호출당 SMTP 소켓 타임아웃(1~300). |
 | `SLACK_WEBHOOK_URL` | (비어있음) | `config.py` | `super_admin` 알림용 조직 단위 Slack Webhook. 팀별 Webhook은 UI에서 구성. |
 | `TEAMS_WEBHOOK_URL` | (비어있음) | `config.py` | 조직 단위 MS Teams Webhook. |
-| `NOTIFICATION_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | Slack / Teams Webhook 아웃바운드 HTTP 타임아웃. |
+| `NOTIFICATION_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | Slack / Teams Webhook 아웃바운드 HTTP 타임아웃이며 1에서 120까지입니다. |
 
 ## 비밀번호 재설정 {#password-reset}
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `PASSWORD_RESET_BASE_URL` | `http://localhost:5173` | `config.py` | 재설정 이메일에 임베드되는 프론트엔드 base URL. 링크 템플릿: `{base}/reset-password?token={token}`. |
+| `PASSWORD_RESET_BASE_URL` | (비어 있음) | `config.py` | 비밀번호 재설정 메일의 링크가 시작하는 주소입니다. 링크는 `{base}/reset-password?token={token}` 형식입니다. 비어 있으면 `PORTAL_PUBLIC_URL`, 그다음 `https://`와 `DOMAIN`(Helm은 `ingress.host`), 그다음 `http://localhost:5173`을 씁니다. `APP_ENV=dev`가 아닌 설치에서 마지막 주소를 쓰게 되면 `python -m scripts.check_config`와 백엔드 시작 로그가 경고합니다. 요청이 보낸 주소는 쓰지 않습니다. |
 | `PASSWORD_RESET_RATE_LIMIT` | `5/minute` | `config.py` | `POST /auth/forgot-password`에 대한 IP별 slowapi 한도. |
 | `REFRESH_RATE_LIMIT` | `30/minute` | `config.py` | `POST /auth/refresh`의 IP당 slowapi 상한입니다. 열려 있는 탭마다 주기적으로 갱신하므로 로그인 상한보다 높게 두되, 훔친 refresh 쿠키를 반복 호출해 갓 발급된 access 토큰을 계속 손에 쥐고 있을 수는 없을 만큼 낮게 잡았습니다. |
 | `LOGIN_THROTTLE_ENABLED` | `true` | `config.py` | 실패한 로그인을 IP뿐 아니라 주소 단위로도 셀지 여부입니다. 끄면 IP 제한만 남는데, 그것은 여러 주소에 흩어진 추측을 보지 못합니다. |
 | `LOGIN_THROTTLE_FAILURES` | `10` | `config.py` | 한 주소가 거절되기까지 허용하는 연속 실패 횟수입니다. IP 제한(분당 5회)보다 일부러 높게 둡니다. 5로 두면 한 대에서 로그인하는 사람이 이쪽에 먼저 걸려서, 문서에 적힌 IP 제한의 여섯 번째 429에 도달할 수 없고 비밀번호를 잘못 입력한 사람이 더 가혹한 쪽을 만나게 됩니다. 이 통제는 여러 출처에서 한 주소로 실패가 쌓이는 경우를 위한 것입니다. |
 | `LOGIN_THROTTLE_WINDOWS` | `60,300,900,1800` | `config.py` | 거절이 이어질 때 각 구간의 길이입니다(초). 마지막 값이 상한이며 그 뒤로는 되풀이됩니다. 구간은 스스로 만료되고, 다음 구간을 열려면 시도 한 번이 아니라 문턱만큼의 새 실패가 필요합니다. 그래서 남을 막아 두려면 추측을 계속 이어 가야 합니다. 다만 완전히 막을 수는 없습니다. N회 실패로 거절하는 장치는 N회 실패를 공급할 수 있는 사람이 계속 열어 둘 수 있습니다. 공격자가 멈추지 않아도 되는 복귀 경로는 둘입니다. 받은 편지함이 필요한 비밀번호 재설정, 그리고 `POST /v1/admin/users/{id}/unlock-sign-in` 입니다. 1 미만 값은 경고와 함께 거부됩니다. |
 | `PASSWORD_RESET_CONFIRM_RATE_LIMIT` | `5/minute` | `config.py` | `POST /auth/reset-password`에 대한 IP별 slowapi 한도. 이 엔드포인트는 토큰 자체가 자격증명이라 로그인과 같은 추측 공격 표면이고, 그래서 기본값도 로그인과 같게 뒀다. |
-| `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS` | `300` | `config.py` | 같은 주소로 두 번째 재설정 이메일 발송까지 최소 초 수. 쿨다운 시 `Retry-After`로 반환. |
+| `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS` | `300` | `config.py` | 같은 주소로 두 번째 재설정 이메일 발송까지 최소 초 수. 쿨다운 시 `Retry-After`로 반환. 최대 86400이며 `0`이면 끕니다. |
 
 ## OAuth (데모 SaaS 전용)
 
@@ -363,10 +350,10 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | `GITHUB_CLIENT_SECRET` | (비어있음) | `config.py` | GitHub OAuth App client secret. |
 | `GOOGLE_CLIENT_ID` | (비어있음) | `config.py` | Google OAuth client ID. |
 | `GOOGLE_CLIENT_SECRET` | (비어있음) | `config.py` | Google OAuth client secret. |
-| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | 서명된 `state` JWT 수명(CSRF 가드). RFC 6749 §10.12. |
-| `OAUTH_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | OAuth 공급자 API로의 아웃바운드 HTTP 타임아웃. |
-| `OAUTH_LOGIN_REDIRECT_DEFAULT` | `http://localhost:5173/` | `config.py` | OAuth 콜백 성공 후 SPA가 도착하는 곳. |
-| `OAUTH_LOGIN_REDIRECT_FAILURE` | `http://localhost:5173/login` | `config.py` | 콜백 실패 시 SPA가 도착하는 곳. `?error=oauth_failed` 수신. |
+| `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | 서명된 `state` JWT 수명(CSRF 가드). RFC 6749 §10.12. 60~3600. |
+| `OAUTH_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | OAuth 공급자 API로의 아웃바운드 HTTP 타임아웃(1~120). |
+| `OAUTH_LOGIN_REDIRECT_DEFAULT` | (비어 있음) | `config.py` | 통합 인증을 포함해 외부 공급자로 로그인한 뒤 브라우저가 돌아오는 주소입니다. 비어 있으면 `PASSWORD_RESET_BASE_URL`이 비어 있을 때와 같은 주소를 씁니다. |
+| `OAUTH_LOGIN_REDIRECT_FAILURE` | (비어 있음) | `config.py` | 그 로그인이 실패했을 때 돌아오는 주소이며 `?error=oauth_failed`가 붙습니다. 비어 있으면 같은 주소의 `/login`입니다. |
 
 ## 통합 인증 (일반 OpenID Connect) {#single-sign-on-generic-openid-connect}
 
@@ -375,7 +362,7 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | 키 | 기본값 | 읽는 곳 | 설명 |
 |---|---|---|---|
 | `OIDC_ISSUER` | (비어있음) | `config.py` | 발급자 URL입니다. 예: `https://login.example.com`. 반드시 `https`여야 합니다. 이 요청 하나가 나머지 모든 엔드포인트를 결정하므로 손댈 수 없어야 합니다. 문서가 지정한 엔드포인트가 발급자와 같은 호스트인지도 로그인 시점에 확인합니다. |
-| `OIDC_CLIENT_ID` | (비어있음) | `config.py` | 제공자에 등록한 클라이언트 아이디입니다. |
+| `OIDC_CLIENT_ID` | (비어있음) | `config.py` | 제공자에 등록한 클라이언트 아이디입니다. 제공자에는 콜백 주소로 `<포털 주소>/auth/oauth/oidc/callback`을 등록합니다(GitHub와 Google은 `oidc` 자리에 `github`, `google`). 포털 주소는 `PORTAL_PUBLIC_URL`이고, 비어 있으면 `https://`와 `DOMAIN`입니다. 둘 다 없으면 로그인이 503을 반환합니다(`APP_ENV=dev`에서는 요청의 주소를 씁니다). |
 | `OIDC_CLIENT_SECRET` | (비어있음) | `config.py` | 클라이언트 비밀입니다. 교환은 기밀 클라이언트 인가 코드 흐름입니다. |
 | `OIDC_SCOPES` | `openid email profile` | `config.py` | 로그인 시 요청할 스코프입니다. `openid`는 빠뜨려도 다시 채웁니다. |
 | `OIDC_GROUPS_CLAIM` | `groups` | `config.py` | 그룹 소속을 담은 userinfo 클레임입니다. 주소와 달리 고집할 표준 클레임이 없습니다. 어느 쪽이든 그룹 목록을 보증해 주는 것이 없기 때문입니다. |

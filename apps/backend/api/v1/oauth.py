@@ -45,6 +45,7 @@ from core.config import (
     demo_read_only,
     oauth_login_redirect_default,
     oauth_login_redirect_failure,
+    portal_public_base_url,
     refresh_token_expire_days,
 )
 from core.db import get_db
@@ -55,6 +56,7 @@ from schemas.oauth import OAuthProvidersResponse, OAuthProviderStatusOut
 from services.auth_service import StaleCredential
 from services.oauth_service import (
     NoOrganizationConfigured,
+    OAuthAddressUnknown,
     OAuthCallbackFailed,
     OAuthError,
     OAuthInvalidState,
@@ -93,14 +95,23 @@ def _problem_for_oauth_error(request: Request, exc: OAuthError) -> Response:
 def _redirect_uri_for(request: Request, provider: str) -> str:
     """Compute the absolute redirect_uri for the provider callback.
 
-    We cannot rely on a static config value because the deployment URL
-    varies (localhost / staging / prod / behind a proxy). We use Starlette's
-    ``request.url_for`` to build the canonical URL FastAPI registered for
-    the callback route — this stays correct across reverse-proxy
-    configurations as long as ``X-Forwarded-Proto`` / ``X-Forwarded-Host``
-    are honoured by the ASGI server.
+    The provider compares it with the address registered there, so it is the
+    portal's public address when that is known. The request says ``http``
+    behind a proxy that ends TLS, and its Host header is the sender's choice,
+    so only a development portal takes the address from there.
+
+    Raises:
+        OAuthAddressUnknown: no usable address is configured outside dev.
     """
-    return str(request.url_for("oauth_callback", provider=provider))
+    base = portal_public_base_url()
+    if base is None:
+        if app_env() != "dev":
+            raise OAuthAddressUnknown(
+                "Signing in through a provider needs the portal's public address. "
+                "An administrator has to set DOMAIN or PORTAL_PUBLIC_URL."
+            )
+        return str(request.url_for("oauth_callback", provider=provider))
+    return f"{base}{request.app.url_path_for('oauth_callback', provider=provider)}"
 
 
 def _set_refresh_cookie(response: Response, *, refresh_token: str) -> None:
@@ -140,7 +151,13 @@ def _absolute_redirect(target: str | None) -> str:
     parsed = urlsplit(default)
     if not parsed.scheme or not parsed.netloc:
         return default
-    return f"{parsed.scheme}://{parsed.netloc}{target}"
+    # The path the portal itself is served under is: the front end names its
+    # pages without it, unless it was built to know it.
+    base = urlsplit(portal_public_base_url() or "")
+    prefix = base.path if (base.scheme, base.netloc) == (parsed.scheme, parsed.netloc) else ""
+    if target == prefix or target.startswith((f"{prefix}/", f"{prefix}?", f"{prefix}#")):
+        prefix = ""
+    return f"{parsed.scheme}://{parsed.netloc}{prefix}{target}"
 
 
 def _failure_redirect(reason: str) -> RedirectResponse:
@@ -254,6 +271,8 @@ async def authorize(
     302 → provider's authorize URL with a signed state. Returns:
       - 503 + ``oauth_provider_disabled`` Problem Details when the
         provider's client id/secret is not configured.
+      - 503 Problem Details when the portal's own address is unknown (see
+        :func:`_redirect_uri_for`).
       - 404 Problem Details when the provider name is unknown (FastAPI's
         Literal[] gate normally catches this; the explicit branch survives
         future enum widening).
@@ -269,8 +288,8 @@ async def authorize(
     if demo_read_only():
         return _demo_read_only_blocked(request, provider=provider)
 
-    callback_uri = _redirect_uri_for(request, provider)
     try:
+        callback_uri = _redirect_uri_for(request, provider)
         url, _state = initiate_oauth(
             provider=provider,
             redirect_uri=callback_uri,
@@ -278,7 +297,8 @@ async def authorize(
         )
     except OAuthProviderUnknown as exc:
         return _problem_for_oauth_error(request, exc)
-    except OAuthProviderUnavailable as exc:
+    except (OAuthProviderUnavailable, OAuthAddressUnknown) as exc:
+        log.warning("oauth_authorize_unavailable", provider=provider, reason=exc.title)
         return _problem_for_oauth_error(request, exc)
 
     log.info("oauth_authorize", provider=provider)
@@ -320,6 +340,17 @@ async def callback(
     if demo_read_only():
         return _demo_read_only_blocked(request, provider=provider)
 
+    if error == "redirect_uri_mismatch":
+        # The person did not cancel: the address registered with the provider
+        # is another one, and the operator needs the one that was sent.
+        log.error(
+            "oauth_callback_address_not_registered",
+            provider=provider,
+            portal_address=portal_public_base_url(),
+            callback_path=request.url.path,
+        )
+        return _failure_redirect("oauth_failed")
+
     if error:
         # User clicked "Cancel" on the consent page or the provider
         # otherwise declined. We do NOT log the raw provider error code
@@ -332,9 +363,8 @@ async def callback(
         log.warning("oauth_callback_missing_params", provider=provider)
         return _failure_redirect("oauth_missing_params")
 
-    callback_uri = _redirect_uri_for(request, provider)
-
     try:
+        callback_uri = _redirect_uri_for(request, provider)
         user, _access_token, refresh_token, redirect_after = await complete_oauth(
             session,
             provider=provider,
@@ -347,7 +377,7 @@ async def callback(
         return _failure_redirect("oauth_invalid_state")
     except OAuthProviderUnknown as exc:
         return _problem_for_oauth_error(request, exc)
-    except OAuthProviderUnavailable as exc:
+    except (OAuthProviderUnavailable, OAuthAddressUnknown) as exc:
         return _problem_for_oauth_error(request, exc)
     except OAuthCallbackFailed:
         log.warning("oauth_callback_failed", provider=provider)

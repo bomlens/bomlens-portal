@@ -325,6 +325,35 @@ def test_run_trivy_sbom_timeout_raises_trivy_timeout(
     assert "42" in str(excinfo.value)
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 1800), ("", 1800), ("3000", 3000), ("5", 60), ("999999", 21600), ("soon", 1800)],
+)
+def test_run_trivy_sbom_takes_its_limit_from_the_setting(
+    value: str | None, expected: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from integrations import trivy as trivy_adapter
+
+    monkeypatch.setenv("TRUSTEDOSS_SCAN_BACKEND", "real")
+    monkeypatch.setattr("integrations.trivy.shutil.which", lambda _name: "/usr/local/bin/trivy")
+    if value is None:
+        monkeypatch.delenv("TRIVY_TIMEOUT_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("TRIVY_TIMEOUT_SECONDS", value)
+    sbom_path = tmp_path / "sbom.cdx.json"
+    sbom_path.write_text("{}", encoding="utf-8")
+    limits: list[int] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        limits.append(kwargs["timeout_seconds"])
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs["timeout_seconds"])
+
+    monkeypatch.setattr("integrations.trivy.run_with_line_streaming", fake_run)
+    with pytest.raises(trivy_adapter.TrivyTimeout, match=f"exceeded {expected}s"):
+        trivy_adapter.run_trivy_sbom(sbom_path=sbom_path, output_dir=tmp_path / "trivy")
+    assert limits == [expected]
+
+
 def test_run_trivy_sbom_stderr_with_invalid_utf8_does_not_crash(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

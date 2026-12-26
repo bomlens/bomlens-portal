@@ -204,7 +204,7 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 PagerDuty: `TrustedOSSWorkspaceDiskCritical` (example rule, see [Alerting](./alerting.md); covers only the workspace mount; a host-wide disk alert needs a node-level exporter, since `/metrics` does not publish that).
 
 ### Customer impact
-- In-flight scans continue. New scans are **rejected** at the `DISK_HARD_LIMIT_PCT` threshold (default 95%): `POST /v1/projects/{id}/scans` answers `503` ("Workspace Disk Full"), and nothing is queued. A CI job retries later. The portal reads `DISK_HARD_LIMIT_PCT` from the backend container, which Compose does not fill from `.env` (see step 4).
+- In-flight scans continue. New scans are **rejected** at the `DISK_HARD_LIMIT_PCT` threshold (default 95%): `POST /v1/projects/{id}/scans` answers `503` ("Workspace Disk Full"), and nothing is queued. A CI job retries later.
 
 ### Diagnose
 <!-- docs-uat: id=oncall-disk-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-host-df -->
@@ -240,22 +240,12 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 3. **Trivy DB volume** (if `/admin/disk` shows `trivy_db` at fault): the Trivy DB is ~500 MB and should not grow further; if it has, prune the cache and re-download (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). Do not do this with `TRIVY_DB_BOOTSTRAP_ON_START=false`: nothing downloads on boot there, and the database stays missing.
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
-   # docker-compose.override.yml, next to docker-compose.yml:
-   #   services:
-   #     backend:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
-   #     worker-default:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
-   #     worker-scan:
-   #       environment:
-   #         DISK_HARD_LIMIT_PCT: "98"
+   # in .env: DISK_HARD_LIMIT_PCT=98
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
-   A line `DISK_HARD_LIMIT_PCT=98` in `.env` alone does nothing, because the compose file does not pass that variable on. Set it on all three services: scheduled scans, retries and follow-up scans are started by the workers and stay blocked if only `backend` has the new value. See [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on).
+   The backend and the workers read the value when their containers are created. Remove the line once space is free.
 
 ### Escalate
 - After workspace cleanup, disk still > 90%, OR

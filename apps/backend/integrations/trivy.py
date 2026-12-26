@@ -45,7 +45,12 @@ from typing import Any, Literal
 
 import structlog
 
-from core.config import scan_backend_mode, trivy_db_bootstrap_on_start, workspace_root
+from core.config import (
+    scan_backend_mode,
+    trivy_db_bootstrap_on_start,
+    trivy_timeout_seconds,
+    workspace_root,
+)
 from integrations._line_streamer import LineCallback, run_with_line_streaming
 from integrations._subprocess_env import scrubbed_env_for_trivy
 
@@ -291,7 +296,7 @@ def run_trivy_sbom(
     sbom_path: Path,
     output_dir: Path,
     *,
-    timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: int | None = None,
     backend: str | None = None,
     line_callback: LineCallback | None = None,
     verbose: bool = False,
@@ -330,9 +335,8 @@ def run_trivy_sbom(
         output_dir: Directory the worker owns for this scan. The report is
             written as ``<output_dir>/trivy-sbom.json`` so a single workspace
             can hold both image and SBOM reports without collision.
-        timeout_seconds: Per-stage timeout (default 30 min — SBOM scans are
-            CPU-bound, no network pull, so they finish well under image
-            scans, but the first run still has to load the vuln DB).
+        timeout_seconds: Per-stage timeout. None reads
+            ``TRIVY_TIMEOUT_SECONDS`` (default 30 minutes).
         backend: Override the scan backend (``real`` or ``mock``). Tests pass
             ``mock`` directly; production callers leave this as ``None`` and
             let ``scan_backend_mode()`` resolve from the env at call time
@@ -357,6 +361,8 @@ def run_trivy_sbom(
         FileNotFoundError: The SBOM file does not exist (caught early so
             we do not waste a Trivy process on a missing input).
     """
+    if timeout_seconds is None:
+        timeout_seconds = trivy_timeout_seconds()
     output_dir = _ensure_inside_workspace(output_dir, label="output_dir")
     sbom_path = _ensure_inside_workspace(sbom_path, label="sbom_path")
 

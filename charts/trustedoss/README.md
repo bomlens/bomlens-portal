@@ -214,7 +214,7 @@ connections before alembic runs.
 | `env.vcsConnections` | `false` | `VCS_CONNECTIONS_ENABLED`: code host connections (`/v1/admin/vcs-connections`) and the GitHub App commit-status switch. While `false` those routes answer 404 and the PR comment uses `GITHUB_TOKEN` and `GITLAB_TOKEN` as before. |
 | `env.deploymentRecords` | `false` | `DEPLOYMENT_RECORDS_ENABLED`: deployment records (`/v1/projects/{project_id}/deployments`, `/v1/services/{service_id}/deployments`) and priority model p2. While `false` those routes answer 404 and priorities stay on model p1. Also needs `env.services`. |
 | `env.gateVerdicts` | `false` | `GATE_VERDICTS_ENABLED`: `POST /v1/projects/{id}/gate-verdicts`, which stores the verdict for a commit and posts it as a commit status through the project's code host connection (posting also needs `env.vcsConnections`). While `false` the route answers 404. |
-| `env.portalPublicUrl` | `""` | `PORTAL_PUBLIC_URL`: the address of the portal used in links sent to a code host. The commit status link needs https. Empty: no links. |
+| `env.portalPublicUrl` | `""` | `PORTAL_PUBLIC_URL`: the address of the portal used in links sent to a code host. The commit status link needs https. Empty: no links. Password reset mails and the return from sign-in use it too, and `https://` with `ingress.host` when it is empty. With `ingress.tls.enabled=false`, set this to the address people open. |
 | `env.hostTextLanguage` | `en` | `HOST_TEXT_LANGUAGE`: language of the text written on a code host (commit status description, merge request comment, job log summary), `en` or `ko`. |
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`: days a stored gate verdict may be reposted and keeps the scan and security check runs it stands on out of retention. |
 | `env.commitStatusPending` | `false` | `COMMIT_STATUS_PENDING_ENABLED`: a pending commit status under the gate's name when a pipeline starts (GitLab Pipeline Hook to `/v1/webhooks/gitlab/projects/{id}/pipeline`) or a pull request is updated (GitHub App webhook to `/v1/webhooks/github-app`), until the verdict replaces it. Needs `env.gateVerdicts`. While `false` both routes answer 404. |
@@ -241,7 +241,7 @@ connections before alembic runs.
 | `env.trivy.dbRepository` | `ghcr.io/aquasecurity/trivy-db` | `TRIVY_DB_REPOSITORY` — OCI registry the worker pulls the cached DB from. Override for an air-gapped mirror. |
 | `env.trivy.dbRefreshHours` | `168` | `TRIVY_DB_REFRESH_HOURS` - the interval the admin screen shows. The refresh runs every Sunday at 03:00 UTC and this value does not change it. |
 | `env.trivy.dbCacheDir` | `/var/lib/trivy` | `TRIVY_DB_CACHE_DIR` — in-container path the cached DB lands at. |
-| `env.trivy.timeoutSeconds` | `300` | `TRIVY_TIMEOUT_SECONDS`. No effect in 0.31.0; a `trivy sbom` run is limited to 30 minutes. |
+| `env.trivy.sbomTimeoutSeconds` | `1800` | `TRIVY_TIMEOUT_SECONDS`: longest one `trivy sbom` run may take. The former `env.trivy.timeoutSeconds` (default `300`) never had an effect and is not read; remove it from your values file. |
 | `env.dbPool.*` | see `values.yaml` | Async + sync connection-pool sizing (B1). |
 | `env.scan.*` | see `values.yaml` | Scan rate limit / concurrency cap / time limits (B1+A1). |
 | `env.scancode.*` | see `values.yaml` | scancode license-detection guards (A2). |
@@ -476,7 +476,7 @@ first place.
 | `ingress.annotations` | cert-manager + nginx timeouts | `cert-manager.io/cluster-issuer` drives TLS issuance. |
 | `ingress.uploads.enabled` | `true` | One more Ingress per large upload path, ingress-nginx only. |
 | `ingress.uploads.<name>.bodySize` | `11m` / `33m` / `101m` / `10241m` | `securityCheck`, `sbom`, `sourceArchive`, `backupRestore`. |
-| `ingress.tls.enabled` | `true` | |
+| `ingress.tls.enabled` | `true` | With `false`, set `env.portalPublicUrl` too: links in mails and the callback of a sign-in provider otherwise use `https://`. |
 | `ingress.tls.secretName` | `""` | Defaults to `<fullname>-tls`. |
 
 ### Metrics and ServiceMonitor (`metrics.*`)

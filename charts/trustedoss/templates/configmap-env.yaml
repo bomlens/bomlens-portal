@@ -68,6 +68,11 @@ data:
   DEPLOYMENT_RECORDS_ENABLED: {{ .Values.env.deploymentRecords | quote }}
   # Links sent to a code host. Empty: no links.
   PORTAL_PUBLIC_URL: {{ .Values.env.portalPublicUrl | quote }}
+  {{- if and .Values.ingress.enabled .Values.ingress.host }}
+  # Address of links in mails and of the return from sign-in while
+  # PORTAL_PUBLIC_URL is empty.
+  DOMAIN: {{ .Values.ingress.host | quote }}
+  {{- end }}
   HOST_TEXT_LANGUAGE: {{ .Values.env.hostTextLanguage | quote }}
   # The gate verdict endpoint (stage 4). Off by default: the route is 404.
   GATE_VERDICTS_ENABLED: {{ .Values.env.gateVerdicts | quote }}
@@ -114,7 +119,7 @@ data:
   # TRIVY_DB_CACHE_DIR key was never consumed, so the worker silently cached
   # at $HOME/.cache/trivy inside the container layer).
   TRIVY_CACHE_DIR: {{ .Values.env.trivy.dbCacheDir | quote }}
-  TRIVY_TIMEOUT_SECONDS: {{ .Values.env.trivy.timeoutSeconds | quote }}
+  TRIVY_TIMEOUT_SECONDS: {{ .Values.env.trivy.sbomTimeoutSeconds | default 1800 | quote }}
   {{- if .Values.metrics.enabled }}
 
   # ---- Operational metrics (#572) ----
