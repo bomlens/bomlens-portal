@@ -182,6 +182,10 @@ If people sign in through GitHub, Google or OIDC, check the callback registered 
 - Automation that changes the status of many SCA findings through `POST /v1/projects/{id}/vulnerabilities:bulk-transition` has to send a `justification` of at least 10 characters for `exploitable`, `not_affected` and `false_positive`. The answer is HTTP 200 also when rows are refused, so check `failed` and the `error` of each row (`justification_required`).
 - Pull request and merge request comments go to the repository in the project's **Git URL**, and any other repository answers `422`. Check the Git URL of the projects whose requests get comments. If projects clone from another host name of the same GitLab, list it in `GITLAB_HOST_ALIASES` ([GitLab CI](../ci-integration/gitlab-ci.md)).
 
+## Upgrading to 0.31.1: scripts that change a repository URL {#repository-url-scripts}
+
+A project's stored Git token goes with the server of its repository URL. A script that changes `git_url` through `PATCH /v1/projects/{id}` to another scheme, host or port, or empties it, has to send `git_credential` or `clear_git_credential: true` in the same request when the project has a stored token. Without either, the API answers `422` with `reason: "git_credential_required"` and changes nothing. `has_git_credential` in the project response says whether there is a token. A change of path on the same server needs nothing more. See [Private repositories](../user-guide/projects.md#private-repositories).
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |

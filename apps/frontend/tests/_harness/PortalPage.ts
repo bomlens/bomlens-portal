@@ -264,6 +264,36 @@ export class PortalPage {
       .waitFor({ state: "visible", timeout: 10_000 });
   }
 
+  /** Store a Git token on the open project from its Settings tab. */
+  async storeGitCredentialInSettings(token: string): Promise<void> {
+    await this.page.getByTestId("project-git-credential-input").fill(token);
+    await this.page.getByTestId("project-git-credential-save").click();
+    await this.page
+      .getByTestId("project-git-credential-configured")
+      .waitFor({ state: "visible", timeout: 10_000 });
+  }
+
+  /**
+   * Save the Settings form with another repository URL. `credential` answers
+   * what becomes of the stored token when the URL is on another server; leave
+   * it out to try the save without an answer, which the form refuses.
+   */
+  async saveRepositoryUrl(
+    url: string,
+    credential?: { token: string } | "remove",
+  ): Promise<void> {
+    await this.page.getByTestId("settings-git-url-input").fill(url);
+    if (credential === "remove") {
+      await this.page.getByTestId("settings-new-server-remove").check();
+    } else if (credential !== undefined) {
+      await this.page.getByTestId("settings-new-server-token").fill(credential.token);
+    }
+    await this.page.getByTestId("settings-save-button").click();
+    await this.page
+      .getByTestId(credential === undefined ? "settings-new-server-error" : "settings-toast")
+      .waitFor({ state: "visible", timeout: 10_000 });
+  }
+
   /** Switch the project detail page to `tab` and wait for it to be selected. */
   async openProjectTab(tab: string): Promise<void> {
     const trigger = this.page.getByTestId(`project-detail-tab-${tab}`);
