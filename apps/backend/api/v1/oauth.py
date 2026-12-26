@@ -38,6 +38,7 @@ from urllib.parse import quote, urlencode, urlsplit
 
 import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -180,7 +181,10 @@ def _start_at_public_address(
     path = request.app.url_path_for("oauth_authorize", provider=provider)
     log.info("oauth_authorize_moved_to_public_address", provider=provider)
     return RedirectResponse(
-        f"{base}{path}?{urlencode(query)}", status_code=status.HTTP_302_FOUND
+        f"{base}{path}?{urlencode(query)}",
+        status_code=status.HTTP_302_FOUND,
+        # The answer depends on the host name and the settings of the moment.
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -373,7 +377,9 @@ async def authorize(
 
     try:
         callback_uri = _redirect_uri_for(request, provider)
-        url, state, browser_secret = initiate_oauth(
+        # In a thread: the OIDC provider may first fetch its discovery document.
+        url, state, browser_secret = await run_in_threadpool(
+            initiate_oauth,
             provider=provider,
             redirect_uri=callback_uri,
             redirect_after=redirect_after,

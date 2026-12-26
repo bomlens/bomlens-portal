@@ -28,11 +28,13 @@ sign-in would pay two round-trips before the browser is even redirected.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import SplitResult, urlencode, urlsplit
 
 import httpx
 import structlog
@@ -61,11 +63,18 @@ DISCOVERY_PATH = "/.well-known/openid-configuration"
 #: and an hour bounds how long a stale document can be served after one does.
 DISCOVERY_TTL_SECONDS = 3600
 
-#: Timeout for the discovery request alone, shorter than the exchange timeout.
-#: This request happens inline on a public endpoint and blocks the event loop
-#: for its duration, so the ceiling on one stall is this number, not the ten
-#: seconds an exchange with a slow provider is allowed to take.
+#: Timeout for one step of the discovery request (connect, one read), shorter
+#: than the exchange timeout because the request runs on a public endpoint.
 DISCOVERY_TIMEOUT_SECONDS = 3
+
+#: Limit for connecting and reading together. The one above starts again with
+#: every byte that arrives, so an issuer that trickles its answer would never
+#: reach it. A slow name lookup is not cut off: it runs in a thread of its own,
+#: which is waited for.
+DISCOVERY_TOTAL_SECONDS = 5
+
+#: Largest document read. Real ones are a few kilobytes.
+DISCOVERY_MAX_BYTES = 256 * 1024
 
 #: How long a failure is remembered. Without this, an issuer that is down turns
 #: every sign-in attempt into another blocking round-trip against it, and the
@@ -90,13 +99,17 @@ _failures: dict[str, tuple[float, str]] = {}
 _lock = threading.Lock()
 
 
+class _DocumentTooLarge(Exception):
+    """The discovery document is over :data:`DISCOVERY_MAX_BYTES`."""
+
+
 def _require_credentials() -> tuple[str, str, str]:
     issuer = oidc_issuer()
     client_id = oidc_client_id()
     client_secret = oidc_client_secret()
     if not issuer or not client_id or not client_secret:
         raise OAuthProviderDisabled("OIDC is not configured on this deployment")
-    if urlsplit(issuer).scheme != "https":
+    if _split(issuer, "OIDC_ISSUER is not a usable URL", OAuthProviderDisabled).scheme != "https":
         # The discovery request decides every other endpoint, so it is the one
         # request that must not be tamperable. Refusing plaintext at the
         # endpoints while fetching the document that names them over plaintext
@@ -105,12 +118,23 @@ def _require_credentials() -> tuple[str, str, str]:
     return issuer, client_id, client_secret
 
 
+def _split(url: str, message: str, error: type[Exception]) -> SplitResult:
+    """``urlsplit``, which raises ``ValueError`` on a malformed host such as
+    ``https://[``."""
+    try:
+        return urlsplit(url)
+    except ValueError as exc:
+        raise error(message) from exc
+
+
 def _endpoint(document: dict[str, Any], key: str, issuer: str) -> str:
     value = document.get(key)
     if not isinstance(value, str) or not value:
         raise OAuthExchangeError(f"discovery document for {issuer} has no usable {key}")
 
-    parsed = urlsplit(value)
+    parsed = _split(
+        value, f"discovery document for {issuer} has no usable {key}", OAuthExchangeError
+    )
     if parsed.scheme != "https":
         # An http endpoint would carry the code and the access token in the
         # clear. Refusing is the only safe reading, and a provider serving one
@@ -134,9 +158,9 @@ def _endpoint(document: dict[str, Any], key: str, issuer: str) -> str:
 def discover(*, force: bool = False) -> _Endpoints:
     """Return the issuer's endpoints, fetching the discovery document if needed.
 
-    Synchronous on purpose: ``authorize_url`` is a synchronous method on the
-    provider protocol, and one code path for the document is worth more than
-    saving a blocking call that happens once per cache lifetime.
+    Synchronous, because ``authorize_url`` is a synchronous method on the
+    provider protocol. It can wait for the issuer, so on the event loop it is
+    called in a worker thread (``asyncio.to_thread`` below, the authorize route).
     """
     issuer, _, _ = _require_credentials()
     now = time.monotonic()
@@ -155,6 +179,23 @@ def discover(*, force: bool = False) -> _Endpoints:
         return _fetch(issuer)
 
 
+async def _request(url: str) -> tuple[int, bytes]:
+    """The status and body of the document, within the time and size limits."""
+    headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
+    async with (
+        asyncio.timeout(DISCOVERY_TOTAL_SECONDS),
+        httpx.AsyncClient(timeout=DISCOVERY_TIMEOUT_SECONDS) as client,
+        client.stream("GET", url, headers=headers) as response,
+    ):
+        body = bytearray()
+        if response.status_code == 200:
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > DISCOVERY_MAX_BYTES:
+                    raise _DocumentTooLarge
+        return response.status_code, bytes(body)
+
+
 def _fetch(issuer: str) -> _Endpoints:
     """Fetch and validate the document. Callers hold ``_lock``."""
 
@@ -165,9 +206,13 @@ def _fetch(issuer: str) -> _Endpoints:
     now = time.monotonic()
     url = f"{issuer}{DISCOVERY_PATH}"
     try:
-        with httpx.Client(timeout=DISCOVERY_TIMEOUT_SECONDS) as client:
-            response = client.get(url, headers={"Accept": "application/json"})
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        # A loop of its own: only a cancelled request ends at a total limit,
+        # and this runs in a worker thread.
+        status, body = asyncio.run(_request(url))
+    except _DocumentTooLarge as exc:
+        log.warning("oauth_oidc_discovery_too_large", limit_bytes=DISCOVERY_MAX_BYTES)
+        raise remember_failure("oidc discovery document is too large") from exc
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as exc:
         # Broader than timeout and network: a misspelled issuer raises
         # UnsupportedProtocol, a proxy failure raises ProxyError, and each of
         # those would otherwise leave this endpoint answering 500 with a
@@ -175,13 +220,13 @@ def _fetch(issuer: str) -> _Endpoints:
         log.warning("oauth_oidc_discovery_network_failure", error_type=type(exc).__name__)
         raise remember_failure("oidc discovery network failure") from exc
 
-    if response.status_code != 200:
-        log.warning("oauth_oidc_discovery_http_error", status=response.status_code)
-        raise remember_failure(f"oidc discovery returned HTTP {response.status_code}")
+    if status != 200:
+        log.warning("oauth_oidc_discovery_http_error", status=status)
+        raise remember_failure(f"oidc discovery returned HTTP {status}")
 
     try:
-        document = response.json()
-    except ValueError as exc:
+        document = json.loads(body)
+    except (ValueError, RecursionError) as exc:
         raise remember_failure("oidc discovery returned non-JSON body") from exc
     if not isinstance(document, dict):
         raise remember_failure("oidc discovery returned a non-object body")
@@ -246,7 +291,7 @@ class OidcProvider:
         self, *, code: str, redirect_uri: str, code_verifier: str | None = None
     ) -> str:
         _, client_id, client_secret = _require_credentials()
-        endpoints = discover()
+        endpoints = await asyncio.to_thread(discover)
         try:
             async with httpx.AsyncClient(timeout=oauth_http_timeout_seconds()) as client:
                 response = await client.post(
@@ -275,7 +320,7 @@ class OidcProvider:
 
         try:
             payload = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise OAuthExchangeError("oidc token exchange returned non-JSON body") from exc
         if not isinstance(payload, dict):
             raise OAuthExchangeError("oidc token exchange returned a non-object body")
@@ -289,7 +334,7 @@ class OidcProvider:
         return access_token
 
     async def fetch_user_info(self, *, access_token: str) -> OAuthUserInfo:
-        endpoints = discover()
+        endpoints = await asyncio.to_thread(discover)
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Accept": "application/json",
@@ -309,7 +354,7 @@ class OidcProvider:
 
         try:
             payload = response.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise OAuthExchangeError("oidc userinfo returned non-JSON body") from exc
         if not isinstance(payload, dict):
             raise OAuthExchangeError("oidc userinfo returned a non-object body")

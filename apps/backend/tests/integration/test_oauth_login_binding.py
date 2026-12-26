@@ -89,14 +89,13 @@ def exchanged(
             },
         )
 
-    for kind in (httpx.AsyncClient, httpx.Client):
-        real = kind.__init__
+    real = httpx.AsyncClient.__init__
 
-        def patched(self: Any, *args: Any, _real: Any = real, **kwargs: Any) -> None:
-            kwargs.setdefault("transport", httpx.MockTransport(answer))
-            _real(self, *args, **kwargs)
+    def patched(self: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("transport", httpx.MockTransport(answer))
+        real(self, *args, **kwargs)
 
-        monkeypatch.setattr(kind, "__init__", patched)
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched)
     return seen
 
 
@@ -349,6 +348,7 @@ async def test_a_sign_in_opened_on_another_host_moves_and_finishes(
         "/auth/oauth/github/authorize",
     )
     assert parse_qs(target.query) == {"at_public_address": ["1"], "redirect_after": [page]}
+    assert first.headers["cache-control"] == "no-store"
     assert "set-cookie" not in first.headers
 
     second = await client.get(first.headers["location"])

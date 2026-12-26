@@ -14,6 +14,7 @@ graph is created end-to-end.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -771,6 +772,7 @@ def _oidc_handler(
 @pytest.mark.parametrize("answer", ["no network", "not found", "other issuer"])
 async def test_oidc_authorize_answers_503_while_the_issuer_does_not(
     client: AsyncClient,
+    patch_async_client: Callable[[Callable[[httpx.Request], httpx.Response]], None],
     monkeypatch: pytest.MonkeyPatch,
     answer: str,
 ) -> None:
@@ -792,13 +794,7 @@ async def test_oidc_authorize_answers_503_while_the_issuer_does_not(
             return httpx.Response(404)
         return httpx.Response(200, json={"issuer": "https://else.example.test"})
 
-    # Discovery uses the synchronous client.
-    real_init = httpx.Client.__init__
-
-    def _patched_init(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
-        real_init(self, *args, **{**kwargs, "transport": httpx.MockTransport(handler)})
-
-    monkeypatch.setattr(httpx.Client, "__init__", _patched_init)
+    patch_async_client(handler)
     try:
         response = await client.get("/auth/oauth/oidc/authorize")
     finally:
@@ -810,6 +806,31 @@ async def test_oidc_authorize_answers_503_while_the_issuer_does_not(
     assert body["oauth_provider_unreachable"] is True
     assert "oauth_provider_disabled" not in body
     assert "idp-down" not in response.text
+
+
+async def test_the_loop_stays_free_while_a_sign_in_waits_for_the_issuer(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from integrations.oauth import oidc
+    from integrations.oauth.base import OAuthExchangeError
+
+    for name in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET"):
+        monkeypatch.setenv(f"OIDC_{name}", "https://idp-slow.example.test")
+
+    def slow() -> None:
+        time.sleep(0.5)
+        raise OAuthExchangeError("slow")
+
+    monkeypatch.setattr(oidc, "discover", slow)
+    task = asyncio.ensure_future(client.get("/auth/oauth/oidc/authorize"))
+    ticks = 0
+    while not task.done():
+        await asyncio.sleep(0.01)
+        ticks += 1
+    assert (await task).status_code == 503
+    assert ticks > 10
 
 
 async def test_oidc_callback_creates_the_user_and_stores_the_identity(
@@ -849,7 +870,6 @@ async def test_oidc_callback_creates_the_user_and_stores_the_identity(
         userinfo={"email": email, "email_verified": True, "name": "OIDC Person"},
     )
     patch_async_client(handler)
-    _patch_sync_client(monkeypatch, handler)
 
     state = await _mint_state(client, "oidc", None)
     response = await client.get(
@@ -913,7 +933,6 @@ async def test_oidc_refuses_a_sign_in_the_provider_did_not_verify(
         userinfo={"email": email},
     )
     patch_async_client(handler)
-    _patch_sync_client(monkeypatch, handler)
 
     state = await _mint_state(client, "oidc", None)
     response = await client.get(
@@ -926,20 +945,6 @@ async def test_oidc_refuses_a_sign_in_the_provider_did_not_verify(
     async with db_factory() as session:
         identities = list((await session.execute(select(OAuthIdentity))).scalars().all())
         assert all(identity.email != email for identity in identities)
-
-
-def _patch_sync_client(
-    monkeypatch: pytest.MonkeyPatch,
-    handler: Callable[[httpx.Request], httpx.Response],
-) -> None:
-    """Discovery runs on the synchronous client, which the async fixture misses."""
-    real_init = httpx.Client.__init__
-
-    def _patched(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-        kwargs["transport"] = httpx.MockTransport(handler)
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(httpx.Client, "__init__", _patched)
 
 
 async def test_the_callback_stops_for_a_second_factor_and_leaves_no_session(
