@@ -369,6 +369,7 @@ def unjudged_scans(
                 metadata=Scan.scan_metadata,
                 scan_ref=Scan.ref,
                 default_branch=Project.default_branch,
+                pins=Scan,
             ),
             completed >= J.sca_verdict_cutover_at,
             completed < settled,

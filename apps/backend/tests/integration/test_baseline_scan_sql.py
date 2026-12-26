@@ -17,6 +17,7 @@ default branch that is blank or padded.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -95,13 +96,41 @@ CASES: list[Case] = [
 ]
 
 
-def _sql_answer(session: Session, case: Case) -> bool:
+#: (requested_sha, scanned_sha, ref_tip_sha): not pinned, pinned to the tip, to
+#: an older commit, and with a commit the worker did not record.
+A, B = "a" * 40, "b" * 40
+Pins = tuple[str | None, str | None, str | None]
+UNPINNED: Pins = (None, None, None)
+PINS: list[Pins] = [
+    (requested, scanned, tip)
+    for requested in (None, A)
+    for scanned in (None, A)
+    for tip in (None, A, B)
+]
+
+
+def _python_answer(case: Case, pins: Pins = UNPINNED) -> bool:
     kind, metadata, scan_ref, default_branch = case
+    return is_baseline_scan(
+        kind=kind,
+        metadata=metadata,
+        scan_ref=scan_ref,
+        default_branch=default_branch,
+        requested_sha=pins[0],
+        scanned_sha=pins[1],
+        ref_tip_sha=pins[2],
+    )
+
+
+def _sql_answer(session: Session, case: Case, pins: Pins = UNPINNED) -> bool:
+    kind, metadata, scan_ref, default_branch = case
+    requested, scanned, tip = (cast(literal(pin), String) for pin in pins)
     condition = baseline_scan_condition(
         kind=literal(kind, String),
         metadata=cast(literal(json.dumps(metadata)), JSONB),
         scan_ref=cast(literal(scan_ref), String),
         default_branch=cast(literal(default_branch), String),
+        pins=SimpleNamespace(requested_sha=requested, scanned_sha=scanned, ref_tip_sha=tip),
     )
     answer = session.execute(select(condition)).scalar_one()
     assert answer is not None, f"the SQL rule returned NULL for {case}"
@@ -110,17 +139,24 @@ def _sql_answer(session: Session, case: Case) -> bool:
 
 @pytest.mark.parametrize("case", CASES, ids=[repr(c) for c in CASES])
 def test_the_sql_rule_answers_as_the_python_rule(sync_session: Session, case: Case) -> None:
-    kind, metadata, scan_ref, default_branch = case
-    expected = is_baseline_scan(
-        kind=kind, metadata=metadata, scan_ref=scan_ref, default_branch=default_branch
-    )
-    assert _sql_answer(sync_session, case) is expected, case
+    assert _sql_answer(sync_session, case) is _python_answer(case), case
+
+
+@pytest.mark.parametrize("pins", PINS, ids=[repr([p and p[0] for p in pins]) for pins in PINS])
+def test_both_rules_read_a_pin_alike(sync_session: Session, pins: Pins) -> None:
+    cases: list[Case] = [
+        ("source", {"ref": "main"}, "main", None),
+        ("source", {}, None, None),
+        ("source", {"ref": "feature"}, "feature", None),
+    ]
+    for case in cases:
+        expected = _python_answer(case, pins)
+        assert _sql_answer(sync_session, case, pins) is expected, (case, pins)
+        assert expected is (case[2] != "feature" and (pins[0] is None or pins == (A, A, A)))
 
 
 def test_both_answers_occur() -> None:
     """A case list on which the rule always said the same thing would hold
     any SQL equal to it."""
-    answers = {
-        is_baseline_scan(kind=k, metadata=m, scan_ref=r, default_branch=d) for k, m, r, d in CASES
-    }
+    answers = {_python_answer(case) for case in CASES}
     assert answers == {True, False}

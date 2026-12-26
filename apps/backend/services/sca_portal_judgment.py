@@ -216,6 +216,9 @@ def _scan_facts(session: Session, scan_uuid: uuid.UUID) -> _ScanFacts | None:
             Project.default_branch,
             Scan.scan_metadata,
             Scan.input_document,
+            Scan.requested_sha,
+            Scan.scanned_sha,
+            Scan.ref_tip_sha,
         )
         .join(Project, Project.id == Scan.project_id)
         .where(Scan.id == scan_uuid)
@@ -223,7 +226,13 @@ def _scan_facts(session: Session, scan_uuid: uuid.UUID) -> _ScanFacts | None:
     if row is None:
         return None
     baseline = is_baseline_scan(
-        kind=row[2], metadata=row[6], scan_ref=row[4], default_branch=row[5]
+        kind=row[2],
+        metadata=row[6],
+        scan_ref=row[4],
+        default_branch=row[5],
+        requested_sha=row[8],
+        scanned_sha=row[9],
+        ref_tip_sha=row[10],
     )
     return _ScanFacts(row[0], row[1], row[2], row[3], baseline, row[6], row[7])
 
