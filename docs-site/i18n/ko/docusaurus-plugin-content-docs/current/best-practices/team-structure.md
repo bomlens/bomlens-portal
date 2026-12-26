@@ -26,7 +26,7 @@ Organization (배포당 하나)
     └── ...
 ```
 
-배포당 정확히 하나의 조직이 존재합니다. 역할은 여러 팀에 걸쳐 누적되고 프로젝트 소속 팀 기준으로 평가되므로, 사용자는 팀마다 **다른 역할**을 가질 수 있습니다 — 한 팀에서 팀 관리자, 다른 팀에서 `developer`. 전체 [역할 권한 표](../admin-guide/users-and-teams.md#역할)를 참고하십시오.
+배포당 정확히 하나의 조직이 존재합니다. 역할은 여러 팀에 걸쳐 누적되고 프로젝트 소속 팀 기준으로 평가되므로, 사용자는 팀마다 **다른 역할**을 가질 수 있습니다 — 한 팀에서 팀 관리자, 다른 팀에서 `developer`. 전체 [역할 권한 표](../admin-guide/users-and-teams.md#roles)를 참고하십시오.
 
 팀은 그 아래에 다른 팀을 얼마든지 중첩할 수도 있습니다. 그룹을 이동하거나 하위 그룹을 만드는 방법, 그리고 권한 상속과 언제나 실행되는 라이선스·게이트 정책 해석이 각각 어떻게 부모의 역할이나 정책을 자식에게 전달하는지는 [중첩 그룹](../admin-guide/users-and-teams.md#nested-groups)을 참고하십시오. 아래에서 다루는 역할·가시성·분할 시점에 대한 안내는 팀이 조직의 루트에 있든 여러 단계 아래에 있든 똑같이 적용됩니다.
 
@@ -90,7 +90,7 @@ Organization (배포당 하나)
 ## 함께 보기
 
 - [사용자 및 팀](../admin-guide/users-and-teams.md) — 역할, 멤버십, 마지막 super-admin 보호, 팀 생성
-- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#역할) — 전체 권한 표
+- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#roles) — 전체 권한 표
 - [사용자 및 팀 — 중첩 그룹](../admin-guide/users-and-teams.md#nested-groups) — 팀 이동, 하위 그룹 만들기, 권한 상속
 - [승인 — 교차 프로젝트 승인](../user-guide/approvals.md#프로젝트-간-승인) — 판정이 전파되지 않는 이유
 - [정책 설계](./policy-design.md) — 조직 기본 vs 팀별 정책

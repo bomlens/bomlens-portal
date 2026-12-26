@@ -259,4 +259,4 @@ curl -sS -H "Authorization: Bearer <access-token>" \
 
 - [컴포넌트·라이선스](./components-and-licenses.md)
 - [감사 로그](../admin-guide/audit-log.md)
-- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#역할)
+- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#roles)

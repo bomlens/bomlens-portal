@@ -147,12 +147,12 @@ sidebar_position: 8
 | `malicious_detected` | 프로젝트 최신 성공 스캔에 이미 들어 있던 컴포넌트가 새로 나온 악성 패키지 권고에서 지목됨(주간 재확인, 일요일 02:40 UTC). 아무도 지난 릴리스를 다시 스캔하지 않으므로 스캔으로는 나오지 않는 결과입니다. 소유 팀의 모든 멤버에게 전달합니다. 버전 올리기로 끝낼 일이 아니라 사고로 다루십시오 — 배포된 산출물 자체가 공격이므로 해당 패키지를 제거하고 빌드가 접근할 수 있었던 자격 증명을 모두 교체해야 합니다. [악성 패키지](./components-and-licenses.md#known-malicious-packages) 참고. |
 | `security_check` | 보안 검사 업로드와 그 결과에 사람의 판단이 필요할 때 보냅니다. 근거 업로드 키가 곧 만료되거나 유효하지 않게 되었을 때, 해결이 보류되었을 때, 예외가 끝났을 때, 결과가 조치 기한을 넘겼을 때, 검사의 기준 출처가 바뀌었을 때입니다. 메시지별 내용과 받는 사람은 [보안 검사 알림](#security-check-notifications)에 있습니다. |
 | `account_security` | 로그인 방식이 바뀌었을 때 보냅니다. 2단계 로그인이 켜졌을 때, 새 복구 코드가 발급되었을 때, 관리자가 두 번째 인증 수단을 해제했을 때입니다. 해당 계정에 가며 프로필로 연결됩니다. 본인이 한 변경이 아니면 비밀번호를 바꾸고 관리자에게 알리십시오. |
-| `change_request_decided` | 본인이 올린 정책 변경 요청이 적용되거나 거절되거나 만료되었을 때 보냅니다. **승인** 화면으로 연결됩니다. |
+| `change_request_decided` | 본인이 올린 변경 요청(정책, 서비스 연결, 그 밖의 보호된 설정)이 적용되거나 거절되거나 만료되었을 때 보냅니다. **승인** 화면으로 연결됩니다. |
 | `commit_status_forged` | 포털이 아닌 계정이 프로젝트의 상태 이름으로 커밋 상태를 썼고, 포털이 자신의 상태를 다시 게시했을 때 보냅니다. 프로젝트의 팀 관리자에게 가며 프로젝트의 DevSecOps 탭으로 연결됩니다. |
 | `exception_requested` | 누군가 [탐지 결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
 | `exception_decided` | 내가 요청한 탐지 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
 
-채널 선택은 전역입니다. **Preferences** 탭이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며(인앱 알림 설정은 그대로 존중), 이메일·Slack·Teams로는 나가지 않습니다.
+채널 선택은 전역입니다. **Preferences** 탭이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며(인앱 알림 설정은 그대로 존중), 이메일·Slack·Teams로는 나가지 않습니다. `account_security`는 인앱 스위치를 꺼도 항상 알림함에 남습니다.
 
 예외 관련 두 트리거는 `SECURITY_FINDING_STATES_ENABLED`와 `GATE_VERDICTS_ENABLED`가 모두 켜져 있을 때만 보냅니다. 게이트 판정이 꺼져 있으면 결정을 기다리는 병합이 없으므로, 승인자는 **승인** 화면을 직접 엽니다.
 

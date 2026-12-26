@@ -222,7 +222,7 @@ connections before alembic runs.
 | `env.trivy.dbRepository` | `ghcr.io/aquasecurity/trivy-db` | `TRIVY_DB_REPOSITORY` — OCI registry the worker pulls the cached DB from. Override for an air-gapped mirror. |
 | `env.trivy.dbRefreshHours` | `168` | `TRIVY_DB_REFRESH_HOURS` — beat cadence for the DB refresh task. |
 | `env.trivy.dbCacheDir` | `/var/lib/trivy` | `TRIVY_DB_CACHE_DIR` — in-container path the cached DB lands at. |
-| `env.trivy.timeoutSeconds` | `300` | `TRIVY_TIMEOUT_SECONDS` — per-invocation wall clock for `trivy sbom`. |
+| `env.trivy.timeoutSeconds` | `300` | `TRIVY_TIMEOUT_SECONDS`. No effect in 0.31.0; a `trivy sbom` run is limited to 30 minutes. |
 | `env.dbPool.*` | see `values.yaml` | Async + sync connection-pool sizing (B1). |
 | `env.scan.*` | see `values.yaml` | Scan rate limit / concurrency cap / time limits (B1+A1). |
 | `env.scancode.*` | see `values.yaml` | scancode license-detection guards (A2). |
