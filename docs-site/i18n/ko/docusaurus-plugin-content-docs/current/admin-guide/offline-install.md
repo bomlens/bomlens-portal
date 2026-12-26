@@ -212,6 +212,12 @@ SCAN_BOMLENS_DEEP_LICENSE_IMAGE=<your-registry>/bomlens-deep-license:<tag>@sha25
 
 다이제스트가 없거나 태그가 `latest`인 참조는 엔진이 거부합니다.
 
+이 값은 포털 릴리스마다 다릅니다. 다른 BomLens 버전을 고정한 릴리스로 올릴 때는
+[1단계 이미지](#bomlens-stage1-images)를 포함한 새 이미지를 복사하고 두 값도 함께
+바꾸십시오. 그대로 두면 이전 엔진으로 계속 스캔하거나 실행 계획이 거부됩니다. 이전
+포털로 되돌릴 때는 두 값도 이전 값으로 되돌리십시오. 0.31.0에서 1.19.0 이미지를 쓰면
+소스 스캔이 `mount role is not known`으로 실패합니다.
+
 ### 1단계 이미지 {#bomlens-stage1-images}
 
 실행 계획은 스캔마다 1단계에 쓸 cdxgen 언어 이미지를 하나 고르고, 공개된

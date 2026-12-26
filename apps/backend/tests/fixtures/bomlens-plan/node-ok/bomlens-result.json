@@ -1,12 +1,12 @@
 {
   "contract": {
     "name": "bomlens-engine",
-    "version": "1.4.0"
+    "version": "1.6.0"
   },
   "engine": {
-    "version": "1.15.7",
-    "image": "ghcr.io/sktelecom/bomlens:1.15.7",
-    "image_digest": "sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"
+    "version": "1.19.0",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.0",
+    "image_digest": "sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
   },
   "input": {
     "kind": "source",
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-11-28T12:22:59Z",
-    "ended_at": "2026-11-28T12:23:00Z",
+    "started_at": "2026-12-26T07:56:58Z",
+    "ended_at": "2026-12-26T07:56:58Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,13 +26,13 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-11-28T12:22:59Z",
-      "ended_at": "2026-11-28T12:23:00Z",
+      "started_at": "2026-12-26T07:56:58Z",
+      "ended_at": "2026-12-26T07:56:58Z",
       "stage": 2
     }
   ],
   "tools": {
-    "syft": "1.54.1"
+    "syft": "1.57.2"
   },
   "engines": [],
   "data_sources": {
@@ -43,8 +43,8 @@
     {
       "role": "plan",
       "path": "bomlens-plan.json",
-      "sha256": "b543200495059097ad354ab8ac83cfaa1aeeaa2d7e6e0035c7efacc813d0edae",
-      "bytes": 21792
+      "sha256": "7446d3004da3810682f45e00ce78520695924824797d0a0ce03d9fbbd95e7a52",
+      "bytes": 24448
     }
   ]
 }

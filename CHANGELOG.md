@@ -7,6 +7,44 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
+  differ from earlier scans of the same target: the engine marks Go
+  modules that only a macOS or Windows build uses as `scope: excluded` (still
+  counted by default) and leaves out those no build uses, leaves some Maven,
+  Android and Ruby build-only packages out, lists production dependencies of
+  yarn, pnpm and bun projects that it used to drop, adds OS package
+  vulnerabilities on Oracle Linux, AlmaLinux and Amazon Linux, and names open source copied into a C/C++ source tree after its
+  project with an upstream repository purl (`pkg:github/madler/zlib@v1.2.13`
+  instead of `pkg:generic` and the folder name). Triage, approval and
+  exception decisions recorded on the old C/C++ purls do not carry over to
+  the new ones. Container scans of Debian and Ubuntu images no longer list
+  distribution kernel modules as separate `pkg:generic` components, so
+  component counts can drop. A Maven project whose root `pom.xml` asks for a
+  newer Java than 21 is now built with that release's image, `cdxgen-temurin-java24`
+  or `cdxgen-temurin-java25`, which a registry mirror has to carry. A failure of the engine step that identifies
+  that copied code now shows on the Overview as a vendored code
+  identification gap instead of passing silently. See the
+  [BomLens changelog](https://github.com/sktelecom/bomlens/blob/v1.19.0/CHANGELOG.md).
+- Findings and the build gate move with those packages at the next scan. The
+  vulnerabilities of a package that is left out go, so a gate can turn from fail
+  to pass (`bundler` in a Ruby project, for example), and the ones listed for the
+  first time can block a build that passed.
+- If `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` is set, as on a
+  mirror or an air-gapped install, copy the 1.19.0 images and change both values
+  with the upgrade; otherwise the old engine keeps running. Set them back when
+  you go back to an earlier release: 0.31.0 refuses the 1.19.0 image's plan with
+  `mount role is not known`.
+- The engine's stage 1 log no longer holds the login of a proxy address the
+  worker was given, or a credential a build tool printed.
+- The scanned image, binary or firmware, which the engine now lists among the
+  components of its SBOM, is not counted as a dependency.
+- The engine now names the Go standard library `pkg:github/golang/go@go<version>`.
+  BomLens Portal keeps `pkg:golang/stdlib@<version>` in its inventory and
+  findings, so triage decisions carry over. A downloaded SBOM is the engine's
+  own file and has the new name.
+
 ## [0.31.0] - 2026-12-26
 
 ### Upgrade notes

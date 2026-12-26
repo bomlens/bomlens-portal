@@ -1,12 +1,12 @@
 {
   "contract": {
     "name": "bomlens-engine-plan",
-    "version": "1.4.0"
+    "version": "1.6.0"
   },
   "engine": {
-    "version": "1.15.7",
-    "image": "ghcr.io/sktelecom/bomlens:1.15.7",
-    "image_digest": "sha256:f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"
+    "version": "1.19.0",
+    "image": "ghcr.io/sktelecom/bomlens:1.19.0",
+    "image_digest": "sha256:f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
   },
   "input": {
     "kind": "source",
@@ -28,7 +28,7 @@
       {
         "kind": "engine",
         "name": "build-prep.sh",
-        "sha256": "0c1428196eb3b52696080de0006d34b674ad540e98c2dabbe4cf92c17d0ad8a7"
+        "sha256": "db685846f860d1625f8cda882c7f186220616ee8851bff1c540f12f1af6560c2"
       },
       {
         "kind": "engine",
@@ -38,7 +38,7 @@
       {
         "kind": "engine",
         "name": "make-plan.sh",
-        "sha256": "91b448b46da4672ff97ff523705e3601d2fd7470a3dfbd36fa17eb9ccc57625b"
+        "sha256": "6877ed66ce2cf23e3fd6bf31f730d02d15fd04f72685460f1f8ce15666d0a713"
       },
       {
         "kind": "engine",
@@ -54,7 +54,7 @@
       {
         "kind": "image",
         "name": "bomlens",
-        "sha256": "f5fd2d0ec129b9b8d0d02b777f1efc0db035d499f6fbcf63de8b40cfb73b8290"
+        "sha256": "f17caddea4b8fc755b4ba766d624e0a386e49ddf2d5a370bf743e7de1c7de79e"
       },
       {
         "kind": "image",
@@ -73,7 +73,17 @@
       },
       {
         "kind": "setting",
+        "name": "BOMLENS_ANDROID_R8",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "kind": "setting",
         "name": "BOMLENS_BUILD_TOOL",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "kind": "setting",
+        "name": "BOMLENS_GO_TARGET_PLATFORM",
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       {
@@ -113,7 +123,17 @@
       },
       {
         "kind": "setting",
+        "name": "BOMLENS_MAVEN_ARGS",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "kind": "setting",
         "name": "BOMLENS_MAVEN_FULL_GRAPH",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "kind": "setting",
+        "name": "BOMLENS_MAVEN_INCLUDE_PROVIDED",
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
       },
       {

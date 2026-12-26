@@ -59,7 +59,7 @@ def _with_steps(*steps: dict[str, Any]) -> contract.EngineResult:
 #: sha-b826d43 wrote 1.0.0-dev, sha-5a93586 1.0.0, the 1.13.5 release 1.3.0.
 #: The contract version of the pinned release; its captures are checked against
 #: the digests in config.py.
-NEWEST = "1.4.0"
+NEWEST = "1.6.0"
 
 CONTRACT_VERSIONS = {
     "image-ok": "1.0.0-dev",
@@ -161,6 +161,20 @@ def test_an_os_licenses_problem_is_an_enrich_degradation(status: str) -> None:
     assert [(o.stage, o.step, o.status) for o in outcomes] == [("enrich", "os-licenses", status)]
 
 
+@pytest.mark.parametrize("step_id", ["vendored-subprojects", "vendored-upstream"])
+@pytest.mark.parametrize("status", ["degraded", "failed"])
+def test_a_vendored_c_cpp_step_problem_is_a_vendored_code_degradation(
+    step_id: str, status: str
+) -> None:
+    """The two C/C++ steps run in ordinary source scans and only print a warning
+    on error, so a problem must reach the user as a stage outcome."""
+    result = _with_steps(
+        _step(step_id, status, "unavailable" if status == "degraded" else "failed")
+    )
+    outcomes = stages.stage_outcomes(result)
+    assert [(o.stage, o.step, o.status) for o in outcomes] == [("scanoss", step_id, status)]
+
+
 def test_the_trivy_report_is_found_by_role_when_it_is_not_the_combined_one() -> None:
     """Contract 1.3.0 (BomLens v1.13.3): when the combined report lists a
     distribution advisory under ``Advisories`` instead of as a finding,
@@ -181,7 +195,7 @@ def test_the_trivy_report_is_found_by_role_when_it_is_not_the_combined_one() -> 
         for r in verified.document["Results"]
         for v in r.get("Vulnerabilities") or []
     ]
-    assert found == ['DLA-4845-1', 'DLA-4792-1', 'DLA-4854-1', 'DLA-4867-1']
+    assert found == ["DLA-4845-1", "DLA-4792-1", "DLA-4854-1", "DLA-4867-1"]
     # The combined report was not kept: the adapter never opens it.
     assert not (FIXTURES / "image-os-licenses" / combined.path).exists()
 
@@ -218,6 +232,49 @@ def test_every_mapped_stage_is_a_recorded_stage() -> None:
     assert targets <= set(so.DEGRADABLE_STAGES)
     # And every stage only the engine writes is reachable from some step.
     assert {"generate", "normalize", "enrich"} <= targets
+
+
+#: Every step id BomLens v1.19.0 can record after generation: ER_POSTPROCESS_STEPS
+#: in docker/lib/engine-result.sh at the v1.19.0 tag, plus ``generate`` and
+#: ``caller-config``, which entrypoint.sh records outside that list. The
+#: bomlens-runner wheel carries no step list and the fixtures hold only steps
+#: that ran for their input, so the list is copied here. When the BomLens pin
+#: moves, copy the new list; a step it adds then fails the test below until
+#: STEP_STAGE names it.
+UPSTREAM_STEP_IDS = frozenset(
+    """generate caller-config
+    assess-ai-risk cocoapods cocoapods-licenses component-versions conformance
+    declared-components declared-links declared-service declared-sources deep-cve deep-license
+    delivered-files describe-input docmeta
+    enrich-aibom enrich-cpe enrich-distro-supplier enrich-eol enrich-github-cpe
+    enrich-interpreter-cpe enrich-malicious enrich-maven-cpe enrich-os-context
+    enrich-staleness generate-notice generate-risk-report java-fingerprint go-vulndb
+    license-registry match-cpe model-security normalize os-licenses reachability
+    resolve-models resolve-purl scan-security sign source-file-tree source-snapshot
+    stamp-metadata suggest-vendored upstream-purl vendored vendored-subprojects
+    vendored-upstream verify-weights""".split()
+)
+
+
+def test_step_stage_names_every_step_bomlens_can_record() -> None:
+    """Hardening rule 2: a step added upstream without a decision here would be
+    ignored with a warning, and its failures would never reach a user."""
+    assert sorted(UPSTREAM_STEP_IDS - set(stages.STEP_STAGE)) == []
+
+
+#: The BomLens release UPSTREAM_STEP_IDS was copied from.
+UPSTREAM_STEP_IDS_VERSION = "1.19.0"
+
+
+def test_the_step_list_was_copied_from_the_pinned_release() -> None:
+    """Moving the pin without copying the new step list fails here, not silently."""
+    requirements = Path(__file__).resolve().parents[4] / "requirements.txt"
+    pins = [
+        line.split("==", 1)[1].strip()
+        for line in requirements.read_text().splitlines()
+        if line.startswith("bomlens-runner==")
+    ]
+    assert pins == [UPSTREAM_STEP_IDS_VERSION]
 
 
 @pytest.mark.parametrize("case", CASES)

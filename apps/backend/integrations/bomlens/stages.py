@@ -129,6 +129,26 @@ STEP_STAGE: Final[dict[str, str | None]] = {
     "verify-weights": None,
     "enrich-aibom": None,
     "sign": "sign",
+    # Contract 1.4.0 as of BomLens v1.16.0: five steps that add or link
+    # components. BomLens Portal reports three nowhere: declared-links and
+    # delivered-files run only for root filesystem, firmware and image scans
+    # with ``--components`` (BomLens Portal passes none), and java-fingerprint
+    # needs BOMLENS_JAVA_FINGERPRINT_DB, which BomLens Portal does not set.
+    "declared-links": None,
+    "delivered-files": None,
+    "java-fingerprint": None,
+    # The other two run in ordinary C/C++ source scans (BomLens Portal never
+    # sets ENRICH_UPSTREAM_PURL=false). On error the engine only prints "the
+    # SBOM is left as it was", so without a stage the scan would look clean.
+    # They find open source copied into C/C++ sources, the same job as
+    # ``vendored``, so they share its stage and its label.
+    "vendored-subprojects": "scanoss",
+    # Contract 1.5.0 (BomLens v1.18.0): whether the settings files the caller
+    # mounted were applied. Recorded only with BOMLENS_REQUIRE_CALLER_CONFIG,
+    # which BomLens Portal does not set, and its failure fails the run, so it
+    # never reaches BomLens Portal as a degradation.
+    "caller-config": None,
+    "vendored-upstream": "scanoss",
 }
 
 #: Where each step's time is accounted in ``stage_timings``. SBOM generation
