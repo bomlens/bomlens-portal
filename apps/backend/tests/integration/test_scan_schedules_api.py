@@ -11,7 +11,10 @@ scans on a cadence they did not expect.
 
 from __future__ import annotations
 
+import json
+import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -97,6 +100,40 @@ async def test_a_project_with_no_schedule_anywhere_shows_none(client) -> None:
     assert body["cadence"] is None
 
 
+async def test_the_effective_schedule_of_another_teams_project_looks_absent(client) -> None:
+    """The same answer as for an id that was never issued, whatever is set."""
+    _org, _team, admin, project = await _seed(client)
+    written = await client.put(
+        f"/v1/scan-schedules/projects/{project.id}",
+        headers=_bearer_for(admin),
+        json=DAILY_9AM_UTC,
+    )
+    assert written.status_code == 200, written.text
+    _org2, _team2, outsider, _project2 = await _seed(client)
+    never_issued = uuid.uuid4()
+
+    async def ask(project_id: uuid.UUID) -> dict[str, Any]:
+        path = f"/v1/scan-schedules/effective/{project_id}"
+        response = await client.get(path, headers=_bearer_for(outsider))
+        assert response.status_code == 404, response.text
+        assert response.headers["content-type"].startswith("application/problem+json")
+        body: dict[str, Any] = json.loads(response.text.replace(str(project_id), "<id>"))
+        return body
+
+    assert await ask(project.id) == await ask(never_issued)
+
+
+@pytest.mark.parametrize("role", ["viewer", "developer"])
+async def test_a_team_member_reads_the_effective_schedule(client, role: str) -> None:
+    _org, _team, member, project = await _seed(client, role=role)
+
+    response = await client.get(
+        f"/v1/scan-schedules/effective/{project.id}", headers=_bearer_for(member)
+    )
+
+    assert response.status_code == 200, response.text
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
@@ -134,13 +171,17 @@ async def test_a_team_admin_may_not_write_another_teams_project_schedule(client)
     _org, _team, _user, project = await _seed(client)
     _org2, _team2, other_admin, _project2 = await _seed(client)
 
-    response = await client.put(
-        f"/v1/scan-schedules/projects/{project.id}",
-        headers=_bearer_for(other_admin),
-        json=DAILY_9AM_UTC,
-    )
-
-    assert response.status_code == 403, response.text
+    url = "/v1/scan-schedules/projects/{}"
+    unknown = uuid.uuid4()
+    for method, body in (("PUT", DAILY_9AM_UTC), ("DELETE", None)):
+        details = []
+        for project_id in (project.id, unknown):
+            response = await client.request(
+                method, url.format(project_id), headers=_bearer_for(other_admin), json=body
+            )
+            assert response.status_code == 404, response.text
+            details.append(response.json()["detail"].replace(str(project_id), "<id>"))
+        assert details[0] == details[1]
 
 
 async def test_a_team_admin_may_not_write_the_organization_default(client) -> None:

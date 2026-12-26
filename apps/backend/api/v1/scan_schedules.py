@@ -34,8 +34,8 @@ from services.scan_schedule_service import (
     ScanScheduleForbidden,
     ScanScheduleScopeNotFound,
     delete_project_schedule,
+    get_effective_schedule,
     get_project_schedule,
-    resolve_for_project,
     upsert_org_schedule,
     upsert_project_schedule,
 )
@@ -182,13 +182,18 @@ async def delete_project_schedule_endpoint(
     "/effective/{project_id}",
     response_model=EffectiveScanScheduleOut,
     summary="What will actually scan this project on a schedule, if anything",
+    responses={404: {"description": "Project not found."}},
 )
 async def effective_schedule_endpoint(
+    request: Request,
     project_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
-) -> EffectiveScanScheduleOut:
-    resolved = await resolve_for_project(session, project_id)
+) -> EffectiveScanScheduleOut | Response:
+    try:
+        resolved = await get_effective_schedule(session, actor, project_id=project_id)
+    except ScanScheduleScopeNotFound as exc:
+        return _problem_for(request, exc)
     return EffectiveScanScheduleOut(
         project_id=project_id,
         is_active=resolved.is_active,

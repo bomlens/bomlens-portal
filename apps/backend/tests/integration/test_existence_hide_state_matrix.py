@@ -17,6 +17,12 @@ reach a state-derived 409:
                                        → ProjectNotFound (unknown id) /
                                           ProjectForbidden (not the 200 or the
                                           busy 503 a group admin gets)
+  - scan schedule read, write, delete × project with and without a row of its
+    own, role changed since sign-in
+                                       → ScanScheduleScopeNotFound (stranger, unknown id) /
+                                          ScanScheduleForbidden (viewer, developer)
+                                          (not the row or the "none to delete" a
+                                          group admin gets)
   - scan trigger  × scan-in-progress   → ScanForbidden (not ScanInProgressConflict)
   - scan trigger with a commit × scan-in-progress (any pin, unit 4-06)
                                        → ScanForbidden (not ScanInProgressConflict)
@@ -4577,6 +4583,70 @@ async def test_gate_verdict_conflicts_stay_behind_the_permission_gate(
             assert "409" not in text_ and "archived" not in text_ and "429" not in text_, who
     slug = {"busy": "verdict-busy", "archived": "project-archived"}.get(state, state)
     assert answers["member"].json()["type"].endswith("gate-verdict-" + slug)
+
+
+@pytest.mark.parametrize("has_row", [True, False])
+async def test_scan_schedule_state_stays_behind_the_permission_gate(
+    db_session: AsyncSession, has_row: bool
+) -> None:
+    from schemas.scan_schedule import ScanScheduleUpsertIn
+    from services import scan_schedule_service as schedules
+
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    other = await make_team(db_session, organization=org)
+    project = await make_project(db_session, team=team)
+    project_id = project.id
+    payload = ScanScheduleUpsertIn(is_active=True, cadence="daily", hour=9, timezone="UTC")
+    actors, members = {}, {}
+    for name, group, role in (
+        ("stranger", other, "group_admin"),
+        ("viewer", team, "viewer"),
+        ("developer", team, "developer"),
+        ("demoted", team, "group_admin"),
+        ("admin", team, "group_admin"),
+    ):
+        user = await make_user(db_session)
+        members[name] = await make_membership(db_session, user=user, team=group, role=role)
+        actors[name] = await principal_loaded_from_db(db_session, user=user)
+    # The principal still carries the role it was loaded with.
+    members["demoted"].role = "developer"
+    await db_session.commit()
+    if has_row:
+        await schedules.upsert_project_schedule(
+            db_session, actors["admin"], project_id=project_id, payload=payload
+        )
+
+    async def write(name: str, target: uuid.UUID) -> object:
+        return await schedules.upsert_project_schedule(
+            db_session, actors[name], project_id=target, payload=payload
+        )
+
+    async def delete(name: str, target: uuid.UUID) -> object:
+        return await schedules.delete_project_schedule(
+            db_session, actors[name], project_id=target
+        )
+
+    async def read(name: str, target: uuid.UUID) -> object:
+        return await schedules.get_project_schedule(db_session, actors[name], project_id=target)
+
+    async def effective(name: str, target: uuid.UUID) -> object:
+        return await schedules.get_effective_schedule(db_session, actors[name], project_id=target)
+
+    unknown = uuid.uuid4()
+    for call in (read, effective, write, delete):
+        messages = set()
+        for target in (project_id, unknown):
+            with pytest.raises(schedules.ScanScheduleScopeNotFound) as hidden:
+                await call("stranger", target)
+            messages.add(str(hidden.value).replace(str(target), "<id>"))
+        assert len(messages) == 1
+    for call in (write, delete):
+        for name in ("viewer", "developer", "demoted"):
+            with pytest.raises(schedules.ScanScheduleForbidden):
+                await call(name, project_id)
+    assert (await read("viewer", project_id) is not None) is has_row
+    assert await delete("admin", project_id) is has_row
 
 
 @pytest.mark.parametrize("state", ["active", "archived", "busy"])

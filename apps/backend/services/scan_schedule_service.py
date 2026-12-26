@@ -25,9 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.authz import can_access_group, super_admin_reaches
-from core.security import _ROLE_PRIORITY, CurrentUser
+from core.security import CurrentUser
 from models import Organization, Project, ScanSchedule
 from schemas.scan_schedule import ScanScheduleUpsertIn
+from services.group_role import assert_administers_project
 
 log = structlog.get_logger("services.scan_schedule")
 
@@ -42,24 +43,6 @@ class ScanScheduleForbidden(ScanScheduleError):
 
 class ScanScheduleScopeNotFound(ScanScheduleError):
     """The project or organization does not exist, or is hidden from the caller."""
-
-
-async def _may_administer_project(
-    session: AsyncSession, actor: CurrentUser, team_id: uuid.UUID
-) -> bool:
-    """Whether ``actor`` may write the schedule of a project owned by ``team_id``.
-
-    Rank rather than equality, matching ``gate_policy_service._may_administer_team``:
-    a grade added above team_admin later must not have to be listed here again.
-    No access check runs before this one, so a super admin's reach is decided
-    here.
-    """
-    if await super_admin_reaches(session, actor, team_id):
-        return True
-    grade = actor.team_roles.get(team_id)
-    if grade is None:
-        return False
-    return _ROLE_PRIORITY.get(grade, 0) >= _ROLE_PRIORITY["group_admin"]
 
 
 @dataclass(frozen=True)
@@ -183,6 +166,16 @@ async def _resolve_project_scope(
     return scope
 
 
+async def _assert_may_write(
+    session: AsyncSession, actor: CurrentUser, *, project_id: uuid.UUID, team_id: uuid.UUID
+) -> None:
+    """A project out of the caller's reach looks absent; one within it needs a
+    group admin of its team, by the role the database holds now."""
+    if not await can_access_group(session, actor, team_id):
+        raise ScanScheduleScopeNotFound(f"project {project_id} not found")
+    await assert_administers_project(session, actor, team_id, refuse=ScanScheduleForbidden)
+
+
 async def upsert_project_schedule(
     session: AsyncSession,
     actor: CurrentUser,
@@ -196,10 +189,7 @@ async def upsert_project_schedule(
     second one, which the unique constraint would refuse anyway.
     """
     team_id, organization_id = await _resolve_project_scope(session, project_id)
-    if not await _may_administer_project(session, actor, team_id):
-        raise ScanScheduleForbidden(
-            f"actor may not write the scan schedule for project {project_id}"
-        )
+    await _assert_may_write(session, actor, project_id=project_id, team_id=team_id)
     return await _upsert(
         session,
         organization_id=organization_id,
@@ -294,6 +284,16 @@ async def get_project_schedule(
     ).scalar_one_or_none()
 
 
+async def get_effective_schedule(
+    session: AsyncSession, actor: CurrentUser, *, project_id: uuid.UUID
+) -> ResolvedScanSchedule:
+    """:func:`resolve_for_project` for a caller who has to be on the project's team."""
+    team_id, _organization_id = await _resolve_project_scope(session, project_id)
+    if not await can_access_group(session, actor, team_id):
+        raise ScanScheduleScopeNotFound(f"project {project_id} not found")
+    return await resolve_for_project(session, project_id)
+
+
 async def delete_project_schedule(
     session: AsyncSession, actor: CurrentUser, *, project_id: uuid.UUID
 ) -> bool:
@@ -304,10 +304,7 @@ async def delete_project_schedule(
     nothing.
     """
     team_id, organization_id = await _resolve_project_scope(session, project_id)
-    if not await _may_administer_project(session, actor, team_id):
-        raise ScanScheduleForbidden(
-            f"actor may not write the scan schedule for project {project_id}"
-        )
+    await _assert_may_write(session, actor, project_id=project_id, team_id=team_id)
 
     row = (
         await session.execute(
@@ -329,6 +326,7 @@ __all__ = [
     "ScanScheduleForbidden",
     "ScanScheduleScopeNotFound",
     "delete_project_schedule",
+    "get_effective_schedule",
     "get_project_schedule",
     "resolve_for_project",
     "resolve_for_projects",
