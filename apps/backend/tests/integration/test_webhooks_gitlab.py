@@ -820,3 +820,85 @@ async def _scan_of(client: AsyncClient, scan_id: object) -> Any:
         return (
             await session.execute(select(Scan).where(Scan.id == uuid.UUID(str(scan_id))))
         ).scalar_one()
+
+
+@pytest.mark.parametrize("with_id", [True, False])
+@pytest.mark.parametrize(
+    ("changes", "outcome"),
+    [
+        ({}, "ignored"),
+        (
+            {
+                "before": "0" * 40,
+                "after": "9c1d5e7a3b2f4068d1e9c7b5a3f1082e6d4c2b0a",
+                "checkout_sha": "9c1d5e7a3b2f4068d1e9c7b5a3f1082e6d4c2b0a",
+            },
+            "enqueued",
+        ),
+    ],
+)
+async def test_deleting_a_branch_does_not_scan(
+    client: AsyncClient,
+    captured_dispatches: list[str],
+    changes: dict[str, object],
+    outcome: str,
+    with_id: bool,
+) -> None:
+    """A deletion is a push hook whose ``after`` is all zeros. An old GitLab
+    that sends no delivery id leaves a record too."""
+    project, secret = await _make_gitlab_project(client)
+    payload = json.loads((FIXTURES / "gitlab_push_branch_deleted.json").read_text())
+    payload["project"]["git_http_url"] = project.git_url
+    payload = {**payload, **changes}
+    headers = {
+        "Content-Type": "application/json",
+        "X-Gitlab-Token": secret,
+        "X-Gitlab-Event": "Push Hook",
+    }
+    if with_id:
+        headers["X-Gitlab-Webhook-UUID"] = str(uuid.uuid4())
+    response = await client.post(
+        "/v1/webhooks/gitlab", content=json.dumps(payload).encode(), headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == outcome
+    assert len(captured_dispatches) == (1 if outcome == "enqueued" else 0)
+    factory = await _factory(client)
+    async with factory() as session:
+        recorded = (
+            await session.execute(
+                select(WebhookDelivery.outcome).where(
+                    WebhookDelivery.project_id == project.id,
+                    WebhookDelivery.delivery_id == response.json()["delivery_id"],
+                )
+            )
+        ).scalar_one()
+    assert recorded == outcome
+
+
+async def test_a_deletion_without_an_id_leaves_the_commit_to_its_push(
+    client: AsyncClient, captured_dispatches: list[str]
+) -> None:
+    """A deletion that names a ``checkout_sha`` does not take the id of the
+    push of that commit."""
+    project, secret = await _make_gitlab_project(client)
+    payload = json.loads((FIXTURES / "gitlab_push_branch_deleted.json").read_text())
+    payload["project"]["git_http_url"] = project.git_url
+    sha = payload["before"]
+    pushed = {"before": "0" * 40, "after": sha, "ref": "refs/heads/main"}
+    answers = []
+    for changes in ({}, pushed):
+        body = {**payload, "checkout_sha": sha, **changes}
+        response = await client.post(
+            "/v1/webhooks/gitlab",
+            content=json.dumps(body).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Gitlab-Token": secret,
+                "X-Gitlab-Event": "Push Hook",
+            },
+        )
+        assert response.status_code == 200, response.text
+        answers.append((response.json()["status"], response.json()["delivery_id"]))
+    assert answers == [("ignored", f"deleted:{sha}"), ("enqueued", f"sha:{sha}")]
+    assert len(captured_dispatches) == 1

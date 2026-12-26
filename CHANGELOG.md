@@ -48,6 +48,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The re-match of a scan allows for `TRIVY_TIMEOUT_SECONDS`, so a run that
   exceeds it is recorded as a Trivy timeout. A scanner process ends with its
   task when the task reaches its time limit.
+- A push that deletes a branch or tag starts no scan. Its delivery is recorded
+  as `ignored`.
 - Trivy gets the time limit the portal applies: 30 minutes for a container image
   scan or SBOM matching, `TRIVY_DB_BOOTSTRAP_TIMEOUT_SECONDS` for the first
   download of the vulnerability database and `TRIVY_DB_REFRESH_TIMEOUT_SECONDS`

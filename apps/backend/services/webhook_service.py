@@ -1044,6 +1044,12 @@ def _gitlab_sender(payload: dict[str, Any]) -> str | None:
     return _clean_sender(user.get("username")) if isinstance(user, dict) else None
 
 
+def names_no_commit(sha: object) -> bool:
+    """Git hosts write an object name of zeros where there is no commit: after
+    a deletion, before a creation."""
+    return isinstance(sha, str) and len(sha) >= 40 and not sha.strip("0")
+
+
 def _github_event_is_scannable(payload: dict[str, Any], event_type: str) -> bool:
     """True when this delivery would enqueue a scan.
 
@@ -1056,7 +1062,9 @@ def _github_event_is_scannable(payload: dict[str, Any], event_type: str) -> bool
         return False
     if event_type == "pull_request":
         return _github_pr_action_is_scannable(payload)
-    return True
+    # A deleted branch or tag is a push as well. Nothing is left to scan under
+    # its name.
+    return payload.get("deleted") is not True and not names_no_commit(payload.get("after"))
 
 
 def _gitlab_event_is_scannable(payload: dict[str, Any], event_header: str) -> bool:
@@ -1065,7 +1073,7 @@ def _gitlab_event_is_scannable(payload: dict[str, Any], event_header: str) -> bo
         return False
     if event_header == "Merge Request Hook":
         return _gitlab_mr_action_is_scannable(payload)
-    return True
+    return not names_no_commit(payload.get("after"))
 
 
 def _github_pr_action_is_scannable(payload: dict[str, Any]) -> bool:
