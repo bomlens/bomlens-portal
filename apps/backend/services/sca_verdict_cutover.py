@@ -125,6 +125,7 @@ def _baseline(scan: Any, project: Any) -> ColumnElement[bool]:
         metadata=scan.scan_metadata,
         scan_ref=scan.ref,
         default_branch=project.default_branch,
+        pins=scan,
     )
 
 

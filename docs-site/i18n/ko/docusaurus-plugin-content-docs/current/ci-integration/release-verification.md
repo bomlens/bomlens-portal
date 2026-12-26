@@ -31,7 +31,7 @@ BomLens Portal은 릴리스마다 멀티아키텍처 이미지 세 개를 GitHub
 
 ```bash
 IMAGE=ghcr.io/bomlens/bomlens-portal-backend
-VERSION=0.30.2   # 검증하려는 릴리스
+VERSION=0.31.0   # 검증하려는 릴리스
 
 DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" \
   --format '{{ json .Manifest }}' | jq -r '.digest')

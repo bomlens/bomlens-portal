@@ -82,7 +82,9 @@ late webhook) succeeds and stays the result for that commit, but the ref's
 current result does not change: the build gate (with a ref and no scan id),
 the project overview, Components, the dashboard and the project list keep
 showing the earlier result, even though the pinned scan is newer. The scan
-row records the tip the commit was checked against in `ref_tip_sha`.
+row records the tip the commit was checked against in `ref_tip_sha`. The
+result of a commit that was not the ref's tip when it was scanned does not
+change the status of the default branch's findings either.
 
 Two exceptions:
 

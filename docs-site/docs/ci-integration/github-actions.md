@@ -15,7 +15,7 @@ Engineers maintaining a GitHub repository that uses GitHub Actions. You need an 
 :::
 
 :::note Action source
-Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.30.2` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
+Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.31.0` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
 :::
 
 ## Before you begin
@@ -38,7 +38,7 @@ Three things must exist before the workflow below can run:
 
 Start with exit code mode, the action's default: the job fails when the gate
 fails, and it works with every portal. Commit status mode, in which the portal
-posts a commit status instead, is available from the release that ships it, and
+posts a commit status instead, is available from v0.31.0, and
 the portal settings it needs are off by default.
 
 ### Exit code mode {#quick-start-exit-code}
@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -84,8 +84,8 @@ A ref with no succeeded scan yields the no-signal `pass` rather than another bra
 
 ### Commit status mode {#quick-start-status}
 
-Available from the release that ships it: the action of v0.30.1 does not have
-this setting, so it stays in exit code mode and posts no status. The portal must
+Available from v0.31.0. An older action does not have this setting, so it stays
+in exit code mode and posts no status. The portal must
 have `GATE_VERDICTS_ENABLED` and `COMMIT_PINNED_SCANS_ENABLED` on, and a code host
 connection that may post statuses for the repository; ask the portal
 administrator.
@@ -188,7 +188,7 @@ Use them in subsequent steps:
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -209,7 +209,7 @@ Use them in subsequent steps:
 Useful while you are seeding policies and don't want to block PRs yet:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -222,7 +222,7 @@ The PR comment still posts; the check stays green.
 ### Container scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -241,7 +241,7 @@ Run two steps with different `id`s:
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -249,7 +249,7 @@ Run two steps with different `id`s:
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -267,7 +267,7 @@ Both steps scan the same portal project, and the portal allows one active scan p
 Apply the gate only on `main`, advisory on PRs:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -306,7 +306,7 @@ normal for all three data-driven axes, and an option that fires on a normal
 state is one that gets switched off within a week, which protects nothing.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   id: sca
   with:
     api-url: https://trustedoss.example.com
@@ -331,7 +331,7 @@ permissions:
   security-events: write   # required by upload-sarif
 
 steps:
-  - uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
     id: sca
     with:
       api-url: https://trustedoss.example.com
@@ -429,7 +429,7 @@ A release tag names one commit today, but a tag can be moved or deleted.
 Pin to the commit itself for reproducibility:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.31.0
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}

@@ -31,7 +31,7 @@ Tags can be repointed. A digest cannot, so resolve the tag once and use the dige
 
 ```bash
 IMAGE=ghcr.io/bomlens/bomlens-portal-backend
-VERSION=0.30.2   # the release you are verifying
+VERSION=0.31.0   # the release you are verifying
 
 DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" \
   --format '{{ json .Manifest }}' | jq -r '.digest')

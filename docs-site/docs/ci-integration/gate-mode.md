@@ -24,8 +24,7 @@ exit code and only offers to pin the scan to the commit.
 A pipeline that sets neither keeps the exit code mode and runs exactly as
 before: the same requests, the same output, the same exit codes. The
 templates keep that default, and the quick starts of these guides show it first.
-Commit status mode is available from the release that ships it (the template and
-the action of v0.30.1 do not have it), and it is optional: it needs the portal
+Commit status mode is available from v0.31.0, and it is optional: it needs the portal
 settings below, which are off by default.
 
 In commit status mode the job:
@@ -138,6 +137,23 @@ else stops the job before the first request. A container scan does not check
 out a commit, so it is not pinned, and the verdict request then names the
 commit without naming the scan.
 
+### GitLab merged results pipelines {#merged-results}
+
+In 0.31.0 a source scan cannot be pinned in a merged results pipeline or a merge
+train. The template names the merge result commit and the source branch, and that
+commit is not on the source branch, so the scan fails with
+`the requested commit ... is not on <branch>` and the job fails with it. This
+applies to commit status mode and to `TRUSTEDOSS_PIN_COMMIT: "true"`. Container
+scans are not pinned and are not affected.
+
+For a project that uses these pipelines, choose one:
+
+- Keep exit code mode and leave `TRUSTEDOSS_PIN_COMMIT` off. The scan reads the
+  latest commit of the source branch, without the target branch's changes.
+- Turn off **Enable merged results pipelines** in the project's merge request
+  settings (and merge trains, which need it). In a plain merge request pipeline
+  `CI_COMMIT_SHA` is on the source branch, so both settings work.
+
 ## Waiting for a decided verdict {#waiting}
 
 The verdict is pending while a gate in `block` mode waits for a run that has
@@ -196,4 +212,5 @@ exactly the commit the pipeline built, instead of the latest state of the
 branch. It needs `COMMIT_PINNED_SCANS_ENABLED` on the portal. In Jenkins the
 commit is `GIT_COMMIT`. A pull request build that merges the target branch
 locally has a commit the code host never saw, which the portal cannot fetch, so
-build the pull request's own revision when you turn this on.
+build the pull request's own revision when you turn this on. In GitLab, leave it
+off for projects with [merged results pipelines](#merged-results).

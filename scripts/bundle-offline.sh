@@ -89,7 +89,7 @@ while [[ $# -gt 0 ]]; do
       cat <<USAGE
 Usage: bash scripts/bundle-offline.sh [--tag <tag>] [--registry <registry>] [-o|--output <path>]
 
-  --tag <tag>          Override IMAGE_TAG (default: from .env, else 0.30.2).
+  --tag <tag>          Override IMAGE_TAG (default: from .env, else 0.31.0).
   --registry <reg>     Override IMAGE_REGISTRY (default: from .env, else
                         ghcr.io/bomlens).
   -o, --output <path>  Output tar path (default:
@@ -134,7 +134,7 @@ if [[ -f .env ]]; then
   set -a; . ./.env; set +a
 fi
 IMAGE_REGISTRY="${CLI_REGISTRY:-${IMAGE_REGISTRY:-ghcr.io/bomlens}}"
-IMAGE_TAG="${CLI_TAG:-${IMAGE_TAG:-0.30.2}}"
+IMAGE_TAG="${CLI_TAG:-${IMAGE_TAG:-0.31.0}}"
 
 # The images docker-compose.yml names, with its variables filled in.
 #
