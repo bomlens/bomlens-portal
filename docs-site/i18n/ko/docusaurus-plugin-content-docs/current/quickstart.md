@@ -139,11 +139,11 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 
 <!-- docs-uat: id=qs-first-gate kind=manual tier=manual -->
 1. 사이드바의 **통합**에서 **API 키**를 찾아 **API 키 생성**을 클릭합니다. 범위는 **프로젝트**로 하고 내 프로젝트를 고른 뒤 만듭니다. 키는 한 번만 표시되므로 복사해 둡니다.
-2. 주소창의 `/projects/<project-id>`에서 프로젝트 id를 복사하고 결과를 요청합니다.
+2. 키를 셸 변수에 넣습니다. `export TRUSTEDOSS_API_KEY='...'`의 따옴표 안에 키를 적습니다.
+3. 주소창의 `/projects/<project-id>`에서 프로젝트 id를 복사해 아래 주소에 넣고 결과를 요청합니다.
 
 <!-- docs-uat: id=qs-first-gate-command kind=shell ctx=host tier=manual waiver=needs-the-api-key-from-the-running-stack -->
 ```bash
-export TRUSTEDOSS_API_KEY=<복사한 키>
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS http://localhost:8000/v1/projects/<project-id>/gate-result
 ```

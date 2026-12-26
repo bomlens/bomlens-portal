@@ -149,11 +149,11 @@ it from your laptop, with an API key:
 <!-- docs-uat: id=qs-first-gate kind=manual tier=manual -->
 1. Open **Integrations** in the sidebar, find **API keys** and click **Create API key**.
    Pick the scope **project** and your project, then **Create**. Copy the key; it is shown once.
-2. Copy the project id from the address bar (`/projects/<project-id>`) and ask for the result:
+2. Put the key in a shell variable: `export TRUSTEDOSS_API_KEY='...'`, with the key between the quotes.
+3. Copy the project id from the address bar (`/projects/<project-id>`), put it in the address below and ask for the result:
 
 <!-- docs-uat: id=qs-first-gate-command kind=shell ctx=host tier=manual waiver=needs-the-api-key-from-the-running-stack -->
 ```bash
-export TRUSTEDOSS_API_KEY=<the key you copied>
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS http://localhost:8000/v1/projects/<project-id>/gate-result
 ```
