@@ -46,7 +46,10 @@ const DEFAULT_COMPONENT_COUNT = 16;
 
 async function bootstrap(
   page: import("@playwright/test").Page,
-  { asGroupAdmin = false }: { asGroupAdmin?: boolean } = {},
+  {
+    asGroupAdmin = false,
+    realLicenses = false,
+  }: { asGroupAdmin?: boolean; realLicenses?: boolean } = {},
 ): Promise<SeedSummary> {
   const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
@@ -55,6 +58,7 @@ async function bootstrap(
     componentPrefix: "lic",
     extraMembers: asGroupAdmin ? 1 : 0,
     extraTeamAdmin: asGroupAdmin,
+    realLicenses,
   });
   const admin = seed.extra_members?.find((m) => m.role === "group_admin");
   if (asGroupAdmin && admin == null) {
@@ -132,6 +136,7 @@ test.describe("@licenses project licenses tab", () => {
       .evaluateAll((rows) =>
         rows.map((r) => r.getAttribute("data-category")).filter(Boolean),
       );
+    expect(visibleCategories.length).toBeGreaterThan(0);
     for (const cat of visibleCategories) {
       expect(["forbidden", "conditional"]).toContain(cat);
     }
@@ -262,7 +267,7 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     await expect(
       page.getByTestId("compliance-outbound-undeclared"),
     ).toBeVisible();
-    expect(page.getByTestId("compliance-conflict-filter")).toHaveCount(0);
+    await expect(page.getByTestId("compliance-conflict-filter")).toHaveCount(0);
 
     // Declare one, come back, and every row now carries a verdict.
     await portal.setOutboundLicense("Apache-2.0");
@@ -299,7 +304,7 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     page,
   }) => {
     // The outbound license is a project setting, which a Group Admin saves.
-    await bootstrap(page, { asGroupAdmin: true });
+    await bootstrap(page, { asGroupAdmin: true, realLicenses: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -307,24 +312,26 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     await portal.setOutboundLicense("MIT");
     await portal.selectLicensesTab();
 
-    // The seeded license ids are made up, so each of them is judged unknown.
+    // Under MIT the four seeded licenses get one verdict each.
     const verdicts = () => portal.getLicenseConflictVerdicts();
-    await expect.poll(async () => (await verdicts()).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await verdicts()).length).toBe(4);
     const all = await verdicts();
-    expect(new Set(all)).toEqual(new Set(["unknown"]));
+    expect([...all].sort()).toEqual([
+      "compatible",
+      "conditional",
+      "incompatible",
+      "unknown",
+    ]);
 
     await portal.filterLicensesByConflict("incompatible");
-    await expect.poll(verdicts).toEqual([]);
+    await expect.poll(verdicts).toEqual(["incompatible"]);
 
     await page.reload();
     await portal.selectLicensesTab();
     expect(
       new URL(page.url()).searchParams.get("compliance_conflict"),
     ).toBe("incompatible");
-    expect(await verdicts()).toEqual([]);
-
-    await portal.filterLicensesByConflict("unknown");
-    await expect.poll(verdicts).toEqual(all);
+    await expect.poll(verdicts).toEqual(["incompatible"]);
 
     await portal.filterLicensesByConflict(null);
     await expect.poll(verdicts).toEqual(all);

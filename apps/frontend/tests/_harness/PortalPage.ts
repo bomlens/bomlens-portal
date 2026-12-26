@@ -2165,8 +2165,9 @@ export class PortalPage {
     const binary = this.page.getByTestId("source-file-binary");
     const notFound = this.page.getByTestId("source-file-not-found");
     const error = this.page.getByTestId("source-file-error");
+    // The binary note is inside the viewer, so two of these can match at once.
     await expect(
-      viewer.or(binary).or(notFound).or(error),
+      viewer.or(binary).or(notFound).or(error).first(),
     ).toBeVisible({ timeout: 10_000 });
   }
 

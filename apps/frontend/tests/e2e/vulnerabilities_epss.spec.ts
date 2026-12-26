@@ -108,18 +108,19 @@ test.describe.serial("@critical @vulnerabilities project vulnerabilities EPSS", 
       expect(nonNull[i]).toBeLessThanOrEqual(nonNull[i - 1]);
     }
 
-    // (b) NULLS LAST — once a NULL EPSS row appears, no scored row follows it.
-    const firstNullIdx = scores.findIndex((s) => s == null);
-    if (firstNullIdx !== -1) {
-      for (let i = firstNullIdx; i < scores.length; i++) {
-        expect(scores[i]).toBeNull();
-      }
-    }
-
-    // (c) The very top row carries the highest seeded EPSS (0.97, the `high`
+    // (b) The very top row carries the highest seeded EPSS (0.97, the `high`
     // bucket) — well above the divergence critical's 0.001.
     expect(scores[0]).not.toBeNull();
     expect(scores[0] as number).toBeGreaterThan(0.5);
+
+    // (c) The four unscored findings are the end of the list. Only the rows in
+    // view are mounted, so go there first.
+    await sharedPage
+      .getByTestId("vulnerabilities-scroll")
+      .evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect
+      .poll(async () => (await portal.getMountedRowEpssScores()).slice(-5))
+      .toEqual([expect.any(Number), null, null, null, null]);
   });
 
   test("E2) min_epss filter drops sub-threshold rows and persists in the URL", async () => {
@@ -146,6 +147,7 @@ test.describe.serial("@critical @vulnerabilities project vulnerabilities EPSS", 
 
     // Every surviving row's EPSS is at or above the threshold (no NULLs).
     const survivingScores = await portal.getMountedRowEpssScores();
+    expect(survivingScores.length).toBeGreaterThan(0);
     for (const s of survivingScores) {
       expect(s).not.toBeNull();
       expect(s as number).toBeGreaterThanOrEqual(0.5);

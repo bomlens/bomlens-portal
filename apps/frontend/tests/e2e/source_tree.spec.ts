@@ -178,55 +178,26 @@ test.describe("@source-tree project source tab", () => {
       "the Source tab is empty although the seed preserved a source tarball",
     ).toBe(false);
 
-    // Pick the first directory row in the root level and expand it lazily.
-    const firstDir = page.locator(
-      '[data-testid="source-tree-row"][data-is-dir="true"]',
-    );
-    await expect(firstDir.first()).toBeVisible();
-    const dirPath = await firstDir.first().getAttribute("data-path");
-    expect(dirPath).toBeTruthy();
-    await portal.expandSourceTreeNode(dirPath as string);
-
-    // After expansion, find the first file leaf anywhere in the tree and open
-    // it. The fixture guarantees at least one utf-8 file with a license match.
-    const firstFile = page.locator(
-      '[data-testid="source-tree-row"][data-is-dir="false"]',
-    );
-    await expect(firstFile.first()).toBeVisible();
-    const filePath = await firstFile.first().getAttribute("data-path");
-    expect(filePath).toBeTruthy();
-    await portal.openSourceFile(filePath as string);
-
-    // Either a text file (content + license panel) or binary; S3 targets the
-    // text path. If the first file happens to be binary the fixture is
-    // misconfigured for S3 — assert the viewer at least settled, then the
-    // text contract.
+    // Each level loads when its directory is opened.
+    await portal.expandSourceTreeNode("src");
+    await portal.expandSourceTreeNode("src/app");
+    await portal.openSourceFile("src/app/main.py");
     await portal.expectSourceFileText();
 
-    // At least one line is rendered, and IF the fixture seeded a license
-    // match the per-line chip surfaces its SPDX id. We don't hardcode a line
-    // number (fixture-dependent); we assert the panel is selective: at least
-    // one highlighted line OR an explicit "no matches" is acceptable, but a
-    // highlighted line must carry a chip with a non-empty data-spdx-ids.
-    const highlighted = page.locator(
-      '[data-testid="source-line"][data-highlighted="true"]',
-    );
-    if ((await highlighted.count()) > 0) {
-      const chip = highlighted
-        .first()
-        .locator('[data-testid="source-line-license-chip"]');
-      await expect(chip).toBeVisible();
-      const ids = (await chip.getAttribute("data-spdx-ids")) ?? "";
-      expect(ids.length).toBeGreaterThan(0);
-    }
+    // The seeded license match covers lines 1 to 3 of this file, not the rest.
+    await portal.expectSourceLineLicense(1, "MIT");
+    await portal.expectSourceLineLicense(3, "MIT");
+    await portal.expectSourceLineUnmatched(4);
 
     // URL mirrors the open file so a hard reload would restore it.
-    expect(new URL(page.url()).searchParams.get("path")).toBe(filePath);
+    expect(new URL(page.url()).searchParams.get("path")).toBe(
+      "src/app/main.py",
+    );
   });
 
   test("S4) binary file shows the byte-safe notice; large file shows truncation guidance", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const boot = await bootstrap(page, { withSource: true });
 
     const portal = new PortalPage(page);
@@ -239,59 +210,17 @@ test.describe("@source-tree project source tab", () => {
       "the Source tab is empty although the seed preserved a source tarball",
     ).toBe(false);
 
-    // The fixture stages a binary file and an oversized (truncated) file. We
-    // open whatever leaves exist and assert: opening any file reaches a
-    // terminal viewer state (never an infinite skeleton), and IF a binary or
-    // truncated file is present its specific guidance renders.
-    const files = page.locator(
-      '[data-testid="source-tree-row"][data-is-dir="false"]',
-    );
-    // Expand the first directory to surface nested files too.
-    const firstDir = page.locator(
-      '[data-testid="source-tree-row"][data-is-dir="true"]',
-    );
-    if ((await firstDir.count()) > 0) {
-      const dirPath = await firstDir.first().getAttribute("data-path");
-      if (dirPath) await portal.expandSourceTreeNode(dirPath);
-    }
+    await portal.expandSourceTreeNode("src");
+    await portal.expandSourceTreeNode("src/app");
 
-    const count = await files.count();
-    expect(count).toBeGreaterThan(0);
+    await portal.openSourceFile("src/app/logo.bin");
+    await portal.expectSourceFileBinary();
 
-    let sawBinary = false;
-    let sawTruncated = false;
-    for (let i = 0; i < count; i++) {
-      const path = await files.nth(i).getAttribute("data-path");
-      if (!path) continue;
-      await portal.openSourceFile(path);
-      // Every opened file reaches a terminal state (no infinite skeleton).
-      await portal.expectSourceFileSettled();
-
-      if ((await page.getByTestId("source-file-binary").count()) > 0) {
-        sawBinary = true;
-        await portal.expectSourceFileBinary();
-      }
-      const viewer = page.getByTestId("source-file-viewer");
-      if (
-        (await viewer.count()) > 0 &&
-        (await viewer.getAttribute("data-truncated")) === "true"
-      ) {
-        sawTruncated = true;
-        await portal.expectSourceFileTruncated();
-        // The truncated banner offers a download of the bytes we DID receive.
-        const { filename, body } = await portal.downloadTruncatedSourceFile();
-        expect(filename.length).toBeGreaterThan(0);
-        expect(body.length).toBeGreaterThan(0);
-      }
-    }
-
-    // The fixture is expected to include both kinds; if it doesn't yet, the
-    // loop still asserted "every file settles" which is the load-bearing
-    // guarantee. We surface the gap as a soft assertion via test.info so the
-    // run log records which guidance paths were exercised.
-    testInfo.annotations.push({
-      type: "source-file-coverage",
-      description: `binary=${sawBinary} truncated=${sawTruncated}`,
-    });
+    await portal.openSourceFile("src/app/huge.txt");
+    await portal.expectSourceFileTruncated();
+    // The banner offers a download of the bytes we did receive.
+    const { filename, body } = await portal.downloadTruncatedSourceFile();
+    expect(filename.length).toBeGreaterThan(0);
+    expect(body.length).toBeGreaterThan(0);
   });
 });

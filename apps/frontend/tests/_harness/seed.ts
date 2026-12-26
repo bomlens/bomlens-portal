@@ -255,6 +255,12 @@ export interface SeedOptions {
    */
   withObligations?: boolean;
   /**
+   * Give the seed-licenses of `componentCount` real SPDX ids (GPL-3.0-only,
+   * LGPL-2.1-only, MIT), so an outbound license gets different verdicts. The
+   * "unknown" one keeps its made-up id. Not with `withObligations`.
+   */
+  realLicenses?: boolean;
+  /**
    * Phase 4 PR #13. Mark the seeded primary user as a super-admin
    * (``User.is_superuser=True``). Required for the admin-panel e2e
    * scenarios — without it the existence-hide guard renders 404.
@@ -437,6 +443,9 @@ export function seedE2eUser(opts: SeedOptions): SeedSummary {
   }
   if (opts.withObligations) {
     scriptArgs.push("--with-obligations");
+  }
+  if (opts.realLicenses) {
+    scriptArgs.push("--real-licenses");
   }
   if (opts.withSource) {
     scriptArgs.push("--with-source");

@@ -266,24 +266,17 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
       firstCluster.getByTestId("vulnerability-upgrade-cluster-fixes"),
     ).toBeVisible();
 
-    // When the seed produced a concrete upgrade (reason="ok"), the header
-    // names the recommended version. Otherwise the "no upgrade" reason shows —
-    // both are valid cluster shapes, so assert the recommended version only on
-    // the actionable clusters.
-    const okCluster = page.locator(
-      '[data-testid="vulnerability-upgrade-cluster"][data-reason="ok"]',
-    );
-    if ((await okCluster.count()) > 0) {
-      const recommended = await okCluster
-        .first()
-        .getAttribute("data-recommended-version");
-      expect(recommended && recommended.length).toBeTruthy();
-      await expect(
-        okCluster
-          .first()
-          .getByTestId("vulnerability-upgrade-cluster-recommended"),
-      ).toBeVisible();
-    }
+    // Half of the seeded findings have a fixed version, so some clusters name
+    // a recommended one.
+    const okCluster = page
+      .locator(
+        '[data-testid="vulnerability-upgrade-cluster"][data-reason="ok"]',
+      )
+      .first();
+    await expect(okCluster).toHaveAttribute("data-recommended-version", /\d/);
+    await expect(
+      okCluster.getByTestId("vulnerability-upgrade-cluster-recommended"),
+    ).toBeVisible();
 
     // Expand the first cluster and open one of its findings — the SAME
     // vulnerability drawer the flat list uses opens (URL mirrors ?vuln=<id>).
@@ -314,9 +307,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     await portal.openProjectDetail(PROJECT_NAME);
     await portal.selectVulnerabilitiesTab();
 
-    // Open the first available row (any status). The drawer's allowed-
-    // transition set may or may not include `suppressed`; if it does,
-    // it must be disabled with `data-role-gated`.
+    // A new finding can move to suppressed, so its drawer has that action.
+    await portal.filterVulnerabilitiesByStatus(["new"]);
     const firstCveId = await page
       .getByTestId("vulnerability-row")
       .first()
@@ -325,15 +317,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     await portal.openVulnerabilityDrawer(firstCveId as string);
 
     const suppressBtn = page.getByTestId("vulnerability-drawer-action-suppressed");
-    if ((await suppressBtn.count()) > 0) {
-      await expect(suppressBtn).toBeDisabled();
-      await expect(suppressBtn).toHaveAttribute("data-role-gated", "true");
-    } else {
-      // Source state's outgoing edges don't include suppressed (e.g. the
-      // first row is in `exploitable`); the button isn't rendered, which
-      // is a stronger denial than "disabled". Either is acceptable.
-      expect(await suppressBtn.count()).toBe(0);
-    }
+    await expect(suppressBtn).toBeDisabled();
+    await expect(suppressBtn).toHaveAttribute("data-role-gated", "true");
 
     // Belt-and-braces: the status badge is unchanged from the row's
     // pre-click state. We don't assert a specific value (the seed mix
