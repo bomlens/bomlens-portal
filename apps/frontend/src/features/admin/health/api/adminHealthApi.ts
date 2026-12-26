@@ -36,7 +36,7 @@ export interface HealthComponent {
   status: HealthStatus;
   detail: string | null;
   /**
-   * Stable id for a known state, e.g. `celery.no_workers`. Null when `detail`
+   * Stable id for a known state, e.g. `celery.no_reply`. Null when `detail`
    * holds a probe exception — those stay in the language the runtime produced
    * them in, because a translated stack trace is a worse diagnostic.
    */

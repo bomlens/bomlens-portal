@@ -930,7 +930,15 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     connection = ["-h", "postgres", "-U", "trustedoss", "-d", "trustedoss"]
     assert psql_calls[0] == [*worker_psql, "psql", *connection, "-tAc", "select 1"], psql_calls
     replays = psql_calls[1:]
-    assert replays == [
+    # The last one records the restore in the audit log.
+    assert replays[1:] == [
+        [
+            *worker_psql,
+            *("psql", "-v", "ON_ERROR_STOP=1", "-v", "name=worker-psql", "-v", "revision=0120"),
+            *connection,
+        ]
+    ], replays
+    assert replays[:1] == [
         [
             "run",
             "--rm",
@@ -956,6 +964,69 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
     ], replays
     assert PASSWORD not in json.dumps(target.calls())
     assert PASSWORD not in result.stdout + result.stderr
+
+
+def _migrate(install: Install, revision: str) -> None:
+    """Give the install the schema a release had, with the migrations it ran."""
+    url = make_url(require_database_url()).set(database=install.database)
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", revision],
+        cwd=REPO_ROOT / "apps" / "backend",
+        env={
+            **os.environ,
+            "DATABASE_URL": url.render_as_string(hide_password=False),
+            "DATABASE_URL_APP": "",
+        },
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("schema", ["0002", "head"])
+def test_a_restore_is_recorded_as_one_from_the_app_is(
+    installs: tuple[Install, Install], tmp_path: Path, schema: str
+) -> None:
+    """Without the row, System health reports the automatic backup as overdue
+    from the restore until the next one. 0002 is the first schema with an
+    audit log; the restore writes before the backend migrates it."""
+    source, target = installs
+    _migrate(source, schema)
+    # A directory name is data, not SQL.
+    backup = _backup(source, tmp_path / "backups" / "it's; one")
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "restore recorded in the audit log" in result.stdout
+
+    row = target.sql(
+        "SELECT row_to_json(r) FROM (SELECT target_table, target_id, action, diff, actor_user_id,"
+        " created_at > now() - interval '5 minutes' AS recent FROM audit_logs"
+        " WHERE action = 'backup.restored') r"
+    )
+    assert json.loads(row) == {
+        "target_table": "backups",
+        "target_id": "it's; one",
+        "action": "backup.restored",
+        "diff": {"revision_before": "0120", "revision_after": "0120"},
+        "actor_user_id": None,
+        "recent": True,
+    }
+
+
+def test_a_restore_that_cannot_be_recorded_is_still_a_restore(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """The seeded database has no audit log at all."""
+    source, target = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "no-audit-log")
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "could not be recorded in the audit log" in result.stdout
+    assert "Restore complete" in result.stdout
+    assert ["up", "-d"] in [call["argv"][:2] for call in target.calls()]
+    assert target.sql("SELECT note FROM restore_probe") == "from-backup"
 
 
 INFRASTRUCTURE = {"traefik", "postgres", "redis", "docker-socket-proxy"}

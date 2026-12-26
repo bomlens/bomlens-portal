@@ -547,7 +547,11 @@
         "celery": {
           "workers_responded": "워커 {{count}}대가 응답했습니다",
           "workers_responded_other": "워커 {{count}}대가 응답했습니다",
-          "queues_unconsumed": "처리하는 워커가 없는 큐: {{queues}}",
+          "queues_unconsumed": "응답한 워커 가운데 처리하는 워커가 없는 큐: {{queues}}",
+          "stopped_waiting": "응답한 워커가 없는데 메시지 {{count}}건이 대기하고 있습니다. 워커 컨테이너를 확인하세요",
+          "stopped_waiting_other": "응답한 워커가 없는데 메시지 {{count}}건이 대기하고 있습니다. 워커 컨테이너를 확인하세요",
+          "stopped_idle": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
+          "stopped_idle_other": "응답한 워커가 없고, beat가 작업을 보내는데도 {{count}}분 동안 시작된 작업이 없습니다. 워커 컨테이너를 확인하세요",
           "no_reply": "시간 안에 응답한 워커가 없습니다. 바빠서일 수 있으니, 계속되면 워커 컨테이너를 확인하세요"
         },
         "redis": {
@@ -593,6 +597,7 @@
           "starting": "beat가 방금 시작됐습니다. 아직 발행할 차례가 아닙니다",
           "stopped": "{{count}}분째 발행이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
           "stopped_other": "{{count}}분째 발행이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
+          "never_published": "beat가 시작됐지만 발행한 것이 없어 예약 작업이 돌지 않습니다. beat 컨테이너를 확인하세요",
           "no_record": "발행 기록이 없어 beat가 도는지 알 수 없습니다",
           "unreadable": "Redis를 읽지 못해 beat 상태를 알 수 없습니다"
         },
@@ -602,6 +607,7 @@
           "not_due_yet": "첫 자동 백업 시각이 아직 지나지 않았습니다",
           "after_restore": "복원 뒤 자동 백업 시각이 아직 지나지 않았습니다",
           "failed": "마지막으로 끝난 자동 백업 뒤에 자동 백업이 실패했습니다",
+          "failed_none_completed": "최근 자동 백업이 실패했고, 끝난 자동 백업이 아직 없습니다",
           "overdue": "예정된 자동 백업이 끝나지 않았습니다. 마지막 완료는 {{count}}시간 전입니다",
           "overdue_other": "예정된 자동 백업이 끝나지 않았습니다. 마지막 완료는 {{count}}시간 전입니다",
           "none_recorded": "끝난 자동 백업 기록이 없습니다",
@@ -612,13 +618,14 @@
           "ok_other": "실행 중이며 {{count}}건이 대기하고 있습니다",
           "behind_capped": "보내는 중이며 {{count}}건 넘게 대기하고 있습니다",
           "waiting_first_run": "beat가 방금 시작됐습니다. 아직 실행할 차례가 아닙니다",
-          "never_ran": "설정된 목적지로 내보낸 적이 아직 없습니다",
-          "stale_run": "내보내기가 너무 오래 실행되지 않았습니다",
+          "never_delivered": "설정된 목적지로 전달한 적이 아직 없습니다. 내보내기 작업의 실행 기록과 오류를 확인하세요",
+          "not_delivering": "{{minutes}}분 동안 전달하지 못했습니다. 내보내기 작업의 실행 기록과 오류를 확인하세요",
           "stuck": "감사 로그가 대기하는데 내보내기 위치가 나아가지 않습니다"
         },
         "migrations": {
           "at_head": "스키마 리비전 {{current}}",
-          "behind": "스키마 리비전이 {{current}}인데 이 릴리스는 {{expected}}이 필요합니다",
+          "behind": "스키마 리비전이 {{current}}인데 이 릴리스에는 {{expected}} 리비전이 필요합니다. alembic upgrade head를 실행하세요",
+          "ahead": "스키마 리비전 {{current}}은 이 릴리스가 모르는 리비전입니다(필요한 리비전: {{expected}}). 데이터베이스를 업그레이드한 릴리스를 실행하세요",
           "unknown": "스키마 리비전을 읽지 못했습니다"
         },
         "queues": {
@@ -627,12 +634,12 @@
           "unreadable": "큐를 읽지 못했습니다"
         },
         "engine": {
-          "waiting": "엔진 작업자를 기다리는 메시지 {{count}}건",
-          "waiting_other": "엔진 작업자를 기다리는 메시지 {{count}}건",
-          "backlog": "적체됨: 엔진 작업자를 기다리는 메시지 {{count}}건",
-          "backlog_other": "적체됨: 엔진 작업자를 기다리는 메시지 {{count}}건",
-          "not_picked_up": "스캔 최대 실행 시간보다 오래 기다린 메시지 {{count}}건이 있습니다. 엔진 작업자를 확인하세요",
-          "not_picked_up_other": "스캔 최대 실행 시간보다 오래 기다린 메시지 {{count}}건이 있습니다. 엔진 작업자를 확인하세요",
+          "waiting": "엔진 워커를 기다리는 메시지 {{count}}건",
+          "waiting_other": "엔진 워커를 기다리는 메시지 {{count}}건",
+          "backlog": "적체됨: 엔진 워커를 기다리는 메시지 {{count}}건",
+          "backlog_other": "적체됨: 엔진 워커를 기다리는 메시지 {{count}}건",
+          "not_picked_up": "메시지 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
+          "not_picked_up_other": "메시지 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
           "unreadable": "엔진 큐를 읽지 못했습니다"
         },
         "probe": {
@@ -649,7 +656,6 @@
       "link": {
         "tasks": "예약 작업",
         "backup": "백업",
-        "audit": "감사 로그",
         "scans": "스캔 큐",
         "disk": "디스크"
       }

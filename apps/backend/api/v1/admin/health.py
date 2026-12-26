@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.db import get_db
 from core.security import CurrentUser, require_super_admin_or_404
 from schemas.admin_ops import SystemHealthOut
 from services.admin_health_service import get_system_health
@@ -34,10 +32,9 @@ log = structlog.get_logger("admin.health.api")
 )
 async def get_health_endpoint(
     request: Request,  # noqa: ARG001
-    session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_super_admin_or_404()),  # noqa: ARG001
 ) -> Response:
-    out = await get_system_health(session)
+    out = await get_system_health()
     return Response(
         content=out.model_dump_json(),
         status_code=status.HTTP_200_OK,

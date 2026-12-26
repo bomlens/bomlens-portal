@@ -87,7 +87,8 @@ const COMPONENT_LINKS: Partial<
   vulnerability_rematch: { to: "/admin/tasks", label: "tasks" },
   gate_verdict_repost: { to: "/admin/tasks", label: "tasks" },
   backup: { to: "/admin/backup", label: "backup" },
-  audit_export: { to: "/admin/audit", label: "audit" },
+  // Its failed runs and their errors, which the audit log does not hold.
+  audit_export: { to: "/admin/tasks", label: "tasks" },
   active_scans: { to: "/admin/scans", label: "scans" },
   last_24h_errors: { to: "/admin/scans", label: "scans" },
   queues: { to: "/admin/scans", label: "scans" },

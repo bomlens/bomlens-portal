@@ -14,7 +14,8 @@
 #   2. Restore PostgreSQL via pg_dump's clean-and-load output, in one
 #      transaction that stops at the first error, so a dump that fails leaves
 #      the database as it was.
-#   3. Restore the workspace tar and the security check files (if present).
+#   3. Restore the workspace tar and the security check files (if present),
+#      then record the restore in the audit log.
 #   4. Restart application services.
 #   5. Verify alembic head matches the manifest.
 
@@ -523,6 +524,40 @@ if [[ -f "$BACKUP_DIR/security-checks.tar.gz" ]]; then
   warn "they end as failed, and their CI jobs have to upload again."
 else
   warn "no security-checks.tar.gz in backup - leaving the security check files as they are"
+fi
+
+# ---------------------------------------------------------------------------
+# 3c. Audit row
+# ---------------------------------------------------------------------------
+# The row a restore from the app leaves (tasks/backup.py). The restored
+# database has no record of the backup it came from, since that row is written
+# after the dump, so without this one System health reports the automatic
+# backup as overdue until the next one. Written as the owner role, before the
+# start-up migration: these columns are in every audit_logs table a backup can
+# hold, and a table that has none (a backup from before the first release) is
+# one more reason why a failure here does not fail a finished restore. The
+# values go in as psql variables, quoted by psql; the statement comes on stdin
+# because psql does not read variables in -c.
+revision=""
+if [[ -f "$BACKUP_DIR/manifest.json" ]]; then
+  revision=$(python3 -c 'import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("alembic_head") or "")' \
+    "$BACKUP_DIR/manifest.json" 2>/dev/null) || revision=""
+fi
+if recorded="$(PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
+    psql -v ON_ERROR_STOP=1 -v name="$(basename "$BACKUP_DIR")" -v revision="$revision" \
+    -h postgres -U trustedoss -d trustedoss 2>&1 <<'SQL'
+INSERT INTO audit_logs (target_table, target_id, action, user_agent, diff)
+VALUES ('backups', left(:'name', 64), 'backup.restored', 'scripts/restore.sh',
+        jsonb_build_object('revision_before', nullif(:'revision', ''),
+                           'revision_after', nullif(:'revision', '')));
+SQL
+)"; then
+  ok "restore recorded in the audit log"
+else
+  warn "the restore is done, but it could not be recorded in the audit log. System health may"
+  warn "report the automatic backup as overdue until the next one finishes. psql said:"
+  printf '%s\n' "$recorded" | sed 's/^/    /'
 fi
 
 # ---------------------------------------------------------------------------

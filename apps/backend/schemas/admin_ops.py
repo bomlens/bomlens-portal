@@ -437,7 +437,7 @@ class HealthComponent(BaseModel):
     detail_code: str | None = Field(
         default=None,
         description=(
-            "Stable identifier for a KNOWN detail, e.g. ``celery.no_workers``. "
+            "Stable identifier for a KNOWN detail, e.g. ``celery.no_reply``. "
             "Set only for the states this service produces itself, so a UI can "
             "translate them; ``null`` when ``detail`` carries a probe "
             "exception, which is a diagnostic and is not translated."

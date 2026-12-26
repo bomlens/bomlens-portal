@@ -2,9 +2,11 @@
 # Copyright 2026 BomLens Portal contributors
 """The health components that answer "has something stopped without saying?".
 
-Each probe reads facts and hands them to a pure judgment, so the judgments can
-be walked in tests without a broken installation. What could not be read is
-``degraded`` with an "unknown" code and no value: never healthy, never zero.
+The facts are read by ``services.admin_health_service`` (Redis, the workers) or
+by a ``read_*`` function here (the database) and handed to a pure judgment, so
+the judgments can be walked in tests without a broken installation. What could
+not be read is ``degraded`` with an "unknown" code and no value: never healthy,
+never zero.
 No response carries an exception message, a destination address or a host;
 only the exception's type.
 
@@ -15,18 +17,16 @@ queue alert's thresholds.
 
 from __future__ import annotations
 
-import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final, Literal
 
-import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.config import (
     audit_export_lag_seconds,
-    audit_export_url,
     queue_backlog_alert_default_queue_threshold,
     queue_backlog_alert_scan_queue_threshold,
     queue_backlog_alert_security_check_queue_threshold,
@@ -34,16 +34,15 @@ from core.config import (
     scan_engine,
     scan_hard_time_limit_seconds,
 )
-from core.readiness import check_schema_readiness
+from core.plural import count_noun
+from core.readiness import check_schema_readiness, revisions_are_known
 from models import AuditLog, Organization, Scan
 from models.audit_export import AuditExportCursor
+from models.task_run import TaskRun
 from schemas.admin_ops import HealthComponent, HealthStatus
-from services.admin_task_service import current_beat_status
+from schemas.admin_tasks import BeatStatusOut
 from services.beat_schedule import beat_schedule, period_of, previous_fire
-from services.metrics_service import read_queue_lengths
 from services.task_health import grace_for
-
-log = structlog.get_logger("admin.health.checks")
 
 ComponentName = Literal[
     "postgres",
@@ -67,6 +66,12 @@ AUDIT_EXPORT_BEAT_ENTRY_NAME: Final = "audit-export-every-five-minutes"
 #: Audit rows counted before the answer is "more than this".
 PENDING_COUNT_CAP: Final = 10_000
 _CLOCK_SLACK: Final = timedelta(seconds=60)
+#: Components with a sentence of their own for "could not be read".
+_OWN_UNREADABLE: Final = {
+    "beat": "Redis could not be read, so beat's state is not known",
+    "queues": "The queues could not be read",
+    "engine": "The engine queue could not be read",
+}
 
 
 def _component(
@@ -90,6 +95,8 @@ def _component(
 
 def unreadable(name: ComponentName, exc: BaseException) -> HealthComponent:
     """The probe could not tell. Only the exception's type leaves."""
+    if name in _OWN_UNREADABLE:
+        return _component(name, "degraded", f"{name}.unreadable", _OWN_UNREADABLE[name])
     error = type(exc).__name__
     return _component(
         name,
@@ -109,20 +116,27 @@ def _minutes(delta: timedelta) -> int:
 # ---------------------------------------------------------------------------
 
 
-def judge_beat(*, state: str, published_at: datetime | None, now: datetime) -> HealthComponent:
+def judge_beat(beat: BeatStatusOut, now: datetime) -> HealthComponent:
     """Word the scheduled-tasks screen's judgment (``beat_state_of``) of beat."""
-    if state == "started":
+    if beat.state == "started":
         return _component("beat", "ok", "beat.starting", "Beat started; nothing was due yet")
-    if published_at is None or state == "unknown":
+    if beat.state == "stale" and beat.last_published_at is None:
+        return _component(
+            "beat",
+            "down",
+            "beat.never_published",
+            "Beat started but has published nothing, so scheduled tasks are not running",
+        )
+    if beat.last_published_at is None or beat.state == "unknown":
         return _component(
             "beat",
             "degraded",
             "beat.no_record",
             "No publish is recorded, so whether beat runs is not known",
         )
-    minutes = _minutes(now - published_at)
+    minutes = _minutes(now - beat.last_published_at)
     params: dict[str, str | int | float] = {"count": minutes}
-    if state == "stale":
+    if beat.state == "stale":
         return _component(
             "beat",
             "down",
@@ -141,12 +155,97 @@ def judge_beat(*, state: str, published_at: datetime | None, now: datetime) -> H
     )
 
 
-def probe_beat() -> HealthComponent:
-    now = datetime.now(UTC)
-    status = current_beat_status(now)
-    if status is None:
-        return _component("beat", "degraded", "beat.unreadable", "Redis could not be read")
-    return judge_beat(state=status.state, published_at=status.last_published_at, now=now)
+# ---------------------------------------------------------------------------
+# workers
+# ---------------------------------------------------------------------------
+
+
+def workers_should_have_run(beat: BeatStatusOut | None, now: datetime) -> bool:
+    """Whether beat has been publishing long enough that a run must have started."""
+    return (
+        beat is not None
+        and beat.state == "ok"
+        and beat.started_at is not None
+        and now - beat.started_at > timedelta(seconds=beat.stale_after_seconds)
+    )
+
+
+async def read_ran_recently(session: AsyncSession, seconds: int) -> bool:
+    """Whether a worker other than the engine's started a run in ``seconds``."""
+    from tasks.celery_app import _ENGINE_TASK_NAMES
+
+    return bool(
+        await session.scalar(
+            select(
+                select(TaskRun.id)
+                .where(
+                    TaskRun.started_at > func.now() - timedelta(seconds=seconds),
+                    TaskRun.task_name.not_in(_ENGINE_TASK_NAMES),
+                )
+                .exists()
+            )
+        )
+    )
+
+
+def judge_workers(
+    replies: Mapping[str, list[dict[str, Any]]],
+    *,
+    needed: list[str],
+    waiting: int | None,
+    idle_minutes: int | None,
+) -> HealthComponent:
+    """Which of the ``needed`` queues a worker that answered consumes.
+
+    A busy worker may not answer in time, so silence alone is not "stopped".
+    With messages ``waiting``, or beat publishing while no run has started for
+    ``idle_minutes``, it is. ``None`` is evidence that could not be read, or is
+    not there.
+    """
+
+    def answer(
+        status: HealthStatus,
+        code: str,
+        detail: str,
+        params: dict[str, str | int | float] | None = None,
+    ) -> HealthComponent:
+        return _component(
+            "celery", status, code, detail, params=params, value=len(replies) or None
+        )
+
+    if not replies:
+        if waiting:
+            return answer(
+                "down",
+                "celery.stopped_waiting",
+                f"No worker answered and {count_noun(waiting, 'message')} waiting. "
+                "Check the worker containers",
+                {"count": waiting},
+            )
+        if idle_minutes is not None:
+            return answer(
+                "down",
+                "celery.stopped_idle",
+                "No worker answered, and no task has started for "
+                f"{idle_minutes} min although beat publishes. Check the worker containers",
+                {"count": idle_minutes},
+            )
+        return answer("degraded", "celery.no_reply", "No worker answered in time")
+    consumed = {str(queue["name"]) for queues in replies.values() for queue in queues}
+    missing = ", ".join(queue for queue in needed if queue not in consumed)
+    if missing:
+        return answer(
+            "degraded",
+            "celery.queues_unconsumed",
+            f"None of the workers that answered consumes: {missing}",
+            {"queues": missing},
+        )
+    return answer(
+        "ok",
+        "celery.workers_responded",
+        f"{count_noun(len(replies), 'worker')} responded",
+        {"count": len(replies)},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +290,12 @@ def judge_backup(facts: BackupFacts, due: datetime | None) -> HealthComponent:
         and (completed is None or failed > completed)
         and (facts.restored_at is None or failed > facts.restored_at)
     ):
+        if completed is None:
+            return answer(
+                "degraded",
+                "backup.failed_none_completed",
+                "The last automatic backup failed, and none has finished yet",
+            )
         return answer(
             "degraded",
             "backup.failed",
@@ -286,16 +391,20 @@ def judge_export(facts: ExportFacts, *, window: timedelta, lag: timedelta) -> He
         facts.beat_started_at is not None and facts.now - facts.beat_started_at <= window
     )
 
-    def answer(status: HealthStatus, code: str, detail: str) -> HealthComponent:
+    def answer(
+        status: HealthStatus, code: str, detail: str, **more: str | int | float
+    ) -> HealthComponent:
         return _component(
             "audit_export",
             status,
             code,
             detail,
-            params={"count": pending},
+            params={"count": pending, **more},
             value=pending if facts.has_cursor else None,
         )
 
+    # ``last_run_at`` moves when a batch is delivered or nothing waits, not when
+    # the task runs, so a collector that refuses every batch ends here too.
     if not facts.has_cursor or facts.last_run_at is None or facts.now - facts.last_run_at > window:
         if just_started:
             return answer(
@@ -303,10 +412,16 @@ def judge_export(facts: ExportFacts, *, window: timedelta, lag: timedelta) -> He
             )
         if not facts.has_cursor or facts.last_run_at is None:
             return answer(
-                "degraded", "audit_export.never_ran", "No export run to this destination yet"
+                "degraded",
+                "audit_export.never_delivered",
+                "Nothing has been delivered to this destination yet",
             )
+        minutes = _minutes(facts.now - facts.last_run_at)
         return answer(
-            "degraded", "audit_export.stale_run", "The export has not run for too long"
+            "degraded",
+            "audit_export.not_delivering",
+            f"The export has not delivered for {minutes} min",
+            minutes=minutes,
         )
     if (
         facts.oldest_pending_at is not None
@@ -325,7 +440,9 @@ def judge_export(facts: ExportFacts, *, window: timedelta, lag: timedelta) -> He
     return answer("ok", "audit_export.ok", f"{pending} rows waiting")
 
 
-async def read_export_facts(session: AsyncSession, *, destination: str) -> ExportFacts:
+async def read_export_facts(
+    session: AsyncSession, *, destination: str, beat_started_at: datetime | None
+) -> ExportFacts:
     now = (await session.execute(select(func.now()))).scalar_one()
     cursor = await session.scalar(
         select(AuditExportCursor).where(AuditExportCursor.destination == destination)
@@ -345,11 +462,6 @@ async def read_export_facts(session: AsyncSession, *, destination: str) -> Expor
         if oldest is not None:
             capped = select(AuditLog.id).where(*after).limit(PENDING_COUNT_CAP + 1).subquery()
             pending = int(await session.scalar(select(func.count()).select_from(capped)) or 0)
-    try:
-        status = await asyncio.to_thread(current_beat_status, now)
-    except Exception as exc:  # noqa: BLE001 - only softens a verdict
-        log.warning("admin.health.beat_start_unreadable", error_type=type(exc).__name__)
-        status = None
     return ExportFacts(
         now=now,
         has_cursor=cursor is not None,
@@ -357,14 +469,16 @@ async def read_export_facts(session: AsyncSession, *, destination: str) -> Expor
         advanced_at=cursor.updated_at if cursor else None,
         pending=pending,
         oldest_pending_at=oldest,
-        beat_started_at=status.started_at if status else None,
+        beat_started_at=beat_started_at,
     )
 
 
-async def probe_audit_export(session: AsyncSession) -> HealthComponent:
-    destination = audit_export_url()
-    assert destination is not None  # the caller asks only when it is set
-    facts = await read_export_facts(session, destination=destination)
+async def probe_audit_export(
+    session: AsyncSession, *, destination: str, beat_started_at: datetime | None
+) -> HealthComponent:
+    facts = await read_export_facts(
+        session, destination=destination, beat_started_at=beat_started_at
+    )
     return judge_export(
         facts, window=export_window(), lag=timedelta(seconds=audit_export_lag_seconds())
     )
@@ -395,11 +509,21 @@ async def probe_migrations(session: AsyncSession) -> HealthComponent:
             f"Schema at revision {current}",
             params=params,
         )
+    if not revisions_are_known(result.current):
+        return _component(
+            "migrations",
+            "down",
+            "migrations.ahead",
+            f"Schema at revision {current}, which this release does not know "
+            f"(it expects {expected}). Run the release the database was upgraded with",
+            params=params,
+        )
     return _component(
         "migrations",
         "down",
         "migrations.behind",
-        f"Schema at revision {current}, this release expects {expected}",
+        f"Schema at revision {current}, this release expects {expected}. "
+        "Run alembic upgrade head",
         params=params,
     )
 
@@ -409,44 +533,33 @@ async def probe_migrations(session: AsyncSession) -> HealthComponent:
 # ---------------------------------------------------------------------------
 
 
-def probe_queues() -> HealthComponent:
+def queue_thresholds() -> dict[str, int]:
+    """The queues a worker can be asked about, with the queue alert's threshold."""
+    from tasks.celery_app import _DEFAULT_QUEUE, _SCAN_QUEUE, _SECURITY_CHECK_QUEUE
+
+    return {
+        _SCAN_QUEUE: queue_backlog_alert_scan_queue_threshold(),
+        _DEFAULT_QUEUE: queue_backlog_alert_default_queue_threshold(),
+        _SECURITY_CHECK_QUEUE: queue_backlog_alert_security_check_queue_threshold(),
+    }
+
+
+def judge_queues(lengths: Mapping[str, int]) -> HealthComponent:
     """Messages waiting per queue, against the queue alert's thresholds.
 
     One reading cannot tell a backlog that drains from one that does not, so
     a queue over its threshold reads as backlogged either way.
     """
-    from tasks.celery_app import _DEFAULT_QUEUE, _SCAN_QUEUE, _SECURITY_CHECK_QUEUE
-
-    default_queue = _DEFAULT_QUEUE
-    thresholds = {
-        _SCAN_QUEUE: queue_backlog_alert_scan_queue_threshold(),
-        default_queue: queue_backlog_alert_default_queue_threshold(),
-        _SECURITY_CHECK_QUEUE: queue_backlog_alert_security_check_queue_threshold(),
-    }
-    try:
-        lengths = read_queue_lengths(list(thresholds))
-    except Exception as exc:  # noqa: BLE001 - unreadable, not empty
-        log.warning("admin.health.queues_failed", error_type=type(exc).__name__)
-        return _component(
-            "queues", "degraded", "queues.unreadable", "The queues could not be read"
-        )
-    scan = lengths[_SCAN_QUEUE]
-    default = lengths[default_queue]
-    security_check = lengths[_SECURITY_CHECK_QUEUE]
-    params: dict[str, str | int | float] = {
-        "scan": scan,
-        "default": default,
-        "security_check": security_check,
-    }
-    said = f"Waiting: scan {scan}, default {default}, security checks {security_check}"
+    thresholds = queue_thresholds()
+    scan, default, security_check = (lengths[queue] for queue in thresholds)
     # A threshold of 0 would call an empty queue backlogged.
     over = any(lengths[q] >= max(limit, 1) for q, limit in thresholds.items())
     return _component(
         "queues",
         "degraded" if over else "ok",
         "queues.backlog" if over else "queues.waiting",
-        said,
-        params=params,
+        f"Waiting: scan {scan}, default {default}, security checks {security_check}",
+        params={"scan": scan, "default": default, "security_check": security_check},
         value=scan + default + security_check,
     )
 
@@ -455,60 +568,71 @@ def engine_in_use() -> bool:
     return "bomlens" in (scan_engine(), scan_container_engine())
 
 
-def judge_engine(*, waiting: int, oldest_seconds: int) -> HealthComponent:
+@dataclass(frozen=True)
+class EngineFacts:
+    #: How long the longest-waiting queued engine scan has waited.
+    oldest_seconds: int
+    #: Whether an engine scan started within the longest a scan may run.
+    started_recently: bool
+
+
+def judge_engine(waiting: int, facts: EngineFacts) -> HealthComponent:
     """The engine worker answers no control command, so only its queue speaks.
 
-    Messages that have waited longer than the longest a scan may run mean no
-    slot is coming free.
+    The queue is worked in order, so a scan can wait for hours behind others
+    without a fault. But a slot is held for at most the scan time limit: when
+    nothing has started for that long while a scan waits, no slot came free.
     """
-    params: dict[str, str | int | float] = {"count": waiting}
+    limit = scan_hard_time_limit_seconds()
 
-    def answer(status: HealthStatus, code: str, detail: str) -> HealthComponent:
-        return _component("engine", status, code, detail, params=params, value=waiting)
+    def answer(
+        status: HealthStatus, code: str, detail: str, **more: str | int | float
+    ) -> HealthComponent:
+        return _component(
+            "engine", status, code, detail, params={"count": waiting, **more}, value=waiting
+        )
 
-    if waiting and oldest_seconds > scan_hard_time_limit_seconds():
+    if waiting and facts.oldest_seconds > limit and not facts.started_recently:
+        minutes = limit // 60
         return answer(
             "degraded",
             "engine.not_picked_up",
-            f"{waiting} waiting, longer than a scan may run. Check the engine worker",
+            f"{waiting} waiting, and no engine scan has started for {minutes} min, "
+            "the longest a scan may run. Check the engine worker",
+            minutes=minutes,
         )
     if waiting >= max(queue_backlog_alert_scan_queue_threshold(), 1):
         return answer("degraded", "engine.backlog", f"{waiting} waiting for the engine worker")
     return answer("ok", "engine.waiting", f"{waiting} waiting for the engine worker")
 
 
-async def probe_engine(session: AsyncSession) -> HealthComponent:
-    from tasks.celery_app import _ENGINE_QUEUE
-
-    try:
-        waiting = (await asyncio.to_thread(read_queue_lengths, [_ENGINE_QUEUE]))[_ENGINE_QUEUE]
-    except Exception as exc:  # noqa: BLE001 - unreadable, not empty
-        log.warning("admin.health.engine_failed", error_type=type(exc).__name__)
-        return _component(
-            "engine", "degraded", "engine.unreadable", "The engine queue could not be read"
-        )
+async def read_engine_facts(session: AsyncSession) -> EngineFacts:
     kinds = [
         kind
         for kind, engine in (("source", scan_engine()), ("container", scan_container_engine()))
         if engine == "bomlens"
     ]
-    oldest = 0
-    if waiting:
-        oldest = int(
-            await session.scalar(
-                select(func.max(func.extract("epoch", func.now() - Scan.created_at))).where(
-                    Scan.status == "queued", Scan.kind.in_(kinds)
-                )
+    limit = timedelta(seconds=scan_hard_time_limit_seconds())
+    row = (
+        await session.execute(
+            select(
+                select(func.max(func.extract("epoch", func.now() - Scan.created_at)))
+                .where(Scan.status == "queued", Scan.kind.in_(kinds))
+                .scalar_subquery(),
+                select(Scan.id)
+                .where(Scan.started_at > func.now() - limit, Scan.kind.in_(kinds))
+                .exists(),
             )
-            or 0
         )
-    return judge_engine(waiting=waiting, oldest_seconds=oldest)
+    ).one()
+    return EngineFacts(oldest_seconds=int(row[0] or 0), started_recently=bool(row[1]))
 
 
 __all__ = [
     "PENDING_COUNT_CAP",
     "BackupFacts",
     "ComponentName",
+    "EngineFacts",
     "ExportFacts",
     "backup_due",
     "engine_in_use",
@@ -517,13 +641,16 @@ __all__ = [
     "judge_beat",
     "judge_engine",
     "judge_export",
+    "judge_queues",
+    "judge_workers",
     "probe_audit_export",
     "probe_backup",
-    "probe_beat",
-    "probe_engine",
     "probe_migrations",
-    "probe_queues",
+    "queue_thresholds",
     "read_backup_facts",
+    "read_engine_facts",
     "read_export_facts",
+    "read_ran_recently",
     "unreadable",
+    "workers_should_have_run",
 ]

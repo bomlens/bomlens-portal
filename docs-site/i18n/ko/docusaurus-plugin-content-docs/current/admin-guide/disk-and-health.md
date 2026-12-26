@@ -27,11 +27,13 @@ sidebar_label: 디스크와 상태
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues`가 있습니다. BomLens 엔진으로 스캔하는 설치에는 `engine`, `AUDIT_EXPORT_URL`을 설정하면 `audit_export`, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`가 더 보입니다. `down` 카드가 맨 앞, 그다음이 `degraded`이며, 카드마다 더 살펴볼 화면으로 가는 링크가 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues`가 있습니다. BomLens 엔진으로 스캔하는 설치에는 `engine`, `AUDIT_EXPORT_URL`을 설정하면 `audit_export`, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`가 더 보입니다. `down` 카드가 맨 앞, 그다음이 `degraded`이며, 카드에는 더 살펴볼 화면으로 가는 링크가 있습니다. `postgres`, `redis`, `migrations`에는 해당하는 화면이 없어 링크가 없습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
 - **상세**: 오류 메시지 또는 상태 요약입니다. 읽지 못한 항목은 값 없이 `degraded`로 표시하며, 0이나 정상으로 보이지 않습니다.
 
-모든 프로브는 페이지(또는 API)가 요청하는 시점에 동기로 실행됩니다. 따라서 행마다 "마지막 점검" 시각이 따로 있는 것이 아니라 페이지 헤더에 **마지막 갱신** 타임스탬프 하나가 표시되며, 페이지의 모든 카드는 같은 프로브 실행 결과를 반영합니다.
+모든 프로브는 페이지(또는 API)가 요청하는 시점에 동기로 실행됩니다. 따라서 행마다 "마지막 점검" 시각이 따로 있는 것이 아니라 페이지 헤더에 **마지막 갱신** 타임스탬프 하나가 표시되며, 페이지의 모든 카드는 같은 프로브 실행 결과를 반영합니다. 여러 관리자가 동시에 요청하면 한 번의 실행 결과를 함께 받습니다.
+
+모든 프로브에는 시간 제한이 있습니다. PostgreSQL이나 Redis가 연결만 받고 응답하지 않아도 약 20초 안에 그 상태를 표시합니다. 다만 프로브보다 앞선 단계에는 이 제한이 없습니다. 포털은 먼저 PostgreSQL에서 사용자 계정을 조회하므로, PostgreSQL이 응답하지 않는 동안에는 페이지가 그 단계에서 계속 기다릴 수 있습니다. 이때는 호스트에서 PostgreSQL을 확인하십시오.
 
 대시보드는 React Query 폴링으로 자동 갱신됩니다(기본 30초; 사용자는 페이지 헤더에서 폴링을 일시 정지 가능). WebSocket 스트림이 아닙니다 — 벽 디스플레이를 원하는 운영자는 탭을 열어 두면 폴링 갱신에 의존할 수 있습니다.
 
@@ -41,20 +43,20 @@ sidebar_label: 디스크와 상태
 
 | 컴포넌트 | 프로브 |
 |---|---|
-| `postgres` | 애플리케이션의 asyncpg 풀로 `SELECT 1`. |
+| `postgres` | 애플리케이션의 풀이 아니라 이 확인을 위해 새로 연 연결로 `SELECT 1`을 실행합니다. 실패하거나 5초 안에 응답하지 않으면 `down`입니다. |
 | `redis` | 동기 redis 클라이언트로 보내는 `PING`. |
-| `celery` | 2초 안에 응답한 워커가 어떤 큐(`scan`, `default`, `security_check`)를 처리하는지 확인합니다. 처리하는 워커가 없는 큐가 있거나 어떤 워커도 응답하지 않으면 `degraded`입니다. 바쁜 워커는 제때 응답하지 못할 수 있어 무응답을 `down`으로 보지 않습니다. 엔진 워커는 제어 명령에 응답하지 않으므로 묻지 않습니다. |
-| `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
-| `disk` | 작업 공간 볼륨 사용량을 warn / critical 임계와 비교. |
+| `celery` | 2초 안에 응답한 워커가 어떤 큐(`scan`, `default`, `security_check`)를 처리하는지 확인합니다. 응답한 워커 가운데 처리하는 워커가 없는 큐가 있거나 어떤 워커도 응답하지 않으면 `degraded`입니다. 바쁜 워커는 제때 응답하지 못할 수 있어 무응답만으로는 `down`으로 보지 않습니다. 응답한 워커가 없고 다른 근거가 함께 있으면 `down`입니다. 이 큐에 메시지가 대기하고 있거나, beat가 15분 넘게 작업을 보내고 있는데 최근 15분 동안 시작된 작업이 없는 경우입니다. 엔진 워커는 제어 명령에 응답하지 않으므로 묻지 않습니다. |
+| `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없거나, 시작한 뒤 가장 짧은 주기가 지나도록 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
+| `disk` | 작업 공간, Trivy 데이터베이스 볼륨, 컨테이너의 루트 파일 시스템, Redis 메모리(`maxmemory`를 설정한 경우)를 warn / critical 임계와 비교해 가장 나쁜 것을 표시합니다. |
 | `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성입니다. 50개부터 `degraded`, 200개부터 `down`입니다(`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`). 이만큼 쌓였다면 대개 멈춘 스캔이 있는 것입니다. |
 | `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
 | `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
-| `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 앱에서 복원한 뒤 다음 백업 시각 전에는 알리지 않습니다. |
-| `audit_export` | 설정된 목적지에 대한 [감사 로그 내보내기](./audit-log.md)의 위치를 봅니다. 15분 동안 실행되지 않았거나, 보낼 행이 있는데 위치가 그대로면 `degraded`입니다. 목적지 주소는 표시하지 않습니다. |
-| `migrations` | 데이터베이스 리비전이 이 릴리스가 요구하는 리비전과 같은지 확인합니다. 다르면 `down`이며 `alembic upgrade head`를 실행합니다. |
+| `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 복원(앱 또는 `scripts/restore.sh`) 뒤 다음 백업 시각 전에는 알리지 않습니다. |
+| `audit_export` | 설정된 목적지에 대한 [감사 로그 내보내기](./audit-log.md)의 위치를 봅니다. 보낼 행이 있거나 작업이 실행되지 않아 15분 동안 전달하지 못했거나, 보낼 행이 있는데 위치가 그대로면 `degraded`입니다. 목적지가 거절하는 경우와 작업이 실행되지 않는 경우는 이 행에서 똑같이 보이므로 [예약 작업](./scheduled-tasks.md)에서 실행 기록과 오류를 확인하십시오. 목적지 주소는 표시하지 않습니다. |
+| `migrations` | 데이터베이스 리비전이 이 릴리스가 요구하는 리비전과 같은지 확인합니다. 다르면 `down`입니다. 데이터베이스가 뒤처졌으면 `alembic upgrade head`를 실행합니다. 이미지를 이전 버전으로 되돌린 뒤처럼 이 릴리스가 모르는 리비전이면, 데이터베이스를 업그레이드한 릴리스를 실행하거나 업그레이드 전에 받은 백업을 복원합니다. 다운그레이드는 없습니다. |
 | `queues` | `scan`, `default`, `security_check` 큐에서 대기하는 메시지 수를 `QUEUE_BACKLOG_ALERT_*_THRESHOLD` 값과 비교합니다. 한 번 읽은 값으로 판단하므로 줄어드는 중인 긴 큐도 표시됩니다. |
-| `engine` | 엔진 워커에는 물어볼 수 없으므로 엔진 큐를 봅니다. 큐가 스캔 임계값에 이르거나, 메시지가 대기하는 동안 어떤 스캔이 스캔 제한 시간보다 오래 기다리면 `degraded`입니다. |
+| `engine` | 엔진 워커에는 물어볼 수 없으므로 엔진 큐를 봅니다. 큐가 스캔 임계값에 이르거나, 어떤 스캔이 스캔 제한 시간보다 오래 기다렸는데 그동안 시작된 엔진 스캔이 없으면 `degraded`입니다. 다른 스캔 뒤에서 오래 기다리는 것만으로는 표시하지 않습니다. |
 
 포털은 `backend`, `frontend`, `traefik`을 따로 확인하지 않습니다. 대시보드가 화면에 나오면 동작 중인 것입니다. 워커는 컨테이너별이 아니라 처리하는 큐로 판단합니다.
 

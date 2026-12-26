@@ -200,7 +200,7 @@ describe("AdminHealthPage", () => {
         ?.getAttribute("href");
     expect(href("beat")).toBe("/admin/tasks");
     expect(href("backup")).toBe("/admin/backup");
-    expect(href("audit_export")).toBe("/admin/audit");
+    expect(href("audit_export")).toBe("/admin/tasks");
     expect(href("queues")).toBe("/admin/scans");
     expect(href("migrations")).toBeUndefined();
   });

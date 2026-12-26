@@ -154,13 +154,25 @@ def compute_expected_heads(*, config_path: Path | None = None) -> tuple[str, ...
     way. Raises if the script directory cannot be loaded — the caller treats that
     as "not ready" rather than letting it bubble into a 500.
     """
-    ini = config_path or _ALEMBIC_INI
-    cfg = Config(str(ini))
+    return tuple(sorted(_script_directory(config_path).get_heads()))
+
+
+def revisions_are_known(revisions: tuple[str, ...]) -> bool:
+    """Whether this release ships every one of ``revisions``.
+
+    One it does not ship was written by another release, normally a newer one
+    whose image was rolled back. ``upgrade head`` cannot help there.
+    """
+    shipped = {script.revision for script in _script_directory().walk_revisions()}
+    return shipped.issuperset(revisions)
+
+
+def _script_directory(config_path: Path | None = None) -> ScriptDirectory:
+    cfg = Config(str(config_path or _ALEMBIC_INI))
     # script_location in alembic.ini is the relative "alembic"; resolve it
     # against the backend root so the lookup works regardless of CWD.
     cfg.set_main_option("script_location", str(_BACKEND_ROOT / "alembic"))
-    script = ScriptDirectory.from_config(cfg)
-    return tuple(sorted(script.get_heads()))
+    return ScriptDirectory.from_config(cfg)
 
 
 def known_revisions() -> frozenset[str]:
@@ -271,4 +283,5 @@ __all__ = [
     "check_schema_readiness",
     "compute_expected_heads",
     "fetch_db_revisions",
+    "revisions_are_known",
 ]

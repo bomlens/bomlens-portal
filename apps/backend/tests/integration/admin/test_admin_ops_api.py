@@ -413,7 +413,14 @@ async def test_admin_audit_export_csv_streams(client: AsyncClient) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_admin_health_super_admin_returns_components(client: AsyncClient) -> None:
+async def test_admin_health_super_admin_returns_components(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Each of these adds a row of its own while it is set.
+    monkeypatch.delenv("AUDIT_EXPORT_URL", raising=False)
+    monkeypatch.delenv("GATE_VERDICTS_ENABLED", raising=False)
+    monkeypatch.setenv("SCAN_ENGINE", "inprocess")
+    monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "inprocess")
     factory = await _factory(client)
     async with factory() as session:
         admin = await make_user(session, is_superuser=True)
@@ -431,6 +438,10 @@ async def test_admin_health_super_admin_returns_components(client: AsyncClient) 
         "active_scans",
         "last_24h_errors",
         "vulnerability_rematch",
+        "beat",
+        "backup",
+        "migrations",
+        "queues",
     }
 
     # The two counter rows must serialise a numeric reading, not just a

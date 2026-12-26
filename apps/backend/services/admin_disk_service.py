@@ -53,6 +53,7 @@ import asyncio
 import os
 import re
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -68,6 +69,7 @@ from schemas.admin_ops import (
     AdminDiskOut,
     HealthStatus,
 )
+from services.bounded_reads import blocking_read
 
 log = structlog.get_logger("admin.disk.service")
 
@@ -139,6 +141,26 @@ def _classify(used_pct: float | None, *, warn: float, crit: float) -> HealthStat
     return "ok"
 
 
+#: Longer than any of these reads takes on a volume or a Redis that answers.
+_READ_SECONDS = 5.0
+_REDIS_TIMEOUT_SECONDS = 1.0
+
+
+def _unread(name: str, path: str | None, error: str) -> AdminDiskItem:
+    return AdminDiskItem(
+        name=name,  # type: ignore[arg-type]
+        path=path,
+        total_bytes=None,
+        used_bytes=0,
+        free_bytes=None,
+        used_pct=None,
+        threshold_warning=_threshold_warning(),
+        threshold_critical=_threshold_critical(),
+        status="down",
+        error=error,
+    )
+
+
 def _probe_filesystem(*, name: str, path: str) -> AdminDiskItem:
     """
     Read filesystem capacity for a host path.
@@ -161,18 +183,7 @@ def _probe_filesystem(*, name: str, path: str) -> AdminDiskItem:
             path=path,
             error=str(exc),
         )
-        return AdminDiskItem(
-            name=name,  # type: ignore[arg-type]
-            path=path,
-            total_bytes=None,
-            used_bytes=0,
-            free_bytes=None,
-            used_pct=None,
-            threshold_warning=warn,
-            threshold_critical=crit,
-            status="down",
-            error="path not found or inaccessible",
-        )
+        return _unread(name, path, "path not found or inaccessible")
 
     total = int(usage.total)
     used = int(usage.used)
@@ -208,18 +219,7 @@ async def _probe_postgres(session: AsyncSession) -> AdminDiskItem:
         used_bytes = int(row.scalar_one())
     except Exception as exc:  # noqa: BLE001 — DB outage shouldn't 500 the endpoint
         log.warning("admin.disk.postgres_probe_failed", error=str(exc))
-        return AdminDiskItem(
-            name="postgres",
-            path=None,
-            total_bytes=None,
-            used_bytes=0,
-            free_bytes=None,
-            used_pct=None,
-            threshold_warning=warn,
-            threshold_critical=crit,
-            status="down",
-            error=_strip_credentials(f"{type(exc).__name__}: {exc}"),
-        )
+        return _unread("postgres", None, _strip_credentials(f"{type(exc).__name__}: {exc}"))
 
     return AdminDiskItem(
         name="postgres",
@@ -239,7 +239,12 @@ def _probe_redis() -> AdminDiskItem:
     warn = _threshold_warning()
     crit = _threshold_critical()
     try:
-        client = _redis.Redis.from_url(redis_url(), decode_responses=True)
+        client = _redis.Redis.from_url(
+            redis_url(),
+            decode_responses=True,
+            socket_timeout=_REDIS_TIMEOUT_SECONDS,
+            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+        )
         # ``info()`` returns a dict at runtime; mypy sees ``Awaitable | Any``
         # because the redis-py stubs union sync + async paths. The cast is
         # narrow and only runs when the call has already returned.
@@ -253,18 +258,7 @@ def _probe_redis() -> AdminDiskItem:
         client.close()  # type: ignore[no-untyped-call]
     except Exception as exc:  # noqa: BLE001
         log.warning("admin.disk.redis_probe_failed", error=str(exc))
-        return AdminDiskItem(
-            name="redis",
-            path=None,
-            total_bytes=None,
-            used_bytes=0,
-            free_bytes=None,
-            used_pct=None,
-            threshold_warning=warn,
-            threshold_critical=crit,
-            status="down",
-            error=_strip_credentials(f"{type(exc).__name__}: {exc}"),
-        )
+        return _unread("redis", None, _strip_credentials(f"{type(exc).__name__}: {exc}"))
 
     used_pct: float | None
     total: int | None
@@ -296,41 +290,59 @@ def _probe_redis() -> AdminDiskItem:
 # ---------------------------------------------------------------------------
 
 
+async def _read(name: str, path: str | None, probe: Callable[[], AdminDiskItem]) -> AdminDiskItem:
+    try:
+        return await blocking_read(f"disk.{name}", probe, seconds=_READ_SECONDS)
+    except TimeoutError:
+        log.warning("admin.disk.probe_timed_out", name=name)
+        return _unread(name, path, "did not answer in time")
+
+
+async def read_volumes() -> list[AdminDiskItem]:
+    """The workspace, ``trivy_db``, ``root_fs`` and Redis, which need no database.
+
+    These are blocking calls (``shutil.disk_usage`` is a statvfs; redis-py's
+    sync client does network I/O), so they run in threads. A network volume
+    that hangs keeps its thread for as long as it hangs, whatever limit is set
+    here, so the reads go through ``blocking_read``, which never starts a
+    second one meanwhile.
+    """
+    workspace = _workspace_path()
+    # M-32: the Trivy DB cache volume (shared with the worker, H-6).
+    trivy = str(trivy_cache_dir())
+    return list(
+        await asyncio.gather(
+            _read(
+                "workspace", workspace, lambda: _probe_filesystem(name="workspace", path=workspace)
+            ),
+            _read("trivy_db", trivy, lambda: _probe_filesystem(name="trivy_db", path=trivy)),
+            # The filesystem every other card can be mounted away from. Fixed
+            # at ``/`` rather than read from config: this is the one volume
+            # that is always there, and a card whose path moved would take the
+            # panel's stable layout with it.
+            _read("root_fs", "/", lambda: _probe_filesystem(name="root_fs", path="/")),
+            _read("redis", None, _probe_redis),
+        )
+    )
+
+
 async def get_disk_telemetry(session: AsyncSession) -> AdminDiskOut:
     """
     Return all five storage backends' current usage in one payload.
 
-    Order is fixed (workspace → trivy_db → root_fs → postgres → redis) so the
-    UI can render a stable card layout without mapping by name. Each probe is
-    independent — a failure in one is reported via the per-item ``error``
+    Order is fixed (workspace, trivy_db, root_fs, postgres, redis) so the UI
+    can render a stable card layout without mapping by name. Each probe is
+    independent: a failure in one is reported via the per-item ``error``
     field, never raised.
-
-    The filesystem and Redis probes are blocking calls (``shutil.disk_usage``
-    is a statvfs; redis-py's sync client does network I/O), so they run in
-    worker threads. An unresponsive NFS mount or a Redis that accepts the
-    connection and then stalls would otherwise hold the event loop for the
-    whole request, and this dashboard is exactly where an operator looks when
-    storage is misbehaving.
     """
-    items = [
-        await asyncio.to_thread(_probe_filesystem, name="workspace", path=_workspace_path()),
-        # M-32 — the Trivy DB cache volume (shared with the worker, H-6).
-        await asyncio.to_thread(
-            _probe_filesystem, name="trivy_db", path=str(trivy_cache_dir())
-        ),
-        # The filesystem every other card can be mounted away from. Fixed at
-        # ``/`` rather than read from config: this is the one volume that is
-        # always there, and a card whose path moved would take the panel's
-        # stable layout with it.
-        await asyncio.to_thread(_probe_filesystem, name="root_fs", path="/"),
-        await _probe_postgres(session),
-        await asyncio.to_thread(_probe_redis),
-    ]
-    return AdminDiskOut(items=items, collected_at=_now())
+    *filesystems, redis = await read_volumes()
+    postgres = await _probe_postgres(session)
+    return AdminDiskOut(items=[*filesystems, postgres, redis], collected_at=_now())
 
 
 __all__ = [
     "AdminDiskError",
     "_strip_credentials",
     "get_disk_telemetry",
+    "read_volumes",
 ]

@@ -8,9 +8,7 @@ fakeredis to pin the contract end-to-end.
 Coverage:
   - postgres probe: SELECT 1 ok / DB error
   - redis probe: PING ok / connection error
-  - celery probe: workers present / no workers / control failure
-  - dt probe: closed (ok) / half_open (degraded) / open (down)
-  - disk probe: ok / degraded / down (worst-of-N selection)
+  - the workers and the disk: in ``test_admin_health_checks``
   - active_scans + last_24h_errors: count and detail rendering
   - get_system_health orchestrates all probes in fixed order
 """
@@ -24,14 +22,16 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from services import admin_health_service
+from services.admin_health_checks import judge_workers, queue_thresholds
 from services.admin_health_service import (
     _probe_active_scans,
-    _probe_celery,
     _probe_last_24h_errors,
     _probe_postgres,
     _probe_redis,
     get_system_health,
 )
+from services.bounded_reads import DatabaseReads
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_organization,
@@ -64,24 +64,23 @@ async def db_session() -> AsyncIterator[AsyncSession]:
 # ---------------------------------------------------------------------------
 
 
-async def test_probe_postgres_ok(db_session: AsyncSession) -> None:
-    component = await _probe_postgres(db_session)
+async def test_probe_postgres_ok() -> None:
+    async with DatabaseReads(each=5, total=5) as database:
+        component = await _probe_postgres(database)
     assert component.status == "ok"
     assert component.name == "postgres"
 
 
-async def test_probe_postgres_failure_returns_down(db_session: AsyncSession) -> None:
-    """Force the SELECT to raise — the probe must return status='down'."""
-
-    class _BoomSession:
-        async def execute(self, _stmt: Any) -> Any:
-            raise RuntimeError("simulated DB outage")
-
-    boom_session: Any = _BoomSession()
-    component = await _probe_postgres(boom_session)
+async def test_probe_postgres_failure_returns_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A database that refuses: the probe must return status='down'."""
+    monkeypatch.delenv("DATABASE_URL_APP", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:s3cret@127.0.0.1:1/none")
+    async with DatabaseReads(each=5, total=5) as database:
+        component = await _probe_postgres(database)
     assert component.status == "down"
     assert component.detail is not None
-    assert "RuntimeError" in component.detail
+    assert "ConnectionRefusedError" in component.detail
+    assert "s3cret" not in component.detail
 
 
 # ---------------------------------------------------------------------------
@@ -151,38 +150,16 @@ def test_probe_redis_ping_false_is_a_named_state(
 _ALL_QUEUES = ["trustedoss.scan", "trustedoss.default", "trustedoss.security_check"]
 
 
-class _FakeCelery:
-    """``control.inspect().active_queues()`` of ``workers`` workers, each
-    consuming ``queues``."""
-
-    def __init__(
-        self,
-        *,
-        workers: int = 1,
-        queues: list[str] | None = None,
-        raise_err: Exception | None = None,
-    ) -> None:
-        replies = {
-            f"worker{i}": [{"name": name} for name in (queues or _ALL_QUEUES)]
-            for i in range(workers)
-        }
-
-        class _Inspect:
-            def active_queues(_inner_self) -> Any:  # noqa: N805
-                if raise_err is not None:
-                    raise raise_err
-                return replies or None
-
-        class _Control:
-            def inspect(_inner_self, timeout: float = 2.0) -> _Inspect:  # noqa: ARG002, N805
-                return _Inspect()
-
-        self.control = _Control()
+def _replies(workers: int = 1) -> dict[str, list[dict[str, str]]]:
+    return {f"worker{i}": [{"name": name} for name in _ALL_QUEUES] for i in range(workers)}
 
 
-def test_probe_celery_workers_present() -> None:
-    fake = _FakeCelery()
-    component = _probe_celery(celery_app_override=fake)
+def _judged(replies: dict[str, list[dict[str, str]]]) -> Any:
+    return judge_workers(replies, needed=_ALL_QUEUES, waiting=0, idle_minutes=None)
+
+
+def test_celery_workers_present() -> None:
+    component = _judged(_replies())
     assert component.status == "ok"
     assert component.value == 1
     assert component.detail_code == "celery.workers_responded"
@@ -191,32 +168,30 @@ def test_probe_celery_workers_present() -> None:
     assert component.detail == "1 worker responded"
 
 
-def test_probe_celery_several_workers_uses_plural() -> None:
-    fake = _FakeCelery(workers=2)
-    component = _probe_celery(celery_app_override=fake)
+def test_celery_several_workers_uses_plural() -> None:
+    component = _judged(_replies(2))
     assert component.value == 2
     assert component.detail == "2 workers responded"
 
 
-def test_probe_celery_without_a_reply_does_not_claim_there_is_no_worker() -> None:
-    component = _probe_celery(celery_app_override=_FakeCelery(workers=0))
-    assert (component.status, component.detail_code) == ("degraded", "celery.no_reply")
-    assert component.value is None
+async def test_celery_control_failure_is_unknown_not_a_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fails() -> Any:
+        raise ConnectionError("redis://u:secret@h refused")
 
-
-def test_probe_celery_control_failure_is_unknown_not_a_count() -> None:
-    fake = _FakeCelery(raise_err=ConnectionError("redis://u:secret@h refused"))
-    component = _probe_celery(celery_app_override=fake)
+    monkeypatch.setattr(admin_health_service, "_ask_workers", _fails)
+    payload = await get_system_health()
+    (component,) = [c for c in payload.components if c.name == "celery"]
     assert (component.status, component.detail_code) == ("degraded", "probe.unreadable")
     assert component.value is None
     assert component.detail_params == {"error": "ConnectionError"}
-    assert "secret" not in (component.detail or "")
+    assert "secret" not in payload.model_dump_json()
 
 
 @pytest.mark.parametrize("unconsumed", _ALL_QUEUES)
-def test_probe_celery_names_a_queue_nobody_consumes(unconsumed: str) -> None:
-    fake = _FakeCelery(queues=[q for q in _ALL_QUEUES if q != unconsumed])
-    component = _probe_celery(celery_app_override=fake)
+def test_celery_names_a_queue_nobody_consumes(unconsumed: str) -> None:
+    component = _judged({"w": [{"name": q} for q in _ALL_QUEUES if q != unconsumed]})
     assert (component.status, component.detail_code) == (
         "degraded",
         "celery.queues_unconsumed",
@@ -224,10 +199,9 @@ def test_probe_celery_names_a_queue_nobody_consumes(unconsumed: str) -> None:
     assert component.detail_params == {"queues": unconsumed}
 
 
-def test_probe_celery_does_not_ask_for_the_engine_queue() -> None:
+def test_celery_does_not_ask_for_the_engine_queue() -> None:
     """The engine worker answers no control command, on any installation."""
-    component = _probe_celery(celery_app_override=_FakeCelery())
-    assert component.status == "ok"
+    assert list(queue_thresholds()) == _ALL_QUEUES
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +301,6 @@ async def test_probe_last_24h_errors_counts_recent_failures(db_session: AsyncSes
 
 
 async def test_get_system_health_returns_the_components_in_order(
-    db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The aggregated payload always carries these components in fixed order."""
@@ -353,13 +326,11 @@ async def test_get_system_health_returns_the_components_in_order(
         lambda _url, **_kw: _OkRedis(),
     )
 
-    from tasks.celery_app import celery_app
-
-    monkeypatch.setattr(celery_app, "control", _FakeCelery().control)
+    monkeypatch.setattr(admin_health_service, "_ask_workers", _replies)
     monkeypatch.delenv("AUDIT_EXPORT_URL", raising=False)
     monkeypatch.setenv("SCAN_ENGINE", "inprocess")
     monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "inprocess")
-    payload = await get_system_health(db_session)
+    payload = await get_system_health()
 
     # W6-#43a (ADR-0001): the ``dt`` probe was removed alongside the DT
     # integration; the order shrinks from 7 components to 6.
@@ -380,7 +351,6 @@ async def test_get_system_health_returns_the_components_in_order(
 
 
 async def test_get_system_health_runs_blocking_probes_off_the_loop(
-    db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The Redis and Celery probes are synchronous clients (#41).
@@ -407,14 +377,9 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
         def close(self) -> None:
             pass
 
-    class _RecordingInspect:
-        def active_queues(self) -> dict[str, list[dict[str, str]]]:
-            probe_threads["celery"] = threading.get_ident()
-            return {"worker1": [{"name": name} for name in _ALL_QUEUES]}
-
-    class _RecordingCeleryControl:
-        def inspect(self, timeout: float = 1.0) -> _RecordingInspect:  # noqa: ARG002
-            return _RecordingInspect()
+    def _recording_question() -> dict[str, list[dict[str, str]]]:
+        probe_threads["celery"] = threading.get_ident()
+        return _replies()
 
     monkeypatch.setattr(
         "services.admin_health_service._redis.Redis.from_url",
@@ -425,10 +390,8 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
         lambda _url, **_kw: _RecordingRedis(),
     )
 
-    from tasks.celery_app import celery_app
-
-    monkeypatch.setattr(celery_app, "control", _RecordingCeleryControl())
-    await get_system_health(db_session)
+    monkeypatch.setattr(admin_health_service, "_ask_workers", _recording_question)
+    await get_system_health()
 
     assert set(probe_threads) == {"redis", "celery"}
     assert loop_thread not in probe_threads.values()
@@ -451,7 +414,7 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
 def test_probe_gate_verdict_repost_marks_an_old_run_stale(
     monkeypatch: pytest.MonkeyPatch, minutes_ago: int, status: str, code: str
 ) -> None:
-    from services import admin_health_service, gate_verdict_triggers
+    from services import gate_verdict_triggers
 
     now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
     monkeypatch.setattr(admin_health_service, "_now", lambda: now)
@@ -471,7 +434,7 @@ def test_probe_gate_verdict_repost_marks_an_old_run_stale(
 
 
 def test_probe_gate_verdict_repost_without_a_run_or_redis(monkeypatch: pytest.MonkeyPatch) -> None:
-    from services import admin_health_service, gate_verdict_triggers
+    from services import gate_verdict_triggers
 
     monkeypatch.setattr(gate_verdict_triggers, "last_repost_run", lambda: None)
     never = admin_health_service._probe_gate_verdict_repost()
@@ -487,24 +450,21 @@ def test_probe_gate_verdict_repost_without_a_run_or_redis(monkeypatch: pytest.Mo
 
 
 async def test_get_system_health_shows_the_repost_only_while_gate_verdicts_are_on(
-    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from schemas.admin_ops import HealthComponent
-    from services import admin_health_service
 
     probe = HealthComponent(name="gate_verdict_repost", status="ok", detail=None, value=1)
     monkeypatch.setattr(admin_health_service, "_probe_gate_verdict_repost", lambda: probe)
-    monkeypatch.setattr(admin_health_service, "_probe_redis", lambda: probe)
-    monkeypatch.setattr(admin_health_service, "_probe_celery", lambda: probe)
+    monkeypatch.setattr(admin_health_service, "_ask_workers", _replies)
 
     monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: False)
-    off = await get_system_health(db_session)
-    assert off.components.count(probe) == 2  # the redis and celery stand-ins
+    off = await get_system_health()
+    assert probe not in off.components
 
     monkeypatch.setattr(admin_health_service, "gate_verdicts_enabled", lambda: True)
-    on = await get_system_health(db_session)
-    assert on.components[-1] is probe
-    assert on.components.count(probe) == 3
+    on = await get_system_health()
+    assert on.components[-1] == probe
 
 
 def test_the_last_repost_run_round_trips_through_redis(monkeypatch: pytest.MonkeyPatch) -> None:

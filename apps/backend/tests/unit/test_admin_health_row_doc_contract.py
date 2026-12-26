@@ -133,11 +133,11 @@ def test_redis_row_does_not_claim_an_async_client(guide: pathlib.Path) -> None:
     )
 
 
-def _celery_ping_timeout() -> str:
-    """The ping budget, read off the probe so the docs cannot drift from it."""
-    body = _probe_body("_probe_celery")
-    match = re.search(r"control\.ping\(timeout=([0-9.]+)\)", body)
-    assert match, "could not find the control.ping timeout in _probe_celery"
+def _celery_reply_timeout() -> str:
+    """The reply budget, read off the probe so the docs cannot drift from it."""
+    body = _probe_body("_ask_workers")
+    match = re.search(r"control\.inspect\(timeout=([0-9.]+)", body)
+    assert match, "could not find the control.inspect timeout in _ask_workers"
     return match.group(1).rstrip("0").rstrip(".")
 
 
@@ -150,13 +150,14 @@ def test_celery_row_states_the_real_budget(guide: pathlib.Path) -> None:
     in the probe.
     """
     row = _row(guide, "celery")
-    assert _celery_ping_timeout() in row, (
-        f"{guide.name} does not state the real ping budget "
-        f"({_celery_ping_timeout()}s)"
+    seconds = _celery_reply_timeout()
+    assert re.search(rf"\b{seconds} seconds|(?<!\d){seconds}초", row), (
+        f"{guide.name} does not state the real reply budget "
+        f"({seconds}s)"
     )
     for wrong in ("configured timeout", "설정 타임아웃"):
         assert wrong not in row, (
-            f"{guide.name} calls the celery ping budget {wrong!r}; it is a "
+            f"{guide.name} calls the celery reply budget {wrong!r}; it is a "
             f"literal in the probe, not a setting"
         )
 
