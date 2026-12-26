@@ -3,12 +3,11 @@ id: logs
 title: Logs
 description: What BomLens Portal writes to its logs, how to read one incident across containers, and how to ship them somewhere central.
 sidebar_label: Logs
-sidebar_position: 3.5
 ---
 
 # Logs
 
-Every container writes JSON to stdout, one object per line. Nothing is written
+The backend, the workers and the beat write JSON to stdout, one object per line. The other containers (Postgres, Redis, Traefik, the frontend's web server and the Docker socket proxy) write in their own formats. Nothing is written
 to a file inside the container, so collecting logs is a matter of pointing
 Docker's logging at somewhere useful rather than mounting a volume and
 tailing it.
@@ -47,6 +46,7 @@ other side.
 # Everything one request caused, backend and workers together, oldest first.
 REQ=0199abcd-...
 docker-compose logs --no-color --timestamps backend worker-scan worker-default \
+  worker-engine worker-security-check \
   | grep "\"request_id\": \"$REQ\"" \
   | sort -k1,1
 ```
@@ -56,7 +56,7 @@ That absence is meaningful and is not filled in with a substitute, so filter
 those by `task_name` instead:
 
 ```bash
-docker-compose logs --no-color beat worker-default \
+docker-compose logs --no-color beat worker-default worker-scan \
   | grep '"task_name": "trustedoss.kev_catalog_refresh"'
 ```
 
@@ -74,8 +74,9 @@ join above relies on. `DEBUG` adds whatever the libraries below the
 application emit at that level, and is loud enough to fill a bounded log ring
 quickly, so raise it for a diagnosis and lower it again afterwards.
 
-Both are read at container start, so a change needs a restart of the affected
-services.
+Both are read at container start, so a change needs the affected containers to be
+created again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). A
+`docker-compose restart` does not read `.env` again.
 
 ## What is not in the logs
 
@@ -93,7 +94,7 @@ what and when, and give them the retention and access controls that implies.
 
 Docker's default `json-file` driver keeps every line on the host forever. The
 shipped compose files bound it instead: 20 MB per file, five files, for every
-service that logs. That is 100 MB per service and 800 MB across the eight,
+service that logs. That is 100 MB per service and about 1.1 GB across the eleven,
 which buys days of `INFO`-level history and stays small beside the workspace
 volume the scans themselves need.
 
@@ -108,7 +109,7 @@ rest of this section is about. The task-run history is not affected: it lives
 in the database with its own retention.
 :::
 
-Second, if you have somewhere central to send them, point the driver there
+If you have somewhere central to send them, point the driver there
 instead. Any Docker logging driver works because the application only writes
 to stdout: `syslog`, `gelf`, `awslogs`, `fluentd`, or a collector like Vector
 or Promtail reading the container socket. Because the payload is already JSON,

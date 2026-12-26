@@ -3,7 +3,6 @@ id: private-ca
 title: 사설 인증기관
 description: 사내 인증기관이나 TLS를 가로채는 프록시를 쓰는 환경에서 스캔과 데이터 갱신이 동작하게 합니다.
 sidebar_label: 사설 인증기관
-sidebar_position: 7
 ---
 
 # 사설 인증기관
@@ -31,6 +30,22 @@ Git 호스트가 사설 주소로 풀리면 인증서와 관계없이 프로젝�
 변수가 다르고 같은 변수라도 도구마다 뜻이 다르기 때문입니다.
 
 ## 인증서를 넣습니다 {#putting-the-certificate-in}
+
+먼저 호스트에 파일을 만듭니다. 이 파일에는 사내 인증기관과 공용 루트 인증서를
+함께 이어 붙여 둡니다. 이유는 다음 절에 있습니다. 아래의 첫 경로는 Debian이나
+Ubuntu 호스트의 공용 번들입니다. RHEL, Rocky 같은 호스트에서는
+`/etc/pki/tls/certs/ca-bundle.crt`입니다.
+
+<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
+```bash
+sudo mkdir -p /etc/ssl/corp
+cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
+  | sudo tee /etc/ssl/corp/ca-bundle.pem >/dev/null
+```
+
+아래 덮어쓰기 파일을 적용하기 전에 이 파일을 먼저 만드십시오. 컨테이너를 만들 때
+호스트 경로가 없으면 Docker가 그 자리에 디렉터리를 만들고, 변수는 인증서가 아닌
+것을 가리키게 됩니다.
 
 backend, 두 워커, beat 컨테이너에 읽기 전용으로 마운트하고, 도구들이 그
 파일을 보게 하는 변수도 같은 곳에 설정합니다. Docker Compose는
@@ -66,9 +81,9 @@ services:
 Compose가 `docker-compose.override.yml`을 자동으로 읽으므로, 업그레이드가
 `docker-compose.yml`을 교체해도 이 설정은 그대로 남습니다. 이 변수들은 각
 서비스의 기존 환경에 더해지며, 기존 환경을 대체하지 않습니다. BomLens 엔진을
-쓴다면(compose의 기본값) `worker-engine`에도 같은 항목을 추가합니다.
+쓴다면(compose의 기본값) `worker-engine`에도 같은 항목을 추가합니다. 이 항목은 작업자 프로세스에만 적용되고, 작업자가 스캔마다 띄우는 컨테이너에는 닿지 않습니다. 아래 "Helm으로 설치했다면" 절의 엔진 컨테이너 설명을 참고하십시오.
 
-파일을 반영할 때는 모든 컨테이너를 다시 만듭니다. 이름 있는 볼륨은 그대로
+그다음 파일을 반영하려면 모든 컨테이너를 다시 만듭니다. 이름 있는 볼륨은 그대로
 남고, `stop`은 진행 중인 스캔이 끝나기를 기다립니다. `docker-compose up -d`만으로는
 부족합니다. docker-compose 1.29는 override 파일을 이 파일이 다루지 않는
 서비스(postgres 등)의 변경으로도 보고, Docker Engine 26 이상에서는 컨테이너를
@@ -81,22 +96,13 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-이 파일에는 사내 인증기관과 공용 루트 인증서를 함께 이어 붙여 둡니다. 이유는
-다음 절에 있습니다.
-
-<!-- docs-uat: id=private-ca-bundle kind=shell ctx=host tier=manual waiver=needs-the-organisation-root-ca -->
-```bash
-cat /path/to/corp-root-ca.pem /etc/ssl/certs/ca-certificates.crt \
-  > /etc/ssl/corp/ca-bundle.pem
-```
-
 ### Helm으로 설치했다면
 
 Secret을 직접 만들고, 차트가 그것을 마운트하고 변수를 설정하게 합니다.
 
 <!-- docs-uat: id=private-ca-helm-secret kind=shell ctx=kind tier=manual waiver=needs-a-cluster-and-the-organisation-ca -->
 ```bash
-kubectl create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
+kubectl -n trustedoss create secret generic corp-ca --from-file=ca-bundle.pem=/etc/ssl/corp/ca-bundle.pem
 ```
 
 ```yaml
@@ -131,6 +137,13 @@ beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-e
 번들 규칙은 같습니다. 사내 인증기관과 공용 루트 인증서를 한 파일에 담습니다.
 이유는 다음 절에 있습니다.
 
+엔진 컨테이너의 이 한계는 Docker Compose에서도 같습니다. 엔진 워커는 스캔 단계마다 컨테이너를
+띄우고 프록시 변수, `GOPROXY`, `GOSUMDB`, BomLens 빌드 설정만 넘기며, 스캔 작업 공간과
+Trivy 데이터베이스를 마운트합니다. 위 덮어쓰기 파일은 이 컨테이너에 닿지 않으므로, 사설
+인증기관 뒤의 패키지 소스나 레지스트리는 엔진 이미지 자체의 신뢰 저장소에 그 인증기관이
+있어야 하며 BomLens Portal은 이를 바꾸지 않습니다. `SCAN_ENGINE=inprocess`의 스캔은
+`worker-scan`에서 실행되므로 덮어쓰기 파일이 적용됩니다.
+
 ## 도구들이 그 파일을 보게 합니다
 
 위 덮어쓰기 파일의 `environment` 항목이 이 역할을 합니다. 값은 `.env`나 셸이
@@ -146,7 +159,7 @@ beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-e
 
 | 변수 | 읽는 쪽 | 효과 |
 |---|---|---|
-| `SSL_CERT_FILE` | Trivy, cosign, govulncheck, 그리고 포털 자신의 HTTPS 호출 | Go 도구에서는 더해집니다. 시스템 디렉터리를 계속 읽기 때문입니다. 포털 자신에게는 갈아치우기입니다. |
+| `SSL_CERT_FILE` | Trivy, cosign, govulncheck, 그리고 포털 자신의 HTTPS 호출 | Go 도구에서는 더해집니다. 시스템 디렉터리를 계속 읽기 때문입니다. 포털 자신에게는 교체입니다. |
 | `SSL_CERT_DIR` | 위와 같은 도구들 | 해시 이름이 붙은 인증서 디렉터리입니다. 파일 대신 쓸 수 있습니다. |
 | `NODE_EXTRA_CA_CERTS` | cdxgen | 더해집니다. 내장 루트 인증서가 그대로 남습니다. |
 | `REQUESTS_CA_BUNDLE` | scancode, scanoss | 이 둘에는 더해집니다. 포털 자신의 호출은 이 변수를 보지 않습니다. |
@@ -155,7 +168,7 @@ beat와 워커(`worker-default`, `worker-scan`, 기본 설정에서는 `worker-e
 
 두 줄은 다시 읽어 볼 만합니다.
 
-먼저 `SSL_CERT_FILE`은 포털 자신의 연결에서 신뢰 집합을 통째로 갈아치웁니다.
+먼저 `SSL_CERT_FILE`은 포털 자신의 연결에서 신뢰 집합을 통째로 교체합니다.
 취약점 데이터 갱신, 라이선스 조회, Slack과 Teams 알림, GitHub와 GitLab 호출,
 티켓 웹훅이 모두 하나의 HTTP 클라이언트를 지나가는데, 그 클라이언트는 이 파일만
 읽어 신뢰 집합을 만듭니다. 사내 인증기관만 담긴 파일을 가리키면 공용 endpoint가
@@ -214,6 +227,8 @@ services:
     environment: *proxy-env
   worker-default:
     environment: *proxy-env
+  worker-engine:
+    environment: *proxy-env
   beat:
     environment: *proxy-env
 ```
@@ -240,7 +255,7 @@ API와 각 워커와 beat가 각자 자기 신뢰 집합을 부팅할 때 남기
 
 <!-- docs-uat: id=private-ca-check-trust kind=shell ctx=host tier=manual waiver=output-depends-on-the-organisation-ca -->
 ```bash
-docker-compose logs backend worker-scan worker-default beat | grep tls_trust
+docker-compose logs backend worker-scan worker-default worker-engine beat | grep tls_trust
 ```
 
 ```
@@ -250,7 +265,7 @@ tls_trust.outbound  process=worker  authorities=140 bundled_authorities=120 sour
 tls_trust.outbound  process=beat    authorities=140 bundled_authorities=120 source=SSL_CERT_FILE path=/etc/ssl/corp-ca.pem
 ```
 
-모두 확인합니다. `process=worker` 줄은 워커마다 하나씩 나옵니다. Compose는
+모두 확인합니다. `process=worker` 줄은 워커마다 하나씩(`worker-scan`, `worker-default`, `worker-engine`) 나옵니다. Compose는
 서비스마다 환경을 따로 주므로 한쪽에만 설정하고 다른 쪽을 빠뜨리는 일이 흔하고,
 그중 워커가 가장 중요합니다. 스캐너들이 거기서 바깥으로 나가기 때문입니다.
 `process=worker` 줄이 `source=bundled`로 남아 있으면 그 워커에는 설정이 전달되지

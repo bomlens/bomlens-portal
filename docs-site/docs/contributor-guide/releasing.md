@@ -3,7 +3,6 @@ id: releasing
 title: Releasing
 description: "How a BomLens Portal release is cut: images publish first, the GitHub Release stays a draft until a smoke test proves the published images boot, then it is revealed."
 sidebar_label: Releasing
-sidebar_position: 5
 ---
 
 # Releasing
@@ -15,7 +14,7 @@ before it has been proven installable from the exact images users will pull.**
 
 ## The gate at a glance
 
-The workflow runs four stages in order, each depending on the previous one:
+The workflow first runs two checks, `tag-signature` and `release-refs`, in parallel; `build` waits for both. After that it runs these jobs, each depending on the ones before it. `image-scan-release` scans the pushed images and `release-gate` waits for it as well as for `release`:
 
 1. **`build`**: builds each image (`bomlens-portal-backend`, `bomlens-portal-backend-worker`,
    `bomlens-portal-frontend`) on native amd64 + arm64 runners and pushes them to GitHub
@@ -26,7 +25,9 @@ The workflow runs four stages in order, each depending on the previous one:
    `docs-site/docs/release-notes/vX.Y.Z.md` when present, otherwise from GitHub's
    auto-generated notes. The job also generates a CycloneDX SBOM of the
    release's own source tree (syft) and attaches it as a Release asset
-   (`bomlens-portal-X.Y.Z.cdx.json`, `trusca-X.Y.Z.cdx.json` up to 0.26.0).
+   (`bomlens-portal-X.Y.Z.cdx.json`, `trusca-X.Y.Z.cdx.json` up to 0.26.0),
+   and attaches the generated Python SDK packages. The images carry a build
+   provenance attestation (see [Release verification](../ci-integration/release-verification.md)).
    An SCA product ships its own SBOM.
 4. **`release-gate`** — pulls the freshly published `X.Y.Z` images, boots the
    **production** `docker-compose.yml` (with the small
@@ -45,14 +46,15 @@ build ──▶ merge ──▶ release (draft) ──▶ release-gate ──▶
  digest     tags                           + first-scan smoke passed
 ```
 
-:::note The `latest` tag left in the registry
-Releases up to 0.21.0 pushed a `latest` image tag as well: `docker/metadata-action`
-adds one unless you opt out (`flavor: latest=auto`), and the workflow did not.
-It does now, so no new one appears. The tags already in GHCR cannot simply be
-removed — GHCR deletes package *versions*, not tags, and `latest` shares its
-version with `0.21.0` and `0.21`. Untag it before the next release: push a
-throwaway manifest to `latest`, then delete that version. Left alone, `latest`
-keeps pointing at 0.21.0 forever while claiming to be current.
+:::note The `latest` tag on the old `trusca-*` packages
+The images of releases up to 0.21.0 were pushed to the `trusca-*` packages with
+a `latest` tag as well: `docker/metadata-action` adds one unless you opt out
+(`flavor: latest=auto`), and the workflow did not. It does now, so no new one
+appears. The packages named `bomlens-portal-*`, which hold the releases from
+0.27.0 on, never had a `latest` tag. In the old `trusca-*` packages the tag still
+points at 0.21.0 and cannot simply be removed: GHCR deletes package *versions*,
+not tags, and `latest` shares its version with `0.21.0` and `0.21`. Nothing
+needs to be done for a new release.
 :::
 
 ## Why images publish before the Release is revealed
@@ -141,6 +143,8 @@ it was.
 
 ## Cutting a release
 
+Do not use `scripts/release.sh`. It is an older helper that creates a tag and publishes a GitHub Release by itself, which skips the draft and the gate described above.
+
 1. Refresh the vendored endoflife.date snapshot so the release ships current
    lifecycle data (EOL verdicts are stamped offline from this file):
    `python3 scripts/refresh_eol_snapshot.py` from `apps/backend`, and commit
@@ -157,7 +161,7 @@ it was.
      is the "docs accompany features" rule enforced at the moment it is
      cheapest to fix.
    - If a new UI surface shipped, capture its screenshot via
-     `make screenshots-capture` and reference it from the guide section.
+     the CI capture run (see [Getting started](./getting-started.md#regenerate-guide-screenshots)) and reference it from the guide section.
 3. Run `node tools/release-refs/lint.mjs --fix` and commit the result with
    the `CHANGELOG.md` change. It reads the new `[X.Y.Z]` heading and rewrites
    every install default to match: `IMAGE_TAG` in `.env.example`, the
@@ -192,9 +196,18 @@ it was.
 6. Watch the `release-gate` job. When it goes green the Release is public and
    marked `latest` automatically — no manual step is needed.
 
+## Publishing the Helm chart
+
+The chart has its own tag, `chart-vX.Y.Z`, which starts
+[`chart-release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/chart-release.yml). The workflow packages `charts/trustedoss` and pushes it to `oci://ghcr.io/bomlens/charts`. The tag must equal the `version` in `Chart.yaml`, or the workflow stops. The workflow can also be dispatched with a `version` input.
+
+## A release that fixes a security advisory
+
+When a release fixes a vulnerability that was reported privately, prepare the advisory in the repository's Security tab before the tag, with the fixed version named in it. Cut the release as above and publish the advisory only after the Release is public and the fixed images can be pulled, so the advisory never points at a version that does not exist yet. Then give the release notes a **Security** section with the advisory number, and add the release to the table in the [release notes index](../release-notes/index.md). Do not describe the weakness in a commit message or pull request before the advisory is public.
+
 ## Signing release tags
 
-Release tags are not signed today. The `tag-signature` job runs first on every
+Release tags are not signed today (the [Release verification](../ci-integration/release-verification.md) page says what can be verified until they are). The `tag-signature` job runs first on every
 release and reports whether the tag carries a signature that
 `.github/allowed_signers` accepts. While it is not enforced, an unsigned tag is
 reported and the release continues. Once it is enforced, an unsigned tag stops

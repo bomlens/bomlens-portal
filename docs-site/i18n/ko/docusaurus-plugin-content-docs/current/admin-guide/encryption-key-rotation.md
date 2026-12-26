@@ -1,6 +1,7 @@
 ---
 title: 암호화 키 교체
-sidebar_position: 12
+description: 저장된 자격증명을 암호화하는 키를, 모든 비밀값을 계속 읽을 수 있는 순서로 교체하는 방법입니다.
+sidebar_label: 암호화 키 교체
 ---
 
 # 암호화 키 교체
@@ -28,8 +29,8 @@ sidebar_position: 12
 
 <!-- docs-uat: id=key-rotation-generate kind=shell ctx=host tier=manual waiver=prints-a-key-that-must-not-be-recorded -->
 ```bash
-# Generate one
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# 백엔드 컨테이너의 Python으로 만듭니다
+docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 앞에 두고 지금 키는 남겨 둡니다.
@@ -167,7 +168,7 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 때까지 그 비밀들은 읽을 수 없고, 그것을 쓰는 기능이 실패합니다. 웹훅 전송이 거부되고,
 사설 레지스트리 인증이 실패하고, GitHub App이 서명하지 못합니다.
 
-## 암호화 컬럼을 새로 추가할 때
+## 암호화 컬럼을 새로 추가할 때 {#adding-a-new-encrypted-column}
 
 `apps/backend/core/encrypted_columns.py`가 암호문을 담는 컬럼과 그것을 여는 키를 전부
 적습니다. 교체는 그 목록을 훑으므로, 목록에 없는 컬럼은 교체가 건너뛰고 그 행들은 운영자가

@@ -1,9 +1,8 @@
 ---
 id: notice-templates
-title: NOTICE templates
+title: NOTICE 템플릿
 description: 프로젝트 NOTICE 문서의 라이선스·컴포넌트 내용은 건드리지 않고 머리말과 꼬리말만 덧붙입니다.
-sidebar_label: NOTICE templates
-sidebar_position: 11
+sidebar_label: NOTICE 템플릿
 ---
 
 # NOTICE 템플릿
@@ -11,7 +10,7 @@ sidebar_position: 11
 조직은 모든 프로젝트의 [NOTICE 귀속 문서](../user-guide/sbom.md#notice-파일)에 순수 텍스트 상용구(배포 안내, 사내 레터헤드, 표준 법무 고지 등)를 덧붙일 수 있습니다. 템플릿을 설정하지 않으면 NOTICE는 지금까지와 똑같이 나옵니다.
 
 :::note 대상 독자
-`super_admin`이 템플릿을 설정하거나 제거합니다. `developer` 이상은 현재 템플릿을 조회하고, 그 템플릿이 포함된 NOTICE를 생성할 수 있습니다(NOTICE 생성 자체는 그 엔드포인트가 나온 이후 계속 `developer` 권한이었습니다).
+`super_admin`이 템플릿을 설정하거나 제거합니다. 화면은 없고 아래 API 호출로만 합니다. `developer` 이상은 현재 템플릿을 조회하고, 그 템플릿이 포함된 NOTICE를 생성할 수 있습니다(NOTICE 생성 자체는 그 엔드포인트가 나온 이후 계속 `developer` 권한이었습니다).
 :::
 
 ## 템플릿이 할 수 있는 것과 할 수 없는 것
@@ -23,6 +22,8 @@ sidebar_position: 11
 - 텍스트는 NOTICE 렌더러가 다른 모든 값에 이미 적용하는 것과 같은 방식으로 이스케이프됩니다. 마크다운에서는 인라인 활성 문자를 백슬래시로 이스케이프하고, 줄 시작에서 제목·목록·인용문을 열지 못하도록 감싸며, HTML 형식에서는 HTML 이스케이프를 거쳐 `<pre>` 블록 안에 출력됩니다.
 
 ## 템플릿 설정
+
+호출에 필요한 두 값을 먼저 구합니다. 조직 UUID는 `GET /v1/admin/organizations`의 응답에 있습니다. `${JWT}`는 슈퍼 관리자의 액세스 토큰으로, `POST /auth/login`이 돌려주는 `access_token`입니다([API 개요](../reference/api-overview.md) 참고). API Key는 받지 않습니다. 각 텍스트 칸은 8,000자까지이며 넘으면 `422`로 거절합니다. 셀프 가입으로 만들어진 팀은 별도의 개인 조직에 속하므로 회사 조직의 템플릿이 적용되지 않습니다.
 
 <!-- docs-uat: id=notice-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash

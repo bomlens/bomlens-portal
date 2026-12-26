@@ -3,7 +3,6 @@ id: github-actions
 title: GitHub Actions
 description: 모노레포의 actions/scan 컴포지트 액션으로 BomLens Portal을 GitHub Actions 워크플로에 연결합니다 — 트리거·폴링·게이트·코멘트.
 sidebar_label: GitHub Actions
-sidebar_position: 1
 ---
 
 # GitHub Actions
@@ -29,10 +28,10 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
   ([Docker Compose 설치](../installation/docker-compose.md) 참고), 그 URL이
   `api-url`이 됩니다. 같은 네트워크 안의 셀프 호스트 러너라면 내부 URL도
   됩니다.
-- **API Key.** 포털의 **/integrations → API keys**에서 발급합니다 — 아래
+- **API Key.** 포털의 **통합** 화면에서 발급합니다 — 아래
   설정 1단계에서 다룹니다.
-- **프로젝트 id.**이 저장소가 매핑되는 포털 프로젝트의 id로, **Project
-  Settings → CI/CD**에서 확인합니다 — 아래 설정 3단계에서 다룹니다.
+- **프로젝트 id.** 저장소가 매핑되는 포털 프로젝트의 id로, 포털 주소
+  `/projects/<uuid>`에서 마지막 경로 조각입니다. 아래 설정 3단계에서 다룹니다.
 
 ## 빠른 시작
 
@@ -116,7 +115,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 
 ### 1. API Key 생성
 
-포털에서 **/integrations → API keys → Create API key**. 스코프는 `project`를 선택하고 CI가 스캔할 프로젝트에 바인딩합니다(한 팀의 모든 프로젝트를 커버해야 한다면 `team`). "이 키가 할 수 있는 일"은 읽기 및 쓰기로 설정합니다. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급한 사용자의 역할을 그대로 물려받습니다. 스코프와 권한 범위 모델은 [API keys](../admin-guide/api-keys.md) 참고.
+포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 스코프는 `project`를 선택하고 CI가 스캔할 프로젝트에 바인딩합니다(한 팀의 모든 프로젝트를 커버해야 한다면 `team`). "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정합니다. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급한 사용자의 역할을 그대로 물려받습니다. 스코프와 권한 범위 모델은 [API keys](../admin-guide/api-keys.md) 참고.
 
 ### 2. GitHub에 Key 저장
 
@@ -149,7 +148,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 | `image-ref` | `scan-kind: container`일 때 필수 | — | 포털이 받아 올 이미지. 예: `ghcr.io/acme/api:1.4.0`. 이 스텝 전에 푸시해 두세요. |
 | `fail-on-gate` | no | `true` | `false`(대소문자 무관)일 때만 권고 모드입니다. 게이트가 실패해도 잡은 계속되고 그 사실을 출력합니다. 그 밖의 값은 verdict가 `fail`이면 1로 종료합니다. verdict가 `pass`도 `fail`도 아니면 항상 잡이 실패합니다. |
 | `post-pr-comment` | no | `true` | `true`이고 `pull_request` 이벤트로 트리거되면 SCA 보고서를 PR 코멘트로 게시. |
-| `sarif-file` | no | - | 스캔의 미해결 결과를 SARIF 2.1.0 문서로 쓸 경로입니다. 저장소의 Code scanning 탭에 올리는 데 씁니다. 비워 두면 아무것도 쓰지 않습니다. [코드 스캐닝에 결과 게시](#코드-스캐닝에-결과-게시)를 보세요. |
+| `sarif-file` | no | - | 스캔의 미해결 결과를 SARIF 2.1.0 문서로 쓸 경로입니다. 저장소의 Code scanning 탭에 올리는 데 씁니다. 비워 두면 아무것도 쓰지 않습니다. exit-code 모드에서만 기록하며, status 모드는 이 단계를 건너뜁니다. [코드 스캐닝에 결과 게시](#코드-스캐닝에-결과-게시)를 보세요. |
 | `poll-timeout-seconds` | no | `1800` | 스캔이 최종 상태에 도달할 때까지 기다리는 최대 초. |
 | `poll-interval-seconds` | no | `30` | 스캔 상태 폴링 간격(초). |
 | `gate-mode` | no | `exit-code` | `exit-code`는 게이트가 실패하면 1로 끝납니다. `status`는 BomLens Portal에 커밋 상태 게시를 요청하고, 게시하지 못했을 때만 1로 끝납니다. [커밋 상태 모드](gate-mode.md)를 보세요. |
@@ -163,13 +162,13 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 |---|---|
 | `scan-id` | 큐에 넣고 평가한 스캔의 UUID. |
 | `gate` | `pass` 또는 `fail`. status 모드에서는 커밋 상태를 게시한 판정입니다. |
-| `reason` | `gate == 'fail'`일 때 사람이 읽는 사유, 그 외에는 빈 문자열. |
+| `reason` | 판정의 사유를 사람이 읽을 수 있게 적은 문장입니다. 통과일 때는 비어 있습니다. 다만 범위 때문에 판정에서 빠진 컴포넌트가 있으면 그 사실을 적습니다. status 모드에서는 비어 있습니다. |
 | `critical-cve-count` | 평가된 스캔의 미해결 critical 발견 수. |
 | `forbidden-license-count` | 금지 분류 라이선스를 가진 고유 컴포넌트 수. |
 | `epss-gate-count` | EPSS score가 구성된 EPSS 임계 이상인 미해결 결과 수. EPSS 게이트가 비활성(기본)이면 `0`. [EPSS로 빌드 게이팅](#epss로-빌드-게이팅-선택) 참고. |
 | `malicious-component-count` | 악성 패키지 스냅샷이 지목한 컴포넌트 수. 심각도와 무관하게 빌드를 막습니다. 패키지를 제거하고 이 빌드가 닿을 수 있던 자격 증명을 교체하세요. |
 | `epss-outcome` | 게이트의 EPSS 축이 무엇을 판정할 수 있었는지입니다. `not_configured`는 임계가 설정되지 않아 축이 꺼져 있었다는 뜻이고, `evaluated`는 미해결 결과에 모두 EPSS 점수가 있어 `epss-gate-count`가 완전한 답이라는 뜻입니다. `partial`은 점수가 없는 미해결 결과가 섞여 있어 `0`이 곧 임계를 넘는 것이 없었다는 증거가 되지 못한다는 뜻이고, `no_data`는 점수를 가진 결과가 하나도 없어 축이 아무것도 판정하지 못했다는 뜻입니다. 이 값을 보고하지 못하는 구버전 포털에서는 비어 있습니다. |
-| `sarif-file` | 기록한 SARIF 문서의 경로입니다. `sarif-file` 입력을 주지 않았으면 비어 있습니다. |
+| `sarif-file` | 기록한 SARIF 문서의 경로입니다. `sarif-file` 입력을 주지 않았거나 게이트 모드가 `status`이면 비어 있습니다. |
 | `kev-gate-count` | CVE가 CISA Known Exploited Vulnerabilities 목록에 있는 미해결 결과 수입니다. KEV 축이 꺼져 있으면(기본) `0`입니다. `0`을 이상 없음으로 읽기 전에 `kev-outcome`을 보세요. |
 | `kev-outcome` | KEV 축이 무엇을 판단할 수 있었는지입니다. `not_configured`는 꺼 둔 상태, `evaluated`는 모든 미해결 결과가 목록 동기화를 거친 상태, `partial`은 마지막 동기화 이후에 발견된 결과가 있어 그 플래그가 답이 아니라 기본값인 상태, `no_data`는 이 배포에서 목록이 한 번도 동기화되지 않아 축이 아무것도 판단하지 못한 상태입니다. |
 | `eol-gate-count` | 평가한 스캔에서 지원 종료된 릴리스 라인을 쓰는 컴포넌트 수입니다. 지원 종료 축이 꺼져 있으면(기본) `0`입니다. |
@@ -179,6 +178,8 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 | `status-posted` | status 모드에서 코드 호스트가 커밋 상태를 받아들였으면 `true`입니다. exit-code 모드에서는 비어 있습니다. |
 | `checks` | status 모드에서 판정의 게이트별 결과를 담은 JSON 배열입니다. exit-code 모드에서는 비어 있습니다. |
 | `verdict-url` | status 모드에서 포털의 판정 화면 주소이며 커밋 상태의 링크와 같습니다. exit-code 모드이거나 포털의 `PORTAL_PUBLIC_URL`이 https 주소가 아니면 비어 있습니다. |
+
+status 모드에서는 액션이 게이트 결과를 읽지 않으므로 `reason`, 개수, `*-outcome` 값, `sarif-file`이 비어 있습니다. 이 모드에서는 `gate`, `commit-status`, `status-posted`, `checks`를 쓰세요.
 
 후속 스텝에서 사용:
 
@@ -234,7 +235,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 
 ### 소스와 컨테이너 둘 다
 
-서로 다른 `id`로 두 스텝 실행:
+소스용과 이미지용으로 포털 프로젝트를 둘 만들고, 서로 다른 `id`로 두 스텝을 실행하세요. 스캔은 종류와 상관없이 `(project, ref)` 단위로 보존되므로, 같은 프로젝트에서 컨테이너 스캔이 성공하면 같은 ref의 소스 스캔이 대체됩니다. 그러면 프로젝트의 현재 결과, 게이트 판정, PR 코멘트가 이미지만 설명하게 됩니다.
 
 ```yaml
 - name: SCA — source
@@ -250,14 +251,15 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+    project-id: ${{ vars.TRUSTEDOSS_IMAGE_PROJECT_ID }}
     scan-kind: container
     image-ref: ghcr.io/acme/api:${{ github.sha }}
+    post-pr-comment: 'false'   # PR당 코멘트는 하나입니다. 아래 설명을 보세요
 ```
 
 기본적으로 어느 한 스텝의 실패가 잡 전체를 실패시킵니다.
 
-두 스텝은 같은 포털 프로젝트를 스캔하고 포털은 `(project, ref)` 하나당 진행 중인 스캔을 하나만 허용하므로, 위처럼 순서대로 두세요. 병렬 잡으로 나누면 뒤엣것이 자기 스캔을 시작하는 대신 앞엣것에 붙습니다.
+포털에 두 번째 프로젝트를 만들고 그 UUID를 변수 `TRUSTEDOSS_IMAGE_PROJECT_ID`로 저장하세요. 키의 스코프가 두 프로젝트를 모두 포함하면 같은 키를 쓸 수 있습니다. 포털은 `(project, ref)` 하나당 진행 중인 스캔을 하나만 허용하므로, 프로젝트를 나누면 두 스텝을 병렬 잡으로 돌려도 됩니다. 포털은 PR마다 SCA 코멘트를 하나만 두고 나중 코멘트가 앞의 것을 대체하므로 한 스텝만 코멘트를 게시하게 하며, 위 컨테이너 스텝은 게시를 끕니다.
 
 ### 브랜치별 게이트
 
@@ -275,7 +277,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ### 악용 중인 CVE와 지원 종료 컴포넌트로 게이팅 (선택) {#gate-axes}
 
 심각도는 결함이 얼마나 나쁠 수 있는지를 말합니다. 심각도가 말하지 못하는 신호가
-셋 있고, 각각 포털에서 따로 켜는 축입니다(`.env` 수정 후 `docker-compose up -d backend`로 백엔드를 다시 만듭니다).
+셋 있고, 각각 포털에서 따로 켜는 축입니다(`.env`를 고친 뒤 `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d backend`로 백엔드 컨테이너를 다시 만듭니다).
 
 | 변수 | 무엇을 막는지 |
 |---|---|
@@ -283,7 +285,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 | `GATE_EOL_ENABLED=true` | 지원이 끝난 컴포넌트입니다. 앞으로 고쳐지지 않을 결함은 아직 발견되지 않은 것들이라, CVE 개수가 위험을 실제보다 작게 보이게 합니다. |
 | `GATE_INCOMPLETE_SCAN_ENABLED=true` | 불완전한 것으로 확인된 스캔입니다. 빌드 준비나 CocoaPods 보완이 열화됐거나, 배포판 패키지를 [대조에서 뺐거나](./sbom-upload.md#several-distributions), 소스가 의존성 매니페스트를 선언했는데 아무것도 찾지 못한 경우입니다. 이런 스캔은 다른 개수도 같은 이유로 작아지므로 다른 축을 모두 통과합니다. 판정은 [SBOM 내보내기가 밝히는 것](../user-guide/sbom.md#completeness)과 같습니다. 다만 대조에서 뺀 패키지는 게이트만 봅니다. 내보낸 문서의 컴포넌트 목록과 의존성 그래프에는 빠진 것이 없기 때문입니다. |
 
-셋 다 기본은 꺼져 있습니다. 켜면 실패하는 빌드가 달라지므로 운영자가 정할 일입니다.
+셋 다 기본은 꺼져 있습니다. 켜면 실패하는 빌드가 달라지므로 운영자가 정할 일입니다. 기본 게이트는 이미 Critical 결과, 금지 라이선스, 악성 패키지 스냅샷이 표시한 패키지를 막습니다(`GATE_MALICIOUS_ENABLED`, 기본 켜짐).
 
 불완전 스캔 축은 게이트 결과에 `incomplete_scan_outcome`(`complete`, `incomplete`, `unknown`)과 `incomplete_scan_basis`를 담습니다. `incomplete`는 축이 켜져 있으면 항상 빌드를 실패시킵니다. `unknown`(단계 기록보다 먼저 만든 스캔, 업로드한 SBOM, 매니페스트가 없는 소스)은 기본적으로 통과하며, `GATE_INCOMPLETE_SCAN_ON_UNKNOWN=block`을 설정하면 실패시킵니다. SBOM을 모두 직접 생성하는 배포에 맞는 설정입니다.
 
@@ -337,13 +339,18 @@ steps:
   - uses: github/codeql-action/upload-sarif@v3
     # `always()`가 중요합니다. 게이트가 실패하면 액션이 0이 아닌 값으로 끝나므로,
     # 이것이 없으면 보고할 것이 가장 많은 순간에 업로드를 건너뜁니다.
-    if: always()
+    # 두 번째 조건은 파일이 기록되지 않았을 때(예를 들어 스캔이 실패하거나
+    # 시간이 초과됐을 때) 업로드를 건너뜁니다.
+    if: always() && steps.sca.outputs.sarif-file != ''
     with:
       sarif_file: ${{ steps.sca.outputs.sarif-file }}
 ```
 
 알아 두면 좋은 동작이 셋 있습니다.
 
+- **파일은 exit-code 모드에서만 기록합니다.** status 모드에서는 액션이 게이트
+  결과를 읽지 않으므로 파일을 기록하지 않고 `sarif-file`도 비어 있습니다. 게이트를
+  읽기 전에 스캔이 실패하거나 시간이 초과된 경우도 같습니다.
 - **게이트가 통과해도 파일을 씁니다.** 앞서 올린 경보가 해소됐다는 것을 코드
   스캐닝이 아는 방법이 결과가 비어 있는 실행 하나뿐입니다. 통과했다고 업로드를
   건너뛰면 이미 고친 경보가 브랜치에 계속 남습니다.
@@ -372,17 +379,17 @@ SARIF 도구 이름은 `BomLens Portal`이고, 경보마다 지문은
 
 ### EPSS로 빌드 게이팅 (선택)
 
-빌드 게이트는 기본적으로 Critical CVE와 금지 라이선스를 평가합니다. 여기에 EPSS 차원을 더하면 악용 예측 확률이 높은 CVE가 **Critical이 아니어도** 빌드를 실패시킬 수 있습니다 — 가장 공격받기 쉬운 소수의 결과를 잡는 데 유용합니다.
+빌드 게이트는 기본적으로 Critical CVE, 금지 라이선스, 악성 패키지 표시를 평가합니다. 여기에 EPSS 차원을 더하면 악용 예측 확률이 높은 CVE가 **Critical이 아니어도** 빌드를 실패시킬 수 있습니다 — 가장 공격받기 쉬운 소수의 결과를 잡는 데 유용합니다.
 
-이는 워크플로 입력이 아니라 **운영자 측, 조직 단위** 스위치입니다. 포털(`.env`)에 `GATE_EPSS_THRESHOLD` 환경변수를 설정한 뒤 `docker-compose up -d backend`로 백엔드를 다시 만드세요. **기본은 비활성**입니다. 미설정으로 두면 기존 Critical-CVE / 금지-라이선스 게이트가 그대로 보존됩니다.
+이 값은 워크플로 입력이 아니라 포털에서 정합니다. **정책** 화면의 **빌드 게이트** 영역에서 조직 전체 또는 팀 하나의 악용 예측 임계값을 설정하세요. 값을 정하지 않은 팀은 값을 정한 가장 가까운 상위 그룹을 따르고, 그런 그룹이 없으면 조직 설정을 따릅니다. 환경변수 `GATE_EPSS_THRESHOLD`는 배포 기본값이며, 정책이 임계값을 정하지 않은 곳에 쓰입니다. `.env`에서 이 값을 바꾼 뒤에는 `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d backend`로 백엔드 컨테이너를 다시 만드세요. **기본은 비활성**입니다. 둘 다 설정하지 않으면 위의 기본 조건만 빌드를 막습니다.
 
 <!-- docs-uat: id=gha-epss-threshold-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
-# 포털의 .env(CI 워크플로가 아님), 0~1 사이 값:
+# 배포 기본값. 포털의 .env(CI 워크플로가 아님), 0~1 사이 값:
 GATE_EPSS_THRESHOLD=0.5
 ```
 
-임계가 설정되면 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있을 때도 게이트가 실패합니다. 게이트 결과에는 추가 필드 `epss_gate_count`(위반 결과 수)와 `epss_threshold`(구성된 값)가 실리며, action은 `epss-gate-count`를 [출력](#출력)으로 노출합니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다(누락된 score는 `>=`를 만족할 수 없음). 전체 레퍼런스는 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate), 개념은 [EPSS — 악용 확률](../user-guide/vulnerabilities.md#epss--악용-확률) 참고.
+임계가 설정되면 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있을 때도 게이트가 실패합니다. 게이트 결과에는 추가 필드 `epss_gate_count`(위반 결과 수)와 `epss_threshold`(구성된 값)가 실리며, action은 `epss-gate-count`를 [출력](#출력)으로 노출합니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다(누락된 score는 `>=`를 만족할 수 없음). 전체 레퍼런스는 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate), 개념은 [EPSS — 악용 확률](../user-guide/vulnerability-signals.md#epss--exploitation-probability) 참고.
 
 #### 임계를 평가할 수 없을 때
 
@@ -433,7 +440,7 @@ EPSS는 모든 CVE에 점수를 매기지 않아 동기화가 정상이어도 �
 
 ## PR 코멘트는 어떻게 게시되나
 
-PR 코멘트는 워크플로가 아니라 **포털이 서버 측에서** 게시합니다. 액션이 SCA 결과를 업로드한 뒤, 포털이 빌드 게이트를 평가하고 코멘트 게시가 활성화되어 있다면 포털 환경에 저장된 GitHub PAT(`GITHUB_TOKEN` 또는 `TRUSTEDOSS_GITHUB_TOKEN`)를 사용해 `https://api.github.com`을 직접 호출합니다. 워크플로는 절대로 `secrets.GITHUB_TOKEN`을 포털로 전달하지 않습니다. 포털에 저장된 installation 토큰을 가진 정식 GitHub App은 로드맵에 있습니다.
+PR 코멘트는 워크플로가 아니라 **포털이 서버 측에서** 게시합니다. 액션은 결과를 업로드하지 않습니다. 게이트를 읽고 나면 포털에 그 스캔의 보고서 게시를 요청하고(`POST /v1/scans/{scan-id}/post-pr-comment`), 포털이 환경에 저장된 GitHub PAT(`GITHUB_TOKEN` 또는 `TRUSTEDOSS_GITHUB_TOKEN`)를 사용해 `https://api.github.com`을 직접 호출합니다. 워크플로는 절대로 `secrets.GITHUB_TOKEN`을 포털로 전달하지 않습니다. [GitHub App 연결](../admin-guide/github-app.md)은 커밋 상태에 쓰이고 이 코멘트에는 쓰이지 않습니다.
 
 코멘트는 멱등합니다. 같은 PR에서 워크플로를 다시 실행하면 기존 코멘트가 그 자리에서 갱신됩니다. 포털은 코멘트 본문의 마커 `<!-- trustedoss-sca-bot -->`로 이를 찾습니다. 찾는 범위가 PR의 최근 코멘트 500개까지라, 그보다 긴 스레드에서는 갱신 대신 새 코멘트를 답니다.
 
@@ -471,27 +478,64 @@ action은 `Retry-After`를 존중해 최대 네 번까지 다시 시도한 뒤 �
 
 ### action에서 `403 Forbidden`
 
-호출 대상 프로젝트가 API Key 스코프에 포함되지 않습니다. 해당 프로젝트에 바인딩된 스코프 `project` (권장)로 재발급하거나, 팀의 모든 프로젝트에 도달해야 한다면 스코프 `team`로 발급. 프로젝트가 해당 스코프 팀에 속하는지 확인. [API keys](../admin-guide/api-keys.md) 참고.
+응답 본문의 `detail`이 아래 세 원인 중 어느 것인지 알려 줍니다.
+
+- **키가 읽기 전용입니다.** 키는 기본이 읽기 전용이고 스캔을 시작하는 일은 무언가를 바꾸는 요청입니다. "이 키가 할 수 있는 일"을 "읽기·쓰기"로 한 새 키를 발급하세요.
+- **키의 스코프가 프로젝트를 포함하지 않습니다.** 해당 프로젝트에 바인딩된 스코프 `project`(권장)로 재발급하거나, 팀의 모든 프로젝트에 도달해야 한다면 스코프 `team`으로 발급하세요. 프로젝트가 해당 스코프 팀에 속하는지 확인하세요.
+- **키를 발급한 사용자의 역할이 부족합니다.** 키는 발급자의 역할로 동작하며, 스캔을 시작하려면 프로젝트가 속한 그룹에서 `developer` 이상이어야 합니다.
+
+[API keys](../admin-guide/api-keys.md)를 참고하세요.
 
 ### PR 코멘트가 표시되지 않음
 
 세 가지 가능성:
 
 - 워크플로가 `pull_request`가 아닌 `push`로 트리거됨 — PR 이벤트만 코멘트를 받음.
-- 포털의 `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` 환경변수가 없거나 만료됐거나, 대상 저장소의 풀 리퀘스트에 쓰기 권한이 없습니다. 코멘트는 워크플로의 `GITHUB_TOKEN`이 아니라 포털이 자기 자격 증명으로 게시하므로, 잡에 권한을 더 줘도 달라지지 않습니다. 운영자가 포털 `.env`의 토큰을 교체하거나 기간을 늘린 뒤 `docker-compose up -d backend`로 백엔드를 다시 만드세요.
+- 포털의 `GITHUB_TOKEN` / `TRUSTEDOSS_GITHUB_TOKEN` 환경변수가 없거나 만료됐거나, 대상 저장소의 풀 리퀘스트에 쓰기 권한이 없습니다. 코멘트는 워크플로의 `GITHUB_TOKEN`이 아니라 포털이 자기 자격 증명으로 게시하므로, 잡에 권한을 더 줘도 달라지지 않습니다. 운영자가 포털 `.env`의 토큰을 교체하거나 기간을 늘린 뒤 `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d backend`로 백엔드 컨테이너를 다시 만드세요.
 - 포털에 전달된 PR 번호가 잘못됐거나 비어 있습니다. action은 이 값을 `github.event.pull_request.number`에서 읽는데, `pull_request` 이벤트가 아니면 비어 있습니다.
 
 ### chore PR에서 건너뛰고 싶음
 
-문서만 변경될 때 워크플로가 돌지 않도록 path 필터:
+`sca`를 필수 검사로 지정했다면([브랜치 보호](#브랜치-보호) 참고) 트리거의 `paths-ignore`나 `paths`로 건너뛰지 마세요. 시작하지 않은 워크플로는 검사를 보고하지 않으므로 필수 검사가 대기 상태로 남아 PR을 병합할 수 없습니다. 워크플로는 항상 실행하고 스캔 스텝만 건너뛰게 하세요. 스텝이 모두 건너뛰어진 잡은 통과로 보고됩니다.
 
 ```yaml
 on:
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
+  push:
+    branches: [main]
+
+jobs:
+  sca:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 문서 밖의 파일이 바뀌었는지 확인
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          scan=true
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+            if ! printf '%s\n' "${files}" | grep -qvE '^docs/|\.md$|^$'; then
+              scan=false
+            fi
+          fi
+          echo "scan=${scan}" >> "$GITHUB_OUTPUT"
+      - name: BomLens Portal SCA scan
+        if: steps.changed.outputs.scan == 'true'
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        with:
+          api-url: https://trustedoss.example.com
+          api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```
+
+필수 검사가 없다면 트리거의 경로 필터만으로 충분합니다.
 
 ## 함께 보기
 

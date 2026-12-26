@@ -14,8 +14,7 @@ DevSecOps 대시보드는 프로젝트의 지금 상태를 보여 줍니다. 그
 
 `POSTURE_SNAPSHOTS_ENABLED`를 켜면 보관되지 않은 모든 프로젝트의 상태를 UTC 날짜마다
 한 번 `posture_daily_snapshots` 테이블에 기록합니다. 이력은 켠 날부터 쌓이며, 그 전
-날짜는 채울 수 없습니다. 아직 이 기록을 읽는 화면은 없고, 5단계 지표가 읽을
-예정입니다.
+날짜는 채울 수 없습니다. 아직 이 기록을 읽는 화면은 없습니다.
 
 :::note 대상 독자
 `.env`(또는 Helm 값)와 데이터베이스에 접근할 수 있는, 포털을 운영하는 `super_admin`.
@@ -23,7 +22,7 @@ DevSecOps 대시보드는 프로젝트의 지금 상태를 보여 줍니다. 그
 
 ## 켜는 방법 {#enable}
 
-기본값은 꺼짐입니다. 값을 정하고 백엔드, 작업자, beat를 다시 시작합니다.
+기본값은 꺼짐입니다. 값을 정한 뒤 백엔드, 작업자, beat를 다시 만듭니다(`docker-compose restart`는 `.env`를 다시 읽지 않습니다. [`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고).
 
 ```bash
 POSTURE_SNAPSHOTS_ENABLED=true
@@ -116,13 +115,12 @@ Helm에서는 `env.postureSnapshotRetentionDays`로 정합니다.
 
 :48의 첫 실행이 끝나면 보관되지 않은 모든 프로젝트에 오늘 날짜의 행이 있습니다.
 
-```sql
-SELECT state, count(*) FROM posture_daily_snapshots
- WHERE day = (now() AT TIME ZONE 'UTC')::date
- GROUP BY state;
+```bash
+docker-compose exec postgres psql -U trustedoss -d trustedoss -c \
+  "SELECT state, count(*) FROM posture_daily_snapshots WHERE day = (now() AT TIME ZONE 'UTC')::date GROUP BY state;"
 ```
 
-beat 로그의 `posture_snapshot.sweep_done` 줄에 실행마다의 건수가 있습니다. `measured`와
+`worker-default` 로그의 `posture_snapshot.sweep_done` 줄(`docker-compose logs worker-default | grep posture_snapshot.sweep_done`)에 실행마다의 건수가 있습니다. `measured`와
 `failed`(이 실행으로 그 상태가 된 행), `skipped`(실행이 목록을 읽은 뒤 보관되거나 삭제된
 프로젝트), `kept`(다른 실행이 이미 그날을 `measured`로 써서 바뀐 것이 없는 경우),
 `unchanged`(읽기에 실패했는데 그날 행이 이미 `failed`여서 그대로 둔 경우), `remaining`(다음 실행으로 넘긴 프로젝트), `unrecorded`(실패했는데 `failed` 행도 쓰지 못한

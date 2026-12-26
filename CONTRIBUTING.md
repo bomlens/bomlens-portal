@@ -49,7 +49,7 @@ cp .env.example .env  # adjust as needed
 docker-compose -f docker-compose.dev.yml up -d
 ```
 
-After ~30 seconds, all five containers (`postgres`, `redis`, `backend`, `celery-worker`, `frontend`) should be `healthy`. The frontend is served on `http://localhost:5173`, the backend API on `http://localhost:8000`.
+After ~30 seconds, all six containers (`postgres`, `redis`, `backend`, `celery-worker`, `celery-beat`, `frontend`) should be running, and all but `celery-beat` should report `healthy`. The frontend is served on `http://localhost:5173`, the backend API on `http://localhost:8000`.
 
 ### Running tests locally
 
@@ -77,7 +77,7 @@ npm run test -- --coverage
 ### Picking work
 
 - Browse open issues labeled `good first issue` or `help wanted` in the [issue tracker](https://github.com/bomlens/bomlens-portal/issues).
-- For larger features, open a discussion or feature-request issue first so we can align on scope before you write code.
+- For larger features, open a feature-request issue first so we can align on scope before you write code.
 
 ### Keeping in sync
 
@@ -96,7 +96,7 @@ We treat the codebase as a global commercial product, not a personal project. Be
 
 ### Backend (Python / FastAPI)
 
-- **Style:** [`ruff`](https://github.com/astral-sh/ruff) (lint + format). Run `ruff check . && ruff format .` before committing.
+- **Style:** [`ruff`](https://github.com/astral-sh/ruff) (lint + format). Run `ruff check .` before committing, because CI runs it; `ruff format .` is recommended but CI does not enforce it.
 - **Types:** [`mypy`](https://www.mypy-lang.org/) strict mode. Public functions must be fully annotated.
 - **Async first:** prefer `async def` for I/O-bound endpoints, services, and integrations. SQLAlchemy 2.0 async sessions are the default.
 - **Errors:** all 4xx / 5xx responses use [RFC 7807 Problem Details](https://www.rfc-editor.org/rfc/rfc7807) (`application/problem+json`). Required fields: `type`, `title`, `status`, `detail`, `instance`. Domain extensions are `snake_case`.
@@ -107,9 +107,9 @@ We treat the codebase as a global commercial product, not a personal project. Be
 
 ### Frontend (TypeScript / React 18)
 
-- **Style:** [`eslint`](https://eslint.org/) flat config + [`prettier`](https://prettier.io/) (run `npm run lint && npm run format`).
+- **Style:** [`eslint`](https://eslint.org/) flat config (run `npm run lint`).
 - **Types:** strict TypeScript. `any` requires a justification comment.
-- **Components:** prefer [`shadcn/ui`](https://ui.shadcn.com/) primitives. Custom UI must use Tailwind design tokens (see `src/index.css`) — never hardcode colors or sizes.
+- **Components:** use the wrappers in `apps/frontend/src/components/primer` (built on `@primer/react`) and icons from `@primer/octicons-react`. Custom UI must use the design tokens (the `risk-*` tokens are defined in `apps/frontend/src/index.css`, the others in `apps/frontend/design-tokens/`), never hardcoded colors or sizes.
 - **State:** server state lives in [TanStack Query](https://tanstack.com/query); client UI state lives in [Zustand](https://zustand-demo.pmnd.rs/). Don't mix.
 - **i18n:** every user-visible string goes through `t()`. No hardcoded English in JSX.
 
@@ -168,7 +168,7 @@ If you add a feature with no harness, the PR is incomplete. See `apps/frontend/t
 2. **Implement** — follow the coding standards above. Keep PRs small (< 500 lines diff is the sweet spot; > 1000 lines should usually be split).
 3. **Self-review** — run lint, typecheck, tests locally. Fix all warnings, not just errors.
 4. **Open the PR** — fill out the [pull request template](.github/pull_request_template.md) completely. Empty checklists block review.
-5. **CI must pass** — all three jobs (lint, typecheck, test) on both backend and frontend matrices. We do not merge red.
+5. **CI must pass.** Every required check (17 today) must be green: lint, type checks, tests, coverage gates and the other gates in `.github/workflows`. We do not merge red.
 6. **Review.** [`MAINTAINERS.md`](MAINTAINERS.md) lists one maintainer today, so "at least one other maintainer approves" is not a standing you can rely on: GitHub does not let an author approve their own PR, and there is no second person to ask. Until a second maintainer joins, a PR from the maintainer is merged on green CI plus the recurring self-review pass below; a PR from anyone else still gets a maintainer's own read before merge. A **PR from an external contributor** additionally needs the maintainer's review before merge, same as always. The gap this section closes is maintainer-authored PRs merging with no read at all, not contributor PRs. Security-sensitive changes (auth, API keys, Trivy / external scanner integrations, OAuth, build gate) route through the `security-reviewer` review before merge regardless of who authored them.
 
    **Recurring self-review (until there is a second maintainer).** CI gates syntax, types, and coverage; it does not gate design decisions, default values, or doc/implementation drift, and merge-time review is not structurally happening here to catch those either. [`ai-review.yml`](.github/workflows/ai-review.yml)'s advisory semgrep pass is a backstop, not a substitute. Weekly (or before cutting a release, whichever comes first), the maintainer re-reads the week's merged diffs against this checklist:
@@ -226,12 +226,12 @@ Squash-merged PRs inherit the PR title — make it conventional.
 Every user-visible string must exist in both **English** (`apps/frontend/src/locales/en/*.json`) and **Korean** (`apps/frontend/src/locales/ko/*.json`). PRs that add only English will be asked to add Korean before merge.
 
 Translation conventions:
-- Keys are flat and dot-namespaced: `auth.login.submit`.
+- Keys are nested JSON objects per namespace file, in snake_case (`auth.json` holds `login.submit`). See the [coding standards](docs-site/docs/contributor-guide/coding-standards.md).
 - Korean translations follow the domain glossary in the docs site
   (`docs-site/docs/reference/glossary.md`).
-- Use ICU plural / select syntax for variable counts.
+- Interpolate with `{{count}}`; plural forms use the `_one` / `_other` key suffixes.
 
-CI runs `i18next-parser --fail-on-update` to catch missing keys.
+CI runs `npm run i18n:check` (in `apps/frontend`) to catch keys that exist in one language only.
 
 ---
 
@@ -239,7 +239,7 @@ CI runs `i18next-parser --fail-on-update` to catch missing keys.
 
 Every user-facing feature ships with a Docusaurus page in `docs-site/docs/`. Backend API changes update the OpenAPI schema (FastAPI auto-generates this) and are reflected in the hosted API Reference at `/reference/api`.
 
-The public roadmap and release history live in [`ROADMAP.md`](ROADMAP.md) and [`CHANGELOG.md`](CHANGELOG.md). Larger proposals go through a GitHub issue / discussion before a PR — see [`GOVERNANCE.md`](GOVERNANCE.md).
+The public roadmap and release history live in [`ROADMAP.md`](ROADMAP.md) and [`CHANGELOG.md`](CHANGELOG.md). Larger proposals go through a GitHub issue before a PR - see [`GOVERNANCE.md`](GOVERNANCE.md).
 
 ---
 

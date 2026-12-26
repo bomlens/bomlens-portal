@@ -3,7 +3,6 @@ id: notice-templates
 title: NOTICE templates
 description: Add a preface and footer to every project's NOTICE document without touching its license or component content.
 sidebar_label: NOTICE templates
-sidebar_position: 11
 ---
 
 # NOTICE templates
@@ -11,7 +10,7 @@ sidebar_position: 11
 An organization can add plain-text boilerplate, a distribution notice, an internal letterhead, a standard legal disclaimer, to every project's [NOTICE attribution document](../user-guide/sbom.md#notice-file). With no template configured, a NOTICE renders exactly as it always has.
 
 :::note Audience
-`super_admin` sets or removes a template. `developer` and above can read the current template and generate NOTICEs that include it (generating a NOTICE has required `developer` since that endpoint shipped).
+`super_admin` sets or removes a template. There is no screen for it: use the API calls below. `developer` and above can read the current template and generate NOTICEs that include it (generating a NOTICE has required `developer` since that endpoint shipped).
 :::
 
 ## What a template can and cannot do
@@ -23,6 +22,8 @@ A template is one preface and one footer, per format (`text`, `markdown`, `html`
 - The text is escaped the same way every other value the NOTICE renderer prints already is: backslash-escaped for markdown's inline-active punctuation and wrapped so it can never open a heading, list, or blockquote at the start of a line; HTML-escaped and printed inside a `<pre>` block for the HTML format.
 
 ## Set a template
+
+Get the two values the calls need first. The organization UUID is in the answer of `GET /v1/admin/organizations`. `${JWT}` is the access token of a super admin: the `access_token` returned by `POST /auth/login` (see the [API overview](../reference/api-overview.md)). API keys are not accepted. Each text field takes at most 8,000 characters; a longer value is refused with `422`. A team created by self-registration sits in its own personal organization, so a template of your company's organization does not apply to those teams.
 
 <!-- docs-uat: id=notice-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash

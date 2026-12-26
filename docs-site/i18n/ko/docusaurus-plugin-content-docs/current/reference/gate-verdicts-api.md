@@ -235,7 +235,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
 
 | 요청 | 응답 |
 |---|---|
-| `GET /v1/projects/{project_id}/gate-verdicts` | 판정을 최신순으로 페이지(`page`, `page_size`)에 담아 줍니다. `heads_only=true`는 커밋별로 지금 적용 중인 판정만, `commit_sha`는 한 커밋의 판정만 남깁니다. |
+| `GET /v1/projects/{project_id}/gate-verdicts` | 판정을 최신순으로 페이지(`page`, `page_size`)에 담아 줍니다. `heads_only=true`는 커밋별로 지금 적용 중인 판정만, `commit_sha`는 한 커밋의 판정만 남깁니다. 항목마다 게시 관련 필드 외에 `is_head`(그 커밋과 상태 이름에서 지금 적용 중인 판정인지), `failed_checks`(`overall`을 결정하면서 실패한 게이트), `excepted_count`(예외로 풀린 결과 수)가 있습니다. |
 | `GET /v1/projects/{project_id}/gate-verdicts/{verdict_id}` | 판정 하나와 게이트별 결과(`checks`), 근거 ID, `evaluated_at`, `reevaluation_note`를 줍니다. |
 
 호출자가 볼 수 없는 프로젝트와 그 프로젝트의 것이 아닌 판정은 `404`입니다. API 키는
@@ -263,7 +263,7 @@ WHERE 'bomlens-portal/payments-api' ~ pattern
   승인된 변경 요청으로 바뀐 경우 모두)
 - 사람이 결과의 판정이나 상태를 바꿨을 때
 - 판정의 근거 스캔을 재매칭했을 때
-- 기준 출처를 전환했거나 기준 업로드 키를 지정하거나 철회했을 때
+- 기준 출처를 전환했거나 근거 업로드 키를 지정하거나 철회했을 때
 - 프로젝트를 다른 그룹으로 옮겼거나 그룹을 다른 그룹 아래로 옮겼을 때
 - 다시 계산한 탐지 결과의 우선순위 등급이 바뀌었을 때(`BLOCK_PRIORITY_ENABLED`가 켜져
   있고 그 게이트의 정책 중 [우선순위 기준](check-policies-api.md#block-priority)을 정한

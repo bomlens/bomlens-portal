@@ -3,7 +3,6 @@ id: disk-and-health
 title: 디스크 및 시스템 health
 description: 시스템 health 대시보드 읽기, 디스크 압박 가드 설정, 스캔이 실패하기 전 조기 경고에 대응합니다.
 sidebar_label: 디스크·health
-sidebar_position: 3
 ---
 
 # 디스크 및 시스템 health
@@ -11,7 +10,7 @@ sidebar_position: 3
 포털은 두 운영자 대시보드를 `/admin` 아래 노출합니다.
 
 - **/admin/health** — 모든 컨테이너 서비스의 현재 상태와 데이터 피드(Trivy DB 신선도 포함) 상자.
-- **/admin/disk** — workspace와 데이터베이스 저장소 사용량(설정 가능한 hard limit 포함).
+- **/admin/disk** — 작업 공간과 데이터베이스 저장소 사용량(설정 가능한 hard limit 포함).
 
 이 둘이 함께 사용자가 알아채기 전에 문제를 잡습니다.
 
@@ -44,14 +43,14 @@ sidebar_position: 3
 |---|---|
 | `postgres` | 애플리케이션의 asyncpg 풀로 `SELECT 1`. |
 | `redis` | 동기 redis 클라이언트로 보내는 `PING`. |
-| `celery` | Celery `control.ping`이 고정된 2초 안에 응답하는지 확인하며, 값은 응답한 워커 수입니다. |
-| `disk` | Workspace 볼륨 사용량을 warn / critical 임계와 비교. |
-| `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성이며 큐 길이가 내부 임계를 넘으면 `degraded`로 표시됩니다. |
+| `celery` | Celery `control.ping`이 고정된 2초 안에 응답하는지 확인하며, 값은 응답한 워커 수입니다. 작업자 하나만 응답해도 `ok`입니다. 기본 설치에서 스캔을 실행하는 `worker-engine`은 원격 제어를 꺼 두어 응답하지 않으므로, 죽어도 이 행은 `ok`로 남습니다. `docker-compose ps worker-engine`도 함께 확인하십시오. |
+| `disk` | 작업 공간 볼륨 사용량을 warn / critical 임계와 비교. |
+| `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성입니다. 50개부터 `degraded`, 200개부터 `down`입니다(`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`). 이만큼 쌓였다면 대개 멈춘 스캔이 있는 것입니다. |
 | `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
-| `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
+| `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
 
-포털은 `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 worker(와 worker가 의존하는 broker)도 도달 가능.
+포털은 `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 작업자 하나 이상(과 그 작업자가 의존하는 broker)에 도달할 수 있습니다. `worker-engine`은 알 수 없습니다. 위 `celery` 행을 참고하십시오.
 
 ### CVE 재매칭 행 {#cve-re-matching}
 
@@ -87,7 +86,7 @@ sidebar_position: 3
 
 <!-- docs-uat: id=health-sca-verdict-cutover-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
 **/admin/health**의 익명화 대기 목록 아래에는 프로젝트마다 `sca`·`container` 검사의
-취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover)).
+취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal)).
 `GET /v1/admin/sca-verdict-cutover`를 읽고 1분마다 다시 읽습니다.
 0.31.0부터는 모든 프로젝트와 검사가 결과 층에서 판정을 읽으므로 건수는 모두 옮긴
 것으로 나옵니다. 0.30.x의 전환 beat가 없어졌으므로 이 패널에서 켜거나 시작할 것은
@@ -97,7 +96,7 @@ sidebar_position: 3
   있습니다(`cut_over`는 **옮김**, 나머지는 옮기지 못한 이유). `bomlens_portal_sca_verdict_pairs`
   지표와 전환 스크립트 `--check`와 같은 수입니다. 부제에 남은 수가 나옵니다.
   마지막 행 **그중 마감함**은 옮긴 것 가운데
-  [마감한](./security-check-uploads.md#sca-verdict-finalize) 수입니다.
+  [마감한](../installation/upgrade.md#sca-verdict-finalize) 수입니다.
   `SECURITY_FINDING_STATES_ENABLED`가 꺼져 있으면 상자 아래에 그 안내가 나옵니다.
 - **기본 브랜치 설정이 필요한 프로젝트**: 기본 브랜치 스캔이 없거나 기본 브랜치 스캔이
   오래된(`stale_baseline_scan`) 프로젝트와 검사입니다. 행을 누르면 그 프로젝트의
@@ -113,7 +112,7 @@ sidebar_position: 3
 ## 디스크 대시보드 {#disk}
 
 <!-- docs-uat: id=disk-api kind=api auth=admin url=/v1/admin/disk expect=status:200 tier=nightly -->
-**/admin/disk**는 포털이 신경 쓰는 파일시스템마다 카드 하나를 렌더합니다. 현재 릴리스의 실제 카드는 **workspace**, **trivy_db**, **postgres**, **redis** 입니다(API가 `items: AdminDiskItem[]`으로 반환하고 페이지가 항목당 카드 하나를 렌더). 이전 **dt_volume** 카드는 Dependency-Track 폐기와 함께 제거되었습니다.
+**/admin/disk**는 포털이 확인하는 파일시스템마다 카드 하나를 렌더합니다. 이 릴리스의 카드는 **workspace**, **trivy_db**, **root_fs**(backend 컨테이너의 루트 파일시스템), **postgres**, **redis** 입니다(API가 `items: AdminDiskItem[]`으로 반환하고 페이지가 항목당 카드 하나를 렌더). 이전 **dt_volume** 카드는 Dependency-Track 폐기와 함께 제거되었습니다.
 
 각 카드는 warn 임계와 critical 임계가 있습니다.
 
@@ -122,7 +121,7 @@ sidebar_position: 3
 | **Warn** | 80% | 노란 카드, 다른 부수 효과 없음. |
 | **Critical** | 90% | 빨간 카드. 알림은 보내지 않습니다([알림 트리거](#알림-트리거)). |
 
-`.env`에서 변경:
+`.env`에서 변경(compose 파일이 두 값을 전달합니다):
 
 <!-- docs-uat: id=disk-threshold-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -130,18 +129,30 @@ DISK_THRESHOLD_WARNING_PCT=80
 DISK_THRESHOLD_CRITICAL_PCT=90
 ```
 
-별개로 **스캔 disk-guard**는 단일 `DISK_HARD_LIMIT_PCT`(기본 `95`)를 사용해 workspace 볼륨이 그 라인을 넘으면 **신규 스캔을 차단**합니다. 분리는 의도된 설계입니다 — 대시보드는 더 이르게(80% / 90%) 경고하고 스캔 가드는 더 늦게(95%) 동작해 운영자에게 놀람을 주지 않으면서 출혈을 막습니다.
+별개로 **스캔 디스크 가드**는 단일 `DISK_HARD_LIMIT_PCT`(기본 `95`)를 사용해 작업 공간 볼륨이 그 값을 넘으면 **신규 스캔을 차단**합니다. 둘을 나눈 것은 의도입니다. 대시보드는 더 이르게(80% / 90%) 경고하고, 스캔 가드는 더 늦게(95%) 동작해 볼륨이 완전히 차는 것을 막습니다.
+
+compose 파일은 `DISK_HARD_LIMIT_PCT`를 전달하지 않으므로 `.env`에 적어도 효과가 없습니다. `docker-compose.override.yml`에서 `backend`, `worker-default`, `worker-scan`에 설정하고(예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로 `backend`에만 주면 기본값으로 계속 막힙니다) 컨테이너를 다시 만드십시오([compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on) 참고). Helm에서는 `env.extraEnv`에 넣습니다.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
-```bash
-DISK_HARD_LIMIT_PCT=95
+```yaml
+# docker-compose.override.yml
+services:
+  backend:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-default:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-scan:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
 ```
 
 허용 범위는 `50`부터 `100`까지입니다. 50 미만이면 대부분 비어 있는 볼륨에서도 모든 스캔을 거부하게 되어 임계값이라기보다 "아무것도 스캔되지 않는" 상태로 보이고, 100은 가드를 사실상 끄는 값입니다. 범위를 벗어난 값은 가까운 경계로 조정하고, 숫자가 아닌 값은 `95.0`으로 되돌립니다. 두 경우 모두 변수 이름을 담은 WARNING 로그를 남기므로 `docker-compose logs backend | grep DISK_HARD_LIMIT_PCT`로 적어 둔 값이 그대로 적용됐는지 확인할 수 있습니다.
 
 ### "스캔 차단"의 의미
 
-`DISK_HARD_LIMIT_PCT`가 트립되면 `POST /v1/projects/{id}/scans`가 다음을 반환합니다.
+`DISK_HARD_LIMIT_PCT`를 넘으면 `POST /v1/projects/{id}/scans`가 다음을 반환합니다.
 
 ```json
 {
@@ -153,13 +164,13 @@ DISK_HARD_LIMIT_PCT=95
 }
 ```
 
-진행 중 스캔은 **종료되지 않습니다**; 새 제출만 거부됩니다. 작업 손실을 피하면서 출혈은 막습니다.
+진행 중 스캔은 **종료되지 않습니다**; 새 제출만 거부됩니다. 작업 손실을 피하면서 볼륨이 더 늘지 않게 합니다.
 
 ## 디스크가 가득 찼을 때 할 일
 
 ### 1. 원인 식별
 
-스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 각 스캔은 `/workspace/<scan_id>/` 디렉터리를 만듭니다.
+스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업하고 스캔이 끝나면 지웁니다. 그러므로 실행 중인 스캔이 아닌데 남은 이런 디렉터리는 비정상 종료의 잔여물입니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 최근 스캔의 보관 소스와 SBOM), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -167,25 +178,25 @@ docker-compose -f docker-compose.yml exec backend \
   sh -c 'du -sh /workspace/* | sort -h | tail -20'
 ```
 
-대개 단일 스캔의 소스 클론(`<scan_id>/source/`) + scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`)이 workspace를 지배합니다. `cdxgen` 캐시(`<scan_id>/cdxgen/`)도 시간이 지나면서 커집니다.
+대개 `scan-sources/`나 `archives/`가 작업 공간의 대부분을 차지합니다.
 
-업로드한 SBOM도 `sbom-ingest/<project_id>/`에 하나당 최대 32 MiB(`SBOM_INGEST_MAX_BYTES`)까지 남습니다. [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)이 이 파일을 읽으므로 직접 지우지 마십시오. [스캔 보존 정책](../reference/env-variables.md)이 스캔을 지우면 6시간마다 도는 정리 작업이 24시간이 지난 파일을 지우고, 릴리스 라벨이 붙은 스캔은 계속 보존됩니다. 이 디렉터리는 작업 공간에 있으므로 작업 공간 백업도 그만큼 커집니다.
+업로드한 SBOM도 `sbom-ingest/<project_id>/`에 하나당 최대 32 MiB(`SBOM_INGEST_MAX_BYTES`)까지 남습니다. [자동 재매칭](./vulnerability-data.md#re-detection)이 이 파일을 읽으므로 직접 지우지 마십시오. [스캔 보존 정책](../reference/env-variables.md)이 스캔을 지우면 6시간마다 도는 정리 작업이 24시간이 지난 파일을 지우고, 릴리스 라벨이 붙은 스캔은 계속 보존됩니다. 이 디렉터리는 작업 공간에 있으므로 작업 공간 백업도 그만큼 커집니다.
 
 ### 2. 공간 확보
 
+`/workspace`의 파일을 기간으로 삭제하지 마십시오. 위의 네 디렉터리는 포털이 아직 쓰는 데이터입니다. `scan-sources/`나 `sbom-ingest/`를 지우면 [자동 재매칭](./vulnerability-data.md#re-detection)이 쓰는 보관 SBOM이 없어져 그 스캔의 재매칭이 멈추고(`no_stored_sbom`) 소스 보기도 잃습니다. `sbom-signatures/`를 지우면 서명한 SBOM을 내려받을 수 없습니다. 대신 큰 부분을 근원에서 줄입니다.
+
+- [스캔 보존](./scan-retention.md) 기간을 줄여 오래된 스캔과 보관 소스를 정리 작업이 지우게 합니다.
+- `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(프로젝트별 보관 소스 상한, 기본 1 GiB)를 낮추거나 `SCAN_SOURCE_RETENTION=sbom-only`로 설정해 SBOM만 남깁니다.
+- `archives/`는 `SOURCE_ARCHIVE_RETENTION_HOURS`(기본 24)를 낮춥니다.
+
+바꾼 값은 컨테이너를 다시 만들어(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`) 적용합니다. 그래야 `worker-engine`도 읽습니다.
+
+더 이상 실행 중이지 않은 스캔(**/admin/scans**에서 확인)의 `/workspace/<scan_id>/` 디렉터리는 잔여물이므로 지워도 됩니다.
+
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash
-# 30일 이상 지난 scancode 결과 JSON 삭제(안전 — 다음 스캔에서 재생성).
-docker-compose -f docker-compose.yml exec backend \
-  find "${WORKSPACE_HOST_PATH:-/workspace}" -name "scancode.json" -mtime +30 -delete
-
-# 30일 이상 지난 cdxgen SBOM 캐시 삭제(안전 — 다음 스캔에서 재생성).
-docker-compose -f docker-compose.yml exec backend \
-  find "${WORKSPACE_HOST_PATH:-/workspace}" -type d -name "cdxgen" -mtime +30 -exec rm -rf {} +
-
-# 완료된 스캔 하나의 workspace 디렉터리 통째 삭제.
-docker-compose -f docker-compose.yml exec backend \
-  rm -rf "${WORKSPACE_HOST_PATH:-/workspace}/<scan-id>/"
+docker-compose -f docker-compose.yml exec backend rm -rf /workspace/<scan-id>/
 ```
 
 ### 3. 검증
@@ -276,6 +287,10 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_users_active` | | 로그인할 수 있는 계정 수 |
 | `bomlens_portal_service_accounts_active` | | 아직 인증되는 자동화 주체 수 |
 | `bomlens_portal_workspace_disk_used_ratio` | | 작업 공간 볼륨 사용률, 0에서 1 |
+| `bomlens_portal_build_info` | `version`, `commit`, `built_at` | 실행 중인 이미지. 값은 항상 1이고 라벨이 정보를 담습니다 |
+| `bomlens_portal_build_time_seconds` | | 실행 중인 이미지를 만든 유닉스 시각. 모르면 `0` |
+| `bomlens_portal_broker_queue_backlog` | `queue` | Celery 큐마다 브로커에서 읽은 대기 메시지 수. `QUEUE_BACKLOG_METRICS_ENABLED=true`일 때만 나옵니다. `trustedoss.engine` 큐는 세지 않습니다 |
+| `bomlens_portal_scan_queue_wait_seconds` | | 아직 큐에 있는 가장 오래된 스캔의 대기 시간(초), 없으면 `0`. `QUEUE_BACKLOG_METRICS_ENABLED=true`일 때만 나옵니다 |
 | `bomlens_portal_task_runs_24h` | `task`, `outcome` | 최근 하루 동안의 배경 작업 실행 수. `outcome=running`은 시작한 뒤 종료를 보고하지 않은 실행입니다 |
 | `bomlens_portal_task_run_duration_seconds_p50_24h` | `task` | 최근 하루 동안 끝난 실행의 소요 시간 중앙값 |
 | `bomlens_portal_task_run_duration_seconds_p95_24h` | `task` | 같은 값의 95 백분위수 |
@@ -286,11 +301,11 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | 최근 하루 동안 끝난 스캔 가운데 선택 단계가 열화된 스캔 수. 프로젝트 개요 탭에 나오는 목록과 같습니다. 단계와 사유 조합은 창 안의 스캔이 기록해야 나타납니다 |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔 가운데 프로젝트 자체 파일의 라이선스 탐지가 실행되지 않은 스캔 수. 관리자가 일부러 끈 경우는 세지 않습니다 |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔이 하지 못한 라이선스 조회 수의 합. 조회 300건을 건너뛴 스캔 하나는 300으로 셉니다 |
-| `bomlens_portal_rematch_scans` | `state` | [자동 재매칭](../user-guide/vulnerabilities.md#재탐지) 상태별 현재 스캔 결과 수: `current`(최신), `overdue`(너무 오래 기다림, 기준은 [`vulnerability_rematch` 점검](#health)과 같음), `failing`(똑같이 늦었지만 마지막 비교 뒤에 시도했고 결과가 없음), `no_sbom`(SBOM이 저장되어 있지 않아 비교할 수 없음), `container`(재매칭하지 않음). `VULN_REMATCH_BATCH_SIZE`가 기본값 50이면 72시간 동안 약 600개를 처리합니다. `overdue`가 계속 남아 있으면 beat가 멈췄거나 스캔이 그보다 많다는 뜻입니다. beat를 확인한 뒤 값을 올리십시오 |
+| `bomlens_portal_rematch_scans` | `state` | [자동 재매칭](./vulnerability-data.md#re-detection) 상태별 현재 스캔 결과 수: `current`(최신), `overdue`(너무 오래 기다림, 기준은 [`vulnerability_rematch` 점검](#health)과 같음), `failing`(똑같이 늦었지만 마지막 비교 뒤에 시도했고 결과가 없음), `no_sbom`(SBOM이 저장되어 있지 않아 비교할 수 없음), `container`(재매칭하지 않음). `VULN_REMATCH_BATCH_SIZE`가 기본값 50이면 72시간 동안 약 600개를 처리합니다. `overdue`가 계속 남아 있으면 beat가 멈췄거나 스캔이 그보다 많다는 뜻입니다. beat를 확인한 뒤 값을 올리십시오 |
 | `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `stale_baseline_scan`은 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`보다 오래되었고 그 뒤 스캔은 다른 브랜치의 것이므로 기본 브랜치를 확인해야 하며, `upload_only`는 업로드한 소스 압축 파일만 있어 기본 브랜치를 정해도 풀리지 않고, `no_unit_target`은 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없으며, `units_held`는 모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었다는 뜻이고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |
-| `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | cutover beat가 최근 실행에서 시간 예산을 넘겨 되돌린 프로젝트와 패키지 검사입니다. 네 번 연속 되돌리면 `repeated="true"`가 되고 beat 실행도 실패로 기록됩니다. 이런 것은 cutover 스크립트로 옮기십시오([취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover)). 수를 읽을 수 없으면 샘플이 없습니다 |
+| `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | 0.30.x의 cutover beat가 시간 예산을 넘겨 되돌린 프로젝트와 패키지 검사를 세던 시리즈의 잔여물입니다. 0.31.0부터는 cutover를 실행하는 beat가 없어 이 시리즈를 갱신하는 것이 없고 값이 바뀌지 않습니다. 남은 쌍은 cutover 스크립트로 옮깁니다([취약점 판정 이전](../installation/upgrade.md#sca-verdict-cutover-removal)).
 
 프로젝트·패키지·저장소·사람 이름은 출력 어디에도 나오지 않습니다. 목록은
 저장소의 픽스처로 고정돼 있어, 누군가 공개해도 되는지 판단하지 않으면 계열을
@@ -352,9 +367,9 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 ## 트러블슈팅
 
 :::info 먼저 확인할 로그
-- `docker-compose logs --tail=200 backend | grep disk_threshold` — 임계 검사 태스크의 직전 판정.
+- `docker-compose logs --tail=500 backend | grep scan.disk_guard_blocked`: 거절된 스캔마다 사용률과 한도가 남습니다.
 - `/admin/disk` API — 카드별 분해 JSON(workspace, trivy_db, postgres, redis).
-- 호스트: `df -h /opt/trustedoss && docker system df`.
+- 호스트: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. 앞 명령은 Docker 볼륨이 있는 파일시스템을 보여 주며, 작업 공간이 여기에 있습니다.
 :::
 
 ### Health 페이지는 모두 `healthy`인데 사용자가 불만
@@ -362,7 +377,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 대시보드는 liveness 스냅샷이지 전체 기능 보장이 아닙니다. Liveness가 통과하더라도 다음이 가능:
 
 - 워커가 작업을 받았으나 하위 프로세스에서 멈춤(매우 드뭄). 워커 재시작.
-- Trivy DB가 디스크에 있지만 오래 갱신되지 않음 — 주간 refresh 확인은 [취약점 데이터 — 트러블슈팅](./vulnerability-data.md#트러블슈팅) 참조.
+- Trivy DB가 디스크에 있지만 오래 갱신되지 않음 — 주간 refresh 확인은 [취약점 데이터 — 트러블슈팅](./vulnerability-data.md#troubleshooting) 참조.
 
 ### 디스크 게이지가 잘못됨
 
@@ -374,9 +389,9 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 
 ## 로드맵
 
-다음 기능들은 초기 문서에 언급되었으나 v0.10.0 에는 **반영되지 않았습니다**.
+다음 기능들은 초기 문서에 언급되었으나 이 릴리스에는 **반영되지 않았습니다**.
 
-- Health 대시보드의 `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, `traefik` 컴포넌트별 liveness 프로브(현재는 대시보드 렌더링과 `celery` 행에서 추론).
+- Health 대시보드의 `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, `traefik` 컴포넌트별 liveness 프로브(현재는 대시보드 렌더링과 `celery` 행에서 추론).
 - WebSocket 스트리밍 health 갱신(현재는 React Query 폴링 사용).
 - 계획된 `vulnerability_data` 행 이외 컴포넌트의 다중 샷 연속-미스 상태 머신.
 

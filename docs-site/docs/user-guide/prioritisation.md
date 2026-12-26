@@ -8,11 +8,11 @@ description: How finding priority, services and risk model v2 fit together, and 
 Three features help you decide what to fix first. This page says which one
 answers which question and links to the page that describes it.
 
-| Question | Feature | Turned on by | Described in |
-|---|---|---|---|
-| Which finding of this project comes first? | Finding priority: a tier and the reasons for it | `PRIORITY_STORAGE_ENABLED` | [Priority](./devsecops-findings.md#priority) |
-| Which finding matters most for what we run? | Services: projects grouped with their exposure and environment | `SERVICES_ENABLED` | [Services](./services.md) |
-| Which project or check carries the most risk now? | Risk model v2: one score per check | `RISK_V2_ENABLED` | [Risk model v2](./projects.md#risk-model-v2) |
+| Question | Feature | Turned on by | Supported from | Described in |
+|---|---|---|---|---|
+| Which finding of this project comes first? | Finding priority: a tier and the reasons for it | `PRIORITY_STORAGE_ENABLED` | 0.31.0 | [Priority](./devsecops-findings.md#priority) |
+| Which finding matters most for what we run? | Services: projects grouped with their exposure and environment | `SERVICES_ENABLED` | 0.31.0 | [Services](./services.md) |
+| Which project or check carries the most risk now? | Risk model v2: one score per check | `RISK_V2_ENABLED` | 0.32.0 | [Risk model v2](./projects.md#risk-model-v2) |
 
 All three are off by default. None of them changes a build gate result: the
 gate keeps its own conditions. The one exception is a check policy that sets
@@ -48,7 +48,7 @@ An unknown value is never treated as a safe one.
 | Finding priority | Severity | The code `severity_unknown`, and the same base tier as `high` |
 | Finding priority | Not computed yet | **Not computed** |
 | Services | Exposure or environment | Counts like an internet-facing production service |
-| Risk model v2 | A check that never ran (`never`), whose newest attempt failed (`failed`) or whose findings are not judged yet (`not_judged`) | No score for that check, never 0 |
+| Risk model v2 | A check with no successful run (`never`), whose newest attempt failed (`failed`) or whose findings are not judged yet (`not_judged`) | No score for that check, never 0 |
 | Risk model v2 | Severity of an open finding | Counts as medium |
 | Dashboard services | No linked project has a known score | **Unknown** |
 

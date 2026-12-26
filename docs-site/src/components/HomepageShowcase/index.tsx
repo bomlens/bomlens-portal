@@ -53,7 +53,7 @@ const SHOTS: Shot[] = [
     alt: translate({
       id: "homepage.showcase.sbom.alt",
       message:
-        "SBOM tab with download buttons for CycloneDX JSON, CycloneDX XML, SPDX JSON, and SPDX Tag-Value.",
+        "Reports tab with download buttons for CycloneDX JSON, CycloneDX XML, SPDX JSON, and SPDX Tag-Value.",
     }),
     caption: (
       <Translate id="homepage.showcase.sbom.caption">
@@ -72,8 +72,8 @@ function ShotFigure({ shot }: { shot: Shot }): ReactNode {
           src={shot.src}
           alt={shot.alt}
           loading="lazy"
-          width={1456}
-          height={882}
+          width={1440}
+          height={900}
         />
       </div>
       <figcaption className={styles.caption}>{shot.caption}</figcaption>

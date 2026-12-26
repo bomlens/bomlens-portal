@@ -3,7 +3,6 @@ id: disk-and-health
 title: Disk & system health
 description: Read the system-health dashboard, configure the disk-pressure guard, and act on early warnings before scans start failing.
 sidebar_label: Disk & health
-sidebar_position: 3
 ---
 
 # Disk & system health
@@ -44,14 +43,14 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 |---|---|
 | `postgres` | `SELECT 1` over the application's asyncpg pool. |
 | `redis` | `PING` through the synchronous redis client. |
-| `celery` | Celery `control.ping` answers within a fixed 2-second budget; the value is the number of workers that replied. |
+| `celery` | Celery `control.ping` answers within a fixed 2-second budget; the value is the number of workers that replied. The row is `ok` when one worker answers. `worker-engine`, which runs the scans in the default installation, has remote control turned off and never answers, so the row stays `ok` when it is dead. Check it with `docker-compose ps worker-engine` as well. |
 | `disk` | Workspace volume usage compared to the warn / critical thresholds. |
-| `active_scans` | Count of scans currently `queued` or `running`. Informational; surfaces as `degraded` when the queue length crosses an internal threshold. |
+| `active_scans` | Count of scans currently `queued` or `running`. Informational. The row is `degraded` from 50 and `down` from 200 (`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`): a backlog that large usually means stuck scans. |
 | `last_24h_errors` | Count of scans that **failed** in the last 24 h, counted by completion time. Informational. The name is historical and does not describe what is counted. |
-| `vulnerability_rematch` | How the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
+| `vulnerability_rematch` | How the [automatic re-match](./vulnerability-data.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
 | `gate_verdict_repost` | Minutes since the [gate verdict repost](../reference/gate-verdicts-api.md#reevaluation) beat last finished a run, read from Redis. `degraded` when the last run is 15 minutes old or more, or when no run is recorded in the last day: commit statuses whose post timed out or failed are not posted again meanwhile. Shown only while `GATE_VERDICTS_ENABLED` is on. |
 
-The portal does not separately probe `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, or `traefik`. Their liveness is implicit: if the dashboard renders at all, the backend is up; if the `celery` row is `ok`, the worker (and the broker the worker depends on) are reachable.
+The portal does not separately probe `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, or `traefik`. Their liveness is implicit: if the dashboard renders at all, the backend is up; if the `celery` row is `ok`, at least one worker (and the broker it depends on) is reachable. That says nothing about `worker-engine`; see the `celery` row above.
 
 ### CVE re-matching row {#cve-re-matching}
 
@@ -90,7 +89,7 @@ the product count and whether the live refresh is on. The refresh is **off by de
 <!-- docs-uat: id=health-sca-verdict-cutover-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
 Below the anonymisation backlog, **/admin/health** shows where the
 vulnerability verdicts of each project's `sca` and `container` checks are
-kept ([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)).
+kept ([Moving the vulnerability verdicts](../installation/upgrade.md#sca-verdict-cutover-removal)).
 It reads `GET /v1/admin/sca-verdict-cutover` and polls every minute.
 Since 0.31.0 every project and check reads its verdicts from the finding
 layer, so the counts show them as moved. The panel has nothing to arm or
@@ -101,7 +100,7 @@ start: the cutover beat of 0.30.x is gone.
   not), the same counts as `bomlens_portal_sca_verdict_pairs` and the
   cutover script's `--check`. The subtitle says how many are left. A last
   row, **Of these, finalized**, counts the moved ones that were
-  [finalized](./security-check-uploads.md#sca-verdict-finalize). A note
+  [finalized](../installation/upgrade.md#sca-verdict-finalize). A note
   under the box says when `SECURITY_FINDING_STATES_ENABLED` is off.
 - **Projects that need a default branch**: the projects and checks with no
   scan of their default branch, or whose default branch scans are out of
@@ -118,7 +117,7 @@ The panel is not part of the static demo.
 ## Disk dashboard {#disk}
 
 <!-- docs-uat: id=disk-api kind=api auth=admin url=/v1/admin/disk expect=status:200 tier=nightly -->
-**/admin/disk** renders one card per filesystem the portal cares about. The actual cards from v0.10.0 are: **workspace**, **trivy_db**, **postgres**, **redis** (the API returns them as `items: AdminDiskItem[]` and the page renders one card per item). The earlier **dt_volume** card was removed when Dependency-Track was retired.
+**/admin/disk** renders one card per filesystem the portal cares about. The cards in this release are: **workspace**, **trivy_db**, **root_fs** (the root filesystem of the backend container), **postgres**, **redis** (the API returns them as `items: AdminDiskItem[]` and the page renders one card per item). The earlier **dt_volume** card was removed when Dependency-Track was retired.
 
 Each card has a warn threshold and a critical threshold:
 
@@ -127,7 +126,7 @@ Each card has a warn threshold and a critical threshold:
 | **Warn** | 80% | Yellow card, no other side effect. |
 | **Critical** | 90% | Red card. No notification is sent ([Notification triggers](#notification-triggers)). |
 
-Override in `.env`:
+Override in `.env` (the compose file passes both on):
 
 <!-- docs-uat: id=disk-threshold-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -135,11 +134,23 @@ DISK_THRESHOLD_WARNING_PCT=80
 DISK_THRESHOLD_CRITICAL_PCT=90
 ```
 
-Separately, the **scan disk-guard** uses a single `DISK_HARD_LIMIT_PCT` (default `95`) to **block new scans** when the workspace volume crosses that line. Cross-reference is intentional: the dashboard warns earlier (80% / 90%), the scan guard kicks in later (95%) to stop the bleed without surprising the operator.
+Separately, the **scan disk-guard** uses a single `DISK_HARD_LIMIT_PCT` (default `95`) to **block new scans** when the workspace volume crosses that line. The two are separate on purpose: the dashboard warns earlier (80% / 90%), and the scan guard acts later (95%) so that the volume does not fill up completely.
+
+The compose file does not pass `DISK_HARD_LIMIT_PCT` on, so a line in `.env` has no effect. Set it for `backend`, `worker-default` and `worker-scan` in `docker-compose.override.yml` (scheduled scans, retries and follow-up scans are started by the workers, so `backend` alone leaves them blocked at the default) and create the containers again (see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on)). On Helm, put it in `env.extraEnv`.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
-```bash
-DISK_HARD_LIMIT_PCT=95
+```yaml
+# docker-compose.override.yml
+services:
+  backend:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-default:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-scan:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
 ```
 
 The accepted range is `50` to `100`. Below 50 the guard would refuse every scan on a volume that is mostly empty, which reads as "nothing is scanning" rather than as a threshold; 100 leaves it effectively off. A value outside the range is clamped to the nearest bound, and a value that is not a number falls back to `95.0`. Both cases log a WARNING naming the variable, so `docker-compose logs backend | grep DISK_HARD_LIMIT_PCT` tells you whether the deployment is running the number you wrote.
@@ -158,7 +169,7 @@ When `DISK_HARD_LIMIT_PCT` trips, `POST /v1/projects/{id}/scans` returns:
 }
 ```
 
-Existing in-flight scans are **not** killed; only new submissions are rejected. This avoids losing work but stops the bleed.
+Existing in-flight scans are **not** killed; only new submissions are rejected. This avoids losing work while the volume stops growing.
 
 ## What to do when disk fills up
 
@@ -166,8 +177,7 @@ Existing in-flight scans are **not** killed; only new submissions are rejected. 
 
 The scan workspace is the `workspace` volume, mounted at `/workspace` in the
 containers. The production compose (`docker-compose.yml`) fixes that path, so
-`WORKSPACE_HOST_PATH` in `.env` does not move it. Each scan creates a
-`/workspace/<scan_id>/` directory.
+`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory and removes it when the scan ends, so such a directory outside a running scan is a leftover of a crash. What stays for good are the top-level directories `scan-sources/` (preserved sources and the SBOM of the latest scan of each project), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -175,25 +185,25 @@ docker-compose -f docker-compose.yml exec backend \
   sh -c 'du -sh /workspace/* | sort -h | tail -20'
 ```
 
-Most often a single scan's source clone (`<scan_id>/source/`) + scancode license-detection output (`<scan_id>/scancode/scancode.json`) dominates the workspace. The `cdxgen` cache (`<scan_id>/cdxgen/`) also grows over time.
+Most often `scan-sources/` or `archives/` dominates the workspace.
 
-Uploaded SBOMs are kept too, in `sbom-ingest/<project_id>/`, up to 32 MiB each (`SBOM_INGEST_MAX_BYTES`), because the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) reads them. Do not delete them by hand: a cleanup that runs every 6 hours removes a file more than 24 hours old whose scan was removed by [scan retention](../reference/env-variables.md), and scans with a release label are kept for good. The directory is part of the workspace, so workspace backups grow with it.
+Uploaded SBOMs are kept too, in `sbom-ingest/<project_id>/`, up to 32 MiB each (`SBOM_INGEST_MAX_BYTES`), because the [automatic re-match](./vulnerability-data.md#re-detection) reads them. Do not delete them by hand: a cleanup that runs every 6 hours removes a file more than 24 hours old whose scan was removed by [scan retention](../reference/env-variables.md), and scans with a release label are kept for good. The directory is part of the workspace, so workspace backups grow with it.
 
 ### 2. Free space
 
+Do not delete files in `/workspace` by age: the four directories above are data the portal still uses. Deleting `scan-sources/` or `sbom-ingest/` removes the stored SBOMs behind the [automatic re-match](./vulnerability-data.md#re-detection), which then stops for those scans (`no_stored_sbom`), and it removes source viewing; deleting `sbom-signatures/` removes the signed SBOM downloads. Reduce the part that is large at its source instead:
+
+- Shorten [scan retention](./scan-retention.md), so that old scans and their preserved sources are removed by the sweep.
+- Lower `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (preserved source per project, default 1 GiB), or set `SCAN_SOURCE_RETENTION=sbom-only` to keep only the SBOM.
+- Lower `SOURCE_ARCHIVE_RETENTION_HOURS` (default 24) for `archives/`.
+
+Apply a changed value by creating the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`), so that `worker-engine` reads it too.
+
+A `/workspace/<scan_id>/` directory of a scan that is no longer running (check **/admin/scans**) is a leftover and can be removed:
+
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash
-# Drop scancode result JSON older than 30 days (safe — rebuilt on next scan).
-docker-compose -f docker-compose.yml exec backend \
-  find "${WORKSPACE_HOST_PATH:-/workspace}" -name "scancode.json" -mtime +30 -delete
-
-# Drop cdxgen SBOM caches older than 30 days (safe — rebuilt on next scan).
-docker-compose -f docker-compose.yml exec backend \
-  find "${WORKSPACE_HOST_PATH:-/workspace}" -type d -name "cdxgen" -mtime +30 -exec rm -rf {} +
-
-# Drop the entire workspace directory for one finished scan.
-docker-compose -f docker-compose.yml exec backend \
-  rm -rf "${WORKSPACE_HOST_PATH:-/workspace}/<scan-id>/"
+docker-compose -f docker-compose.yml exec backend rm -rf /workspace/<scan-id>/
 ```
 
 ### 3. Verify
@@ -285,6 +295,10 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_users_active` | | Accounts that can sign in |
 | `bomlens_portal_service_accounts_active` | | Automation identities that can still authenticate |
 | `bomlens_portal_workspace_disk_used_ratio` | | Workspace volume in use, 0 to 1 |
+| `bomlens_portal_build_info` | `version`, `commit`, `built_at` | Which image is running. Always 1; the labels carry the information |
+| `bomlens_portal_build_time_seconds` | | Unix time the running image was built, `0` when unknown |
+| `bomlens_portal_broker_queue_backlog` | `queue` | Messages waiting in each Celery queue, read from the broker. Only with `QUEUE_BACKLOG_METRICS_ENABLED=true`. The `trustedoss.engine` queue is not counted |
+| `bomlens_portal_scan_queue_wait_seconds` | | Age in seconds of the oldest scan still queued, `0` when none is. Only with `QUEUE_BACKLOG_METRICS_ENABLED=true` |
 | `bomlens_portal_task_runs_24h` | `task`, `outcome` | Background task runs in the last day. `outcome=running` counts runs that started and never reported an end |
 | `bomlens_portal_task_run_duration_seconds_p50_24h` | `task` | Median duration of runs that finished in the last day |
 | `bomlens_portal_task_run_duration_seconds_p95_24h` | `task` | Same at the 95th percentile |
@@ -295,11 +309,11 @@ What it publishes is a fixed list of aggregate counts:
 | `bomlens_portal_scan_stages_degraded_24h` | `stage`, `reason` | Scans finished in the last day on which an optional stage degraded, the same list the project Overview shows. A stage and reason pair appears once a scan in the window records it |
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | Scans finished in the last day on which license detection in the project's own files did not run. Turned off on purpose is not counted |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | License lookups not made by scans finished in the last day, summed, so one scan that skipped 300 lookups counts 300 |
-| `bomlens_portal_rematch_scans` | `state` | Current scan results by where they stand with the [automatic re-match](../user-guide/vulnerabilities.md#re-detection): `current`, `overdue` (waiting too long, as defined for the [`vulnerability_rematch` probe](#health)), `failing` (as late, but tried since the last match without a result), `no_sbom` (the SBOM is not stored, so it cannot be matched) and `container` (never matched again). With the default `VULN_REMATCH_BATCH_SIZE` of 50, the runs get through about 600 scans in 72 hours. A lasting `overdue` count means the beat has stopped or there are more: check the beat, then raise it |
+| `bomlens_portal_rematch_scans` | `state` | Current scan results by where they stand with the [automatic re-match](./vulnerability-data.md#re-detection): `current`, `overdue` (waiting too long, as defined for the [`vulnerability_rematch` probe](#health)), `failing` (as late, but tried since the last match without a result), `no_sbom` (the SBOM is not stored, so it cannot be matched) and `container` (never matched again). With the default `VULN_REMATCH_BATCH_SIZE` of 50, the runs get through about 600 scans in 72 hours. A lasting `overdue` count means the beat has stopped or there are more: check the beat, then raise it |
 | `bomlens_portal_sca_verdict_pairs` | `state` | Projects and package gates (SCA, container) by where their vulnerability verdicts live: `cut_over` to the finding layer, or still on the scan rows and why: `pending` (the next run moves it), `unlinked_rows` (waiting for the link backfill), `no_baseline_scan` (no scan of the default branch yet, so set the default branch), `stale_baseline_scan` (the default branch scans are older than `SECURITY_CHECK_TARGET_RETIRE_DAYS` and newer scans are of other branches, so check the default branch), `upload_only` (only uploaded source archives, which no default branch helps), `no_unit_target` (no default branch scan says what it scanned), `units_held` (every image or SBOM subject dropped too many findings at once in its latest default branch scan), `states_disabled` (the finding workflow is off), `unit_already_judged` (a scan of the pair was already judged as a verdict unit before the move, so the move would not know what the unit holds; report it, it is not expected) |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | What the daily consistency check of the vulnerability verdicts found, summed over projects. All zero on a healthy installation: `unlinked_rows` (scan rows of a moved pair that belong to no finding), `identity_verdict_not_cut_over` (a pair not moved, or moved back, whose findings still hold a person's verdict), `open_conflicts` (findings the identity backfill could not merge), `old_kind_pending_approvals` (requests still waiting on a scan row of a moved pair), `unjudged_scans` (default branch scans of a moved pair that were never judged), `untargeted_rows` (findings a unit's current scan shows that its judgment did not record). No samples until the check has run; the admin status (`GET /v1/admin/sca-verdict-cutover`, `consistency`) lists the pairs |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | none | When that check last ran. No sample until it has run, or once its result is more than three days old |
-| `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | Projects and package gates the cutover beat rolled back for running past their time budget on its last runs: `repeated="true"` once four runs in a row did, which also fails the beat's run; move those with the cutover script ([Moving the vulnerability verdicts](./security-check-uploads.md#sca-verdict-cutover)). No samples when the count cannot be read |
+| `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | Left over from the cutover beat of 0.30.x, which counted the projects and package gates it rolled back for running past their time budget. Since 0.31.0 no beat runs the cutover, so nothing updates this series and its value does not change. Moving the remaining pairs is done with the cutover script ([Moving the vulnerability verdicts](../installation/upgrade.md#sca-verdict-cutover-removal)) |
 
 No project, package, repository or person's name appears anywhere in the
 output, and the list is held to a fixture in the repository, so a series
@@ -370,9 +384,9 @@ After making changes:
 ## Troubleshooting
 
 :::info Logs to check first
-- `docker-compose logs --tail=200 backend | grep disk_threshold` — the threshold check task's last verdict.
+- `docker-compose logs --tail=500 backend | grep scan.disk_guard_blocked`: each refused scan, with the usage and the limit.
 - `/admin/disk` API — per-card breakdown JSON (workspace, trivy_db, postgres, redis).
-- Host: `df -h /opt/trustedoss && docker system df`.
+- Host: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. The first command shows the filesystem that holds Docker's volumes, which is where the workspace lives.
 :::
 
 ### Health page says everything is `healthy` but users complain
@@ -394,7 +408,7 @@ Raise it. 95% is a conservative default for `DISK_HARD_LIMIT_PCT` that gives ope
 
 The following affordances are referenced in early docs but are **not** shipped in this release:
 
-- Per-component liveness probes for `backend`, `worker-scan`, `worker-default`, `beat`, `frontend`, and `traefik` on the health dashboard (today these are inferred from the dashboard rendering and the `celery` row).
+- Per-component liveness probes for `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, and `traefik` on the health dashboard (today these are inferred from the dashboard rendering and the `celery` row).
 - WebSocket-streamed health updates (today the dashboard uses React Query polling).
 - Multi-shot consecutive-miss state machine for components beyond the `vulnerability_data` row planned.
 

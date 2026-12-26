@@ -3,22 +3,21 @@ id: vex
 title: VEX documents — export & import
 description: Export the project's triage as a standalone OpenVEX or CycloneDX VEX document, import an external one to auto-apply its statements, and drive both from the UI.
 sidebar_label: VEX documents
-sidebar_position: 5
 ---
 
 # VEX documents — export & import
 
 A VEX (Vulnerability Exploitability eXchange) document records *which CVEs
 actually affect your product*. Inside the portal that record lives on each
-finding as its [VEX status](./vulnerabilities.md#vex-state-machine); this page
+finding as its [VEX status](./triage.md#vex-state-machine); this page
 covers moving it across the boundary as a **standards document** — exporting
 your triage for downstream consumers, and importing someone else's (or a
 previously exported) document back onto your findings.
 
 :::note Audience
 Engineers exchanging triage with suppliers or downstream consumers. Export
-requires `developer` or higher; import is a bulk-triage action and requires
-Team Admin.
+needs only that you can see the project (`viewer` or higher); import is a
+bulk-triage action and requires Team Admin.
 :::
 
 ## Export a VEX document
@@ -69,7 +68,7 @@ The justification text lands in OpenVEX `impact_statement` and in CycloneDX
 `analysis.detail`.
 
 Once a project's vulnerability verdicts are moved to the finding layer (see
-[Resolved automatically, and back again](./vulnerabilities.md#finding-lifecycle)),
+[Resolved automatically, and back again](./triage.md#finding-lifecycle)),
 the statements are read for the exported scan, the way a past scan shows
 it. Each carries the verdict a person gave as it is now, so a verdict
 changed after the scan ran shows in a new export of that scan. The automatic
@@ -118,8 +117,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 | `422` | Unknown `format` — use `openvex` or `cyclonedx`. |
 
 :::note Access
-Downloading the VEX document requires `developer` or higher. Cross-team callers
-receive `404`, not `403`, so a non-member cannot tell whether the project exists.
+Downloading the VEX document needs only that you can see the project (`viewer`
+or higher). Cross-team callers receive `404`, not `403`, so a non-member cannot tell whether the project exists.
 :::
 
 ## Import a VEX document (consume)
@@ -172,7 +171,7 @@ the discovery inbox and nothing transitions *into* it.
 
 ### Legal transitions are preserved
 
-Import obeys the same [VEX state machine](./vulnerabilities.md#vex-state-machine) as the manual
+Import obeys the same [VEX state machine](./triage.md#vex-state-machine) as the manual
 workflow. Because every verdict routes through `Analyzing`, importing (say)
 `not_affected` onto a finding that is still **New** applies the **legal two-step
 path** `New → Analyzing → Not affected` automatically, and the audit log records
@@ -264,33 +263,41 @@ The response is a JSON summary:
 Everything above is also available without the API, from the **Vulnerabilities tab**
 toolbar.
 
-### Export and import buttons
+### The VEX menu
 
-- **Export VEX** — two buttons, **OpenVEX** and **CycloneDX VEX**. Click either
-  to download the project's current triage as a standalone VEX document. The
-  download goes through your authenticated session (the token never appears in
-  the URL), the same as the SBOM and PDF report downloads. Export is a read, so
-  any `developer` (or higher) can use it.
-- **Import VEX** — opens a dialog where you choose an OpenVEX or CycloneDX VEX
+The toolbar has one **VEX** menu, at the right end next to **View** and
+**Export CSV**. It holds everything below.
+
+- **Export VEX**: **OpenVEX** and **CycloneDX VEX**. Choose either to download
+  the current triage as a standalone VEX document. The download goes through
+  your authenticated session (the token never appears in the URL), the same as
+  the SBOM and PDF report downloads. Export is a read, so anyone who can see the
+  project can use it, and it works on a past scan too.
+- **Import VEX**: opens a dialog where you choose an OpenVEX or CycloneDX VEX
   JSON file and upload it. The format is auto-detected. After the import runs the
   dialog shows a summary with three counts on one line: **Matched** (findings a
   statement resolved to), **Applied** (findings whose status actually changed),
-  and **Skipped** — plus a per-statement list of skip reasons for anything that
+  and **Skipped**, plus a per-statement list of skip reasons for anything that
   did not apply (unknown CVE/component, illegal transition, already at target, …).
-  Import is a bulk-triage action: the button is **only enabled for Team Admin**
+  Import is a bulk-triage action: the menu item is **only enabled for Team Admin**
   (and `super_admin`). A `developer` sees it disabled with a tooltip explaining
-  the requirement. A `403`, `413`, or `422` from the server is shown inline as a
-  plain-language message — the dialog never leaves you guessing.
+  the requirement. On a past scan it is disabled too, because the scan is a
+  read-only snapshot. A `403`, `413`, or `422` from the server is shown inline as a
+  plain-language message, so the dialog never leaves you guessing.
 
 ### Filter: VEX-suppressed only
 
-The toolbar has a **VEX-suppressed only** checkbox. Turn it on to keep only the
-findings on the current page whose status was set by a VEX import
-(`analysis_source = vex_import`) — handy for eyeballing exactly what a document you
-just imported changed. The toggle is mirrored into the URL (`?vex_suppressed=1`)
-so it survives a reload and can be shared as a deep link. Rows set by a VEX import
-also carry a small **VEX** badge next to their status, paired with the label (not
-color alone) so the provenance is visible at a glance.
+The **VEX-suppressed only** filter is not in the bar at first. Choose **Add filter**
+and pick **VEX** to add it, and a checkbox appears. Turn it on to keep only the
+findings loaded so far whose status was set by a VEX import
+(`analysis_source = vex_import`). That is handy for eyeballing exactly what a
+document you just imported changed. The filter works on the rows already loaded
+in the browser (the table loads 100 at a time as you scroll), and while it is on,
+**Export CSV** is disabled and the filter chips show no counts. The toggle is
+mirrored into the URL (`?vex_suppressed=1`) so it survives a reload and can be
+shared as a deep link. Rows set by a VEX import also carry a small **VEX** badge
+next to their status, paired with the label (not color alone) so the provenance
+is visible at a glance.
 
 ### Provenance badge in the drawer
 

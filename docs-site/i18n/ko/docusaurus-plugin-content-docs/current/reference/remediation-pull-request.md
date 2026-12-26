@@ -1,14 +1,13 @@
 ---
 id: remediation-pull-request
-title: 자동 리메디에이션 PR (npm)
+title: 자동 보안 조치 PR (npm)
 description: 프로젝트가 옵트인한 GitHub 저장소에 취약한 npm 의존성을 올려주는 풀 리퀘스트를 GitHub App 설치를 통해 생성합니다.
-sidebar_label: 리메디에이션 PR (자동)
-sidebar_position: 6
+sidebar_label: 보안 조치 PR (자동)
 ---
 
-# 자동 리메디에이션 PR (npm)
+# 자동 보안 조치 PR (npm)
 
-[리메디에이션 dry-run](./remediation-dry-run.md)이 `package.json` 편집을 *미리보기*만 한다면, 자동 리메디에이션 PR은 짧은 수명의 [GitHub App](../admin-guide/github-app.md) 설치 토큰을 사용해 프로젝트의 GitHub 저장소에 실제로 **풀 리퀘스트를 생성**합니다 — 브랜치, 커밋, PR까지.
+[보안 조치 dry-run](./remediation-dry-run.md)이 `package.json` 편집을 *미리보기*만 한다면, 자동 보안 조치 PR은 짧은 수명의 [GitHub App](../admin-guide/github-app.md) 설치 토큰을 사용해 프로젝트의 GitHub 저장소에 실제로 **풀 리퀘스트를 생성**합니다 — 브랜치, 커밋, PR까지.
 
 외부 저장소에 대한 권한 있는 쓰기 작업이므로 **옵트인**이며 **팀 관리자 전용**입니다.
 
@@ -31,6 +30,12 @@ POST /v1/projects/{project_id}/remediation/npm/pull-request
 
 ### 요청 본문 (선택)
 
+```json
+{
+  "manifest": "{\n  \"dependencies\": { \"lodash\": \"^4.17.20\" }\n}\n"
+}
+```
+
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `manifest` | string \| null | 편집할 `package.json` 원문. 생략하면 프로젝트의 최신 보존 스캔 소스에서 best-effort로 읽습니다. **대상 저장소는 본문에 포함되지 않습니다** — 옵트인에서 도출됩니다. |
@@ -39,9 +44,28 @@ POST /v1/projects/{project_id}/remediation/npm/pull-request
 
 | 상태 | 의미 |
 | --- | --- |
-| `201 Created` | 새 리메디에이션 PR이 생성되었습니다. 본문은 PR 레코드입니다. |
+| `201 Created` | 새 보안 조치 PR이 생성되었습니다. 본문은 PR 레코드입니다. |
 | `200 OK` | 동일한 버전 변경 집합을 가진 기존 **open** PR이 반환되었습니다(멱등 — 중복 PR 없음). |
-| `204 No Content` | 리메디에이션할 항목이 없습니다(매니페스트가 이미 수정본을 충족). |
+| `204 No Content` | 보안 조치할 항목이 없습니다(매니페스트가 이미 수정본을 충족). |
+
+```json
+{
+  "id": "…",
+  "project_id": "…",
+  "ecosystem": "npm",
+  "repository_full_name": "acme/widget",
+  "head_branch": "trustedoss/remediation-1a2b3c4d",
+  "base_branch": "main",
+  "pr_number": 42,
+  "pr_url": "https://github.com/acme/widget/pull/42",
+  "status": "open",
+  "package_changes": [
+    { "package": "lodash", "from": "4.17.20", "to": "4.17.21" }
+  ],
+  "created_at": "2026-05-25T12:00:00Z",
+  "updated_at": "2026-05-25T12:00:01Z"
+}
+```
 
 ## 멱등성
 
@@ -55,17 +79,17 @@ POST /v1/projects/{project_id}/remediation/npm/pull-request
 
 **락파일은 편집하지 않습니다** — 병합 전에 `npm install`로 `package-lock.json`을 재생성하세요. PR 본문에 이 안내가 포함됩니다.
 
-## 리메디에이션 PR 목록
+## 보안 조치 PR 목록
 
 ```
 GET /v1/projects/{project_id}/remediation/pull-requests
 ```
 
-모든 팀 멤버가 프로젝트의 리메디에이션 PR 레코드를 최신순으로 조회할 수 있으며 `page` / `page_size`로 페이지네이션됩니다.
+모든 팀 멤버가 프로젝트의 보안 조치 PR 레코드를 최신순으로 조회할 수 있으며 `page` / `page_size`로 페이지네이션됩니다.
 
 ## 포털 UI에서 사용하기
 
-API 없이 프로젝트의 **보안 조치(Remediation)** 탭(`/projects/:id?tab=remediation`)에서 동일한 흐름을 사용할 수 있습니다.
+API 없이 프로젝트의 **취약점** 탭에서 **보안 조치 열기**를 눌러 패널을 펼치면(`/projects/:id?tab=vulnerabilities&vuln_section=remediation`, 예전 주소 `?tab=remediation`도 이 패널을 엽니다) 동일한 흐름을 사용할 수 있습니다.
 
 1. **미리보기** — **미리보기 실행**을 클릭하면 드라이런이 계산됩니다. 제안되는 버전 변경이 `패키지 → 현재 → 권장` 표로 표시되며, 매니페스트 출처(업로드됨 / 보존된 스캔 소스 / 사용 불가)와 경고 — 특히 *"package-lock.json을 재생성하려면 `npm install`을 실행하세요"* — 가 함께 표시됩니다. 변경 없음 결과와 매니페스트 없음 결과는 명시적인 빈 상태로 표시됩니다.
 2. **보안 조치 PR 생성** — **팀 관리자**에게만 표시됩니다. 클릭하면 PR이 생성되거나 (멱등적으로) 기존 PR이 반환되며, 결과는 새 탭에서 GitHub를 여는 링크로 표시됩니다.
@@ -89,6 +113,6 @@ API 없이 프로젝트의 **보안 조치(Remediation)** 탭(`/projects/:id?tab
 - `401` — 인증 필요.
 - `403` — 호출자가 프로젝트 멤버이지만 팀 관리자가 아님.
 - `404` — 프로젝트를 찾을 수 없음 / 접근 불가.
-- `409` — 프로젝트가 자동 리메디에이션 PR에 옵트인되어 있지 않음(저장소가 포함된 GitHub App 설치를 먼저 연결하세요).
+- `409` — 프로젝트가 자동 보안 조치 PR에 옵트인되어 있지 않음(저장소가 포함된 GitHub App 설치를 먼저 연결하세요).
 - `422` — 매니페스트를 편집할 수 없거나, 저장된 저장소 식별자가 사용 불가.
 - `502` — GitHub 쓰기 작업(브랜치 / 커밋 / PR) 실패. 오류는 GitHub HTTP 상태 코드만 보고합니다 — 토큰이나 응답 본문은 절대 포함하지 않습니다.

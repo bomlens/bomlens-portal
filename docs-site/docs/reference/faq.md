@@ -3,7 +3,6 @@ id: faq
 title: FAQ
 description: "Frequently asked questions about BomLens Portal: setup, scanning, air-gapped operation, the Trivy database, licenses and policy, the build gate, and CI integration, each pointing to the page with the full answer."
 sidebar_label: FAQ
-sidebar_position: 12
 ---
 
 # Frequently asked questions
@@ -54,11 +53,11 @@ Scan on source change (every PR/push via CI); let the re-match beat handle new C
 
 ### Can BomLens Portal run fully offline / air-gapped? {#offline}
 
-Yes. Vulnerability matching uses Trivy's bundled database, which you can mirror internally (`TRIVY_DB_REPOSITORY`). Features that would reach the network — fingerprint-based snippet matching, license enrichment fetches — are gated and can be turned off. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and [Environment variables](./env-variables.md).
+Yes. Vulnerability matching uses Trivy's bundled database, which you can mirror internally (`TRIVY_DB_REPOSITORY`). Features that reach the network have to be turned off or pointed at internal copies: license lookups (`LICENSE_FETCH_ENABLED=false`), the daily CISA KEV sync (`KEV_REFRESH_ENABLED=false`), the external package lookup (`EXTERNAL_PACKAGE_LOOKUP_ENABLED=false`), the optional EPSS, malicious-package and end-of-life syncs (off by default) and SCANOSS snippet matching (off by default). Dependency resolution by the scanner and the git clone of the source also need access to your registries and repositories. See [Data sources](./data-sources.md), [Environment variables](./env-variables.md) and also [Admin → Vulnerability data](../admin-guide/vulnerability-data.md).
 
 ### Does anything leave my network during a scan? {#egress}
 
-By default, no scan data leaves your network. License enrichment can fetch declared licenses from public registries; set `LICENSE_FETCH_ENABLED=false` to disable it in an air-gapped deployment. See [Components and licenses](../user-guide/components-and-licenses.md) and [Environment variables](./env-variables.md).
+Some. The scan clones your repository and the scanner may resolve dependencies from package registries. License enrichment is on by default and sends package names and versions to the public registries that own them; set `LICENSE_FETCH_ENABLED=false` to stop it. The vulnerability match itself is local, but the Trivy database download and the daily CISA KEV sync reach the network. The external package lookup is on by default and sends the package name a user looks up to deps.dev; set `EXTERNAL_PACKAGE_LOOKUP_ENABLED=false` to turn it off. The EPSS, malicious-package and end-of-life syncs and SCANOSS are off by default. See [Components and licenses](../user-guide/components-and-licenses.md) and [Environment variables](./env-variables.md).
 
 ### How do I keep the Trivy database current in an air-gapped install? {#airgap-db}
 
@@ -68,7 +67,7 @@ Point `TRIVY_DB_REPOSITORY` at an internal mirror and refresh it on your own sch
 
 ### How are licenses classified? {#license-tiers}
 
-Into three tiers — **forbidden** (blocks the build), **conditional** (needs review/approval), and **permitted**. See [License policies](./license-policies.md) and [Best practices → Policy design](../best-practices/policy-design.md#license-tiers).
+Into three tiers: **forbidden** (blocks the build), **conditional** (needs review/approval), and **allowed**. A license the catalog does not know is **unknown** and is surfaced for review. See [License policies](./license-policies.md) and [Best practices → Policy design](../best-practices/policy-design.md#license-tiers).
 
 ### Can I change which licenses are allowed? {#change-policy}
 
@@ -94,7 +93,7 @@ By design: the gate reads the license tier and the vulnerability and malicious-p
 
 ### Can I fail a build on a non-Critical but high-risk CVE? {#epss-gate}
 
-Yes — add the optional EPSS dimension so a high-probability CVE fails regardless of severity. See [GitHub Actions → Gate the build on EPSS](../ci-integration/github-actions.md#gate-the-build-on-epss-optional).
+Yes: add the optional EPSS dimension so a high-probability CVE fails regardless of severity. EPSS scores exist only after you turn the sync on (`EPSS_REFRESH_ENABLED=true`, off by default), and until then it blocks nothing unless `GATE_EPSS_ON_MISSING_DATA=block`; see [Data sources](./data-sources.md). See [GitHub Actions → Gate the build on EPSS](../ci-integration/github-actions.md#gate-the-build-on-epss-optional).
 
 ### How do I wire a scan into CI? {#ci-wiring}
 
@@ -102,17 +101,17 @@ Use the REST API with an API key ([which endpoints accept one](./api-overview.md
 
 ### How do I get an API key? {#api-key}
 
-An admin creates one from the API-key management screen. See [Admin → API keys](../admin-guide/api-keys.md).
+A developer, a Team Admin or a Super Admin creates one from the API-key management screen; which scopes a person can issue depends on the role (a developer issues project-scoped keys for their own team's projects). See [Admin → API keys](../admin-guide/api-keys.md).
 
 ## Triage {#triage}
 
 ### What is VEX? {#vex}
 
-VEX (Vulnerability Exploitability eXchange) is the standard vocabulary for recording whether a CVE genuinely affects your product — the states a finding moves through during triage. See [Vulnerabilities → VEX state machine](../user-guide/vulnerabilities.md#vex-state-machine).
+VEX (Vulnerability Exploitability eXchange) is the standard vocabulary for recording whether a CVE genuinely affects your product - the states a finding moves through during triage. See [Vulnerabilities → VEX state machine](../user-guide/triage.md#vex-state-machine).
 
 ### How do I mark a CVE as not affecting us? {#not-affected}
 
-Move the finding to `Not affected`, `False positive` or `Fixed`; it drops out of the build-gate count the next time the gate is evaluated, with no new scan. `Suppressed` does not remove it from the count. See [What the build gate counts](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md) and [Vulnerabilities](../user-guide/vulnerabilities.md#vex-state-machine).
+Move the finding to `Not affected`, `False positive` or `Fixed`; it drops out of the build-gate count the next time the gate is evaluated, with no new scan. `Suppressed` does not remove it from the count. See [What the build gate counts](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md) and [Vulnerabilities](../user-guide/triage.md#vex-state-machine).
 
 ### Can I generate or import a VEX document? {#vex-export}
 
@@ -132,7 +131,7 @@ Yes, for source scans on a deployment with a signing key. Download the signature
 
 ### What are the roles? {#roles}
 
-Super Admin (whole deployment), Team Admin (a team's projects, policies and approvals), and Developer (run scans, read results). See [Admin → Users and teams](../admin-guide/users-and-teams.md) and [Best practices → Team structure](../best-practices/team-structure.md).
+Super Admin (whole deployment), Team Admin (a team's projects, policies and approvals), Developer (run scans, read results) and Viewer (read only). See [Admin → Users and teams](../admin-guide/users-and-teams.md) and [Best practices → Team structure](../best-practices/team-structure.md).
 
 ### How do I back up and restore? {#backup}
 

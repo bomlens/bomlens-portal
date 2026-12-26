@@ -3,7 +3,6 @@ id: backup-and-restore
 title: Backup & restore
 description: Schedule automated backups, take a manual snapshot, and restore from a known-good backup directory.
 sidebar_label: Backup & restore
-sidebar_position: 5
 ---
 
 # Backup & restore
@@ -100,18 +99,20 @@ For operators who prefer the browser, `/admin/backup` exposes the same backup an
 
 ![Admin backup page on a fresh install: the page header carries the actions, and an empty state stands in for the list until the first backup arrives](/img/screenshots/admin-backup-list.png)
 
-The page header carries the actions: **Refresh**, **Upload and restore…**, and the primary **Run manual backup now** at the right. The list renders six columns: `NAME`, `KIND`, `CREATED`, `SIZE`, `DB REVISION`, `ACTIONS`. On a fresh install an empty state (*"No backups yet"*) takes the place of the table; run a manual backup or wait for the nightly auto job.
+The page header carries the actions: **Refresh**, **Upload and restore…**, and the primary **Run manual backup now** at the right. The list renders six columns: **Name**, **Kind**, **Created**, **Size**, **DB revision** and **Actions**. On a fresh install an empty state (*"No backups yet"*) takes the place of the table; run a manual backup or wait for the nightly auto job.
 
 ### Trigger a backup
 
 1. Open `/admin/backup` (Admin sidebar → **Backup**).
 2. Click **Run manual backup now**. The button is `super_admin`-only.
-3. The portal queues a Celery task; the row appears in the table immediately with status `running` and a live-updating progress bar.
-4. When the task completes, the row flips to `succeeded` and a **Download** link becomes available next to the timestamp.
+3. The portal queues a Celery task and shows the toast *"Manual backup queued."* The page has no progress bar and no status column. Click **Refresh** until the new row appears.
+4. When the run is done, the row has a **Download** button in the **Actions** column.
 
 ![Admin backup — toast confirmation right after manual trigger](/img/screenshots/admin-backup-trigger-toast.png)
 
-The list table shows: timestamp, size, an `auto` badge (set on backups created by Celery Beat), `Download`, and `Delete`. Auto-tagged backups display a lock icon, since they are subject to the **7-day automatic retention** policy and are pruned in chronological order. Manual backups have no automatic retention and are deleted only when you click `Delete`.
+Each row shows the name, the kind (**Auto** for backups made by Celery Beat, **Manual** for the others), the creation time, the size, the database revision, and the **Download**, **Restore** and **Delete** actions. Auto backups are subject to the **7-day automatic retention** policy and are pruned in chronological order; the **Auto** label carries a tooltip that says so. A backup that did not finish (no `manifest.json`, which a run writes last) carries an **Incomplete** badge and cannot be restored. Manual backups have no automatic retention and are deleted only when you click **Delete**.
+
+The result of each run is in the audit log: `backup.completed`, `backup.failed`, `backup.restored` and `backup.restore_failed`.
 
 ### Schedule via Celery Beat
 
@@ -119,7 +120,7 @@ Daily backups at **00:00 UTC** are scheduled by default in `apps/backend/tasks/b
 
 ### Upload + restore from the UI
 
-**Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the bundle that `scripts/backup.sh` produces).
+**Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the download of a backup from this page, or a tar of one backup directory made by hand). `scripts/backup.sh` writes a directory, not an archive, so pack it first with its directory name at the top: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. The archive must hold exactly one top-level directory with `postgres.sql.gz` and `manifest.json` in it.
 
 1. Click **Upload and restore…** in the page header and select the archive. The limits are 10 GB for the uploaded file, 5 GiB for any single file inside it, and 50 GiB for everything once unpacked. Check the unpacked size before you upload: a workspace archive over a limit fails after the database has been restored. Restore larger backups with `scripts/restore.sh` on Compose, which applies none of these limits. A confirmation dialog opens.
 2. Read the warning in the dialog carefully. The restore overwrites the live database and workspace. The dialog also names the file you picked.
@@ -138,7 +139,7 @@ The database is restored in one transaction that stops at the first error, and t
 
 An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
 
-Progress streams the same way as a manual backup. A completed restore flips the row to `succeeded` and the live application reflects the restored state immediately (existing JWTs are revoked because the user table itself is replaced).
+The page shows *"Restore queued."* and the portal is unavailable while the restore runs; reload it after about 30 seconds and check the audit log for `backup.restored`. The application then reflects the restored state (existing JWTs are revoked because the user table itself is replaced). If the backup came from an earlier schema, recreate the backend container so that it migrates the database forward: `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d`.
 
 ## Schedule automated backups
 
@@ -148,10 +149,11 @@ Progress streams the same way as a manual backup. A completed restore flips the 
 ```bash
 sudo crontab -e
 # Minute Hour DoM Month DoW Command
+PATH=/usr/local/bin:/usr/bin:/bin
 0 3 * * *  cd /opt/trustedoss-portal && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
 ```
 
-This runs at 03:00 host-local time daily. Adjust the hour to a quiet window for your stack.
+This runs at 03:00 host-local time daily. Adjust the hour to a quiet window for your stack. The `PATH` line is there because cron's default `PATH` does not include `/usr/local/bin`, where `docker-compose` is usually installed. Replace `/opt/trustedoss-portal` with the directory you cloned the repository into.
 
 For a managed scheduler (systemd timer), see the [systemd recipe](#systemd-timer-recipe) below.
 
@@ -323,7 +325,7 @@ If the host is lost entirely:
 3. **Stop the stack** so you can swap state cleanly:
 
    ```bash
-   docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
+   docker-compose stop backend frontend worker-scan worker-engine worker-default worker-security-check beat
    ```
 
    Then replace the values the installer generated in `.env` with those of the lost host. They are not in the backup, so keep a copy with your other secrets:
@@ -333,7 +335,7 @@ If the host is lost entirely:
    | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again |
    | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read |
    | `SECRET_KEY` | Everyone has to sign in again |
-   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes no longer match the older ones |
+   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes of sign-in identities no longer match the older ones |
    | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have |
 
    Keep the new `POSTGRES_PASSWORD`: the new database was created with it. Step 5 recreates the containers with the values you put back.
@@ -382,10 +384,12 @@ gpg --symmetric --cipher-algo AES256 \
   backups/2026-05-09-030000/postgres.sql.gz
 gpg --symmetric --cipher-algo AES256 \
   backups/2026-05-09-030000/workspace.tar.gz
-shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz}
+gpg --symmetric --cipher-algo AES256 \
+  backups/2026-05-09-030000/security-checks.tar.gz
+shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz,security-checks.tar.gz}
 ```
 
-Restoring requires `gpg --decrypt` first, then the standard restore flow. Test the decrypt path quarterly.
+This applies to backups made with `scripts/backup.sh`. The daily job and the `/admin/backup` page write plaintext files into the `backups-data` volume, and nothing here encrypts them; protect the volume itself. Restoring requires `gpg --decrypt` first, then the standard restore flow. Test the decrypt path quarterly.
 
 ## systemd timer recipe
 
@@ -428,7 +432,7 @@ sudo systemctl enable --now trustedoss-backup.timer
 After running a backup:
 
 <!-- docs-uat: id=backup-verify-dir kind=manual tier=manual -->
-1. The new directory under `backups/` exists with the three expected files.
+1. The new directory under `backups/` exists with the four expected files (`postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`).
 <!-- docs-uat: id=backup-verify-manifest kind=manual tier=manual -->
 2. `manifest.json` decodes as JSON and has a non-empty `alembic_head`.
 <!-- docs-uat: id=backup-verify-gzip kind=manual tier=manual -->
@@ -479,16 +483,16 @@ See [forward-only migrations and restore](#forward-only-migrations-and-restore).
 
 ### Backup script silently succeeds with empty workspace tarball
 
-`tar` skips files that change during the archive. Stop the worker before backup if your workspace churns aggressively:
+`tar` skips files that change during the archive. Stop the workers that write to the workspace (`worker-scan` and `worker-engine`) before the backup if your workspace churns aggressively. A stopped worker waits for the scans it runs, up to 4,200 seconds, before it exits:
 
 <!-- docs-uat: id=backup-troubleshoot-stop-worker kind=shell ctx=host tier=nightly waiver=production-compose-worker-pause -->
 ```bash
-docker-compose stop worker-security-check
+docker-compose stop worker-scan worker-engine
 bash scripts/backup.sh
-docker-compose start worker-security-check
+docker-compose start worker-scan worker-engine
 ```
 
-This trades a 30-second scan-pause window for a guaranteed-consistent workspace tar.
+This trades a pause in scanning, which lasts until the running scans finish and the backup completes, for a consistent workspace tar.
 
 ## Roadmap
 

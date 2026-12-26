@@ -17,10 +17,10 @@ import koProjectDetail from "@/locales/ko/project_detail.json";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../../../../..");
-const GUIDE_EN = resolve(REPO, "docs-site/docs/user-guide/vulnerabilities.md");
+const GUIDE_EN = resolve(REPO, "docs-site/docs/user-guide/vulnerability-deadlines.md");
 const GUIDE_KO = resolve(
   REPO,
-  "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerabilities.md",
+  "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerability-deadlines.md",
 );
 
 /** Locale keys the assignment section of the guide quotes word for word. */

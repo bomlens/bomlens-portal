@@ -111,7 +111,7 @@ a requirement is met.
 | Out of scope | The item is met with organization documents. The view names the Trusted OSS agent that drafts each one and the file it writes. |
 
 Which records count for each item is listed in the
-[admin guide](../admin-guide/security-check-uploads.md#company-wide).
+[admin guide](../admin-guide/iso-18974-evidence.md).
 
 Below the items, checks that count toward no item are listed in two groups.
 SAST, IaC and DAST are hardening **beyond the standard**. Secret detection has

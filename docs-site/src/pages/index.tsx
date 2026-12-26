@@ -32,7 +32,7 @@ function HomepageHero(): ReactNode {
             to="/docs/quickstart"
           >
             <Translate id="homepage.hero.cta.quickstart">
-              Quickstart in 5 minutes
+              Quickstart
             </Translate>
           </Link>
           <Link
@@ -123,7 +123,7 @@ export default function Home(): ReactNode {
     <Layout
       title={translate({
         id: "homepage.meta.title",
-        message: "BomLens Portal - Open-source SCA and security posture",
+        message: "Open-source SCA and security posture",
       })}
       description={translate({
         id: "homepage.meta.description",

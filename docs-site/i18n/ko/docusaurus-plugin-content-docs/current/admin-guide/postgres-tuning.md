@@ -3,7 +3,6 @@ id: postgres-tuning
 title: Postgres 크기 산정과 커넥션 튜닝
 description: 백엔드, 워커, beat 프로세스 전체에 걸쳐 Postgres max_connections를 BomLens Portal 자체의 풀 설정과 함께, 부팅 시 검증하는 것과 같은 공식으로 산정합니다.
 sidebar_label: Postgres 크기 산정과 튜닝
-sidebar_position: 8.6
 ---
 
 # Postgres 크기 산정과 커넥션 튜닝
@@ -43,6 +42,8 @@ total = backend_conns + worker_conns + security_check_conns + engine_conns + bea
 ```
 
 `worker_replicas`는 `worker-scan`과 `worker-default` 컨테이너의 합입니다. `worker-scan`과 `worker-default`는 같은 `DB_SYNC_*` 설정을 공유하므로 프로세스당 커넥션 수가 동일하고, 그래서 이 공식은 두 큐를 따로 추적하지 않고 레플리카 풀 하나로 취급합니다. 고정된 5개짜리 admin 여유분은 마이그레이션 job의 `NullPool` 커넥션 하나와 운영자가 여는 `psql` 세션 한두 개를 위한 것이며, 그 자체가 설정 항목은 아닙니다.
+
+이 공식은 컨테이너나 파드마다 풀 하나를 셉니다. Celery 작업자는 `--concurrency`만큼 자식 프로세스를 실행하고 데이터베이스를 쓰는 자식 프로세스마다 풀을 따로 열므로, 동시성이 1보다 큰 작업자는 실제 최댓값이 공식보다 클 수 있습니다. 부하가 있을 때 [정상 동작 확인](#정상-동작-확인)의 `pg_stat_activity` 질의로 실제 수를 재고 여유를 두십시오.
 
 이것은 백엔드 자체의 부팅 시 검사가 Postgres의 실제 `SHOW max_connections`를 대상으로 돌리는 것과 같은 공식이고, Helm 차트의 `NOTES.txt`가 템플릿 산술로 계산하는 것과도 같습니다. 테스트가 둘이 계속 일치하는지 교차 검증하므로, 이 페이지가 별도의, 문서에만 있는 모델을 설명하는 것이 아닙니다.
 
@@ -86,7 +87,7 @@ total   = 8 + 6 + 2 + 5 = 21   (max_connections=100 안에 여유 있게 들어�
 1. 실제 프로세스 구성을 세십시오: 백엔드 컨테이너/파드 수, `UVICORN_WORKERS`, 스캔 워커와 기본 워커 컨테이너의 합(두 큐로 나눠 쓴다면 둘 다), 그리고 엔진 워커와 보안 점검 워커 수.
 2. 위 공식에 여러분의 `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` / `DB_SYNC_POOL_SIZE` / `DB_SYNC_MAX_OVERFLOW`(설정하지 않았다면 기본값)를 넣어 계산하십시오.
 3. `total`을 Postgres 인스턴스의 `max_connections`와 비교하십시오. 맞지 않으면 `max_connections`를 올리거나(커넥션당 대략 10 MB RAM) 더 확장하기 전에 구성 규모를 먼저 줄이십시오.
-4. 자신의 레플리카 수를 환경 변수로 읽을 방법이 없다면(일반 Compose에는 그런 변수가 없습니다) `CONN_BUDGET_BACKEND_REPLICAS` / `CONN_BUDGET_WORKER_REPLICAS` / `CONN_BUDGET_ENGINE_REPLICAS`를 실제 배포 형태에 맞게 설정하십시오. 그래야 백엔드 자체의 부팅 시 경고가 컨테이너 1개짜리 기본값을 가정하는 대신 정확해집니다. 이 값들은 그 추정치에만 반영되며, 실제로 몇 개의 컨테이너가 도는지를 바꾸지는 않습니다.
+4. 자신의 레플리카 수를 환경 변수로 읽을 방법이 없다면(일반 Compose에는 그런 변수가 없습니다) `CONN_BUDGET_BACKEND_REPLICAS` / `CONN_BUDGET_WORKER_REPLICAS` / `CONN_BUDGET_SECURITY_CHECK_REPLICAS` / `CONN_BUDGET_ENGINE_REPLICAS`를 실제 배포 형태에 맞게 설정하십시오. 그래야 백엔드 자체의 부팅 시 경고가 컨테이너 1개짜리 기본값을 가정하는 대신 정확해집니다. 이 값들은 그 추정치에만 반영되며, 실제로 몇 개의 컨테이너가 도는지를 바꾸지는 않습니다.
 
 각 풀 설정은 독립적으로 상한이 걸려 있어(풀 크기 200, overflow 200) 값 하나를 잘못 입력했다고 `max_connections`가 통째로 고갈되지는 않습니다. 이 상한을 넘겨 값을 올리면 그대로 적용되는 대신 WARNING으로 로깅되고 상한으로 눌립니다.
 
@@ -121,7 +122,7 @@ Helm 차트의 번들 Postgres는 복제 없는 단일 Pod입니다. 평가용�
 
 ### 부팅 로그에 `connection_budget.over_max_connections`가 찍힙니다
 
-로깅된 필드(`backend_conns`, `worker_conns`, `engine_conns`, `beat_conns`, `total_with_headroom`, `max_connections`)가 어느 항목이 total을 밀어 올렸는지 정확히 보여 줍니다. 더 확장하기 전에 Postgres의 `max_connections`를 올리거나 문제가 된 레플리카 수 / 풀 크기를 줄이십시오. 이건 경고이지 부팅 실패가 아닙니다. 이 추정치는 실시간 카운트가 아니라 운영자가 설정한 `CONN_BUDGET_*` 힌트를 근거로 하므로, 힌트 값이 틀렸다고 배포 자체를 내려서는 안 되기 때문입니다.
+로깅된 필드(`backend_conns`, `worker_conns`, `security_check_conns`, `engine_conns`, `beat_conns`, `total_with_headroom`, `max_connections`)가 어느 항목이 total을 밀어 올렸는지 정확히 보여 줍니다. 더 확장하기 전에 Postgres의 `max_connections`를 올리거나 문제가 된 레플리카 수 / 풀 크기를 줄이십시오. 이건 경고이지 부팅 실패가 아닙니다. 이 추정치는 실시간 카운트가 아니라 운영자가 설정한 `CONN_BUDGET_*` 힌트를 근거로 하므로, 힌트 값이 틀렸다고 배포 자체를 내려서는 안 되기 때문입니다.
 
 ### 런타임에 `QueuePool limit of size X overflow Y reached`가 뜹니다
 

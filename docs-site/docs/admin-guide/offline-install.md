@@ -3,7 +3,6 @@ id: offline-install
 title: Offline / air-gapped install bundle
 description: Build a single tar with every image, the Trivy DB, the Helm chart, and the Compose files, then install with no internet access at all.
 sidebar_label: Offline install bundle
-sidebar_position: 7.6
 ---
 
 # Offline / air-gapped install bundle
@@ -38,6 +37,7 @@ The images are traefik, postgres, redis, `docker-socket-proxy`,
 `bomlens-portal-backend`, `bomlens-portal-backend-worker` and
 `bomlens-portal-frontend`. The script reads the list from
 `docker-compose.yml`, and an air-gapped `docker-compose up` needs all of them.
+`bomlens-portal-backend-worker` is used by five services: `worker-scan`, `worker-default`, `worker-security-check`, `beat` and `worker-engine`.
 Bundles built by 0.30.2 and earlier leave out `docker-socket-proxy`; build the
 bundle with this release's script.
 
@@ -119,7 +119,7 @@ bash scripts/install.sh --offline /path/to/bomlens-portal-offline-bundle-0.31.0.
 ```
 
 Combine with `--no-prompt` for a fully unattended air-gapped install (see
-[the UAT checklist](./../installation/uat-checklist.md) for the full list of
+[the UAT checklist](../contributor-guide/uat-checklist.md) for the full list of
 `INSTALL_*` non-interactive knobs `--no-prompt` reads):
 
 ```bash
@@ -167,9 +167,22 @@ that host regains network access, or until you follow
 [Vulnerability data's Path B](./vulnerability-data.md#air-gapped) to seed the
 cache separately.
 
+## Feeds that need outbound access {#other-feeds}
+
+Besides the Trivy DB, the portal can fetch four more feeds. Their defaults differ, and one of them is on by default:
+
+| Feed | Default | On an air-gapped install |
+|---|---|---|
+| CISA KEV | on | Every daily attempt fails and is logged. Set `KEV_REFRESH_ENABLED=false`, or set `KEV_FEED_URL` to an internal mirror of the CISA JSON. Without KEV data the KEV badges and priority are empty. |
+| EPSS | off | Turn it on with `EPSS_REFRESH_ENABLED=true` and set `EPSS_FEED_URL` to an internal mirror of the CSV, or leave it off. While it is off, the EPSS column, filter and gate criterion have no values. |
+| Malicious package snapshot | the snapshot ships with each release; the live rebuild is off | Nothing to do. A newer snapshot arrives with the next release. |
+| End-of-life snapshot | the snapshot ships with each release; the live fetch is off | Nothing to do. |
+
+Set the variables in `.env` and create the containers again, as in [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes). The bundle does not carry these feeds. See [Vulnerability data](./vulnerability-data.md#data-sources) for each feed and [Data sources](../reference/data-sources.md).
+
 ## BomLens engine images {#bomlens-engine-images}
 
-The bundle does not contain the [BomLens scan engine](./dynamic-scan-executor.md#scan-engine)
+The bundle does not contain the [BomLens scan engine](./scan-engine.md)
 (the default under compose). The engine worker pulls its images when a
 scan needs them, so an air-gapped install keeps the in-process engine:
 `scripts/install.sh --offline` writes `SCAN_ENGINE=inprocess` and
@@ -289,7 +302,7 @@ the cache project, which would allow every image the cache can fetch.
 Whoever mirrors these images and makes them available to others takes on the
 license obligations of each image. Their licenses, and where each image keeps
 its notices and source, are listed under
-[Licences of the engine images](./dynamic-scan-executor.md#engine-image-licences).
+[Licences of the engine images](./scan-engine.md#engine-image-licences).
 
 ## Helm / Kubernetes
 
@@ -301,9 +314,9 @@ workstation. For a Helm install across an air gap you additionally need an
 internal registry reachable by every node, and to push the images
 there, except `docker-socket-proxy`, which only Compose uses (`docker load` the bundle locally, re-tag each image for your internal
 registry, `docker push`) before `helm install` - the chart's own
-`image.repository` values then point at that internal registry the same way
-[Private registries](./private-registries.md) documents for the container
-scan credential path.
+`image.repository` values then point at that internal registry. How the
+portal stores credentials for container scans of a private registry is in
+[Private registries](../user-guide/scans.md#private-registries) of the scan guide.
 
 The Helm chart runs the BomLens engine by default, and its images come from
 ghcr.io (see [BomLens engine images](#bomlens-engine-images)), so an air-gapped

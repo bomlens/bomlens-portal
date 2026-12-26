@@ -200,7 +200,7 @@ can differ. The cases are:
 
 The other blockers of the legacy gate (forbidden licences, EPSS, KEV, end of
 life, incomplete scans, malicious packages) fail both, and an exception does
-not release them. From the next minor release `gate` reads exceptions too.
+not release them. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, `gate` reads exceptions too (see below).
 
 ## Exceptions in gate {#exceptions-in-gate}
 

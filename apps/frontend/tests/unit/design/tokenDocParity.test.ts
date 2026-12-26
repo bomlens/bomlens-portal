@@ -49,11 +49,11 @@ const CSS_PATH = path.join(
 );
 const DOC_EN = path.join(
   REPO_ROOT,
-  "docs-site/docs/reference/design-system.md",
+  "docs-site/docs/contributor-guide/design-system.md",
 );
 const DOC_KO = path.join(
   REPO_ROOT,
-  "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/reference/design-system.md",
+  "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/contributor-guide/design-system.md",
 );
 
 /**

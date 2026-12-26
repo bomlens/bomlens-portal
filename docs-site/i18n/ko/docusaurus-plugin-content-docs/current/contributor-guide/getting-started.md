@@ -3,7 +3,6 @@ id: getting-started
 title: 시작하기
 description: 모노레포를 클론하고 docker-compose로 dev 스택을 띄운 다음 BomLens Portal에 첫 PR을 보냅니다.
 sidebar_label: 시작하기
-sidebar_position: 1
 ---
 
 # 시작하기
@@ -48,11 +47,9 @@ git rebase origin/main
 ## dev 스택 띄우기
 
 dev 스택은 PostgreSQL 17, Redis 7, Celery worker, FastAPI 백엔드(`--reload`),
-HMR 가능한 Vite dev 서버로 구성됩니다. 정본 기동 절차 — env 파일, 스키마
-마이그레이션(dev 이미지는 자동 마이그레이션을 **하지 않고**, health 게이트가
-걸린 worker가 마이그레이션 없이는 `up`을 막습니다), `up -d`, 데모 시드와
-로그인 계정 — 는 [Quickstart 1~3단계](../quickstart.md)입니다. 한 번 따라 한
-뒤 여기로 돌아오세요. 최초 시작은 이미지를 받고 캐시를 데우느라 ~3분 정도
+HMR 가능한 Vite dev 서버로 구성됩니다. 정본 기동 절차(env 파일, `up -d`, 데모 시드와 로그인 계정)는
+[Quickstart 1~3단계](../quickstart.md)입니다. 한 번 따라 한 뒤 여기로
+돌아오세요. 백엔드 컨테이너는 시작할 때 대기 중인 마이그레이션을 적용합니다. 최초 시작은 이미지를 받고 캐시를 데우느라 ~3분 정도
 걸립니다. 이후 시작은 ~10초.
 
 로그 추적:
@@ -86,7 +83,7 @@ uvicorn main:app --reload --port 8000
 별도 셸에서 Celery worker 실행:
 
 ```bash
-celery -A tasks.app worker --loglevel=info
+celery -A tasks.celery_app worker --loglevel=info
 ```
 
 ### 로컬 frontend
@@ -134,9 +131,19 @@ cd apps/frontend && npm test
 cd apps/frontend && npm run test:e2e
 ```
 
-PR 머지 게이트는 **변경된 코드의 line coverage ≥ 80 %**와 **모든 E2E 핵심 시나리오 green**입니다.
+PR 머지 게이트는 **변경된 코드의 line coverage ≥ 80 %**와 모든 필수 검사 통과입니다. Playwright 시험은 PR에서 실행되지 않고 야간과 수동 실행에서만 돕니다. 사용자 흐름을 바꿨다면 직접 실행하고(`gh workflow run ci.yml --ref <브랜치>`, 쓰기 권한이 없으면 메인테이너에게 실행을 부탁하십시오) 결과 링크를 PR에 적으십시오([테스트 가이드](./testing-guide.md#coverage-gate) 참고).
 
 ## 첫 PR
+
+저장소에 쓰기 권한이 없으면 포크에서 작업합니다. GitHub에서 `bomlens/bomlens-portal`을 포크하고 포크를 복제한 뒤 원본 저장소를 `upstream`으로 추가합니다.
+
+```bash
+git remote add upstream https://github.com/bomlens/bomlens-portal.git
+git fetch upstream
+git rebase upstream/main        # 위 절의 origin/main 대신
+```
+
+그다음 커밋하고 포크로 푸시합니다.
 
 ```bash
 git add -p                      # 선택적 스테이징
@@ -146,13 +153,21 @@ git push -u origin HEAD
 gh pr create --fill --web       # 브라우저에서 PR 초안이 열립니다
 ```
 
-CI 워크플로는 lint, typecheck, 단위 테스트, 통합 테스트, Playwright 스모크를 실행합니다. 빨간 체크가 있으면 해결한 뒤 변경된 경로의 코드 오너에게 리뷰를 요청하세요.
+CI 워크플로는 lint, typecheck, 단위 테스트, 통합 테스트, 문서 검사, 화면 게이트를 실행합니다. 빨간 체크가 있으면 해결하고, 모든 필수 검사가 통과하면 변경된 경로의 코드 오너에게 리뷰를 요청하세요.
 
 `main`을 선형으로 유지하고 changelog 가독성을 위해 **squash-merge**를 사용합니다. PR 제목이 squash 커밋 제목이 됩니다 — 명령형으로, 72자 이내로 작성하세요.
 
-## 가이드 스크린샷 재생성
+## 가이드 스크린샷 재생성 {#regenerate-guide-screenshots}
 
 사용자, 관리자, 컨트리뷰터 가이드는 `docs-site/static/img/screenshots/` 아래의 PNG 캡처를 동반합니다. 이 캡처는 Playwright spec(`apps/frontend/tests/screenshots/capture.spec.ts`)이 갓 시드한 super-admin으로 SPA를 드라이브하여 생성합니다.
+
+캡처는 내 컴퓨터가 아니라 CI에서 찍으십시오. 로컬 스택에는 이전 실행이 남긴 데이터가 쌓여 있어, 그 상태로 찍으면 가이드에 다른 수치가 실립니다. 화면 게이트 워크플로를 캡처 입력과 함께 실행하고 `doc-screenshots` 아티팩트를 내려받습니다.
+
+```bash
+gh workflow run ui-gates.yml -f capture_screenshots=true
+```
+
+아래 단계는 같은 spec을 로컬에서 실행하는 방법이며, 새 캡처를 작성하는 동안 쓸 수 있습니다.
 
 다음 시점에 캡처를 재생성하세요:
 
@@ -172,16 +187,16 @@ make screenshots-capture
 
 Makefile 타겟은 `playwright.screenshots.config.ts`(e2e 설정과 분리)를 호출하므로 일반 `npm run test:e2e` 매트릭스가 캡처를 우발적으로 트리거하지 않습니다.
 
-PNG는 `docs-site/static/img/screenshots/<page-slug>-<section-slug>.png`로 직접 떨어집니다. Markdown 참조는 절대 경로 `/img/screenshots/<file>.png`를 사용하므로 EN·KO가 하나의 자산을 공유합니다 — 캡처를 i18n 디렉토리에 **복사하지 마세요**.
+PNG는 `docs-site/static/img/screenshots/<page-slug>-<section-slug>.png`로 직접 떨어집니다. Markdown 참조는 절대 경로 `/img/screenshots/<file>.png`를 사용하므로 EN·KO가 보통 하나의 자산을 공유합니다. 캡처를 i18n 디렉토리에 **복사하지 마세요**. 화면 문구가 언어마다 다르면 접미사 `-ko.png`가 붙은 두 번째 파일(예: `user-auth-login-ko.png`)을 만들고 KO 페이지가 그것을 참조합니다.
 
 새 캡처 추가 절차:
 
 1. 기존 하네스(`AdminBackupHarness`, `AuthHarness`, …)를 활용해 SPA를 새 `test()` 블록 안에서 드라이브하세요. 직접 `page.click()`은 금지 — verb가 부족하면 하네스부터 확장합니다.
 2. 보존하고 싶은 시점에 `captureScreenshot(page, "<slug>")` 호출.
 3. 같은 PR 안에서 `![대체 텍스트](/img/screenshots/<slug>.png)`를 EN 마크다운과 KO 미러 양쪽에 삽입.
-4. KO는 alt text 만 번역 — PNG는 공유 자산입니다.
+4. KO는 alt text를 번역합니다. 화면에 언어별 문구가 있을 때만 `-ko.png` 캡처를 추가합니다.
 
-시각 회귀 테스트(Percy / Chromatic / 픽셀 diff)는 의도적으로 본 시리즈 OUT 입니다 — 캡처는 1회성 매뉴얼 자산이며 UI가 움직일 때만 재생성합니다.
+화면 게이트는 앱 자체 화면을 기준 이미지와 픽셀 단위로 비교해 어긋나면 PR을 막습니다([디자인 게이트](./golden-and-ui-gates.md#design-gates) 참고). 가이드용 캡처는 이와 별개의 자산이며 UI가 바뀔 때 다시 만듭니다.
 
 ## 함께 보기
 

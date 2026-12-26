@@ -3,7 +3,6 @@ id: upgrade-cadence
 title: 업그레이드 주기
 description: BomLens Portal과 Trivy DB를 최신으로 유지합니다 — 릴리스 노트 읽기, forward-only 마이그레이션, 그리고 롤백을 가능하게 하는 업그레이드 전 백업 순서.
 sidebar_label: 업그레이드 주기
-sidebar_position: 4
 ---
 
 # 업그레이드 주기
@@ -25,9 +24,9 @@ sidebar_position: 4
 
 ### Trivy DB를 최신으로 유지 {#trivy-db}
 
-Trivy DB(NVD, OSV, GHSA, EPSS, KEV의 묶음)는 첫 부팅에 내려받고 주간으로 갱신되며, 재매칭 beat가 기존 스캔을 여기에 다시 대조합니다. 운영 측면은 [취약점 데이터](../admin-guide/vulnerability-data.md)에서 모두 다룹니다. 업그레이드 관점에서는 두 습관이 중요합니다.
+Trivy DB(NVD, OSV, GHSA의 묶음)는 첫 부팅에 내려받고 주간으로 갱신되며, 재매칭 beat가 기존 스캔을 여기에 다시 대조합니다. KEV는 매일, EPSS는 `EPSS_REFRESH_ENABLED=true`일 때(기본은 꺼짐) 포털이 따로 동기화하므로, DB가 최신이어도 EPSS 값이 채워져 있다는 뜻은 아닙니다. 운영 측면은 [취약점 데이터](../admin-guide/vulnerability-data.md)에서 모두 다룹니다. 업그레이드 관점에서는 두 습관이 중요합니다.
 
-- **최신성을 관찰하십시오.** `/admin/health`의 **Vulnerability data** 카드가 마지막 갱신과 `fresh` / `stale` / `very_stale` 상태를 보여 줍니다. 오래된 DB는 새 CVE가 들어오지 않음을 뜻합니다. [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing)로 복구하십시오. 제품 업그레이드와 무관합니다.
+- **최신성을 관찰하십시오.** `/admin/health`의 **데이터 피드** 카드가 마지막 갱신과 `fresh` / `stale` / `very_stale` 상태를 보여 줍니다. 오래된 DB는 새 CVE가 들어오지 않음을 뜻합니다. [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing)로 복구하십시오. 제품 업그레이드와 무관합니다.
 - **업그레이드에 따른 태그 변동을 유의하십시오.** DB는 스키마 태그에 고정된 OCI 아티팩트입니다. BomLens Portal 업그레이드가 기대 태그를 올리면, air-gapped 미러를 맞춰 갱신하지 않는 한 스캔이 빈 결과를 반환합니다 — 미러 업데이트를 업그레이드와 함께 조율하십시오. [air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped)을 참고하십시오.
 
 ## 릴리스 노트를 먼저 읽으십시오 {#release-notes}
@@ -40,7 +39,7 @@ Trivy DB(NVD, OSV, GHSA, EPSS, KEV의 묶음)는 첫 부팅에 내려받고 주�
 
 BomLens Portal의 Alembic 마이그레이션은 **forward-only**입니다. `alembic downgrade`가 없습니다. 나쁜 마이그레이션에서 돌아오는 유일한 길은 **업그레이드 전 백업을 복원**하는 것입니다. 이 사실 하나가 업그레이드 순서 전체를 좌우합니다.
 
-1. **먼저 백업 — 항상.** `scripts/upgrade.sh`는 무엇을 건드리기 전에 필수 업그레이드 전 백업을 뜨며, 건너뛰는 플래그가 없습니다. 단계를 손으로 실행한다면 백업을 먼저 직접 뜨십시오. [forward-only 마이그레이션과 복원](../admin-guide/backup-and-restore.md#forward-only-마이그레이션과-복원)을 참고하십시오.
+1. **먼저 백업 — 항상.** `scripts/upgrade.sh`는 무엇을 건드리기 전에 필수 업그레이드 전 백업을 뜨며, 건너뛰는 플래그가 없습니다. 단계를 손으로 실행한다면 백업을 먼저 직접 뜨십시오. [forward-only 마이그레이션과 복원](../admin-guide/backup-and-restore.md#forward-only-migrations-and-restore)을 참고하십시오.
 2. **풀과 재생성** — 이미지 해시가 바뀐 서비스만.
 3. **마이그레이션 적용**(`alembic upgrade head`).
 4. **헬스 프로브** 후 검증.
@@ -61,7 +60,7 @@ BomLens Portal의 Alembic 마이그레이션은 **forward-only**입니다. `alem
 | **마이너**(`x.Y.0`) | 월 1회 정도, 피크 외 | 새 기능, 새 admin 화면이나 환경변수 가능. 노트를 읽고 조용한 시간대에 단계화하십시오. |
 | **메이저**(`X.0.0`) | 계획적, 신중히 | breaking 마이그레이션을 지닐 수 있음. 메이저를 넘어 래퍼를 무턱대고 실행하지 **마십시오** — 릴리스 전용 마이그레이션 단계를 따르십시오. |
 
-마이그레이션 체인이 CI에서 끝까지 검증되므로 한 번의 래퍼 실행으로 여러 패치·마이너 버전을 건너뛸 수 있습니다. 그래서 패치 몇 개 뒤처져도 한 단계로 따라잡기 안전합니다 — [버전 건너뛰기](../installation/upgrade.md#버전-점프) 참고. 메이저 버전 이동만 예외이며, 각 릴리스 노트를 따라 한 경계씩 진행하십시오.
+마이그레이션 체인이 CI에서 끝까지 검증되므로 한 번의 래퍼 실행으로 여러 패치·마이너 버전을 건너뛸 수 있습니다. 그래서 패치 몇 개 뒤처져도 한 단계로 따라잡기 안전합니다 — [버전 건너뛰기](../installation/upgrade.md#skipping-versions) 참고. 메이저 버전 이동만 예외이며, 각 릴리스 노트를 따라 한 경계씩 진행하십시오.
 
 :::tip 조용한 시간대에 업그레이드하십시오
 스캔이 실행 중이지 않은 때를 고르십시오 — 바뀐 서비스가 재생성되는 동안 포털이 잠시(보통 30초 미만) 사용 불가이고, 실행 중인 스캔은 롤백 상황을 복잡하게 합니다. 전역 `/scans` 큐가 비었는지 알려 줍니다. [호환성·정책](../installation/upgrade.md#호환성-및-정책)을 참고하십시오.
@@ -77,7 +76,7 @@ BomLens Portal의 Alembic 마이그레이션은 **forward-only**입니다. `alem
 <!-- docs-uat: id=bp-upgrade-cadence-2 kind=manual tier=manual -->
 2. 결과가 놀라워 보인 뒤가 아니라 풀하기 **전에** 대상 릴리스 노트에서 동작 변경과 새 환경변수를 읽습니다.
 <!-- docs-uat: id=bp-upgrade-cadence-3 kind=manual tier=manual -->
-3. `/admin/health`의 **Vulnerability data** 카드가, 제품을 마지막으로 업그레이드한 시점과 무관하게 최근 Trivy DB 갱신을 보고합니다.
+3. `/admin/health`의 **데이터 피드** 카드가, 제품을 마지막으로 업그레이드한 시점과 무관하게 최근 Trivy DB 갱신을 보고합니다.
 <!-- docs-uat: id=bp-upgrade-cadence-4 kind=manual tier=manual -->
 4. 가장 최근 업그레이드를 롤백할 때 복원할 정확한 백업을 지목할 수 있고, 그 Alembic head가 업그레이드 이전 스키마와 맞습니다.
 <!-- docs-uat: id=bp-upgrade-cadence-5 kind=manual tier=manual -->
@@ -86,7 +85,7 @@ BomLens Portal의 Alembic 마이그레이션은 **forward-only**입니다. `alem
 ## 함께 보기
 
 - [업그레이드](../installation/upgrade.md) — 래퍼 단계별 안내와 롤백
-- [백업 및 복원](../admin-guide/backup-and-restore.md#forward-only-마이그레이션과-복원) — 백업이 유일한 복귀 경로인 이유
+- [백업 및 복원](../admin-guide/backup-and-restore.md#forward-only-migrations-and-restore) — 백업이 유일한 복귀 경로인 이유
 - [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) — 갱신 수명 주기와 air-gapped 미러
 - [릴리스 노트 — v0.14.0](../release-notes/v0.14.0.md) — 결과를 바꾸는 릴리스의 예
 - [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing): 오래된 Trivy DB 복구

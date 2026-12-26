@@ -15,7 +15,7 @@ operator runs for that.
 The request fields, limits and error types are listed in the
 [SARIF upload API](../reference/sarif-upload-api.md) reference.
 
-## Worker
+## Worker {#worker}
 
 `worker-security-check` (Compose service and Helm Deployment) is the only
 consumer of the `trustedoss.security_check` queue. It runs one task at a time
@@ -27,7 +27,7 @@ large uploads delays a backup or restore.
 Change the limit with `WORKER_SECURITY_CHECK_MEMORY_LIMIT` (Compose) or
 `worker.securityCheck.resources` (Helm).
 
-## Storage
+## Storage {#storage}
 
 Uploaded files live in the `security-checks-data` volume (Compose) or the
 `<release>-security-checks` claim (Helm), mounted by the backend and
@@ -45,7 +45,7 @@ of projects, tools, scan targets and refs, so watch the free space.
 A snapshot of the whole volume includes `incoming/`. Handle such snapshots as
 material that can hold secrets.
 
-## Limits
+## Limits {#limits}
 
 | Limit | Default |
 |---|---|
@@ -142,73 +142,11 @@ nothing in that span is read from its older runs, so an old success is still
 something newer, an older failure cannot change its state and is not read, so
 `last_failure_at` then shows only a failure within that span.
 
-## Company-wide view and ISO/IEC 18974 evidence {#company-wide}
-
-These endpoints also take a signed-in user's access token only. The two under
-`/v1/dashboard` count every project the caller can see that is not archived,
-the same set the other dashboard endpoints use.
-
-| Endpoint | Role | Returns |
-|---|---|---|
-| `GET /v1/dashboard/devsecops` | Viewer | The six check states of each project grouped by team, the maturity distribution, recent failures and the ISO/IEC 18974 summary |
-| `GET /v1/dashboard/evidence/iso-18974` | Viewer | For each item, how many projects have the records and how many were counted |
-| `GET /v1/projects/{project_id}/evidence/iso-18974` | Viewer | The state of each item for one project, with links to the records |
-
-The maturity distribution splits level 3 into projects that run every required
-check and projects that reached it with a check declared not applicable.
-Recent failures are the runs of the last `days` days (1 to 30, default 7) that
-failed processing, whose tool reported that it did not finish, or that CI
-reported as failed. The list holds the newest 20 and `recent_failure_count`
-counts them all.
-
-The matrix shows at most 50 teams and 500 projects, lowest maturity first.
-`truncated`, `team_count`, `shown_team_count`, `project_count` and
-`shown_project_count` report what it left out. The totals, the distribution,
-the failure count and the evidence summary always cover every project.
-
-An evidence item is in one of four states: `recorded`, `partial`, `none` or
-`out_of_scope`. The portal can only point at records it keeps, and reads
-them from each project's current scans (succeeded and not superseded):
-
-| Item | Records |
-|---|---|
-| 4.1.5.1 | The SCA or container check is `covered`. At most `partial`, as the procedure itself is a document |
-| 4.3.1.1 | A scan schedule fires, and succeeded scans carry two or more release labels |
-| 4.3.1.2 | A succeeded scan with a release label (`partial`: a current succeeded scan without one) |
-| 4.3.2.1 | The SCA or container check succeeded, and a scan was matched again against newer vulnerability data |
-| 4.3.2.2 | A finding was given a status (`partial`: a current succeeded scan to export as VEX) |
-| 4.1.4.2 | `none` until program metrics exist |
-| 4.1.1, 4.1.2, 4.1.3, 4.2.1, 4.2.2 | `out_of_scope`: prepared as organization documents, named in `organization_documents` |
-
-Across projects an item is `recorded` when every project has it, `none` when
-none has any part of it, and `partial` otherwise. SAST, IaC and DAST runs
-count toward no item, and secret detection has no linked item in the Trusted
-OSS mapping. `other_checks` lists them apart. Every response carries a notice,
-in English and Korean, that this is not a certification.
-
-<!-- docs-uat: id=devsecops-dashboard-401 kind=api url=/v1/dashboard/devsecops expect=status:401 tier=nightly -->
-- Without a token, the dashboard answers 401.
-
-<!-- docs-uat: id=devsecops-dashboard-200 kind=api auth=admin url=/v1/dashboard/devsecops expect=status:200 tier=nightly -->
-- With a token, the dashboard answers 200, also before any upload.
-
-<!-- docs-uat: id=devsecops-dashboard-days-422 kind=api auth=admin url=/v1/dashboard/devsecops?days=31 expect=status:422 tier=nightly -->
-- A `days` outside 1 to 30 gets 422.
-
-<!-- docs-uat: id=iso18974-evidence-org-200 kind=api auth=admin url=/v1/dashboard/evidence/iso-18974 expect=status:200 tier=nightly -->
-- The company-wide evidence answers 200.
-
-<!-- docs-uat: id=iso18974-evidence-project-200 kind=api auth=admin url=/v1/projects/${PROJECT_ID}/evidence/iso-18974 expect=status:200 tier=nightly -->
-- A project you can see answers 200.
-
-<!-- docs-uat: id=iso18974-evidence-project-404 kind=api auth=admin url=/v1/projects/00000000-0000-0000-0000-000000000000/evidence/iso-18974 expect=status:404 tier=nightly -->
-- A project that does not exist, or that you cannot see, answers 404.
-
 ## Baseline upload keys {#baseline-keys}
 
 A Team Admin designates, per check, the API keys whose uploads count as
 evidence. The key must be read-write, reach the project, and be issued by a
-Team Admin of the project or by a service account that holds that role. The
+Team Admin of the project or by a service account that holds the `developer` role or higher. The
 request also states that the jobs using the key run on the default branch, scan
 everything and do not filter the SARIF.
 
@@ -254,166 +192,6 @@ docker-compose exec backend python -m scripts.backfill_self_scan_runs
 # Helm
 kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.backfill_self_scan_runs
 ```
-
-## Package identities after the upgrade {#package-identity-backfill}
-
-An `sca` or `container` finding is identified by its package and
-vulnerability. From this release the package is read the same way for SARIF
-uploads and for the portal's own scans: an rpm `epoch` qualifier stays in the
-version (`pkg:rpm/rocky/openssl@1:3.0.7-24.el9`), and a `/`, `@` or `%`
-inside a name, namespace or version is percent-encoded, so two different
-packages never share an identity. A purl that holds a URL with a user name
-or token (`git+https://user:token@host/...`) is read without that part: its
-path is read again, decoded, without the user name and token. Two such purls
-that differ only in how their parts were encoded can then share one
-identity, which is accepted to keep credentials out of the findings.
-Findings stored before the upgrade are moved to the new form, so a package
-that an upload and a scan both report stays one finding, and no finding
-reappears as new or fixed because of the change. Only findings of rpm packages with an epoch, and of the rare packages
-whose names hold those characters, change.
-
-The task `trustedoss.sca_identity_backfill` does this every 15 minutes on
-`worker-security-check`, with no step needed from you. It also links the scan
-findings that a scan could not link at the time (when an upload of the same
-project and check held the judgment lock for too long). Once nothing is left,
-a pass is two short database reads. Each project and check moves in one
-transaction under its [judgment lock](#findings-workflow-lock); an upload of
-that check moves it first when the task has not reached it yet. A scan whose
-findings need a finding that does not exist yet is linked again by the link
-task after that transaction, so an upload never relinks whole scans while it
-holds the lock.
-
-An uploaded finding is moved using the purl its latest upload sent, which the
-portal keeps with the finding. When that purl was too large to keep, the
-finding keeps its old identity (`no_raw_input` in the task's log). If it is
-an rpm package with an epoch, the next upload of it then creates a new
-finding and the old one is resolved as no longer seen.
-Snapshot findings that a scan has to link to a new finding are unlinked until
-the link task (or, if it never runs, the next pass of this task) links them.
-
-When an upload's finding and a scan's finding turn out to be the same
-package, they become one finding. The upload's finding keeps its id, status,
-assignment, exceptions, approvals and audit history; the scan's findings are
-linked to it and the other row is removed. Every changed and merged finding is
-recorded in the audit log with the reason `fingerprint_recompute` (up to 500
-rows per project and check, then a count in a summary row). If both findings
-already carry a status or a decision (two uploads that wrote one rpm package
-as `bash@5.1?epoch=1` and as `bash@1:5.1`, for example), neither is removed:
-both keep their identity, the rest of the project and check moves, and the
-conflict is recorded once in the audit log and the log
-(`sca_identity_backfill.merge_conflict`). The next upload of that package
-meets the finding already in the new form, and the older finding (the one the
-upload had judged before) is resolved automatically as no longer seen, with
-its status and history kept.
-The check below counts a conflict as open while both findings exist. If
-this happens, report it as an issue to the BomLens Portal project.
-
-To run the work at once, or to see whether anything is left (exit status 1
-while a project and check is not moved, a scan finding is not linked or a
-conflict is open):
-
-<!-- docs-uat: id=sca-identity-backfill-script kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-# Docker Compose
-docker-compose exec backend python -m scripts.sca_identity_backfill
-docker-compose exec backend python -m scripts.sca_identity_backfill --check
-# Helm
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
-```
-
-## Moving the vulnerability verdicts {#sca-verdict-cutover}
-
-The status, analysis, assignee, ticket and first detection of a project's
-`sca` and `container` vulnerabilities are kept on the one finding that each
-scan's findings are linked to. Until 0.30.x they were kept on the findings of
-each scan until the check was moved there (the cutover of 0.30.0) or
-finalized (0.30.1). 0.31.0 removes those columns from the scan findings
-(migration 0117), and with them the move: the beat
-`trustedoss.sca_verdict_cutover`, the arming preview, `--finalize`, the
-reverse sync script, and the settings `SCA_VERDICT_CUTOVER_ENABLED` and
-`SCA_VERDICT_FINALIZE_AFTER_DAYS`. The upgrade to 0.31.0 checks that every
-project and check was moved or finalized first
-([Upgrading to 0.31.0](../installation/upgrade.md#sca-verdict-contract)).
-
-A project and check seen for the first time, such as a new project's first
-scan or an old project's first container scan, starts finalized
-(`new_pair`) when its first scan saves its findings. Its first default
-branch scan then opens what it reports and starts the deadline
-([Finalized checks](#sca-verdict-finalize)).
-
-What the scan findings held when 0.31.0 removed the columns is kept in the
-table `vulnerability_finding_verdict_archive`, one row per scan finding
-whose status was not `new` or that had an analysis, assignee, deadline or
-ticket: the scan finding, its scan and project, the finding it is linked to,
-and every removed column. The move's audit entries list at most twenty
-differing verdicts per finding and leave out the analysis source and the
-VEX provenance; the table has them all. Nothing in the portal reads it; it
-is there for an audit. A project's deletion removes its rows, and a deleted
-user's name is cleared there as everywhere else.
-
-`bomlens_portal_sca_verdict_pairs`, the admin status and the project page
-still read where each project and check stands. Every one with a scan reads
-`cut_over`; one also finalized is counted under `finalized` by the state it
-was finalized for.
-
-The only mode left of the script is `--check`, which an upgrade runs (see
-the upgrade guide). On 0.31.0 it exits 0, since the columns are gone:
-
-<!-- docs-uat: id=sca-verdict-contract-check kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
-```bash
-docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-```
-
-The task `trustedoss.sca_verdict_consistency` checks every day at 03:25 UTC
-that each verdict is kept in one place. The kinds of defect are listed with
-the `bomlens_portal_sca_verdict_consistency_defects` metric in
-[Scraping metrics](./disk-and-health.md#metrics). When it finds a defect,
-every super admin gets a notification with the number of defects and of
-projects and checks, on each day it finds some. The admin status lists them
-by project:
-
-<!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
-```
-GET /v1/admin/sca-verdict-cutover
-```
-
-The vulnerability list of a project's current scan shows the default
-branch's automatic resolution only when that scan is a default branch scan.
-When the newest scan is a pull request scan or an uploaded archive, the list
-shows the persons' verdicts, as for a past scan.
-
-### Finalized checks {#sca-verdict-finalize}
-
-A finalized project and check (by `--finalize` or the beat on 0.30.1, or a
-new one, `new_pair`) has its verdicts on the finding layer like a moved one,
-without what the move added:
-
-- **No first resolution.** Nothing was opened or resolved from the default
-  branch scans, so a finding that had no status keeps none, the same as a
-  finding only a pull request scan reported. The vulnerability list, the
-  finding drawer, the CSV export and the build gate show the person's
-  verdict, or `new` where nobody decided. A person's `fixed` reads as open
-  on scans that are not default branch scans, such as pull request scans.
-- **No deadline.** No remediation deadline started, so these findings are
-  not in the overdue counts or the deadline alerts, and the drawer shows no
-  deadline. The vulnerability list of a scan that is not a default branch
-  scan shows the deadline the first detection and the committed date give,
-  as for a past scan.
-
-The next default branch scan of a finalized check is judged as any moved
-check's: it opens what it reports, with the person's verdict where there is
-one, and starts the deadline; the scans after it resolve what they no longer
-report. A check whose project has no default branch scan stays finalized
-until it has one: set the project's default branch to the branch its scans
-name, or scan the repository from git.
-
-### No way back {#sca-verdict-reverse-sync}
-
-0.30.x could move a project and check back to the scan findings
-(`python -m scripts.sca_verdict_reverse_sync`). 0.31.0 removed the columns
-that held them, and the script with them. To go back to a state before the
-move, restore a backup taken before it on the release it was taken with
-([After a restore](#after-a-restore)).
 
 ## Baseline source of SCA and container {#baseline-source}
 
@@ -496,6 +274,8 @@ the setting; the other checks answer 422 with the problem type
 
 ## Retention {#retention}
 
+Helm: most of the `SECURITY_CHECK_*`, `DEVSECOPS_*` and SLA settings on this page have no chart value of their own. Put them in `env.extraEnv`, for example `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`, then run `helm upgrade`. The same applies to the switches of notifications, ticket integration and approvals. With Compose, set the variable in `.env` only if `docker-compose.yml` passes it; otherwise add it to the service's `environment` in an override file.
+
 A cleanup task runs every six hours on `worker-security-check`.
 
 | What | How long it is kept |
@@ -503,6 +283,7 @@ A cleanup task runs every six hours on `worker-security-check`.
 | Results and the cleaned copy of an upload | While the run is among the newest `SECURITY_CHECK_RESULT_KEEP_RUNS` (5) completed runs of its tool, scan target and ref, or younger than `SECURITY_CHECK_RESULT_RETENTION_DAYS` (90) |
 | Run records and their results | `SECURITY_CHECK_RUN_RETENTION_DAYS` (400) days. This also ends the results of the newest runs above. For each project and check, the newest successful upload, the newest successful scan record and the newest finished run are kept |
 | A finding no baseline run has seen | `SECURITY_CHECK_RESULT_RETENTION_DAYS` after it was last seen. Secret findings are kept |
+| A finding that has a status (resolved, suppressed, and so on) | Not before it has been closed for `SECURITY_FINDING_RESOLVED_RETENTION_DAYS` (730) days, in addition to the rules above. A finding that is still open is never removed |
 | A finding a baseline run has seen | `SECURITY_CHECK_RUN_RETENTION_DAYS` after it was last seen |
 | Upload refusal counts | 48 hours |
 
@@ -681,7 +462,7 @@ These hold the lock longest:
   see 503 on hold decisions or uploads queue up behind them, release holds in
   smaller batches.
 - An upload with many findings that change status at once.
-- The first pass of the [package identity task](#package-identity-backfill)
+- The first pass of the [package identity task](../installation/upgrade.md#package-identity-backfill)
   on a project and check with many package findings, once after the upgrade.
 
 ### Group rule exceptions and PostgreSQL locks {#findings-workflow-group-locks}
@@ -736,7 +517,15 @@ Uploads received while it is off are not judged, and the first baseline run
 after it is on again compares with the current run from before, so it may
 resolve many findings at once or open drop holds.
 
-## Monitoring
+## Sections that moved {#moved-sections}
+
+Sections of this page moved to other pages. A link that still uses an old anchor of this page lands here. Use the new place:
+
+- [Company-wide view and ISO/IEC 18974 evidence](./iso-18974-evidence.md)<span id="company-wide"></span><span id="company-wide-view-and-isoiec-18974-evidence"></span>
+- [Package identities after the upgrade](../installation/upgrade.md#package-identity-backfill)<span id="package-identity-backfill"></span><span id="package-identities-after-the-upgrade"></span>
+- [Moving the vulnerability verdicts](../installation/upgrade.md#sca-verdict-cutover-removal)<span id="sca-verdict-cutover"></span><span id="moving-the-vulnerability-verdicts"></span><span id="sca-verdict-finalize"></span><span id="finalized-checks"></span><span id="sca-verdict-reverse-sync"></span><span id="no-way-back"></span>
+
+## Monitoring {#monitoring}
 
 With `QUEUE_BACKLOG_METRICS_ENABLED`, `/metrics` reports the queue as
 `bomlens_portal_broker_queue_backlog{queue="trustedoss.security_check"}`, and the

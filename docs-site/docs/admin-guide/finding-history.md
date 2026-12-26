@@ -39,7 +39,23 @@ FINDING_HISTORY_RETENTION_DAYS=1095
 ```
 
 Set it the same way on the backend, the workers and beat (the Compose files
-and the Helm chart pass it to all of them), then recreate those services.
+and the Helm chart pass it to all of them), then recreate those services (see
+[Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)).
+
+### Check that it runs {#check}
+
+The seeding task runs hourly at minute 50. After it, its log line shows how
+many episodes it opened, and a table count confirms the rows:
+
+<!-- docs-uat: id=finding-history-seed-check kind=shell ctx=host tier=manual waiver=reads-a-live-worker-log-and-table -->
+```bash
+docker-compose logs worker-default | grep finding_episode_seed_done
+docker-compose exec postgres psql -U trustedoss -d trustedoss -c \
+  "SELECT count(*) FROM security_finding_episodes;"
+```
+
+With the switch off the same task logs `finding_episode_seed_skipped` and the
+count stays at zero.
 
 ## What the record starts from {#starting-point}
 
@@ -198,8 +214,9 @@ time of the deletion; the measures can then leave them out.
 
 `FINDING_HISTORY_RETENTION_DAYS` (default 1095, three years) sets how long a
 closed episode is kept, counted from when its closing was recorded. The value
-must be at least 400 and at most 3650; a lower value or one that is not a
-whole number uses the default.
+must be at least 400 and at most 3650. A lower value or one that is not a
+whole number uses the default, and a higher value is limited to 3650 (a
+warning is logged).
 
 The daily `trustedoss.finding_episode_retention` task (04:35 UTC) removes:
 

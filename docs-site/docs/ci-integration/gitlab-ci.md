@@ -3,7 +3,6 @@ id: gitlab-ci
 title: GitLab CI
 description: "Wire BomLens Portal into GitLab CI with the include-able templates/gitlab-ci.yml: trigger, poll, gate, comment."
 sidebar_label: GitLab CI
-sidebar_position: 2
 ---
 
 # GitLab CI
@@ -49,7 +48,7 @@ include:
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  TRUSTEDOSS_PROJECT_ID: '<project UUID>'
   # TRUSTEDOSS_API_KEY is a masked CI/CD variable — never put it here.
 ```
 
@@ -134,6 +133,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_API_KEY` | yes | — | API key (masked CI/CD variable). |
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | Project UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` or `container`. |
+| `TRUSTEDOSS_IMAGE_REF` | when `container` | (none) | Image the portal pulls, e.g. `registry.example.com/acme/api:1.4.0`. Push it before the job runs. |
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 on gate fail. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | Max seconds to wait for terminal state. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
@@ -155,25 +155,31 @@ include:
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
-  TRUSTEDOSS_PROJECT_ID: '01H7XYZ…'
+  TRUSTEDOSS_PROJECT_ID: '<project UUID>'
   TRUSTEDOSS_FAIL_ON_GATE: 'false'
+
+sca:
+  extends: .trustedoss-sca
 ```
 
 The job stays green; the MR note still posts.
 
-### Run only on protected branches
+### Run only on protected branches and merge requests
 
-Override the rules of the included job:
+Override the rules of the included job. The job still needs a job that extends it:
 
 ```yaml
 include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
-.trustedoss-sca:
+sca:
+  extends: .trustedoss-sca
   rules:
     - if: '$CI_COMMIT_REF_PROTECTED == "true"'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
 ```
+
+The second rule runs the scan in every merge request pipeline as well. Drop it to scan protected branches only.
 
 ### Container scan as a separate job
 
@@ -185,7 +191,10 @@ trustedoss:scan-container:
   extends: .trustedoss-sca
   variables:
     TRUSTEDOSS_SCAN_KIND: 'container'
+    TRUSTEDOSS_IMAGE_REF: '$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA'
 ```
+
+`TRUSTEDOSS_IMAGE_REF` is required for a container scan: without it the job stops with `FATAL: TRUSTEDOSS_SCAN_KIND is 'container' but TRUSTEDOSS_IMAGE_REF is empty.` before any request. The portal pulls the image itself, so push it in an earlier job and make sure the portal can read the registry.
 
 ### Pin to a tag
 
@@ -193,36 +202,17 @@ Pin the `include` URL to a release tag (`v0.31.0`) instead of `main` for reprodu
 
 ## Anatomy of the template (advanced)
 
-If you need to copy and inline the job — for instance because your runner cannot reach GitHub for the `include` — here is the canonical shape:
+If your runner cannot reach GitHub for the `include`, copy the template into your own repository and include the copy:
 
 ```yaml
-.trustedoss-sca:
-  image: alpine:3.20
-  stage: test
-  environment:
-    name: trusca-upload
-    action: access
-  before_script:
-    - apk add --no-cache curl jq bash ca-certificates
-  script:
-    - bash -c '
-        set -euo pipefail;
-        SCAN_ID=$(printf "header = \"Authorization: Bearer %s\"\n" "${TRUSTEDOSS_API_KEY}" |
-          curl -q -K - -fsS -X POST
-          -H "Content-Type: application/json"
-          -d "{\"kind\": \"${TRUSTEDOSS_SCAN_KIND:-source}\"}"
-          "${TRUSTEDOSS_API_URL}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/scans"
-          | jq -r .id);
-        echo "scan_id=$SCAN_ID";
-        # Poll until terminal …
-        # Evaluate gate, post MR note, exit 0/1
-      '
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+include:
+  - local: 'ci/trustedoss-sca.yml'   # your copy of templates/gitlab-ci.yml
+
+sca:
+  extends: .trustedoss-sca
 ```
 
-The full canonical version lives at [`templates/gitlab-ci.yml`](https://github.com/bomlens/bomlens-portal/blob/main/templates/gitlab-ci.yml). Read it before forking: it handles edge cases (network blip during poll, masked-token rotation) you do not want to re-implement.
+The template is [`templates/gitlab-ci.yml`](https://github.com/bomlens/bomlens-portal/blob/main/templates/gitlab-ci.yml). Copy the whole file from the release tag you use rather than writing the job yourself: it handles edge cases (network blip during poll, masked-token rotation, polling, the gate and the merge request note) you do not want to re-implement. The file defines the hidden job `.trustedoss-sca` with `image`, `environment`, `before_script`, `script` and `rules`, which your own job extends.
 
 ## How the ref becomes a retention key
 
@@ -230,7 +220,7 @@ The template forwards the pipeline's ref as scan metadata: `CI_COMMIT_REF_NAME`,
 
 That ref is also what the worker checks out, so the scan sees the code on that branch rather than the repository's default HEAD. If it has disappeared by the time a worker starts — the branch deleted after a merge, say — the scan falls back to the default branch and records `metadata.ref_fallback` with the ref it wanted.
 
-The template sends the MR IID too, as `metadata.merge_request_iid`, but that is recorded for reference only — it does not become the retention key. An MR's scans therefore group under its source branch name rather than `mr-<iid>`. If you would rather key on the MR, send `refs/merge-requests/$CI_MERGE_REQUEST_IID/head` as the ref in both the trigger and the gate query. That form also makes the worker check out the merge result rather than the source branch tip.
+The template sends the MR IID too, as `metadata.merge_request_iid`, but that is recorded for reference only, and it does not become the retention key. An MR's scans therefore group under its source branch name rather than `mr-<iid>`. If you would rather key on the MR, send `refs/merge-requests/$CI_MERGE_REQUEST_IID/head` as the ref in both the trigger and the gate query. The worker still checks out the source branch tip, because that ref is the head of the merge request's source branch, not the merge result. The template does not scan the merge result. Leave `TRUSTEDOSS_PIN_COMMIT` off in a merged results pipeline: `CI_COMMIT_SHA` is the merge commit there, a pinned commit has to be [on the ref](../reference/commit-pinned-scans.md#request), and the merge commit is not on the source branch, so the scan fails.
 
 The same ref goes to the gate query, and that is what keeps an MR's verdict its own. Without it the portal answers with the newest succeeded scan of the project's **main line**, so an MR pipeline that just waited out its own scan would be judged by `main`.
 
@@ -277,7 +267,7 @@ The step only runs in merge request pipelines (`CI_PIPELINE_SOURCE` is `merge_re
 
 ### "Forbidden" on `POST /scans`
 
-Keys carry no per-action permissions, so this is never about a missing `scan:trigger`. It means one of three things: the issuing user is not a member of the project's team, their role in it is below `developer`, or the key is scoped to a *different* project than `TRUSTEDOSS_PROJECT_ID`. Check the key's scope binding on **/integrations → API keys**, and the issuer's role in the project's team.
+Keys carry no per-action permissions, so this is never about a missing `scan:trigger`. The `detail` in the response body names the cause, which is one of four: the key is read-only (the default; issue a key whose "What this key may do" is Read and write), the issuing user is not a member of the project's team, their role in the project's own group is below `developer`, or the key is scoped to a *different* project than `TRUSTEDOSS_PROJECT_ID`. Check the key's scope binding on **/integrations → API keys**, and the issuer's role in the project's group.
 
 Note that `GET /gate-result` answers a cross-project probe with 404 rather than 403 — it hides whether the project exists at all. The two endpoints differ on purpose.
 

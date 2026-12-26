@@ -1,9 +1,8 @@
 ---
 id: license-policies
 title: 라이선스 정책
-description: 팀·조직별 동적 라이선스 정책 — 카테고리 오버라이드·예외·게이트 자세와 REST API.
+description: 팀·조직별 동적 라이선스 정책 — 카테고리 오버라이드·예외·게이트 설정과 REST API.
 sidebar_label: 라이선스 정책
-sidebar_position: 5
 ---
 
 # 라이선스 정책
@@ -14,8 +13,8 @@ sidebar_position: 5
 분류가 런타임에 편집 가능한 *데이터*가 됩니다 — 재배포가 필요 없습니다.
 
 :::note 상태
-정책 **데이터 모델 + CRUD API**, **동적 빌드 게이트 평가**(하드닝된 복합 SPDX
-해석 포함), 그리고 **앱 내 편집기**가 이제 연결되었습니다. 유효하고 enabled 인
+정책 **데이터 모델 + CRUD API**, **동적 빌드 게이트 평가**(복합 SPDX 식을
+제한을 두고 안전하게 해석하는 방식 포함), 그리고 **앱 내 편집기**가 이제 연결되었습니다. 유효하고 enabled 인
 정책은 해당 팀의 게이트 금지-라이선스 판정을 바꿉니다. 아래
 [포털에서 정책 편집](#포털에서-정책-편집)과 [동적 게이트 평가](#동적-게이트-평가)를
 참고하세요.
@@ -27,7 +26,7 @@ sidebar_position: 5
 
 | 범위 | `team_id` | 적용 대상 | 작성 권한 |
 | --- | --- | --- | --- |
-| **그룹** | 설정됨 | 해당 그룹(팀) 하나 | 그룹의 팀 관리자 또는 `super_admin` |
+| **그룹** | 설정됨 | 해당 그룹(팀) 하나 | 그룹의 팀 관리자(`group_admin`) 또는 `super_admin` |
 | **조직 기본** | `null` | 적용할 그룹 정책이 없는 조직 내 모든 그룹 | `super_admin` 전용 |
 
 조직마다 조직 기본 정책은 최대 1개, 그룹마다 정책은 최대 1개입니다. 같은 범위에 다시
@@ -65,7 +64,7 @@ sidebar_position: 5
 | `category_overrides` | object | SPDX id → `allowed` \| `conditional` \| `forbidden`. 해당 id의 카탈로그 판정을 대체. |
 | `license_exceptions` | array | 명시적 예외 — 매칭된 라이선스를 `allowed`로 강제. |
 | `malicious_exceptions` | 배열 | 악성으로 지목된 패키지의 기한부 예외입니다. 게이트 집계에만 적용됩니다. |
-| `unknown_license_category` | enum | 카탈로그·오버라이드 맵에 없는 라이선스의 자세. 기본 `conditional`. |
+| `unknown_license_category` | enum | 카탈로그·오버라이드 맵에 없는 라이선스의 처리 방식. 기본 `conditional`. |
 | `compound_operator_strategy` | object | 복합 SPDX 식(`A AND B`·`A OR B`·`A WITH exc`) 해석 방식. |
 | `enabled` | bool | 마스터 토글. `false` → 해석 시 정책 무시. |
 
@@ -92,7 +91,7 @@ sidebar_position: 5
   {
     "spdx_id": "GPL-3.0-only",
     "reason": "법무 승인 예외 TICKET-123",
-    "expires_at": "2026-12-31T00:00:00Z",
+    "expires_at": "2027-01-31T00:00:00Z",
     "component_purl": "pkg:pypi/somepkg@1.2.3"
   }
 ]
@@ -101,7 +100,9 @@ sidebar_position: 5
 ### `malicious_exceptions`
 
 각 항목에는 `component_purl`, `reason`, `expires_at`이 필요하며 만료 시한은
-라이선스 예외와 달리 **필수**입니다. 라이선스 예외는 영구적일 수 있습니다. 법무 검토가
+라이선스 예외와 달리 **필수**입니다. 시간대(예: `Z`)를 포함해야 하고
+`MALICIOUS_WAIVE_MAX_DAYS`(기본 30)일 이내여야 하며, 어기면 `422`로 거절됩니다.
+이미 만료된 항목은 정책을 다음에 저장할 때 제거됩니다. 라이선스 예외는 영구적일 수 있습니다. 법무 검토가
 끝났다면 답이 달라지지 않기 때문입니다. 반면
 [악성 표시](../user-guide/components-and-licenses.md#known-malicious-packages)는 항상
 결론이 납니다. 권고가 틀렸다면 상류에 이의를 제기해 다음 스냅샷에서 빠지고, 맞다면
@@ -112,7 +113,7 @@ sidebar_position: 5
   {
     "component_purl": "pkg:npm/some-package",
     "reason": "상류에 이의 제기함, TICKET-456",
-    "expires_at": "2026-08-20T00:00:00Z"
+    "expires_at": "2027-01-15T00:00:00Z"
   }
 ]
 ```
@@ -151,7 +152,7 @@ sidebar_position: 5
    누르거나, 정책 표의 행을 클릭해 해당 범위를 편집합니다. `super_admin`은 조직
    전체 폴백을 위한 **조직 기본값 편집** 버튼도 볼 수 있습니다. 선택한 범위는
    URL(`/policies?policy=team:<id>` / `?policy=org:<id>`)에 인코딩되므로 북마크나
-   강력 새로 고침 후에도 같은 편집기가 다시 열립니다. 팀을 고르기 전에는 **팀 정책
+   페이지를 새로 고쳐도 같은 편집기가 다시 열립니다. 팀을 고르기 전에는 **팀 정책
    편집** 버튼이 비활성 상태(윤곽선 스타일)이고, 버튼 옆 안내 문구가 그 이유를 알려 줍니다. 같은
    드로어의 라이선스 정책 항목 아래에서 팀의 **빌드 게이트** 설정도 편집합니다.
 2. **드로어에서 편집.** 편집기가 오른쪽에서 슬라이드되며 모든 필드를 노출합니다.
@@ -160,7 +161,7 @@ sidebar_position: 5
    - **이름** — 선택적 표시 라벨.
    - **미분류 라이선스 처리** — 카탈로그·오버라이드 어디에도 없는 라이선스의 분류.
    - **복합 표현식 전략** — `AND` / `OR` / `WITH` 해석 방식.
-   - **분류 재정의** — SPDX id를 분류에 매핑하는 행을 추가·편집·삭제.
+   - **분류 예외** — SPDX id를 분류에 매핑하는 행을 추가·편집·삭제.
    - **라이선스 예외**: 예외 추가·삭제(SPDX id·사유 필수, 만료일·컴포넌트 PURL
      선택).
 3. **저장 또는 초기화.** **정책 저장**은 upsert `PUT`을 보내고, **기본값으로
@@ -174,11 +175,11 @@ sidebar_position: 5
 | --- | --- | --- |
 | `super_admin` | 모든 팀 | 가능 |
 | `group_admin`(해당 팀) | 해당 팀 | 불가 |
-| 팀 구성원(관리자 아님) | **읽기 전용** | 불가 |
+| 뷰어 이상 팀 구성원(관리자 아님) | **읽기 전용** | 불가 |
 
-팀 관리자가 아닌 팀 구성원은 편집기를 열어 **유효** 정책을 볼 수 있지만 모든
-컨트롤이 비활성화되고 읽기 전용 안내가 표시됩니다 — 내부 읽기가 `403`을 반환하며
-UI가 우아하게 저하됩니다.
+팀 관리자가 아닌 팀 구성원은 뷰어 이상이면 편집기를 열어 **유효** 정책을 볼 수 있지만
+모든 컨트롤이 비활성화되고 읽기 전용 안내가 표시됩니다. 읽기가 `403`으로 답하는 것은
+팀 밖의 사용자뿐입니다.
 
 ## 검사별 게이트 정책 {#gate-policy-by-check}
 
@@ -205,11 +206,11 @@ UI가 우아하게 저하됩니다.
 프로젝트 소유 팀에 **유효하고 enabled 인** 정책이 있으면, 게이트는 집계 전에 각
 컴포넌트의 라이선스 식을 **동적으로** 재분류합니다.
 
-1. 각 컴포넌트의 저장된 SPDX 식을 하드닝된 복합 SPDX 평가기가 파싱합니다(단일 id,
+1. 각 컴포넌트의 저장된 SPDX 식을 입력 길이와 중첩 깊이를 제한한 복합 SPDX 평가기가 파싱합니다(단일 id,
    `A AND B`, `A OR B`, `A WITH exc`, 괄호, 중첩).
 2. 각 피연산자 id를 정책 순서로 해석합니다 — 매칭되고 만료되지 않은 **예외**(`allowed`
    강제) → 명시적 **오버라이드** → 내장 카탈로그 → 카탈로그에 없는 경우
-   **`unknown_license_category`** 자세.
+   **`unknown_license_category`** 처리 방식.
 3. 피연산자는 연산자별 **`compound_operator_strategy`**(기본: `AND`·`WITH` 가장
    제한적, `OR` 가장 덜 제한적)로 접습니다.
 4. 식이 `forbidden`으로 해석되는 컴포넌트를 집계하고, 1개 이상이면 게이트가 실패합니다.
@@ -225,7 +226,7 @@ UI가 우아하게 저하됩니다.
 평가기는 경계가 정해져 있고 안전하게 실패합니다 — 멈추지 않고 게이트를 오류로 끝내지
 않습니다. 너무 길거나, 너무 깊게 중첩되거나, 토큰이 너무 많거나, 괄호가 맞지 않거나,
 제어 문자를 포함한 식은 **파싱하지 않고** 해당 컴포넌트를 정책의
-`unknown_license_category` 자세로 처리하며 경고를 로깅합니다. 경계는 최대 **4096**
+`unknown_license_category` 처리 방식으로 처리하며 경고를 로깅합니다. 경계는 최대 **4096**
 문자, 최대 **64** 괄호 중첩, 최대 **1024** 토큰입니다.
 
 ## API
@@ -236,13 +237,15 @@ UI가 우아하게 저하됩니다.
 | 메서드 | 경로 | 권한 | 용도 |
 | --- | --- | --- | --- |
 | `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | 팀 정책 생성/수정. |
-| `GET` | `/v1/license-policies/teams/{team_id}` | 팀 멤버 | 팀의 **유효** 정책 조회. |
+| `GET` | `/v1/license-policies/teams/{team_id}` | 팀 구성원(뷰어 이상) | 팀의 **유효** 정책 조회. |
+| `POST` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | 정책 전체를 다시 쓰지 않고 라이선스 예외 하나를 추가(같은 SPDX id와 purl이면 그 항목을 갱신). |
+| `DELETE` | `/v1/license-policies/teams/{team_id}/exceptions` | `group_admin` | 라이선스 예외 하나를 제거. |
 | `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | 팀 정책 초기화(삭제). |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | 조직 기본 정책 생성/수정. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | 조직 기본 정책 조회. |
 | `GET` | `/v1/license-policies` | 인증됨 | 조회 가능한 정책 페이지네이션 목록. |
 
-팀 `GET`은 **유효** 정책(팀 오버라이드, 없으면 조직 기본)을 반환하고, 둘 다 없으면
+팀 `GET`은 **유효** 정책(팀 자체 정책, 없으면 가장 가까운 상위 그룹의 정책, 그것도 없으면 조직 기본)을 반환하고, 둘 다 없으면
 `404`를 반환합니다 — 이 `404`는 "정책 없음, 정적 카탈로그로 폴백"을 뜻하며 오류가
 아닙니다. 조직 엔드포인트는 super-admin 전용이며 존재를 숨깁니다(비-super-admin은
 `404`).

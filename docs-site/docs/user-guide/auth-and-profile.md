@@ -3,13 +3,12 @@ id: auth-and-profile
 title: Authentication & profile
 description: Sign in with email + password or OAuth, recover lost passwords, and manage connected identities on the /profile page.
 sidebar_label: Auth & profile
-sidebar_position: 7
 ---
 
 # Authentication & profile
 
 <!-- docs-uat: id=auth-login kind=ui harness=login(dev@demo.trustedoss.dev,DemoTest2026!) tier=nightly -->
-BomLens Portal supports two interactive sign-in methods, **email + password** and **OAuth** (GitHub or Google), plus a self-service password-recovery flow. This page walks through each path and covers identity management on the `/profile` page.
+BomLens Portal supports three interactive sign-in methods, **email + password**, **OAuth** (GitHub or Google) and, where your company connects its own identity provider, **SSO** (the **Sign in with SSO** button), plus a self-service password-recovery flow. This page walks through each path and covers identity management on the `/profile` page.
 
 :::note Audience
 Any signed-in user. No special role required to manage your own identities. The OAuth buttons appear only when the operator has configured the relevant `*_CLIENT_ID` / `*_CLIENT_SECRET` environment variables.
@@ -44,12 +43,12 @@ An address is refused after several wrong passwords, and the count is not only y
 
 ## Forgot your password
 
-1. From `/login`, click **Forgot password?** to open `/forgot-password`.
+1. From `/login`, click **Forgot your password?** to open `/forgot-password`.
 2. Enter the email associated with your account.
 3. Submit. The portal always returns a 204 No Content response — even if no account exists for that email — so an attacker cannot enumerate users.
 4. Check your inbox. If an account exists, a message with the subject **"BomLens Portal - Reset your password"** arrives within ~30 seconds.
 
-The reset link is **valid for 24 hours and can be used once**. After expiry or first use, the token is revoked.
+The reset link is **valid for 1 hour and can be used once**. After expiry or first use, the token is revoked.
 
 ![Forgot password page — email input with anti-enumeration submit](/img/screenshots/user-auth-forgot.png)
 
@@ -57,7 +56,7 @@ The reset link is **valid for 24 hours and can be used once**. After expiry or f
 
 The link in the email lands on `/reset-password?token=<opaque>`.
 
-1. Enter the new password (≥ 12 characters, must not match the breach dictionary).
+1. Enter the new password (at least 8 characters, must not match the list of commonly used passwords).
 2. Confirm it in the second field.
 3. Submit.
 
@@ -67,7 +66,7 @@ API keys are not affected. They are a separate credential with their own lifecyc
 
 If the token has expired or has already been used, the page renders an error with a link back to `/forgot-password` to request a fresh one.
 
-## Two-step sign-in
+## Two-factor sign-in {#two-step-sign-in}
 
 A password can be guessed, reused, or phished. Turning on a second factor means
 a sign-in also needs a six-digit code from an app on your phone, which changes
@@ -77,14 +76,12 @@ This is off until you turn it on, and you turn it on for yourself.
 
 ### Turn it on
 
-1. Open `/profile` and find **Two-step sign-in**.
-2. Click **Set up**, then enter your current password. You are asked again
+1. Open `/profile` and find **Two-factor sign-in**.
+2. Click **Set up two-factor sign-in**, then enter your current password. You are asked again
    even though you are signed in: what setting this up hands out keeps working
    after a password change, so an open browser tab is not enough on its own.
-3. The portal shows a QR code and, below it, the same secret as text.
-4. Scan the code with an authenticator app, or type the text version in if you
-   are on a desktop app, your camera will not focus, or you are using a screen
-   reader.
+3. The portal shows the setup key as text. It shows no QR code.
+4. Type the key into an authenticator app (choose the manual or "enter a setup key" option).
 5. Enter the six digits the app shows, and submit.
 
 The step between showing the secret and asking for a code is not ceremony.
@@ -145,17 +142,21 @@ factor from your account, and you are told when that happens.
 
 If GitHub or Google is configured, the `/login` page shows the corresponding buttons below the email field.
 
-1. Click **Continue with GitHub** or **Continue with Google**.
+1. Click **Sign in with GitHub** or **Sign in with Google**.
 2. Approve the access request on the provider's consent screen.
 3. You are redirected back to the portal and signed in.
 
-**First-time OAuth sign-in** auto-creates an account from the provider's verified email. A personal team is provisioned automatically (named `<your-handle>`'s team).
+**First-time OAuth sign-in** auto-creates an account from the provider's verified email. A personal team is provisioned automatically, named `Personal team (<first characters of your id>)`.
 
-If you have turned on two-step sign-in, the portal asks for the code after the provider redirects you back, before anything is signed in.
+If you have turned on two-factor sign-in, the portal asks for the code after the provider redirects you back, before anything is signed in.
 
-**Subsequent sign-ins** look up the existing identity by `(provider, provider_user_id)`. The provider's `email` field is **never** used to match — this prevents account-takeover via a recycled email address at the provider.
+**Subsequent sign-ins** look up the existing identity by `(provider, provider_user_id)`. Once an identity is linked, the provider's `email` is not looked at again; only the identity id is. The first time a provider identity is seen, the portal links it to the existing account with the same email, but only when the provider says it verified that address. That limit prevents takeover through an address the provider never confirmed.
 
-Errors are surfaced as i18n-mapped messages. The seven distinct codes cover provider denial, missing scope, expired state, repeated state, identity collision, suspended account, and provider 5xx. Each code points the user to a specific recovery action.
+Errors are surfaced as i18n-mapped messages. The seven messages cover: sign-in cancelled at the provider, an invalid or expired sign-in session (state), a failure to complete sign-in, a disabled account, no organization configured, missing callback parameters, and an unknown error.
+
+## Sign in with SSO {#sign-in-with-sso}
+
+If your company connected its identity provider, `/login` shows **Sign in with SSO**. Choose it and sign in at your provider. With `AUTH_AUTO_REGISTER` off (the default), a person who has no portal account yet is refused with the message "We couldn't complete the sign-in with the provider. Try again." It does not say that no account exists. Ask your administrator to add you, giving the email you sign in with. With it on, the first sign-in creates the account.
 
 ## Manage connected accounts on `/profile`
 
@@ -170,12 +171,12 @@ The Connected Accounts panel highlights every external identity currently linked
 
 ![Profile — Connected Accounts panel showing the linked GitHub identity](/img/screenshots/user-profile-connected-accounts.png)
 
-Password sign-in is not displayed as a row in the Connected Accounts list in this release — it is implicit when your account was registered with email + password (or when you completed a password reset). Password recovery for OAuth-only accounts is on the roadmap; today the only path is the operator-side `/admin/users/{id}/password-reset` endpoint.
+Password sign-in is not displayed as a row in the Connected Accounts list in this release - it is implicit when your account was registered with email + password (or when you completed a password reset). An account created through OAuth can set a password with **Forgot your password?**; an operator can also use `/v1/admin/users/{id}/password-reset`.
 
 Each Connected Accounts row has an **Unlink** button. The portal protects you from locking yourself out:
 
-- If unlinking would leave you with **no sign-in method** (e.g. you have only one OAuth identity and no password set), the request returns HTTP 409 and the UI shows an alert: *"Set a password before unlinking your last OAuth identity."*
-- The fallback path is **Forgot password** — request a reset link, set a password, then return to `/profile` and unlink.
+- If unlinking would leave you with **no sign-in method** (e.g. you have only one OAuth identity and no password set), the request returns HTTP 409 and the UI shows an alert: *"This is your only way to sign in. Set a password before unlinking."* Set a password with **Forgot your password?** before you unlink your last external identity.
+- The fallback path is **Forgot your password?** - request a reset link, set a password, then return to `/profile` and unlink.
 
 Linking a new provider is symmetric: sign out, sign in with the new provider, and the new identity attaches automatically because the verified email matches the existing account.
 

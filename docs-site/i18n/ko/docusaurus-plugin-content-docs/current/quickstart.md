@@ -1,24 +1,24 @@
 ---
 id: quickstart
 title: Quickstart
-description: dev Docker Compose 스택과 데모 데이터셋으로 노트북에서 5분 만에 BomLens Portal을 띄우고, 실제 저장소 첫 스캔까지 실행합니다.
+description: dev Docker Compose 스택과 데모 데이터셋으로 노트북에서 BomLens Portal을 띄우고, 실제 저장소 첫 스캔까지 실행합니다.
 sidebar_label: Quickstart
-sidebar_position: 1
 slug: /quickstart
 ---
 
 # Quickstart
 
-노트북에서 약 5분 만에 BomLens Portal을 실행합니다. 본 페이지는 데이터가 채워진
+노트북에서 BomLens Portal을 실행합니다. 본 페이지는 데이터가 채워진
 대시보드를 곧바로 보여주고, [5단계](#first-real-scan)에서 실제 저장소의 첫
-스캔까지 이어집니다. 프로덕션 배포는
+스캔까지 이어집니다. 처음 시작할 때는 이미지를 내 컴퓨터에서 빌드하므로,
+이미지를 재사용하는 다음 시작보다 오래 걸립니다. 프로덕션 배포는
 [Docker Compose 설치](./installation/docker-compose.md) 또는
 [Helm 차트](./installation/helm.md)를 참고하십시오.
 
 ## 사전 조건
 
 - Docker + `docker-compose`(V1, 하이픈). V2 플러그인도 동작합니다.
-- 여유 자원 4 vCPU / 8 GB RAM, 디스크 10 GB.
+- 여유 자원 4 vCPU / 8 GB RAM, 디스크 10 GB. 처음 시작할 때 backend, frontend, 워커 이미지를 빌드하며(워커 이미지는 약 2.5 GB) 느린 회선이나 작은 장비에서는 시간과 디스크가 더 필요합니다.
 
 ## 1. 스택 기동
 
@@ -31,9 +31,9 @@ cd bomlens-portal
 cp .env.example .env
 ```
 
-dev 이미지는 프로덕션 이미지와 달리 `uvicorn --reload`를 직접 실행하므로, 부팅
-시 마이그레이션을 자동으로 적용하지 않습니다. 스키마를 먼저 생성해야 backend가 기동
-즉시 healthy가 됩니다(아니면 health 게이트가 걸린 `celery-worker`가 `up`을 막습니다).
+마이그레이션을 먼저 적용해야 backend가 기동 즉시 healthy가 되고 health 게이트가 걸린
+`celery-worker`가 `up`을 막지 않습니다. 이 명령은 처음 실행할 때 backend 이미지도 빌드하며,
+다시 실행해도 안전합니다.
 
 <!-- docs-uat: id=qs-migrate kind=shell ctx=host expect=exit:0 retry=20x3s tier=gate -->
 ```bash
@@ -48,8 +48,9 @@ docker-compose -f docker-compose.dev.yml up -d
 ```
 
 <!-- docs-uat: id=qs-health kind=api ctx=host url=/health/ready expect=status:200 retry=40x6s tier=gate -->
-스키마가 이미 적용돼 있어 약 30초 안에 `postgres`, `redis`, `backend`,
+스키마가 이미 적용돼 있어, 이미지 빌드가 끝나면 약 30초 안에 `postgres`, `redis`, `backend`,
 `celery-worker`, `frontend` 컨테이너가 모두 healthy 상태가 됩니다 (`docker-compose -f docker-compose.dev.yml ps`).
+처음 `up`은 워커와 frontend 이미지도 빌드하며, 이 부분이 가장 오래 걸립니다.
 
 ## 2. 데모 데이터 시드
 
@@ -59,7 +60,7 @@ docker-compose -f docker-compose.dev.yml exec backend \
   python -m scripts.seed_demo --demo-only
 ```
 
-조직 1개, 팀 3개, 사용자 5명, 프로젝트 5개, 그리고 현실적인 CVE·라이선스
+조직 1개, 팀 3개, 사용자 6명, 프로젝트 5개, 그리고 현실적인 CVE·라이선스
 finding·의무사항 묶음이 약 10초 안에 생성됩니다. (`--demo-only`는 nightly
 스펙 하네스가 기본으로 심는 내부 검증용 픽스처를 건너뛰어, 프로젝트 목록이
 이 가이드의 설명과 정확히 일치하게 합니다.)
@@ -81,7 +82,7 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 어떤 화면을 볼지 고르는 것처럼 읽히지만, 실제로는 누구의 데이터를 볼지가 갈릴
 뿐이기 때문입니다.
 
-데모 비밀번호는 `.env.example`에 정의되어 있으며 의도적으로 약하게 잡혀 있습니다.
+데모 비밀번호는 `.env.example`의 값이 아니라 시드의 기본값이며 의도적으로 약합니다.
 외부에 노출될 수 있는 호스트에서는 절대 그대로 쓰지 마십시오.
 
 ## 4. 둘러보기
@@ -91,8 +92,8 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → Frontend 팀의 프로젝트** — 데이터가 가장 풍부한 케이스. **취약점**
   탭을 열어 7단계 VEX 트리아지 흐름을 확인해 보세요.
-- **Components & licenses** — 허용 / 조건부 / 금지 라이선스 비중을 도넛으로 표시합니다.
-- **SBOM** — CycloneDX 또는 SPDX로 다운로드합니다.
+- **컴플라이언스** 탭 — 허용 / 조건부 / 금지 라이선스 비중을 도넛으로 표시합니다.
+- **보고서** 탭 — CycloneDX 또는 SPDX로 다운로드합니다.
 
 ![Project list — 시드된 5개 프로젝트의 심각도 롤업](/img/screenshots/user-projects-list.png)
 
@@ -118,15 +119,33 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 새 스택에서는 워커가 Trivy 취약점 데이터베이스를 백그라운드로 내려받습니다
 (인터넷 연결 시 1~3분). 다운로드가 끝나기 전에 완료된 스캔은 **컴포넌트는
 보이지만 취약점이 0건**으로 나옵니다 — 데이터베이스가 아직 도착하지 않은
-것이지, 깨끗하다는 판정이 아닙니다. 재스캔은 필요 없습니다. 데이터베이스가
-도착하면 자동 재매칭이 결과를 채웁니다.
-[취약점 데이터](./admin-guide/vulnerability-data.md) 참고.
+것이지, 깨끗하다는 판정이 아닙니다. 다운로드가 끝났는지는
+`docker-compose -f docker-compose.dev.yml logs celery-worker | grep trivy_db_download_complete`로
+확인합니다. 자동 재매칭은 6시간마다 돌므로, 결과를 바로 보려면 다운로드가 끝난 뒤
+다시 스캔하십시오. [취약점 데이터](./admin-guide/vulnerability-data.md) 참고.
 :::
 
 사설 저장소는 자격 증명을 먼저 등록해야 합니다.
 [사설 저장소](./user-guide/projects.md#사설-저장소) 참고. 스캔 전체
 레퍼런스(컨테이너 스캔, SBOM 업로드, 취소, 문제 해결)는
 [스캔](./user-guide/scans.md)입니다.
+
+## 6. 첫 게이트 결과 보기 {#first-gate-result}
+
+빌드 게이트는 CI가 묻는 것, 곧 이 프로젝트가 규칙을 통과하는지입니다. 노트북에서도 API 키로 물어볼 수 있습니다.
+
+<!-- docs-uat: id=qs-first-gate kind=manual tier=manual -->
+1. 사이드바의 **통합**에서 **API 키**를 찾아 **API 키 생성**을 클릭합니다. 범위는 **프로젝트**로 하고 내 프로젝트를 고른 뒤 만듭니다. 키는 한 번만 표시되므로 복사해 둡니다.
+2. 주소창의 `/projects/<project-id>`에서 프로젝트 id를 복사하고 결과를 요청합니다.
+
+<!-- docs-uat: id=qs-first-gate-command kind=shell ctx=host tier=manual waiver=needs-the-api-key-from-the-running-stack -->
+```bash
+export TRUSTEDOSS_API_KEY=<복사한 키>
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -sS http://localhost:8000/v1/projects/<project-id>/gate-result
+```
+
+응답에는 전체 `gate`(`pass` 또는 `fail`)와 게이트별 결과가 들어 있습니다. 막은 항목은 프로젝트의 **취약점**과 **컴플라이언스** 탭에서 찾습니다. CI 작업은 같은 질문을 하고 `fail`이면 빌드를 실패시킵니다. 이는 CI 실행기가 접속할 수 있는 포털이 있어야 하므로 먼저 [서버에 설치](./installation/docker-compose.md)하십시오. [API 키](./admin-guide/api-keys.md)를 참고하십시오.
 
 ## 다음 단계
 

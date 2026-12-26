@@ -190,5 +190,5 @@ enforcement setting networkPolicy.enabled isolates nothing. Check that the CNI
 enforces NetworkPolicy, and try a connection out of a Job labelled
 bomlens.engine/network=none: it must be blocked. The engine's Pods run stage 1
 as root, so this namespace must be at Pod Security "baseline" or looser. See
-docs-site/docs/admin-guide/dynamic-scan-executor.md "engine-helm".
+docs-site/docs/admin-guide/scan-engine.md "engine-helm".
 {{- end }}

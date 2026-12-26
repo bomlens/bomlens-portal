@@ -3,7 +3,6 @@ id: integrations
 title: 통합
 description: /integrations 페이지에서 CI 러너용 API Key를 발급하고 GitHub·GitLab Webhook을 구성합니다.
 sidebar_label: 통합
-sidebar_position: 9
 ---
 
 # 통합
@@ -19,7 +18,7 @@ sidebar_position: 9
 
 ## API Key
 
-`/integrations`를 열고 **API 키** 섹션으로 스크롤합니다. 목록은 본인이 관리할 수 있는 모든 Key를 표시합니다 — 라벨, prefix, scope, 만료, 마지막 사용 메타데이터. 마지막 사용 시각은 정확한 요청 시각이 아니라 15분 단위로 반올림됩니다. 이유는 [Key 목록](../admin-guide/api-keys.md#key-목록)을 참고하세요.
+`/integrations`를 열고 **API 키** 섹션으로 스크롤합니다. 목록은 본인이 관리할 수 있는 모든 Key를 표시합니다 — 라벨, prefix, scope, 만료, 마지막 사용 메타데이터. 마지막 사용 시각은 정확한 요청 시각이 아니라 15분 단위로 반올림됩니다. 이유는 [Key 목록](../admin-guide/api-keys.md#listing-keys)을 참고하세요.
 
 ![통합 — Create 버튼과 Key 표가 있는 API keys 섹션](/img/screenshots/user-integrations-keys.png)
 
@@ -31,7 +30,7 @@ sidebar_position: 9
 
 2. 폼을 채웁니다.
    - **이름** — Key 용도를 떠올리게 하는 자유 텍스트(예: `github-action-checkout-service`).
-   - **범위** — 드롭다운에는 `org`, `team`, `project` 가운데 본인이 발급할 수 있는 scope만 나열됩니다. 낮은 scope가 더 엄격합니다. 필요한 호출을 커버하는 가장 작은 scope를 선택하세요. 폼에는 `team_id`(scope=`team`일 때 필수)와 `project_id`(scope=`project`일 때 필수)를 위한 평문 UUID 입력란이 있습니다. 해당 admin 페이지에서 ID를 복사해 넣으세요.
+   - **범위** — 드롭다운에는 `org`, `team`, `project` 가운데 본인이 발급할 수 있는 scope만 나열됩니다. 낮은 scope가 더 엄격합니다. 필요한 호출을 커버하는 가장 작은 scope를 선택하세요. 폼에는 **팀**(scope=`team`일 때 필수)과 **프로젝트**(scope=`project`일 때 필수) 선택기가 있습니다.
    - [이 키가 할 수 있는 일] - 기본값인 [읽기 전용] 또는 [읽기·쓰기]입니다. 아래 [읽기 전용 키](#read-only-keys)를 참고하세요.
    - **만료 기간** — **만료 없음** 또는 30 / 90 / 180 / 365일 프리셋 가운데 하나입니다. 선택한 기간이 지나면 Key는 인증되지 않고, 그 Key를 쓰는 CI 호출은 실패합니다. 파이프라인 로그로 유출된 Key도 누군가 폐기할 때까지 살아 있지 않고 스스로 만료되므로, CI용 Key에는 TTL을 지정하고 주기적으로 교체하세요.
 
@@ -67,7 +66,16 @@ scope는 키가 어디에 닿을 수 있는지를 정하고, 권한 폭은 거�
 
 서비스 계정은 자동화를 위한 신원입니다. 서비스 계정으로 발급한 키는 그 계정이 살아 있는 동안 동작하므로 사람이 오가는 것과 무관해집니다.
 
-이 페이지의 키 목록 위에 있는 [서비스 계정] 패널에서 만듭니다. 만든 사람이 담당자가 됩니다. 담당자는 인증에 관여하지 않습니다. 관리하는 사람 없는 자격증명에도 이름 하나는 남아 있게 하려고 두는 자리입니다.
+이 페이지의 키 목록 위에 있는 [서비스 계정] 패널에서 만듭니다. 그 팀의 직접 팀 관리자(또는 슈퍼 관리자)만 만들 수 있습니다. 키 발급 폼에는 서비스 계정을 고르는 칸이 없으므로 `POST /v1/api-keys`에 `service_account_id`를 넣어 발급합니다.
+
+<!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
+```bash
+curl -sS -X POST https://<your-host>/v1/api-keys \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name": "nightly-build", "scope": "team", "team_id": "<team-uuid>", "service_account_id": "<service-account-uuid>"}'
+```
+
+만든 사람이 담당자가 됩니다. 담당자는 인증에 관여하지 않습니다. 관리하는 사람 없는 자격증명에도 이름 하나는 남아 있게 하려고 두는 자리입니다.
 
 담당자는 그 계정이 속한 팀의 구성원이어야 합니다. 팀 밖의 사람은 자격증명에 대해 물어볼 수 있는 사람이 아니라 검사를 통과시키는 이름일 뿐이므로 거절합니다. 발급할 때 다시 확인하므로, 나중에 팀을 떠난 담당자는 더 이상 담당자로 세지 않습니다.
 
@@ -155,7 +163,7 @@ GitHub에 등록할 URL — `https://<your-host>/v1/webhooks/github`.
 - **Signature:** `X-Hub-Signature-256`. 프로젝트별 `webhook_secret`을 키로 raw body에 대해 HMAC-SHA256.
 - **Events:** `push`와 `pull_request`가 지원되는 트리거.
 
-포털은 인바운드 전송을 검증하기 위해 프로젝트별 `webhook_secret` 필드를 저장합니다. 해당 시크릿을 생성·회전하는 UI는 현재 릴리스에서 노출되지 않습니다 — [로드맵](#로드맵) 참고. 현재는 운영자가 서버 측에서 시크릿을 부트스트랩합니다.
+포털은 인바운드 전송을 검증하기 위해 프로젝트별 `webhook_secret`을 저장합니다. 팀 관리자가 `POST /v1/projects/{id}/webhook-secret`로 만들며 값은 한 번만 보여 줍니다. 화면은 없습니다. [Webhook 시크릿 발급](../ci-integration/webhooks.md#webhook-시크릿-발급)을 참고하세요.
 
 ### GitLab
 
@@ -172,7 +180,7 @@ GitLab에 등록할 URL — `https://<your-host>/v1/webhooks/gitlab`.
 <!-- docs-uat: id=integrations-github-webhook-202 kind=manual tier=manual -->
 - GitHub에 Webhook 등록 후 커밋을 푸시하고 GitHub의 **Webhook deliveries** 뷰에서 HTTP 200 성공 전송을 확인하세요.
 <!-- docs-uat: id=integrations-audit-events kind=manual tier=manual -->
-- super-admin이 `/admin/audit`에서 `target_table=api_keys&action=create`와 `target_table=webhook_deliveries&action=create` 이벤트를 확인할 수 있습니다. 현재 감사 로그는 super-admin 전용입니다 — [로드맵](#로드맵) 참고.
+- 슈퍼 관리자는 SQL로 생성된 키를 확인할 수 있습니다. `SELECT created_at, actor_user_id FROM audit_logs WHERE target_table = 'api_keys' AND action = 'create';` 감사 화면의 필터는 `api_keys`와 `webhook_deliveries`를 받지 않습니다. 팀 관리자는 `GET /v1/audit`로 팀의 감사 행을 읽습니다(화면 없음).
 
 ## 트러블슈팅
 
@@ -187,9 +195,8 @@ GitLab에 등록할 URL — `https://<your-host>/v1/webhooks/gitlab`.
 매뉴얼이 이전에 약속했으나 v0.10.0에 포함되지 않은 항목.
 
 - Key 생성 폼의 임의 만료 값 입력. 예정입니다. 현재 폼은 Never와 30 / 90 / 180 / 365일 프리셋을 제공하고, 그 밖의 TTL은 API의 `expires_in_days`(1~1825일)로 직접 발급해야 합니다.
-- Key 생성 폼의 팀/프로젝트 선택기 — 예정. 현재 폼은 평문 UUID 입력을 받습니다.
-- **Project Settings → CI/CD** 서브탭과 **Rotate webhook secret** 동작 — 예정. 현재 프로젝트별 `webhook_secret`은 서버 측에서 부트스트랩됩니다.
-- 팀 관리자를 위한 팀 범위 감사 로그(`/audit`) — 예정. 현재 감사 로그는 super-admin 전용 (`/admin/audit`).
+- 팀 범위 감사 로그 화면 — 예정. 팀 관리자는 지금 `GET /v1/audit`로 읽습니다.
+- 프로젝트 설정 화면의 **Rotate webhook secret** 동작 — 예정. 지금은 위 API만 가능합니다.
 
 ## 함께 보기
 

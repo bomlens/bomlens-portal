@@ -3,12 +3,11 @@ id: package-lookup
 title: Package lookup
 description: Check a package's license and known advisories before it is pulled in, and see whether it is already used internally.
 sidebar_label: Package lookup
-sidebar_position: 6
 ---
 
 # Package lookup
 
-[Search](./search.md) only covers what has already been scanned. Package lookup answers the question that comes before that: *should we pull this in at all*. It queries the external package catalog ([deps.dev](https://deps.dev)) directly, so a package that has never touched a build here still shows its license and known advisories.
+[Search](./search.md) only covers what has already been scanned. Package lookup answers the question that comes before that: *should we pull this in at all*. It queries the external package catalog ([deps.dev](https://deps.dev)) directly, so a package that has never touched a build here still shows its license and known advisories. The package name and ecosystem you type are sent to that external service.
 
 Reach it from the command palette (**⌘K** / **Ctrl+K**, "Look up a package externally") or at `/packages/lookup`.
 
@@ -24,7 +23,7 @@ The result shows the package's current version, its license(s), and a count of k
 
 ## Internal usage
 
-Every result also reports whether the package is already used somewhere internally: which projects, and at which version each one has it. An empty list means no project has pulled it in yet, so a pre-adoption request for it will not be a duplicate.
+Every result also reports whether the package is already used somewhere internally: which projects, and at which version each one has it. The list reads the latest succeeded scan of each project you can see, in your team scope, and skips archived projects. An empty list therefore does not prove that nobody uses the package: another team can be using it.
 
 This match is exact, on the package's identity (its purl without a version), not a text search. A package with a similar name is never shown here by mistake.
 
@@ -37,7 +36,7 @@ Where [Intake](./approvals.md#intake-requests) is turned on, a result carries a 
 <!-- docs-uat: id=external-package-lookup-api kind=api auth=viewer url=/v1/external-packages?ecosystem=npm&name=lodash expect=status:200 tier=nightly -->
 1. `GET /v1/external-packages?ecosystem=npm&name=lodash` returns 200 with `found`, `licenses`, `advisory_count`, and `internal_projects`.
 <!-- docs-uat: id=external-package-lookup-not-found kind=api auth=viewer url=/v1/external-packages?ecosystem=npm&name=this-package-does-not-exist-xyz-123 expect=status:200 tier=nightly -->
-2. A package the catalog has never heard of returns 200 with `found: false`, not an error.
+2. A package the catalog has never heard of returns 200 with `found: false`, not an error. Other answers are `404` (the lookup is turned off), `422` (an ecosystem the lookup does not know) and `502` (the catalog did not answer).
 <!-- docs-uat: id=external-package-lookup-rate-limits kind=manual tier=manual waiver=rate-limit-count-not-a-single-check -->
 3. Rate limits: 10 package lookups per minute, 20 advisory lookups per minute (both per authenticated user).
 

@@ -1,17 +1,18 @@
 ---
 id: quickstart
 title: Quickstart
-description: Bring BomLens Portal up on your laptop in 5 minutes with the dev Docker Compose stack, a seeded demo dataset, and your first real scan.
+description: Bring BomLens Portal up on your laptop with the dev Docker Compose stack, a seeded demo dataset, and your first real scan.
 sidebar_label: Quickstart
-sidebar_position: 1
 slug: /quickstart
 ---
 
 # Quickstart
 
-Run BomLens Portal on your laptop in about 5 minutes. This page gives you a
+Run BomLens Portal on your laptop. This page gives you a
 populated dashboard you can click through — and, in
-[step 5](#first-real-scan), your first scan of a real repository. For a
+[step 5](#first-real-scan), your first scan of a real repository. The first
+start builds the images on your machine, so it takes longer than later starts,
+which reuse them. For a
 production deployment, see
 [Install with Docker Compose](./installation/docker-compose.md) or the
 [Helm chart](./installation/helm.md).
@@ -19,7 +20,9 @@ production deployment, see
 ## Prerequisites
 
 - Docker + `docker-compose` (V1, hyphenated) — V2 plugin also works.
-- 4 vCPU / 8 GB RAM free, 10 GB free disk.
+- 4 vCPU / 8 GB RAM free, 10 GB free disk. The first start builds the backend,
+  frontend and worker images (the worker image is about 2.5 GB), so allow
+  extra time and disk on a slow connection or a small machine.
 
 ## 1. Start the stack
 
@@ -32,10 +35,9 @@ cd bomlens-portal
 cp .env.example .env
 ```
 
-The dev image runs `uvicorn --reload` directly, so — unlike the production
-image — it does not auto-apply migrations on boot. Create the schema first, so
-the backend reports healthy as soon as it starts (otherwise the
-health-gated `celery-worker` blocks `up`):
+Apply the migrations first, so the backend reports healthy as soon as it
+starts and the health-gated `celery-worker` does not block `up`. The command
+also builds the backend image on the first run, and it is safe to run again:
 
 <!-- docs-uat: id=qs-migrate kind=shell ctx=host expect=exit:0 retry=20x3s tier=gate -->
 ```bash
@@ -50,9 +52,10 @@ docker-compose -f docker-compose.dev.yml up -d
 ```
 
 <!-- docs-uat: id=qs-health kind=api ctx=host url=/health/ready expect=status:200 retry=40x6s tier=gate -->
-The schema is already applied, so `postgres`, `redis`, `backend`,
+The schema is already applied, so once the images are built `postgres`, `redis`, `backend`,
 `celery-worker`, and `frontend` report healthy within about 30 seconds
-(`docker-compose -f docker-compose.dev.yml ps`).
+(`docker-compose -f docker-compose.dev.yml ps`). The first `up` also builds the
+worker and frontend images, which is the slow part.
 
 ## 2. Seed the demo dataset
 
@@ -62,7 +65,7 @@ docker-compose -f docker-compose.dev.yml exec backend \
   python -m scripts.seed_demo --demo-only
 ```
 
-This creates one organization, three teams, five users, five projects, plus
+This creates one organization, three teams, six users, five projects, plus
 a realistic mix of CVEs, license findings, and obligations — about
 10 seconds. (`--demo-only` skips the internal verification fixtures the
 nightly spec harness seeds by default, so the project list matches this
@@ -85,8 +88,8 @@ admin that also holds an admin seat on the Frontend team, and it is the one the
 login page offers, because a team name in an address reads like a choice of
 screen when it is really a choice of whose data you see.
 
-The demo password is set in `.env.example` and is intentionally weak — never
-reuse it on a host that anyone else can reach.
+The demo password is the seed's default, not a value in `.env.example`, and it is
+intentionally weak - never reuse it on a host that anyone else can reach.
 
 ## 4. Look around
 
@@ -95,9 +98,9 @@ reuse it on a host that anyone else can reach.
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → the Frontend team's project** — the richest dataset; click the
   **Vulnerabilities** tab to see the 7-state VEX triage flow.
-- **Components & licenses** — the donut shows the allowed / conditional /
+- **Compliance** tab - the donut shows the allowed / conditional /
   forbidden mix.
-- **SBOM** — download CycloneDX or SPDX.
+- **Reports** tab - download CycloneDX or SPDX.
 
 ![Project list — five seeded projects with severity roll-up](/img/screenshots/user-projects-list.png)
 
@@ -109,7 +112,7 @@ your own code. Still on the demo stack:
 <!-- docs-uat: id=qs-first-real-scan kind=manual tier=manual -->
 1. Click **Projects** in the sidebar, then **New project** (top-right).
 2. Enter a **Name** and a public **Git URL** — any repository with a lockfile
-   works — then click **Create**.
+   works - then click **Create project**.
 3. Click **Scan** (on the project row in the list, or in the project detail
    header), keep the **Source** scan type, and click **Start scan**.
 4. A drawer streams the pipeline stages live (fetch → cdxgen → scancode →
@@ -123,8 +126,10 @@ your own code. Still on the demo stack:
 On a fresh stack the worker downloads the Trivy vulnerability database in the
 background (1–3 minutes with internet egress). A scan that finishes before the
 download does shows its **components but zero vulnerabilities** — that is the
-DB still arriving, not a clean bill of health. No re-scan is needed: the
-automatic re-match fills the findings in once the DB lands. See
+DB still arriving, not a clean bill of health. Check that the download has
+finished with `docker-compose -f docker-compose.dev.yml logs celery-worker | grep trivy_db_download_complete`.
+The automatic re-match runs every 6 hours, so to see the findings now, scan
+again after the download has finished. See
 [Vulnerability data](./admin-guide/vulnerability-data.md).
 :::
 
@@ -132,6 +137,29 @@ A private repository needs a credential first — see
 [Private repositories](./user-guide/projects.md#private-repositories). The full
 scan reference (container scans, SBOM upload, cancelling, troubleshooting) is
 [Scans](./user-guide/scans.md).
+
+## 6. See the first gate result {#first-gate-result}
+
+The build gate is what CI asks: does this project pass its rules? You can ask
+it from your laptop, with an API key:
+
+<!-- docs-uat: id=qs-first-gate kind=manual tier=manual -->
+1. Open **Integrations** in the sidebar, find **API keys** and click **Create API key**.
+   Pick the scope **project** and your project, then **Create**. Copy the key; it is shown once.
+2. Copy the project id from the address bar (`/projects/<project-id>`) and ask for the result:
+
+<!-- docs-uat: id=qs-first-gate-command kind=shell ctx=host tier=manual waiver=needs-the-api-key-from-the-running-stack -->
+```bash
+export TRUSTEDOSS_API_KEY=<the key you copied>
+printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -sS http://localhost:8000/v1/projects/<project-id>/gate-result
+```
+
+The answer carries the overall `gate` (`pass` or `fail`) and the result of each
+gate. Open the project's **Vulnerabilities** and **Compliance** tabs to see the
+findings that blocked it. A CI job asks the same question and fails the build
+on `fail`; that needs a portal the CI runner can reach, so [install on a
+server](./installation/docker-compose.md) first. See [API keys](./admin-guide/api-keys.md).
 
 ## What next
 

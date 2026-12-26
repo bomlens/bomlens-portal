@@ -3,7 +3,6 @@ id: docker-compose
 title: Docker Compose 설치
 description: docker-compose V1과 번들 설치 마법사로 Linux 호스트에 BomLens Portal을 설치하는 단계별 안내.
 sidebar_label: Docker Compose
-sidebar_position: 1
 ---
 
 # Docker Compose 설치
@@ -17,12 +16,13 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 ## 사전 요구사항
 
 - **Linux 호스트** (Ubuntu 22.04 LTS, Debian 12, RHEL 9에서 검증). macOS는 개발용으로만 작동하며 프로덕션 대상이 아닙니다.
-- **Docker Compose.** `docker-compose`(V1, 하이픈)가 프로젝트 표준이며, `install.sh` 마법사는 이를 우선 사용하되 V1이 없으면 **`docker compose`(V2) 플러그인으로 폴백**하므로 최신 호스트에서도 그대로 동작합니다. [V1/V2 안내](#왜-docker-compose-v1-인가) 참고.
+- **Docker Compose.** `docker-compose`(V1, 하이픈)가 프로젝트 표준입니다. `install.sh` 마법사는 V1이 없으면 `docker compose`(V2) 플러그인으로 대신 동작하지만, `scripts/backup.sh`, `scripts/restore.sh`, `scripts/upgrade.sh`는 V2만 있는 호스트에서 "docker-compose (V1) is required."를 내고 멈추므로 cron 백업이 매일 밤 실패합니다. 운영 호스트에는 V1 1.29.2를 설치하십시오(아래). [V1/V2 안내](#왜-docker-compose-v1-인가) 참고.
+- **`python3`**: `install.sh`와 `upgrade.sh`가 호스트에서 `.env`를 고치는 데 씁니다.
 - **`openssl`**: SECRET_KEY와 데이터베이스 비밀번호 생성에 사용.
 - **`curl`**: 설치 후 health 프로브에 사용.
 - **외부 HTTPS 접근**: 포털 이미지 **및** Trivy DB가 게시되는 GitHub Container Registry(`ghcr.io`)에 도달 가능해야 합니다. air-gapped 운영은 Trivy DB를 사내 OCI 레지스트리에 미러링하는 방식으로 지원합니다. [취약점 데이터 — Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조.
-- **디스크**: 이미지·workspace 마운트·최소 7일치 백업을 위해 20 GB 이상 여유.
-- **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요.
+- **디스크**: 이미지·workspace 마운트·최소 7일치 백업을 위해 20 GB 이상 여유. 바쁜 설치의 백업에는 작업 공간 전체가 들어가므로 더 두십시오.
+- **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요. 평가용 스택의 사양은 [Quickstart](../quickstart.md)가 기준입니다.
 
 환경 검증:
 
@@ -32,7 +32,17 @@ docker-compose --version           # Compose 1.x (권장)
 docker compose version             # Compose v2.2.3 이상
 openssl version
 curl --version
+python3 --version
 df -h /                            # 20 GB 이상 여유
+```
+
+Docker Engine을 설치한 뒤 Compose V1(버전 고정)을 설치하려면 다음과 같이 합니다.
+
+```bash
+sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" \
+  -o /usr/local/bin/docker-compose
+sudo chmod +x /usr/local/bin/docker-compose
+docker-compose --version    # docker-compose version 1.29.2
 ```
 
 ## 평가용 설치 (dev 스택)
@@ -40,13 +50,12 @@ df -h /                            # 20 GB 이상 여유
 프로덕션 호스트를 준비하기 전에 BomLens Portal을 *체험*하고 싶으신가요?
 **dev 스택**(`docker-compose.dev.yml`)은 클론에서 포털을 띄우고 현실적인 데모
 데이터를 시드합니다. 클론·마이그레이션·`up`·시드·로그인 계정까지의 절차는
-[Quickstart](../quickstart.md)가 단일 기준입니다. **2 vCPU / 4 GB RAM**
-호스트에서 약 5분이 걸리고 [실제 저장소 첫
+[Quickstart](../quickstart.md)가 단일 기준입니다. [실제 저장소 첫
 스캔](../quickstart.md#first-real-scan)으로 끝납니다. 본 페이지는 Quickstart가
 다루지 않는 것만 담습니다: 프로덕션 사양, TLS, 그리고 아래의 설치 마법사.
 
 :::note 언제 사용하나
-노트북, 일회용 클라우드 VM, 또는 **2 vCPU / 4 GB RAM** 호스트. 실제 배포에는
+노트북이나 일회용 클라우드 VM. 필요한 사양과 첫 시작에 걸리는 시간(이미지를 빌드합니다)은 Quickstart에 있습니다. 실제 배포에는
 [설치 마법사](#2단계--설치-마법사-실행)를 사용하세요. dev 스택은 프로덕션
 하드닝(TLS, 역할 분리, 6 GB 스캔 워커)을 첫 체험의 낮은 마찰과 맞바꿉니다. 공개
 인터넷에 노출하지 마세요.
@@ -113,13 +122,13 @@ backend는 인증이 필요 없는 health 엔드포인트를 **두 개** 노출�
 
 `/health/ready`는 스키마가 HEAD와 일치할 때만 `200 {"status":"ready","redis":"ok"|"degraded"}`를 반환합니다. 그렇지 않으면 RFC 7807 `application/problem+json` 본문으로 리비전 불일치를 요약한 `503`을 반환하며(DSN 이나 자격 증명은 절대 노출하지 않습니다), 이때도 같은 `redis` 필드가 함께 들어 있습니다. 이 필드는 관측용일 뿐입니다. 로그인 시도 제한기와 요청 빈도 제한기 등 Redis를 사용하는 요청 경로 제어는 이미 Redis 장애 시 열어 두도록(fail open) 설계돼 있으므로, Redis 장애가 200 응답을 503으로 바꾸는 일은 없습니다. `degraded`로 표시될 때 무엇을 확인해야 하는지는 [온콜 런북](../admin-guide/oncall-runbook.md#redis-degraded)을 참고하십시오.
 
-(Track B)부터 `backend` 서비스의 Compose `healthcheck`가 **`/health/ready`**를 검사하므로, `depends_on: backend (condition: service_healthy)`를 선언한 `worker-scan`·`worker-default`·`beat` 서비스는 **스키마가 마이그레이션된 뒤에야** 기동합니다. 두 토글 모두에서:
+`backend` 서비스의 Compose `healthcheck`가 **`/health/ready`**를 검사하므로, `depends_on: backend (condition: service_healthy)`를 선언한 `worker-scan`·`worker-default`·`beat` 서비스는 **스키마가 마이그레이션된 뒤에야** 기동합니다. 두 토글 모두에서:
 
 - **`AUTO_MIGRATE=true`**(단일 역할 기본값): backend 컨테이너가 기동 시 `alembic upgrade head`를 실행하고, 완료되면 `/health/ready`가 `200`으로 바뀝니다. 그 후 워커가 마이그레이션된 스키마 위에서 시작합니다. 일반 경로이며 운영자 조치가 필요 없습니다.
 - **`AUTO_MIGRATE=false`**(L1 역할 분리 스택): uvicorn은 `/health`에 즉시 응답하지만, 외부에서 owner 역할로 `alembic upgrade head`(`install.sh` / `upgrade.sh`가 수행)를 실행해 스키마를 HEAD로 올릴 때까지 `/health/ready`는 `503`으로 남습니다(컨테이너는 `health: starting` 유지). 이는 의도된 동작입니다. 워커와 beat는 아직 마이그레이션되지 않은 DB 위에서 시작하는 대신 스키마를 기다립니다. L1 스택에서 마이그레이션을 깜빡하면 backend가 영영 healthy가 되지 않으니 `docker-compose logs backend`를 확인하고 owner 역할 마이그레이션을 실행하세요.
 
-:::note 긴 마이그레이션이 컨테이너를 `unhealthy`로 만들지 않는 이유
-backend healthcheck는 넉넉한 `start_period`(60s)를 사용합니다. 큰 DB의 첫 마이그레이션은 `/health/ready`가 `200`이 되기 전까지 한동안 걸릴 수 있는데, `start_period`가 그 첫 마이그레이션 완료 전에 Docker가 컨테이너를 `unhealthy`로 표시(및 재시작)하지 않도록 막아 줍니다.
+:::note 약 2분 30초보다 긴 마이그레이션은 컨테이너를 `unhealthy`로 만듭니다
+backend healthcheck의 `start_period`는 60초이고, 그 뒤 15초 간격의 점검이 6번 실패하면 `unhealthy`가 됩니다. 마이그레이션이 약 2분 30초보다 오래 걸리면 컨테이너가 `unhealthy`가 되고, 이를 기다리던 서비스가 시작되지 않아 `docker-compose up -d`가 실패합니다. Docker는 이 상태의 컨테이너를 스스로 재시작하지 않습니다. `docker-compose logs backend`로 마이그레이션이 끝난 것을 확인한 뒤 `docker-compose up -d`를 다시 실행하십시오.
 :::
 
 :::tip 가이드 설치는 마법사를 권장
@@ -147,17 +156,28 @@ bash scripts/install.sh
 
 마법사 동작 순서:
 
-1. `docker-compose`, `openssl`, `curl`이 PATH에 있는지 확인.
+1. `docker-compose`(또는 V2 플러그인), `openssl`, `curl`이 PATH에 있는지 확인.
 2. `.env`가 없으면 `.env.example`을 복사 (있다면 백업 후 교체 옵션).
-3. 64-hex `SECRET_KEY`와 강력한 PostgreSQL 비밀번호 생성.
-4. 포털이 노출될 **공개 URL**(`https://`)을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
-5. **마이그레이션 정책 결정**: L1 역할 분리 스택(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)을 감지하면 `.env`에 `AUTO_MIGRATE=false`를 기록해 런타임 컨테이너가 app 역할로 DDL을 시도하지 않게 합니다. 단일 역할 스택은 기본값 `true` 유지.
-6. `docker-compose pull` — 고정된 이미지 풀.
-7. `docker-compose up -d` — 스택 기동. 단일 역할 스택에서는 backend 컨테이너가 기동 시 Alembic 마이그레이션을 자동 적용(`AUTO_MIGRATE=true`); L1에서는 적용하지 않습니다(앞 단계에서 정책 설정).
-8. 백엔드 `/health`가 200 응답할 때까지 60초 폴링.
-9. **owner** 역할(`DATABASE_URL_OWNER`)로 `alembic upgrade head`를 한 번 실행합니다. L1에서는 권위 있는 DDL 패스(런타임 컨테이너는 DML 전용 app DSN만 보유)이고, 단일 역할 스택에서 entrypoint가 이미 마이그레이션한 경우 멱등 재확인이므로 이미 적용된 리비전은 건너뜁니다.
-10. 첫 super-admin 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다.
-11. 최종 URL과 다음 단계 안내 출력.
+3. 기본 스캔 엔진이 쓰는 볼륨과 네트워크 준비.
+4. 64-hex `SECRET_KEY`, `API_KEY_HMAC_SECRET`과 강력한 PostgreSQL 비밀번호 생성.
+5. 포털이 노출될 **공개 URL**(`https://`)을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
+6. **마이그레이션 정책 결정**: L1 역할 분리 스택(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)을 감지하면 `.env`에 `AUTO_MIGRATE=false`를 기록해 런타임 컨테이너가 app 역할로 DDL을 시도하지 않게 합니다. 단일 역할 스택은 기본값 `true` 유지.
+7. `docker-compose pull` — 고정된 이미지 풀.
+8. 컨테이너를 띄우기 전에 설정을 한 번 검사합니다(backend 이미지에서 `python -m scripts.check_config`). 잘못된 값이 있으면 여기서 멈춥니다.
+9. `postgres`, `redis`, `backend`만 먼저 올리고, 백엔드 `/health`가 200 응답할 때까지 60초 폴링.
+10. **owner** 역할(`DATABASE_URL_OWNER`)로 `alembic upgrade head`를 한 번 실행합니다. L1에서는 권위 있는 DDL 패스(런타임 컨테이너는 DML 전용 app DSN만 보유)이고, 단일 역할 스택에서 entrypoint가 이미 마이그레이션한 경우 멱등 재확인이므로 이미 적용된 리비전은 건너뜁니다.
+11. `docker-compose up -d`로 나머지(워커, beat, frontend)를 기동.
+12. 첫 super-admin 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다. `--no-prompt`에서 `INSTALL_ADMIN_PASSWORD`가 없으면 비밀번호를 생성해 한 번 출력합니다.
+13. 최종 URL과 다음 단계 안내 출력.
+
+### 마법사 직후에 정할 두 가지 {#after-the-wizard}
+
+- **`GITHUB_APP_ENCRYPTION_KEY`.** 마법사는 이 키를 만들지 않으며, 운영 설치는 이 키가 설정되기 전에는 비공개 저장소 토큰, 웹훅 비밀값, 레지스트리 자격증명, 다중 인증 비밀값의 저장을 거부합니다(이름과 달리 이 모두를 덮습니다. [하드닝](../admin-guide/hardening.md) 참고). 한 번 생성해 `.env`에 넣고 [`.env` 변경 적용](#apply-env-changes)대로 컨테이너를 다시 만드십시오. 키 사본은 `.env` 백업과 함께 보관합니다.
+
+  ```bash
+  docker-compose exec -T backend python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+  ```
+- **자체 가입.** `AUTH_SELF_REGISTRATION`의 기본값은 `true`여서 `/register`를 열 수 있는 사람은 누구나 계정을 만들 수 있습니다. 사내 설치라면 `.env`에서 `false`로 두십시오. 그러면 `/auth/register`가 404로 응답합니다([하드닝](../admin-guide/hardening.md) 참고).
 
 ### 정상 종료 시 출력
 
@@ -172,7 +192,7 @@ Installation complete
 
 1. 마법사가 출력한 URL을 엽니다.
 2. super-admin 자격증명으로 로그인.
-3. **/admin/health** 방문. backend, postgres, redis, worker, beat 모두 **녹색**이어야 합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드 완료 시 Vulnerability data 카드가 녹색으로 전환됩니다.
+3. **/admin/health** 방문. backend, postgres, redis, worker, beat 모두 **녹색**이어야 합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
 
 Trivy DB 운영(갱신 주기, air-gapped 미러, 트러블슈팅)은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
 
@@ -183,75 +203,97 @@ Trivy DB 운영(갱신 주기, air-gapped 미러, 트러블슈팅)은 [취약점
 ```bash
 sudo crontab -e
 # m h dom mon dow command
-0 3 * * *  cd /opt/trustedoss-portal && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
+PATH=/usr/local/bin:/usr/bin:/bin
+0 3 * * *  cd <클론한 디렉터리> && bash scripts/backup.sh >> /var/log/trustedoss-backup.log 2>&1
 ```
 
-`scripts/backup.sh`는 `backups/<타임스탬프>/`에 `postgres.sql.gz`, `workspace.tar.gz`, `manifest.json`을 작성합니다. 7일 이상 지난 백업은 자동 정리됩니다(`.env`의 `BACKUP_RETENTION_DAYS`로 변경).
+`scripts/backup.sh`는 `backups/<타임스탬프>/`에 `postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`을 작성합니다. 7일 이상 지난 백업은 자동 정리됩니다(`.env`의 `BACKUP_RETENTION_DAYS`로 변경).
 
-전체 복원 절차는 [백업·복원](../admin-guide/backup-and-restore.md)을 보세요.
+백업에는 `.env`가 들어 있지 않습니다. 복원한 데이터를 읽으려면 `.env`의 키가 필요하므로 `.env`는 이 호스트 밖에 따로 보관하십시오. 백업을 호스트 밖으로 복사하려면 `scripts/backup-offsite.sh`를 쓰며, `rclone`과 `.env`의 `BACKUP_OFFSITE_REMOTE`가 필요합니다. 전체 복원 절차는 [백업·복원](../admin-guide/backup-and-restore.md)을 보세요.
 
-## 스캔 용량 - worker-scan 크기 산정과 확장 {#scan-capacity-sizing-and-scaling}
+## 스캔 용량 - 스캔 워커 크기 산정과 확장 {#scan-capacity-sizing-and-scaling}
 
 Compose에는 오토스케일러가 없습니다. 큐를 지켜보다가 워커 컨테이너를
 알아서 늘려 주는 계층이 없다는 뜻입니다. 이것은 의도한 선택입니다 -
 Compose 배포에 오케스트레이터를 얹지 않기로 했고, 그래서 운영자가
 미리 용량을 산정해 두고 부족해지면 직접 늘립니다.
 
-**두 워커 서비스.** S3의 큐 분리 이후 프로덕션 스택은 Celery 워커
-서비스를 하나가 아니라 둘 운영합니다.
+**워커 서비스.** 스캔을 어느 서비스가 실행하는지는 스캔 엔진에 따라 다릅니다.
+`docker-compose.yml`의 스택은 기본으로 BomLens 엔진(`SCAN_ENGINE=bomlens`)을
+쓰며, 이때는 다음과 같습니다.
 
-- **`worker-scan`** - 스캔 파이프라인(`scan_source`, `scan_container`,
-  `ingest_sbom`, `scan_reachability`)을 실행합니다. 이 서비스를
-  확장해야만 동시에 도는 스캔 수가 늘어납니다. 스캔 하나는
-  `SCAN_HARD_TIME_LIMIT_SECONDS`(기본 3900초, 65분)까지 슬롯 하나를
-  차지할 수 있으므로, 스캔 처리량과 직결되는 것은 이 서비스의
-  용량입니다.
+- **`worker-engine`** - 소스 스캔과 컨테이너 스캔을 실행합니다(큐
+  `trustedoss.engine`). 스캔 처리량과 직결되는 것은 이 서비스의 용량입니다.
+  동시에 도는 스캔 수는 `ENGINE_CONCURRENCY`(기본 2)에 `worker-engine`
+  컨테이너 수를 곱한 값입니다. `ENGINE_CONCURRENCY`는 compose 파일만 읽으므로
+  바꾸려면 `.env`에 추가하십시오. 실행 중인 스캔 하나는
+  `SCAN_HARD_TIME_LIMIT_SECONDS`(기본 3900초, 65분)까지 엔진 컨테이너 하나를
+  차지합니다.
+- **`worker-scan`** - 스캔 파이프라인의 나머지(SBOM 반입, 도달 가능성 분석)를
+  실행하고, `SCAN_ENGINE=inprocess`에서는 스캔 자체도 실행합니다.
 - **`worker-default`** - 그 밖의 백그라운드 작업(알림, 감사 반출, 티켓
   웹훅, 카탈로그 갱신 beat, 스캔 일정 폴링)을 실행합니다. 짧고 잦은
   작업이라 시간 단위로 도는 스캔 뒤에 절대 줄 서면 안 됩니다. 이
   서비스를 확장해도 스캔 처리량은 늘지 않습니다. 백업은 여기가 아니라
   `worker-security-check`에서 실행합니다.
 
-**용량 계산식.** 스캔 슬롯 하나는 워커 프로세스 하나가 스캔
-파이프라인 하나를 동시에 처리할 수 있는 자리입니다. 슬롯 수는 다음과
-같습니다.
+**용량 계산식.** 스캔 슬롯 하나는 워커 프로세스 하나가 스캔 하나를 동시에
+처리할 수 있는 자리입니다. 기본 엔진에서 슬롯 수는 다음과 같습니다.
+
+```
+슬롯 수 = (worker-engine 컨테이너 수) x ENGINE_CONCURRENCY
+```
+
+`SCAN_ENGINE=inprocess`에서는 `worker-scan`의 슬롯입니다.
 
 ```
 슬롯 수 = WORKER_REPLICAS x CELERY_CONCURRENCY
 ```
 
-`WORKER_REPLICAS`는 `worker-scan` 컨테이너를 몇 개 띄우는지입니다
-(`docker-compose up -d --scale worker-scan=N` - 일반 Compose는
-`deploy.replicas`를 따르지 않으므로 이렇게 지정합니다).
-`CELERY_CONCURRENCY`는 컨테이너 하나가 스캔을 동시에 몇 건 처리하는지입니다
-(`.env`, 기본 2 - cdxgen/scancode/Trivy 파이프라인 하나가 순간적으로
-1.5~2GB를 쓰므로 이 값은 낮게 유지하세요). 스캔 평균 소요를 분 단위로
-`M`이라 하면 슬롯의 시간당 처리량은 다음과 같습니다.
+`WORKER_REPLICAS`는 `worker-scan` 컨테이너 수이고, `CELERY_CONCURRENCY`는 컨테이너 하나가
+스캔을 동시에 몇 건 처리하는지입니다(`.env`, 기본 2. cdxgen/scancode/Trivy
+파이프라인 하나가 순간적으로 1.5~2GB를 쓰므로 낮게 유지하세요). `worker-scan`의
+컨테이너 수는 `.env`의 `WORKER_REPLICAS`가 정하며(`docker-compose.yml`의
+`deploy.replicas: ${WORKER_REPLICAS:-1}`), docker-compose 1.29는 `up`할 때 이를
+적용합니다. 스캔 평균 소요를 분 단위로 `M`이라 하면
+슬롯의 시간당 처리량은 다음과 같습니다.
 
 ```
 시간당 처리 스캔 수 = 슬롯 수 x 60 / M
 ```
 
-배포 기본값(`WORKER_REPLICAS=1`, `CELERY_CONCURRENCY=2`, `M` ≈ 20분)에서는
+배포 기본값(컨테이너 1개, 동시성 2, `M` ≈ 20분)에서는
 슬롯 2개, 시간당 6건입니다. 배포에 들어오는 스캔 요청(푸시, PR 갱신,
 예약 스캔, 웹훅 트리거를 모두 합친 것)이 이보다 많으면 스캔 큐가
 쌓입니다. `j`번째로 도착한 스캔은 대략 `floor((j-1) / 슬롯 수) x M`만큼
 기다린 뒤 시작합니다. 기본 슬롯 2개에 스캔 10건이 한꺼번에 몰리면
 마지막 스캔은 80분 가까이 기다립니다.
 
-**확장하기.** `.env`의 `WORKER_REPLICAS`를 올리고(또는 실행 시
-지정하고) `worker-scan` 서비스를 정확히 지정해 확장하세요 -
-`worker-default`를 확장해서는 이 문제가 풀리지 않습니다.
+**확장하기.** 스캔을 실행하는 서비스의 컨테이너를 늘리고, 메모리가 허용하면 `.env`의
+동시성도 올립니다. 기본 엔진에서 `worker-engine`은 전용 변수가 없습니다.
+컨테이너 수는 덮어쓰기 파일(`docker-compose.override.yml`, 없으면 `docker-compose.yml`
+옆에 만듭니다)에 적고 컨테이너를 다시 만듭니다.
 
-```bash
-docker-compose -f docker-compose.yml up -d --scale worker-scan=4
+```yaml
+services:
+  worker-engine:
+    deploy:
+      replicas: 4
 ```
 
-레플리카를 늘리는 대신 `CELERY_CONCURRENCY`를 올려도 되지만, 레플리카
-쪽을 우선하세요. 컨테이너를 늘리면 cdxgen/scancode/Trivy가 쓰는
+```bash
+docker-compose up -d
+```
+
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose up -d`를 실행합니다. `worker-default`를 늘려도 스캔
+처리량은 늘지 않습니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오.
+덮어쓰기 파일이 적용되지 않습니다. 명령줄의 `--scale`은 다음
+`docker-compose up -d`(`scripts/upgrade.sh` 안의 것 포함)까지만 유효하고, 그 뒤에는
+서비스가 설정된 개수로 돌아갑니다. 컨테이너를 늘리는 대신 동시성을 올려도 되지만,
+컨테이너 쪽을 우선하세요. 컨테이너를 늘리면 cdxgen/scancode/Trivy가 쓰는
 메모리가 여러 cgroup에 나뉘어 실리지만, 동시성만 올리면 한 컨테이너에
 몰립니다. `worker-default`도 같은 방식으로 확장합니다
-(`--scale worker-default=N`). 이 서비스는 작업이 짧아 드물지만, 느린
+(`.env`의 `WORKER_DEFAULT_REPLICAS`). 이 서비스는 작업이 짧아 드물지만, 느린
 티켓 웹훅처럼 하류 연동이 막히면 여기도 밀릴 수
 있습니다.
 
@@ -287,27 +329,68 @@ docker-compose -f docker-compose.yml up -d --scale worker-scan=4
 
 - [ ] `https://<your-host>` 열기 — 로그인 화면이 렌더링되고
   브라우저가 유효한 TLS 자물쇠를 표시(HTTPS 인 경우).
-- [ ] 마법사가 출력한 super-admin 이메일·비밀번호로 로그인.
+- [ ] 설치할 때 정한 super-admin 이메일과 비밀번호로 로그인.
 - [ ] 워커가 **첫 Trivy DB 다운로드**를 마치기를 대기 —
-  `docker-compose -f docker-compose.yml logs --tail=100 worker-scan worker-default | grep trivy_db`
+  `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   가 첫 부팅 후 1~3분 내에 `trivy_db_download_complete`를 보여줍니다.
-  완료 전엔 새 스캔의 Vulnerabilities 탭이 비어 있습니다.
+  완료 전에는 스캔이 취약점 없이 끝날 수 있습니다.
 - [ ] `/admin/teams` → **새 팀**으로 이동 → 이름을 `engineering`
   으로 설정.
 - [ ] 동료에게 `/register`에서 가입을 요청한 뒤,
-  `/admin/users → <user> → Memberships → Add to team`에서 추가.
-- [ ] 동료 세션으로 전환 → `/projects → New project`에서 작은
+  `/admin/teams`에서 팀을 열고 **멤버 추가**를 선택합니다.
+  (`/admin/users`의 멤버십은 읽기 전용입니다.)
+- [ ] 동료 세션으로 전환 → `/projects` → **새 프로젝트**에서 작은
   공개 레포(테스트용)로 프로젝트 생성.
 - [ ] 스캔을 트리거; 우측 슬라이드 진행 드로어가 약 2~5분 안에
-  `bootstrap → fetch → prep → cdxgen → scancode →
-  sbom_upload → vuln_match → finalize` 순서로 진행되어야 합니다. v0.10.0
-  WebSocket 프레임은 호환성을 위해 과거 슬러그 `dt_upload`/`dt_findings`를
-  유지하지만 화면 라벨은 새 이름으로 표시됩니다.
+  단계를 차례로 지나가야 합니다.
 - [ ] 프로젝트의 **취약점** 탭 열기 — 테스트 레포의 CVE 들이
   나열되어야 합니다.
 
-어느 단계든 실패하면 `/docs/installation/troubleshooting`과
+어느 단계든 실패하면 아래 [트러블슈팅](#트러블슈팅)과
 Admin → Health 대시보드를 보세요.
+
+## `.env` 변경 적용 {#apply-env-changes}
+
+Compose는 컨테이너를 만들 때 `.env`를 읽습니다. `docker-compose restart`는 이미 가진 환경 그대로 같은 컨테이너를 시작하므로 바뀐 값이 적용되지 않습니다. 다음 순서로 컨테이너를 다시 만드십시오.
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+`rm`에 `-v`를 붙이지 마십시오. 데이터가 든 명명 볼륨이 삭제됩니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오. `docker-compose.override.yml`이 있다면 적용되지 않습니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있습니다. `stop`은 실행 중인 스캔을 최대 70분 기다리고, `stop`부터 `up -d`가 끝날 때까지 포털을 쓸 수 없으므로 실행 중인 스캔이 없을 때 시작하십시오. Kubernetes에서는 Helm 값을 바꾸고 `helm upgrade`를 실행합니다.
+
+### compose 파일이 전달하지 않는 변수 {#variables-not-passed-on}
+
+`.env`의 한 줄은 `docker-compose.yml`이 그 서비스의 `environment`에 변수를 적어 둔 경우에만 컨테이너에 닿습니다. 애플리케이션이 읽지만 compose 파일이 적어 두지 않은 설정이 몇 가지 있어, `.env`에 적어도 아무 일도 일어나지 않습니다. 업그레이드가 교체하지 않는 `docker-compose.override.yml`에서, 그 값을 읽는 서비스에 지정하십시오.
+
+| 변수 | 읽는 서비스 |
+|---|---|
+| `DISK_HARD_LIMIT_PCT` | `backend`, `worker-default`, `worker-scan` |
+| `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT` | `backend` |
+| `EOL_REFRESH_ENABLED` | `worker-scan`과 `worker-default` |
+| `PASSWORD_RESET_BASE_URL` | `backend`(기본값이 `http://localhost:5173`이라 설정하기 전까지 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다) |
+
+```yaml
+# docker-compose.override.yml
+services:
+  backend:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-default:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+  worker-scan:
+    environment:
+      DISK_HARD_LIMIT_PCT: "95"
+```
+
+`backend`는 API로 시작하는 스캔의 한도를 확인합니다. 예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로(`scan_service.py`의 `_disk_over_hard_limit`, `tasks/scan_scheduler.py`에서 호출) `backend`에만 값을 주면 이들은 기본값으로 계속 막힙니다.
+
+이 표가 전체 목록은 아닙니다. 같은 제한이 있는 모든 설정은 [환경변수](../reference/env-variables.md)에 있습니다.
+
+그다음 위와 같이 컨테이너를 다시 만듭니다. Helm에서는 이런 설정을 values 파일의 `env.extraEnv` 맵에 넣습니다.
 
 ## 트러블슈팅
 
@@ -328,8 +411,10 @@ sudo ss -tlnp | grep -E ':80|:443'
 ### 백엔드가 healthy로 전환되지 않음
 
 ```text
-✗ backend did not become healthy. Run: docker-compose -f docker-compose.yml logs backend
+backend did not answer /health. Run: docker-compose -f docker-compose.yml logs backend
 ```
+
+백엔드는 떠 있지만 스키마가 현재 리비전에 이르지 못하면 마법사는 대신 `backend /health/ready never turned 200`을 출력합니다.
 
 가장 흔한 원인:
 
@@ -343,13 +428,7 @@ cdxgen + scancode + Trivy의 Docker 레이어 캐시는 ~4 GB입니다. `/var/li
 
 ### `.env`를 새로 시작하기
 
-설정을 바꾸려면 `.env`를 고친 뒤 컨테이너를 다시 만들어 읽게 합니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있으므로, 먼저 멈추고 삭제합니다(`rm`에 `-v`를 붙이지 마십시오).
-
-```bash
-docker-compose stop
-docker-compose rm -f
-docker-compose up -d
-```
+설정을 바꾸려면 `.env`를 고친 뒤 컨테이너를 다시 만들어 읽게 합니다. 세 명령과 이유는 [`.env` 변경 적용](#apply-env-changes)에 있습니다.
 
 `.env`에 빠진 값을 채우려면 같은 방법으로 컨테이너를 멈추고 삭제한 뒤 마법사를 실행하고, `Existing .env detected` 질문에는 **Y**(기본값)로 답합니다. 마법사는 파일에 이미 있는 비밀값을 모두 유지하고 빠진 값만 채웁니다. 첫 슈퍼 관리자도 다시 묻는데, 이미 있는 슈퍼 관리자의 이메일을 입력합니다.
 
@@ -396,13 +475,11 @@ docker network rm trustedoss-scan-egress
 
 포털 이미지는 [`release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/release.yml) 워크플로우가 GitHub Container Registry에 게시하며, `vX.Y.Z` git 태그 push(또는 **Run workflow**에 태그 입력)로 트리거됩니다. 이 워크플로우가 push하려면 조직이 GitHub Actions의 패키지 쓰기를 허용해야 합니다: Org → Settings → Actions → Workflow permissions → *Read and write permissions* (또는 패키지의 *Manage Actions access*에서 해당 레포에 *Write* 부여). 워크플로우는 내장 `GITHUB_TOKEN`을 사용하며 별도 PAT는 필요 없습니다.
 
-첫 push 이후 각 패키지 가시성을 **Public**(ghcr 패키지 → Package settings → Change visibility → Public)으로 바꾸면 운영자가 익명으로 `docker pull` 할 수 있고, 설치 마법사가 이에 의존합니다. 릴리스마다 불변 `X.Y.Z` 태그와 이동 가능한 `X.Y` 태그를 게시하며 `latest` 태그는 만들지 않습니다(CLAUDE.md 규칙 #9).
+첫 push 이후 각 패키지 가시성을 **Public**(ghcr 패키지 → Package settings → Change visibility → Public)으로 바꾸면 운영자가 익명으로 `docker pull` 할 수 있고, 설치 마법사가 이에 의존합니다. 릴리스마다 불변 `X.Y.Z` 태그와 이동 가능한 `X.Y` 태그를 게시하며 `latest` 태그는 만들지 않습니다.
 
 ## 왜 docker-compose V1 인가
 
-본 프로젝트의 **개발·CI** 환경은 Compose V1(`docker-compose`)을 표준으로 합니다. V2 문법 차이가 내부 파이프라인에서 검증되지 않으며, dev/CI 영역에 `docker compose`(V2)를 도입한 PR은 리뷰에서 차단됩니다.
-
-이 제약은 내부 한정입니다. **최종 사용자 설치**에서는 `install.sh` 마법사가 V1을 우선 사용하되, V1이 2023년 EOL을 맞은 최신 호스트에서도 동작하도록 V2 플러그인(`docker compose`)으로 폴백합니다. compose 파일 자체는 V1 파일 포맷을 쓰며 V2도 이를 읽습니다.
+이 프로젝트는 Compose V1(`docker-compose`)로 개발하고 시험하며, 이 가이드의 명령도 V1을 씁니다. `install.sh` 마법사는 V2 플러그인(`docker compose`)으로도 동작하므로 V2만 있는 호스트에도 설치할 수 있습니다. 백업, 복원, 업그레이드 스크립트는 V1이 필요하므로 운영 호스트에는 V1 1.29.2를 설치하십시오([사전 요구사항](#사전-요구사항) 참고). compose 파일은 V1 파일 포맷을 쓰며 V2도 이를 읽습니다.
 
 ## 함께 보기
 

@@ -340,6 +340,7 @@ def test_dynamic_key_families_are_still_assembled_where_they_claim() -> None:
 NOT_PASSED_TO_CONTAINERS: dict[str, str] = {
     "CELERY_CONCURRENCY": "compose",
     "CELERY_DEFAULT_CONCURRENCY": "compose",
+    "ENGINE_CONCURRENCY": "compose",
     "COSIGN_KEYS_HOST_PATH": "compose",
     "DOCKER_SOCKET_PROXY_IMAGE": "compose",
     "DOMAIN": "compose",

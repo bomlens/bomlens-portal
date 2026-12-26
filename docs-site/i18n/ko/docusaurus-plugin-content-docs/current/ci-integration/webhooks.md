@@ -1,17 +1,16 @@
 ---
 id: webhooks
-title: Webhooks
+title: 웹훅
 description: GitHub과 GitLab Webhook을 구성해 push와 PR/MR 이벤트로 BomLens Portal 스캔을 트리거합니다 — HMAC 서명 검증 포함.
-sidebar_label: Webhooks
-sidebar_position: 4
+sidebar_label: 웹훅
 ---
 
-# Webhooks
+# 웹훅
 
 Webhook은 Git 호스트가 포털로 이벤트를 푸시하게 합니다 — 보통 `push`와 `pull_request`(GitHub) / `merge_request`(GitLab) — 그리고 포털이 자동으로 스캔을 시작합니다. CI에서 스캔을 돌리는 방식의 대안이며, 많은 팀이 둘 다 사용합니다.
 
 :::note 대상 독자
-프로젝트별 Webhook을 구성하는 팀 관리자와 Git 호스트 측을 연결하는 엔지니어. 포털 엔드포인트는 공개 인터넷에서 접근 가능합니다.
+프로젝트별 Webhook을 구성하는 팀 관리자와 Git 호스트 측을 연결하는 엔지니어. Git 호스트가 포털의 Webhook 주소에 닿을 수 있어야 하며, 이는 설치 방식에 따라 공개 주소일 수도 있고 Git 호스트가 같은 네트워크 안에 있을 때는 내부 주소일 수도 있습니다.
 :::
 
 ## 엔드포인트
@@ -81,13 +80,11 @@ GitHub은 이벤트가 겹치는 Webhook마다
 구분용 이름일 뿐입니다. 포털은 두 엔드포인트 모두에서 이 값을 무시하고 시크릿으로
 프로젝트를 고릅니다. 여기에 시크릿을 넣지 마세요.
 
-셀프 서비스 활성화 UI는 로드맵 항목입니다.
-
 ## 셋업 — GitHub
 
 ### 1. 포털에서 Webhook 활성화
 
-현재 릴리스에서 Webhook 활성화는 운영자 전용입니다. Project Settings 탭은 아직 Webhook 컨트롤을 노출하지 않습니다. 운영자는 서버 측에서 프로젝트별 `webhook_secret`을 부트스트랩하고(`apps/backend/services/webhook_service.py` 참고), 생성된 Webhook URL은 **통합** 페이지 → Webhooks 섹션에 표시됩니다. 셀프 서비스 활성화 UI는 로드맵에 있습니다.
+위에서 설명한 대로 `POST /v1/projects/{project_id}/webhook-secret`으로 시크릿을 발급합니다. 프로젝트 설정 탭에는 아직 Webhook 컨트롤이 없으므로 이 호출이 활성화 방법이며, Webhook URL은 **통합** 화면의 **웹훅 URL** 영역에 표시됩니다.
 
 ### 2. GitHub에서 구성
 
@@ -105,13 +102,13 @@ GitHub은 즉시 `ping` 이벤트를 전송합니다. green ("Last delivery was 
 
 ### 3. 검증
 
-커밋을 푸시. 포털에서 **Project → Scans**에 ~30초 내 새 스캔이 표시되어야 합니다.
+커밋을 푸시합니다. 포털의 **스캔** 화면에 ~30초 안에 그 프로젝트의 새 스캔이 표시되어야 합니다.
 
 ## 셋업 — GitLab
 
 ### 1. 포털에서 Webhook 활성화
 
-현재 릴리스에서 Webhook 활성화는 운영자 전용입니다. Project Settings 탭은 아직 Webhook 컨트롤을 노출하지 않습니다. 운영자는 서버 측에서 프로젝트별 `webhook_secret`을 부트스트랩하고(`apps/backend/services/webhook_service.py` 참고), 생성된 Webhook URL은 **통합** 페이지 → Webhooks 섹션에 표시됩니다. 셀프 서비스 활성화 UI는 로드맵에 있습니다.
+위에서 설명한 대로 `POST /v1/projects/{project_id}/webhook-secret`으로 시크릿을 발급합니다. 프로젝트 설정 탭에는 아직 Webhook 컨트롤이 없으므로 이 호출이 활성화 방법이며, Webhook URL은 **통합** 화면의 **웹훅 URL** 영역에 표시됩니다.
 
 ### 2. GitLab에서 구성
 
@@ -169,20 +166,20 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 ## 멱등성
 
-두 Git 호스트 모두 실패 시 전송을 재시도합니다. 포털은 `delivery_id` 디듀플리케이션으로 반복을 처리합니다.
+같은 전송이 포털에 두 번 이상 도착할 수 있습니다. 예를 들어 Git 호스트에서 전송을 다시 보낼 때입니다. 포털은 `delivery_id` 디듀플리케이션으로 반복을 처리합니다.
 
 - GitHub은 `X-GitHub-Delivery`(이벤트별 UUID)를 제공합니다. 같은 이벤트를 재전송하면 UUID도 같습니다.
 - GitLab은 `Idempotency-Key`를 제공하며, GitLab이 전송을 재시도하거나 다시 보내도 값이 같습니다. 이 헤더가 없으면 포털은 `X-Gitlab-Webhook-UUID`를 씁니다. 이 값은 GitLab이 요청마다 새로 만들므로 다시 보낸 전송도 새 전송으로 처리됩니다. 둘 다 보내지 않는 구버전에서는 포털이 페이로드에서 대체 식별자를 만들어 쓰는데, 이쪽이 더 성깁니다. [트러블슈팅](#같은-머지-리퀘스트에-두-번째-푸시가-스캔되지-않음)을 보세요.
 
-포털은 unique 인덱스가 걸린 `webhook_deliveries`에 `(provider, project, delivery_id)`를 저장합니다. 중복은 프로젝트마다 따로 확인합니다. GitHub은 한 이벤트를 저장소의 모든 Webhook에 같은 `X-GitHub-Delivery`로 보내기 때문입니다. 그래서 [한 저장소를 등록한 프로젝트가 여럿](#shared-repository)이면 프로젝트마다 한 번씩 스캔합니다. 중복 전송은 두 번째 스캔을 트리거하는 대신 200과 `{"status": "duplicate"}`로 응답합니다. 호스트 측 재시도 폭풍에서도 시스템이 멱등합니다.
+포털은 unique 인덱스가 걸린 `webhook_deliveries`에 `(provider, project, delivery_id)`를 저장합니다. 중복은 프로젝트마다 따로 확인합니다. GitHub은 한 이벤트를 저장소의 모든 Webhook에 같은 `X-GitHub-Delivery`로 보내기 때문입니다. 그래서 [한 저장소를 등록한 프로젝트가 여럿](#shared-repository)이면 프로젝트마다 한 번씩 스캔합니다. 중복 전송은 두 번째 스캔을 트리거하는 대신 200과 `{"status": "duplicate"}`로 응답합니다. 같은 전송이 다시 도착해도 시스템이 멱등합니다.
 
 ## 스캔을 트리거하는 이벤트
 
 | 이벤트 | 동작 |
 |---|---|
-| GitHub `push` — 모든 브랜치·태그 | 그 ref를 키로 `source` 스캔을 트리거합니다. |
+| GitHub `push` — 모든 브랜치·태그, 브랜치를 삭제하는 푸시 포함 | 그 ref를 키로 `source` 스캔을 트리거합니다. |
 | GitHub `pull_request` — `opened`, `synchronize`, `reopened` | `pr-<번호>`를 키로 `source` 스캔을 트리거합니다. |
-| GitLab `Push Hook` — 모든 브랜치·태그 | GitHub `push`와 같습니다. |
+| GitLab `Push Hook` — 모든 브랜치 | 그 ref를 키로 `source` 스캔을 트리거합니다. 태그 푸시는 `Tag Push Hook`으로 오며 스캔하지 않습니다. |
 | GitLab `Merge Request Hook` — `open`, `reopen`, `update` | `mr-<iid>`를 키로 `source` 스캔을 트리거합니다. |
 
 다른 이벤트는 수락되지만(200) 스캔을 트리거하지 않습니다. 위 목록 밖의 풀 리퀘스트 action도 마찬가지입니다. `closed`, `labeled`, `assigned` 같은 것들은 의존성 구성을 바꿀 수 없기 때문입니다. 수락된 전송은 모두 `webhook_deliveries`에 기록되고, 감사 리스너가 이를 `action=create`, `target_table=webhook_deliveries`로 남깁니다.
@@ -190,6 +187,8 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 바쁜 저장소에 적용하기 전에 알아 둘 것이 둘 있습니다.
 
 브랜치 필터가 없습니다. 어느 브랜치나 태그로 푸시해도 스캔이 큐에 들어가므로, 여러 브랜치를 한꺼번에 푸시하면 ref마다 하나씩 쌓입니다. 이 양이 부담되면 Git 호스트 쪽에서 원하는 이벤트만 선택하세요.
+
+브랜치를 삭제하는 푸시도 GitHub의 `push` 이벤트로 오며 포털은 이를 걸러 내지 않습니다. 삭제된 ref는 가져올 수 없으므로 스캔은 기본 브랜치로 넘어가고(아래 설명), 삭제된 브랜치 이름으로 저장됩니다. 이런 스캔은 기본 브랜치를 설명하는 것이니 무시하세요.
 
 스캔은 자신을 트리거한 ref를 체크아웃합니다. 푸시된 브랜치이거나 풀 리퀘스트의 merge ref입니다. 그래서 의존성을 추가한 풀 리퀘스트는 그 이벤트가 만든 스캔에 그대로 보입니다.
 
@@ -202,7 +201,7 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 | `status` | 뜻 |
 |---|---|
 | `enqueued` | 스캔이 만들어졌습니다. `scan_id`가 그 스캔입니다. |
-| `duplicate` | 이 프로젝트에 이미 기록된 전송 id입니다. Git 호스트의 재시도로 같은 전송이 다시 온 것이며, 아무것도 하지 않은 것이 맞습니다. |
+| `duplicate` | 이 프로젝트에 이미 기록된 전송 id입니다. 같은 전송이 다시 온 것(예: Git 호스트에서 다시 보낸 경우)이며, 아무것도 하지 않은 것이 맞습니다. |
 | `ignored` | 스캔 대상 이벤트가 아닙니다. 목록 밖의 종류이거나, 의존성을 바꿀 수 없는 풀 리퀘스트 action입니다. |
 | `skipped_active_scan` | 새 전송이고 스캔 대상이었지만, 그 ref에 이미 대기 중이거나 실행 중인 스캔이 있어 두 번째를 만들지 않았습니다. |
 | `skipped_team_at_capacity` | 소유 팀이 동시 스캔 상한(`SCAN_CONCURRENCY_CAP_PER_TEAM`)에 도달했습니다. |
@@ -222,7 +221,7 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 이제 중복 검사가 먼저 돕니다. 이미 스캔된 전송을 다시 보내면 용량 상황과 무관하게 `duplicate`로 답하고, 그 전송에 기록된 결과는 계속 `enqueued`로 남습니다. 다시 실행되는 것은 용량 때문에 건너뛴 전송과, 용량 재시도가 스캔 없이 끝난 전송뿐입니다. `ignored`나 `skipped_active_scan`으로 기록된 전송은 `duplicate`로 답합니다.
 
-이들을 오류가 아니라 `200`으로 답하는 것은 의도된 것입니다. 4xx나 5xx를 주면 Git 호스트가 재시도하는데, 이미 한계에 있는 포털에 재시도가 몰려 봐야 도움이 되지 않습니다.
+이들을 오류가 아니라 `200`으로 답하는 것은 의도된 것입니다. 오류 상태를 주면 Git 호스트에서 그 전송이 실패로 표시되고, GitLab은 실패가 이어지는 Webhook을 비활성화하므로 이후 전송도 모두 멈추게 됩니다.
 
 ### 보관한 프로젝트 {#archived-projects}
 
@@ -247,7 +246,7 @@ Webhook 구성 후:
 
 서명이 일치하지 않거나, 그 저장소가 이 포털에 설정되어 있지 않습니다. 두 경우 모두 같은 본문의 401로 답하는데, 이는 의도된 것입니다. 그렇지 않으면 인증 없는 호출자가 상태 코드만 보고 이 포털이 어떤 저장소를 보고 있는지 알아낼 수 있습니다. 원인은 이렇습니다.
 
-- 그 저장소에 해당하는 프로젝트가 없거나, 프로젝트에 `webhook_secret`이 설정되지 않았습니다([Webhook 시크릿 부트스트래핑](#webhook-시크릿-부트스트래핑-v0100-에서는-운영자-전용) 참고).
+- 그 저장소에 해당하는 프로젝트가 없거나, 프로젝트에 `webhook_secret`이 설정되지 않았습니다([Webhook 시크릿 발급](#webhook-시크릿-발급) 참고).
 - 포털에서 시크릿을 교체했지만 Git 호스트에 갱신하지 않았습니다.
 - 포털 앞단의 proxy가 body를 수정합니다(압축, JSON 재직렬화). 서명은 raw 바이트 기준이라 1바이트만 달라져도 무효가 됩니다.
 
@@ -264,7 +263,7 @@ Webhook 구성 후:
 전송은 수락되었지만 트리거되지 않은 경우입니다. 가능한 이유는 이렇습니다.
 
 - 같은 ref의 스캔이 이미 대기 중이거나 실행 중입니다. 전송은 받아들이되 두 번째 스캔을 만들지 않으며, 응답은 `{"status": "skipped_active_scan"}`입니다.
-- 이벤트 종류가 스캔 화이트리스트 밖입니다(GitHub은 `push`와 `pull_request`, GitLab은 `Push Hook`과 `Merge Request Hook`). `ping`은 수락되고 기록되지만 스캔하지 않습니다.
+- 이벤트 종류가 스캔 화이트리스트 밖입니다(GitHub은 `push`와 `pull_request`, GitLab은 `Push Hook`과 `Merge Request Hook`이며 GitLab의 `Tag Push Hook`은 스캔하지 않습니다). `ping`은 수락되고 기록되지만 스캔하지 않습니다.
 - 페이로드의 저장소 URL이 어느 프로젝트의 `git_url`과도 맞지 않거나, 그 프로젝트에 Webhook 시크릿이 없습니다. 어느 쪽이든 200이 아니라 401로 답합니다. 위 항목을 참고하세요.
 - 팀이 동시 스캔 상한에 도달했거나 작업 볼륨이 가득 찼습니다(`skipped_team_at_capacity` / `skipped_disk_full`). 용량 때문에 건너뛴 전송은 다시 보낼 수 있으므로, 운영자가 상황을 해결한 뒤 재전송하면 정상적으로 스캔됩니다.
 
@@ -274,7 +273,7 @@ Webhook 구성 후:
 
 ### 포털 장애 후 옛 전송이 replay됨
 
-GitHub과 GitLab 모두 미전송 이벤트를 ~24시간 큐잉합니다. 포털이 복구되면 전송이 재생됩니다. 위 멱등성이 중복 스캔을 막아 줍니다. 재생을 건너뛰려면 포털을 다시 띄우기 전 Git 호스트에서 큐를 수동으로 비우세요 — 다만 대부분의 설치는 장애 동안 발생한 이벤트를 잡기 위해 재생의 이점을 봅니다.
+포털이 멈춰 있는 동안 온 이벤트는 자동으로 재생되지 않습니다. GitHub은 실패한 전송을 스스로 다시 보내지 않고, GitLab은 실패가 이어지는 Webhook을 비활성화하므로 장애 중에 한 푸시는 스캔되지 않은 채 남습니다. 포털이 복구된 뒤 Git 호스트의 전송 목록에서 놓친 이벤트를 다시 보내거나(GitHub은 **Settings → Webhooks → Recent Deliveries**) 스캔을 다시 시작하세요. 이미 처리한 이벤트를 다시 보내도 위 멱등성이 중복 스캔을 막아 주며, GitLab에서는 Webhook이 아직 켜져 있는지 확인하세요.
 
 ### GitLab에서 HMAC을 원함
 

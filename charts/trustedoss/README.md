@@ -38,8 +38,8 @@ upstream OCI registry with `env.trivy.dbRepository`. See
 ## Quick start (bundled datastores, evaluation)
 
 The chart is not published to a registry yet, so install it from a checkout.
-Its `appVersion` also trails the current portal release — set `image.tag`
-explicitly for anything but a look around. Both are tracked in
+Its `appVersion` and the default `image.tag` are the portal release you checked
+out, so a default install gets that release's images. Publishing is tracked in
 [issue #81](https://github.com/bomlens/bomlens-portal/issues/81).
 
 Give the chart the address of the Kubernetes API server first
@@ -59,15 +59,34 @@ networkPolicy:
             protocol: TCP
 ```
 
+Write the four secrets to a file and keep it (Helm drops earlier values when an
+upgrade gets any `-f` or `--set`, so every upgrade needs this file). Keep it out
+of version control:
+
+```bash
+( umask 077; set -o noclobber; cat > values.secret.yaml <<EOF
+env:
+  secret:
+    secretKey: "$(openssl rand -hex 32)"
+    apiKeyHmacSecret: "$(openssl rand -hex 32)"
+    githubAppEncryptionKey: "$(openssl rand -base64 32 | tr '+/' '-_')"
+postgres:
+  auth:
+    password: "$(openssl rand -hex 24)"
+EOF
+)
+```
+
+If `values.secret.yaml` already exists, the command stops and keeps it; use the existing file, because new secrets would cut the database connection.
+
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git && cd bomlens-portal
 helm install trustedoss ./charts/trustedoss \
   --namespace trustedoss --create-namespace \
   -f ../values.engine.yaml \
-  --set env.secret.secretKey="$(openssl rand -hex 32)" \
-  --set env.secret.apiKeyHmacSecret="$(openssl rand -hex 32)" \
-  --set env.secret.githubAppEncryptionKey="$(openssl rand -base64 32 | tr '+/' '-_')" \
-  --set postgres.auth.password="$(openssl rand -hex 24)" \
+  -f ../values.secret.yaml \
+  --set fullnameOverride=bomlens-portal \
+  --set trivyCache.persistence.size=5Gi \
   --set ingress.host=trustedoss.example.com \
   --set env.corsAllowedOrigins=https://trustedoss.example.com
 ```
@@ -171,7 +190,7 @@ connections before alembic runs.
 | `image.backendRepository` | `ghcr.io/bomlens/bomlens-portal-backend` | API image. |
 | `image.workerRepository` | `ghcr.io/bomlens/bomlens-portal-backend-worker` | Worker/beat/migrate image (ships alembic). |
 | `image.frontendRepository` | `ghcr.io/bomlens/bomlens-portal-frontend` | SPA image. |
-| `image.tag` | `0.11.0` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
+| `image.tag` | `0.30.2` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
 | `image.backendDigest` / `image.workerDigest` / `image.frontendDigest` | `""` | Optional `sha256:` digest per image. When set the image renders as `repository@digest` and the tag is not used for it; empty keeps `repository:tag`. The worker digest also covers beat and the migration Job. A malformed digest fails the render. |
 | `postgres.image.digest` / `redis.image.digest` | `""` | Same, for the bundled datastores. |
 | `image.pullPolicy` | `IfNotPresent` | |
@@ -220,7 +239,7 @@ connections before alembic runs.
 | `env.secret.secretKey` | `""` | `SECRET_KEY` (>=32 chars). Required unless `existingSecret`. |
 | `env.secret.apiKeyHmacSecret` | `""` | `API_KEY_HMAC_SECRET` (A5, >=32 chars), a dedicated key for hashing stored API-key secrets. Required unless `existingSecret` (the render fails rather than deriving one from `secretKey`; see the upgrade note above). Never the same value as `secretKey`. |
 | `env.trivy.dbRepository` | `ghcr.io/aquasecurity/trivy-db` | `TRIVY_DB_REPOSITORY` — OCI registry the worker pulls the cached DB from. Override for an air-gapped mirror. |
-| `env.trivy.dbRefreshHours` | `168` | `TRIVY_DB_REFRESH_HOURS` — beat cadence for the DB refresh task. |
+| `env.trivy.dbRefreshHours` | `168` | `TRIVY_DB_REFRESH_HOURS` - the interval the admin screen shows. The refresh runs every Sunday at 03:00 UTC and this value does not change it. |
 | `env.trivy.dbCacheDir` | `/var/lib/trivy` | `TRIVY_DB_CACHE_DIR` — in-container path the cached DB lands at. |
 | `env.trivy.timeoutSeconds` | `300` | `TRIVY_TIMEOUT_SECONDS`. No effect in 0.31.0; a `trivy sbom` run is limited to 30 minutes. |
 | `env.dbPool.*` | see `values.yaml` | Async + sync connection-pool sizing (B1). |
@@ -518,9 +537,13 @@ address on port 53 to `extraEgress`.
 
 ```bash
 helm lint charts/trustedoss \
-  --set env.secret.secretKey=x..32.. --set env.secret.apiKeyHmacSecret=y..32.. \
-  --set postgres.auth.password=pw --set ingress.host=h.example.com
-helm template trustedoss charts/trustedoss \
-  --set env.secret.secretKey=x..32.. --set env.secret.apiKeyHmacSecret=y..32.. \
-  --set postgres.auth.password=pw --set ingress.host=h.example.com
+  --set env.secret.secretKey="$(openssl rand -hex 32)" \
+  --set env.secret.apiKeyHmacSecret="$(openssl rand -hex 32)" \
+  --set env.secret.githubAppEncryptionKey="$(openssl rand -base64 32 | tr '+/' '-_')" \
+  --set postgres.auth.password=pw --set ingress.host=h.example.com \
+  --set networkPolicy.enabled=true \
+  --set 'networkPolicy.workerEngine.apiServerEgress[0].to[0].ipBlock.cidr=10.0.0.1/32' \
+  --set 'networkPolicy.workerEngine.apiServerEgress[0].ports[0].port=6443'
 ```
+
+Run `helm template trustedoss charts/trustedoss` with the same `--set` values to render the manifests. The full command is in the installation guide, "Validate the chart before installing".

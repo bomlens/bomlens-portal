@@ -3,7 +3,6 @@ id: engine-upgrades
 title: BomLens 엔진 올림
 description: "BomLens 엔진의 새 릴리스가 BomLens Portal에 반영되는 과정입니다. engine-bump 워크플로가 하는 일, 유지관리자가 직접 하는 일, 검토자가 머지 전에 판단할 일을 설명합니다."
 sidebar_label: 엔진 올림
-sidebar_position: 6
 ---
 
 # BomLens 엔진 올림

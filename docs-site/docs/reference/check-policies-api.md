@@ -19,7 +19,7 @@ the exit code CI jobs use, does not read them.
 
 A check policy says how one gate (`sca`, `sast`, `secret_detection`, `iac`,
 `container`, `dast`) is enforced: from which severity it blocks
-(`block_severity`), optionally from which stored priority
+(`block_severity`: `critical`, `high`, `medium`, `low` or `info`), optionally from which stored priority
 ([`block_priority`](#block-priority)), whether it blocks, warns or only
 observes (`enforcement_mode`), and what it reports when the run it needs is
 missing (`missing_run_mode`). The organization and each group can set a row per gate.
@@ -54,9 +54,9 @@ observes, and a missing run is `failed`.
 every gate and, per field, where it came from (`origin`: `group`,
 `organization` or `default`). `floored_group_id` names a group whose looser
 value the floor overrode. `GET .../groups/{group_id}` returns the group's own
-rows and what a project in that group resolves to.
+rows (`rows`) and what a project in that group resolves to (`effective`).
 `GET .../organizations/{organization_id}` returns the organization's rows, its
-floor per gate, its change settings and its `policy_revision`.
+floor per gate (`floors`), its change settings and its `policy_revision`.
 
 ## Priority threshold {#block-priority}
 

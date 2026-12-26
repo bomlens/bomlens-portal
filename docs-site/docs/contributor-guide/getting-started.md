@@ -3,7 +3,6 @@ id: getting-started
 title: Getting started
 description: Clone the monorepo, bring up the dev stack with docker-compose, and ship your first PR to BomLens Portal.
 sidebar_label: Getting started
-sidebar_position: 1
 ---
 
 # Getting started
@@ -49,10 +48,9 @@ git rebase origin/main
 
 The dev stack is PostgreSQL 17, Redis 7, the Celery worker, the FastAPI
 backend (with `--reload`), and the Vite dev server with HMR. The canonical
-bring-up sequence — env file, schema migration (the dev image does **not**
-auto-migrate, and the health-gated worker blocks `up` without it), `up -d`,
-and the demo seed with its sign-in accounts — is
-[Quickstart, steps 1–3](../quickstart.md); follow it once and come back here.
+bring-up sequence (env file, `up -d`, the demo seed and its sign-in
+accounts) is [Quickstart, steps 1–3](../quickstart.md); follow it once and come
+back here. The backend container applies pending migrations when it starts.
 First start pulls images and warms the cache; expect ~3 minutes. Subsequent
 starts take ~10 seconds.
 
@@ -87,7 +85,7 @@ uvicorn main:app --reload --port 8000
 Run the Celery worker in a second shell:
 
 ```bash
-celery -A tasks.app worker --loglevel=info
+celery -A tasks.celery_app worker --loglevel=info
 ```
 
 ### Local frontend
@@ -135,9 +133,19 @@ cd apps/frontend && npm test
 cd apps/frontend && npm run test:e2e
 ```
 
-The PR merge gate requires **≥ 80 % line coverage on changed code** and **all E2E core scenarios green**.
+The PR merge gate requires **≥ 80 % line coverage on changed code** and every required check green. The Playwright suite does not run on a pull request; it runs nightly and on demand. If you changed a user flow, run it yourself (`gh workflow run ci.yml --ref <branch>`; ask a maintainer to start it if you have no write access) and put the link to the result in the PR (see the [Testing guide](./testing-guide.md#coverage-gate)).
 
 ## Your first PR
+
+Without write access to the repository, work from a fork. Fork `bomlens/bomlens-portal` on GitHub, clone your fork, and add the main repository as `upstream`:
+
+```bash
+git remote add upstream https://github.com/bomlens/bomlens-portal.git
+git fetch upstream
+git rebase upstream/main        # instead of origin/main from the section above
+```
+
+Then commit and push to your fork:
 
 ```bash
 git add -p                      # stage selectively
@@ -147,13 +155,21 @@ git push -u origin HEAD
 gh pr create --fill --web       # opens the PR draft in your browser
 ```
 
-The CI workflow runs lint, typecheck, unit tests, integration tests, and a Playwright smoke. Address any red checks; once green, request review from a code-owner of the touched paths.
+The CI workflow runs lint, typecheck, unit tests, integration tests, the documentation checks and the screen gates. Address any red checks; once every required check is green, request review from a code-owner of the touched paths.
 
 We **squash-merge** to keep `main` linear and the changelog readable. Your PR title becomes the squash commit subject — write it in imperative mood, ≤ 72 characters.
 
-## Regenerate guide screenshots
+## Regenerate guide screenshots {#regenerate-guide-screenshots}
 
 The user / admin / contributor guides ship with PNG captures under `docs-site/static/img/screenshots/`. They are produced by a Playwright spec (`apps/frontend/tests/screenshots/capture.spec.ts`) that drives the SPA against a freshly seeded super-admin.
+
+Take the captures in CI, not on your machine. A local stack carries whatever data earlier runs left behind, and a capture from it puts different numbers into the guide. Run the screen gates workflow with the capture input (ask a maintainer to run it if you have no write access) and download the `doc-screenshots` artifact:
+
+```bash
+gh workflow run ui-gates.yml -f capture_screenshots=true
+```
+
+The steps below describe the same spec run locally, which is useful while you write a new capture.
 
 Re-run the captures whenever:
 
@@ -172,16 +188,16 @@ make screenshots-capture
 
 The Makefile target invokes `playwright.screenshots.config.ts` (separate from the e2e config) so the regular `npm run test:e2e` matrix never triggers a capture by accident.
 
-PNGs land directly under `docs-site/static/img/screenshots/<page-slug>-<section-slug>.png`. Markdown references use the absolute path `/img/screenshots/<file>.png` so the EN and KO docs share a single asset; do **not** copy captures into the i18n directory.
+PNGs land directly under `docs-site/static/img/screenshots/<page-slug>-<section-slug>.png`. Markdown references use the absolute path `/img/screenshots/<file>.png`, so the EN and KO docs normally share one asset; do **not** copy captures into the i18n directory. A screen whose text differs by language gets a second file with the suffix `-ko.png` (for example `user-auth-login-ko.png`), and the KO page references that one.
 
 When you add a new capture:
 
 1. Drive the SPA via the existing harness (`AdminBackupHarness`, `AuthHarness`, …) inside a new `test()` block. Direct `page.click()` is prohibited — extend the harness first if a verb is missing.
 2. Call `captureScreenshot(page, "<slug>")` at the moment you want preserved.
 3. Insert `![alt text](/img/screenshots/<slug>.png)` into the relevant EN markdown file *and* its KO mirror in the same PR.
-4. Translate only the alt text for KO; the PNG itself is shared.
+4. Translate the alt text for KO. Add a `-ko.png` capture only when the screen shows language-dependent text.
 
-Visual regression testing (Percy / Chromatic / pixel diff) is intentionally out of scope today — captures are a one-shot manual asset, regenerated when the UI moves.
+The screen gates compare the app's own screens against reference images pixel by pixel and fail the pull request when they drift; see [Design gates](./golden-and-ui-gates.md#design-gates). The guide captures are a separate asset, regenerated when the UI moves.
 
 ## See also
 

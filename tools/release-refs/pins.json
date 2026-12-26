@@ -22,6 +22,16 @@
       "note": "release badge on the repository front page"
     },
     {
+      "file": "docs-site/docs/intro.md",
+      "pattern": "The latest release is \\*\\*(\\d+\\.\\d+\\.\\d+)\\*\\*",
+      "note": "the release the intro page names as the latest"
+    },
+    {
+      "file": "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/intro.md",
+      "pattern": "최신 릴리스는 \\*\\*(\\d+\\.\\d+\\.\\d+)\\*\\*",
+      "note": "KO mirror of the latest release on the intro page"
+    },
+    {
       "file": "docs-site/docs/installation/helm.md",
       "pattern": "chart version \\*\\*(\\d+\\.\\d+\\.\\d+)\\*\\*",
       "note": "prose statement of the chart version"
