@@ -27,9 +27,9 @@ Together they let you catch problems before users notice.
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 The **/admin/health** page lists every component the portal depends on. Each row shows:
 
-- **Component**: one of `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
+- **Component**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations` and `queues`, plus `engine` where an install scans with the BomLens engine, `audit_export` while `AUDIT_EXPORT_URL` is set, and `gate_verdict_repost` while `GATE_VERDICTS_ENABLED` is on. Cards that are `down` come first, then `degraded`, and each card links to the screen where you can look further. Trivy DB freshness is shown in the **Data feeds** box on the same page (see [Vulnerability data](vulnerability-data.md)).
 - **State** — `ok` (green), `degraded` (yellow), `down` (red). The label rendered in the UI is locale-aware (the EN locale shows "OK / Degraded / Down"), but the API contract emits the lower-case enum above.
-- **Detail** — error message or telemetry summary when the state is not `ok`.
+- **Detail**: error message or telemetry summary. A check that cannot read its source is `degraded` with no value; it is not reported as zero or as healthy.
 
 All probes run synchronously when the page (or the API) requests them, so there is a single **Last updated** timestamp in the page header rather than a per-row "last check" — every card on the page reflects the same probe run.
 
@@ -43,21 +43,28 @@ Each row maps to a real probe in `services/admin_health_service.py`:
 |---|---|
 | `postgres` | `SELECT 1` over the application's asyncpg pool. |
 | `redis` | `PING` through the synchronous redis client. |
-| `celery` | Celery `control.ping` answers within a fixed 2-second budget; the value is the number of workers that replied. The row is `ok` when one worker answers. `worker-engine`, which runs the scans in the default installation, has remote control turned off and never answers, so the row stays `ok` when it is dead. Check it with `docker-compose ps worker-engine` as well. |
+| `celery` | Which queues the workers that answer within 2 seconds consume (`scan`, `default`, `security_check`). `degraded` when one of them has no consumer, and when no worker answers: a busy worker may not reply in time, so silence is not read as "down". The engine worker answers no control command and is not asked. |
+| `beat` | The last publish of the scheduler, judged the same way as the header of [Scheduled tasks](./scheduled-tasks.md). `down` when it has not published for 15 minutes. A beat that has just started is `ok`; with no publish on record (new install, emptied Redis) the row is `degraded`, not `down`. |
 | `disk` | Workspace volume usage compared to the warn / critical thresholds. |
 | `active_scans` | Count of scans currently `queued` or `running`. Informational. The row is `degraded` from 50 and `down` from 200 (`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`): a backlog that large usually means stuck scans. |
 | `last_24h_errors` | Count of scans that **failed** in the last 24 h, counted by completion time. Informational. The name is historical and does not describe what is counted. |
 | `vulnerability_rematch` | How the [automatic re-match](./vulnerability-data.md#re-detection) keeps up with the current results of source scans and SBOM uploads. `degraded` when a scan waits too long for its turn: 72 hours after a new vulnerability database arrived it has not been matched with it, or its last match is more than 96 hours old (72 hours plus `TRIVY_DB_REFRESH_HOURS` with `TRIVY_DB_BOOTSTRAP_ON_START=false`) and older than the database. Only the age counts when the portal cannot tell when the database arrived. Scans that were tried without a result are reported as "could not be matched"; they make the row `degraded` only when there are at least two and they are half of the scans or more. With `VULN_REMATCH_INTERVAL_HOURS` above 48, the 72 hours become that interval plus 24. See [what to do](#cve-re-matching). |
 | `gate_verdict_repost` | Minutes since the [gate verdict repost](../reference/gate-verdicts-api.md#reevaluation) beat last finished a run, read from Redis. `degraded` when the last run is 15 minutes old or more, or when no run is recorded in the last day: commit statuses whose post timed out or failed are not posted again meanwhile. Shown only while `GATE_VERDICTS_ENABLED` is on. |
+| `backup` | The last finished **automatic** backup, from the audit log. A backup you take by hand does not count. `degraded` when the latest scheduled run, plus six hours, has no completed backup, when a failure is newer than the last success, or when none is recorded. Not flagged before the first night of a new install, or after a restore from the app until the next run is due. |
+| `audit_export` | The position of the [audit export](./audit-log.md) for the configured destination. `degraded` when the export has not run for 15 minutes, or rows wait and the position does not move. The address is never shown. |
+| `migrations` | The database revision against the one this release expects. `down` when they differ: run `alembic upgrade head`. |
+| `queues` | Messages waiting in the `scan`, `default` and `security_check` queues, against the `QUEUE_BACKLOG_ALERT_*_THRESHOLD` values. One reading: a long queue that is draining is flagged too. |
+| `engine` | The engine queue, since its worker cannot be asked. `degraded` when the queue reaches the scan threshold, or a scan has waited longer than the scan time limit while messages wait. |
 
-The portal does not separately probe `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, or `traefik`. Their liveness is implicit: if the dashboard renders at all, the backend is up; if the `celery` row is `ok`, at least one worker (and the broker it depends on) is reachable. That says nothing about `worker-engine`; see the `celery` row above.
+The portal does not separately probe `backend`, `frontend` or `traefik`: if the dashboard renders, they are up. Workers are judged by the queues they consume, not container by container.
 
 ### CVE re-matching row {#cve-re-matching}
 
 - **Scans stay behind**: check that the beat and the workers run. If they do, there are more scans than the runs get through, about 600 in 72 hours by default. Raise `VULN_REMATCH_BATCH_SIZE` and recreate the worker containers.
 - **Scans without a stored SBOM** are counted next to the others. Some are normal, because a project keeps the archive of its latest scan and, from 0.31.1, that of its newest default branch scan when that is another scan. The second is dropped when the two together reach `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (default 1 GiB). When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
 - **Container scans** are never matched again and not counted.
-- If the beat stops and no new database arrives either, this row stays `ok`. The Trivy DB row of the **Data feeds** box then reports the old database.
+- **An upload has lost its original**: the newest SBOM upload of a branch has no stored file. Uploads are kept until their scan is deleted, so check the workspace volume, or upload the SBOM again. It is noticed when the scan's next turn to be matched comes.
+- A stopped beat shows in the `beat` row, not here.
 
 ### endoflife.date snapshot row {#eol-panel}
 
@@ -558,7 +565,7 @@ Raise it. 95% is a conservative default for `DISK_HARD_LIMIT_PCT` that gives ope
 
 The following affordances are referenced in early docs but are **not** shipped in this release:
 
-- Per-component liveness probes for `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, and `traefik` on the health dashboard (today these are inferred from the dashboard rendering and the `celery` row).
+- Liveness probes for `frontend` and `traefik`, and per container for the workers.
 - WebSocket-streamed health updates (today the dashboard uses React Query polling).
 - Multi-shot consecutive-miss state machine for components beyond the `vulnerability_data` row planned.
 

@@ -23,7 +23,13 @@ export type HealthComponentName =
   | "active_scans"
   | "last_24h_errors"
   | "vulnerability_rematch"
-  | "gate_verdict_repost";
+  | "gate_verdict_repost"
+  | "beat"
+  | "backup"
+  | "audit_export"
+  | "migrations"
+  | "queues"
+  | "engine";
 
 export interface HealthComponent {
   name: HealthComponentName;

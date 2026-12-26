@@ -13,6 +13,7 @@
 import {
   AlertIcon,
   CheckCircleIcon,
+  ChevronRightIcon,
   ShieldIcon,
   SyncIcon,
 } from "@primer/octicons-react";
@@ -28,6 +29,7 @@ import { SummaryBox } from "@/components/primer/SummaryBox";
 import "@/features/admin/adminLocale";
 import {
   type HealthComponent,
+  type HealthComponentName,
   type HealthStatus,
 } from "@/features/admin/health/api/adminHealthApi";
 import {
@@ -74,6 +76,32 @@ function statusVisuals(status: HealthStatus): {
 }
 
 /**
+ * Where each component's cause is looked into. A component with no screen of
+ * its own to act on has no link.
+ */
+const COMPONENT_LINKS: Partial<
+  Record<HealthComponentName, { to: string; label: string }>
+> = {
+  celery: { to: "/admin/tasks", label: "tasks" },
+  beat: { to: "/admin/tasks", label: "tasks" },
+  vulnerability_rematch: { to: "/admin/tasks", label: "tasks" },
+  gate_verdict_repost: { to: "/admin/tasks", label: "tasks" },
+  backup: { to: "/admin/backup", label: "backup" },
+  audit_export: { to: "/admin/audit", label: "audit" },
+  active_scans: { to: "/admin/scans", label: "scans" },
+  last_24h_errors: { to: "/admin/scans", label: "scans" },
+  queues: { to: "/admin/scans", label: "scans" },
+  engine: { to: "/admin/scans", label: "scans" },
+  disk: { to: "/admin/disk", label: "disk" },
+};
+
+const STATUS_ORDER: Record<HealthStatus, number> = {
+  down: 0,
+  degraded: 1,
+  ok: 2,
+};
+
+/**
  * The one line under the status badge, in the reader's language where that is
  * possible.
  *
@@ -115,6 +143,7 @@ function HealthCard({ component }: { component: HealthComponent }) {
   // The diagnostics page is not part of either demo.
   const hasDiagnostics =
     component.name === "postgres" && !isStaticDemo() && !demoReadOnly;
+  const link = COMPONENT_LINKS[component.name];
 
   return (
     <article
@@ -150,15 +179,24 @@ function HealthCard({ component }: { component: HealthComponent }) {
         </p>
       ) : null}
       {hasDiagnostics ? (
-        <p className="mt-2 text-xs">
-          <Link
-            className="underline"
-            to="/admin/health/database"
-            data-testid="admin-health-database-link"
-          >
-            {t("admin.health.database_link")}
-          </Link>
-        </p>
+        <Link
+          to="/admin/health/database"
+          className="mt-2 inline-flex items-center gap-1 text-xs text-brand hover:underline"
+          data-testid="admin-health-database-link"
+        >
+          {t("admin.health.database_link")}
+          <ChevronRightIcon size={12} aria-hidden />
+        </Link>
+      ) : null}
+      {link ? (
+        <Link
+          to={link.to}
+          className="mt-2 inline-flex items-center gap-1 text-xs text-brand hover:underline"
+          data-testid="admin-health-link"
+        >
+          {t(`admin.health.link.${link.label}`)}
+          <ChevronRightIcon size={12} aria-hidden />
+        </Link>
       ) : null}
     </article>
   );
@@ -168,7 +206,10 @@ export function AdminHealthPage() {
   const { t, i18n } = useTranslation("admin");
   const healthQuery = useAdminHealth();
 
-  const components = healthQuery.data?.components ?? [];
+  // What is wrong comes first; within a status the server's order stays.
+  const components = [...(healthQuery.data?.components ?? [])].sort(
+    (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status],
+  );
 
   return (
     <div className="flex h-full flex-col" data-testid="admin-health-page">

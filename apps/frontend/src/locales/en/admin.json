@@ -529,7 +529,13 @@
         "active_scans": "Active scans",
         "last_24h_errors": "Errors (last 24h)",
         "vulnerability_rematch": "CVE re-matching",
-        "gate_verdict_repost": "Gate verdict repost"
+        "gate_verdict_repost": "Gate verdict repost",
+        "beat": "Scheduler (beat)",
+        "backup": "Automatic backup",
+        "audit_export": "Audit log export",
+        "migrations": "Database schema",
+        "queues": "Task queues",
+        "engine": "Scan engine queue"
       },
       "status": {
         "ok": "Healthy",
@@ -541,7 +547,8 @@
         "celery": {
           "workers_responded": "{{count}} worker responded",
           "workers_responded_other": "{{count}} workers responded",
-          "no_workers": "No workers responded"
+          "queues_unconsumed": "No worker consumes: {{queues}}",
+          "no_reply": "No worker answered in time. They may be busy; if this stays, check the worker containers"
         },
         "redis": {
           "ping_false": "PING returned false"
@@ -569,7 +576,9 @@
           "failing_and_no_sbom": "{{failing}} of {{count}} scans could not be matched, {{no_sbom}} without a stored SBOM",
           "overdue_and_failing": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
           "overdue_and_failing_and_no_sbom": "{{overdue}} of {{count}} scans waiting too long for a match, {{failing}} could not be matched, {{no_sbom}} without a stored SBOM. If this lasts, check the beat, then raise VULN_REMATCH_BATCH_SIZE",
-          "no_sbom": "No scan can be matched: {{no_sbom}} without a stored SBOM. Check that the workspace volume is mounted and was restored"
+          "no_sbom": "No scan can be matched: {{no_sbom}} without a stored SBOM. Check that the workspace volume is mounted and was restored",
+          "upload_lost": "The stored original of {{count}} upload is gone. Upload it again, or restore the workspace",
+          "upload_lost_other": "The stored originals of {{count}} uploads are gone. Upload them again, or restore the workspace"
         },
         "gate_verdict_repost": {
           "last_run": "Last run {{count}} minute ago",
@@ -577,6 +586,57 @@
           "stale": "Stale: last run {{count}} minute ago",
           "stale_other": "Stale: last run {{count}} minutes ago",
           "never": "No run in the last day"
+        },
+        "beat": {
+          "ok": "Last publish {{count}} minute ago",
+          "ok_other": "Last publish {{count}} minutes ago",
+          "starting": "Beat has just started; nothing was due yet",
+          "stopped": "No publish for {{count}} minute, so scheduled tasks are not running. Check the beat container",
+          "stopped_other": "No publish for {{count}} minutes, so scheduled tasks are not running. Check the beat container",
+          "no_record": "No publish is recorded, so whether beat runs is not known",
+          "unreadable": "Redis could not be read, so beat's state is not known"
+        },
+        "backup": {
+          "ok": "Last automatic backup finished {{count}} hour ago",
+          "ok_other": "Last automatic backup finished {{count}} hours ago",
+          "not_due_yet": "The first automatic backup has not been due yet",
+          "after_restore": "Restored; no automatic backup has been due since",
+          "failed": "The last automatic backup failed, after the last one that finished",
+          "overdue": "The scheduled backup did not finish; the last one was {{count}} hour ago",
+          "overdue_other": "The scheduled backup did not finish; the last one was {{count}} hours ago",
+          "none_recorded": "No finished automatic backup is recorded",
+          "unreadable": "The backup schedule could not be read"
+        },
+        "audit_export": {
+          "ok": "Running; {{count}} row waiting",
+          "ok_other": "Running; {{count}} rows waiting",
+          "behind_capped": "Sending; more than {{count}} rows waiting",
+          "waiting_first_run": "Beat has just started; no run was due yet",
+          "never_ran": "No export run to the configured destination yet",
+          "stale_run": "The export has not run for too long",
+          "stuck": "Audit rows are waiting and the export position is not moving"
+        },
+        "migrations": {
+          "at_head": "Schema at revision {{current}}",
+          "behind": "Schema at revision {{current}}; this release expects {{expected}}",
+          "unknown": "The schema revision could not be read"
+        },
+        "queues": {
+          "waiting": "Waiting: scan {{scan}}, default {{default}}, security checks {{security_check}}",
+          "backlog": "Backed up. Waiting: scan {{scan}}, default {{default}}, security checks {{security_check}}",
+          "unreadable": "The queues could not be read"
+        },
+        "engine": {
+          "waiting": "{{count}} message waiting for the engine worker",
+          "waiting_other": "{{count}} messages waiting for the engine worker",
+          "backlog": "Backed up: {{count}} message waiting for the engine worker",
+          "backlog_other": "Backed up: {{count}} messages waiting for the engine worker",
+          "not_picked_up": "{{count}} message waiting longer than a scan may run. Check the engine worker",
+          "not_picked_up_other": "{{count}} messages waiting longer than a scan may run. Check the engine worker",
+          "unreadable": "The engine queue could not be read"
+        },
+        "probe": {
+          "unreadable": "Could not be read ({{error}})"
         }
       },
       "updated_at": "Updated {{when}}",
@@ -585,7 +645,14 @@
         "subtitle": "The data scan results are matched against, and when each was last updated.",
         "source": "Source: the last update each feed recorded on this deployment."
       },
-      "database_link": "Database diagnostics"
+      "database_link": "Database diagnostics",
+      "link": {
+        "tasks": "Scheduled tasks",
+        "backup": "Backups",
+        "audit": "Audit log",
+        "scans": "Scan queue",
+        "disk": "Disk"
+      }
     },
     "trivy_db": {
       "heading": "Trivy vulnerability DB",

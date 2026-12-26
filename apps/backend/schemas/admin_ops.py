@@ -415,6 +415,14 @@ class HealthComponent(BaseModel):
         "vulnerability_rematch",
         # Unit 4-13: only while GATE_VERDICTS_ENABLED is on.
         "gate_verdict_repost",
+        "beat",
+        "backup",
+        # Only while AUDIT_EXPORT_URL is set.
+        "audit_export",
+        "migrations",
+        "queues",
+        # Only while a scan engine of its own is configured.
+        "engine",
     ]
     status: HealthStatus
     detail: str | None = Field(

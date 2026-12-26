@@ -7,7 +7,7 @@ Aggregates the per-component probes the ops dashboard polls every 30s:
 
   - postgres        — ``SELECT 1``.
   - redis           — ``PING``.
-  - celery          — ``celery_app.control.ping(timeout=2)``; worker count ≥ 1.
+  - celery          - which queues some worker consumes (``active_queues``).
   - disk            — derived from :func:`services.admin_disk_service.get_disk_telemetry`.
   - active_scans    — count of ``status IN ('queued', 'running')``.
   - last_24h_errors — count of ``status='failed' AND finished_at > now()-24h``.
@@ -15,9 +15,14 @@ Aggregates the per-component probes the ops dashboard polls every 30s:
 W6-#43a (ADR-0001): the DT breaker probe was removed when DT was replaced
 by Trivy; the Trivy DB health panel is a separate W6-#43e follow-up.
 
+  - beat, backup, audit_export, migrations, queues, engine: see
+    ``services.admin_health_checks``.
+
 Each probe is independent: a failed probe contributes a single ``down`` /
 ``degraded`` component without raising, so a partial outage produces a
-useful response instead of a 500.
+useful response instead of a 500. Each also has a time budget, and each
+database probe ends its own transaction, so one that hangs or breaks the
+transaction does not take the others with it.
 
 CLAUDE.md core rule #11: every accessor reads env at call time. We do not
 cache the redis URL / celery app reference at module level.
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -35,7 +41,7 @@ import structlog
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import gate_verdicts_enabled, redis_url
+from core.config import audit_export_url, gate_verdicts_enabled, redis_url
 from core.plural import count_noun, noun
 from models import Scan
 from schemas.admin_ops import (
@@ -43,6 +49,7 @@ from schemas.admin_ops import (
     HealthStatus,
     SystemHealthOut,
 )
+from services import admin_health_checks as checks
 from services import rematch_queue
 from services.admin_disk_service import _strip_credentials, get_disk_telemetry
 
@@ -89,9 +96,17 @@ async def _probe_postgres(session: AsyncSession) -> HealthComponent:
         )
 
 
+_REDIS_TIMEOUT_SECONDS = 1.0
+
+
 def _probe_redis() -> HealthComponent:
     try:
-        client = _redis.Redis.from_url(redis_url(), decode_responses=True)
+        client = _redis.Redis.from_url(
+            redis_url(),
+            decode_responses=True,
+            socket_timeout=_REDIS_TIMEOUT_SECONDS,
+            socket_connect_timeout=_REDIS_TIMEOUT_SECONDS,
+        )
         ok = bool(client.ping())
         client.close()  # type: ignore[no-untyped-call]
     except Exception as exc:  # noqa: BLE001
@@ -112,44 +127,56 @@ def _probe_redis() -> HealthComponent:
 
 
 def _probe_celery(*, celery_app_override: Any | None = None) -> HealthComponent:
-    """
-    Send ``control.ping`` with a 2-second budget and count alive workers.
+    """Which of the queues that need a consumer have one.
 
-    The Celery control client returns a list of ``{worker_name: {"ok": "pong"}}``
-    dicts. We treat ``len(replies) >= 1`` as ok, 0 as down. The injection
-    point is for unit tests — pass an object with the same ``.control.ping``
-    surface.
+    ``active_queues`` within the same 2-second budget the earlier ping had.
+    The engine queue is left out: its worker has remote control off and never
+    answers (the ``engine`` component speaks for it). The injection point is
+    for unit tests.
     """
-    if celery_app_override is None:
-        from tasks.celery_app import celery_app
+    from tasks.celery_app import (
+        _DEFAULT_QUEUE,
+        _SCAN_QUEUE,
+        _SECURITY_CHECK_QUEUE,
+        celery_app,
+    )
 
-        celery_app_override = celery_app
+    app = celery_app_override if celery_app_override is not None else celery_app
     try:
-        replies = celery_app_override.control.ping(timeout=2.0) or []
+        replies = app.control.inspect(timeout=2.0).active_queues() or {}
     except Exception as exc:  # noqa: BLE001
-        log.warning("admin.health.celery_failed", error=str(exc))
+        log.warning("admin.health.celery_failed", error_type=type(exc).__name__)
+        return checks.unreadable("celery", exc)
+    count = len(replies)
+    if count == 0:
+        # A busy worker may not answer in time, so silence is not "none".
         return HealthComponent(
             name="celery",
-            status="down",
-            detail=_strip_credentials(f"{type(exc).__name__}: {exc}"),
+            status="degraded",
+            detail="No worker answered in time",
+            detail_code="celery.no_reply",
             value=None,
         )
-    count = len(replies)
-    if count >= 1:
+    consumed = {str(queue["name"]) for queues in replies.values() for queue in queues}
+    needed = [_SCAN_QUEUE, _DEFAULT_QUEUE, _SECURITY_CHECK_QUEUE]
+    missing = [queue for queue in needed if queue not in consumed]
+    if missing:
+        names = ", ".join(missing)
         return HealthComponent(
             name="celery",
-            status="ok",
-            detail=f"{count_noun(count, 'worker')} responded",
-            detail_code="celery.workers_responded",
-            detail_params={"count": count},
+            status="degraded",
+            detail=f"No worker consumes: {names}",
+            detail_code="celery.queues_unconsumed",
+            detail_params={"queues": names},
             value=count,
         )
     return HealthComponent(
         name="celery",
-        status="down",
-        detail="no workers responded",
-        detail_code="celery.no_workers",
-        value=0,
+        status="ok",
+        detail=f"{count_noun(count, 'worker')} responded",
+        detail_code="celery.workers_responded",
+        detail_params={"count": count},
+        value=count,
     )
 
 
@@ -326,6 +353,11 @@ async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent
     try:
         counts = await rematch_queue.rematch_state_counts(session)
         lost = await rematch_queue.stored_sboms_lost(session, counts)
+        lost_uploads = (
+            await rematch_queue.lost_uploads(session)
+            if counts[rematch_queue.STATE_NO_SBOM]
+            else 0
+        )
     except Exception as exc:  # noqa: BLE001
         log.warning("admin.health.vulnerability_rematch_failed", error=str(exc))
         return HealthComponent(
@@ -355,6 +387,19 @@ async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent
             detail_code="vulnerability_rematch.no_sbom",
             detail_params=params,
             value=no_sbom,
+        )
+    # A queue that is behind is said first; the row is degraded either way.
+    if lost_uploads and not rematch_queue.needs_attention(counts):
+        return HealthComponent(
+            name="vulnerability_rematch",
+            status="degraded",
+            detail=(
+                f"The stored original of {count_noun(lost_uploads, 'upload')} is gone. "
+                "Upload it again, or restore the workspace"
+            ),
+            detail_code="vulnerability_rematch.upload_lost",
+            detail_params={"count": lost_uploads},
+            value=lost_uploads,
         )
     # Each said part has its name in the code, which picks the translation.
     said: list[tuple[str, str]] = []
@@ -386,31 +431,93 @@ async def _probe_vulnerability_rematch(session: AsyncSession) -> HealthComponent
 # ---------------------------------------------------------------------------
 
 
+#: Longer than any probe's own socket timeouts add up to.
+PROBE_BUDGET_SECONDS = 5.0
+
+_DatabaseProbe = Callable[[AsyncSession], Awaitable[HealthComponent]]
+
+
+async def _database_probe(
+    session: AsyncSession, name: checks.ComponentName, probe: _DatabaseProbe
+) -> tuple[HealthComponent, bool]:
+    """Run one database probe in its own transaction, within its budget.
+
+    The second value is False when the database did not answer in time.
+    """
+    try:
+        component = await asyncio.wait_for(probe(session), PROBE_BUDGET_SECONDS)
+    except TimeoutError as exc:
+        log.warning("admin.health.probe_timed_out", probe=name)
+        await _quietly(session.invalidate())
+        return checks.unreadable(name, exc), False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.probe_failed", probe=name, error_type=type(exc).__name__)
+        component = checks.unreadable(name, exc)
+    # Probes only read. Ending the transaction keeps a failed statement from
+    # aborting the next probe's.
+    await _quietly(session.rollback())
+    return component, True
+
+
+async def _quietly(step: Awaitable[None]) -> None:
+    try:
+        await asyncio.wait_for(step, PROBE_BUDGET_SECONDS)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("admin.health.session_reset_failed", error_type=type(exc).__name__)
+
+
+async def _thread_probe(
+    name: checks.ComponentName, probe: Callable[[], HealthComponent]
+) -> HealthComponent:
+    """Run a blocking probe off the event loop, within its budget."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(probe), PROBE_BUDGET_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - includes the timeout
+        log.warning("admin.health.probe_failed", probe=name, error_type=type(exc).__name__)
+        return checks.unreadable(name, exc)
+
+
 async def get_system_health(session: AsyncSession) -> SystemHealthOut:
     """Run every probe in sequence and return the aggregated payload.
 
-    Sequence rather than ``asyncio.gather`` because each probe touches a
-    single resource and the real bottleneck is the Redis / Celery network
-    hop — fanning out via gather adds complexity without measurable
-    speedup at the per-poll cadence the dashboard uses.
+    Sequence rather than ``asyncio.gather`` because the database probes share
+    one session, and the other hops are short.
 
-    Those two hops are synchronous clients, so they run in worker threads.
-    The Celery probe waits up to its 2-second ping budget on every poll and
-    would hold the event loop for all of it, one dashboard poll delaying
-    every other request in the process, worst exactly when the workers are
-    already unwell.
+    Redis and Celery clients are synchronous, so those probes run in worker
+    threads and do not hold the event loop. Once the database stops answering,
+    the remaining database probes are not tried, so the whole response waits
+    for one budget, not one per probe.
     """
+    database_answers = True
+
+    async def database(name: checks.ComponentName, probe: _DatabaseProbe) -> HealthComponent:
+        nonlocal database_answers
+        if not database_answers:
+            return checks.unreadable(name, TimeoutError())
+        component, database_answers = await _database_probe(session, name, probe)
+        return component
+
     components = [
-        await _probe_postgres(session),
-        await asyncio.to_thread(_probe_redis),
-        await asyncio.to_thread(_probe_celery),
-        await _probe_disk(session),
-        await _probe_active_scans(session),
-        await _probe_last_24h_errors(session),
-        await _probe_vulnerability_rematch(session),
+        await database("postgres", _probe_postgres),
+        await _thread_probe("redis", _probe_redis),
+        await _thread_probe("celery", _probe_celery),
+        await _thread_probe("beat", checks.probe_beat),
+        await database("disk", _probe_disk),
+        await database("active_scans", _probe_active_scans),
+        await database("last_24h_errors", _probe_last_24h_errors),
+        await database("vulnerability_rematch", _probe_vulnerability_rematch),
+        await database("backup", checks.probe_backup),
+        await database("migrations", checks.probe_migrations),
+        await _thread_probe("queues", checks.probe_queues),
     ]
+    if checks.engine_in_use():
+        components.append(await database("engine", checks.probe_engine))
+    if audit_export_url() is not None:
+        components.append(await database("audit_export", checks.probe_audit_export))
     if gate_verdicts_enabled():
-        components.append(await asyncio.to_thread(_probe_gate_verdict_repost))
+        components.append(
+            await _thread_probe("gate_verdict_repost", _probe_gate_verdict_repost)
+        )
     return SystemHealthOut(components=components, updated_at=_now())
 
 

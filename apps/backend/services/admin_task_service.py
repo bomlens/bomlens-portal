@@ -403,6 +403,26 @@ def _beat_status(beat: BeatState | None, state: str, stale_after: timedelta) -> 
     )
 
 
+def current_beat_status(now: datetime) -> BeatStatusOut | None:
+    """The same beat judgment the screen's header shows, for the health page.
+
+    ``None`` when beat's notes cannot be read. Blocking; call it in a thread.
+    """
+    beat = _read_beat()
+    if beat is None:
+        return None
+    shortest = _shortest_period(beat_schedule(), now)
+    stale_after = _STALE_INTERVALS * shortest
+    state = beat_state_of(
+        beat.published_at,
+        beat.started_at,
+        first_interval=shortest,
+        stale_after=stale_after,
+        now=now,
+    )
+    return _beat_status(beat, state, stale_after)
+
+
 async def unknown_filter_value(
     session: AsyncSession,
     *,
@@ -515,6 +535,7 @@ __all__ = [
     "RUN_OUTCOME_FILTERS",
     "InvalidCursor",
     "InvalidTime",
+    "current_beat_status",
     "decode_cursor",
     "encode_cursor",
     "list_runs",

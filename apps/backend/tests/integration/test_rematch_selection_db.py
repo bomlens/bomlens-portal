@@ -1110,6 +1110,42 @@ def test_one_scan_without_its_file_is_only_counted(tmp_path: Path) -> None:
     assert row.detail == "1 scan up to date, 1 without a stored SBOM"
 
 
+def test_a_lost_upload_is_said_while_other_scans_still_match(tmp_path: Path) -> None:
+    """One newer scan used to be enough to read as healthy again."""
+    matched = _source_scan(tmp_path)
+    _elapse([matched], datetime.now(UTC))
+    lost = _skipped(_scan(_project(), kind="sbom"), "no_stored_sbom")
+
+    row = _health_of_only([matched, lost])
+
+    assert (row.status, row.detail_code) == ("degraded", "vulnerability_rematch.upload_lost")
+    assert (row.value, row.detail_params) == (1, {"count": 1})
+
+
+def test_an_upload_replaced_by_a_newer_one_is_not_lost(tmp_path: Path) -> None:
+    project = _project()
+    old = _skipped(_scan(project, kind="sbom", age=timedelta(days=1)), "no_stored_sbom")
+    newest = _upload(project, tmp_path)
+    _elapse([newest], datetime.now(UTC))
+    # Some other scan without an SBOM, so that uploads are looked at at all.
+    other = _skipped(_scan(_project()), "no_stored_sbom")
+
+    row = _health_of_only([old, newest, other])
+
+    assert (row.status, row.detail_code) == ("ok", "vulnerability_rematch.up_to_date_and_no_sbom")
+
+
+def test_a_queue_that_is_behind_is_said_before_a_lost_upload(tmp_path: Path) -> None:
+    behind = _source_scan(tmp_path)
+    _long_ago(behind)
+    lost = _skipped(_scan(_project(), kind="sbom"), "no_stored_sbom")
+
+    row = _health_of_only([behind, lost])
+
+    assert row.status == "degraded"
+    assert row.detail_code == "vulnerability_rematch.overdue_and_no_sbom"
+
+
 @pytest.mark.parametrize("overdue", [0, 2])
 @pytest.mark.parametrize("failing", [0, 1])
 @pytest.mark.parametrize("no_sbom", [0, 3])
@@ -1129,7 +1165,11 @@ def test_every_state_of_the_health_row_is_translated(
     async def _counts(_session: AsyncSession) -> dict[str, int]:
         return counts
 
+    async def _no_lost_upload(_session: AsyncSession) -> int:
+        return 0
+
     monkeypatch.setattr(rematch_queue, "rematch_state_counts", _counts)
+    monkeypatch.setattr(rematch_queue, "lost_uploads", _no_lost_upload)
     row = _seed(_probe_vulnerability_rematch)
     group, _, state = (row.detail_code or "").partition(".")
     shown = {"overdue": overdue, "failing": failing, "no_sbom": no_sbom}

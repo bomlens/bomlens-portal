@@ -27,9 +27,9 @@ sidebar_label: 디스크와 상태
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:
 
-- **컴포넌트** — `postgres`, `redis`, `celery`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch` 중 하나이며, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`도 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
+- **컴포넌트**: `postgres`, `redis`, `celery`, `beat`, `disk`, `active_scans`, `last_24h_errors`, `vulnerability_rematch`, `backup`, `migrations`, `queues`가 있습니다. BomLens 엔진으로 스캔하는 설치에는 `engine`, `AUDIT_EXPORT_URL`을 설정하면 `audit_export`, `GATE_VERDICTS_ENABLED`가 켜져 있으면 `gate_verdict_repost`가 더 보입니다. `down` 카드가 맨 앞, 그다음이 `degraded`이며, 카드마다 더 살펴볼 화면으로 가는 링크가 있습니다. Trivy DB 신선도는 같은 페이지의 **데이터 피드** 상자에 표시됩니다([취약점 데이터](vulnerability-data.md) 참고).
 - **상태** — `ok`(녹색), `degraded`(노랑), `down`(빨강). UI 라벨은 로케일에 따라 다르나(EN 로케일은 "OK / Degraded / Down" 표시) API 계약은 위 소문자 enum을 발신합니다.
-- **상세** — `ok`가 아닐 때의 오류 메시지 또는 텔레메트리 요약.
+- **상세**: 오류 메시지 또는 상태 요약입니다. 읽지 못한 항목은 값 없이 `degraded`로 표시하며, 0이나 정상으로 보이지 않습니다.
 
 모든 프로브는 페이지(또는 API)가 요청하는 시점에 동기로 실행됩니다. 따라서 행마다 "마지막 점검" 시각이 따로 있는 것이 아니라 페이지 헤더에 **마지막 갱신** 타임스탬프 하나가 표시되며, 페이지의 모든 카드는 같은 프로브 실행 결과를 반영합니다.
 
@@ -43,21 +43,28 @@ sidebar_label: 디스크와 상태
 |---|---|
 | `postgres` | 애플리케이션의 asyncpg 풀로 `SELECT 1`. |
 | `redis` | 동기 redis 클라이언트로 보내는 `PING`. |
-| `celery` | Celery `control.ping`이 고정된 2초 안에 응답하는지 확인하며, 값은 응답한 워커 수입니다. 작업자 하나만 응답해도 `ok`입니다. 기본 설치에서 스캔을 실행하는 `worker-engine`은 원격 제어를 꺼 두어 응답하지 않으므로, 죽어도 이 행은 `ok`로 남습니다. `docker-compose ps worker-engine`도 함께 확인하십시오. |
+| `celery` | 2초 안에 응답한 워커가 어떤 큐(`scan`, `default`, `security_check`)를 처리하는지 확인합니다. 처리하는 워커가 없는 큐가 있거나 어떤 워커도 응답하지 않으면 `degraded`입니다. 바쁜 워커는 제때 응답하지 못할 수 있어 무응답을 `down`으로 보지 않습니다. 엔진 워커는 제어 명령에 응답하지 않으므로 묻지 않습니다. |
+| `beat` | 스케줄러가 마지막으로 작업을 보낸 시각입니다. [예약 작업](./scheduled-tasks.md) 화면 위쪽과 같은 기준으로 판단합니다. 15분 동안 보낸 것이 없으면 `down`입니다. 방금 시작한 beat는 `ok`이고, 기록이 아예 없으면(새 설치, Redis를 비운 뒤) `down`이 아니라 `degraded`입니다. |
 | `disk` | 작업 공간 볼륨 사용량을 warn / critical 임계와 비교. |
 | `active_scans` | 현재 `queued` 또는 `running` 상태인 스캔 수. 정보성입니다. 50개부터 `degraded`, 200개부터 `down`입니다(`HEALTH_ACTIVE_SCANS_WARN`, `HEALTH_ACTIVE_SCANS_CRIT`). 이만큼 쌓였다면 대개 멈춘 스캔이 있는 것입니다. |
 | `last_24h_errors` | 최근 24시간 안에 종료 시각 기준으로 실패한 스캔 수. 정보성입니다. 이름은 과거 명칭이라 세는 대상과 맞지 않습니다. |
 | `vulnerability_rematch` | 소스 스캔과 업로드한 SBOM의 현재 결과를 [자동 재매칭](./vulnerability-data.md#re-detection)이 제때 처리하는지 보여 줍니다. 차례를 너무 오래 기다리는 스캔이 있으면 `degraded`입니다. 새 취약점 데이터베이스가 도착한 지 72시간이 지나도 그 데이터베이스와 비교하지 못했거나, 마지막 비교가 데이터베이스보다 오래됐고 96시간(`TRIVY_DB_BOOTSTRAP_ON_START=false`이면 72시간에 `TRIVY_DB_REFRESH_HOURS`를 더한 시간)도 지난 경우입니다. 데이터베이스가 도착한 시각을 알 수 없으면 마지막 비교 뒤 지난 시간으로만 판단합니다. 시도했지만 결과가 없는 스캔은 "재매칭하지 못함"으로 따로 보이며, 두 개 이상이면서 전체의 절반 이상일 때만 `degraded`가 됩니다. `VULN_REMATCH_INTERVAL_HOURS`가 48보다 크면 72시간 대신 그 값에 24를 더한 시간을 씁니다. [대처 방법](#cve-re-matching)을 참고하십시오. |
 | `gate_verdict_repost` | [게이트 판정 재게시](../reference/gate-verdicts-api.md#reevaluation) beat가 마지막으로 실행을 마친 뒤 지난 분 수로, Redis에서 읽습니다. 마지막 실행이 15분 이상 지났거나 최근 하루 동안 실행 기록이 없으면 `degraded`입니다. 그동안 제한 시간을 넘기거나 실패한 커밋 상태는 다시 게시되지 않습니다. `GATE_VERDICTS_ENABLED`가 켜져 있을 때만 보입니다. |
+| `backup` | 마지막으로 끝난 **자동** 백업을 감사 로그에서 확인합니다. 직접 실행한 백업은 세지 않습니다. 최근 예약 실행이 6시간 지나도록 완료되지 않았거나, 마지막 성공 뒤에 실패가 있거나, 기록이 없으면 `degraded`입니다. 새 설치의 첫 백업 시각 전과, 앱에서 복원한 뒤 다음 백업 시각 전에는 알리지 않습니다. |
+| `audit_export` | 설정된 목적지에 대한 [감사 로그 내보내기](./audit-log.md)의 위치를 봅니다. 15분 동안 실행되지 않았거나, 보낼 행이 있는데 위치가 그대로면 `degraded`입니다. 목적지 주소는 표시하지 않습니다. |
+| `migrations` | 데이터베이스 리비전이 이 릴리스가 요구하는 리비전과 같은지 확인합니다. 다르면 `down`이며 `alembic upgrade head`를 실행합니다. |
+| `queues` | `scan`, `default`, `security_check` 큐에서 대기하는 메시지 수를 `QUEUE_BACKLOG_ALERT_*_THRESHOLD` 값과 비교합니다. 한 번 읽은 값으로 판단하므로 줄어드는 중인 긴 큐도 표시됩니다. |
+| `engine` | 엔진 워커에는 물어볼 수 없으므로 엔진 큐를 봅니다. 큐가 스캔 임계값에 이르거나, 메시지가 대기하는 동안 어떤 스캔이 스캔 제한 시간보다 오래 기다리면 `degraded`입니다. |
 
-포털은 `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, `traefik`을 별도 프로브하지 않습니다. 이들의 liveness는 암묵적입니다. 대시보드가 렌더되면 backend 가동 중, `celery` 행이 `ok`이면 작업자 하나 이상(과 그 작업자가 의존하는 broker)에 도달할 수 있습니다. `worker-engine`은 알 수 없습니다. 위 `celery` 행을 참고하십시오.
+포털은 `backend`, `frontend`, `traefik`을 따로 확인하지 않습니다. 대시보드가 화면에 나오면 동작 중인 것입니다. 워커는 컨테이너별이 아니라 처리하는 큐로 판단합니다.
 
 ### CVE 재매칭 행 {#cve-re-matching}
 
 - **밀린 스캔이 계속 남아 있을 때**: beat와 작업자가 실행 중인지 확인하십시오. 실행 중이면 처리할 수 있는 수(기본값으로 72시간에 약 600개)보다 스캔이 많은 것입니다. `VULN_REMATCH_BATCH_SIZE`를 올리고 작업자 컨테이너를 다시 만드십시오.
 - **저장된 SBOM이 없는 스캔**의 수도 함께 보입니다. 압축 파일은 프로젝트마다 가장 최근 스캔의 것과, 0.31.1부터는 (다른 스캔이라면) 가장 최근 기본 브랜치 스캔의 것까지만 보관하므로 일부가 없는 것은 정상입니다. 둘을 합쳐 `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(기본값 1 GiB)에 이르면 두 번째 것은 지웁니다. 재매칭할 수 있는 스캔이 하나도 남지 않았고 저장되어 있어야 할 SBOM이 없으면 `degraded`입니다. 작업 공간 볼륨이 마운트되어 있는지, 데이터베이스와 함께 복원했는지 확인하십시오. `SCAN_SOURCE_RETENTION=none`이면 이 판단에서 소스 스캔을 제외합니다.
 - **컨테이너 스캔**은 재매칭하지 않으며 세지도 않습니다.
-- beat가 멈추고 새 데이터베이스도 오지 않으면 이 행은 `ok`로 남습니다. 이때는 **데이터 피드** 상자의 Trivy DB 행이 데이터베이스가 오래됐다고 알립니다.
+- **업로드 원본이 없어졌을 때**: 어떤 브랜치의 최신 SBOM 업로드에 저장된 파일이 없는 경우입니다. 업로드 원본은 스캔을 삭제할 때까지 보관하므로 작업 공간 볼륨을 확인하거나 SBOM을 다시 업로드하십시오. 그 스캔의 다음 재매칭 차례에 발견됩니다.
+- beat가 멈춘 것은 이 행이 아니라 `beat` 행에 나타납니다.
 
 ### endoflife.date 스냅샷 행 {#eol-panel}
 
@@ -532,7 +539,7 @@ Kubernetes에서는 [Kubernetes에서의 명령](./oncall-runbook.md#kubernetes)
 
 다음 기능들은 초기 문서에 언급되었으나 이 릴리스에는 **반영되지 않았습니다**.
 
-- Health 대시보드의 `backend`, `worker-scan`, `worker-default`, `worker-engine`, `beat`, `frontend`, `traefik` 컴포넌트별 liveness 프로브(현재는 대시보드 렌더링과 `celery` 행에서 추론).
+- `frontend`와 `traefik`의 liveness 확인, 워커의 컨테이너별 확인.
 - WebSocket 스트리밍 health 갱신(현재는 React Query 폴링 사용).
 - 계획된 `vulnerability_data` 행 이외 컴포넌트의 다중 샷 연속-미스 상태 머신.
 

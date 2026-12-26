@@ -148,25 +148,40 @@ def test_probe_redis_ping_false_is_a_named_state(
 # ---------------------------------------------------------------------------
 
 
+_ALL_QUEUES = ["trustedoss.scan", "trustedoss.default", "trustedoss.security_check"]
+
+
 class _FakeCelery:
-    def __init__(self, *, replies: list[Any] | None, raise_err: Exception | None = None) -> None:
-        self._replies = replies
-        self._raise_err = raise_err
+    """``control.inspect().active_queues()`` of ``workers`` workers, each
+    consuming ``queues``."""
+
+    def __init__(
+        self,
+        *,
+        workers: int = 1,
+        queues: list[str] | None = None,
+        raise_err: Exception | None = None,
+    ) -> None:
+        replies = {
+            f"worker{i}": [{"name": name} for name in (queues or _ALL_QUEUES)]
+            for i in range(workers)
+        }
+
+        class _Inspect:
+            def active_queues(_inner_self) -> Any:  # noqa: N805
+                if raise_err is not None:
+                    raise raise_err
+                return replies or None
 
         class _Control:
-            def __init__(_inner_self) -> None:  # noqa: N805
-                pass
-
-            def ping(_inner_self, timeout: float = 2.0) -> Any:  # noqa: ARG002, N805
-                if self._raise_err is not None:
-                    raise self._raise_err
-                return self._replies
+            def inspect(_inner_self, timeout: float = 2.0) -> _Inspect:  # noqa: ARG002, N805
+                return _Inspect()
 
         self.control = _Control()
 
 
 def test_probe_celery_workers_present() -> None:
-    fake = _FakeCelery(replies=[{"worker1": {"ok": "pong"}}])
+    fake = _FakeCelery()
     component = _probe_celery(celery_app_override=fake)
     assert component.status == "ok"
     assert component.value == 1
@@ -177,31 +192,42 @@ def test_probe_celery_workers_present() -> None:
 
 
 def test_probe_celery_several_workers_uses_plural() -> None:
-    fake = _FakeCelery(replies=[{"w1": {"ok": "pong"}}, {"w2": {"ok": "pong"}}])
+    fake = _FakeCelery(workers=2)
     component = _probe_celery(celery_app_override=fake)
     assert component.value == 2
     assert component.detail == "2 workers responded"
 
 
-def test_probe_celery_no_workers() -> None:
-    fake = _FakeCelery(replies=[])
-    component = _probe_celery(celery_app_override=fake)
-    assert component.status == "down"
-    assert component.value == 0
-    assert component.detail_code == "celery.no_workers"
+def test_probe_celery_without_a_reply_does_not_claim_there_is_no_worker() -> None:
+    component = _probe_celery(celery_app_override=_FakeCelery(workers=0))
+    assert (component.status, component.detail_code) == ("degraded", "celery.no_reply")
+    assert component.value is None
 
 
-def test_probe_celery_control_failure() -> None:
-    fake = _FakeCelery(replies=None, raise_err=ConnectionError("broker unreachable"))
+def test_probe_celery_control_failure_is_unknown_not_a_count() -> None:
+    fake = _FakeCelery(raise_err=ConnectionError("redis://u:secret@h refused"))
     component = _probe_celery(celery_app_override=fake)
-    assert component.status == "down"
-    # A probe exception carries no code on purpose. The UI renders `detail`
-    # verbatim for these, because the text the runtime produced is the
-    # diagnostic — "ConnectionError: broker unreachable" translated into
-    # Korean would tell an operator strictly less.
-    assert component.detail_code is None
-    assert component.detail is not None
-    assert "ConnectionError" in component.detail
+    assert (component.status, component.detail_code) == ("degraded", "probe.unreadable")
+    assert component.value is None
+    assert component.detail_params == {"error": "ConnectionError"}
+    assert "secret" not in (component.detail or "")
+
+
+@pytest.mark.parametrize("unconsumed", _ALL_QUEUES)
+def test_probe_celery_names_a_queue_nobody_consumes(unconsumed: str) -> None:
+    fake = _FakeCelery(queues=[q for q in _ALL_QUEUES if q != unconsumed])
+    component = _probe_celery(celery_app_override=fake)
+    assert (component.status, component.detail_code) == (
+        "degraded",
+        "celery.queues_unconsumed",
+    )
+    assert component.detail_params == {"queues": unconsumed}
+
+
+def test_probe_celery_does_not_ask_for_the_engine_queue() -> None:
+    """The engine worker answers no control command, on any installation."""
+    component = _probe_celery(celery_app_override=_FakeCelery())
+    assert component.status == "ok"
 
 
 # ---------------------------------------------------------------------------
@@ -300,11 +326,11 @@ async def test_probe_last_24h_errors_counts_recent_failures(db_session: AsyncSes
 # ---------------------------------------------------------------------------
 
 
-async def test_get_system_health_returns_seven_components_in_order(
+async def test_get_system_health_returns_the_components_in_order(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The aggregated payload always carries the seven-component slice in fixed order."""
+    """The aggregated payload always carries these components in fixed order."""
 
     # Force the Redis + Celery + DT probes to deterministic 'ok' so the test
     # does not depend on the surrounding stack state.
@@ -327,12 +353,13 @@ async def test_get_system_health_returns_seven_components_in_order(
         lambda _url, **_kw: _OkRedis(),
     )
 
-    fake_celery = _FakeCelery(replies=[{"worker1": {"ok": "pong"}}])
+    from tasks.celery_app import celery_app
 
-    from unittest.mock import patch
-
-    with patch("tasks.celery_app.celery_app", new=fake_celery):
-        payload = await get_system_health(db_session)
+    monkeypatch.setattr(celery_app, "control", _FakeCelery().control)
+    monkeypatch.delenv("AUDIT_EXPORT_URL", raising=False)
+    monkeypatch.setenv("SCAN_ENGINE", "inprocess")
+    monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "inprocess")
+    payload = await get_system_health(db_session)
 
     # W6-#43a (ADR-0001): the ``dt`` probe was removed alongside the DT
     # integration; the order shrinks from 7 components to 6.
@@ -341,10 +368,14 @@ async def test_get_system_health_returns_seven_components_in_order(
         "postgres",
         "redis",
         "celery",
+        "beat",
         "disk",
         "active_scans",
         "last_24h_errors",
         "vulnerability_rematch",
+        "backup",
+        "migrations",
+        "queues",
     ]
 
 
@@ -376,13 +407,14 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
         def close(self) -> None:
             pass
 
-    class _RecordingCeleryControl:
-        def ping(self, timeout: float = 1.0) -> list[dict[str, dict[str, str]]]:
+    class _RecordingInspect:
+        def active_queues(self) -> dict[str, list[dict[str, str]]]:
             probe_threads["celery"] = threading.get_ident()
-            return [{"worker1": {"ok": "pong"}}]
+            return {"worker1": [{"name": name} for name in _ALL_QUEUES]}
 
-    class _RecordingCelery:
-        control = _RecordingCeleryControl()
+    class _RecordingCeleryControl:
+        def inspect(self, timeout: float = 1.0) -> _RecordingInspect:  # noqa: ARG002
+            return _RecordingInspect()
 
     monkeypatch.setattr(
         "services.admin_health_service._redis.Redis.from_url",
@@ -393,10 +425,10 @@ async def test_get_system_health_runs_blocking_probes_off_the_loop(
         lambda _url, **_kw: _RecordingRedis(),
     )
 
-    from unittest.mock import patch
+    from tasks.celery_app import celery_app
 
-    with patch("tasks.celery_app.celery_app", new=_RecordingCelery()):
-        await get_system_health(db_session)
+    monkeypatch.setattr(celery_app, "control", _RecordingCeleryControl())
+    await get_system_health(db_session)
 
     assert set(probe_threads) == {"redis", "celery"}
     assert loop_thread not in probe_threads.values()
