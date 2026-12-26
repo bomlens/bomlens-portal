@@ -217,3 +217,49 @@ async def test_a_row_no_key_opens_exits_non_zero_and_says_which(
     err = capsys.readouterr().err
     assert "could not be opened by any configured key" in err, err
     assert "GITHUB_APP_ENCRYPTION_KEY" in err
+
+
+@pytest.mark.parametrize("mode", ["count", "rewrite"])
+async def test_a_production_install_without_a_key_or_a_value_is_fine(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    """The default install: no key set, and no credential stored."""
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    monkeypatch.setenv("MODE", mode)
+
+    assert await _main() == 0
+    assert "no encrypted value is stored" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("mode", ["count", "rewrite"])
+async def test_a_production_install_with_a_value_and_no_key_says_so(
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    await _project_on_key(session, Fernet.generate_key().decode(), "kept")
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    monkeypatch.setenv("MODE", mode)
+
+    assert await _main() == 1
+    captured = capsys.readouterr()
+    assert "GITHUB_APP_ENCRYPTION_KEY is not set, but 1 row" in captured.err
+    assert "projects.webhook_secret_encrypted: 1 row" in captured.out
+
+
+async def test_a_malformed_key_is_not_reported_as_a_missing_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(KEY_ENV, "not-a-key")
+    monkeypatch.setenv("MODE", "count")
+
+    assert await _main() == 2
+    err = capsys.readouterr().err
+    assert "entry 1 is not a valid" in err
+    assert "is not set" not in err

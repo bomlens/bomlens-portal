@@ -15,8 +15,11 @@ ciphertext from the old key become unreadable, permanently, and nothing looks
 wrong until something reads one. So run with ``MODE=count`` and confirm zero
 before removing anything.
 
-    MODE=count  python scripts/reencrypt_secrets.py
-    MODE=rewrite python scripts/reencrypt_secrets.py
+    MODE=count  python -m scripts.reencrypt_secrets
+    MODE=rewrite python -m scripts.reencrypt_secrets
+
+``-m`` matters: run by path, the file's own folder is what Python searches,
+and ``core`` is not in it.
 
 Both are safe to repeat, and ``rewrite`` is safe to interrupt: it skips rows
 already on the newest key, so a second run picks up where the first stopped.
@@ -65,6 +68,25 @@ def _print_report(report: RotationReport, *, rewrote: bool) -> None:
         print(line)
 
 
+def _report_without_a_key(report: RotationReport) -> int:
+    stored = [c for c in report.columns if c.scanned]
+    if not stored:
+        print(
+            "GITHUB_APP_ENCRYPTION_KEY is unset and no encrypted value is stored. "
+            "Nothing to check."
+        )
+        return 0
+    for progress in stored:
+        print(f"  {progress.column.label}: {_rows(progress.scanned)}")
+    print(
+        f"\nGITHUB_APP_ENCRYPTION_KEY is not set, but {_rows(sum(c.scanned for c in stored))} "
+        "of encrypted values are stored and cannot be opened without it. Set it to "
+        "the key they were written under.",
+        file=sys.stderr,
+    )
+    return 1
+
+
 async def _main() -> int:
     url = _database_url()
     if not url:
@@ -76,15 +98,26 @@ async def _main() -> int:
         print(f"MODE must be 'count' or 'rewrite', got {mode!r}", file=sys.stderr)
         return 2
 
-    from core.crypto import configured_keys
-    from services.key_rotation_service import count_stale, reencrypt
+    from core.crypto import SecretEncryptionError, configured_keys, encryption_key_is_set
+    from services.key_rotation_service import count_encrypted, count_stale, reencrypt
 
-    keys = len(configured_keys())
+    # None: no key is set and this environment refuses to derive one, which is
+    # how a production install that stores no credentials runs.
+    keys: int | None
+    try:
+        keys = len(configured_keys())
+    except SecretEncryptionError as exc:
+        if encryption_key_is_set():
+            print(exc, file=sys.stderr)
+            return 2
+        keys = None
 
     engine = create_async_engine(url, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:
+            if keys is None:
+                return _report_without_a_key(await count_encrypted(session))
             report = await (reencrypt if mode == "rewrite" else count_stale)(session)
     finally:
         await engine.dispose()

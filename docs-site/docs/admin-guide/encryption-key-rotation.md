@@ -51,7 +51,7 @@ read, so nothing breaks and no secret needs re-entering.
 <!-- docs-uat: id=key-rotation-rewrite kind=manual tier=manual -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  env MODE=rewrite python scripts/reencrypt_secrets.py
+  env MODE=rewrite python -m scripts.reencrypt_secrets
 ```
 
 Safe to interrupt and safe to repeat. Rows already on the newest key are
@@ -67,7 +67,7 @@ the secret they replaced.
 <!-- docs-uat: id=key-rotation-count kind=manual tier=manual -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  env MODE=count python scripts/reencrypt_secrets.py
+  env MODE=count python -m scripts.reencrypt_secrets
 ```
 
 This must say `Nothing is on an older key` before you go on. It exits non-zero
@@ -98,7 +98,12 @@ needed for 90 days after the rotation, not until step 4 finishes.
 Keeping it costs nothing: a key that is not first never encrypts anything.
 
 `scripts/restore.sh` runs the count after a restore and says so if the restored
-data needs a key this deployment no longer has.
+data needs a key this deployment no longer has. If the count itself could not
+run, it says that instead, which tells you nothing about the data.
+
+A deployment that has no key set and stores no encrypted value passes the count.
+With no key set and values stored, the count fails and names
+`GITHUB_APP_ENCRYPTION_KEY`.
 
 ## When a row cannot be opened at all
 

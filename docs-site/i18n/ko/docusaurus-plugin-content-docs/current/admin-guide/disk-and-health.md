@@ -159,12 +159,12 @@ DISK_HARD_LIMIT_PCT=95
 
 ### 1. 원인 식별
 
-스캔 workspace는 `WORKSPACE_HOST_PATH`에 있습니다. 프로덕션 compose(`docker-compose.yml`)는 컨테이너 안에서 이 값을 `/workspace`로 설정합니다. `.env`에서 재정의했다면 그 경로로 바꾸십시오. 각 스캔은 `${WORKSPACE_HOST_PATH}/<scan_id>/` 디렉터리를 생성합니다.
+스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 각 스캔은 `/workspace/<scan_id>/` 디렉터리를 만듭니다.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  du -sh "${WORKSPACE_HOST_PATH:-/workspace}"/*  | sort -h | tail -20
+  sh -c 'du -sh /workspace/* | sort -h | tail -20'
 ```
 
 대개 단일 스캔의 소스 클론(`<scan_id>/source/`) + scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`)이 workspace를 지배합니다. `cdxgen` 캐시(`<scan_id>/cdxgen/`)도 시간이 지나면서 커집니다.
@@ -194,9 +194,51 @@ docker-compose -f docker-compose.yml exec backend \
 
 ### 4. 장기 대응
 
-- `WORKSPACE_HOST_PATH`를 더 큰 볼륨으로 이동(`.env` 편집 후 `docker-compose -f docker-compose.yml up -d backend worker-scan worker-default`).
+- 작업 공간을 더 큰 디스크로 옮깁니다. [작업 공간을 호스트 디렉터리에 두기](#workspace-host-directory)를 참고하세요.
 - 로컬 백업이 공간을 많이 차지하면 `scripts/backup.sh`가 만드는 백업은 `BACKUP_RETENTION_DAYS`를 줄이고, 더 필요 없는 수동 백업은 **/admin/backup**에서 삭제합니다. 매일 밤 도는 자동 백업은 7일 고정으로 보관하며 `BACKUP_RETENTION_DAYS`를 읽지 않습니다.
 - 백업을 호스트 외부(S3, NFS)로 이동하고 로컬 정리 생략.
+
+### 작업 공간을 호스트 디렉터리에 두기 {#workspace-host-directory}
+
+`workspace` 볼륨이 그 디렉터리를 가리키도록 정의합니다. 서비스에 디렉터리를 바로
+마운트하지 마세요(`- /data/bomlens/workspace:/workspace`). compose의 기본 엔진인
+BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디렉터리를 바로 마운트하면
+스캔이 "the engine image could not be started"로 실패합니다.
+
+1. 디렉터리를 만듭니다. 컨테이너는 uid 1000으로 실행되며 이 디렉터리에 쓸 수 있어야
+   합니다. 쓸 수 없으면 SBOM 업로드가 `500`을 반환하고 스캔은 `Permission denied`로
+   실패합니다.
+
+   ```bash
+   sudo mkdir -p /data/bomlens/workspace
+   sudo chown 1000:1000 /data/bomlens/workspace
+   ```
+
+2. `docker-compose.yml` 옆의 override 파일에 볼륨을 정의합니다. Docker는 이미 있는
+   볼륨을 바꾸지 않으므로 새 이름을 씁니다.
+
+   ```yaml
+   # docker-compose.override.yml
+   volumes:
+     workspace:
+       name: bomlens-portal_workspace_host
+       driver: local
+       driver_opts:
+         type: none
+         o: bind
+         device: /data/bomlens/workspace
+   ```
+
+3. 엔진도 같은 볼륨을 마운트하도록 `.env`에 이름을 적습니다.
+
+   ```bash
+   SCAN_WORKSPACE_VOLUME=bomlens-portal_workspace_host
+   ```
+
+4. 새 디렉터리는 비어 있습니다. 기존 스캔 파일을 유지하려면 2단계와 3단계 전에
+   `bash scripts/backup.sh`를 실행하고, 그 백업을 `scripts/restore.sh`로 복원합니다.
+   복원 스크립트가 컨테이너도 다시 만듭니다. [백업과 복원](./backup-and-restore.md)을
+   참고하세요.
 
 ## 알림 트리거
 
@@ -324,7 +366,7 @@ docker-compose -f docker-compose.yml exec backend \
 
 ### 디스크 게이지가 잘못됨
 
-게이지는 backend 컨테이너 내부에서 호스트 마운트 볼륨을 읽습니다. 최근에 `WORKSPACE_HOST_PATH`를 변경하고 컨테이너를 다시 만들지 않았으면 게이지가 이전 볼륨을 가리킵니다. `docker-compose -f docker-compose.yml up -d backend worker-scan worker-default`를 실행합니다.
+게이지는 backend 컨테이너 안에서 작업 공간 볼륨을 읽습니다. 볼륨이 가리키는 곳을 바꾸고 컨테이너를 다시 만들지 않았으면 게이지는 이전 볼륨을 보여 줍니다. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행합니다.
 
 ### Hard limit가 너무 공격적
 

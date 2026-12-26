@@ -3633,11 +3633,13 @@ def _run_prep(
             # stderr on failure. This step never raises (best-effort prep),
             # so it does not reach scan.error_message, but the raw bytes
             # still must not land in the structured log unscrubbed.
+            # Hidden before it is cut to 500: a value the cut falls in no longer
+            # matches. The first cut only bounds what the patterns read.
             log.warning(
                 "prep_failed",
                 step=name,
                 scan_id=str(scan_uuid),
-                stderr=scrub_secrets((result.stderr or "")[:500]),
+                stderr=scrub_secrets((result.stderr or "")[:4000])[:500],
             )
             record_stage_outcome(scan_uuid, "prep")
     except subprocess.TimeoutExpired:

@@ -164,15 +164,15 @@ Existing in-flight scans are **not** killed; only new submissions are rejected. 
 
 ### 1. Identify the offender
 
-The scan workspace lives at `WORKSPACE_HOST_PATH`. The production compose
-(`docker-compose.yml`) sets it to `/workspace` inside the container; if you
-overrode it in `.env`, substitute your path. Each scan creates a
-`${WORKSPACE_HOST_PATH}/<scan_id>/` directory.
+The scan workspace is the `workspace` volume, mounted at `/workspace` in the
+containers. The production compose (`docker-compose.yml`) fixes that path, so
+`WORKSPACE_HOST_PATH` in `.env` does not move it. Each scan creates a
+`/workspace/<scan_id>/` directory.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  du -sh "${WORKSPACE_HOST_PATH:-/workspace}"/*  | sort -h | tail -20
+  sh -c 'du -sh /workspace/* | sort -h | tail -20'
 ```
 
 Most often a single scan's source clone (`<scan_id>/source/`) + scancode license-detection output (`<scan_id>/scancode/scancode.json`) dominates the workspace. The `cdxgen` cache (`<scan_id>/cdxgen/`) also grows over time.
@@ -202,9 +202,52 @@ After cleanup, **/admin/disk** updates within ~10 seconds. Once below the hard t
 
 ### 4. Long-term remediation
 
-- Move `WORKSPACE_HOST_PATH` to a larger volume (edit `.env`, then `docker-compose -f docker-compose.yml up -d backend worker-scan worker-default`).
+- Move the workspace to a larger disk: [Keep the workspace in a host directory](#workspace-host-directory).
 - If local backups are eating space, lower `BACKUP_RETENTION_DAYS` for the backups `scripts/backup.sh` writes, and delete manual backups you no longer need from **/admin/backup**. The nightly automatic backups are kept for a fixed 7 days and do not read `BACKUP_RETENTION_DAYS`.
 - Move backups off-host (S3, NFS) and skip local pruning.
+
+### Keep the workspace in a host directory {#workspace-host-directory}
+
+Define the `workspace` volume so that it points at the directory. Do not mount
+the directory on the services (`- /data/bomlens/workspace:/workspace`): the
+BomLens engine, the default under compose, mounts the workspace by volume name,
+and with a plain directory mount its scans fail with "the engine image could not
+be started".
+
+1. Create the directory. The containers run as uid 1000 and must be able to
+   write to it; otherwise SBOM uploads return `500` and scans fail with
+   `Permission denied`.
+
+   ```bash
+   sudo mkdir -p /data/bomlens/workspace
+   sudo chown 1000:1000 /data/bomlens/workspace
+   ```
+
+2. Define the volume in an override file next to `docker-compose.yml`. Give it a
+   new name, because Docker does not change a volume that exists:
+
+   ```yaml
+   # docker-compose.override.yml
+   volumes:
+     workspace:
+       name: bomlens-portal_workspace_host
+       driver: local
+       driver_opts:
+         type: none
+         o: bind
+         device: /data/bomlens/workspace
+   ```
+
+3. Name the same volume in `.env`, so the engine mounts it too:
+
+   ```bash
+   SCAN_WORKSPACE_VOLUME=bomlens-portal_workspace_host
+   ```
+
+4. The new directory starts empty. To keep the existing scan files, run
+   `bash scripts/backup.sh` before steps 2 and 3, then restore that backup with
+   `scripts/restore.sh`, which also recreates the containers. See
+   [Backup & restore](./backup-and-restore.md).
 
 ## Notification triggers
 
@@ -341,7 +384,7 @@ The dashboard is a snapshot of liveness, not full functionality. Liveness can pa
 
 ### Disk gauge is wrong
 
-The gauge reads the host-mounted volume from inside the backend container. If you changed `WORKSPACE_HOST_PATH` recently and did not recreate the containers, the gauge points at the old volume. Run `docker-compose -f docker-compose.yml up -d backend worker-scan worker-default`.
+The gauge reads the workspace volume from inside the backend container. If you pointed the volume somewhere else and did not recreate the containers, the gauge still shows the old one. Run `docker-compose stop`, `docker-compose rm -f`, then `docker-compose up -d`.
 
 ### Hard limit is too aggressive
 

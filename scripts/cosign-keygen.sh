@@ -63,6 +63,11 @@ echo
 echo "==> Key pair written:"
 echo "    ${OUT_DIR}/cosign.key  (ENCRYPTED private key — mount read-only, do NOT commit)"
 echo "    ${OUT_DIR}/cosign.pub  (public key — hand to verifiers)"
+if [[ "$(id -u)" != 1000 ]]; then
+  echo
+  echo "    The worker runs as uid 1000 and cannot read cosign.key yet:"
+  echo "      sudo chown 1000:1000 ${OUT_DIR}/cosign.key"
+fi
 
 # Encrypt the password so it can live in .env as ciphertext. We only do this
 # automatically when COSIGN_PASSWORD was provided non-interactively; otherwise

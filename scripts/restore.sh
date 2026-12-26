@@ -430,22 +430,11 @@ fi
 # being accepted or a private registry that stops authenticating. This asks
 # the question here, while the person who did the restore is still watching.
 title "Checking encrypted columns against the configured keys"
-if unreadable=$(dc exec -T backend \
-      env MODE=count python scripts/reencrypt_secrets.py 2>&1); then
-  ok "every encrypted column opens with a configured key"
-else
-  if grep -q "could not be opened by any configured key" <<<"$unreadable"; then
-    warn "some encrypted values cannot be read with the keys this deployment has."
-    warn "This backup predates a key rotation. Add the key that was current when"
-    warn "it was taken back to GITHUB_APP_ENCRYPTION_KEY, then re-run:"
-    warn "  MODE=rewrite python scripts/reencrypt_secrets.py"
-    printf '%s\n' "$unreadable" | sed 's/^/    /'
-  else
-    # A non-zero exit that is not the unreadable case means rows are merely on
-    # an older key, which is a rotation left unfinished rather than a loss.
-    warn "some values are still on an older encryption key:"
-    printf '%s\n' "$unreadable" | sed 's/^/    /'
-  fi
-fi
+# shellcheck source=scripts/lib/encryption_check.sh
+source "$ROOT_DIR/scripts/lib/encryption_check.sh"
+check_code=0
+check_output=$(dc exec -T backend \
+  env MODE=count python -m scripts.reencrypt_secrets 2>&1) || check_code=$?
+report_encryption_check "$check_code" "$check_output"
 
 title "Restore complete"

@@ -86,9 +86,13 @@ air-gapped 평가(`ghcr.io` egress 없음)는 [취약점 데이터 — Air-gappe
   Let's Encrypt가 만료 경고와 레이트 리밋 상승을 이 주소로 보내므로,
   실제로 확인하는 메일함을 사용하세요.
 
-HTTP-only / `localhost` 설치(개발, 망분리 UAT)에는 위 셋이 모두 적용되지
-않습니다 — 마법사는 TLS_EMAIL을 건너뛰고 Traefik은 ACME 흐름에 진입하지
-않습니다.
+`https://localhost`로 시험 설치할 때는 위 셋이 적용되지 않습니다. 마법사는
+TLS_EMAIL을 묻지 않고, Traefik은 자체 인증서를 쓰므로 브라우저가 경고를
+표시합니다.
+
+공개 URL은 `https://`로 시작해야 합니다. 운영 환경(`APP_ENV=prod`, 기본값)에서는
+주소가 `http://`이면 backend가 시작하지 않으므로, 마법사는 아무것도 시작하기 전에
+이런 주소를 거부합니다.
 
 ## 빠른 설치 (클론 없이)
 
@@ -202,7 +206,7 @@ bash scripts/install.sh
 1. `docker-compose`, `openssl`, `curl`이 PATH에 있는지 확인.
 2. `.env`가 없으면 `.env.example`을 복사 (있다면 백업 후 교체 옵션).
 3. 64-hex `SECRET_KEY`와 강력한 PostgreSQL 비밀번호 생성.
-4. 포털이 노출될 **공개 URL**을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
+4. 포털이 노출될 **공개 URL**(`https://`)을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
 5. **마이그레이션 정책 결정**: L1 역할 분리 스택(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)을 감지하면 `.env`에 `AUTO_MIGRATE=false`를 기록해 런타임 컨테이너가 app 역할로 DDL을 시도하지 않게 합니다. 단일 역할 스택은 기본값 `true` 유지.
 6. `docker-compose pull` — 고정된 이미지 풀.
 7. `docker-compose up -d` — 스택 기동. 단일 역할 스택에서는 backend 컨테이너가 기동 시 Alembic 마이그레이션을 자동 적용(`AUTO_MIGRATE=true`); L1에서는 적용하지 않습니다(앞 단계에서 정책 설정).

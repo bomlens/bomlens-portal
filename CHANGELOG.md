@@ -60,6 +60,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The empty SLA cell's help text no longer says the severity has no SLA when the
   deadline has not been calculated yet. A newly seeded demo gives its findings SLA
   deadlines; an already seeded one is not updated.
+- `scripts/restore.sh` and the key rotation guide ran the encryption key check
+  in a form that does not start in the shipped image, and the restore reported
+  that as values left on an older key. Both now run
+  `python -m scripts.reencrypt_secrets`. An installation with no
+  `GITHUB_APP_ENCRYPTION_KEY` and no encrypted value passes the check, one with
+  values and no key is told so, and a check that could not run says that.
+- `scripts/install.sh` refuses an `http://` public URL in production before it
+  starts anything, and its default is `https://localhost`. The configuration
+  check in `install.sh`, `upgrade.sh` and the Helm hook now applies the
+  backend's rule for `CORS_ALLOWED_ORIGINS`; the backend used to pass the check
+  and then restart forever.
+- The log of a failed SBOM signing keeps the end of the cosign output, where the
+  error is, instead of the start.
+- XML password elements are hidden in scan logs.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for

@@ -93,9 +93,13 @@ silently if any is missing.
   `https://...`. Let's Encrypt sends expiry warnings and rate-limit
   escalation here; use a real mailbox you check.
 
-For HTTP-only / `localhost` installs (development, air-gapped UAT),
-none of the above applies — the wizard skips TLS_EMAIL and Traefik
-does not enter the ACME flow.
+For a trial on `https://localhost`, none of the above applies: the wizard
+skips TLS_EMAIL, and Traefik serves its own certificate, which the browser
+warns about.
+
+The public URL must start with `https://`. The backend does not start with an
+`http://` address in production (`APP_ENV=prod`, the default), so the wizard
+refuses one before it starts anything.
 
 ## Quick install (no clone)
 
@@ -210,7 +214,7 @@ The wizard does the following in order:
 1. Verifies `docker-compose`, `openssl`, and `curl` are on PATH.
 2. Copies `.env.example` to `.env` if `.env` is absent (or backs up the existing one on request).
 3. Generates a 64-hex-char `SECRET_KEY` and a strong PostgreSQL password.
-4. Prompts for the **public URL** the portal should be reachable at, then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
+4. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
 5. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
 6. `docker-compose pull` — pulls the pinned images.
 7. `docker-compose up -d` — starts the stack. On a single-role stack the backend container applies Alembic migrations on start (`AUTO_MIGRATE=true`); on L1 it does not (policy set in the previous step).

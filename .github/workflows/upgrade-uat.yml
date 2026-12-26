@@ -751,6 +751,9 @@ jobs:
           bash scripts/restore.sh --confirm backups/uat-restore 2>&1 | tee "${RUNNER_TEMP}/restore.log"
           grep -F "artifacts match the checksums in manifest.json" "${RUNNER_TEMP}/restore.log"
           grep -F "database restored" "${RUNNER_TEMP}/restore.log"
+          # restore.sh runs scripts.reencrypt_secrets in the shipped image; a
+          # check that did not start reads differently.
+          grep -F "encrypted values: nothing needs an older or missing key" "${RUNNER_TEMP}/restore.log"
           if [ "$(in_backend cat /workspace/uat-restore/marker)" != "before" ]; then
             echo "::error::the workspace file did not come back"
             exit 1

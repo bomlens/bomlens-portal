@@ -46,7 +46,7 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 <!-- docs-uat: id=key-rotation-rewrite kind=manual tier=manual -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  env MODE=rewrite python scripts/reencrypt_secrets.py
+  env MODE=rewrite python -m scripts.reencrypt_secrets
 ```
 
 중단해도 되고 다시 돌려도 됩니다. 이미 최신 키인 행은 건너뛰므로 두 번째 실행은
@@ -61,7 +61,7 @@ docker-compose -f docker-compose.yml exec backend \
 <!-- docs-uat: id=key-rotation-count kind=manual tier=manual -->
 ```bash
 docker-compose -f docker-compose.yml exec backend \
-  env MODE=count python scripts/reencrypt_secrets.py
+  env MODE=count python -m scripts.reencrypt_secrets
 ```
 
 `Nothing is on an older key`가 나와야 다음으로 갑니다. 아니면 0이 아닌 코드로 끝나므로
@@ -91,6 +91,11 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 
 `scripts/restore.sh`가 복원 뒤에 위 확인을 돌리고, 복원한 데이터가 이 배포에 없는 키를
 요구하면 그 자리에서 알려 줍니다.
+
+키를 설정하지 않았고 암호화해 저장한 값도 없는 배포는 이 확인을 통과합니다. 키 없이
+값이 저장되어 있으면 확인이 실패하고 `GITHUB_APP_ENCRYPTION_KEY`가 없다고 알립니다.
+`scripts/restore.sh`는 확인을 실행하지 못한 경우 그 사실을 따로 알리며, 이때는 데이터의
+상태를 알 수 없습니다.
 
 ## 어떤 키로도 열리지 않는 행이 있을 때
 

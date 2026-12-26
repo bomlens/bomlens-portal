@@ -32,7 +32,7 @@ backups/2026-05-09-030000/
 ```
 
 - **`postgres.sql.gz`** — `--clean --if-exists` 포함 전체 논리적 덤프. 재적용 시 객체를 drop+recreate한 후 데이터 재삽입.
-- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. 기본은 `workspace` 이름 볼륨이고, override 파일이 그 자리에 호스트 디렉터리를 마운트하면 그 디렉터리입니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`), 프로젝트별 최근 서명 스캔의 서명된 SBOM과 서명(`sbom-signatures/`)을 포함.
+- **`workspace.tar.gz`** — compose가 `/workspace`에 마운트하는 것. `workspace` 이름 볼륨이며, override 파일로 [호스트 디렉터리를 가리키게](./disk-and-health.md#workspace-host-directory) 할 수 있습니다. `.git` 디렉터리는 넣지 않습니다. 실행 중인 스캔은 클론 토큰을 `.git/config`에 두기 때문입니다. `backup.sh`는 이것을 backend 컨테이너를 거쳐 읽으므로 backend가 실행 중이어야 합니다. backend가 멈춰 있으면 데이터베이스만 백업되고 매니페스트에 `has_workspace: false`가 기록됩니다. 아카이브 최상위에는 `workspace/` 디렉터리 하나가 있습니다. 스캔별 소스 클론(`<scan_id>/source/`), scancode 라이선스 탐지 출력(`<scan_id>/scancode/scancode.json`), cdxgen SBOM 캐시(`<scan_id>/cdxgen/`), 프로젝트별 최근 서명 스캔의 서명된 SBOM과 서명(`sbom-signatures/`)을 포함.
 - **`security-checks.tar.gz`**: [보안 검사 결과 업로드](./security-check-uploads.md)의 정리본입니다. 아직 처리하지 않은 업로드가 있는 `incoming/` 디렉터리는 비밀 값이 들어 있을 수 있어 담지 않습니다. UI와 일일 작업에서 시작한 백업은 `worker-security-check`가 실행합니다.
 - **`manifest.json`** — `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`와 파일별 SHA-256 체크섬. 복원 스크립트는 무엇이든 바꾸기 전에 파일을 체크섬과 대조하고, 복원 뒤에 `alembic_head`를 라이브 상태와 비교합니다.
 
@@ -289,6 +289,18 @@ Restore complete
    docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
    ```
 
+   그다음 설치 스크립트가 `.env`에 새로 만든 값을 잃어버린 호스트의 값으로 바꿉니다. 이 값들은 백업에 들어 있지 않으므로 다른 비밀 값과 함께 따로 보관해야 합니다.
+
+   | 값 | 없으면 |
+   |---|---|
+   | `API_KEY_HMAC_SECRET` | 모든 API 키가 동작하지 않고(`401`) 다시 발급해야 합니다 |
+   | `GITHUB_APP_ENCRYPTION_KEY`(설정했던 경우) | 저장된 자격 증명(Git, 레지스트리, 웹훅, 다중 인증 비밀)을 읽을 수 없습니다 |
+   | `SECRET_KEY` | 모든 사용자가 다시 로그인해야 합니다 |
+   | `AUDIT_HASH_KEY`(설정했던 경우) | 새 감사 로그의 해시가 이전 해시와 맞지 않습니다 |
+   | `secrets/cosign/`의 파일과 `COSIGN_KEY_PASSWORD_ENCRYPTED`(SBOM에 서명하는 경우) | 검증자가 가진 키로 새 SBOM에 서명할 수 없습니다 |
+
+   `POSTGRES_PASSWORD`는 새 값을 그대로 둡니다. 새 데이터베이스가 그 값으로 만들어졌습니다. 되돌린 값은 5단계에서 컨테이너를 다시 만들 때 적용됩니다.
+
 4. 호스트 외부 저장소에서 **백업 복사**:
 
    ```bash
@@ -409,7 +421,7 @@ sudo systemctl enable --now trustedoss-backup.timer
 <!-- docs-uat: id=backup-troubleshoot-roles kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
 docker-compose exec postgres \
-  psql -U postgres -c '\du'
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\du"'
 ```
 
 ### 복원이 "checksum mismatch"나 "is damaged"로 멈출 때
