@@ -1111,8 +1111,7 @@ def intake_requests_enabled() -> bool:
 def services_enabled() -> bool:
     """``SERVICES_ENABLED``: the services API of DevSecOps stage 3 (unit 3-05).
 
-    Off by default until 0.31.0 is tagged: before that only code that changes
-    no behaviour may ship, so the routes exist but every one of them answers
+    Off by default. While it is off the routes exist but every one of them answers
     404, the same answer as a route that is not there (``api.v1.services``).
     Only an explicit true token turns it on; a typo leaves it off. Read at
     call time (rule #11) so a test can flip it around a single request.
@@ -1139,8 +1138,7 @@ def priority_storage_enabled() -> bool:
     """``PRIORITY_STORAGE_ENABLED``: stored finding priorities of DevSecOps
     stage 3 (unit 3-06).
 
-    Off by default until 0.31.0 is tagged: before that only code that changes
-    no behaviour may ship. While it is off no hook recomputes a priority, the
+    Off by default. While it is off no hook recomputes a priority, the
     recompute task and the daily backfill beat return at once, and the
     ``priority_*`` columns of ``security_findings`` are not written. Only an
     explicit true token turns it on; a typo leaves it off. Read at call time
@@ -1192,7 +1190,7 @@ def security_check_reported_service_enabled() -> bool:
     """``SECURITY_CHECK_REPORTED_SERVICE_ENABLED``: the optional ``service``
     and ``environment`` upload fields of DevSecOps stage 3 (unit 3-09).
 
-    Off by default until 0.31.0 is tagged. While it is off the upload treats
+    Off by default. While it is off the upload treats
     both names as unknown fields (listed in ``ignored_fields``, nothing
     stored), as a server before 0.31 does, and the service link suggestions
     route answers 404 like a path that does not exist. The reported values
@@ -5458,7 +5456,7 @@ def posture_snapshots_enabled() -> bool:
     """``POSTURE_SNAPSHOTS_ENABLED``: the daily posture snapshots of DevSecOps
     stage 5 (unit 5-02, D5-6).
 
-    Off by default until 0.31.1. While it is off the snapshot beat returns
+    Off by default. While it is off the snapshot beat returns
     before it reads anything and nothing writes ``posture_daily_snapshots``.
     While it is on the beat records each live project's posture once per UTC
     day. Nothing reads the rows yet. Only ``true`` / ``1`` / ``yes`` / ``on``

@@ -63,8 +63,11 @@ name: Upgrade UAT (previous release to HEAD)
 # Every manual dispatch also runs a second leg from 0.30.1 directly to HEAD,
 # whatever from_tag (or the latest release) resolves to: an operator may stay on
 # the required stop and jump every later migration at once. The two are one leg
-# when both are 0.30.1. PR and scheduled runs keep the single leg from the
-# latest release.
+# when both are 0.30.1. A third leg starts on 0.30.0, older than the required
+# stop: upgrade.sh of this checkout refuses it, and the leg goes to 0.30.2 by
+# doing what the printed text says (scripts/ci/required-stop-smoke.sh), then
+# continues as a leg from 0.30.2. PR and scheduled runs keep the single leg from
+# the latest release.
 #
 # IMAGE_REGISTRY is never set in the environment of an upgrade.sh run. The
 # operator's .env carries it, as install.sh wrote it from the previous
@@ -104,6 +107,7 @@ on:
       - "scripts/ci/assert-engine-upgrade.sh"
       - "scripts/ci/security-findings-smoke.sh"
       - "scripts/ci/sca-cutover-smoke.sh"
+      - "scripts/ci/required-stop-smoke.sh"
       - "scripts/ci/stage4-upgrade-smoke.sh"
       - "scripts/ci/fake_gitlab_notes.py"
       - "templates/gitlab-ci.yml"
@@ -189,14 +193,18 @@ jobs:
               sca_contract=false
             fi
             echo "upgrade from ${from}, sca contract steps: ${sca_contract}"
-            legs="${legs:+${legs},}{\"tag\":\"${from}\",\"sca_contract\":\"${sca_contract}\"}"
+            legs="${legs:+${legs},}{\"start\":\"${from}\",\"tag\":\"${from}\",\"sca_contract\":\"${sca_contract}\"}"
           done
+          # The way through for a release older than the required stop.
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            legs="${legs},{\"start\":\"0.30.0\",\"tag\":\"0.30.2\",\"sca_contract\":\"true\"}"
+          fi
           echo "matrix={\"include\":[${legs}]}" >> "$GITHUB_OUTPUT"
 
   upgrade-uat:
-    name: upgrade ${{ matrix.tag }} to HEAD
+    name: upgrade ${{ matrix.start }} to HEAD
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     needs: resolve-from-tag
     strategy:
       fail-fast: false
@@ -274,7 +282,7 @@ jobs:
       # volume, is the same for both.
       - name: Fetch the previous release's compose files and .env.example
         env:
-          PREVIOUS_TAG: ${{ matrix.tag }}
+          PREVIOUS_TAG: ${{ matrix.start }}
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "refs/tags/v${PREVIOUS_TAG}:refs/tags/v${PREVIOUS_TAG}"
@@ -295,7 +303,7 @@ jobs:
 
       - name: Boot the previous release
         env:
-          IMAGE_TAG: ${{ matrix.tag }}
+          IMAGE_TAG: ${{ matrix.start }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml config \
@@ -311,7 +319,7 @@ jobs:
 
       - name: Wait for the previous release to be healthy
         env:
-          IMAGE_TAG: ${{ matrix.tag }}
+          IMAGE_TAG: ${{ matrix.start }}
         run: |
           set -euo pipefail
           for i in $(seq 1 30); do
@@ -340,7 +348,7 @@ jobs:
 
       - name: Bootstrap the admin on the previous release
         env:
-          IMAGE_TAG: ${{ matrix.tag }}
+          IMAGE_TAG: ${{ matrix.start }}
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml exec -T \
@@ -350,6 +358,47 @@ jobs:
 
       - name: Seed data through the previous release's API
         run: scripts/ci/upgrade-smoke.sh seed http://localhost:8000 "${RUNNER_TEMP}/upgrade-state.json"
+
+      # Only the leg that starts older than the required stop: from here on it is
+      # a leg from matrix.tag, with that release's compose files.
+      - name: Go through the required stop as upgrade.sh says
+        id: stop
+        if: matrix.start != matrix.tag
+        env:
+          SCAN_ENGINE: ""
+          SCAN_CONTAINER_ENGINE: ""
+        run: |
+          set -euo pipefail
+          # Two releases' worker images and this checkout's do not fit otherwise.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          scripts/ci/required-stop-smoke.sh "${RUNNER_TEMP}/upgrade-state.json" "${RUNNER_TEMP}/previous.env.example"
+
+      - name: Run the release upgrade.sh led to with the smoke overlay
+        if: matrix.start != matrix.tag
+        env:
+          IMAGE_TAG: ${{ matrix.tag }}
+          START_TAG: ${{ matrix.start }}
+          THROUGH: ${{ steps.stop.outputs.through }}
+        run: |
+          set -euo pipefail
+          if [ "${THROUGH}" != "${IMAGE_TAG}" ]; then
+            echo "::error::upgrade.sh sends an old installation to ${THROUGH}, but this leg continues from ${IMAGE_TAG}"
+            exit 1
+          fi
+          docker images --format '{{.Repository}}:{{.Tag}}' | grep -F ":${START_TAG}" | xargs -r docker rmi
+          git show "v${IMAGE_TAG}:docker-compose.yml" > docker-compose.previous.yml
+          git show "v${IMAGE_TAG}:docker-compose.smoke.yml" > docker-compose.smoke.previous.yml
+          git show "v${IMAGE_TAG}:.env.example" > "${RUNNER_TEMP}/previous.env.example"
+          docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
+            -f scripts/ci/loopback-ports.yml up -d \
+            postgres redis backend worker-scan worker-default beat frontend
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/health >/dev/null 2>&1 && exit 0
+            sleep 6
+          done
+          echo "::error::${IMAGE_TAG} did not come up with the smoke overlay"
+          docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml logs --tail=200
+          exit 1
 
       # A person's verdict on the seeded scan's row, where it lives until the
       # move: nobody armed the cutover beat. The mock scan's CVE names a

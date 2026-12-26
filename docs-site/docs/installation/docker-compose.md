@@ -143,7 +143,7 @@ cd bomlens-portal
 If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs:
 
 ```bash
-git checkout v0.30.2
+git checkout v0.31.0
 ```
 
 ## Step 2 — Run the install wizard

@@ -59,13 +59,13 @@ bash scripts/upgrade.sh
 
 1. **사전 백업**: `bash scripts/backup.sh` (필수, 건너뛰는 플래그 없음).
 2. **`docker-compose pull`**: 새 이미지 가져오기.
-3. **워커 CPU 한도**: `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
+3. **워커 CPU 한도**: 0.31.0부터 `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
 5. **`alembic upgrade head`**: 새로운 마이그레이션 적용. [데이터베이스 역할을 나눈](../admin-guide/hardening.md) 설치에서는 postgres, redis, backend를 먼저 시작한 뒤 소유자 역할(`DATABASE_URL_OWNER`)로 실행하고, 그다음에 워커를 시작합니다. 컨테이너를 멈추기 전에 이 역할로 접속할 수 있는지, `AUTO_MIGRATE`가 `false`인지 확인합니다.
 6. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
 7. **Health 프로브**: `/health`를 최대 60초간 폴링.
 
-모든 `docker-compose` 호출은 그 설치의 compose 파일을 씁니다. `COMPOSE_FILE`이 있으면 그 파일들을, 없으면 `docker-compose.yml`에 `docker-compose.override.yml`(있을 때)을 더해 씁니다.
+0.31.0부터 모든 `docker-compose` 호출은 그 설치의 compose 파일을 씁니다. `COMPOSE_FILE`이 있으면 그 파일들을, 없으면 `docker-compose.yml`에 `docker-compose.override.yml`(있을 때)을 더해 씁니다. 0.30.2 이하의 `upgrade.sh`는 `COMPOSE_FILE`에 적혀 있을 때만 override 파일을 읽고, `WORKER_CPU_LIMIT`를 덮어씁니다([0.30.0 이하에서 올리기](#upgrade-0-31-0-from-older)).
 
 성공하면 업그레이드 전 릴리스와 이번에 만든 백업을 밝혀 되돌아가는 절차를 출력합니다.
 
@@ -134,7 +134,7 @@ docker-compose up -d
 
 ## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
 
-이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
+0.31.0부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
 
 - SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
 - 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).
@@ -157,29 +157,172 @@ docker-compose up -d
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
 
+## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
+
+| 지금 버전 | 올리는 순서 |
+|---|---|
+| 0.30.1 또는 0.30.2 | [판정 옮기기를 마친 뒤](#sca-verdict-contract) 0.31.0으로 올립니다. 0.30.1에서 0.30.2를 거치지 않아도 됩니다. 0.30.1에서 올린다면 [바꿔야 하는 저장소 토큰](../release-notes/v0.30.2.md#replace-tokens)을 확인하십시오 |
+| 0.30.0 이하 | [먼저 0.30.2로](#upgrade-0-31-0-from-older) 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#버전-점프)) |
+
+### 0.30.0 이하에서 0.30.2를 거쳐 올리기 {#upgrade-0-31-0-from-older}
+
+이때는 0.30.2의 `upgrade.sh`를 실행합니다. 0.31.0의 스크립트와 세 가지가 다릅니다.
+
+- **`docker-compose.override.yml`을 스스로 읽지 않습니다.** 그 파일에 둔 사설 인증서, 프록시,
+  볼륨 설정이 새로 만드는 컨테이너에서 빠집니다. 이 파일이 있고 `.env`에 `COMPOSE_FILE`이
+  없다면 아래 줄을 먼저 추가하십시오.
+- **`.env`의 `WORKER_CPU_LIMIT`를 덮어씁니다.** 호스트의 CPU 수로 바꾸며 최대 4입니다. 다른
+  값을 쓰고 있었다면 적어 두었다가 0.31.0으로 올리기 전에 다시 넣으십시오. 0.31.0은 그 값을
+  유지합니다.
+- **데이터베이스 역할을 나눈 설치에서는 끝까지 실행되지 않습니다.** `.env`의
+  `DATABASE_URL_APP`과 `DATABASE_URL_OWNER`에 적힌 데이터베이스 사용자가 다르면, 이 스크립트를
+  [실행하기 전에 마이그레이션을 먼저](#upgrade-0-31-0-separate-roles) 하십시오. 그러지 않으면 포털이
+  내려간 채 멈춥니다.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+through=0.30.2
+# docker-compose.override.yml을 쓰고 .env에 COMPOSE_FILE이 없을 때만
+echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+
+git fetch --tags
+git checkout "v$through"
+sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+# 데이터베이스 역할을 나눴다면 이 줄 대신 다음 절의 명령을 실행
+bash scripts/upgrade.sh
+```
+
+#### 데이터베이스 역할을 나눈 설치 {#upgrade-0-31-0-separate-roles}
+
+`.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
+`ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
+대신 아래 명령을 하나씩 실행합니다. `stop`부터 마지막 명령이 끝날 때까지 포털을 쓸 수 없습니다.
+PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-compose start postgres`를, 컨테이너가
+없으면 `docker-compose up -d postgres`를 실행하십시오.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+
+bash scripts/backup.sh
+docker-compose pull
+docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
+
+bash scripts/upgrade.sh
+```
+
+- `upgrade.sh`는 마이그레이션 뒤에 백업을 한 번 더 받습니다. 되돌릴 때는 스크립트가 끝에 무엇을
+  안내하든 첫 번째 백업을 쓰십시오. [롤백 명령](#롤백)을 실행하기 전에 0.31.0 태그를 체크아웃하십시오.
+  0.30.2의 `restore.sh`는 덤프에서 오류가 나도 계속 진행하고, `docker-compose.override.yml`을 읽지 않습니다.
+- 0.21.0 이하에는 `worker` 컨테이너가 하나뿐이며 `stop` 줄에 들어 있지 않습니다. 그 줄 바로 다음에
+  `docker ps`로 이름을 찾아 `docker stop <이름>`으로 멈추십시오.
+- 0.25.0 이상에서 올리다 마이그레이션이 실패하면 스키마는 그대로이므로, `docker-compose start`로 이전
+  컨테이너를 다시 시작하십시오. 0.24.0 이하에서 올리는 중이면 마이그레이션 일부가 이미 적용됐을 수
+  있으니 이전 릴리스를 시작하지 마십시오. 원인을 고치고 마지막 두 명령을 다시 실행하거나, 첫 번째 백업으로
+  되돌립니다.
+- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner`가 나오는 세 줄을 실행한 뒤 마지막 두
+  명령을 실행하십시오. 되돌릴 때 쓸 백업은 그 실행이 받은 것입니다.
+
+### 0.30.2로 올린 다음 {#upgrade-0-31-0-after-0-30-2}
+
+그다음 [판정 옮기기를 마치고](#sca-verdict-contract) [2단계](#2단계--업그레이드-래퍼-실행)와 같이 0.31.0으로 올립니다.
+
+`COMPOSE_FILE` 줄은 0.31.0에서도 그대로 두어도 됩니다. 0.31.0이 원래 읽는 파일과 같습니다.
+다만 override 파일을 없앨 때는 이 줄도 지우십시오. `docker-compose`는 적힌 파일이 없으면
+멈춥니다.
+
+0.30.1이나 0.30.2에서 올릴 때는 0.31.0의 `upgrade.sh`를 실행하므로 이 절차가 필요하지
+않습니다.
+
+**마이그레이션.** 0.31.0은 스키마를 `0116`에서 `0145`로 올리는 마이그레이션 28개를
+실행합니다. `0117`과 `0119`~`0145`이며 `0118`은 없습니다. 모두 한 트랜잭션에서 실행하므로
+하나라도 실패하면 스키마는 `0116`에 그대로 있고, 이전 릴리스를 다시 시작할 수 있습니다.
+
+**소요 시간.** 대부분 빈 테이블이나 빈 열을 추가합니다. 다음은 데이터베이스 크기에 따라
+달라집니다.
+
+| 마이그레이션 | 하는 일 | 측정값 |
+|---|---|---|
+| `0117` | 스캔 결과를 한 번 읽고 판정이 있던 행을 복사합니다 | 큰 데이터베이스에서는 측정하지 않았습니다 |
+| `0123` | `security_findings`에 인덱스를 만듭니다 | 결과 1,000,000건에 약 0.11초 |
+| `0128` | `security_check_runs`에 인덱스를 만듭니다 | 실행 기록 1,000,000건에 약 0.3초 |
+| `0132` | 보존 기간이 지나 결과가 지워진 업로드를 표시합니다 | 그런 업로드 200,000건에 약 6초 |
+
+로컬에서 측정한 값이며 디스크가 느리면 더 걸립니다. 관련 테이블은 마지막 마이그레이션이
+끝날 때까지 잠깁니다. `upgrade.sh`는 이때 작업자를 멈춘 상태입니다.
+
+Helm 업그레이드는 이전 파드가 요청을 처리하는 동안 마이그레이션을 실행합니다. `0117`은 스캔
+결과를 읽는 것도 막으므로, 마이그레이션이 끝날 때까지 취약점 화면, 게이트 조회, 스캔이
+기다립니다. 그 뒤에도 이전 파드는 없어진 열을 찾기 때문에, 새 파드가 준비될 때까지 이전
+파드의 취약점 화면, 게이트 조회, 스캔이 실패할 수 있습니다. 진행 중인 스캔이 없을 때
+올리십시오. 그동안 실행된 CI 잡은 다시 실행해야 할 수 있습니다.
+
+**업그레이드가 거부되거나 마이그레이션이 실패하면** 스키마는 바뀌지 않으므로 이전 릴리스를
+다시 실행할 수 있습니다. `.env`의 `IMAGE_TAG`를 이미 0.31.0으로 바꿨다면, 스택을 시작하기 전에
+이전 릴리스로 되돌리고 그 태그를 체크아웃하십시오. 그대로 두면 다음에 시작할 때 0.31.0이
+실행되어 마이그레이션을 다시 시도합니다.
+
+**업그레이드를 마친 뒤 되돌리기.** 마이그레이션은 취소할 수 없습니다. [롤백](#롤백)에 따라 `upgrade.sh`가 받아 둔
+백업을 이전 릴리스에서 복원하십시오. 업그레이드 뒤에 쓴 내용은 사라집니다. Helm에서는
+`helm rollback`이 데이터베이스를 되돌리지 않으므로, 업그레이드 전에 백업을 받아 두었다가 이전
+차트 버전으로 복원하십시오.
+
+**0.30.2 이하로 되돌린 뒤.** [롤백 명령](#롤백)은 0.31.0의 `restore.sh`와 `-f` 없는
+`docker-compose`를 쓰므로 `docker-compose.override.yml`이 그대로 적용됩니다. 이전 릴리스의
+스크립트는 이 파일을 읽지 않습니다. 그 릴리스의 `upgrade.sh`를 실행하기 전에는
+[위의](#upgrade-0-31-0-from-older) `COMPOSE_FILE` 줄을 추가하십시오. `restore.sh`는 이 줄도
+읽지 않습니다. 그 릴리스에서 복원했다면(예전 백업을 0.30.2에서 복원할 때도 같습니다)
+`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해
+override가 적용된 컨테이너를 다시 만드십시오.
+
+**풀 리퀘스트 코멘트를 올리는 API 키.** 키를 발급한 사람이나 서비스 계정이 프로젝트의
+그룹에서 `developer`보다 낮은 역할이면, 빌드는 실패하지 않고 잡 로그에 경고만 남은 채
+코멘트가 올라오지 않으므로 업그레이드 뒤에 그 역할을 확인하십시오
+([프로젝트를 바꿀 수 있는 역할](../release-notes/v0.31.0.md#changes)).
+
+그 밖에 달라지는 점은 아래 절에 있습니다.
+
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
 0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션
 0117). 판정은 0.30.0부터 결과 층에 있습니다. 0.30.1이 보관된 프로젝트를 포함해
 결과가 있는 모든 프로젝트와 검사를 옮기거나 마감했고, 스캔 결과를 가리키는 두
-사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1의
+사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1이나 0.30.2의
 `python -m scripts.sca_verdict_cutover --check`가 알려 주므로 먼저 그곳에서
 확인하십시오.
 
 <!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-# Docker Compose, 0.30.1에서
+# Docker Compose, 0.30.1이나 0.30.2에서
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-# Helm, 0.30.1에서
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+# Helm, 0.30.1이나 0.30.2에서
+kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
+  python -m scripts.sca_verdict_cutover --check
 ```
 
 `pairs_left: 0`과 `approvals_left_finding_id: 0`을 출력하고 0으로 끝나면
-진행하십시오. 1로 끝나면 그곳에서 먼저 `python -m scripts.sca_verdict_cutover`로
-옮기고, 옮기지 못한 것은 `--finalize`로 마감한 뒤
-([0.30.1은 반드시 거쳐야 하는 버전입니다](#sca-verdict-cutover-required)) 다시
-확인하십시오. `--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
-그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1로 올립니다.
+진행하십시오. 1로 끝나면 그곳에서 옮기기를 마칩니다. 단계마다 무엇이 바뀌는지와 Docker
+Compose 명령은 [릴리스 노트](../release-notes/v0.31.0.md#upgrade-action)에 있습니다. Helm에서는
+다음을 실행합니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+backend=deploy/<release>-trustedoss-backend
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
+```
+
+`fullnameOverride`를 설정했다면 이름은 `<fullnameOverride>-backend`와
+`<fullnameOverride>-sca-verdict-check`입니다.
+
+`--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
+그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1의 내용을 담은 0.30.2로 올립니다.
 
 끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
 
@@ -221,12 +364,12 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
   등록하지 않으므로 작업자가 등록되지 않은 작업으로 버립니다. 업그레이드 전에 모든
   프로젝트와 검사를 옮기거나 마감했으므로 잃는 것은 없습니다.
 
-0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.1에서 복원하고 그곳에서 마감한
+0.31.0 전에 받은 백업은 백업을 받은 릴리스나 0.30.2에서 복원하고 그곳에서 마감한
 뒤에 올립니다([복원 직후](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}
 
-0.30.1까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
+0.30.2까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
 
 - **예전 결과의 취약점이 늘어납니다.** 몇 달 전에 업로드한 SBOM에는 그동안 공개된 CVE가 한 번에 추가됩니다. 그 프로젝트의 게이트 결과와 위험 점수, SLA 건수도 함께 바뀝니다.
 - **알림이 늘어납니다.** 새로 찾은 심각(Critical)과 높음(High) CVE를 알립니다. 스캔 하나는 채널마다 최대 10건과 요약 1건을 보내고, 한 번의 실행(6시간마다)은 최대 `VULN_REMATCH_BATCH_SIZE`개(기본 50)의 스캔을 처리합니다. 알림을 나눠 받으려면 업그레이드 전에 이 값을 낮췄다가 나중에 다시 올리십시오.
@@ -375,7 +518,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 
 ### 0.30.1은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
 
-0.30.1 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
+0.31.0은 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
 옮기지도 마감하지도 않은 프로젝트와 검사가 남아 있거나, 아직 스캔 결과를 가리키는
 두 사람 승인 요청이 있으면 그 릴리스의 마이그레이션은 멈춥니다. 그 릴리스의
 `upgrade.sh`와 Helm 업그레이드는 먼저 설치에서 `--check`를 돌려 종료 코드가
@@ -395,10 +538,11 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 [마감한 검사](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
 보십시오.
 
-**에어갭 설치.** 0.30.1의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
-업그레이드하고, 미리 보기를 실행한 뒤, `--check`가 0으로 끝날 때까지 기다렸다가
-다음 릴리스의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
-접근이 필요 없습니다.
+**에어갭 설치.** 0.30.2의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
+업그레이드합니다. 그곳에서 미리 보기와 옮기기를 실행하고, 옮기지 못한 것은 `--finalize`로
+마감해 `--check`가 0으로 끝난 뒤에 0.31.0의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
+접근이 필요 없습니다. `upgrade.sh`는 이미지를 받아 오므로, 호스트가 접근할 수 있고 해당 이미지가
+있는 레지스트리가 필요합니다.
 
 ## 컨테이너 스캔 식별자 교정 이후
 

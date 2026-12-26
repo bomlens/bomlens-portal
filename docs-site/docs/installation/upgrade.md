@@ -59,13 +59,13 @@ Flow:
 
 1. **Pre-upgrade backup** — `bash scripts/backup.sh` (mandatory, no flag to skip).
 2. **`docker-compose pull`** — fetches the new images.
-3. **Worker CPU limit**: keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
+3. **Worker CPU limit**: from 0.31.0, keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
 5. **`alembic upgrade head`**: applies any new migrations. With [separate database roles](../admin-guide/hardening.md) it runs as the owner role (`DATABASE_URL_OWNER`), after postgres, redis and the backend have started and before the workers do. Before any container is stopped, the script checks that this role can sign in and that `AUTO_MIGRATE` is `false`.
 6. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
 7. **Health probe**: polls `/health` for up to 60 seconds.
 
-Every `docker-compose` call uses the deployment's own compose files: `COMPOSE_FILE` when it is set, otherwise `docker-compose.yml` plus `docker-compose.override.yml` when that exists.
+From 0.31.0, every `docker-compose` call uses the deployment's own compose files: `COMPOSE_FILE` when it is set, otherwise `docker-compose.yml` plus `docker-compose.override.yml` when that exists. The `upgrade.sh` of 0.30.2 and earlier reads the override only when `COMPOSE_FILE` names it, and overwrites `WORKER_CPU_LIMIT` ([From 0.30.0 or older](#upgrade-0-31-0-from-older)).
 
 A successful run ends with the way back, naming the release you came from and the backup it took:
 
@@ -134,7 +134,7 @@ These commands **replace** the live database content, and `restore.sh` also repl
 
 ## Vulnerabilities that appear after the component matching fixes {#component-types-rematch}
 
-From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now, and [distribution names](../ci-integration/sbom-upload.md#distribution-names) such as `almalinux`, `amzn` or `rhel`, whose OS packages had no vulnerability before. The names are translated in SPDX uploads too, and SPDX uploads are counted for unmatched packages like CycloneDX ones. Those can add many findings at the next rematch.
+From 0.31.0 the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now, and [distribution names](../ci-integration/sbom-upload.md#distribution-names) such as `almalinux`, `amzn` or `rhel`, whose OS packages had no vulnerability before. The names are translated in SPDX uploads too, and SPDX uploads are counted for unmatched packages like CycloneDX ones. Those can add many findings at the next rematch.
 
 - An upload that failed because its subject has one of these types has no result to match again. Upload it again.
 - An uploaded SBOM that is the newest result of its branch or tag, and a source scan that has its SBOM preserved, can gain findings at their next scheduled rematch. The gate result can change and notifications can be sent. An older upload is [not rematched](#rematch-uploads).
@@ -157,6 +157,146 @@ For major-version hops, follow the release-notes "Migration steps" section befor
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
 
+## Upgrading to 0.31.0 {#upgrade-0-31-0}
+
+| You run | Upgrade in this order |
+|---|---|
+| 0.30.1 or 0.30.2 | [Finish the verdict move](#sca-verdict-contract), then 0.31.0. 0.30.2 is not needed in between. Coming from 0.30.1, read [which repository tokens to replace](../release-notes/v0.30.2.md#replace-tokens) |
+| 0.30.0 or older | [0.30.2 first](#upgrade-0-31-0-from-older), finish the verdict move there, then 0.31.0. The versions before 0.30.2 can be skipped in one `upgrade.sh` run ([Skipping versions](#skipping-versions)) |
+
+### From 0.30.0 or older: through 0.30.2 {#upgrade-0-31-0-from-older}
+
+This runs the `upgrade.sh` of 0.30.2, which differs from the one in 0.31.0 in three
+ways:
+
+- **It does not read `docker-compose.override.yml` by itself.** A private CA, a
+  proxy or a volume set there would be missing from the containers it creates. If
+  you have that file and `.env` sets no `COMPOSE_FILE`, add the line below first.
+- **It overwrites `WORKER_CPU_LIMIT` in `.env`** with the host's CPU count, at most
+  4. If you chose another value, note it and set it again before you go on to
+  0.31.0, which keeps it.
+- **It does not finish with separate database roles.** If `DATABASE_URL_APP` in `.env`
+  names another database user than `DATABASE_URL_OWNER`, migrate the database
+  [before you run it](#upgrade-0-31-0-separate-roles), or the portal stays down.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+through=0.30.2
+# Only if you use docker-compose.override.yml and .env sets no COMPOSE_FILE
+echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+
+git fetch --tags
+git checkout "v$through"
+sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+# With separate database roles, run the commands of the next section instead
+bash scripts/upgrade.sh
+```
+
+#### With separate database roles {#upgrade-0-31-0-separate-roles}
+
+Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
+if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
+run these commands one at a time in place of `bash scripts/upgrade.sh`. The portal is
+down from the `stop` until the last one ends. PostgreSQL has to be running: if it is
+not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
+its container is gone.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
+[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+
+bash scripts/backup.sh
+docker-compose pull
+docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
+
+bash scripts/upgrade.sh
+```
+
+- `upgrade.sh` takes a second backup, after the migration. To go back, use the
+  first one, whatever the script prints at its end. Check out the tag of 0.31.0
+  before you run the [rollback commands](#rollback): the `restore.sh` of 0.30.2
+  goes on after an error in the dump, and does not read `docker-compose.override.yml`.
+- 0.21.0 and older have one `worker` container, which the `stop` line does not name.
+  Stop it right after that line: find its name with `docker ps` and run
+  `docker stop <name>`.
+- If the migration fails, the schema is unchanged when you come from 0.25.0 or
+  later, and `docker-compose start` starts the old containers again. From 0.24.0
+  or older, part of the migrations may have been kept: do not start the old
+  release. Correct the cause and run the last two commands again, or go back with
+  the first backup.
+- If you ran `upgrade.sh` first and it stopped with an unhealthy backend, run the
+  three `owner` lines and then the last two commands. The backup to go back with is
+  the one that run took.
+
+### After 0.30.2 {#upgrade-0-31-0-after-0-30-2}
+
+Then [finish the verdict move](#sca-verdict-contract) and upgrade to 0.31.0 as in
+[Step 2](#step-2--run-the-upgrade-wrapper).
+
+You can leave the `COMPOSE_FILE` line in place on 0.31.0: it names the files that
+release would read anyway. Remove it when you remove the override, because
+`docker-compose` stops on a file that is missing.
+
+An installation on 0.30.1 or 0.30.2 needs none of this, because the upgrade to
+0.31.0 runs the `upgrade.sh` of 0.31.0.
+
+**Migrations.** 0.31.0 runs 28 migrations from schema `0116` to `0145`: `0117`,
+and `0119` to `0145` (there is no `0118`). They run in one transaction, so if one
+fails the schema stays at `0116` and the previous release can be started on it
+again.
+
+**How long they take.** Most of them add empty tables or empty columns. These
+depend on the size of your database:
+
+| Migration | What it does | Measured |
+|---|---|---|
+| `0117` | Reads the scan findings once and copies the rows that held a verdict | Not measured on a large database |
+| `0123` | Builds an index on `security_findings` | About 0.11 seconds for 1,000,000 findings |
+| `0128` | Builds an index on `security_check_runs` | About 0.3 seconds for 1,000,000 runs |
+| `0132` | Marks uploads whose results retention removed | About 6 seconds for 200,000 such uploads |
+
+These are local measurements; a slower disk takes longer. The affected tables are
+locked until the last migration ends. `upgrade.sh` has the workers stopped by
+then.
+
+A Helm upgrade runs the migrations while the old pods still serve. `0117` locks
+the scan findings for reads too, so vulnerability pages, gate requests and scans
+wait until the migrations end. After that the old pods look for columns that are
+gone: their vulnerability pages, gate requests and scans can fail until the new
+pods are ready. Upgrade when no scan is running, and expect CI jobs to need a
+retry.
+
+**If the upgrade is refused or a migration fails**, the schema is unchanged and
+the previous release can run again. If `IMAGE_TAG` in `.env` already names
+0.31.0, set it back to that release and check out its tag before you start the
+stack. Otherwise the next start runs 0.31.0, which tries the migrations again.
+
+**Going back after a finished upgrade.** The migrations cannot be undone. Restore the backup that
+`upgrade.sh` took, on the release you came from, as in [Rollback](#rollback).
+Anything written after the upgrade is lost. With Helm, `helm rollback` does not
+bring the database back: take a backup before the upgrade and restore it with the
+old chart version.
+
+**After going back to 0.30.2 or earlier**, the [rollback commands](#rollback) keep
+`docker-compose.override.yml`: they use the `restore.sh` of 0.31.0 and plain
+`docker-compose`. The scripts of the older release do not read it. Before you run
+its `upgrade.sh`, add the `COMPOSE_FILE` line [above](#upgrade-0-31-0-from-older).
+Its `restore.sh` ignores that line too, so after a restore there, also when you
+restore an older backup on 0.30.2, run `docker-compose stop`,
+`docker-compose rm -f` and `docker-compose up -d` to create the containers with
+your override again.
+
+**API keys that post pull request comments.** If the person or service account
+that issued the key is below `developer` in the project's group, the comments
+stop while the build still passes, with only a warning in the job log, so check
+that role after the upgrade
+([who may change a project](../release-notes/v0.31.0.md#changes)).
+
+The sections below say what else changes.
+
 ## Upgrading to 0.31.0: the scan findings' verdict columns go {#sca-verdict-contract}
 
 0.31.0 removes the verdict, assignee, ticket and first detection columns of
@@ -165,22 +305,37 @@ layer since 0.30.0. It can only be installed over a database on which
 0.30.1 moved or finalized every project and check with findings, archived
 projects included, and on which no two-person request names a scan finding
 any more. That is what `python -m scripts.sca_verdict_cutover --check` of
-0.30.1 reports, so check there first:
+0.30.1 or 0.30.2 reports, so check there first:
 
 <!-- docs-uat: id=upgrade-sca-contract-check kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
-# Docker Compose, on 0.30.1
+# Docker Compose, on 0.30.1 or 0.30.2
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
-# Helm, on 0.30.1
-kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdict_cutover --check
+# Helm, on 0.30.1 or 0.30.2
+kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
+  python -m scripts.sca_verdict_cutover --check
 ```
 
 Continue when it prints `pairs_left: 0` and `approvals_left_finding_id: 0`
-and exits 0. If it exits 1, run the move there,
-`python -m scripts.sca_verdict_cutover`, then `--finalize` for what the move
-refuses ([0.30.1 is a required stop](#sca-verdict-cutover-required)), and
-check again. `--finalize` alone leaves a project and check the move can take
-(`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.1 first.
+and exits 0. If it exits 1, finish the move there. The
+[release notes](../release-notes/v0.31.0.md#upgrade-action) explain what each
+step changes and have the Docker Compose commands. With Helm:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+backend=deploy/<release>-trustedoss-backend
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
+kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
+```
+
+If you set `fullnameOverride`, the names are `<fullnameOverride>-backend` and
+`<fullnameOverride>-sca-verdict-check`.
+
+`--finalize` alone leaves a project and check the move can take
+(`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.2 first, which contains 0.30.1.
 
 Three checks stop an upgrade that would meet an unfinished database:
 
@@ -227,12 +382,12 @@ What the upgrade does:
   moved or finalized before the upgrade.
 
 A backup taken before 0.31.0 is restored on the release it was taken with,
-or on 0.30.1, and finalized there before upgrading
+or on 0.30.2, and finalized there before upgrading
 ([After a restore](../admin-guide/security-check-uploads.md#after-a-restore)).
 
 ## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}
 
-Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
+Until 0.30.2 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
 
 - **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
 - **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
@@ -390,7 +545,7 @@ moves the check again at its next run); 0.31.0 removes it
 
 ### 0.30.1 is a required stop {#sca-verdict-cutover-required}
 
-The release after 0.30.1 removes the verdict columns of the scan findings.
+0.31.0 removes the verdict columns of the scan findings.
 Its migration stops while any project and check, archived projects
 included, is neither moved nor finalized, or while a two-person request
 still names a scan finding, and its `upgrade.sh` and Helm upgrade run
@@ -413,9 +568,11 @@ preview. See
 [Finalized checks](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
-of 0.30.1, upgrade to it, run the preview, and wait until `--check` exits 0
-before you bring the bundle of the next release across. The move reads only
-the database, so it needs no network access.
+of 0.30.2 and upgrade to it. There, run the preview, the move and then
+`--finalize` for what the move refuses, until `--check` exits 0, before you bring
+the bundle of 0.31.0 across. The move reads only
+the database, so it needs no network access. `upgrade.sh` pulls images, so the
+host needs a registry it can reach that holds them.
 
 ## After upgrading past a container-scan identity fix
 

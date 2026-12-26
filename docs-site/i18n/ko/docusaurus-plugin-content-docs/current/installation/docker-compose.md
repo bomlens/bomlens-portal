@@ -136,7 +136,7 @@ cd bomlens-portal
 포크를 운영한다면 포크 레포를 클론하세요. 재현 가능한 설치를 위해 릴리스 태그로 체크아웃합니다.
 
 ```bash
-git checkout v0.30.2
+git checkout v0.31.0
 ```
 
 ## 2단계 — 설치 마법사 실행

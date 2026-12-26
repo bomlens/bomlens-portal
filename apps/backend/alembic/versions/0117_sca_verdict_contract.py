@@ -129,7 +129,8 @@ ARCHIVE = "vulnerability_finding_verdict_archive"
 
 #: The guidance both refusals carry.
 GUIDANCE = (
-    "Upgrade to 0.30.1 first and run there, in this order, "
+    "Upgrade to 0.30.2 first, with that release's own files (an installation on "
+    "0.30.1 can stay there), and run there, in this order, "
     "'python -m scripts.sca_verdict_cutover' (the move), "
     "'python -m scripts.sca_verdict_cutover --finalize', and "
     "'python -m scripts.sca_verdict_cutover --check'; continue once --check exits 0."

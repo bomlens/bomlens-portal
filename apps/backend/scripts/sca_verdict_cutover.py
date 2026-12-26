@@ -21,7 +21,7 @@ release is installed:
   ``python -m scripts.sca_verdict_cutover`` (the move) and then ``--finalize``
   (which leaves ``pending`` pairs to the move);
 * before 0116, or a schema without the columns 0.30.1 added: exit 1, the
-  installation has to go through 0.30.1 first;
+  installation has to go through 0.30.2 (which contains 0.30.1) first;
 * no revision to read (no ``alembic_version`` table, an empty one, or one
   this role may not read): exit 0 only when the application's tables do not
   exist either (an empty database, a fresh install has nothing to move);
@@ -51,19 +51,20 @@ CONTRACT_REVISION = 117
 #: Migration 0116, the schema of 0.30.1 (the finalize). Required before it.
 FINALIZE_REVISION = 116
 
-#: The order on 0.30.1: ``--finalize`` leaves the pairs still ``pending``
+#: The order on 0.30.1 or 0.30.2: ``--finalize`` leaves the pairs still ``pending``
 #: to the move, so the move runs first (a plain run needs no arming).
-STEPS_ON_0301 = (
+STEPS_BEFORE = (
     "'python -m scripts.sca_verdict_cutover' (the move), then "
     "'python -m scripts.sca_verdict_cutover --finalize', then "
     "'python -m scripts.sca_verdict_cutover --check'"
 )
 GUIDANCE_OLD = (
-    "This database is older than 0.30.1. Upgrade to 0.30.1 first, run "
-    f"{STEPS_ON_0301} there until --check exits 0, then upgrade to this release."
+    "This database is older than 0.30.1. Upgrade to 0.30.2 first with that release's "
+    "own files (its checkout's scripts/upgrade.sh, or its Helm chart), run "
+    f"{STEPS_BEFORE} there until --check exits 0, then upgrade to this release."
 )
 GUIDANCE_LEFT = (
-    f"On 0.30.1 (the running release) run {STEPS_ON_0301} until --check exits 0, "
+    f"On the running release (0.30.1 or 0.30.2) run {STEPS_BEFORE} until --check exits 0, "
     "then upgrade again."
 )
 

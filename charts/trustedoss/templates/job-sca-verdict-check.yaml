@@ -13,7 +13,7 @@ Alembic revision and decides by it (apps/backend/scripts/sca_verdict_cutover.py)
   - 0116 (0.30.1): exit 1 while a project and gate with findings is neither cut
     over nor finalized, or a two-person request still names a scan row;
   - older, or a schema without the columns 0.30.1 added: exit 1, "upgrade to
-    0.30.1 first".
+    0.30.2 first".
 It reads with plain SQL, so it runs against the old schema. A failed hook
 fails the release before alembic connects; the log says what to do.
 

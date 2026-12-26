@@ -261,9 +261,9 @@ def test_a_pair_neither_cut_over_nor_finalized_is_refused(
 
     assert result.returncode != 0
     assert "the SCA verdict cutover is not finished: 1 project and gate pairs" in result.stderr
-    assert "Upgrade to 0.30.1 first" in result.stderr
+    assert "Upgrade to 0.30.2 first" in result.stderr
     # The move before --finalize: --finalize of 0.30.1 leaves pending pairs.
-    hint = result.stderr[result.stderr.index("Upgrade to 0.30.1 first") :]
+    hint = result.stderr[result.stderr.index("Upgrade to 0.30.2 first") :]
     assert hint.index("sca_verdict_cutover' (the move)") < hint.index("--finalize")
     assert _revision(engine) == "0116"
     assert set(DROPPED) <= _columns(engine, "vulnerability_findings")
