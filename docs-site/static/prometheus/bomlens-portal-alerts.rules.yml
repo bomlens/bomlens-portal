@@ -22,7 +22,7 @@
 # count, and a rule watching something stopped could then never fire. A range
 # is at most half the `for:`, so the last values of an instance that is gone,
 # or of a feature switched off, leave it before the `for:` ends. Keep that
-# relation, and a range of several scrape intervals, when you change either.
+# relation when you change either. The ranges suit a scrape every minute.
 groups:
   - name: bomlens-portal-scrape
     rules:
@@ -118,7 +118,7 @@ groups:
         # local fact. 1800s (30 minutes, 6x this app's own busiest built-in
         # beat cadence) is a starting point - retune to your busiest ENABLED
         # schedule, not this repository's busiest possible one.
-        expr: (time() - last_over_time(bomlens_portal_task_runs_last_recorded_timestamp_seconds[5m])) > 1800
+        expr: (time() - last_over_time(bomlens_portal_task_runs_last_recorded_timestamp_seconds[7m])) > 1800
         for: 15m
         labels:
           severity: warning
@@ -200,7 +200,7 @@ groups:
       - alert: TrustedOSSGateVerdictRepostStalled
         # Only published while GATE_VERDICTS_ENABLED is on; 0 when no run
         # finished in the last day.
-        expr: (time() - last_over_time(bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds[5m])) > 900
+        expr: (time() - last_over_time(bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds[7m])) > 900
         for: 15m
         labels:
           severity: warning
@@ -215,7 +215,7 @@ groups:
       - alert: TrustedOSSAuditExportNotRunning
         # The export runs every five minutes and only a delivered or empty run
         # moves this time; 0 means none has yet.
-        expr: (time() - last_over_time(bomlens_portal_audit_export_last_run_timestamp_seconds[5m])) > 900
+        expr: (time() - last_over_time(bomlens_portal_audit_export_last_run_timestamp_seconds[7m])) > 900
         for: 15m
         labels:
           severity: critical
@@ -247,7 +247,7 @@ groups:
     rules:
       - alert: TrustedOSSSchemaBehind
         # An upgrade migrates within this time.
-        expr: last_over_time(bomlens_portal_schema_at_head[5m]) == 0
+        expr: last_over_time(bomlens_portal_schema_at_head[7m]) == 0
         for: 15m
         labels:
           severity: critical

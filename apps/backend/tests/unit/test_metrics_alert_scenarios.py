@@ -441,8 +441,8 @@ def test_an_old_value_does_not_outlast_the_recovery(alert: str) -> None:
     def recovering(now: float) -> Samples:
         return broken(now) if now < _T0 + within else _healthy(now)
 
-    # Half an hour after it is over, the condition no longer holds. The two
-    # averages over 30 and 10 minutes are the slowest to get there.
+    # Half an hour after it is over, the condition no longer holds. The
+    # rules that read 30 minutes are the slowest to get there.
     assert not holds(alert, recovering, _T0 + within + 30 * 60)
 
 

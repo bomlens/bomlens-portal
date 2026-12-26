@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 import redis
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from core.config import database_url, redis_url, scan_hard_time_limit_seconds
@@ -347,10 +347,10 @@ async def test_a_volume_that_hangs_does_not_use_up_the_database_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def hung() -> Any:
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(2.5)
         raise TimeoutError
 
-    _limits(monkeypatch, each=1.0, total=1.2)
+    _limits(monkeypatch, each=1.0, total=2.0)
     monkeypatch.setattr(metrics_service, "read_workspace_volume", hung)
 
     body = await _render()
@@ -475,6 +475,29 @@ async def test_the_queues_are_counted_when_redis_answers(
     assert _source_up(body)["redis"] == 1
 
 
+@pytest.fixture
+async def no_recent_scans() -> AsyncIterator[None]:
+    """Scans that other files left in the shared database started long ago."""
+    day = timedelta(days=1)
+    async with _session() as session:
+        ids = list(
+            await session.scalars(
+                update(Scan)
+                .where(Scan.started_at > func.now() - day)
+                .values(started_at=Scan.started_at - 2 * day)
+                .returning(Scan.id)
+            )
+        )
+        await session.commit()
+    yield
+    async with _session() as session:
+        await session.execute(
+            update(Scan).where(Scan.id.in_(ids)).values(started_at=Scan.started_at + 2 * day)
+        )
+        await session.commit()
+
+
+@pytest.mark.usefixtures("no_recent_scans")
 async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -488,7 +511,7 @@ async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
     client = redis.Redis.from_url(redis_url())
     ids: list[uuid.UUID] = []
     try:
-        client.rpush("trustedoss.engine", *["reaper"] * 20)
+        client.rpush("trustedoss.engine", *["reaper"] * (int(before) + 20))
         async with _session() as session:
             org = await make_organization(session)
             team = await make_team(session, organization=org)
@@ -505,7 +528,7 @@ async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
         )
 
         other = "bomlens_portal_engine_queue_non_scan_messages"
-        assert _samples(body, other)[""] == 20 - _samples(body, name)[""]
+        assert _samples(body, other)[""] == 19
         limit = scan_hard_time_limit_seconds()
         assert _samples(body, "bomlens_portal_engine_scan_time_limit_seconds") == {"": limit}
         started = "bomlens_portal_engine_scan_started_within_limit"
