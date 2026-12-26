@@ -258,15 +258,17 @@ def test_a_worker_killed_during_the_restore_commits_nothing(install: _Install) -
     )
     assert killed.returncode == -9, killed.stderr
     others = (
-        "SELECT count(*) FROM pg_stat_activity "
+        "SELECT format('%s %s %s: %s', pid, backend_type, state, left(query, 200)) "
+        "FROM pg_stat_activity "
         "WHERE datname = current_database() AND pid <> pg_backend_pid() "
         "AND backend_type = 'client backend'"
     )
     for _ in range(100):
-        if install.sql(others) == [0]:
+        left = install.sql(others)
+        if not left:
             break
         time.sleep(0.1)
-    assert install.sql(others) == [0], "the restore's session is still open"
+    assert left == [], "the restore's session is still open"
     assert install.notes() == ["after-backup", "from-backup"]
 
 
