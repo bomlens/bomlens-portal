@@ -21,6 +21,15 @@ Two directory naming formats coexist in this release:
 - **CLI legacy** — `backups/YYYY-MM-DD-HHMMSS/` (used by `scripts/backup.sh` and the examples below).
 - **UI / Celery** — `backups/(auto|manual)-YYYYMMDDTHHMMSSZ/` (used by `apps/backend/tasks/backup.py` and the `/admin/backup` page; the prefix marks whether the backup came from the daily Celery Beat job or an operator click). The `auto-` retention sweep that the [Trigger a backup](#trigger-a-backup) section refers to keys off this prefix.
 
+The two formats also live in two different places on a Compose install:
+
+| Made by | Where it is stored | Format |
+|---|---|---|
+| `scripts/backup.sh` (run on the host) | the `backups/` directory next to `docker-compose.yml` | CLI legacy |
+| The daily Celery Beat job and the `/admin/backup` page | the `backups-data` named volume, mounted at `/opt/trustedoss/backups` in the containers | UI / Celery |
+
+The host's `backups/` directory does not contain the daily or UI backups. To copy those off the host, take them out of the volume first, as described in [Off-host storage](#off-host-storage).
+
 Both formats hold the same files (`postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`) and are interchangeable on the restore side; the restore script (and the UI restore endpoint) accept either.
 
 ```
@@ -112,7 +121,7 @@ Daily backups at **00:00 UTC** are scheduled by default in `apps/backend/tasks/b
 
 **Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the bundle that `scripts/backup.sh` produces).
 
-1. Click **Upload and restore…** in the page header and select the archive (max **10 GB**; larger backups must use the CLI restore path). A confirmation dialog opens.
+1. Click **Upload and restore…** in the page header and select the archive. The limits are 10 GB for the uploaded file, 5 GiB for any single file inside it, and 50 GiB for everything once unpacked. An archive over any of them is refused. The workspace limits are checked after the database has been restored, so an archive that exceeds them stops part-way with the database already replaced. Restore larger backups with `scripts/restore.sh` on Compose, which applies none of these limits. A confirmation dialog opens.
 2. Read the warning in the dialog carefully. The restore overwrites the live database and workspace. The dialog also names the file you picked.
 3. Type the word **`restore`** (lower case, exact match) into the confirmation field. The red **Restore** button stays disabled until the typing-gate matches.
 4. Click **Restore**. **Cancel**, the close button or Escape closes the dialog without uploading anything.
@@ -208,9 +217,12 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
   ./auto-20260509T000000Z
 ```
 
-**Restore.** Use **Upload and restore** on `/admin/backup` (archives up to
-10 GB). The uploaded archive is staged on the same PVC before the worker
-restores it.
+**Restore.** Use **Upload and restore** on `/admin/backup`. The uploaded
+archive is staged on the same PVC before the worker restores it. The same
+limits apply as in [Upload + restore from the UI](#upload--restore-from-the-ui):
+10 GB for the file, 5 GiB per file inside it, 50 GiB unpacked. `scripts/restore.sh` drives
+`docker-compose`, so there is no command-line restore for a Helm install; a
+backup beyond these limits cannot be restored through the chart.
 
 **Uninstall.** The chart annotates its PVC with
 `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the backups in
@@ -219,14 +231,23 @@ place. Delete the PVC yourself once you no longer need them, or set
 
 ## Off-host storage
 
-Local backups protect against database corruption but not against host loss. Move backups off-host as part of your retention policy:
+Local backups protect against database corruption but not against host loss. Move backups off-host as part of your retention policy.
+
+First copy the daily and UI backups out of the `backups-data` volume into the host's `backups/` directory. `docker-compose cp` does not exist in Compose V1, so use `docker cp` on the backend container:
+
+<!-- docs-uat: id=backup-copy-volume-backups kind=manual tier=manual -->
+```bash
+docker cp "$(docker-compose ps -q backend)":/opt/trustedoss/backups/. ./backups/
+```
+
+Then sync the directory. Run both commands from the directory that holds `docker-compose.yml` (the example uses `/opt/trustedoss-portal`):
 
 <!-- docs-uat: id=backup-offhost-s3 kind=shell ctx=host tier=nightly waiver=external-s3-credentials -->
 ```bash
 # Example: AWS S3 nightly sync (run after backup.sh)
 aws s3 sync /opt/trustedoss-portal/backups/ \
-  s3://acme-trustedoss-backups/ \
-  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "manifest.json" \
+  s3://acme-trustedoss-backups/backups/ \
+  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "*manifest.json" \
   --storage-class STANDARD_IA
 ```
 
@@ -333,7 +354,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back**: `IMAGE_TAG` in `.env` to the version that produced the backup, then `docker-compose up -d`. The schema and code now match.
+1. **Roll the code back**: set `IMAGE_TAG` in `.env` to the version that produced the backup, then run `scripts/restore.sh` on the backup again. Changing the tag and running `up -d` alone is not enough, because the newer backend has already migrated the restored database to its own schema. Running the restore again recreates the database from the backup and starts the older release on it. The [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide is the reference procedure.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.

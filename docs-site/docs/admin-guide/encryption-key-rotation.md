@@ -43,8 +43,32 @@ Put it first, keep the current one:
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-Restart. From this moment every new write uses the new key and both keys can
-read, so nothing breaks and no secret needs re-entering.
+Recreate the containers so they read the new `.env`:
+
+<!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
+```bash
+docker-compose up -d
+```
+
+`docker-compose restart` is not enough. It starts the same containers with the
+environment they were created with, so they keep the old key list. Only a
+recreate (`up -d` notices the changed value and recreates the affected
+services) applies it. Without `-f`, the command also reads
+`docker-compose.override.yml` when you have one.
+
+Then check, in a container that now has the new setting, that both keys are
+loaded:
+
+<!-- docs-uat: id=key-rotation-check-keys kind=manual tier=manual -->
+```bash
+docker-compose exec -T backend env MODE=count python -m scripts.reencrypt_secrets
+```
+
+The output must begin with `keys configured: 2`. If it says `1`, the new value
+has not reached the containers: do not go on, and do not remove anything.
+
+From this moment every new write uses the new key and both keys can read, so
+nothing breaks and no secret needs re-entering.
 
 ### 2. Re-encrypt what is already stored
 
@@ -84,7 +108,10 @@ command's output was only ever on the first one's terminal.
 GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
-Restart.
+Recreate the containers the same way (`docker-compose up -d`, not `restart`), then
+run the count again. It must report `keys configured: 1` and `Nothing is on an
+older key`. Removing the old key only takes effect, and only becomes risky, at
+the moment the containers are recreated, so step 3 has to have passed before this one.
 
 ## How long to keep the old key
 

@@ -11,7 +11,7 @@ sidebar_position: 2
 **스캔**은 프로젝트의 컴포넌트·라이선스·취약점을 탐지하는 end-to-end 실행입니다. 소스 스캔 파이프라인은 `cdxgen`(CycloneDX generator), scancode(first-party 라이선스 탐지), Trivy(`trivy sbom`으로 로컬 Trivy DB 매칭)를 체이닝하며, 컨테이너 스캔 파이프라인은 Trivy(Aqua Security 컨테이너 스캐너)를 사용해 CVE(Common Vulnerabilities and Exposures)와 라이선스 이슈를 탐지합니다. 스캔은 Celery 워커에서 실행되며(API 인라인 절대 금지), 일반적으로 5분(작은 npm 프로젝트)에서 60분(큰 멀티 모듈 Java 레포)까지 소요됩니다.
 
 :::note 대상 독자
-프로젝트 소속 팀의 `developer` 이상 권한 보유 엔지니어. 사설 저장소 스캔은 프로젝트의 `git_url`에 자격증명을 포함해야 합니다 — [프로젝트 → 사설 저장소](./projects.md#사설-저장소).
+프로젝트 소속 팀의 `developer` 이상 권한 보유 엔지니어. 사설 저장소를 스캔하려면 프로젝트에 저장한 자격 증명이 필요합니다 — [프로젝트 → 사설 저장소](./projects.md#사설-저장소).
 :::
 
 ## 스캔 종류
@@ -51,13 +51,14 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 충돌한 스캔이 종료 상태에 도달하거나 **취소** 한 뒤 다시 트리거하세요. 동일한 가드가 UI·API·CI 클라이언트에 적용됩니다.
 :::
 
-:::warning 소스 스캔의 브랜치 선택
-소스 스캔은 프로젝트의 `default_branch`(보통 `main`)에 대해 실행됩니다.
-현재 릴리스에서는 UI와 API 모두 브랜치 오버라이드를 노출하지 않습니다.
-`develop` 이나 feature 브랜치를 스캔하려면 트리거 전에
-**프로젝트 설정**에서 `default_branch`를 임시로 변경한 뒤
-되돌리세요. 트리거에 정식 `branch` 필드를 추가하는 작업은 로드맵
-항목입니다.
+:::note 소스 스캔의 브랜치 선택
+**스캔** 버튼은 원격 저장소의 기본 브랜치, 즉 단순 `git clone`이 체크아웃하는 브랜치를 스캔합니다. 프로젝트의 `default_branch` 설정을 바꿔도 스캔하는 브랜치는 바뀌지 않습니다. 다른 브랜치나 태그를 스캔하려면 API로 스캔을 시작하고 `metadata.ref`에 지정합니다.
+
+```json
+{"kind": "source", "metadata": {"ref": "refs/heads/release/4.0"}}
+```
+
+`POST /v1/projects/{id}/scans`로 보냅니다. 워커가 가져오는 시점에 그 ref가 없어졌으면 대신 기본 브랜치를 스캔하고 `metadata.ref_fallback`에 기록합니다. 스캔 대화 상자에는 브랜치 입력란이 없습니다.
 :::
 
 ### 컨테이너 이미지 스캔
@@ -73,8 +74,8 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 
 동일한 진행 드로어가 열립니다. 스캔이 `succeeded`에 도달하면 OS 패키지 취약점이 프로젝트의 **취약점** 탭에 나타납니다.
 
-:::note BomLens 엔진으로 실행하는 컨테이너 스캔(미리 보기)
-관리자는 컨테이너 스캔을 BomLens 스캔 엔진으로 실행하도록 설정할 수 있습니다(`SCAN_CONTAINER_ENGINE=bomlens`, [동적 스캔 실행기](../admin-guide/dynamic-scan-executor.md#engine-container-scans) 참고). 스캔 대화 상자와 결과 화면은 같습니다. 다른 점은 두 가지입니다. 이미지 참조는 일반 레지스트리 참조(`[registry/]name[:tag][@sha256:digest]`)여야 하고, 인증 정보가 저장된 레지스트리([사설 레지스트리](#사설-레지스트리))의 이미지는 레지스트리 이름과 함께 기본 엔진을 쓰라는 메시지로 실패합니다. 빌드한 바로 그 이미지를 스캔하려면 다이제스트를 지정하십시오.
+:::note BomLens 엔진으로 실행하는 컨테이너 스캔
+Docker Compose와 Helm 설치는 컨테이너 스캔을 기본으로 BomLens 스캔 엔진에서 실행합니다(`SCAN_CONTAINER_ENGINE=bomlens`, [동적 스캔 실행기](../admin-guide/dynamic-scan-executor.md#engine-container-scans) 참고). 스캔 대화 상자와 결과 화면은 in-process 엔진과 같습니다. 다른 점은 두 가지입니다. 이미지 참조는 일반 레지스트리 참조(`[registry/]name[:tag][@sha256:digest]`)여야 하고, 인증 정보가 저장된 레지스트리([사설 레지스트리](#사설-레지스트리))의 이미지는 스캔을 시작하기 전에 거절되며, 레지스트리 이름과 함께 `inprocess` 엔진을 쓰라는 메시지가 나옵니다. 빌드한 바로 그 이미지를 스캔하려면 다이제스트를 지정하십시오.
 :::
 
 #### 허용 레지스트리 {#허용-레지스트리}
@@ -101,6 +102,10 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 다룹니다. **소스** 스캔에서 `cdxgen`이 사설 Maven·npm·pip 레지스트리에 인증하는
 방법은 [의존성 해석용 사설 레지스트리](../admin-guide/private-registries.md)를
 참고하세요.
+:::
+
+:::note `inprocess` 컨테이너 엔진에만 해당합니다
+Compose와 Helm 설치의 기본 엔진인 BomLens 엔진은 인증 정보가 저장된 레지스트리의 이미지를 거절하며, 관리자가 허용하지 않은 IP 주소나 `localhost` 레지스트리도 거절합니다. 사설 이미지를 스캔하려면 관리자가 `SCAN_CONTAINER_ENGINE=inprocess`로 바꿔야 합니다. 기본 엔진에서 인증 정보를 저장하면 그 레지스트리 이미지의 스캔이 실패합니다.
 :::
 
 기업 이미지는 대부분 공개되어 있지 않습니다. 슈퍼 관리자가 조직마다 레지스트리별로
@@ -486,31 +491,40 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 실행하십시오.
 :::
 
+스캔을 실행하는 워커는 스캔 엔진에 따라 다릅니다. Compose와 Helm 설치의 기본 엔진은 BomLens입니다.
+
+| 스캔 | 워커(아래의 `<worker>`) | 동시 실행 수 설정 |
+|---|---|---|
+| 소스 스캔, 컨테이너 스캔(기본인 BomLens 엔진) | `worker-engine` | `ENGINE_CONCURRENCY`(기본 2) |
+| 업로드한 SBOM, 그리고 `SCAN_ENGINE`·`SCAN_CONTAINER_ENGINE`이 `inprocess`일 때의 모든 스캔 | `worker-scan` | `CELERY_CONCURRENCY`(기본 2) |
+
+이 절의 명령은 `<worker>`를 씁니다. 표에서 해당하는 워커로 바꿔 입력하세요. 기본 설치에서 `worker-scan`은 업로드한 SBOM만 처리하므로, 멈춘 소스 스캔은 `worker-scan` 로그에 나오지 않습니다. 엔진의 로그 이벤트는 `bomlens_engine_start`, `bomlens_container_start`, `bomlens_container_exit`입니다. [어느 워커가 무엇을 실행하는가](../admin-guide/dynamic-scan-executor.md#engine-workers)를 참고하세요.
+
 ### 스캔이 `Queued`에서 멈춤
 
 워커가 아직 받지 못했습니다. 워커가 다운되었거나 큐가 포화 상태입니다.
 
 <!-- docs-uat: id=scans-worker-inspect kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
 ```bash
-docker-compose -f docker-compose.yml ps worker-scan
-docker-compose -f docker-compose.yml logs --tail=200 worker-scan
+docker-compose -f docker-compose.yml ps <worker>
+docker-compose -f docker-compose.yml logs --tail=200 <worker>
 ```
 
 워커가 unhealthy면 재시작:
 
 <!-- docs-uat: id=scans-worker-restart kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan
+docker-compose -f docker-compose.yml restart <worker>
 ```
 
-큐가 포화면 `.env`의 `CELERY_CONCURRENCY`를 늘리고 `docker-compose up -d worker-scan`로 스케일 업. 동시 슬롯당 ~2 GB RAM 필요.
+큐가 포화면 표의 설정(`ENGINE_CONCURRENCY` 또는 `CELERY_CONCURRENCY`)을 `.env`에서 늘리고 `docker-compose up -d <worker>`로 스케일 업합니다. `worker-scan`은 동시 슬롯당 ~2 GB RAM이 필요합니다.
 
 ### `git clone` 오류로 스캔 실패
 
 워커가 저장소에 도달하지 못했습니다. 확인:
 
-- 레포 URL이 정확한가? (워커에서 테스트: `docker-compose exec worker-scan git ls-remote <url>`)
-- 사설 레포인가? `git_url`에 자격증명을 포함하세요 — [프로젝트 → 사설 저장소](./projects.md#사설-저장소).
+- 레포 URL이 정확한가? (워커에서 테스트: `docker-compose -f docker-compose.yml exec <worker> git ls-remote <url>`)
+- 사설 레포인가? 프로젝트 **설정**에서 자격 증명을 저장하세요 — [프로젝트 → 사설 저장소](./projects.md#사설-저장소).
 - 워커가 Git 호스트로 HTTPS 연결을 열 수 있는지 확인합니다. 사내 프록시는 `.env`가 아니라 `~/.docker/config.json`이나 `docker-compose.override.yml`에 설정하며, 소문자 이름도 필요합니다. `git clone`은 소문자 `http_proxy`만 읽기 때문입니다. [사설 인증기관 → 프록시를 거쳐 나가는 경우](../admin-guide/private-ca.md#outbound-proxy)를 참고합니다.
 
 ### 스캔은 끝났는데 취약점이 누락
@@ -535,7 +549,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
 취소 요청은 API에 도달했으나 워커가 제때 멈추지 않았습니다.
 
 - 브로커(Redis)가 잠깐 도달 불가였다면, 스캔은 여전히 `cancelled`로 표시되고 워크스페이스는 고아-워크스페이스 정리기와 워커 hard-limit 백스톱이 회수합니다 — 재시도할 필요가 없습니다.
-- 1분 후에도 행이 `running`으로 표시되면, 워커가 떠 있는지 확인하고(`docker-compose -f docker-compose.yml ps worker-scan`) [온콜 런북](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours)으로 에스컬레이션하세요.
+- 1분 후에도 행이 `running`으로 표시되면, 워커가 떠 있는지 확인하고(`docker-compose -f docker-compose.yml ps <worker>`) [온콜 런북](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours)으로 에스컬레이션하세요.
 
 ### "This scan already finished and can no longer be cancelled"
 
@@ -553,7 +567,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
 
 **검출됨** 라이선스는 scancode에서 나오며 best-effort 입니다. 다음의 경우 누락될 수 있습니다.
 
-- 워커 이미지에 scancode가 미설치(스캔은 **declared** 라이선스만으로 성공하므로 치명적이지 않음). `docker-compose -f docker-compose.yml logs worker-scan | grep scancode_stage_skipped`로 확인.
+- 워커 이미지에 scancode가 미설치(스캔은 **declared** 라이선스만으로 성공하므로 치명적이지 않음). `inprocess` 엔진에서는 `docker-compose -f docker-compose.yml logs worker-scan | grep scancode_stage_skipped`로 확인합니다. BomLens 엔진에서는 `worker-engine` 로그의 `bomlens_engine_start` 이벤트를 읽습니다. 이 이벤트에 심층 라이선스 단계의 사용 여부가 기록됩니다.
 - first-party 트리가 `SCANCODE_MAX_FILES` 한도를 초과했거나, scancode가 타임아웃되었거나, 결과가 너무 큼 — 모두 경고를 남기고 declared 전용으로 폴백.
 - 해당 코드가 제외 디렉토리(`node_modules`, `vendor`, `.git`, `dist`, `build`, `out`, `target`, `.venv` 등) 안에 위치. 자원 가드로 인해 의도적으로 건너뜁니다 — [컴포넌트·라이선스 → declared vs. detected](./components-and-licenses.md#declared-vs-detected) 참고.
 
@@ -561,7 +575,7 @@ docker-compose -f docker-compose.yml exec worker-scan \
 
 향후 릴리스에서 다룰 항목.
 
-- 프로젝트 단위 **스캔** 트리거의 브랜치 오버라이드 필드 — 계획됨. (Source / Container 종류 선택 다이얼로그는  에 출시되었습니다 — [스캔 트리거 → UI에서](#ui에서) 참고.)
+- 스캔 대화 상자에는 브랜치 선택란이 없습니다. 다른 브랜치는 `metadata.ref`로 스캔합니다. [스캔 트리거 → UI에서](#ui에서)를 참고하세요.
 
 ## 함께 보기
 

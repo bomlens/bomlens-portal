@@ -38,7 +38,29 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 GITHUB_APP_ENCRYPTION_KEY=<new-key>,<current-key>
 ```
 
-재시작합니다. 이때부터 새로 쓰는 것은 전부 새 키를 쓰고 두 키 모두 읽을 수 있습니다.
+컨테이너를 다시 만들어 새 `.env`를 읽게 합니다.
+
+<!-- docs-uat: id=key-rotation-recreate kind=manual tier=manual -->
+```bash
+docker-compose up -d
+```
+
+`docker-compose restart`로는 부족합니다. restart는 만들어질 때의 환경을 그대로 가진
+컨테이너를 다시 시작할 뿐이라 옛 키 목록을 유지합니다. 다시 만들어야 적용되며, `up -d`는
+바뀐 값을 알아보고 해당 서비스를 다시 만듭니다. `-f`를 붙이지 않으면
+`docker-compose.override.yml`이 있을 때 그 파일도 함께 읽습니다.
+
+그다음 새 설정을 가진 컨테이너에서 두 키가 모두 로드됐는지 확인합니다.
+
+<!-- docs-uat: id=key-rotation-check-keys kind=manual tier=manual -->
+```bash
+docker-compose exec -T backend env MODE=count python -m scripts.reencrypt_secrets
+```
+
+출력은 `keys configured: 2`로 시작해야 합니다. `1`이면 새 값이 컨테이너에 닿지 않은
+것입니다. 다음 단계로 가지 말고 아무것도 제거하지 마십시오.
+
+이때부터 새로 쓰는 것은 전부 새 키를 쓰고 두 키 모두 읽을 수 있습니다.
 깨지는 것이 없고 비밀을 다시 입력할 필요도 없습니다.
 
 ### 2. 이미 저장된 것을 다시 암호화합니다
@@ -77,7 +99,10 @@ docker-compose -f docker-compose.yml exec backend \
 GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
-재시작합니다.
+같은 방법으로 컨테이너를 다시 만들고(`restart`가 아니라 `docker-compose up -d`), 개수 확인을
+다시 실행합니다. `keys configured: 1`과 `Nothing is on an older key`가 나와야 합니다.
+옛 키 제거는 컨테이너를 다시 만드는 시점에 적용되고 위험해지므로, 3단계가 통과한 뒤에만
+이 단계를 진행하십시오.
 
 ## 옛 키를 언제까지 두어야 하나
 

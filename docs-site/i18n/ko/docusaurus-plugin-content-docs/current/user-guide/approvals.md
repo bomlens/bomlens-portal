@@ -78,7 +78,7 @@ sidebar_position: 6
 - 해당 프로젝트의 컴포넌트에 대한 결정을 잠금.
 - 결정을 감사 로그에 기록.
 - 다음 스캔에서 프로젝트 리스크 점수 갱신.
-- (알림 트리거 활성화 시) 요청자와 팀에게 이메일 발송.
+- 요청이 승인되거나 반려되면 요청자에게 알립니다(`approval_state_changed`: 인앱, 요청자의 해당 채널 스위치가 켜져 있으면 Slack 또는 Teams 추가). 이메일은 보내지 않고 팀에도 알리지 않으며, 스캔이 만든 요청에는 알릴 요청자가 없습니다.
 
 ### 반려(Rejected) 결정 {#rejected-verdict}
 
@@ -187,13 +187,16 @@ sidebar_position: 6
 
 ## 외부 검토 시스템 통합
 
-포털은 Webhook을 통해 승인 요청을 외부 시스템(예: Jira)에 게시할 수 있습니다. [admin 알림](../admin-guide/vulnerability-data.md#알림) 참고. **승인 요청** 트리거가 같은 이벤트를 이메일, Slack, Teams, outbound HTTP POST로 연결합니다.
+대기 요청을 만들 때는 알림도, 외부로 나가는 이벤트도 없습니다. 검토자는 **승인** 화면에서 대기 중인 요청을 확인하거나, 로그인한 사용자의 액세스 토큰으로 API에서 읽습니다([API 개요](../reference/api-overview.md) 참고).
 
-전형적 흐름:
+```bash
+curl -sS -H "Authorization: Bearer <access-token>" \
+  "https://<your-portal>/v1/approvals?status=pending"
+```
 
-1. 스캔 파이프라인이 대기 요청을 생성하면 포털이 Jira automation에 POST합니다.
-2. Jira가 티켓을 생성하고 법무 검토자를 배정합니다.
-3. 검토자가 포털에서 처리하면 포털이 결정을 Jira로 POST하고, Jira가 티켓을 종료합니다.
+외부 검토 시스템 연동은 이 호출을 기반으로 만듭니다. 목록을 주기적으로 조회해 새 요청마다 조직의 트래커에 티켓을 만듭니다.
+
+포털이 보내는 이벤트는 요청이 결정될 때 한 번입니다. 사람이 연 요청을 승인하거나 반려하면 `approval_state_changed`가 요청자에게 가고, `TICKET_WEBHOOK_URL`이 설정되어 있으면 [티켓 웹훅](../admin-guide/ticket-integration.md)으로도 갑니다.
 
 ## 정상 동작 확인
 
@@ -214,7 +217,7 @@ sidebar_position: 6
    ```
 
 <!-- docs-uat: id=approvals-requester-notified kind=sql ctx=postgres expect=rows:>0 retry=10x3s tier=nightly -->
-3. 원래 요청자(있다면)가 팀의 알림 설정에 따라 알림 수신.
+3. 원래 요청자(있다면)가 인앱 알림을 받고, 해당 채널이 설정되어 있고 환경설정에서 켜져 있으면 Slack 또는 Teams 메시지도 받습니다.
 
    ```sql
    SELECT count(*) FROM notifications

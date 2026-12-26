@@ -32,14 +32,16 @@ Organization (one per deployment)
 
 ## Roles {#roles}
 
-| Role | Scope | Capabilities |
-|---|---|---|
-| **`super_admin`** | Org-wide | All admin screens (`/admin/**`). Can create / delete teams. Can edit any project. Can read every audit log. |
-| **`team_admin`** | Per team | Manage team membership and team settings. Edit any project owned by the team. Dispose approvals. Manage API keys for the team. |
-| **`developer`** | Per team | Read team projects. Create / edit projects. Run and cancel scans. Triage findings (VEX state). Cannot manage members or settings. |
-| **`viewer`** | Per team | Read-only across the portal: projects, components, vulnerabilities, licenses, obligations, SBOMs, reports, search, the approval queue, and license policy. Cannot run scans, edit anything, or reach the source tree, credentials, or the audit log. |
+| Role in the UI | Value in CSV, API and `.env` | Scope | Capabilities |
+|---|---|---|---|
+| **Super Admin** | **`super_admin`** | Org-wide | All admin screens (`/admin/**`). Can create / delete teams. Can edit any project. Can read every audit log. |
+| **Team Admin** | **`group_admin`** | Per team | Manage team membership and team settings. Edit any project owned by the team. Dispose approvals. Manage API keys for the team. |
+| **Developer** | **`developer`** | Per team | Read team projects. Create / edit projects. Run and cancel scans. Triage findings (VEX state). Cannot manage members or settings. |
+| **Viewer** | **`viewer`** | Per team | Read-only across the portal: projects, components, vulnerabilities, licenses, obligations, SBOMs, reports, search, the approval queue, and license policy. Cannot run scans, edit anything, or reach the source tree, credentials, or the audit log. |
 
-Roles are **additive across teams**: a user can be `team_admin` in one team and `developer` in another. The role is evaluated per project based on the project's owning team. Every write action checks rank rather than an exact role match, so `viewer` is the floor below `developer` rather than a separate permission set.
+Roles are **additive across teams**: a user can be `group_admin` in one team and `developer` in another. The role is evaluated per project based on the project's owning team. Every write action checks rank rather than an exact role match, so `viewer` is the floor below `developer` rather than a separate permission set.
+
+The value in the second column is the only spelling the CSV import, the API and the settings `DEFAULT_MEMBER_ROLE` and `OIDC_GROUP_ROLE_MAP` accept. The Team Admin value is `group_admin`; `team_admin`, as documentation before 0.31.0 wrote it, is not accepted. The import screen refuses a CSV with that value, and the API rejects the whole request with `422`. `DEFAULT_MEMBER_ROLE=team_admin` only logs a warning and resolves to `viewer`. An `OIDC_GROUP_ROLE_MAP` pair that uses it is dropped, so that person falls back to `viewer` at the next sign-in.
 
 `super_admin` is **not** a per-team role; it grants org-wide access regardless of team membership.
 
@@ -66,7 +68,7 @@ ada@example.com,Ada Lovelace,3f1c...,developer
 grace@example.com,Grace Hopper,3f1c...,viewer
 ```
 
-Only `email` is required. `role` must be `team_admin`, `developer` or
+Only `email` is required. `role` must be `group_admin` (Team Admin), `developer` or
 `viewer`; a row that leaves it empty follows the deployment's
 `DEFAULT_MEMBER_ROLE`, which is `developer` unless you set it. `super_admin`
 cannot be granted here.
@@ -223,7 +225,7 @@ The user is added immediately; no email confirmation step is sent (they already 
 
 ## Changing a user's role
 
-The drawer at **/admin/users → user** exposes a **Role** dropdown plus a **Memberships** section. A user can hold a different role in each team they belong to (`team_admin` in team A, `developer` in team B); the Memberships list shows every assignment and edits them in place. The role dropdown sets the role for the team selected in the Memberships list (or the user's global role when promoting to `super_admin`).
+The drawer at **/admin/users → user** exposes a **Role** dropdown plus a **Memberships** section. A user can hold a different role in each team they belong to (`group_admin` in team A, `developer` in team B); the Memberships list shows every assignment and edits them in place. The role dropdown sets the role for the team selected in the Memberships list (or the user's global role when promoting to `super_admin`).
 
 1. **/admin/users** → user → **Role**.
 2. Choose the new role → submit.
@@ -401,7 +403,7 @@ A slug already used by one of the parent's other direct children is refused with
 Whether a group's contents are visible beyond its own direct-membership list is controlled by `GROUP_CASCADE_ENABLED`, on by default; the setting itself, including how to turn it off, is documented in [`.env.example`](https://github.com/bomlens/bomlens-portal/blob/main/.env.example). What turning it on changes, day to day:
 
 <!-- docs-uat: id=groups-cascade-nearest-wins kind=manual tier=manual -->
-- **Nearest membership wins.** A user's effective role at a group is the role of their nearest direct membership, walking up from that group toward the root. A `developer` who also holds `team_admin` two levels up still gets `developer` at the group closer to them: a demotion at a child always overrides a promotion at a parent, never the other way round.
+- **Nearest membership wins.** A user's effective role at a group is the role of their nearest direct membership, walking up from that group toward the root. A `developer` who also holds `group_admin` two levels up still gets `developer` at the group closer to them: a demotion at a child always overrides a promotion at a parent, never the other way round.
 <!-- docs-uat: id=groups-cascade-sibling-isolation kind=manual tier=manual -->
 - **Sibling branches stay isolated.** A membership in one group says nothing about a sibling branch, however deep. Access only ever flows down a single ancestor line, never sideways.
 <!-- docs-uat: id=groups-cascade-subtree-widening kind=manual tier=manual -->
@@ -437,7 +439,7 @@ A single active-team selector in the top bar decides which team a new project is
 
 ## Renaming a team
 
-`super_admin` and the team's `team_admin` can rename a team. The team's `name`, `slug`, and `description` are mutable via `PATCH /v1/admin/teams/{team_id}`.
+`super_admin` and the team's `group_admin` can rename a team. The team's `name`, `slug`, and `description` are mutable via `PATCH /v1/admin/teams/{team_id}`.
 
 Team archiving (a hidden state that disables new project creation while keeping existing projects readable) is on the roadmap. In this release a team can only be renamed or deleted by a `super_admin`.
 

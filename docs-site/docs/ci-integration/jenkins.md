@@ -30,6 +30,24 @@ pipeline {
   stages {
     stage('BomLens Portal SCA') {
       steps {
+        script {
+          // Resolve the ref once. Multibranch PR builds set CHANGE_ID (their
+          // BRANCH_NAME is "PR-12", which is not a ref the repository has),
+          // tag builds set TAG_NAME, and pipeline-from-SCM jobs only have
+          // GIT_BRANCH ("origin/main"). A ref the portal cannot fetch makes
+          // it scan the default branch instead, so the gate would grade the
+          // wrong code. For GitLab merge requests use
+          // "refs/merge-requests/${env.CHANGE_ID}/head".
+          if (env.CHANGE_ID) {
+            env.SCAN_REF = "refs/pull/${env.CHANGE_ID}/merge"
+          } else if (env.TAG_NAME) {
+            env.SCAN_REF = "refs/tags/${env.TAG_NAME}"
+          } else if (env.BRANCH_NAME) {
+            env.SCAN_REF = env.BRANCH_NAME
+          } else {
+            env.SCAN_REF = (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+          }
+        }
         withCredentials([string(credentialsId: 'trustedoss-api-key',
                                 variable: 'TRUSTEDOSS_API_KEY')]) {
           sh '''
@@ -38,12 +56,9 @@ pipeline {
             curl --version >/dev/null
             jq --version  >/dev/null
 
-            # scan-retention: forward the branch as metadata.ref so the portal
-            # groups this branch's scans under one retention key (the latest
-            # supersedes the prior). BRANCH_NAME is set by Multibranch / PR jobs;
-            # GIT_BRANCH (often "origin/<branch>") is the fallback — adjust to
-            # your job's variables. Empty ref is omitted.
-            SCAN_REF="${BRANCH_NAME:-${GIT_BRANCH:-}}"
+            # The ref was resolved in the script block above and arrives as
+            # SCAN_REF. An empty ref is omitted from the request.
+            SCAN_REF="${SCAN_REF:-}"
             BODY=$(jq -nc --arg ref "${SCAN_REF}" \
               '{kind: "source", metadata: ({source: "jenkins"} + (if $ref == "" then {} else {ref: $ref} end))}')
             SCAN_ID=$(printf 'header = "Authorization: Bearer %s"\\n' "${TRUSTEDOSS_API_KEY}" |

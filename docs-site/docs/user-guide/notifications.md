@@ -9,17 +9,17 @@ sidebar_position: 8
 # Notifications
 
 <!-- docs-uat: id=notifications-login kind=ui harness=login(dev@demo.trustedoss.dev,DemoTest2026!) tier=nightly -->
-The notification system tells you about events on projects you care about — scans finishing, gates failing, new CVEs landing on a component you depend on, approvals waiting, and license-policy violations. Notifications fan out across **four channels** (in-app, email, Slack, Microsoft Teams) and you decide globally which channels to receive on.
+The notification system tells you about events on projects you care about: scheduled scans finishing or failing, approval decisions on requests you filed, findings past their remediation deadline, newly published malicious-package advisories, and the security check events listed under [Triggers](#triggers). Notifications go out over **four channels** (in-app, email, Slack, Microsoft Teams), and you decide globally which channels you receive on. Which events reach which channel today is spelled out under [What each channel carries](#channels-today).
 
 :::note Audience
 Any signed-in user. The header bell and `/notifications` page are visible to every role; admins additionally configure the SMTP / Slack / Teams transports under [Disk & system health](../admin-guide/disk-and-health.md).
 :::
 
 :::note
-Notification triggers are wired into the producing services — scans,
-vulnerability ingest, license findings, the build gate, and the approval
-workflow all emit in-app rows (and external channels per your Preferences).
-See the full trigger catalog under [Triggers](#triggers).
+Not every trigger in the catalog has a sender in this release. The
+[Triggers](#triggers) table says, for each one, when it is sent and when it is
+not. A scan you start yourself does not send a notification: its progress is on
+the scan page.
 :::
 
 ## The header bell
@@ -32,7 +32,7 @@ Every page has a bell icon in the top-right of the header. The badge shows the n
 
 ![Header bell with the unread-count badge — the red circle to the upper right of the bell carries the current unread total](/img/screenshots/user-notifications-bell.png)
 
-Click the bell to navigate directly to the **`/notifications`** inbox. The bell does not surface a dropdown preview in this release — see [Roadmap](#roadmap).
+Click the bell to navigate directly to the **`/notifications`** inbox. The bell does not surface a dropdown preview in this release. See [Not in this release](#roadmap).
 
 ## The Inbox at `/notifications`
 
@@ -60,16 +60,26 @@ text they were stored with.
 
 ## Preferences
 
-Below the inbox, the **Preferences** section lists every trigger with four **global, per-channel** toggles. The choice applies across every trigger — there is no per-trigger matrix in this release (see [Roadmap](#roadmap)).
+Below the inbox, the **Preferences** section lists every trigger with four **global, per-channel** toggles. The choice applies across every trigger, there is no per-trigger matrix in this release (see [Not in this release](#roadmap)).
 
 ![Notifications preferences — per-channel toggles for email, Slack, Teams, and the always-on in-app row](/img/screenshots/user-notifications-prefs.png)
 
 | Channel | Default | Notes |
 |---|---|---|
 | In-app | on | The fallback channel. Always available; toggle still surfaces for symmetry. |
-| Email | on | Requires `SMTP_*` configured by the operator. |
+| Email | on | Requires `SMTP_*` configured by the operator. See [What each channel carries](#channels-today): most notifications are not sent by email. |
 | Slack | off | Requires `SLACK_WEBHOOK_URL` configured. |
 | Teams | off | Requires `TEAMS_WEBHOOK_URL` configured. |
+
+### What each channel carries {#channels-today}
+
+| Channel | What is sent today |
+|---|---|
+| In-app | Every notification in the [Triggers](#triggers) table that has a sender. |
+| Email | The password reset message, and `scan_completed` to the addresses an administrator added with a [routing rule](#routing-rules). A person's own notifications are not sent to the email address on their account. |
+| Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. |
+
+A routing rule applies only to an event that names a project, and only to kinds that have external message text. `scan_failed` and `vuln_sla_breach` stay in-app even when a rule matches.
 
 Each switch saves as soon as you change it; there is no Save button. While the
 change is being saved the switches wait and the section shows **Saving…**. If
@@ -131,13 +141,13 @@ These triggers fire notifications:
 
 | Trigger | When it fires |
 |---|---|
-| `scan_completed` | A scan you started, or one on a project you watch, finishes successfully. |
-| `scan_failed` | A scan you started, or one on a project you watch, fails. |
-| `cve_detected` | A new CVE lands on a component already present in one of your scans (DT NVD ingest correlates against existing components). |
-| `license_violation` | A scan surfaces a forbidden-license component on a project you watch. |
-| `approval_pending` | A component requires approval. In this release the notification is delivered to **all super-admins** in the org (no per-team approver routing); a designated-approver model is on the roadmap. |
-| `approval_state_changed` | An approval request you filed changes state (approved / rejected / moved to review) — the requester is notified of the disposition. |
-| `policy_gate_failed` | A CI build gate fails (Critical CVE or forbidden license blocks the build). |
+| `scan_completed` | A **scheduled** scan of a project finishes successfully. Every member of the project's team receives it. A scan you start yourself, or one started by a webhook or CI, sends nothing. |
+| `scan_failed` | A **scheduled** scan of a project fails. Same recipients and same limit as `scan_completed`. |
+| `cve_detected` | Not sent. A new CVE found by the re-match goes to the deployment's Slack and Teams webhooks, not to the inbox; see [Re-detection](./vulnerabilities.md#re-detection). |
+| `license_violation` | Not sent. A forbidden license shows on the project's **Licenses** tab and fails the build gate. |
+| `approval_pending` | Not sent when a component approval request is created: the reviewer finds waiting requests on the **Approvals** screen. The kind is used when a user anonymisation request expires, which is not a component approval. |
+| `approval_state_changed` | A component approval request that you filed is approved or rejected. Moving a request to review sends nothing. A request that a scan created has no requester, so nobody is told about its outcome. |
+| `policy_gate_failed` | Not sent. The CI job reports a failed gate through its exit code, or, in commit status mode, through the commit status. |
 | `vuln_sla_breach` | Open findings on a project's latest succeeded scan crossed their remediation-SLA due date since the previous daily sweep (02:45 UTC; a missed run is caught up by the next one, up to 7 days back). Each alert covers one project and links to its Vulnerabilities tab pre-filtered to overdue. It goes to every active member of the owning team. Archived projects are skipped. See [Remediation SLA and aging](./vulnerabilities.md#sla). |
 | `malicious_detected` | A component already present in a project's latest succeeded scan was named by a newly published malicious-package advisory (weekly re-check, Sundays 02:40 UTC). No scan produces this finding — nobody re-scans an old release. Delivered to every member of the owning team. Treat it as an incident, not an upgrade: the published artifact is the attack, so remove it and rotate any credential the build had access to. See [Malicious packages](./components-and-licenses.md#known-malicious-packages). |
 | `security_check` | Security check uploads and their findings need a person: a baseline upload key is expiring or no longer valid, resolutions are held, an exception ended, findings passed their deadline, or the baseline source of a check changed. Each message and who gets it are listed under [Security check notifications](#security-check-notifications). |
@@ -170,26 +180,24 @@ sent only while the findings workflow is on
 ## Verify it worked
 
 <!-- docs-uat: id=notifications-scan-completed-badge kind=manual tier=manual -->
-- Trigger a scan on a project you own; within seconds of completion, the bell badge increments and `/notifications` shows the new row.
+- Let a scheduled scan of a project in your team finish (see [Scheduled scans](../ci-integration/scheduled-scans.md)), or have a request you filed approved or rejected. The bell badge increments and `/notifications` shows the new row.
 <!-- docs-uat: id=notifications-mark-read-decrements kind=ui harness=notificationsMarkReadDecrements tier=nightly -->
 - Open `/notifications` in a second tab and mark a row read; the first tab's bell badge decrements within 60 seconds.
 <!-- docs-uat: id=notifications-email-disable-inapp-only kind=ui harness=notificationsEmailDisableInappOnly tier=nightly -->
-- Globally disable email under **Preferences** (the switch saves on change); run another scan and confirm the next `scan_completed` notification arrives via in-app only.
+- Globally disable Slack under **Preferences** (the switch saves on change); after the next `approval_state_changed` event, confirm the notification arrives in-app only.
 
 ## Troubleshooting
 
 - **Bell badge never updates** — the tab may be hidden behind another window. Bring it to the foreground; the immediate poll on focus refreshes the count.
-- **Email never arrives** — verify the operator has configured SMTP and that the destination address is your verified email (visible on `/profile`).
+- **Email never arrives**, the portal does not email a person's own notifications. Besides the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
 - **Slack message never arrives** — confirm the operator has set `SLACK_WEBHOOK_URL` and that the channel still exists. Slack returns 404 silently when a webhook is revoked.
 
-## Roadmap
+## Not in this release {#roadmap}
 
-Items the manual previously promised that are not in this release; tracked for later releases.
-
-- Header-bell dropdown with the five most recent notifications and a "go to inbox" footer — planned; today the bell navigates straight to `/notifications`.
-- Infinite scroll on `/notifications` — planned; today the inbox uses Previous / Next pagination.
-- Per-trigger × per-channel preference matrix (e.g. Slack only for `policy_gate_failed`) — planned; today the channel choice is global across all triggers.
-- `disk_pressure` notification trigger for admins — planned; the disk-pressure event is currently surfaced only on the admin dashboard.
+- The bell opens `/notifications` directly; it has no dropdown preview.
+- The inbox uses Previous / Next pagination, not infinite scroll.
+- The channel choice is global across all triggers; there is no per-trigger switch.
+- Disk pressure appears only on the admin dashboard, not as a notification.
 
 ## See also
 

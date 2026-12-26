@@ -33,6 +33,22 @@ or are not tied to one commit. A policy of block on those gates changes the
 `overall` answer of [per-gate checks](../reference/gate-result-checks.md), for a
 CI job that reads it, and nothing on the commit status.
 
+## What the build gate counts {#gate-conditions}
+
+This is the full description of the conditions the build gate evaluates. Other pages summarise it in a sentence and link here.
+
+A build fails the gate on any of these three conditions, which are on by default:
+
+1. At least one open Critical vulnerability. The exit code gate counts Critical only; the severity is not configurable there.
+2. At least one component whose license resolves to the `forbidden` tier.
+3. At least one known-malicious package without an active exception. An operator can turn this off with `GATE_MALICIOUS_ENABLED=false`.
+
+An operator can add conditions, all off by default: an EPSS threshold (`GATE_EPSS_THRESHOLD`), a CISA KEV listing (`GATE_KEV_ENABLED`), end-of-life components (`GATE_EOL_ENABLED`) and an incomplete scan (`GATE_INCOMPLETE_SCAN_ENABLED`). `GATE_REACHABLE_CRITICAL_ONLY` narrows condition 1 to findings not proven unreachable. See [Environment variables](../reference/env-variables.md#build--policy-gate). To block High or lower severities, use the EPSS condition, or use commit status mode and set the blocking severity of the gate under [Policy of each gate](#policies).
+
+A finding stops counting when its status is `Not affected`, `False positive` or `Fixed`. `Suppressed` does not: a suppressed Critical vulnerability keeps failing the gate. A decision on a finding applies without a new scan. The gate reads the latest successful scan with the decisions as they stand when the gate is evaluated. In exit code mode, run the CI gate check again. In commit status mode, the portal judges the commit again about a minute after the decision. Scan again only when the components changed. One case differs: a `Fixed` decision made on the default branch does not close the finding on a scan of another branch, pull request or release; there the finding keeps counting until that branch carries the fix.
+
+Component approvals do not feed any of these conditions; see [Component approval does not gate the build](./triage.md#approval-does-not-gate).
+
 ## Policy of each gate {#policies}
 
 The **Policies** screen lists, for your group and for the organization, how

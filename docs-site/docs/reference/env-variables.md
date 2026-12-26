@@ -8,7 +8,7 @@ sidebar_position: 2
 
 # Environment variables
 
-The portal reads its configuration from `.env`. The bundled `.env.example` enumerates every supported key. The install wizard (`scripts/install.sh`) populates the required keys with strong defaults; the rest you set as needed.
+The portal reads its configuration from `.env`. The bundled `.env.example` lists the keys that `docker-compose.yml` passes to the containers; the settings it does not pass are named in the reading order below. The install wizard (`scripts/install.sh`) populates the required keys with strong defaults; the rest you set as needed.
 
 :::note Audience
 Operators tuning a deployment. Familiarity with `.env` files and Docker Compose's variable substitution.
@@ -22,11 +22,23 @@ Operators tuning a deployment. Familiarity with `.env` files and Docker Compose'
 4. A key in `.env` reaches a container only if `docker-compose.yml` lists it in that service's `environment`; compose does not hand the whole file over. Every key in `.env.example` is passed to the backend, the workers and beat, except these, which stay out on purpose: the keys compose reads itself (image tag, replica counts, queues, host paths, Traefik settings), the build metadata baked into the image (`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, and the scancode library paths), the keys only host scripts read (`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), the composed-DSN parts and `DATABASE_URL_OWNER` described under Database, and `RATELIMIT_DISABLED`, which only `docker-compose.dev.yml` passes.
 5. A value exported in the shell that runs `docker-compose` takes precedence over `.env`. A personal `GITHUB_TOKEN` or `GITLAB_TOKEN` exported for command-line tools therefore reaches the portal, which then posts pull request comments with it. Run `docker-compose` from a shell where they are not exported. Setting `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN` does not help, because the plain names are read first.
 
+6. Some settings in this reference are not in `docker-compose.yml` and not in `.env.example`, so writing them in `.env` has no effect under Docker Compose. They are: `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_RATE_LIMIT`, `PASSWORD_RESET_CONFIRM_RATE_LIMIT`, `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS`, `REFRESH_RATE_LIMIT`, `REGISTRATION_RATE_LIMIT`, `SMTP_FROM`, `SMTP_USE_STARTTLS`, `SMTP_TIMEOUT_SECONDS`, `NOTIFICATION_HTTP_TIMEOUT_SECONDS`, `OAUTH_LOGIN_REDIRECT_DEFAULT`, `OAUTH_LOGIN_REDIRECT_FAILURE`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_HTTP_TIMEOUT_SECONDS`, `SBOM_AUTHOR`, `SCAN_SCOPE_FILTER_ENABLED`, `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED`, `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED`, `EOL_ENABLED`, `EOL_SNAPSHOT_PATH`, `EOL_FEED_URL_TEMPLATE`, `EOL_REFRESH_ENABLED`, `EOL_REFRESH_TIMEOUT_SECONDS`, `DISK_HARD_LIMIT_PCT`, `DISK_GUARD_EXTRA_PATHS`, `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT`, `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBSOCKET_AUTH_TIMEOUT_SECONDS`, `JSONB_ROW_SIZE_LIMIT_BYTES`, `SCAN_LOAD_TEST_DELAY_ENABLED` and `SCAN_LOAD_TEST_DELAY_SECONDS`. The default in the table applies to them. To change one, put it in `docker-compose.override.yml` next to `docker-compose.yml` with an explicit value, under each service that should use it: `backend` for settings that act on API requests, such as the password reset and rate limit keys, and the workers (`worker-scan`, `worker-default`, `worker-engine`, `worker-security-check`) and `beat` for settings that act on scans and background jobs. When unsure, add it to all of them. The override adds to each service's own environment:
+
+   ```yaml
+   # docker-compose.override.yml
+   services:
+     backend:
+       environment:
+         PASSWORD_RESET_BASE_URL: https://<your-domain>
+   ```
+
+   Then create the containers again with `docker-compose up -d`. A Helm install uses `env.extraEnv`. `PASSWORD_RESET_BASE_URL` matters most: its default is `http://localhost:5173`, so without an override the links in password reset emails point at localhost.
+
 Every key listed below is read by `apps/backend/core/config.py`, `docker-compose.yml`, or `scripts/*` — the **Read by** column tells you which.
 
 ## Required keys
 
-These four must be present and non-empty. The wizard sets them.
+These must be present and non-empty. The wizard sets them. When you write `.env` by hand instead of running the wizard, set all six.
 
 | Key | Set by | Read by | Notes |
 |---|---|---|---|
@@ -34,6 +46,8 @@ These four must be present and non-empty. The wizard sets them.
 | `DATABASE_URL` | wizard | `config.py`, `docker-compose.yml` | `postgresql+asyncpg://user:pass@postgres:5432/trustedoss`. Must use the `postgres` host (compose service name). |
 | `CORS_ALLOWED_ORIGINS` | wizard | `config.py` | Comma-separated. Production must enumerate origins explicitly — `*` is rejected at boot when `allow_credentials=true`. |
 | `DOMAIN` | wizard | `docker-compose.yml` | Hostname used by Traefik's host-rule. Stripped of scheme and path. |
+| `API_KEY_HMAC_SECRET` | wizard | `config.py` | Key that protects stored API keys. At least 32 chars. Required whenever `APP_ENV` is not `dev`: the backend refuses to start without it. Changing it makes API keys issued under the old value stop authenticating, so set it once and keep it. |
+| `POSTGRES_PASSWORD` | wizard | `docker-compose.yml` | Password of the PostgreSQL superuser (owner role) in the bundled `postgres` service. The value `trustedoss` is only a placeholder: set a real value when you write `.env` without the wizard, and avoid `$` and whitespace. |
 
 ## Application
 
@@ -446,6 +460,7 @@ These keys are read only by the bootstrap and demo-seed scripts. They are not co
 The backend validates the configuration on startup (`apps/backend/main.py` lifespan):
 
 - Refuses to start if `SECRET_KEY` is shorter than 32 chars (any non-dev `APP_ENV`).
+- Refuses to start if `API_KEY_HMAC_SECRET` is missing in any `APP_ENV` other than `dev`, or shorter than 32 chars.
 - Refuses to start if `CORS_ALLOWED_ORIGINS` contains `*` while credentials are allowed.
 - Refuses to start in `APP_ENV=prod` if any origin uses plain `http://`.
 - Refuses to start if `DB_*` keys are partially set (all-or-nothing on the composed DSN path).

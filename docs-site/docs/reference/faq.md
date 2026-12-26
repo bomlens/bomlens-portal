@@ -86,11 +86,11 @@ From a built-in catalogue keyed by SPDX identifier, surfaced per project with a 
 
 ### What makes a build fail? {#gate-fail}
 
-Exactly two conditions: an open Critical CVE, or a component whose license resolves to the `forbidden` tier. See [Triage → Where each decision reaches the build gate](../user-guide/triage.md#gate-reach).
+By default an open Critical CVE, a component whose license resolves to the `forbidden` tier, or a known-malicious package; an operator can turn on more conditions. See [What the build gate counts](../user-guide/merge-gates.md#gate-conditions).
 
 ### A rejected component did not block CI — why? {#rejected-not-blocked}
 
-By design: the gate reads the `forbidden` license tier and open Critical CVEs, never the approval verdict. To block a license, promote its tier to `forbidden`. See [Triage → Component approval does not gate the build](../user-guide/triage.md#approval-does-not-gate).
+By design: the gate reads the license tier and the vulnerability and malicious-package findings, never the approval verdict. To block a license, promote its tier to `forbidden`. See [Triage → Component approval does not gate the build](../user-guide/triage.md#approval-does-not-gate).
 
 ### Can I fail a build on a non-Critical but high-risk CVE? {#epss-gate}
 
@@ -112,7 +112,7 @@ VEX (Vulnerability Exploitability eXchange) is the standard vocabulary for recor
 
 ### How do I mark a CVE as not affecting us? {#not-affected}
 
-Move the finding to an excluded VEX state (`Not affected`, `False positive`, `Suppressed`, or `Fixed`); it drops out of the build-gate count on the next scan. See [Triage](../user-guide/triage.md) and [Vulnerabilities](../user-guide/vulnerabilities.md#vex-state-machine).
+Move the finding to `Not affected`, `False positive` or `Fixed`; it drops out of the build-gate count the next time the gate is evaluated, with no new scan. `Suppressed` does not remove it from the count. See [What the build gate counts](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md) and [Vulnerabilities](../user-guide/vulnerabilities.md#vex-state-machine).
 
 ### Can I generate or import a VEX document? {#vex-export}
 

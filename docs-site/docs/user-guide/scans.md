@@ -11,7 +11,7 @@ sidebar_position: 2
 A **scan** is one end-to-end run that detects components, licenses, and vulnerabilities for a project. Scans run on a Celery worker (never inline on the API) — typical durations range from 5 minutes (small npm projects) to 60 minutes (large multi-module Java repositories).
 
 :::note Audience
-Engineers with `developer` or higher on the project's team. Triggering scans against private repos requires repo credentials embedded in the project's `git_url` — see [Projects → Private repositories](./projects.md#private-repositories).
+Engineers with `developer` or higher on the project's team. Scanning a private repository requires a credential stored on the project. See [Projects → Private repositories](./projects.md#private-repositories).
 :::
 
 ## Scan kinds
@@ -51,13 +51,14 @@ Wait for the conflicting scan to reach a terminal state, or **Cancel** it, befor
 
 ![Scan progress drawer — bootstrap → fetch → cdxgen → scancode → vuln_match → finalize stages, live over WebSocket](/img/screenshots/user-scans-progress-drawer.png)
 
-:::warning Branch selection for source scans
-Source scans run against the project's `default_branch` (typically
-`main`). Neither the UI nor the API exposes a branch override in this
-release. To scan `develop` or a feature branch, temporarily change
-`default_branch` in **Project Settings** before triggering the scan,
-then revert. A first-class `branch` field on the trigger is on the
-roadmap.
+:::note Branch selection for source scans
+The **Scan** button scans the default branch of the remote repository, the branch a plain `git clone` checks out. The project's `default_branch` setting does not change which branch is scanned. To scan another branch or a tag, start the scan over the API and name it in `metadata.ref`:
+
+```json
+{"kind": "source", "metadata": {"ref": "refs/heads/release/4.0"}}
+```
+
+Send it with `POST /v1/projects/{id}/scans`. If the ref no longer exists when the worker fetches it, the portal scans the default branch instead and records that in `metadata.ref_fallback`. The scan dialog has no branch field.
 :::
 
 ### Scan a container image
@@ -73,8 +74,8 @@ The scan stores every package Trivy lists in the image, not only the ones with a
 
 The same progress drawer opens. When the scan reaches `succeeded`, the OS-package vulnerabilities appear under the project's **Vulnerabilities** tab.
 
-:::note Container scans on the BomLens engine (preview)
-An administrator can run container scans on the BomLens scan engine (`SCAN_CONTAINER_ENGINE=bomlens`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#engine-container-scans)). The dialog and the results look the same. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) fails with a message that names the registry and asks for the default engine. To scan exactly the image you built, give its digest.
+:::note Container scans on the BomLens engine
+Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is refused before the scan starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
 :::
 
 #### Allowed registries {#allowed-registries}
@@ -105,6 +106,10 @@ This section covers Trivy pulling a **container image** for a **container**
 scan. For authenticating `cdxgen` against a private Maven / npm / pip
 registry during a **source** scan, see
 [Private registries for dependency resolution](../admin-guide/private-registries.md).
+:::
+
+:::note Applies to the `inprocess` container engine only
+The BomLens engine, the default on Compose and Helm installs, refuses an image from a registry that has a stored credential, and it also refuses a registry given as an IP address or `localhost` unless the administrator allowed it. To scan private images, an administrator has to set `SCAN_CONTAINER_ENGINE=inprocess`. With the default engine, storing a credential makes scans of that registry's images fail.
 :::
 
 Most enterprise images are not public. A super-admin stores one login per
@@ -498,31 +503,40 @@ scheduler is `celery-beat`, so substitute the name and the `-f` file if you
 are on the dev stack.
 :::
 
+Which worker runs a scan depends on the scan engine. On a Compose or Helm install the default engine is BomLens:
+
+| Scan | Worker (`<worker>` below) | Parallel slots set by |
+|---|---|---|
+| Source scan, container scan (BomLens engine, the default) | `worker-engine` | `ENGINE_CONCURRENCY` (default 2) |
+| Uploaded SBOM; every scan when `SCAN_ENGINE` and `SCAN_CONTAINER_ENGINE` are `inprocess` | `worker-scan` | `CELERY_CONCURRENCY` (default 2) |
+
+The commands in this section use `<worker>`: replace it with the worker from the table. `worker-scan` only handles uploaded SBOMs on a default install, so its logs say nothing about a stuck source scan. The engine's own log events are `bomlens_engine_start`, `bomlens_container_start` and `bomlens_container_exit`; see [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
+
 ### Scan stuck in `Queued`
 
 No worker has picked it up. Either the worker is down or the queue is saturated.
 
 <!-- docs-uat: id=scans-worker-inspect kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
 ```bash
-docker-compose -f docker-compose.yml ps worker-scan
-docker-compose -f docker-compose.yml logs --tail=200 worker-scan
+docker-compose -f docker-compose.yml ps <worker>
+docker-compose -f docker-compose.yml logs --tail=200 <worker>
 ```
 
 If the worker is unhealthy, restart it:
 
 <!-- docs-uat: id=scans-worker-restart kind=shell ctx=host tier=manual waiver=operator-docker-compose-command-not-runnable-in-ci -->
 ```bash
-docker-compose -f docker-compose.yml restart worker-scan
+docker-compose -f docker-compose.yml restart <worker>
 ```
 
-If the queue is saturated, increase `CELERY_CONCURRENCY` in `.env` and `docker-compose up -d worker-scan` to scale up. Each concurrent slot needs ~2 GB of RAM.
+If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRENCY` or `CELERY_CONCURRENCY`) in `.env` and run `docker-compose up -d <worker>` to scale up. Each `worker-scan` slot needs ~2 GB of RAM.
 
 ### Scan failed with `git clone` error
 
 The worker could not reach the repository. Check:
 
-- Is the repo URL correct? (Test from the worker: `docker-compose exec worker-scan git ls-remote <url>`.)
-- Is the repo private? Embed credentials in the `git_url` — see [Projects → Private repositories](./projects.md#private-repositories).
+- Is the repo URL correct? (Test from the worker: `docker-compose -f docker-compose.yml exec <worker> git ls-remote <url>`.)
+- Is the repo private? Store a credential on the project under **Settings**. See [Projects → Private repositories](./projects.md#private-repositories).
 - Does the worker have outbound HTTPS to your Git host? Corporate proxies go in `~/.docker/config.json` or `docker-compose.override.yml`, not in `.env`, and need the lower-case names too, because `git clone` reads only lower-case `http_proxy`. See [Private certificate authorities → Going out through a proxy](../admin-guide/private-ca.md#outbound-proxy).
 
 ### Scan finished but vulnerabilities are missing
@@ -547,7 +561,7 @@ First try **Cancel scan** from the drawer or the `/scans` queue (see [Cancel a s
 The cancel request reached the API but the worker did not stop in time:
 
 - If the broker (Redis) was briefly unreachable, the scan is still marked `cancelled` and the workspace is reclaimed by the orphan-workspace cleaner and the worker hard-limit backstop — you do not need to retry.
-- If the row still shows `running` after a minute, confirm the worker is up (`docker-compose -f docker-compose.yml ps worker-scan`) and escalate via the [on-call runbook](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours).
+- If the row still shows `running` after a minute, confirm the worker is up (`docker-compose -f docker-compose.yml ps <worker>`) and escalate via the [on-call runbook](../admin-guide/oncall-runbook.md#scenario-3--scan-stuck-in-running-for--4-hours).
 
 ### "This scan already finished and can no longer be cancelled"
 
@@ -565,7 +579,7 @@ Older builds (pre-P1) left the **Finalizing** step's spinner animating after the
 
 The **Detected** licenses come from scancode and are best-effort. They may be absent when:
 
-- scancode is not installed in the worker image (the scan still succeeds with **declared** licenses only, so the failure is non-fatal). Confirm with `docker-compose -f docker-compose.yml logs worker-scan | grep scancode_stage_skipped`.
+- scancode is not installed in the worker image (the scan still succeeds with **declared** licenses only, so the failure is non-fatal). On the `inprocess` engine, confirm with `docker-compose -f docker-compose.yml logs worker-scan | grep scancode_stage_skipped`. On the BomLens engine, read the `worker-engine` log for the `bomlens_engine_start` event, which records whether the deep license pass is on.
 - The first-party tree exceeds the `SCANCODE_MAX_FILES` ceiling, scancode timed out, or the result was too large — all log a warning and fall back to declared-only.
 - The relevant code lives inside an excluded directory (`node_modules`, `vendor`, `.git`, `dist`, `build`, `out`, `target`, `.venv`, …). Those are skipped by design — see [Components & licenses → Detected vs. declared](./components-and-licenses.md#declared-vs-detected).
 
@@ -573,7 +587,7 @@ The **Detected** licenses come from scancode and are best-effort. They may be ab
 
 Items tracked for later releases.
 
-- Branch-override field on the project-level **Scan** trigger — planned. (The Source / Container kind-selection dialog shipped in this release — see [Trigger a scan → From the UI](#from-the-ui).)
+- A branch selector in the scan dialog is not available. Scan another branch with `metadata.ref`, see [Trigger a scan → From the UI](#from-the-ui).
 
 ## See also
 

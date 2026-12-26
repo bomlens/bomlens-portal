@@ -32,14 +32,16 @@ Organization (배포당 하나)
 
 ## 역할 {#roles}
 
-| 역할 | 범위 | 권한 |
-|---|---|---|
-| **`super_admin`** | 조직 전반 | 모든 admin 화면(`/admin/**`). 팀 생성·삭제. 모든 프로젝트 편집. 모든 감사 로그 읽기. |
-| **`team_admin`** | 팀별 | 팀 멤버십·설정 관리. 팀 소유 프로젝트 편집. 승인 처리. 팀 API Key 관리. |
-| **`developer`** | 팀별 | 팀 프로젝트 읽기. 프로젝트 생성·편집. 스캔 실행·취소. 결과 분류(VEX 상태). 멤버·설정 관리는 불가. |
-| **`viewer`** | 팀별 | 포털 전반 읽기 전용: 프로젝트, 컴포넌트, 취약점, 라이선스, 의무사항, SBOM, 보고서, 검색, 승인 대기열, 라이선스 정책. 스캔 실행이나 편집은 할 수 없고, 소스 트리·자격 증명·감사 로그에도 접근할 수 없습니다. |
+| 화면의 역할 이름 | CSV·API·`.env`의 값 | 범위 | 권한 |
+|---|---|---|---|
+| **슈퍼 관리자** | **`super_admin`** | 조직 전반 | 모든 admin 화면(`/admin/**`). 팀 생성·삭제. 모든 프로젝트 편집. 모든 감사 로그 읽기. |
+| **팀 관리자** | **`group_admin`** | 팀별 | 팀 멤버십·설정 관리. 팀 소유 프로젝트 편집. 승인 처리. 팀 API Key 관리. |
+| **개발자** | **`developer`** | 팀별 | 팀 프로젝트 읽기. 프로젝트 생성·편집. 스캔 실행·취소. 결과 분류(VEX 상태). 멤버·설정 관리는 불가. |
+| **열람자** | **`viewer`** | 팀별 | 포털 전반 읽기 전용: 프로젝트, 컴포넌트, 취약점, 라이선스, 의무사항, SBOM, 보고서, 검색, 승인 대기열, 라이선스 정책. 스캔 실행이나 편집은 할 수 없고, 소스 트리·자격 증명·감사 로그에도 접근할 수 없습니다. |
 
-역할은 **여러 팀에 걸쳐 누적**됩니다 — 사용자는 한 팀에서 `team_admin`이고 다른 팀에서 `developer`일 수 있습니다. 역할은 프로젝트 소속 팀 기준으로 평가됩니다. 모든 쓰기 동작은 역할이 정확히 일치하는지가 아니라 등급을 기준으로 판단하므로, `viewer`는 별도의 권한 체계가 아니라 `developer`보다 한 단계 낮은 등급입니다.
+역할은 **여러 팀에 걸쳐 누적**됩니다 — 사용자는 한 팀에서 `group_admin`이고 다른 팀에서 `developer`일 수 있습니다. 역할은 프로젝트 소속 팀 기준으로 평가됩니다. 모든 쓰기 동작은 역할이 정확히 일치하는지가 아니라 등급을 기준으로 판단하므로, `viewer`는 별도의 권한 체계가 아니라 `developer`보다 한 단계 낮은 등급입니다.
+
+두 번째 열의 값만 CSV 가져오기, API, `DEFAULT_MEMBER_ROLE`·`OIDC_GROUP_ROLE_MAP` 설정이 받아들이는 표기입니다. 팀 관리자의 값은 `group_admin`이며, 0.31.0 이전 문서가 쓰던 `team_admin`은 받지 않습니다. 가져오기 화면은 이 값이 든 CSV를 거부하고, API는 요청 전체를 `422`로 거절합니다. `DEFAULT_MEMBER_ROLE=team_admin`은 경고만 남기고 `viewer`로 처리하며, 이 값을 쓴 `OIDC_GROUP_ROLE_MAP` 항목은 버려져 해당 사용자는 다음 로그인 때 `viewer`로 내려갑니다.
 
 `super_admin`은 팀별 역할이 **아닙니다** — 팀 멤버십과 무관하게 조직 전반 접근을 부여합니다.
 
@@ -66,7 +68,7 @@ ada@example.com,Ada Lovelace,3f1c...,developer
 grace@example.com,Grace Hopper,3f1c...,viewer
 ```
 
-필수는 `email` 하나입니다. `role`은 `team_admin`·`developer`·`viewer` 중
+필수는 `email` 하나입니다. `role`은 `group_admin`(팀 관리자)·`developer`·`viewer` 중
 하나여야 하고, 비워 두면 배포 설정 `DEFAULT_MEMBER_ROLE`을 따릅니다. 이 값을
 지정하지 않았다면 `developer`입니다. `super_admin`은 여기서 부여할 수 없습니다.
 
@@ -214,7 +216,7 @@ v0.10.0에서 포털은 초대 이메일을 보내지 않습니다. 흐름은 �
 
 ## 사용자 역할 변경
 
-**/admin/users → 사용자** 드로어는 Role 드롭다운과 Memberships 섹션을 노출합니다. 한 사용자가 팀마다 다른 역할을 보유할 수 있습니다(팀 A에서 `team_admin`, 팀 B에서 `developer`). Memberships 리스트가 모든 배정을 표시하며 인라인으로 편집합니다. Role 드롭다운은 Memberships 리스트에서 선택된 팀의 역할을 설정합니다(또는 `super_admin`으로 승격할 때의 글로벌 역할).
+**/admin/users → 사용자** 드로어는 Role 드롭다운과 Memberships 섹션을 노출합니다. 한 사용자가 팀마다 다른 역할을 보유할 수 있습니다(팀 A에서 `group_admin`, 팀 B에서 `developer`). Memberships 리스트가 모든 배정을 표시하며 인라인으로 편집합니다. Role 드롭다운은 Memberships 리스트에서 선택된 팀의 역할을 설정합니다(또는 `super_admin`으로 승격할 때의 글로벌 역할).
 
 1. **/admin/users** → 사용자 → **역할**.
 2. 새 역할 선택 → 제출.
@@ -391,7 +393,7 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 그룹의 내용을 자신의 직접 멤버십 목록 밖에서도 볼 수 있는지는 `GROUP_CASCADE_ENABLED` 설정이 결정하며, 기본값은 켜짐입니다. 설정 자체와 끄는 방법은 [`.env.example`](https://github.com/bomlens/bomlens-portal/blob/main/.env.example)에 있습니다. 켜면 실무에서 바뀌는 점은 다음과 같습니다.
 
 <!-- docs-uat: id=groups-cascade-nearest-wins kind=manual tier=manual -->
-- **가장 가까운 멤버십이 우선합니다.** 어떤 그룹에서 사용자의 유효 역할은 그 그룹에서 루트 쪽으로 올라가며 만나는 가장 가까운 직접 멤버십의 역할입니다. 두 단계 위에서 `team_admin`을 겸하는 `developer`도 자신에게 더 가까운 그룹에서는 여전히 `developer`입니다. 자식 그룹의 강등은 항상 부모의 승격을 덮어쓰고, 그 반대는 성립하지 않습니다.
+- **가장 가까운 멤버십이 우선합니다.** 어떤 그룹에서 사용자의 유효 역할은 그 그룹에서 루트 쪽으로 올라가며 만나는 가장 가까운 직접 멤버십의 역할입니다. 두 단계 위에서 `group_admin`을 겸하는 `developer`도 자신에게 더 가까운 그룹에서는 여전히 `developer`입니다. 자식 그룹의 강등은 항상 부모의 승격을 덮어쓰고, 그 반대는 성립하지 않습니다.
 <!-- docs-uat: id=groups-cascade-sibling-isolation kind=manual tier=manual -->
 - **형제 그룹은 서로 격리됩니다.** 한 그룹의 멤버십은 형제 그룹에 대해 아무리 깊어도 아무것도 말해 주지 않습니다. 접근은 하나의 조상 라인을 따라서만 아래로 흐르고, 옆으로는 전혀 흐르지 않습니다.
 <!-- docs-uat: id=groups-cascade-subtree-widening kind=manual tier=manual -->
@@ -427,7 +429,7 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 
 ## 팀 이름 변경
 
-`super_admin`과 팀의 `team_admin`은 팀 이름을 변경할 수 있습니다. 팀의 `name`, `slug`, `description`은 `PATCH /v1/admin/teams/{team_id}`로 변경 가능합니다.
+`super_admin`과 팀의 `group_admin`은 팀 이름을 변경할 수 있습니다. 팀의 `name`, `slug`, `description`은 `PATCH /v1/admin/teams/{team_id}`로 변경 가능합니다.
 
 팀 아카이브(새 프로젝트 생성을 차단하면서 기존 프로젝트는 읽기 가능하게 유지하는 숨김 상태)는 로드맵 항목입니다. v0.10.0 에서는 `super_admin`이 팀 이름을 변경하거나 팀을 삭제할 수 있습니다.
 

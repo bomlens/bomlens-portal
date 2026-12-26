@@ -167,23 +167,11 @@ and badges. See
 
 The portal exposes one CI-blocking mechanism, called the **build gate**
 (also referred to as the **policy gate** in some operator-facing
-contexts — they are the same thing). The gate evaluates:
-
-1. Are there any CVEs at or above the project's severity floor (default
-   `Critical`; per-project `policy_gate.severity_floor` is
-   configurable)?
-2. Are there any components in the `forbidden` license tier?
-3. *(Optional)* Are there any open findings whose **EPSS** score meets
-   or exceeds `GATE_EPSS_THRESHOLD`? This third condition is **disabled
-   by default** — it activates only when an operator sets the
-   `GATE_EPSS_THRESHOLD` env var (a value from `0` to `1`). When unset,
-   the gate evaluates conditions 1 and 2 exactly as before. See
-   [EPSS](../user-guide/vulnerabilities.md#epss--exploitation-probability).
-
-Any active condition triggers exit code 1 in the CI integration's
-composite action. A failed gate is recorded in `audit_logs` with the
-list of offending CVEs / licenses; when the EPSS condition is enabled,
-the gate result also carries `epss_gate_count` and `epss_threshold`.
+contexts: they are the same thing). By default it fails a build on an open
+Critical CVE, a `forbidden` license or a known-malicious package; an operator
+can add more conditions. A failed gate makes the CI integration exit with
+code 1. The conditions, and which finding statuses stop counting, are described
+in [What the build gate counts](../user-guide/merge-gates.md#gate-conditions).
 
 ## RBAC roles
 

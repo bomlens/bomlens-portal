@@ -81,8 +81,10 @@ sidebar_position: 5
 
 ### `license_exceptions`
 
-각 항목은 `spdx_id`와 `reason`이 필요합니다. `expires_at`(RFC 3339, 선택)으로
-게이트가 만료된 예외로 처리하게 할 수 있고, `component_purl`(선택)은 예외를 라이선스를
+각 항목은 `spdx_id`와 `reason`이 필요합니다. `expires_at`(RFC 3339)으로
+게이트가 만료된 예외로 처리하게 할 수 있습니다. 선택 항목이지만 `forbidden`으로 해석되는
+라이선스의 예외는 **필수**이며 `LICENSE_WAIVE_MAX_DAYS`(기본 90)일 이내여야 합니다.
+어기면 `422`로 거절됩니다. `component_purl`(선택)은 예외를 라이선스를
 가진 모든 컴포넌트가 아닌 단일 컴포넌트로 한정합니다.
 
 ```json
@@ -255,12 +257,15 @@ curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
         "name": "Engineering policy",
         "category_overrides": {"MPL-2.0": "forbidden"},
         "license_exceptions": [
-          {"spdx_id": "GPL-3.0-only", "reason": "법무 승인 예외 TICKET-123"}
+          {"spdx_id": "GPL-3.0-only", "reason": "법무 승인 예외 TICKET-123",
+           "expires_at": "<90일 이내의 날짜, RFC 3339, 예: 2027-01-31T00:00:00Z>"}
         ],
         "unknown_license_category": "conditional",
         "enabled": true
       }'
 ```
 
-전체 요청/응답 스키마(예시 포함)는 `/api/docs`의 라이브 OpenAPI 문서에 있습니다.
+`GPL-3.0-only`는 금지 라이선스이므로 이 예시에는 `expires_at`이 있습니다. 자리 표시 값을 실제 날짜로 바꾸세요.
+
+전체 요청/응답 스키마(예시 포함)는 [API 레퍼런스](pathname:///reference/api)에 있습니다.
 정책이 오버라이드하는 내장 카탈로그는 [라이선스 분류 표](../user-guide/components-and-licenses.md)도 참고하세요.

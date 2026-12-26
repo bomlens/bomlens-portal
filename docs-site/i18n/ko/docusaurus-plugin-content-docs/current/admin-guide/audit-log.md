@@ -15,7 +15,7 @@ sidebar_position: 4
 ![Admin 감사 로그 — actor / target table / action 필터 검색 툴바와 행 표](/img/screenshots/admin-audit-list.png)
 
 :::note 대상 독자
-조직 단위 읽기는 `super_admin`; 팀 단위 읽기는 `team_admin`.
+조직 단위 읽기는 `super_admin`; 팀 단위 읽기는 `group_admin`.
 :::
 
 ## 스키마 {#schema}
@@ -320,17 +320,26 @@ keepalive 설정이 정합니다.
 
 <!-- docs-uat: id=audit-archive-truncate kind=shell ctx=host tier=nightly waiver=destructive-retention-archive-on-production-compose -->
 ```bash
-docker-compose -f docker-compose.yml exec postgres \
+# 1. 보관본을 만듭니다. -T는 Compose가 터미널을 할당하지 않게 합니다.
+#    터미널이 할당되면 덤프의 줄바꿈이 바뀝니다.
+docker-compose -f docker-compose.yml exec -T postgres \
   pg_dump -U trustedoss -t audit_logs trustedoss | gzip > audit-archive-2024.sql.gz
 
-# 그 다음 archive cutoff 이전 행 삭제. UI 없음 —
-# 의도적으로 수동 SQL 세션 필요.
-docker-compose -f docker-compose.yml exec postgres \
-  psql -U trustedoss -d trustedoss \
-  -c "DELETE FROM audit_logs WHERE created_at < '2025-01-01';"
+# 2. 삭제하기 전에 보관본을 확인합니다. 세 명령 모두 성공해야 합니다.
+gzip -t audit-archive-2024.sql.gz
+zcat audit-archive-2024.sql.gz | grep -q '^-- PostgreSQL database dump complete$'
+zcat audit-archive-2024.sql.gz | awk '/^COPY /{f=1;next} /^\\\.$/{f=0} f' | wc -l
+
+# 3. 정리로 지워질 행 수를 셉니다. 보관본에는 테이블 전체가 들어 있으므로
+#    2번의 숫자가 이 값 이상이어야 합니다.
+docker-compose -f docker-compose.yml exec -T postgres \
+  psql -U trustedoss -d trustedoss -tA \
+  -c "SELECT count(*) FROM audit_logs WHERE created_at < '2025-01-01';"
 ```
 
-immutability 트리거가 `DELETE`를 **DB 레이어에서 차단합니다**([스키마](#스키마) 참고). 의도된 retention purge 시에는 동일 유지보수 트랜잭션 안에서 두 트리거를 drop, `DELETE` 실행, 트리거 재생성을 commit 전에 마쳐야 합니다.
+`gzip -t`나 `grep`이 실패하거나 보관본의 행 수가 3번의 값보다 적으면 진행하지 마십시오. 보관본은 데이터베이스가 있는 호스트가 아닌 다른 곳에 둡니다. 가능하면 임시 데이터베이스에 복원해 한 번 열어 봅니다.
+
+삭제를 위한 UI는 없으며 의도적으로 수동 SQL 세션이 필요합니다. immutability 트리거가 `DELETE`를 **DB 레이어에서 차단합니다**([스키마](#스키마) 참고). 의도된 retention purge 시에는 소유자 역할로 `psql` 세션을 열어, 한 유지보수 트랜잭션 안에서 두 트리거를 drop하고 `DELETE`를 실행한 뒤 commit 전에 트리거를 다시 만듭니다.
 
 <!-- docs-uat: id=audit-retention-purge kind=sql ctx=postgres tier=nightly waiver=destructive-drops-triggers-and-deletes-rows -->
 ```sql

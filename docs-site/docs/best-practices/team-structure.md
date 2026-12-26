@@ -1,7 +1,7 @@
 ---
 id: team-structure
 title: Team structure
-description: "Organize BomLens Portal Organizations, Teams, and roles: Super Admin / Team Admin / Developer, team-only vs org-wide project visibility, and when to split a team."
+description: "Organize BomLens Portal Organizations, Teams, and roles: Super Admin / Team Admin / Developer, project visibility, and when to split a team."
 sidebar_label: Team structure
 sidebar_position: 3
 ---
@@ -46,16 +46,11 @@ The portal refuses to demote or deactivate the *last* active `super_admin`, but 
 
 Grant `super_admin` sparingly — it is org-wide and bypasses team boundaries. Most compliance leads only need `team_admin` on the teams they own.
 
-## Project visibility: team-only vs org-wide {#visibility}
+## Project visibility {#visibility}
 
-Each team carries a default visibility for the projects it creates, set at [team creation](../admin-guide/users-and-teams.md#creating-a-team):
+A project is visible to the members of the team that owns it, and to users who hold a role on a parent group when the permission cascade is on (see [Nested groups](../admin-guide/users-and-teams.md#nested-groups)). The project `visibility` field accepts one value, `team`, in this release, and there is no per-team default to set. [Projects](../user-guide/projects.md#visibility) is the reference page for it.
 
-| Visibility | Who can see the project | Use when |
-|---|---|---|
-| **`team_only`** (default) | Members of the owning team only | The default. Projects contain findings a team should triage before wider exposure. |
-| **`org_wide`** | Every user in the organization (read) | A shared platform library, a reference SBOM, or a project whose risk posture the whole org should see. |
-
-Visibility governs **read** exposure, not write. Editing, scanning, and disposing approvals still require a role on the owning team regardless of visibility. Start `team_only` and promote a project to `org_wide` deliberately — widening is easy, and you avoid leaking a team's in-progress triage to the whole org by default.
+Visibility governs read exposure. Editing, scanning, and disposing approvals need a role on the owning team. When several teams must see the same project, put the owning team under a shared parent group, or add the other teams' users to the owning team as `viewer`. Both keep read access explicit and leave the project's triage with its owner.
 
 ## When to split a team {#when-to-split}
 
@@ -63,10 +58,10 @@ A team is the unit of ownership, visibility, and policy. Split when those three 
 
 - **Different policy needs.** One group ships a redistributed binary (copyleft is a real risk) and another ships a closed SaaS (copyleft is often fine). A per-team [license policy](../reference/license-policies.md) only helps if they are separate teams.
 - **Different approval authority.** Approvals are disposed by a `team_admin` of the *owning* team. If team A must not sign off on team B's conditional-license usage, they need separate teams.
-- **Visibility boundaries.** A confidential project should not be readable by unrelated engineers. Separate teams keep `team_only` meaningful.
+- **Visibility boundaries.** A confidential project should not be readable by unrelated engineers. Separate teams keep project visibility meaningful.
 - **Independent membership churn.** Contractors or a partner team you on/off-board on a different cadence belong in their own team, so a membership change never touches your core team.
 
-Reasons **not** to split: a shared component that several teams consume (make its project `org_wide` instead), or a need that is really about position in the hierarchy rather than policy, visibility, or approval authority (nest a subgroup under the existing team instead of standing up an unrelated one; see [Nested groups](../admin-guide/users-and-teams.md#nested-groups)). Every extra team is another membership list and policy to keep current; split for a boundary, not for tidiness.
+Reasons **not** to split: a shared component that several teams consume (give the other teams read access instead: a shared parent group, or `viewer` membership on the owning team), or a need that is really about position in the hierarchy rather than policy, visibility, or approval authority (nest a subgroup under the existing team instead of standing up an unrelated one; see [Nested groups](../admin-guide/users-and-teams.md#nested-groups)). Every extra team is another membership list and policy to keep current; split for a boundary, not for tidiness.
 
 :::note One person, many teams
 Because roles are per team, a platform engineer can be `team_admin` on the shared-infra team and `developer` on a product team without a second account. Splitting teams does not fragment a person's access — add the membership at the right role instead.
@@ -86,7 +81,7 @@ Review the layout you chose:
 <!-- docs-uat: id=bp-team-structure-2 kind=manual tier=manual -->
 2. At least two active `super_admin` accounts exist.
 <!-- docs-uat: id=bp-team-structure-3 kind=manual tier=manual -->
-3. New projects default to `team_only`; any `org_wide` project is a deliberate choice, not the default.
+3. Each project belongs to the team that triages it, and other teams read it through a shared parent group or `viewer` membership, not by being merged into one team.
 <!-- docs-uat: id=bp-team-structure-4 kind=manual tier=manual -->
 4. Teams that need different license policy or different approval authority are actually separate teams, and a person needing access to several teams is added to each at the right role rather than promoted to `super_admin`.
 <!-- docs-uat: id=bp-team-structure-5 kind=manual tier=manual -->

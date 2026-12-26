@@ -8,7 +8,7 @@ sidebar_position: 2
 
 # 환경 변수
 
-포털은 설정을 `.env`에서 읽습니다. 번들된 `.env.example`이 지원되는 모든 키를 열거합니다. 설치 마법사(`scripts/install.sh`)가 필수 키를 강한 기본값으로 채워 주고 나머지는 필요에 따라 설정합니다.
+포털은 설정을 `.env`에서 읽습니다. 번들된 `.env.example`은 `docker-compose.yml`이 컨테이너에 전달하는 키를 열거합니다. 전달하지 않는 설정은 아래 읽기 순서에서 따로 나열합니다. 설치 마법사(`scripts/install.sh`)가 필수 키를 강한 기본값으로 채워 주고 나머지는 필요에 따라 설정합니다.
 
 :::note 대상 독자
 배포를 튜닝하는 운영자. `.env` 파일과 Docker Compose의 변수 치환에 익숙해야 합니다.
@@ -22,11 +22,23 @@ sidebar_position: 2
 4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. `.env.example`의 키는 모두 백엔드, 워커, beat에 전달되며, 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
 5. `docker-compose`를 실행하는 셸에 export된 값은 `.env`보다 우선합니다. 그래서 명령줄 도구용으로 export해 둔 개인 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`이 포털에 전달되고, 포털은 그 토큰으로 풀 리퀘스트 코멘트를 게시합니다. 이 변수를 export하지 않은 셸에서 `docker-compose`를 실행하세요. 포털은 일반 이름을 먼저 읽으므로 `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN`을 설정해도 해결되지 않습니다.
 
+6. 이 문서의 설정 가운데 `docker-compose.yml`에도 `.env.example`에도 없는 것이 있습니다. Docker Compose에서는 `.env`에 적어도 효과가 없습니다. `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_RATE_LIMIT`, `PASSWORD_RESET_CONFIRM_RATE_LIMIT`, `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS`, `REFRESH_RATE_LIMIT`, `REGISTRATION_RATE_LIMIT`, `SMTP_FROM`, `SMTP_USE_STARTTLS`, `SMTP_TIMEOUT_SECONDS`, `NOTIFICATION_HTTP_TIMEOUT_SECONDS`, `OAUTH_LOGIN_REDIRECT_DEFAULT`, `OAUTH_LOGIN_REDIRECT_FAILURE`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_HTTP_TIMEOUT_SECONDS`, `SBOM_AUTHOR`, `SCAN_SCOPE_FILTER_ENABLED`, `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED`, `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED`, `EOL_ENABLED`, `EOL_SNAPSHOT_PATH`, `EOL_FEED_URL_TEMPLATE`, `EOL_REFRESH_ENABLED`, `EOL_REFRESH_TIMEOUT_SECONDS`, `DISK_HARD_LIMIT_PCT`, `DISK_GUARD_EXTRA_PATHS`, `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT`, `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBSOCKET_AUTH_TIMEOUT_SECONDS`, `JSONB_ROW_SIZE_LIMIT_BYTES`, `SCAN_LOAD_TEST_DELAY_ENABLED`, `SCAN_LOAD_TEST_DELAY_SECONDS`입니다. 표의 기본값이 적용됩니다. 값을 바꾸려면 `docker-compose.yml` 옆의 `docker-compose.override.yml`에 값을 명시해 넣습니다. 해당 설정을 써야 하는 서비스마다 넣어야 합니다. API 요청에 작용하는 설정(비밀번호 재설정, 요청 제한 키 등)은 `backend`에, 스캔과 백그라운드 작업에 작용하는 설정은 워커(`worker-scan`, `worker-default`, `worker-engine`, `worker-security-check`)와 `beat`에 넣습니다. 확실하지 않으면 모두에 넣으세요. override는 각 서비스의 기존 environment에 더해집니다.
+
+   ```yaml
+   # docker-compose.override.yml
+   services:
+     backend:
+       environment:
+         PASSWORD_RESET_BASE_URL: https://<your-domain>
+   ```
+
+   그런 다음 `docker-compose up -d`로 컨테이너를 다시 만듭니다. Helm 설치는 `env.extraEnv`를 씁니다. 가장 영향이 큰 것은 `PASSWORD_RESET_BASE_URL`입니다. 기본값이 `http://localhost:5173`이라 override가 없으면 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다.
+
 아래 모든 키는 `apps/backend/core/config.py`, `docker-compose.yml`, `scripts/*` 중 한 곳에서 읽습니다 — **읽는 위치** 컬럼에 표기되어 있습니다.
 
 ## 필수 키 {#required-keys}
 
-다음 네 개는 반드시 존재해야 하며 비어 있어선 안 됩니다. 마법사가 설정합니다.
+다음 키는 반드시 존재해야 하며 비어 있어선 안 됩니다. 마법사가 설정합니다. 마법사 없이 `.env`를 직접 작성한다면 여섯 개를 모두 설정하세요.
 
 | 키 | 설정자 | 읽는 위치 | 비고 |
 |---|---|---|---|
@@ -34,6 +46,8 @@ sidebar_position: 2
 | `DATABASE_URL` | 마법사 | `config.py`, `docker-compose.yml` | `postgresql+asyncpg://user:pass@postgres:5432/trustedoss`. compose 서비스명 `postgres` 호스트 사용. |
 | `CORS_ALLOWED_ORIGINS` | 마법사 | `config.py` | 콤마 분리. 프로덕션은 origin을 명시적으로 열거해야 하며 `allow_credentials=true`와 함께 `*` 사용 시 부팅에서 거부됩니다. |
 | `DOMAIN` | 마법사 | `docker-compose.yml` | Traefik의 host-rule이 사용하는 호스트명. scheme과 path는 제거. |
+| `API_KEY_HMAC_SECRET` | 마법사 | `config.py` | 저장된 API 키를 보호하는 키. 32자 이상. `APP_ENV`가 `dev`가 아니면 필수이며, 없으면 백엔드가 시작을 거부합니다. 값을 바꾸면 이전 값으로 발급한 API 키가 인증되지 않으므로 한 번 정하고 유지하세요. |
+| `POSTGRES_PASSWORD` | 마법사 | `docker-compose.yml` | 번들 `postgres` 서비스의 PostgreSQL 슈퍼유저(소유자 역할) 비밀번호. `trustedoss`는 자리 표시 값일 뿐이므로, 마법사 없이 `.env`를 작성한다면 실제 값을 정하세요. `$`와 공백은 피합니다. |
 
 ## 애플리케이션
 
@@ -468,6 +482,7 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 백엔드는 시작 시 설정을 검증합니다(`apps/backend/main.py` lifespan).
 
 - 비-dev `APP_ENV`에서 `SECRET_KEY`가 32자 미만이면 시작 거부.
+- `APP_ENV`가 `dev`가 아닌데 `API_KEY_HMAC_SECRET`이 없거나 32자 미만이면 시작 거부.
 - `CORS_ALLOWED_ORIGINS`에 `*`가 포함되고 credentials 허용 시 거부.
 - `APP_ENV=prod`에서 origin이 평문 `http://`이면 거부.
 - `DB_*` 키가 부분 설정이면 거부(합성 DSN 경로는 all-or-nothing).

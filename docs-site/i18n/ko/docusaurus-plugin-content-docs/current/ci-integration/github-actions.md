@@ -301,12 +301,12 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 장치는 아무것도 지키지 못합니다.
 
 ```yaml
-- uses: trustedoss/scan-action@v1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   id: sca
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-    project-id: 8f1c...
+    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 
 - name: 악용 중인 결과를 즉시 드러내기
   if: steps.sca.outputs.kev-gate-count != '0'
@@ -326,12 +326,12 @@ permissions:
   security-events: write   # upload-sarif에 필요합니다
 
 steps:
-  - uses: trustedoss/scan-action@v1
+  - uses: bomlens/bomlens-portal/actions/scan@v0.30.2
     id: sca
     with:
       api-url: https://trustedoss.example.com
       api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-      project-id: 8f1c...
+      project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
       sarif-file: bomlens-portal.sarif
 
   - uses: github/codeql-action/upload-sarif@v3

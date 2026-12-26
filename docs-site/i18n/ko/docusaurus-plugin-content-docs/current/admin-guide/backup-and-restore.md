@@ -21,6 +21,15 @@ v0.10.0 에는 두 디렉터리 명명 형식이 공존합니다.
 - **CLI 레거시** — `backups/YYYY-MM-DD-HHMMSS/` (`scripts/backup.sh`와 아래 예시에서 사용).
 - **UI / Celery** — `backups/(auto|manual)-YYYYMMDDTHHMMSSZ/` (`apps/backend/tasks/backup.py`와 `/admin/backup` 페이지에서 사용 — prefix가 일일 Celery Beat 잡인지 운영자 클릭인지를 표시). [백업 트리거](#백업-트리거) 섹션이 언급하는 `auto-` 보존 정리는 이 prefix를 키로 동작합니다.
 
+Compose 설치에서는 두 형식이 저장되는 위치도 다릅니다.
+
+| 만든 주체 | 저장 위치 | 형식 |
+|---|---|---|
+| `scripts/backup.sh`(호스트에서 실행) | `docker-compose.yml`과 같은 위치의 `backups/` 디렉터리 | CLI 레거시 |
+| 일일 Celery Beat 작업과 `/admin/backup` 페이지 | 이름 있는 볼륨 `backups-data`(컨테이너의 `/opt/trustedoss/backups`) | UI / Celery |
+
+호스트의 `backups/`에는 일일 백업과 UI 백업이 들어 있지 않습니다. 이 백업을 호스트 밖으로 옮기려면 먼저 볼륨에서 꺼내야 하며, 방법은 [호스트 외부 저장](#호스트-외부-저장)에 있습니다.
+
 두 형식은 같은 파일(`postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`)을 담으며 복원할 때 서로 호환됩니다. 복원 스크립트와 UI 복원 엔드포인트가 둘 다 받습니다.
 
 ```
@@ -112,7 +121,7 @@ Backup complete
 
 **Upload and restore…**는 이전에 다운로드한 `.tar.gz` 아카이브(`scripts/backup.sh`가 만든 번들)를 받습니다.
 
-1. 페이지 머리글의 **Upload and restore…**를 클릭해 아카이브를 선택합니다(최대 **10 GB**. 더 큰 백업은 CLI 복원 경로를 사용합니다). 확인 대화상자가 열립니다.
+1. 페이지 머리글의 **Upload and restore…**를 클릭해 아카이브를 선택합니다(한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 하나라도 넘으면 거부합니다. 작업 공간 한도는 데이터베이스를 복원한 뒤에 검사하므로, 한도를 넘는 아카이브는 데이터베이스가 이미 바뀐 채 중간에 멈춥니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다). 확인 대화상자가 열립니다.
 2. 대화상자의 경고를 주의 깊게 읽으세요. 복원은 라이브 데이터베이스와 workspace를 덮어씁니다. 대화상자에는 선택한 파일 이름도 나옵니다.
 3. 확인 필드에 **`restore`**(소문자, 정확히 일치)를 입력하세요. 입력이 일치할 때까지 빨간 **복원** 버튼은 비활성화 상태입니다.
 4. **복원**을 클릭합니다. **취소**, 닫기 버튼, Escape 키 중 하나를 쓰면 아무것도 업로드하지 않고 대화상자가 닫힙니다.
@@ -206,8 +215,11 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
   ./auto-20260509T000000Z
 ```
 
-**복원.** `/admin/backup`의 **Upload and restore**를 사용합니다(아카이브 최대
-10 GB). 업로드한 아카이브는 같은 PVC에 놓인 뒤 워커가 복원합니다.
+**복원.** `/admin/backup`의 **Upload and restore**를 사용합니다. 업로드한
+아카이브는 같은 PVC에 놓인 뒤 워커가 복원합니다. 한도는 [UI에서 Upload + Restore](#ui에서-upload--restore)와
+같습니다. 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 50 GiB입니다.
+`scripts/restore.sh`는 `docker-compose`를 쓰므로 Helm 설치에는 명령줄 복원이 없습니다.
+이 한도를 넘는 백업은 차트로 복원할 수 없습니다.
 
 **삭제.** 차트는 PVC에 `helm.sh/resource-policy: keep` 어노테이션을 붙이므로
 `helm uninstall`을 실행해도 백업은 남습니다. 더 이상 필요 없으면 PVC를 직접
@@ -217,12 +229,21 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
 
 로컬 백업은 데이터베이스 손상을 보호하지만 호스트 손실은 보호하지 않습니다. 보존 정책의 일부로 백업을 호스트 외부로 이동하세요.
 
+먼저 일일 백업과 UI 백업을 `backups-data` 볼륨에서 호스트의 `backups/` 디렉터리로 꺼냅니다. Compose V1에는 `docker-compose cp`가 없으므로 backend 컨테이너에 `docker cp`를 씁니다.
+
+<!-- docs-uat: id=backup-copy-volume-backups kind=manual tier=manual -->
+```bash
+docker cp "$(docker-compose ps -q backend)":/opt/trustedoss/backups/. ./backups/
+```
+
+그다음 디렉터리를 동기화합니다. 두 명령 모두 `docker-compose.yml`이 있는 디렉터리에서 실행합니다(예시는 `/opt/trustedoss-portal`).
+
 <!-- docs-uat: id=backup-offhost-s3 kind=shell ctx=host tier=nightly waiver=external-s3-credentials -->
 ```bash
 # 예: AWS S3 야간 동기화(backup.sh 실행 후)
 aws s3 sync /opt/trustedoss-portal/backups/ \
-  s3://acme-trustedoss-backups/ \
-  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "manifest.json" \
+  s3://acme-trustedoss-backups/backups/ \
+  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "*manifest.json" \
   --storage-class STANDARD_IA
 ```
 
@@ -329,7 +350,7 @@ Restore complete
 
 해결: 복원된 데이터베이스는 **이전** head이고 현재 컨테이너 코드는 **새** head입니다. 두 옵션:
 
-1. **코드를 롤백** — `.env`의 `IMAGE_TAG`를 백업을 만든 버전으로 변경 후 `docker-compose up -d`. 스키마와 코드가 일치합니다.
+1. **코드를 롤백** — `.env`의 `IMAGE_TAG`를 백업을 만든 버전으로 바꾼 뒤 같은 백업에 `scripts/restore.sh`를 다시 실행합니다. 태그만 바꾸고 `up -d`를 실행해서는 부족합니다. 더 새로운 backend가 이미 복원된 데이터베이스를 자기 스키마로 마이그레이션했기 때문입니다. 복원을 다시 실행하면 백업으로 데이터베이스를 새로 만들고 그 위에서 이전 릴리스를 시작합니다. 기준 절차는 업그레이드 가이드의 [롤백](../installation/upgrade.md#롤백) 절입니다.
 2. **Forward 마이그레이션 재적용** — 복원된 데이터베이스에서 `alembic upgrade head`. Forward-only 데이터 마이그레이션은 멱등이라 깔끔히 재실행되어야 합니다. **스테이징에서 먼저 테스트하세요.**
 
 사고 복구 시 옵션 (1) 권장, 의도된 계획 단계에서만 옵션 (2) 권장.

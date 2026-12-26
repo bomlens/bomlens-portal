@@ -84,8 +84,10 @@ simply continues to whichever ancestor (or the org default) is next.
 
 ### `license_exceptions`
 
-Each entry needs `spdx_id` and `reason`. `expires_at` (RFC 3339, optional) lets
-the gate treat an exception as expired; `component_purl` (optional) scopes the exception
+Each entry needs `spdx_id` and `reason`. `expires_at` (RFC 3339) lets
+the gate treat an exception as expired. It is optional, except for an exception on a
+license that resolves to `forbidden`: there it is **required** and must be at most
+`LICENSE_WAIVE_MAX_DAYS` days ahead (default 90), otherwise the request fails with `422`; `component_purl` (optional) scopes the exception
 to a single component instead of every component carrying the license.
 
 ```json
@@ -273,13 +275,16 @@ curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
         "name": "Engineering policy",
         "category_overrides": {"MPL-2.0": "forbidden"},
         "license_exceptions": [
-          {"spdx_id": "GPL-3.0-only", "reason": "legal waiver TICKET-123"}
+          {"spdx_id": "GPL-3.0-only", "reason": "legal waiver TICKET-123",
+           "expires_at": "<a date within 90 days, RFC 3339, e.g. 2027-01-31T00:00:00Z>"}
         ],
         "unknown_license_category": "conditional",
         "enabled": true
       }'
 ```
 
-The full request / response schemas (with examples) are in the live OpenAPI
-document at `/api/docs`. See also the [license classification table](../user-guide/components-and-licenses.md)
+`GPL-3.0-only` is a forbidden license, so this example carries an `expires_at`. Replace
+the placeholder with a real date.
+
+The full request / response schemas (with examples) are in the [API reference](pathname:///reference/api). See also the [license classification table](../user-guide/components-and-licenses.md)
 for the built-in catalog the policy overrides.

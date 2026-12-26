@@ -79,10 +79,18 @@ therefore place a finding under a path an exception covers.
 
 Defenses: exceptions are approved by a second person and end on a fixed day,
 and a path pattern must start with a directory or file name without
-wildcards. In this release no build gate reads the exceptions of security
-check findings, so this changes how a finding reads on the screens, not
-whether a build fails. It will be reviewed again when a gate starts reading
-them.
+wildcards.
+
+What it can change depends on the installation. Where `GATE_CHECKS_ENABLED`
+is on, the per-gate results and `overall` of the gate result leave out the
+findings an approved exception covers, and where `GATE_VERDICTS_ENABLED` is
+on as well, the commit status posted to the code host is judged from them. On
+such an installation an uploader who moves a result to a location a path
+exception covers can let a merge pass. Where both are off (the default), the
+exceptions change only how a finding reads on the screens. The `gate` field of
+the older gate result does not read exceptions. Approve path exceptions
+narrowly, with a second person and a short expiry, and do not approve one that
+starts with a wildcard.
 
 Accepted: the portal trusts the locations in a SARIF file. Whether secret
 detection may have exceptions wider than one finding is left to your policy.
@@ -321,8 +329,11 @@ Accepted:
 
 These features read the findings to say what to fix first
 ([What to fix first](../user-guide/prioritisation.md)). No build gate reads a
-priority, a service or a v2 score, so nothing below turns a failing build into
-a passing one. What it can change is where people look first.
+service or a v2 score. A gate reads a finding's priority only where
+`BLOCK_PRIORITY_ENABLED` is on (off by default), and then a check policy's
+`block_priority` makes the gate block on it. With that setting off, nothing
+below turns a failing build into a passing one, and what it can change is where
+people look first.
 
 | Actor | What it can change | What limits it |
 |---|---|---|

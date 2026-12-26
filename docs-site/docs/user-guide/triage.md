@@ -47,7 +47,7 @@ stateDiagram-v2
   ApprovalRecorded --> Gate: Only if the license tier is forbidden
 
   state "Build gate" as Gate
-  Gate --> Fail: Open Critical CVE or forbidden license
+  Gate --> Fail: Open Critical CVE, forbidden license or known-malicious package
   Gate --> Pass: Nothing blocks
 
   Cleared --> Pass
@@ -60,15 +60,9 @@ The two tracks are independent by design:
 
 ## Where each decision reaches the build gate {#gate-reach}
 
-This is the point the three surfaces are most often confused on. The [build gate](./vulnerabilities.md#severity-model) fails a build by default on three conditions:
+This is the point the three surfaces are most often confused on. The conditions the build gate counts, and which finding statuses it stops counting, are described once in [What the build gate counts](./merge-gates.md#gate-conditions).
 
-1. at least one **open Critical CVE** (a Critical finding in any VEX state other than `Not affected`, `False positive` or `Fixed`; the severity is fixed at Critical and cannot be configured),
-2. at least one component whose license resolves to the **`forbidden`** tier, or
-3. at least one [known-malicious package](./components-and-licenses.md#known-malicious-packages) without an active exception. This condition is on unless an operator sets [`GATE_MALICIOUS_ENABLED`](../reference/env-variables.md#build--policy-gate) to `false` or a gate policy turns it off.
-
-Operators can add opt-in conditions (EPSS threshold, CISA KEV, end-of-life components, incomplete scans) and can narrow condition 1 to reachable findings; all of them are off by default.
-
-VEX triage feeds condition 1 directly: moving a finding to an excluded state removes it from the count on the next scan. Component approval feeds **none** of the conditions.
+VEX triage feeds the vulnerability conditions directly: moving a finding to `Not affected`, `False positive` or `Fixed` removes it from the count the next time the gate is evaluated, with no new scan. Component approval feeds **none** of the conditions.
 
 With [`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope) on, the Critical-CVE and forbidden-license conditions skip Go modules that a BomLens engine scan marks `excluded`; uploaded SBOMs are judged as before. The [per-gate SCA result](../reference/gate-result-checks.md) then carries the reason code `scope_excluded` with the number left out, also when the gate is in violation; the commit status names that number only on a pass.
 
@@ -83,7 +77,7 @@ A **Rejected** component approval does **not** block the build. The gate evaluat
 To make a license actually block CI, change its tier rather than its approval verdict — a team can promote a license to `forbidden` at runtime through a [license policy](../reference/license-policies.md#dynamic-gate-evaluation), no redeploy required. To make a non-Critical CVE block CI, add the [EPSS build-gate dimension](../ci-integration/github-actions.md#gate-the-build-on-epss-optional).
 
 :::note One gate, latest scan only
-The gate always reflects the project's **latest successful scan**. A triage decision you record now shows in the UI immediately but only changes the gate verdict on the next scan. If a scan was already running when you triaged, that scan still carries the prior state — trigger a new scan to re-evaluate.
+The gate always reads the project's **latest successful scan**, with your triage decisions as they stand when the gate is evaluated. A decision you record changes the verdict without a new scan: run the CI gate check again, or in commit status mode wait about a minute for the portal to judge the commit again. See [What the build gate counts](./merge-gates.md#gate-conditions).
 :::
 
 ## Verify it worked
@@ -91,7 +85,7 @@ The gate always reflects the project's **latest successful scan**. A triage deci
 Walk one finding of each kind through its surface and confirm the gate reads the VEX track but not the approval track.
 
 <!-- docs-uat: id=triage-vex-to-gate kind=manual tier=manual -->
-1. On the **Vulnerabilities** tab, move an open Critical CVE to `Not affected`. The status badge updates immediately (the same transition the VEX harness covers below). On the next scan, the [build-gate](./vulnerabilities.md#severity-model) Critical-CVE count drops by one.
+1. On the **Vulnerabilities** tab, move an open Critical CVE to `Not affected`. The status badge updates immediately (the same transition the VEX harness covers below). When the gate is evaluated again, the [build-gate](./merge-gates.md#gate-conditions) Critical-CVE count drops by one.
 <!-- docs-uat: id=triage-vex-badge kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 2. The VEX status badge reflects the new state without a page reload.
 <!-- docs-uat: id=triage-approval-not-gated kind=manual tier=manual -->
@@ -105,7 +99,7 @@ By design — component approval never reaches the gate. See [Component approval
 
 ### A suppressed CVE still counts in the gate
 
-By design. `Suppressed` is not an excluded state, so a suppressed Critical CVE keeps failing the gate. Only `Not affected`, `False positive` and `Fixed` take a finding out of the count. If one of those is true for the finding, record it instead. The gate also reflects the **latest successful scan**, so a verdict recorded after that scan applies only on the next one: trigger a new scan, then re-check the gate. See the [VEX state machine](./vulnerabilities.md#vex-state-machine).
+By design. `Suppressed` is not an excluded state, so a suppressed Critical CVE keeps failing the gate. Only `Not affected`, `False positive` and `Fixed` take a finding out of the count. If one of those is true for the finding, record it instead. A verdict recorded after the latest scan applies without a new scan: run the gate check again. See the [VEX state machine](./vulnerabilities.md#vex-state-machine).
 
 ### A non-Critical CVE I care about never fails the build
 

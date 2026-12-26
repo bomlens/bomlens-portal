@@ -8,7 +8,7 @@ sidebar_position: 3
 
 # API 개요
 
-포털은 `/v1`을 루트로 한 REST API를 노출합니다. 전체 OpenAPI 3.1 스키마는 FastAPI가 생성하며 `https://<your-portal>/api/docs`(Swagger UI), `/api/redoc`(Redoc), `/api/openapi.json`에서 라이브로 제공됩니다. 이 페이지는 상위 수준 오리엔테이션입니다.
+포털은 `/v1`을 루트로 한 REST API를 노출합니다. OpenAPI 3.1 스키마는 FastAPI가 생성합니다. 운영 설치는 대화형 문서(`/docs`, `/redoc`, `/openapi.json`)를 외부 주소로 제공하지 않습니다. 스키마는 이 문서 사이트에 [OpenAPI 다운로드](#openapi-schema)로 게시하며, Swagger UI는 개발 환경의 `http://localhost:8000/docs`에서만 열립니다. 이 페이지는 상위 수준 오리엔테이션입니다.
 
 :::note 대상 독자
 포털과 통합하는 엔지니어 — CI 러너·파트너 도구·커스텀 대시보드. HTTP, JSON, OAuth 스타일 bearer 토큰에 익숙해야 합니다.
@@ -19,7 +19,7 @@ sidebar_position: 3
 :::
 
 :::info 경로 매핑
-브라우저에 보이는 경로는 `/api/...`로 시작합니다. Traefik의 `stripprefix` 미들웨어가 FastAPI로 포워딩하기 전 `/api`를 제거하므로, 백엔드 내부 마운트 지점은 `/v1/*`, `/auth/*`, `/ws/*`, `/health` 그리고 FastAPI 자체의 `/docs`, `/redoc`, `/openapi.json` 입니다. 백엔드 컨테이너 내부에서 디버깅하는 운영자는 `/api` 접두사를 떼고 호출하세요.
+경로는 `/v1`, `/auth`, `/ws`, `/health`로 시작하며 앞에 접두사가 붙지 않습니다. Traefik은 이 네 가지만 백엔드로 그대로 전달합니다. 그 밖의 경로는 웹 애플리케이션이 응답하므로, `/api/...`로 요청하면 API 응답이 아니라 애플리케이션의 HTML 페이지가 돌아옵니다.
 :::
 
 ## Base URL
@@ -305,7 +305,7 @@ GET    /v1/components/{component_id}
 GET    /v1/license_findings/{finding_id}
 
 GET    /v1/vulnerability_findings/{finding_id}
-PATCH  /v1/vulnerability_findings/{finding_id}/status   # VEX 상태, If-Match 필수
+PATCH  /v1/vulnerability_findings/{finding_id}/status   # VEX 상태, 본문의 `if_match` 선택
 
 GET    /v1/approvals
 GET    /v1/approvals/{id}
@@ -358,11 +358,14 @@ POST   /v1/admin/backup/restore              업로드 + 복원 (타이핑 게�
 DELETE /v1/admin/backup/{name}
 ```
 
-전체 스키마(요청 본문, 응답 형태, 검증 룰)는 모든 실행 인스턴스의 `/api/docs`에 있습니다.
+전체 스키마(요청 본문, 응답 형태, 검증 룰)는 [API 레퍼런스](pathname:///reference/api)에 있습니다.
 
 ### Optimistic concurrency
 
-상태 워크플로 도메인 행을 변경하는 엔드포인트는 행의 현재 `version` 정수를 담은 `If-Match` 요청 헤더를 받습니다(필수). `PATCH /v1/approvals/{id}/transition`과 `PATCH /v1/vulnerability_findings/{finding_id}/status` 모두 이 패턴을 사용합니다. 불일치는 `412 Precondition Failed`와 현재 버전을 포함한 Problem Details 본문을 반환합니다.
+상태 워크플로가 있는 두 엔드포인트는 동시 수정을 막습니다. 방식은 서로 다릅니다.
+
+- `PATCH /v1/approvals/{id}/transition`은 행의 현재 `version` 정수를 담은 `If-Match` 요청 헤더가 필수입니다. 헤더가 없거나 읽을 수 없으면 `400`입니다. 값이 맞지 않으면 Problem Details 본문과 함께 `412 Precondition Failed`를 반환하며, 현재 버전은 `detail` 문장 안에만 있습니다.
+- `PATCH /v1/vulnerability_findings/{finding_id}/status`는 `If-Match` 헤더를 읽지 않습니다. JSON 본문의 선택 필드 `if_match`를 받으며, 값은 마지막으로 읽은 결과의 `updated_at` 시각입니다. 저장된 `updated_at`과 다르면 `409 Conflict`를 반환합니다. 필드를 생략하면 검사 없이 저장되어 동시에 바뀐 내용을 덮어쓰므로, 여러 사람이 같은 결과를 분류할 수 있다면 항상 보내세요. 헤더만 보내면 보호되지 않습니다.
 
 빌드 게이트 정책은 이와 달리 선택적인 전제 조건을 씁니다. 다음 절에서 설명합니다.
 
@@ -393,10 +396,10 @@ DELETE /v1/admin/backup/{name}
 포털은 한 개의 WebSocket 엔드포인트를 노출합니다.
 
 ```
-WSS  /api/ws/scans/{scan_id}
+WSS  /ws/scans/{scan_id}
 ```
 
-(Traefik이 `/api`를 제거한 후 백엔드는 `/ws/scans/{scan_id}`로 처리합니다.)
+전체 주소는 `wss://<your-portal>/ws/scans/{scan_id}`입니다.
 
 인증은 쿼리 문자열이나 헤더가 아닌 클라이언트가 보내는 **첫 메시지**로 처리됩니다.
 
@@ -459,7 +462,7 @@ WSS  /api/ws/scans/{scan_id}
 ## OpenAPI 다운로드 {#openapi-schema}
 
 ```bash
-curl -sS https://trustedoss.example.com/api/openapi.json > openapi.json
+curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 ```
 
 스키마는 시작 시점에 재생성됩니다. 클라이언트를 생성한다면(`openapi-generator-cli`, `openapi-typescript`) 릴리스 태그에 핀하세요.
@@ -492,7 +495,6 @@ curl -sS https://trustedoss.example.com/api/openapi.json > openapi.json
 
 - [SARIF 업로드 API](./sarif-upload-api.md)
 - **[API 레퍼런스 (Redoc)](pathname:///reference/api)** — 엔드포인트별 전체 스키마, 문서와 함께 호스팅.
-- 모든 설치의 `/api/docs`(Swagger UI).
 - [아키텍처](./architecture.md)
 - [API keys](../admin-guide/api-keys.md)
 - [Webhooks](../ci-integration/webhooks.md)

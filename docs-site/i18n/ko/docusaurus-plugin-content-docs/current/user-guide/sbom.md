@@ -120,15 +120,15 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 `format` 허용값: `cyclonedx-json`, `cyclonedx-xml`, `spdx-json`, `spdx-tv`.
 
-엔드포인트는 항상 **가장 최근에 성공한 스캔(latest succeeded)**의 SBOM을 내보냅니다. 특정 과거 스캔 ID로 고정하는 기능은 로드맵 항목입니다.
+기본으로는 **가장 최근에 성공한 스캔(latest succeeded)**의 SBOM을 내보냅니다. 이전 버전은 `?release=v4.0`(스캔에 붙인 릴리스 라벨)이나 `?scan_id=<id>`로 내보냅니다. 같은 두 매개변수를 `/notice`에도 쓸 수 있고, 둘 다 주면 `scan_id`가 우선합니다.
 
-:::caution 감사 증거 — 스캔을 외부에서 고정하세요
-SBOM 내보내기는 항상 최신 성공 스캔을 반영합니다. 외부 감사관은
-보통 특정 릴리스 시점의 SBOM을 요청합니다(예: "2026-01-15에
-출고된 것은 무엇인가?"). 과거 스캔 고정()이 적용되기 전까지는
-각 릴리스 경계에서 SBOM 산출물을 캡처하여 릴리스 아카이브에
-보관하세요. 포털은 *현재* SBOM으로 다루되 *과거* SBOM의 출처로
-보지 마세요.
+:::caution 감사 증거 — 출고하는 스캔에 라벨을 붙이세요
+외부 감사관은 보통 특정 릴리스 시점의 SBOM을 요청합니다(예: "4.0에
+출고된 것은 무엇인가?"). 출고하는 버전의 스캔은 트리거할 때 릴리스
+라벨을 붙이고, 나중에 `?release=<라벨>`로 내보내세요. 릴리스 라벨이 붙은
+스캔은 보관 정책이 지우지 않습니다. 라벨이 없는 스캔은 같은 ref의 더 새
+스캔으로 대체되면 지워지므로, 나중에 증명해야 할 버전에는 반드시 라벨을
+붙여야 합니다.
 :::
 
 ## 정책 프로파일 {#policy-profiles}
@@ -332,9 +332,9 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 
 | 감사관 질문 | v0.10.0 답변 소스 | 한계 |
 |------------|----------------|------|
-| "릴리스 X 시점의 SBOM을 보여달라" | 수동 아카이브; 포털은 최신본만 보존 | 과거 스캔 고정은 로드맵 |
+| "릴리스 X 시점의 SBOM을 보여달라" | 릴리스 라벨이 붙은 스캔의 `/sbom?release=X` | 라벨을 붙인 스캔만 보존 |
 | "지난 분기에 누가 SBOM / NOTICE를 다운로드했나?" | `structlog`(Loki / journald) — `audit_logs` 아님 | 감사 행 승격은 로드맵 |
-| "프로젝트 X에서 GPL이 처음 탐지된 시점은?" | `scans.create`의 `audit_logs` + 스캔별 `vulnerability_findings.create` | 가능 — 전체 증거 체인 보유 |
+| "프로젝트 X에서 GPL이 처음 탐지된 시점은?" | `audit_logs`에는 없음. 남아 있는 스캔을 오래된 것부터 `GET /v1/projects/{id}/licenses?scan_id=<id>`로 확인 | 보관 정책이 지운 스캔은 확인할 수 없음 |
 | "2026 Q1의 모든 승인 결정을 보여달라" | `component_approvals.update`의 `audit_logs` + `decision_note` | 가능 — 전체 증거 체인 보유 |
 | "감사 행이 변조되지 않았음을 증명하라" | append-only 트리거(마이그레이션 0012) | super-admin 우회 잔존 — [감사 로그 강화](../admin-guide/audit-log.md#스키마) 검토 필요 |
 
@@ -360,7 +360,6 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 
 - **취약점 보고서**는 _이미 구현_되어 있습니다 — **PDF**로, v0.13.0부터는 **Excel(`.xlsx`)** 로도 제공됩니다. [취약점 → 보고서 다운로드 (PDF 또는 Excel)](./vulnerabilities.md#보고서-다운로드-pdf-또는-excel)(`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`) 참고. 아직 **구현되지 않은** 것은 독립형 **컴포넌트 Excel** 내보내기와 **컴플라이언스 PDF**이며 향후 릴리스에서 제공됩니다. 컴포넌트 표가 즉시 필요한 이해관계자는 SBOM(CycloneDX JSON)을 선호 도구로 소비하십시오.
 - NOTICE 조립을 위한 컴포넌트 드로어의 수동 저작권 오버라이드 — 예정.
-- SBOM·NOTICE 내보내기의 과거 스캔 고정 — 예정.
 - SBOM / NOTICE 다운로드를 `structlog` 이벤트에서 `audit_logs` 행으로 승격 — 예정.
 
 ## 함께 보기

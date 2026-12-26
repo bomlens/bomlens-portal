@@ -16,26 +16,23 @@ sidebar_position: 4
 개별 결과를 분류하는 엔지니어; SLA를 추적하는 보안 리드. VEX 상태 변경은 `developer` 이상; 일괄 억제는 `team_admin`.
 :::
 
-## "Vulnerability data unavailable" 배너 {#vuln-data-unavailable-banner}
+## 결과가 0건일 때 {#vuln-data-unavailable-banner}
 
-Vulnerabilities 탭 상단에 파란색 **Vulnerability data unavailable** 배너가 나타나는 경우는, 포털이 스캔에서 발견한 *컴포넌트*는 보여줄 수 있지만 finding이 0 건일 때 — 보통 로컬 Trivy DB의 다운로드가 아직 끝나지 않았거나(워커가 막 부팅한 신규 배포), DB 다운로드가 실패한 경우입니다. 배너는 원인을 설명하고 다음 절차를 안내합니다.
+0건은 프로젝트에 취약점이 없다는 뜻일 수도 있고, 스캔할 때 포털에 취약점 데이터가 없었다는 뜻일 수도 있습니다. 후자는 보통 신규 배포에서 로컬 Trivy DB 다운로드가 끝나지 않았거나 다운로드가 실패한 경우입니다. 화면은 둘을 구분하지 않고 어느 쪽이든 탭에 **취약점이 없습니다**를 표시합니다. 새로 설치했다면 빈 목록을 깨끗하다는 뜻으로 읽지 마세요. 관리자에게 `/admin/health`의 **데이터 피드** 상자에서 Trivy DB 행을 확인해 달라고 요청하세요. 디스크의 DB를 확인하는 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인)에 있습니다.
 
-- 관리자는 워커 디스크의 Trivy DB를 확인해야 합니다 — 정확한 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인) 참조. `/admin/health`의 **데이터 피드** 상자에 있는 Trivy DB 행이 UI에서 신선도를 보여 줍니다.
-- Trivy DB가 자리 잡으면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채우므로 따로 할 일은 없습니다. [컨테이너 스캔](#재탐지)은 다시 스캔해야 합니다. 배너는 적어도 한 건의 finding이 반환되는 다음 페이지 로드에서 자동으로 사라집니다.
-
-배너는 *정보성* 이지 에러가 아닙니다 — 실제로 깨끗한 프로젝트의 `0 findings`는 API 레벨에서 동일하게 보이므로, 메시지는 의도적으로 단정하지 않고 진단 표면을 가리킵니다.
+Trivy DB가 자리 잡으면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채우므로 따로 할 일은 없습니다. [컨테이너 스캔](#재탐지)은 다시 스캔해야 합니다.
 
 ## 심각도 모델
 
 | 심각도 | 색상 토큰 | CVSS v3 (일반) | 빌드 게이트 |
 |---|---|---|---|
 | **Critical** | `#dc2626` | 9.0–10.0 | 종료 코드 1(기본) |
-| **High** | `#ea580c` | 7.0–8.9 | 프로젝트별 설정 |
+| **High** | `#ea580c` | 7.0–8.9 | 기본 종료 코드 게이트는 차단하지 않음 |
 | **Medium** | `#ca8a04` | 4.0–6.9 | 차단하지 않음 |
 | **Low** | `#0891b2` | 0.1–3.9 | 차단하지 않음 |
 | **Info** | `#71717a` | — | 차단하지 않음 |
 
-기본 정책은 `Critical`에서만 빌드를 실패시킵니다. 프로젝트 소유자는 임계치를 `High`로 낮출 수 있습니다.
+종료 코드 게이트는 열린 `Critical` 결과만 세며, 이 심각도는 바꿀 수 없습니다. High 이하를 막으려면 EPSS 조건을 켜거나, 커밋 상태 모드에서 [게이트별 정책](./merge-gates.md#policies)의 차단 심각도를 정합니다. 게이트가 세는 조건은 [빌드 게이트가 세는 것](./merge-gates.md#gate-conditions)에 있습니다.
 
 ## VEX 상태 머신
 
@@ -73,7 +70,7 @@ stateDiagram-v2
 
 ### 필수 사유
 
-`New` / `Analyzing` 외 상태로 전환할 때마다 자유 텍스트 사유(10자 이상)가 필요합니다. 포털은 사유를 그대로 저장합니다 — 사실 기반으로 작성하세요("lodash를 4.17.21로 업그레이드", "취약 코드 경로는 `dev_only` 모듈에 있음"). 본 텍스트는 CycloneDX VEX 출력에 그대로 노출됩니다.
+`Exploitable`, `Not affected`, `False positive`로 바꿀 때는 10자 이상의 자유 텍스트 사유가 필요합니다. `Fixed`와 `Suppressed`는 사유가 필수는 아니지만, 짧게 적어 두면 다음 사람이 읽기 좋습니다. 포털은 사유를 그대로 저장합니다 — 사실 기반으로 작성하세요("lodash를 4.17.21로 업그레이드", "취약 코드 경로는 `dev_only` 모듈에 있음"). 본 텍스트는 CycloneDX VEX 출력에 그대로 노출됩니다.
 
 ### 다른 사람의 승인이 필요한 상태 {#transition-approvals}
 
@@ -251,7 +248,7 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 
 1. 행 단위 체크박스(또는 헤더 트라이-스테이트 체크박스로 현재 페이지의 모든 행 선택 — 필터·페이지가 변경되면 선택이 자동으로 클리어되어 stale 선택이 뷰를 건너 leak 되지 않음)를 체크합니다.
 2. 표 상단의 액션 바가 선택 개수와, 선택된 행들의 *공통* 현재 상태에서 가능한 verdict 들을 보여줍니다. 선택이 상태를 섞어 합법적 다음 상태의 교집합이 비면 verdict 버튼이 비활성화되고 툴팁이 이유를 설명합니다.
-3. verdict를 선택하고 justification을 한 번만 입력(같은 텍스트가 모든 행에 적용)한 뒤 submit.
+3. 상태를 고르고 **적용**을 누릅니다. 일괄 변경 화면에는 사유 입력란이 없으므로, 사유가 필요한 상태(`Exploitable`, `Not affected`, `False positive`)는 드로어에서 한 건씩 바꾸세요.
 
 응답은 **행 단위** 입니다 — 선택된 모든 finding이 결과 alert에 결과를 받습니다. 각 행은 `success`·HTTP 형식의 `status_code`·기계 판독 `error` 코드를 담습니다. 코드는 다음과 같습니다.
 
@@ -263,7 +260,7 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 
 envelope의 `succeeded` / `failed` 개수는 이를 합산합니다(`already_at_target`은 succeeded로 집계). alert가 닫히면 표가 새 상태를 반영하며 reload 됩니다.
 
-서버 쪽에서 요청은 선택된 finding id 목록·target status·justification을 담은 단일 `POST /v1/projects/{id}/vulnerabilities:bulk-transition` 호출입니다. 엔드포인트는 행 단위 엔드포인트와 동일한 상태 머신 가드를 적용하며, 실제 전이된 finding 당 audit-log 행 1 개를 emit 합니다. 한 호출 당 상한은 **200 ids** 입니다 — 그보다 큰 선택은 페이지를 넘기며 청크 단위로 submit 하세요.
+서버 쪽에서 요청은 선택한 finding id 목록과 target status를 담은 단일 `POST /v1/projects/{id}/vulnerabilities:bulk-transition` 호출입니다. 엔드포인트는 행 단위 엔드포인트와 동일한 상태 머신 가드를 적용하며, 실제 전이된 finding 당 audit-log 행 1 개를 emit 합니다. 한 호출 당 상한은 **200 ids** 입니다 — 그보다 큰 선택은 페이지를 넘기며 청크 단위로 submit 하세요.
 
 :::caution Suppressed 전이는 여전히 `team_admin` 권한 필요
 bulk 엔드포인트는 행 단위 엔드포인트의 권한을 **확장하지 않습니다**. 선택된 *어느* 행이라도 `Suppressed`로 옮기려면 여전히 프로젝트 팀의 `team_admin` (또는 그 이상) 권한이 필요합니다 — `developer`가 `→ Suppressed` 전이를 포함한 bulk 요청을 submit 하면 해당 행들은 `forbidden`(`status_code: 403`)으로 보고되고, 같은 submit의 다른 행들은 정상 완료됩니다.
@@ -949,7 +946,7 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 
 재매칭은 각 스캔의 `vulnerability_findings` 행을 그 자리에서 갱신합니다. 계속 보고되는 항목은 ID·상태·담당 배정과 [다른 사람의 승인 요청](#transition-approvals)을 그대로 유지하고, 새로 매칭된 항목은 추가되며, 더 이상 보고되지 않는 항목은 삭제됩니다.
 
-**신규 CVE 알림** 트리거가 활성화되어 있으면([admin 알림](../admin-guide/vulnerability-data.md#알림) 참고) 담당 팀 또는 워처에게 이메일·Slack·Teams 메시지가 발송됩니다.
+재매칭이 새 Critical 또는 High CVE를 찾으면 배포에 설정한 Slack과 Teams 웹훅으로 알립니다. 이메일과 앱 안 알림은 보내지 않으며, 웹훅을 설정하지 않은 배포에는 새 CVE 알림이 가지 않습니다. 스캔 하나당 처음 10건은 하나씩, 나머지는 요약 한 건으로 보냅니다. [관리자 알림](../admin-guide/vulnerability-data.md#알림)을 참고하세요.
 
 ## 억제됨, 영향 없음, 수정됨의 차이 {#suppression-vs-not-affected-vs-fixed}
 
@@ -986,7 +983,7 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 <!-- docs-uat: id=vulns-excluded-risk-score kind=manual tier=manual -->
 3. 제외된 결과는 프로젝트 리스크 점수에서 카운트되지 않음.
 <!-- docs-uat: id=vulns-excluded-build-gate kind=manual tier=manual -->
-4. 다음 스캔의 빌드 게이트에서 제외된 결과는 제외.
+4. 제외한 결과는 새 스캔 없이, 게이트를 다시 평가할 때 빌드 게이트에서 빠집니다.
 
 ## 트러블슈팅
 

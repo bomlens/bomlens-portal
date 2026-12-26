@@ -47,7 +47,7 @@ stateDiagram-v2
   ApprovalRecorded --> Gate: Only if the license tier is forbidden
 
   state "Build gate" as Gate
-  Gate --> Fail: Open Critical CVE or forbidden license
+  Gate --> Fail: Open Critical CVE, forbidden license or known-malicious package
   Gate --> Pass: Nothing blocks
 
   Cleared --> Pass
@@ -60,15 +60,9 @@ stateDiagram-v2
 
 ## 각 결정이 빌드 차단 게이트에 도달하는 지점 {#gate-reach}
 
-세 표면이 가장 자주 혼동되는 지점이 바로 여기입니다. [빌드 차단 게이트](./vulnerabilities.md#심각도-모델)는 기본적으로 다음 세 조건에서 빌드를 차단합니다.
+세 표면이 가장 자주 혼동되는 지점이 바로 여기입니다. 빌드 차단 게이트가 세는 조건과 세지 않게 되는 결과 상태는 [빌드 게이트가 세는 것](./merge-gates.md#gate-conditions)에 한 번만 설명합니다.
 
-1. 열린 **Critical CVE**가 하나 이상 있음(VEX 상태가 `Not affected`·`False positive`·`Fixed`가 아닌 Critical 발견 항목. 심각도 기준은 Critical로 고정되어 있으며 설정할 수 없습니다).
-2. 라이선스가 **`forbidden`** 단계로 해석되는 컴포넌트가 하나 이상 있음.
-3. 유효한 예외가 없는 [알려진 악성 패키지](./components-and-licenses.md#known-malicious-packages)가 하나 이상 있음. 운영자가 [`GATE_MALICIOUS_ENABLED`](../reference/env-variables.md#build--policy-gate)를 `false`로 설정하거나 게이트 정책에서 끄지 않는 한 적용됩니다.
-
-운영자는 선택 조건(EPSS 임계값, CISA KEV, 지원 종료 컴포넌트, 불완전한 스캔)을 더하거나 조건 1을 도달 가능한 발견 항목으로 좁힐 수 있습니다. 이 설정은 모두 기본적으로 꺼져 있습니다.
-
-VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태로 옮기면 다음 스캔에서 집계에서 빠집니다. 컴포넌트 승인은 **어느 조건에도** 반영되지 않습니다.
+VEX 분류는 취약점 조건에 직접 반영됩니다. 결과를 `Not affected`, `False positive`, `Fixed`로 옮기면 다음에 게이트를 평가할 때 새 스캔 없이 집계에서 빠집니다. 컴포넌트 승인은 **어느 조건에도** 반영되지 않습니다.
 
 [`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`](./components-and-licenses.md#excluded-scope)를 켜면 Critical CVE와 금지 라이선스 조건에서 BomLens 엔진 스캔이 `excluded`로 표시한 Go 모듈을 건너뜁니다. 업로드한 SBOM은 기존처럼 판정합니다. 이때 [게이트별 SCA 결과](../reference/gate-result-checks.md)에는 사유 코드 `scope_excluded`와 뺀 컴포넌트 수가 담기고, 게이트가 위반 상태여도 담깁니다. 커밋 상태에는 통과한 경우에만 그 수가 표시됩니다.
 
@@ -83,7 +77,7 @@ VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태
 라이선스가 실제로 CI를 차단하게 하려면 승인 결정이 아니라 라이선스 단계를 바꾸십시오. 팀은 [라이선스 정책](../reference/license-policies.md#동적-게이트-평가)을 통해 재배포 없이 런타임에 라이선스를 `forbidden`으로 승격할 수 있습니다. Critical이 아닌 CVE가 CI를 차단하게 하려면 [EPSS 빌드 차단 게이트 차원](../ci-integration/github-actions.md#epss로-빌드-게이팅-선택)을 추가하십시오.
 
 :::note 게이트는 하나, 최근 스캔만
-게이트는 항상 프로젝트의 **최근 성공 스캔**을 반영합니다. 지금 기록한 분류 결정은 UI에 즉시 나타나지만 게이트 판정은 다음 스캔에서만 바뀝니다. 분류 시점에 스캔이 이미 실행 중이었다면 그 스캔은 이전 상태를 담고 있으므로, 다시 평가하려면 새 스캔을 트리거하십시오.
+게이트는 항상 프로젝트의 **최근 성공 스캔**을, 게이트를 평가하는 시점의 분류 결정으로 읽습니다. 결정을 기록하면 새 스캔 없이 판정이 바뀝니다. 종료 코드 모드에서는 CI의 게이트 확인을 다시 실행하고, 커밋 상태 모드에서는 포털이 약 1분 안에 커밋을 다시 판정합니다. [빌드 게이트가 세는 것](./merge-gates.md#gate-conditions)을 참고하세요.
 :::
 
 ## 정상 동작 확인
@@ -91,7 +85,7 @@ VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태
 각 종류의 발견 항목을 하나씩 해당 표면에 통과시키고, 게이트가 VEX 경로는 읽되 승인 경로는 읽지 않는지 확인하십시오.
 
 <!-- docs-uat: id=triage-vex-to-gate kind=manual tier=manual -->
-1. **취약점** 탭에서 열린 Critical CVE를 `Not affected`로 옮깁니다. 상태 배지가 즉시 갱신됩니다(아래 VEX 하네스가 검증하는 것과 같은 전환). 다음 스캔에서 [빌드 차단 게이트](./vulnerabilities.md#심각도-모델)의 Critical CVE 집계가 하나 줄어듭니다.
+1. **취약점** 탭에서 열린 Critical CVE를 `Not affected`로 옮깁니다. 상태 배지가 즉시 갱신됩니다(아래 VEX 하네스가 검증하는 것과 같은 전환). 게이트를 다시 평가하면 [빌드 게이트](./merge-gates.md#gate-conditions)의 Critical CVE 집계가 하나 줄어듭니다.
 <!-- docs-uat: id=triage-vex-badge kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 2. VEX 상태 배지가 페이지 새로 고침 없이 새 상태를 반영합니다.
 <!-- docs-uat: id=triage-approval-not-gated kind=manual tier=manual -->
@@ -105,7 +99,7 @@ VEX 분류는 조건 1에 직접 반영됩니다. 발견 항목을 제외 상태
 
 ### 억제한 CVE가 여전히 게이트에 집계됨
 
-의도된 동작입니다. `Suppressed`는 제외 상태가 아니므로 억제한 Critical CVE는 계속 게이트를 실패시킵니다. 집계에서 빠지는 상태는 `Not affected`, `False positive`, `Fixed`뿐입니다. 이 중 하나가 사실이라면 그 상태를 기록하십시오. 또한 게이트는 **최근 성공 스캔**을 반영하므로 그 스캔 이후에 기록한 VEX 결정은 다음 스캔에만 적용됩니다. 새 스캔을 트리거한 뒤 게이트를 다시 확인하십시오. [VEX 상태 머신](./vulnerabilities.md#vex-상태-머신)을 참고하십시오.
+의도된 동작입니다. `Suppressed`는 제외 상태가 아니므로 억제한 Critical CVE는 계속 게이트를 실패시킵니다. 집계에서 빠지는 상태는 `Not affected`, `False positive`, `Fixed`뿐입니다. 이 중 하나가 사실이라면 그 상태를 기록하십시오. 최근 스캔 이후에 기록한 VEX 결정은 새 스캔 없이 적용되므로 게이트 확인을 다시 실행하십시오. [VEX 상태 머신](./vulnerabilities.md#vex-상태-머신)을 참고하십시오.
 
 ### 관심 있는 Critical이 아닌 CVE가 빌드를 차단하지 않음
 

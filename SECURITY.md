@@ -128,7 +128,9 @@ A dedicated [hardening guide](https://bomlens.github.io/bomlens-portal/docs/admi
 
 Every release attaches a CycloneDX SBOM of the source tree to its GitHub Release.
 
-Release tags are not GPG-signed and container images are not cosign-signed today. Signed tags, signed images, and a provenance attestation are on the [roadmap](ROADMAP.md); when they ship, verification instructions go in the release notes and this section is updated. Until then, verify a release by its commit SHA and by the image digest the release workflow prints.
+Release images carry a signed build provenance attestation and an SBOM of the image. Verify an image with `gh attestation verify`; the commands are in [Verify a release image](https://bomlens.github.io/bomlens-portal/docs/ci-integration/release-verification).
+
+Release tags are not GPG-signed and container images are not cosign-signed today. Signed tags are on the [roadmap](ROADMAP.md); when they ship, this section is updated. Until then, verify a release by the build provenance attestation of its image digest and by its commit SHA.
 
 ---
 

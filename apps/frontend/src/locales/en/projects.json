@@ -103,7 +103,7 @@
     "description_placeholder": "Short description (optional)",
     "git_url_label": "Git URL",
     "git_url_placeholder": "https://github.com/org/repo",
-    "git_url_hint": "Optional. Leave empty to upload a .zip or a folder when you run a scan. HTTPS, SSH (git@host:…), and git+ssh URLs are accepted; a private repo needs credentials embedded in the URL.",
+    "git_url_hint": "Optional. Leave empty to upload a .zip or a folder when you run a scan. HTTPS, SSH (git@host:…), and git+ssh URLs are accepted. For a private repository, register it without a token here, then add the access token under Settings before the first scan.",
     "default_branch_label": "Default branch",
     "default_branch_placeholder": "main (optional)",
     "team_label": "Team",

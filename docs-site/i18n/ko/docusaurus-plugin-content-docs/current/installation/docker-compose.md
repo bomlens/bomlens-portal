@@ -19,7 +19,7 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 - **Linux 호스트** (Ubuntu 22.04 LTS, Debian 12, RHEL 9에서 검증). macOS는 개발용으로만 작동하며 프로덕션 대상이 아닙니다.
 - **Docker Compose.** `docker-compose`(V1, 하이픈)가 프로젝트 표준이며, `install.sh` 마법사는 이를 우선 사용하되 V1이 없으면 **`docker compose`(V2) 플러그인으로 폴백**하므로 최신 호스트에서도 그대로 동작합니다. [V1/V2 안내](#왜-docker-compose-v1-인가) 참고.
 - **`openssl`**: SECRET_KEY와 데이터베이스 비밀번호 생성에 사용.
-- **`curl`**: 설치 후 health 프로브(및 위의 클론 없는 빠른 설치)에 사용.
+- **`curl`**: 설치 후 health 프로브에 사용.
 - **외부 HTTPS 접근**: 포털 이미지 **및** Trivy DB가 게시되는 GitHub Container Registry(`ghcr.io`)에 도달 가능해야 합니다. air-gapped 운영은 Trivy DB를 사내 OCI 레지스트리에 미러링하는 방식으로 지원합니다. [취약점 데이터 — Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조.
 - **디스크**: 이미지·workspace 마운트·최소 7일치 백업을 위해 20 GB 이상 여유.
 - **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요.
@@ -94,69 +94,13 @@ TLS_EMAIL을 묻지 않고, Traefik은 자체 인증서를 쓰므로 브라우�
 주소가 `http://`이면 backend가 시작하지 않으므로, 마법사는 아무것도 시작하기 전에
 이런 주소를 거부합니다.
 
-## 빠른 설치 (클론 없이)
+## 빠른 설치 (클론 없이) {#quick-install-no-clone}
 
-스택을 바로 띄우기만 하면 되고 보조 스크립트가 필요 없다면, 레포를 클론하지 않고 게시된 이미지로 곧장 설치할 수 있습니다. 파일 하나로 끝나는 설치 경험입니다. 프로덕션 이미지는 GitHub Container Registry(`ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`)에 게시되며 익명 pull이 가능합니다.
+레포를 클론하지 않고 compose 파일과 `.env.example`만 내려받아 설치하는 방식은 지원하지 않습니다. 운영용 `.env`에는 `SECRET_KEY`와 Postgres 비밀번호 외에도 `API_KEY_HMAC_SECRET`, 새 데이터베이스 비밀번호를 담은 `DATABASE_URL`, 런타임 DSN, 기본 스캔 엔진이 쓰는 스캔 볼륨과 네트워크가 필요합니다. [`scripts/install.sh`](https://github.com/bomlens/bomlens-portal/blob/main/scripts/install.sh)가 이 값을 모두 설정하고 엔진용 이그레스 네트워크 `trustedoss-scan-egress`도 만들므로 마법사를 사용하십시오.
 
-compose 스택에 필요한 세 파일(compose 파일, env 템플릿, 1회용 Postgres 역할 초기화 스크립트)을 받고 `.env`를 편집한 뒤 기동합니다:
+클론은 마법사와 compose 파일을 얻는 용도일 뿐입니다. 호스트에서 이미지를 빌드하지 않습니다. 마법사가 GitHub Container Registry에 게시된 프로덕션 이미지(`ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`)를 익명으로 받습니다. [1단계](#1단계--레포-클론)와 [2단계](#2단계--설치-마법사-실행)로 진행하십시오.
 
-```bash
-mkdir -p trustedoss && cd trustedoss
-BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2
-
-# 1. 자기완결적 프로덕션 compose 파일(`build:` 섹션 없음 — ghcr.io에서 이미지 pull)
-#    과 env 템플릿.
-curl -fsSLO "$BASE/docker-compose.yml"
-curl -fsSL  "$BASE/.env.example" -o .env
-
-# 2. compose 파일은 첫 부팅 역할 프로비저닝을 위해 레포 파일 하나를 Postgres에
-#    마운트합니다. compose가 기대하는 경로로 받습니다.
-mkdir -p scripts
-curl -fsSL "$BASE/scripts/postgres-init.sh" -o scripts/postgres-init.sh
-chmod +x scripts/postgres-init.sh
-
-# 3. .env 편집 — 최소한 SECRET_KEY(openssl rand -hex 32), 강력한
-#    POSTGRES_PASSWORD / POSTGRES_APP_PASSWORD, DOMAIN, TLS_EMAIL,
-#    CORS_ALLOWED_ORIGINS=https://<도메인> 을 설정. 실행할 릴리스를
-#    IMAGE_TAG 에 지정(기본값 0.30.2).
-$EDITOR .env
-
-# 4. pull 후 기동.
-docker-compose -f docker-compose.yml pull
-docker-compose -f docker-compose.yml up -d
-```
-
-3번은 선택이 아닙니다. `.env.example`은 `SECRET_KEY`를 비운 채로 배포되고, `APP_ENV=dev`가 아닌 환경에서 backend는 이 값 없이는 기동하지 않습니다. 예전에 담겨 있던 자리표시자 문자열과 같은 방식으로 만든 값도 거부하는데, 오래된 `.env`가 그런 값을 들고 있을 수 있기 때문입니다. 기동 오류가 무엇이 문제인지와 고치는 명령을 함께 알려 줍니다. 이전 릴리스는 이 파일에 `APP_ENV=dev`를 고정해 두었고, `.env`로 복사되면 프로덕션 기본값을 덮어써서 이렇게 설치한 스택이 dev 모드로 돌았습니다. 그 상태에서는 위 검사가 하나도 적용되지 않았습니다.
-
-게시된 backend 이미지의 entrypoint는 **기동 시 Alembic 마이그레이션을 자동 적용**(`AUTO_MIGRATE`, 기본 `true`)한 뒤 uvicorn을 시작하므로, backend가 healthy로 보고될 때 스키마는 이미 HEAD입니다. 수동 `alembic upgrade head`는 필요 없습니다. 다만 자동 마이그레이션은 사용자를 생성하지 않으므로, 첫 관리자는 한 번 부트스트랩합니다:
-
-```bash
-# 비밀번호를 화면에 노출하지 않고 셸 변수로 읽은 뒤, `-e` 에는 변수 "이름만"
-# 넘깁니다. 값은 호출 셸에서 상속되므로 argv(`ps -ef` 노출)나 셸 히스토리에
-# 남지 않습니다.
-read -rs ADMIN_PASSWORD; export ADMIN_PASSWORD   # 12자 이상 비밀번호 입력 후 Enter
-
-# 첫 super_admin 생성 (스키마는 이미 HEAD).
-docker-compose -f docker-compose.yml exec -T \
-  -e ADMIN_EMAIL=you@example.com \
-  -e ADMIN_PASSWORD \
-  backend python -m scripts.create_super_admin
-
-unset ADMIN_PASSWORD   # 사용자 생성 후 셸에서 제거
-```
-
-:::warning 비밀번호를 인라인으로 넣지 마세요
-`-e ADMIN_PASSWORD='리터럴'`은 피하세요: 명령 실행 중 `ps -ef`를 실행하는
-모든 사용자에게 리터럴이 노출되고 셸 히스토리에도 기록됩니다. 이름만
-넘기면(`-e ADMIN_PASSWORD`) Docker가 환경에서 값을 상속합니다.
-:::
-
-:::note 스키마를 외부에서 관리하는 경우
-단일 역할 `.env` 템플릿은 `AUTO_MIGRATE=true`로 출하되며 그대로 동작합니다. **L1 역할 분리** 스택(DDL용 `DATABASE_URL_OWNER`와 런타임용 `DATABASE_URL_APP` 분리)에서는 런타임 컨테이너가 DML 전용 app DSN만 보유해 DDL을 실행할 수 없으므로 자동 마이그레이션을 꺼야 합니다.
-
-- **마법사 사용 시(2단계):** `install.sh`가 L1을 감지(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)하면 `.env`에 `AUTO_MIGRATE=false`를 자동으로 기록한 뒤 owner 역할로 직접 마이그레이션합니다. 별도로 설정할 필요가 없습니다.
-- **이 클론 없는 경로:** 마법사가 없으므로 L1 스택에서는 **운영자가 직접 `.env`에 `AUTO_MIGRATE=false`를 설정**하고 owner 역할로 `alembic upgrade head`를 실행해야 합니다(그 한 명령에서 `DATABASE_URL`을 `DATABASE_URL_OWNER`로 덮어씀). L1 스택에서 `true`로 두면 backend entrypoint가 명확한 DDL 권한 오류와 함께 즉시 실패(exit 1, 크래시 루프 없음)하고 로그에 원인을 남깁니다.
-:::
+마법사는 데이터베이스 마이그레이션과 첫 슈퍼 관리자 생성도 처리하며, 역할을 분리한(L1) 스택에서는 `AUTO_MIGRATE=false`를 기록하고 owner 역할로 직접 마이그레이션합니다. 스택이 스키마를 기다리는 방식은 다음 절에서 설명합니다.
 
 ### Liveness vs. readiness: 스택이 스키마를 기다리는 방식
 
@@ -179,7 +123,7 @@ backend healthcheck는 넉넉한 `start_period`(60s)를 사용합니다. 큰 DB�
 :::
 
 :::tip 가이드 설치는 마법사를 권장
-아래 1~3단계의 `install.sh` 마법사는 비밀값 생성, health 대기 루프, 마이그레이션, 관리자 부트스트랩까지 위 작업을 대신 처리합니다. 또한 호스트에 V1이 없으면 Compose **V2** 플러그인(`docker compose`)으로도 동작합니다. 각 단계를 직접 제어하거나 자체 자동화를 구성할 때 클론 없는 경로를 사용하세요.
+아래 1~3단계의 `install.sh` 마법사는 비밀값 생성, health 대기 루프, 마이그레이션, 관리자 부트스트랩까지 위 작업을 대신 처리합니다. 또한 호스트에 V1이 없으면 Compose **V2** 플러그인(`docker compose`)으로도 동작합니다. 무인 설치에는 `bash scripts/install.sh --no-prompt`를 쓰며, 답은 `INSTALL_*` 환경변수로 받습니다(스크립트 맨 위에 목록이 있습니다).
 :::
 
 ## 1단계 — 레포 클론
@@ -222,7 +166,6 @@ Installation complete
 ✓ BomLens Portal is running at: https://trustedoss.example.com
   Login:           you@example.com
   Admin panel:     https://trustedoss.example.com/admin
-  API docs:        https://trustedoss.example.com/api/docs
 ```
 
 ## 3단계 — 로그인 및 검증
@@ -400,14 +343,17 @@ cdxgen + scancode + Trivy의 Docker 레이어 캐시는 ~4 GB입니다. `/var/li
 
 ### `.env`를 새로 시작하기
 
-`.env`를 삭제(또는 이동)하고 마법사를 재실행합니다.
+설정을 바꾸려면 `.env`를 고친 뒤 마법사를 다시 실행합니다. `Existing .env detected` 질문에는 **Y**(기본값)로 답합니다. 마법사는 파일에 이미 있는 비밀값을 모두 유지하고 빠진 값만 채웁니다.
 
 ```bash
-mv .env .env.backup
 bash scripts/install.sh
 ```
 
-마법사가 비밀값을 다시 생성합니다. **PostgreSQL의 데이터는 보존됩니다.** `.env`의 비밀값은 새 세션에만 영향을 주지만, `SECRET_KEY` 회전은 기존 모든 refresh 토큰을 무효화하여 모든 사용자의 재로그인을 강제합니다. 비밀값 수동 편집보다 이 방식이 권장됩니다.
+:::warning `.env`를 치워 두고 새로 만들지 마십시오
+새 `.env`는 새 `POSTGRES_PASSWORD`를 갖지만, 기존 PostgreSQL 볼륨은 처음 시작할 때의 비밀번호를 그대로 유지하므로 backend가 접속하지 못합니다. 새 `API_KEY_HMAC_SECRET`은 기존 API Key를 모두 `401`로 만들고, 이전 `GITHUB_APP_ENCRYPTION_KEY`가 없으면 저장된 자격증명을 읽지 못합니다. 새 `SECRET_KEY`는 모든 사용자를 로그아웃시킵니다.
+:::
+
+`.env`를 잃었다면 마법사를 실행하기 전에 따로 보관해 둔 `POSTGRES_PASSWORD`, `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY`(설정했다면), `SECRET_KEY`를 먼저 되돌립니다. 각 값이 무엇을 지키는지는 [재해 복구 런북](../admin-guide/backup-and-restore.md#재해-복구-런북)의 표에 있습니다.
 
 ## 제거
 
@@ -417,22 +363,30 @@ bash scripts/install.sh
 docker-compose -f docker-compose.yml down
 ```
 
-**데이터베이스와 workspace 포함 모든 것을 제거**:
+**데이터베이스, workspace, 포털이 만든 백업을 포함해 모든 것을 제거**하려면 먼저 남길 것을 저장합니다. 다음 두 명령은 스택이 떠 있는 상태에서 실행합니다. 첫 명령은 호스트의 `backups/`에 백업을 쓰고, 둘째 명령은 포털이 직접 만든 백업(야간 작업과 관리자 화면)을 `backups-data` 볼륨에서 꺼냅니다. 그다음 둘 다 이 호스트 밖으로 복사합니다.
+
+```bash
+bash scripts/backup.sh
+mkdir -p backups-from-portal
+docker cp "$(docker-compose -f docker-compose.yml ps -q backend)":/opt/trustedoss/backups/. ./backups-from-portal/
+```
+
+그다음 스택과 볼륨을 제거합니다.
 
 ```bash
 docker-compose -f docker-compose.yml down -v
-sudo rm -rf /opt/trustedoss/workspace
+docker network rm trustedoss-scan-egress
 ```
 
 :::warning 데이터 손실
-`docker-compose down -v`는 명명 볼륨(`postgres-data`, `redis-data`, `traefik-acme`, `workspace`)을 삭제합니다. 최근 백업 없이는 복구할 수 없습니다.
+`docker-compose down -v`는 명명 볼륨 `postgres-data`, `redis-data`, `traefik-acme`, `workspace`, **`backups-data`**(야간 백업과 관리자 화면에서 만든 백업), `security-checks-data`, `trivy-cache`, `worker-*-cache`를 삭제합니다. `backups-data`의 백업도 함께 사라지므로, 이 호스트 밖에 둔 사본이 유일한 복구 수단입니다.
 :::
 
 ## 메인테이너 안내 — 이미지 게시 (조직 1회 설정)
 
 포털 이미지는 [`release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/release.yml) 워크플로우가 GitHub Container Registry에 게시하며, `vX.Y.Z` git 태그 push(또는 **Run workflow**에 태그 입력)로 트리거됩니다. 이 워크플로우가 push하려면 조직이 GitHub Actions의 패키지 쓰기를 허용해야 합니다: Org → Settings → Actions → Workflow permissions → *Read and write permissions* (또는 패키지의 *Manage Actions access*에서 해당 레포에 *Write* 부여). 워크플로우는 내장 `GITHUB_TOKEN`을 사용하며 별도 PAT는 필요 없습니다.
 
-첫 push 이후 각 패키지 가시성을 **Public**(ghcr 패키지 → Package settings → Change visibility → Public)으로 바꾸면 운영자가 익명으로 `docker pull` 할 수 있고, 클론 없는 빠른 설치가 이에 의존합니다. 릴리스마다 불변 `X.Y.Z` 태그와 이동 가능한 `X.Y` 태그를 게시하며 `latest` 태그는 만들지 않습니다(CLAUDE.md 규칙 #9).
+첫 push 이후 각 패키지 가시성을 **Public**(ghcr 패키지 → Package settings → Change visibility → Public)으로 바꾸면 운영자가 익명으로 `docker pull` 할 수 있고, 설치 마법사가 이에 의존합니다. 릴리스마다 불변 `X.Y.Z` 태그와 이동 가능한 `X.Y` 태그를 게시하며 `latest` 태그는 만들지 않습니다(CLAUDE.md 규칙 #9).
 
 ## 왜 docker-compose V1 인가
 
