@@ -849,7 +849,7 @@ def test_a_trivy_database_past_its_age_fails_the_scan_without_findings(
 def test_a_go_run_with_the_go_vulndb_step_persists_trivy_findings_and_succeeds(
     tmp_path: Path, sync_session: Session
 ) -> None:
-    """Real BomLens 1.15.16 output of a Go module with two components. The Go
+    """Real BomLens 1.19.0 output of a Go module with two components. The Go
     vulnerability database lookup ran (``go-vulndb`` ok) and found nothing Trivy
     had not, so its output is empty and the 25 findings are Trivy's. The two
     more than the 1.15.1 capture had are golang.org/x/net advisories published
@@ -1203,14 +1203,14 @@ def test_the_scan_target_is_not_a_dependency_and_stdlib_keeps_its_identity(
 def test_an_image_from_the_next_release_counts_as_the_engine_counts_it(
     tmp_path: Path, sync_session: Session
 ) -> None:
-    """alpine 3.19.0 through 1.15.16: 15 packages, not 16 with the image
-    itself, at the depths the 1.13.5 capture of the same image has."""
+    """alpine 3.19.0 through 1.19.0: 15 packages, not 16 with the image
+    itself, at the depths the 1.15.7 capture of the same image has."""
     from tasks.bomlens_result import apply_bomlens_result
 
     before = _seed_running_source_scan()
     apply_bomlens_result(
         scan_uuid=before,
-        output_dir=shutil.copytree(NEXT / "image-registry-alpine-1.13.5", tmp_path / "before"),
+        output_dir=shutil.copytree(NEXT / "image-registry-alpine-1.15.7", tmp_path / "before"),
         container_image=True,
     )
     after = _seed_running_source_scan()
