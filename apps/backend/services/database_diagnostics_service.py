@@ -53,6 +53,11 @@ STATEMENT_TIMEOUT_MS = 2500
 # what is left of it, up to the limit above.
 REQUEST_LIMIT_SECONDS = 10.0
 
+# The server ends its own statements at the limit. If it no longer answers at
+# all, the connection is dropped this much later. Dropped rather than cancelled:
+# after a cancelled query asyncpg waits for the server without a limit.
+SILENT_SERVER_GRACE_SECONDS = 0.5
+
 LIST_LIMIT = 20
 
 # The three statements over ``pg_stat_activity`` count client sessions the same
@@ -102,7 +107,9 @@ _LONG_SQL = text(
 # Open transactions whose start is hidden: every open transaction holds its own
 # virtual transaction id, and pg_locks shows that to any role. The lock type and
 # mode matter: a session can hold other granted locks with no transaction open,
-# a session-level advisory lock for one.
+# a session-level advisory lock for one. The state must be hidden too:
+# pg_stat_activity is one snapshot per transaction and pg_locks is live, so a
+# session that was idle in the snapshot can hold a lock by now.
 _HIDDEN_OPEN_SQL = text(
     "SELECT count(*) AS hidden, "
     " current_setting('track_activities')::boolean AS tracking "
@@ -111,7 +118,7 @@ _HIDDEN_OPEN_SQL = text(
     "AND a.usesysid IS NOT NULL AND a.datname IS NOT NULL "
     "        AND a.leader_pid IS NULL "
     "        AND coalesce(a.backend_type, 'client backend') = 'client backend' "
-    "AND a.xact_start IS NULL "
+    "AND a.xact_start IS NULL AND coalesce(a.state, 'disabled') = 'disabled' "
     "AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND l.granted "
     "            AND l.locktype = 'virtualxid' AND l.mode = 'ExclusiveLock')"
 )
@@ -286,6 +293,12 @@ async def _read(
         return None
 
 
+async def _dropper(conn: AsyncConnection) -> Callable[[], None]:
+    """``asyncpg.Connection.terminate``: ends the socket without the server."""
+    raw: Any = (await conn.get_raw_connection()).driver_connection
+    return cast(Callable[[], None], raw.terminate)
+
+
 async def get_database_diagnostics(session: AsyncSession) -> DatabaseDiagnosticsOut:
     # The caller's session may hold the transaction that authenticated the
     # request; give its connection back before taking one.
@@ -303,7 +316,13 @@ async def get_database_diagnostics(session: AsyncSession) -> DatabaseDiagnostics
             lock_waits=None,
             tables=None,
         )
+    drop: asyncio.TimerHandle | None = None
     try:
+        # Fails whatever waits on the connection, closing it below included,
+        # unless the request itself was cancelled.
+        drop = asyncio.get_running_loop().call_at(
+            deadline + SILENT_SERVER_GRACE_SECONDS, await _dropper(conn)
+        )
         reader = _Reader(conn, deadline)
         return DatabaseDiagnosticsOut(
             read_at=datetime.now(UTC),
@@ -313,7 +332,13 @@ async def get_database_diagnostics(session: AsyncSession) -> DatabaseDiagnostics
             tables=await _read(reader, "tables", _tables),
         )
     finally:
-        await conn.close()
+        try:
+            await conn.close()
+        except Exception as exc:  # noqa: BLE001 - the answer is already read
+            _log_failure("close", exc)
+        finally:
+            if drop is not None:
+                drop.cancel()
 
 
 __all__ = [

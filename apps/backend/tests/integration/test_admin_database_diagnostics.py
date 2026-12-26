@@ -801,6 +801,91 @@ async def test_tracking_off_is_told_apart_from_another_account(
     assert out.long_transactions.hidden_open_transactions >= 1
 
 
+async def test_a_transaction_begun_between_the_two_reads_is_not_hidden(
+    open_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pg_stat_activity is one snapshot per transaction and pg_locks is live."""
+    busy = open_session()
+    execute = service._Reader.execute
+    begun: list[int] = []
+
+    async def _begin_first(self, statement, params=None):
+        if statement is service._HIDDEN_OPEN_SQL:
+            busy.conn.execute(text("SELECT 1"))
+            begun.append(busy.pid)
+        return await execute(self, statement, params)
+
+    monkeypatch.setattr(service._Reader, "execute", _begin_first)
+    out = await _diagnose()
+
+    assert begun
+    assert out.long_transactions is not None
+    assert out.long_transactions.hidden_open_transactions == 0
+    assert out.long_transactions.items is not None
+
+
+async def test_a_server_that_stops_answering_does_not_hold_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its own statement timeout never arrives then, so the client gives up."""
+    url = _url()
+    silent = asyncio.Event()
+    tasks: list[asyncio.Task[None]] = []
+    links: list[asyncio.StreamWriter] = []
+
+    async def _pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while data := await reader.read(65536):
+            if silent.is_set():
+                await asyncio.Event().wait()
+            writer.write(data)
+            await writer.drain()
+        writer.close()
+
+    async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection(url.host, url.port or 5432)
+        links.extend((writer, up_writer))
+        tasks.append(asyncio.create_task(_pump(reader, up_writer)))
+        tasks.append(asyncio.create_task(_pump(up_reader, writer)))
+
+    original = service._lock_waits
+
+    async def _go_silent(reader: service._Reader):
+        silent.set()
+        return await original(reader)
+
+    monkeypatch.setattr(service, "REQUEST_LIMIT_SECONDS", 1.0)
+    monkeypatch.setattr(service, "_lock_waits", _go_silent)
+    proxy = await asyncio.start_server(_serve, "127.0.0.1", 0)
+    port = proxy.sockets[0].getsockname()[1]
+    eng = create_async_engine(
+        url.set(drivername="postgresql+asyncpg", host="127.0.0.1", port=port)
+    )
+    try:
+        async with async_sessionmaker(eng, class_=AsyncSession)() as session:
+            started = time.monotonic()
+            # Not ``wait_for``: it would wait for the cancelled call as well.
+            call = asyncio.create_task(service.get_database_diagnostics(session))
+            await asyncio.wait({call}, timeout=5)
+            took = time.monotonic() - started
+            if not call.done():
+                # Ending the proxied sockets lets the call and the session end.
+                for link in links:
+                    link.transport.abort()
+                await asyncio.wait({call}, timeout=5)
+                pytest.fail("the request was still waiting for a silent server")
+            out = call.result()
+        assert silent.is_set()
+        assert took < 1 + service.SILENT_SERVER_GRACE_SECONDS + 1
+        assert out.connections is not None and out.long_transactions is not None
+        assert out.lock_waits is None and out.tables is None
+        assert eng.pool.checkedout() == 0  # type: ignore[attr-defined]
+    finally:
+        for task in tasks:
+            task.cancel()
+        proxy.close()
+        await eng.dispose()
+
+
 async def test_a_table_never_analyzed_has_no_row_estimate(engine: Engine) -> None:
     name = f"am10_table_{secrets.token_hex(4)}"
     _admin(

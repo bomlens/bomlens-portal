@@ -120,7 +120,7 @@ The panel is not part of the static demo.
 <!-- docs-uat: id=database-diagnostics-api kind=api auth=admin url=/v1/admin/database expect=status:200 tier=nightly -->
 **/admin/health/database** shows what the database is doing, so you can tell whether it is why the portal is slow or looks stuck. Open it from the **Database diagnostics** link on the PostgreSQL card. It only reads: nothing on the page ends a session or changes data. It covers the portal's own database, and it is not part of the demo.
 
-The page reads once when you open it and again when you press **Refresh**. Each table is read on its own with a time limit of a few seconds, and the whole page with a limit of about 10 seconds. A table that cannot be read in time says so and the others still show. When the portal has no free database connection, the page waits for one at most that long and then reports every table as unread.
+The page reads once when you open it and again when you press **Refresh**. Each table is read on its own with a time limit of a few seconds, and the whole page with a limit of about 10 seconds. A table that cannot be read in time says so and the others still show. When the portal has no free database connection, the page waits for one at most that long and then reports every table as unread. Signing you in reads the database first, outside this limit: while a restore or a migration locks the `users` table, the page does not open until the lock is released.
 
 The page never shows query text, client addresses, application names, account names or the names of other databases.
 
@@ -143,7 +143,7 @@ A transaction that stays open holds its locks and keeps autovacuum from removing
 
 1. Whether a backup, a restore or an upgrade is running. Look at **/admin/backup** and ask whoever runs upgrades. Automatic backups start at night.
 2. Whether it blocks anything, in the **Lock waits** table. If nothing waits, you can usually leave it and look again later.
-3. What it is. Look up its process ID on the database server. `application_name` is `pg_dump` for a backup and `psql` for a restore or a session someone opened by hand.
+3. What it is. Look up its process ID on the database server. `application_name` is `pg_dump` for a backup and `psql` for a restore or a session someone opened by hand. A migration sets no name of its own, so check whether an upgrade is running.
 
 <!-- docs-uat: id=database-find-session kind=sql ctx=postgres expect=ok tier=nightly -->
 ```sql
