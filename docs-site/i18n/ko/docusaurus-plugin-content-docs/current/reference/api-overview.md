@@ -117,8 +117,7 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 ## 페이지네이션
 
-형태가 하나가 아니라 셋입니다. 이 문서는 이전까지 `limit`/`offset` 한 가지만 설명했는데,
-그것은 8개 엔드포인트에만 해당하고 나머지 21개에는 틀린 설명이었습니다. 호출하려는
+형태가 하나가 아니라 넷입니다. 호출하려는
 엔드포인트가 어느 형태인지 [OpenAPI 스키마](#openapi-schema)나 아래 표에서 확인하고 쓰세요.
 하나로 가정하면 안 됩니다.
 
@@ -127,6 +126,7 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
 | 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
+| 커서 | `cursor`, `limit` | `items`, `next_cursor` (`total` 없음) | 1 |
 
 같은 형태 안에서도 기본값과 최대값이 갈리므로 값을 코드에 박지 마세요.
 
@@ -135,9 +135,14 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 오프셋 | `50` | 인벤토리 엔드포인트는 `200`, 프로젝트별 엔드포인트는 `500` |
 | 번호 (`page_size`) | `50`, `/v1/notifications`만 `20` | `200` |
 | 번호 (`size`) | `20`, 검색은 `25`, 소스 트리는 `100` | `100`, 소스 트리만 `500` |
+| 커서 | `50` | `100` |
 
 `page`는 1부터 시작하고 `offset`은 0부터 세는 행 오프셋입니다. 둘 다 상한이 있으며,
 상한을 넘긴 요청은 조용히 잘리지 않고 거부됩니다.
+
+커서 형태는 읽는 동안에도 계속 쌓이는 이력에 씁니다. 첫 페이지는 `cursor` 없이 요청하고,
+다음부터는 응답으로 받은 `next_cursor`를 그대로 보냅니다. 마지막 페이지에서는 `null`입니다.
+값의 내용을 해석하지 마세요. 행을 세지 않으므로 `total`이 없습니다.
 
 `sort`는 페이지네이션과 별개이며 10개 엔드포인트가 받습니다(컴포넌트, 라이선스,
 의무사항, 취약점, 컴플라이언스, 인벤토리 목록과 각각의 CSV 내보내기). 콤마로 구분한
@@ -167,14 +172,14 @@ Authorization: Bearer tos_<prefix>_<secret>
 }
 ```
 
-### 왜 셋이고 앞으로 어떻게 되는지 {#pagination-convergence}
+### 왜 여럿이고 앞으로 어떻게 되는지 {#pagination-convergence}
 
 설계가 아니라 누적입니다. 새 엔드포인트가 기존 형태를 따르도록 강제하는 장치가 없었고,
 각각은 작성 시점에 나름 합리적이었습니다. 그래도 이것은 결함입니다. 클라이언트
 라이브러리나 내보내기 스크립트가 형태마다 분기를 두어야 하고, 이 절은 그 비용을
 드러내기 위한 것이지 정당화하려는 것이 아닙니다.
 
-새 엔드포인트는 공용 스키마 하나를 쓰므로 위 숫자는 더 늘지 않습니다. 기존 29개는
+새 엔드포인트는 `page_size` 스키마를 쓰고, 계속 쌓이는 이력이면 커서 형태를 씁니다. 기존 29개는
 의도적으로 두었습니다. BomLens Portal은 1.0 이전이고
 [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md)가 마이너
 릴리스에서 HTTP API가 바뀔 수 있다고 밝히고 있습니다. 형태를 통일하는 것은 파괴적

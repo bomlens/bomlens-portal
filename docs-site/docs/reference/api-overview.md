@@ -118,9 +118,7 @@ Domain extensions are `snake_case` and modelled in the OpenAPI schema. Two well-
 
 ## Pagination
 
-**There are three shapes, not one.** This page previously described a single
-`limit` / `offset` contract; that was true of eight endpoints and wrong about
-the other twenty-one. Read the shape off the endpoint you are calling, in the
+**There are four shapes, not one.** Read the shape off the endpoint you are calling, in the
 [OpenAPI schema](#openapi-schema) or the table below, rather than assuming one.
 
 | Shape | Query params | Response fields | Endpoints |
@@ -128,6 +126,7 @@ the other twenty-one. Read the shape off the endpoint you are calling, in the
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 15 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `page_size` | 6 |
+| Cursor | `cursor`, `limit` | `items`, `next_cursor`; no `total` | 1 |
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:
 
@@ -136,9 +135,15 @@ Defaults and maxima vary within each shape as well, so do not hard-code them:
 | Offset | `50` | `200` on the inventory endpoints, `500` on the per-project ones |
 | Numbered (`page_size`) | `50`, except `20` on `/v1/notifications` | `200` |
 | Numbered (`size`) | `20`, except `25` on search and `100` on the source tree | `100`, except `500` on the source tree |
+| Cursor | `50` | `100` |
 
 `page` is 1-based. `offset` is a 0-based row count. Both are capped, and a
 request past the cap is rejected rather than silently clamped.
+
+The cursor shape is for history that keeps growing while you read it. Leave
+`cursor` out for the first page, then send the `next_cursor` you received; it is
+`null` on the last page. Treat the value as opaque. Rows are not counted, so
+there is no `total`.
 
 `sort` is separate from pagination and is accepted by ten endpoints (the
 component, licence, obligation, vulnerability, compliance and inventory lists,
@@ -168,15 +173,15 @@ The response field is `page_size` in both cases:
 }
 ```
 
-### Why three, and what happens next {#pagination-convergence}
+### Why several, and what happens next {#pagination-convergence}
 
 They accumulated. Nothing forced a new endpoint to match an existing one, and
 each was locally reasonable when written. That is a defect, not a design: a
 client library or an export script needs a branch per shape, which is the cost
 this section exists to make visible rather than to excuse.
 
-New endpoints use one shared schema, so the count above stops growing. The
-existing twenty-nine are left alone deliberately. BomLens Portal is pre-1.0 and
+New endpoints use the `page_size` schema, or the cursor shape when the rows are
+an append-only history. The existing twenty-nine are left alone deliberately. BomLens Portal is pre-1.0 and
 [`SECURITY.md`](https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md)
 says a minor release may change the HTTP API; converging them is a breaking
 change that belongs at 1.0.0, where callers expect one, rather than spread
