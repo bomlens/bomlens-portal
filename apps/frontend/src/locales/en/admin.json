@@ -547,6 +547,7 @@
       "scan_not_found": "Scan not found.",
       "audit_export_too_large": "The export exceeds 100,000 rows. Narrow the filter window before retrying.",
       "cycle_detected": "This move would make the group its own ancestor. Choose a different parent.",
+      "service_tier_lowered": "This move would lower the service tier of a linked project, which needs approval. Unlink the project on the service page first. An archived project counts too: restore it to unlink it there.",
       "cross_organization_move": "This group and the selected parent belong to different organizations. Cross-organization moves are not allowed.",
       "demo_read_only": "This is a read-only live demo — creating, editing, and deleting are disabled.",
       "demo_admin_hidden": "This screen is not available in the public live demo.",

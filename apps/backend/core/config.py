@@ -5029,7 +5029,9 @@ def permission_cache_ttl_seconds() -> int:
     So the number is the contract: whatever is written here is the longest a
     revocation can take to be felt, and the tests pin exactly that. An
     operator choosing a value is choosing how long they are willing to wait
-    for "you are no longer an administrator" to be true.
+    for "you are no longer an administrator" to be true. A project write is
+    stricter: ``services.group_role.assert_may_write_project`` reads the role in
+    the project's group from the database every time.
 
     Off rather than a small positive default, because a deployment that has
     not thought about that trade has not agreed to it, and the cost this saves

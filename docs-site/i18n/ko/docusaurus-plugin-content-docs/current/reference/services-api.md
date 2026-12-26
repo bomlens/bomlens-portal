@@ -181,7 +181,8 @@ Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, re
 들어올 수 있습니다. `loosening_only`나 `all`에서는 이런 이동을
 409(`group-move-lowers-service-tier`)로 거절합니다. 응답의 `reason`은
 `service_tier_lowered`이고, `lowered_services`에 서비스 이름이, `lowered_project_count`에
-프로젝트 수(보관한 프로젝트 포함)가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 보관한
+프로젝트 수(보관한 프로젝트 포함)가 들어 있습니다. `lowered_projects`에는 그중 100개까지
+`project_id`와 보관 여부(`archived`)가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 보관한
 프로젝트의 연결도 해제할 수 있습니다. 이동 미리보기도 옮기기 전에
 같은 내용을 알려 줍니다([그룹 이동](../admin-guide/users-and-teams.md#moving-a-group)).
 
@@ -189,7 +190,8 @@ Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, re
 상위 그룹으로 옮기는 것은 트리상 허용되지만, 결과 목록은 이전 소유 그룹 프로젝트로 가는 연결을
 더는 세지 않습니다. `loosening_only`나 `all`에서는 연결된 프로젝트의 등급을 낮추는 소유 그룹
 이동을 409(`service-owner-move-lowers-service-tier`)로 거절하며, 응답에는 같은 `reason`,
-`lowered_services`, `lowered_project_count`가 들어 있습니다.
+`lowered_services`, `lowered_project_count`가 들어 있습니다. `lowered_projects`에는 조회할 수 있는
+프로젝트만 나옵니다.
 
 `GROUP_CASCADE_ENABLED`를 바꾸는 것 자체가 어떤 연결을 셀지 바꾸므로, 요청이나 감사 기록 없이
 실효 서비스 등급을 한꺼번에 올리거나 낮출 수 있습니다. 신중하게 바꾸고, 바꾼 뒤에는 서비스

@@ -46,6 +46,17 @@ describe("adminErrorMessageKey", () => {
     expect(result).toBe(expected);
   });
 
+  it("does not read a refused group move as a slug conflict", () => {
+    const refused = err(409, { reason: "service_tier_lowered" });
+    expect(adminErrorMessageKey(refused)).toBe(
+      "admin.errors.service_tier_lowered",
+    );
+    expect(adminErrorExtension(refused)).toBe("service_tier_lowered");
+    expect(adminErrorMessageKey(err(409, { reason: "other" }))).toBe(
+      "admin.errors.slug_conflict",
+    );
+  });
+
   it("treats 409 without extensions as a slug conflict", () => {
     expect(adminErrorMessageKey(err(409, {}))).toBe(
       "admin.errors.slug_conflict",

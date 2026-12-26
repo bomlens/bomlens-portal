@@ -174,18 +174,20 @@ async def test_the_lifetime_is_an_upper_bound_on_a_demotion(
     number an operator wrote, not about one value that happens to work. The
     expiry is exercised by moving the clock rather than by sleeping: a test
     that sleeps for 60 seconds is a test somebody deletes.
+
+    The probe is a route whose only role check is ``require_role``, which
+    takes the grade from the cached principal. A project write reads the role
+    again itself; that is the next test.
     """
     monkeypatch.setenv("PERMISSION_CACHE_TTL_SECONDS", ttl)
     from core import security
 
-    team, user = await _seed_member(client, role="developer")
+    _team, user = await _seed_member(client, role="developer")
     headers = _bearer_for(user)
     await client.get("/v1/projects", headers=headers)
     await _demote_in_the_database(client, user, "viewer")
 
-    inside = await client.post(
-        "/v1/projects", headers=headers, json=_new_project(team)
-    )
+    inside = await client.get("/v1/api-keys", headers=headers)
 
     # Now stand just past the deadline the entry was written with. The reading
     # is taken before the clock is replaced and then held constant: computing
@@ -193,12 +195,37 @@ async def test_the_lifetime_is_an_upper_bound_on_a_demotion(
     # removed the entry it reads.
     just_past = _past(security, user)
     monkeypatch.setattr(security, "time", _FrozenClock(just_past))
-    outside = await client.post(
+    outside = await client.get("/v1/api-keys", headers=headers)
+
+    assert inside.status_code == 200, inside.text
+    assert outside.status_code == 403, outside.text
+
+
+async def test_a_project_write_does_not_wait_for_the_lifetime(
+    client, monkeypatch
+) -> None:
+    """The role in the project's own group is read from the database, so a
+    demotion stops a project write while the cache still holds the old grade."""
+    monkeypatch.setenv("PERMISSION_CACHE_TTL_SECONDS", "60")
+    from core import security
+
+    team, user = await _seed_member(client, role="developer")
+    headers = _bearer_for(user)
+    before = await client.post(
+        "/v1/projects", headers=headers, json=_new_project(team)
+    )
+    await _demote_in_the_database(client, user, "viewer")
+
+    after = await client.post(
         "/v1/projects", headers=headers, json=_new_project(team)
     )
 
-    assert inside.status_code == 201, inside.text
-    assert outside.status_code == 403, outside.text
+    assert before.status_code == 201, before.text
+    assert after.status_code == 403, after.text
+    assert "project's group" in after.text
+    # Still the old grade, so the refusal did not come from an expired entry.
+    principal, _deadline = security._principal_cache[user.id]
+    assert principal.role == "developer"
 
 
 class _FrozenClock:

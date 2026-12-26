@@ -72,6 +72,7 @@ from core.authz import can_access_group
 from core.config import workspace_root
 from core.security import CurrentUser
 from models import Project
+from services.group_role import assert_may_write_project
 
 log = structlog.get_logger("source_archive.service")
 
@@ -182,6 +183,14 @@ class ArchiveProjectNotFound(SourceArchiveError):
     status_code = 404
     title = "Project Not Found"
     type_uri = "https://docs.trustedoss.io/errors/source-archive-project-not-found"
+
+
+class ArchiveForbidden(SourceArchiveError):
+    """A member of the project's team below ``developer``."""
+
+    status_code = 403
+    title = "Forbidden"
+    type_uri = "about:blank"
 
 
 class ArchiveTooLarge(SourceArchiveError):
@@ -312,19 +321,21 @@ def delete_archive(project_id: uuid.UUID, archive_id: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def _load_accessible_project(
+async def _load_writable_project(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     actor: CurrentUser,
 ) -> Project:
-    """Load the project, hiding existence from non-members (404 not 403)."""
+    """Load the project, hiding existence from non-members (404 not 403); a
+    member below ``developer`` gets 403."""
     result = await session.execute(select(Project).where(Project.id == project_id))
     project = result.scalar_one_or_none()
     if project is None or not await can_access_group(session, actor, project.team_id):
         # Existence-hide: identical 404 whether the project is missing or in
         # another team. Cross-team enumeration is a P0 leak.
         raise ArchiveProjectNotFound(f"project {project_id} not found")
+    await assert_may_write_project(session, actor, project.team_id, refuse=ArchiveForbidden)
     return project
 
 
@@ -356,7 +367,8 @@ async def save_uploaded_archive(
     written byte count, and the owning ``team_id``.
 
     Validation order (cheapest / least-trusting first):
-      1. RBAC — actor must be able to access the project's team (else 404).
+      1. RBAC: actor must be able to access the project's team (else 404)
+         and be a developer or above in it (else 403).
       2. Extension — filename must end in ``.zip`` (case-insensitive).
       3. Content-Type — must be in the advisory allow-list (else 415).
       4. Magic bytes — first 4 bytes must be the local-file zip signature.
@@ -368,7 +380,7 @@ async def save_uploaded_archive(
     out before continuing the stream — the saved file is byte-identical to the
     upload.
     """
-    project = await _load_accessible_project(session, project_id=project_id, actor=actor)
+    project = await _load_writable_project(session, project_id=project_id, actor=actor)
 
     filename = (upload.filename or "").strip()
     if not filename.lower().endswith(".zip"):

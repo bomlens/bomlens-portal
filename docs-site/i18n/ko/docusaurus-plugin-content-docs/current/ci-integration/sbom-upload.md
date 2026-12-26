@@ -312,7 +312,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 | 상태 | 발생 시점 |
 |---|---|
-| `403` | 호출자가 프로젝트 소유 팀의 멤버가 아니거나, project 스코프 API Key가 다른 프로젝트를 가리킴. |
+| `403` | 호출자(API Key라면 발급자)가 프로젝트 소유 팀의 멤버가 아니거나 그 팀에서 `developer` 미만이거나, project 스코프 API Key가 다른 프로젝트를 가리킴. |
 | `404` | 프로젝트가 없거나, 호출자에게 숨겨짐(존재 은닉). |
 | `409` | 이 프로젝트에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
 | `413` | 업로드가 용량 상한(`SBOM_INGEST_MAX_BYTES`)을 초과. |
@@ -328,7 +328,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 ### `403 Forbidden`
 
-API Key의 스코프가 프로젝트를 커버하지 않습니다. 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
+API Key의 스코프가 프로젝트를 커버하지 않거나, 발급자의 역할이 프로젝트 소유 팀에서 `developer` 미만입니다. 그 팀의 `developer` 이상인 사용자가 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### `409 Conflict`
 
