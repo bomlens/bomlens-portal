@@ -225,6 +225,37 @@ def test_a_proxy_with_a_login_becomes_a_secret_reference_and_resolves(
     assert options.secrets(ref) == "http://user:pw@proxy.example:3128"
 
 
+def test_the_recording_backend_answers_what_the_runner_asks_its_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner looks these up with ``getattr`` and takes a missing one for a
+    backend that cannot: the proxy's login would then not be masked."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:pw@proxy.example:3128")
+    ref = SecretRef(engine._WORKER_SECRETS, "HTTPS_PROXY")
+    inner = SimpleNamespace(
+        secret_mounts=True, secret_group_read=True, secret_for_masking=engine._resolve_secret
+    )
+    backend = engine._RecordingBackend(inner, egress_network=None, named=False)
+    assert backend.secret_mounts and backend.secret_group_read
+    assert backend.secret_for_masking(ref) == "http://user:pw@proxy.example:3128"
+
+    plain = engine._RecordingBackend(SimpleNamespace(), egress_network=None, named=False)
+    assert not plain.secret_mounts and not plain.secret_group_read
+    assert plain.secret_for_masking(ref) is None
+
+
+def test_the_recording_backend_has_every_name_the_runner_looks_up() -> None:
+    """Hardening rule 2: the names are the runner's, so they are read from it."""
+    from bomlens_runner import orchestrator
+
+    asked = set(re.findall(r'getattr\((?:\w+\.)?backend, "(\w+)"', _source_of(orchestrator)))
+    assert sorted(n for n in asked if not hasattr(engine._RecordingBackend, n)) == []
+
+
+def _source_of(module: Any) -> str:
+    return Path(module.__file__).read_text(encoding="utf-8")
+
+
 def test_a_secret_reference_to_another_store_is_not_answered() -> None:
     with pytest.raises(engine.BomLensEngineError):
         engine._resolve_secret(SecretRef("elsewhere", "HTTPS_PROXY"))

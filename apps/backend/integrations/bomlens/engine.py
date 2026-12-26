@@ -596,6 +596,25 @@ class _RecordingBackend:
     def reset_ownership(self) -> bool:
         return bool(self._inner.reset_ownership)
 
+    # What the runner looks up on its backend with ``getattr``. Without them it
+    # takes the wrapped backend for one that cannot do it, in silence: the
+    # login of a proxy address would not be masked in the stage 1 log.
+
+    @property
+    def secret_mounts(self) -> bool:
+        return bool(getattr(self._inner, "secret_mounts", False))
+
+    @property
+    def secret_group_read(self) -> bool:
+        return bool(getattr(self._inner, "secret_group_read", False))
+
+    def secret_for_masking(self, ref: SecretRef) -> str | None:
+        """A secret's value for the runner's log masker; ``None`` when the
+        backend does not resolve it itself (Kubernetes)."""
+        resolve = getattr(self._inner, "secret_for_masking", None)
+        value = resolve(ref) if callable(resolve) else None
+        return value if isinstance(value, str) else None
+
     def preflight(self) -> None:
         self._inner.preflight()
 
