@@ -11,6 +11,7 @@ threads in this process.
 from __future__ import annotations
 
 import asyncio
+import gc
 import threading
 import time
 import uuid
@@ -195,6 +196,27 @@ async def test_silence_after_the_last_read_leaves_nothing(proxy: StallingProxy) 
         assert await database.read(_one) == 1
         proxy.stalled = True
     await _nothing_left(proxy)
+
+
+async def test_a_connection_refused_during_set_up_is_closed(
+    proxy: StallingProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a pooler that takes the sign-in and then rejects the first query."""
+    from sqlalchemy.dialects.postgresql.asyncpg import PGDialect_asyncpg
+
+    def refuse(*_args: Any) -> None:
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(PGDialect_asyncpg, "initialize", refuse)
+    gc.disable()
+    try:
+        async with DatabaseReads(each=2, total=5) as database:
+            with pytest.raises(RuntimeError):
+                await database.read(_one)
+        assert proxy.accepted == 1
+        await _nothing_left(proxy)
+    finally:
+        gc.enable()
 
 
 async def test_a_refused_connection_is_not_tried_again(

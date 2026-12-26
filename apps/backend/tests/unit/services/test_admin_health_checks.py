@@ -639,13 +639,30 @@ _LIMIT = 3900
         # Beat's clean-up messages pile up behind them, every five minutes.
         (19, 8, _LIMIT + 1, True, "ok", "engine.waiting"),
         (16, 0, 0, True, "ok", "engine.waiting"),
+        # No scan to wait for, but the clean-ups say nobody reads the queue.
+        (16, 0, 0, False, "degraded", "engine.not_reading"),
+        (15, 0, 0, False, "ok", "engine.waiting"),
+        (17, 1, 600, False, "degraded", "engine.not_reading"),
+        # A batch just submitted to an idle engine.
+        (9, 9, 5, False, "ok", "engine.waiting"),
+        (30, 30, 5, False, "degraded", "engine.backlog"),
         # A queued row with no message is the reaper's business, not this row's.
         (0, 1, 9000, False, "ok", "engine.waiting"),
     ],
 )
 def test_engine_judgment(
-    waiting: int, queued: int, oldest: int, started: bool, status: str, code: str
+    waiting: int,
+    queued: int,
+    oldest: int,
+    started: bool,
+    status: str,
+    code: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tasks.celery_app import _build_beat_schedule
+
+    monkeypatch.setenv("SCAN_ENGINE", "bomlens")
+    monkeypatch.setattr(checks, "beat_schedule", _build_beat_schedule)
     facts = checks.EngineFacts(queued=queued, oldest_seconds=oldest, started_recently=started)
     component = checks.judge_engine(waiting, facts)
     assert (component.status, component.detail_code) == (status, code)

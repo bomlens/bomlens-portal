@@ -640,6 +640,7 @@
           "backlog_other": "적체됨: 엔진 워커를 기다리는 스캔 {{count}}건",
           "not_picked_up": "스캔 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
           "not_picked_up_other": "스캔 {{count}}건이 대기하는데 스캔 최대 실행 시간인 {{minutes}}분 동안 시작된 엔진 스캔이 없습니다. 엔진 워커를 확인하세요",
+          "not_reading": "엔진 큐의 메시지가 {{minutes}}분 넘게 처리되지 않았습니다. 엔진 워커를 확인하세요",
           "unreadable": "엔진 큐를 읽지 못했습니다"
         },
         "probe": {

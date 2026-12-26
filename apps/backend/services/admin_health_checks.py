@@ -578,18 +578,33 @@ class EngineFacts:
     started_recently: bool
 
 
-def judge_engine(waiting: int, facts: EngineFacts) -> HealthComponent:
+def _clean_ups_during(limit: int) -> int:
+    """How many of the engine's clean-up messages beat sends in ``limit`` seconds."""
+    from tasks.celery_app import _ENGINE_TASK_NAMES
+
+    now = datetime.now(UTC)
+    periods = [
+        period_of(entry["schedule"], now)
+        for entry in beat_schedule().values()
+        if entry["task"] in _ENGINE_TASK_NAMES
+    ]
+    return sum(int(timedelta(seconds=limit) / period) for period in periods if period)
+
+
+def judge_engine(messages: int, facts: EngineFacts) -> HealthComponent:
     """The engine worker answers no control command, so only its queue speaks.
 
     The queue is worked in order, so a scan can wait for hours behind others
     without a fault. But a slot is held for at most the scan time limit: when
     nothing has started for that long while a scan waits, no slot came free.
 
-    ``waiting`` is the queue's length, and holds more than scans: beat puts the
-    engine's own clean-up there every five minutes, behind them.
+    ``messages`` is the queue's length, and holds more than scans: beat puts the
+    engine's own clean-up there every five minutes, behind them. They are no
+    backlog, but with no scan to wait for they show a worker that has stopped.
     """
     limit = scan_hard_time_limit_seconds()
-    waiting = min(waiting, facts.queued)
+    minutes = limit // 60
+    waiting = min(messages, facts.queued)
 
     def answer(
         status: HealthStatus, code: str, detail: str, **more: str | int | float
@@ -599,15 +614,24 @@ def judge_engine(waiting: int, facts: EngineFacts) -> HealthComponent:
         )
 
     if waiting and facts.oldest_seconds > limit and not facts.started_recently:
-        minutes = limit // 60
         return answer(
             "degraded",
             "engine.not_picked_up",
-            f"{waiting} scans waiting, and no engine scan has started for {minutes} min, "
-            "the longest a scan may run. Check the engine worker",
+            f"{count_noun(waiting, 'scan')} waiting, and no engine scan has started for "
+            f"{minutes} min, the longest a scan may run. Check the engine worker",
             minutes=minutes,
         )
-    detail = f"{waiting} scans waiting for the engine worker"
+    clean_ups = _clean_ups_during(limit)
+    # Two more than fit: one may have been sent just before, one just after.
+    if clean_ups and messages - waiting > clean_ups + 2 and not facts.started_recently:
+        return answer(
+            "degraded",
+            "engine.not_reading",
+            f"The engine queue has not been read for more than {minutes} min. "
+            "Check the engine worker",
+            minutes=minutes,
+        )
+    detail = f"{count_noun(waiting, 'scan')} waiting for the engine worker"
     if waiting >= max(queue_backlog_alert_scan_queue_threshold(), 1):
         return answer("degraded", "engine.backlog", detail)
     return answer("ok", "engine.waiting", detail)

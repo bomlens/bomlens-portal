@@ -31,6 +31,7 @@
     "disk.worst_mount_unknown",
     "engine.backlog",
     "engine.not_picked_up",
+    "engine.not_reading",
     "engine.unreadable",
     "engine.waiting",
     "gate_verdict_repost.last_run",

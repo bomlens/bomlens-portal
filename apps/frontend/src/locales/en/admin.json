@@ -640,6 +640,7 @@
           "backlog_other": "Backed up: {{count}} scans waiting for the engine worker",
           "not_picked_up": "{{count}} scan waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
           "not_picked_up_other": "{{count}} scans waiting, and no engine scan has started for {{minutes}} min, the longest a scan may run. Check the engine worker",
+          "not_reading": "The engine queue has not been read for more than {{minutes}} min. Check the engine worker",
           "unreadable": "The engine queue could not be read"
         },
         "probe": {

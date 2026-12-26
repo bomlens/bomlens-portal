@@ -23,7 +23,7 @@ BomLens Portal does not run one connection pool against Postgres - it runs sever
 | Security check worker (`worker-security-check`) | fixed 1 + 1 | security check worker containers/pods |
 | Celery beat (sync) | fixed 1 + 1 | always 1 - beat is a singleton by design, never scaled |
 | Migration job (`alembic upgrade head`) | none - runs with SQLAlchemy's `NullPool`, one connection at a time | not part of the pool formula; covered by the fixed admin allowance below |
-| System health page reads (backend) | none - connections of their own, closed after each read | up to 3 per uvicorn worker, for the seconds a read takes; not part of the formula or the boot check. Leave room for them when the total is close to `max_connections` |
+| System health page reads (backend) | none - a connection of their own, closed when the page has been read | at most 3 per uvicorn worker, normally 1, for the seconds the reads take; not part of the formula or the boot check. Leave room for them when the total is close to `max_connections` |
 
 Each uvicorn worker is a separate OS process with its own engine and its own pool, which is why the backend row multiplies by worker count *and* container count rather than just one of the two. A single backend container running the default 4 uvicorn workers already opens up to `4 x (5 + 3) = 32` connections on its own, before a second container or a Celery process enters the picture.
 

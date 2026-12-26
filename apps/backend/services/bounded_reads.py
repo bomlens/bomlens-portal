@@ -98,8 +98,12 @@ class DatabaseReads:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
-        connection = self._connection
+        connection, driver = self._connection, self._driver
         self._connection = self._driver = None
+        if connection is None and driver is not None:
+            # Connected, then refused while SQLAlchemy set the connection up:
+            # nobody else closes it.
+            driver.terminate()
         closing = None if connection is None else self._leave(connection.close())
         try:
             if closing is not None:
