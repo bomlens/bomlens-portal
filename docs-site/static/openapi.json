@@ -221,7 +221,7 @@
         "type": "object"
       },
       "APIKeyHashMigrationOut": {
-        "description": "Response for ``GET /v1/admin/api-keys/hash-migration`` (A5).\n\nconcurrency-scaling-plan-2026-08-22.md §3.3 A5: API-key hashing moved\nfrom bcrypt to a fast keyed HMAC-SHA256, expand-first. A key issued\nbefore that change keeps its bcrypt hash until it is reissued (there is\nno bulk-migration job), so this endpoint gives an operator the count\nneeded to confirm \"every active key has moved\" before the follow-up\nchange that drops bcrypt-hash reads from the auth path.",
+        "description": "Response for ``GET /v1/admin/api-keys/hash-migration`` (A5).\n\nA5: API-key hashing moved\nfrom bcrypt to a fast keyed HMAC-SHA256, expand-first. A key issued\nbefore that change keeps its bcrypt hash until it is reissued (there is\nno bulk-migration job), so this endpoint gives an operator the count\nneeded to confirm \"every active key has moved\" before the follow-up\nchange that drops bcrypt-hash reads from the auth path.",
         "properties": {
           "active_total": {
             "description": "legacy_bcrypt_count + hmac_sha256_count.",
@@ -26581,7 +26581,7 @@
     },
     "/auth/reset-password": {
       "post": {
-        "description": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): the token is guessable the same way a password is, and\nthe verify path costs a bcrypt call per live candidate, so this\nendpoint needs no less protection than login (F1,\nconcurrency-scaling-plan-2026-08-22.md).\n\nOn success: 204 + every refresh token for the user is revoked.\nOn bad / expired / used token: 422 problem+json.",
+        "description": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): the token is guessable the same way a password is, and\nthe verify path costs a bcrypt call per live candidate, so this\nendpoint needs no less protection than login (F1).\n\nOn success: 204 + every refresh token for the user is revoked.\nOn bad / expired / used token: 422 problem+json.",
         "operationId": "reset_password_auth_reset_password_post",
         "requestBody": {
           "content": {

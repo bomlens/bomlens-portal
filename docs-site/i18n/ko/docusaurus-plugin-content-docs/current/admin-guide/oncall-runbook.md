@@ -39,7 +39,7 @@ ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
 PagerDuty: `TrustedOSSVulnDbStale`(예시 규칙, [알림](./alerting.md) 참고) 또는 `BomLens Portal Trivy DB missing on worker`. `/admin/health`의 **데이터 피드** 상자에 있는 Trivy DB 행이 같은 신선도 판정을 보여줍니다.
 
 ### 고객 영향
-- 신규 스캔 큐잉은 여전히 가능합니다 — `cdxgen` + scancode가 SBOM과 라이선스 finding을 계속 생성합니다.
+- 신규 스캔 큐잉은 가능하지만, 데이터베이스가 없는 동안에는 취약점 대조에서 실패하고 결과가 남지 않습니다([엔진별 동작](./vulnerability-data.md#db-missing)). 데이터베이스가 오래되기만 했다면 내장 엔진은 스캔을 계속하고, BomLens 엔진은 허용 기간을 넘으면 실패합니다.
 - DB refresh가 성공할 때까지 신규 CVE 탐지가 멈춥니다.
 - 기존 `vulnerability_findings` 행은 변경 없음 — 갭은 forward-only.
 

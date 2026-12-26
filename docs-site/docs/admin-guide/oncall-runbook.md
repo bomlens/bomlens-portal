@@ -45,7 +45,7 @@ For an account with multi-factor authentication turned on, the login answers `20
 PagerDuty: `TrustedOSSVulnDbStale` (example rule, see [Alerting](./alerting.md)) or `BomLens Portal Trivy DB missing on worker`. The Trivy DB row of the **Data feeds** box on `/admin/health` shows the same freshness classification.
 
 ### Customer impact
-- New scans CAN still be queued — `cdxgen` + scancode still produce SBOMs and licence findings.
+- New scans CAN still be queued, but while the database is missing they fail at vulnerability matching and leave no result ([what each engine does](./vulnerability-data.md#db-missing)). A database that is only old does not stop scans on the in-process engine; the BomLens engine fails them past the allowed age.
 - New CVE detections stop landing until the DB refresh succeeds.
 - Existing `vulnerability_findings` rows are unchanged — the gap is forward-only.
 

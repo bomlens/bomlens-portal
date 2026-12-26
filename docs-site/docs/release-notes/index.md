@@ -15,7 +15,7 @@ Dates are the day the GitHub Release was published (UTC). Container images and g
 
 | Version | Date | Database migration | Notes |
 |---|---|---|---|
-| [0.31.0](./v0.31.0.md) | 2026-12-26 | Yes, `0117` and `0119` to `0145` | Merge gates per commit, finding priorities and services, all off by default. Finish the verdict move on 0.30.1 or 0.30.2 first. |
+| [0.31.0](./v0.31.0.md) | 2026-12-26 | Yes, `0117` and `0119` to `0145` | Merge gates per commit, finding priorities and services, all off by default. Finish the verdict move on 0.30.1 or 0.30.2 first. Fixes GHSA-fqqx-h83h-gw9x, GHSA-3365-p365-jwqv and GHSA-5x52-hcg7-3hc2. |
 | [0.30.2](./v0.30.2.md) | 2026-12-25 | No | Fixes GHSA-g9x5-gcpj-c8r6. Upgrade to this version rather than 0.30.0 or 0.30.1. |
 | [0.30.1](./v0.30.1.md) | 2026-12-18 | Yes, `0116` | Required stop before 0.31.0. 0.30.2 contains it. |
 | [0.30.0](./v0.30.0.md) | 2026-12-17 | Yes, three | Replaced as the required stop by 0.30.1. |
@@ -43,6 +43,9 @@ Each advisory names the versions it affects and the first version that fixes it.
 
 | Advisory | Severity | Affected | Fixed in |
 |---|---|---|---|
+| [GHSA-fqqx-h83h-gw9x](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-fqqx-h83h-gw9x) | Medium | 0.22.0 to 0.30.2 | 0.31.0 |
+| [GHSA-3365-p365-jwqv](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-3365-p365-jwqv) | High | 0.22.0 to 0.30.2 | 0.31.0 |
+| [GHSA-5x52-hcg7-3hc2](https://github.com/bomlens/bomlens-portal/security/advisories/GHSA-5x52-hcg7-3hc2) | Medium | 0.20.0 to 0.30.2 | 0.31.0 |
 | GHSA-g9x5-gcpj-c8r6 | Medium | 0.20.0 to 0.30.1 | 0.30.2 |
 | GHSA-v2cq-7vxp-78rc | Medium | 0.20.0 to 0.24.0 | 0.25.0 |
 | GHSA-m4pg-7vpm-5j33 | Low | 0.23.0 and earlier | 0.23.1 |

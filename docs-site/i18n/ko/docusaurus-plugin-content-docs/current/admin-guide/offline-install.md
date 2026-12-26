@@ -157,7 +157,7 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
 실패한 경우) `install.sh`는 워커의 일반 온라인 부트스트랩을 그대로 켜 둔
 채 둡니다 - 그 호스트가 다시 네트워크에 접근할 수 있게 되거나,
 [취약점 데이터의 Path B](./vulnerability-data.md#air-gapped)를 따라 캐시를
-따로 채우기 전까지는 취약점 매칭을 쓸 수 없습니다.
+따로 채우기 전까지는 데이터베이스가 없는 동안 스캔이 실패합니다([데이터베이스가 없거나 너무 오래되었을 때](./vulnerability-data.md#db-missing) 참고).
 
 ## 외부 접속이 필요한 피드 {#other-feeds}
 

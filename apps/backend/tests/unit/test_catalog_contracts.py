@@ -1557,7 +1557,8 @@ def test_the_guide_documents_every_ownership_filter_token() -> None:
     pages = [
         root / "docs-site/docs/user-guide/vulnerability-deadlines.md",
         root
-        / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/user-guide/vulnerability-deadlines.md",
+        / "docs-site/i18n/ko/docusaurus-plugin-content-docs/current"
+        / "user-guide/vulnerability-deadlines.md",
     ]
     for page in pages:
         assert page.is_file(), f"{page} moved; this oracle needs updating"

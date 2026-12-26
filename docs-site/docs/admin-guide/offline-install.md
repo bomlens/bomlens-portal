@@ -162,7 +162,8 @@ With `--offline` set, `install.sh`:
 
 If the bundle has no Trivy DB (the build host had no `trivy` installed, or
 the download failed), `install.sh` leaves the worker's normal online
-bootstrap enabled - vulnerability matching will simply be unavailable until
+bootstrap enabled - scans fail while the database is missing (see
+[When the database is missing or too old](./vulnerability-data.md#db-missing)) until
 that host regains network access, or until you follow
 [Vulnerability data's Path B](./vulnerability-data.md#air-gapped) to seed the
 cache separately.
