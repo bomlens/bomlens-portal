@@ -29,9 +29,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -50,7 +52,7 @@ PASSWORD = "owner-password-in-dot-env"
 SCRIPTS = REPO_ROOT / "scripts"
 
 FAKE_COMPOSE = """#!{python}
-import json, os, sys, tempfile
+import json, os, pathlib, sys, tempfile
 args = sys.argv[1:]
 files = []
 while args and args[0] in ("-f", "--file"):
@@ -74,6 +76,9 @@ if sub in ("stop", "rm", "up", "pull", "ps"):
         # docker-compose warns on stderr on every call for some compose files.
         print("Some networks were defined but are not used", file=sys.stderr)
         print(os.environ.get("FAKE_CONTAINERS_LEFT", ""), end="")
+        # docker-compose 1.29 lists the containers of `run` too.
+        if not (pathlib.Path(os.environ["FAKE_COMPOSE_LOG"]).parent / "removed").exists():
+            print(os.environ["FAKE_LEFT_PSQL"], end="")
         sys.exit(int(os.environ.get("FAKE_PS_EXIT", "0")))
     sys.exit(0)
 if sub not in ("exec", "run"):
@@ -82,7 +87,7 @@ entrypoint = None
 passed_env = []
 while rest and rest[0].startswith("-"):
     opt = rest.pop(0)
-    if opt in ("-u", "--user", "-e", "--entrypoint"):
+    if opt in ("-u", "--user", "-e", "--entrypoint", "--label"):
         value = rest.pop(0)
         if opt == "--entrypoint":
             entrypoint = value
@@ -102,6 +107,7 @@ if service != "postgres" and command[:1] == ["psql"]:
     if os.environ["PGPASSWORD"] != os.environ["FAKE_DOT_ENV_PASSWORD"]:
         sys.exit('psql: error: FATAL:  password authentication failed for user "trustedoss"')
     env.pop("PGPASSWORD", None)
+    env.update(value.split("=", 1) for value in passed_env if "=" in value)
     if os.environ.get("FAKE_SERVER_PGPASSWORD"):
         env["PGPASSWORD"] = os.environ["FAKE_SERVER_PGPASSWORD"]
 if command[:2] == ["python", "-c"]:
@@ -114,7 +120,15 @@ if os.environ.get("FAKE_SCHEMA_DUMP_FAILS") and "--schema-only" in command:
     sys.exit("pg_dump: error: server closed the connection unexpectedly")
 if os.environ.get("FAKE_CUT_BEFORE") and "ON_ERROR_STOP=1" in command:
     # restore.sh is killed: psql gets the input up to here and then its end.
-    kept = sys.stdin.buffer.read().split(os.environ["FAKE_CUT_BEFORE"].encode())[0]
+    # Read only that far: restore.sh keeps its end open until psql answers.
+    cut_before = os.environ["FAKE_CUT_BEFORE"].encode()
+    kept = b""
+    while cut_before not in kept:
+        chunk = os.read(0, 65536)
+        if not chunk:
+            break
+        kept += chunk
+    kept = kept.split(cut_before)[0]
     cut = tempfile.TemporaryFile()
     cut.write(kept)
     cut.seek(0)
@@ -240,7 +254,18 @@ class Install:
         fake.chmod(0o755)
         # `docker inspect` of the backend's health, after the start.
         docker = bin_dir / "docker"
-        docker.write_text("#!/bin/sh\necho healthy\n")
+        # `docker ps` finds what an earlier restore left, by its label: -q what
+        # still runs, -aq what ended too. `docker rm` takes it away.
+        docker.write_text(
+            "#!/bin/sh\n"
+            f"echo \"$*\" >>'{root}/docker-calls'\n"
+            'case "$1 $2" in\n'
+            "  inspect*) echo healthy ;;\n"
+            '  "ps -q") echo "$FAKE_RUNNING_PSQL" ;;\n'
+            f"  'ps -aq') [ -e '{root}/removed' ] || echo \"$FAKE_LEFT_PSQL\" ;;\n"
+            f"  rm*) : >'{root}/removed' ;;\n"
+            "esac\n"
+        )
         docker.chmod(0o755)
         if not _host_tar_is_gnu():
             shim = bin_dir / "tar"
@@ -251,6 +276,8 @@ class Install:
             "PATH": f"{bin_dir}:{server_env['PATH']}",
             "PGDATABASE": database,
             "FAKE_COMPOSE_LOG": str(self.log),
+            "FAKE_LEFT_PSQL": "",
+            "FAKE_RUNNING_PSQL": "",
             "FAKE_SERVICES": " ".join(_services("docker-compose.yml")),
             "FAKE_DOT_ENV_PASSWORD": PASSWORD,
             "FAKE_SERVER_PGPASSWORD": server_env.get("PGPASSWORD", ""),
@@ -487,12 +514,11 @@ def test_a_restore_gives_no_right_the_backup_does_not_name(
     assert source.sql(defaults) == before
 
 
-@pytest.mark.parametrize("cut_before", ["REVOKE ALL ON ALL TABLES", "\nCOMMIT;"])
 def test_an_interrupted_restore_keeps_the_rows_and_the_rights(
-    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str, cut_before: str
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
 ) -> None:
-    """Killed before the rights were given back, or just before the end: the
-    database has what it had, so running the restore again still works."""
+    """Killed before the rights were given back: the database has what it had,
+    so running the restore again still works."""
     source, _ = installs
     _seed(source)
     source.sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON restore_probe TO {runtime_role}")
@@ -504,13 +530,190 @@ def test_an_interrupted_restore_keeps_the_rows_and_the_rights(
     before = (source.sql("SELECT count(*) FROM restore_probe"), source.sql(held))
     source.sql("DELETE FROM restore_probe")
 
-    source.run("restore.sh", "--confirm", str(backup), FAKE_CUT_BEFORE=cut_before)
+    source.run("restore.sh", "--confirm", str(backup), FAKE_CUT_BEFORE="REVOKE ALL ON ALL TABLES")
     assert (source.sql("SELECT count(*) FROM restore_probe"), source.sql(held)) == ("0", before[1])
 
     again = source.run("restore.sh", "--confirm", str(backup))
     assert again.returncode == 0, again.stdout + again.stderr
     assert source.sql("SELECT count(*) FROM restore_probe") == before[0]
     assert len(_rights(source, runtime_role, "restore_probe")) == 4
+
+
+_PSQL_WAITS = (
+    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+    "AND application_name = 'bomlens-portal-restore'"
+)
+
+
+@pytest.mark.parametrize("whole_group", [False, True])
+def test_a_restore_that_is_killed_while_psql_is_behind_commits_nothing(
+    installs: tuple[Install, Install], tmp_path: Path, whole_group: bool
+) -> None:
+    """The dump is in the pipe and psql waits for a lock when the script is
+    killed, alone or with everything it started but psql."""
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups with a space" / "killed")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+    before = source.sql("SELECT count(*) FROM restore_probe")
+
+    reader = subprocess.Popen(
+        ["psql", "-tA", "-d", source.database],
+        env=source.env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert reader.stdin is not None and reader.stdout is not None
+    reader.stdin.write("BEGIN;\nSELECT 'held' FROM restore_probe LIMIT 1;\n")
+    reader.stdin.flush()
+    while reader.stdout.readline().strip() != "held":
+        assert reader.poll() is None
+    script = subprocess.Popen(
+        ["bash", str(source.root / "scripts" / "restore.sh"), "--confirm", str(backup)],
+        cwd=source.root,
+        env=source.env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        for _ in range(300):
+            if source.sql(f"{_PSQL_WAITS} AND wait_event_type = 'Lock'") == "1":
+                break
+            assert script.poll() is None, "the restore ended by itself"
+            time.sleep(0.1)
+        else:
+            pytest.fail("psql never waited for the lock")
+        time.sleep(1)  # the script has written what it is going to write
+        if whole_group:
+            # psql is in a container, which a signal to the terminal's group misses.
+            listed = subprocess.run(
+                ["ps", "-A", "-o", "pid=,pgid=,comm="], capture_output=True, text=True, check=True
+            ).stdout
+            for pid, group, name in (line.split(None, 2) for line in listed.splitlines()):
+                if int(group) == script.pid and "psql" not in name:
+                    os.kill(int(pid), signal.SIGKILL)
+        else:
+            script.kill()
+        script.wait(timeout=30)
+    finally:
+        reader.stdin.write("COMMIT;\n")
+        reader.stdin.close()
+        reader.wait(timeout=30)
+        for _ in range(300):
+            if source.sql(_PSQL_WAITS) == "0":
+                break
+            time.sleep(0.1)
+    assert source.sql(_PSQL_WAITS) == "0", "psql still runs"
+    assert source.sql("SELECT count(*) FROM restore_probe") == before
+
+
+def test_the_psql_an_earlier_restore_left_is_removed_first(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "again")
+    result = source.run("restore.sh", "--confirm", str(backup), FAKE_LEFT_PSQL="left-one")
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = (source.root / "docker-calls").read_text().splitlines()
+    assert f"ps -aq --filter label=bomlens-portal.restore={source.root.resolve()}" in calls
+    assert "rm left-one" in calls
+
+
+def test_a_second_restore_is_refused_while_one_runs(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """Neither the running restore nor the application is touched."""
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "second")
+    result = source.run(
+        "restore.sh",
+        "--confirm",
+        str(backup),
+        FAKE_RUNNING_PSQL="still-running",
+        FAKE_LEFT_PSQL="still-running",
+    )
+    assert result.returncode != 0
+    assert "another restore" in result.stderr and "still-running" in result.stderr
+    assert not (source.root / "removed").exists()
+    assert not [c for c in source.calls() if c["argv"][0] in ("stop", "rm")]
+
+
+def test_a_terminal_that_is_held_up_does_not_undo_the_restore(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """Its output is not read for longer than any wait of the script."""
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "held")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+    dump = backup / "postgres.sql.gz"
+    noise = "SELECT repeat('x', 1000);\n" * 400
+    dump.write_bytes(gzip.compress(noise.encode() + gzip.decompress(dump.read_bytes())))
+    _rewrite_checksum(backup, "postgres.sql.gz")
+    script = subprocess.Popen(
+        ["bash", str(source.root / "scripts" / "restore.sh"), "--confirm", str(backup)],
+        cwd=source.root,
+        env=source.env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    time.sleep(25)
+    assert script.poll() is None, "the output was not held up"
+    said = script.communicate(timeout=60)[0]
+    assert script.returncode == 0, said[-2000:]
+    assert source.sql("SELECT string_agg(note, ',') FROM restore_probe") == "from-backup"
+
+
+def test_a_psql_that_fails_after_the_commit_is_not_called_rolled_back(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "unknown")
+    psql = source.root / "bin" / "psql"
+    psql.write_text(
+        "#!/bin/bash\n"
+        f"'{shutil.which('psql')}' \"$@\" || exit\n"
+        '[[ "$*" != *ON_ERROR_STOP=1* ]] || exit 2\n'
+    )
+    psql.chmod(0o755)
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "not known whether" in result.stderr
+    assert "rolled back" not in result.stderr
+
+
+def test_a_dump_that_stops_reading_part_way_is_rolled_back(
+    installs: tuple[Install, Install], tmp_path: Path
+) -> None:
+    """The file reads to its end when it is checked and not when it is replayed."""
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "stops")
+    source.sql("INSERT INTO restore_probe VALUES ('after-backup')")
+    gunzip = source.root / "bin" / "gunzip"
+    gunzip.write_text(
+        "#!/bin/bash\n"
+        f"real='{shutil.which('gunzip')}'\n"
+        # After the application was stopped, the only one left is the replay.
+        'if grep -q \'"stop"\' "$FAKE_COMPOSE_LOG"; then\n'
+        '  "$real" "$@" | sed "/^from-backup/q"\n'
+        "  exit 1\n"
+        "fi\n"
+        'exec "$real" "$@"\n'
+    )
+    gunzip.chmod(0o755)
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "rolled back" in result.stderr
+    assert source.sql("SELECT string_agg(note, ',' ORDER BY note) FROM restore_probe") == (
+        "after-backup,from-backup"
+    )
 
 
 def test_a_table_the_backup_does_not_have_is_named_and_skipped(
@@ -728,6 +931,10 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
             "-T",
             "-e",
             "PGPASSWORD",
+            "-e",
+            "PGAPPNAME=bomlens-portal-restore",
+            "--label",
+            f"bomlens-portal.restore={target.root}",
             "worker-security-check",
             "psql",
             "-v",
