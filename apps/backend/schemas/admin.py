@@ -488,10 +488,11 @@ class PolicyLooseningPreviewOut(BaseModel):
     """
 
     affected_project_count: int = Field(
-        description="Live projects whose group chain the change touches."
+        description="Projects whose group chain the change touches, "
+        "archived ones included."
     )
     loosened_project_count: int = Field(
-        description="Live projects whose resolved build-gate policy or per-gate "
+        description="Projects whose resolved build-gate policy or per-gate "
         "check policy would be weaker afterwards."
     )
     loosened_project_ids: list[uuid.UUID] = Field(
@@ -509,7 +510,7 @@ class GroupMovePreviewOut(PolicyLooseningPreviewOut):
 
     service_tier_lowered_project_count: int = Field(
         default=0,
-        description="Live projects whose effective service tier "
+        description="Projects whose effective service tier "
         "the move would lower (a link left outside, or brought back into, its "
         "service's owner tree).",
     )

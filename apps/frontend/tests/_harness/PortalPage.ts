@@ -243,6 +243,27 @@ export class PortalPage {
       .waitFor({ state: "visible", timeout: 10_000 });
   }
 
+  /**
+   * Archive the open project from its Settings tab, and wait until the page
+   * offers the restore: that is drawn from the project read again.
+   */
+  async archiveProjectFromSettings(): Promise<void> {
+    await this.page.getByTestId("settings-archive-button").click();
+    await this.page.getByTestId("settings-archive-confirm-ok").click();
+    await this.page
+      .getByTestId("settings-unarchive-button")
+      .waitFor({ state: "visible", timeout: 10_000 });
+  }
+
+  /** Restore the open project from its Settings tab, and wait for the archive
+   * button to come back. */
+  async restoreProjectFromSettings(): Promise<void> {
+    await this.page.getByTestId("settings-unarchive-button").click();
+    await this.page
+      .getByTestId("settings-archive-button")
+      .waitFor({ state: "visible", timeout: 10_000 });
+  }
+
   /** Switch the project detail page to `tab` and wait for it to be selected. */
   async openProjectTab(tab: string): Promise<void> {
     const trigger = this.page.getByTestId(`project-detail-tab-${tab}`);

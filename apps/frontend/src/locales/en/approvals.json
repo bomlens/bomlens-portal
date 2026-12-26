@@ -218,7 +218,10 @@
       "outdated": "Another policy change was applied after this was asked, so approving it would be refused. Reject it or ask the requester to make the change again.",
       "loosened_projects_one": "{{count}} project is judged more loosely.",
       "loosened_projects_other": "{{count}} projects are judged more loosely.",
-      "loosened_projects": "{{count}} project is judged more loosely."
+      "loosened_projects": "{{count}} project is judged more loosely.",
+      "exempt_projects": "These projects are exempt from this check, and nobody approved the exemption. Once the check blocks, it does not block them:",
+      "exempt_archived": "{{name}} (archived; applies when it is restored)",
+      "exempt_more": "and {{count}} more"
     },
     "field": {
       "enforcement_mode": "Enforcement",

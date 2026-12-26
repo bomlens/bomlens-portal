@@ -181,7 +181,8 @@ Admin이나 super admin이 승인하고, 요청자는 결정하지 않으며, re
 들어올 수 있습니다. `loosening_only`나 `all`에서는 이런 이동을
 409(`group-move-lowers-service-tier`)로 거절합니다. 응답의 `reason`은
 `service_tier_lowered`이고, `lowered_services`에 서비스 이름이, `lowered_project_count`에
-프로젝트 수가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 이동 미리보기도 옮기기 전에
+프로젝트 수(보관한 프로젝트 포함)가 들어 있습니다. 먼저 요청을 거쳐 연결을 해제하세요. 보관한
+프로젝트의 연결도 해제할 수 있습니다. 이동 미리보기도 옮기기 전에
 같은 내용을 알려 줍니다([그룹 이동](../admin-guide/users-and-teams.md#moving-a-group)).
 
 서비스의 소유 그룹을 옮기는 것도 마찬가지입니다. `GROUP_CASCADE_ENABLED=false`이면 서비스를

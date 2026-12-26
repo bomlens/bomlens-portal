@@ -202,6 +202,11 @@ class LoosenedFieldOut(BaseModel):
         description="The project, for a change that belongs to one project "
         "(a not-applicable declaration or a baseline key).",
     )
+    project_archived: bool = Field(
+        default=False,
+        description="True when that project is archived: the change reaches it "
+        "when it is restored.",
+    )
     field: str
     before: str | bool | float | list[str] | None
     after: str | bool | float | list[str] | None
@@ -232,8 +237,12 @@ class PolicyWriteOut(BaseModel):
         description="Fields that resolve weaker after the write (at most 100)."
     )
     loosened_count: int
-    affected_project_count: int
-    loosened_project_count: int
+    affected_project_count: int = Field(
+        description="Projects the write reaches, archived ones included."
+    )
+    loosened_project_count: int = Field(
+        description="Of those, the projects judged more loosely afterwards."
+    )
 
 
 __all__ = [

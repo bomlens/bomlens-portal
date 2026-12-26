@@ -298,7 +298,9 @@ A declaration or designation made while its gate observes or warns applies
 directly, since it loosens nothing then. So that it cannot neutralise a later
 block unapproved, a check policy write that makes a gate block (on a group or
 the organization) is a loosening under `loosening_only` or `all` for every
-live project that has such an exemption no change request approved. Each of
+project that has such an exemption no change request approved. Archived
+projects count, because the exemption is back when the project is restored;
+their entry adds `project_archived: true`. Each of
 those projects is listed in `loosened` with its `project_id`, `field`
 `enforcement_mode` and `after` `block`. A declaration or designation records
 the request that approved it; one made directly, or made before this rule
@@ -316,7 +318,8 @@ findings stay open. On a blocking gate that new designation is itself a
 loosening change.
 
 Moving a group or deleting one is not held for approval. The audit row of a
-move or a delete records how many live projects would be gated more weakly
+move or a delete records how many projects, archived ones included, would be
+gated more weakly
 (`policy_loosened_project_count`) and their ids (`policy_loosened_project_ids`,
 at most 100). Super admins can see the same numbers before acting:
 

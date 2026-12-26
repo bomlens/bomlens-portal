@@ -368,6 +368,114 @@ async def test_a_move_preview_names_an_unapproved_exemption(
     assert preview.json()["loosened_project_ids"] == [str(x.w.p_grand.id)]
 
 
+async def _archive(client: AsyncClient, x: WritesWorld) -> None:
+    response = await client.delete(
+        f"/v1/projects/{x.w.p_grand.id}", headers=bearer(x.w.child_admin)
+    )
+    assert response.status_code == 204, response.text
+
+
+async def _restore(client: AsyncClient, x: WritesWorld) -> None:
+    response = await client.patch(
+        f"/v1/projects/{x.w.p_grand.id}",
+        json={"archived": False},
+        headers=bearer(x.w.super_admin),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["archived_at"] is None
+
+
+async def _enforcement(client: AsyncClient, x: WritesWorld) -> str:
+    from services.security_check_policy import resolve_check_policy
+
+    async with factory_of(client)() as session:
+        policy = await resolve_check_policy(session, x.w.p_grand.id, OBSERVED)
+    return str(policy.enforcement_mode)
+
+
+@pytest.mark.parametrize("how", ("declaration", "designation"))
+@pytest.mark.parametrize("scope", ("group", "organization"))
+async def test_archiving_a_project_does_not_take_its_exemption_out_of_the_judgment(
+    client: AsyncClient, requests_on: None, scope: str, how: str
+) -> None:
+    """Exempted directly, archived, the gate made to block, restored: the
+    block waits for a second person, who is told which project and that it is
+    archived, and the restored project is not exempt from a block nobody
+    approved."""
+    x = await seed_writes_world(client)
+    await _exempt(client, x, how)
+    await _archive(client, x)
+    user, url = (
+        (x.w.child_admin, _group_gate(x.w.child, OBSERVED))
+        if scope == "group"
+        else (x.w.super_admin, _org_gate(x.w.org, OBSERVED))
+    )
+    asked = await client.put(url, json={"enforcement_mode": "block"}, headers=bearer(user))
+    assert asked.status_code == 202, asked.text
+    body = asked.json()
+    named = [item for item in body["loosened"] if item.get("project_id")]
+    assert named == [
+        {
+            "group_id": str(x.w.grand.id),
+            "project_id": str(x.w.p_grand.id),
+            "project_archived": True,
+            "field": "enforcement_mode",
+            "before": "observe",
+            "after": "block",
+            "hidden": False,
+        }
+    ]
+    assert 1 <= body["loosened_project_count"] <= body["affected_project_count"]
+    [request] = await _requests_of(client, x)
+    assert [
+        (item["project_id"], item["project_archived"]) for item in request.payload["loosened"]
+    ] == [(str(x.w.p_grand.id), True)]
+
+    await _restore(client, x)
+    assert await _enforcement(client, x) == "observe"
+    if scope == "group":
+        # Restoring changes nothing the request was judged on: it still applies.
+        approved = await decide(client, x.w.child_admin2, body["change_request_id"])
+        assert approved.status_code == 200, approved.text
+        assert await _enforcement(client, x) == "block"
+
+
+async def test_an_approved_exemption_of_an_archived_project_does_not_count(
+    client: AsyncClient, requests_on: None
+) -> None:
+    x = await seed_writes_world(client)
+    await _approved_declaration_then_observe(client, x)
+    await _archive(client, x)
+    again = await client.put(
+        _group_gate(x.w.child, OBSERVED),
+        json={"enforcement_mode": "block"},
+        headers=bearer(x.w.child_admin),
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["classification"] == "other"
+
+
+async def test_a_move_preview_names_an_archived_project(
+    client: AsyncClient, requests_on: None
+) -> None:
+    x = await seed_writes_world(client, mode="off")
+    await _exempt(client, x, "declaration")
+    await _archive(client, x)
+    put = await client.put(
+        _group_gate(x.w.sibling, OBSERVED),
+        json={"enforcement_mode": "block"},
+        headers=bearer(x.w.sibling_admin),
+    )
+    assert put.status_code == 200, put.text
+    preview = await client.get(
+        f"/v1/admin/teams/{x.w.grand.id}/reparent-preview",
+        params={"new_parent_id": str(x.w.sibling.id)},
+        headers=bearer(x.w.super_admin),
+    )
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["loosened_project_ids"] == [str(x.w.p_grand.id)]
+
+
 async def test_the_appliers_record_the_request_they_carry_out(
     client: AsyncClient, requests_on: None
 ) -> None:

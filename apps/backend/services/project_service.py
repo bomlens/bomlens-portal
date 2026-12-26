@@ -23,6 +23,8 @@ writable so the additional clause is intentionally absent.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import structlog
@@ -73,6 +75,21 @@ class ProjectSlugConflict(ProjectError):
 class ProjectForbidden(ProjectError):
     status_code = 403
     title = "Forbidden"
+
+
+class ProjectArchiveNotAccepted(ProjectError):
+    """``archived: true`` in an update, which only restores."""
+
+    status_code = 422
+    title = "Archive Not Accepted Here"
+
+
+class ProjectBusy(ProjectError):
+    """A restore could not get its locks in time: an upload is being judged,
+    or the project's group is being moved or deleted. Nothing was changed."""
+
+    status_code = 503
+    title = "Project Busy"
 
 
 class ProjectCredentialEncryptionError(ProjectError):
@@ -387,14 +404,32 @@ async def get_project(
     return project
 
 
+@dataclass(frozen=True)
+class RestoreSteps:
+    """What a restore does beyond clearing ``archived_at``. Given by
+    :mod:`services.project_restore`, not imported here: the build gate imports
+    this module, and nothing on its path may reach the exceptions."""
+
+    #: Locks what the restore changes and reads the project again.
+    lock: Callable[[AsyncSession, Project], Awaitable[None]]
+    #: After ``archived_at`` is cleared, before the commit.
+    after: Callable[[AsyncSession, uuid.UUID, CurrentUser], Awaitable[None]]
+
+
 async def update_project(
     session: AsyncSession,
     *,
     project_id: uuid.UUID,
     payload: ProjectUpdate,
     actor: CurrentUser,
+    restore_steps: RestoreSteps | None = None,
 ) -> Project:
-    """Patch updatable fields. Requires role >= team_admin in the target team."""
+    """Patch updatable fields. Requires role >= team_admin in the target team.
+
+    ``archived=False`` restores an archived project and does nothing to an
+    active one: sent alone, it writes nothing, not even an audit row. Callers
+    that may restore go through :func:`services.project_restore.update_project`.
+    """
     project = await _load_project(session, project_id)
     if not await _can_write_project(session, actor, project):
         raise ProjectForbidden("requires role >= team_admin within the project's team")
@@ -406,6 +441,21 @@ async def update_project(
     # is a legitimate "clear this field" value — distinguishing "unset" from
     # "explicit null" is what gives us PATCH semantics.
     updates = payload.model_dump(exclude_unset=True)
+
+    archived = updates.pop("archived", None)
+    if archived:
+        raise ProjectArchiveNotAccepted(
+            "archived accepts only false, which restores the project;"
+            " archive it with DELETE /v1/projects/{project_id}"
+        )
+    restore = archived is False
+    if restore and project.archived_at is not None:
+        if restore_steps is None:
+            raise RuntimeError("a restore goes through services.project_restore")
+        await restore_steps.lock(session, project)
+    restore = restore and project.archived_at is not None
+    if not restore and not updates and "archived" in payload.model_fields_set:
+        return project
 
     # C-2 round-trip guard — a git_url read back from the API has its userinfo
     # redacted to ``https://***@host/...``. The settings form prefills git_url
@@ -465,8 +515,14 @@ async def update_project(
         audit_fields.append("git_credential")
 
     project.updated_at = datetime.now(tz=UTC)
+    if restore:
+        project.archived_at = None
+        audit_fields.append("archived_at")
 
     try:
+        if restore and restore_steps is not None:
+            await session.flush()
+            await restore_steps.after(session, project_id, actor)
         await session.commit()
     except IntegrityError as exc:
         # Currently no updatable field is unique-constrained, but `name` could
@@ -481,6 +537,7 @@ async def update_project(
     log.info(
         "project_updated",
         project_id=str(project.id),
+        restored=restore,
         fields=audit_fields,
         credential_changed=credential_changed,
     )
@@ -517,11 +574,14 @@ async def archive_project(
 
 
 __all__ = [
+    "ProjectArchiveNotAccepted",
+    "ProjectBusy",
     "ProjectCredentialEncryptionError",
     "ProjectError",
     "ProjectForbidden",
     "ProjectNotFound",
     "ProjectSlugConflict",
+    "RestoreSteps",
     "archive_project",
     "create_project",
     "get_project",

@@ -142,7 +142,8 @@ async def owner_move_lowering(
     new_organization_id: uuid.UUID,
 ) -> ReparentLowering:
     """What moving *service* to *new_owner_id* does to the effective service
-    tier of its live linked projects.
+    tier of its linked projects, archived ones included: a restored project
+    is read with the links it has then.
 
     Before: the project's contexts as the gate counts them now
     (:func:`project_contexts`). After: the same without this service, plus
@@ -154,7 +155,7 @@ async def owner_move_lowering(
         await session.execute(
             select(Project.id, Project.group_id)
             .join(ServiceProject, ServiceProject.project_id == Project.id)
-            .where(ServiceProject.service_id == service.id, Project.archived_at.is_(None))
+            .where(ServiceProject.service_id == service.id)
             .order_by(Project.id)
         )
     ).all()
@@ -181,7 +182,7 @@ async def owner_move_lowering(
 
 @dataclass(frozen=True)
 class ReparentLowering:
-    """The live projects of a moved subtree whose effective service tier the
+    """The projects of a moved subtree, archived or not, whose effective service tier the
     move lowers, counted, and the services whose links make it so, by name."""
 
     project_count: int = 0
@@ -201,17 +202,17 @@ async def reparent_lowering(
     A move changes the paths of the moved subtree only, and a link counts
     when its project is in the service's owner tree
     (:func:`services.group_service.in_subtree`, the in-memory form of the
-    reads' predicate). So only the subtree's live projects can change: a
+    reads' predicate). So only the subtree's projects can change: a
     link the move leaves outside its owner tree stops counting, one it
     brings back in counts again. Each project's contexts before and after
     go through the link gate's own test
     (:func:`services.finding_priority.service_set_change_lowers_priority`).
     """
     from services.group_service import in_subtree
-    from services.policy_loosening_preview import _live_projects, _subtree, moved_path
+    from services.policy_loosening_preview import _projects_in, _subtree, moved_path
 
     subtree = await _subtree(session, group_id)
-    projects = await _live_projects(session, list(subtree))
+    projects = await _projects_in(session, list(subtree))
     if not projects:
         return ReparentLowering()
     group_of = dict(projects)

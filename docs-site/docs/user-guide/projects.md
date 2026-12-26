@@ -11,7 +11,7 @@ sidebar_position: 1
 A **project** is the unit of source-tracked software the portal knows about. It owns scans, components, vulnerabilities, license findings, obligations, and a generated `NOTICE` file. Most workflows start by adding a project.
 
 :::note Audience
-Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; `team_admin` to change visibility.
+Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; `team_admin` to restore an archived project or change visibility.
 :::
 
 ## Anatomy of a project
@@ -163,6 +163,30 @@ See [Roadmap](#roadmap) for `organization` (org-wide read) availability.
 `DELETE /v1/projects/{id}` performs a soft-delete (archive). The portal does not currently expose a permanent-delete operation; audit-log entries persist regardless.
 
 The Archive action lives on **Project Settings → Archive** and uses an inline confirm strip to prevent accidents.
+
+### Restore an archived project {#restore}
+
+Open the project (on its group's page, tick **Include archived** to list it) and select **Unarchive project** in **Project Settings → Archive**. Over the API, send `{"archived": false}` to `PATCH /v1/projects/{id}`. A `developer` can archive a project, but only a `team_admin` of its team or a `super_admin` can restore it; anyone else gets `403`. Restoring an active project changes nothing. `"archived": true` is refused with `422`: archive with `DELETE`. A `503` with `Retry-After` means an upload was being judged or the group was being changed; nothing was restored, so try again. The restore is one `unarchive` row in the audit log.
+
+What comes back:
+
+- Scans, uploads and edits work again, and the project returns to lists, dashboards and service pages. Its history, settings, API keys, webhook secret and service links were never removed.
+- Webhook deliveries are accepted again with the same secret. See [Archived projects](../ci-integration/webhooks.md#archived-projects) for deliveries sent in the meantime.
+- Scheduled scans run at their next time. Runs missed while archived are not made up.
+- Approved exceptions, including those of the group, apply to the project's security findings at once, and their deadlines, priorities and open gate verdicts are computed again.
+
+What does not:
+
+- Deadlines are not extended by the time the project was archived. A finding whose deadline passed meanwhile is overdue as soon as the project is restored. With `FINDING_HISTORY_ENABLED` on, the next hourly run records it as a missed deadline. Deadlines that passed longer ago send no notification and show only in the overdue list.
+- Capacity retries and follow-up scans dropped because of the archive do not run. Start a scan instead.
+- Daily posture snapshots have no rows for the archived days.
+- A project removed with its team cannot be restored: deleting a team deletes its archived projects.
+
+:::caution Archived because a credential leaked?
+The webhook secret, the stored repository credential and the project's API keys work again as they were. If you archived the project because one of them leaked, revoke it at its source and replace it before you rely on the project again.
+:::
+
+The findings are those of the last scan until you scan again. New vulnerabilities published since are matched when the project's turn in the automatic re-match comes, or in the next scan.
 
 ## Private repositories
 

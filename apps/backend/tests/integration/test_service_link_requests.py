@@ -580,6 +580,35 @@ async def test_a_group_move_that_lowers_a_tier_is_refused_while_approval_is_aske
     assert await _parent_of(client, x.w.grand.id) == x.w.child.id
 
 
+async def _archive(client: AsyncClient, x: ServiceWorld) -> None:
+    response = await client.delete(
+        f"/v1/projects/{x.w.p_grand.id}", headers=bearer(x.w.child_admin)
+    )
+    assert response.status_code == 204, response.text
+
+
+async def test_a_group_move_counts_an_archived_project_and_its_unlink_clears_it(
+    client: AsyncClient,
+) -> None:
+    """Archiving ``p_grand`` first does not get the move past the refusal, and
+    the way out the refusal names works for an archived project: its unlink
+    goes through a request."""
+    x = await seed_service_world(client, "loosening_only")
+    await _with_grand_sandbox(client, x)
+    await _archive(client, x)
+    preview = await _move_preview(client, x, x.w.grand, x.w.sibling)
+    assert preview["service_tier_lowered_project_count"] == 1
+    assert preview["refused"] is True
+    moved = await _move(client, x, x.w.grand, x.w.sibling)
+    assert moved.status_code == 409, moved.text
+    assert moved.json()["lowered_project_count"] == 1
+    assert "archived" in moved.json()["detail"]
+    assert await _parent_of(client, x.w.grand.id) == x.w.child.id
+
+    asked = await _unlink(client, x.w.child_admin, x.service_id, x.w.p_grand.id)
+    assert asked.status_code == 202, asked.text
+
+
 async def test_off_a_group_move_that_lowers_a_tier_applies(client: AsyncClient) -> None:
     x = await seed_service_world(client, "off")
     await _with_grand_sandbox(client, x)
@@ -775,6 +804,19 @@ async def test_an_owner_move_that_lowers_a_tier_is_refused_while_approval_is_ask
     assert body["reason"] == "service_tier_lowered"
     assert body["lowered_services"] == ["edge"]
     assert body["lowered_project_count"] == 1
+    assert await _owner_of(client, edge) == x.w.grand.id
+
+
+async def test_an_owner_move_counts_an_archived_project(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x, edge, admin = await _owner_world(client, "loosening_only")
+    await _archive(client, x)
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    moved = await patch(client, admin, edge, owner_group_id=str(x.w.child.id))
+    assert moved.status_code == 409, moved.text
+    assert moved.json()["lowered_project_count"] == 1
+    assert "archived" in moved.json()["detail"]
     assert await _owner_of(client, edge) == x.w.grand.id
 
 

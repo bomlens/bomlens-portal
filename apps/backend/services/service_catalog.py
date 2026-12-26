@@ -803,8 +803,8 @@ async def _refuse_lowering_owner_move(
     if lowering.project_count:
         raise ServiceConflict(
             f"the move would lower the service tier of {lowering.project_count} project(s) "
-            "while the organization asks for approval; unlink them through a change "
-            "request first",
+            "(archived ones included) while the organization asks for approval; "
+            "unlink them through a change request first",
             type_=CONFLICT_OWNER_MOVE_LOWERS_TIER,
             extensions={
                 "reason": "service_tier_lowered",

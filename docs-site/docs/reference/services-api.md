@@ -215,7 +215,8 @@ link outside its service's owner tree, so the findings list stops counting it,
 or bring a stale link back in. Under `loosening_only` or `all` such a move is
 refused with 409 `group-move-lowers-service-tier` (`reason`
 `service_tier_lowered`, the services by name in `lowered_services`, and
-`lowered_project_count`); unlink through a request first. The move preview
+`lowered_project_count`, archived projects included); unlink through a request
+first, which works for an archived project too. The move preview
 reports the same before you move ([group moves](../admin-guide/users-and-teams.md#moving-a-group)).
 
 Moving a service to another owner group can do the same: with

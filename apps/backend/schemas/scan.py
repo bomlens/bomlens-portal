@@ -448,6 +448,10 @@ class ProjectUpdate(BaseModel):
     """
     Inbound payload for PATCH /v1/projects/{project_id}.
 
+    `archived` restores only: archiving is `DELETE /v1/projects/{id}`, which a
+    developer may call, while this route needs the group admin role. Accepting
+    `true` here would give one action two roles, so it is refused with 422.
+
     `team_id` and `slug` are intentionally NOT updatable: changing the team
     would require re-scoping every audit log, scan, and finding; changing the
     slug would invalidate webhook URLs and CLI bookmarks. If the product ever
@@ -462,6 +466,14 @@ class ProjectUpdate(BaseModel):
     git_url: str | None = Field(default=None, max_length=2048)
     default_branch: str | None = Field(default=None, max_length=255)
     visibility: ProjectVisibility | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "Send `false` to restore an archived project; on an active project "
+            "it changes nothing. `true` is refused with 422: archive with "
+            "`DELETE /v1/projects/{project_id}`."
+        ),
+    )
     # Gap #27 — outbound license. A blank string clears the declaration (the
     # validator normalises it to None), which is how the settings form removes
     # one: unlike the write-only credential below, this value is readable, so

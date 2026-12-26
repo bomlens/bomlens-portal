@@ -118,6 +118,28 @@ function loosenedEntries(payload: Json): Loosened[] {
   return [...byField.values()];
 }
 
+/** A project exempt from the check a request makes block, with nobody having
+ * approved the exemption. */
+export interface ExemptProject {
+  id: string;
+  /** The change reaches it when it is restored. */
+  archived: boolean;
+}
+
+/** The projects a check policy request is a loosening for because of their
+ * own exemption: the entries of `payload.loosened` that name a project. */
+export function exemptProjects(request: ChangeRequest): ExemptProject[] {
+  if (request.target_kind !== "check_policy") return [];
+  const listed = Array.isArray(request.payload.loosened) ? request.payload.loosened : [];
+  return listed
+    .map(record)
+    .filter((item) => typeof item.project_id === "string")
+    .map((item) => ({
+      id: String(item.project_id),
+      archived: item.project_archived === true,
+    }));
+}
+
 /**
  * The rows of a request. A field the server judged loosened is marked, and
  * one the kind's own rows do not have gets a row of its own (with its raw

@@ -57,6 +57,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- **Unarchive project** in the project settings always failed with 422, and
+  nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
+  `{"archived": false}` from a team admin. Approved exceptions, deadlines,
+  priorities and open gate verdicts are brought up to date; scans and webhook
+  deliveries missed meanwhile are not made up. `"archived": true` stays 422.
+- The declarations of archived projects also count when a policy change is
+  judged for approval, in the group move preview, and in the service tier check
+  of a group or service move, since a project can be restored. The change
+  request names the exempt projects and marks the archived ones.
 - The empty SLA cell's help text no longer says the severity has no SLA when the
   deadline has not been calculated yet. A newly seeded demo gives its findings SLA
   deadlines; an already seeded one is not updated.
