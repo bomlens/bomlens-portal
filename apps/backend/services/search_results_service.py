@@ -68,7 +68,7 @@ from sqlalchemy import Select, String, cast, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from core.authz import team_scope_filter
-from core.sql_safety import escape_like
+from core.sql_safety import escape_like, git_url_without_credentials
 from models import (
     Component,
     ComponentVersion,
@@ -325,7 +325,7 @@ async def _projects(
             or_(
                 Project.name.ilike(like, escape="\\"),
                 Project.slug.ilike(like, escape="\\"),
-                Project.git_url.ilike(like, escape="\\"),
+                git_url_without_credentials(Project.git_url).ilike(like, escape="\\"),
             )
         )
     )

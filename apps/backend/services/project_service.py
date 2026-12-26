@@ -37,7 +37,7 @@ from core.audit import bind_audit_team as _bind_audit_team
 from core.crypto import SecretEncryptionError, encrypt_secret
 from core.pii_mask import url_userinfo_is_redacted
 from core.security import CurrentUser
-from core.sql_safety import escape_like
+from core.sql_safety import escape_like, git_url_without_credentials
 from models import Project
 from schemas.scan import ProjectCreate, ProjectUpdate
 
@@ -329,7 +329,7 @@ async def list_projects(
         predicate = or_(
             Project.name.ilike(like, escape="\\"),
             Project.slug.ilike(like, escape="\\"),
-            Project.git_url.ilike(like, escape="\\"),
+            git_url_without_credentials(Project.git_url).ilike(like, escape="\\"),
         )
         conds.append(predicate)
 

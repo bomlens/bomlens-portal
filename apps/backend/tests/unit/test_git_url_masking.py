@@ -25,6 +25,7 @@ from core.pii_mask import (
 )
 from core.url_guard import GitUrlValidationError, validate_git_url
 from schemas.scan import ProjectPublic
+from schemas.search_results import ProjectResult
 
 # (raw git_url, the substring that must be GONE from every masked surface)
 _CREDENTIALED_URLS = [
@@ -153,3 +154,11 @@ def test_an_address_with_a_control_character_is_refused(character: str) -> None:
     with pytest.raises(GitUrlValidationError, match="control character") as refused:
         validate_git_url(f"https://8.8.8.8/o/pw-SECRET{character}r")
     assert "SECRET" not in str(refused.value)
+
+
+@pytest.mark.parametrize("raw", [url for url, _ in _CREDENTIALED_URLS] + _CLEAN_URLS)
+def test_a_search_result_shows_the_address_as_the_project_does(raw: str) -> None:
+    result = ProjectResult(
+        project_id=uuid.uuid4(), project_name="p", project_slug="p", git_url=raw
+    )
+    assert result.model_dump(mode="json")["git_url"] == _project_public(raw)["git_url"]
