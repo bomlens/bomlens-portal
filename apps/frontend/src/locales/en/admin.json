@@ -9,7 +9,8 @@
       "disk": "Disk",
       "audit": "Audit log",
       "health": "System health",
-      "backup": "Backups"
+      "backup": "Backups",
+      "tasks": "Scheduled tasks"
     }
   },
   "admin": {
@@ -771,6 +772,200 @@
         "namespaces": "Namespaces for account-wide installations",
         "saved": "Saved.",
         "empty": "No GitHub App credentials are registered."
+      }
+    },
+    "tasks": {
+      "title": "Scheduled tasks",
+      "subtitle": "Background tasks the scheduler sends, and how each last ran.",
+      "refresh": "Refresh",
+      "utc_note": "Schedule times are in UTC. Run history is kept for {{days}} days.",
+      "empty_title": "No tasks match",
+      "empty": "Choose another filter.",
+      "filter": {
+        "label": "Filter by state",
+        "all": "All",
+        "attention": "Needs attention"
+      },
+      "column": {
+        "name": "Task",
+        "schedule": "Schedule",
+        "result": "Last result",
+        "last_run": "Last run",
+        "next": "Next due",
+        "state": "State"
+      },
+      "state": {
+        "late": "Late",
+        "stalled": "Stalled",
+        "failed": "Failed",
+        "interrupted": "Interrupted",
+        "skipped": "Skipped",
+        "retrying": "Retry expected",
+        "unknown": "Unknown",
+        "never_ran": "No run recorded",
+        "running": "Running",
+        "ok": "On schedule",
+        "off": "Off",
+        "missed": "Missed",
+        "unlisted": "Not in schedule"
+      },
+      "outcome": {
+        "running": "Running",
+        "succeeded": "Finished",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "retrying": "Retried",
+        "interrupted": "Interrupted"
+      },
+      "schedule": {
+        "unlisted": "Not in this server's schedule",
+        "every": "Every {{period}}",
+        "crontab": "Cron {{value}} (UTC)",
+        "hourly": "Hourly at :{{minute}}",
+        "every_hours": "Every {{count}} hours at :{{minute}}",
+        "daily": "Daily at {{time}} UTC",
+        "weekly": "{{day}} at {{time}} UTC"
+      },
+      "weekday": {
+        "sun": "Sundays",
+        "mon": "Mondays",
+        "tue": "Tuesdays",
+        "wed": "Wednesdays",
+        "thu": "Thursdays",
+        "fri": "Fridays",
+        "sat": "Saturdays"
+      },
+      "duration": {
+        "seconds": "{{count}} s",
+        "minutes": "{{count}} min",
+        "hours": "{{count}} h",
+        "days": "{{count}} d"
+      },
+      "beat": {
+        "ok": "The scheduler is publishing.",
+        "stale": "The scheduler has stopped publishing. Check the beat container.",
+        "unknown": "It is not known whether the scheduler is running: it has recorded nothing, or Redis cannot be read.",
+        "last_published": "Last published",
+        "started": "The scheduler has just started. Nothing is due from it yet."
+      },
+      "drawer": {
+        "action_heading": "What to do",
+        "task": "Task name",
+        "queue": "Queue",
+        "time_limit": "Time limit",
+        "last_success": "Last finished",
+        "runs_heading": "Recent runs",
+        "no_runs": "No run is recorded for this entry.",
+        "more": "Load more",
+        "history_note": "Runs started by hand and runs recorded before 0.32.0 are not tied to a schedule, so they are not listed here. Rows from before 0.32.0 record no cause and count a retried attempt as failed.",
+        "detail": "Result code",
+        "finished_note": "Finished means the task ended without an error, not how much it did.",
+        "after_failure": "An earlier run failed, was interrupted, or never reported an end. A task that hits its time limit or is killed every time can look like it is only running."
+      },
+      "run": {
+        "attempt": "Attempt {{count}}",
+        "open_for": "open for {{period}}",
+        "past_limit": "Open past the time limit. The process was probably killed and nothing reported the end.",
+        "interrupted_note": "When the run stopped is not recorded, so no duration is shown.",
+        "no_cause": "No cause was recorded for this run. Runs from before 0.32.0 have none."
+      },
+      "action": {
+        "late": {
+          "beat_not_publishing": "The scheduler is not publishing. Check that the beat container is running and read its log.",
+          "not_published": "The scheduler publishes other tasks but not this one. Compare the environment of the beat and backend containers, then restart beat.",
+          "no_worker": "The task was published but no worker consumes its queue. Start the worker for this queue.",
+          "queue_backlog": "The task was published and messages are waiting in its queue. Look for a long task holding the worker.",
+          "no_record": "The task was published and its queue is empty, but no run is recorded. The message may have expired, a busy worker may still hold it, or the history could not be saved. Read the worker log.",
+          "queue_unknown": "The queue could not be read, so the cause cannot be told. Check Redis.",
+          "no_reply": "No worker answered. None may be running, or all of them may be too busy to answer. Check the worker containers for this queue."
+        },
+        "stalled": "The run is open past its time limit. Read the worker log and check that the worker is still up.",
+        "failed": "Read the error below, then look for the task id in the worker log. If the run says it was retried, no further attempt followed.",
+        "interrupted": "The run did not report its end. Check the worker for restarts or memory kills.",
+        "skipped": "The task did no work. See the reason below.",
+        "skipped_normal": "Nothing to do: the reason below is expected.",
+        "retrying": "The attempt failed and another will run. If it stays like this, read the worker log.",
+        "unknown": "The scheduler's notes could not be read or are missing, so lateness cannot be judged. Check Redis and the beat container.",
+        "never_ran": "No run is recorded for this entry. The history starts at 0.32.0 and is kept for a limited number of days.",
+        "running": "The task is running now.",
+        "ok": "Nothing to do.",
+        "off": "The feature is switched off. Turn it on if you expect this task to work.",
+        "missed": "A due run did not happen while the scheduler was down, and it will not be made up. The next one is at the time below. If you need it now, run the task by hand.",
+        "unlisted": "This server's schedule does not have this entry. Compare the settings of the beat and backend containers."
+      },
+      "reason": {
+        "disabled": "The feature is switched off.",
+        "not_configured": "No destination is configured, so there is nowhere to send the work.",
+        "metrics_disabled": "The metrics endpoint is off, so there is nothing to sample.",
+        "not_armed": "Nobody has previewed this change on this installation yet.",
+        "refresh_disabled": "Downloading is switched off. The re-check against the stored data still ran.",
+        "no_products_mapped": "No component maps to a tracked product.",
+        "locked_or_not_succeeded": "Another worker held the scan, or it had not succeeded.",
+        "ignored": "The task asked for its result to be dropped.",
+        "empty_catalog": "There are no vulnerabilities yet, so there is nothing to score.",
+        "feed_unavailable": "The feed could not be downloaded. The end-of-life and malicious package refreshes still re-check the stored data.",
+        "feed_below_sanity_floor": "The feed had implausibly few entries, so the stored data was kept.",
+        "below_relative_floor": "The list shrank sharply, so nothing was deleted.",
+        "no_dataset": "The feed has no data for a needed release cycle.",
+        "snapshot_too_large": "The downloaded data is over the size limit and was not stored.",
+        "invalid_scan_id": "The task was given a scan id that is not valid.",
+        "refused_empty_replacement_malformed": "The new result was empty or malformed, so the existing findings were kept.",
+        "sbom_file_missing": "The stored SBOM file is gone.",
+        "trivy_failed": "Trivy returned an error. The previous database is still in use.",
+        "trivy_not_installed": "Trivy is not installed in this image.",
+        "trivy_timeout": "Trivy ran out of time. The previous database is still in use.",
+        "unexpected": "The task hit an unexpected error ({{type}}) and did no work.",
+        "other": "The task did no work: {{reason}}."
+      },
+      "entry": {
+        "anonymisation-expiry-sweep-daily": "Retires user anonymisation requests whose approval time has passed.",
+        "audit-export-every-five-minutes": "Sends new audit log rows to the configured log collector.",
+        "audit-log-retention-report-daily": "Counts audit log rows old enough to be purged. It deletes nothing.",
+        "auth-token-retention-daily": "Deletes expired refresh and password reset tokens.",
+        "bomlens-engine-reaper-five-minutely": "Removes scan engine containers that outlived their scan.",
+        "change-request-expiry-hourly": "Closes policy change requests nobody decided in time.",
+        "commit-status-guard-five-minutely": "Posts pending commit statuses still owed and checks who wrote the portal's statuses.",
+        "daily-auto-backup": "Backs up the database and files, and prunes old automatic backups.",
+        "deployment-record-retention-daily": "Deletes replaced deployment records past their retention.",
+        "eol-catalog-refresh-weekly": "Refreshes end-of-life data and re-checks components against it.",
+        "epss-catalog-refresh-daily": "Downloads exploit prediction (EPSS) scores for known vulnerabilities.",
+        "finding-episode-retention-daily": "Deletes finding history past its retention.",
+        "finding-episode-seed-hourly": "Records the findings that are already open in the finding history.",
+        "finding-priority-backfill-daily": "Recomputes the stored priority of every finding.",
+        "finding-priority-catch-up-five-minutely": "Recomputes priorities that are behind their inputs.",
+        "gate-verdict-repost-five-minutely": "Posts build gate results again when a post failed or is unknown.",
+        "gate-verdict-retention-daily": "Deletes old build gate results that are no longer current.",
+        "kev-catalog-refresh-daily": "Downloads the known exploited vulnerabilities (KEV) list and marks matching vulnerabilities.",
+        "malicious-catalog-refresh-weekly": "Refreshes the malicious package list and re-checks components against it.",
+        "operational-retention-daily": "Deletes old notifications, webhook deliveries, report downloads and task history.",
+        "posture-snapshot-hourly": "Records one risk posture row per project per day.",
+        "posture-snapshot-retention-daily": "Deletes risk posture rows past their retention.",
+        "queue-backlog-alert-every-five-minutes": "Alerts when a work queue stays backed up.",
+        "sca-identity-backfill-quarter-hourly": "Links scan findings that a save left unlinked.",
+        "sca-verdict-consistency-daily": "Checks that the layers of SCA verdicts agree. It changes nothing.",
+        "scan-retention-six-hourly": "Deletes superseded and aged scans.",
+        "scan-schedule-poll-15-minutes": "Starts the scans that project schedules make due.",
+        "scan-source-cleaner-six-hourly": "Deletes preserved source archives that a newer scan replaced.",
+        "security-check-alerts-daily": "Warns project admins about baseline keys that are about to stop working.",
+        "security-check-reclaim-ten-minutely": "Re-sends lost security check uploads and removes leftover files.",
+        "security-check-retention-six-hourly": "Deletes security check documents past their retention.",
+        "security-check-unit-retire-sweep-daily": "Retires verdict units that have had no baseline run for a long time.",
+        "security-finding-exception-expiry-daily": "Ends finding exceptions whose last day has passed.",
+        "security-finding-initial-calc-quarter-hourly": "Computes the first state of pairs that already had history.",
+        "security-finding-sla-refresh-hourly": "Fills and updates the deadlines of security findings.",
+        "security-finding-sla-sweep-daily": "Alerts people about security findings that passed their deadline.",
+        "source-archive-cleaner-six-hourly": "Deletes uploaded source archives that were abandoned.",
+        "stale-scan-reaper-half-hourly": "Closes scans whose worker stopped while they were running.",
+        "toolchain-cache-cleaner-default-six-hourly": "Keeps the dependency cache of the default worker under its size limit.",
+        "toolchain-cache-cleaner-scan-six-hourly": "Keeps the dependency cache of the scan worker under its size limit.",
+        "trivy-db-refresh-weekly": "Downloads a new vulnerability database.",
+        "vuln-sla-sweep-daily": "Alerts teams about vulnerabilities that passed their fix deadline.",
+        "vulnerability-rematch-six-hourly": "Re-matches saved SBOMs against the current vulnerability database.",
+        "workspace-cleaner-half-hourly": "Removes scan working folders left behind."
+      },
+      "state_attention": {
+        "skipped": "Skipped, needs a look",
+        "running": "Running, needs a look"
       }
     }
   }

@@ -316,7 +316,9 @@ than the optional token.
 ### How a run ended {#task-run-outcomes}
 
 Each execution of a background task is one row in the `task_runs` table, and
-`outcome` says how it ended:
+`outcome` says how it ended. [Scheduled tasks](./scheduled-tasks.md) shows the
+runs on screen.
+
 
 | `outcome` | Meaning |
 | --- | --- |

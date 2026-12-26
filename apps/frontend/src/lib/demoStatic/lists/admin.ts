@@ -20,6 +20,7 @@ import {
   type Query,
   type Row,
 } from "@/lib/demoStatic/lists/core";
+import { keysetPage } from "@/lib/demoStatic/lists/securityFindings";
 import type { ListHandler } from "@/lib/demoStatic/lists/types";
 
 const PAGE_MAX = 1_000_000;
@@ -207,4 +208,41 @@ export const adminAudit: ListHandler = {
 export const adminScans: ListHandler = {
   name: "admin-scans",
   answer: (f, q) => scans(f, q),
+};
+
+/** Task runs (admin_task_service): newest first, keyset paged, no total. */
+function taskRuns(full: Row, query: Query): Row {
+  onlyParams(query, ["schedule", "task", "celery_task_id", "outcome", "limit", "cursor"]);
+  const outcome = enumParam(query, "outcome", [
+    "running",
+    "succeeded",
+    "failed",
+    "skipped",
+    "retrying",
+    "interrupted",
+  ] as const);
+  const wanted = [
+    ["schedule_name", query.get("schedule")],
+    ["task_name", query.get("task")],
+    ["celery_task_id", query.get("celery_task_id")],
+    ["outcome", outcome],
+  ] as const;
+  const rows = (full.items as Row[]).filter((row) =>
+    wanted.every(([field, value]) => value === undefined || row[field] === value),
+  );
+  const page = keysetPage(newestFirst(rows, (r) => r.started_at), query, {
+    fallback: 50,
+    max: 100,
+  });
+  return {
+    ...full,
+    items: page.items,
+    next_cursor: page.next_cursor,
+    has_more: page.next_cursor !== null,
+  };
+}
+
+export const adminTaskRuns: ListHandler = {
+  name: "admin-task-runs",
+  answer: (f, q) => taskRuns(f, q),
 };

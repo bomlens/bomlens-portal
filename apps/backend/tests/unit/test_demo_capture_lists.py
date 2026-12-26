@@ -492,6 +492,7 @@ def test_every_keyset_list_names_the_apis_cursor_parameter(openapi: dict[str, An
         "project-holds",
         "project-exceptions",
         "group-exceptions",
+        "admin-task-runs",
     }
     for entry in keyset:
         params = {p["name"] for p in openapi["paths"][entry.path]["get"]["parameters"]}

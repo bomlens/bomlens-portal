@@ -226,6 +226,16 @@
     },
     {
       "method": "GET",
+      "path": "/v1/admin/tasks/runs",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/admin/tasks/schedules",
+      "gate": "super_admin_404"
+    },
+    {
+      "method": "GET",
       "path": "/v1/admin/teams",
       "gate": "super_admin_404"
     },

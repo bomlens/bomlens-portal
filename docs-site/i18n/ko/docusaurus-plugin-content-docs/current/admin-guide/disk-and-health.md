@@ -299,7 +299,7 @@ docker-compose -f docker-compose.yml exec backend \
 ### 실행이 끝난 방식 {#task-run-outcomes}
 
 백그라운드 작업을 한 번 실행할 때마다 `task_runs` 테이블에 한 행이 남고, `outcome`이 어떻게
-끝났는지를 나타냅니다.
+끝났는지를 나타냅니다. 화면에서는 [예약 작업](./scheduled-tasks.md)에서 볼 수 있습니다.
 
 | `outcome` | 뜻 |
 | --- | --- |
