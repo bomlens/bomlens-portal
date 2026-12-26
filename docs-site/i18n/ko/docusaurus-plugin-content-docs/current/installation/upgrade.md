@@ -134,7 +134,7 @@ docker-compose up -d
 
 ## 컴포넌트 대조 수정 뒤에 새로 나타나는 취약점 {#component-types-rematch}
 
-이번 릴리스부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
+0.31.0부터 포털의 취약점 대조가 `firmware`, `device`, `device-driver`, `machine-learning-model`, `data`, `cryptographic-asset` 타입의 CycloneDX 컴포넌트를 읽습니다. 전에는 대조에서 빠졌습니다([SBOM 업로드](../ci-integration/sbom-upload.md#component-types) 참고). [중첩 컴포넌트](../ci-integration/sbom-upload.md#nested-components)도 이제 대조합니다. `almalinux`, `amzn`, `rhel` 같은 [배포판 이름](../ci-integration/sbom-upload.md#distribution-names)도 읽습니다. SPDX 업로드에서도 이 이름을 바꾸며, 대조하지 못한 패키지도 CycloneDX와 같이 셉니다. 전에는 이런 OS 패키지의 취약점이 하나도 나오지 않았으므로, 다음 재대조에서 취약점이 많이 늘어날 수 있습니다.
 
 - SBOM의 대상이 이 타입이라서 실패한 업로드는 다시 대조할 결과가 없습니다. 다시 업로드하세요.
 - 브랜치나 태그의 가장 최근 결과인 업로드한 SBOM과, SBOM이 보존된 소스 스캔은 다음 주기 재대조에서 취약점이 늘어날 수 있습니다. 게이트 결과가 바뀌고 알림이 갈 수 있습니다. 예전 업로드는 [재대조하지 않습니다](#rematch-uploads).
@@ -156,6 +156,39 @@ docker-compose up -d
 메이저 점프는 래퍼 호출 전에 릴리스 노트의 "Migration steps" 섹션을 따르세요.
 
 건너뛸 수 없는 릴리스도 있습니다. [0.30.1](#sca-verdict-cutover-required)이 그렇고, [0.31.0이 이를 확인합니다](#sca-verdict-contract).
+
+## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
+
+| 지금 버전 | 올리는 순서 |
+|---|---|
+| 0.30.1 또는 0.30.2 | [판정 옮기기를 마친 뒤](#sca-verdict-contract) 0.31.0으로 올립니다. 0.30.1에서 0.30.2를 거치지 않아도 됩니다. 0.30.1에서 올린다면 [바꿔야 하는 저장소 토큰](../release-notes/v0.30.2.md#replace-tokens)을 확인하십시오 |
+| 0.30.0 이하 | 0.30.2로 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#버전-점프)) |
+
+**마이그레이션.** 0.31.0은 스키마를 `0116`에서 `0144`로 올리는 마이그레이션 27개를
+실행합니다. `0117`과 `0119`~`0144`이며 `0118`은 없습니다. 모두 한 트랜잭션에서 실행하므로
+하나라도 실패하면 스키마는 `0116`에 그대로 있고, 이전 릴리스를 다시 시작할 수 있습니다.
+
+**소요 시간.** 대부분 빈 테이블이나 빈 열을 추가합니다. 다음은 데이터베이스 크기에 따라
+달라집니다.
+
+| 마이그레이션 | 하는 일 | 측정값 |
+|---|---|---|
+| `0117` | 스캔 결과를 한 번 읽고 판정이 있던 행을 복사합니다 | 큰 데이터베이스에서는 측정하지 않았습니다 |
+| `0123` | `security_findings`에 인덱스를 만듭니다 | 결과 1,000,000건에 약 0.11초 |
+| `0128` | `security_check_runs`에 인덱스를 만듭니다 | 실행 기록 1,000,000건에 약 0.3초 |
+| `0132` | 보존 기간이 지나 결과가 지워진 업로드를 표시합니다 | 그런 업로드 200,000건에 약 6초 |
+
+로컬에서 측정한 값이며 디스크가 느리면 더 걸립니다. 관련 테이블은 마지막 마이그레이션이
+끝날 때까지 잠깁니다. `upgrade.sh`는 이때 작업자를 멈춘 상태입니다. Helm 업그레이드는 이전
+파드가 요청을 처리하는 동안 마이그레이션을 실행하므로 그동안 업로드와 스캔이 기다립니다.
+한가한 때에 올리십시오.
+
+**되돌리기.** 마이그레이션은 취소할 수 없습니다. [롤백](#롤백)에 따라 `upgrade.sh`가 받아 둔
+백업을 이전 릴리스에서 복원하십시오. 업그레이드 뒤에 쓴 내용은 사라집니다. Helm에서는
+`helm rollback`이 데이터베이스를 되돌리지 않으므로, 업그레이드 전에 백업을 받아 두었다가 이전
+차트 버전으로 복원하십시오.
+
+그 밖에 달라지는 점은 아래 절에 있습니다.
 
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
@@ -179,7 +212,7 @@ kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_verdic
 옮기고, 옮기지 못한 것은 `--finalize`로 마감한 뒤
 ([0.30.1은 반드시 거쳐야 하는 버전입니다](#sca-verdict-cutover-required)) 다시
 확인하십시오. `--finalize`만 실행하면 옮길 수 있는 프로젝트와 검사(`pending`)는
-그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1로 올립니다.
+그대로 남습니다. 0.30.1보다 오래된 설치는 먼저 0.30.1의 내용을 담은 0.30.2로 올립니다.
 
 끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
 
@@ -375,7 +408,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 
 ### 0.30.1은 반드시 거쳐야 하는 버전입니다 {#sca-verdict-cutover-required}
 
-0.30.1 다음 릴리스는 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
+0.31.0은 스캔 결과의 판정 열을 없앱니다. 보관된 프로젝트를 포함해
 옮기지도 마감하지도 않은 프로젝트와 검사가 남아 있거나, 아직 스캔 결과를 가리키는
 두 사람 승인 요청이 있으면 그 릴리스의 마이그레이션은 멈춥니다. 그 릴리스의
 `upgrade.sh`와 Helm 업그레이드는 먼저 설치에서 `--check`를 돌려 종료 코드가

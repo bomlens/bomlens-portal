@@ -165,6 +165,7 @@ const sidebars: SidebarsConfig = {
       label: "Release notes",
       collapsed: true,
       items: [
+        "release-notes/v0-31-0",
         "release-notes/v0-30-2",
         "release-notes/v0-30-1",
         "release-notes/v0-30-0",

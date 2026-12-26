@@ -31,8 +31,8 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 ## 빠른 시작
 
 템플릿의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
-포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
-릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 v0.31.0부터
+쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
 
 ### 종료 코드 모드 {#quick-start-exit-code}
 
@@ -43,7 +43,7 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 ```yaml
 # .gitlab-ci.yml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
@@ -60,7 +60,7 @@ sca:
 
 ### 커밋 상태 모드 {#quick-start-status}
 
-이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 템플릿에는 이 설정이 없어 값을
+v0.31.0부터 쓸 수 있습니다. 그 전의 템플릿에는 이 설정이 없어 값을
 넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
 저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
 확인하십시오.
@@ -144,7 +144,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
   TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
@@ -160,7 +160,7 @@ include한 잡의 rules를 오버라이드:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 .trustedoss-sca:
   rules:
@@ -172,7 +172,7 @@ include:
 
 ```yaml
 include:
-  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2/templates/gitlab-ci.yml'
+  - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 trustedoss:scan-container:
   extends: .trustedoss-sca
@@ -182,7 +182,7 @@ trustedoss:scan-container:
 
 ### 태그 핀
 
-재현 가능한 파이프라인을 위해 `include` URL을 `main`이 아닌 릴리스 태그(`v0.30.2`)에 고정하세요.
+재현 가능한 파이프라인을 위해 `include` URL을 `main`이 아닌 릴리스 태그(`v0.31.0`)에 고정하세요.
 
 ## 템플릿 해부 (고급)
 

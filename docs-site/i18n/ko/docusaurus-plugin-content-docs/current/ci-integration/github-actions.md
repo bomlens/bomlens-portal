@@ -15,7 +15,7 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 :::
 
 :::note 액션 출처
-모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.30.2`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
+모노레포의 `actions/scan/action.yml` 컴포지트 액션을 `uses: bomlens/bomlens-portal/actions/scan@v0.31.0`로 직접 참조하세요. 독립된 Marketplace 게시는 로드맵에 있습니다.
 :::
 
 ## 시작 전 준비
@@ -37,8 +37,8 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 ## 빠른 시작
 
 action의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 실패하면 잡이 실패하고, 어느
-포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 이 기능을 담은
-릴리스부터 쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
+포털에서나 동작합니다. 포털이 커밋 상태를 대신 게시하는 커밋 상태 모드는 v0.31.0부터
+쓸 수 있고, 필요한 포털 설정은 기본적으로 꺼져 있습니다.
 
 ### 종료 코드 모드 {#quick-start-exit-code}
 
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
           api-url: https://trustedoss.example.com
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -83,7 +83,7 @@ jobs:
 
 ### 커밋 상태 모드 {#quick-start-status}
 
-이 기능을 담은 릴리스부터 쓸 수 있습니다. v0.30.1 action에는 이 설정이 없어 값을
+v0.31.0부터 쓸 수 있습니다. 그 전의 action에는 이 설정이 없어 값을
 넣어도 종료 코드 모드로 동작하고 상태를 게시하지 않습니다. 포털에는 `GATE_VERDICTS_ENABLED`와 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있고
 저장소에 상태를 게시할 수 있는 코드 호스트 연결이 있어야 합니다. 포털 관리자에게
 확인하십시오.
@@ -185,7 +185,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -206,7 +206,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 정책을 시드하는 동안 PR을 차단하지 않으려는 경우에 유용합니다.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -219,7 +219,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ### 컨테이너 스캔
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -238,7 +238,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -246,7 +246,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -264,7 +264,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 `main`에서만 게이트를 적용하고 PR에서는 advisory:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -418,7 +418,7 @@ EPSS는 모든 CVE에 점수를 매기지 않아 동기화가 정상이어도 �
 재현성이 필요하면 커밋 자체에 고정하세요.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.30.2
+- uses: bomlens/bomlens-portal/actions/scan@e288fc416641315c1b3cf52072acbeb4d409bd18  # v0.31.0
 ```
 
 ## ref가 하는 일 {#how-the-ref-becomes-a-retention-key}

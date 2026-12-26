@@ -7,8 +7,92 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-26
+
+### Upgrade notes
+
+- **Finish the verdict move on 0.30.1 or 0.30.2 first.** This release drops the
+  verdict columns of the scan findings (migration 0117). `upgrade.sh`, the Helm
+  upgrade and the migration each stop before they change anything while
+  `python -m scripts.sca_verdict_cutover --check` exits 1. An installation older
+  than 0.30.1 upgrades to 0.30.2 first. See
+  [v0.31.0](docs-site/docs/release-notes/v0.31.0.md#upgrade-action).
+- 27 database migrations, `0117` and `0119` to `0144` (there is no `0118`).
+- Every feature that has a new setting is off by default. Expect more findings,
+  notifications and gate failures from the matching fixes below.
+
+### Removed
+
+- The verdict, assignee, ticket and first detection columns of the scan
+  findings, and the tools that moved them: the cutover beat, `--dry-run`,
+  `--arm` and `--finalize` of `scripts.sca_verdict_cutover` (`--check` stays),
+  `scripts.sca_verdict_reverse_sync`, and the settings
+  `SCA_VERDICT_CUTOVER_ENABLED` and `SCA_VERDICT_FINALIZE_AFTER_DAYS` (Helm
+  `env.scaVerdictCutover`, `env.scaVerdictFinalizeAfterDays`), which are now
+  ignored. The old values are kept in `vulnerability_finding_verdict_archive`.
+- `GET /v1/admin/sca-verdict-cutover` no longer returns `armed`, `arming`,
+  `time_budget_pairs` and `old_kind_approvals`, and approval requests no longer
+  have the subject kind `sca_finding`. A request may still name a scan finding
+  in `finding_id`; it is stored on the finding it links to.
+
 ### Added
 
+- **Finding priority** (`PRIORITY_STORAGE_ENABLED`, off by default): each
+  finding keeps a tier and the reasons for it, and the findings list can be
+  sorted and filtered by them. Migrations 0120 and 0123.
+- **Services** (`SERVICES_ENABLED`, off by default): group the projects you run,
+  with their exposure and environment, in the screens and `/v1/services`.
+  Migration 0119. With `SECURITY_CHECK_REPORTED_SERVICE_ENABLED` a CI upload can
+  also report a service and environment, which are only suggested as links
+  (0128), and with `DEPLOYMENT_RECORDS_ENABLED` a person or CI can report which
+  scan a service runs in production, which raises its findings by one tier
+  (0133).
+- **Risk model v2** (`RISK_V2_ENABLED`, off by default and not supported before
+  0.32.0): one score per check on the overview and governance responses. The
+  release, comparison and report responses now name the model they use
+  (`risk_model: v1`) whatever the setting says.
+- **Per-gate policies** (`CHECK_POLICIES_WRITE_ENABLED`, off by default): how
+  each of the six security check gates is enforced, per group and organization,
+  on the **Policies** screen and `/v1/check-policies`. `BLOCK_PRIORITY_ENABLED`
+  adds a priority threshold. Migrations 0121, 0124 and 0139.
+- **Change requests** (`CHANGE_REQUESTS_ENABLED`, off by default): when an
+  organization sets `policy_change_approval`, a change that weakens enforcement
+  waits for a second administrator. It covers per-gate and build gate policies,
+  not applicable declarations, baseline keys, and the exposure, environment and
+  links of a service. Migrations 0122, 0125 and 0129.
+- `GET /v1/admin/teams/{id}/reparent-preview` and `delete-preview` list the
+  projects whose policy a group move or delete would loosen.
+- **Per-gate checks** (`GATE_CHECKS_ENABLED`, off by default): `GET gate-result`
+  adds `checks`, `overall` and `excepted_count` and takes `commit_sha`, and the
+  **Policies** screen shows how many commits a gate that does not block would
+  have blocked. `gate` keeps its meaning.
+- **Gate verdicts and commit statuses** (`GATE_VERDICTS_ENABLED`, off by
+  default): `POST /v1/projects/{id}/gate-verdicts` judges a commit, keeps the
+  verdict and posts it as a commit status on GitHub or GitLab. A verdict is
+  posted again after a failed post and judged again when an exception, policy
+  or rematch changes it. The **DevSecOps** tab shows verdicts and their history.
+  `HOST_TEXT_LANGUAGE` (`en` or `ko`) sets the language of the text on the code
+  host. Migrations 0131, 0132, 0134, 0135, 0137 and 0138.
+- **Code host connections** (`VCS_CONNECTIONS_ENABLED`, off by default): a super
+  admin registers a GitHub or GitLab token, binds it to groups and limits it to
+  namespaces, on `/admin/connections`. Migration 0130.
+- **Commit-pinned scans** (`COMMIT_PINNED_SCANS_ENABLED`, off by default): a scan
+  request or webhook names a full commit, and the scan fails rather than scan
+  another one. Every source scan now records the commit it checked out, whatever
+  the setting says. Migrations 0126 and 0127.
+- `GATE_FIELD_REFLECTS_EXCEPTIONS` (off by default): `gate` on `GET gate-result`,
+  and so the CI exit code, leaves out critical findings that an approved
+  exception releases.
+- Exceptions can be requested from a vulnerability's drawer and CVE page.
+  Exception rows and the approval queue name the check, advisory and package.
+  While gate verdicts are on, the people who decide a request and the person who
+  asked are notified.
+- **Records for later metrics**, both off by default and not shown on any screen
+  yet: daily posture snapshots (`POSTURE_SNAPSHOTS_ENABLED`, migration 0140) and
+  the finding history with deadline outcomes (`FINDING_HISTORY_ENABLED`,
+  migrations 0141 and 0142).
+- `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` (GitLab, off by default) makes the SARIF
+  upload of an exit code mode pipeline record `CI_COMMIT_SHA`.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline
@@ -36,7 +120,6 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   is unchanged: the same requests, output and exit codes as before.
 - `TRUSTEDOSS_PIN_COMMIT` (GitLab, Jenkins) and `pin-commit` (action), off by
   default, pin an exit code mode scan to the built commit.
-
 - `BOMLENS_FORMAT_COMPAT_ENABLED` (off by default) reads the SBOM shape of
   BomLens 1.15.13+ outside the engine's own scans. An uploaded BomLens SBOM
   leaves the scanned image out of the components and stores the Go standard
@@ -54,6 +137,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - API contract change while that setting is on: the gate result's `reason`
   (and the scan action's `reason` output) can be set on a pass, saying how many
   components were left out. Read `gate`, not the presence of `reason`.
+
+### Changed
+
+- A date a person sets for a finding applies at once instead of at the next
+  hourly refresh, and is also shown on a finding that has no SLA, where it is
+  not counted as a deadline.
+- `backup.sh` archives the workspace volume the containers use; before, a
+  default Compose install got a database-only backup. Its files are readable by
+  the owner only. `.git` directories are left out.
+- `restore.sh` checks the checksums, the archives, the end of the database dump
+  and the database password before it stops anything, and restores the database
+  in one transaction. A backup that fails a check is refused and nothing is
+  changed.
+- `backup.sh`, `restore.sh`, `install.sh` and `upgrade.sh` read `COMPOSE_FILE`
+  and `docker-compose.override.yml`. `upgrade.sh` keeps the `WORKER_CPU_LIMIT` in
+  `.env` and prints how to go back to the release you came from.
+- The CI templates and the scan action print only the title and detail of an
+  error answer, on one line with the API key masked, and wait 60 seconds on a
+  429 without `Retry-After`. Copy the templates again to get this.
+- An SCP-style Git URL (`user@host:path`) is refused when its user part or host
+  holds anything but plain name characters, for example a colon in the user
+  part. Use an `https://` or `ssh://` URL.
+- The audit log's action filter offers an action only while the feature that
+  writes it is on.
 
 ### Fixed
 
@@ -150,6 +257,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   succeeded scan, which also prefers the main-line scan and skips pinned
   older-commit scans, so a project that scanned main and then `feature/x`
   matches against main, as the VEX export does.
+- `restore.sh` could not restore a backup taken on **/admin/backup**, and reported
+  success after a restore that had failed part way.
+- An anonymisation request approved while it was being cancelled was applied over
+  the cancellation. Busy requests now answer 503 with `Retry-After`.
+- A source scan that fell back to the default branch now records
+  `metadata.ref_fallback`, as the guides said it did.
+- The list of groups a policy change loosens is in a fixed order.
 
 ## [0.30.2] - 2026-12-25
 

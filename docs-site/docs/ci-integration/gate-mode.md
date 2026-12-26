@@ -24,8 +24,7 @@ exit code and only offers to pin the scan to the commit.
 A pipeline that sets neither keeps the exit code mode and runs exactly as
 before: the same requests, the same output, the same exit codes. The
 templates keep that default, and the quick starts of these guides show it first.
-Commit status mode is available from the release that ships it (the template and
-the action of v0.30.1 do not have it), and it is optional: it needs the portal
+Commit status mode is available from v0.31.0, and it is optional: it needs the portal
 settings below, which are off by default.
 
 In commit status mode the job:

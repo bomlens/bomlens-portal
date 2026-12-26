@@ -134,7 +134,7 @@ These commands **replace** the live database content, and `restore.sh` also repl
 
 ## Vulnerabilities that appear after the component matching fixes {#component-types-rematch}
 
-From this release the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now, and [distribution names](../ci-integration/sbom-upload.md#distribution-names) such as `almalinux`, `amzn` or `rhel`, whose OS packages had no vulnerability before. The names are translated in SPDX uploads too, and SPDX uploads are counted for unmatched packages like CycloneDX ones. Those can add many findings at the next rematch.
+From 0.31.0 the portal's vulnerability matching reads CycloneDX components typed `firmware`, `device`, `device-driver`, `machine-learning-model`, `data` or `cryptographic-asset`, which it used to leave out (see [SBOM upload](../ci-integration/sbom-upload.md#component-types)). It also reads [nested components](../ci-integration/sbom-upload.md#nested-components) now, and [distribution names](../ci-integration/sbom-upload.md#distribution-names) such as `almalinux`, `amzn` or `rhel`, whose OS packages had no vulnerability before. The names are translated in SPDX uploads too, and SPDX uploads are counted for unmatched packages like CycloneDX ones. Those can add many findings at the next rematch.
 
 - An upload that failed because its subject has one of these types has no result to match again. Upload it again.
 - An uploaded SBOM that is the newest result of its branch or tag, and a source scan that has its SBOM preserved, can gain findings at their next scheduled rematch. The gate result can change and notifications can be sent. An older upload is [not rematched](#rematch-uploads).
@@ -156,6 +156,41 @@ Both checks compare the running backend container's image tag against the `IMAGE
 For major-version hops, follow the release-notes "Migration steps" section before invoking the wrapper.
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
+
+## Upgrading to 0.31.0 {#upgrade-0-31-0}
+
+| You run | Upgrade in this order |
+|---|---|
+| 0.30.1 or 0.30.2 | [Finish the verdict move](#sca-verdict-contract), then 0.31.0. 0.30.2 is not needed in between. Coming from 0.30.1, read [which repository tokens to replace](../release-notes/v0.30.2.md#replace-tokens) |
+| 0.30.0 or older | 0.30.2, finish the verdict move there, then 0.31.0. The versions before 0.30.2 can be skipped in one `upgrade.sh` run ([Skipping versions](#skipping-versions)) |
+
+**Migrations.** 0.31.0 runs 27 migrations from schema `0116` to `0144`: `0117`,
+and `0119` to `0144` (there is no `0118`). They run in one transaction, so if one
+fails the schema stays at `0116` and the previous release can be started on it
+again.
+
+**How long they take.** Most of them add empty tables or empty columns. These
+depend on the size of your database:
+
+| Migration | What it does | Measured |
+|---|---|---|
+| `0117` | Reads the scan findings once and copies the rows that held a verdict | Not measured on a large database |
+| `0123` | Builds an index on `security_findings` | About 0.11 seconds for 1,000,000 findings |
+| `0128` | Builds an index on `security_check_runs` | About 0.3 seconds for 1,000,000 runs |
+| `0132` | Marks uploads whose results retention removed | About 6 seconds for 200,000 such uploads |
+
+These are local measurements; a slower disk takes longer. The affected tables are
+locked until the last migration ends. `upgrade.sh` has the workers stopped by
+then. A Helm upgrade runs the migrations while the old pods still serve, so
+uploads and scans wait during that time: choose a quiet moment.
+
+**Going back.** The migrations cannot be undone. Restore the backup that
+`upgrade.sh` took, on the release you came from, as in [Rollback](#rollback).
+Anything written after the upgrade is lost. With Helm, `helm rollback` does not
+bring the database back: take a backup before the upgrade and restore it with the
+old chart version.
+
+The sections below say what else changes.
 
 ## Upgrading to 0.31.0: the scan findings' verdict columns go {#sca-verdict-contract}
 
@@ -180,7 +215,7 @@ and exits 0. If it exits 1, run the move there,
 `python -m scripts.sca_verdict_cutover`, then `--finalize` for what the move
 refuses ([0.30.1 is a required stop](#sca-verdict-cutover-required)), and
 check again. `--finalize` alone leaves a project and check the move can take
-(`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.1 first.
+(`pending`) as it is. An installation older than 0.30.1 upgrades to 0.30.2 first, which contains 0.30.1.
 
 Three checks stop an upgrade that would meet an unfinished database:
 
@@ -390,7 +425,7 @@ moves the check again at its next run); 0.31.0 removes it
 
 ### 0.30.1 is a required stop {#sca-verdict-cutover-required}
 
-The release after 0.30.1 removes the verdict columns of the scan findings.
+0.31.0 removes the verdict columns of the scan findings.
 Its migration stops while any project and check, archived projects
 included, is neither moved nor finalized, or while a two-person request
 still names a scan finding, and its `upgrade.sh` and Helm upgrade run
