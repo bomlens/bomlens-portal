@@ -157,6 +157,7 @@ const sidebars: SidebarsConfig = {
           items: [
           "admin-guide/disk-and-health",
           "admin-guide/usage",
+          "admin-guide/scheduled-tasks",
           "admin-guide/logs",
           "admin-guide/audit-log",
           "admin-guide/oncall-runbook",

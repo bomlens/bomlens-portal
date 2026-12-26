@@ -14,6 +14,7 @@ Sub-routers:
     super_admin can find the organization_id POST /v1/admin/teams now needs
     once a deployment has more than one)
   - ``scans``  — ``/v1/admin/scans/*``   (PR #14: cross-team queue + cancel)
+  - ``tasks``: ``/v1/admin/tasks/*`` (scheduled tasks: state and run history)
   - ``disk``   — ``/v1/admin/disk``      (PR #14: workspace + DB telemetry)
   - ``usage``: ``/v1/admin/usage``    (AM-9: monthly scans, stages, storage)
   - ``database``: ``/v1/admin/database`` (read-only database diagnostics)
@@ -66,6 +67,7 @@ from . import (
     registry_credentials,
     sca_verdict_cutover,
     scans,
+    tasks,
     teams,
     ticket_credentials,
     trivy,
@@ -106,6 +108,7 @@ router.include_router(sca_verdict_cutover.router)
 router.include_router(vcs_connections.router)
 router.include_router(commit_status_hooks.router)
 router.include_router(webhook_deliveries.router)
+router.include_router(tasks.router)
 
 
 __all__ = ["router"]

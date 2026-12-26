@@ -225,6 +225,8 @@ jobs:
           worker="$(cat "$RUNNER_TEMP/celery.pid")"
           kill "$backend" "$worker"
           while kill -0 "$backend" 2>/dev/null || kill -0 "$worker" 2>/dev/null; do sleep 1; done
+          # No beat runs here; write what it and the schedule would have left.
+          python -m scripts.demo_capture.task_history
 
       - name: Start the backend in read-only demo mode
         working-directory: apps/backend

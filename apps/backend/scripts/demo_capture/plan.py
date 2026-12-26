@@ -672,6 +672,8 @@ CAPTURES: tuple[Capture, ...] = (
     Capture("/v1/admin/users/{user_id}", {"explore": 200}, source="admin_user"),
     Capture("/v1/admin/audit", ADMIN, queries=("page=1&page_size=50",)),
     Capture("/v1/admin/webhook-deliveries", ADMIN, queries=("page=1&page_size=50",)),
+    Capture("/v1/admin/tasks/schedules", ADMIN),
+    Capture("/v1/admin/tasks/runs", ADMIN, queries=("limit=20",)),
     Capture("/v1/admin/backup", DEMO_HIDDEN),
     Capture("/v1/admin/sca-verdict-cutover", DEMO_HIDDEN),
 )
@@ -1077,6 +1079,13 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("event_type=push&page=1&page_size=50", 1),
         Sample("delivery_id=demo-delivery-4&page=1&page_size=50", 1),
         Sample("from=2000-01-01T00:00&page=1&page_size=50&to=2100-01-01T00:00", 5),
+    ),
+    "admin-task-runs": (
+        Sample("limit=20&schedule=kev-catalog-refresh-daily"),
+        Sample("limit=3"),
+        Sample("limit=50&outcome=skipped"),
+        Sample("limit=50&outcome=failed", 0),
+        Sample("limit=50&outcome=succeeded&task=trustedoss.kev_catalog_refresh"),
     ),
     "admin-scans": (
         Sample("page=1&page_size=50", 1),

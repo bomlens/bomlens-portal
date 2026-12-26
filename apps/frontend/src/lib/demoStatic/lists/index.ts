@@ -20,6 +20,7 @@ import type { ListContext, ListHandler } from "@/lib/demoStatic/lists/types";
 import {
   adminAudit,
   adminScans,
+  adminTaskRuns,
   adminTeams,
   adminUsers,
   adminWebhookDeliveries,
@@ -78,6 +79,7 @@ export const LIST_HANDLERS: readonly ListHandler[] = [
   adminScans,
   adminWebhookDeliveries,
   apiKeys,
+  adminTaskRuns,
   projectFindings,
   projectHolds,
   projectExceptions,

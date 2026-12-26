@@ -191,6 +191,12 @@ const ADMIN_NAV: NavItem[] = [
     testId: "nav-admin-scans",
   },
   {
+    to: "/admin/tasks",
+    labelKey: "nav.admin.tasks",
+    icon: NAV_ICON["/admin/tasks"],
+    testId: "nav-admin-tasks",
+  },
+  {
     to: "/admin/connections",
     labelKey: "nav.admin.connections",
     icon: NAV_ICON["/admin/connections"],
