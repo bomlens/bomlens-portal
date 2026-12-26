@@ -129,7 +129,6 @@ export function ObligationDrawer({
               components={detail.data.affected_components ?? []}
               total={detail.data.affected_components_total}
               truncated={detail.data.affected_components_truncated}
-              onClose={() => onOpenChange(false)}
             />
           </div>
         ) : null}
@@ -270,19 +269,19 @@ interface AffectedSectionProps {
   components: AffectedComponentByObligation[];
   total: number;
   truncated: boolean;
-  onClose: () => void;
 }
 
 function DrawerAffectedSection({
   components,
   total,
   truncated,
-  onClose,
 }: AffectedSectionProps) {
   const { t } = useTranslation("project_detail");
   const [, setSearchParams] = useSearchParams();
 
   function pivotToComponent(componentVersionId: string) {
+    // Dropping the drawer's own parameter closes it. Asking the parent to close
+    // as well would write the URL again from the old one and undo this.
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -293,7 +292,6 @@ function DrawerAffectedSection({
       },
       { replace: false },
     );
-    onClose();
   }
 
   // ``total`` is the un-capped row count; the rendered list is at most

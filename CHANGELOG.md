@@ -91,6 +91,14 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The first page downloads about 16 KB (gzip) less: the admin translations
   now load with the admin screens.
 
+### Fixed
+
+- The affected-component links in the license and obligation drawers open the
+  component on the Components tab. The drawer only closed before.
+- Menus that open over a table, such as the filter and view menus on the
+  Vulnerabilities tab, are drawn over the table's fixed header. The header
+  covered one entry of the menu, which could not be clicked.
+
 ## [0.31.0] - 2026-12-26
 
 ### Upgrade notes

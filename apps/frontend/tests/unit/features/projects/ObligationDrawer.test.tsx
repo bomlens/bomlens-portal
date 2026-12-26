@@ -216,7 +216,7 @@ describe("ObligationDrawer", () => {
     expect(probe.getAttribute("data-tab")).toBe("components");
     expect(probe.getAttribute("data-drawer")).toBe("cv-1");
     expect(probe.getAttribute("data-obligation")).toBe("");
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("renders an alert with the RFC 7807 detail on error", async () => {
