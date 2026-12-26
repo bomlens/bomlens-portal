@@ -7,6 +7,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+
+- The first page downloads about 16 KB (gzip) less: the admin translations
+  now load with the admin screens.
+
 ## [0.31.0] - 2026-12-26
 
 ### Upgrade notes

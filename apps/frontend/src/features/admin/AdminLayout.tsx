@@ -17,6 +17,7 @@
 import { Outlet } from "react-router-dom";
 
 import { AdminNotFound } from "@/features/admin/AdminNotFound";
+import "@/features/admin/adminLocale";
 import { usePermissions } from "@/hooks/usePermissions";
 
 export function AdminLayout() {

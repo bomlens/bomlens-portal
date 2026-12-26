@@ -1,17 +1,4 @@
 {
-  "nav": {
-    "admin": {
-      "entry": "관리자",
-      "users": "사용자",
-      "teams": "팀",
-      "scans": "스캔 큐",
-      "connections": "코드 호스트 연결",
-      "disk": "디스크",
-      "audit": "감사 로그",
-      "health": "시스템 상태",
-      "backup": "백업"
-    }
-  },
   "admin": {
     "users": {
       "title": "사용자",

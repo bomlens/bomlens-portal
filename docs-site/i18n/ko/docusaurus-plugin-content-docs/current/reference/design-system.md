@@ -667,7 +667,7 @@ Risk 톤은 심각도에만 씁니다. 그 밖의 톤이 두 가지 있습니다
 - **색 경로.** `npm run token:lint`는 `src/primer.css` 밖에서 Primer의 `sx` 색 키와 `var(--fgColor-*)`, `var(--bgColor-*)`, `var(--borderColor-*)`를 직접 읽는 코드도 잡아냅니다. 이런 코드는 위험도·상태 토큰을 우회합니다.
 - **공용 부품.** `Button`, `Input`, `Textarea`, `Label`, `Banner`, `Notice`와 `alert`(메시지), `PrimerDialog`, `ComboboxPopover`(검색형 선택기), `multi-select`, `tabs`, `switch`, `progress`, `Skeleton`과 `skeletons`, `toast`, `CommandPalette`, `sortable-column-header`, `copy-button`, `badge`, `card`, `typography`. Primer에 대응하는 부품이 없으면 동작은 헤드리스 라이브러리에 맡기고(팔레트와 선택기 목록은 `cmdk`, 탭·진행 막대·필터 메뉴는 Radix, 긴 표는 `react-virtuoso`) 모양은 토큰에서 가져옵니다.
 - **배너.** 화면 내용 위의 알림은 `Banner`(Primer의 Banner)로 씁니다. 제목 줄, 짧은 설명, 그리고 **자세히** 아래에 접어 둔 긴 설명으로 이뤄집니다. 같은 종류의 알림이 여럿이면 상자를 쌓지 않고 배너 하나에 한 줄씩(`BannerItem`) 넣습니다. 치명 배너는 화면과 같은 바탕과 테두리에 빨간 아이콘을 씁니다. 경고, 정보, 성공 배너는 라이트 테마에서 상태 색을 옅게 깔고, 다크 테마에서는 카드 바탕을 씁니다. 폼이나 상자 안의 메시지에 쓰는 `Notice`와 `alert`도 같은 색 규칙을 따릅니다.
-- **예산과 고지.** `npm run bundle:budget`은 진입 청크 400 KB 외에 CSS gzip 합계도 60 KB로 제한합니다. `npm run build`는 모든 운영 의존성의 라이선스 전문을 담은 `dist/licenses/frontend-third-party.txt`도 만듭니다. 웹 빌드가 이 파일을 제공하고 이미지의 `/licenses/`에도 들어갑니다.
+- **예산과 고지.** `npm run bundle:budget`은 진입 청크 390 KB 외에 CSS gzip 합계도 76 KB로 제한합니다. `npm run build`는 모든 운영 의존성의 라이선스 전문을 담은 `dist/licenses/frontend-third-party.txt`도 만듭니다. 웹 빌드가 이 파일을 제공하고 이미지의 `/licenses/`에도 들어갑니다.
 
 ## 마이크로인터랙션 가이드
 

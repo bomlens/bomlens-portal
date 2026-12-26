@@ -28,6 +28,7 @@ import { Alert, AlertDescription } from "@/components/primer/alert";
 import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
+import "@/features/admin/adminLocale";
 import {
   type AdminDiskItem,
   type DiskHealthStatus,
