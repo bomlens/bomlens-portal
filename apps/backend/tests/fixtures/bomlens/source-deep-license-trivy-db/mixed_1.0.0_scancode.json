@@ -34,16 +34,16 @@
           ".vscode",
           "mixed_1.0.0"
         ],
-        "--json-pp": "/tmp/bomlens-scancode.5vGmnW",
+        "--json-pp": "/tmp/bomlens-scancode.haHzDy",
         "--license": true,
         "--only-findings": false,
         "--strip-root": true
       },
       "notice": "Generated with ScanCode and provided on an \"AS IS\" BASIS, WITHOUT WARRANTIES\nOR CONDITIONS OF ANY KIND, either express or implied. No content created from\nScanCode should be considered or used as legal advice. Consult an Attorney\nfor any legal advice.\nScanCode is a free software code scanning tool from nexB Inc. and others.\nVisit https://github.com/nexB/scancode-toolkit/ for support and download.",
-      "start_timestamp": "2026-11-28T120848.237301",
-      "end_timestamp": "2026-11-28T120951.047670",
+      "start_timestamp": "2026-12-26T075547.905684",
+      "end_timestamp": "2026-12-26T075550.195481",
       "output_format_version": "4.1.0",
-      "duration": 62.81074380874634,
+      "duration": 2.2898123264312744,
       "message": null,
       "errors": [],
       "warnings": [],
@@ -51,8 +51,8 @@
         "system_environment": {
           "operating_system": "linux",
           "cpu_architecture": "64",
-          "platform": "Linux-6.8.0-117-generic-aarch64-with-glibc2.41",
-          "platform_version": "#117-Ubuntu SMP PREEMPT_DYNAMIC Thu May  7 17:26:37 UTC 2026",
+          "platform": "Linux-7.0.0-1020-azure-aarch64-with-glibc2.41",
+          "platform_version": "#21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026",
           "python_version": "3.12.14 (main, Sep 19 2026, 01:11:14) [GCC 14.2.0]"
         },
         "spdx_license_list_version": "3.27",

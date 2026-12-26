@@ -220,6 +220,13 @@ SCAN_BOMLENS_DEEP_LICENSE_IMAGE=<your-registry>/bomlens-deep-license:<tag>@sha25
 
 The engine refuses a reference without a digest or tagged `latest`.
 
+These values belong to one portal release. When you upgrade to a release that pins
+another BomLens version, copy the new images, the [stage 1 images](#bomlens-stage1-images)
+included, and change both values with the upgrade. Left as they are, the old engine
+keeps running, or its plan is refused. When you go back to an earlier portal, set
+the earlier values back too: source scans of 0.31.0 with the 1.19.0 image fail with
+`mount role is not known`.
+
 ### Stage 1 images {#bomlens-stage1-images}
 
 The execution plan picks one cdxgen language image per scan for stage 1 and

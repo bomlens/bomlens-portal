@@ -277,7 +277,7 @@ Some generators name a distribution by the `ID` in its `/etc/os-release`, which 
 
 Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. The same names are translated in SPDX documents, JSON and Tag-Value.
 
-This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.15.7 reads `rhel` and the `sles` namespace only.
+This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/dynamic-scan-executor.md#scan-engine) is made by the engine, which translates fewer names: version 1.19.0 translates `rhel`, `sles`, `ol`, `almalinux` and `amzn` only.
 
 ## Several distributions in one SBOM {#several-distributions}
 

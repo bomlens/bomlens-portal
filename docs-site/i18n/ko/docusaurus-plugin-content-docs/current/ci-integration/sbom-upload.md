@@ -277,7 +277,7 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 
 CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서(JSON과 Tag-Value)에서도 같은 이름을 바꿉니다.
 
-이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전은 `rhel`과 `sles` 네임스페이스만 읽습니다.
+이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/dynamic-scan-executor.md#scan-engine)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.19.0 버전은 `rhel`, `sles`, `ol`, `almalinux`, `amzn`만 바꿉니다.
 
 ## 배포판이 여러 개인 SBOM {#several-distributions}
 
