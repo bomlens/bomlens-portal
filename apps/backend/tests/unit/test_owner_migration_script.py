@@ -10,6 +10,7 @@ not healthy, which it is only once the schema is at HEAD.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,7 @@ def test_both_scripts_use_it_and_neither_puts_the_dsn_on_a_command_line() -> Non
     assert 'start_stack_and_migrate docker-compose "${COMPOSE_ARGS[@]}"' in code("upgrade.sh")
     assert 'alembic_upgrade_as_owner $DC "${COMPOSE_ARGS[@]}"' in code("install.sh")
     for name in ("upgrade.sh", "install.sh"):
-        assert "-e DATABASE_URL=" not in code(name), name
+        # A value after `-e NAME=` is in the host's process list.
+        assert not re.search(r"-e (DATABASE_URL|\w*PASSWORD)=", code(name)), name
         # The only migration is the one in the shared file.
         assert "alembic upgrade head" not in code(name), name

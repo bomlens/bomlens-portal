@@ -935,9 +935,8 @@ fi
 
 # We pipe the password via env to avoid showing it in `ps -ef`.
 # shellcheck disable=SC2086
-$DC "${COMPOSE_ARGS[@]}" exec -T \
-  -e ADMIN_EMAIL="$admin_email" \
-  -e ADMIN_PASSWORD="$admin_pwd" \
+ADMIN_EMAIL="$admin_email" ADMIN_PASSWORD="$admin_pwd" \
+  $DC "${COMPOSE_ARGS[@]}" exec -T -e ADMIN_EMAIL -e ADMIN_PASSWORD \
   backend python -m scripts.create_super_admin
 ok "super admin account ready"
 
