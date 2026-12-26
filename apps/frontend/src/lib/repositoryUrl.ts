@@ -13,11 +13,11 @@ export function isRepositoryUrl(value: string): boolean {
 }
 
 /**
- * An SSH address with a password in it. The masked form the API answers with
+ * An SSH or git address with a password in it. The masked form the API answers with
  * (`ssh://user:***@host`) is not one: sending it back keeps the stored value.
  */
 export function hasSshPassword(value: string): boolean {
-  const match = /^(?:git\+)?ssh:\/\/([^/?#]*)@/i.exec(value.trim());
+  const match = /^(?:(?:git\+)?ssh|git):\/\/([^/?#]*)@/i.exec(value.trim());
   if (match === null) return false;
   const [, ...password] = match[1].split(":");
   return password.length > 0 && password.join(":") !== "***";

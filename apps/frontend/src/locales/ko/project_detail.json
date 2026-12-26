@@ -1330,7 +1330,7 @@
       "name_max": "이름은 100자 이하여야 합니다",
       "description_max": "설명은 500자 이하여야 합니다",
       "git_url_invalid": "유효한 저장소 URL을 입력하세요. 예: https://github.com/org/repo",
-      "git_url_password": "SSH 주소에서 비밀번호를 빼세요. 예: ssh://git@host/org/repo",
+      "git_url_password": "주소에서 비밀번호를 빼세요. 예: ssh://git@host/org/repo",
       "default_branch_max": "기본 브랜치는 255자 이하여야 합니다",
       "declared_license_max": "배포 라이선스는 255자 이하여야 합니다",
       "save_failed": "프로젝트 설정을 저장하지 못했습니다.",

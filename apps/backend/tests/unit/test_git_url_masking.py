@@ -23,6 +23,7 @@ from core.pii_mask import (
     mask_git_url,
     url_userinfo_is_redacted,
 )
+from core.url_guard import GitUrlValidationError, validate_git_url
 from schemas.scan import ProjectPublic
 
 # (raw git_url, the substring that must be GONE from every masked surface)
@@ -114,6 +115,8 @@ _SSH_PASSWORDS = [
     ("SSH://git:pw-SECRET@github.com:2222/o/r", "SSH://git:***@github.com:2222/o/r"),
     ("git+ssh://git:pw-SECRET@github.com/o/r", "git+ssh://git:***@github.com/o/r"),
     ("ssh://:pw-SECRET@github.com/o/r", "ssh://:***@github.com/o/r"),
+    ("git://git:pw-SECRET@github.com/o/r", "git://git:***@github.com/o/r"),
+    ("ssh://me@corp.com:pw-SECRET@host/o", "ssh://me@corp.com:***@host/o"),
     ("ssh://git:pw@SECRET@[2001:db8::1]:22/o/r", "ssh://git:***@[2001:db8::1]:22/o/r"),
 ]
 
@@ -125,3 +128,28 @@ def test_the_password_of_an_ssh_address_is_masked_and_the_user_kept(raw: str, sh
     # A save that sends the shown value back keeps the stored one.
     assert url_userinfo_is_redacted(shown)
     assert not url_userinfo_is_redacted(raw)
+
+
+@pytest.mark.parametrize("gap", ["\t", "\n", "\r"])
+@pytest.mark.parametrize(
+    "raw, shown",
+    [
+        ("https://us{0}er:pw-SEC{0}RET@github.com/o/r", "https://***@github.com/o/r"),
+        ("ssh://g{0}it:pw-SECRET@github.com/o/r", "ssh://g{0}it:***@github.com/o/r"),
+        ("ssh://git:pw-SEC{0}RET@github.com/o/r", "ssh://git:***@github.com/o/r"),
+    ],
+)
+def test_a_control_character_does_not_shift_the_mask(raw: str, shown: str, gap: str) -> None:
+    assert mask_git_url(raw.format(gap)) == shown.format(gap)
+
+
+@pytest.mark.parametrize("at", ["https://github.com/o/r@v1", "https://github.com?x=a@b"])
+def test_an_at_after_the_host_is_not_a_credential(at: str) -> None:
+    assert mask_git_url(at) == at
+
+
+@pytest.mark.parametrize("character", ["\t", "\n", "\r", "\x00", "\x1b", "\x7f"])
+def test_an_address_with_a_control_character_is_refused(character: str) -> None:
+    with pytest.raises(GitUrlValidationError, match="control character") as refused:
+        validate_git_url(f"https://8.8.8.8/o/pw-SECRET{character}r")
+    assert "SECRET" not in str(refused.value)

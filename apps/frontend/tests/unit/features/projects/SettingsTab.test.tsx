@@ -114,12 +114,12 @@ describe("SettingsTab", () => {
     },
   );
 
-  it("refuses a password in an SSH address", async () => {
+  it.each(["ssh", "git"])("refuses a password in an %s:// address", async (scheme) => {
     const user = userEvent.setup();
     renderTab();
     const url = screen.getByTestId("settings-git-url-input");
     await user.clear(url);
-    await user.type(url, "ssh://git:hunter2@github.com/org/repo.git");
+    await user.type(url, `${scheme}://git:hunter2@github.com/org/repo.git`);
     await user.click(screen.getByTestId("settings-save-button"));
     expect(await screen.findByTestId("settings-git-url-error")).toHaveTextContent(/password/i);
     expect(mockedUpdate).not.toHaveBeenCalled();

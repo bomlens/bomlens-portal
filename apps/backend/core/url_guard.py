@@ -262,6 +262,10 @@ def _resolve_host_addresses(
     return out
 
 
+# A tab or line break inside an address: ``urlsplit`` drops it and ``git`` does
+# not, so the two would read different addresses.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598
 
 
@@ -319,6 +323,8 @@ def _validate_and_resolve(
     candidate = url.strip()
     if len(candidate) > _MAX_URL_LENGTH:
         raise error_cls(f"{field_name} exceeds {_MAX_URL_LENGTH} characters")
+    if _CONTROL_CHARACTERS.search(candidate):
+        raise error_cls(f"{field_name} must not contain a tab, a line break or a control character")
 
     # Translate the SCP-style form (git@host:path) into ssh:// before parsing.
     # urlsplit treats scp form as path-only, which would let internal hosts

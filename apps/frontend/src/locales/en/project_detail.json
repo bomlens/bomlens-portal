@@ -1330,7 +1330,7 @@
       "name_max": "Name must be 100 characters or less",
       "description_max": "Description must be 500 characters or less",
       "git_url_invalid": "Enter a valid repository URL, for example https://github.com/org/repo",
-      "git_url_password": "Leave the password out of the SSH address, for example ssh://git@host/org/repo",
+      "git_url_password": "Leave the password out of the address, for example ssh://git@host/org/repo",
       "default_branch_max": "Default branch must be 255 characters or less",
       "declared_license_max": "Outbound license must be 255 characters or fewer",
       "save_failed": "Could not save the project settings.",

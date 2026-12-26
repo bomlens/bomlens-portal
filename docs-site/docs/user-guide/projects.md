@@ -207,7 +207,7 @@ The token is encrypted when it is stored and is never shown again; the tab only 
 
 The stored token is used for `https` URLs only. A URL that already carries a token in its userinfo (`https://<token>@github.com/...`) is used as written and the stored token is ignored, so do not put a token in the URL. If you did, change the URL to the one without the token, store the token under **Settings**, and revoke the old token at the Git host. If the portal's encryption key (`GITHUB_APP_ENCRYPTION_KEY`) is malformed or, in production, empty, saving the credential returns `503`; see [Encryption key rotation](../admin-guide/encryption-key-rotation.md).
 
-The portal cannot clone over SSH, and a stored credential is not used for an SSH URL. The registration and Settings screens say so when you enter one. The address is still saved, because uploading an SBOM and matching webhook deliveries do not need a clone. Leave a password out of it: the screens do not accept one, and project responses show one as `***`. Change it to the HTTPS clone URL before you run a source scan.
+The portal cannot clone over SSH, and a stored credential is not used for an SSH URL. The registration and Settings screens say so when you enter one. The address is still saved, because uploading an SBOM and matching webhook deliveries do not need a clone. Leave a password out of it: the screens do not accept one, and project responses show one as `***`. The same goes for a `git://` address. Change it to the HTTPS clone URL before you run a source scan.
 
 ## Project status above the tabs and on Overview {#project-status}
 
