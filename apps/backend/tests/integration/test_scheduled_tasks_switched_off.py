@@ -7,7 +7,8 @@ Its return value decides that: without ``skipped_reason`` the row says
 ``succeeded``, and "off" cannot be told from "ran and had nothing to do". Each
 scheduled task is run here with its switch off and read back from
 ``task_runs``. A task added to the schedule has to be put in one of the two
-tables below, so this file fails until somebody has decided.
+tables below, so this file fails until somebody has decided. It does not
+notice a switch added to a task that is already in a table.
 """
 
 from __future__ import annotations

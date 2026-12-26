@@ -259,3 +259,37 @@ def test_the_retention_sweep_deletes_aged_rows_only(
 
     assert _rows(session, old_id) == []
     assert len(_rows(session, task_id)) == 1
+
+
+def test_a_cancel_adds_its_reason_and_keeps_the_time_the_run_wrote(
+    session: Session, task_id: str
+) -> None:
+    """The child can get to its row before the main process does."""
+    rec.record_finish(run_id=_start(task_id), outcome="interrupted")
+    (before,) = _rows(session, task_id)
+    ended = before.finished_at
+
+    rec.record_stopped_by_parent(
+        celery_task_id=task_id, attempt=1, detail_code="task_run.cancelled"
+    )
+
+    (after,) = _rows(session, task_id)
+    assert (after.outcome, after.result) == ("interrupted", {"detail_code": "task_run.cancelled"})
+    assert after.finished_at == ended
+
+
+def test_a_header_the_column_cannot_hold_does_not_cost_the_row(
+    session: Session, task_id: str
+) -> None:
+    rec.record_start(
+        run_id=uuid.uuid4(),
+        task_name="trustedoss.test_probe",
+        celery_task_id=task_id,
+        request_id="r" * 65,
+        attempt=1,
+        schedule_name="night\x00ly\x1b[31m\n" + "s" * 200,
+    )
+
+    (row,) = _rows(session, task_id)
+    assert row.request_id == "r" * 64
+    assert row.schedule_name == ("nightly[31m" + "s" * 200)[:128]

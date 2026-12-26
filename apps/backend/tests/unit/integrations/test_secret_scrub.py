@@ -261,3 +261,17 @@ def test_output_is_redacted_before_it_is_cut() -> None:
     assert "hunter" not in scrubbed_head("Cookie: hunter2\nmore", 100)
     long = "password=" + "hunter2" * 20_000 + "\nend of output"
     assert scrubbed_tail(long, 1000) == "end of output"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("['--password','pw-77a1']", "['--password','***']"),
+        ("['--password', 'pw 77a1 end', '-v']", "['--password', '***', '-v']"),
+        ("""['--password', "pw'77a1"]""", """['--password', "***"]"""),
+        ('run --token "pw 77a1" --out x', 'run --token "***" --out x'),
+        ("run --password pw-77a1 --out x", "run --password *** --out x"),
+    ],
+)
+def test_an_option_value_is_hidden_up_to_its_end(raw: str, expected: str) -> None:
+    assert scrub_secrets(raw) == expected
