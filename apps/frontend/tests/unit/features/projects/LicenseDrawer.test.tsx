@@ -302,7 +302,8 @@ describe("LicenseDrawer", () => {
       "00000000-0000-0000-0000-cv0000000001",
     );
 
-    // Click the first cross-link → URL pivots, drawer requests close.
+    // Click the first cross-link → URL pivots. The URL closes the drawer: a
+    // close request here would write the URL a second time.
     const link = rows[0].querySelector(
       "[data-testid='license-drawer-affected-link']",
     ) as HTMLElement;
@@ -320,7 +321,7 @@ describe("LicenseDrawer", () => {
       // stack.
       expect(probe).toHaveAttribute("data-license", "");
     });
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("labels a detected (first-party) finding with its source_path (PR-A3)", async () => {

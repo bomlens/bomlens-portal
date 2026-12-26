@@ -89,6 +89,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   findings, so triage decisions carry over. A downloaded SBOM is the engine's
   own file and has the new name.
 
+### Fixed
+
+- The affected-component links in the license and obligation drawers open the
+  component on the Components tab. The drawer only closed before.
+
 ## [0.31.0] - 2026-12-26
 
 ### Upgrade notes
