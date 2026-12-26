@@ -29,6 +29,7 @@ export const SHIFTED_KEYS: ReadonlySet<string> = new Set([
   "finished_at",
   "first_detected_at",
   "generated_at",
+  "last_activity_at",
   "last_login_at",
   "last_refresh_at",
   "last_scan_at",

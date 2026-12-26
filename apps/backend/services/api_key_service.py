@@ -525,6 +525,7 @@ async def list_api_keys(
     team_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
     include_revoked: bool = False,
+    unused_days: int | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[APIKey], int]:
@@ -574,7 +575,20 @@ async def list_api_keys(
     if project_id is not None:
         base = base.where(APIKey.project_id == project_id)
         count_base = count_base.where(APIKey.project_id == project_id)
-    if not include_revoked:
+    if unused_days is not None:
+        # Keys neither revoked nor expired that have not been used for this long.
+        # A key that was never used counts from the day it was issued. Revoked
+        # and expired keys cannot be used any more, so ``include_revoked`` adds
+        # nothing. A deactivated issuer's keys stop working but stay listed.
+        stale = and_(
+            APIKey.revoked_at.is_(None),
+            or_(APIKey.expires_at.is_(None), APIKey.expires_at > func.now()),
+            func.coalesce(APIKey.last_used_at, APIKey.created_at)
+            < func.now() - timedelta(days=unused_days),
+        )
+        base = base.where(stale)
+        count_base = count_base.where(stale)
+    elif not include_revoked:
         base = base.where(APIKey.revoked_at.is_(None))
         count_base = count_base.where(APIKey.revoked_at.is_(None))
 

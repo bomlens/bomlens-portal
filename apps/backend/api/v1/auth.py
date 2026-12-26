@@ -376,18 +376,13 @@ async def refresh(
     Reuse detected (cookie already rotated): 401, entire chain revoked.
     """
     try:
-        access_token, new_refresh, _, user = await rotate_refresh(
+        access_token, new_refresh, _, _ = await rotate_refresh(
             session, raw_refresh=refresh_token or ""
         )
     except RefreshReuseDetected as exc:
         return _problem_for_auth_error(request, exc)
     except InvalidRefreshToken as exc:
         return _problem_for_auth_error(request, exc)
-
-    # Audit context: bind the user so this rotation is attributed.
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(user.id)
-    audit_context.set(ctx)
 
     body = TokenResponse(
         access_token=access_token,

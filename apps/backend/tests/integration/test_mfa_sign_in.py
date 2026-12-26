@@ -20,9 +20,11 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
 from core import totp
 from core.crypto import encrypt_secret
+from models import AuditLog
 from services.mfa_service import ENCRYPTION_PURPOSE
 from tests._db_required import migrate_to_head
 from tests._helpers import make_user, unique_suffix
@@ -124,6 +126,15 @@ async def test_a_correct_code_completes_the_sign_in(client, factory) -> None:
     assert done.status_code == 200, done.text
     assert done.json()["access_token"]
     assert "set-cookie" in {k.lower() for k in done.headers}
+    # The session row and the sign-in stamp name the person: the last activity
+    # of an account is read from them.
+    async with factory() as session:
+        written = (
+            await session.execute(
+                select(AuditLog.target_table).where(AuditLog.actor_user_id == _id)
+            )
+        ).scalars()
+        assert {"refresh_tokens", "users"} <= set(written)
 
 
 async def test_the_same_code_cannot_be_presented_twice(client, factory) -> None:

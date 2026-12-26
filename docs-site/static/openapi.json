@@ -1295,6 +1295,19 @@
             "title": "Is Superuser",
             "type": "boolean"
           },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest of the last sign-in, session refresh, audit-logged change by this person and use of an API key they issued, as far as records go. Null when there is no record.",
+            "title": "Last Activity At"
+          },
           "last_login_at": {
             "anyOf": [
               {
@@ -1371,6 +1384,19 @@
           "is_superuser": {
             "title": "Is Superuser",
             "type": "boolean"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest of the last sign-in, session refresh, audit-logged change by this person and use of an API key they issued, as far as records go. Null when there is no record.",
+            "title": "Last Activity At"
           },
           "last_login_at": {
             "anyOf": [
@@ -19193,6 +19219,48 @@
               ],
               "title": "Search"
             }
+          },
+          {
+            "description": "`unused`: the latest recorded activity is older than `unused_days`, oldest first. `never`: no activity on record.",
+            "in": "query",
+            "name": "activity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "unused",
+                    "never"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`unused`: the latest recorded activity is older than `unused_days`, oldest first. `never`: no activity on record.",
+              "title": "Activity"
+            }
+          },
+          {
+            "description": "Only with `activity=unused`. Defaults to 90.",
+            "in": "query",
+            "name": "unused_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 3650,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only with `activity=unused`. Defaults to 90.",
+              "title": "Unused Days"
+            }
           }
         ],
         "responses": {
@@ -20013,6 +20081,26 @@
               "default": false,
               "title": "Include Revoked",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only keys that are neither revoked nor expired and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`. A key whose issuer is deactivated no longer works but is listed.",
+            "in": "query",
+            "name": "unused_days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 3650,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only keys that are neither revoked nor expired and were last used (or, if never used, issued) longer ago than this many days. Revoked and expired keys are left out even with `include_revoked=true`. A key whose issuer is deactivated no longer works but is listed.",
+              "title": "Unused Days"
             }
           },
           {

@@ -49,6 +49,7 @@ from schemas.admin import (
     BulkUserCreateIn,
 )
 from services.admin_user_service import (
+    DEFAULT_UNUSED_DAYS,
     AdminUserError,
     AdminUserNotFound,
     activate_user,
@@ -116,7 +117,7 @@ def _problem_for_admin_user_error(request: Request, exc: AdminUserError) -> Resp
     summary="List users (admin) — paginated, filterable",
 )
 async def list_users_endpoint(
-    request: Request,  # noqa: ARG001
+    request: Request,
     page: int = Query(default=1, ge=1, le=PAGE_MAX),
     page_size: int = Query(default=50, ge=1, le=200),
     # Strict enum validation (security review finding — fail-closed): a free-form
@@ -127,9 +128,29 @@ async def list_users_endpoint(
     role: Literal["super_admin", "group_admin", "developer", "viewer"] | None = Query(default=None),
     active: bool | None = Query(default=None),
     search: str | None = Query(default=None, max_length=255),
+    activity: Literal["unused", "never"] | None = Query(
+        default=None,
+        description=(
+            "`unused`: the latest recorded activity is older than `unused_days`, "
+            "oldest first. `never`: no activity on record."
+        ),
+    ),
+    unused_days: int | None = Query(
+        default=None,
+        ge=1,
+        le=3650,
+        description="Only with `activity=unused`. Defaults to 90.",
+    ),
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_super_admin_or_404()),
 ) -> Response:
+    if unused_days is not None and activity != "unused":
+        return problem_response(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            title="Validation Error",
+            detail="unused_days is only accepted with activity=unused",
+            instance=request.url.path,
+        )
     page_obj = await list_users(
         session,
         actor=actor,
@@ -138,6 +159,8 @@ async def list_users_endpoint(
         role=role,
         active=active,
         search=search,
+        activity=activity,
+        unused_days=unused_days or DEFAULT_UNUSED_DAYS,
     )
     return Response(
         content=page_obj.model_dump_json(),

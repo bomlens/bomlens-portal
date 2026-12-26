@@ -370,6 +370,7 @@ export function createStaticDemoAdapter(
     // refused every query on it the same way.
     if (full.status !== 200) return full;
     const id = await userId(role);
+    const { captured_at: capturedAt } = await readManifest();
     try {
       const body = answerList(
         entry,
@@ -377,6 +378,7 @@ export function createStaticDemoAdapter(
         q === -1 ? "" : pathAndQuery.slice(q + 1),
         {
           userId: typeof id === "string" ? id : null,
+          capturedAt,
         },
       );
       return { status: 200, headers: full.headers ?? JSON_HEADERS, body };

@@ -35,6 +35,8 @@ export interface AdminUserListItem {
   role?: UserRole;
   team_count?: number;
   last_login_at: string | null;
+  /** Latest sign-in, session refresh, change or API key use on record. */
+  last_activity_at?: string | null;
   created_at: string;
 }
 
@@ -53,6 +55,8 @@ export interface AdminUserListResponse {
   page_size: number;
 }
 
+export type UserActivity = "unused" | "never";
+
 export interface AdminUserListParams {
   page?: number;
   page_size?: number;
@@ -66,6 +70,10 @@ export interface AdminUserListParams {
   active?: boolean | null;
   /** Substring search across email + full_name. */
   search?: string | null;
+  /** `unused`: no activity for `unused_days`; `never`: none on record. */
+  activity?: UserActivity | null;
+  /** Only with `activity: "unused"`. */
+  unused_days?: number | null;
 }
 
 export interface RoleUpdatePayload {
@@ -90,6 +98,8 @@ export async function listAdminUsers(
       role: params.role ?? undefined,
       active: params.active ?? undefined,
       search: params.search ?? undefined,
+      activity: params.activity ?? undefined,
+      unused_days: params.unused_days ?? undefined,
     },
   });
   return data;

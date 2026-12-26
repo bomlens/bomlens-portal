@@ -141,6 +141,15 @@ The UI shows: label, prefix, scope (`org` / `team` / `project`), permission brea
 
 The last-used timestamp is rounded to the nearest `API_KEY_LAST_USED_AT_UPDATE_INTERVAL_SECONDS` (15 minutes by default). Authentication no longer stamps the exact instant of every request: it means "used at some point within that interval," not "used at this exact second." A key polled dozens of times by one CI run over 20 minutes shows one or two timestamp updates, not one per poll. This is enough resolution to answer "is this key still in use," which is what the column is for; it is not a per-request audit trail, so use the structured backend logs (`api_key.auth_failed` / the domain audit rows a key's requests create) for that.
 
+## Finding unused keys {#unused-keys}
+
+<!-- docs-uat: id=apikeys-unused-api kind=api auth=admin url=/v1/api-keys?unused_days=90 expect=status:200 tier=nightly -->
+The **Last used** filter on **/integrations** lists keys not used for 30, 90 or 180 days or more. The same list is `GET /v1/api-keys?unused_days=90`; `unused_days` takes 1 to 3650.
+
+A key is listed when it was last used longer ago than that, or when it has never been used and was issued longer ago than that. Revoked and expired keys cannot be used any more, so they are left out, also when `include_revoked=true` is sent with it. A key whose issuer is deactivated no longer works either, but it is listed: a request presenting it is refused and still updates its last-used time, which takes it off the list. You see the same keys as without the filter, narrowed. The last-used time is stamped at intervals, as described above, which does not matter at a scale of days.
+
+A key used less often than the period you chose is listed too. Check with its **Creator** before you revoke it. Nothing is revoked automatically.
+
 ## Audit log
 
 Key lifecycle events log:

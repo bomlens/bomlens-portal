@@ -32,9 +32,10 @@ from __future__ import annotations
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import structlog
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -43,7 +44,17 @@ from starlette.concurrency import run_in_threadpool
 from core.config import default_member_role
 from core.security import CurrentUser, forget_principal, hash_password
 from core.sql_safety import escape_like
-from models import Membership, PasswordResetToken, Project, RefreshToken, Scan, Team, User
+from models import (
+    APIKey,
+    AuditLog,
+    Membership,
+    PasswordResetToken,
+    Project,
+    RefreshToken,
+    Scan,
+    Team,
+    User,
+)
 from schemas.admin import (
     AdminUserCreateIn,
     AdminUserDetail,
@@ -58,6 +69,8 @@ from services.csv_export import CSV_BOM, csv_line
 from services.demo_scope import demo_group_predicate, demo_user_predicate
 
 log = structlog.get_logger("admin.user.service")
+
+DEFAULT_UNUSED_DAYS = 90
 
 
 # ---------------------------------------------------------------------------
@@ -293,6 +306,43 @@ async def _scan_count_for_user(session: AsyncSession, user_id: uuid.UUID) -> int
 # ---------------------------------------------------------------------------
 
 
+def _last_activity() -> ColumnElement[datetime | None]:
+    """The latest recorded sign of the ``User`` row it is correlated to.
+
+    The latest of the last sign-in, the newest refresh token row, the newest
+    audit row the person is the actor of and the last use of a key they issued.
+    NULL only when there is none of the four. Refresh token rows are pruned a
+    day after expiry, so older refreshes are only visible through the audit
+    trail. The list, its filter and the detail view all read this expression.
+    """
+    return func.greatest(
+        User.last_login_at,
+        select(func.max(RefreshToken.created_at))
+        .where(RefreshToken.user_id == User.id)
+        .correlate(User)
+        .scalar_subquery(),
+        select(func.max(AuditLog.created_at))
+        .where(AuditLog.actor_user_id == User.id)
+        .correlate(User)
+        .scalar_subquery(),
+        select(func.max(APIKey.last_used_at))
+        .where(APIKey.created_by_user_id == User.id)
+        .correlate(User)
+        .scalar_subquery(),
+    )
+
+
+async def _last_activity_of(
+    session: AsyncSession, user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, datetime | None]:
+    if not user_ids:
+        return {}
+    rows = await session.execute(
+        select(User.id, _last_activity()).where(User.id.in_(user_ids))
+    )
+    return {uid: at for uid, at in rows.all()}
+
+
 async def list_users(
     session: AsyncSession,
     *,
@@ -302,6 +352,8 @@ async def list_users(
     role: str | None = None,
     active: bool | None = None,
     search: str | None = None,
+    activity: str | None = None,
+    unused_days: int = DEFAULT_UNUSED_DAYS,
 ) -> AdminUserListPage:
     """
     Return a page of users (paginated, filterable).
@@ -313,6 +365,9 @@ async def list_users(
     - ``active`` filters by ``is_active`` exactly.
     - ``search`` is bounded substring ILIKE on email or full_name (max 255
       chars to bound the query cost).
+    - ``activity`` is ``unused`` (the latest activity is older than
+      ``unused_days``; accounts with no record are left out, and the list comes
+      oldest first) or ``never`` (no record at all).
     """
     page = max(page, 1)
     page_size = max(min(page_size, 200), 1)
@@ -363,10 +418,28 @@ async def list_users(
         base = base.where(predicate)
         count_base = count_base.where(predicate)
 
+    order: list[ColumnElement[Any]] = [User.created_at.desc(), User.id.desc()]
+    if activity is not None:
+        # LATERAL with OFFSET 0 so the expression is evaluated once per row and
+        # the filter and the ordering read the same value.
+        last = (
+            select(_last_activity().label("at"))
+            .correlate(User)
+            .offset(0)
+            .lateral("activity")
+        )
+        if activity == "unused":
+            matches = last.c.at < func.now() - timedelta(days=unused_days)
+            order = [last.c.at.asc(), User.id.asc()]
+        else:
+            matches = last.c.at.is_(None)
+        base = base.outerjoin(last, true()).where(matches)
+        count_base = count_base.outerjoin(last, true()).where(matches)
+
     total = int((await session.execute(count_base)).scalar_one())
 
     rows_stmt = (
-        base.order_by(User.created_at.desc(), User.id.desc())
+        base.order_by(*order)
         .limit(page_size)
         .offset((page - 1) * page_size)
     )
@@ -390,6 +463,8 @@ async def list_users(
         for uid, member_count, has_team_admin in agg.all():
             rollup[uid] = (int(member_count), bool(has_team_admin))
 
+    last_activity = await _last_activity_of(session, user_ids)
+
     def _effective_role(u: User) -> str:
         if u.is_superuser:
             return "super_admin"
@@ -406,6 +481,7 @@ async def list_users(
             role=_effective_role(u),  # type: ignore[arg-type]
             team_count=rollup.get(u.id, (0, False))[0],
             last_login_at=u.last_login_at,
+            last_activity_at=last_activity.get(u.id),
             created_at=u.created_at,
         )
         for u in rows
@@ -457,6 +533,7 @@ async def get_user_detail(
         memberships = [m for m in memberships if m.team_id in visible]
     team_names = await _team_name_map(session, [m.team_id for m in memberships])
     scan_count = await _scan_count_for_user(session, user_id)
+    last_activity = await _last_activity_of(session, [user.id])
 
     return AdminUserDetail(
         id=user.id,
@@ -465,6 +542,7 @@ async def get_user_detail(
         is_active=user.is_active,
         is_superuser=user.is_superuser,
         last_login_at=user.last_login_at,
+        last_activity_at=last_activity.get(user.id),
         created_at=user.created_at,
         updated_at=user.updated_at,
         scan_count=scan_count,

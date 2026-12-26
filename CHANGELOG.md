@@ -9,6 +9,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Finding accounts and API keys nobody has used for a long time. The admin
+  Users page and `GET /v1/admin/users` take an activity filter and show each
+  account's last activity; the Integrations page and `GET /v1/api-keys` take
+  `unused_days`. The audit rows of a session refresh now name the person;
+  refreshes made before the upgrade are known only for about a week.
 - Pending statuses and forgery alerts for commit status mode, both off by
   default. `COMMIT_STATUS_PENDING_ENABLED` (Helm `env.commitStatusPending`)
   adds `POST /v1/webhooks/gitlab/projects/{id}/pipeline` (GitLab Pipeline

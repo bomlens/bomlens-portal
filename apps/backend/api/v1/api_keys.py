@@ -183,6 +183,17 @@ async def list_api_keys_endpoint(
     team_id: uuid.UUID | None = Query(default=None),
     project_id: uuid.UUID | None = Query(default=None),
     include_revoked: bool = Query(default=False),
+    unused_days: int | None = Query(
+        default=None,
+        ge=1,
+        le=3650,
+        description=(
+            "Only keys that are neither revoked nor expired and were last used "
+            "(or, if never used, issued) longer ago than this many days. Revoked "
+            "and expired keys are left out even with `include_revoked=true`. A "
+            "key whose issuer is deactivated no longer works but is listed."
+        ),
+    ),
     page: int = Query(default=1, ge=1, le=PAGE_MAX),
     page_size: int = Query(default=50, ge=1, le=200),
     session: AsyncSession = Depends(get_db),
@@ -196,6 +207,7 @@ async def list_api_keys_endpoint(
             team_id=team_id,
             project_id=project_id,
             include_revoked=include_revoked,
+            unused_days=unused_days,
             page=page,
             page_size=page_size,
         )

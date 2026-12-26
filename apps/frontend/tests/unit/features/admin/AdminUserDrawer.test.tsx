@@ -256,3 +256,18 @@ describe("AdminUserDrawer", () => {
     });
   });
 });
+
+describe("AdminUserDrawer last activity", () => {
+  beforeEach(() => mockedGet.mockReset());
+
+  it.each([
+    ["2026-05-03T00:00:00Z", false],
+    [null, true],
+  ])("shows %s", async (value, none) => {
+    mockedGet.mockResolvedValue(detail({ last_activity_at: value }));
+    renderDrawer();
+    const cell = await screen.findByTestId("admin-user-last-activity");
+    if (none) expect(cell).toHaveTextContent("No record");
+    else expect(cell.querySelector("time")).toHaveAttribute("datetime", value);
+  });
+});

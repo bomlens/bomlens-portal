@@ -14,7 +14,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminUsersPage } from "@/features/admin/users/AdminUsersPage";
@@ -72,12 +72,17 @@ function detail(item: AdminUserListItem): AdminUserDetail {
   };
 }
 
+function LocationProbe() {
+  return <output data-testid="location">{useLocation().search}</output>;
+}
+
 function renderPage({ initialUrl = "/admin/users" }: { initialUrl?: string } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <MemoryRouter initialEntries={[initialUrl]}>
+      <LocationProbe />
       <QueryClientProvider client={client}>
         <AdminUsersPage />
       </QueryClientProvider>
@@ -287,5 +292,177 @@ describe("AdminUsersPage", () => {
     expect(screen.getByTestId("admin-users-pagination").className).toContain(
       "flex-wrap",
     );
+  });
+});
+
+describe("AdminUsersPage activity filter", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedGet.mockReset();
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+
+  it.each([
+    ["30", { activity: "unused", unused_days: 30 }],
+    ["180", { activity: "unused", unused_days: 180 }],
+    ["never", { activity: "never", unused_days: null }],
+  ])("sends what the menu entry %s means", async (value, expected) => {
+    renderPage();
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(1));
+    expect(lastParams()).toMatchObject({ activity: null, unused_days: null });
+    await userEvent.selectOptions(
+      screen.getByTestId("admin-users-activity-filter"),
+      value,
+    );
+    await waitFor(() => expect(lastParams()).toMatchObject(expected));
+    expect(screen.getByTestId("admin-users-activity-note")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["?activity=unused&unused_days=180", "180", 180],
+    // A period the menu does not offer falls back to 90.
+    ["?activity=unused&unused_days=45", "90", 90],
+    ["?activity=unused", "90", 90],
+  ])("reads %s back from the address", async (query, selected, days) => {
+    renderPage({ initialUrl: `/admin/users${query}` });
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: days }),
+    );
+    expect(screen.getByTestId("admin-users-activity-filter")).toHaveValue(
+      selected,
+    );
+  });
+
+  it("removing the chip clears both halves of the filter", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=unused&unused_days=30" });
+    await waitFor(() => expect(mockedList).toHaveBeenCalled());
+    await userEvent.click(
+      screen.getByRole("button", { name: /Unused for 30\+ days/ }),
+    );
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ activity: null, unused_days: null }),
+    );
+  });
+
+  it("shows the last activity next to the last sign-in", async () => {
+    mockedList.mockResolvedValue(
+      listResponse([
+        { ...user("a@example.com"), last_activity_at: "2026-05-05T00:00:00Z" },
+        { ...user("b@example.com"), last_activity_at: null },
+      ]),
+    );
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getAllByTestId("admin-users-last-activity")).toHaveLength(2),
+    );
+    const cells = screen.getAllByTestId("admin-users-last-activity");
+    expect(cells[0]).not.toHaveTextContent("No record");
+    expect(cells[1]).toHaveTextContent("No record");
+    expect(screen.queryByRole("columnheader", { name: "Created" })).toBeNull();
+  });
+
+  it("adds the creation date when listing accounts with no record", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=never" });
+    await waitFor(() =>
+      expect(screen.getByRole("columnheader", { name: "Created" })).toBeVisible(),
+    );
+  });
+
+  it.each([
+    ["?activity=never", "Every account has some activity on record."],
+    [
+      "?activity=unused&unused_days=180",
+      "No account has been unused for 180 days or more.",
+    ],
+  ])("says what an empty result of %s means", async (query, text) => {
+    mockedList.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: `/admin/users${query}` });
+    expect(await screen.findByTestId("admin-users-empty")).toHaveTextContent(
+      text,
+    );
+  });
+});
+
+describe("AdminUsersPage activity filter, the address and the empty text", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+  });
+
+  const lastParams = () => mockedList.mock.calls.at(-1)?.[0];
+  const address = () => screen.getByTestId("location").textContent;
+  const select = () => screen.getByTestId("admin-users-activity-filter");
+
+  it.each([
+    ["?activity=unused&unused_days=45", "?activity=unused&unused_days=90"],
+    ["?activity=unused", "?activity=unused&unused_days=90"],
+    ["?activity=never&unused_days=45", "?activity=never"],
+    ["?unused_days=45&role=developer", "?role=developer"],
+    ["?activity=sometimes", ""],
+    ["?activity=unused&unused_days=30", "?activity=unused&unused_days=30"],
+  ])("rewrites %s to what the screen shows", async (given, expected) => {
+    renderPage({ initialUrl: `/admin/users${given}` });
+    await waitFor(() => expect(address()).toBe(expected));
+  });
+
+  it("asks again when only the period changes", async () => {
+    renderPage({ initialUrl: "/admin/users?activity=unused&unused_days=30" });
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: 30 }),
+    );
+    await userEvent.selectOptions(select(), "90");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ unused_days: 90 }),
+    );
+  });
+
+  it("goes back to page 1 when the activity filter changes", async () => {
+    renderPage({ initialUrl: "/admin/users?page=3" });
+    await waitFor(() => expect(lastParams()).toMatchObject({ page: 3 }));
+    await userEvent.selectOptions(select(), "30");
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({ page: 1, unused_days: 30 }),
+    );
+    expect(address()).toBe("?activity=unused&unused_days=30");
+  });
+
+  it("clears the activity filter with the others", async () => {
+    renderPage({
+      initialUrl:
+        "/admin/users?role=developer&activity=unused&unused_days=30",
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Clear all/ }),
+    );
+    await waitFor(() => expect(address()).toBe(""));
+    expect(lastParams()).toMatchObject({
+      role: null,
+      activity: null,
+      unused_days: null,
+    });
+  });
+
+  it.each([
+    "?activity=never&role=developer",
+    "?activity=never&active=inactive",
+    "?activity=unused&unused_days=30&search=zz",
+  ])("does not claim anything about every account for %s", async (query) => {
+    mockedList.mockResolvedValue(listResponse([]));
+    renderPage({ initialUrl: `/admin/users${query}` });
+    expect(await screen.findByTestId("admin-users-empty")).toHaveTextContent(
+      "No users match the current filters.",
+    );
+  });
+
+  it("explains the column to the keyboard and to screen readers", async () => {
+    renderPage();
+    const about = await screen.findByRole("button", {
+      name: "About last activity",
+    });
+    expect(about).toHaveAccessibleDescription(/only as complete as/);
+    about.focus();
+    expect(about).toHaveFocus();
   });
 });

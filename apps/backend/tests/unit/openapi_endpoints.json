@@ -176,10 +176,12 @@
   "GET /v1/admin/trivy/health": [],
   "GET /v1/admin/users": [
     "active",
+    "activity",
     "page",
     "page_size",
     "role",
-    "search"
+    "search",
+    "unused_days"
   ],
   "GET /v1/admin/users/export": [],
   "GET /v1/admin/users/{user_id}": [
@@ -191,7 +193,8 @@
     "page_size",
     "project_id",
     "scope",
-    "team_id"
+    "team_id",
+    "unused_days"
   ],
   "GET /v1/api-keys/{api_key_id}/upload-rejections": [
     "api_key_id"

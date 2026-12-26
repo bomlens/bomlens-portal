@@ -27,6 +27,8 @@ export interface IconButtonProps
   icon: FunctionComponent<PropsWithChildren<IconProps>>;
   /** Translated accessible name, also shown as the tooltip. */
   "aria-label": string;
+  /** Longer explanation, shown in the tooltip and read as the description. */
+  description?: string;
   size?: "small" | "medium";
   variant?: "default" | "invisible";
   "data-testid"?: string;

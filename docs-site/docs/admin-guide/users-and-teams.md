@@ -337,6 +337,35 @@ it is exactly what somebody holding a stolen password would send.
 A user who still has a recovery code does not need you: entering one where the
 six digits are asked for signs them in, and `/profile` then issues a fresh set.
 
+## Finding unused accounts {#unused-accounts}
+
+<!-- docs-uat: id=users-unused-api kind=api auth=admin url=/v1/admin/users?activity=unused&unused_days=90 expect=status:200 tier=nightly -->
+The **Activity** filter on **/admin/users** lists accounts that have not been used for 30, 90 or 180 days or more, longest unused first. The same list is `GET /v1/admin/users?activity=unused&unused_days=90`; `unused_days` takes 1 to 3650 and defaults to 90.
+
+An account's last activity is the latest of these:
+
+- the last sign-in
+- the last session refresh (a browser left signed in refreshes without signing in again)
+- the last change the person made that the audit log records
+- the last use of an API key the person issued
+
+The table shows it in **Last activity**, next to **Last sign-in**, and so does the account's drawer. What an administrator does to an account, such as deactivating it, does not count as that account's activity. A refused refresh does not count either.
+
+<!-- docs-uat: id=users-never-api kind=api auth=admin url=/v1/admin/users?activity=never expect=status:200 tier=nightly -->
+**No activity on record** (`activity=never`) lists accounts with none of the four. It includes accounts created recently, so the list shows the creation date. These accounts are not part of the unused list.
+
+<!-- docs-uat: id=users-unused-days-needs-activity kind=api auth=admin url=/v1/admin/users?unused_days=30 expect=status:422 tier=nightly -->
+`unused_days` without `activity=unused` is refused with 422. Service accounts are not listed; manage them on **/integrations**.
+
+The result is an estimate from records, so check before you act:
+
+- Session refreshes are recorded in the audit log from 0.32.0 on. An earlier refresh shows only while its token record still exists, about a week, so just after upgrading somebody who has only been refreshing for months can look unused.
+- Purging old audit log rows removes activity older than the purge. Keep the audit retention longer than the period you filter by.
+- Deactivating a person also stops the API keys they issued. Before you deactivate, look for their address in the **Creator** column on **/integrations** and replace any key a pipeline still needs. A key used less often than the period you chose, for a yearly release for example, does not keep its issuer off the list.
+- A request that presents a deactivated person's key is refused, but still updates the key's last-used time, which renews that person's last activity.
+
+Nothing is deactivated automatically.
+
 ## Deactivating a user
 
 Deactivation revokes all sessions and refresh tokens. The user cannot sign in. Their audit-log entries persist (rows are append-only).

@@ -45,6 +45,7 @@ import {
 import captured from "./fixtures/list-samples.json";
 
 interface Fixture {
+  captured_at: string;
   users: Record<string, string>;
   fulls: Record<string, Row>;
   records: SampleRecord[];
@@ -58,6 +59,7 @@ function fixtureInput(records: SampleRecord[] = FIXTURE.records) {
     full: (role: string, path: string) =>
       FIXTURE.fulls[`${role} ${path}`] ?? null,
     userId: (role: string) => FIXTURE.users[role] ?? null,
+    capturedAt: FIXTURE.captured_at,
   };
 }
 
@@ -820,3 +822,91 @@ describe("keyset lists of the findings workflow (unit 2a-14c)", () => {
   });
 });
 
+
+describe("unused filters count from the capture, not from today", () => {
+  const capturedAt = "2026-12-10T00:00:00Z";
+  const user = (id: string, last: string | null) => ({
+    id,
+    created_at: "2026-01-01T00:00:00Z",
+    last_activity_at: last,
+  });
+  const users = {
+    items: [
+      // Exactly 90 days before the capture: not older than the limit.
+      user("at-limit", "2026-09-11T00:00:00Z"),
+      user("older", "2026-09-10T23:59:59.999999Z"),
+      user("oldest", "2026-01-02T00:00:00Z"),
+      user("recent", "2026-12-09T00:00:00Z"),
+      user("never", null),
+    ],
+  };
+  const ids = (body: unknown) =>
+    ((body as Row).items as Row[]).map((r) => r.id);
+  const ask = (list: string, full: Row, query: string) =>
+    answerList(entry(list), full, query, { userId: null, capturedAt });
+
+  it("lists accounts unused longer than the limit, oldest first", () => {
+    expect(ids(ask("admin-users", users, "activity=unused"))).toEqual([
+      "oldest",
+      "older",
+    ]);
+    expect(ids(ask("admin-users", users, "activity=never"))).toEqual([
+      "never",
+    ]);
+  });
+
+  it("breaks a tie on the activity time by id", () => {
+    const tied = {
+      items: ["c", "a", "b"].map((id) => user(id, "2026-01-02T00:00:00Z")),
+    };
+    expect(ids(ask("admin-users", tied, "activity=unused"))).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+  });
+
+  it("refuses what the server answers 422, and bundles without the field", () => {
+    expect(() => ask("admin-users", users, "unused_days=30")).toThrow(
+      Unsupported,
+    );
+    expect(() =>
+      ask("admin-users", { items: [{ id: "x" }] }, "activity=never"),
+    ).toThrow(Unsupported);
+    expect(() =>
+      answerList(entry("admin-users"), users, "activity=unused", {
+        userId: null,
+      }),
+    ).toThrow(Unsupported);
+  });
+
+  it("lists working keys that were not used, leaving revoked and expired out", () => {
+    const key = (id: string, over: Partial<Row>) => ({
+      id,
+      created_at: "2026-01-01T00:00:00Z",
+      last_used_at: null,
+      expires_at: null,
+      revoked_at: null,
+      ...over,
+    });
+    const keys = {
+      items: [
+        key("never-used-old", {}),
+        key("never-used-new", { created_at: "2026-12-01T00:00:00Z" }),
+        key("used-recently", { last_used_at: "2026-12-09T00:00:00Z" }),
+        key("used-long-ago", { last_used_at: "2026-02-01T00:00:00Z" }),
+        key("expired", { expires_at: "2026-12-09T00:00:00Z" }),
+        key("revoked", { revoked_at: "2026-12-09T00:00:00Z" }),
+        key("expires-later", { expires_at: "2027-12-09T00:00:00Z" }),
+        // Exactly 90 days before the capture: not older than the limit.
+        key("at-limit", { last_used_at: "2026-09-11T00:00:00Z" }),
+        key("never-used-at-limit", { created_at: "2026-09-11T00:00:00Z" }),
+      ],
+    };
+    expect(ids(ask("api-keys", keys, "unused_days=90"))).toEqual([
+      "never-used-old",
+      "used-long-ago",
+      "expires-later",
+    ]);
+  });
+});

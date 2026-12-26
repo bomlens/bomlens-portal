@@ -1011,8 +1011,18 @@ SAMPLES: Mapping[str, tuple[Sample, ...]] = {
         Sample("page=2&page_size=1&unread_only=false"),
         Sample("page=3&page_size=1&unread_only=true", 0),
     ),
+    "api-keys": (
+        Sample("page=1&page_size=50", 0),
+        # The demo seed issues no key old enough to be unused.
+        Sample("page=1&page_size=20&unused_days=90", 0),
+        Sample("page=1&page_size=20&unused_days=30", 0),
+        Sample("page=2&page_size=1", 0),
+    ),
     "admin-users": (
         Sample("page=1&page_size=50"),
+        Sample("activity=never&page=1&page_size=50", 0),
+        Sample("activity=unused&page=1&page_size=50", 0),
+        Sample("activity=unused&page=1&page_size=50&unused_days=30", 0),
         Sample("page=2&page_size=2"),
         Sample("page=1&page_size=50&role=super_admin"),
         Sample("active=true&page=1&page_size=50"),
