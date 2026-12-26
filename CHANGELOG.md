@@ -83,6 +83,22 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   saw the finding, and a gate's priority threshold follows them. An SBOM uploaded
   without a ref counts as a default branch scan and carries no reachability, so
   a finding it holds can change to `reachability_unknown`.
+- A source scan can be pinned to the commit of a GitLab merged results pipeline
+  or merge train, in commit status mode and with `TRUSTEDOSS_PIN_COMMIT: "true"`.
+  The commit is on no branch. It is accepted while it is the merge request's
+  current merge or train ref and the request's head is on the source branch, for a
+  repository the portal knows is on GitLab (gitlab.com, a registered connection
+  for the host, or the project's GitLab webhook). Copy the GitLab template again
+  to get this: the request has to say that the commit is a merged result. With an
+  older copy the scan fails and the message says so. A pipeline whose merge ref
+  has moved on needs a new pipeline.
+- With `TRUSTEDOSS_PIN_COMMIT: "true"`, the exit code mode of the GitLab template
+  asks for the gate of the scan it started, not of the branch's latest result.
+  Copy the template again to get this. Without the pin the request is unchanged.
+- With a pinned commit, the exit code mode of the Jenkins example and the GitHub
+  Action asks for the gate of the scan it started, not of the ref's latest
+  result. The Action's SARIF file describes that scan too. Copy the Jenkins
+  example again to get this. Without the pin the requests are unchanged.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

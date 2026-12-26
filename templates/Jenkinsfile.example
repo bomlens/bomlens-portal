@@ -353,8 +353,17 @@ pipeline {
                             if [ -n "${TRUSTEDOSS_REF:-}" ]; then
                                 set -- "$@" --data-urlencode "ref=${TRUSTEDOSS_REF}"
                             fi
+                            # A pinned scan of an older commit is not the
+                            # branch's current result, so the scan itself is
+                            # named, with its commit, which a portal with
+                            # GATE_CHECKS_ENABLED needs to accept it. The same
+                            # condition as in the trigger stage.
+                            if [ "${TRUSTEDOSS_PIN_COMMIT:-false}" = "true" ] && [ "$TRUSTEDOSS_SCAN_KIND" = "source" ]; then
+                                set -- "$@" --data-urlencode "scan_id=${TRUSTEDOSS_SCAN_ID}" \\
+                                    --data-urlencode "commit_sha=${GIT_COMMIT}"
+                            fi
                             response=$(printf 'header = "Authorization: Bearer %s"\\n' "$TRUSTEDOSS_API_KEY" |
-                                curl "$@")
+                                curl "$@") || true
 
                             http_code=$(printf '%s\\n' "$response" | tail -n1)
                             json_body=$(printf '%s\\n' "$response" | sed '$d')

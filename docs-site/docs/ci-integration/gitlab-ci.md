@@ -75,9 +75,9 @@ variables:
   TRUSTEDOSS_GATE_MODE: status
 ```
 
-BomLens Portal then posts a commit status on `CI_COMMIT_SHA`. In 0.31.0 this does
-not work for source scans in a project with
-[merged results pipelines](gate-mode.md#merged-results).
+BomLens Portal then posts a commit status on `CI_COMMIT_SHA`. In a project with
+[merged results pipelines](gate-mode.md#merged-results), source scans need 0.31.1
+and the template of that release.
 
 A commit status mode job passes whatever the verdict, so until steps 1 to 3 are
 done it blocks nothing. Keep the exit code job, and change over in this order:

@@ -139,20 +139,15 @@ commit without naming the scan.
 
 ### GitLab merged results pipelines {#merged-results}
 
-In 0.31.0 a source scan cannot be pinned in a merged results pipeline or a merge
-train. The template names the merge result commit and the source branch, and that
-commit is not on the source branch, so the scan fails with
-`the requested commit ... is not on <branch>` and the job fails with it. This
-applies to commit status mode and to `TRUSTEDOSS_PIN_COMMIT: "true"`. Container
-scans are not pinned and are not affected.
+From 0.31.1 a source scan can be pinned in a merged results pipeline or a merge
+train, in commit status mode and with `TRUSTEDOSS_PIN_COMMIT: "true"`. The commit
+is on no branch, so the portal checks it against the merge request
+([conditions](../reference/commit-pinned-scans.md#merged-results)). Copy the
+template again: an older copy does not say that the commit is a merged result,
+and its scan fails with `the requested commit ... is not on <branch>`.
 
-For a project that uses these pipelines, choose one:
-
-- Keep exit code mode and leave `TRUSTEDOSS_PIN_COMMIT` off. The scan reads the
-  latest commit of the source branch, without the target branch's changes.
-- Turn off **Enable merged results pipelines** in the project's merge request
-  settings (and merge trains, which need it). In a plain merge request pipeline
-  `CI_COMMIT_SHA` is on the source branch, so both settings work.
+When either branch moves on, GitLab replaces the merge result commit. Start a new
+pipeline for the merge request then; running the job again fails.
 
 ## Waiting for a decided verdict {#waiting}
 
@@ -212,5 +207,14 @@ exactly the commit the pipeline built, instead of the latest state of the
 branch. It needs `COMMIT_PINNED_SCANS_ENABLED` on the portal. In Jenkins the
 commit is `GIT_COMMIT`. A pull request build that merges the target branch
 locally has a commit the code host never saw, which the portal cannot fetch, so
-build the pull request's own revision when you turn this on. In GitLab, leave it
-off for projects with [merged results pipelines](#merged-results).
+build the pull request's own revision when you turn this on.
+
+The gate then judges that scan, named by its id and its commit, not the ref's
+latest result. The Action's `sarif-file` describes the same scan. If a scan of the
+same commit that started later finishes first, a portal with `GATE_CHECKS_ENABLED` refuses the
+older one with 422 and the job fails; run it again.
+
+The gates of uploaded SARIF results are read for the same commit, so in a GitLab
+merged results pipeline also set `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`.
+Otherwise the upload job records the source branch head and those gates read as
+no run.

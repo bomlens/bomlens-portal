@@ -173,15 +173,26 @@
             ;;
         esac
       fi
+      # In a merged results pipeline or a merge train CI_COMMIT_SHA is a commit
+      # GitLab made, which is on no branch. The portal accepts it only when the
+      # job says so, because the gate below then has to name the scan.
+      TRUSTEDOSS_MERGED_EVENT=""
+      if [ -n "$TRUSTEDOSS_PIN_SHA" ]; then
+        case "${CI_MERGE_REQUEST_EVENT_TYPE:-}" in
+          merged_result | merge_train) TRUSTEDOSS_MERGED_EVENT="$CI_MERGE_REQUEST_EVENT_TYPE" ;;
+        esac
+      fi
       body=$(jq -nc --arg kind "$TRUSTEDOSS_SCAN_KIND" \
         --arg ref "${CI_COMMIT_REF_NAME:-}" \
         --arg mr "${CI_MERGE_REQUEST_IID:-}" \
+        --arg event "$TRUSTEDOSS_MERGED_EVENT" \
         --arg image "${TRUSTEDOSS_IMAGE_REF:-}" \
         --arg sha "$TRUSTEDOSS_PIN_SHA" \
         '{kind: $kind, metadata: (
             {source: "gitlab-ci"}
             + (if $ref == "" then {} else {ref: $ref} end)
             + (if $mr  == "" then {} else {merge_request_iid: ($mr | tonumber)} end)
+            + (if $event == "" then {} else {merge_request_event_type: $event} end)
             + (if $image == "" then {} else {image_ref: $image} end)
         )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
@@ -363,6 +374,13 @@
           --get "${api}/v1/projects/${TRUSTEDOSS_PROJECT_ID}/gate-result"
         if [ -n "${CI_COMMIT_REF_NAME:-}" ]; then
           set -- "$@" --data-urlencode "ref=${CI_COMMIT_REF_NAME}"
+        fi
+        # A pinned scan of a merged result or of an older commit is not the
+        # branch's current result, so the scan itself is named. A portal with
+        # GATE_CHECKS_ENABLED accepts such a scan only with its commit.
+        if [ -n "$TRUSTEDOSS_PIN_SHA" ]; then
+          set -- "$@" --data-urlencode "scan_id=${TRUSTEDOSS_SCAN_ID}" \
+            --data-urlencode "commit_sha=${TRUSTEDOSS_PIN_SHA}"
         fi
         response=$(printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
           curl "$@") || {

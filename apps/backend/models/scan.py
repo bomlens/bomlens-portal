@@ -355,6 +355,10 @@ class Project(Base):
 #: and the worker, so the three cannot disagree on what a commit looks like.
 COMMIT_SHA_PATTERN = "^([0-9a-f]{40}|[0-9a-f]{64})$"
 
+#: ``scans.metadata`` key the worker writes when a pinned commit was accepted
+#: as a merge request's merged result: the request's number.
+MERGED_RESULT_KEY = "merged_result_of"
+
 #: Values of ``scans.sha_source``.
 SHA_SOURCE_VALUES: tuple[str, ...] = ("pinned", "ref_head", "default_branch", "ref_fallback")
 
