@@ -233,6 +233,14 @@ CHECKS: list[Check] = [
         ["node"],
     ),
     Check(
+        "Run release-body selftest",
+        "frontend",
+        ["node", "tools/release-body/selftest.mjs"],
+        REPO_ROOT,
+        "tools/release-body/selftest.mjs",
+        ["node"],
+    ),
+    Check(
         "Run former-name selftest",
         "frontend",
         ["node", "tools/former-name/selftest.mjs"],

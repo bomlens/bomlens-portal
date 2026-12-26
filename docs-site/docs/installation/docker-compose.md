@@ -171,7 +171,7 @@ The wizard does the following in order:
 5. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
 6. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
 7. `docker-compose pull` - pulls the pinned images.
-8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here.
+8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here. Then it checks that the containers can read the files mounted from the clone; see [A container cannot read a file of the clone](#unreadable-files).
 9. Starts `postgres`, `redis` and `backend` only, and waits for the backend `/health` endpoint to return 200 (60-second timeout).
 10. Runs `alembic upgrade head` once as the **owner** role (`DATABASE_URL_OWNER`). On L1 this is the authoritative DDL pass (the runtime container only holds the DML-only app DSN); on a single-role stack where the entrypoint already migrated it is an idempotent re-check - already-applied revisions are skipped.
 11. `docker-compose up -d` starts the rest of the stack (workers, beat, frontend).
@@ -401,6 +401,33 @@ The most common causes:
 - `DATABASE_URL` references a host that is not on the compose network. Ensure the host part is `postgres` (the service name), not `localhost` or `127.0.0.1`.
 - The Postgres container is not yet healthy. `docker-compose ps` should show `postgres` as `Up (healthy)`. If it is restarting, check `docker-compose logs postgres` for credential mismatches with `.env`.
 - Automatic migration failed. With `AUTO_MIGRATE=true` (default) the backend runs `alembic upgrade head` on start and exits non-zero if it fails after its retry loop, so the container never becomes healthy. Read the alembic traceback in `docker-compose logs backend`. On an L1 role-separated stack the runtime DSN cannot run DDL — set `AUTO_MIGRATE=false` and run the migration as the owner role (the wizard does this in Step 2).
+
+### A container cannot read a file of the clone {#unreadable-files}
+
+```text
+the postgres container cannot read scripts/postgres-init.sh
+```
+
+The clone was made with a restrictive `umask` (077, for example), and the containers read these files as another account. The wizard stops before it starts anything and prints the command that corrects each file. It changes no permission itself. `scripts/postgres-init.sh` holds no secret, so everyone may read it. The signing key and the package registry files do: give each one the message names to the worker's group. That is group 1000 of the host with a usual Docker (`getent group 1000` shows who else is in it), and another number with rootless Docker or `userns-remap`. Keep `.env` readable by its owner only. Then run the wizard again.
+
+The wizard of 0.31.0 and older did not check this. With separate database roles, it stopped at `backend did not answer /health`, and the backend log has `password authentication failed for user "trustedoss_app"`: PostgreSQL makes that role on its first start only, and could not read the script that does it. Correct the file and run the script once in the container.
+
+The passwords have to be those of the first install. If you ran the wizard again and it moved `.env` aside (`moved existing .env → .env.backup-<time>`), the new `.env` has passwords the database does not know. Copy the `.env.backup-<time>` of the first install back to `.env`, then create the PostgreSQL container again so that it has them too. The database stays in its volume:
+
+```bash
+docker-compose stop postgres
+docker-compose rm -f postgres
+docker-compose up -d postgres
+```
+
+Then make the role. The database keeps its data:
+
+```bash
+chmod o+rx scripts/postgres-init.sh
+docker-compose exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-app-role.sh
+```
+
+Then run the wizard again and keep the `.env` you have (answer **Y** at the prompt, or set `INSTALL_REUSE_ENV=1` with `--no-prompt`). With one database role nothing is missing.
 
 ### Out of disk space mid-install
 

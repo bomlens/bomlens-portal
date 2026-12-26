@@ -227,13 +227,18 @@ def test_a_failed_row_is_not_quoted_in_the_reason(install: _Install) -> None:
     assert "a-stored-secret" not in str(entry.diff)
 
 
-def test_a_worker_killed_during_the_restore_commits_nothing(install: _Install) -> None:
-    """psql outlives the worker, sees the end of its input and must not take
-    it for the end of the dump, however much of the dump it has."""
+def _killed_worker(install: _Install, when: str) -> int:
+    """Run the restore in a process that kills itself in the feeder; psql's pid.
+
+    ``when`` is ``"read"`` (at the end of the dump, before the feeder goes on)
+    or ``"waiting"`` (once psql is waiting for a lock).
+    """
     script = textwrap.dedent(
         """
-        import gzip, os, signal, sys
+        import os, signal, sys, threading, time
         from pathlib import Path
+
+        import sqlalchemy as sa
         from tasks import backup
 
         class _KilledAtTheEnd:
@@ -244,32 +249,138 @@ def test_a_worker_killed_during_the_restore_commits_nothing(install: _Install) -
                     os.kill(os.getpid(), signal.SIGKILL)
                 return chunk
 
+        def _kill_when_waiting():
+            engine = sa.create_engine(sys.argv[3], isolation_level="AUTOCOMMIT")
+            with engine.connect() as conn:
+                while not conn.scalar(sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND application_name = 'psql' AND wait_event_type = 'Lock'"
+                )):
+                    time.sleep(0.05)
+            time.sleep(1)  # the feeder has written what it is going to write
+            os.kill(os.getpid(), signal.SIGKILL)
+
         feed = backup._feed_stdin
-        backup._feed_stdin = lambda source, *rest: feed(_KilledAtTheEnd(source), *rest)
+        def _feed(source, sink, proc, *rest):
+            print(proc.pid, flush=True)
+            if sys.argv[2] == "read":
+                source = _KilledAtTheEnd(source)
+            else:
+                threading.Thread(target=_kill_when_waiting, daemon=True).start()
+            feed(source, sink, proc, *rest)
+        backup._feed_stdin = _feed
         backup._run_psql_restore(Path(sys.argv[1]))
         """
     )
     killed = subprocess.run(
-        [sys.executable, "-c", script, str(install.backup / "postgres.sql.gz")],
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(install.backup / "postgres.sql.gz"),
+            when,
+            install.url.render_as_string(hide_password=False),
+        ],
         env={**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)},
         capture_output=True,
         text=True,
         timeout=60,
     )
     assert killed.returncode == -9, killed.stderr
-    others = (
-        "SELECT format('%s %s %s: %s', pid, backend_type, state, left(query, 200)) "
-        "FROM pg_stat_activity "
+    return int(killed.stdout)
+
+
+def _wait_for_the_end_of_psql(install: _Install, pid: int) -> None:
+    """Wait for the process, not for its session: right after the worker is
+    killed psql may not have connected yet, and no session then says nothing."""
+    stat = Path(f"/proc/{pid}/stat")
+    for _ in range(300):
+        try:
+            # Z: ended, and not collected by whoever took it over.
+            if stat.read_text().rpartition(")")[2].split()[0] == "Z":
+                return
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        time.sleep(0.1)
+    left = install.sql(
+        "SELECT format('%s %s, waits for %s %s: %s', pid, state, wait_event_type, wait_event, "
+        "left(query, 200)) FROM pg_stat_activity "
         "WHERE datname = current_database() AND pid <> pg_backend_pid() "
         "AND backend_type = 'client backend'"
     )
-    for _ in range(100):
-        left = install.sql(others)
-        if not left:
-            break
-        time.sleep(0.1)
-    assert left == [], "the restore's session is still open"
+    pytest.fail(f"psql ({pid}) still runs 30 s after its worker was killed; sessions: {left}")
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+def test_a_worker_killed_during_the_restore_commits_nothing(install: _Install) -> None:
+    """psql outlives the worker, sees the end of its input and must not take
+    it for the end of the dump, however much of the dump it has."""
+    _wait_for_the_end_of_psql(install, _killed_worker(install, "read"))
     assert install.notes() == ["after-backup", "from-backup"]
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads /proc")
+def test_a_worker_killed_while_psql_is_behind_commits_nothing(install: _Install) -> None:
+    """The whole dump fits in the pipe while psql waits for a lock. A COMMIT
+    written after it would run once the lock is free, with no worker left."""
+    engine = sa.create_engine(install.url)
+    try:
+        with engine.connect() as reader:
+            reader.execute(sa.text("SELECT note FROM restore_probe")).all()
+            pid = _killed_worker(install, "waiting")
+            assert Path(f"/proc/{pid}").exists(), "psql did not outlive the worker"
+        _wait_for_the_end_of_psql(install, pid)
+    finally:
+        engine.dispose()
+    assert install.notes() == ["after-backup", "from-backup"]
+
+
+def test_a_restore_ended_by_a_time_limit_leaves_no_psql(
+    install: _Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task fails at its soft limit while psql waits for a lock. A psql that
+    was left would commit the failed restore once the lock is free."""
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from tasks import backup
+
+    started: list[subprocess.Popen[bytes]] = []
+
+    class _Popen(subprocess.Popen):  # type: ignore[type-arg]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout: float | None = None) -> int:
+            if timeout is None or self is not started[-1] or len(started) > 1:
+                return super().wait(timeout)
+            for _ in range(200):
+                if install.sql(
+                    "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND application_name = 'psql' AND wait_event_type = 'Lock'"
+                ):
+                    raise SoftTimeLimitExceeded
+                time.sleep(0.1)
+            raise AssertionError("psql never waited for the lock")
+
+    monkeypatch.setattr(backup, "_require_table_owner", lambda: None)
+    monkeypatch.setattr(subprocess, "Popen", _Popen)
+    engine = sa.create_engine(install.url)
+    try:
+        with engine.connect() as reader:
+            reader.execute(sa.text("SELECT note FROM restore_probe")).all()
+            with pytest.raises(SoftTimeLimitExceeded):
+                backup._run_psql_restore(install.backup / "postgres.sql.gz")
+            assert started[0].poll() is not None, "psql still runs"
+    finally:
+        engine.dispose()
+    assert install.notes() == ["after-backup", "from-backup"]
+
+
+def test_a_psql_that_leaves_before_the_end_is_a_failed_restore(install: _Install) -> None:
+    """It exits 0, so its exit status alone would read as a restore."""
+    install.edit_dump(lambda sql: "\\q\n" + sql)
+    install.assert_failed_and_unchanged("ended before the end of the dump")
 
 
 def test_a_hard_link_to_a_file_left_out_is_kept_as_a_file(install: _Install) -> None:
@@ -300,3 +411,32 @@ def test_a_link_to_nothing_in_the_archive_is_a_recorded_failure(install: _Instal
         install.restore()
     (entry,) = install.audit.all_added
     assert (entry.action, entry.diff["stage"]) == ("backup.restore_failed", "workspace_extract")
+
+
+def test_a_failure_record_does_not_wait_for_a_locked_audit_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The psql of a stopped restore can still hold the table."""
+    from tasks import backup as task_module
+
+    name = f"locked-{uuid.uuid4()}"
+    monkeypatch.setattr(task_module, "_FAILURE_RECORD_LOCK_TIMEOUT", "300ms")
+    require_database_url()
+    engine = sa.create_engine(
+        sa.engine.make_url(database_url()).set(drivername="postgresql+psycopg2")
+    )
+    count = sa.text("SELECT count(*) FROM audit_logs WHERE target_id = :name")
+    try:
+        with engine.connect() as holder:
+            holder.execute(sa.text("SET LOCAL statement_timeout = '20s'"))
+            holder.execute(sa.text("LOCK TABLE audit_logs IN ACCESS EXCLUSIVE MODE"))
+            started = time.monotonic()
+            task_module._emit_restore_failed(actor_user_id=None, name=name, diff={"stage": "x"})
+            assert time.monotonic() - started < 10
+            holder.rollback()
+            assert holder.execute(count, {"name": name}).scalar_one() == 0
+            holder.rollback()
+            task_module._emit_restore_failed(actor_user_id=None, name=name, diff={"stage": "x"})
+            assert holder.execute(count, {"name": name}).scalar_one() == 1
+    finally:
+        engine.dispose()

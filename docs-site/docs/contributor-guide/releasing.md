@@ -23,7 +23,8 @@ The workflow first runs two checks, `tag-signature` and `release-refs`, in paral
    version tags (`X.Y.Z` immutable, `X.Y` movable — never `:latest`).
 3. **`release`** — creates the GitHub Release as a **draft**. Notes come from
    `docs-site/docs/release-notes/vX.Y.Z.md` when present, otherwise from GitHub's
-   auto-generated notes. The job also generates a CycloneDX SBOM of the
+   auto-generated notes. `tools/release-body` converts them for GitHub: relative
+   links point at this site, and `:::` boxes become paragraphs. The job also generates a CycloneDX SBOM of the
    release's own source tree (syft) and attaches it as a Release asset
    (`bomlens-portal-X.Y.Z.cdx.json`, `trusca-X.Y.Z.cdx.json` up to 0.26.0),
    and attaches the generated Python SDK packages. The images carry a build

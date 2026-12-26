@@ -80,6 +80,8 @@ from typing import IO, Any, Literal
 from urllib.parse import unquote, urlparse
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import func, select
 
 from core.config import backup_subprocess_timeout_seconds, database_url
 from core.db import sync_session_scope
@@ -262,9 +264,12 @@ def _emit_audit(
     action: str,
     target_id: str | None,
     diff: dict[str, Any],
+    lock_timeout: str | None = None,
 ) -> None:
     """Write an ``AuditLog`` row from inside a Celery task."""
     with sync_session_scope() as session:
+        if lock_timeout is not None:
+            session.execute(select(func.set_config("lock_timeout", lock_timeout, True)))
         row = AuditLog(
             actor_user_id=actor_user_id,
             team_id=None,
@@ -278,6 +283,30 @@ def _emit_audit(
         )
         session.add(row)
         session.commit()
+
+
+#: How long the record of a failed restore waits for ``audit_logs``.
+_FAILURE_RECORD_LOCK_TIMEOUT = "10s"
+
+
+def _emit_restore_failed(
+    *, actor_user_id: uuid.UUID | None, name: str, diff: dict[str, Any]
+) -> None:
+    """Record a failed restore without hiding why it failed.
+
+    The caller raises the restore's own error next. A psql that is still
+    rolling back can hold ``audit_logs``, so the wait for it is bounded.
+    """
+    try:
+        _emit_audit(
+            actor_user_id=actor_user_id,
+            action="backup.restore_failed",
+            target_id=name,
+            diff=diff,
+            lock_timeout=_FAILURE_RECORD_LOCK_TIMEOUT,
+        )
+    except Exception as exc:
+        log.error("admin.backup.restore_failed_not_recorded", name=name, diff=diff, error=str(exc))
 
 
 def _read_manifest(name: str) -> dict[str, Any]:
@@ -446,8 +475,40 @@ def _drain_to_memory(stream: IO[bytes], into: list[bytes], *, cap: int = 64 * 10
             stream.close()
 
 
+#: What psql says on stderr when it has run the whole dump.
+_DUMP_RAN = b"bomlens-portal: the dump ran to its end"
+
+
+def _drain_until_ran(stream: IO[bytes], into: list[bytes], ran: threading.Event) -> None:
+    """``_drain_to_memory`` for psql's stderr, setting ``ran`` at ``_DUMP_RAN``.
+
+    ``read1``, because ``read`` waits for a full buffer and the marker is the
+    last thing psql says before it is sent the COMMIT.
+    """
+    cap = 64 * 1024
+    kept = 0
+    tail = b""
+    try:
+        for chunk in iter(lambda: stream.read1(65536), b""):  # type: ignore[attr-defined]
+            if _DUMP_RAN in tail + chunk:
+                ran.set()
+            tail = (tail + chunk)[-len(_DUMP_RAN) :]
+            if kept < cap:
+                into.append(chunk[: cap - kept])
+                kept += len(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
 def _feed_stdin(
-    source: IO[bytes], sink: IO[bytes], proc: subprocess.Popen[bytes], failed: list[Exception]
+    source: IO[bytes],
+    sink: IO[bytes],
+    proc: subprocess.Popen[bytes],
+    failed: list[Exception],
+    ran: threading.Event,
 ) -> None:
     """Pump a dump into psql's stdin as one transaction, then close it.
 
@@ -455,6 +516,11 @@ def _feed_stdin(
     the end of its input for the end of the script, so with
     ``--single-transaction`` a worker that was killed part way left psql to
     commit what it had been given.
+
+    It is sent only once psql says that it ran the dump (``ran``). A pipe holds
+    64 KiB, so a COMMIT written right after the dump could wait in it behind
+    statements that take minutes, and psql would run it after the worker was
+    gone: the database restored, the workspace not, and nothing recorded.
 
     On its own thread for the same reason the drains are: a child that has
     stopped reading (because its own output pipe is full) leaves this write
@@ -475,7 +541,12 @@ def _feed_stdin(
                 proc.kill()
                 return
             if not chunk:
-                sink.write(b"\nCOMMIT;\n")
+                sink.write(b"\n\\warn '" + _DUMP_RAN + b"'\n")
+                sink.flush()
+                while not ran.wait(0.2):
+                    if proc.poll() is not None:
+                        return
+                sink.write(b"COMMIT;\n")
                 return
             sink.write(chunk)
     except (OSError, ValueError):
@@ -498,6 +569,9 @@ def _wait_bounded(
     Raises ``error`` if the child outlives ``timeout``. The threads are joined
     afterwards rather than waited on first: joining a drain of a live child is
     the same unbounded wait this exists to remove.
+
+    Any other exception, such as the soft time limit of the task, ends the
+    child too: a psql left running would commit after the restore had failed.
     """
     try:
         returncode = proc.wait(timeout=timeout)
@@ -507,6 +581,10 @@ def _wait_bounded(
         for thread in drains:
             thread.join(timeout=5)
         raise error(f"{what} timed out after {exc.timeout}s") from exc
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
 
     for thread in drains:
         thread.join(timeout=30)
@@ -528,10 +606,9 @@ def _require_backup_artifacts(
         if (backup_path / artifact).is_file():
             continue
         log.error("admin.backup.restore_artifact_missing", name=name, artifact=artifact)
-        _emit_audit(
+        _emit_restore_failed(
             actor_user_id=actor_uuid,
-            action="backup.restore_failed",
-            target_id=name,
+            name=name,
             diff={"error": "incomplete_artifacts", "missing": artifact},
         )
         raise RestoreTaskError(f"missing artifact: {artifact}")
@@ -582,10 +659,9 @@ def _verify_backup_checksums(
             # one -- only the pre-flight's insistence on a manifest kept an
             # unaccounted-for artifact out, and relaxing that would have taken
             # the checksum check with it silently.
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"error": "checksum_missing", "artifact": fname},
             )
             raise RestoreTaskError(
@@ -594,10 +670,9 @@ def _verify_backup_checksums(
             )
         actual = _sha256_file(artifact_path)
         if actual != expected:
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={
                     "error": "checksum_mismatch",
                     "artifact": fname,
@@ -793,12 +868,13 @@ def _run_psql_restore(source_gz: Path) -> None:
             # product up, and the day somebody drops --quiet for a diagnosis, or
             # a psql release grows chattier, a restore stops halfway with the
             # database already dropped.
+            ran = threading.Event()
             drains = [
                 threading.Thread(
                     target=_drain_to_memory, args=(proc.stdout, captured_stdout), daemon=True
                 ),
                 threading.Thread(
-                    target=_drain_to_memory, args=(proc.stderr, captured_stderr), daemon=True
+                    target=_drain_until_ran, args=(proc.stderr, captured_stderr, ran), daemon=True
                 ),
             ]
             for thread in drains:
@@ -806,7 +882,7 @@ def _run_psql_restore(source_gz: Path) -> None:
 
             unread: list[Exception] = []
             feeder = threading.Thread(
-                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread), daemon=True
+                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread, ran), daemon=True
             )
             feeder.start()
 
@@ -820,6 +896,8 @@ def _run_psql_restore(source_gz: Path) -> None:
         if rc != 0:
             stderr = b"".join(captured_stderr).decode("utf-8", errors="replace")[-2048:]
             raise RestoreTaskError(f"psql exited {rc}: {stderr}")
+        if not ran.is_set():
+            raise RestoreTaskError("psql ended before the end of the dump, so nothing was restored")
     except FileNotFoundError as exc:
         raise RestoreTaskError(
             "psql binary not found on PATH — "
@@ -1284,10 +1362,9 @@ def _run_restore(
         backup_path = get_backup_path(name)
     except BackupNotFoundError as exc:
         log.error("admin.backup.restore_target_missing", name=name, error=str(exc))
-        _emit_audit(
+        _emit_restore_failed(
             actor_user_id=actor_uuid,
-            action="backup.restore_failed",
-            target_id=name,
+            name=name,
             diff={"error": "not_found"},
         )
         raise RestoreTaskError(f"backup not found: {name}") from exc
@@ -1311,37 +1388,36 @@ def _run_restore(
             _check_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
         except RestoreTaskError as exc:
             log.error("admin.backup.security_checks_refused", name=name, error=str(exc))
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"stage": "security_checks_check", "error": str(exc)[-512:]},
             )
             raise
 
+    stage = "psql_restore"
     try:
         try:
             _run_psql_restore(backup_path / "postgres.sql.gz")
         except RestoreTaskError as exc:
             log.error("admin.backup.psql_restore_failed", name=name, error=str(exc))
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"stage": "psql_restore", "error": str(exc)[-512:]},
             )
             raise
 
         if (backup_path / "workspace.tar.gz").is_file():
+            stage = "workspace_extract"
             try:
                 _extract_workspace_archive(backup_path / "workspace.tar.gz")
             # KeyError: a hard link whose target is not in the archive.
             except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error("admin.backup.workspace_extract_failed", name=name, error=str(exc))
-                _emit_audit(
+                _emit_restore_failed(
                     actor_user_id=actor_uuid,
-                    action="backup.restore_failed",
-                    target_id=name,
+                    name=name,
                     diff={"stage": "workspace_extract", "error": str(exc)[-512:]},
                 )
                 if isinstance(exc, RestoreTaskError):
@@ -1351,6 +1427,7 @@ def _run_restore(
         # A backup from before this artifact existed leaves the files as they
         # are; the reclaim task removes those no run points at.
         if (backup_path / SECURITY_CHECK_ARCHIVE).is_file():
+            stage = "security_checks_extract"
             try:
                 _extract_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
             # KeyError: a hard link whose target is not in the archive.
@@ -1358,15 +1435,22 @@ def _run_restore(
                 log.error(
                     "admin.backup.security_checks_extract_failed", name=name, error=str(exc)
                 )
-                _emit_audit(
+                _emit_restore_failed(
                     actor_user_id=actor_uuid,
-                    action="backup.restore_failed",
-                    target_id=name,
+                    name=name,
                     diff={"stage": "security_checks_extract", "error": str(exc)[-512:]},
                 )
                 if isinstance(exc, RestoreTaskError):
                     raise
                 raise RestoreTaskError(f"security check extract failed: {exc}") from exc
+    except SoftTimeLimitExceeded:
+        log.error("admin.backup.restore_time_limit", name=name, stage=stage)
+        _emit_restore_failed(
+            actor_user_id=actor_uuid,
+            name=name,
+            diff={"stage": stage, "error": "the restore reached its time limit"},
+        )
+        raise
     finally:
         structlog.contextvars.unbind_contextvars("task_name", "task_id")
 

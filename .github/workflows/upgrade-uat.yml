@@ -49,8 +49,8 @@ name: Upgrade UAT (previous release to HEAD)
 #      field under default settings, and the same token updates the comment.
 #      Last: this checkout's GitLab template passes in exit_code mode with the
 #      API key made before the upgrade.
-#      These shapes exist in 0.30.x, so the previous release is seeded
-#      directly, not an intermediate revision: no 0.31.0 image exists yet.
+#      These shapes exist from 0.30.x on, so the previous release is seeded
+#      directly, not an intermediate revision.
 #  11. backup.sh and restore.sh (#568, scripts/ci/backup-restore-smoke.sh).
 #      Before step 3, the previous release's own backup.sh backs it up, with
 #      its workspace on a host directory. After step 8, with a private CA
@@ -183,9 +183,12 @@ jobs:
             echo "::error::${tag} is older than the required stop 0.30.1; upgrade from 0.30.1 or later"
             exit 1
           fi
-          # A dispatch always covers the direct path from the required stop.
+          # A dispatch and the schedule also cover the direct path from the
+          # required stop: only there do migrations 0117 to 0145 run on a
+          # database with data, and only there is a backup of the older format
+          # restored.
           tags="${tag}"
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${tag}" != "0.30.1" ]; then
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] && [ "${tag}" != "0.30.1" ]; then
             tags="${tags} 0.30.1"
           fi
           legs=""
@@ -813,6 +816,7 @@ jobs:
           fi
           in_backend sh -c 'rm -rf /workspace/uat-restore && echo after > /workspace/uat-after-backup'
           scripts/ci/backup-restore-smoke.sh damaged backups/uat-restore "${RUNNER_TEMP}/upgrade-state.json"
+          scripts/ci/backup-restore-smoke.sh interrupted backups/uat-restore "${RUNNER_TEMP}/upgrade-state.json"
           bash scripts/restore.sh --confirm backups/uat-restore 2>&1 | tee "${RUNNER_TEMP}/restore.log"
           grep -F "artifacts match the checksums in manifest.json" "${RUNNER_TEMP}/restore.log"
           grep -F "database restored" "${RUNNER_TEMP}/restore.log"

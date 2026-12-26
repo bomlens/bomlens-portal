@@ -38,6 +38,9 @@ class _FakeSession:
     def add(self, obj: Any) -> None:
         self.added.append(obj)
 
+    def execute(self, _statement: Any) -> None:
+        pass
+
     def commit(self) -> None:
         self.committed = True
 
@@ -485,6 +488,60 @@ def test_restore_backup_psql_error_emits_failed_audit(
     assert actions == ["backup.restore_failed"]
     assert accumulator.all_added[0].diff["stage"] == "psql_restore"
     assert "psql exited 3" in accumulator.all_added[0].diff["error"]
+
+
+@pytest.mark.parametrize(
+    ("step", "stage"),
+    [("_run_psql_restore", "psql_restore"), ("_extract_workspace_archive", "workspace_extract")],
+)
+def test_a_restore_that_reaches_its_time_limit_emits_failed_audit(
+    monkeypatch: pytest.MonkeyPatch, temp_backups: Path, step: str, stage: str
+) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    from tasks import backup as task_module
+
+    name = "manual-20260509T120000Z"
+    _seed_manifest(temp_backups, name)
+    (temp_backups / name / "workspace.tar.gz").write_bytes(b"")
+    accumulator = _SessionAccumulator()
+    monkeypatch.setattr(task_module, "sync_session_scope", _scope_factory(accumulator))
+    monkeypatch.setattr(task_module, "_verify_backup_checksums", lambda **_: None)
+    monkeypatch.setattr(task_module, "_run_psql_restore", lambda _src: None)
+
+    def _limit(_src: Path) -> None:
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setattr(task_module, step, _limit)
+    with pytest.raises(SoftTimeLimitExceeded):
+        task_module.restore_backup_task.run(name=name, actor_user_id=str(uuid.uuid4()))
+
+    (entry,) = accumulator.all_added
+    assert (entry.action, entry.diff["stage"]) == ("backup.restore_failed", stage)
+    assert "time limit" in entry.diff["error"]
+
+
+def test_a_failure_record_that_cannot_be_written_keeps_the_restore_error(
+    monkeypatch: pytest.MonkeyPatch, temp_backups: Path
+) -> None:
+    from tasks import backup as task_module
+
+    name = "manual-20260509T120000Z"
+    _seed_manifest(temp_backups, name)
+    asked: list[str | None] = []
+
+    def _fail(_src: Path) -> None:
+        raise task_module.RestoreTaskError("psql exited 3")
+
+    def _no_audit(**kwargs: Any) -> None:
+        asked.append(kwargs["lock_timeout"])
+        raise RuntimeError("audit_logs is locked")
+
+    monkeypatch.setattr(task_module, "_run_psql_restore", _fail)
+    monkeypatch.setattr(task_module, "_emit_audit", _no_audit)
+    with pytest.raises(task_module.RestoreTaskError, match="psql exited 3"):
+        task_module.restore_backup_task.run(name=name, actor_user_id=str(uuid.uuid4()))
+    assert asked == ["10s"]
 
 
 def test_restore_backup_rejects_checksum_mismatch(

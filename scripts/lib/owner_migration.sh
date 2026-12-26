@@ -51,9 +51,15 @@ owner_dsn() {
   printf '%s' "$owner"
 }
 
+# The role a DSN names, with its percent-encoding undone.
 _owner_migration_user() {
-  local rest="${1#*://}"
-  printf '%s' "${rest%%[:@]*}"
+  local rest="${1#*://}" user=""
+  rest="${rest%%[:@]*}"
+  while [[ "$rest" =~ ^([^%]*)%([0-9A-Fa-f]{2})(.*)$ ]]; do
+    user+="${BASH_REMATCH[1]}$(printf '%b' "\\x${BASH_REMATCH[2]}")"
+    rest="${BASH_REMATCH[3]}"
+  done
+  printf '%s' "$user$rest"
 }
 
 # Whether the containers run as another role than the one that owns the schema.

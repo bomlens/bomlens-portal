@@ -264,6 +264,7 @@ done
 # shellcheck source=scripts/lib/owner_migration.sh
 source "$ROOT_DIR/scripts/lib/owner_migration.sh"
 privileges_sql=""
+before_sql=""
 if is_role_separated; then
   app_role="${POSTGRES_APP_USER:-trustedoss_app}"
   # The name goes into SQL below; the same rule as scripts/postgres-init.sh.
@@ -292,6 +293,12 @@ if is_role_separated; then
         printf 'DO $restore$BEGIN EXECUTE $line$%s$line$; EXCEPTION WHEN undefined_table OR undefined_function THEN RAISE WARNING $msg$not in this backup, skipped: %%$msg$, $line$%s$line$; END$restore$;\n' "${line%;}" "${line%;}"
       done <<<"$saved_privileges"
     )"
+  else
+    # The dump names only what each table grants. This database's default
+    # privileges would add theirs to every table it creates again (INSERT on
+    # one that is read only), so they go first; the dump sets its own last.
+    before_sql="ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ${app_ident};
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM ${app_ident};"
   fi
   # Whichever side the privileges come from: refuse a result in which the
   # runtime role can change nothing, or can change the audit log.
@@ -329,6 +336,26 @@ fi
 # ---------------------------------------------------------------------------
 # 1. Stop application services (DB + Redis remain up)
 # ---------------------------------------------------------------------------
+replay_label="bomlens-portal.restore=$(cd "$ROOT_DIR" && pwd -P)"
+# Another restore of this installation, or the psql of one that was killed: that
+# psql rolls back by itself, but holds locks until its statement is done. Asked
+# of docker, because docker-compose versions differ in whether they list it.
+running="$(docker ps -q --filter "label=$replay_label")" \
+  || fail "docker could not list its containers, so nothing was stopped or restored."
+[[ -z "$running" ]] \
+  || fail "the psql of another restore still runs in container ${running//$'\n'/ }, so nothing was stopped or restored. Wait for that restore. If it was killed, its psql ends by itself and rolls back. docker rm -f removes the container, but its database session stays until its statement or its wait for a lock is over."
+ended="$(docker ps -aq --filter "label=$replay_label")" \
+  || fail "docker could not list its containers, so nothing was stopped or restored."
+if [[ -n "$ended" ]]; then
+  # shellcheck disable=SC2086  # one id per word
+  docker rm $ended >/dev/null 2>&1 \
+    || [[ -z "$(docker ps -aq --filter "label=$replay_label")" ]] \
+    || fail "the psql container of an earlier restore could not be removed (${ended//$'\n'/ }), so nothing was stopped or restored."
+fi
+replay="$(mktemp -d)" && mkfifo "$replay/to-psql" "$replay/from-psql" \
+  || fail "no named pipes could be made in ${TMPDIR:-/tmp}, so nothing was stopped or restored."
+trap 'rm -rf "$replay"' EXIT
+
 title "Stopping application containers"
 # Every service that can write to the database, in any compose file here.
 # docker-compose stops nothing at all when one name is unknown to it, so an
@@ -370,16 +397,43 @@ title "Restoring PostgreSQL"
 # never on a command line.
 # One transaction, stopped at the first error. The dump starts by dropping
 # every object (--clean), so without both a failure part way through left
-# those drops committed, and psql still exited 0. COMMIT goes last and only
-# after the whole file was read: psql takes the end of its input for the end
-# of the script, so with --single-transaction it committed what it had been
-# given when this script was killed part way. If the file stops reading, the
-# lines after it end any COPY in progress and make an error of their own.
-if ! { printf 'BEGIN;\n'
-        gunzip -c "$BACKUP_DIR/postgres.sql.gz" && printf '\n%s\nCOMMIT;\n' "$privileges_sql" \
-        || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
-    | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \
-        psql -v ON_ERROR_STOP=1 -h postgres -U trustedoss -d trustedoss; then
+# those drops committed, and psql still exited 0.
+# psql takes the end of its input for the end of the script, and goes on alone
+# with what it was given when this script is killed. So the COMMIT is written by
+# this shell itself, once psql printed that it applied everything before it: with
+# the script gone, psql finds the end of its input there and rolls back.
+applied="the whole dump was applied"
+{
+  PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD -e PGAPPNAME=bomlens-portal-restore \
+    --label "$replay_label" "$PSQL_SERVICE" \
+    psql -v ON_ERROR_STOP=1 -h postgres -U trustedoss -d trustedoss <"$replay/to-psql" \
+    | while IFS= read -r line; do
+        # First, so that a terminal that is held up does not hold it up too.
+        [[ "$line" != *"$applied"* ]] || printf 'applied\n' >&7
+        printf '%s\n' "$line"
+      done 7>"$replay/from-psql"
+} &
+replay_pid=$!
+exec 8>"$replay/to-psql" 9<"$replay/from-psql"
+# A psql that stopped at an error reads no further. The write then fails, which
+# must not end this script before it has said what happened.
+trap ':' PIPE
+sent=0
+if printf 'BEGIN;\n%s\n' "$before_sql" >&8 2>/dev/null \
+  && gunzip -c "$BACKUP_DIR/postgres.sql.gz" >&8 \
+  && printf "\n%s\nSELECT '%s' AS restore;\n" "$privileges_sql" "$applied" >&8 2>/dev/null \
+  && IFS= read -r _ <&9 \
+  && printf 'COMMIT;\n' >&8 2>/dev/null; then
+  sent=1
+fi
+exec 8>&- 9<&-
+replayed=0
+wait "$replay_pid" || replayed=$?
+trap - PIPE
+if [[ $sent -eq 1 && $replayed -ne 0 ]]; then
+  fail "psql ended with an error after the COMMIT was sent (see above), so it is not known whether the database was restored. The workspace was not. The application containers are stopped. Run this restore again: it gives the same result either way."
+fi
+if [[ $sent -eq 0 ]]; then
   fail "the database restore failed and was rolled back, so the database is as it was before. The application containers are stopped; to start them again on that database: docker-compose ${COMPOSE_ARGS[*]} up -d"
 fi
 ok "database restored"

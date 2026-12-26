@@ -98,6 +98,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Menus that open over a table, such as the filter and view menus on the
   Vulnerabilities tab, are drawn over the table's fixed header. The header
   covered one entry of the menu, which could not be clicked.
+- `install.sh` checks that the containers can read the files mounted from the
+  clone, and stops with the command that corrects them. With a clone made under
+  a restrictive `umask`, PostgreSQL skipped the rest of its first setup, and an
+  installation with separate database roles had no runtime role. `install.sh`
+  also no longer ends as a success when that first setup did not finish, and
+  `upgrade.sh` names a missing runtime role before it stops anything.
+- PostgreSQL's first start finishes when `scripts/postgres-init.sh` lost its
+  executable bit and the installation has one database role.
+- A restore commits only after the whole dump has been applied, both from the
+  portal and with `restore.sh`. One that is stopped before that is rolled back.
+- `restore.sh` does not start while another restore of the installation runs.
+- A restore from the portal that reaches its time limit is recorded in the audit
+  log as `backup.restore_failed`, with the stage it was in.
+- `restore.sh` with separate database roles gives the runtime role only what the
+  backup names.
 
 ## [0.31.0] - 2026-12-26
 

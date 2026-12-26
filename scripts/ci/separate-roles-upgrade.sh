@@ -14,7 +14,8 @@
 # through  Runs the commands of the guide's section for separate roles as they
 #          stand there, then finishes the verdict move on that release.
 # head     Runs this checkout's upgrade.sh, then takes a backup as the runtime
-#          role and restores one with this checkout's restore.sh.
+#          role, and restores one of backup.sh and one of the daily job with
+#          this checkout's restore.sh.
 #
 # The release before the fix stopped here with the portal down: the containers
 # hold only the runtime role's DSN, which cannot change the schema.
@@ -55,14 +56,11 @@ psql_value() {
   compose exec -T postgres psql -U trustedoss -d trustedoss -v ON_ERROR_STOP=1 -qtAc "$1" | tr -d '\r'
 }
 
-# What the runtime role may do with each table, as one string per table. Not the
-# verdict archive: a restore creates it again under the database's default
-# privileges, which add INSERT to the SELECT migration 0145 gives.
+# What the runtime role may do with each table, as one string per table.
 runtime_privileges() {
   psql_value "select relname, string_agg(p, ',' order by p) from pg_class c,
     unnest(array['SELECT','INSERT','UPDATE','DELETE']) p
     where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
-      and relname <> 'vulnerability_finding_verdict_archive'
       and has_table_privilege('trustedoss_app', c.oid, p) group by relname order by relname"
 }
 
@@ -85,6 +83,29 @@ assert_state() {
 from sqlalchemy.engine import make_url
 print(make_url(os.environ["DATABASE_URL"]).username)' | tr -d '\r')"
   [ "$actual" = trustedoss_app ] || die "the backend signs in as ${actual}, not as the runtime role"
+}
+
+# The daily backup runs pg_dump as the runtime role.
+backup_as_runtime_role() {
+  compose exec -T worker-default python -c 'import tempfile
+from pathlib import Path
+from tasks.backup import _run_pg_dump
+with tempfile.TemporaryDirectory() as work:
+    target = Path(work) / "postgres.sql.gz"
+    _run_pg_dump(target)
+    assert target.stat().st_size > 1000' \
+    || die "the runtime role cannot take a backup $1"
+}
+
+# Restores a backup after its rows were deleted.
+restore_and_check() {
+  psql_value 'delete from vulnerability_findings' >/dev/null
+  [ "$(rows)" != "$(cat "$DIR/.seeded-rows")" ] || die "nothing was deleted before the restore of $1"
+  (cd "$DIR" && bash scripts/restore.sh --confirm "backups/$1")
+  assert_state "$tag" "$expected"
+  diff <(printf '%s\n' "$privileges") <(runtime_privileges) \
+    || die "the restore of $1 changed what the runtime role may do"
+  backup_as_runtime_role "after the restore of $1"
 }
 
 case "$COMMAND" in
@@ -139,7 +160,14 @@ PYTHON
     (cd "$DIR" && bash -euo pipefail -c "$block")
     assert_state "$stop" 0116
     move() { compose exec -T backend python -m scripts.sca_verdict_cutover "$@"; }
-    move || true # exits 1 while something is left for --finalize
+    # Exits 1 while something is left for --finalize, and for a failure too.
+    status=0
+    summary="$(move 2>&1)" || status=$?
+    printf '%s\n' "$summary"
+    if [ "$status" -ne 0 ]; then
+      { [ "$status" -eq 1 ] && grep -q '^pairs_failed: 0' <<<"$summary" && grep -q '^pairs_left: [1-9]' <<<"$summary"; } \
+        || die "the verdict move failed (exit ${status})"
+    fi
     move --finalize
     move --check
     ;;
@@ -154,25 +182,22 @@ PYTHON
     (cd "$DIR" && bash scripts/upgrade.sh)
     assert_state "$tag" "$expected"
 
-    # The daily backup runs pg_dump as the runtime role.
-    compose exec -T worker-default python -c 'import tempfile
-from pathlib import Path
-from tasks.backup import _run_pg_dump
-with tempfile.TemporaryDirectory() as work:
-    target = Path(work) / "postgres.sql.gz"
-    _run_pg_dump(target)
-    assert target.stat().st_size > 1000' \
-      || die "the runtime role cannot take a backup"
-
+    backup_as_runtime_role "after the upgrade"
     privileges="$(runtime_privileges)"
     [ -n "$privileges" ] || die "the runtime role has no privileges after the upgrade"
+
     (cd "$DIR" && BACKUP_DIR=backups/roles bash scripts/backup.sh --no-prune)
-    psql_value 'delete from vulnerability_findings' >/dev/null
-    [ "$(rows)" != "$(cat "$DIR/.seeded-rows")" ] || die "nothing was deleted before the restore"
-    (cd "$DIR" && bash scripts/restore.sh --confirm backups/roles)
-    assert_state "$tag" "$expected"
-    diff <(printf '%s\n' "$privileges") <(runtime_privileges) \
-      || die "the restore changed what the runtime role may do"
+    restore_and_check roles
+
+    # The daily job's backup holds no privileges: restore.sh keeps the ones the
+    # database has. Copied out of its volume as the backup guide says.
+    name="$(compose exec -T worker-default python -c 'from tasks.backup import _run_backup
+print("backup=" + _run_backup(None, kind="auto", actor_user_id=None)["name"])' | tr -d '\r' | sed -n 's/^backup=//p')"
+    [ -n "$name" ] || die "the daily backup left no name"
+    docker cp "$(compose ps -q worker-default):/opt/trustedoss/backups/${name}" "$DIR/backups/daily"
+    ! gunzip -c "$DIR/backups/daily/postgres.sql.gz" | grep -q '^GRANT ' \
+      || die "the daily backup holds privileges, so this does not cover a backup without them"
+    restore_and_check daily
     ;;
 
   *)
