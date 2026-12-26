@@ -126,6 +126,7 @@ from integrations.trivy import (
     TrivyTimeout,
     run_trivy_sbom,
 )
+from integrations.vcs.repo import repository_on_host
 from models import (
     AuditLog,
     Component,
@@ -138,8 +139,9 @@ from models import (
     ScanArtifact,
     ScanComponent,
 )
-from models.scan import COMMIT_SHA_PATTERN, current_result_candidate
+from models.scan import COMMIT_SHA_PATTERN, MERGED_RESULT_KEY, current_result_candidate
 from models.scan_fingerprint import compute_scan_fingerprint
+from models.vcs_connection import VcsConnection
 from services import (
     sbom_component_walk,
     sbom_document_metadata,
@@ -1318,6 +1320,9 @@ def _fetch_source(
                 credential=credential,
                 source_dir=source_dir,
                 pinned_sha=pinned_sha,
+                merge_request=merge_request_of(metadata),
+                merged_result_declared=declares_merged_result(metadata),
+                on_gitlab=project_is_on_gitlab(project_id, git_url),
             )
         return run_git_fetch_commands(
             build_git_fetch_commands(
@@ -1576,6 +1581,8 @@ def ancestry_depths(limit: int) -> list[int]:
 #: A pull or merge request's merge ref, which exists only while it merges
 #: cleanly; the head ref names the same request's commits.
 _REVIEW_MERGE_REF = re.compile(r"refs/(pull|merge-requests)/([0-9]+)/merge")
+#: ASCII digits only: the number becomes part of a ref on a git command line.
+_MERGE_REQUEST_NUMBER = re.compile(r"[1-9][0-9]{0,18}")
 #: Refspec syntax a plain ref never needs: a ``:`` names a destination, a
 #: leading ``+`` forces, the others are patterns or revision syntax.
 _REFSPEC_CHARS = frozenset(":*?[\\^~")
@@ -1604,6 +1611,74 @@ def pinned_ref_to_check(scan_metadata: dict[str, Any] | None) -> str | None:
     if review is not None:
         return f"refs/{review.group(1)}/{review.group(2)}/head"
     return ref
+
+
+def merge_request_of(scan_metadata: dict[str, Any] | None) -> str | None:
+    """The GitLab merge request a pinned scan belongs to, as digits, or None.
+
+    From ``merge_request_iid`` (the pipeline template sends it) or a
+    ``refs/merge-requests/N/merge`` ref. Two different numbers name none.
+    The caller chooses both, so this only says where to look:
+    :func:`merged_result_ref_tip` decides.
+    """
+    if not isinstance(scan_metadata, dict):
+        return None
+    named: set[str] = set()
+    iid = scan_metadata.get("merge_request_iid")
+    if iid is not None:
+        if isinstance(iid, bool) or not isinstance(iid, int | str):
+            return None
+        named.add(str(iid))
+    review = _REVIEW_MERGE_REF.fullmatch(git_ref_to_fetch(scan_metadata) or "")
+    if review is not None and review.group(1) == "merge-requests":
+        named.add(review.group(2))
+    number = named.pop() if len(named) == 1 else ""
+    return number if _MERGE_REQUEST_NUMBER.fullmatch(number) else None
+
+
+#: ``metadata.merge_request_event_type`` of a pipeline that runs on a commit
+#: GitLab made, as GitLab's ``CI_MERGE_REQUEST_EVENT_TYPE`` names it.
+_MERGED_RESULT_EVENTS = frozenset({"merged_result", "merge_train"})
+
+
+def declares_merged_result(scan_metadata: dict[str, Any] | None) -> bool:
+    """Whether the request says its commit is a merged result.
+
+    It grants nothing: :func:`merged_result_ref_tip` still decides. A caller
+    that does not say so may go on to ask for the gate by ref, which answers
+    with the branch's earlier result, so its scan fails instead. The 0.31.0
+    pipeline template is such a caller.
+    """
+    event = (scan_metadata or {}).get("merge_request_event_type")
+    return isinstance(event, str) and event in _MERGED_RESULT_EVENTS
+
+
+def project_is_on_gitlab(project_id: uuid.UUID | None, git_url: str | None) -> bool:
+    """Whether the portal has been told that *git_url* is on a GitLab.
+
+    Only GitLab keeps ``refs/merge-requests/`` to itself; on another host
+    whoever can push can write there. A registered connection for the host
+    says what it is, or else the provider of the project's webhook does.
+    gitlab.com needs neither.
+    """
+    if repository_on_host(git_url, host_kind="gitlab", base_url="https://gitlab.com"):
+        return True
+    if project_id is None:
+        return False
+    with sync_session_scope() as session:
+        kinds = {
+            kind
+            for kind, base_url in session.execute(
+                select(VcsConnection.host_kind, VcsConnection.base_url)
+            )
+            if repository_on_host(git_url, host_kind=kind, base_url=base_url)
+        }
+        if kinds:
+            return kinds == {"gitlab"}
+        provider = session.execute(
+            select(Project.webhook_provider).where(Project.id == project_id)
+        ).scalar_one_or_none()
+    return provider == "gitlab"
 
 
 def build_pinned_fetch_commands(
@@ -1723,6 +1798,14 @@ def _deepen_probe(
         )
 
 
+class _NotOnRef(_FetchAborted):
+    """The pinned commit was not found on the stated ref, whose tip is ``tip``."""
+
+    def __init__(self, message: str, tip: str) -> None:
+        super().__init__(message)
+        self.tip = tip
+
+
 def find_on_ref(
     *,
     probe: Path,
@@ -1767,13 +1850,87 @@ def find_on_ref(
         if not _is_shallow(probe):
             break
     else:
-        raise _FetchAborted(
+        raise _NotOnRef(
             f"the requested commit {pinned_sha} is not within {limit} commits of"
-            f" {stated_ref} (its tip is {tip})"
+            f" {stated_ref} (its tip is {tip})",
+            tip,
         )
-    raise _FetchAborted(
-        f"the requested commit {pinned_sha} is not on {stated_ref} (its tip is {tip})"
+    raise _NotOnRef(
+        f"the requested commit {pinned_sha} is not on {stated_ref} (its tip is {tip})", tip
     )
+
+
+def build_merge_request_refs_command(
+    *, probe: Path, merge_request: str, resolve_option: str | None
+) -> list[str]:
+    """Read where GitLab's refs of one merge request point, in one request.
+
+    ``merge`` is the commit of a merged results pipeline and ``train`` that of
+    a merge train. GitLab writes both itself and refuses a push to them.
+    """
+    pin = [*NO_REDIRECTS, *(["-c", resolve_option] if resolve_option else [])]
+    refs = [f"refs/merge-requests/{merge_request}/{name}" for name in ("head", "merge", "train")]
+    return ["git", "-C", str(probe), *pin, "ls-remote", "origin", *refs]
+
+
+def merged_result_ref_tip(
+    *,
+    probe: Path,
+    missing: _NotOnRef,
+    stated_ref: str,
+    merge_request: str,
+    resolve_option: str | None,
+    credential: str | None,
+    pinned_sha: str,
+) -> str:
+    """Accept *pinned_sha* as the merge request's merged result; return the
+    stated ref's tip, or raise.
+
+    A merged results pipeline runs on a commit GitLab made, which is on no
+    branch. It is accepted only while it is what the merge request's own merge
+    or train ref points at, and only when the merge request's head is on the
+    stated ref. A commit that merely has the right parents is not enough:
+    anyone who can push can make one with other contents.
+
+    None of this says what the request merges *into*. A request from ``main``
+    into a branch of its author's passes for ``main``, with that branch's
+    contents in the result. So the result speaks for its own commit only: the
+    tip returned is the stated ref's, never *pinned_sha*, which keeps the scan
+    from being the ref's current result (``models.scan.current_result_candidate``)
+    or a baseline scan (``services.baseline_scan``).
+    """
+    completed = run_git(
+        build_merge_request_refs_command(
+            probe=probe, merge_request=merge_request, resolve_option=resolve_option
+        ),
+        timeout=60,
+        credential=credential,
+    )
+    if completed.returncode != 0:
+        raise _FetchAborted(
+            f"{missing}, and the refs of merge request {merge_request} could not be read"
+            f" (git exited {completed.returncode}): {completed.stderr}"
+        )
+    # ls-remote matches the end of a ref name, so the full name is compared.
+    tips = {
+        name: sha
+        for sha, _, name in (line.partition("\t") for line in completed.stdout.splitlines())
+    }
+    prefix = f"refs/merge-requests/{merge_request}/"
+    head = pinned_sha_to_fetch(tips.get(f"{prefix}head"))
+    if head is None:
+        raise _FetchAborted(f"{missing}, and the repository has no merge request {merge_request}")
+    if not _is_ancestor(probe, head, missing.tip):
+        raise _FetchAborted(
+            f"{missing}, and the head of merge request {merge_request} ({head}) is not on"
+            f" {stated_ref} either"
+        )
+    if pinned_sha not in (tips.get(f"{prefix}merge"), tips.get(f"{prefix}train")):
+        raise _FetchAborted(
+            f"{missing}, and it is not the current merged result of merge request"
+            f" {merge_request}; start a new pipeline for the merge request"
+        )
+    return missing.tip
 
 
 def _is_shallow(repository: Path) -> bool:
@@ -1793,8 +1950,13 @@ def fetch_pinned_commit(
     credential: str | None,
     source_dir: Path,
     pinned_sha: str,
+    merge_request: str | None = None,
+    merged_result_declared: bool = False,
+    on_gitlab: bool = False,
 ) -> Path:
-    """Check out *pinned_sha*, after proving it is on *stated_ref* (unit 4-06).
+    """Check out *pinned_sha*, after proving it is on *stated_ref* (unit 4-06)
+    or, when *merged_result_declared* and *on_gitlab*, is the merged result of
+    *merge_request* whose head is on it.
 
     Every failure is terminal and nothing falls back: the stated ref or the
     commit will not fetch, the commit is not an ancestor of the ref's tip
@@ -1828,6 +1990,7 @@ def fetch_pinned_commit(
         if index == 2:
             tip = _read_fetched_tip(target, stated_ref)
     assert tip is not None  # set by the stated ref's fetch above
+    merged_result = False
     if tip != pinned_sha:
         probe = source_dir.parent / "ref-history.git"
         try:
@@ -1835,6 +1998,30 @@ def fetch_pinned_commit(
                 probe=probe,
                 clone_url=clone_url,
                 stated_ref=stated_ref,
+                resolve_option=resolve_option,
+                credential=credential,
+                pinned_sha=pinned_sha,
+            )
+        except _NotOnRef as missing:
+            if merge_request is None:
+                raise
+            if not merged_result_declared:
+                raise _FetchAborted(
+                    f"{missing}; if this is a merged results pipeline or a merge train of"
+                    f" merge request {merge_request}, copy the GitLab template again: the"
+                    " request has to say so"
+                ) from missing
+            if not on_gitlab:
+                raise _FetchAborted(
+                    f"{missing}, and merge request {merge_request} was not looked up because"
+                    " the portal does not know the repository's host as GitLab"
+                ) from missing
+            merged_result = True
+            tip = merged_result_ref_tip(
+                probe=probe,
+                missing=missing,
+                stated_ref=stated_ref,
+                merge_request=merge_request,
                 resolve_option=resolve_option,
                 credential=credential,
                 pinned_sha=pinned_sha,
@@ -1858,6 +2045,7 @@ def fetch_pinned_commit(
         pinned_sha=pinned_sha,
         sha_source="pinned",
         ref_tip_sha=tip,
+        merged_result_of=merge_request if merged_result else None,
     )
     return source_dir
 
@@ -1930,6 +2118,7 @@ def confirm_checkout(
     pinned_sha: str | None,
     sha_source: str,
     ref_tip_sha: str | None = None,
+    merged_result_of: str | None = None,
 ) -> str | None:
     """Read the checked-out commit, enforce the pin, and record it on the scan.
 
@@ -1954,6 +2143,7 @@ def confirm_checkout(
         sha_source=sha_source,
         required=pinned_sha is not None,
         ref_tip_sha=ref_tip_sha,
+        merged_result_of=merged_result_of,
     )
     return head
 
@@ -1965,8 +2155,11 @@ def _record_scanned_sha(
     sha_source: str,
     required: bool,
     ref_tip_sha: str | None = None,
+    merged_result_of: str | None = None,
 ) -> None:
-    """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row.
+    """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row,
+    and ``metadata.merged_result_of`` when the commit is on no branch but is
+    that merge request's merged result. A caller's own value is dropped.
 
     *required* (a pinned scan): a write that fails aborts the scan, because a
     pinned scan without its confirmed commit cannot back a verdict for it.
@@ -1980,6 +2173,12 @@ def _record_scanned_sha(
             scan.scanned_sha = scanned_sha
             scan.sha_source = sha_source
             scan.ref_tip_sha = ref_tip_sha
+            metadata = dict(scan.scan_metadata or {})
+            metadata.pop(MERGED_RESULT_KEY, None)
+            if merged_result_of is not None:
+                metadata[MERGED_RESULT_KEY] = merged_result_of
+            if metadata != (scan.scan_metadata or {}):
+                scan.scan_metadata = metadata
             # sync_session_scope does not commit on exit.
             session.commit()
     except Exception as exc:

@@ -110,7 +110,13 @@ def _seed(*, requested_sha: str | None, ref: str | None) -> uuid.UUID:
 
 
 def _seed_with_prior(
-    *, requested_sha: str | None, ref: str | None, prior: bool
+    *,
+    requested_sha: str | None,
+    ref: str | None,
+    prior: bool,
+    iid: int | None = None,
+    provider: str | None = None,
+    event: str | None = "merged_result",
 ) -> tuple[uuid.UUID, uuid.UUID | None]:
     """The queued scan, and with *prior* an earlier succeeded scan of the
     same ref: the live verdict a new success on the ref retires."""
@@ -130,6 +136,7 @@ def _seed_with_prior(
             project = await make_project(
                 s, team=team, git_url=f"https://github.com/acme/pinned-{uuid.uuid4().hex[:8]}"
             )
+            project.webhook_provider = provider
             prior_id: uuid.UUID | None = None
             if prior:
                 earlier = Scan(
@@ -150,7 +157,11 @@ def _seed_with_prior(
                 status="queued",
                 progress_percent=0,
                 requested_by_user_id=user.id,
-                scan_metadata={"ref": ref} if ref else {},
+                scan_metadata={
+                    **({"ref": ref} if ref else {}),
+                    **({"merge_request_iid": iid} if iid else {}),
+                    **({"merge_request_event_type": event} if iid and event else {}),
+                },
                 ref=normalize_ref(ref) if prior else None,
                 requested_sha=requested_sha,
             )
@@ -282,6 +293,255 @@ def test_only_a_pin_of_the_refs_tip_replaces_its_result(
         assert prior.superseded_by_scan_id == scan_id
     else:
         assert (prior.superseded_at, prior.superseded_by_scan_id) == (None, None)
+
+
+@pytest.mark.usefixtures("pipeline")
+@pytest.mark.parametrize("label", ["result", "forged"])
+def test_a_merged_result_belongs_to_its_commit_only(
+    remote: tuple[Path, dict[str, str]], sync_session: Session, tmp_path: Path, label: str
+) -> None:
+    """What GitLab's merged results pipeline asks for, through the task. The
+    result GitLab made is scanned as that commit's; the branch keeps its own
+    result. A commit somebody made with the same parents fails, so no gate,
+    neither the real result's nor the branch's, can read its scan."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from core.config import database_url
+    from services.gate_checks import newest_scan_of_commit
+    from services.scan_resolution import gate_fallback_scan_id, latest_succeeded_scan_id
+
+    bare, shas = remote
+    work = tmp_path / "work"
+    for name in ("result", "forged"):
+        (work / "package.json").write_text(
+            json.dumps({"name": f"pinned-{name}", "version": "1.0.0"}), encoding="utf-8"
+        )
+        _git("add", "package.json", cwd=work)
+        tree = _git("write-tree", cwd=work)
+        parents = ("-p", shas["main"], "-p", shas["fork"])
+        shas[name] = _git("commit-tree", tree, *parents, "-m", name, cwd=work)
+        _git("push", "-q", str(bare), f"{shas[name]}:refs/keep/{name}", cwd=work)
+    _git("update-ref", "refs/merge-requests/7/head", shas["fork"], cwd=bare)
+    _git("update-ref", "refs/merge-requests/7/merge", shas["result"], cwd=bare)
+
+    scan_id, prior_id = _seed_with_prior(
+        requested_sha=shas[label], ref="fork", prior=True, iid=7, provider="gitlab"
+    )
+    scan = _run(scan_id, sync_session)
+
+    async def _read_by_gates() -> dict[str, uuid.UUID | None]:
+        engine = create_async_engine(database_url(), future=True)
+        try:
+            async with AsyncSession(engine) as session:
+                return {
+                    "result": await newest_scan_of_commit(
+                        session, scan.project_id, shas["result"]
+                    ),
+                    "forged": await newest_scan_of_commit(
+                        session, scan.project_id, shas["forged"]
+                    ),
+                    "branch": await latest_succeeded_scan_id(
+                        session, scan.project_id, ref="fork"
+                    ),
+                    "without a result": await gate_fallback_scan_id(
+                        session, scan.project_id, "fork"
+                    ),
+                }
+        finally:
+            await engine.dispose()
+
+    read = asyncio.run(_read_by_gates())
+    prior = sync_session.get(Scan, prior_id)
+    assert prior is not None
+    assert (prior.superseded_at, prior.superseded_by_scan_id) == (None, None)
+    assert (read["forged"], read["branch"]) == (None, prior_id)
+    if label == "forged":
+        assert scan.status == "failed"
+        assert "start a new pipeline" in (scan.error_message or "")
+        assert (scan.scanned_sha, scan.ref_tip_sha) == (None, None)
+        assert (read["result"], read["without a result"]) == (None, None)
+        return
+    assert scan.status == "succeeded", scan.error_message
+    assert (scan.scanned_sha, scan.sha_source, scan.ref_tip_sha) == (
+        shas["result"],
+        "pinned",
+        shas["fork"],
+    )
+    # The last one is why a commit with the right parents is not enough: a
+    # branch with no other succeeded scan is judged by its merged result.
+    assert (read["result"], read["without a result"]) == (scan_id, scan_id)
+    assert scan.scan_metadata["merged_result_of"] == "7"
+
+
+@pytest.mark.usefixtures("pipeline")
+@pytest.mark.parametrize("template", ["0.31.0", "current"])
+def test_a_pinned_job_is_judged_on_its_own_commit_or_not_at_all(
+    remote: tuple[Path, dict[str, str]], sync_session: Session, tmp_path: Path, template: str
+) -> None:
+    """The branch has a clean earlier result. The 0.31.0 template asks for the
+    gate by ref and would be given that one, so its scan fails and the job
+    stops. The current template says what it scans and asks for that scan."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from core.config import database_url
+    from services.policy_gate import evaluate_gate
+
+    bare, shas = remote
+    work = tmp_path / "work"
+    (work / "package.json").write_text('{"name": "pinned-result"}', encoding="utf-8")
+    _git("add", "package.json", cwd=work)
+    parents = ("-p", shas["main"], "-p", shas["fork"])
+    result = _git("commit-tree", _git("write-tree", cwd=work), *parents, "-m", "r", cwd=work)
+    _git("push", "-q", str(bare), f"{result}:refs/keep/result", cwd=work)
+    _git("update-ref", "refs/merge-requests/7/head", shas["fork"], cwd=bare)
+    _git("update-ref", "refs/merge-requests/7/merge", result, cwd=bare)
+    scan_id, prior_id = _seed_with_prior(
+        requested_sha=result,
+        ref="fork",
+        prior=True,
+        iid=7,
+        provider="gitlab",
+        event=None if template == "0.31.0" else "merged_result",
+    )
+    scan = _run(scan_id, sync_session)
+
+    async def _judged(named: uuid.UUID | None) -> uuid.UUID | None:
+        engine = create_async_engine(database_url(), future=True)
+        try:
+            async with AsyncSession(engine) as session:
+                answer = await evaluate_gate(session, scan.project_id, scan_id=named, ref="fork")
+                return answer.scan_id
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(_judged(None)) == prior_id
+    if template == "0.31.0":
+        assert scan.status == "failed"
+        assert "copy the GitLab template again" in (scan.error_message or "")
+    else:
+        assert scan.status == "succeeded", scan.error_message
+        assert asyncio.run(_judged(scan_id)) == scan_id
+
+
+@pytest.mark.usefixtures("pipeline")
+def test_a_merged_result_never_speaks_for_the_default_branch(
+    remote: tuple[Path, dict[str, str]], sync_session: Session, tmp_path: Path
+) -> None:
+    """A request from ``main`` into its author's branch: the head is on
+    ``main``, so the scan is accepted under it, and the result holds the other
+    branch's contents. It must not close or reopen findings of ``main``."""
+    from models import Project
+    from services.baseline_scan import baseline_scan_condition, is_baseline_scan
+
+    bare, shas = remote
+    work = tmp_path / "work"
+    (work / "package.json").write_text(
+        json.dumps({"name": "pinned-result", "version": "1.0.0"}), encoding="utf-8"
+    )
+    _git("add", "package.json", cwd=work)
+    parents = ("-p", shas["fork"], "-p", shas["main"])
+    result = _git("commit-tree", _git("write-tree", cwd=work), *parents, "-m", "r", cwd=work)
+    _git("push", "-q", str(bare), f"{result}:refs/keep/result", cwd=work)
+    _git("update-ref", "refs/merge-requests/9/head", shas["main"], cwd=bare)
+    _git("update-ref", "refs/merge-requests/9/merge", result, cwd=bare)
+
+    def _baseline(sha: str, iid: int | None) -> tuple[bool, bool]:
+        scan_id, _ = _seed_with_prior(
+            requested_sha=sha, ref="main", prior=True, iid=iid, provider="gitlab"
+        )
+        scan = _run(scan_id, sync_session)
+        assert scan.status == "succeeded", scan.error_message
+        assert scan.ref_tip_sha == shas["main"]
+        project = sync_session.get(Project, scan.project_id)
+        assert project is not None
+        in_sql = sync_session.execute(
+            select(
+                baseline_scan_condition(
+                    kind=Scan.kind,
+                    metadata=Scan.scan_metadata,
+                    scan_ref=Scan.ref,
+                    default_branch=Project.default_branch,
+                    pins=Scan,
+                )
+            )
+            .join(Project, Project.id == Scan.project_id)
+            .where(Scan.id == scan_id)
+        ).scalar_one()
+        in_python = is_baseline_scan(
+            kind=str(scan.kind),
+            metadata=scan.scan_metadata,
+            scan_ref=scan.ref,
+            default_branch=project.default_branch,
+            requested_sha=scan.requested_sha,
+            scanned_sha=scan.scanned_sha,
+            ref_tip_sha=scan.ref_tip_sha,
+        )
+        return in_python, in_sql
+
+    assert _baseline(shas["main"], None) == (True, True)
+    assert _baseline(result, 9) == (False, False)
+
+
+@pytest.mark.usefixtures("pipeline")
+def test_the_worker_alone_marks_a_merged_result(
+    remote: tuple[Path, dict[str, str]], sync_session: Session
+) -> None:
+    _, shas = remote
+    scan_id = _seed(requested_sha=shas["old"], ref="main")
+    row = sync_session.get(Scan, scan_id)
+    assert row is not None
+    row.scan_metadata = {**row.scan_metadata, "merged_result_of": "7"}
+    sync_session.commit()
+    scan = _run(scan_id, sync_session)
+    assert scan.status == "succeeded", scan.error_message
+    assert "merged_result_of" not in scan.scan_metadata
+
+
+@pytest.mark.parametrize(
+    ("host", "provider", "connections", "expected"),
+    [
+        ("gitlab.com", None, [], True),
+        ("{own}", None, [], False),
+        ("{own}", "gitlab", [], True),
+        ("{own}", "github", [], False),
+        ("{own}", None, ["gitlab"], True),
+        ("{own}", "gitlab", ["github"], False),
+        ("{own}", "github", ["gitlab"], True),
+    ],
+)
+def test_what_tells_the_portal_that_a_repository_is_on_gitlab(
+    sync_session: Session, host: str, provider: str | None, connections: list[str], expected: bool
+) -> None:
+    from models import Project
+    from models.vcs_connection import VcsConnection
+    from tasks.scan_source import project_is_on_gitlab
+
+    own = f"git-{uuid.uuid4().hex[:10]}.example.com"
+    scan_id, _ = _seed_with_prior(requested_sha=None, ref=None, prior=False, provider=provider)
+    scan = sync_session.get(Scan, scan_id)
+    assert scan is not None
+    project = sync_session.get(Project, scan.project_id)
+    assert project is not None
+    git_url = f"https://{host.format(own=own)}/acme/api"
+    rows = [
+        VcsConnection(
+            name=f"c-{uuid.uuid4().hex[:8]}",
+            host_kind=kind,
+            base_url=f"https://{own}",
+            api_base_url=f"https://{own}/api",
+            token_encrypted="x",
+            token_user_id="1",
+        )
+        for kind in connections
+    ]
+    sync_session.add_all(rows)
+    sync_session.commit()
+    try:
+        assert project_is_on_gitlab(project.id, git_url) is expected
+    finally:
+        for row in rows:
+            sync_session.delete(row)
+        sync_session.commit()
 
 
 _TOKEN = "s3cr3t-token-value"

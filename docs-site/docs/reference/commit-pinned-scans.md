@@ -61,13 +61,49 @@ when:
 - the ref or the commit cannot be fetched (the commit never existed, or it
   was force-pushed away and the host has cleaned it up);
 - the commit is not on the ref, or not within
-  `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS` commits of its tip;
+  `COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS` commits of its tip, and is not a
+  GitLab merged result ([below](#merged-results));
 - the ref is not a plain ref (refspec syntax such as `:` or `*`);
 - the checked-out commit is not the requested one.
 
 It never falls back to the ref or the default branch, and a failed scan
 supersedes nothing: the ref's earlier result stays the current one. A
 64-character commit is fetched into a SHA-256 repository.
+
+### GitLab merged results pipelines and merge trains {#merged-results}
+
+These pipelines run on a commit GitLab makes by merging the source branch into
+the target branch, and that commit is on no branch. The worker accepts it when
+all of these hold:
+
+- the portal knows the repository is on GitLab: it is on gitlab.com, a
+  [code host connection](../admin-guide/vcs-connections.md) of kind GitLab is
+  registered for the host, or the project's webhook was set up for GitLab. A
+  registered connection for the host counts before the webhook's setting;
+- the request says so, with `metadata.merge_request_event_type` set to
+  `merged_result` or `merge_train` (GitLab's `CI_MERGE_REQUEST_EVENT_TYPE`,
+  which the template sends);
+- the request names the merge request, in `metadata.merge_request_iid` (the
+  GitLab template sends it) or as the ref `refs/merge-requests/N/merge`;
+- the merge request's head is on the stated ref;
+- the commit is what `refs/merge-requests/N/merge` or
+  `refs/merge-requests/N/train` points at when the worker checks.
+
+GitLab moves the merge ref when either branch changes. A scan that starts after
+that fails with `start a new pipeline for the merge request`. Running the job
+again does not help, because it names the same commit. A merge request from a
+fork fails too when the request names the source branch, as the template does:
+that branch is not in the project's repository.
+
+The scan is stored under the ref the request names but is only the result of
+its own commit. The worker does not check which branch the merge request goes
+into, so the ref's current result and the status of the default branch's
+findings do not change. Name the scan when you ask for its gate (`scan_id` and
+`commit_sha`), as the current GitLab template does. The 0.31.0 template asks by
+ref, which would answer with the branch's earlier result. It does not declare
+the merged result either, so its scan fails, with a message that asks you
+to copy the template again. That goes for commit status mode too. The check adds one
+request to the Git server, which is given at most 60 seconds.
 
 ### Which scan is the ref's current result {#current-result}
 
@@ -89,8 +125,9 @@ change the status of the default branch's findings either.
 Two exceptions:
 
 - When a ref has no current result at all, only pinned scans of older
-  commits, the build gate for that ref (`gate-result` and its SARIF report,
-  with `ref` and no `scan_id`) evaluates the newest of them. Judging old code
+  commits or of merged results, the build gate for that ref (`gate-result`
+  and its SARIF report, with `ref` and no `scan_id`) evaluates the newest scan
+  of an older commit, or the newest merged result when there is none. Judging old code
   of the ref is more conservative than the pass a ref without any succeeded
   scan gets. A ref with no succeeded scan still gets that pass.
 - The component drawer (`GET /v1/components/{id}`) shows the latest scan that

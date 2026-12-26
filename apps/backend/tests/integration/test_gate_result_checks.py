@@ -533,6 +533,21 @@ async def test_an_older_release_is_refused_like_its_scan(world, db_factory, clie
     assert check(response.json(), "sca")["scan_id"] == str(s.older)
 
 
+@pytest.mark.parametrize("checks", ["true", "false"])
+async def test_what_a_pinned_ci_job_asks_is_answered_for_its_scan(
+    world, db_factory, client, monkeypatch, checks: str
+) -> None:
+    """The CI templates send ref, scan_id and commit_sha together. The scan is
+    not the ref's current result, as a merged result's never is."""
+    monkeypatch.setenv("GATE_CHECKS_ENABLED", checks)
+    s = await scene(world, db_factory)
+    response = await get(
+        client, s, s.api_key(), ref="main", scan_id=str(s.older), commit_sha=OTHER_SHA
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["scan_id"] == str(s.older)
+
+
 async def test_an_older_scan_of_another_commit_is_refused(world, db_factory, client, on) -> None:
     s = await scene(world, db_factory)
     response = await get(client, s, scan_id=str(s.older), commit_sha=SHA)

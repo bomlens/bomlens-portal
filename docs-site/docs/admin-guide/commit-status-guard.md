@@ -76,11 +76,13 @@ Add a project webhook in GitLab (**Settings > Webhooks**):
 
 The pending status goes on the commit the pipeline ran on and names the
 pipeline, so in a merged results pipeline it goes on the merge result commit,
-the same commit the verdict is posted on. In 0.31.0 a source scan cannot be
-pinned to that commit
-([details](../ci-integration/gate-mode.md#merged-results)), so no verdict of one
-replaces the pending status and the merge request stays blocked. Do not add this
-webhook to a project that uses merged results pipelines.
+the same commit the verdict is posted on. A source scan can be pinned to
+that commit from 0.31.1, with the template of that release
+([details](../ci-integration/gate-mode.md#merged-results)). With an older template
+no verdict replaces the pending status and the merge request stays blocked, so
+copy the template again before you add this webhook. For a merge request from a
+fork the pinned scan still fails, so its pending status stays
+([conditions](../reference/commit-pinned-scans.md#merged-results)).
 
 ### GitHub {#webhooks-github}
 

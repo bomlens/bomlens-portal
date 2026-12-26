@@ -12,6 +12,8 @@ on disk is the remote, and ``fetch_pinned_commit`` (or, without a pin,
   - a commit that is not on the stated ref (a fork's or another branch's)
     fails the scan, as does a stated ref that will not fetch;
   - a pull request's merge ref is checked as its head ref;
+  - GitLab's merged result commit, which is on no branch, is accepted only as
+    the merge request's own current merge or train ref;
   - the search is bounded by ``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS`` and
     fetches commit objects only, leaving no partial-clone config behind;
   - the ref tip the commit was checked against is recorded with it;
@@ -121,14 +123,28 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]
     return calls
 
 
-def _run(remote: _Remote, tmp_path: Path, *, ref: str | None, pinned_sha: str | None) -> Path:
+def _run(
+    remote: _Remote,
+    tmp_path: Path,
+    *,
+    ref: str | None,
+    pinned_sha: str | None,
+    merge_request_iid: object = None,
+    on_gitlab: bool = True,
+    event: object = "merged_result",
+) -> Path:
     from tasks import scan_source
 
     source_dir = tmp_path / "source"
     source_dir.mkdir(exist_ok=True)
     target = source_dir / "repo"
     if pinned_sha is not None:
-        stated_ref = scan_source.pinned_ref_to_check({"ref": ref})
+        metadata = {
+            "ref": ref,
+            "merge_request_iid": merge_request_iid,
+            "merge_request_event_type": event,
+        }
+        stated_ref = scan_source.pinned_ref_to_check(metadata)
         assert stated_ref is not None
         return scan_source.fetch_pinned_commit(
             scan_uuid=uuid.uuid4(),
@@ -139,6 +155,9 @@ def _run(remote: _Remote, tmp_path: Path, *, ref: str | None, pinned_sha: str | 
             credential=None,
             source_dir=source_dir,
             pinned_sha=pinned_sha,
+            merge_request=scan_source.merge_request_of(metadata),
+            merged_result_declared=scan_source.declares_merged_result(metadata),
+            on_gitlab=on_gitlab,
         )
     commands = scan_source.build_git_fetch_commands(
         clone_url=str(remote.path), target=target, ref=ref, resolve_option=None
@@ -445,3 +464,264 @@ def test_read_checked_out_sha_reads_the_real_head(remote: _Remote, tmp_path: Pat
     _git("clone", "-q", str(remote.path), str(work), cwd=tmp_path)
     assert read_checked_out_sha(work) == remote.shas["main"]
     assert read_checked_out_sha(tmp_path / "not-a-repo") is None
+
+
+# ---------------------------------------------------------------------------
+# GitLab merged results pipelines and merge trains
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def gitlab(remote: _Remote, tmp_path: Path) -> _Remote:
+    """``remote`` with the refs GitLab keeps for merge requests. Request 7
+    merges ``feature`` and request 8 ``other`` into ``main``. ``result-N`` is
+    what GitLab made for request N and ``train-7`` its merge train commit.
+    ``forged`` has the parents of ``result-7`` and other contents: anybody who
+    can push can make it. Every commit can be fetched by id, on a ref or not."""
+    work, bare, shas = tmp_path / "work", remote.path, remote.shas
+    _git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=bare)
+    for name in ("feature", "other"):
+        _git("checkout", "-q", "-B", name, shas["middle"], cwd=work)
+        shas[f"{name}-old"] = _commit(work, f"{name}-old")
+        shas[name] = _commit(work, name)
+
+    def _merge(label: str, *parents: str) -> None:
+        (work / "which.txt").write_text(f"{label}\n", encoding="utf-8")
+        _git("add", "which.txt", cwd=work)
+        tree = _git("write-tree", cwd=work)
+        flags = [flag for parent in parents for flag in ("-p", shas[parent])]
+        shas[label] = _git("commit-tree", tree, *flags, "-m", label, cwd=work)
+        _git("push", "-q", str(bare), f"{shas[label]}:refs/keep/{label}", cwd=work)
+
+    _merge("result-7", "main", "feature")
+    _merge("train-7", "main", "feature")
+    _merge("result-8", "main", "other")
+    _merge("forged", "main", "feature")
+    _merge("swapped", "feature", "main")
+    _merge("three", "main", "feature", "other")
+    _git("push", "-q", str(bare), "feature", "other", cwd=work)
+    for number, name in ((7, "feature"), (8, "other")):
+        merge_ref = f"refs/merge-requests/{number}/merge"
+        _git("update-ref", f"refs/merge-requests/{number}/head", shas[name], cwd=bare)
+        _git("update-ref", merge_ref, shas[f"result-{number}"], cwd=bare)
+    _git("update-ref", "refs/merge-requests/7/train", shas["train-7"], cwd=bare)
+    return remote
+
+
+@pytest.mark.parametrize("label", ["result-7", "train-7"])
+@pytest.mark.parametrize(
+    ("ref", "iid"),
+    [("feature", 7), ("feature", "7"), ("refs/merge-requests/7/merge", None)],
+)
+def test_a_merged_result_is_checked_out_and_never_the_branch_s_tip(
+    gitlab: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    label: str,
+    ref: str,
+    iid: object,
+) -> None:
+    """What the template sends: CI_COMMIT_REF_NAME is the source branch,
+    CI_COMMIT_SHA the merged result, CI_MERGE_REQUEST_IID the request. The tip
+    recorded is the branch's, so the scan is no current result of it."""
+    sha = gitlab.shas[label]
+    source_dir = _run(gitlab, tmp_path, ref=ref, pinned_sha=sha, merge_request_iid=iid)
+    assert _checked_out(source_dir) == label
+    assert [(c["scanned_sha"], c["sha_source"], c["ref_tip_sha"]) for c in recorded["sha"]] == [
+        (sha, "pinned", gitlab.shas["feature"])
+    ]
+    assert not (tmp_path / "ref-history.git").exists()
+
+
+_NOT_CURRENT = "is not the current merged result of merge request 7; start a new pipeline"
+
+
+@pytest.mark.parametrize(
+    ("label", "ref", "iid", "reason"),
+    [
+        # Commits with the right parents that GitLab did not make for 7.
+        ("forged", "feature", 7, _NOT_CURRENT),
+        ("swapped", "feature", 7, _NOT_CURRENT),
+        ("three", "feature", 7, _NOT_CURRENT),
+        ("fork", "feature", 7, _NOT_CURRENT),
+        ("result-8", "feature", 7, _NOT_CURRENT),
+        # A real merged result, filed under a ref its request is not on.
+        ("result-8", "feature", 8, "is not on feature either"),
+        ("result-7", "main", 7, "is not on main either"),
+        ("result-7", None, 7, "is not on HEAD either"),
+        ("result-7", "feature", 9, "the repository has no merge request 9"),
+        # No usable number: the answer from before.
+        ("result-7", "feature", None, ""),
+        ("result-7", "feature", True, ""),
+        ("result-7", "feature", "7/head x", ""),
+        ("result-7", "feature", "-7", ""),
+        ("result-7", "feature", "\u0667", ""),
+        ("result-7", "feature", [7], ""),
+        ("result-7", "refs/merge-requests/7/merge", 8, ""),
+        ("result-7", "refs/pull/7/merge", None, ""),
+    ],
+)
+def test_any_other_commit_or_ref_is_refused(
+    gitlab: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    label: str,
+    ref: str | None,
+    iid: object,
+    reason: str,
+) -> None:
+    from tasks.scan_source import _FetchAborted
+
+    with pytest.raises(_FetchAborted) as caught:
+        _run(gitlab, tmp_path, ref=ref, pinned_sha=gitlab.shas[label], merge_request_iid=iid)
+    message = str(caught.value)
+    assert message.startswith(f"the requested commit {gitlab.shas[label]} is not on ")
+    assert reason in message
+    if not reason:
+        assert message.endswith(")")
+    assert recorded == {"sha": [], "fallback": [], "default_clone": []}
+    assert not (tmp_path / "source" / "repo" / "which.txt").exists()
+    assert not (tmp_path / "ref-history.git").exists()
+
+
+@pytest.mark.parametrize("event", [None, "detached", "MERGED_RESULT", True, ["merged_result"]])
+def test_a_merged_result_has_to_be_declared(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]], event: object
+) -> None:
+    """The 0.31.0 template sends the merge request and asks for the gate by
+    ref, which is another scan's answer. Its scan keeps failing."""
+    from tasks.scan_source import _FetchAborted
+
+    with pytest.raises(_FetchAborted, match="copy the GitLab template again") as caught:
+        _run(
+            gitlab,
+            tmp_path,
+            ref="feature",
+            pinned_sha=gitlab.shas["result-7"],
+            merge_request_iid=7,
+            event=event,
+        )
+    assert " is not on feature (its tip is " in str(caught.value)
+    assert recorded["sha"] == []
+
+
+def test_a_merge_train_is_declared_too(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    sha = gitlab.shas["train-7"]
+    _run(gitlab, tmp_path, ref="feature", pinned_sha=sha, merge_request_iid=7, event="merge_train")
+    assert recorded["sha"][0]["scanned_sha"] == sha
+
+
+def test_merge_request_refs_count_only_on_gitlab(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """On another host whoever can push can write ``refs/merge-requests/``."""
+    from tasks.scan_source import _FetchAborted
+
+    with pytest.raises(_FetchAborted, match="does not know the repository's host as GitLab"):
+        _run(
+            gitlab,
+            tmp_path,
+            ref="feature",
+            pinned_sha=gitlab.shas["result-7"],
+            merge_request_iid=7,
+            on_gitlab=False,
+        )
+    assert recorded["sha"] == []
+
+
+def test_a_merge_ref_that_moved_on_asks_for_a_new_pipeline(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    from tasks.scan_source import _FetchAborted
+
+    ref = "refs/merge-requests/7/merge"
+    _git("update-ref", ref, gitlab.shas["forged"], cwd=gitlab.path)
+    with pytest.raises(_FetchAborted, match=_NOT_CURRENT):
+        _run(
+            gitlab,
+            tmp_path,
+            ref="feature",
+            pinned_sha=gitlab.shas["result-7"],
+            merge_request_iid=7,
+        )
+    assert recorded["sha"] == []
+
+
+def test_a_fork_s_merge_request_fails_on_its_branch(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """The source branch of a fork's request is not in this repository."""
+    from tasks.scan_source import _FetchAborted
+
+    _git("update-ref", "-d", "refs/heads/feature", cwd=gitlab.path)
+    with pytest.raises(_FetchAborted, match="the stated ref feature could not be fetched"):
+        _run(
+            gitlab,
+            tmp_path,
+            ref="feature",
+            pinned_sha=gitlab.shas["result-7"],
+            merge_request_iid=7,
+        )
+    assert recorded["sha"] == []
+
+
+def test_a_look_alike_ref_is_not_the_merge_ref(
+    gitlab: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]]
+) -> None:
+    """``git ls-remote`` matches the end of a name, and a branch may be called
+    ``refs/merge-requests/7/merge``."""
+    from tasks.scan_source import _FetchAborted
+
+    sha = gitlab.shas["forged"]
+    _git("update-ref", "refs/heads/refs/merge-requests/7/merge", sha, cwd=gitlab.path)
+    _git("update-ref", "-d", "refs/merge-requests/7/merge", cwd=gitlab.path)
+    with pytest.raises(_FetchAborted, match=_NOT_CURRENT):
+        _run(gitlab, tmp_path, ref="feature", pinned_sha=sha, merge_request_iid=7)
+    assert recorded["sha"] == []
+
+
+def test_the_check_adds_one_request_to_the_repository(
+    gitlab: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tasks import scan_source
+
+    real, asked = scan_source.run_git, []
+
+    def _record(cmd: list[str], **kwargs: Any) -> Any:
+        asked.append((scan_source._git_step(cmd), kwargs["timeout"]))
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(scan_source, "run_git", _record)
+    _run(
+        gitlab,
+        tmp_path,
+        ref="feature",
+        pinned_sha=gitlab.shas["result-7"],
+        merge_request_iid=7,
+    )
+    assert [(step, limit) for step, limit in asked if step == "ls-remote"] == [("ls-remote", 60)]
+    asked.clear()
+    # A commit of the branch never asks.
+    target = tmp_path / "again"
+    target.mkdir()
+    _run(gitlab, target, ref="feature", pinned_sha=gitlab.shas["feature-old"], merge_request_iid=7)
+    assert "ls-remote" not in [step for step, _ in asked]
+
+
+def test_a_long_branch_is_still_recognised_by_its_tip(
+    gitlab: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The search stops at the bound before the branch's root. The request's
+    head is the branch's tip, which was fetched, so that is proof enough."""
+    monkeypatch.setenv("COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS", "2")
+    sha = gitlab.shas["result-7"]
+    _run(gitlab, tmp_path, ref="feature", pinned_sha=sha, merge_request_iid=7)
+    assert [c["scanned_sha"] for c in recorded["sha"]] == [sha]

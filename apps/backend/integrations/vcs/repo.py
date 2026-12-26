@@ -101,6 +101,15 @@ def _effective_port(scheme: str, port: int | None) -> int | None:
     return port if port is not None else _DEFAULT_PORTS.get(scheme)
 
 
+def repository_on_host(git_url: str | None, *, host_kind: str, base_url: str) -> bool:
+    """Whether ``git_url`` names a repository on the host at ``base_url``."""
+    try:
+        repo_full_name_from_git_url(git_url, host_kind=host_kind, base_url=base_url)
+    except RepoAddressError:
+        return False
+    return True
+
+
 def repo_full_name_from_git_url(git_url: str | None, *, host_kind: str, base_url: str) -> str:
     """The repository path ``git_url`` names on the connection's host.
 
@@ -176,6 +185,7 @@ __all__ = [
     "REPO_PATTERNS",
     "HostMismatch",
     "RepoAddressError",
+    "repository_on_host",
     "derive_api_base",
     "normalize_base_url",
     "repo_full_name_from_git_url",

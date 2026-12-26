@@ -1663,6 +1663,59 @@ async def test_the_gate_by_ref_falls_back_to_an_older_commits_pin(client, curren
         assert len(results) == 1
 
 
+@pytest.mark.parametrize("critical", [False, True], ids=["clean", "critical"])
+@pytest.mark.parametrize("older", [None, "older", "newer"])
+async def test_the_gate_by_ref_reads_a_merged_result_only_when_nothing_else_is_there(
+    client, older: str | None, critical: bool
+) -> None:
+    """A merged result holds another branch's code too, so an older commit of
+    the ref itself is judged first, whichever scan is newer. With neither, the
+    merged result is judged: the only other answer is a pass that looked at
+    nothing, which a CI template that asks by ref would take for a verdict."""
+    from sqlalchemy import update
+
+    from models import Scan
+
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id)
+    now = datetime.now(UTC)
+    merged_id = await _seed_succeeded_scan(
+        client,
+        project_id=project_id,
+        ref="feature",
+        created_at=now,
+        critical=critical if older is None else not critical,
+    )
+    await _pin_older_commit(client, merged_id)
+    factory = await _factory(client)
+    async with factory() as session:
+        await session.execute(
+            update(Scan)
+            .where(Scan.id == merged_id)
+            .values(scan_metadata={"ref": "feature", "merged_result_of": "7"})
+        )
+        await session.commit()
+    judged = merged_id
+    if older is not None:
+        away = timedelta(hours=-1 if older == "older" else 1)
+        judged = await _seed_succeeded_scan(
+            client, project_id=project_id, ref="feature", created_at=now + away, critical=critical
+        )
+        await _pin_older_commit(client, judged)
+
+    params = {"ref": "feature"}
+    gate = await client.get(
+        f"/v1/projects/{project_id}/gate-result", params=params, headers=_bearer_for(user)
+    )
+    sarif = await client.get(
+        f"/v1/projects/{project_id}/gate-result/sarif", params=params, headers=_bearer_for(user)
+    )
+    assert gate.status_code == 200, gate.text
+    body = gate.json()
+    assert (body["scan_id"], body["gate"]) == (str(judged), "fail" if critical else "pass")
+    assert len(sarif.json()["runs"][0]["results"]) == int(critical)
+
+
 async def test_the_gate_by_ref_without_any_scan_still_passes_with_no_signal(client) -> None:
     _, team, user = await _seed_team_and_user(client)
     project_id = await _seed_project(client, team_id=team.id)

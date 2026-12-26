@@ -45,7 +45,7 @@ from sqlalchemy.sql import Select
 from sqlalchemy.sql.elements import ColumnElement
 
 from models import Project, Scan, ScanArtifact
-from models.scan import current_result_candidate
+from models.scan import MERGED_RESULT_KEY, current_result_candidate
 
 
 def _project_main_line_ref() -> ColumnElement[str]:
@@ -196,7 +196,10 @@ async def gate_fallback_scan_id(
     newest such scan when the ref has nothing else: judging old code of the
     ref is more conservative than the pass a ref with no succeeded scan gets.
     Only for a named ref, and only succeeded pinned scans of it; ``None``
-    when there is none, which keeps today's no-signal answer.
+    when there is none, which keeps today's no-signal answer. A merged result
+    of the ref's merge request (``metadata.merged_result_of``) holds another
+    branch's code too, so it is read last. There the only other
+    answer is that pass, which would let a build through with nothing judged.
     """
     stmt = (
         select(Scan.id)
@@ -204,7 +207,12 @@ async def gate_fallback_scan_id(
         .where(Scan.ref == ref)
         .where(cast(Scan.status, String) == "succeeded")
         .where(Scan.requested_sha.is_not(None))
-        .order_by(Scan.created_at.desc(), Scan.completed_at.desc(), Scan.id.desc())
+        .order_by(
+            Scan.scan_metadata.has_key(MERGED_RESULT_KEY),
+            Scan.created_at.desc(),
+            Scan.completed_at.desc(),
+            Scan.id.desc(),
+        )
         .limit(1)
     )
     return (await session.execute(stmt)).scalar_one_or_none()

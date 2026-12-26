@@ -19,6 +19,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
 import yaml  # type: ignore[import-untyped]  # PyYAML ships no stubs
@@ -226,6 +227,72 @@ def test_gitlab_pin_commit_in_exit_code_mode(tmp_path: Path, portal: Portal) -> 
     assert run.code == 0, run.stdout + run.stderr
     assert portal.bodies("trigger")[0]["commit_sha"] == SHA
     assert portal.steps() == ["trigger", "status", "gate", "comment"]
+    # Named, because the pinned scan may not be the branch's current result.
+    # With its commit: a portal that returns checks refuses the scan alone.
+    assert _gate_query(portal) == [
+        ("ref", "feature/x"),
+        ("scan_id", "scan-1"),
+        ("commit_sha", SHA),
+    ]
+
+
+def _gate_query(portal: Portal) -> list[tuple[str, str]]:
+    (query,) = [r.query for r in portal.requests if r.step == "gate"]
+    return parse_qsl(query)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"TRUSTEDOSS_PIN_COMMIT": "false"},
+        # A container scan has no commit to pin.
+        {
+            "TRUSTEDOSS_PIN_COMMIT": "true",
+            "TRUSTEDOSS_SCAN_KIND": "container",
+            "TRUSTEDOSS_IMAGE_REF": "registry.example/a:1",
+        },
+    ],
+)
+def test_gitlab_names_no_scan_without_a_pin(
+    values: dict[str, str], tmp_path: Path, portal: Portal
+) -> None:
+    run = run_gitlab(tmp_path, portal, **values)
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert _gate_query(portal) == [("ref", "feature/x")]
+
+
+@pytest.mark.parametrize(
+    ("event", "values", "sent"),
+    [
+        ("merged_result", {"TRUSTEDOSS_PIN_COMMIT": "true"}, "merged_result"),
+        ("merge_train", {"TRUSTEDOSS_PIN_COMMIT": "true"}, "merge_train"),
+        ("merged_result", {"TRUSTEDOSS_GATE_MODE": "status"}, "merged_result"),
+        ("detached", {"TRUSTEDOSS_PIN_COMMIT": "true"}, None),
+        # Nothing is pinned, so the request stays as it was.
+        ("merged_result", {}, None),
+    ],
+)
+def test_gitlab_says_when_the_commit_is_a_merged_result(
+    event: str, values: dict[str, str], sent: str | None, tmp_path: Path, portal: Portal
+) -> None:
+    run = run_gitlab(tmp_path, portal, CI_MERGE_REQUEST_EVENT_TYPE=event, **values)
+
+    assert run.code == 0, run.stdout + run.stderr
+    metadata = portal.bodies("trigger")[0]["metadata"]
+    assert metadata.get("merge_request_event_type") == sent
+    if sent and "TRUSTEDOSS_PIN_COMMIT" in values:
+        assert ("scan_id", "scan-1") in _gate_query(portal)
+
+
+def test_gitlab_pinned_gate_stops_when_the_scan_is_gone(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"gate": [(404, '{"title":"Scan Snapshot Not Found"}')]}
+
+    run = run_gitlab(tmp_path, portal, TRUSTEDOSS_PIN_COMMIT="true")
+
+    assert run.code == 1
+    assert "gate-result fetch failed: Scan Snapshot Not Found" in run.stdout
 
 
 @pytest.mark.parametrize("pin", ["false", "", "TRUE", "1"])
