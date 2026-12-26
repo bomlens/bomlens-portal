@@ -170,8 +170,10 @@ class World:
         image: str | None = None,
         document: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
+        pin: tuple[str, str | None] | None = None,
     ) -> uuid.UUID:
-        """``ref`` is what the trigger sent (``metadata.ref``); ``Scan.ref``
+        """``pin`` is the commit a pinned scan checked out and the tip its ref
+        had then. ``ref`` is what the trigger sent (``metadata.ref``); ``Scan.ref``
         is its retention key, as the scan service stores it."""
         metadata = dict(metadata or {})
         if image:
@@ -180,9 +182,10 @@ class World:
             metadata["ref"] = ref
         scan_id: uuid.UUID = self.s.execute(
             sa.text(
-                "INSERT INTO scans (project_id, kind, status, ref, metadata, input_document) "
+                "INSERT INTO scans (project_id, kind, status, ref, metadata, input_document,"
+                " requested_sha, scanned_sha, sha_source, ref_tip_sha) "
                 "VALUES (:p, CAST(:k AS scan_kind), 'running', :r, CAST(:m AS jsonb), "
-                "CAST(:d AS jsonb)) RETURNING id"
+                "CAST(:d AS jsonb), :sha, :sha, :source, :tip) RETURNING id"
             ),
             {
                 "p": self.project.id,
@@ -190,6 +193,9 @@ class World:
                 "r": normalize_ref(ref),
                 "m": json.dumps(metadata),
                 "d": json.dumps(document) if document is not None else None,
+                "sha": pin[0] if pin else None,
+                "source": "pinned" if pin else None,
+                "tip": pin[1] if pin else None,
             },
         ).scalar_one()
         self.s.commit()
@@ -785,6 +791,41 @@ def test_no_main_line_scan_means_no_judgment(world: World) -> None:
     world.s.commit()
     world.cut_over("sca")
     world.run("source", load(NPM), ref="main")
+    assert {r.status for r in everything(findings(world.project.id))} == {None}
+    assert units(world.project.id) == []
+
+
+OLD, TIP = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize("ref", ["refs/heads/main", None])
+@pytest.mark.parametrize("tip", [TIP, None])
+def test_a_pin_of_an_older_commit_neither_resolves_nor_reopens(
+    world: World, ref: str | None, tip: str | None
+) -> None:
+    """A re-run job scans the commit of its own pipeline. That commit is on the
+    default branch and is not what the branch holds, so its result leaves the
+    findings alone, whichever way it differs."""
+    world.cut_over("sca")
+    report = load(NPM)
+    world.run("source", report, ref=ref)
+    world.run("source", without(report, "lodash"), ref=ref, pin=(OLD, tip))
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"new"}
+
+    world.run("source", without(report, "lodash"), ref=ref, pin=(TIP, TIP))
+    assert {r.status for r in of(findings(world.project.id), "lodash")} == {"fixed"}
+    world.run("source", report, ref=ref, pin=(OLD, tip))
+    found = of(findings(world.project.id), "lodash")
+    assert {(r.status, r.reopened_count) for r in found} == {("fixed", 0)}
+
+    world.run("source", report, ref=ref, pin=(TIP, TIP))
+    found = of(findings(world.project.id), "lodash")
+    assert {(r.status, r.reopened_count) for r in found} == {("new", 1)}
+
+
+def test_a_pin_of_an_older_commit_alone_judges_nothing(world: World) -> None:
+    world.cut_over("sca")
+    world.run("source", load(NPM), ref="main", pin=(OLD, TIP))
     assert {r.status for r in everything(findings(world.project.id))} == {None}
     assert units(world.project.id) == []
 

@@ -335,6 +335,7 @@ def verdict_select(mode: ReadMode) -> Select[Any]:
             metadata=Scan.scan_metadata,
             scan_ref=Scan.ref,
             default_branch=Project.default_branch,
+            pins=Scan,
         )
         overridden = and_(F.verdict_status == RESOLVED_STATUS, not_(baseline))
 
