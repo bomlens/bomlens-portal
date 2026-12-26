@@ -145,6 +145,7 @@ def test_a_restore_whose_child_writes_to_stdout_still_completes(
     source = tmp_path / "restore.sql.gz"
     with gzip.open(source, "wb") as handle:
         handle.write(b"SELECT 1;\n" * 1000)
+        handle.write(b"--\n-- PostgreSQL database dump complete\n--\n")
 
     started = time.monotonic()
     _run_psql_restore(source)

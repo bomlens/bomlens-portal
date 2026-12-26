@@ -125,6 +125,10 @@ Backup complete
 
 프론트엔드는 입력된 확인과 함께 명시적으로 `X-Confirm-Restore: yes` 헤더를 폼에 실어 제출하며, 백엔드는 복원 태스크를 큐에 넣기 전에 **헤더와 `super_admin` 역할 모두**를 검증합니다. 누락 또는 불일치 헤더는 **HTTP 412 (Precondition Failed)**와 `type=urn:trustedoss:problem:restore_confirmation_required`, `title="Restore confirmation header missing"`를 가진 problem document로 응답합니다. 412는 RFC 9110 §15.5.13에 부합 — 요청 자체는 well-formed 이며 누락된 것은 파괴적 복원의 사전조건(precondition)입니다. 이중 게이트는 의도된 설계입니다 — 복원은 파괴적이고 되돌릴 수 없습니다.
 
+데이터베이스는 첫 오류에서 멈추는 한 트랜잭션으로 복원하고, 워크스페이스는 그것이 성공한 뒤에만 바꿉니다. 덤프가 손상됐거나 중간에 잘렸거나 SQL 오류가 나면 복원은 실패로 끝나고, 데이터베이스와 워크스페이스는 그대로 남습니다. 이유는 감사 로그(`backup.restore_failed`)에 있습니다.
+
+[데이터베이스 역할을 나눈](./hardening.md) 설치는 이 화면에서 복원할 수 없습니다. 포털이 테이블을 소유하지 않은 역할로 실행되므로 `must be owner of table` 오류로 실패합니다. 소유자로 접속하는 `scripts/backup.sh`로 백업하고 [`scripts/restore.sh`](#백업에서-복원)로 복원하십시오. 이런 설치에서는 이 화면이나 매일 도는 작업이 만든 파일로 복원하지 마십시오. 그 파일에는 권한 부여가 없어서, 복원한 뒤 실행 역할이 자료를 바꿀 수 없게 됩니다.
+
 진행은 수동 백업과 같은 방식으로 스트리밍됩니다. 복원이 완료되면 행이 `succeeded`로 전환되며 라이브 애플리케이션이 즉시 복원된 상태를 반영합니다(사용자 테이블 자체가 교체되므로 기존 JWT는 무효화됩니다).
 
 ## 자동 백업 스케줄링

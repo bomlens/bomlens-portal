@@ -125,6 +125,10 @@ Once the typing-gate matches, the destructive **Restore** button enables. The sc
 
 The frontend submits the form with an explicit `X-Confirm-Restore: yes` header alongside the typed confirmation; the backend validates **both** the header and the `super_admin` role before queuing the restore task. Missing or mismatched headers return **HTTP 412 (Precondition Failed)** with a problem document carrying `type=urn:trustedoss:problem:restore_confirmation_required` and `title="Restore confirmation header missing"`. The 412 status matches RFC 9110 §15.5.13 — the request shape is well-formed; what is missing is the destructive-restore precondition. The double-gate is deliberate — restore is destructive and irreversible.
 
+The database is restored in one transaction that stops at the first error, and the workspace is replaced only after it succeeds. A damaged dump, a dump that was cut short, or an SQL error ends the restore as failed, and the database and the workspace stay as they were. The reason is in the audit log (`backup.restore_failed`).
+
+An installation with [separate database roles](./hardening.md) cannot restore from this screen: the portal runs as a role that does not own the tables, so the restore fails with `must be owner of table`. Take the backup with `scripts/backup.sh` and restore it with [`scripts/restore.sh`](#restore-from-a-backup), which connect as the owner. On such an installation, do not restore a file that this screen or the daily job made: it holds no grants, so the runtime role could no longer change data after the restore.
+
 Progress streams the same way as a manual backup. A completed restore flips the row to `succeeded` and the live application reflects the restored state immediately (existing JWTs are revoked because the user table itself is replaced).
 
 ## Schedule automated backups

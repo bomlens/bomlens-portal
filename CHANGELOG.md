@@ -58,6 +58,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 ### Fixed
 
 - Password reset messages go only to the account's email address.
+- A restore from `/admin/backup` that fails part way is recorded as failed and
+  changes nothing. `psql` ran without `ON_ERROR_STOP`, so a dump with an error
+  in it was reported as restored and the workspace was replaced after it. A
+  dump that was cut short is refused, as `scripts/restore.sh` does.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,

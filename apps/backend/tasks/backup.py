@@ -63,6 +63,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess  # noqa: S404 — pg_dump/psql/alembic with fixed argv, no shell=True
 import tarfile
@@ -70,6 +71,8 @@ import tempfile
 import threading
 import time
 import uuid
+import zlib
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -443,16 +446,32 @@ def _drain_to_memory(stream: IO[bytes], into: list[bytes], *, cap: int = 64 * 10
             stream.close()
 
 
-def _feed_stdin(source: IO[bytes], sink: IO[bytes]) -> None:
+def _feed_stdin(
+    source: IO[bytes], sink: IO[bytes], proc: subprocess.Popen[bytes], failed: list[Exception]
+) -> None:
     """Pump a file into a child's stdin, then close it so the child can finish.
 
     On its own thread for the same reason the drains are: a child that has
     stopped reading (because its own output pipe is full) leaves this write
     blocked, and a blocked write on the main thread is another way past the
     timeout.
+
+    A source that stops reading part way is put in ``failed`` and the child is
+    killed before its stdin closes: psql takes the end of its input for the
+    end of the dump and would commit the part it was given. A child that has
+    gone away is not a failure of the source; its exit status says why.
     """
     try:
-        shutil.copyfileobj(source, sink, length=65536)
+        while True:
+            try:
+                chunk = source.read(65536)
+            except (OSError, EOFError, ValueError, zlib.error) as exc:
+                failed.append(exc)
+                proc.kill()
+                return
+            if not chunk:
+                return
+            sink.write(chunk)
     except (OSError, ValueError):
         pass
     finally:
@@ -646,18 +665,56 @@ def _run_pg_dump(target_gz: Path) -> None:
         ) from exc
 
 
+_UNRESTRICT_LINE = re.compile(rb"\\unrestrict [A-Za-z0-9]+")
+
+
+def _require_whole_dump(source_gz: Path) -> None:
+    """Refuse a dump that is damaged or was cut short, before psql sees it.
+
+    The same check as ``scripts/restore.sh``. pg_dump ends a dump it finished
+    with this block, followed by nothing but blank lines and, from pg_dump
+    16.10 and 17.6, ``\\unrestrict <key>``::
+
+        --
+        -- PostgreSQL database dump complete
+        --
+
+    A dump cut at a line boundary is a valid gzip, and psql would end its COPY
+    there and commit a partial database. The whole block is required, so a
+    COPY row that reads like its middle line does not pass.
+    """
+    lines: deque[bytes] = deque(maxlen=3)
+    try:
+        with gzip.open(source_gz, "rb") as dump:
+            for raw in dump:
+                line = raw.rstrip(b"\n")
+                if line and not _UNRESTRICT_LINE.fullmatch(line):
+                    lines.append(line)
+    except (OSError, EOFError, zlib.error) as exc:
+        raise RestoreTaskError(
+            f"postgres.sql.gz is damaged: it does not read to the end ({exc})"
+        ) from exc
+    if list(lines) != [b"--", b"-- PostgreSQL database dump complete", b"--"]:
+        raise RestoreTaskError(
+            "postgres.sql.gz does not end with pg_dump's closing block: the dump was cut "
+            "short when the backup was taken, or the file was changed after that"
+        )
+
+
 def _run_psql_restore(source_gz: Path) -> None:
     """Stream gunzipped SQL into ``psql`` to restore the database.
 
     Streaming (M1 fix): we open the gzip stream lazily and pump it into
     psql's stdin via ``shutil.copyfileobj`` so the full SQL never lands
     in worker RAM. ``--single-transaction`` makes the restore atomic
-    (all-or-nothing) — note this holds DB locks for the full duration,
+    (all-or-nothing) together with ``ON_ERROR_STOP``: without it psql carries
+    on past an error and exits 0 whatever failed. Note this holds DB locks for the full duration,
     so a multi-GB restore blocks concurrent writes; document the
     operator implication in admin-guide.
     """
+    _require_whole_dump(source_gz)
     pg_args, pg_env = _pg_connection_args()
-    cmd = ["psql", "--quiet", "--single-transaction", *pg_args]
+    cmd = ["psql", "-v", "ON_ERROR_STOP=1", "--quiet", "--single-transaction", *pg_args]
     env = {**os.environ, **pg_env}
     timeout = backup_subprocess_timeout_seconds()
     proc: subprocess.Popen[bytes] | None = None
@@ -692,13 +749,18 @@ def _run_psql_restore(source_gz: Path) -> None:
             for thread in drains:
                 thread.start()
 
+            unread: list[Exception] = []
             feeder = threading.Thread(
-                target=_feed_stdin, args=(gz_in, proc.stdin), daemon=True
+                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread), daemon=True
             )
             feeder.start()
 
             rc = _wait_bounded(
                 proc, [*drains, feeder], timeout=timeout, what="psql", error=RestoreTaskError
+            )
+        if unread:
+            raise RestoreTaskError(
+                f"postgres.sql.gz stopped reading part way, so nothing was restored: {unread[0]}"
             )
         if rc != 0:
             stderr = b"".join(captured_stderr).decode("utf-8", errors="replace")[-2048:]
