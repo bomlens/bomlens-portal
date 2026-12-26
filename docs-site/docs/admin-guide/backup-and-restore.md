@@ -473,6 +473,14 @@ A file in the backup directory is not the one the backup wrote, or was cut short
 
 `psql` hit an error, so the whole restore was undone and the database is as it was before. The errors are printed above the message. The usual cause is restoring a backup over the newer schema of a later release; follow [Rollback](../installation/upgrade.md#rollback), which empties the schema first. The application containers are stopped; `docker-compose up -d` starts them again on the unchanged database.
 
+### "the psql of another restore still runs"
+
+`restore.sh` found the `psql` container of another restore of this installation, and stopped and changed nothing. Wait for that restore to finish.
+
+If that restore was stopped, with Ctrl+C or because its terminal closed, its `psql` rolls back and its container ends once the current statement or its wait for a lock is over. The next `restore.sh` removes a container that has ended. If the container stays, remove it with the id from the message: `docker rm -f <container id>`. Its database session can outlive the container until that statement or wait is over, and the next restore waits for it.
+
+The check does not catch two restores started at almost the same moment. Start only one at a time.
+
 ### Restore aborts at workspace step
 
 The database has already been restored at this point. The workspace is replaced through a one-off `backend` container, so the backend image must be on the host. Fix what the error names and re-run the restore; restoring the database again is harmless.

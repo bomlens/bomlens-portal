@@ -343,7 +343,7 @@ replay_label="bomlens-portal.restore=$(cd "$ROOT_DIR" && pwd -P)"
 running="$(docker ps -q --filter "label=$replay_label")" \
   || fail "docker could not list its containers, so nothing was stopped or restored."
 [[ -z "$running" ]] \
-  || fail "the psql of another restore still runs in container ${running//$'\n'/ }, so nothing was stopped or restored. Wait for that restore. If it was killed, its psql ends by itself and rolls back; docker rm -f ${running//$'\n'/ } ends it at once."
+  || fail "the psql of another restore still runs in container ${running//$'\n'/ }, so nothing was stopped or restored. Wait for that restore. If it was killed, its psql ends by itself and rolls back. docker rm -f removes the container, but its database session stays until its statement or its wait for a lock is over."
 ended="$(docker ps -aq --filter "label=$replay_label")" \
   || fail "docker could not list its containers, so nothing was stopped or restored."
 if [[ -n "$ended" ]]; then

@@ -7,6 +7,7 @@
 #   scripts/ci/backup-restore-smoke.sh private-ca
 #   scripts/ci/backup-restore-smoke.sh ca-check
 #   scripts/ci/backup-restore-smoke.sh damaged    <backup-dir> <state-file>
+#   scripts/ci/backup-restore-smoke.sh interrupted <backup-dir> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-backup  <previous-tag> <state-file>
 #   scripts/ci/backup-restore-smoke.sh legacy-restore <state-file>
 #   scripts/ci/backup-restore-smoke.sh in-app         <state-file>
@@ -26,6 +27,9 @@
 #                a dump cut at a line boundary inside a COPY (it has no
 #                closing block from pg_dump), and a whole dump with one broken
 #                COPY row (psql fails part way and the transaction rolls back).
+# interrupted    While the psql of one restore.sh waits for a lock, a second
+#                restore.sh is refused and stops nothing. The first is then
+#                killed: its psql rolls back and its container ends.
 # legacy-backup  Runs the previous release's own scripts/backup.sh against the
 #                previous release's running stack, with a file where that
 #                release keeps the workspace: a host directory before
@@ -39,7 +43,7 @@
 #                change made after the backup is undone and the CA still holds.
 set -euo pipefail
 
-COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|legacy-backup|legacy-restore|in-app> ...}"
+COMMAND="${1:?usage: backup-restore-smoke.sh <private-ca|ca-check|damaged|interrupted|legacy-backup|legacy-restore|in-app> ...}"
 shift
 
 # The services the admin guide's override mounts the CA into, plus
@@ -254,6 +258,50 @@ PYTHON
     grep -qF "this backup records no checksums" "$work/bad-row-mid-copy.log" \
       || die "bad-row-mid-copy: restore.sh did not warn that the manifest records no checksums"
     echo "all four damaged backups were refused and the database was kept"
+    ;;
+
+  interrupted)
+    good="${1:?interrupted needs a backup dir}"
+    state="${2:?interrupted needs the state file}"
+    project="$(project_id_from "$state")"
+    work="${RUNNER_TEMP:?}/interrupted"
+    mkdir -p "$work"
+    label="label=bomlens-portal.restore=$(pwd -P)"
+    renamed="renamed-before-the-interrupted-restore"
+    docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -v ON_ERROR_STOP=1 -c "update projects set name = '${renamed}' where id = '${project}'"
+    # Holds the replay at its first statement on projects.
+    docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
+      -c "set application_name = 'uat-lock'; begin; select count(*) from projects; select pg_sleep(600)" >/dev/null 2>&1 &
+    bash scripts/restore.sh --confirm "$good" >"$work/first.log" 2>&1 &
+    first=$!
+    waits=0
+    for _ in $(seq 1 120); do
+      waits="$(psql_value "select count(*) from pg_stat_activity where application_name = 'bomlens-portal-restore' and wait_event_type = 'Lock'")"
+      [ "$waits" = 1 ] && break
+      sleep 2
+    done
+    [ "$waits" = 1 ] || { cat "$work/first.log"; die "the first restore did not reach the lock"; }
+    running_before="$(docker ps -q --no-trunc | sort)"
+    code=0
+    bash scripts/restore.sh --confirm "$good" >"$work/second.log" 2>&1 || code=$?
+    cat "$work/second.log"
+    [ "$code" -ne 0 ] || die "a second restore ran beside the first"
+    grep -qF "the psql of another restore still runs" "$work/second.log" \
+      || die "the second restore was not refused for the first one"
+    [ "$(docker ps -q --no-trunc | sort)" = "$running_before" ] \
+      || die "the refused restore stopped or replaced a container"
+    kill -9 "$first"
+    wait "$first" 2>/dev/null || true
+    psql_value "select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'uat-lock'" >/dev/null
+    for _ in $(seq 1 60); do
+      [ -n "$(docker ps -q --filter "$label")" ] || break
+      sleep 2
+    done
+    [ -z "$(docker ps -q --filter "$label")" ] || die "the psql of the killed restore still runs"
+    [ "$(psql_value "select name from projects where id = '${project}'")" = "$renamed" ] \
+      || die "the killed restore changed the database"
+    echo "the second restore was refused and the killed one was rolled back"
     ;;
 
   legacy-backup)
