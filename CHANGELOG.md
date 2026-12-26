@@ -127,6 +127,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   same event.
 - Creating a service account no longer holds up other requests while its
   password hash is computed.
+- The webhook section of the integrations screen says how the secret is issued.
+  It pointed to a settings screen that does not exist.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still
