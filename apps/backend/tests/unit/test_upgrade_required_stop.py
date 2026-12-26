@@ -84,9 +84,12 @@ def test_an_old_schema_is_sent_to_another_checkout(tmp_path: Path, tag: str) -> 
     assert code != 0
     assert "schema revision 0115 is older than 0.30.1" in out
     steps = [
+        "git fetch --tags",
         f"git checkout v{THROUGH}",
         f"IMAGE_TAG={THROUGH} in .env",
         "bash scripts/upgrade.sh",
+        "COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml",
+        "WORKER_CPU_LIMIT",
         f"{MOVE} --dry-run",
         "without --dry-run",
         "--finalize",

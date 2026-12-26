@@ -11,7 +11,9 @@
 #    pulls or changes anything, and names a tag, an IMAGE_TAG and a command.
 # 2. Those three are taken from the printed text, not from this file: the
 #    named tag is checked out in place, as an operator does, its IMAGE_TAG goes
-#    into .env and its own upgrade.sh runs.
+#    into .env and its own upgrade.sh runs. The installation has a
+#    docker-compose.override.yml, whose setting has to survive this through
+#    the COMPOSE_FILE line the text gives.
 # 3. The stack then runs that release on schema 0116 with the seeded project
 #    still there, and this checkout is back.
 #
@@ -53,7 +55,7 @@ main() {
   [ -z "${IMAGE_TAG:-}" ] || die "IMAGE_TAG is set in the environment, so .env would not decide the release"
   [ ! -e .env ] || die ".env exists before upgrade.sh runs, so its absence afterwards would prove nothing"
 
-  local log revision before code tag named project head
+  local log revision before code tag named files project head
   log="$(mktemp)"
   revision="$(psql_value 'select version_num from alembic_version')"
   [ "$((10#$revision))" -lt 116 ] || die "the old release left schema ${revision}; this check needs one older than 0116"
@@ -76,15 +78,20 @@ main() {
   [ -n "$tag" ] || die "the refusal names no release to check out"
   [ "$tag" = "v${named}" ] || die "the refusal checks out '${tag}' but sets IMAGE_TAG=${named:-nothing}"
   grep -Fq "bash scripts/upgrade.sh" "$log" || die "the refusal names no command to run on ${tag}"
-  printf 'APP_ENV=%s\nSECRET_KEY=%s\nDATABASE_URL=%s\nIMAGE_TAG=%s\n' \
-    "$APP_ENV" "$SECRET_KEY" "$DATABASE_URL" "$named" >.env
+  grep -Fq "git fetch --tags" "$log" || die "the refusal does not say to fetch the tags"
+  files="$(grep -oE "COMPOSE_FILE=[A-Za-z0-9.:-]+" "$log" | head -1 | cut -d= -f2)"
+  [ -n "$files" ] || die "the refusal gives no COMPOSE_FILE for a docker-compose.override.yml"
+  [ ! -e docker-compose.override.yml ] || die "docker-compose.override.yml exists already"
+  printf 'services:\n  backend:\n    environment:\n      UAT_OVERRIDE_MARKER: kept\n' >docker-compose.override.yml
+  printf 'APP_ENV=%s\nSECRET_KEY=%s\nDATABASE_URL=%s\nIMAGE_TAG=%s\nCOMPOSE_FILE=%s\n' \
+    "$APP_ENV" "$SECRET_KEY" "$DATABASE_URL" "$named" "$files" >.env
   grep -E '^IMAGE_REGISTRY=' "$old_example" | tail -1 >>.env
 
   head="$(git rev-parse HEAD)"
   git fetch --no-tags --depth=1 origin "refs/tags/${tag}:refs/tags/${tag}"
   git checkout --quiet "$tag"
   code=0
-  COMPOSE_FILE=docker-compose.yml bash scripts/upgrade.sh 2>&1 || code=$?
+  env -u COMPOSE_FILE bash scripts/upgrade.sh 2>&1 || code=$?
   [ "$code" = "0" ] || die "upgrade.sh of ${tag} exited ${code} on an installation the refusal sent there"
 
   # 3. The stack is on that release, ready for the move.
@@ -92,6 +99,9 @@ main() {
     *":${named}") ;;
     *) die "the backend does not run ${named} after upgrade.sh of ${tag}" ;;
   esac
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(container backend)" \
+    | grep -Fxq "UAT_OVERRIDE_MARKER=kept" \
+    || die "${tag} dropped docker-compose.override.yml although .env has COMPOSE_FILE=${files}"
   revision="$(psql_value 'select version_num from alembic_version')"
   [ "$revision" = "0116" ] || die "after ${tag} the schema is ${revision}, not 0116"
   project="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_id"])' "$state_file")"
@@ -103,7 +113,7 @@ main() {
   COMPOSE_FILE=docker-compose.yml docker-compose stop
   COMPOSE_FILE=docker-compose.yml docker-compose rm -f
   docker network rm trustedoss-scan-egress >/dev/null 2>&1 || true
-  rm -rf .env backups
+  rm -rf .env backups docker-compose.override.yml
   git checkout --quiet "$head"
   [ -z "${GITHUB_OUTPUT:-}" ] || echo "through=${named}" >>"$GITHUB_OUTPUT"
   exit 0

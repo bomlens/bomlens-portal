@@ -164,7 +164,7 @@ sca_finalize_revision=116
 # says. upgrade-uat follows it from 0.30.0 (scripts/ci/required-stop-smoke.sh).
 # A variable, so tools/release-refs does not move it to the next release.
 sca_stop="0.30.2"
-sca_through="An installation older than 0.30.1 goes through ${sca_stop}: run 'git checkout v${sca_stop}', set IMAGE_TAG=${sca_stop} in .env, and run 'bash scripts/upgrade.sh' of that checkout."
+sca_through="An installation older than 0.30.1 goes through ${sca_stop}: run 'git fetch --tags' and 'git checkout v${sca_stop}', set IMAGE_TAG=${sca_stop} in .env, and run 'bash scripts/upgrade.sh' of that checkout. That release's scripts do not read docker-compose.override.yml by themselves: if you have one and .env sets no COMPOSE_FILE, first add COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml to .env. They also overwrite WORKER_CPU_LIMIT in .env, so note yours and set it again afterwards."
 sca_finish="On 0.30.1 or ${sca_stop}, run 'docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run' to see what the move changes, the same command without --dry-run to move what can be moved, then with --finalize for what the move refuses, until it exits 0 with --check. Then check out this release again, set its version as IMAGE_TAG in .env, and run its scripts/upgrade.sh."
 sca_guidance="${sca_through} ${sca_finish}"
 sca_started_postgres=false
