@@ -11,7 +11,7 @@ sidebar_position: 4
 Webhooks let your Git host push events to the portal — typically `push` and `pull_request` (GitHub) / `merge_request` (GitLab) — and the portal kicks off a scan automatically. They are an alternative to running the scan from CI; many teams use both.
 
 :::note Audience
-`team_admin` configuring per-project webhooks; engineers wiring up the Git-host side. The portal endpoint is reachable from the public internet.
+Team Admin configuring per-project webhooks; engineers wiring up the Git-host side. The portal endpoint is reachable from the public internet.
 :::
 
 ## Endpoints
@@ -65,7 +65,7 @@ Calling this again on a project that already has a secret replaces it, and
 immediately, so deliveries fail until the new one reaches the SCM. That is the
 rotation path; there is no separate one.
 
-Requires `team_admin` on the team that owns the project.
+Requires Team Admin on the team that owns the project.
 
 #### Several projects on one repository {#shared-repository}
 

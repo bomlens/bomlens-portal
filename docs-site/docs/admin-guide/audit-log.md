@@ -336,7 +336,8 @@ The daily `trustedoss.audit_log_retention_report` beat counts rows that are both
 docker-compose -f docker-compose.yml exec -T postgres \
   pg_dump -U trustedoss -t audit_logs trustedoss | gzip > audit-archive-2024.sql.gz
 
-# 2. Check the archive before anything is deleted. All three must succeed.
+# 2. Check the archive before anything is deleted. The first two commands must
+#    succeed; the third prints the number of rows in the archive.
 gzip -t audit-archive-2024.sql.gz
 zcat audit-archive-2024.sql.gz | grep -q '^-- PostgreSQL database dump complete$'
 zcat audit-archive-2024.sql.gz | awk '/^COPY /{f=1;next} /^\\\.$/{f=0} f' | wc -l

@@ -76,7 +76,7 @@ Below the inbox, the **Preferences** section lists every trigger with four **glo
 | Channel | What is sent today |
 |---|---|
 | In-app | Every notification in the [Triggers](#triggers) table that has a sender. |
-| Email | The password reset message, and `scan_completed` to the addresses an administrator added with a [routing rule](#routing-rules). A person's own notifications are not sent to the email address on their account. |
+| Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed` and, when the rule names no kinds, new Critical and High CVEs found by the re-match and exhausted webhook retries. A person's own notifications are not sent to the email address on their account. |
 | Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. |
 
 A routing rule applies only to an event that names a project, and only to kinds that have external message text. `scan_failed` and `vuln_sla_breach` stay in-app even when a rule matches.
@@ -151,10 +151,13 @@ These triggers fire notifications:
 | `vuln_sla_breach` | Open findings on a project's latest succeeded scan crossed their remediation-SLA due date since the previous daily sweep (02:45 UTC; a missed run is caught up by the next one, up to 7 days back). Each alert covers one project and links to its Vulnerabilities tab pre-filtered to overdue. It goes to every active member of the owning team. Archived projects are skipped. See [Remediation SLA and aging](./vulnerabilities.md#sla). |
 | `malicious_detected` | A component already present in a project's latest succeeded scan was named by a newly published malicious-package advisory (weekly re-check, Sundays 02:40 UTC). No scan produces this finding — nobody re-scans an old release. Delivered to every member of the owning team. Treat it as an incident, not an upgrade: the published artifact is the attack, so remove it and rotate any credential the build had access to. See [Malicious packages](./components-and-licenses.md#known-malicious-packages). |
 | `security_check` | Security check uploads and their findings need a person: a baseline upload key is expiring or no longer valid, resolutions are held, an exception ended, findings passed their deadline, or the baseline source of a check changed. Each message and who gets it are listed under [Security check notifications](#security-check-notifications). |
+| `account_security` | Something changed about how you sign in: two-step sign-in was turned on, a new set of recovery codes was issued, or an administrator cleared your second factor. It goes to the account concerned and links to your profile. If you did not make the change, change your password and tell your administrator. |
+| `change_request_decided` | A policy change request that you filed was applied, rejected or expired. It links to **Approvals**. |
+| `commit_status_forged` | An account other than the portal wrote a commit status under the project's status name, and the portal posted its own status again. It goes to the Team Admins of the project and links to the project's DevSecOps tab. |
 | `exception_requested` | Somebody asked for a [finding exception](./devsecops-findings.md#exceptions-request) and it waits for a decision. It goes to the Team Admin the requester named to decide it; when nobody was named, to every Team Admin of the exception's group, including those of a group above it when groups pass access down. The requester is never told. It links to **Approvals**. |
 | `exception_decided` | A finding exception you asked for was approved or rejected. You are told only while your account is active and you can still read the group. An approval says the gate verdicts it reaches are judged again; other blocking reasons, such as a forbidden licence, still count. |
 
-Channel selection is global: the **Preferences** tab decides which channels deliver every trigger. Some triggers are delivered **in-app only** (your in-app preference is still respected) and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `security_check`, `exception_requested` and `exception_decided`.
+Channel selection is global: the **Preferences** tab decides which channels deliver every trigger. Some triggers are delivered **in-app only** (your in-app preference is still respected) and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested` and `exception_decided`.
 
 The two exception triggers are sent only while both `SECURITY_FINDING_STATES_ENABLED` and `GATE_VERDICTS_ENABLED` are on. Without gate verdicts no merge waits on the decision, and the approver works from **Approvals** directly.
 
@@ -175,6 +178,7 @@ sent only while the findings workflow is on
 | Finding exception expired | Daily at 02:55 UTC, when an approved [exception](./devsecops-findings.md#exceptions) passed its last day. | Team Admins of the exception's group, the requester and the approver, each only while they still have a role in that group, or in a group above it when groups pass access down. A super admin who asked or approved without such a membership is not told. |
 | Security findings past their deadline | Daily at 03:05 UTC, one per project, when open findings crossed their remediation deadline since the previous run. Paused, secondary-source and archived findings are left out. | Everyone with a role in the project's group, and in the groups above it when groups pass access down |
 | SARIF uploads are now the baseline / The portal's own scan is now the baseline | When a Team Admin changes the [baseline source](../admin-guide/security-check-uploads.md#baseline-source) of the SCA or container check. | Team Admins of the project |
+| SCA verdict layers disagree | Daily at 03:25 UTC, when the consistency check of the verdict layers finds defects, once per day while it does. A clean check sends nothing. The message gives the number of defects and of pairs and opens **/admin/health**. | Every active super admin |
 | SARIF uploads are the secondary source | Once, when a check is first judged and the portal's own scan becomes its baseline without anyone choosing it. | Team Admins of the project |
 
 ## Verify it worked
@@ -189,7 +193,7 @@ sent only while the findings workflow is on
 ## Troubleshooting
 
 - **Bell badge never updates** — the tab may be hidden behind another window. Bring it to the foreground; the immediate poll on focus refreshes the count.
-- **Email never arrives**, the portal does not email a person's own notifications. Besides the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
+- **Email never arrives.** The portal does not email a person's own notifications. Besides the password reset message, mail goes only to addresses an administrator added with a routing rule. Setting up SMTP does not change that.
 - **Slack message never arrives** — confirm the operator has set `SLACK_WEBHOOK_URL` and that the channel still exists. Slack returns 404 silently when a webhook is revoked.
 
 ## Not in this release {#roadmap}
@@ -201,6 +205,6 @@ sent only while the findings workflow is on
 
 ## See also
 
-- [Authentication & profile](./auth-and-profile.md) — your verified email is the destination for email notifications.
+- [Authentication & profile](./auth-and-profile.md): sign-in, password reset and your profile.
 - [Integrations](./integrations.md) — webhook secrets are separate from notification channels.
 - [Disk & system health](../admin-guide/disk-and-health.md) — operator setup for SMTP / Slack / Teams.

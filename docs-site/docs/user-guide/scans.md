@@ -75,7 +75,7 @@ The scan stores every package Trivy lists in the image, not only the ones with a
 The same progress drawer opens. When the scan reaches `succeeded`, the OS-package vulnerabilities appear under the project's **Vulnerabilities** tab.
 
 :::note Container scans on the BomLens engine
-Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is refused before the scan starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
+Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is not scanned: the scan is created and then fails before any container starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
 :::
 
 #### Allowed registries {#allowed-registries}
@@ -496,7 +496,7 @@ After a scan completes:
 
 :::note Compose service names differ by stack
 The commands below target the **production** compose (`docker-compose.yml`),
-where scans run on `worker-scan`, every other background task on
+where scans run on `worker-engine` or `worker-scan` (see the table below), every other background task on
 `worker-default`, and the scheduler is `beat`. On the **dev** compose
 (`docker-compose.dev.yml`) one `celery-worker` runs both queues and the
 scheduler is `celery-beat`, so substitute the name and the `-f` file if you
@@ -510,7 +510,7 @@ Which worker runs a scan depends on the scan engine. On a Compose or Helm instal
 | Source scan, container scan (BomLens engine, the default) | `worker-engine` | `ENGINE_CONCURRENCY` (default 2) |
 | Uploaded SBOM; every scan when `SCAN_ENGINE` and `SCAN_CONTAINER_ENGINE` are `inprocess` | `worker-scan` | `CELERY_CONCURRENCY` (default 2) |
 
-The commands in this section use `<worker>`: replace it with the worker from the table. `worker-scan` only handles uploaded SBOMs on a default install, so its logs say nothing about a stuck source scan. The engine's own log events are `bomlens_engine_start`, `bomlens_container_start` and `bomlens_container_exit`; see [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
+The commands in this section use `<worker>`: replace it with the worker from the table. Among scans, `worker-scan` only handles uploaded SBOMs on a default install, so its logs say nothing about a stuck source scan. The engine's own log events are `bomlens_engine_start`, `bomlens_container_start` and `bomlens_container_exit`; see [Which worker runs what](../admin-guide/dynamic-scan-executor.md#engine-workers).
 
 ### Scan stuck in `Queued`
 

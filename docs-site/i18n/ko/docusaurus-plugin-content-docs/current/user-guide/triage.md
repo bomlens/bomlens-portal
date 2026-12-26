@@ -13,7 +13,7 @@ sidebar_position: 5
 VEX(Vulnerability Exploitability eXchange)는 CVE가 제품에 실제로 영향을 주는지 기록하는 표준 어휘입니다. CVE(Common Vulnerabilities and Exposures)는 알려진 취약점의 공식 식별자입니다.
 
 :::note 대상 독자
-발견 항목을 분류하며 그 결정이 CI에 어떻게 영향을 주는지 이해해야 하는 엔지니어와 팀 리더. VEX 결정 기록은 `developer` 이상이 필요하며, 컴포넌트 승인 처리와 발견 항목을 `Suppressed`로 옮기는 작업은 `team_admin`이 필요합니다.
+발견 항목을 분류하며 그 결정이 CI에 어떻게 영향을 주는지 이해해야 하는 엔지니어와 팀 리더. VEX 결정 기록은 `developer` 이상이 필요하며, 컴포넌트 승인 처리와 발견 항목을 `Suppressed`로 옮기는 작업은 팀 관리자가 필요합니다.
 :::
 
 ## 세 가지 분류 표면 {#surfaces}

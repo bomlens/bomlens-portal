@@ -13,7 +13,7 @@ The **Vulnerabilities** tab lists every open CVE (Common Vulnerabilities and Exp
 ![Project detail — Vulnerabilities tab with severity filter and per-row CVE links](/img/screenshots/user-vulns-list.png)
 
 :::note Audience
-Engineers triaging individual findings; security leads tracking SLA. Mutating the VEX status requires `developer` or higher; bulk suppression requires `team_admin`.
+Engineers triaging individual findings; security leads tracking SLA. Mutating the VEX status requires `developer` or higher; bulk suppression requires Team Admin.
 :::
 
 ## When the list shows zero findings {#vuln-data-unavailable-banner}
@@ -63,14 +63,14 @@ stateDiagram-v2
 | **Exploitable** | Confirmed exploitable in this project's context. | Counts. |
 | **Not affected** | Component is present but the vulnerable code path is unreachable. | Excluded. |
 | **False positive** | Detection is wrong (e.g., wrong purl). | Excluded. |
-| **Suppressed** | Silenced by a `team_admin`; the finding is still open work. | Counts. |
+| **Suppressed** | Silenced by a Team Admin; the finding is still open work. | Counts. |
 | **Fixed** | Resolved (component upgraded or patch applied). | Excluded. |
 
 Transitions are logged in the audit log with actor, previous status, new status, and the required justification message.
 
 ### Required justification
 
-A move to `Exploitable`, `Not affected` or `False positive` requires a free-text justification of at least 10 characters. `Fixed` and `Suppressed` do not require one, but a short note helps the next reader. The portal stores the justification verbatim, keep it factual ("upgraded lodash to 4.17.21", "vulnerable code path is in `dev_only` module"). The text appears in CycloneDX VEX exports.
+A move to `Exploitable`, `Not affected` or `False positive` requires a free-text justification of at least 10 characters. `Fixed` and `Suppressed` do not require one, but a short note helps the next reader. The portal stores the justification verbatim, so keep it factual ("upgraded lodash to 4.17.21", "vulnerable code path is in `dev_only` module"). The text appears in CycloneDX VEX exports.
 
 ### When a status needs a second person {#transition-approvals}
 
@@ -193,7 +193,7 @@ Click any row to open:
   - **`analyzing`** (working state) → the five verdicts: **Mark exploitable**, **Mark not affected**, **Mark false positive**, **Mark fixed**, **Mark suppressed**.
   - any **terminal** state (`exploitable` / `not_affected` / `false_positive` / `fixed` / `suppressed`) → **Reopen** back to `analyzing` to re-triage.
 
-  Click a button to open the justification dialog and submit. Moving **into** `suppressed` requires `team_admin` or higher (suppression is gated to keep the audit trail clean); every other transition is `developer` or higher.
+  Click a button to open the justification dialog and submit. Moving **into** `suppressed` requires Team Admin or higher (suppression is gated to keep the audit trail clean); every other transition is `developer` or higher.
 - **History** — VEX status-transition timeline (who changed the status, when, with what justification).
 
 ![Vulnerability drawer — Analysis section with VEX action buttons and justification textarea](/img/screenshots/user-vulns-drawer-vex.png)
@@ -293,10 +293,10 @@ The response is **per-row**: every selected finding gets an outcome in the resul
 
 The envelope's `succeeded` / `failed` counts sum these (`already_at_target` counts as succeeded). The page reloads the table once the alert closes so the new states are reflected.
 
-Server-side the request is a single `POST /v1/projects/{id}/vulnerabilities:bulk-transition` call with the selected finding ids and a target status. The endpoint runs the same state-machine guard as the per-row endpoint and emits one audit-log row per actually-transitioned finding. The cap is **200 ids per call**, for selections larger than that, page through and submit in chunks.
+Server-side the request is a single `POST /v1/projects/{id}/vulnerabilities:bulk-transition` call with the selected finding ids and a target status. The endpoint runs the same state-machine guard as the per-row endpoint and emits one audit-log row per actually-transitioned finding. The cap is **200 ids per call**. For larger selections, page through and submit in chunks.
 
-:::caution Suppressed transitions still require `team_admin`
-The bulk endpoint does **not** widen the permissions of the per-row endpoint. Moving *any* selected finding into `Suppressed` still requires `team_admin` (or higher) on the project's team — a `developer` submitting a bulk request that includes a `→ Suppressed` transition will see those rows reported as `forbidden` (`status_code: 403`) while the other rows in the same submission complete normally.
+:::caution Suppressed transitions still require Team Admin
+The bulk endpoint does **not** widen the permissions of the per-row endpoint. Moving *any* selected finding into `Suppressed` still requires Team Admin (or higher) on the project's team. A `developer` submitting a bulk request that includes a `→ Suppressed` transition will see those rows reported as `forbidden` (`status_code: 403`) while the other rows in the same submission complete normally.
 :::
 
 ### When a change has to wait {#change-busy}
@@ -1017,7 +1017,7 @@ Each run takes up to `VULN_REMATCH_BATCH_SIZE` scans (default 50), those waiting
 
 The re-match updates each scan's `vulnerability_findings` rows in place: a finding still reported keeps its id, status, assignment and any [request for a second person](#transition-approvals); a new match is added; a finding no longer reported is removed.
 
-When a re-match finds a new Critical or High CVE, the portal sends it to the Slack and Teams webhooks configured for the deployment. It sends no email and no in-app notification, and a deployment without a webhook gets no new-CVE message. For one scan, the first 10 findings are sent one by one and the rest as a single summary message. See [admin notifications](../admin-guide/vulnerability-data.md#notifications).
+When a re-match finds a new Critical or High CVE, the portal sends it to the Slack and Teams webhooks configured for the deployment. It sends no in-app notification. Email goes only to addresses that a [routing rule](./notifications.md#routing-rules) without a kind list adds, and a deployment with neither a webhook nor such a rule gets no new-CVE message. For one scan, the first 10 findings are sent one by one and the rest as a single summary message. See [admin notifications](../admin-guide/vulnerability-data.md#notifications).
 
 ## Suppression vs. not affected vs. fixed
 

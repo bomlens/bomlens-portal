@@ -42,9 +42,9 @@ sidebar_label: 병합 게이트와 판정
 2. 라이선스가 `forbidden` 등급으로 판정된 컴포넌트가 하나 이상 있습니다.
 3. 활성 예외가 없는 알려진 악성 패키지가 하나 이상 있습니다. 운영자가 `GATE_MALICIOUS_ENABLED=false`로 끌 수 있습니다.
 
-운영자는 조건을 더 켤 수 있고, 모두 기본은 꺼짐입니다. EPSS 임계값(`GATE_EPSS_THRESHOLD`), CISA KEV 등재(`GATE_KEV_ENABLED`), 수명 종료 컴포넌트(`GATE_EOL_ENABLED`), 불완전 스캔(`GATE_INCOMPLETE_SCAN_ENABLED`)입니다. `GATE_REACHABLE_CRITICAL_ONLY`는 1번 조건을 도달 불가로 입증되지 않은 결과로 좁힙니다. [환경 변수](../reference/env-variables.md#build--policy-gate)를 참고하세요. High 이하 심각도까지 막으려면 EPSS 조건을 쓰거나, 커밋 상태 모드에서 [게이트별 정책](#policies)의 차단 심각도를 정합니다.
+운영자는 조건을 더 켤 수 있고, 모두 기본은 꺼짐입니다. EPSS 임계값(`GATE_EPSS_THRESHOLD`), CISA KEV 등재(`GATE_KEV_ENABLED`), 수명 종료 컴포넌트(`GATE_EOL_ENABLED`), 불완전 스캔(`GATE_INCOMPLETE_SCAN_ENABLED`)입니다. `GATE_REACHABLE_CRITICAL_ONLY`는 1번 조건을 도달 불가로 입증되지 않은 결과로 좁힙니다. 조직이나 그룹의 빌드 게이트 정책으로도 EPSS 임계값, 도달 가능 결과만 세기, 악성 패키지 차단을 정할 수 있습니다. 정책에 값이 있으면 환경 변수보다 우선합니다. [검사 정책 API](../reference/check-policies-api.md#other-writes)를 참고하세요. [환경 변수](../reference/env-variables.md#build--policy-gate)도 참고하세요. High 이하 심각도까지 막으려면 EPSS 조건을 쓰거나, 커밋 상태 모드에서 [게이트별 정책](#policies)의 차단 심각도를 정합니다.
 
-결과의 상태가 `Not affected`, `False positive`, `Fixed`이면 더 이상 세지 않습니다. `Suppressed`는 세지 않는 상태가 아닙니다. 제외한 Critical 취약점도 계속 게이트를 실패시킵니다. 결과에 내린 판정은 다시 스캔하지 않아도 적용됩니다. 게이트는 가장 최근 성공 스캔을, 게이트를 평가하는 시점의 판정으로 읽습니다. 종료 코드 모드에서는 CI의 게이트 확인을 다시 실행합니다. 커밋 상태 모드에서는 판정을 바꾸고 약 1분 뒤 포털이 커밋을 다시 판정합니다. 컴포넌트가 바뀐 경우에만 다시 스캔하세요. 한 가지 예외가 있습니다. 기본 브랜치에서 내린 `Fixed` 판정은 다른 브랜치, 풀 리퀘스트, 릴리스 스캔의 결과를 닫지 않습니다. 그 스캔에서는 해당 브랜치에 수정이 들어갈 때까지 결과가 계속 집계됩니다.
+결과의 상태가 `Not affected`, `False positive`, `Fixed`이면 더 이상 세지 않습니다. `Suppressed`는 세지 않는 상태가 아닙니다. 억제한 Critical 취약점도 계속 게이트를 실패시킵니다. 결과에 내린 판정은 다시 스캔하지 않아도 적용됩니다. 게이트는 가장 최근 성공 스캔을, 게이트를 평가하는 시점의 판정으로 읽습니다. 종료 코드 모드에서는 CI의 게이트 확인을 다시 실행합니다. 커밋 상태 모드에서는 판정을 바꾸고 약 1분 뒤 포털이 커밋을 다시 판정합니다. 컴포넌트가 바뀐 경우에만 다시 스캔하세요. 한 가지 예외가 있습니다. `Fixed` 판정은 어디에서 내렸든 기본 브랜치 스캔에서만 결과를 닫습니다. 다른 브랜치, 풀 리퀘스트, 릴리스 스캔에서는 그 스캔에 결과가 나오는 동안 계속 집계됩니다.
 
 컴포넌트 승인은 이 조건에 영향을 주지 않습니다. [컴포넌트 승인은 빌드를 막지 않음](./triage.md#approval-does-not-gate)을 참고하세요.
 

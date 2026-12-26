@@ -130,7 +130,7 @@ The backend healthcheck uses a generous `start_period` (60s). A large first migr
 :::
 
 :::tip Prefer the wizard for a guided install
-The `install.sh` wizard (Steps 1–3 below) does all of this for you (secret generation, the health-wait loop, the migration, and the admin bootstrap), and it also works with the Compose **V2** plugin (`docker compose`) if your host doesn't have V1. For unattended installs, `bash scripts/install.sh --no-prompt` reads its answers from `INSTALL_*` environment variables (listed at the top of the script).
+The `install.sh` wizard (Steps 1–3 below) does all of this for you (secret generation, the health-wait loop, the migration, and the admin bootstrap), and it also works with the Compose **V2** plugin (`docker compose`) if your host doesn't have V1. For unattended installs, `bash scripts/install.sh --no-prompt` reads its answers from `INSTALL_*` environment variables (listed at the top of the script). On a host that already has a `.env`, set `INSTALL_REUSE_ENV=1`; otherwise the script moves the existing `.env` aside and generates new secrets (see [Need to start over](#need-to-start-over-with-a-fresh-env)).
 :::
 
 ## Step 1 — Clone the repository
@@ -349,17 +349,27 @@ The Docker layer cache for `cdxgen` + scancode + Trivy is around 4 GB. If `/var/
 
 ### Need to start over with a fresh `.env`
 
-To change settings, edit `.env` and run the wizard again. Answer **Y** (the default) at the `Existing .env detected` prompt. The wizard keeps every secret already in the file and only fills in missing ones:
+To change a setting, edit `.env` and create the containers again so they read it. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove them first (never add `-v` to `rm`):
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+To fill in values that are missing from `.env`, stop and remove the containers the same way, then run the wizard and answer **Y** (the default) at the `Existing .env detected` prompt. The wizard keeps every secret already in the file and only fills in missing ones. It also asks for the first super admin again: enter the email of the super admin that already exists.
 
 ```bash
 bash scripts/install.sh
 ```
 
+With `--no-prompt`, set `INSTALL_REUSE_ENV=1`. Without it the script moves `.env` aside to `.env.backup-<time>` and writes a new one.
+
 :::warning Do not move `.env` aside to regenerate it
 A new `.env` gets a new `POSTGRES_PASSWORD`, but the existing PostgreSQL volume keeps the password it was first started with, so the backend can no longer connect. A new `API_KEY_HMAC_SECRET` makes every existing API key return `401`, and without the old `GITHUB_APP_ENCRYPTION_KEY` the stored credentials cannot be read. A new `SECRET_KEY` also signs everyone out.
 :::
 
-If you lost `.env`, put back the values you saved before running the wizard: `POSTGRES_PASSWORD`, `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY` (if it was set) and `SECRET_KEY`. The table in the [disaster-recovery runbook](../admin-guide/backup-and-restore.md#disaster-recovery-runbook) lists what each value protects.
+If you lost `.env`, put back the values you saved before running the wizard: `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD` (if you separated the database roles), `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY` (if it was set) and `SECRET_KEY`. The table in the [disaster-recovery runbook](../admin-guide/backup-and-restore.md#disaster-recovery-runbook) lists what each value protects.
 
 ## Uninstall
 
@@ -369,7 +379,7 @@ To stop the stack but keep data:
 docker-compose -f docker-compose.yml down
 ```
 
-To remove **everything, including the database, the workspace and the backups the portal made**, first save what you want to keep. The next two commands run while the stack is still up. The first writes a backup to the host's `backups/` directory; the second copies the backups the portal made itself (the nightly job and the admin UI) out of the `backups-data` volume. Then copy both somewhere outside this host.
+To remove **everything, including the database, the workspace and the backups the portal made**, first save what you want to keep. The next two commands run while the stack is still up. The first writes a backup to the host's `backups/` directory; the second copies the backups the portal made itself (the nightly job and the admin UI) out of the `backups-data` volume. Then copy both somewhere outside this host, together with `.env`: without its keys (`GITHUB_APP_ENCRYPTION_KEY` and the others in the [disaster-recovery runbook](../admin-guide/backup-and-restore.md#disaster-recovery-runbook) table) the credentials stored in a backup cannot be read.
 
 ```bash
 bash scripts/backup.sh

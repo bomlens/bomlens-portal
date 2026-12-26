@@ -224,7 +224,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
    ```bash
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
-   Then shrink the part that is large: shorten [scan retention](./scan-retention.md), lower `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (per-project ceiling on preserved source, default 1 GiB) or set `SCAN_SOURCE_RETENTION=sbom-only` (keeps only the SBOM, so re-matching keeps working but the file tree is not kept), or lower `SOURCE_ARCHIVE_RETENTION_HOURS` (default 24). Apply a changed value by recreating the containers, as in step 4 below.
+   Then shrink the part that is large: shorten [scan retention](./scan-retention.md), lower `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (per-project ceiling on preserved source, default 1 GiB) or set `SCAN_SOURCE_RETENTION=sbom-only` (keeps only the SBOM, so re-matching keeps working but the file tree is not kept), or lower `SOURCE_ARCHIVE_RETENTION_HOURS` (default 24). Apply a changed value by creating the containers again, as in step 4 below, so that `worker-engine` reads it too.
 2. **Postgres bloat** (if `pg_database_size` > 2 GB and growth is recent): VACUUM the heavy tables.
    ```bash
    docker-compose exec postgres psql -U trustedoss -d trustedoss \
@@ -234,7 +234,9 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
    # Edit .env: DISK_HARD_LIMIT_PCT=98
-   docker-compose up -d backend worker-scan worker-default
+   docker-compose stop
+   docker-compose rm -f
+   docker-compose up -d
    ```
 
 ### Escalate

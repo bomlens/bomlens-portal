@@ -14,7 +14,7 @@ sidebar_position: 9
 - **Webhook** — GitHub와 GitLab이 저장소 이벤트(push, pull request)를 푸시하기 위해 포털이 노출하는 인바운드 URL.
 
 :::note 대상 독자
-조회와 소속 팀 프로젝트의 프로젝트 범위 API Key 발급은 `developer`, 팀 범위 Key 발급은 `team_admin`, 조직 범위 Key 발급은 `super_admin`. 페이지는 본인이 수행할 수 없는 동작을 숨깁니다.
+조회와 소속 팀 프로젝트의 프로젝트 범위 API Key 발급은 `developer`, 팀 범위 Key 발급은 팀 관리자, 조직 범위 Key 발급은 `super_admin`. 페이지는 본인이 수행할 수 없는 동작을 숨깁니다.
 :::
 
 ## API Key
@@ -189,7 +189,7 @@ GitLab에 등록할 URL — `https://<your-host>/v1/webhooks/gitlab`.
 - Key 생성 폼의 임의 만료 값 입력. 예정입니다. 현재 폼은 Never와 30 / 90 / 180 / 365일 프리셋을 제공하고, 그 밖의 TTL은 API의 `expires_in_days`(1~1825일)로 직접 발급해야 합니다.
 - Key 생성 폼의 팀/프로젝트 선택기 — 예정. 현재 폼은 평문 UUID 입력을 받습니다.
 - **Project Settings → CI/CD** 서브탭과 **Rotate webhook secret** 동작 — 예정. 현재 프로젝트별 `webhook_secret`은 서버 측에서 부트스트랩됩니다.
-- `team_admin`을 위한 팀 범위 감사 로그(`/audit`) — 예정. 현재 감사 로그는 super-admin 전용 (`/admin/audit`).
+- 팀 관리자를 위한 팀 범위 감사 로그(`/audit`) — 예정. 현재 감사 로그는 super-admin 전용 (`/admin/audit`).
 
 ## 함께 보기
 

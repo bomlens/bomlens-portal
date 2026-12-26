@@ -20,7 +20,7 @@ Super-admins setting up the deployment; team admins managing their team's member
 Organization (one per deployment)
 ├── Super Admin            — system-wide admin (you, after install.sh)
 ├── Team A
-│   ├── Team Admin         — manages team settings + members
+│   ├── Team Admin         - runs the team's projects and approvals
 │   └── Developer          — runs scans, triages findings
 └── Team B
     └── ...
@@ -35,7 +35,7 @@ Organization (one per deployment)
 | Role in the UI | Value in CSV, API and `.env` | Scope | Capabilities |
 |---|---|---|---|
 | **Super Admin** | **`super_admin`** | Org-wide | All admin screens (`/admin/**`). Can create / delete teams. Can edit any project. Can read every audit log. |
-| **Team Admin** | **`group_admin`** | Per team | Manage team membership and team settings. Edit any project owned by the team. Dispose approvals. Manage API keys for the team. |
+| **Team Admin** | **`group_admin`** | Per team | Edit any project owned by the team. Members and team settings are managed by a super admin. Dispose approvals. Manage API keys for the team. |
 | **Developer** | **`developer`** | Per team | Read team projects. Create / edit projects. Run and cancel scans. Triage findings (VEX state). Cannot manage members or settings. |
 | **Viewer** | **`viewer`** | Per team | Read-only across the portal: projects, components, vulnerabilities, licenses, obligations, SBOMs, reports, search, the approval queue, and license policy. Cannot run scans, edit anything, or reach the source tree, credentials, or the audit log. |
 
@@ -439,7 +439,7 @@ A single active-team selector in the top bar decides which team a new project is
 
 ## Renaming a team
 
-`super_admin` and the team's `group_admin` can rename a team. The team's `name`, `slug`, and `description` are mutable via `PATCH /v1/admin/teams/{team_id}`.
+Only a `super_admin` can rename a team; anyone else gets `404`. The team's `name`, `slug`, and `description` are mutable via `PATCH /v1/admin/teams/{team_id}`.
 
 Team archiving (a hidden state that disables new project creation while keeping existing projects readable) is on the roadmap. In this release a team can only be renamed or deleted by a `super_admin`.
 

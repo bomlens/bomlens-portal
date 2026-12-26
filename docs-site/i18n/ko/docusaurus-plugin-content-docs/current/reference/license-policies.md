@@ -27,7 +27,7 @@ sidebar_position: 5
 
 | 범위 | `team_id` | 적용 대상 | 작성 권한 |
 | --- | --- | --- | --- |
-| **그룹** | 설정됨 | 해당 그룹(팀) 하나 | 그룹의 `team_admin` 또는 `super_admin` |
+| **그룹** | 설정됨 | 해당 그룹(팀) 하나 | 그룹의 팀 관리자 또는 `super_admin` |
 | **조직 기본** | `null` | 적용할 그룹 정책이 없는 조직 내 모든 그룹 | `super_admin` 전용 |
 
 조직마다 조직 기본 정책은 최대 1개, 그룹마다 정책은 최대 1개입니다. 같은 범위에 다시
@@ -173,10 +173,10 @@ sidebar_position: 5
 | 역할 | 팀 정책 | 조직 기본값 |
 | --- | --- | --- |
 | `super_admin` | 모든 팀 | 가능 |
-| `team_admin`(해당 팀) | 해당 팀 | 불가 |
+| `group_admin`(해당 팀) | 해당 팀 | 불가 |
 | 팀 구성원(관리자 아님) | **읽기 전용** | 불가 |
 
-`team_admin`이 아닌 팀 구성원은 편집기를 열어 **유효** 정책을 볼 수 있지만 모든
+팀 관리자가 아닌 팀 구성원은 편집기를 열어 **유효** 정책을 볼 수 있지만 모든
 컨트롤이 비활성화되고 읽기 전용 안내가 표시됩니다 — 내부 읽기가 `403`을 반환하며
 UI가 우아하게 저하됩니다.
 
@@ -235,9 +235,9 @@ UI가 우아하게 저하됩니다.
 
 | 메서드 | 경로 | 권한 | 용도 |
 | --- | --- | --- | --- |
-| `PUT` | `/v1/license-policies/teams/{team_id}` | `team_admin` | 팀 정책 생성/수정. |
+| `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | 팀 정책 생성/수정. |
 | `GET` | `/v1/license-policies/teams/{team_id}` | 팀 멤버 | 팀의 **유효** 정책 조회. |
-| `DELETE` | `/v1/license-policies/teams/{team_id}` | `team_admin` | 팀 정책 초기화(삭제). |
+| `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | 팀 정책 초기화(삭제). |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | 조직 기본 정책 생성/수정. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | 조직 기본 정책 조회. |
 | `GET` | `/v1/license-policies` | 인증됨 | 조회 가능한 정책 페이지네이션 목록. |

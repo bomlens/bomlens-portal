@@ -13,12 +13,12 @@ sidebar_position: 4
 ![프로젝트 상세 — 심각도 필터와 행별 CVE 링크가 있는 Vulnerabilities 탭](/img/screenshots/user-vulns-list.png)
 
 :::note 대상 독자
-개별 결과를 분류하는 엔지니어; SLA를 추적하는 보안 리드. VEX 상태 변경은 `developer` 이상; 일괄 억제는 `team_admin`.
+개별 결과를 분류하는 엔지니어; SLA를 추적하는 보안 리드. VEX 상태 변경은 `developer` 이상; 일괄 억제는 팀 관리자.
 :::
 
 ## 결과가 0건일 때 {#vuln-data-unavailable-banner}
 
-0건은 프로젝트에 취약점이 없다는 뜻일 수도 있고, 스캔할 때 포털에 취약점 데이터가 없었다는 뜻일 수도 있습니다. 후자는 보통 신규 배포에서 로컬 Trivy DB 다운로드가 끝나지 않았거나 다운로드가 실패한 경우입니다. 화면은 둘을 구분하지 않고 어느 쪽이든 탭에 **취약점이 없습니다**를 표시합니다. 새로 설치했다면 빈 목록을 깨끗하다는 뜻으로 읽지 마세요. 관리자에게 `/admin/health`의 **데이터 피드** 상자에서 Trivy DB 행을 확인해 달라고 요청하세요. 디스크의 DB를 확인하는 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#동작-확인)에 있습니다.
+0건은 프로젝트에 취약점이 없다는 뜻일 수도 있고, 스캔할 때 포털에 취약점 데이터가 없었다는 뜻일 수도 있습니다. 후자는 보통 신규 배포에서 로컬 Trivy DB 다운로드가 끝나지 않았거나 다운로드가 실패한 경우입니다. 화면은 둘을 구분하지 않고 어느 쪽이든 탭에 **취약점이 없습니다**를 표시합니다. 새로 설치했다면 빈 목록을 깨끗하다는 뜻으로 읽지 마세요. 관리자에게 `/admin/health`의 **데이터 피드** 상자에서 Trivy DB 행을 확인해 달라고 요청하세요. 디스크의 DB를 확인하는 명령은 [취약점 데이터 — 동작 확인](../admin-guide/vulnerability-data.md#verify-it-worked)에 있습니다.
 
 Trivy DB가 자리 잡으면 자동 재매칭이 몇 시간 안에 소스 스캔과 업로드한 SBOM의 결과를 채우므로 따로 할 일은 없습니다. [컨테이너 스캔](#재탐지)은 다시 스캔해야 합니다.
 
@@ -63,7 +63,7 @@ stateDiagram-v2
 | **악용 가능 (Exploitable)** | 이 프로젝트 맥락에서 악용 가능 확인. | 카운트. |
 | **영향 없음 (Not affected)** | 컴포넌트는 있으나 취약 코드 경로에 도달 불가. | 제외. |
 | **오탐 (False positive)** | 탐지 자체가 잘못됨(예: 잘못된 purl). | 제외. |
-| **억제됨 (Suppressed)** | `team_admin`이 억제한 상태. 처리할 일은 그대로 남아 있습니다. | 카운트. |
+| **억제됨 (Suppressed)** | 팀 관리자가 억제한 상태. 처리할 일은 그대로 남아 있습니다. | 카운트. |
 | **수정됨 (Fixed)** | 컴포넌트 업그레이드 또는 패치 적용으로 수정함. | 제외. |
 
 전환은 행위자, `previous_status`, `new_status`, 필수 사유 메시지와 함께 감사 로그에 기록됩니다.
@@ -172,7 +172,7 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 - **참고 자료 (References)** — 벤더 권고, 수정 커밋, 익스플로잇 데이터베이스.
 - **이 매칭의 근거 (Why this match)** — 이 패키지를 영향 대상으로 보고한 권고 피드입니다. 언어 생태계는 GitHub Security Advisory, OS 패키지는 배포판 자체 트래커(Alpine Secdb, Debian Security Tracker, Rocky Linux updateinfo)입니다. 누가 그렇게 주장하는지를 알려 주는 것이고, 개발자가 오탐이라고 할 때 반박의 대상이 되는 것이 이것입니다. 링크는 그 피드의 권고 목록을 열며 이 CVE로 가지 않습니다. 건별 링크는 위의 참고 자료에 있습니다. 피드를 아예 보고하지 않는 스캔도 있고, 그때는 비워 두지 않고 그렇다고 적습니다.
 - **영향 (Affected)** — 본 프로젝트의 컴포넌트와 그 버전, 그리고 **수정 버전(fixed version)** — *이 컴포넌트*에 대해 *이 CVE*를 해소하는 버전 — 을 스캔 파이프라인이 판별할 수 있었던 경우 표시합니다. [수정 버전 — CVE를 해소하는 버전](#수정-버전--cve를-해소하는-버전) 참고. 영향 컴포넌트는 **의존성 깊이**()도 함께 표시합니다: 직접 선언한 **직접(direct)** 의존성(깊이 `1`)인지, 다른 패키지가 끌어온 **전이(transitive)** 의존성(깊이 `2+`)인지. 직접 의존성의 CVE는 대개 선언 버전을 올려 본인이 고치고, 전이 의존성의 CVE는 그것을 요구하는 직접 부모를 업그레이드해 고칩니다 — [직접 vs. 전이 (의존성 깊이)](./components-and-licenses.md#dependency-depth) 참고.
-- **분석 (Analysis)** — VEX 상태 전환별 액션 버튼, 현재 상태에서 허용된 전환마다 한 개씩 표시됩니다. 모든 종결 결정은 `analyzing` 상태를 거치므로 새로 발견된 finding은 곧바로 verdict로 넘어갈 수 없습니다. 버튼을 클릭하면 사유 입력 다이얼로그가 열리며 제출합니다. `developer` 이상만 가능하며, `Suppressed` 로의 전이는 `team_admin` 이상이 필요합니다.
+- **분석 (Analysis)** — VEX 상태 전환별 액션 버튼, 현재 상태에서 허용된 전환마다 한 개씩 표시됩니다. 모든 종결 결정은 `analyzing` 상태를 거치므로 새로 발견된 finding은 곧바로 verdict로 넘어갈 수 없습니다. 버튼을 클릭하면 사유 입력 다이얼로그가 열리며 제출합니다. `developer` 이상만 가능하며, `Suppressed` 로의 전이는 팀 관리자 이상이 필요합니다.
 - **이력 (History)** — VEX 상태 전환 타임라인(누가, 언제, 어떤 사유로 상태를 변경했는지).
 
 ![취약점 드로어 — VEX 액션 버튼과 사유 입력 텍스트 영역이 있는 Analysis 섹션](/img/screenshots/user-vulns-drawer-vex.png)
@@ -262,8 +262,8 @@ envelope의 `succeeded` / `failed` 개수는 이를 합산합니다(`already_at_
 
 서버 쪽에서 요청은 선택한 finding id 목록과 target status를 담은 단일 `POST /v1/projects/{id}/vulnerabilities:bulk-transition` 호출입니다. 엔드포인트는 행 단위 엔드포인트와 동일한 상태 머신 가드를 적용하며, 실제 전이된 finding 당 audit-log 행 1 개를 emit 합니다. 한 호출 당 상한은 **200 ids** 입니다 — 그보다 큰 선택은 페이지를 넘기며 청크 단위로 submit 하세요.
 
-:::caution Suppressed 전이는 여전히 `team_admin` 권한 필요
-bulk 엔드포인트는 행 단위 엔드포인트의 권한을 **확장하지 않습니다**. 선택된 *어느* 행이라도 `Suppressed`로 옮기려면 여전히 프로젝트 팀의 `team_admin` (또는 그 이상) 권한이 필요합니다 — `developer`가 `→ Suppressed` 전이를 포함한 bulk 요청을 submit 하면 해당 행들은 `forbidden`(`status_code: 403`)으로 보고되고, 같은 submit의 다른 행들은 정상 완료됩니다.
+:::caution Suppressed 전이는 여전히 팀 관리자 권한 필요
+bulk 엔드포인트는 행 단위 엔드포인트의 권한을 **확장하지 않습니다**. 선택된 *어느* 행이라도 `Suppressed`로 옮기려면 여전히 프로젝트 팀의 팀 관리자 (또는 그 이상) 권한이 필요합니다 — `developer`가 `→ Suppressed` 전이를 포함한 bulk 요청을 submit 하면 해당 행들은 `forbidden`(`status_code: 403`)으로 보고되고, 같은 submit의 다른 행들은 정상 완료됩니다.
 :::
 
 ### 변경이 기다려야 할 때 {#change-busy}
@@ -544,7 +544,7 @@ curl -X PUT \
 엔드포인트도 다시 돌려주지 않습니다. 조회하면 호스트와 사용자 이름만 보입니다.
 
 같은 Jira 사이트로 링크를 붙여 넣는 조직 안의 모든 팀이 자격증명 하나를 함께 씁니다. 위의
-[컨테이너 레지스트리 자격증명](./scans.md#private-registries)과 같은 구조이고 이유도
+[컨테이너 레지스트리 자격증명](./scans.md#사설-레지스트리)과 같은 구조이고 이유도
 같습니다. Jira 사이트는 팀별 비밀이 아니라 조직 전체의 인프라이기 때문입니다. 자신이 수정할
 수 있는 finding에 티켓 링크를 넣을 수 있는 사람은 누구든 그 링크가 가리키는 이슈에 대해
 확인을 걸 수 있습니다. 포털은 이슈 키를 항상 링크 자체에서 읽으므로, 확인이 공유 사이트의
@@ -946,7 +946,7 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 
 재매칭은 각 스캔의 `vulnerability_findings` 행을 그 자리에서 갱신합니다. 계속 보고되는 항목은 ID·상태·담당 배정과 [다른 사람의 승인 요청](#transition-approvals)을 그대로 유지하고, 새로 매칭된 항목은 추가되며, 더 이상 보고되지 않는 항목은 삭제됩니다.
 
-재매칭이 새 Critical 또는 High CVE를 찾으면 배포에 설정한 Slack과 Teams 웹훅으로 알립니다. 이메일과 앱 안 알림은 보내지 않으며, 웹훅을 설정하지 않은 배포에는 새 CVE 알림이 가지 않습니다. 스캔 하나당 처음 10건은 하나씩, 나머지는 요약 한 건으로 보냅니다. [관리자 알림](../admin-guide/vulnerability-data.md#알림)을 참고하세요.
+재매칭이 새 Critical 또는 High CVE를 찾으면 배포에 설정한 Slack과 Teams 웹훅으로 알립니다. 앱 안 알림은 보내지 않습니다. 이메일은 종류를 비워 둔 [라우팅 규칙](./notifications.md#routing-rules)이 추가한 주소로만 갑니다. 웹훅도 그런 규칙도 없는 배포에는 새 CVE 알림이 가지 않습니다. 스캔 하나당 처음 10건은 하나씩, 나머지는 요약 한 건으로 보냅니다. [관리자 알림](../admin-guide/vulnerability-data.md#notifications)을 참고하세요.
 
 ## 억제됨, 영향 없음, 수정됨의 차이 {#suppression-vs-not-affected-vs-fixed}
 

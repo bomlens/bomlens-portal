@@ -185,7 +185,7 @@ CVE 매칭은 Trivy를 직접 사용합니다 — 외부 엔진 없음. 워커 �
 
 ## 권한 (RBAC)
 
-`super_admin`(조직), `team_admin`(팀별), `developer`(팀별). [사용자 및 팀 → 역할](../admin-guide/users-and-teams.md#역할) 참고.
+`super_admin`(조직), 팀 관리자(팀별), `developer`(팀별). [사용자 및 팀 → 역할](../admin-guide/users-and-teams.md#역할) 참고.
 
 요청의 effective role은 `(user, target_team)`에서 도출됩니다. 팀 간 API 호출은 403.
 

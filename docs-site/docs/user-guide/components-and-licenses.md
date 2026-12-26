@@ -631,7 +631,7 @@ Items the manual previously promised that are not in this release; tracked for l
 - Standalone **Type** (ecosystem) and **Classification** columns on the components table — for v0.10.0 the type is encoded inside the `purl` shown in the drawer's Identity row, and the classification surfaces via the **Severity** color legend.
 - Exact-SPDX **License** filter and **Has open CVE** toggle — planned; the current **License category** multi-select and the search box cover most workflows.
 - **Approval status** row inside the component drawer — planned; the project-level [Approvals](./approvals.md) page is the source of truth today.
-- Manual **Override concluded license** action in the drawer (`team_admin`) — planned.
+- Manual **Override concluded license** action in the drawer (Team Admin): planned.
 - Fuzzy SPDX normalization for suffix-less variants (`LGPL-3.0` → `LGPL-3.0-or-later`) — planned.
 - Per-organization license-classification rule customization — planned; today classification uses the built-in catalog.
 - Richer obligation taxonomy (network-use disclosure, patent-grant termination, trademark restrictions, field-of-use) — planned; today these are read from the license text via the drawer.

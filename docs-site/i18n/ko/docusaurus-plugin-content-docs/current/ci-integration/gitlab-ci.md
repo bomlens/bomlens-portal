@@ -260,7 +260,7 @@ GitLab은 빈 변수를 제거합니다. 관련 환경 / 브랜치에 `TRUSTEDOS
 이 단계는 머지 요청 파이프라인(`CI_PIPELINE_SOURCE`가 `merge_request_event`)이고 `TRUSTEDOSS_POST_MR_COMMENT`가 `true`일 때만 실행합니다. 포털이 요청을 받으면 잡 로그에 `MR comment ...`가, 받지 못하면 `WARN:` 줄이 나옵니다. 노트 게시가 실패해도 잡은 실패하지 않습니다. 머지 요청 파이프라인인데도 노트가 없으면 다음 순서로 확인합니다.
 
 1. 포털에 `GITLAB_TOKEN`이 설정되어 있고 만료되지 않았는지 확인합니다.
-2. 토큰의 사용자가 파이프라인이 도는 프로젝트에 노트를 쓸 수 있는지 확인합니다.
+2. 토큰의 사용자가 스캔 대상 프로젝트에 노트를 쓸 수 있는지 확인합니다.
 3. 자체 호스팅 GitLab이면 `GITLAB_API_BASE`가 해당 인스턴스(`https://gitlab.example.com/api/v4`)를 가리키는지 확인합니다.
 4. 잡 로그의 `WARN:` 줄에 포털이 알려 준 이유가 있는지 읽습니다.
 

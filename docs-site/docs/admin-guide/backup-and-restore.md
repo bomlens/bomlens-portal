@@ -121,7 +121,7 @@ Daily backups at **00:00 UTC** are scheduled by default in `apps/backend/tasks/b
 
 **Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the bundle that `scripts/backup.sh` produces).
 
-1. Click **Upload and restore…** in the page header and select the archive. The limits are 10 GB for the uploaded file, 5 GiB for any single file inside it, and 50 GiB for everything once unpacked. An archive over any of them is refused. The workspace limits are checked after the database has been restored, so an archive that exceeds them stops part-way with the database already replaced. Restore larger backups with `scripts/restore.sh` on Compose, which applies none of these limits. A confirmation dialog opens.
+1. Click **Upload and restore…** in the page header and select the archive. The limits are 10 GB for the uploaded file, 5 GiB for any single file inside it, and 50 GiB for everything once unpacked. Check the unpacked size before you upload: a workspace archive over a limit fails after the database has been restored. Restore larger backups with `scripts/restore.sh` on Compose, which applies none of these limits. A confirmation dialog opens.
 2. Read the warning in the dialog carefully. The restore overwrites the live database and workspace. The dialog also names the file you picked.
 3. Type the word **`restore`** (lower case, exact match) into the confirmation field. The red **Restore** button stays disabled until the typing-gate matches.
 4. Click **Restore**. **Cancel**, the close button or Escape closes the dialog without uploading anything.
@@ -240,6 +240,8 @@ First copy the daily and UI backups out of the `backups-data` volume into the ho
 docker cp "$(docker-compose ps -q backend)":/opt/trustedoss/backups/. ./backups/
 ```
 
+`scripts/backup.sh` deletes directories directly under `backups/` that are older than `BACKUP_RETENTION_DAYS` (7 by default), whatever their name, so copies taken out of the volume are removed by it too. Sync them off the host before the next `backup.sh` run, or run it with `--no-prune`.
+
 Then sync the directory. Run both commands from the directory that holds `docker-compose.yml` (the example uses `/opt/trustedoss-portal`):
 
 <!-- docs-uat: id=backup-offhost-s3 kind=shell ctx=host tier=nightly waiver=external-s3-credentials -->
@@ -354,7 +356,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back**: set `IMAGE_TAG` in `.env` to the version that produced the backup, then run `scripts/restore.sh` on the backup again. Changing the tag and running `up -d` alone is not enough, because the newer backend has already migrated the restored database to its own schema. Running the restore again recreates the database from the backup and starts the older release on it. The [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide is the reference procedure.
+1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer backend has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.

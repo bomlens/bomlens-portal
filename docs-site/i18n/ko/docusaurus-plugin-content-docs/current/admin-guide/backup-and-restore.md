@@ -100,7 +100,7 @@ Backup complete
 
 ![갓 설치된 환경의 Admin 백업 페이지. 동작 버튼은 페이지 머리글에 있고, 첫 백업이 만들어지기 전까지 목록 자리에 빈 상태 안내가 나옵니다](/img/screenshots/admin-backup-list.png)
 
-동작 버튼은 페이지 머리글에 있습니다. **새로 고침**, **Upload and restore…**, 그리고 오른쪽 끝의 주 버튼 **지금 수동 백업 실행** 순서입니다. 목록 표는 여섯 컬럼을 보여줍니다. `NAME`, `KIND`, `CREATED`, `SIZE`, `DB REVISION`, `ACTIONS`입니다. 갓 설치된 환경에서는 표 대신 빈 상태 안내(*"No backups yet"*)가 나옵니다. 수동 백업을 실행하거나 야간 자동 작업을 기다리면 됩니다.
+동작 버튼은 페이지 머리글에 있습니다. **새로 고침**, **파일 업로드 및 복원…**, 그리고 오른쪽 끝의 주 버튼 **지금 수동 백업 실행** 순서입니다. 목록 표는 여섯 컬럼을 보여줍니다. `NAME`, `KIND`, `CREATED`, `SIZE`, `DB REVISION`, `ACTIONS`입니다. 갓 설치된 환경에서는 표 대신 빈 상태 안내(*"No backups yet"*)가 나옵니다. 수동 백업을 실행하거나 야간 자동 작업을 기다리면 됩니다.
 
 ### 백업 트리거
 
@@ -119,9 +119,9 @@ Backup complete
 
 ### UI에서 Upload + Restore
 
-**Upload and restore…**는 이전에 다운로드한 `.tar.gz` 아카이브(`scripts/backup.sh`가 만든 번들)를 받습니다.
+**파일 업로드 및 복원…**는 이전에 다운로드한 `.tar.gz` 아카이브(`scripts/backup.sh`가 만든 번들)를 받습니다.
 
-1. 페이지 머리글의 **Upload and restore…**를 클릭해 아카이브를 선택합니다(한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 하나라도 넘으면 거부합니다. 작업 공간 한도는 데이터베이스를 복원한 뒤에 검사하므로, 한도를 넘는 아카이브는 데이터베이스가 이미 바뀐 채 중간에 멈춥니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다). 확인 대화상자가 열립니다.
+1. 페이지 머리글의 **파일 업로드 및 복원…**을 클릭해 아카이브를 선택합니다한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 업로드하기 전에 풀었을 때의 크기를 확인하십시오. 한도를 넘는 작업 공간 아카이브는 데이터베이스를 복원한 뒤에 실패합니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다. 확인 대화상자가 열립니다.
 2. 대화상자의 경고를 주의 깊게 읽으세요. 복원은 라이브 데이터베이스와 workspace를 덮어씁니다. 대화상자에는 선택한 파일 이름도 나옵니다.
 3. 확인 필드에 **`restore`**(소문자, 정확히 일치)를 입력하세요. 입력이 일치할 때까지 빨간 **복원** 버튼은 비활성화 상태입니다.
 4. **복원**을 클릭합니다. **취소**, 닫기 버튼, Escape 키 중 하나를 쓰면 아무것도 업로드하지 않고 대화상자가 닫힙니다.
@@ -215,7 +215,7 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
   ./auto-20260509T000000Z
 ```
 
-**복원.** `/admin/backup`의 **Upload and restore**를 사용합니다. 업로드한
+**복원.** `/admin/backup`의 **파일 업로드 및 복원…**을 사용합니다. 업로드한
 아카이브는 같은 PVC에 놓인 뒤 워커가 복원합니다. 한도는 [UI에서 Upload + Restore](#ui에서-upload--restore)와
 같습니다. 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 50 GiB입니다.
 `scripts/restore.sh`는 `docker-compose`를 쓰므로 Helm 설치에는 명령줄 복원이 없습니다.
@@ -235,6 +235,8 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
 ```bash
 docker cp "$(docker-compose ps -q backend)":/opt/trustedoss/backups/. ./backups/
 ```
+
+`scripts/backup.sh`는 `backups/` 바로 아래 디렉터리 중 `BACKUP_RETENTION_DAYS`(기본 7)일보다 오래된 것을 이름과 상관없이 지웁니다. 볼륨에서 꺼내 온 사본도 지워지므로, 다음 `backup.sh` 실행 전에 호스트 밖으로 동기화하거나 `--no-prune`으로 실행하십시오.
 
 그다음 디렉터리를 동기화합니다. 두 명령 모두 `docker-compose.yml`이 있는 디렉터리에서 실행합니다(예시는 `/opt/trustedoss-portal`).
 
@@ -350,7 +352,7 @@ Restore complete
 
 해결: 복원된 데이터베이스는 **이전** head이고 현재 컨테이너 코드는 **새** head입니다. 두 옵션:
 
-1. **코드를 롤백** — `.env`의 `IMAGE_TAG`를 백업을 만든 버전으로 바꾼 뒤 같은 백업에 `scripts/restore.sh`를 다시 실행합니다. 태그만 바꾸고 `up -d`를 실행해서는 부족합니다. 더 새로운 backend가 이미 복원된 데이터베이스를 자기 스키마로 마이그레이션했기 때문입니다. 복원을 다시 실행하면 백업으로 데이터베이스를 새로 만들고 그 위에서 이전 릴리스를 시작합니다. 기준 절차는 업그레이드 가이드의 [롤백](../installation/upgrade.md#롤백) 절입니다.
+1. **코드를 롤백** — 업그레이드 가이드의 [롤백](../installation/upgrade.md#롤백) 절을 따릅니다. `backup`에는 이 백업의 디렉터리를, `<previous-version>`에는 이 백업을 만든 릴리스를 넣습니다. `IMAGE_TAG`만 바꾸고 `scripts/restore.sh`를 실행하지 마십시오. 더 새로운 backend가 이미 복원된 데이터베이스를 마이그레이션했고, 덤프는 더 새로운 테이블이 의존하는 테이블을 지울 수 없으므로 복원이 실패하고 되돌려집니다. 롤백 절은 스키마를 먼저 비웁니다.
 2. **Forward 마이그레이션 재적용** — 복원된 데이터베이스에서 `alembic upgrade head`. Forward-only 데이터 마이그레이션은 멱등이라 깔끔히 재실행되어야 합니다. **스테이징에서 먼저 테스트하세요.**
 
 사고 복구 시 옵션 (1) 권장, 의도된 계획 단계에서만 옵션 (2) 권장.

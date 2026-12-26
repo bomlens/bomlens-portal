@@ -32,7 +32,7 @@ Operators tuning a deployment. Familiarity with `.env` files and Docker Compose'
          PASSWORD_RESET_BASE_URL: https://<your-domain>
    ```
 
-   Then create the containers again with `docker-compose up -d`. A Helm install uses `env.extraEnv`. `PASSWORD_RESET_BASE_URL` matters most: its default is `http://localhost:5173`, so without an override the links in password reset emails point at localhost.
+   Then create the containers again with `docker-compose up -d`, or with `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` if the first form stops halfway. A Helm install uses `env.extraEnv`. `PASSWORD_RESET_BASE_URL` matters most: its default is `http://localhost:5173`, so without an override the links in password reset emails point at localhost.
 
 Every key listed below is read by `apps/backend/core/config.py`, `docker-compose.yml`, or `scripts/*` — the **Read by** column tells you which.
 
@@ -110,7 +110,7 @@ The portal correlates SBOMs against CVEs using a local **Trivy DB** — a compil
 | `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `config.py` | OCI repository the Trivy DB is pulled from. Override for an air-gapped internal mirror — see [Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped). |
 | `TRIVY_DB_REFRESH_HOURS` | `168` (weekly) | `config.py` | Celery Beat schedule for the `trivy_db_refresh` task. Lower for fresher feeds, higher to reduce egress. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | Directory the DB is unpacked into. Backed by the shared `trivy-cache` volume — worker (rw) and backend (ro) mount it so the admin health / disk panels can read the DB state. |
-| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | Per-scan timeout for `trivy sbom`. Raise to `600`–`900` for very large monorepos. |
+| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | No effect in 0.31.0: no code reads it. The limit on a `trivy sbom` run is fixed at 30 minutes. |
 
 ### KEV catalog {#kev-catalog}
 
@@ -360,7 +360,7 @@ The deployment's own identity provider. One provider, not a list: an organisatio
 | `OIDC_GROUPS_CLAIM` | `groups` | `config.py` | Userinfo claim listing group membership. Unlike the address there is no standard claim to insist on, since nothing vouches for a group list either way. |
 | `OIDC_GROUP_ROLE_MAP` | (empty) | `config.py` | `group:grade` pairs, comma separated, deciding the grade a person gets on the team created at first sign-in. Empty means everyone keeps the historical grade. Once set, someone matching no group gets the lowest grade, because a deployment that has mapped its groups has said what matching none of them means. `super_admin` is refused here even if written: whoever can create a group in the provider would otherwise be able to mint a portal administrator. |
 | `AUTH_AUTO_REGISTER` | `false` | `config.py` | Whether an unknown person who authenticates through the deployment's own identity provider becomes a user. Off means they are refused and an administrator adds them, one at a time or in bulk. On a deployment pointed at a company directory everybody in the company can authenticate and only some of them are meant to have an account, which is why this is off rather than on. The hosted providers (GitHub, Google) are unaffected and keep creating an account on first sign-in. |
-| `DEFAULT_MEMBER_ROLE` | (empty) | `config.py` | The grade a deployment has chosen for people nobody graded: a bulk-registration row naming no role, or a first sign-in through your own identity provider on a deployment that has not set `OIDC_GROUP_ROLE_MAP`. Once a group map exists it decides the grade on its own, and somebody matching none of its groups gets `viewer` regardless of this setting. Empty means no choice was made and each path keeps what it granted before this setting existed, which is `developer` for an account an administrator adds and the personal-team `team_admin` for a first sign-in. A value this does not recognise resolves to `viewer` with a warning, rather than silently landing on something more permissive. `super_admin` is refused even if written. |
+| `DEFAULT_MEMBER_ROLE` | (empty) | `config.py` | The grade a deployment has chosen for people nobody graded: a bulk-registration row naming no role, or a first sign-in through your own identity provider on a deployment that has not set `OIDC_GROUP_ROLE_MAP`. Once a group map exists it decides the grade on its own, and somebody matching none of its groups gets `viewer` regardless of this setting. Empty means no choice was made and each path keeps what it granted before this setting existed, which is `developer` for an account an administrator adds and the personal-team Team Admin for a first sign-in. A value this does not recognise resolves to `viewer` with a warning, rather than silently landing on something more permissive. `super_admin` is refused even if written. |
 | `TICKET_WEBHOOK_URL` | (empty) | `config.py` | Where to post an event worth raising a ticket for. Empty means off, and off means nothing is called at all. The portal posts a structured JSON event and your own adapter turns it into a ticket, because the mapping from event to ticket is where organisations differ most. The post is made by a background task, never by the flow that produced the event. |
 | `TICKET_WEBHOOK_TOKEN` | (empty) | `config.py` | Bearer token sent with the post. Empty means none, which is right when the URL already carries a secret in its path. |
 | `TICKET_WEBHOOK_EVENTS` | (empty) | `config.py` | Which event kinds are worth a ticket, comma separated. Empty means all of them, the same reading an empty condition has on a notification routing rule. |
@@ -460,7 +460,7 @@ These keys are read only by the bootstrap and demo-seed scripts. They are not co
 The backend validates the configuration on startup (`apps/backend/main.py` lifespan):
 
 - Refuses to start if `SECRET_KEY` is shorter than 32 chars (any non-dev `APP_ENV`).
-- Refuses to start if `API_KEY_HMAC_SECRET` is missing in any `APP_ENV` other than `dev`, or shorter than 32 chars.
+- Refuses to start if `API_KEY_HMAC_SECRET` is missing when `APP_ENV` is not `dev`, or is set and shorter than 32 characters in any environment.
 - Refuses to start if `CORS_ALLOWED_ORIGINS` contains `*` while credentials are allowed.
 - Refuses to start in `APP_ENV=prod` if any origin uses plain `http://`.
 - Refuses to start if `DB_*` keys are partially set (all-or-nothing on the composed DSN path).
@@ -472,8 +472,16 @@ Failures emit a structured log line and crash the process — there is no permis
 After editing `.env`:
 
 ```bash
-docker-compose -f docker-compose.yml up -d backend worker-scan worker-default beat
-docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting
+docker-compose up -d
+docker-compose logs --tail=50 backend | grep backend_starting
+```
+
+Run these without `-f docker-compose.yml`. An explicit `-f` leaves `docker-compose.override.yml` out, and with it the settings you passed there. If `up -d` stops halfway (docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later, see [Upgrade](../installation/upgrade.md)), create the containers again:
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
 The startup log emits a single `backend_starting` event with the `app_env` field. Secrets are never logged.

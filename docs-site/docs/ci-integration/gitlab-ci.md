@@ -265,7 +265,7 @@ GitLab strips empty variables. Confirm `TRUSTEDOSS_API_KEY` is defined for the r
 The step only runs in merge request pipelines (`CI_PIPELINE_SOURCE` is `merge_request_event`) and when `TRUSTEDOSS_POST_MR_COMMENT` is `true`. The job log prints `MR comment ...` when the portal accepted the request and a `WARN:` line when it did not; a failed note never fails the job. If the pipeline is a merge request pipeline and the note is still missing, check in this order:
 
 1. `GITLAB_TOKEN` is set on the portal and has not expired.
-2. The token's user may write notes on the project that runs the pipeline.
+2. The token's user may write notes on the project you scan.
 3. On a self-hosted GitLab, `GITLAB_API_BASE` points at your instance (`https://gitlab.example.com/api/v4`).
 4. The `WARN:` line in the job log names the reason the portal gave.
 

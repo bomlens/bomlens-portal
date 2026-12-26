@@ -170,13 +170,13 @@ sidebar_position: 4
 - **`super_admin`** — 시스템 전체. 사용자·팀·취약점 데이터(Trivy DB)·스캔 큐·디스크·감사
   로그를 관리합니다. 설치 마법사 또는 `create_super_admin.py`
   스크립트가 생성합니다.
-- **`team_admin`** — 단일 팀 범위. 팀 설정·팀원·팀 내 프로젝트
+- **팀 관리자**(역할 값 `group_admin`) — 단일 팀 범위. 팀 설정·팀원·팀 내 프로젝트
   가시성을 관리합니다.
 - **`developer`** — 한 팀의 프로젝트 집합 범위. 스캔 실행·결과 조회·
   승인 검토를 수행합니다.
 
 한 사용자가 소속된 팀마다 다른 역할을 보유할 수 있습니다
-(예: 팀 A에서는 `team_admin`, 팀 B에서는 `developer`). 모든 할당은
+(예: 팀 A에서는 팀 관리자, 팀 B에서는 `developer`). 모든 할당은
 `/admin/users/<id>`의 Memberships 드로어에 표시됩니다.
 
 ## API Key 범위

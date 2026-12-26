@@ -28,7 +28,7 @@ A policy exists at exactly one of two kinds of scope:
 
 | Scope | `team_id` | Applies to | Who can write |
 | --- | --- | --- | --- |
-| **Group** | set | that one group (team) | `team_admin` of the group, or `super_admin` |
+| **Group** | set | that one group (team) | Team Admin of the group, or `super_admin` |
 | **Org default** | `null` | every group in the org with no applicable group policy | `super_admin` only |
 
 At most one org-default policy exists per organization, and at most one policy
@@ -184,10 +184,10 @@ longer.
 | Role | Team policy | Org default |
 | --- | --- | --- |
 | `super_admin` | any team | yes |
-| `team_admin` (of the team) | that team | no |
+| `group_admin` (of the team) | that team | no |
 | team member (not admin) | **read-only** | no |
 
-A team member who is not a `team_admin` can open the editor to view the
+A team member who is not a Team Admin can open the editor to view the
 **effective** policy, but every control is disabled and a read-only notice is
 shown — the underlying read returns `403`, and the UI degrades gracefully.
 
@@ -253,9 +253,9 @@ All endpoints are rooted at `/v1/license-policies`, require a JWT, and return RF
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `PUT` | `/v1/license-policies/teams/{team_id}` | `team_admin` | Create / update a team policy. |
+| `PUT` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Create / update a team policy. |
 | `GET` | `/v1/license-policies/teams/{team_id}` | team member | Read the **effective** policy for the team. |
-| `DELETE` | `/v1/license-policies/teams/{team_id}` | `team_admin` | Reset (delete) the team policy. |
+| `DELETE` | `/v1/license-policies/teams/{team_id}` | `group_admin` | Reset (delete) the team policy. |
 | `PUT` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Create / update the org-default policy. |
 | `GET` | `/v1/license-policies/org/{organization_id}` | `super_admin` | Read the org-default policy. |
 | `GET` | `/v1/license-policies` | authenticated | Paginated list of visible policies. |

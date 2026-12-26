@@ -130,7 +130,7 @@ External auditors typically ask for the SBOM at a specific release point
 (e.g. "what shipped in 4.0?"). Give the scan of each shipped version a release
 label when you trigger it, and export it later with `?release=<label>`. A scan
 that carries a release label is not removed by the retention policy. A scan
-without a label is removed once a newer scan of the same ref replaces it, so a
+without a label is removed after the grace period (7 days by default) once a newer scan of the same ref replaces it, so a
 version you may need to prove later has to be labeled.
 :::
 

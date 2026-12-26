@@ -11,7 +11,7 @@ sidebar_position: 1
 A **project** is the unit of source-tracked software the portal knows about. It owns scans, components, vulnerabilities, license findings, obligations, and a generated `NOTICE` file. Most workflows start by adding a project.
 
 :::note Audience
-Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; `team_admin` to restore an archived project or change visibility.
+Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; Team Admin to restore an archived project or change visibility.
 :::
 
 ## Anatomy of a project
@@ -146,7 +146,7 @@ The response includes the project's UUID — keep it; it is the value you wire i
 
 **Required fields**: `team_id`, `name`, and `slug`. Optional: `description`, `git_url`, `default_branch`, and `visibility`. The schema rejects unknown fields (`extra="forbid"`), so omitting `team_id` or `slug` returns `422` (`missing: body.team_id`).
 
-Finding your `team_id`: in the UI the project-create form has a team selector, so you never type the UUID. Over the API **any** signed-in user reads their teams from `GET /auth/me` (the auth router is mounted at `/auth`, not `/v1`) — the response carries a `memberships[]` array, each entry with its `team_id`, `team_name`, and your `role` in that team. (`GET /v1/admin/teams` also lists teams but is **super-admin only** — a `team_admin` calling it gets `404`.) In this release the `team_id` field is **not** derived from your session — it must be in the request body.
+Finding your `team_id`: in the UI the project-create form has a team selector, so you never type the UUID. Over the API **any** signed-in user reads their teams from `GET /auth/me` (the auth router is mounted at `/auth`, not `/v1`), the response carries a `memberships[]` array, each entry with its `team_id`, `team_name`, and your `role` in that team. (`GET /v1/admin/teams` also lists teams but is **super-admin only**, a Team Admin calling it gets `404`.) In this release the `team_id` field is **not** derived from your session, it must be in the request body.
 
 ## Visibility
 
@@ -166,7 +166,7 @@ The Archive action lives on **Project Settings → Archive** and uses an inline 
 
 ### Restore an archived project {#restore}
 
-Open the project (on its group's page, tick **Include archived** to list it) and select **Unarchive project** in **Project Settings → Archive**. Over the API, send `{"archived": false}` to `PATCH /v1/projects/{id}`. A `developer` can archive a project, but only a `team_admin` of its team or a `super_admin` can restore it; anyone else gets `403`. Restoring an active project changes nothing. `"archived": true` is refused with `422`: archive with `DELETE`. A `503` with `Retry-After` means an upload was being judged or the group was being changed; nothing was restored, so try again. The restore is one `unarchive` row in the audit log.
+Open the project (on its group's page, tick **Include archived** to list it) and select **Unarchive project** in **Project Settings → Archive**. Over the API, send `{"archived": false}` to `PATCH /v1/projects/{id}`. A `developer` can archive a project, but only a Team Admin of its team or a `super_admin` can restore it; anyone else gets `403`. Restoring an active project changes nothing. `"archived": true` is refused with `422`: archive with `DELETE`. A `503` with `Retry-After` means an upload was being judged or the group was being changed; nothing was restored, so try again. The restore is one `unarchive` row in the audit log.
 
 What comes back:
 
@@ -193,12 +193,12 @@ The findings are those of the last scan until you scan again. New vulnerabilitie
 Source scans clone the repository from inside the worker container. A private repository is scanned with a read-only token that you store on the project:
 
 1. Register the project with the HTTPS URL **without** the token, for example `https://github.com/acme/checkout-service.git`.
-2. Open the project's **Settings** tab. Under **Git credential (private repository)**, paste the token into **Access token** and choose **Save credential**. A `team_admin` of the project's team can do this.
+2. Open the project's **Settings** tab. Under **Git credential (private repository)**, paste the token into **Access token** and choose **Save credential**. A Team Admin of the project's team (or a super admin) can do this. A `developer` can register the project but must ask a Team Admin to save the token.
 3. Scan the project.
 
 The token is encrypted when it is stored and is never shown again; the tab only shows **Credential set**. Use **Replace** to store a new token and **Remove** to delete it. Over the API, send `git_credential` (at most 8192 characters) to `PATCH /v1/projects/{id}`, or `clear_git_credential: true` to remove it; sending both returns `422`. Project responses carry only `has_git_credential`.
 
-The stored token is used for `https` URLs only. A URL that already carries a token in its userinfo (`https://<token>@github.com/...`) is used as written and the stored token is ignored, so do not put a token in the URL. If you did, change the URL to the one without the token, store the token under **Settings**, and revoke the old token at the Git host. If the portal's encryption key (`GITHUB_APP_ENCRYPTION_KEY`) is wrong or, in production, empty, saving the credential returns `503`; see [Encryption key rotation](../admin-guide/encryption-key-rotation.md).
+The stored token is used for `https` URLs only. A URL that already carries a token in its userinfo (`https://<token>@github.com/...`) is used as written and the stored token is ignored, so do not put a token in the URL. If you did, change the URL to the one without the token, store the token under **Settings**, and revoke the old token at the Git host. If the portal's encryption key (`GITHUB_APP_ENCRYPTION_KEY`) is malformed or, in production, empty, saving the credential returns `503`; see [Encryption key rotation](../admin-guide/encryption-key-rotation.md).
 
 SSH URLs are not supported for stored credentials.
 

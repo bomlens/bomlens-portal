@@ -13,7 +13,7 @@ sidebar_position: 5
 VEX (Vulnerability Exploitability eXchange) is the standard vocabulary for recording whether a CVE (Common Vulnerabilities and Exposures) genuinely affects your product. A CVE is the public identifier for a known vulnerability.
 
 :::note Audience
-Engineers and team leads who triage findings and need to understand how their decisions affect CI. Recording a VEX verdict requires `developer` or higher; disposing a component approval and moving a finding into `Suppressed` require `team_admin`.
+Engineers and team leads who triage findings and need to understand how their decisions affect CI. Recording a VEX verdict requires `developer` or higher; disposing a component approval and moving a finding into `Suppressed` require Team Admin.
 :::
 
 ## The three triage surfaces {#surfaces}

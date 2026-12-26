@@ -11,7 +11,7 @@ sidebar_position: 1
 How often should a project be scanned? The short answer: **scan when the source changes, not on a clock to chase new CVEs.** A source scan re-reads the dependency tree; new vulnerabilities against an *unchanged* tree are picked up automatically by the Trivy DB re-match beat, without re-scanning. This page helps you set a cadence that keeps results fresh without flooding the queue or the disk.
 
 :::note Audience
-`team_admin` and `super_admin` deciding a scanning policy for their teams. Familiarity with CI triggers and the [scan lifecycle](../user-guide/scans.md). This is a decision guide — for recovering a stuck or failed scan, see the [on-call runbook](../admin-guide/oncall-runbook.md).
+Team Admin and `super_admin` deciding a scanning policy for their teams. Familiarity with CI triggers and the [scan lifecycle](../user-guide/scans.md). This is a decision guide; for recovering a stuck or failed scan, see the [on-call runbook](../admin-guide/oncall-runbook.md).
 :::
 
 ## Two axes that are often confused {#two-axes}
@@ -51,7 +51,7 @@ If your CI is chatty, gate the scan step on changes to dependency manifests (`pa
 You do **not** schedule scans to detect newly disclosed CVEs against dependencies you already ship. Two background jobs cover that:
 
 1. The **Trivy DB refresh** pulls the updated vulnerability database (weekly by default). See [Vulnerability data](../admin-guide/vulnerability-data.md).
-2. The **re-match beat** re-evaluates existing SBOMs against the refreshed data every few hours and sends a Slack and Teams webhook message for each new Critical or High CVE, when the deployment has a webhook set, the user-facing view of this is [Re-detection](../user-guide/vulnerabilities.md#re-detection).
+2. The **re-match beat** re-evaluates existing SBOMs against the refreshed data every few hours and sends a Slack and Teams webhook message for each new Critical or High CVE, when the deployment has a webhook set. The user-facing view of this is [Re-detection](../user-guide/vulnerabilities.md#re-detection).
 
 So an idle project with no source changes still gets new findings, and an alert in the deployment's Slack or Teams channel for each new Critical or High one. Cadence is about **source changes**, freshness is about the **database**, and the database is already handled.
 
@@ -89,7 +89,7 @@ Review your scanning policy against these checks:
 <!-- docs-uat: id=bp-scan-frequency-2 kind=manual tier=manual -->
 2. A push to `main` produces a new live snapshot for the `main` target (the previous one is marked superseded in the project's scan history).
 <!-- docs-uat: id=bp-scan-frequency-3 kind=manual tier=manual -->
-3. A project with **no** recent source scans still gets new findings on its **Vulnerabilities** tab after a Trivy DB refresh, proof the re-match beat, not a schedule, is carrying CVE freshness.
+3. A project with **no** recent source scans still gets new findings on its **Vulnerabilities** tab after a Trivy DB refresh. This shows that the re-match beat, not a schedule, is carrying CVE freshness.
 <!-- docs-uat: id=bp-scan-frequency-4 kind=manual tier=manual -->
 4. The `/admin/health` **Vulnerability data** card reports a recent refresh (freshness `fresh`), so the beat has current data to match against.
 <!-- docs-uat: id=bp-scan-frequency-5 kind=manual tier=manual -->

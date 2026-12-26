@@ -41,7 +41,7 @@ Align with CISA 2025 / SLSA, cut noise further.
 
 - ☐ **Reachability**-based prioritization (best-effort, rolled out per language)
 - ☐ **Declared-vs-actual SBOM drift**: diff an uploaded SBOM against BomLens Portal's own scan of the same ref and report what each side is missing. The conformance score grades whether the document's fields are filled in; this answers whether the document matches the code.
-- ☐ **Signed releases of BomLens Portal itself**: signed git tags, cosign-signed container images, and a provenance attestation alongside the SBOM a release already attaches. This is about the artifacts we ship, not about the scans BomLens Portal runs: signing the SBOM of a *scanned* project already works.
+- ☐ **Signed releases of BomLens Portal itself**: signed git tags and cosign-signed container images. Each release already attaches an SBOM and a build provenance attestation for its images. This is about the artifacts we ship, not about the scans BomLens Portal runs: signing the SBOM of a *scanned* project already works.
 
 ## For 1.0.0
 

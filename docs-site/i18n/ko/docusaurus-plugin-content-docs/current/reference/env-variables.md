@@ -32,7 +32,7 @@ sidebar_position: 2
          PASSWORD_RESET_BASE_URL: https://<your-domain>
    ```
 
-   그런 다음 `docker-compose up -d`로 컨테이너를 다시 만듭니다. Helm 설치는 `env.extraEnv`를 씁니다. 가장 영향이 큰 것은 `PASSWORD_RESET_BASE_URL`입니다. 기본값이 `http://localhost:5173`이라 override가 없으면 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다.
+   그런 다음 `docker-compose up -d`로 컨테이너를 다시 만듭니다. 중간에 멈추면 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` 순서로 실행합니다. Helm 설치는 `env.extraEnv`를 씁니다. 가장 영향이 큰 것은 `PASSWORD_RESET_BASE_URL`입니다. 기본값이 `http://localhost:5173`이라 override가 없으면 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다.
 
 아래 모든 키는 `apps/backend/core/config.py`, `docker-compose.yml`, `scripts/*` 중 한 곳에서 읽습니다 — **읽는 위치** 컬럼에 표기되어 있습니다.
 
@@ -109,7 +109,7 @@ sidebar_position: 2
 | `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `config.py` | Trivy DB를 받아오는 OCI 저장소. air-gapped 사내 미러로 오버라이드 — [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
 | `TRIVY_DB_REFRESH_HOURS` | `168` (주간) | `config.py` | `trivy_db_refresh` 태스크의 Celery Beat 주기. 낮추면 신선도↑, 높이면 egress↓. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | DB가 풀리는 디렉터리. 공유 `trivy-cache` 볼륨이 뒷받침 — 워커(rw)와 backend(ro)가 함께 마운트해 관리자 health/disk 패널이 DB 상태를 읽을 수 있다. |
-| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | `trivy sbom` 스캔별 타임아웃. 매우 큰 모노레포는 `600`~`900`으로 상향. |
+| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | 0.31.0에서는 효과가 없습니다. 이 값을 읽는 코드가 없으며, `trivy sbom` 실행 제한은 30분으로 고정되어 있습니다. |
 
 ### KEV 카탈로그 {#kev-catalog}
 
@@ -482,7 +482,7 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 백엔드는 시작 시 설정을 검증합니다(`apps/backend/main.py` lifespan).
 
 - 비-dev `APP_ENV`에서 `SECRET_KEY`가 32자 미만이면 시작 거부.
-- `APP_ENV`가 `dev`가 아닌데 `API_KEY_HMAC_SECRET`이 없거나 32자 미만이면 시작 거부.
+- `APP_ENV`가 `dev`가 아닌데 `API_KEY_HMAC_SECRET`이 없거나, 값이 있는데 환경과 관계없이 32자 미만이면 시작을 거부합니다.
 - `CORS_ALLOWED_ORIGINS`에 `*`가 포함되고 credentials 허용 시 거부.
 - `APP_ENV=prod`에서 origin이 평문 `http://`이면 거부.
 - `DB_*` 키가 부분 설정이면 거부(합성 DSN 경로는 all-or-nothing).
@@ -494,8 +494,16 @@ Compose 배포에는 오토스케일러 계층이 없습니다. 이 절의 키�
 `.env` 편집 후:
 
 ```bash
-docker-compose -f docker-compose.yml up -d backend worker-scan worker-default beat
-docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting
+docker-compose up -d
+docker-compose logs --tail=50 backend | grep backend_starting
+```
+
+`-f docker-compose.yml`은 붙이지 않습니다. `-f`를 명시하면 `docker-compose.override.yml`이 빠져, 거기에 넣은 설정도 적용되지 않습니다. `up -d`가 중간에 멈추면(docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 다시 만들지 못합니다. [업그레이드](../installation/upgrade.md) 참고) 컨테이너를 새로 만듭니다.
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
 시작 로그가 `app_env` 필드를 담은 단일 `backend_starting` 이벤트를 emit해야 합니다. 시크릿은 결코 로그에 남지 않습니다.

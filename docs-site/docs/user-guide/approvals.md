@@ -11,7 +11,7 @@ sidebar_position: 6
 The **Approvals** page holds three kinds of requests: component approvals, finding status changes and finding exceptions. Components carrying a **conditional license** (LGPL, MPL, EPL, CDDL) trigger an approval workflow. The build proceeds, but the component shows up on the page until a reviewer with sufficient authority disposes it. [Requests of the findings workflow](#findings-requests) covers the other two.
 
 :::note Audience
-Engineers requesting approval; legal / compliance reviewers and `team_admin` role members disposing requests.
+Engineers requesting approval; legal / compliance reviewers and Team Admin role members disposing requests.
 :::
 
 ## State machine
@@ -24,7 +24,7 @@ Pending ──► Under review ──► Approved
 | State | Set by | Meaning |
 |---|---|---|
 | **Pending** | Auto, when a conditional-license component is first detected. | Awaiting a reviewer to claim it. |
-| **Under review** | Reviewer (`team_admin` or higher). | A reviewer has claimed the request and is investigating. |
+| **Under review** | Reviewer (Team Admin or higher). | A reviewer has claimed the request and is investigating. |
 | **Approved** | Reviewer. | Use of the component is approved subject to the noted obligations. |
 | **Rejected** | Reviewer. | Component should be removed; verdict is recorded for audit. See the [Rejected verdict caveat](#rejected-verdict) — the build gate does **not** auto-block on a Rejected verdict in this release. |
 
@@ -221,8 +221,9 @@ group. The kinds and their rules are listed in the
 
 ## Integration with external review systems
 
-Creating a pending request sends no notification and no outbound event. Reviewers find waiting requests on the **Approvals** screen, or read them from the API with a signed-in user's access token (see [API overview](../reference/api-overview.md)):
+Creating a component approval request sends no notification and no outbound event. Reviewers find waiting requests on the **Approvals** screen, or read them from the API with a signed-in user's access token (see [API overview](../reference/api-overview.md)):
 
+<!-- docs-uat: id=approvals-pending-queue-api kind=api auth=admin url=/v1/approvals?status=pending expect=status:200 tier=nightly -->
 ```bash
 curl -sS -H "Authorization: Bearer <access-token>" \
   "https://<your-portal>/v1/approvals?status=pending"
@@ -268,7 +269,7 @@ The request was already disposed (Approved / Rejected). The default queue view f
 
 ### Cannot start review on a request
 
-You need `team_admin` or higher on the project's owning team. Ask a team admin to delegate, or change the project's owning team.
+You need Team Admin or higher on the project's owning team. Ask a team admin to delegate, or change the project's owning team.
 
 ### Rejected verdict did not block the next CI build
 
@@ -285,7 +286,7 @@ Items the manual previously promised that are not in this release; tracked for l
 - Filter by project / license / component / requested-by on the queue toolbar — planned; today only **status** + **date range** are exposed.
 - License / Reviewer / Justification columns on the queue rows — planned; today these surface inside the drawer only.
 - "New request" UI form (Project / purl / Justification) — planned; the `POST /v1/approvals` endpoint is the only way to seed a manual request today.
-- Multi-select bulk verdict for `team_admin` reviewers — planned.
+- Multi-select bulk verdict for Team Admin reviewers: planned.
 
 ## See also
 

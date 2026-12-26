@@ -272,7 +272,7 @@ PATCH  /v1/projects/{id}
 DELETE /v1/projects/{id}
 GET    /v1/projects/{id}/sbom?format=…
 GET    /v1/projects/{id}/vex?format=…       openvex | cyclonedx; 결과 분류 기반 VEX (?release=, ?scan_id=)
-POST   /v1/projects/{id}/vex/import         VEX 문서 소비(team_admin); multipart 업로드
+POST   /v1/projects/{id}/vex/import         VEX 문서 소비(group_admin); multipart 업로드
 GET    /v1/projects/{id}/notice
 GET    /v1/projects/{id}/components
 GET    /v1/projects/{id}/scans
@@ -317,7 +317,7 @@ GET    /metrics                                       off by default; 404 when o
 GET    /v1/notification-rules/org/{organization_id}   who else hears, deployment-wide
 POST   /v1/notification-rules/org/{organization_id}   super_admin only
 GET    /v1/notification-rules/teams/{team_id}         includes the organization's own
-POST   /v1/notification-rules/teams/{team_id}         team_admin
+POST   /v1/notification-rules/teams/{team_id}         group_admin
 DELETE /v1/notification-rules/{rule_id}
 GET    /v1/notifications
 GET    /v1/notifications/unread-count

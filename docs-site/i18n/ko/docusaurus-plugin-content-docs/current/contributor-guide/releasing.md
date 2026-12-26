@@ -23,7 +23,7 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
 2. **`merge`** — 이미지마다 멀티아치 매니페스트 리스트를 만들고 버전 태그를
    붙입니다(`X.Y.Z`는 불변, `X.Y`는 이동 가능 — `:latest`는 절대 쓰지 않습니다).
 3. **`release`** — GitHub Release를 **draft**로 생성합니다. 릴리스 노트는
-   `docs-site/docs/release-notes/X.Y.Z.md`가 있으면 그것을, 없으면 GitHub가
+   `docs-site/docs/release-notes/vX.Y.Z.md`가 있으면 그것을, 없으면 GitHub가
    자동 생성한 노트를 씁니다. 이 잡은 릴리스 자신의 소스 트리에 대한
    CycloneDX SBOM도 생성해(syft) Release 자산으로
    첨부합니다(`bomlens-portal-X.Y.Z.cdx.json`, 0.26.0까지는
@@ -137,7 +137,7 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
    `apps/backend`에서 `python3 scripts/refresh_eol_snapshot.py`를 실행하고,
    갱신된 스냅샷을 릴리스 준비 변경과 함께 커밋합니다.
 2. **문서 일괄 점검** — 릴리스는 문서와 함께 나갑니다. 태그 전에:
-   - `docs-site/docs/release-notes/X.Y.Z.md`에 릴리스 노트를 작성합니다
+   - `docs-site/docs/release-notes/vX.Y.Z.md`에 릴리스 노트를 작성합니다
      (EN + KO 미러, `sidebars.ts` 배선 포함). 내용은 `CHANGELOG.md`의
      `[Unreleased]` 섹션에서 가져오고, 가져온 항목은 새 `[X.Y.Z]` 제목
      아래로 옮깁니다.
@@ -171,18 +171,21 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
    만든 태그(v0.23.0 이하, 자체 `CHANGELOG.md` 항목이 없는 v0.22.7 포함)에는
    검사가 없으므로, 잡은 안내 메시지만 남기고 게시를 진행합니다. 앞으로 자체 변경
    이력 항목 없이 만든 태그는 차단됩니다.
-5. 태그를 push합니다. `git tag -s vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
-   `-s`는 서명을 하고 `-a`를 함께 적용합니다. 옵션 없는 `git tag`는 커밋을 직접
-   가리키는 ref만 만드는 경량 태그라 태그 객체가 없고, 그래서 서명을 담을 수
-   없습니다. [릴리스 태그 서명](#릴리스-태그-서명)을 보세요.
+5. 태그를 push합니다. `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
+   릴리스 태그는 현재 서명하지 않습니다. 옵션 없는 `git tag`는 커밋을 직접
+   가리키는 ref만 만드는 경량 태그라 태그 객체가 없으므로 `-a`를 씁니다
+   (서명 키를 등록한 뒤에는 `-s`.
+   [릴리스 태그 서명](#릴리스-태그-서명) 참고).
 6. `release-gate` 잡을 지켜봅니다. 초록색이 되면 Release가 자동으로 공개되고
    `latest`로 표시됩니다. 별도 수동 작업은 필요 없습니다.
 
 ## 릴리스 태그 서명
 
-릴리스 태그는 릴리스 담당자가 SSH로 서명합니다. `tag-signature` 잡이 모든
-릴리스에서 이것을 검사하며 가장 먼저 돌기 때문에, 강제로 바뀐 뒤에는 서명이
-없는 태그가 무엇이 발행되기 전에 릴리스를 멈춥니다.
+릴리스 태그는 현재 서명하지 않습니다. `tag-signature` 잡은 모든 릴리스에서 가장
+먼저 돌며, 태그에 `.github/allowed_signers`가 인정하는 서명이 있는지 알립니다.
+강제하지 않는 동안에는 서명 없는 태그를 알리기만 하고 릴리스를 계속
+진행합니다. 강제로 바뀐 뒤에는 서명이 없는 태그가 무엇이 발행되기 전에
+릴리스를 멈춥니다. 아래 단계는 릴리스 담당자의 SSH 서명을 설정하는 절차입니다.
 
 :::note 아직 강제하지 않습니다
 `release.yml`의 `REQUIRE_SIGNED_TAGS`가 `"false"`라서 지금은 서명이 없어도

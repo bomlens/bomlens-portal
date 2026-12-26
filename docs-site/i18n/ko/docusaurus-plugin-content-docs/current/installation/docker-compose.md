@@ -94,7 +94,7 @@ TLS_EMAIL을 묻지 않고, Traefik은 자체 인증서를 쓰므로 브라우�
 주소가 `http://`이면 backend가 시작하지 않으므로, 마법사는 아무것도 시작하기 전에
 이런 주소를 거부합니다.
 
-## 빠른 설치 (클론 없이) {#quick-install-no-clone}
+## 클론 없이 설치하는 경우 {#quick-install-no-clone}
 
 레포를 클론하지 않고 compose 파일과 `.env.example`만 내려받아 설치하는 방식은 지원하지 않습니다. 운영용 `.env`에는 `SECRET_KEY`와 Postgres 비밀번호 외에도 `API_KEY_HMAC_SECRET`, 새 데이터베이스 비밀번호를 담은 `DATABASE_URL`, 런타임 DSN, 기본 스캔 엔진이 쓰는 스캔 볼륨과 네트워크가 필요합니다. [`scripts/install.sh`](https://github.com/bomlens/bomlens-portal/blob/main/scripts/install.sh)가 이 값을 모두 설정하고 엔진용 이그레스 네트워크 `trustedoss-scan-egress`도 만들므로 마법사를 사용하십시오.
 
@@ -123,7 +123,7 @@ backend healthcheck는 넉넉한 `start_period`(60s)를 사용합니다. 큰 DB�
 :::
 
 :::tip 가이드 설치는 마법사를 권장
-아래 1~3단계의 `install.sh` 마법사는 비밀값 생성, health 대기 루프, 마이그레이션, 관리자 부트스트랩까지 위 작업을 대신 처리합니다. 또한 호스트에 V1이 없으면 Compose **V2** 플러그인(`docker compose`)으로도 동작합니다. 무인 설치에는 `bash scripts/install.sh --no-prompt`를 쓰며, 답은 `INSTALL_*` 환경변수로 받습니다(스크립트 맨 위에 목록이 있습니다).
+아래 1~3단계의 `install.sh` 마법사는 비밀값 생성, health 대기 루프, 마이그레이션, 관리자 부트스트랩까지 위 작업을 대신 처리합니다. 또한 호스트에 V1이 없으면 Compose **V2** 플러그인(`docker compose`)으로도 동작합니다. 무인 설치에는 `bash scripts/install.sh --no-prompt`를 쓰며, 답은 `INSTALL_*` 환경변수로 받습니다(스크립트 맨 위에 목록이 있습니다). `.env`가 이미 있는 호스트에서는 `INSTALL_REUSE_ENV=1`을 지정합니다. 지정하지 않으면 스크립트가 기존 `.env`를 옮기고 새 비밀값을 만듭니다([`.env`를 새로 시작하기](#env를-새로-시작하기) 참고).
 :::
 
 ## 1단계 — 레포 클론
@@ -343,17 +343,27 @@ cdxgen + scancode + Trivy의 Docker 레이어 캐시는 ~4 GB입니다. `/var/li
 
 ### `.env`를 새로 시작하기
 
-설정을 바꾸려면 `.env`를 고친 뒤 마법사를 다시 실행합니다. `Existing .env detected` 질문에는 **Y**(기본값)로 답합니다. 마법사는 파일에 이미 있는 비밀값을 모두 유지하고 빠진 값만 채웁니다.
+설정을 바꾸려면 `.env`를 고친 뒤 컨테이너를 다시 만들어 읽게 합니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있으므로, 먼저 멈추고 삭제합니다(`rm`에 `-v`를 붙이지 마십시오).
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+`.env`에 빠진 값을 채우려면 같은 방법으로 컨테이너를 멈추고 삭제한 뒤 마법사를 실행하고, `Existing .env detected` 질문에는 **Y**(기본값)로 답합니다. 마법사는 파일에 이미 있는 비밀값을 모두 유지하고 빠진 값만 채웁니다. 첫 슈퍼 관리자도 다시 묻는데, 이미 있는 슈퍼 관리자의 이메일을 입력합니다.
 
 ```bash
 bash scripts/install.sh
 ```
 
+`--no-prompt`에서는 `INSTALL_REUSE_ENV=1`을 지정합니다. 지정하지 않으면 스크립트가 `.env`를 `.env.backup-<시각>`으로 옮기고 새로 만듭니다.
+
 :::warning `.env`를 치워 두고 새로 만들지 마십시오
 새 `.env`는 새 `POSTGRES_PASSWORD`를 갖지만, 기존 PostgreSQL 볼륨은 처음 시작할 때의 비밀번호를 그대로 유지하므로 backend가 접속하지 못합니다. 새 `API_KEY_HMAC_SECRET`은 기존 API Key를 모두 `401`로 만들고, 이전 `GITHUB_APP_ENCRYPTION_KEY`가 없으면 저장된 자격증명을 읽지 못합니다. 새 `SECRET_KEY`는 모든 사용자를 로그아웃시킵니다.
 :::
 
-`.env`를 잃었다면 마법사를 실행하기 전에 따로 보관해 둔 `POSTGRES_PASSWORD`, `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY`(설정했다면), `SECRET_KEY`를 먼저 되돌립니다. 각 값이 무엇을 지키는지는 [재해 복구 런북](../admin-guide/backup-and-restore.md#재해-복구-런북)의 표에 있습니다.
+`.env`를 잃었다면 마법사를 실행하기 전에 따로 보관해 둔 `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`(데이터베이스 역할을 분리한 경우), `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY`(설정했다면), `SECRET_KEY`를 먼저 되돌립니다. 각 값이 무엇을 지키는지는 [재해 복구 런북](../admin-guide/backup-and-restore.md#재해-복구-런북)의 표에 있습니다.
 
 ## 제거
 
@@ -363,7 +373,7 @@ bash scripts/install.sh
 docker-compose -f docker-compose.yml down
 ```
 
-**데이터베이스, workspace, 포털이 만든 백업을 포함해 모든 것을 제거**하려면 먼저 남길 것을 저장합니다. 다음 두 명령은 스택이 떠 있는 상태에서 실행합니다. 첫 명령은 호스트의 `backups/`에 백업을 쓰고, 둘째 명령은 포털이 직접 만든 백업(야간 작업과 관리자 화면)을 `backups-data` 볼륨에서 꺼냅니다. 그다음 둘 다 이 호스트 밖으로 복사합니다.
+**데이터베이스, workspace, 포털이 만든 백업을 포함해 모든 것을 제거**하려면 먼저 남길 것을 저장합니다. 다음 두 명령은 스택이 떠 있는 상태에서 실행합니다. 첫 명령은 호스트의 `backups/`에 백업을 쓰고, 둘째 명령은 포털이 직접 만든 백업(야간 작업과 관리자 화면)을 `backups-data` 볼륨에서 꺼냅니다. 그다음 둘 다 `.env`와 함께 이 호스트 밖으로 복사합니다. `.env`의 키(`GITHUB_APP_ENCRYPTION_KEY` 등, [재해 복구 런북](../admin-guide/backup-and-restore.md#재해-복구-런북)의 표 참고)가 없으면 백업에 든 자격증명을 읽을 수 없습니다.
 
 ```bash
 bash scripts/backup.sh

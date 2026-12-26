@@ -325,7 +325,8 @@ keepalive 설정이 정합니다.
 docker-compose -f docker-compose.yml exec -T postgres \
   pg_dump -U trustedoss -t audit_logs trustedoss | gzip > audit-archive-2024.sql.gz
 
-# 2. 삭제하기 전에 보관본을 확인합니다. 세 명령 모두 성공해야 합니다.
+# 2. 삭제하기 전에 보관본을 확인합니다. 처음 두 명령은 성공해야 하고,
+#    세 번째는 보관본의 행 수를 출력합니다.
 gzip -t audit-archive-2024.sql.gz
 zcat audit-archive-2024.sql.gz | grep -q '^-- PostgreSQL database dump complete$'
 zcat audit-archive-2024.sql.gz | awk '/^COPY /{f=1;next} /^\\\.$/{f=0} f' | wc -l

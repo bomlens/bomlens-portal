@@ -75,7 +75,7 @@ ref 없이 트리거한 스캔은 — **스캔** 버튼과 `metadata.ref`를 생
 동일한 진행 드로어가 열립니다. 스캔이 `succeeded`에 도달하면 OS 패키지 취약점이 프로젝트의 **취약점** 탭에 나타납니다.
 
 :::note BomLens 엔진으로 실행하는 컨테이너 스캔
-Docker Compose와 Helm 설치는 컨테이너 스캔을 기본으로 BomLens 스캔 엔진에서 실행합니다(`SCAN_CONTAINER_ENGINE=bomlens`, [동적 스캔 실행기](../admin-guide/dynamic-scan-executor.md#engine-container-scans) 참고). 스캔 대화 상자와 결과 화면은 in-process 엔진과 같습니다. 다른 점은 두 가지입니다. 이미지 참조는 일반 레지스트리 참조(`[registry/]name[:tag][@sha256:digest]`)여야 하고, 인증 정보가 저장된 레지스트리([사설 레지스트리](#사설-레지스트리))의 이미지는 스캔을 시작하기 전에 거절되며, 레지스트리 이름과 함께 `inprocess` 엔진을 쓰라는 메시지가 나옵니다. 빌드한 바로 그 이미지를 스캔하려면 다이제스트를 지정하십시오.
+Docker Compose와 Helm 설치는 컨테이너 스캔을 기본으로 BomLens 스캔 엔진에서 실행합니다(`SCAN_CONTAINER_ENGINE=bomlens`, [동적 스캔 실행기](../admin-guide/dynamic-scan-executor.md#engine-container-scans) 참고). 스캔 대화 상자와 결과 화면은 in-process 엔진과 같습니다. 다른 점은 두 가지입니다. 이미지 참조는 일반 레지스트리 참조(`[registry/]name[:tag][@sha256:digest]`)여야 하고, 인증 정보가 저장된 레지스트리([사설 레지스트리](#사설-레지스트리))의 이미지는 스캔되지 않습니다. 스캔은 만들어진 뒤 컨테이너가 시작되기 전에 실패하며, 레지스트리 이름과 함께 `inprocess` 엔진을 쓰라는 메시지가 나옵니다. 빌드한 바로 그 이미지를 스캔하려면 다이제스트를 지정하십시오.
 :::
 
 #### 허용 레지스트리 {#허용-레지스트리}
@@ -485,7 +485,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 
 :::note compose 서비스명은 스택마다 다릅니다
 아래 명령은 **프로덕션** compose(`docker-compose.yml`)를 대상으로 합니다. 이 스택에서
-스캔은 `worker-scan`이, 나머지 백그라운드 작업은 `worker-default`가 실행하고, 스케줄러는
+스캔은 `worker-engine` 또는 `worker-scan`(아래 표 참고)이, 나머지 백그라운드 작업은 `worker-default`가 실행하고, 스케줄러는
 `beat`입니다. **dev** compose(`docker-compose.dev.yml`)에서는 `celery-worker` 하나가 두 큐를
 모두 처리하고 스케줄러는 `celery-beat`이므로, dev 스택이라면 서비스명과 `-f` 파일을 바꿔서
 실행하십시오.
@@ -498,7 +498,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 | 소스 스캔, 컨테이너 스캔(기본인 BomLens 엔진) | `worker-engine` | `ENGINE_CONCURRENCY`(기본 2) |
 | 업로드한 SBOM, 그리고 `SCAN_ENGINE`·`SCAN_CONTAINER_ENGINE`이 `inprocess`일 때의 모든 스캔 | `worker-scan` | `CELERY_CONCURRENCY`(기본 2) |
 
-이 절의 명령은 `<worker>`를 씁니다. 표에서 해당하는 워커로 바꿔 입력하세요. 기본 설치에서 `worker-scan`은 업로드한 SBOM만 처리하므로, 멈춘 소스 스캔은 `worker-scan` 로그에 나오지 않습니다. 엔진의 로그 이벤트는 `bomlens_engine_start`, `bomlens_container_start`, `bomlens_container_exit`입니다. [어느 워커가 무엇을 실행하는가](../admin-guide/dynamic-scan-executor.md#engine-workers)를 참고하세요.
+이 절의 명령은 `<worker>`를 씁니다. 표에서 해당하는 워커로 바꿔 입력하세요. 스캔 중에서는 기본 설치의 `worker-scan`이 업로드한 SBOM만 처리하므로, 멈춘 소스 스캔은 `worker-scan` 로그에 나오지 않습니다. 엔진의 로그 이벤트는 `bomlens_engine_start`, `bomlens_container_start`, `bomlens_container_exit`입니다. [어느 워커가 무엇을 실행하는가](../admin-guide/dynamic-scan-executor.md#engine-workers)를 참고하세요.
 
 ### 스캔이 `Queued`에서 멈춤
 

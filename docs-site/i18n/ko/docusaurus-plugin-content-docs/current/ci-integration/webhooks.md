@@ -11,7 +11,7 @@ sidebar_position: 4
 Webhook은 Git 호스트가 포털로 이벤트를 푸시하게 합니다 — 보통 `push`와 `pull_request`(GitHub) / `merge_request`(GitLab) — 그리고 포털이 자동으로 스캔을 시작합니다. CI에서 스캔을 돌리는 방식의 대안이며, 많은 팀이 둘 다 사용합니다.
 
 :::note 대상 독자
-프로젝트별 Webhook을 구성하는 `team_admin`과 Git 호스트 측을 연결하는 엔지니어. 포털 엔드포인트는 공개 인터넷에서 접근 가능합니다.
+프로젝트별 Webhook을 구성하는 팀 관리자와 Git 호스트 측을 연결하는 엔지니어. 포털 엔드포인트는 공개 인터넷에서 접근 가능합니다.
 :::
 
 ## 엔드포인트
@@ -63,7 +63,7 @@ GitHub/GitLab → Settings → Webhooks → "Secret"에 붙여 넣습니다.
 `true`로 옵니다. 이전 값은 즉시 거부되므로 새 값이 SCM에 들어갈 때까지 전송이
 실패합니다. 이것이 교체 경로이고 따로 있지 않습니다.
 
-프로젝트를 소유한 팀의 `team_admin` 권한이 필요합니다.
+프로젝트를 소유한 팀의 팀 관리자 권한이 필요합니다.
 
 #### 한 저장소를 등록한 프로젝트가 여럿일 때 {#shared-repository}
 

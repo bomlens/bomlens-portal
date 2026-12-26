@@ -178,13 +178,13 @@ in [What the build gate counts](../user-guide/merge-gates.md#gate-conditions).
 - **`super_admin`** — system-wide. Manages users, teams, vulnerability
   data (Trivy DB), scan queue, disk, audit. Created by the install wizard or
   the `create_super_admin.py` script.
-- **`team_admin`** — bounded to a single team. Manages team settings,
+- **Team Admin** (role value `group_admin`): bounded to a single team. Manages team settings,
   team members, and project visibility within the team.
 - **`developer`** — bounded to a team's project set. Runs scans, views
   results, reviews approvals.
 
 A single user may hold a different role in each team they belong to
-(e.g. `team_admin` in team A and `developer` in team B); the
+(e.g. Team Admin in team A and `developer` in team B); the
 Memberships drawer in `/admin/users/<id>` shows all assignments.
 
 ## API key scopes
