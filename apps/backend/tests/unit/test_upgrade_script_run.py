@@ -194,6 +194,15 @@ def test_the_records_for_earlier_scans_follow_the_migration(host: _Host) -> None
     assert migration < step
 
 
+def test_an_upgrade_completes_without_the_records_for_earlier_scans(host: _Host) -> None:
+    host.set(fail=f"exec -T backend python -m {backfill_self_scan_runs.__spec__.name}")
+    result = host.upgrade()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "stand-in: made to fail" in result.stderr
+    assert "could not record them" in result.stdout + result.stderr
+    assert "Upgrade complete" in result.stdout
+
+
 def test_a_migration_that_fails_stops_the_upgrade(host: _Host) -> None:
     host.set(migration="0120")
     result = host.upgrade()

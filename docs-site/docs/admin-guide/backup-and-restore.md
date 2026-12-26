@@ -366,7 +366,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer release has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first.
+1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer release has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first. With [separate database roles](./hardening.md) and a backup that holds no privileges (one the daily job or `/admin/backup` made), run `scripts/upgrade.sh` after emptying the schema and before `scripts/restore.sh`.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.
