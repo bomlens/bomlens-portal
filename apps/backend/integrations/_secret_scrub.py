@@ -78,18 +78,44 @@ def _key_patterns(key: str) -> tuple[tuple[re.Pattern[str], str], ...]:
     )
 
 
+#: Maven could not parse a ``settings.xml``. Its message quotes the file: the
+#: text before the error, and names it took from that text (``entity named
+#: 'x'``, ``end tag name </x>``, ``duplicated attributes x and y``). A typo in
+#: the tag or a stray ``&`` or ``<`` puts any part of a value in any of them, so
+#: the message is hidden whole, whatever it says. The file and the line and
+#: column stay. Everything after the header on the line counts as message.
+_SETTINGS_ERROR = re.compile(r"(Non-parseable settings)([^\r\n]*)")
+_SETTINGS_ERROR_FILE = re.compile(r" /[^:\r\n]*: ")
+_SETTINGS_ERROR_PLACE = re.compile(r"  @ /[^:\r\n]*, line \d+, column \d+\s*$")
+
+
+def _hide_settings_error(match: re.Match[str]) -> str:
+    message = match.group(2)
+    if not message.strip(" :"):
+        return match.group(0)
+    file = _SETTINGS_ERROR_FILE.match(message)
+    start = file.group(0) if file else ": "
+    # The place repeats the file, so a value that looks like one is not kept.
+    place = f"  @ {start.strip(' :')}, line "
+    at = message.rfind(place) if file else -1
+    end = message[at:] if at >= 0 and _SETTINGS_ERROR_PLACE.fullmatch(message[at:]) else ""
+    return f"{match.group(1)}{start}***{end}"
+
+
+#: The rules below are for the same text without that header.
+#:
 #: Where a value inside an XML element ends when the text is not well-formed:
 #: at the element's own closing tag, at the ``... @<line>:<column>`` that ends
 #: the excerpt in an XML parser's error, or at the end of the line.
 _XML_POSITION = r"\.\.\. @\d+:\d+"
 
-#: ``<password>``, ``<passphrase>`` and ``<privateKey>``, as in a Maven
-#: ``settings.xml``. The value may hold a ``<`` and need not be closed. A tag
+#: ``<password>``, ``<passwd>``, ``<passphrase>`` and ``<privateKey>``, as in a
+#: Maven ``settings.xml``. The value may hold a ``<`` and need not be closed. A tag
 #: followed by a space is a placeholder in a sentence (``login <password> to
 #: continue``) unless something ends the value further on. The look-ahead is
 #: bounded so a line of many such tags stays cheap.
 _XML_ELEMENT = re.compile(
-    r"(?i)(<(?:[\w.\-]+:)?(password|passphrase|privateKey)(?:\s[^<>\r\n]*)?(?<!/)>)"
+    r"(?i)(<(?:[\w.\-]+:)?(password|passwd|passphrase|privateKey)(?:\s[^<>\r\n]*)?(?<!/)>)"
     rf"(?=\S|[^\r\n]{{0,400}}?(?:</(?:[\w.\-]+:)?\2\s*>|{_XML_POSITION}))"
     rf"[^\r\n]*?(?=</(?:[\w.\-]+:)?\2\s*>|{_XML_POSITION}|[\r\n]|$)"
 )
@@ -104,7 +130,22 @@ _XML_CUT_EXCERPT = re.compile(rf"(\bseen \.\.\.)(?!<)[^\r\n]{{1,400}}?(?={_XML_P
 #: ``end tag name </cd9> must match start tag name <password>``.
 _XML_MISREAD_TAG = re.compile(
     r"(?i)(\bend tag name </)[^\s>]{1,400}"
-    r"(?=> must match start tag name <(?:[\w.\-]+:)?(?:password|passphrase|privateKey)>)"
+    r"(?=> must match start tag name <(?:[\w.\-]+:)?(?:password|passwd|passphrase|privateKey)>)"
+)
+
+#: The value in an attribute: ``<password value="x"/>``, and NuGet's
+#: ``<add key="ClearTextPassword" value="x"/>`` with the two in either order.
+_XML_VALUE_ATTRIBUTE = re.compile(
+    r"(?i)(<(?:[\w.\-]+:)?(?:password|passwd|passphrase|privateKey)\s[^<>\r\n]{0,400}?"
+    r"\bvalue\s*=\s*)([\"'])(?:(?!\2)[^\r\n])*\2"
+)
+_XML_ADD_KEY_VALUE = re.compile(
+    r"(?i)(<add\s[^<>\r\n]{0,400}?\bkey\s*=\s*[\"'][^\"'\r\n]{0,200}?password[^\"'\r\n]{0,200}[\"']"
+    r"[^<>\r\n]{0,400}?\bvalue\s*=\s*)([\"'])(?:(?!\2)[^\r\n])*\2"
+)
+_XML_ADD_VALUE_KEY = re.compile(
+    r"(?i)(<add\s[^<>\r\n]{0,400}?\bvalue\s*=\s*)([\"'])(?:(?!\2)[^\r\n]){0,2000}\2"
+    r"(?=[^<>\r\n]{0,400}?\bkey\s*=\s*[\"'][^\"'\r\n]{0,200}?password)"
 )
 
 _SECRET_PATTERNS_URL = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@]+@(?!sha\d+:)")
@@ -113,6 +154,9 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (_XML_CUT_EXCERPT, r"\1***"),
     (_XML_MISREAD_TAG, r"\1***"),
     (_XML_ELEMENT, r"\1***"),
+    (_XML_VALUE_ATTRIBUTE, r"\1\2***\2"),
+    (_XML_ADD_KEY_VALUE, r"\1\2***\2"),
+    (_XML_ADD_VALUE_KEY, r"\1\2***\2"),
     # HTTP Authorization schemes Bearer would miss. Verbose Trivy / cdxgen
     # registry round-trips (``--debug``, ``CDXGEN_DEBUG_MODE=debug``) emit
     # ``Authorization: Basic <b64(user:pass)>`` and ``Authorization: token
@@ -228,6 +272,7 @@ def scrub_secrets(line: str) -> str:
     leaking the un-scrubbed line downstream (security review, low severity).
     """
     try:
+        line = _SETTINGS_ERROR.sub(_hide_settings_error, line)
         for pattern, replacement in _SECRET_PATTERNS:
             line = pattern.sub(replacement, line)
         if "%" in line:

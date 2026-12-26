@@ -9,14 +9,24 @@
 # tests/unit/test_public_url_script.py holds the two rules together.
 
 # The APP_ENV the backend container gets: the shell, then .env, then the
-# default in the compose file.
+# default in the compose files in use (COMPOSE_FILE, as compose_args.sh reads
+# it), where the last file that sets one wins.
 effective_app_env() {
-  local value="${APP_ENV:-}"
+  local value="${APP_ENV:-}" files="${COMPOSE_FILE:-}" file found
+  local -a list
   if [[ -z "$value" && -f .env ]]; then
     value="$(sed -n 's/^APP_ENV=//p' .env | tail -1)"
   fi
-  if [[ -z "$value" && -f docker-compose.yml ]]; then
-    value="$(sed -nE 's/^[[:space:]]*APP_ENV: \$\{APP_ENV:-([A-Za-z]+)\}.*/\1/p' docker-compose.yml | head -1)"
+  if [[ -z "$value" ]]; then
+    if [[ -z "$files" && -f .env ]]; then
+      files="$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1)"
+    fi
+    IFS=':' read -r -a list <<<"${files:-docker-compose.yml}"
+    for file in "${list[@]}"; do
+      [[ -f "$file" ]] || continue
+      found="$(sed -nE 's/^[[:space:]]*APP_ENV: \$\{APP_ENV:-([A-Za-z]+)\}.*/\1/p' "$file" | head -1)"
+      value="${found:-$value}"
+    done
   fi
   printf '%s\n' "${value:-prod}" | tr '[:upper:]' '[:lower:]'
 }

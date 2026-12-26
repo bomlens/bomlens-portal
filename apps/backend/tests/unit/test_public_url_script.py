@@ -101,7 +101,25 @@ def test_the_app_env_comes_from_the_shell_then_dot_env_then_the_compose_file(
     assert _call(tmp_path, "effective_app_env", app_env="PROD") == "prod"
 
 
-def _network_step(tmp_path: Path, install_host: str | None) -> subprocess.CompletedProcess[str]:
+@pytest.mark.parametrize("where", ["shell", "dot-env"])
+def test_app_env_comes_from_the_compose_files_in_use(tmp_path: Path, where: str) -> None:
+    for name in ("docker-compose.yml", "docker-compose.dev.yml"):
+        shutil.copy(REPO_ROOT / name, tmp_path)
+    for files, expected in (
+        ("docker-compose.dev.yml", "dev"),
+        ("docker-compose.yml:docker-compose.dev.yml", "dev"),
+        ("docker-compose.yml", "prod"),
+    ):
+        line = f"COMPOSE_FILE={files}\n" if where == "dot-env" else ""
+        (tmp_path / ".env").write_text(f"APP_ENV=\n{line}")
+        shell = {"COMPOSE_FILE": files} if where == "shell" else {}
+        done = _network_step(tmp_path, "http://localhost:5173", keep=True, **shell)
+        assert done.returncode == (1 if expected == "prod" else 0), (files, done.stderr)
+
+
+def _network_step(
+    tmp_path: Path, install_host: str | None, *, keep: bool = False, **shell: str
+) -> subprocess.CompletedProcess[str]:
     """install.sh's own "Network configuration" step, in a scratch directory."""
     text = (REPO_ROOT / "scripts" / "install.sh").read_text()
     step = text[text.index('title "Network configuration"') : text.index("# 3b. AUTO_MIGRATE")]
@@ -112,9 +130,10 @@ def _network_step(tmp_path: Path, install_host: str | None) -> subprocess.Comple
         'set -euo pipefail; GREEN= RED= RESET= NO_PROMPT=1; title() { :; }\n'
         f'ROOT_DIR="{REPO_ROOT}"\n{helpers}\n{step}'
     )
-    shutil.copy(REPO_ROOT / "docker-compose.yml", tmp_path)
-    shutil.copy(REPO_ROOT / ".env.example", tmp_path / ".env")
-    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin"}
+    if not keep:
+        shutil.copy(REPO_ROOT / "docker-compose.yml", tmp_path)
+        shutil.copy(REPO_ROOT / ".env.example", tmp_path / ".env")
+    env = {"PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin", **shell}
     if install_host is not None:
         env["INSTALL_HOST"] = install_host
     assert BASH is not None

@@ -254,9 +254,10 @@ class Test_scrub_secrets:
         from tasks._progress import _scrub_secrets
 
         lines = _MAVEN_SETTINGS_ERRORS.read_text(encoding="utf-8").splitlines()
-        assert len(lines) == 13
+        assert len(lines) == 29
         # Every fragment of every password in the files, however it was cut.
         fragments = ("Zx9q", "Key7", "Zz9", "bad-more", "Tst", "ab3D", "DDDD", "cd9", "one two")
+        place = re.compile(r"settings (/settings/\w+\.xml): \*\*\*  @ \1, line \d+, column \d+$")
         # The last two lines are about another element: nothing to hide.
         for line in lines[:-2]:
             assert any(f in line for f in fragments), line
@@ -264,7 +265,7 @@ class Test_scrub_secrets:
             assert not any(f in out for f in fragments), out
             assert "***" in out
             # What an operator needs to fix the file is still there.
-            assert re.search(r"\.\.\. @\d+:\d+\)  @ /settings/\w+\.xml, line \d+", out), out
+            assert place.search(out), out
         for line in lines[-2:]:
             assert _scrub_secrets(line) == line
         # The same text in one piece, as cdxgen's stderr is scrubbed.
@@ -272,9 +273,76 @@ class Test_scrub_secrets:
         assert not any(f in whole for f in fragments)
         assert len(whole.splitlines()) == len(lines)
 
+    def test_a_cut_settings_error_is_hidden_wherever_it_ends(self) -> None:
+        """The scan log and the error message keep the front of a long line."""
+        from tasks._progress import _scrub_secrets
+
+        for line in _MAVEN_SETTINGS_ERRORS.read_text(encoding="utf-8").splitlines()[:-2]:
+            header = line.index(": ") + 2
+            for end in range(header, len(line)):
+                out = _scrub_secrets(line[:end])
+                if end > header:
+                    # ``: ***``, then the file, line and column once all are there.
+                    assert re.fullmatch(
+                        r"\[FATAL\] Non-parseable settings(?: /settings/\w+\.xml)?: \*\*\*"
+                        r"(?:  @ /settings/\w+\.xml, line \d+, column \d+)?",
+                        out,
+                    ), out
+
     @pytest.mark.parametrize(
         ("raw", "expected"),
         [
+            # Maven 4 names no file on the line. Written by hand.
+            (
+                "[ERROR] Non-parseable settings: Undeclared general entity \"Key7\"",
+                "[ERROR] Non-parseable settings: ***",
+            ),
+            (
+                "Non-parseable settings /s.xml: Unexpected close tag </Key7>; expected </Zx9q>.",
+                "Non-parseable settings /s.xml: ***",
+            ),
+            # A value shaped like the place at the end is not kept.
+            (
+                "Non-parseable settings /s.xml: seen ...  @ /Key7, line 1, column 2",
+                "Non-parseable settings /s.xml: ***",
+            ),
+            ("Non-parseable settings", "Non-parseable settings"),
+        ],
+    )
+    def test_other_settings_errors(self, raw: str, expected: str) -> None:
+        from tasks._progress import _scrub_secrets
+
+        assert _scrub_secrets(raw) == expected
+
+    def test_the_element_rules_work_without_the_settings_header(self) -> None:
+        """The second layer, which the first one hides in the test above."""
+        from tasks._progress import _scrub_secrets
+
+        for line in _MAVEN_SETTINGS_ERRORS.read_text(encoding="utf-8").splitlines()[:11]:
+            text = line[line.index(": ") + 2 :]
+            out = _scrub_secrets(text)
+            assert "***" in out
+            for part in ("Zx9q", "Key7", "Zz9", "bad-more", "Tst", "ab3D", "DDDD", "cd9"):
+                assert part not in out, out
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("<passwd>hunter2</passwd>", "<passwd>***</passwd>"),
+            ("<password value='hun\"ter2'/>", "<password value='***'/>"),
+            ('<password id="a" value="hunter2" />', '<password id="a" value="***" />'),
+            (
+                '<add key="ClearTextPassword" value="hunt\'er2" />',
+                '<add key="ClearTextPassword" value="***" />',
+            ),
+            (
+                '<add value="hunter2" key="ClearTextPassword"/>',
+                '<add value="***" key="ClearTextPassword"/>',
+            ),
+            (
+                '<add key="Username" value="ci"/><add key="Password" value="hunter2"/>',
+                '<add key="Username" value="ci"/><add key="Password" value="***"/>',
+            ),
             ("<password>hunter2</password>", "<password>***</password>"),
             ("<PassWord>hunter2</PASSWORD> x", "<PassWord>***</PASSWORD> x"),
             ('<password a="1">hunter2</password>', '<password a="1">***</password>'),
@@ -303,6 +371,7 @@ class Test_scrub_secrets:
             "<password/> and <password /> are empty",
             "<passwordPolicy>strict</passwordPolicy>",
             "<username>scan-reader</username>",
+            '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />',
             "the class was last seen ... in module core",
             "Non-parseable POM /p/pom.xml: (position: START_TAG seen ...<version>1.0&<... @6:20)",
         ],
@@ -312,7 +381,19 @@ class Test_scrub_secrets:
 
         assert _scrub_secrets(clean) == clean
 
-    @pytest.mark.parametrize("unit", ["<password> ", "<password>a", "<password ", "seen ...a"])
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            "<password> ",
+            "<password>a",
+            "<password ",
+            "seen ...a",
+            "Non-parseable settings /a: ",
+            "<password value='",
+            "<add key='password' ",
+            "<add value='a' ",
+        ],
+    )
     def test_repeated_xml_words_stay_cheap(self, unit: str) -> None:
         from tasks._progress import _scrub_secrets
 
