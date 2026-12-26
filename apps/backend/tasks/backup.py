@@ -81,6 +81,7 @@ from urllib.parse import unquote, urlparse
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import func, select
 
 from core.config import backup_subprocess_timeout_seconds, database_url
 from core.db import sync_session_scope
@@ -263,9 +264,12 @@ def _emit_audit(
     action: str,
     target_id: str | None,
     diff: dict[str, Any],
+    lock_timeout: str | None = None,
 ) -> None:
     """Write an ``AuditLog`` row from inside a Celery task."""
     with sync_session_scope() as session:
+        if lock_timeout is not None:
+            session.execute(select(func.set_config("lock_timeout", lock_timeout, True)))
         row = AuditLog(
             actor_user_id=actor_user_id,
             team_id=None,
@@ -279,6 +283,30 @@ def _emit_audit(
         )
         session.add(row)
         session.commit()
+
+
+#: How long the record of a failed restore waits for ``audit_logs``.
+_FAILURE_RECORD_LOCK_TIMEOUT = "10s"
+
+
+def _emit_restore_failed(
+    *, actor_user_id: uuid.UUID | None, name: str, diff: dict[str, Any]
+) -> None:
+    """Record a failed restore without hiding why it failed.
+
+    The caller raises the restore's own error next. A psql that is still
+    rolling back can hold ``audit_logs``, so the wait for it is bounded.
+    """
+    try:
+        _emit_audit(
+            actor_user_id=actor_user_id,
+            action="backup.restore_failed",
+            target_id=name,
+            diff=diff,
+            lock_timeout=_FAILURE_RECORD_LOCK_TIMEOUT,
+        )
+    except Exception as exc:
+        log.error("admin.backup.restore_failed_not_recorded", name=name, diff=diff, error=str(exc))
 
 
 def _read_manifest(name: str) -> dict[str, Any]:
@@ -578,10 +606,9 @@ def _require_backup_artifacts(
         if (backup_path / artifact).is_file():
             continue
         log.error("admin.backup.restore_artifact_missing", name=name, artifact=artifact)
-        _emit_audit(
+        _emit_restore_failed(
             actor_user_id=actor_uuid,
-            action="backup.restore_failed",
-            target_id=name,
+            name=name,
             diff={"error": "incomplete_artifacts", "missing": artifact},
         )
         raise RestoreTaskError(f"missing artifact: {artifact}")
@@ -632,10 +659,9 @@ def _verify_backup_checksums(
             # one -- only the pre-flight's insistence on a manifest kept an
             # unaccounted-for artifact out, and relaxing that would have taken
             # the checksum check with it silently.
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"error": "checksum_missing", "artifact": fname},
             )
             raise RestoreTaskError(
@@ -644,10 +670,9 @@ def _verify_backup_checksums(
             )
         actual = _sha256_file(artifact_path)
         if actual != expected:
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={
                     "error": "checksum_mismatch",
                     "artifact": fname,
@@ -1337,10 +1362,9 @@ def _run_restore(
         backup_path = get_backup_path(name)
     except BackupNotFoundError as exc:
         log.error("admin.backup.restore_target_missing", name=name, error=str(exc))
-        _emit_audit(
+        _emit_restore_failed(
             actor_user_id=actor_uuid,
-            action="backup.restore_failed",
-            target_id=name,
+            name=name,
             diff={"error": "not_found"},
         )
         raise RestoreTaskError(f"backup not found: {name}") from exc
@@ -1364,37 +1388,36 @@ def _run_restore(
             _check_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
         except RestoreTaskError as exc:
             log.error("admin.backup.security_checks_refused", name=name, error=str(exc))
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"stage": "security_checks_check", "error": str(exc)[-512:]},
             )
             raise
 
+    stage = "psql_restore"
     try:
         try:
             _run_psql_restore(backup_path / "postgres.sql.gz")
         except RestoreTaskError as exc:
             log.error("admin.backup.psql_restore_failed", name=name, error=str(exc))
-            _emit_audit(
+            _emit_restore_failed(
                 actor_user_id=actor_uuid,
-                action="backup.restore_failed",
-                target_id=name,
+                name=name,
                 diff={"stage": "psql_restore", "error": str(exc)[-512:]},
             )
             raise
 
         if (backup_path / "workspace.tar.gz").is_file():
+            stage = "workspace_extract"
             try:
                 _extract_workspace_archive(backup_path / "workspace.tar.gz")
             # KeyError: a hard link whose target is not in the archive.
             except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error("admin.backup.workspace_extract_failed", name=name, error=str(exc))
-                _emit_audit(
+                _emit_restore_failed(
                     actor_user_id=actor_uuid,
-                    action="backup.restore_failed",
-                    target_id=name,
+                    name=name,
                     diff={"stage": "workspace_extract", "error": str(exc)[-512:]},
                 )
                 if isinstance(exc, RestoreTaskError):
@@ -1404,6 +1427,7 @@ def _run_restore(
         # A backup from before this artifact existed leaves the files as they
         # are; the reclaim task removes those no run points at.
         if (backup_path / SECURITY_CHECK_ARCHIVE).is_file():
+            stage = "security_checks_extract"
             try:
                 _extract_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
             # KeyError: a hard link whose target is not in the archive.
@@ -1411,22 +1435,20 @@ def _run_restore(
                 log.error(
                     "admin.backup.security_checks_extract_failed", name=name, error=str(exc)
                 )
-                _emit_audit(
+                _emit_restore_failed(
                     actor_user_id=actor_uuid,
-                    action="backup.restore_failed",
-                    target_id=name,
+                    name=name,
                     diff={"stage": "security_checks_extract", "error": str(exc)[-512:]},
                 )
                 if isinstance(exc, RestoreTaskError):
                     raise
                 raise RestoreTaskError(f"security check extract failed: {exc}") from exc
     except SoftTimeLimitExceeded:
-        log.error("admin.backup.restore_time_limit", name=name)
-        _emit_audit(
+        log.error("admin.backup.restore_time_limit", name=name, stage=stage)
+        _emit_restore_failed(
             actor_user_id=actor_uuid,
-            action="backup.restore_failed",
-            target_id=name,
-            diff={"stage": "time_limit", "error": "the restore reached its time limit"},
+            name=name,
+            diff={"stage": stage, "error": "the restore reached its time limit"},
         )
         raise
     finally:

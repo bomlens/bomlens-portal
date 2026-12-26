@@ -411,3 +411,32 @@ def test_a_link_to_nothing_in_the_archive_is_a_recorded_failure(install: _Instal
         install.restore()
     (entry,) = install.audit.all_added
     assert (entry.action, entry.diff["stage"]) == ("backup.restore_failed", "workspace_extract")
+
+
+def test_a_failure_record_does_not_wait_for_a_locked_audit_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The psql of a stopped restore can still hold the table."""
+    from tasks import backup as task_module
+
+    name = f"locked-{uuid.uuid4()}"
+    monkeypatch.setattr(task_module, "_FAILURE_RECORD_LOCK_TIMEOUT", "300ms")
+    require_database_url()
+    engine = sa.create_engine(
+        sa.engine.make_url(database_url()).set(drivername="postgresql+psycopg2")
+    )
+    count = sa.text("SELECT count(*) FROM audit_logs WHERE target_id = :name")
+    try:
+        with engine.connect() as holder:
+            holder.execute(sa.text("SET LOCAL statement_timeout = '20s'"))
+            holder.execute(sa.text("LOCK TABLE audit_logs IN ACCESS EXCLUSIVE MODE"))
+            started = time.monotonic()
+            task_module._emit_restore_failed(actor_user_id=None, name=name, diff={"stage": "x"})
+            assert time.monotonic() - started < 10
+            holder.rollback()
+            assert holder.execute(count, {"name": name}).scalar_one() == 0
+            holder.rollback()
+            task_module._emit_restore_failed(actor_user_id=None, name=name, diff={"stage": "x"})
+            assert holder.execute(count, {"name": name}).scalar_one() == 1
+    finally:
+        engine.dispose()

@@ -63,6 +63,9 @@ class _FakeSession:
     def add(self, obj: Any) -> None:
         self.added.append(obj)
 
+    def execute(self, _statement: Any) -> None:
+        pass
+
     def commit(self) -> None:
         pass
 
