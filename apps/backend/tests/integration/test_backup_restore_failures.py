@@ -364,7 +364,7 @@ def test_a_restore_ended_by_a_time_limit_leaves_no_psql(
             raise AssertionError("psql never waited for the lock")
 
     monkeypatch.setattr(backup, "_require_table_owner", lambda: None)
-    monkeypatch.setattr(backup.subprocess, "Popen", _Popen)
+    monkeypatch.setattr(subprocess, "Popen", _Popen)
     engine = sa.create_engine(install.url)
     try:
         with engine.connect() as reader:
