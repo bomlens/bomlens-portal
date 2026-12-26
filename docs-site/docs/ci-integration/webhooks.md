@@ -11,7 +11,7 @@ sidebar_position: 4
 Webhooks let your Git host push events to the portal — typically `push` and `pull_request` (GitHub) / `merge_request` (GitLab) — and the portal kicks off a scan automatically. They are an alternative to running the scan from CI; many teams use both.
 
 :::note Audience
-`team_admin` configuring per-project webhooks; engineers wiring up the Git-host side. The portal endpoint is reachable from the public internet.
+Team Admin configuring per-project webhooks; engineers wiring up the Git-host side. The portal endpoint is reachable from the public internet.
 :::
 
 ## Endpoints
@@ -65,7 +65,7 @@ Calling this again on a project that already has a secret replaces it, and
 immediately, so deliveries fail until the new one reaches the SCM. That is the
 rotation path; there is no separate one.
 
-Requires `team_admin` on the team that owns the project.
+Requires Team Admin on the team that owns the project.
 
 #### Several projects on one repository {#shared-repository}
 
@@ -173,8 +173,8 @@ Unlike the `skipped_*` statuses, these two are errors: the delivery is not recor
 
 Both Git hosts retry deliveries on failure. The portal handles repeats with `delivery_id` deduplication:
 
-- GitHub provides `X-GitHub-Delivery` (a UUID per delivery).
-- GitLab provides `X-Gitlab-Webhook-UUID` (a UUID per delivery). Older GitLab versions omit it; the portal then falls back to an id derived from the payload, which is coarser — see [Troubleshooting](#a-second-push-to-the-same-merge-request-does-not-scan).
+- GitHub provides `X-GitHub-Delivery` (a UUID per event). Redelivering an event keeps its UUID.
+- GitLab provides `Idempotency-Key`, which stays the same when GitLab retries or resends a delivery. Without it the portal uses `X-Gitlab-Webhook-UUID`, which GitLab draws anew for every request, so a resend counts as a new delivery. Older GitLab versions omit both; the portal then falls back to an id derived from the payload, which is coarser (see [Troubleshooting](#a-second-push-to-the-same-merge-request-does-not-scan)).
 
 The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` with a unique index. Each project is checked on its own, because GitHub sends one event to every webhook of a repository under the same `X-GitHub-Delivery`: [several projects on one repository](#shared-repository) are each scanned once. A duplicate delivery returns 200 with `{"status": "duplicate"}` instead of triggering a second scan. This keeps the system idempotent across host-side retry storms.
 
@@ -222,9 +222,15 @@ Redelivering from the Git host still works at any point in that timeline - befor
 
 The duplicate check now runs first, so redelivering something that was already scanned answers `duplicate` whatever the capacity situation is, and its recorded outcome keeps saying `enqueued`. Only a delivery that was skipped for capacity, or whose capacity retry ended without a scan, is re-run. One recorded as `ignored` or `skipped_active_scan` answers `duplicate`.
 
-A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. A redelivery is then refused with `401`, like every delivery for an archived project, and the portal has no function that makes an archived project active again. A [follow-up scan](../reference/commit-pinned-scans.md#followup) waiting for the project is dropped too, but its delivery stays recorded as `skipped_active_scan`.
+A project that is archived while a retry is waiting is not scanned: the retry ends and the delivery is recorded as `skipped_project_archived`. A [follow-up scan](../reference/commit-pinned-scans.md#followup) waiting for the project is dropped too, but its delivery stays recorded as `skipped_active_scan`.
 
 These are reported as `200` rather than an error on purpose. A 4xx or 5xx makes the Git host retry, and a retry storm aimed at a portal that is already at its limit helps nobody.
+
+### Archived projects {#archived-projects}
+
+Every delivery for an archived project is refused with `401` and is not recorded. After the project is [restored](../user-guide/projects.md#restore), redeliver from the Git host what you still want scanned: a delivery refused while the project was archived, and one recorded as `skipped_project_archived`, are scanned. One recorded as `enqueued` or `skipped_active_scan` answers `duplicate`; start a scan instead.
+
+GitLab disables a webhook that keeps failing. If the project was archived for long, check the webhook in GitLab after the restore and send a test request to enable it again.
 
 ## Verify it worked
 

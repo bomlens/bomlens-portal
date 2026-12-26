@@ -15,7 +15,7 @@ The `/admin/audit` page exposes the toolbar (actor / target table / action / tim
 ![Admin Audit log — search toolbar with actor / target table / action filters and the row table](/img/screenshots/admin-audit-list.png)
 
 :::note Audience
-`super_admin` for org-wide reads; `team_admin` for team-scoped reads.
+`super_admin` for org-wide reads; `group_admin` for team-scoped reads.
 :::
 
 ## Schema
@@ -331,17 +331,27 @@ The daily `trustedoss.audit_log_retention_report` beat counts rows that are both
 
 <!-- docs-uat: id=audit-archive-truncate kind=shell ctx=host tier=nightly waiver=destructive-retention-archive-on-production-compose -->
 ```bash
-docker-compose -f docker-compose.yml exec postgres \
+# 1. Write the archive. -T keeps Compose from allocating a terminal, which
+#    would rewrite line endings in the dump.
+docker-compose -f docker-compose.yml exec -T postgres \
   pg_dump -U trustedoss -t audit_logs trustedoss | gzip > audit-archive-2024.sql.gz
 
-# Then delete rows older than the archive cutoff. There is no UI for this —
-# it requires a manual SQL session by design.
-docker-compose -f docker-compose.yml exec postgres \
-  psql -U trustedoss -d trustedoss \
-  -c "DELETE FROM audit_logs WHERE created_at < '2025-01-01';"
+# 2. Check the archive before anything is deleted. The first two commands must
+#    succeed; the third prints the number of rows in the archive.
+gzip -t audit-archive-2024.sql.gz
+zcat audit-archive-2024.sql.gz | grep -q '^-- PostgreSQL database dump complete$'
+zcat audit-archive-2024.sql.gz | awk '/^COPY /{f=1;next} /^\\\.$/{f=0} f' | wc -l
+
+# 3. Count the rows the purge will remove. The archive holds the whole table,
+#    so the number in step 2 must be at least this large.
+docker-compose -f docker-compose.yml exec -T postgres \
+  psql -U trustedoss -d trustedoss -tA \
+  -c "SELECT count(*) FROM audit_logs WHERE created_at < '2025-01-01';"
 ```
 
-The `DELETE` is **blocked at the DB layer** by the immutability triggers ([Schema](#schema)). For a deliberate retention purge, drop both triggers inside the same maintenance transaction, run the `DELETE`, and re-create the triggers before commit:
+Do not go on if `gzip -t` or the `grep` fails, or if the archive holds fewer rows than the count in step 3. Keep the archive somewhere other than the host that holds the database. If you can, restore it into a scratch database and look at it once.
+
+There is no UI for the delete; it requires a manual SQL session by design. The `DELETE` is **blocked at the DB layer** by the immutability triggers ([Schema](#schema)). For a deliberate retention purge, open a `psql` session on the database as the owner role and, inside one maintenance transaction, drop both triggers, run the `DELETE`, and re-create the triggers before commit:
 
 <!-- docs-uat: id=audit-retention-purge kind=sql ctx=postgres tier=nightly waiver=destructive-drops-triggers-and-deletes-rows -->
 ```sql

@@ -115,6 +115,18 @@ export function useTargetName(request: ChangeRequest): string | null {
   return query.data ?? null;
 }
 
+/** A project's name; its short id while loading or when it cannot be read. */
+export function useProjectName(id: string): string {
+  const query = useQuery({
+    queryKey: [...KEY, "name", "project", id, ""],
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async (): Promise<string> =>
+      (await api.get<{ name: string }>(`/v1/projects/${id}`)).data.name,
+  });
+  return query.data ?? shortId(id);
+}
+
 /**
  * The person who asked. The API names them by id only, so the name comes from
  * the deciding group's member list; "you" for the reader, else a short id.

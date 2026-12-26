@@ -11,7 +11,7 @@ sidebar_position: 8
 CI·웹훅 자동화는 push·pull request·merge request 마다 스캔을 트리거합니다. 제한이 없으면 프로젝트당 거의 동일한 스냅샷이 수천 개 쌓입니다. 포털은 이력을 유용하게, 디스크를 유한하게 유지하기 위해 **보존 모델**을 둡니다 — 타겟별 최신 성공 스캔만 *live*로 남고, 더 오래된 스냅샷은 *superseded* 되어 grace 윈도우 후 회수되며, release로 명시한 스캔은 영구 보존됩니다.
 
 :::note 대상 독자
-자동 스캔을 수신하는 포털을 운영하는 `super_admin` 및 `team_admin`. `.env` 편집과 `docker-compose up -d`에 익숙해야 합니다. 스캔 단위 라이프사이클(queued → running → succeeded)은 [스캔](../user-guide/scans.md)을 참고하십시오.
+자동 스캔을 수신하는 포털을 운영하는 `super_admin` 및 `group_admin`. `.env` 편집과 `docker-compose up -d`에 익숙해야 합니다. 스캔 단위 라이프사이클(queued → running → succeeded)은 [스캔](../user-guide/scans.md)을 참고하십시오.
 :::
 
 ## 보존 모델 {#the-retention-model}
@@ -134,11 +134,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 | 조건 | 요구 / 응답 |
 |---|---|
-| 호출자 역할 | **소유** 팀의 `developer` 이상. `force=true`는 `team_admin` 이상 필요. |
+| 호출자 역할 | **소유** 팀의 `developer` 이상. `force=true`는 `group_admin` 이상 필요. |
 | 타 팀의 스캔 | `404 Not Found` — 타 팀 스캔은 존재 은닉됩니다. `404`가 스캔 존재를 확인해 주지 않습니다. |
 | 스캔이 `queued`·`running` | `409 Conflict` — RFC 7807 본문에 `scan_active: true`가 담깁니다. 활성 스캔은 삭제할 수 없으니 [먼저 취소](../user-guide/scans.md#스캔-취소)한 뒤 삭제하십시오. |
-| `release` 라벨 보유, `force` 없음 | `409 Conflict` — RFC 7807 본문에 `scan_release_protected: true`가 담깁니다. `team_admin`으로 `?force=true`를 붙여 재요청하십시오. |
-| 비-`team_admin`의 `force=true` | `403 Forbidden` — release 보호 스캔의 강제 삭제는 `team_admin`이 필요합니다. |
+| `release` 라벨 보유, `force` 없음 | `409 Conflict` — RFC 7807 본문에 `scan_release_protected: true`가 담깁니다. `group_admin`으로 `?force=true`를 붙여 재요청하십시오. |
+| 비-`group_admin`의 `force=true` | `403 Forbidden` — release 보호 스캔의 강제 삭제는 `group_admin`이 필요합니다. |
 | 삭제됨 | `204 No Content`. 아티팩트·행이 사라지며 감사 로그가 `scans` `delete` 이벤트를 기록합니다. |
 
 ## 정상 동작 확인 {#verify-it-worked}

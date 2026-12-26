@@ -38,9 +38,9 @@ Evaluating rather than installing? Click through the read-only
 
 | Capability | Detail |
 |---|---|
-| Component detection | `cdxgen` discovers packages across 30+ language ecosystems (npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems, …). |
+| Component detection | Discovers packages across 30+ language ecosystems (npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems, …). |
 | License classification | Allowed / conditional / forbidden tiers, with auto-generated `NOTICE` files. Forbidden licenses block the build. |
-| Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory + EPSS + KEV via a local DB. New CVEs are picked up automatically on the weekly DB refresh. |
+| Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory via a local DB. CISA KEV and EPSS are fetched separately and added for prioritization (EPSS is off until you enable it). New CVEs are picked up automatically on the weekly DB refresh. |
 | Container scanning | Trivy detects OS-package CVEs in container images. |
 | SBOM export | CycloneDX (JSON / XML) and SPDX (JSON / Tag-Value), byte-stable. |
 | SBOM ingest | Upload a CycloneDX or SPDX SBOM your own tooling produced; BomLens Portal scores its conformance (pass / warn / fail) and matches CVEs without cloning your source. |
@@ -50,10 +50,11 @@ Evaluating rather than installing? Click through the read-only
 
 ## What it is not
 
-- **Not a SAST scanner.** No source-code analysis for your own code — the
-  portal focuses on third-party components.
-- **Not a vulnerability database.** It consumes feeds (NVD, OSV, GHSA, EPSS,
-  KEV) via Trivy but does not curate them.
+- **Not a SAST scanner.** It does not analyse your own source code itself, but
+  it ingests SARIF results from your SAST tools and manages them. The scan
+  itself focuses on third-party components.
+- **Not a vulnerability database.** It consumes feeds (NVD, OSV, GHSA via the
+  Trivy database; CISA KEV and EPSS as separate feeds) but does not curate them.
 - **Not a hosted service by default.** Ships as `docker-compose` or a Helm
   chart you run yourself. A read-only [static demo](https://bomlens.github.io/bomlens-portal/demo/) runs in
   your browser.

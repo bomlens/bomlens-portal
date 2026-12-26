@@ -254,6 +254,14 @@ Leave signing off if your organization cannot accept a public record. It is off 
 
    cosign prompts for a password to encrypt the private key at rest (or reads `COSIGN_PASSWORD` if exported). The helper runs on the host and needs cosign on your PATH (see [Install cosign](#2-install-cosign)). Running it in a worker container does not work: the script is not in the image, and `/cosign` is mounted read-only.
 
+   cosign writes `cosign.key` readable by its owner only, and the worker runs as uid 1000. If another account ran the helper, give the file to that uid:
+
+   ```bash
+   sudo chown 1000:1000 ./secrets/cosign/cosign.key
+   ```
+
+   To keep your own account as the owner, use the group instead: `sudo chgrp 1000 ./secrets/cosign/cosign.key && chmod 640 ./secrets/cosign/cosign.key`. Do not make the file readable by everyone. The numbers are those of the host: an account there that has uid 1000, or is in group 1000, can read the key too. Check with `getent passwd 1000` and `getent group 1000`. A key the worker cannot read leaves scans unsigned, with `permission denied` in the worker log.
+
 2. Encrypt the private-key password with the app's Fernet key so it can live in `.env` as ciphertext (never plaintext). Run it **inside** the worker so it uses the same key the app decrypts with at signing time:
 
    ```bash

@@ -11,7 +11,7 @@ sidebar_position: 6
 **승인** 페이지에는 컴포넌트 승인, 결과 상태 변경, 결과 예외의 세 가지 요청이 모입니다. **조건부 라이선스**(LGPL, MPL, EPL, CDDL)를 보유한 컴포넌트는 승인 워크플로우를 트리거합니다. 빌드는 진행되지만 충분한 권한을 가진 검토자가 처리할 때까지 컴포넌트는 이 페이지에 등장합니다. 나머지 두 가지는 [결과 워크플로우의 요청](#findings-requests)에서 다룹니다.
 
 :::note 대상 독자
-승인을 요청하는 엔지니어; 요청을 처리하는 법무·컴플라이언스 검토자 및 `team_admin` 이상 멤버.
+승인을 요청하는 프로젝트 소속 팀의 `developer` 이상 엔지니어; 요청을 처리하는 법무·컴플라이언스 검토자 및 팀 관리자 이상 멤버.
 :::
 
 ## 상태 머신
@@ -24,7 +24,7 @@ sidebar_position: 6
 | 상태 | 설정 주체 | 의미 |
 |---|---|---|
 | **대기** | 자동, 조건부 라이선스 컴포넌트 첫 탐지 시. | 검토자 배정 대기. |
-| **검토 중** | 검토자(`team_admin` 이상). | 검토자가 요청을 받아 조사 중. |
+| **검토 중** | 검토자(팀 관리자 이상). | 검토자가 요청을 받아 조사 중. |
 | **승인** | 검토자. | 명시된 의무사항을 따른다는 전제로 컴포넌트 사용 승인. |
 | **반려** | 검토자. | 컴포넌트 제거 권장; 결정은 감사용으로 기록. [반려 결정 caveat](#rejected-verdict) 참고 — v0.10.0에서 빌드 게이트는 반려 결정에 자동으로 차단되지 **않습니다**. |
 
@@ -78,7 +78,7 @@ sidebar_position: 6
 - 해당 프로젝트의 컴포넌트에 대한 결정을 잠금.
 - 결정을 감사 로그에 기록.
 - 다음 스캔에서 프로젝트 리스크 점수 갱신.
-- (알림 트리거 활성화 시) 요청자와 팀에게 이메일 발송.
+- 요청이 승인되거나 반려되면 요청자에게 알립니다(`approval_state_changed`: 인앱, 요청자의 해당 채널 스위치가 켜져 있으면 Slack 또는 Teams 추가). 이메일은 보내지 않고 팀에도 알리지 않으며, 스캔이 만든 요청에는 알릴 요청자가 없습니다.
 
 ### 반려(Rejected) 결정 {#rejected-verdict}
 
@@ -187,13 +187,17 @@ sidebar_position: 6
 
 ## 외부 검토 시스템 통합
 
-포털은 Webhook을 통해 승인 요청을 외부 시스템(예: Jira)에 게시할 수 있습니다. [admin 알림](../admin-guide/vulnerability-data.md#알림) 참고. **승인 요청** 트리거가 같은 이벤트를 이메일, Slack, Teams, outbound HTTP POST로 연결합니다.
+컴포넌트 승인 요청을 만들 때는 알림도, 외부로 나가는 이벤트도 없습니다. 검토자는 **승인** 화면에서 대기 중인 요청을 확인하거나, 로그인한 사용자의 액세스 토큰으로 API에서 읽습니다([API 개요](../reference/api-overview.md) 참고).
 
-전형적 흐름:
+<!-- docs-uat: id=approvals-pending-queue-api kind=api auth=admin url=/v1/approvals?status=pending expect=status:200 tier=nightly -->
+```bash
+curl -sS -H "Authorization: Bearer <access-token>" \
+  "https://<your-portal>/v1/approvals?status=pending"
+```
 
-1. 스캔 파이프라인이 대기 요청을 생성하면 포털이 Jira automation에 POST합니다.
-2. Jira가 티켓을 생성하고 법무 검토자를 배정합니다.
-3. 검토자가 포털에서 처리하면 포털이 결정을 Jira로 POST하고, Jira가 티켓을 종료합니다.
+외부 검토 시스템 연동은 이 호출을 기반으로 만듭니다. 목록을 주기적으로 조회해 새 요청마다 조직의 트래커에 티켓을 만듭니다.
+
+포털이 보내는 이벤트는 요청이 결정될 때 한 번입니다. 사람이 연 요청을 승인하거나 반려하면 `approval_state_changed`가 요청자에게 가고, `TICKET_WEBHOOK_URL`이 설정되어 있으면 [티켓 웹훅](../admin-guide/ticket-integration.md)으로도 갑니다.
 
 ## 정상 동작 확인
 
@@ -214,7 +218,7 @@ sidebar_position: 6
    ```
 
 <!-- docs-uat: id=approvals-requester-notified kind=sql ctx=postgres expect=rows:>0 retry=10x3s tier=nightly -->
-3. 원래 요청자(있다면)가 팀의 알림 설정에 따라 알림 수신.
+3. 원래 요청자(있다면)가 인앱 알림을 받고, 해당 채널이 설정되어 있고 환경설정에서 켜져 있으면 Slack 또는 Teams 메시지도 받습니다.
 
    ```sql
    SELECT count(*) FROM notifications
@@ -232,7 +236,7 @@ sidebar_position: 6
 
 ### 요청에 대해 검토 시작을 누를 수 없음
 
-프로젝트 소속 팀에서 `team_admin` 이상이 필요합니다. 팀 admin에게 위임을 요청하거나 프로젝트의 소속 팀을 변경하세요.
+프로젝트 소속 팀에서 팀 관리자 이상이 필요합니다. 팀 admin에게 위임을 요청하거나 프로젝트의 소속 팀을 변경하세요.
 
 ### 반려 결정이 다음 CI 빌드를 차단하지 않음
 
@@ -249,10 +253,10 @@ sidebar_position: 6
 - 큐 툴바의 프로젝트 / 라이선스 / 컴포넌트 / 요청자 필터 — 예정. 현재는 **상태**와 **날짜 범위**만 노출.
 - 큐 행의 라이선스 / 검토자 / 사유 컬럼 — 예정. 현재는 드로어 안에서만 노출됩니다.
 - "New request" UI 폼(프로젝트 / purl / 사유) — 예정. 현재 수동 요청 시드는 `POST /v1/approvals` 엔드포인트뿐입니다.
-- `team_admin` 검토자를 위한 다중 선택 일괄 결정 — 예정.
+- 팀 관리자 검토자를 위한 다중 선택 일괄 결정 — 예정.
 
 ## 함께 보기
 
 - [컴포넌트·라이선스](./components-and-licenses.md)
 - [감사 로그](../admin-guide/audit-log.md)
-- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#역할)
+- [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#roles)

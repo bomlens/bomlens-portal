@@ -71,8 +71,20 @@ def _accessors() -> list[tuple[str, Callable[[], Any]]]:
     return sorted(found, key=lambda item: item[0])
 
 
+def cors_origins() -> None:
+    """The rule ``main.py`` applies while the app is built.
+
+    ``validate_cors_origins`` takes arguments, so :func:`_accessors` leaves it
+    out, and an ``http://`` origin in production passed this check and then
+    kept the backend restarting.
+    """
+    from core.config import app_env, cors_allowed_origins, validate_cors_origins
+
+    validate_cors_origins(cors_allowed_origins(), env=app_env())
+
+
 def run(*, quiet: bool) -> int:
-    accessors = _accessors()
+    accessors = [*_accessors(), ("CORS_ALLOWED_ORIGINS", cors_origins)]
     failures: list[tuple[str, str]] = []
     for name, fn in accessors:
         try:

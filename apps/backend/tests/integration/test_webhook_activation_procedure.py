@@ -272,3 +272,101 @@ async def test_the_stored_value_is_not_the_secret(
         "the stored ciphertext does not decrypt back to the issued secret, so "
         "the gateway will refuse every delivery for this project"
     )
+
+
+async def _admin_elsewhere(
+    session: AsyncSession, org, team, role: str | None  # noqa: ANN001
+) -> dict[str, str]:
+    """A group admin of another group, holding ``role`` (or nothing) in ``team``."""
+    user = await make_user(session, full_name="Ola Elsewhere")
+    other = await make_team(session, organization=org)
+    await make_membership(session, user=user, team=other, role="group_admin")
+    if role is not None:
+        await make_membership(session, user=user, team=team, role=role)
+    await session.commit()
+    return {
+        "Authorization": (
+            f"Bearer {create_access_token(subject=str(user.id), role='group_admin')}"
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    ("role", "detail"),
+    [
+        ("viewer", "role >= group_admin in the project's group"),
+        ("developer", "role >= group_admin in the project's group"),
+        # Out of reach: the answer every project route gives an outsider.
+        (None, "actor is not a member of team"),
+    ],
+)
+@pytest.mark.parametrize("issued_before", [True, False])
+async def test_an_admin_of_another_group_cannot_issue_the_secret(
+    session: AsyncSession,
+    client: AsyncClient,
+    role: str | None,
+    detail: str,
+    issued_before: bool,
+) -> None:
+    """The role that counts is the one in the project's own group, and a
+    refusal leaves the stored secret as it was."""
+    org = await make_organization(session)
+    team = await make_team(session, organization=org)
+    project = await make_project(
+        session, team=team, git_url=f"https://example.com/acme/{uuid.uuid4().hex[:12]}"
+    )
+    url = f"/v1/projects/{project.id}/webhook-secret"
+    if issued_before:
+        issued = await client.post(
+            url, json={"provider": "github"}, headers=await _team_admin_of(session, team)
+        )
+        assert issued.status_code == 201, issued.text
+    await session.refresh(project)
+    before = (project.webhook_secret_encrypted, project.webhook_provider)
+    assert (before[0] is not None) is issued_before
+
+    response = await client.post(
+        url,
+        json={"provider": "gitlab"},
+        headers=await _admin_elsewhere(session, org, team, role),
+    )
+    assert response.status_code == 403, response.text
+    assert detail in response.json()["detail"]
+
+    await session.refresh(project)
+    assert (project.webhook_secret_encrypted, project.webhook_provider) == before
+
+
+async def test_a_demoted_admin_is_refused_while_the_role_cache_is_on(
+    session: AsyncSession,
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The role is read from the database, not from the cached principal."""
+    from sqlalchemy import update
+
+    from models import Membership
+
+    monkeypatch.setenv("PERMISSION_CACHE_TTL_SECONDS", "300")
+    org = await make_organization(session)
+    team = await make_team(session, organization=org)
+    project = await make_project(
+        session, team=team, git_url=f"https://example.com/acme/{uuid.uuid4().hex[:12]}"
+    )
+    headers = await _team_admin_of(session, team)
+    url = f"/v1/projects/{project.id}/webhook-secret"
+    assert (await client.post(url, json={"provider": "github"}, headers=headers)).status_code == 201
+    await session.refresh(project)
+    before = project.webhook_secret_encrypted
+
+    await session.execute(
+        update(Membership).where(Membership.team_id == team.id).values(role="viewer")
+    )
+    await session.commit()
+
+    refused = await client.post(url, json={"provider": "github"}, headers=headers)
+    assert refused.status_code == 403, refused.text
+    # The service's answer: the route's own gate still saw the cached role.
+    assert "project's group" in refused.json()["detail"]
+    await session.refresh(project)
+    assert project.webhook_secret_encrypted == before

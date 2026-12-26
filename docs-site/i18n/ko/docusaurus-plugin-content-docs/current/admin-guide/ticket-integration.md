@@ -38,6 +38,8 @@ sidebar_position: 10
 닫을 티켓을 만들 일은 아니고, 새 critical CVE나 검토 대기 컴포넌트는 대개
 그렇습니다.
 
+비밀번호 재설정 메시지는 그 계정의 이메일 주소로만 갑니다.
+
 사건은 알림 하나에 한 번 보내고, 어떤 알림은 여러 사람에게 갑니다. 매일 도는
 취약점 판정 정합 점검(`security_check` 종류,
 [취약점 판정 옮기기](./security-check-uploads.md#sca-verdict-cutover) 참고)은 결함을

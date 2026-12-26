@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+# CI only: publish container ports on 127.0.0.1 instead of on every address.
+#
+# GitHub's runner image runs an outbound-proxy on 127.0.0.2:443, so Traefik
+# cannot bind 0.0.0.0:443 there. Every check connects to 127.0.0.1.
+#
+# Every `up` and `run` on the stack has to include this file: docker-compose
+# 1.29 stops when the options of a network it finds differ from its files. A
+# later file replaces a network definition whole, so this one repeats the rest.
+networks:
+  trustedoss:
+    name: trustedoss
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: 127.0.0.1

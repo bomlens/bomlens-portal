@@ -159,36 +159,24 @@ sidebar_position: 4
 
 포털은 CI 차단 메커니즘을 하나 노출하며 이를 **빌드 게이트**라고
 부릅니다(일부 운영자 대상 맥락에서는 **정책 게이트**라는 표기도
-사용 — 동일한 대상입니다). 게이트는 다음을 평가합니다.
-
-1. 프로젝트의 심각도 하한(기본 `Critical`; 프로젝트별
-   `policy_gate.severity_floor` 구성 가능) 이상에 해당하는 CVE가
-   있는가?
-2. `forbidden` 라이선스 단계의 컴포넌트가 있는가?
-3. *(선택)* **EPSS** score가 `GATE_EPSS_THRESHOLD` 이상인 미해결
-   결과가 있는가? 이 세 번째 조건은 **기본 비활성**으로, 운영자가
-   `GATE_EPSS_THRESHOLD` 환경변수(`0`~`1` 값)를 설정할 때만
-   활성화됩니다. 미설정 시 게이트는 조건 1·2를 기존과 동일하게
-   평가합니다.
-   [EPSS](../user-guide/vulnerabilities.md#epss--악용-확률) 참고.
-
-활성 조건 중 하나라도 참이면 CI 통합의 컴포지트 액션은 종료 코드 1을
-반환합니다. 실패한 게이트는 위반 CVE / 라이선스 목록과 함께
-`audit_logs`에 기록되며, EPSS 조건이 활성화된 경우 게이트 결과는
-`epss_gate_count`와 `epss_threshold`도 함께 담습니다.
+사용 — 동일한 대상입니다). 기본으로는 열린 Critical CVE, `forbidden`
+라이선스, 알려진 악성 패키지가 있으면 빌드를 실패시키며, 운영자가 조건을 더
+켤 수 있습니다. 게이트가 실패하면 CI 통합이 종료 코드 1로 끝납니다. 조건과, 더
+이상 세지 않게 되는 결과 상태는 [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions)에
+설명합니다.
 
 ## RBAC 역할
 
 - **`super_admin`** — 시스템 전체. 사용자·팀·취약점 데이터(Trivy DB)·스캔 큐·디스크·감사
   로그를 관리합니다. 설치 마법사 또는 `create_super_admin.py`
   스크립트가 생성합니다.
-- **`team_admin`** — 단일 팀 범위. 팀 설정·팀원·팀 내 프로젝트
+- **팀 관리자**(역할 값 `group_admin`) — 단일 팀 범위. 팀 설정·팀원·팀 내 프로젝트
   가시성을 관리합니다.
 - **`developer`** — 한 팀의 프로젝트 집합 범위. 스캔 실행·결과 조회·
   승인 검토를 수행합니다.
 
 한 사용자가 소속된 팀마다 다른 역할을 보유할 수 있습니다
-(예: 팀 A에서는 `team_admin`, 팀 B에서는 `developer`). 모든 할당은
+(예: 팀 A에서는 팀 관리자, 팀 B에서는 `developer`). 모든 할당은
 `/admin/users/<id>`의 Memberships 드로어에 표시됩니다.
 
 ## API Key 범위

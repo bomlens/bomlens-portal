@@ -79,12 +79,14 @@ from core.config import (
 from core.security import (
     API_KEY_HASH_SCHEME,
     CurrentUser,
+    _has_at_least,
     hash_api_key_secret,
     is_api_key_hmac_hash,
     verify_api_key_hmac,
     verify_password,
 )
 from models import APIKey, Project, User
+from services.group_role import PROJECT_WRITE_MIN_ROLE
 from services.group_service import group_scoped_subquery_predicate
 
 log = structlog.get_logger("api_key.service")
@@ -279,8 +281,8 @@ async def _can_issue_at_scope(
     team-scoped key) and stays exactly as flat as it was: Phase 2 PR 2-C
     scopes the cascade to MEMBERSHIP checks, not role resolution (that is
     ``_resolve_team_scoped_role`` territory, explicitly PR 2-D's). The
-    ``scope == "project"`` branch is a pure membership check (any team
-    member may issue a project-scoped key) and is the one PR 2-C converts.
+    ``scope == "project"`` branch takes the actor's reach (cascade-aware, PR
+    2-C) and then a developer role in the project's own team.
 
     The super-admin bypass is judged against the group the key would be bound
     to; an org-scoped key has none, so on the public demo it is refused.
@@ -298,9 +300,12 @@ async def _can_issue_at_scope(
     if scope == "project":
         if project_team_id is None:
             return False
-        # Any team member may issue a project-scoped key for that project.
-        # Phase 2 PR 2-C: was `project_team_id in actor.team_ids`.
-        return await can_access_group(session, actor, project_team_id)
+        if not await can_access_group(session, actor, project_team_id):
+            return False
+        from services.security_check_access import effective_project_role
+
+        role = await effective_project_role(session, actor, project_team_id)
+        return role is not None and _has_at_least(role, PROJECT_WRITE_MIN_ROLE)
     return False
 
 

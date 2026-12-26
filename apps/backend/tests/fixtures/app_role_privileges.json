@@ -442,7 +442,9 @@
       "SELECT",
       "UPDATE"
     ],
-    "vulnerability_finding_verdict_archive": [],
+    "vulnerability_finding_verdict_archive": [
+      "SELECT"
+    ],
     "vulnerability_findings": [
       "DELETE",
       "INSERT",

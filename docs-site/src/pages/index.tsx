@@ -56,14 +56,33 @@ function HomepageHero(): ReactNode {
         </div>
         <div className={styles.heroCommand} aria-label={translate({
           id: "homepage.hero.command.aria",
-          message: "One-command quickstart",
+          message: "Start with a few commands",
         })}>
           <code>
             <span className={styles.heroCommandPrompt}>$</span>{" "}
             git clone https://github.com/bomlens/bomlens-portal.git &amp;&amp;{" "}
-            cd bomlens-portal &amp;&amp;{" "}
+            cd bomlens-portal
+            <br />
+            <span className={styles.heroCommandPrompt}>$</span>{" "}
+            cp .env.example .env
+            <br />
+            <span className={styles.heroCommandPrompt}>$</span>{" "}
+            docker-compose -f docker-compose.dev.yml run --rm backend alembic upgrade head
+            <br />
+            <span className={styles.heroCommandPrompt}>$</span>{" "}
             docker-compose -f docker-compose.dev.yml up -d
+            <br />
+            <span className={styles.heroCommandPrompt}>$</span>{" "}
+            docker-compose -f docker-compose.dev.yml exec backend python -m scripts.seed_demo --demo-only
           </code>
+          <p className={styles.heroCommandHint}>
+            <Translate id="homepage.hero.command.hint">
+              Then open http://localhost:5173. Sign-in accounts and next steps:
+            </Translate>{" "}
+            <Link to="/docs/quickstart">
+              <Translate id="homepage.hero.command.hintLink">Quickstart</Translate>
+            </Link>
+          </p>
         </div>
         <dl className={styles.heroStats} aria-label={translate({
           id: "homepage.hero.stats.aria",
@@ -73,15 +92,15 @@ function HomepageHero(): ReactNode {
             <dt>30+</dt>
             <dd>
               <Translate id="homepage.hero.stats.languages">
-                languages &amp; build systems detected (cdxgen)
+                languages &amp; build systems detected
               </Translate>
             </dd>
           </div>
           <div className={styles.stat}>
-            <dt>NVD · OSV · GHSA · EPSS · KEV</dt>
+            <dt>NVD · OSV · GHSA</dt>
             <dd>
               <Translate id="homepage.hero.stats.feeds">
-                vulnerability feeds via Trivy single engine
+                matched by the Trivy engine; EPSS and CISA KEV are added from separate feeds
               </Translate>
             </dd>
           </div>

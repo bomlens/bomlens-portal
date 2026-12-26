@@ -79,10 +79,17 @@ therefore place a finding under a path an exception covers.
 
 Defenses: exceptions are approved by a second person and end on a fixed day,
 and a path pattern must start with a directory or file name without
-wildcards. In this release no build gate reads the exceptions of security
-check findings, so this changes how a finding reads on the screens, not
-whether a build fails. It will be reviewed again when a gate starts reading
-them.
+wildcards.
+
+What it can change depends on the installation. Where `GATE_CHECKS_ENABLED`
+is on, the per-gate results and `overall` of the gate result leave out the
+findings an approved exception covers, and where `GATE_VERDICTS_ENABLED` is
+on as well, the commit status posted to the code host is judged from them. On
+such an installation a path exception affects merges, so approve it narrowly,
+with a second person and a short expiry. Where both are off (the default), the
+exceptions change only how a finding reads on the screens. The older `gate`
+field leaves out critical SCA findings released by an exception only where
+`GATE_FIELD_REFLECTS_EXCEPTIONS` is on (off by default).
 
 Accepted: the portal trusts the locations in a SARIF file. Whether secret
 detection may have exceptions wider than one finding is left to your policy.
@@ -248,9 +255,9 @@ mass resolution nobody decided finding by finding.
 0.31.0 ends the move (migration 0117): the scan findings no longer have the
 verdict columns, so no code path can write a verdict where nothing reads
 it, and the beat, the arming, `--finalize` and the way back are gone. What
-the columns held is kept in `vulnerability_finding_verdict_archive`, on
-which the application role holds no privilege at all (it keeps ticket links
-and analysis text, and nothing in the portal reads it). The upgrade refuses a database
+the columns held is kept in `vulnerability_finding_verdict_archive`, which
+the application role may read but not change. Nothing in the portal reads
+it; the backups the portal makes itself run as that role and have to. The upgrade refuses a database
 0.30.1 did not finish (the upgrade script, the Helm pre-upgrade hook and the
 migration's own check), so no verdict is dropped unmoved. A two-person
 request may still name a scan finding (`finding_id`); the server resolves it
@@ -321,8 +328,11 @@ Accepted:
 
 These features read the findings to say what to fix first
 ([What to fix first](../user-guide/prioritisation.md)). No build gate reads a
-priority, a service or a v2 score, so nothing below turns a failing build into
-a passing one. What it can change is where people look first.
+service or a v2 score. A gate reads a finding's priority only where
+`BLOCK_PRIORITY_ENABLED` is on (off by default), and then a check policy's
+`block_priority` makes the gate block on it. With that setting off, nothing
+below turns a failing build into a passing one, and what it can change is where
+people look first.
 
 | Actor | What it can change | What limits it |
 |---|---|---|

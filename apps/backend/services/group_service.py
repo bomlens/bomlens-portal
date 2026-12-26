@@ -416,19 +416,27 @@ class GroupMoveLowersServiceTier(GroupHierarchyError):
     would lower some project's: a link the move leaves outside its service's
     owner tree stops counting, or one it brings back in counts again (D3-9,
     PR #858 review). Nothing moved. Unlink through a ``service_link``
-    request first. The caller is a super admin, so the services are named;
-    the projects are counted."""
+    request first. The caller is a super admin, so the services and the
+    projects (at most 100, each with whether it is archived) are named."""
 
     status_code = 409
     title = "Group Move Lowers a Service Tier"
 
-    def __init__(self, message: str, *, services: Sequence[str], project_count: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        services: Sequence[str],
+        project_count: int,
+        projects: Sequence[Mapping[str, object]],
+    ) -> None:
         super().__init__(message)
         self.extensions = {
             "type": CONFLICT_GROUP_MOVE_LOWERS_SERVICE_TIER,
             "reason": "service_tier_lowered",
             "lowered_services": list(services),
             "lowered_project_count": project_count,
+            "lowered_projects": list(projects),
         }
 
 
@@ -755,7 +763,7 @@ async def _reparent_locked(
     # D3-9 (PR #858 review): a move that lowers a project's effective
     # service tier is refused while the organization asks for approval,
     # judged under the organization lock this move holds.
-    from services.service_link_changes import reparent_lowering
+    from services.service_link_changes import lowered_projects_payload, reparent_lowering
 
     new_parent_path = list(locked[new_parent_id].path or []) if new_parent_id else None
     if await _approval_asked(session, moved.organization_id):
@@ -769,15 +777,16 @@ async def _reparent_locked(
         if lowering.project_count:
             raise GroupMoveLowersServiceTier(
                 f"the move would lower the service tier of {lowering.project_count} "
-                "project(s) while the organization asks for approval; unlink them "
-                "through a change request first",
+                "project(s), archived ones included, while the organization asks for "
+                "approval; unlink them through a change request first",
                 services=lowering.service_names,
                 project_count=lowering.project_count,
+                projects=lowered_projects_payload(lowering.projects),
             )
 
     # Unit 4-05b (stage 3 plan revision 1): no approval step, but the move's
-    # own audit row records the live projects whose resolved policy it
-    # loosens, computed under the locks this move holds.
+    # own audit row records the projects, archived ones included,
+    # whose resolved policy it loosens, computed under the locks this move holds.
     from services.policy_loosening_preview import preview_reparent
 
     preview = await preview_reparent(
@@ -875,7 +884,7 @@ async def reparent_preview(
     group_id: uuid.UUID,
     new_parent_id: uuid.UUID | None,
 ) -> ReparentPreview:
-    """The live projects whose resolved policy loosens if *group_id* moves
+    """The projects whose resolved policy loosens if *group_id* moves
     under *new_parent_id* (unit 4-05b), and those whose effective service
     tier it lowers (D3-9), with whether the move would be refused for them.
     Read-only and unlocked: the move itself computes both again under its

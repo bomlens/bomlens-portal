@@ -23,6 +23,19 @@ page. That one (ER3) authenticates **Trivy pulling a container image** for a
 project's dependencies** for a **source** scan. The two credentials are
 stored differently and used by different tools.
 
+:::note Applies to the in-process engine only
+These files and the `MVN_ARGS`, `NPM_CONFIG_USERCONFIG` and `PIP_CONFIG_FILE`
+settings take effect only when a source scan runs on the worker's own
+pipeline, `SCAN_ENGINE=inprocess`. `docker-compose.yml` and the Helm chart
+default to `SCAN_ENGINE=bomlens`, where the engine container does the
+dependency resolution. It does not mount this directory, and from the worker's
+environment it receives only the proxy variables, `GOPROXY`, `GOSUMDB` and the
+build settings, so private packages are not resolved with these files. To use
+this page, set `SCAN_ENGINE=inprocess`. The differences are in
+[Dynamic scan executor](./dynamic-scan-executor.md#scan-engine), and
+[Turn the engine off](./dynamic-scan-executor.md#engine-turn-off) has the steps.
+:::
+
 ## The convention
 
 Put whichever of these four files you need under one directory:

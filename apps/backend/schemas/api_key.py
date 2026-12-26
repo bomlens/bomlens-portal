@@ -49,7 +49,7 @@ class APIKeyCreateIn(BaseModel):
     The CHECK constraint on the DB enforces scope coherence; we mirror it in
     Pydantic for fast client-side feedback. The router pre-validates that the
     actor can actually issue at the requested scope (super_admin → org,
-    team_admin → team, team member → project).
+    team_admin → team, developer → project).
     """
 
     name: str = Field(..., min_length=1, max_length=100)

@@ -28,6 +28,7 @@ from integrations.ticket_webhook import (
     TicketWebhookRejected,
     post_event,
 )
+from notifications.audience import is_shareable
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.ticket_webhook")
@@ -39,8 +40,12 @@ def should_post(event: str) -> bool:
     Two questions in order, and the first one is the cheap one: a deployment
     with no URL is asked nothing else. That matters because this runs at every
     producer, and the answer for almost every installation is no.
+
+    A kind meant for one person is never posted, whatever the setting lists.
     """
     if ticket_webhook_url() is None:
+        return False
+    if not is_shareable(event):
         return False
     wanted = ticket_webhook_events()
     if not wanted:
@@ -67,6 +72,10 @@ def enqueue_ticket_event(*, event: str, context: dict[str, Any]) -> bool:
 
 def _run(self: Any, event: str, context: dict[str, Any]) -> dict[str, Any]:
     """Body of the task, callable without Celery's self-injection."""
+    # Asked when the task runs as well as when it is queued.
+    if not is_shareable(event):
+        log.info("ticket_event_skipped_not_shareable", event_kind=event)
+        return {"status": "skipped", "reason": "not_shareable"}
     try:
         return asyncio.run(post_event(event=event, context=context))
     except TicketWebhookDisabled:

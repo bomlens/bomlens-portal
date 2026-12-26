@@ -63,6 +63,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess  # noqa: S404 — pg_dump/psql/alembic with fixed argv, no shell=True
 import tarfile
@@ -70,6 +71,8 @@ import tempfile
 import threading
 import time
 import uuid
+import zlib
+from collections import deque
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -443,16 +446,38 @@ def _drain_to_memory(stream: IO[bytes], into: list[bytes], *, cap: int = 64 * 10
             stream.close()
 
 
-def _feed_stdin(source: IO[bytes], sink: IO[bytes]) -> None:
-    """Pump a file into a child's stdin, then close it so the child can finish.
+def _feed_stdin(
+    source: IO[bytes], sink: IO[bytes], proc: subprocess.Popen[bytes], failed: list[Exception]
+) -> None:
+    """Pump a dump into psql's stdin as one transaction, then close it.
+
+    The COMMIT goes last and only after the whole source was sent. psql takes
+    the end of its input for the end of the script, so with
+    ``--single-transaction`` a worker that was killed part way left psql to
+    commit what it had been given.
 
     On its own thread for the same reason the drains are: a child that has
     stopped reading (because its own output pipe is full) leaves this write
     blocked, and a blocked write on the main thread is another way past the
     timeout.
+
+    A source that stops reading part way is put in ``failed`` and the child is
+    killed, since without the COMMIT it would exit 0. A child that has
+    gone away is not a failure of the source; its exit status says why.
     """
     try:
-        shutil.copyfileobj(source, sink, length=65536)
+        sink.write(b"BEGIN;\n")
+        while True:
+            try:
+                chunk = source.read(65536)
+            except (OSError, EOFError, ValueError, zlib.error) as exc:
+                failed.append(exc)
+                proc.kill()
+                return
+            if not chunk:
+                sink.write(b"\nCOMMIT;\n")
+                return
+            sink.write(chunk)
     except (OSError, ValueError):
         pass
     finally:
@@ -646,18 +671,105 @@ def _run_pg_dump(target_gz: Path) -> None:
         ) from exc
 
 
+_UNRESTRICT_LINE = re.compile(rb"\\unrestrict [A-Za-z0-9]+")
+
+
+def _require_whole_dump(source_gz: Path) -> None:
+    """Refuse a dump that is damaged or was cut short, before psql sees it.
+
+    The same check as ``scripts/restore.sh``. pg_dump ends a dump it finished
+    with this block, followed by nothing but blank lines and, from pg_dump
+    16.10 and 17.6, ``\\unrestrict <key>``::
+
+        --
+        -- PostgreSQL database dump complete
+        --
+
+    A dump cut at a line boundary is a valid gzip, and psql would end its COPY
+    there and commit a partial database. The whole block is required, so a
+    COPY row that reads like its middle line does not pass.
+    """
+    lines: deque[bytes] = deque(maxlen=3)
+    try:
+        with gzip.open(source_gz, "rb") as dump:
+            for raw in dump:
+                line = raw.rstrip(b"\n")
+                if line and not _UNRESTRICT_LINE.fullmatch(line):
+                    lines.append(line)
+    except (OSError, EOFError, zlib.error) as exc:
+        raise RestoreTaskError(
+            f"postgres.sql.gz is damaged: it does not read to the end ({exc})"
+        ) from exc
+    if list(lines) != [b"--", b"-- PostgreSQL database dump complete", b"--"]:
+        raise RestoreTaskError(
+            "postgres.sql.gz does not end with pg_dump's closing block: the dump was cut "
+            "short when the backup was taken, or the file was changed after that"
+        )
+
+
+_TABLES_OF_ANOTHER_ROLE = (
+    "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+    "AND relkind IN ('r', 'p') AND NOT pg_has_role(current_user, relowner, 'USAGE')"
+)
+
+
+def _require_table_owner() -> None:
+    """Refuse where the portal's role does not own the tables.
+
+    On an installation with separate database roles the dump's first DROP
+    would fail. Asked before the dump is replayed, so the reason names the way
+    that works instead of a table.
+    """
+    pg_args, pg_env = _pg_connection_args()
+    try:
+        asked = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [  # noqa: S607
+                "psql",
+                "-X",
+                *("-v", "ON_ERROR_STOP=1"),
+                *("-tAc", _TABLES_OF_ANOTHER_ROLE),
+                *pg_args,
+            ],
+            env={**os.environ, **pg_env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except FileNotFoundError as exc:
+        raise RestoreTaskError(
+            "psql binary not found on PATH; "
+            "rebuild the worker image with postgresql-client-17"
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RestoreTaskError("the database did not answer within 60s") from exc
+    if asked.returncode != 0:
+        raise RestoreTaskError(f"psql exited {asked.returncode}: {asked.stderr[-2048:]}")
+    if asked.stdout.strip() != "0":
+        raise RestoreTaskError(
+            "this installation has separate database roles, and the portal's own role does "
+            "not own the tables, so it cannot restore them. With docker-compose, restore on "
+            "the host with scripts/restore.sh, which connects as the owner. On Kubernetes "
+            "this release has no restore for such an installation (see the backup guide)"
+        )
+
+
 def _run_psql_restore(source_gz: Path) -> None:
     """Stream gunzipped SQL into ``psql`` to restore the database.
 
     Streaming (M1 fix): we open the gzip stream lazily and pump it into
     psql's stdin via ``shutil.copyfileobj`` so the full SQL never lands
-    in worker RAM. ``--single-transaction`` makes the restore atomic
-    (all-or-nothing) — note this holds DB locks for the full duration,
-    so a multi-GB restore blocks concurrent writes; document the
-    operator implication in admin-guide.
+    in worker RAM. The one transaction (``_feed_stdin``) and ``ON_ERROR_STOP``
+    make the restore all-or-nothing: without the second, psql carries on past
+    an error and exits 0 whatever failed. The transaction holds its locks for
+    the full duration, so a multi-GB restore blocks concurrent writes.
+
+    ``VERBOSITY=terse`` keeps DETAIL and CONTEXT out of the error, which goes
+    to the log and the audit entry: for a failed COPY they quote the row.
     """
+    _require_table_owner()
+    _require_whole_dump(source_gz)
     pg_args, pg_env = _pg_connection_args()
-    cmd = ["psql", "--quiet", "--single-transaction", *pg_args]
+    cmd = ["psql", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "--quiet", *pg_args]
     env = {**os.environ, **pg_env}
     timeout = backup_subprocess_timeout_seconds()
     proc: subprocess.Popen[bytes] | None = None
@@ -692,13 +804,18 @@ def _run_psql_restore(source_gz: Path) -> None:
             for thread in drains:
                 thread.start()
 
+            unread: list[Exception] = []
             feeder = threading.Thread(
-                target=_feed_stdin, args=(gz_in, proc.stdin), daemon=True
+                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread), daemon=True
             )
             feeder.start()
 
             rc = _wait_bounded(
                 proc, [*drains, feeder], timeout=timeout, what="psql", error=RestoreTaskError
+            )
+        if unread:
+            raise RestoreTaskError(
+                f"postgres.sql.gz stopped reading part way, so nothing was restored: {unread[0]}"
             )
         if rc != 0:
             stderr = b"".join(captured_stderr).decode("utf-8", errors="replace")[-2048:]
@@ -757,16 +874,24 @@ def _create_workspace_archive(
     timeout = backup_subprocess_timeout_seconds()
     deadline = clock() + timeout
 
-    def _stop_when_out_of_time(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    def _choose(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         if clock() > deadline:
             raise BackupTaskError(f"workspace tar timed out after {timeout}s")
-        return info
+        # Leaves the entry out, and everything below it. The same rule as
+        # scripts/backup.sh.
+        if info.name.rpartition("/")[2] != ".git":
+            return info
+        # tarfile stores a later hard link to the same file as a link to this
+        # name, which will not be in the archive.
+        for inode in [key for key, name in tf.inodes.items() if name == info.name]:  # type: ignore[attr-defined]
+            del tf.inodes[inode]  # type: ignore[attr-defined]
+        return None
 
     # Use a deterministic arcname (= the workspace dir's basename) so the
     # restore mirrors the legacy script's ``tar -C parent -xzf …`` layout.
     arcname = workspace.name
     with tarfile.open(target_tar_gz, "w:gz") as tf:
-        tf.add(str(workspace), arcname=arcname, filter=_stop_when_out_of_time)
+        tf.add(str(workspace), arcname=arcname, filter=_choose)
     return True
 
 
@@ -1210,7 +1335,8 @@ def _run_restore(
         if (backup_path / "workspace.tar.gz").is_file():
             try:
                 _extract_workspace_archive(backup_path / "workspace.tar.gz")
-            except (OSError, tarfile.TarError, RestoreTaskError) as exc:
+            # KeyError: a hard link whose target is not in the archive.
+            except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error("admin.backup.workspace_extract_failed", name=name, error=str(exc))
                 _emit_audit(
                     actor_user_id=actor_uuid,
@@ -1227,7 +1353,8 @@ def _run_restore(
         if (backup_path / SECURITY_CHECK_ARCHIVE).is_file():
             try:
                 _extract_security_check_archive(backup_path / SECURITY_CHECK_ARCHIVE)
-            except (OSError, tarfile.TarError, RestoreTaskError) as exc:
+            # KeyError: a hard link whose target is not in the archive.
+            except (OSError, KeyError, tarfile.TarError, RestoreTaskError) as exc:
                 log.error(
                     "admin.backup.security_checks_extract_failed", name=name, error=str(exc)
                 )

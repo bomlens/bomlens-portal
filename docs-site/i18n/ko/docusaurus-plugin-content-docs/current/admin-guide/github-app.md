@@ -15,11 +15,11 @@ sidebar_position: 7
 - **멀티테넌트** — 각 팀이 자신의 App을 독립적으로 등록·관리합니다.
 
 :::note 대상
-`team_admin`은 자기 팀의 자격증명을 등록·폐기하고 설치를 연결합니다. `super_admin`은 모든 팀을 관리할 수 있습니다. `developer`는 자기 팀 자격증명을 조회만 할 수 있고 변경은 불가합니다.
+`group_admin`은 자기 팀의 자격증명을 등록·폐기하고 설치를 연결합니다. `super_admin`은 모든 팀을 관리할 수 있습니다. `developer`는 자기 팀 자격증명을 조회만 할 수 있고 변경은 불가합니다.
 :::
 
 :::info API 전용 관리
-현재 릴리스에서는 GitHub App 자격증명을 등록하는 포털 내 폼이 없습니다 — 아래에 나열된 등록 / 연결 엔드포인트가 유일한 관리 경로입니다. `team_admin` 용 UI는 로드맵 항목입니다. 그때까지 등록의 감사 흔적은 [감사 로그](./audit-log.md)에서 확인할 수 있습니다(암호화된 컬럼은 `***`로 마스킹).
+현재 릴리스에서는 GitHub App 자격증명을 등록하는 포털 내 폼이 없습니다 — 아래에 나열된 등록 / 연결 엔드포인트가 유일한 관리 경로입니다. `group_admin` 용 UI는 로드맵 항목입니다. 그때까지 등록의 감사 흔적은 [감사 로그](./audit-log.md)에서 확인할 수 있습니다(암호화된 컬럼은 `***`로 마스킹).
 :::
 
 ## 저장되는 항목
@@ -72,13 +72,13 @@ sidebar_position: 7
 
 | 메서드 | 경로 | 역할 | 용도 |
 |--------|------|------|------|
-| `POST` | `/v1/github-app-credentials?team_id=…` | `team_admin` | 자격증명 등록(201). 개인 키 미반환. |
+| `POST` | `/v1/github-app-credentials?team_id=…` | `group_admin` | 자격증명 등록(201). 개인 키 미반환. |
 | `GET` | `/v1/github-app-credentials` | 멤버 | 호출자가 볼 수 있는 자격증명 목록. |
 | `GET` | `/v1/github-app-credentials/{id}` | 멤버 | 단일 자격증명 메타데이터 조회. |
-| `DELETE` | `/v1/github-app-credentials/{id}` | `team_admin` | 폐기(소프트 삭제). 멱등. |
-| `POST` | `/v1/github-app-credentials/{id}/installations` | `team_admin` | 설치 연결/옵트인. 재연결 시 멱등. |
+| `DELETE` | `/v1/github-app-credentials/{id}` | `group_admin` | 폐기(소프트 삭제). 멱등. |
+| `POST` | `/v1/github-app-credentials/{id}/installations` | `group_admin` | 설치 연결/옵트인. 재연결 시 멱등. |
 | `GET` | `/v1/github-app-credentials/{id}/installations` | 멤버 | 자격증명의 설치 목록. |
-| `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `team_admin` | 설치 연결 해제. 멱등. |
+| `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | 설치 연결 해제. 멱등. |
 
 비멤버가 자격증명 id를 탐색하면 `403`이 아닌 `404`(존재 숨김)를 받아 id 열거를 막습니다.
 

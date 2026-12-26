@@ -19,7 +19,7 @@ Operators with `sudo` on a Linux host. Familiarity with `docker-compose` and bas
 - **Linux host** (tested on Ubuntu 22.04 LTS, Debian 12, RHEL 9). macOS works for development but is not a supported production target.
 - **Docker Compose.** `docker-compose` (V1, hyphenated) is the project standard; the `install.sh` wizard prefers it but **falls back to the `docker compose` (V2) plugin** when V1 is absent — so a stock modern host works. See [the V1/V2 note](#why-docker-compose-v1-not-v2).
 - **`openssl`** — used to generate the SECRET_KEY and database password.
-- **`curl`** — used by the post-install health probe (and by the no-clone quick install above).
+- **`curl`**: used by the post-install health probe.
 - **Outbound HTTPS** to GitHub Container Registry (`ghcr.io`, where the portal images **and** the Trivy DB are published). For air-gapped operation, mirror the Trivy DB to an internal OCI registry — see [Vulnerability data — Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped).
 - **Disk:** ≥ 20 GB free for images, the workspace mount, and at least seven days of backups.
 - **CPU/RAM:** 4 vCPU / 8 GB RAM minimum. Real source scans (cdxgen + scancode) peak at ~6 GB on the worker — give it headroom.
@@ -29,7 +29,7 @@ Verify your environment:
 ```bash
 docker-compose --version           # prints Compose 1.x (preferred)
 # …or, if you only have the V2 plugin, the wizard falls back to:
-docker compose version             # prints Compose v2.x
+docker compose version             # prints Compose v2.2.3 or later
 openssl version
 curl --version
 df -h /                            # at least 20 GB free
@@ -93,74 +93,21 @@ silently if any is missing.
   `https://...`. Let's Encrypt sends expiry warnings and rate-limit
   escalation here; use a real mailbox you check.
 
-For HTTP-only / `localhost` installs (development, air-gapped UAT),
-none of the above applies — the wizard skips TLS_EMAIL and Traefik
-does not enter the ACME flow.
+For a trial on `https://localhost`, none of the above applies: the wizard
+skips TLS_EMAIL, and Traefik serves its own certificate, which the browser
+warns about.
 
-## Quick install (no clone)
+The public URL must start with `https://`. The backend does not start with an
+`http://` address in production (`APP_ENV=prod`, the default), so the wizard
+refuses one before it starts anything.
 
-If you just want the stack running and don't need the helper scripts, you can install directly from the published images without cloning the repository, a single-file install experience. The production images are published to GitHub Container Registry (`ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`) and pull anonymously.
+## Installing without a clone {#quick-install-no-clone}
 
-Fetch the three files the compose stack needs (the compose file, the env template, and the one-time Postgres role init script), edit `.env`, then start:
+Installing from fetched files alone (the compose file and `.env.example`, with no clone) is not a supported path. A production `.env` needs more than `SECRET_KEY` and the Postgres passwords: `API_KEY_HMAC_SECRET`, a `DATABASE_URL` that carries the new database password, the runtime DSN, and the scan volumes and network the default scan engine uses. [`scripts/install.sh`](https://github.com/bomlens/bomlens-portal/blob/main/scripts/install.sh) sets all of them (and creates the engine's egress network `trustedoss-scan-egress`), so use it.
 
-```bash
-mkdir -p trustedoss && cd trustedoss
-BASE=https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.30.2
+The clone supplies the wizard and the compose file only. No image is built on the host: the wizard pulls the published production images (`ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`) anonymously from GitHub Container Registry. Continue with [Step 1](#step-1--clone-the-repository) and [Step 2](#step-2--run-the-install-wizard).
 
-# 1. The self-contained production compose file (no `build:` section — pulls
-#    images from ghcr.io) and the env template.
-curl -fsSLO "$BASE/docker-compose.yml"
-curl -fsSL  "$BASE/.env.example" -o .env
-
-# 2. The compose file mounts one repo file into Postgres for first-boot role
-#    provisioning. Fetch it to the path the compose file expects.
-mkdir -p scripts
-curl -fsSL "$BASE/scripts/postgres-init.sh" -o scripts/postgres-init.sh
-chmod +x scripts/postgres-init.sh
-
-# 3. Edit .env — at minimum set SECRET_KEY (openssl rand -hex 32), strong
-#    POSTGRES_PASSWORD / POSTGRES_APP_PASSWORD, DOMAIN, TLS_EMAIL, and
-#    CORS_ALLOWED_ORIGINS=https://<your-domain>. Set IMAGE_TAG to the release
-#    you want to run (defaults to 0.30.2).
-$EDITOR .env
-
-# 4. Pull and start.
-docker-compose -f docker-compose.yml pull
-docker-compose -f docker-compose.yml up -d
-```
-
-Step 3 is not optional. `.env.example` ships `SECRET_KEY` empty, and outside `APP_ENV=dev` the backend refuses to start without one; it also refuses the placeholder string it used to ship and values built the same way, in case an older `.env` carries one. The startup error names what is wrong and the command to fix it. Earlier releases pinned `APP_ENV=dev` in this file, which overrode the production default once it was copied to `.env`, so a stack installed this way ran in dev mode and none of these checks applied.
-
-The published backend image's entrypoint applies Alembic migrations automatically on start (`AUTO_MIGRATE`, default `true`) and only then starts uvicorn, so the schema is at HEAD by the time the backend reports healthy. You do **not** need to run `alembic upgrade head` by hand. Automatic migration does not create users, so you still bootstrap the first admin once:
-
-```bash
-# Read the password into the shell WITHOUT echoing it, then pass only the
-# variable NAME to `-e` so the value is inherited from the calling shell and
-# never lands in argv (visible in `ps -ef`) or in your shell history.
-read -rs ADMIN_PASSWORD; export ADMIN_PASSWORD   # type the 12+ char password, press Enter
-
-# Create the first super_admin (the schema is already at HEAD).
-docker-compose -f docker-compose.yml exec -T \
-  -e ADMIN_EMAIL=you@example.com \
-  -e ADMIN_PASSWORD \
-  backend python -m scripts.create_super_admin
-
-unset ADMIN_PASSWORD   # clear it from the shell once the user exists
-```
-
-:::warning Do not inline the password
-Avoid `-e ADMIN_PASSWORD='literal'`: the literal is visible to any user who
-runs `ps -ef` while the command executes and is written to your shell history.
-Passing the bare name (`-e ADMIN_PASSWORD`) makes Docker inherit the value
-from the environment instead.
-:::
-
-:::note Managing the schema out-of-band
-The single-role `.env` template ships `AUTO_MIGRATE=true` and it just works. If you run an **L1 role-separated** stack (separate `DATABASE_URL_OWNER` for DDL and `DATABASE_URL_APP` for runtime), the runtime container only holds the DML-only app DSN and cannot run DDL, so automatic migration must be off.
-
-- **With the wizard (Step 2):** `install.sh` detects L1 (`DATABASE_URL_OWNER` is set and differs from the runtime DSN) and writes `AUTO_MIGRATE=false` to `.env` automatically, then applies migrations as the owner role itself. You do not need to set anything.
-- **On this no-clone path:** there is no wizard, so **you must set `AUTO_MIGRATE=false` in `.env` yourself** for an L1 stack and run `alembic upgrade head` as the owner role (override `DATABASE_URL` with `DATABASE_URL_OWNER` for that one command). If you leave it `true` on an L1 stack the backend entrypoint fails fast (exit 1, no crash-loop) with a clear DDL-permission error in the logs.
-:::
+The wizard also applies the database migrations and creates the first super admin, and on a role-separated (L1) stack it sets `AUTO_MIGRATE=false` and migrates as the owner role itself. The next section explains how the stack waits for the schema.
 
 ### Liveness vs. readiness: how the stack waits for the schema
 
@@ -183,7 +130,7 @@ The backend healthcheck uses a generous `start_period` (60s). A large first migr
 :::
 
 :::tip Prefer the wizard for a guided install
-The `install.sh` wizard (Steps 1–3 below) does all of this for you — secret generation, the health-wait loop, the migration, and the admin bootstrap — and it also works with the Compose **V2** plugin (`docker compose`) if your host doesn't have V1. Use the no-clone path when you want full control over each step or are baking your own automation.
+The `install.sh` wizard (Steps 1–3 below) does all of this for you (secret generation, the health-wait loop, the migration, and the admin bootstrap), and it also works with the Compose **V2** plugin (`docker compose`) if your host doesn't have V1. For unattended installs, `bash scripts/install.sh --no-prompt` reads its answers from `INSTALL_*` environment variables (listed at the top of the script). On a host that already has a `.env`, set `INSTALL_REUSE_ENV=1`; otherwise the script moves the existing `.env` aside and generates new secrets (see [Need to start over](#need-to-start-over-with-a-fresh-env)).
 :::
 
 ## Step 1 — Clone the repository
@@ -210,7 +157,7 @@ The wizard does the following in order:
 1. Verifies `docker-compose`, `openssl`, and `curl` are on PATH.
 2. Copies `.env.example` to `.env` if `.env` is absent (or backs up the existing one on request).
 3. Generates a 64-hex-char `SECRET_KEY` and a strong PostgreSQL password.
-4. Prompts for the **public URL** the portal should be reachable at, then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
+4. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
 5. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
 6. `docker-compose pull` — pulls the pinned images.
 7. `docker-compose up -d` — starts the stack. On a single-role stack the backend container applies Alembic migrations on start (`AUTO_MIGRATE=true`); on L1 it does not (policy set in the previous step).
@@ -226,7 +173,6 @@ Installation complete
 ✓ BomLens Portal is running at: https://trustedoss.example.com
   Login:           you@example.com
   Admin panel:     https://trustedoss.example.com/admin
-  API docs:        https://trustedoss.example.com/api/docs
 ```
 
 ## Step 3 — Sign in and verify
@@ -403,14 +349,27 @@ The Docker layer cache for `cdxgen` + scancode + Trivy is around 4 GB. If `/var/
 
 ### Need to start over with a fresh `.env`
 
-Delete `.env` (or move it aside) and re-run the wizard:
+To change a setting, edit `.env` and create the containers again so they read it. A plain `docker-compose up -d` can stop halfway with `KeyError: 'ContainerConfig'` on docker-compose 1.29 with Docker Engine 26 or later, so stop and remove them first (never add `-v` to `rm`):
 
 ```bash
-mv .env .env.backup
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
+```
+
+To fill in values that are missing from `.env`, stop and remove the containers the same way, then run the wizard and answer **Y** (the default) at the `Existing .env detected` prompt. The wizard keeps every secret already in the file and only fills in missing ones. It also asks for the first super admin again: enter the email of the super admin that already exists.
+
+```bash
 bash scripts/install.sh
 ```
 
-The wizard will re-generate secrets. **Existing data in PostgreSQL is preserved** — secrets in `.env` only affect new sessions, but rotating `SECRET_KEY` invalidates all current refresh tokens and forces every user to sign in again. Prefer this over editing secrets by hand.
+With `--no-prompt`, set `INSTALL_REUSE_ENV=1`. Without it the script moves `.env` aside to `.env.backup-<time>` and writes a new one.
+
+:::warning Do not move `.env` aside to regenerate it
+A new `.env` gets a new `POSTGRES_PASSWORD`, but the existing PostgreSQL volume keeps the password it was first started with, so the backend can no longer connect. A new `API_KEY_HMAC_SECRET` makes every existing API key return `401`, and without the old `GITHUB_APP_ENCRYPTION_KEY` the stored credentials cannot be read. A new `SECRET_KEY` also signs everyone out.
+:::
+
+If you lost `.env`, put back the values you saved before running the wizard: `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD` (if you separated the database roles), `API_KEY_HMAC_SECRET`, `GITHUB_APP_ENCRYPTION_KEY` (if it was set) and `SECRET_KEY`. The table in the [disaster-recovery runbook](../admin-guide/backup-and-restore.md#disaster-recovery-runbook) lists what each value protects.
 
 ## Uninstall
 
@@ -420,22 +379,30 @@ To stop the stack but keep data:
 docker-compose -f docker-compose.yml down
 ```
 
-To remove **everything including the database and workspace**:
+To remove **everything, including the database, the workspace and the backups the portal made**, first save what you want to keep. The next two commands run while the stack is still up. The first writes a backup to the host's `backups/` directory; the second copies the backups the portal made itself (the nightly job and the admin UI) out of the `backups-data` volume. Then copy both somewhere outside this host, together with `.env`: without its keys (`GITHUB_APP_ENCRYPTION_KEY` and the others in the [disaster-recovery runbook](../admin-guide/backup-and-restore.md#disaster-recovery-runbook) table) the credentials stored in a backup cannot be read.
+
+```bash
+bash scripts/backup.sh
+mkdir -p backups-from-portal
+docker cp "$(docker-compose -f docker-compose.yml ps -q backend)":/opt/trustedoss/backups/. ./backups-from-portal/
+```
+
+Then remove the stack and its volumes:
 
 ```bash
 docker-compose -f docker-compose.yml down -v
-sudo rm -rf /opt/trustedoss/workspace
+docker network rm trustedoss-scan-egress
 ```
 
 :::warning Data loss
-`docker-compose down -v` deletes the named volumes (`postgres-data`, `redis-data`, `traefik-acme`, `workspace`). There is no recovery without a recent backup.
+`docker-compose down -v` deletes the named volumes `postgres-data`, `redis-data`, `traefik-acme`, `workspace`, **`backups-data`** (the nightly and admin UI backups), `security-checks-data`, `trivy-cache` and the `worker-*-cache` volumes. Backups in `backups-data` are lost with the rest, so a copy outside this host is the only recovery.
 :::
 
 ## Maintainer note — publishing the images (one-time org setup)
 
 The portal images are published to GitHub Container Registry by the [`release.yml`](https://github.com/bomlens/bomlens-portal/blob/main/.github/workflows/release.yml) workflow, triggered by pushing a `vX.Y.Z` git tag (or via **Run workflow** with a tag input). For that workflow to push, the **organisation must let GitHub Actions write packages**: Org → Settings → Actions → Workflow permissions → *Read and write permissions* (or grant the repo the *Write* role under the package's *Manage Actions access*). The workflow uses the built-in `GITHUB_TOKEN`; no personal access token is required.
 
-After the first push, set each package's visibility to **Public** (ghcr package → Package settings → Change visibility → Public) so operators can `docker pull` anonymously — the no-clone quick install relies on this. Each release publishes an immutable `X.Y.Z` tag and a movable `X.Y` tag; there is no `latest` tag (CLAUDE.md rule #9).
+After the first push, set each package's visibility to **Public** (ghcr package → Package settings → Change visibility → Public) so operators can `docker pull` anonymously; the install wizard relies on this. Each release publishes an immutable `X.Y.Z` tag and a movable `X.Y` tag; there is no `latest` tag (CLAUDE.md rule #9).
 
 ## Why docker-compose V1, not V2?
 

@@ -37,7 +37,7 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 *Project list — risk roll-up across every scanned project.*
 
 ![Vulnerabilities](docs-site/static/img/screenshots/user-vulns-list.png)
-*Vulnerability list — CVEs from Trivy's unified DB (NVD + OSV + GHSA + EPSS + KEV) with a 7-state VEX triage workflow.*
+*Vulnerability list: CVEs matched against Trivy's DB (NVD + OSV + GHSA), with CISA KEV and EPSS added from separate feeds, and a 7-state VEX triage workflow.*
 
 ![SBOM export](docs-site/static/img/screenshots/user-sbom-tab.png)
 *SBOM tab — CycloneDX and SPDX export in JSON, XML, and Tag-Value.*
@@ -50,7 +50,7 @@ BomLens Portal has its own scan pipeline (build-prep, cdxgen, scancode, Trivy). 
 - Component detection across 30+ language ecosystems (cdxgen, CycloneDX generator), with direct vs. transitive dependency-graph depth
 - Dynamic per-environment scanning (opt-in, on-prem): `SCAN_EXECUTOR=local_docker` launches a per-environment cdxgen sidecar for toolchains the worker does not carry; closes the Android gap (no SDK in the worker → 0 components) by routing to the Android SDK image. See the [admin guide](https://bomlens.github.io/bomlens-portal/docs/admin-guide/dynamic-scan-executor)
 - License classification with allowed / conditional / forbidden tiers, scored against a fixed classification catalog (dynamic per-team policy editing is on the [roadmap](ROADMAP.md))
-- Vulnerability detection via Trivy's unified DB (NVD + OSV + GitHub Advisory + EPSS + KEV) with weekly DB refresh, automatic re-detection of new CVEs, 7-state VEX triage, EPSS prioritization (column / sort / filter / policy-gate threshold), and per-finding `fixed_version`
+- Vulnerability detection via Trivy's DB (NVD + OSV + GitHub Advisory) with weekly DB refresh, CISA KEV and EPSS fetched separately (EPSS is off by default; set `EPSS_REFRESH_ENABLED=true`), automatic re-detection of new CVEs, 7-state VEX triage, EPSS prioritization (column / sort / filter / policy-gate threshold), and per-finding `fixed_version`
 - Container image scanning for OS-package CVEs (Trivy)
 - SBOM export — CycloneDX (JSON/XML) + SPDX (JSON/Tag-Value), byte-stable; VEX export **and** VEX consumption (import OpenVEX / CycloneDX VEX to auto-suppress findings)
 - SBOM ingest: upload a CycloneDX or SPDX SBOM your own tooling produced (`POST /v1/projects/{id}/sbom-ingest`); BomLens Portal scores its conformance (pass/warn/fail, advisory) and matches CVEs without cloning or building your source

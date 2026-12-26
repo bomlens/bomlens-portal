@@ -31,9 +31,9 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 
 | 기능 | 설명 |
 |---|---|
-| 컴포넌트 탐지 | `cdxgen`이 30개 이상의 언어 생태계(npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems 등)에서 패키지를 식별합니다. |
+| 컴포넌트 탐지 | 30개 이상의 언어 생태계(npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems 등)에서 패키지를 식별합니다. |
 | 라이선스 분류 | 허용 / 조건부 / 금지 3단계, `NOTICE` 파일 자동 생성. 금지 라이선스는 빌드를 차단합니다. |
-| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA + EPSS + KEV와 컴포넌트를 매칭합니다. 주간 DB 갱신 시 새로운 CVE가 자동으로 반영됩니다. |
+| 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). 주간 DB 갱신 시 새로운 CVE가 자동으로 반영됩니다. |
 | 컨테이너 스캔 | Trivy가 컨테이너 이미지의 OS 패키지 CVE를 탐지합니다. |
 | SBOM 내보내기 | CycloneDX(JSON / XML) + SPDX(JSON / Tag-Value), byte-stable. |
 | SBOM 받기 | 고객 도구가 만든 CycloneDX 또는 SPDX SBOM을 업로드하면, BomLens Portal이 소스를 복제하지 않고 적합성(pass / warn / fail)을 채점하고 CVE를 매칭합니다. |
@@ -43,9 +43,9 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 
 ## 제공하지 않는 기능
 
-- **SAST 스캐너 아님.** 자체 작성한 코드의 정적 분석은 다루지 않습니다. 본 포털은
-  제3자 컴포넌트에 집중합니다.
-- **취약점 데이터베이스 아님.** Trivy DB를 통해 NVD, OSV, GHSA, EPSS, KEV를
+- **SAST 스캐너 아님.** 자체 작성한 코드를 직접 분석하지는 않지만, SAST 도구가 낸
+  SARIF 결과를 받아 관리합니다. 스캔 자체는 제3자 컴포넌트에 집중합니다.
+- **취약점 데이터베이스 아님.** Trivy DB의 NVD·OSV·GHSA와 별도 피드인 CISA KEV·EPSS를
   소비할 뿐, 직접 큐레이션하지 않습니다.
 - **기본 배포는 호스팅 SaaS가 아님.** 자체 인프라에서 `docker-compose` 또는 Helm
   차트로 운영합니다. 브라우저에서 여는 읽기 전용 [정적 데모](https://bomlens.github.io/bomlens-portal/demo/)도 있습니다.

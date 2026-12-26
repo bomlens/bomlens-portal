@@ -22,17 +22,20 @@ import { problemMessage } from "@/lib/problemMessage";
 import { useAuthStore } from "@/stores/authStore";
 
 import { changeRefusal } from "./changeRefusal";
-import { changeRows } from "./changeRows";
+import { changeRows, exemptProjects, type ExemptProject } from "./changeRows";
 import { RequesterName, RevisionPill, TargetName } from "./ChangeRequestsPanel";
 import {
   useBaseRevisionState,
   useCancelChangeRequest,
   useChangeRequest,
   useDecideChangeRequest,
+  useProjectName,
 } from "./useChangeRequests";
 
 /** Longest decision note the API takes. */
 const NOTE_MAX = 2000;
+/** Exempt projects named in the drawer; the rest are counted. */
+const EXEMPT_SHOWN = 10;
 
 export function ChangeRequestDrawer({
   id,
@@ -73,6 +76,16 @@ export function ChangeRequestDrawer({
   );
 }
 
+function ExemptProjectItem({ project }: { project: ExemptProject }) {
+  const { t } = useTranslation("approvals");
+  const name = useProjectName(project.id);
+  return (
+    <li className="break-words">
+      {project.archived ? t("changes.drawer.exempt_archived", { name }) : name}
+    </li>
+  );
+}
+
 function Detail({ request }: { request: ChangeRequest }) {
   const { t, i18n } = useTranslation("approvals");
   const { toast } = useToast();
@@ -91,6 +104,7 @@ function Detail({ request }: { request: ChangeRequest }) {
   // request's group (none for an organization-wide one) or a super admin.
   const mayDecide = pending && !mine && (isSuperAdmin || groupRole === "group_admin");
   const rows = changeRows(request, t);
+  const exempt = exemptProjects(request);
   const loosenedProjects = Number(request.payload.loosened_project_count ?? 0);
   const failure = decide.isError
     ? changeRefusal(decide.error, t, "decide")
@@ -191,6 +205,21 @@ function Detail({ request }: { request: ChangeRequest }) {
         <p className="text-xs text-muted-foreground" data-testid="change-request-reach">
           {t("changes.drawer.loosened_projects", { count: loosenedProjects })}
         </p>
+      ) : null}
+      {exempt.length > 0 ? (
+        <div className="space-y-1 text-xs" data-testid="change-request-exempt">
+          <p className="text-muted-foreground">{t("changes.drawer.exempt_projects")}</p>
+          <ul className="list-disc pl-5">
+            {exempt.slice(0, EXEMPT_SHOWN).map((project) => (
+              <ExemptProjectItem key={project.id} project={project} />
+            ))}
+          </ul>
+          {exempt.length > EXEMPT_SHOWN ? (
+            <p className="text-muted-foreground">
+              {t("changes.drawer.exempt_more", { count: exempt.length - EXEMPT_SHOWN })}
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       {pending && revision === "outdated" ? (

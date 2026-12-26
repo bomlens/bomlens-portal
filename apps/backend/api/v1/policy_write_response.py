@@ -80,6 +80,7 @@ def write_response(result: WriteResult) -> Response:
             LoosenedFieldOut(
                 group_id=item.group_id,
                 project_id=item.project_id,
+                project_archived=item.project_archived,
                 field=item.field,
                 before=item.before,  # type: ignore[arg-type]
                 after=item.after,  # type: ignore[arg-type]
@@ -93,14 +94,15 @@ def write_response(result: WriteResult) -> Response:
     )
     code = status.HTTP_202_ACCEPTED if result.outcome == REQUESTED else status.HTTP_200_OK
     # ``project_id`` only on an entry that names a project: a check policy
-    # write answers exactly as it did before the field existed.
-    without_project = {
-        index: {"project_id"}
+    # write answers exactly as it did before the field existed. Likewise
+    # ``project_archived`` only where it is true.
+    left_out = {
+        index: {"project_archived"} | ({"project_id"} if item.project_id is None else set())
         for index, item in enumerate(judgment.loosened)
-        if item.project_id is None
+        if not item.project_archived
     }
     content = body.model_dump_json(
-        exclude={"loosened": without_project} if without_project else None
+        exclude={"loosened": left_out} if left_out else None
     )
     return Response(content=content, media_type="application/json", status_code=code)
 

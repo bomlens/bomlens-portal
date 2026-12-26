@@ -8,7 +8,7 @@ sidebar_position: 2
 
 # Environment variables
 
-The portal reads its configuration from `.env`. The bundled `.env.example` enumerates every supported key. The install wizard (`scripts/install.sh`) populates the required keys with strong defaults; the rest you set as needed.
+The portal reads its configuration from `.env`. The bundled `.env.example` lists the keys that `docker-compose.yml` passes to the containers; the settings it does not pass are named in the reading order below. The install wizard (`scripts/install.sh`) populates the required keys with strong defaults; the rest you set as needed.
 
 :::note Audience
 Operators tuning a deployment. Familiarity with `.env` files and Docker Compose's variable substitution.
@@ -22,11 +22,23 @@ Operators tuning a deployment. Familiarity with `.env` files and Docker Compose'
 4. A key in `.env` reaches a container only if `docker-compose.yml` lists it in that service's `environment`; compose does not hand the whole file over. Every key in `.env.example` is passed to the backend, the workers and beat, except these, which stay out on purpose: the keys compose reads itself (image tag, replica counts, queues, host paths, Traefik settings), the build metadata baked into the image (`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, and the scancode library paths), the keys only host scripts read (`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), the composed-DSN parts and `DATABASE_URL_OWNER` described under Database, and `RATELIMIT_DISABLED`, which only `docker-compose.dev.yml` passes.
 5. A value exported in the shell that runs `docker-compose` takes precedence over `.env`. A personal `GITHUB_TOKEN` or `GITLAB_TOKEN` exported for command-line tools therefore reaches the portal, which then posts pull request comments with it. Run `docker-compose` from a shell where they are not exported. Setting `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN` does not help, because the plain names are read first.
 
+6. Some settings in this reference are not in `docker-compose.yml` and not in `.env.example`, so writing them in `.env` has no effect under Docker Compose. They are: `PASSWORD_RESET_BASE_URL`, `PASSWORD_RESET_RATE_LIMIT`, `PASSWORD_RESET_CONFIRM_RATE_LIMIT`, `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS`, `REFRESH_RATE_LIMIT`, `REGISTRATION_RATE_LIMIT`, `SMTP_FROM`, `SMTP_USE_STARTTLS`, `SMTP_TIMEOUT_SECONDS`, `NOTIFICATION_HTTP_TIMEOUT_SECONDS`, `OAUTH_LOGIN_REDIRECT_DEFAULT`, `OAUTH_LOGIN_REDIRECT_FAILURE`, `OAUTH_STATE_TTL_SECONDS`, `OAUTH_HTTP_TIMEOUT_SECONDS`, `SBOM_AUTHOR`, `SCAN_SCOPE_FILTER_ENABLED`, `SCAN_SCOPE_FILTER_MAVEN_ENABLED`, `SCAN_SCOPE_FILTER_NODE_ENABLED`, `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED`, `EOL_ENABLED`, `EOL_SNAPSHOT_PATH`, `EOL_FEED_URL_TEMPLATE`, `EOL_REFRESH_ENABLED`, `EOL_REFRESH_TIMEOUT_SECONDS`, `DISK_HARD_LIMIT_PCT`, `DISK_GUARD_EXTRA_PATHS`, `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT`, `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBSOCKET_AUTH_TIMEOUT_SECONDS`, `JSONB_ROW_SIZE_LIMIT_BYTES`, `SCAN_LOAD_TEST_DELAY_ENABLED` and `SCAN_LOAD_TEST_DELAY_SECONDS`. The default in the table applies to them. To change one, put it in `docker-compose.override.yml` next to `docker-compose.yml` with an explicit value, under each service that should use it: `backend` for settings that act on API requests, such as the password reset and rate limit keys, and the workers (`worker-scan`, `worker-default`, `worker-engine`, `worker-security-check`) and `beat` for settings that act on scans and background jobs. When unsure, add it to all of them. The override adds to each service's own environment:
+
+   ```yaml
+   # docker-compose.override.yml
+   services:
+     backend:
+       environment:
+         PASSWORD_RESET_BASE_URL: https://<your-domain>
+   ```
+
+   Then create the containers again with `docker-compose up -d`, or with `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` if the first form stops halfway. A Helm install uses `env.extraEnv`. `PASSWORD_RESET_BASE_URL` matters most: its default is `http://localhost:5173`, so without an override the links in password reset emails point at localhost.
+
 Every key listed below is read by `apps/backend/core/config.py`, `docker-compose.yml`, or `scripts/*` — the **Read by** column tells you which.
 
 ## Required keys
 
-These four must be present and non-empty. The wizard sets them.
+These must be present and non-empty. The wizard sets them. When you write `.env` by hand instead of running the wizard, set all six.
 
 | Key | Set by | Read by | Notes |
 |---|---|---|---|
@@ -34,6 +46,8 @@ These four must be present and non-empty. The wizard sets them.
 | `DATABASE_URL` | wizard | `config.py`, `docker-compose.yml` | `postgresql+asyncpg://user:pass@postgres:5432/trustedoss`. Must use the `postgres` host (compose service name). |
 | `CORS_ALLOWED_ORIGINS` | wizard | `config.py` | Comma-separated. Production must enumerate origins explicitly — `*` is rejected at boot when `allow_credentials=true`. |
 | `DOMAIN` | wizard | `docker-compose.yml` | Hostname used by Traefik's host-rule. Stripped of scheme and path. |
+| `API_KEY_HMAC_SECRET` | wizard | `config.py` | Key that protects stored API keys. At least 32 chars. Required whenever `APP_ENV` is not `dev`: the backend refuses to start without it. Changing it makes API keys issued under the old value stop authenticating, so set it once and keep it. |
+| `POSTGRES_PASSWORD` | wizard | `docker-compose.yml` | Password of the PostgreSQL superuser (owner role) in the bundled `postgres` service. The value `trustedoss` is only a placeholder: set a real value when you write `.env` without the wizard, and avoid `$` and whitespace. |
 
 ## Application
 
@@ -45,6 +59,7 @@ These four must be present and non-empty. The wizard sets them.
 | `LOG_MAX_FILE` | `5` | `docker-compose.yml` | Rotated files kept per container. With the default size, 100 MB per service. |
 | `DEMO_READ_ONLY` | `false` | `config.py` | When truthy (`1`/`true`/`yes`/`on`), the backend runs as a **read-only demo**: every non-auth mutation (POST/PUT/PATCH/DELETE) is rejected with an RFC 7807 `403`. Surfaces on `GET /health` so the SPA shows a banner. See [Read-only demo](../installation/live-demo.md#run-your-own-read-only-demo). |
 | `IMAGE_TAG` | `0.11.0` | `docker-compose.yml` | Pinned tag for `ghcr.io/bomlens/bomlens-portal-backend`, `…/bomlens-portal-backend-worker`, `…/bomlens-portal-frontend`. |
+| `DOCKER_SOCKET_PROXY_IMAGE` | *(unset)* | `docker-compose.yml` | Another reference for the engine worker's Docker API proxy. Unset, the digest pinned in `docker-compose.yml` is used. `scripts/install.sh --offline` sets it to the tag the bundle holds; remove the line to return to the pinned digest. |
 | `UVICORN_WORKERS` | `4` | `Dockerfile.prod` (uvicorn CLI), `config.py` | Uvicorn worker process count for the backend container. Raising it uses more CPU cores per container instead of running more containers; multiply it into the connection-budget formula below before raising it. |
 
 ## Database
@@ -96,7 +111,7 @@ The portal correlates SBOMs against CVEs using a local **Trivy DB** — a compil
 | `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `config.py` | OCI repository the Trivy DB is pulled from. Override for an air-gapped internal mirror — see [Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped). |
 | `TRIVY_DB_REFRESH_HOURS` | `168` (weekly) | `config.py` | Celery Beat schedule for the `trivy_db_refresh` task. Lower for fresher feeds, higher to reduce egress. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | Directory the DB is unpacked into. Backed by the shared `trivy-cache` volume — worker (rw) and backend (ro) mount it so the admin health / disk panels can read the DB state. |
-| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | Per-scan timeout for `trivy sbom`. Raise to `600`–`900` for very large monorepos. |
+| `TRIVY_TIMEOUT_SECONDS` | `300` | `config.py` | No effect in 0.31.0: no code reads it. The limit on a `trivy sbom` run is fixed at 30 minutes. |
 
 ### KEV catalog {#kev-catalog}
 
@@ -231,7 +246,7 @@ See [Nested groups](../admin-guide/users-and-teams.md) for the cascade's user-fa
 | `EOL_REFRESH_ENABLED` | `false` | `config.py` | Opt-in live fetch: the weekly beat downloads fresh lifecycle data from `EOL_FEED_URL_TEMPLATE`. **Off by default** — this is new egress to a third-party host; the beat's local re-stamp pass runs either way. Only the exact tokens `true` / `1` / `yes` enable (fail-closed, the SCANOSS posture). |
 | `EOL_FEED_URL_TEMPLATE` | `https://endoflife.date/api/{product}.json` | `config.py` | Per-product API template for the live fetch (`{product}` is substituted). Point at an internal mirror to keep the egress inside your network. |
 | `EOL_REFRESH_TIMEOUT_SECONDS` | `15` | `config.py` | HTTP timeout per product request during the live fetch. Bounded `[1, 120]`; the whole sweep is additionally capped at 60 s wall-clock. |
-| `WORKSPACE_HOST_PATH` | `/tmp/trustedoss` | `config.py`, `docker-compose.yml` | Host directory mounted into the worker as `/workspace`. Holds repo clones + scan artefacts (cdxgen SBOM, scancode output). The compose stack overrides this to `/workspace` inside the container. |
+| `WORKSPACE_HOST_PATH` | `/tmp/trustedoss` | `config.py`, `docker-compose.yml` | Path of the scan workspace as the process sees it. Holds repo clones + scan artefacts (cdxgen SBOM, scancode output). The compose stack fixes it to `/workspace`, so a value in `.env` has no effect there; to use another disk, see [Keep the workspace in a host directory](../admin-guide/disk-and-health.md#workspace-host-directory). |
 | `SECURITY_CHECK_STORAGE_PATH` | `/var/lib/trustedoss/security-checks` | `config.py` | Root directory for uploaded security check (SARIF) files, kept apart from `WORKSPACE_HOST_PATH`. Compose and Helm set it to the volume mounted into the backend and `worker-security-check`. See [Security check uploads](../admin-guide/security-check-uploads.md). |
 | `SECURITY_CHECK_UPLOAD_MAX_BYTES` | `10485760` | `config.py` | Largest upload request body, held to 1 MiB .. 32 MiB. |
 | `VEX_IMPORT_MAX_BYTES` | `8388608` | `vex_import.py` | Largest VEX document `POST /v1/projects/{project_id}/vex/import` accepts (413 above it). |
@@ -346,7 +361,7 @@ The deployment's own identity provider. One provider, not a list: an organisatio
 | `OIDC_GROUPS_CLAIM` | `groups` | `config.py` | Userinfo claim listing group membership. Unlike the address there is no standard claim to insist on, since nothing vouches for a group list either way. |
 | `OIDC_GROUP_ROLE_MAP` | (empty) | `config.py` | `group:grade` pairs, comma separated, deciding the grade a person gets on the team created at first sign-in. Empty means everyone keeps the historical grade. Once set, someone matching no group gets the lowest grade, because a deployment that has mapped its groups has said what matching none of them means. `super_admin` is refused here even if written: whoever can create a group in the provider would otherwise be able to mint a portal administrator. |
 | `AUTH_AUTO_REGISTER` | `false` | `config.py` | Whether an unknown person who authenticates through the deployment's own identity provider becomes a user. Off means they are refused and an administrator adds them, one at a time or in bulk. On a deployment pointed at a company directory everybody in the company can authenticate and only some of them are meant to have an account, which is why this is off rather than on. The hosted providers (GitHub, Google) are unaffected and keep creating an account on first sign-in. |
-| `DEFAULT_MEMBER_ROLE` | (empty) | `config.py` | The grade a deployment has chosen for people nobody graded: a bulk-registration row naming no role, or a first sign-in through your own identity provider on a deployment that has not set `OIDC_GROUP_ROLE_MAP`. Once a group map exists it decides the grade on its own, and somebody matching none of its groups gets `viewer` regardless of this setting. Empty means no choice was made and each path keeps what it granted before this setting existed, which is `developer` for an account an administrator adds and the personal-team `team_admin` for a first sign-in. A value this does not recognise resolves to `viewer` with a warning, rather than silently landing on something more permissive. `super_admin` is refused even if written. |
+| `DEFAULT_MEMBER_ROLE` | (empty) | `config.py` | The grade a deployment has chosen for people nobody graded: a bulk-registration row naming no role, or a first sign-in through your own identity provider on a deployment that has not set `OIDC_GROUP_ROLE_MAP`. Once a group map exists it decides the grade on its own, and somebody matching none of its groups gets `viewer` regardless of this setting. Empty means no choice was made and each path keeps what it granted before this setting existed, which is `developer` for an account an administrator adds and the personal-team Team Admin for a first sign-in. A value this does not recognise resolves to `viewer` with a warning, rather than silently landing on something more permissive. `super_admin` is refused even if written. |
 | `TICKET_WEBHOOK_URL` | (empty) | `config.py` | Where to post an event worth raising a ticket for. Empty means off, and off means nothing is called at all. The portal posts a structured JSON event and your own adapter turns it into a ticket, because the mapping from event to ticket is where organisations differ most. The post is made by a background task, never by the flow that produced the event. |
 | `TICKET_WEBHOOK_TOKEN` | (empty) | `config.py` | Bearer token sent with the post. Empty means none, which is right when the URL already carries a secret in its path. |
 | `TICKET_WEBHOOK_EVENTS` | (empty) | `config.py` | Which event kinds are worth a ticket, comma separated. Empty means all of them, the same reading an empty condition has on a notification routing rule. |
@@ -439,13 +454,14 @@ These keys are read only by the bootstrap and demo-seed scripts. They are not co
 | `DEMO_SUPER_ADMIN_PASSWORD` | a fixed value published in this repository | `apps/backend/scripts/seed_demo.py` | Password given to every seeded demo account. Unset means the published default, not a generated one, so pin your own on any instance others can reach. Seeding refuses to run at all unless `APP_ENV` is `dev` or `demo`. Must be ≥ 12 characters when set. |
 | `SUBJECT_USER_ID` | - | `apps/backend/scripts/anonymise_user.py` | The user whose personal data the anonymisation command erases. A UUID; the command aborts on anything else. See [User anonymisation](../admin-guide/user-anonymisation.md). |
 | `CONFIRM` | - | `apps/backend/scripts/anonymise_user.py` | Must be `yes` for the anonymisation to run. Two super admins approving is a decision about the subject; this is the operator confirming they mean to run it now, against this id, on this deployment. The erasure cannot be undone. |
-| `MODE` | `count` | `apps/backend/scripts/reencrypt_secrets.py` | `count` reports how many stored secrets are still encrypted under an older key and changes nothing; `rewrite` moves them onto the newest key. `count` must report zero before an old key is removed from `GITHUB_APP_ENCRYPTION_KEY`, because rows still holding ciphertext from a removed key cannot be recovered. See [Rotating the encryption key](../admin-guide/encryption-key-rotation.md). |
+| `MODE` | `count` | `python -m scripts.reencrypt_secrets` | `count` reports how many stored secrets are still encrypted under an older key and changes nothing; `rewrite` moves them onto the newest key. `count` must report zero before an old key is removed from `GITHUB_APP_ENCRYPTION_KEY`, because rows still holding ciphertext from a removed key cannot be recovered. See [Rotating the encryption key](../admin-guide/encryption-key-rotation.md). |
 
 ## Validation
 
 The backend validates the configuration on startup (`apps/backend/main.py` lifespan):
 
 - Refuses to start if `SECRET_KEY` is shorter than 32 chars (any non-dev `APP_ENV`).
+- Refuses to start if `API_KEY_HMAC_SECRET` is missing when `APP_ENV` is not `dev`, or is set and shorter than 32 characters in any environment.
 - Refuses to start if `CORS_ALLOWED_ORIGINS` contains `*` while credentials are allowed.
 - Refuses to start in `APP_ENV=prod` if any origin uses plain `http://`.
 - Refuses to start if `DB_*` keys are partially set (all-or-nothing on the composed DSN path).
@@ -457,8 +473,16 @@ Failures emit a structured log line and crash the process — there is no permis
 After editing `.env`:
 
 ```bash
-docker-compose -f docker-compose.yml up -d backend worker-scan worker-default beat
-docker-compose -f docker-compose.yml logs --tail=50 backend | grep backend_starting
+docker-compose up -d
+docker-compose logs --tail=50 backend | grep backend_starting
+```
+
+Run these without `-f docker-compose.yml`. An explicit `-f` leaves `docker-compose.override.yml` out, and with it the settings you passed there. If `up -d` stops halfway (docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later, see [Upgrade](../installation/upgrade.md)), create the containers again:
+
+```bash
+docker-compose stop
+docker-compose rm -f
+docker-compose up -d
 ```
 
 The startup log emits a single `backend_starting` event with the `app_env` field. Secrets are never logged.

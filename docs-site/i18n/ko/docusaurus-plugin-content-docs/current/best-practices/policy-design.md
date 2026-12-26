@@ -11,7 +11,7 @@ sidebar_position: 2
 정책은 "스캐너가 찾은 것"과 "빌드를 차단하는 것" 사이의 계약입니다. 한쪽으로 어긋나면 첫날부터 모든 빌드가 빨갛게 변해 팀이 게이트를 우회하고, 반대로 어긋나면 게이트가 아무것도 막지 못합니다. 이 페이지는 처음부터 집행 가능하고 시간이 지나며 조여지는 라이선스·취약점 정책을 설계하도록 돕습니다.
 
 :::note 대상 독자
-팀 정책을 설계하는 `team_admin`과 조직 전반 기본 정책을 정하는 `super_admin`. [라이선스 분류 티어](../reference/license-policies.md)와 [빌드 차단 게이트](../reference/env-variables.md#빌드--정책-게이트)에 익숙하다고 가정합니다. SCA(소프트웨어 구성 분석)는 오픈소스 의존성을 목록화하고 리스크를 산정하는 작업으로, 이 정책이 규율하는 대상입니다.
+팀 정책을 설계하는 팀 관리자와 조직 전반 기본 정책을 정하는 `super_admin`. [라이선스 분류 티어](../reference/license-policies.md)와 [빌드 차단 게이트](../reference/env-variables.md#build--policy-gate)에 익숙하다고 가정합니다. SCA(소프트웨어 구성 분석)는 오픈소스 의존성을 목록화하고 리스크를 산정하는 작업으로, 이 정책이 규율하는 대상입니다.
 :::
 
 ## 게이트가 실제로 평가하는 것 {#what-the-gate-evaluates}
@@ -39,7 +39,7 @@ sidebar_position: 2
 정책이 없으면 포털은 고정된 내장 카탈로그로 분류합니다. [라이선스 정책](../reference/license-policies.md)은 그 분류를 편집 가능한 데이터로 만듭니다 — 보통 허용인 라이선스를 금지하거나, 보통 금지인 라이선스를 특정 컴포넌트에 한해 예외 처리하거나, 미분류 라이선스의 태도를 정할 수 있으며 모두 런타임에, 재배포 없이 이뤄집니다. 범위 우선순위(팀 정책, 없으면 조직 기본, 없으면 내장 카탈로그)는 [유효 정책 결정](../reference/license-policies.md#유효-정책-해석) 설명을 따르십시오.
 
 :::tip 조직 기본을 두고 팀별로 재정의하십시오
-`super_admin`으로 하우스 규칙을 담은 **조직 기본** 정책 하나를 작성한 뒤, 팀이 실제로 다른 지점만 각 `team_admin`이 재정의하게 하십시오(예: 폐쇄형 SaaS를 배포하는 팀은 재배포 바이너리를 내보내는 팀보다 카피레프트를 더 느슨히 다룰 수 있습니다). 모든 팀에 빈 정책을 넘기지 마십시오 — 조직 기본이 정책을 전혀 작성하지 않는 팀의 안전망입니다.
+`super_admin`으로 하우스 규칙을 담은 **조직 기본** 정책 하나를 작성한 뒤, 팀이 실제로 다른 지점만 각 팀 관리자가 재정의하게 하십시오(예: 폐쇄형 SaaS를 배포하는 팀은 재배포 바이너리를 내보내는 팀보다 카피레프트를 더 느슨히 다룰 수 있습니다). 모든 팀에 빈 정책을 넘기지 마십시오 — 조직 기본이 정책을 전혀 작성하지 않는 팀의 안전망입니다.
 :::
 
 ### 미분류 라이선스 태도는 실제 결정입니다 {#unknown-posture}
@@ -65,7 +65,7 @@ sidebar_position: 2
 심각도 모델은 고정입니다. **Critical** 열린 발견 항목이 차단하고 그 아래는 게이트 시점에 정보성입니다. [심각도 모델](../user-guide/vulnerabilities.md#심각도-모델)을 참고하십시오. "열린"의 의미와 추가 차단 조건을 두 레버가 형성합니다.
 
 - **분류 규율(핵심 레버).** *열린* 발견 항목만 셉니다. [VEX 상태 기계](../user-guide/vulnerabilities.md#vex-상태-머신)로 처리한 항목 — `영향 없음`, `오탐`, `수정됨` — 은 게이트에서 제외됩니다. 건강한 게이트는 기준을 낮추는 것이 아니라 팀이 실제로 분류하는가에 달려 있습니다. VEX는 그 분류를 기록하는 취약점 악용 가능성 교환 모델입니다.
-- **EPSS 게이트(선택).** `GATE_EPSS_THRESHOLD`(0–1)를 설정하면 Critical이 아니어도 열린 발견 항목의 악용 확률이 선을 넘을 때 빌드를 실패시킵니다. 팀이 분류에 익숙해질 때까지는 설정하지 마십시오 — [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#빌드--정책-게이트) 참고.
+- **EPSS 게이트(선택).** `GATE_EPSS_THRESHOLD`(0–1)를 설정하면 Critical이 아니어도 열린 발견 항목의 악용 확률이 선을 넘을 때 빌드를 실패시킵니다. 팀이 분류에 익숙해질 때까지는 설정하지 마십시오 — [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate) 참고.
 
 ## 처음엔 느슨하게, 뒤에 조입니다 {#start-permissive}
 
@@ -105,4 +105,4 @@ sidebar_position: 2
 - [의무 카탈로그](../reference/obligation-catalog.md#라이선스-카테고리별-정리) — 라이선스 분류별 의무
 - [승인](../user-guide/approvals.md) — 조건부 라이선스 워크플로우
 - [취약점](../user-guide/vulnerabilities.md#vex-상태-머신) — 게이트를 형성하는 VEX 분류
-- [환경변수 — 빌드 게이트](../reference/env-variables.md#빌드--정책-게이트) — `GATE_EPSS_THRESHOLD`
+- [환경변수 — 빌드 게이트](../reference/env-variables.md#build--policy-gate) — `GATE_EPSS_THRESHOLD`

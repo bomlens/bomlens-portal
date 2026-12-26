@@ -22,6 +22,7 @@
  *      one of the selected severities. URL reflects `?severity=…`.
  *   6. Sort key + order toggle — when sorting by severity desc the first
  *      row is the worst; toggle to asc and the first row is the best.
+ *   7. Settings → archive, then restore, against the real API.
  *
  * Pre-requisites (auto-skip otherwise):
  *
@@ -293,5 +294,33 @@ test.describe("@project-detail project detail page", () => {
     expect(["none", "info", "low"]).toContain(topSevAsc);
     // Sanity: asc is strictly less severe than desc.
     expect(topSevAsc).not.toBe(topSevDesc);
+  });
+
+  test("7) an archived project is restored from its settings", async ({
+    page,
+  }, testInfo) => {
+    const seed = tryAcquireSeed(testInfo, {
+      projectNames: [PROJECT_NAME],
+      extraMembers: 1,
+      extraTeamAdmin: true,
+    });
+    if (seed === null) return;
+    // The seeded user is a developer, who may archive but not restore.
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.extra_members![0].email, seed.password);
+
+    const portal = new PortalPage(page);
+    const settings = { tab: "settings" };
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await portal.archiveProjectFromSettings();
+    // Read again from the server, not from what the click left in the cache.
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await portal.restoreProjectFromSettings();
+    await expect(page.getByTestId("settings-archive-error")).toHaveCount(0);
+
+    // Back in the list, which leaves archived projects out.
+    await portal.gotoProjects();
+    await portal.expectProjectRowVisible(PROJECT_NAME);
   });
 });

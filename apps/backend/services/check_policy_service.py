@@ -24,9 +24,11 @@ than before (``policy_strictness.loosens``), the fold being the resolver's own
 (:func:`services.security_check_policy.fold_check_policy`). Every group is
 compared, not only the groups that hold projects now: a group with no project
 yet would otherwise take an unapproved loosening and hand it to the first
-project created there. With ``GROUP_CASCADE_ENABLED`` off a group's chain is
-the group alone, so a group row then affects that group only; the comparison
-uses the same chains the resolver uses. An organization row also loosens when
+project created there. An archived project counts like any other: it can be
+restored, and what was decided here then applies to it. With
+``GROUP_CASCADE_ENABLED`` off a group's chain is the group alone, so a group
+row then affects that group only; the comparison uses the same chains the
+resolver uses. An organization row also loosens when
 its floor (the row's value, or the built-in default where it decides nothing)
 goes down, whatever the groups resolve to, which is the "below the built-in
 default" case of 4-04: an organization with no groups yet must not take an
@@ -72,7 +74,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 from sqlalchemy import func, or_, select
@@ -268,6 +270,16 @@ class FieldLoosening:
     #: The project, for a change that belongs to one project (unit 4-05b: a
     #: not-applicable declaration or a baseline key).
     project_id: uuid.UUID | None = None
+    #: That project is archived: the change reaches it when it is restored.
+    project_archived: bool = False
+
+
+class UnapprovedExemption(NamedTuple):
+    """A project with a not applicable declaration or an active baseline
+    designation no change request approved."""
+
+    project_id: uuid.UUID
+    archived: bool = False
 
 
 @dataclass(frozen=True)
@@ -306,6 +318,8 @@ def _loosened_entry(item: FieldLoosening) -> dict[str, Any]:
     }
     if item.project_id is not None:
         entry["project_id"] = str(item.project_id)
+    if item.project_archived:
+        entry["project_archived"] = True
     return entry
 
 
@@ -323,7 +337,7 @@ def judge(
     after: Mapping[uuid.UUID | None, RowValues],
     *,
     target_group_id: uuid.UUID | None,
-    unapproved_exemptions: Mapping[uuid.UUID, Sequence[uuid.UUID]] | None = None,
+    unapproved_exemptions: Mapping[uuid.UUID, Sequence[UnapprovedExemption]] | None = None,
 ) -> Judgment:
     """Compare the effective policy of every group before and after. Pure.
 
@@ -333,7 +347,7 @@ def judge(
     ``target_group_id``, or always for an organization write.
 
     ``unapproved_exemptions`` (unit 4-05b, PR #842 review M-1): per group, the
-    live projects with a not applicable declaration or an active baseline
+    projects with a not applicable declaration or an active baseline
     designation on ``check_type`` that no change request approved. A write
     that makes such a group's gate block counts as loosening for each of
     them, like a hidden loosening: the exemption was made directly because
@@ -372,14 +386,15 @@ def judge(
         exempt = (unapproved_exemptions or {}).get(group_id, ())
         made_blocking = old.enforcement_mode != BLOCK and new.enforcement_mode == BLOCK
         if made_blocking:
-            for project_id in exempt:
+            for exemption in exempt:
                 loosened.append(
                     FieldLoosening(
                         group_id,
                         "enforcement_mode",
                         old.enforcement_mode,
                         new.enforcement_mode,
-                        project_id=project_id,
+                        project_id=exemption.project_id,
+                        project_archived=exemption.archived,
                     )
                 )
         if group_changed:
@@ -467,10 +482,11 @@ async def _organization_groups(
 async def _projects_by_group(
     session: AsyncSession, organization_id: uuid.UUID
 ) -> dict[uuid.UUID, int]:
+    # Archived projects too, so no count is lower than the projects listed.
     rows = await session.execute(
         select(Project.team_id, func.count())
         .join(Team, Team.id == Project.team_id)
-        .where(Team.organization_id == organization_id, Project.archived_at.is_(None))
+        .where(Team.organization_id == organization_id)
         .group_by(Project.team_id)
     )
     return {group_id: count for group_id, count in rows.tuples()}
@@ -535,10 +551,13 @@ async def judge_write(
 
 async def unapproved_exemptions(
     session: AsyncSession, organization_id: uuid.UUID, check_type: str
-) -> dict[uuid.UUID, list[uuid.UUID]]:
-    """Per group, the live projects of the organization with a not applicable
+) -> dict[uuid.UUID, list[UnapprovedExemption]]:
+    """Per group, the projects of the organization with a not applicable
     declaration or an active baseline designation on ``check_type`` that no
-    change request approved (``change_request_id`` is NULL, migration 0125)."""
+    change request approved (``change_request_id`` is NULL, migration 0125).
+
+    Archived projects are included and marked: restoring one brings its
+    exemption back, on the gate as the write judged here left it."""
     declared = select(ProjectSecurityCheckSetting.project_id).where(
         ProjectSecurityCheckSetting.check_type == check_type,
         ProjectSecurityCheckSetting.not_applicable.is_(True),
@@ -550,18 +569,17 @@ async def unapproved_exemptions(
         ProjectSecurityCheckBaselineKey.change_request_id.is_(None),
     )
     rows = await session.execute(
-        select(Project.team_id, Project.id)
+        select(Project.team_id, Project.id, Project.archived_at.is_not(None))
         .join(Team, Team.id == Project.team_id)
         .where(
             Team.organization_id == organization_id,
-            Project.archived_at.is_(None),
             or_(Project.id.in_(declared), Project.id.in_(designated)),
         )
         .order_by(Project.id)
     )
-    found: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for group_id, project_id in rows.tuples():
-        found.setdefault(group_id, []).append(project_id)
+    found: dict[uuid.UUID, list[UnapprovedExemption]] = {}
+    for group_id, project_id, archived in rows.tuples():
+        found.setdefault(group_id, []).append(UnapprovedExemption(project_id, archived))
     return found
 
 
