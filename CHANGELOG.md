@@ -95,6 +95,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - With `TRUSTEDOSS_PIN_COMMIT: "true"`, the exit code mode of the GitLab template
   asks for the gate of the scan it started, not of the branch's latest result.
   Copy the template again to get this. Without the pin the request is unchanged.
+- With a pinned commit, the exit code mode of the Jenkins example and the GitHub
+  Action asks for the gate of the scan it started, not of the ref's latest
+  result. The Action's SARIF file describes that scan too. Copy the Jenkins
+  example again to get this. Without the pin the requests are unchanged.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

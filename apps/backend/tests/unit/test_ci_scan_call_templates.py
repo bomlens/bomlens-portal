@@ -410,8 +410,9 @@ def test_gitlab_fails_on_an_http_error(
 
 @pytest.mark.parametrize(
     ("step", "status", "code"),
-    # 22 is curl's own status for --fail-with-body.
-    [("trigger", 401, 1), ("status", 500, 22), ("gate", 500, 22)],
+    # 22 is curl's own status for --fail-with-body. The other two calls name the
+    # HTTP status themselves and exit 1.
+    [("trigger", 401, 1), ("status", 500, 22), ("gate", 500, 1)],
 )
 def test_jenkins_fails_on_an_http_error(
     step: str, status: int, code: int, tmp_path: Path, portal: Portal

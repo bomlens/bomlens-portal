@@ -463,6 +463,62 @@ def test_jenkins_pinned_422_names_the_switch(tmp_path: Path, portal: Portal) -> 
     assert "COMMIT_PINNED_SCANS_ENABLED refuses commit_sha" in run.stderr
 
 
+def _queries(portal: Portal, step: str) -> list[list[tuple[str, str]]]:
+    return [parse_qsl(r.query) for r in portal.requests if r.step == step]
+
+
+PULL_REF = ("ref", "refs/pull/7/merge")
+
+
+@pytest.mark.parametrize(
+    ("values", "query"),
+    [
+        # Named, because the pinned scan may not be the ref's current result.
+        # With its commit: a portal that returns checks refuses the scan alone.
+        (
+            {"TRUSTEDOSS_PIN_COMMIT": "true"},
+            [PULL_REF, ("scan_id", "scan-1"), ("commit_sha", SHA)],
+        ),
+        ({}, [PULL_REF]),
+        ({"TRUSTEDOSS_PIN_COMMIT": "false"}, [PULL_REF]),
+        ({"TRUSTEDOSS_PIN_COMMIT": "TRUE"}, [PULL_REF]),
+        # A container scan has no commit to pin.
+        ({"TRUSTEDOSS_PIN_COMMIT": "true", "TRUSTEDOSS_SCAN_KIND": "container"}, [PULL_REF]),
+    ],
+)
+def test_jenkins_names_the_scan_only_with_a_pin(
+    values: dict[str, str], query: list[tuple[str, str]], tmp_path: Path, portal: Portal
+) -> None:
+    run = run_jenkins("gate", tmp_path, portal, **values)
+
+    assert run.code == 0, run.stderr
+    assert _queries(portal, "gate") == [query]
+
+
+@pytest.mark.parametrize("status", [404, 422])
+def test_jenkins_pinned_gate_fails_with_the_portals_reason(
+    status: int, tmp_path: Path, portal: Portal
+) -> None:
+    """The status is read after curl failed, so the job still has to stop."""
+    portal.answers = {"gate": [(status, '{"title":"Scan refused","detail":"A newer one ended."}')]}
+
+    run = run_jenkins("gate", tmp_path, portal, TRUSTEDOSS_PIN_COMMIT="true")
+
+    assert run.code == 1
+    assert run.stdout == ""
+    assert f"unexpected HTTP {status} from gate-result: Scan refused: A newer one ended." in (
+        run.stderr
+    )
+
+
+def test_jenkins_gate_fails_when_the_portal_does_not_answer(tmp_path: Path, portal: Portal) -> None:
+    run = run_jenkins("gate", tmp_path, portal, TRUSTEDOSS_API_URL="http://127.0.0.1:1")
+
+    assert run.code == 1
+    assert run.stdout == ""
+    assert "from gate-result" in run.stderr
+
+
 def test_jenkins_has_no_status_mode() -> None:
     assert "GATE_MODE" not in read_template("Jenkinsfile.example")
     assert "gate-verdicts" not in read_template("Jenkinsfile.example")
@@ -544,6 +600,56 @@ def test_action_pin_commit_in_exit_code_mode(tmp_path: Path, portal: Portal) -> 
     assert portal.bodies("trigger")[0]["commit_sha"] == PR_HEAD_SHA
     assert "Evaluate build gate" in ran
     assert "verdict" not in portal.steps()
+
+
+@pytest.mark.parametrize(
+    ("inputs", "query"),
+    [
+        # Named, because the pinned scan may not be the ref's current result.
+        (
+            {"pin-commit": "true"},
+            [PULL_REF, ("scan_id", "scan-1"), ("commit_sha", PR_HEAD_SHA)],
+        ),
+        ({}, [PULL_REF]),
+        ({"pin-commit": "false"}, [PULL_REF]),
+        # A container scan has no commit to pin.
+        (
+            {"pin-commit": "true", "scan-kind": "container", "image-ref": "ghcr.io/acme/a:1"},
+            [PULL_REF],
+        ),
+    ],
+)
+def test_action_names_the_scan_only_with_a_pin(
+    inputs: dict[str, str], query: list[tuple[str, str]], tmp_path: Path, portal: Portal
+) -> None:
+    """The SARIF file describes the scan the verdict is about."""
+    run, _ = run_action(tmp_path, portal, inputs={**inputs, "sarif-file": "out.sarif"})
+
+    assert run.code == 0, run.stdout + run.stderr
+    assert _queries(portal, "gate") == [query]
+    assert _queries(portal, "sarif") == [[p for p in query if p[0] != "commit_sha"]]
+
+
+def test_action_pinned_gate_stops_when_the_scan_is_gone(tmp_path: Path, portal: Portal) -> None:
+    portal.answers = {"gate": [(404, '{"title":"Scan Snapshot Not Found"}')]}
+
+    run, _ = run_action(tmp_path, portal, inputs={"pin-commit": "true"})
+
+    assert run.code == 1
+    assert "Scan Snapshot Not Found" in run.stdout
+
+
+def test_action_pin_against_a_portal_that_cannot_pin_stops_at_the_trigger(
+    tmp_path: Path, portal: Portal
+) -> None:
+    """Such a portal may not know ``scan_id`` either: it is never asked."""
+    portal.answers = {"trigger": [(422, '{"detail":"Extra inputs are not permitted"}')]}
+
+    run, _ = run_action(tmp_path, portal, inputs={"pin-commit": "true"})
+
+    assert run.code == 1
+    assert "COMMIT_PINNED_SCANS_ENABLED refuses commit_sha" in run.stdout
+    assert portal.steps() == ["trigger"]
 
 
 def test_action_status_mode_asks_again_while_pending(tmp_path: Path, portal: Portal) -> None:

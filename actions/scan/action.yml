@@ -539,6 +539,8 @@ runs:
         TOS_API_KEY: ${{ inputs.api-key }}
         TOS_PROJECT_ID: ${{ inputs.project-id }}
         TOS_REF: ${{ github.ref }}
+        TOS_PIN_SHA: ${{ steps.trigger.outputs.pin_sha }}
+        TOS_SCAN_ID: ${{ steps.trigger.outputs.scan_id }}
         TOS_SARIF_FILE: ${{ inputs.sarif-file }}
       run: |
         set -euo pipefail
@@ -570,6 +572,14 @@ runs:
           --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result")
         if [ -n "${TOS_REF}" ]; then
           gate_args+=(--data-urlencode "ref=${TOS_REF}")
+        fi
+        # A pinned scan of an older commit is not the ref's current result, so
+        # the scan itself is named. A portal with GATE_CHECKS_ENABLED accepts
+        # such a scan only with its commit. A portal that can pin a scan knows
+        # scan_id.
+        if [ -n "${TOS_PIN_SHA:-}" ]; then
+          gate_args+=(--data-urlencode "scan_id=${TOS_SCAN_ID}"
+            --data-urlencode "commit_sha=${TOS_PIN_SHA}")
         fi
 
         response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${gate_args[@]}") || {
@@ -637,6 +647,9 @@ runs:
             --get "${api}/v1/projects/${TOS_PROJECT_ID}/gate-result/sarif")
           if [ -n "${TOS_REF}" ]; then
             sarif_args+=(--data-urlencode "ref=${TOS_REF}")
+          fi
+          if [ -n "${TOS_PIN_SHA:-}" ]; then
+            sarif_args+=(--data-urlencode "scan_id=${TOS_SCAN_ID}")
           fi
 
           sarif_response=$(printf 'header = "Authorization: Bearer %s"\n' "${TOS_API_KEY}" | curl "${sarif_args[@]}") || {
