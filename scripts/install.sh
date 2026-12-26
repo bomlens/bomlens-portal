@@ -840,11 +840,28 @@ if ! $DC "${COMPOSE_ARGS[@]}" run --rm --no-deps -e AUTO_MIGRATE=false backend p
 fi
 ok "configuration OK"
 
+# Before anything starts: PostgreSQL reads its setup file on the first start
+# only, so a file it cannot read has to be found now.
+# shellcheck source=scripts/lib/mounted_files.sh
+source "$ROOT_DIR/scripts/lib/mounted_files.sh"
+# shellcheck disable=SC2086
+check_mounted_files $DC "${COMPOSE_ARGS[@]}" \
+  || fail "the containers cannot read the files named above, so nothing was started. Correct them and run install.sh again; to keep this .env with --no-prompt, set INSTALL_REUSE_ENV=1."
+ok "the containers can read the files mounted from this directory"
+
 # Stage 1 — backend + its data deps ONLY. worker / beat / frontend are held
 # back until the schema is in place (Stage 3).
 # shellcheck disable=SC2086
+postgres_before="$($DC "${COMPOSE_ARGS[@]}" ps -a -q postgres)" || fail "docker-compose could not list the containers (see above)"
+# shellcheck disable=SC2086
 $DC "${COMPOSE_ARGS[@]}" up -d postgres redis backend
 ok "postgres + redis + backend started"
+
+postgres_is_new=0
+[[ -n "$postgres_before" ]] || postgres_is_new=1
+# shellcheck disable=SC2086
+check_first_start "$postgres_is_new" $DC "${COMPOSE_ARGS[@]}" \
+  || fail "the database is not set up (see above). To keep this .env with --no-prompt, set INSTALL_REUSE_ENV=1."
 
 # Wait for backend LIVENESS. Probe /health (NOT /health/ready): under L1 the
 # schema is not applied yet, so /health/ready is 503 until Stage 2 — but

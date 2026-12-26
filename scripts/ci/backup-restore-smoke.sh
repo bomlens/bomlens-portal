@@ -288,11 +288,12 @@ PYTHON
     [ -s "$out/postgres.sql.gz" ] || die "the previous release's backup has no dump"
     name="$(psql_value "select name from projects where id = '${project}'")"
     [ -n "$name" ] || die "the seeded project has no name"
-    python3 - "$state" "$name" <<'PYTHON'
+    python3 - "$state" "$name" "$member" <<'PYTHON'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as fh:
     state = json.load(fh)
 state["legacy_backup_project_name"] = sys.argv[2]
+state["legacy_backup_member"] = sys.argv[3]
 with open(sys.argv[1], "w", encoding="utf-8") as fh:
     json.dump(state, fh, indent=2)
 PYTHON
@@ -305,6 +306,11 @@ PYTHON
     project="$(project_id_from "$state")"
     name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["legacy_backup_project_name"])' "$state")"
     in_backend() { docker exec -u 0 "$(container_of backend)" "$@"; }
+    # The file the old release had in its workspace: the upgrade keeps it.
+    if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["legacy_backup_member"].startswith("workspace/") else 1)' "$state"; then
+      [ "$(in_backend cat /workspace/q106/marker)" = before ] \
+        || die "the upgrade did not keep the workspace file of the previous release"
+    fi
     # Written after the backup: the restore has to undo both.
     docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
       -v ON_ERROR_STOP=1 -c "update projects set name = 'renamed after the backup' where id = '${project}'"

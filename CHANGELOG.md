@@ -99,6 +99,17 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   Vulnerabilities tab, are drawn over the table's fixed header. The header
   covered one entry of the menu, which could not be clicked.
 
+### Fixed
+
+- `install.sh` checks that the containers can read the files mounted from the
+  clone, and stops with the command that corrects them. With a clone made under
+  a restrictive `umask`, PostgreSQL skipped the rest of its first setup, and an
+  installation with separate database roles had no runtime role. `install.sh`
+  also no longer ends as a success when that first setup did not finish, and
+  `upgrade.sh` names a missing runtime role before it stops anything.
+- `restore.sh` with separate database roles gives the runtime role only what the
+  backup names. It could also insert into the archive of old verdicts.
+
 ## [0.31.0] - 2026-12-26
 
 ### Upgrade notes

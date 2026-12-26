@@ -264,6 +264,7 @@ done
 # shellcheck source=scripts/lib/owner_migration.sh
 source "$ROOT_DIR/scripts/lib/owner_migration.sh"
 privileges_sql=""
+before_sql=""
 if is_role_separated; then
   app_role="${POSTGRES_APP_USER:-trustedoss_app}"
   # The name goes into SQL below; the same rule as scripts/postgres-init.sh.
@@ -292,6 +293,12 @@ if is_role_separated; then
         printf 'DO $restore$BEGIN EXECUTE $line$%s$line$; EXCEPTION WHEN undefined_table OR undefined_function THEN RAISE WARNING $msg$not in this backup, skipped: %%$msg$, $line$%s$line$; END$restore$;\n' "${line%;}" "${line%;}"
       done <<<"$saved_privileges"
     )"
+  else
+    # The dump names only what each table grants. This database's default
+    # privileges would add theirs to every table it creates again (INSERT on
+    # one that is read only), so they go first; the dump sets its own last.
+    before_sql="ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM ${app_ident};
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM ${app_ident};"
   fi
   # Whichever side the privileges come from: refuse a result in which the
   # runtime role can change nothing, or can change the audit log.
@@ -375,7 +382,7 @@ title "Restoring PostgreSQL"
 # of the script, so with --single-transaction it committed what it had been
 # given when this script was killed part way. If the file stops reading, the
 # lines after it end any COPY in progress and make an error of their own.
-if ! { printf 'BEGIN;\n'
+if ! { printf 'BEGIN;\n%s\n' "$before_sql"
         gunzip -c "$BACKUP_DIR/postgres.sql.gz" && printf '\n%s\nCOMMIT;\n' "$privileges_sql" \
         || printf '\n\\.\nDO $$BEGIN RAISE EXCEPTION %s; END$$;\n' "'the dump stopped reading part way through'"; } \
     | PGPASSWORD="$POSTGRES_PASSWORD" dc run --rm --no-deps -T -e PGPASSWORD "$PSQL_SERVICE" \

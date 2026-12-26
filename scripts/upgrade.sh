@@ -608,6 +608,10 @@ fi
 ok "configuration OK"
 owner_migration_preflight docker-compose "${COMPOSE_ARGS[@]}" \
   || fail "the database could not be migrated (see above). Fix that in .env and run upgrade.sh again (containers have not been touched)"
+# shellcheck source=scripts/lib/mounted_files.sh
+source "$ROOT_DIR/scripts/lib/mounted_files.sh"
+check_runtime_role docker-compose "${COMPOSE_ARGS[@]}" \
+  || fail "the backend could not sign in to the database (see above; containers have not been touched). If this installation never finished, run install.sh in place of upgrade.sh."
 
 # ---------------------------------------------------------------------------
 # 4. Drain removed-task names from the broker

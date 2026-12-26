@@ -459,6 +459,34 @@ def test_the_runtime_role_keeps_its_rights_after_a_dump_without_privileges(
     assert ups == [["up", "-d", "postgres", "redis", "backend"], ["up", "-d"]]
 
 
+def test_a_restore_gives_no_right_the_backup_does_not_name(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    """The default privileges would add INSERT to a table that is read only."""
+    source, _ = installs
+    _seed(source)
+    source.sql("CREATE TABLE restore_read_only (id int)")
+    source.sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON restore_probe TO {runtime_role}")
+    source.sql(f"GRANT SELECT ON restore_read_only TO {runtime_role}")
+    source.sql(
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public"
+        f" GRANT SELECT, INSERT ON TABLES TO {runtime_role}"
+    )
+    defaults = "SELECT string_agg(defaclacl::text, ' ' ORDER BY defaclobjtype) FROM pg_default_acl"
+    before = source.sql(defaults)
+    backup = _backup(source, tmp_path / "backups" / "script")
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rights(source, runtime_role, "restore_probe") == [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+    ]
+    assert _rights(source, runtime_role, "restore_read_only") == ["SELECT"]
+    assert source.sql(defaults) == before
+
+
 @pytest.mark.parametrize("cut_before", ["REVOKE ALL ON ALL TABLES", "\nCOMMIT;"])
 def test_an_interrupted_restore_keeps_the_rows_and_the_rights(
     installs: tuple[Install, Install], tmp_path: Path, runtime_role: str, cut_before: str
@@ -531,9 +559,7 @@ def test_privileges_that_were_read_only_in_part_are_not_used(
     source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
     backup = _backup(source, tmp_path / "backups" / "screen")
     _strip_privileges(backup)
-    result = source.run(
-        "restore.sh", "--confirm", str(backup), FAKE_SCHEMA_DUMP_FAILS=runtime_role
-    )
+    result = source.run("restore.sh", "--confirm", str(backup), FAKE_SCHEMA_DUMP_FAILS=runtime_role)
     assert result.returncode != 0
     assert "could not be read" in result.stderr, result.stdout + result.stderr
     assert [c for c in source.calls() if c["argv"][0] in ("stop", "rm", "up")] == []

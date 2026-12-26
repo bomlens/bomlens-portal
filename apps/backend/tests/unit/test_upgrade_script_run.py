@@ -77,6 +77,9 @@ elif sub == "run":
 elif sub == "exec":
     if "postgres" in args:
         query = args[-1]
+        if query == "trustedoss_app":
+            print(get("roles", "1"))
+            sys.exit(0)
         print("t" if "to_regclass" in query else get("schema") if "version_num" in query else "")
     elif "alembic" in args:
         migrate("DATABASE_URL" in args or not split)
@@ -278,6 +281,17 @@ def test_what_the_migration_needs_is_checked_while_everything_runs(
     assert result.returncode != 0
     assert "containers have not been touched" in result.stderr
     assert [c for c in host.calls() if c[0] in ("stop", "rm", "up")] == []
+
+
+def test_a_missing_runtime_role_is_found_while_everything_runs(tmp_path: Path) -> None:
+    """The backend could not sign in after the restart, and said only that."""
+    host = _Host(tmp_path, split=True)
+    host.set(roles="0")
+    result = host.upgrade()
+    assert result.returncode == 1
+    assert "does not exist" in result.stderr
+    assert "scripts/postgres-init.sh" in result.stderr
+    assert not [c for c in host.calls() if c[0] in ("rm", "stop", "up")]
 
 
 def test_a_tag_that_replaces_a_pinned_digest_is_named(tmp_path: Path) -> None:
