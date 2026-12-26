@@ -43,7 +43,7 @@ export function task(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
     due_at: null,
     last_run: run(),
     last_success_at: "2026-12-26T00:00:05Z",
-    previous_interrupted: false,
+    previous_failed: false,
     ...overrides,
   };
 }

@@ -17,9 +17,11 @@ from services.task_health import (
     CauseFacts,
     Facts,
     LastRun,
+    beat_state_of,
     grace_for,
     judge,
     late_cause,
+    sent_since,
     skipped_needs_attention,
 )
 
@@ -106,8 +108,8 @@ def test_an_open_row_is_running_until_its_time_limit_then_stalled(make: object) 
     assert judge(just_over, NOW).needs_attention
 
 
-def test_a_run_after_an_interrupted_one_needs_a_look_while_it_runs() -> None:
-    open_run = replace(ran(timedelta(minutes=2), None), after_interrupted=True)
+def test_a_run_after_a_failed_one_needs_a_look_while_it_runs() -> None:
+    open_run = replace(ran(timedelta(minutes=2), None), previous_failed=True)
 
     verdict = judge(interval(open_run), NOW)
 
@@ -145,13 +147,74 @@ def test_a_crontab_run_started_just_before_its_time_counts() -> None:
     assert judge(daily(ran(due_ago + 61 * SEC), due_ago=due_ago), NOW).state == "late"
 
 
-def test_a_deploy_after_the_crontab_time_is_not_late() -> None:
+def before_beat(published: datetime | None, *, up_for: timedelta) -> Facts:
+    """A daily entry due 10 hours ago by a beat that started ``up_for`` ago."""
     facts = daily(ran(timedelta(days=2)), due_ago=timedelta(hours=10))
-    after_due = replace(facts, beat_started_at=NOW - timedelta(hours=9))
-    before_due = replace(facts, beat_started_at=NOW - timedelta(hours=11))
+    return replace(facts, beat_started_at=NOW - up_for, published_at=published)
 
-    assert judge(after_due, NOW).state == "ok"
-    assert judge(before_due, NOW).state == "late"
+
+def test_a_run_nobody_sent_because_beat_was_down_is_missed() -> None:
+    up_for = grace_for(DAY) + SEC
+
+    verdict = judge(before_beat(None, up_for=up_for), NOW)
+
+    assert (verdict.state, verdict.needs_attention) == ("missed", True)
+    assert verdict.due_at == NOW - timedelta(hours=10)
+
+
+def test_nothing_is_missed_within_the_grace_of_a_start() -> None:
+    assert judge(before_beat(None, up_for=grace_for(DAY)), NOW).state == "ok"
+
+
+def test_a_missed_time_that_beat_sent_after_its_start_is_late() -> None:
+    """The schedule file survived, so beat sent it on starting."""
+    started = NOW - timedelta(hours=8)
+
+    assert judge(before_beat(started, up_for=timedelta(hours=8)), NOW).state == "late"
+
+
+def test_a_time_beat_sent_before_it_restarted_is_late_not_missed() -> None:
+    sent = NOW - timedelta(hours=10) - 30 * SEC
+
+    assert judge(before_beat(sent, up_for=timedelta(hours=8)), NOW).state == "late"
+    old = NOW - timedelta(hours=34)
+    assert judge(before_beat(old, up_for=timedelta(hours=8)), NOW).state == "missed"
+
+
+def test_an_installation_that_never_ran_anything_misses_nothing() -> None:
+    facts = replace(before_beat(None, up_for=timedelta(hours=8)), last_run=None)
+
+    assert judge(facts, NOW).state == "never_ran"
+
+
+def test_a_due_time_since_the_start_is_late() -> None:
+    assert judge(before_beat(None, up_for=timedelta(hours=11)), NOW).state == "late"
+
+
+@pytest.mark.parametrize("make", [interval, daily], ids=["interval", "crontab"])
+def test_without_a_scheduler_yet_an_entry_that_never_ran_is_not_flagged(make: object) -> None:
+    facts = replace(make(None), beat_started_at=None)  # type: ignore[operator]
+
+    verdict = judge(facts, NOW)
+
+    assert (verdict.state, verdict.needs_attention) == ("never_ran", False)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason", "state"),
+    [
+        (None, None, "running"),
+        ("succeeded", None, "unlisted"),
+        ("skipped", "disabled", "unlisted"),
+        ("failed", None, "failed"),
+    ],
+)
+def test_an_entry_this_server_does_not_schedule_is_never_on_schedule(
+    outcome: str | None, reason: str | None, state: str
+) -> None:
+    facts = interval(ran(timedelta(minutes=2), outcome, reason), listed=False)
+
+    assert judge(facts, NOW).state == state
 
 
 @pytest.mark.parametrize("make", [interval, daily], ids=["interval", "crontab"])
@@ -175,7 +238,8 @@ def test_a_row_that_retention_may_have_removed_is_not_called_late() -> None:
         retention=timedelta(days=3),
     )
 
-    assert judge(weekly, NOW).state == "unknown"
+    # No record, and nothing to blame it on.
+    assert judge(weekly, NOW).state == "never_ran"
     assert judge(replace(weekly, retention=timedelta(days=5)), NOW).state == "late"
 
 
@@ -200,15 +264,17 @@ def test_unreadable_redis_keeps_what_the_rows_prove(make: object) -> None:
 
     assert judge(on_time, NOW).state == "ok"
     assert judge(replace(on_time, last_run=None), NOW).state == "unknown"
+    assert judge(replace(on_time, last_run=None, listed=False), NOW).state == "unlisted"
 
 
 def cause(**over: object) -> CauseFacts:
     facts = CauseFacts(
-        published_at=NOW - SEC,
+        beat_state="ok",
         entry_published_at=NOW - SEC,
-        stale_after=timedelta(minutes=15),
+        sent_since=NOW - timedelta(minutes=21),
         queue_length=0,
         has_consumer=True,
+        workers_replied=True,
     )
     return replace(facts, **over)
 
@@ -216,20 +282,68 @@ def cause(**over: object) -> CauseFacts:
 @pytest.mark.parametrize(
     ("facts", "expected"),
     [
-        (cause(published_at=None), "beat_not_publishing"),
-        (cause(published_at=NOW - timedelta(minutes=15, seconds=1)), "beat_not_publishing"),
-        (cause(published_at=NOW - timedelta(minutes=15)), "no_record"),
+        (cause(beat_state="unknown"), "beat_not_publishing"),
+        (cause(beat_state="stale"), "beat_not_publishing"),
+        (cause(beat_state="started"), "no_record"),
         (cause(entry_published_at=None), "not_published"),
         (cause(entry_published_at=NOW - timedelta(minutes=30)), "not_published"),
+        (cause(workers_replied=False, has_consumer=None, queue_length=3), "no_reply"),
         (cause(has_consumer=False, queue_length=3), "no_worker"),
-        (cause(has_consumer=None, queue_length=3), "queue_backlog"),
+        (cause(has_consumer=None, workers_replied=None, queue_length=3), "queue_backlog"),
         (cause(queue_length=1), "queue_backlog"),
         (cause(queue_length=None), "queue_unknown"),
         (cause(), "no_record"),
     ],
 )
 def test_the_cause_says_only_what_is_certain(facts: CauseFacts, expected: str) -> None:
-    assert late_cause(facts, NOW - timedelta(minutes=20), NOW) == expected
+    assert late_cause(facts) == expected
+
+
+def test_a_publish_a_little_before_the_crontab_time_counts() -> None:
+    due = NOW - timedelta(minutes=20)
+    since = sent_since(is_crontab=True, due=due, last_started=NOW - DAY)
+
+    assert late_cause(cause(entry_published_at=due - 30 * SEC, sent_since=since)) == "no_record"
+
+
+def test_an_interval_publish_after_the_last_run_started_is_the_next_message() -> None:
+    """The last run waited five minutes in the queue, so beat sent the next one
+    more than a minute before ``due``."""
+    started = NOW - timedelta(hours=7, minutes=36)
+    sent = started - timedelta(minutes=5) + timedelta(hours=6)
+    since = sent_since(is_crontab=False, due=started + timedelta(hours=6), last_started=started)
+
+    assert late_cause(cause(entry_published_at=sent, sent_since=since)) == "no_record"
+    own = started - timedelta(minutes=5)
+    assert late_cause(cause(entry_published_at=own, sent_since=since)) == "not_published"
+
+
+@pytest.mark.parametrize(
+    ("published_ago", "started_ago", "expected"),
+    [
+        (None, None, "unknown"),
+        (None, timedelta(minutes=1), "started"),
+        (timedelta(hours=2), timedelta(minutes=1), "started"),
+        (timedelta(hours=2), FIVE + 60 * SEC, "started"),
+        (timedelta(hours=2), FIVE + 61 * SEC, "stale"),
+        (None, timedelta(hours=1), "unknown"),
+        (SEC, timedelta(minutes=1), "ok"),
+        (SEC, None, "ok"),
+        (timedelta(minutes=15, seconds=1), None, "stale"),
+    ],
+)
+def test_the_scheduler_as_a_whole(
+    published_ago: timedelta | None, started_ago: timedelta | None, expected: str
+) -> None:
+    state = beat_state_of(
+        NOW - published_ago if published_ago is not None else None,
+        NOW - started_ago if started_ago is not None else None,
+        first_interval=FIVE,
+        stale_after=timedelta(minutes=15),
+        now=NOW,
+    )
+
+    assert state == expected
 
 
 def test_every_skip_reason_is_classified_once() -> None:

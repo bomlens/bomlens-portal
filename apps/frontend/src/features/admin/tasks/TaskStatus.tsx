@@ -24,6 +24,7 @@ import type { RunOutcome, TaskState } from "@/features/admin/tasks/api";
 
 const STATES: Record<TaskState, [StatusPillTone, Icon]> = {
   late: ["danger", ClockIcon],
+  missed: ["warning", SkipIcon],
   stalled: ["danger", HourglassIcon],
   failed: ["danger", XCircleIcon],
   interrupted: ["warning", StopIcon],
@@ -34,6 +35,7 @@ const STATES: Record<TaskState, [StatusPillTone, Icon]> = {
   running: ["progress", SyncIcon],
   ok: ["success", CheckCircleIcon],
   off: ["neutral", DashIcon],
+  unlisted: ["neutral", QuestionIcon],
 };
 
 const OUTCOMES: Record<RunOutcome, [StatusPillTone, Icon]> = {
@@ -60,7 +62,9 @@ export function TaskStatePill({
       : (STATES[state] ?? STATES.unknown);
   return (
     <StatusPill tone={tone} icon={icon} data-testid="admin-task-state" data-state={state}>
-      {t(`admin.tasks.state.${state}`, { defaultValue: state })}
+      {needsAttention && (state === "skipped" || state === "running")
+        ? t(`admin.tasks.state_attention.${state}`)
+        : t(`admin.tasks.state.${state}`, { defaultValue: state })}
     </StatusPill>
   );
 }

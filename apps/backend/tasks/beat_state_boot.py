@@ -10,14 +10,29 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
 from celery.signals import after_task_publish, beat_init
 
 from services.beat_state import record_beat_start, record_entry_publish
 from tasks.log_context import SCHEDULE_NAME_HEADER
 
+log = structlog.get_logger("tasks.beat_state_boot")
 
-def note_beat_start(**_: Any) -> None:
-    record_beat_start()
+
+def note_beat_start(sender: Any = None, **_: Any) -> None:
+    """``sender`` is the beat service. Its scheduler has read the schedule file
+    by now, so ``last_run_at`` is the old time where the file survived and the
+    present where it did not."""
+    try:
+        anchors = {
+            str(name): entry.last_run_at
+            for name, entry in sender.scheduler.schedule.items()
+            if entry.last_run_at is not None
+        }
+    except Exception as exc:  # noqa: BLE001 - a note must not stop the schedule
+        log.warning("beat_state.anchors_failed", error_type=type(exc).__name__)
+        anchors = {}
+    record_beat_start(anchors)
 
 
 def note_entry_publish(headers: dict[str, Any] | None = None, **_: Any) -> None:

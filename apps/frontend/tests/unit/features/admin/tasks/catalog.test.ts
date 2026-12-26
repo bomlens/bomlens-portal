@@ -7,7 +7,12 @@
 import { describe, expect, it } from "vitest";
 
 import contract from "../../../../../../../tests/contracts/task-schedules.json";
-import { LATE_CAUSES, RUN_OUTCOMES, TASK_STATES } from "@/features/admin/tasks/api";
+import {
+  BEAT_STATES,
+  LATE_CAUSES,
+  RUN_OUTCOMES,
+  TASK_STATES,
+} from "@/features/admin/tasks/api";
 import en from "@/locales/en/admin.json";
 import ko from "@/locales/ko/admin.json";
 
@@ -35,6 +40,16 @@ describe.each([
     }
   });
 
+  it("has a line for every state of the scheduler", () => {
+    for (const state of contract.beat_states) expect(words.beat).toHaveProperty(state);
+  });
+
+  it("words a state that needs a look differently", () => {
+    for (const state of ["skipped", "running"] as const) {
+      expect(words.state_attention[state]).not.toBe(words.state[state]);
+    }
+  });
+
   it("has a sentence for every skip reason", () => {
     expect(Object.keys(words.reason)).toEqual(
       expect.arrayContaining([...REASONS, "unexpected", "other"]),
@@ -44,6 +59,7 @@ describe.each([
 
 it("types the same vocabulary as the contract", () => {
   expect([...TASK_STATES].sort()).toEqual([...contract.states].sort());
+  expect([...BEAT_STATES].sort()).toEqual([...contract.beat_states].sort());
   expect([...LATE_CAUSES].sort()).toEqual([...contract.late_causes].sort());
   expect([...RUN_OUTCOMES].sort()).toEqual([...contract.run_outcomes].sort());
 });

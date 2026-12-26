@@ -48,6 +48,7 @@
   ],
   "states": [
     "late",
+    "missed",
     "stalled",
     "failed",
     "interrupted",
@@ -57,11 +58,13 @@
     "never_ran",
     "running",
     "ok",
-    "off"
+    "off",
+    "unlisted"
   ],
   "late_causes": [
     "beat_not_publishing",
     "not_published",
+    "no_reply",
     "no_worker",
     "queue_backlog",
     "no_record",
@@ -100,5 +103,11 @@
     "trivy_failed",
     "trivy_not_installed",
     "trivy_timeout"
+  ],
+  "beat_states": [
+    "ok",
+    "started",
+    "stale",
+    "unknown"
   ]
 }

@@ -136,6 +136,8 @@ describe("AdminTasksPage", () => {
       .getAllByTestId("admin-task-state")
       .map((pill) => pill.getAttribute("data-tone"));
     expect(tones).toEqual(["warning", "neutral"]);
+    const words = screen.getAllByTestId("admin-task-state").map((pill) => pill.textContent);
+    expect(words).toEqual(["Skipped, needs a look", "Skipped"]);
     await userEvent.click(screen.getAllByTestId("admin-tasks-row")[0]);
     expect(await screen.findByTestId("admin-task-reason")).toHaveTextContent("KeyError");
   });
@@ -156,6 +158,15 @@ describe("AdminTasksPage", () => {
     expect(await screen.findByTestId("admin-task-action")).toHaveTextContent(
       "no worker consumes its queue",
     );
+  });
+
+  it("says the scheduler has just started instead of that it stopped", async () => {
+    const body = list([task()]);
+    mocked.mockResolvedValue({ data: { ...body, beat: { ...body.beat, state: "started" } } });
+    renderPage();
+    const line = await screen.findByTestId("admin-tasks-beat");
+    expect(line).toHaveTextContent("has just started");
+    expect(line).not.toHaveTextContent("Last published");
   });
 
   it("reports a failed load instead of an empty list", async () => {
