@@ -142,6 +142,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Changed
 
+- The bundled end-of-life data is from 2026-12-26. Support for Rails 8.0 now
+  ends on 2027-01-31 instead of 2026-11-07, so it is no longer shown as end of
+  life, and a gate with `GATE_EOL_ENABLED=true` stops counting it until then.
 - A date a person sets for a finding applies at once instead of at the next
   hourly refresh, and is also shown on a finding that has no SLA, where it is
   not counted as a deadline.

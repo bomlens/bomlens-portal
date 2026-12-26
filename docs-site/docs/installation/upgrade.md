@@ -59,13 +59,13 @@ Flow:
 
 1. **Pre-upgrade backup** — `bash scripts/backup.sh` (mandatory, no flag to skip).
 2. **`docker-compose pull`** — fetches the new images.
-3. **Worker CPU limit**: keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
+3. **Worker CPU limit**: from 0.31.0, keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
 5. **`alembic upgrade head`**: applies any new migrations.
 6. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
 7. **Health probe**: polls `/health` for up to 60 seconds.
 
-Every `docker-compose` call uses the deployment's own compose files: `COMPOSE_FILE` when it is set, otherwise `docker-compose.yml` plus `docker-compose.override.yml` when that exists.
+From 0.31.0, every `docker-compose` call uses the deployment's own compose files: `COMPOSE_FILE` when it is set, otherwise `docker-compose.yml` plus `docker-compose.override.yml` when that exists. The `upgrade.sh` of 0.30.2 and earlier reads the override only when `COMPOSE_FILE` names it, and overwrites `WORKER_CPU_LIMIT` ([From 0.30.0 or older](#upgrade-0-31-0-from-older)).
 
 A successful run ends with the way back, naming the release you came from and the backup it took:
 
@@ -162,7 +162,41 @@ Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verd
 | You run | Upgrade in this order |
 |---|---|
 | 0.30.1 or 0.30.2 | [Finish the verdict move](#sca-verdict-contract), then 0.31.0. 0.30.2 is not needed in between. Coming from 0.30.1, read [which repository tokens to replace](../release-notes/v0.30.2.md#replace-tokens) |
-| 0.30.0 or older | 0.30.2, finish the verdict move there, then 0.31.0. The versions before 0.30.2 can be skipped in one `upgrade.sh` run ([Skipping versions](#skipping-versions)) |
+| 0.30.0 or older | [0.30.2 first](#upgrade-0-31-0-from-older), finish the verdict move there, then 0.31.0. The versions before 0.30.2 can be skipped in one `upgrade.sh` run ([Skipping versions](#skipping-versions)) |
+
+### From 0.30.0 or older: through 0.30.2 {#upgrade-0-31-0-from-older}
+
+This runs the `upgrade.sh` of 0.30.2, which differs from the one in 0.31.0 in two
+ways:
+
+- **It does not read `docker-compose.override.yml` by itself.** A private CA, a
+  proxy or a volume set there would be missing from the containers it creates. If
+  you have that file and `.env` sets no `COMPOSE_FILE`, add the line below first.
+- **It overwrites `WORKER_CPU_LIMIT` in `.env`** with the host's CPU count, at most
+  4. If you chose another value, note it and set it again before you go on to
+  0.31.0, which keeps it.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+through=0.30.2
+# Only if you use docker-compose.override.yml and .env sets no COMPOSE_FILE
+echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+
+git fetch --tags
+git checkout "v$through"
+sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+bash scripts/upgrade.sh
+```
+
+Then [finish the verdict move](#sca-verdict-contract) and upgrade to 0.31.0 as in
+[Step 2](#step-2--run-the-upgrade-wrapper).
+
+You can leave the `COMPOSE_FILE` line in place on 0.31.0: it names the files that
+release would read anyway. Remove it when you remove the override, because
+`docker-compose` stops on a file that is missing.
+
+An installation on 0.30.1 or 0.30.2 needs neither step, because the upgrade to
+0.31.0 runs the `upgrade.sh` of 0.31.0.
 
 **Migrations.** 0.31.0 runs 27 migrations from schema `0116` to `0144`: `0117`,
 and `0119` to `0144` (there is no `0118`). They run in one transaction, so if one
@@ -200,6 +234,15 @@ stack. Otherwise the next start runs 0.31.0, which tries the migrations again.
 Anything written after the upgrade is lost. With Helm, `helm rollback` does not
 bring the database back: take a backup before the upgrade and restore it with the
 old chart version.
+
+**After going back to 0.30.2 or earlier**, the [rollback commands](#rollback) keep
+`docker-compose.override.yml`: they use the `restore.sh` of 0.31.0 and plain
+`docker-compose`. The scripts of the older release do not read it. Before you run
+its `upgrade.sh`, add the `COMPOSE_FILE` line [above](#upgrade-0-31-0-from-older).
+Its `restore.sh` ignores that line too, so after a restore there, also when you
+restore an older backup on 0.30.2, run `docker-compose stop`,
+`docker-compose rm -f` and `docker-compose up -d` to create the containers with
+your override again.
 
 **API keys that post pull request comments.** If the person or service account
 that issued the key is below `developer` in the project's group, the comments
@@ -299,7 +342,7 @@ or on 0.30.2, and finalized there before upgrading
 
 ## Upgrading to 0.31.0: uploaded SBOMs are matched again {#rematch-uploads}
 
-Until 0.30.1 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
+Until 0.30.2 the [automatic re-match](../user-guide/vulnerabilities.md#re-detection) left out uploaded SBOMs, and once 50 scans without a stored SBOM were waiting it reached no other scan. From 0.31.0 it matches both. Expect this in the first days:
 
 - **More findings on old results.** An upload from months ago gets every CVE published since, in one run. Gate results, risk scores and SLA counts of those projects change with it.
 - **More notifications.** New critical and high CVEs are announced. One scan sends at most 10 messages plus one summary per channel, and one run (every 6 hours) covers at most `VULN_REMATCH_BATCH_SIZE` scans, 50 by default. To spread them out, lower that setting before the upgrade and raise it again later.
@@ -480,8 +523,9 @@ preview. See
 [Finalized checks](../admin-guide/security-check-uploads.md#sca-verdict-finalize).
 
 **Air-gapped installations.** Build an [offline bundle](../admin-guide/offline-install.md)
-of 0.30.1, upgrade to it, run the preview, and wait until `--check` exits 0
-before you bring the bundle of the next release across. The move reads only
+of 0.30.2 and upgrade to it. There, run the preview, the move and then
+`--finalize` for what the move refuses, until `--check` exits 0, before you bring
+the bundle of 0.31.0 across. The move reads only
 the database, so it needs no network access.
 
 ## After upgrading past a container-scan identity fix

@@ -59,13 +59,13 @@ bash scripts/upgrade.sh
 
 1. **사전 백업**: `bash scripts/backup.sh` (필수, 건너뛰는 플래그 없음).
 2. **`docker-compose pull`**: 새 이미지 가져오기.
-3. **워커 CPU 한도**: `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
+3. **워커 CPU 한도**: 0.31.0부터 `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
 5. **`alembic upgrade head`**: 새로운 마이그레이션 적용.
 6. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
 7. **Health 프로브**: `/health`를 최대 60초간 폴링.
 
-모든 `docker-compose` 호출은 그 설치의 compose 파일을 씁니다. `COMPOSE_FILE`이 있으면 그 파일들을, 없으면 `docker-compose.yml`에 `docker-compose.override.yml`(있을 때)을 더해 씁니다.
+0.31.0부터 모든 `docker-compose` 호출은 그 설치의 compose 파일을 씁니다. `COMPOSE_FILE`이 있으면 그 파일들을, 없으면 `docker-compose.yml`에 `docker-compose.override.yml`(있을 때)을 더해 씁니다. 0.30.2 이하의 `upgrade.sh`는 `COMPOSE_FILE`에 적혀 있을 때만 override 파일을 읽고, `WORKER_CPU_LIMIT`를 덮어씁니다([0.30.0 이하에서 올리기](#upgrade-0-31-0-from-older)).
 
 성공하면 업그레이드 전 릴리스와 이번에 만든 백업을 밝혀 되돌아가는 절차를 출력합니다.
 
@@ -162,7 +162,39 @@ docker-compose up -d
 | 지금 버전 | 올리는 순서 |
 |---|---|
 | 0.30.1 또는 0.30.2 | [판정 옮기기를 마친 뒤](#sca-verdict-contract) 0.31.0으로 올립니다. 0.30.1에서 0.30.2를 거치지 않아도 됩니다. 0.30.1에서 올린다면 [바꿔야 하는 저장소 토큰](../release-notes/v0.30.2.md#replace-tokens)을 확인하십시오 |
-| 0.30.0 이하 | 0.30.2로 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#버전-점프)) |
+| 0.30.0 이하 | [먼저 0.30.2로](#upgrade-0-31-0-from-older) 올리고, 그곳에서 판정 옮기기를 마친 뒤 0.31.0으로 올립니다. 0.30.2 전의 버전은 `upgrade.sh` 한 번으로 건너뛸 수 있습니다([버전 점프](#버전-점프)) |
+
+### 0.30.0 이하에서 0.30.2를 거쳐 올리기 {#upgrade-0-31-0-from-older}
+
+이때는 0.30.2의 `upgrade.sh`를 실행합니다. 0.31.0의 스크립트와 두 가지가 다릅니다.
+
+- **`docker-compose.override.yml`을 스스로 읽지 않습니다.** 그 파일에 둔 사설 인증서, 프록시,
+  볼륨 설정이 새로 만드는 컨테이너에서 빠집니다. 이 파일이 있고 `.env`에 `COMPOSE_FILE`이
+  없다면 아래 줄을 먼저 추가하십시오.
+- **`.env`의 `WORKER_CPU_LIMIT`를 덮어씁니다.** 호스트의 CPU 수로 바꾸며 최대 4입니다. 다른
+  값을 쓰고 있었다면 적어 두었다가 0.31.0으로 올리기 전에 다시 넣으십시오. 0.31.0은 그 값을
+  유지합니다.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+through=0.30.2
+# docker-compose.override.yml을 쓰고 .env에 COMPOSE_FILE이 없을 때만
+echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+
+git fetch --tags
+git checkout "v$through"
+sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+bash scripts/upgrade.sh
+```
+
+그다음 [판정 옮기기를 마치고](#sca-verdict-contract) [2단계](#2단계--업그레이드-래퍼-실행)와 같이 0.31.0으로 올립니다.
+
+`COMPOSE_FILE` 줄은 0.31.0에서도 그대로 두어도 됩니다. 0.31.0이 원래 읽는 파일과 같습니다.
+다만 override 파일을 없앨 때는 이 줄도 지우십시오. `docker-compose`는 적힌 파일이 없으면
+멈춥니다.
+
+0.30.1이나 0.30.2에서 올릴 때는 0.31.0의 `upgrade.sh`를 실행하므로 두 가지 모두 필요하지
+않습니다.
 
 **마이그레이션.** 0.31.0은 스키마를 `0116`에서 `0144`로 올리는 마이그레이션 27개를
 실행합니다. `0117`과 `0119`~`0144`이며 `0118`은 없습니다. 모두 한 트랜잭션에서 실행하므로
@@ -196,6 +228,14 @@ Helm 업그레이드는 이전 파드가 요청을 처리하는 동안 마이그
 백업을 이전 릴리스에서 복원하십시오. 업그레이드 뒤에 쓴 내용은 사라집니다. Helm에서는
 `helm rollback`이 데이터베이스를 되돌리지 않으므로, 업그레이드 전에 백업을 받아 두었다가 이전
 차트 버전으로 복원하십시오.
+
+**0.30.2 이하로 되돌린 뒤.** [롤백 명령](#롤백)은 0.31.0의 `restore.sh`와 `-f` 없는
+`docker-compose`를 쓰므로 `docker-compose.override.yml`이 그대로 적용됩니다. 이전 릴리스의
+스크립트는 이 파일을 읽지 않습니다. 그 릴리스의 `upgrade.sh`를 실행하기 전에는
+[위의](#upgrade-0-31-0-from-older) `COMPOSE_FILE` 줄을 추가하십시오. `restore.sh`는 이 줄도
+읽지 않습니다. 그 릴리스에서 복원했다면(예전 백업을 0.30.2에서 복원할 때도 같습니다)
+`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해
+override가 적용된 컨테이너를 다시 만드십시오.
 
 **풀 리퀘스트 코멘트를 올리는 API 키.** 키를 발급한 사람이나 서비스 계정이 프로젝트의
 그룹에서 `developer`보다 낮은 역할이면, 빌드는 실패하지 않고 잡 로그에 경고만 남은 채
@@ -288,7 +328,7 @@ kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover 
 
 ## 0.31.0으로 올릴 때: 업로드한 SBOM도 재매칭 {#rematch-uploads}
 
-0.30.1까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
+0.30.2까지 [자동 재매칭](../user-guide/vulnerabilities.md#재탐지)은 업로드한 SBOM을 제외했고, 저장된 SBOM이 없는 스캔이 50개 이상 기다리면 다른 스캔도 처리하지 못했습니다. 0.31.0부터는 둘 다 재매칭하므로 처음 며칠 동안 다음과 같은 변화가 있습니다.
 
 - **예전 결과의 취약점이 늘어납니다.** 몇 달 전에 업로드한 SBOM에는 그동안 공개된 CVE가 한 번에 추가됩니다. 그 프로젝트의 게이트 결과와 위험 점수, SLA 건수도 함께 바뀝니다.
 - **알림이 늘어납니다.** 새로 찾은 심각(Critical)과 높음(High) CVE를 알립니다. 스캔 하나는 채널마다 최대 10건과 요약 1건을 보내고, 한 번의 실행(6시간마다)은 최대 `VULN_REMATCH_BATCH_SIZE`개(기본 50)의 스캔을 처리합니다. 알림을 나눠 받으려면 업그레이드 전에 이 값을 낮췄다가 나중에 다시 올리십시오.
@@ -457,9 +497,9 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 [마감한 검사](../admin-guide/security-check-uploads.md#sca-verdict-finalize)를
 보십시오.
 
-**에어갭 설치.** 0.30.1의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
-업그레이드하고, 미리 보기를 실행한 뒤, `--check`가 0으로 끝날 때까지 기다렸다가
-다음 릴리스의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
+**에어갭 설치.** 0.30.2의 [오프라인 번들](../admin-guide/offline-install.md)을 만들어
+업그레이드합니다. 그곳에서 미리 보기와 옮기기를 실행하고, 옮기지 못한 것은 `--finalize`로
+마감해 `--check`가 0으로 끝난 뒤에 0.31.0의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
 접근이 필요 없습니다.
 
 ## 컨테이너 스캔 식별자 교정 이후
