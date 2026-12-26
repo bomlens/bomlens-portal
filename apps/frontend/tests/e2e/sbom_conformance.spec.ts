@@ -28,26 +28,11 @@
  * on the schedule and on dispatch) — run pre-merge with
  * `gh workflow run ci.yml --ref <branch>`.
  */
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedOptions, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: TestInfo,
-  opts: SeedOptions,
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — skipping (CI seeds against the dev stack): ${String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@sbom-conformance received-SBOM conformance panel (model 3)", () => {
   test.beforeEach(async ({ page }) => {
@@ -57,12 +42,11 @@ test.describe("@sbom-conformance received-SBOM conformance panel (model 3)", () 
 
   test("renders the verdict badge + per-check table for an sbom scan", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["sbom-conf"],
       withSbom: true,
     });
-    if (seed === null) return;
     expect(seed.sbom_scan_id, "seed must return an sbom scan id").toBeTruthy();
 
     const auth = new AuthHarness(page);
@@ -96,13 +80,12 @@ test.describe("@sbom-conformance received-SBOM conformance panel (model 3)", () 
 
   test("does not render the panel for a non-sbom (source) scan", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["sbom-conf-neg"],
       withScan: true,
       withSbom: true,
     });
-    if (seed === null) return;
     const sourceScanId = (seed.scan_ids ?? []).find(
       (id) => id !== seed.sbom_scan_id,
     );
@@ -127,14 +110,12 @@ test.describe("@sbom-conformance G7 AI minimum-elements section (feat/g7-conform
   /** Seed a G7-carrying sbom scan, log in, open its detail page. */
   async function openG7Scan(
     page: Page,
-    testInfo: TestInfo,
     projectName: string,
-  ): Promise<PortalPage | null> {
-    const seed = tryAcquireSeed(testInfo, {
+  ): Promise<PortalPage> {
+    const seed = seedE2eUser({
       projectNames: [projectName],
       withG7: true,
     });
-    if (seed === null) return null;
     expect(seed.sbom_scan_id, "seed must return an sbom scan id").toBeTruthy();
     expect(seed.g7_check_count, "seed must append the 4 G7 checks").toBe(4);
 
@@ -148,9 +129,8 @@ test.describe("@sbom-conformance G7 AI minimum-elements section (feat/g7-conform
 
   test("renders the G7 section with the aggregate tally headline", async ({
     page,
-  }, testInfo) => {
-    const portal = await openG7Scan(page, testInfo, "sbom-g7");
-    if (portal === null) return;
+  }) => {
+    const portal = await openG7Scan(page, "sbom-g7");
 
     // The core verdict is untouched by the advisory G7 checks (aggregation
     // contract): still warn, still exactly the base catalogue in the base
@@ -170,9 +150,8 @@ test.describe("@sbom-conformance G7 AI minimum-elements section (feat/g7-conform
 
   test("groups G7 checks into per-cluster cards in canonical order", async ({
     page,
-  }, testInfo) => {
-    const portal = await openG7Scan(page, testInfo, "sbom-g7-clusters");
-    if (portal === null) return;
+  }) => {
+    const portal = await openG7Scan(page, "sbom-g7-clusters");
 
     await portal.expectG7Section();
 
@@ -205,9 +184,8 @@ test.describe("@sbom-conformance G7 AI minimum-elements section (feat/g7-conform
 
   test("marks the no-automated-source row as needing human review", async ({
     page,
-  }, testInfo) => {
-    const portal = await openG7Scan(page, testInfo, "sbom-g7-review");
-    if (portal === null) return;
+  }) => {
+    const portal = await openG7Scan(page, "sbom-g7-review");
 
     await portal.expectG7Section();
 
@@ -223,13 +201,12 @@ test.describe("@sbom-conformance G7 AI minimum-elements section (feat/g7-conform
 
   test("does not render the G7 section for a core-only verdict", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // Plain withSbom seed — no g7-* checks in the verdict.
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["sbom-g7-neg"],
       withSbom: true,
     });
-    if (seed === null) return;
     expect(seed.sbom_scan_id, "seed must return an sbom scan id").toBeTruthy();
     expect(seed.g7_check_count ?? 0).toBe(0);
 

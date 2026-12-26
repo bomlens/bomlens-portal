@@ -27,32 +27,15 @@
  *      covered by the backend integration tests in
  *      ``apps/backend/tests/integration/test_admin_users_*.py``.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
- *   - python3 + DATABASE_URL reachable (the seed.ts harness skips with a
- *     descriptive reason if not).
+ *   - python3 + DATABASE_URL reachable.
  */
 import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@critical admin users & teams", () => {
   test.beforeEach(async ({ page }) => {
@@ -62,14 +45,13 @@ test.describe("@critical admin users & teams", () => {
 
   test("1) super_admin opens /admin/users → changes role → reload reflects", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-users"],
       superAdmin: true,
       extraMembers: 2,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
     expect(seed.is_super_admin).toBe(true);
     expect(seed.extra_members).toBeTruthy();
     expect(seed.extra_members?.length).toBe(2);
@@ -103,12 +85,11 @@ test.describe("@critical admin users & teams", () => {
 
   test("2) non-super-admin hitting /admin/* sees the existence-hide page", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-denied"],
       // No superAdmin / extraMembers — primary user is a plain developer.
     });
-    if (seed === null) return;
     expect(seed.is_super_admin === undefined || seed.is_super_admin === false)
       .toBe(true);
 
@@ -132,13 +113,12 @@ test.describe("@critical admin users & teams", () => {
 
   test("3) super_admin creates team → adds member → removes member", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-teams"],
       superAdmin: true,
       extraMembers: 1,
     });
-    if (seed === null) return;
     const member = seed.extra_members![0];
 
     const auth = new AuthHarness(page);
@@ -174,12 +154,11 @@ test.describe("@critical admin users & teams", () => {
 
   test("4) demoting yourself is blocked with cannot_modify_self", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-self"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

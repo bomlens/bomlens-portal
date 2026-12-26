@@ -25,7 +25,7 @@
  * scenarios are EN-locale-agnostic — every assertion uses `data-testid`
  * or `data-*` attributes, never translated strings.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
@@ -46,34 +46,16 @@ const PROJECT_NAME = "ci-obligations";
 // covered → all 7 seed obligations surfaced by the latest scan.
 const DEFAULT_COMPONENT_COUNT = 8;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: DEFAULT_COMPONENT_COUNT,
     componentPrefix: "obg",
     withObligations: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -89,9 +71,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
 
   test("S1) Compliance grid renders obligations-bearing rows with inline chips", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -115,9 +96,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
 
   test("S2) the Has-obligations toggle narrows the grid and persists across reload", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -147,11 +127,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
     expect(totalAfterReload).toBe(totalWithObligations);
   });
 
-  test("S3) inline obligation chips carry a valid kind", async ({
-    page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  test("S3) inline obligation chips carry a valid kind", async ({ page }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -171,9 +148,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
 
   test("S4) NOTICE download (text) delivers a file with project name + at least one SPDX id", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -191,9 +167,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
 
   test("S5) NOTICE download (html) delivers an .html file with markup", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -218,9 +193,8 @@ test.describe("@obligations project obligations (Compliance grid)", () => {
 
   test("S6) an obligation chip opens the drawer and the record survives a reload", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();

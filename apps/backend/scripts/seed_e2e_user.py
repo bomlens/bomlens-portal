@@ -1627,7 +1627,14 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 seeded_cv_ids: list[uuid.UUID] = []
                 for i in range(component_count):
                     cname = f"{component_prefix}-{i:05d}"
-                    purl = f"pkg:npm/{cname}"
+                    # A component purl is unique across the database, so two seeds
+                    # with one prefix need different ones. A fixed suffix asks for
+                    # the same strings each time and keeps the plain form.
+                    purl = (
+                        f"pkg:npm/{cname}"
+                        if stable_suffix
+                        else f"pkg:npm/{suffix}-{cname}"
+                    )
                     component = Component(
                         purl=purl,
                         package_type="npm",

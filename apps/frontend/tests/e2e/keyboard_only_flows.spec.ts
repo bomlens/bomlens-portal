@@ -10,7 +10,7 @@
  * bypasses focus and dispatches input events directly; `page.keyboard.type`
  * does not, which is the difference this file exists to catch.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated e2e specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated e2e specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -20,29 +20,13 @@ import { expect, test } from "@playwright/test";
 
 import { ApprovalsHarness } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:5173";
 const PROJECT_DETAIL_URL = new RegExp(`/projects/[0-9a-f-]{36}$`);
 
 function runNonce(): string {
   return Date.now().toString(36);
-}
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
 }
 
 /** The `data-testid` of whichever element currently holds DOM focus. */
@@ -60,12 +44,11 @@ test.describe("@keyboard-only", () => {
 
   test("login: email, password and submit are each reachable by Tab and operable by keyboard alone", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const nonce = runNonce();
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: [`kbd-login-${nonce}`],
     });
-    if (!seed) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -104,12 +87,11 @@ test.describe("@keyboard-only", () => {
 
   test("project creation: the name field and submit button are reachable and operable by keyboard alone", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const nonce = runNonce();
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: [`kbd-create-seed-${nonce}`],
     });
-    if (!seed) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -141,9 +123,9 @@ test.describe("@keyboard-only", () => {
 
   test("approval workflow: the transition-approve action is reachable and operable by keyboard alone", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const nonce = runNonce();
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: [`kbd-approval-${nonce}`],
       withScan: true,
       componentCount: 3,
@@ -156,7 +138,6 @@ test.describe("@keyboard-only", () => {
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (!seed) return;
 
     const approver = seed.extra_members?.[0];
     expect(approver, "the seed did not produce a second team admin").toBeTruthy();

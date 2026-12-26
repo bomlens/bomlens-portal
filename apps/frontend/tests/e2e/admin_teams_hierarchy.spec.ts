@@ -39,7 +39,7 @@
  *      unreachable through this guard, see the comment above scenario 5's
  *      definition.)
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable.
  */
@@ -47,23 +47,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed, bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@critical admin teams: group hierarchy", () => {
   test.beforeEach(async ({ page }) => {
@@ -73,12 +57,11 @@ test.describe("@critical admin teams: group hierarchy", () => {
 
   test("1) create subgroup under the seeded root → child's drawer shows the root as parent", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-hierarchy-create"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -105,13 +88,12 @@ test.describe("@critical admin teams: group hierarchy", () => {
 
   test("2) move the seeded root under a different root → parent badge updates", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-hierarchy-move"],
       superAdmin: true,
       extraRootGroup: true,
     });
-    if (seed === null) return;
     expect(seed.extra_root_group).toBeTruthy();
     const newRoot = seed.extra_root_group!;
 
@@ -136,13 +118,12 @@ test.describe("@critical admin teams: group hierarchy", () => {
 
   test("3) move the seeded subgroup to root → parent badge clears", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-hierarchy-to-root"],
       superAdmin: true,
       withSubgroup: true,
     });
-    if (seed === null) return;
     expect(seed.subgroup).toBeTruthy();
     const child = seed.subgroup!;
 
@@ -186,14 +167,13 @@ test.describe("@critical admin teams: group hierarchy", () => {
 
   test("5) move-target picker excludes the group's own subtree", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-hierarchy-picker"],
       superAdmin: true,
       withSubgroup: true,
       extraRootGroup: true,
     });
-    if (seed === null) return;
     expect(seed.subgroup).toBeTruthy();
     expect(seed.extra_root_group).toBeTruthy();
     const otherRoot = seed.extra_root_group!;

@@ -23,7 +23,7 @@
  * regression is still exercised at the API level via the adversarial
  * scenario block, which is the highest-value guard.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  */
@@ -34,23 +34,7 @@ import {
   OAUTH_UNLINK_BLOCKS_LOGIN_TYPE,
   ProfileHarness,
 } from "../_harness/ProfileHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@manual-aligned profile + connected accounts", () => {
   test.beforeEach(async ({ page }) => {
@@ -60,11 +44,10 @@ test.describe("@manual-aligned profile + connected accounts", () => {
 
   test("1) /profile mounts and the account header surfaces the seeded email", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["profile-mount"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -81,11 +64,10 @@ test.describe("@manual-aligned profile + connected accounts", () => {
 
   test("2) fresh user shows the empty Connected Accounts card", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["profile-empty-identities"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -114,13 +96,12 @@ test.describe("@manual-aligned profile + connected accounts", () => {
   // inline red banner (`profile-unlink-blocks-login`).
   test("3) last-only OAuth Unlink is pre-disabled (blocks-login guard)", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["profile-blocks-login"],
       withOAuthIdentity: "github",
       noPassword: true,
     });
-    if (seed === null) return;
 
     // Sanity — the seed must have honored the OAuth-only request and minted
     // a refresh token so the spec can authenticate.
@@ -148,18 +129,15 @@ test.describe("@manual-aligned profile + connected accounts", () => {
     await profile.expectConnectedAccounts(["github"]);
   });
 
-  test("4) Unlink succeeds when password fallback exists", async ({
-    page,
-  }, testInfo) => {
+  test("4) Unlink succeeds when password fallback exists", async ({ page }) => {
     // Seed user has BOTH a password and a GitHub identity. The unlink path
     // checks "is the identity being removed the user's last auth method?"
     // — with the password set, the answer is no, so the row is removed and
     // the success toast surfaces.
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["profile-unlink-fallback"],
       withOAuthIdentity: "github",
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -220,11 +198,10 @@ test.describe("@manual-aligned profile + connected accounts", () => {
     for (const variant of cases) {
       test(`oauth-identities DELETE — ${variant.name}`, async ({
         page,
-      }, testInfo) => {
-        const seed = tryAcquireSeed(testInfo, {
+      }) => {
+        const seed = seedE2eUser({
           projectNames: [`profile-adv-${slug(variant.name)}`],
         });
-        if (seed === null) return;
 
         const auth = new AuthHarness(page);
         await auth.gotoLogin();

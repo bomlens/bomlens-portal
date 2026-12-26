@@ -24,24 +24,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  test: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    test.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@scan-detail-page dedicated /scans/:scanId surface", () => {
   test.beforeEach(async ({ page }) => {
@@ -51,9 +34,8 @@ test.describe("@scan-detail-page dedicated /scans/:scanId surface", () => {
 
   test("opens the full log page from the drawer link, renders panel + filters, and downloads scan-<id>.log", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);

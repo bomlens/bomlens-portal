@@ -31,7 +31,6 @@ const PREFIX = `malseed${Date.now().toString(36)}`; // avoid cross-run purl coll
 const FLAGGED_ROW = `${PREFIX}-00002`;
 
 let sharedPage: Page;
-let seedFailed = false;
 let seed: SeedSummary;
 
 test.describe.serial("@components known-malicious badge + filter", () => {
@@ -57,17 +56,12 @@ test.describe.serial("@components known-malicious badge + filter", () => {
         ]),
       );
     });
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        componentCount: COMPONENT_COUNT,
-        componentPrefix: PREFIX,
-      });
-    } catch {
-      seedFailed = true;
-      return;
-    }
+    seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix: PREFIX,
+    });
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
     await auth.gotoLogin();
@@ -76,13 +70,6 @@ test.describe.serial("@components known-malicious badge + filter", () => {
 
   test.afterAll(async () => {
     await sharedPage?.close();
-  });
-
-  test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
   });
 
   test("M1) exactly the seeded flagged row carries the malicious badge", async () => {

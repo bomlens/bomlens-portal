@@ -22,12 +22,10 @@
  * must drive the under_review/approved transitions) stays well under the
  * limit.
  *
- * Seed isolation: `componentPrefix` carries a spec-unique slug AND a
- * per-run nonce — component purls are globally unique
- * (`uq_components_purl`), so a fixed prefix collides not only cross-suite
- * but also on the SECOND local run against a long-lived dev DB.
+ * Seed isolation: `componentPrefix` carries a spec-unique slug and a
+ * per-run nonce, so the names match no other suite's or run's rows.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (seed.ts validates this)
  *   - the host seed must sign refresh JWTs with the SAME key the backend
@@ -41,27 +39,11 @@ import { expect, test } from "@playwright/test";
 import { ApprovalsHarness } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
-/** Per-run nonce so purls never collide with a previous run's rows. */
+/** Per-run nonce, so names never match a previous run's rows. */
 function runNonce(): string {
   return Date.now().toString(36);
-}
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
 }
 
 test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () => {
@@ -71,8 +53,8 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
 
   test("M-13) /approvals defaults to the open filter and hides disposed rows", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["fe-smoke-approvals"],
       withScan: true,
       componentCount: 3,
@@ -81,7 +63,6 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
       extraTeamAdmin: true,
       withRefreshToken: true,
     });
-    if (seed === null) return;
 
     const approvals = new ApprovalsHarness(page);
 
@@ -138,9 +119,9 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
 
   test("M-20) the component drawer renders the license Obligations section", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const prefix = `fesmokeobl${runNonce()}`;
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["fe-smoke-drawer-obligations"],
       withScan: true,
       // 8 components → the 4 seed licenses round-robin across all rows and
@@ -151,7 +132,6 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
       withObligations: true,
       withRefreshToken: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -169,8 +149,8 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
 
   test("M-21) the Compliance tab carries the NOTICE download toolbar", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["fe-smoke-notice-toolbar"],
       withScan: true,
       componentCount: 4,
@@ -178,7 +158,6 @@ test.describe("@fe-regression verified FE exposures (M-13 / M-20 / M-21)", () =>
       withObligations: true,
       withRefreshToken: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.loginViaRefreshCookie(seed.refresh_token!.token);

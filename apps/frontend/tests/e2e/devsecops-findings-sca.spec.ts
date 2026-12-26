@@ -18,7 +18,7 @@
  * real one. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import {
@@ -30,16 +30,8 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-function acquireSeed(testInfo: TestInfo, name: string): SeedSummary | null {
-  try {
-    return seedE2eUser({ projectNames: [name], withScan: true, vulnerabilityCount: 4 });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(name: string): SeedSummary {
+  return seedE2eUser({ projectNames: [name], withScan: true, vulnerabilityCount: 4 });
 }
 
 function finding(id: string, patch: Record<string, unknown> = {}) {
@@ -208,9 +200,8 @@ async function axe(page: Page): Promise<void> {
 test.describe("@devsecops SCA findings in the findings view", () => {
   test("S1) SCA rows: source, filter, expansion, verdict and the Vulnerabilities tab link", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, "devsecops-sca-s1");
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed("devsecops-sca-s1");
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     const vulnerabilityId = await tab.apiFirstVulnerabilityFindingId(
@@ -273,9 +264,8 @@ test.describe("@devsecops SCA findings in the findings view", () => {
 
   test("S2) a check whose verdicts have not moved points to the Vulnerabilities tab", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, "devsecops-sca-s2");
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed("devsecops-sca-s2");
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     await tab.stubFindingsApi(projectId, stub("unused"));
@@ -287,9 +277,8 @@ test.describe("@devsecops SCA findings in the findings view", () => {
 
   test("N) at 390 px an expanded row does not push the page sideways", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, "devsecops-sca-narrow");
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed("devsecops-sca-narrow");
     const projectId = seed.project_ids[0];
     await page.setViewportSize({ width: 390, height: 844 });
     const tab = await signIn(page, seed);
@@ -308,9 +297,8 @@ test.describe("@devsecops SCA findings in the findings view", () => {
   for (const theme of THEMES) {
     test(`A) an expanded SCA row and the notice pass the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo, "devsecops-sca-a11y");
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed("devsecops-sca-a11y");
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const tab = await signIn(page, seed);

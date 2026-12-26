@@ -7,7 +7,7 @@
  * live in `tests/_harness/ServicesHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
@@ -16,21 +16,13 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    // The primary user is a developer; the first extra member a Group Admin.
-    return seedE2eUser({
-      projectNames: ["services-screen"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  // The primary user is a developer; the first extra member a Group Admin.
+  return seedE2eUser({
+    projectNames: ["services-screen"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 function stubFor(seed: SeedSummary, userId: string): ServicesStub {
@@ -109,9 +101,8 @@ test.describe("@services services screen", () => {
 
   test("a Team Admin creates a service, links a project and sees a lowering change", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = seed.extra_members?.find((m) => m.role === "group_admin");
     expect(admin).toBeDefined();
     const projectId = seed.project_ids[0];
@@ -140,9 +131,8 @@ test.describe("@services services screen", () => {
 
   test("a developer reads the service and gets no write controls", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = seed.extra_members!.find((m) => m.role === "group_admin")!;
 
     const services = new ServicesHarness(page);
@@ -171,9 +161,8 @@ test.describe("@services services screen", () => {
   });
 
   for (const theme of THEMES) {
-    test(`the list and the detail pass axe (${theme})`, async ({ page }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    test(`the list and the detail pass axe (${theme})`, async ({ page }) => {
+      const seed = acquireSeed();
       const admin = seed.extra_members!.find((m) => m.role === "group_admin")!;
 
       await pinTheme(page, theme);

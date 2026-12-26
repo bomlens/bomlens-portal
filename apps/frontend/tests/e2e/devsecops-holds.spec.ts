@@ -11,7 +11,7 @@
  * `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import {
@@ -25,21 +25,13 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const REASON = "The legacy service was deleted in PR 412.";
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    // The primary user is a developer; the first extra member a Group Admin.
-    return seedE2eUser({
-      projectNames: ["devsecops-holds"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  // The primary user is a developer; the first extra member a Group Admin.
+  return seedE2eUser({
+    projectNames: ["devsecops-holds"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 function finding(): Record<string, unknown> {
@@ -199,9 +191,8 @@ test.describe("@devsecops held resolutions", () => {
 
   test("a Group Admin releases, dismisses, asks a second person and retires a target", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, groupAdmin(seed), seed.password);
     const holds = holdsStub();
@@ -257,9 +248,8 @@ test.describe("@devsecops held resolutions", () => {
 
   test("a developer reads the holds and cannot decide them or retire a target", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed.email, seed.password);
     await tab.stubFindingsApi(projectId, findingsStub());
@@ -277,9 +267,8 @@ test.describe("@devsecops held resolutions", () => {
 
   test("a Group Admin retires a scan target with no findings from the status view", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, groupAdmin(seed), seed.password);
     const unit = (unit_id: string, scan_target: string, unit_retired_at: string | null) => ({
@@ -310,9 +299,8 @@ test.describe("@devsecops held resolutions", () => {
   for (const theme of THEMES) {
     test(`the holds panel passes the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const tab = await signIn(page, groupAdmin(seed), seed.password);

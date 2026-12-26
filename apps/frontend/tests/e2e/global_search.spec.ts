@@ -12,7 +12,7 @@
  * fresh team, so the actor only ever sees its own project's hits. Selectors are
  * `data-testid`; auth uses the refresh-cookie path (login-limiter friendly).
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH
  */
@@ -23,22 +23,6 @@ import { PortalPage } from "../_harness/PortalPage";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
 const PROJECT_NAME = "ci-search";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 /**
  * A component prefix unique to this test — a globally-unique purl plus a
@@ -68,16 +52,15 @@ function uniquePrefix(testInfo: import("@playwright/test").TestInfo): string {
 async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<{ seed: SeedSummary; prefix: string } | null> {
+): Promise<{ seed: SeedSummary; prefix: string }> {
   const prefix = uniquePrefix(testInfo);
-  const seed = tryAcquireSeed(testInfo, {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: 4, // → components + round-robin CVE findings to search
     componentPrefix: prefix,
     withRefreshToken: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -99,7 +82,6 @@ test.describe("@global-search command palette", () => {
     page,
   }, testInfo) => {
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { seed, prefix } = boot;
     const projectId = seed.project_ids[0];
 
@@ -132,7 +114,6 @@ test.describe("@global-search command palette", () => {
     // key, so a component name typed on Components silently filtered the CVE
     // list one click later — an empty table that looked like "no findings".
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { seed, prefix } = boot;
     const projectId = seed.project_ids[0];
 
@@ -163,7 +144,6 @@ test.describe("@global-search command palette", () => {
     // Backward compatibility for links minted before S1-5: the active tab
     // reads the shared key as a fallback, then rewrites the URL to its own.
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { seed, prefix } = boot;
     const projectId = seed.project_ids[0];
 
@@ -183,8 +163,7 @@ test.describe("@global-search command palette", () => {
   test("S2) a CVE search surfaces the CVEs group", async ({
     page,
   }, testInfo) => {
-    const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
+    await bootstrap(testInfo, page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();

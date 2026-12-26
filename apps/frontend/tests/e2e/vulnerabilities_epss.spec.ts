@@ -25,7 +25,7 @@
  * test would risk a 429 on a single-IP run. One login + one seed is also
  * faster and keeps every scenario reading the same deterministic fixture.
  *
- * Pre-requisites (auto-skip otherwise — see `beforeAll`):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed harness validates this)
  *
@@ -41,7 +41,7 @@ import { type Page, expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const PROJECT_NAME = "ci-epss";
 // 24 components → severity cycle (critical/high/medium/low/info/none) repeats
@@ -52,37 +52,17 @@ const COMPONENT_COUNT = 24;
 
 // Shared across the serial block — created once in beforeAll.
 let sharedPage: Page;
-let seedFailed = false;
 
-// CI re-enable surfaced timeouts in E1 / E3 / E3b — the harness's
-// `getMountedRowEpssScores` + drawer-open combo never settles on a fresh
-// headless dev stack. The whole describe.serial chain shares one
-// sharedPage so a single flake takes the suite down. Mark `.fixme` until
-// the row-mount wait condition in PortalPage is audited (Task #24);
-// re-enable as `test.describe.serial` once the harness is stable.
-test.describe.fixme("@critical @vulnerabilities project vulnerabilities EPSS", () => {
+test.describe.serial("@critical @vulnerabilities project vulnerabilities EPSS", () => {
   test.beforeAll(async ({ browser }) => {
     sharedPage = await browser.newPage();
 
-    let seed: SeedSummary;
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        componentCount: COMPONENT_COUNT,
-        // Component-mode PURLs are NOT run-suffixed (unlike vulnerability-mode),
-        // so a fixed prefix collides on `uq_components_purl` across runs. A
-        // run-unique prefix isolates each seed — see source_tree.spec.ts.
-        componentPrefix: `epss-${Date.now().toString(36)}-${Math.floor(
-          Math.random() * 1e6,
-        ).toString(36)}`,
-      });
-    } catch {
-      // Stack not up / python missing — flag so every test self-skips with a
-      // clear reason (we can't call test.skip from beforeAll directly).
-      seedFailed = true;
-      return;
-    }
+    const seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix: "epss",
+    });
 
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
@@ -102,10 +82,6 @@ test.describe.fixme("@critical @vulnerabilities project vulnerabilities EPSS", (
   });
 
   test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
     // Re-enter the tab from the project list each time so every scenario starts
     // from the unfiltered, unsorted list (a clean `?tab=vulnerabilities` URL),
     // independent of whatever filter/sort/drawer the previous test left behind.
@@ -115,16 +91,8 @@ test.describe.fixme("@critical @vulnerabilities project vulnerabilities EPSS", (
     await portal.selectVulnerabilitiesTab();
   });
 
-  test.fixme(
-    "E1) sort by EPSS (desc) ranks high scores first, NULL EPSS last",
-    // CI re-enable surfaced a 30s timeout here (the harness's
-    // sortVulnerabilitiesBy("epss") + getMountedRowEpssScores combo never
-    // settles on a clean headless dev stack). E2 / E3 / E3b run as a
-    // single test.describe.serial chain on the same sharedPage, so they
-    // are skipped while E1 is .fixme. Tracked as Task #24 — re-enable
-    // after auditing the row-mount wait condition in PortalPage.
-    async () => {
-      const portal = new PortalPage(sharedPage);
+  test("E1) sort by EPSS (desc) ranks high scores first, NULL EPSS last", async () => {
+    const portal = new PortalPage(sharedPage);
 
     await portal.sortVulnerabilitiesBy("epss");
     // The toolbar defaults to desc; assert the descending contract explicitly.

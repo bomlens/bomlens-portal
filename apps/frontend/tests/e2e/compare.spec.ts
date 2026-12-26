@@ -20,7 +20,7 @@
  * the refresh-cookie path (never `POST /auth/login`) so a full suite run stays
  * under the 5/min login limiter.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
  */
@@ -37,21 +37,7 @@ const PROJECT_NAME = "ci-compare";
 // is needed — the introduced/resolved findings live on the delta components.
 const COMPONENT_COUNT = 6;
 
-/**
- * A component prefix unique to this test invocation. The round-robin seed
- * components use a globally-unique `pkg:npm/<prefix>-NNNNN` purl with NO
- * per-run suffix, so two seeds sharing a prefix against the same (persistent)
- * dev DB collide. (The delta components the diff actually asserts on are
- * already suffix-unique in the seed.)
- *
- * The prefix used to be `testInfo.testId` truncated to twelve characters,
- * which defeated its own purpose: Playwright's testId leads with a hash of the
- * spec file, so twelve characters of it are IDENTICAL for every test in this
- * file. S2 and S3 have therefore been seeding into S1's purls, tripping the
- * unique constraint, and skipping silently on CI ever since — confirmed in the
- * 2026-07-30 nightly, where both show as skipped while S1 passes. A per-run
- * token plus a monotonic counter cannot collide that way.
- */
+/** A component prefix of this test's own, so its names match nothing else. */
 const RUN_TOKEN = Date.now().toString(36);
 let seedSequence = 0;
 
@@ -60,29 +46,13 @@ function uniquePrefix(testInfo: import("@playwright/test").TestInfo): string {
   return `cmp${RUN_TOKEN}s${seedSequence}r${testInfo.retry}`;
 }
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 /** Seed (scanCount scans on the first project) + refresh-cookie login. */
 async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
   scanCount: 1 | 2,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     scanCount,
@@ -90,7 +60,6 @@ async function bootstrap(
     componentPrefix: uniquePrefix(testInfo),
     withRefreshToken: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -116,8 +85,7 @@ test.describe("@compare release diff", () => {
   test("S1) a single release leaves the Compare button disabled", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, 1);
-    if (seed === null) return;
+    await bootstrap(testInfo, page, 1);
 
     await openReleasesTab(page);
 
@@ -130,7 +98,6 @@ test.describe("@compare release diff", () => {
     page,
   }, testInfo) => {
     const seed = await bootstrap(testInfo, page, 2);
-    if (seed === null) return;
     // The seed must have surfaced the second (newer) scan id.
     expect(seed.second_scan_id).toBeTruthy();
 
@@ -183,8 +150,7 @@ test.describe("@compare release diff", () => {
   test("S3) the swap control reverses base and target", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, 2);
-    if (seed === null) return;
+    await bootstrap(testInfo, page, 2);
 
     await openReleasesTab(page);
     await expect(page.getByTestId("release-row")).toHaveCount(2);

@@ -30,7 +30,7 @@
  * them; the project's `current_user_role` then resolves to `group_admin`.
  * Scenario D logs in as the primary developer to assert the disabled gate.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
  *
@@ -61,22 +61,6 @@ interface SeedOpts {
   asTeamAdmin: boolean;
 }
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 /**
  * Seed a project with forbidden components and authenticate. When
  * `asTeamAdmin` is set we log in as the seeded `group_admin` extra member (so
@@ -88,13 +72,13 @@ async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
   { asTeamAdmin }: SeedOpts,
-): Promise<SeedSummary | null> {
+): Promise<SeedSummary> {
   // Each scenario re-seeds, and component purls are GLOBALLY unique
   // (`uq_components_purl`). A shared prefix would make every scenario after the
-  // first collide on re-seed and auto-skip, so derive a per-test, per-retry
+  // first fail on re-seed, so derive a per-test, per-retry
   // prefix from the stable test id (purl-safe: alnum only).
   const prefix = `waive-${testInfo.testId.replace(/[^a-z0-9]/gi, "")}-${testInfo.retry}`;
-  const seed = tryAcquireSeed(testInfo, {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: DEFAULT_COMPONENT_COUNT,
@@ -102,14 +86,12 @@ async function bootstrap(
     extraMembers: asTeamAdmin ? 1 : 0,
     extraTeamAdmin: asTeamAdmin,
   });
-  if (seed === null) return null;
 
   let email = seed.email;
   if (asTeamAdmin) {
     const admin = seed.extra_members?.find((m) => m.role === "group_admin");
     if (admin == null) {
-      testInfo.skip(true, "seed did not return a group_admin extra member");
-      return null;
+      throw new Error("the seed did not return a group_admin extra member");
     }
     email = admin.email;
   }
@@ -129,8 +111,7 @@ test.describe("@critical license waive (Compliance tab)", () => {
   test("A) forbidden waiver requires an expiry — submit gated until set", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, { asTeamAdmin: true });
-    if (seed === null) return;
+    await bootstrap(testInfo, page, { asTeamAdmin: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -154,8 +135,7 @@ test.describe("@critical license waive (Compliance tab)", () => {
   test("B) waiving a forbidden component shows the Waived badge", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, { asTeamAdmin: true });
-    if (seed === null) return;
+    await bootstrap(testInfo, page, { asTeamAdmin: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -177,8 +157,7 @@ test.describe("@critical license waive (Compliance tab)", () => {
   test("C) un-waiving restores the waive control", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, { asTeamAdmin: true });
-    if (seed === null) return;
+    await bootstrap(testInfo, page, { asTeamAdmin: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -204,8 +183,7 @@ test.describe("@critical license waive (Compliance tab)", () => {
   test("D) a developer sees the waive trigger disabled + role-gated", async ({
     page,
   }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, { asTeamAdmin: false });
-    if (seed === null) return;
+    await bootstrap(testInfo, page, { asTeamAdmin: false });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();

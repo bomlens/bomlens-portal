@@ -23,30 +23,14 @@
  * → the seeded team appears as a row → search narrows to it by name →
  * opening its detail from the list lands back on the same group.
  *
- * Pre-requisites (auto-skip otherwise): docker-compose -f
+ * Pre-requisites (the seed fails otherwise): docker-compose -f
  * docker-compose.dev.yml up -d, python3 on PATH.
  */
 import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { GroupsHarness } from "../_harness/GroupsHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed, bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("groups", () => {
   test.beforeEach(async ({ page }) => {
@@ -56,12 +40,11 @@ test.describe("groups", () => {
 
   test("detail loads by id, members split direct/inherited, list search finds it and reopens it", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["groups-e2e"],
       extraMembers: 1,
     });
-    if (seed === null) return;
     const extraMember = seed.extra_members![0];
     expect(extraMember.role).toBe("developer");
 
@@ -105,9 +88,8 @@ test.describe("groups", () => {
 
   test("a nonexistent group id 404s as not-found (existence-hide)", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["groups-e2e-404"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["groups-e2e-404"] });
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

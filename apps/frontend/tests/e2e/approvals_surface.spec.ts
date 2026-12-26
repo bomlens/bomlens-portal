@@ -12,7 +12,7 @@
  *   3. Name the requester. The column printed the first eight characters of
  *      a user id.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -22,26 +22,10 @@ import { expect, test } from "@playwright/test";
 
 import { ApprovalsHarness } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 function runNonce(): string {
   return Date.now().toString(36);
-}
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
 }
 
 test.describe("@approvals-surface the queue is addressable", () => {
@@ -51,9 +35,9 @@ test.describe("@approvals-surface the queue is addressable", () => {
 
   test("the open drawer is in the URL, and Back closes it", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const prefix = `b2drawer${runNonce()}`;
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["b2-approvals-drawer"],
       withScan: true,
       componentCount: 3,
@@ -62,7 +46,6 @@ test.describe("@approvals-surface the queue is addressable", () => {
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
 
     const approvals = new ApprovalsHarness(page);
     const teamAdmin = seed.extra_members![0];
@@ -87,9 +70,9 @@ test.describe("@approvals-surface the queue is addressable", () => {
 
   test("a project-scoped queue says so, names the requester, and can be widened", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const prefix = `b2scope${runNonce()}`;
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["b2-approvals-scope-a", "b2-approvals-scope-b"],
       withScan: true,
       componentCount: 3,
@@ -103,7 +86,6 @@ test.describe("@approvals-surface the queue is addressable", () => {
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
 
     const approvals = new ApprovalsHarness(page);
     const teamAdmin = seed.extra_members![0];

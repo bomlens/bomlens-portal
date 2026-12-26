@@ -11,7 +11,7 @@
  * in CI has projects. That one was checked by hand against a freshly migrated
  * database, and is held by unit tests.
  *
- * Pre-requisites (auto-skip otherwise), identical to the other authenticated
+ * Pre-requisites (the seed fails otherwise), identical to the other authenticated
  * specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
@@ -23,22 +23,6 @@ import { PortalPage } from "../_harness/PortalPage";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
 const PROJECT_NAME = "onboarding-smoke";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed - bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 async function signIn(page: import("@playwright/test").Page, seed: SeedSummary) {
   const auth = new AuthHarness(page);
@@ -57,12 +41,11 @@ test.describe("@onboarding getting started checklist", () => {
 
   test("ticks what the seed did and leaves what it did not", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       withScan: true,
     });
-    if (seed === null) return;
 
     await page.setViewportSize({ width: 1280, height: 900 });
     const portal = await signIn(page, seed);
@@ -103,12 +86,11 @@ test.describe("@onboarding getting started checklist", () => {
 
   test("its links reach the screens that finish the steps", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       withScan: true,
     });
-    if (seed === null) return;
 
     await page.setViewportSize({ width: 1280, height: 900 });
     const portal = await signIn(page, seed);
@@ -126,12 +108,11 @@ test.describe("@onboarding getting started checklist", () => {
     await expect(page).toHaveURL(/\/integrations$/);
   });
 
-  test("dismissal survives a reload", async ({ page }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("dismissal survives a reload", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       withScan: true,
     });
-    if (seed === null) return;
 
     await page.setViewportSize({ width: 1280, height: 900 });
     const portal = await signIn(page, seed);

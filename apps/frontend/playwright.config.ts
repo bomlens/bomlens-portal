@@ -23,7 +23,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
-    ? [["github"], ["list"]]
+    ? [["github"], ["list"], ["./tests/_harness/unexpectedSkips.ts"]]
     : [["list"]],
   use: {
     baseURL,

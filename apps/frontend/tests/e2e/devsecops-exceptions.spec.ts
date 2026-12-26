@@ -11,7 +11,7 @@
  * `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import {
@@ -25,21 +25,13 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const REASON = "Only reachable from the admin console behind SSO.";
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    // The primary user is a developer; the first extra member a Group Admin.
-    return seedE2eUser({
-      projectNames: ["devsecops-exceptions"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  // The primary user is a developer; the first extra member a Group Admin.
+  return seedE2eUser({
+    projectNames: ["devsecops-exceptions"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 /** A date `days` after today (UTC), as the date field takes it. */
@@ -218,9 +210,8 @@ test.describe("@devsecops finding exceptions", () => {
 
   test("a developer asks for an exception of one finding and revokes their own", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const admin = groupAdmin(seed);
     const tab = await signIn(page, seed.email, seed.password);
@@ -314,9 +305,8 @@ test.describe("@devsecops finding exceptions", () => {
 
   test("a Group Admin asks for wider scopes, a path pattern checked as it is typed", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const admin = groupAdmin(seed);
     const tab = await signIn(page, admin.email, seed.password);
@@ -384,9 +374,10 @@ test.describe("@devsecops finding exceptions", () => {
     await tab.expectRevokeOffered(true);
   });
 
-  test("a Group Admin asks for a group rule on the group page", async ({ page }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  test("a Group Admin asks for a group rule on the group page", async ({
+    page,
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const admin = groupAdmin(seed);
     const tab = await signIn(page, admin.email, seed.password);
@@ -429,9 +420,8 @@ test.describe("@devsecops finding exceptions", () => {
   for (const theme of THEMES) {
     test(`the exception form and drawer pass the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const admin = groupAdmin(seed);

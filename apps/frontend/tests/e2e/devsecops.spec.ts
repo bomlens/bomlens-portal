@@ -2,26 +2,18 @@
  * The DevSecOps tab of a project, against the docker-compose dev stack.
  * Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
-import { expect, test, type TestInfo } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { ProjectDevSecOpsHarness } from "../_harness/ProjectDevSecOpsHarness";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    return seedE2eUser({
-      projectNames: ["devsecops-tab"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  return seedE2eUser({
+    projectNames: ["devsecops-tab"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 test.describe("@devsecops project tab", () => {
@@ -31,9 +23,8 @@ test.describe("@devsecops project tab", () => {
 
   test("a team admin declares and withdraws not applicable, then sees an upload", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = seed.extra_members?.find((m) => m.role === "group_admin");
     expect(admin).toBeDefined();
     const projectId = seed.project_ids[0];
@@ -67,9 +58,8 @@ test.describe("@devsecops project tab", () => {
   for (const language of ["en", "ko"]) {
     test(`a developer reads the tab and the strip stays on one line (${language})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       await page.setViewportSize({ width: 1024, height: 800 });
       await page.addInitScript((value) => {
         window.localStorage.setItem("trustedoss.lang", value);

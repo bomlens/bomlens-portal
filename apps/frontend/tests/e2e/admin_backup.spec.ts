@@ -26,7 +26,7 @@
  * the row check is wrapped in `test.fixme` when worker health is unknown
  * to keep the test deterministic.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  */
@@ -34,23 +34,7 @@ import { expect, test } from "@playwright/test";
 
 import { AdminBackupHarness } from "../_harness/AdminBackupHarness";
 import { AuthHarness } from "../_harness/auth";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@manual-aligned admin backup", () => {
   test.beforeEach(async ({ page }) => {
@@ -58,14 +42,11 @@ test.describe("@manual-aligned admin backup", () => {
     await auth.clearAuthState();
   });
 
-  test("1) page mounts for super-admin and table renders", async ({
-    page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("1) page mounts for super-admin and table renders", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-backup-mount"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -89,12 +70,11 @@ test.describe("@manual-aligned admin backup", () => {
 
   test("2) non-super-admin actor hits the existence-hide page", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-backup-deny"],
       // Default role is developer — `superAdmin` omitted on purpose.
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -107,12 +87,11 @@ test.describe("@manual-aligned admin backup", () => {
 
   test("3) restore type-to-confirm gate disables Submit until 'restore' is typed", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-backup-restore-gate"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -151,9 +130,7 @@ test.describe("@manual-aligned admin backup", () => {
     await backup.cancelRestore();
   });
 
-  test("4) manual backup trigger creates a row", async ({
-    page,
-  }, testInfo) => {
+  test("4) manual backup trigger creates a row", async ({ page }) => {
     // The wait below asks for 30s, which is also the suite-wide per-test
     // budget (playwright.config.ts), so the poll could never actually spend
     // it: login, navigation and the trigger consume the front of the budget
@@ -169,11 +146,10 @@ test.describe("@manual-aligned admin backup", () => {
     // container is gone. The worker image now ships postgresql-client-17
     // (apps/backend/Dockerfile.worker) so the manual trigger writes a real
     // ``manual-YYYYMMDDTHHMMSSZ`` row in ``backups/``.
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["admin-backup-trigger"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -234,12 +210,11 @@ test.describe("@manual-aligned admin backup", () => {
     for (const variant of cases) {
       test(`DELETE /v1/admin/backups/{name} — ${variant.name}`, async ({
         page,
-      }, testInfo) => {
-        const seed = tryAcquireSeed(testInfo, {
+      }) => {
+        const seed = seedE2eUser({
           projectNames: [`adv-bk-${slug(variant.name)}`],
           superAdmin: true,
         });
-        if (seed === null) return;
 
         const auth = new AuthHarness(page);
         await auth.gotoLogin();
@@ -268,12 +243,11 @@ test.describe("@manual-aligned admin backup", () => {
 
   test("5) restore upload — mis-shaped fixture is rejected with 4xx + Problem", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-backup-restore-shape"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

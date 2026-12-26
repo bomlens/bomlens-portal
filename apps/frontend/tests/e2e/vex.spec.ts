@@ -13,7 +13,7 @@
  * All selectors live in `apps/frontend/tests/_harness/PortalPage.ts`; every
  * assertion uses `data-testid` / `data-*` attributes (locale-agnostic).
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
  */
@@ -29,28 +29,11 @@ import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
 const VULN_COUNT = 12;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
   opts: { projectName: string; superAdmin?: boolean },
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [opts.projectName],
     withScan: true,
     componentCount: VULN_COUNT,
@@ -58,7 +41,6 @@ async function bootstrap(
     vulnerabilityCount: VULN_COUNT,
     superAdmin: opts.superAdmin ?? false,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -115,12 +97,11 @@ test.describe("@vex project VEX consume UI", () => {
 
   test("S1) a developer sees the VEX import trigger disabled", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  }) => {
+    await bootstrap(page, {
       projectName: "vex-dev",
       superAdmin: false,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -137,21 +118,22 @@ test.describe("@vex project VEX consume UI", () => {
 
   test("S2) team admin imports OpenVEX → marker + filter + drawer provenance", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // super_admin satisfies the group_admin import gate (and the SPA role gate).
-    const seed = await bootstrap(testInfo, page, {
-      projectName: "vex-admin",
+    // A super admin sees every project, so the name is this attempt's own.
+    const projectName = `vex-admin-${Date.now().toString(36)}`;
+    await bootstrap(page, {
+      projectName,
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
-    await portal.openProjectDetail("vex-admin");
+    await portal.openProjectDetail(projectName);
     await portal.selectVulnerabilitiesTab();
 
     // Import must be enabled for the admin.
-    expect(await portal.isVexImportEnabled()).toBe(true);
+    await expect.poll(() => portal.isVexImportEnabled()).toBe(true);
 
     // Pick the first seeded finding and build a VEX doc that targets it.
     const firstCveId = await page
@@ -185,7 +167,7 @@ test.describe("@vex project VEX consume UI", () => {
     // Open the imported finding's drawer → VEX provenance section is present
     // and carries the document author.
     await portal.openVulnerabilityDrawer(cveId);
-    expect(await portal.drawerHasVexProvenance()).toBe(true);
+    await expect.poll(() => portal.drawerHasVexProvenance()).toBe(true);
     const author = await portal.getDrawerVexAuthor();
     expect(author).toContain("TrustedOSS E2E");
   });

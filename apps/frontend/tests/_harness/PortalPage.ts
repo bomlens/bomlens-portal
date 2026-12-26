@@ -796,6 +796,9 @@ export class PortalPage {
   async scrollComponentsToLoadMore(maxIterations: number = 8): Promise<number> {
     const virtual = this.page.getByTestId("components-virtual");
     await expect(virtual).toBeVisible();
+    // The list reaches below the window, so its middle is brought into view:
+    // a wheel event outside the window scrolls nothing.
+    await virtual.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const box = await virtual.boundingBox();
     if (!box) return this.getLoadedComponentCount();
 
@@ -803,7 +806,7 @@ export class PortalPage {
     for (let i = 0; i < maxIterations; i++) {
       await this.page.mouse.move(
         box.x + box.width / 2,
-        box.y + box.height - 10,
+        box.y + box.height / 2,
       );
       await this.page.mouse.wheel(0, 4_000);
       // Wait for either the loaded count to grow or the network to settle.
@@ -821,20 +824,30 @@ export class PortalPage {
   }
 
   /**
-   * Pick a sort key on the components toolbar. Values map to the
-   * `ComponentSortKey` enum in `projectDetailApi.ts` ('name' | 'severity'
-   * | 'license').
+   * Sort by a column header. The header button cycles unsorted, ascending,
+   * descending, and `aria-sort` on its cell says which one is on.
    */
   async sortComponentsBy(
-    key: "name" | "severity" | "license",
+    column: "name" | "severity" | "license",
+    order: "asc" | "desc",
   ): Promise<void> {
-    await this.page.getByTestId("components-sort").selectOption(key);
-    await this.expectComponentsTabReady();
-  }
-
-  /** Pick a sort order — 'asc' | 'desc'. */
-  async setComponentsOrder(order: "asc" | "desc"): Promise<void> {
-    await this.page.getByTestId("components-order").selectOption(order);
+    const button = this.page.getByTestId(`components-sort-header-${column}`);
+    const cell = this.page
+      .getByRole("columnheader")
+      .filter({ has: button });
+    const states = ["none", "ascending", "descending"];
+    const wanted = order === "asc" ? "ascending" : "descending";
+    const now = (await cell.getAttribute("aria-sort")) ?? "none";
+    const clicks =
+      (states.indexOf(wanted) - states.indexOf(now) + states.length) %
+      states.length;
+    for (let i = 1; i <= clicks; i++) {
+      await button.click();
+      await expect(cell).toHaveAttribute(
+        "aria-sort",
+        states[(states.indexOf(now) + i) % states.length],
+      );
+    }
     await this.expectComponentsTabReady();
   }
 
@@ -1930,7 +1943,6 @@ export class PortalPage {
         '[data-testid="compliance-row"][data-has-obligations="true"]',
       )
       .first();
-    if ((await row.count()) === 0) return [];
     await row.waitFor({ state: "visible", timeout: 10_000 });
     const chips = row.getByTestId("compliance-obligation-chip");
     const count = await chips.count();

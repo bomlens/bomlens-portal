@@ -31,28 +31,12 @@ function uniquePrefix(testInfo: import("@playwright/test").TestInfo): string {
   return `srp${RUN_TOKEN}s${seedSequence}r${testInfo.retry}`;
 }
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<{ seed: SeedSummary; prefix: string } | null> {
+): Promise<{ seed: SeedSummary; prefix: string }> {
   const prefix = uniquePrefix(testInfo);
-  const seed = tryAcquireSeed(testInfo, {
+  const seed = seedE2eUser({
     projectNames: [`srch-${prefix}`],
     withScan: true,
     componentCount: 6,
@@ -60,7 +44,6 @@ async function bootstrap(
     vulnerabilityCount: 4,
     withRefreshToken: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -77,7 +60,6 @@ test.describe("@search find-grade search page", () => {
     page,
   }, testInfo) => {
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { prefix } = boot;
 
     const search = new SearchPageHarness(page);
@@ -101,8 +83,7 @@ test.describe("@search find-grade search page", () => {
   test("F2) a facet chip narrows the results and lands in the URL", async ({
     page,
   }, testInfo) => {
-    const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
+    await bootstrap(testInfo, page);
 
     const search = new SearchPageHarness(page);
     await search.goto({ kind: "vulnerabilities", q: "CVE-2099" });
@@ -124,7 +105,6 @@ test.describe("@search find-grade search page", () => {
     page,
   }, testInfo) => {
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { prefix } = boot;
 
     const search = new SearchPageHarness(page);
@@ -150,7 +130,6 @@ test.describe("@search find-grade search page", () => {
     page,
   }, testInfo) => {
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { prefix } = boot;
 
     await page.goto("http://localhost:5173/projects");
@@ -173,8 +152,7 @@ test.describe("@search find-grade search page", () => {
   test("F5) the palette opens the search page with nothing typed", async ({
     page,
   }, testInfo) => {
-    const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
+    await bootstrap(testInfo, page);
 
     // F4 covers the term-carrying path, which needs hits and therefore a term.
     // This is the other half: the page is absent from the sidebar, so a user
@@ -195,7 +173,6 @@ test.describe("@search find-grade search page", () => {
     page,
   }, testInfo) => {
     const boot = await bootstrap(testInfo, page);
-    if (boot === null) return;
     const { prefix } = boot;
 
     // The contract this pins: only projects is not scan-scoped at all;

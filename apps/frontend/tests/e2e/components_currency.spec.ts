@@ -32,7 +32,6 @@ const COMPONENT_COUNT = 6;
 const PREFIX = `curseed${Date.now().toString(36)}`; // avoid cross-run purl collisions
 
 let sharedPage: Page;
-let seedFailed = false;
 let seed: SeedSummary;
 
 test.describe.serial("@components version-currency badge + filter", () => {
@@ -58,17 +57,12 @@ test.describe.serial("@components version-currency badge + filter", () => {
         ]),
       );
     });
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        componentCount: COMPONENT_COUNT,
-        componentPrefix: PREFIX,
-      });
-    } catch {
-      seedFailed = true;
-      return;
-    }
+    seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix: PREFIX,
+    });
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
     await auth.gotoLogin();
@@ -80,10 +74,6 @@ test.describe.serial("@components version-currency badge + filter", () => {
   });
 
   test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
     const portal = new PortalPage(sharedPage);
     await portal.gotoProjects();
     await portal.openProjectDetail(PROJECT_NAME);

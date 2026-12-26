@@ -3,27 +3,19 @@
  * the docker-compose dev stack. Selectors live in
  * `tests/_harness/DevSecOpsDashboardHarness.ts`.
  */
-import { expect, test, type TestInfo } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { DevSecOpsDashboardHarness } from "../_harness/DevSecOpsDashboardHarness";
 import { ProjectDevSecOpsHarness } from "../_harness/ProjectDevSecOpsHarness";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    return seedE2eUser({
-      projectNames: ["devsecops-dashboard"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  return seedE2eUser({
+    projectNames: ["devsecops-dashboard"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 test.describe("@devsecops company-wide view", () => {
@@ -33,9 +25,8 @@ test.describe("@devsecops company-wide view", () => {
 
   test("a declaration on the project tab shows in the matrix, and the evidence reads as records", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = seed.extra_members?.find((m) => m.role === "group_admin");
     expect(admin).toBeDefined();
     const projectId = seed.project_ids[0];
@@ -80,9 +71,8 @@ test.describe("@devsecops company-wide view", () => {
   for (const language of ["en", "ko"]) {
     test(`a developer reaches the view from the sidebar at 1024 px (${language})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       await page.setViewportSize({ width: 1024, height: 800 });
       await page.addInitScript((value) => {
         window.localStorage.setItem("trustedoss.lang", value);

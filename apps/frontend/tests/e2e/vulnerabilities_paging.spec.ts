@@ -25,27 +25,10 @@ const PROJECT_NAME = "ci-vulns-paging";
 /** One full page (100) plus enough to prove a second page arrives. */
 const VULN_COUNT = 130;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: VULN_COUNT,
@@ -54,7 +37,6 @@ async function bootstrap(
     componentPrefix: "vulnpage",
     vulnerabilityCount: VULN_COUNT,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -68,11 +50,8 @@ test.describe("@vulnerabilities paging and drawer history", () => {
     await auth.clearAuthState();
   });
 
-  test("P1) scrolling past the first page loads the rest", async ({
-    page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  test("P1) scrolling past the first page loads the rest", async ({ page }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -92,7 +71,7 @@ test.describe("@vulnerabilities paging and drawer history", () => {
 
   test("P3) the rendered window is the same on two loads of one dataset", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // #114: two captures of one commit differed in a 12 px strip at the
     // bottom of this table, showing different package identifiers. Either the
     // virtual window depended on when the shutter opened, or the query's
@@ -100,8 +79,7 @@ test.describe("@vulnerabilities paging and drawer history", () => {
     // tells the two apart in one assertion: same fixture, same filters, two
     // independent loads. Different ids mean the order moved; the same ids in
     // a different window mean the extent moved. Identical means neither.
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -121,9 +99,8 @@ test.describe("@vulnerabilities paging and drawer history", () => {
 
   test("P2) Back closes the drawer instead of leaving the tab", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();

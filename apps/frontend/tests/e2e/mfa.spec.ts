@@ -20,7 +20,7 @@
  * and then asserted against the session it already held would never ask the
  * question the feature exists to answer.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  */
@@ -28,23 +28,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { codeFor, MfaHarness } from "../_harness/MfaHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed - bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@manual-aligned two-step sign-in", () => {
   test.beforeEach(async ({ page }) => {
@@ -54,9 +38,8 @@ test.describe("@manual-aligned two-step sign-in", () => {
 
   test("enrol, sign in with a code, then with a recovery code", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["mfa-lifecycle"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["mfa-lifecycle"] });
 
     const auth = new AuthHarness(page);
     const mfa = new MfaHarness(page);
@@ -108,9 +91,8 @@ test.describe("@manual-aligned two-step sign-in", () => {
 
   test("the step-up refuses a wrong password and hands out no secret", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["mfa-step-up"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["mfa-step-up"] });
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

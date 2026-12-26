@@ -9,7 +9,7 @@
  * The second scenario uses two tabs on one session: signing out in one must
  * sign the other out as well, since both share the refresh cookie.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -20,23 +20,7 @@ import { expect, test } from "@playwright/test";
 import { AuthHarness } from "../_harness/auth";
 import { MfaHarness } from "../_harness/MfaHarness";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@user-switch a second user in the same tab", () => {
   test.beforeEach(async ({ page }) => {
@@ -45,16 +29,14 @@ test.describe("@user-switch a second user in the same tab", () => {
 
   test("sees only their own projects after the first user signs out", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const tag = Date.now().toString(36);
-    const first = tryAcquireSeed(testInfo, {
+    const first = seedE2eUser({
       projectNames: [`switch-first-${tag}`],
     });
-    if (first === null) return;
-    const second = tryAcquireSeed(testInfo, {
+    const second = seedE2eUser({
       projectNames: [`switch-second-${tag}`],
     });
-    if (second === null) return;
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -79,12 +61,11 @@ test.describe("@user-switch a second user in the same tab", () => {
   test("signing out in one tab signs out the other", async ({
     page,
     context,
-  }, testInfo) => {
+  }) => {
     const tag = Date.now().toString(36);
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: [`switch-tabs-${tag}`],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

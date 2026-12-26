@@ -10,8 +10,9 @@
  * line so specs can use the resulting credentials + project ids.
  *
  * Failure modes:
- *   - Python or backend unreachable → throws a descriptive Error so the
- *     spec can `test.skip(...)` rather than fail.
+ *   - Python or backend unreachable, or a script that exits non-zero →
+ *     throws a descriptive Error, and the test fails with it. Do not catch
+ *     it to skip: a skipped scenario looks like a passing run.
  *   - Backend container in use rather than host runtime: the helper picks
  *     the docker-compose pattern when DOCKER_COMPOSE env var is set,
  *     otherwise runs `python3` from PATH.
@@ -361,7 +362,7 @@ export interface SeedOptions {
  *
  * The script writes one JSON line to stdout. Any other line (including
  * structlog output) is ignored. Throws an Error with the captured stderr
- * when the script exits non-zero so the spec can decide whether to skip.
+ * when the script exits non-zero.
  */
 export function seedE2eUser(opts: SeedOptions): SeedSummary {
   const scriptHost = path.join(REPO_ROOT, SEED_SCRIPT_REL);
@@ -371,7 +372,7 @@ export function seedE2eUser(opts: SeedOptions): SeedSummary {
 
   // Script flags WITHOUT the leading interpreter/script token, so the same
   // list works for both the host runner (`python3 <script> ...`) and the
-  // container runner (`python -m scripts.seed_e2e_user ...`).
+  // container runner (`python scripts/seed_e2e_user.py ...`).
   const scriptArgs = ["--project-names", opts.projectNames.join(",")];
   if (opts.password) {
     scriptArgs.push("--password", opts.password);
@@ -548,32 +549,36 @@ function runSeedOnHost(
 
 /**
  * Container runner — used only for `withSource`. Executes the seed module
- * inside the backend container (`docker-compose exec -T backend python -m
- * scripts.seed_e2e_user ...`) so the preserved-source tarball it writes lands
+ * inside the backend container (`docker-compose exec -T backend python
+ * scripts/seed_e2e_user.py ...`) so the preserved-source tarball it writes lands
  * in the `scan-workspace` volume the API reads back. The container's own
  * `DATABASE_URL` (pointing at `postgres:5432`) + `APP_ENV` are used; we never
  * override them here.
  *
  * `COMPOSE_FILE` / `COMPOSE_SERVICE` env vars allow CI to point at a
  * non-default compose file or service name. The repo standard is the V1
- * `docker-compose` binary (hyphen) per CLAUDE.md core rule #10.
+ * `docker-compose` binary (hyphen) per CLAUDE.md core rule #10; CI sets
+ * `COMPOSE_BIN="docker compose"` because its runners only have V2.
  */
 function runSeedInContainer(scriptArgs: string[]): SeedSummary {
-  const composeBin = process.env.COMPOSE_BIN ?? "docker-compose";
+  const [composeBin, ...composeArgs] = (
+    process.env.COMPOSE_BIN ?? "docker-compose"
+  ).split(" ");
   const composeFile =
     process.env.COMPOSE_FILE ??
     path.join(REPO_ROOT, "docker-compose.dev.yml");
   const service = process.env.COMPOSE_SERVICE ?? "backend";
 
   const args = [
+    ...composeArgs,
     "-f",
     composeFile,
     "exec",
     "-T",
     service,
     "python",
-    "-m",
-    "scripts.seed_e2e_user",
+    // A path, not `-m`: the script imports its sibling modules by name.
+    "scripts/seed_e2e_user.py",
     ...scriptArgs,
   ];
 

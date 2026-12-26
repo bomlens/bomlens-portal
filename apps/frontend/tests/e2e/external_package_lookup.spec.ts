@@ -14,8 +14,7 @@
  * runs where the compose stack turned it on (ci.yml's e2e job sets it via
  * docker-compose.dev.yml -- see that file's `x-backend-env` anchor). Any
  * other run target (`npm run dev`, ui-gates.yml) leaves it off, so this
- * spec self-skips rather than failing against a stack that never asked for
- * the flag.
+ * spec fails there.
  */
 import { expect, test } from "@playwright/test";
 
@@ -32,23 +31,14 @@ function uniquePrefix(testInfo: import("@playwright/test").TestInfo): string {
   return `xpl${RUN_TOKEN}s${seedSequence}r${testInfo.retry}`;
 }
 
-function tryAcquireSeed(
+function seedLookupUser(
   testInfo: import("@playwright/test").TestInfo,
-): SeedSummary | null {
+): SeedSummary {
   const prefix = uniquePrefix(testInfo);
-  try {
-    return seedE2eUser({
-      projectNames: [`xpl-${prefix}`],
-      withRefreshToken: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed -- bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+  return seedE2eUser({
+    projectNames: [`xpl-${prefix}`],
+    withRefreshToken: true,
+  });
 }
 
 const STUBBED_RESULT = {
@@ -74,8 +64,7 @@ test.describe("@package-lookup package lookup asks about the result", () => {
   test("the CTA carries the resolved purl into a pre-filled intake request", async ({
     page,
   }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo);
-    if (seed === null) return;
+    const seed = seedLookupUser(testInfo);
 
     const about = page.waitForResponse((res) => res.url().includes("/v1/about"));
     const auth = new AuthHarness(page);

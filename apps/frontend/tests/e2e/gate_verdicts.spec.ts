@@ -8,7 +8,7 @@
  * Tagged `@gate-verdicts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { GateVerdictHarness, type VerdictsStub } from "../_harness/GateVerdictHarness";
@@ -72,16 +72,8 @@ function stubOf(projectId: string): VerdictsStub {
   };
 }
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    return seedE2eUser({ projectNames: ["gate-verdicts"] });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  return seedE2eUser({ projectNames: ["gate-verdicts"] });
 }
 
 async function axe(page: Page): Promise<void> {
@@ -101,9 +93,8 @@ test.describe("@gate-verdicts stored verdicts", () => {
 
   test("a deep link signs in, shows the verdict and leads to its findings", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0]!;
     const verdicts = new GateVerdictHarness(page);
     await verdicts.stubVerdictApi(projectId, stubOf(projectId));
@@ -120,9 +111,8 @@ test.describe("@gate-verdicts stored verdicts", () => {
 
   test("the history opens a verdict, and an unknown one is a plain not found", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0]!;
     const verdicts = new GateVerdictHarness(page);
     await verdicts.stubVerdictApi(projectId, stubOf(projectId));
@@ -153,9 +143,8 @@ test.describe("@gate-verdicts stored verdicts", () => {
   });
 
   for (const theme of THEMES) {
-    test(`axe: history and verdict in the ${theme} theme`, async ({ page }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    test(`axe: history and verdict in the ${theme} theme`, async ({ page }) => {
+      const seed = acquireSeed();
       const projectId = seed.project_ids[0]!;
       await pinTheme(page, theme);
       const verdicts = new GateVerdictHarness(page);
