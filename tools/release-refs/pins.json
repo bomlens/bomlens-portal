@@ -32,6 +32,11 @@
       "note": "KO mirror of the latest release on the intro page"
     },
     {
+      "file": "charts/trustedoss/README.md",
+      "pattern": "\\| `image\\.tag` \\| `(\\d+\\.\\d+\\.\\d+)` \\|",
+      "note": "image.tag default listed in the chart README"
+    },
+    {
       "file": "docs-site/docs/installation/helm.md",
       "pattern": "chart version \\*\\*(\\d+\\.\\d+\\.\\d+)\\*\\*",
       "note": "prose statement of the chart version"

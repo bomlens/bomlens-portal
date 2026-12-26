@@ -39,7 +39,7 @@ sidebar_label: FAQ
 
 ### 스캔은 끝났는데 취약점이 하나도 없습니다 — 결함인가요? {#no-vulns}
 
-대개는 스캔이 실행될 때 Trivy 데이터베이스 다운로드가 아직 끝나지 않은 경우입니다. 데이터베이스가 도착하면 finding이 자동으로 나타나며(자동 재매칭이 기존 SBOM을 다시 비교), 컨테이너 이미지가 아니면 재스캔은 필요 없습니다. [관리자 → 취약점 데이터](../admin-guide/vulnerability-data.md)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
+데이터베이스가 없거나 오래되었다고 목록이 비는 일은 없습니다. 스캔이 실패하거나 다운로드를 기다립니다([엔진별 동작](../admin-guide/vulnerability-data.md#db-missing)). 그래서 성공한 스캔에 취약점이 없다면 사용한 데이터베이스에서 찾지 못한 것입니다. [알려진 CVE가 목록에 없는 이유](../user-guide/vulnerabilities.md#troubleshooting)와 [온콜 런북 시나리오 1](../admin-guide/oncall-runbook.md)을 참고하세요.
 
 ### 스캔은 얼마나 걸리나요? {#scan-duration}
 

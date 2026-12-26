@@ -25,7 +25,7 @@ sidebar_label: 취약점
 
 ## 결과가 0건일 때 {#vuln-data-unavailable-banner}
 
-0건은 스캔이 취약점을 찾지 못했다는 뜻입니다. 새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시되며, 빈 목록으로 끝나지 않습니다. [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)에서 DB 상태를 확인한 뒤 다시 스캔하세요. 디스크의 DB를 확인하는 명령은 [동작 확인](../admin-guide/vulnerability-data.md#verify-it-worked)에 있습니다.
+0건은 스캔이 취약점을 찾지 못했다는 뜻입니다. 새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시되며, 빈 목록으로 끝나지 않습니다. 엔진별 동작은 [데이터베이스가 없거나 너무 오래되었을 때](../admin-guide/vulnerability-data.md#db-missing)에 있습니다. 디스크의 DB를 확인하는 명령은 [동작 확인](../admin-guide/vulnerability-data.md#verify-it-worked)에 있습니다.
 
 ## 결과 테이블 {#the-findings-table}
 

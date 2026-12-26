@@ -39,7 +39,7 @@ Component detection uses cdxgen, which covers 30+ language and build systems. Li
 
 ### My scan finished but there are no vulnerabilities — is that a bug? {#no-vulns}
 
-Most often the Trivy database had not finished downloading when the scan ran. The findings appear automatically once the database arrives (the automatic re-match compares existing SBOMs again); no re-scan is needed, except for container images. See [Admin → Vulnerability data](../admin-guide/vulnerability-data.md) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
+A missing or old Trivy database does not produce an empty list: the scan fails or waits for the download ([what each engine does](../admin-guide/vulnerability-data.md#db-missing)). So a scan that succeeded with no findings found none in the database it used; check the [reasons a known CVE is not listed](../user-guide/vulnerabilities.md#troubleshooting) and the [on-call runbook, Scenario 1](../admin-guide/oncall-runbook.md).
 
 ### How long does a scan take? {#scan-duration}
 

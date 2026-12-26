@@ -966,8 +966,8 @@ services:
           memory: 1G
 
   # ---------------------------------------------------------------------------
-  # Celery workers - split into two dedicated services (S3,
-  # concurrency-scaling-plan-2026-08-22.md §3.2/§4/§5). `worker-scan` runs
+  # Celery workers - split into two dedicated services (S3).
+  # `worker-scan` runs
   # cdxgen / scancode / Trivy for the scan pipeline
   # (scan_source/scan_container/ingest_sbom/scan_reachability). `worker-default`
   # runs everything else (notifications, backups, audit export, ticket
@@ -1039,7 +1039,7 @@ services:
     restart: unless-stopped
     logging: *logging
     command: celery -A tasks.celery_app worker --loglevel=info --concurrency=${CELERY_CONCURRENCY:-2} -Q ${WORKER_SCAN_QUEUES:-trustedoss.scan,trustedoss.default}
-    # S4 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): how long
+    # S4: how long
     # `docker-compose stop` / `down` waits after sending SIGTERM before it
     # SIGKILLs this container. Compose's own default is 10s, far shorter
     # than a scan can legitimately run. tasks/celery_app.py sets

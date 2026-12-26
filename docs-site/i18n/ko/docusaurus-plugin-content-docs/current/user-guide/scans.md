@@ -286,7 +286,7 @@ queued ─────► running ─────► succeeded
 scancode는 **first-party** 코드의 라이선스를 탐지합니다. 서드파티 의존성 소스는 의도적으로 다운로드하지 않으며 — 이는 스캔당 실행 시간을 예산 내로 유지하기 위함입니다 — 따라서 의존성 라이선스는 **declared**(cdxgen에서)로 유지되고, scancode는 팀이 실제로 작성한 코드에 대한 **detected** 라이선스를 추가합니다.
 :::
 
-새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시됩니다. [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md)에서 DB 상태를 확인한 뒤 다시 스캔하세요.
+새로 설치한 직후라 Trivy DB가 아직 없는 경우처럼 취약점 대조를 실행할 수 없으면 스캔이 실패하고 원인이 표시됩니다. 엔진별 동작은 [데이터베이스가 없거나 너무 오래되었을 때](../admin-guide/vulnerability-data.md#db-missing)에 있으며, 데이터베이스가 자리 잡은 뒤 다시 스캔하세요.
 
 ### iOS 프로젝트 (CocoaPods / Swift Package Manager) {#ios-projects}
 

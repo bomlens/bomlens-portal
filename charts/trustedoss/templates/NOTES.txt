@@ -1,7 +1,7 @@
 BomLens Portal ({{ .Chart.Name }}-{{ .Chart.Version }}, app {{ .Chart.AppVersion }}) installed.
 
 {{- /*
-S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): the single "worker"
+S3: the single "worker"
 line split into "worker-scan" and "worker-default". Each has its own
 autoscaler gate (worker.scan.autoscaling / worker.default.autoscaling).
 */}}
@@ -35,14 +35,14 @@ Schema migration:
   {{- end }}
 
 {{- /*
-W2 (concurrency-scaling-plan-2026-08-22.md §1.6): this formula and
+W2: this formula and
 apps/backend/core/connection_budget.py are the two places the connection
 budget is computed, and a golden test cross-checks they agree. The backend
 line used to omit the `uvicornWorkers` multiplier here (it answered a number
 4x too small), while .env.example's copy of the formula already had it;
 that was the bug this section exists to not repeat.
 
-S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): worker.replicaCount
+S3: worker.replicaCount
 split into worker.scan.replicaCount + worker.default.replicaCount. Both
 worker kinds open the SAME per-process connection count (DB_SYNC_POOL_SIZE +
 DB_SYNC_MAX_OVERFLOW come from the one shared ConfigMap regardless of which

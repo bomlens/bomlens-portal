@@ -343,11 +343,13 @@ After `bash scripts/install.sh` completes:
 - [ ] Wait for the worker to finish the **first Trivy DB download** —
   `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   shows `trivy_db_download_complete` within 1–3 minutes of first boot.
-  Until it lands, a scan can finish with no vulnerabilities.
+  Until it lands, a scan fails or waits for the download; see [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing).
 - [ ] Go to `/admin/teams` → **New team** → name it `engineering`.
 - [ ] Ask a teammate to register at `/register`, then open the team at
-  `/admin/teams` and choose **Add member**. (`/admin/users` shows memberships
-  read-only.)
+  `/admin/teams` and choose **Add member**. The form asks for the User UUID;
+  see [Onboarding teammates](../admin-guide/users-and-teams.md#onboarding-teammates).
+  `/register` works only while `AUTH_SELF_REGISTRATION` is `true`.
+  (`/admin/users` shows memberships read-only.)
 - [ ] Switch to the teammate's session → create a project at
   `/projects` → **New project** with a small public repo (test).
 - [ ] Trigger a scan; the right-slide progress drawer should walk
@@ -496,4 +498,6 @@ The project is developed and tested with Compose V1 (`docker-compose`), and the 
 - [Environment variables reference](../reference/env-variables.md)
 - [Architecture overview](../reference/architecture.md)
 - [Hardening](../admin-guide/hardening.md)
+- [GitHub Actions](../ci-integration/github-actions.md)
+- [GitLab CI](../ci-integration/gitlab-ci.md)
 - [Postgres sizing and connection tuning](../admin-guide/postgres-tuning.md) - sizing `max_connections` against the `worker-scan` replica count from this page's capacity formula.

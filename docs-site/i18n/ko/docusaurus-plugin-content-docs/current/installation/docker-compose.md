@@ -333,12 +333,14 @@ docker-compose up -d
 - [ ] 워커가 **첫 Trivy DB 다운로드**를 마치기를 대기 —
   `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   가 첫 부팅 후 1~3분 내에 `trivy_db_download_complete`를 보여줍니다.
-  완료 전에는 스캔이 취약점 없이 끝날 수 있습니다.
+  완료 전에는 스캔이 실패하거나 다운로드를 기다립니다. [데이터베이스가 없거나 너무 오래되었을 때](../admin-guide/vulnerability-data.md#db-missing)를 참고하세요.
 - [ ] `/admin/teams` → **새 팀**으로 이동 → 이름을 `engineering`
   으로 설정.
 - [ ] 동료에게 `/register`에서 가입을 요청한 뒤,
-  `/admin/teams`에서 팀을 열고 **멤버 추가**를 선택합니다.
-  (`/admin/users`의 멤버십은 읽기 전용입니다.)
+  `/admin/teams`에서 팀을 열고 **멤버 추가**를 선택합니다. 이 폼은 사용자
+  UUID를 요구합니다. [동료 온보딩](../admin-guide/users-and-teams.md#onboarding-teammates)을
+  참고하세요. `/register`는 `AUTH_SELF_REGISTRATION`이 `true`인 동안에만
+  동작합니다. (`/admin/users`의 멤버십은 읽기 전용입니다.)
 - [ ] 동료 세션으로 전환 → `/projects` → **새 프로젝트**에서 작은
   공개 레포(테스트용)로 프로젝트 생성.
 - [ ] 스캔을 트리거; 우측 슬라이드 진행 드로어가 약 2~5분 안에
@@ -487,4 +489,6 @@ docker network rm trustedoss-scan-egress
 - [환경변수 참고](../reference/env-variables.md)
 - [아키텍처 개요](../reference/architecture.md)
 - [하드닝](../admin-guide/hardening.md)
+- [GitHub Actions](../ci-integration/github-actions.md)
+- [GitLab CI](../ci-integration/gitlab-ci.md)
 - [Postgres 크기 산정과 커넥션 튜닝](../admin-guide/postgres-tuning.md) - 이 페이지의 용량 계산식에 나오는 `worker-scan` 레플리카 수를 기준으로 `max_connections`를 산정합니다.

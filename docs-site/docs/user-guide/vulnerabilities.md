@@ -25,7 +25,7 @@ This page describes the tab itself: the table, the filters, the drawer and chang
 
 ## When the list shows zero findings {#vuln-data-unavailable-banner}
 
-Zero findings means the scan matched no vulnerabilities. If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason; it does not end with an empty list. Check the database in [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md) and run the scan again. See [Verify it worked](../admin-guide/vulnerability-data.md#verify-it-worked) for the command that checks the DB on disk.
+Zero findings means the scan matched no vulnerabilities. If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason; it does not end with an empty list. What each engine does is in [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing). See [Verify it worked](../admin-guide/vulnerability-data.md#verify-it-worked) for the command that checks the DB on disk.
 
 ## The findings table {#the-findings-table}
 

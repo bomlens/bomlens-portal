@@ -190,7 +190,7 @@ connections before alembic runs.
 | `image.backendRepository` | `ghcr.io/bomlens/bomlens-portal-backend` | API image. |
 | `image.workerRepository` | `ghcr.io/bomlens/bomlens-portal-backend-worker` | Worker/beat/migrate image (ships alembic). |
 | `image.frontendRepository` | `ghcr.io/bomlens/bomlens-portal-frontend` | SPA image. |
-| `image.tag` | `0.30.2` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
+| `image.tag` | `0.31.0` | Tag for all three (lock-step with `appVersion`). Never `:latest`. |
 | `image.backendDigest` / `image.workerDigest` / `image.frontendDigest` | `""` | Optional `sha256:` digest per image. When set the image renders as `repository@digest` and the tag is not used for it; empty keeps `repository:tag`. The worker digest also covers beat and the migration Job. A malformed digest fails the render. |
 | `postgres.image.digest` / `redis.image.digest` | `""` | Same, for the bundled datastores. |
 | `image.pullPolicy` | `IfNotPresent` | |
@@ -417,9 +417,7 @@ the scan queue's length (`LLEN` on the Redis list named by
 `worker.queues.scan`) instead of CPU utilization. This matters for this
 workload specifically: cdxgen and Trivy pipelines spend most of their time
 waiting on the network or disk, not burning CPU, so a CPU-based HPA can read
-"idle" while the scan queue backs up - see
-`concurrency-scaling-plan-2026-08-22.md` §1.1 for the diagnosis this unit
-(S5) responds to. This mode is scoped to the scan worker only - the default
+"idle" while the scan queue backs up - the case this unit (S5) addresses. This mode is scoped to the scan worker only - the default
 worker (`worker.default.autoscaling`) is CPU-based only, since its tasks are
 short and their CPU draw tracks their actual load reasonably well (S3
 judgment call, see `values.yaml`'s `worker.scan.autoscaling.mode` comment).

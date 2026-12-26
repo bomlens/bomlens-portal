@@ -32,8 +32,11 @@ Clone the repository and create your env file:
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
+git checkout v0.31.0
 cp .env.example .env
 ```
+
+The `git checkout` selects the released version. Leave it out to build the main branch, which can be ahead of the release.
 
 Apply the migrations first, so the backend reports healthy as soon as it
 starts and the health-gated `celery-worker` does not block `up`. The command
@@ -124,13 +127,13 @@ your own code. Still on the demo stack:
 
 :::note First boot downloads the vulnerability DB
 On a fresh stack the worker downloads the Trivy vulnerability database in the
-background (1–3 minutes with internet egress). A scan that finishes before the
-download does shows its **components but zero vulnerabilities** — that is the
-DB still arriving, not a clean bill of health. Check that the download has
-finished with `docker-compose -f docker-compose.dev.yml logs celery-worker | grep trivy_db_download_complete`.
-The automatic re-match runs every 6 hours, so to see the findings now, scan
-again after the download has finished. See
-[Vulnerability data](./admin-guide/vulnerability-data.md).
+background (1–3 minutes with internet egress). A scan started before the
+download has finished does not end with zero vulnerabilities: depending on the
+engine it fails or waits for the download, as described in
+[When the database is missing or too old](./admin-guide/vulnerability-data.md#db-missing).
+Check that the download has finished with
+`docker-compose -f docker-compose.dev.yml logs celery-worker | grep trivy_db_download_complete`,
+then scan again.
 :::
 
 A private repository needs a credential first — see

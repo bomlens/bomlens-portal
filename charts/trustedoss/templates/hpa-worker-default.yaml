@@ -7,7 +7,7 @@ Copyright 2026 BomLens Portal contributors
 # convention). When enabled the default-worker Deployment omits its static
 # replicas so this HPA owns the count.
 #
-# S3 (concurrency-scaling-plan-2026-08-22.md §3.2/§4): CPU-only, unlike the
+# S3: CPU-only, unlike the
 # scan worker's HPA/ScaledObject pair (hpa-worker-scan.yaml /
 # scaledobject-worker-scan.yaml) - worker.default.autoscaling has no `mode`
 # key at all, since this worker's tasks (notifications, backups, audit

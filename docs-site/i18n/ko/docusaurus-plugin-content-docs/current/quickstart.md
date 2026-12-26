@@ -28,8 +28,11 @@ slug: /quickstart
 ```bash
 git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
+git checkout v0.31.0
 cp .env.example .env
 ```
+
+`git checkout`은 릴리스된 버전을 고릅니다. 빼면 릴리스보다 앞설 수 있는 main 브랜치를 빌드합니다.
 
 마이그레이션을 먼저 적용해야 backend가 기동 즉시 healthy가 되고 health 게이트가 걸린
 `celery-worker`가 `up`을 막지 않습니다. 이 명령은 처음 실행할 때 backend 이미지도 빌드하며,
@@ -117,12 +120,12 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
 
 :::note 첫 부팅 시 취약점 데이터베이스를 내려받습니다
 새 스택에서는 워커가 Trivy 취약점 데이터베이스를 백그라운드로 내려받습니다
-(인터넷 연결 시 1~3분). 다운로드가 끝나기 전에 완료된 스캔은 **컴포넌트는
-보이지만 취약점이 0건**으로 나옵니다 — 데이터베이스가 아직 도착하지 않은
-것이지, 깨끗하다는 판정이 아닙니다. 다운로드가 끝났는지는
+(인터넷 연결 시 1~3분). 다운로드가 끝나기 전에 시작한 스캔은 취약점 0건으로
+끝나지 않고, 엔진에 따라 실패하거나 다운로드를 기다립니다. 자세한 내용은
+[데이터베이스가 없거나 너무 오래되었을 때](./admin-guide/vulnerability-data.md#db-missing)에
+있습니다. 다운로드가 끝났는지는
 `docker-compose -f docker-compose.dev.yml logs celery-worker | grep trivy_db_download_complete`로
-확인합니다. 자동 재매칭은 6시간마다 돌므로, 결과를 바로 보려면 다운로드가 끝난 뒤
-다시 스캔하십시오. [취약점 데이터](./admin-guide/vulnerability-data.md) 참고.
+확인한 뒤 다시 스캔하십시오.
 :::
 
 사설 저장소는 자격 증명을 먼저 등록해야 합니다.

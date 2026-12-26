@@ -298,7 +298,7 @@ The progress view shows real-time stage transitions:
 scancode detects licenses in **first-party** code. Third-party dependency sources are deliberately not downloaded - that kept per-scan runtime within budget - so dependency licenses stay **declared** (from cdxgen) and scancode adds **detected** licenses for the code your team actually wrote.
 :::
 
-If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason. Check the database in [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md) and run the scan again.
+If vulnerability matching cannot run, for example because the Trivy DB is not available yet on a fresh install, the scan fails and shows the reason. What each engine does is in [When the database is missing or too old](../admin-guide/vulnerability-data.md#db-missing); run the scan again once the database is in place.
 
 ### iOS projects (CocoaPods / Swift Package Manager) {#ios-projects}
 
