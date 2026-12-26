@@ -136,7 +136,7 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 Separately, the **scan disk-guard** uses a single `DISK_HARD_LIMIT_PCT` (default `95`) to **block new scans** when the workspace volume crosses that line. The two are separate on purpose: the dashboard warns earlier (80% / 90%), and the scan guard acts later (95%) so that the volume does not fill up completely.
 
-Set it in `.env` and create the containers again with `docker-compose up -d`. On Helm, put it in `env.extraEnv`.
+Set it in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). On Helm, put it in `env.extraEnv`.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash

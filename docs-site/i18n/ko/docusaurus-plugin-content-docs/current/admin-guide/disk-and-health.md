@@ -131,7 +131,7 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 별개로 **스캔 디스크 가드**는 단일 `DISK_HARD_LIMIT_PCT`(기본 `95`)를 사용해 작업 공간 볼륨이 그 값을 넘으면 **신규 스캔을 차단**합니다. 둘을 나눈 것은 의도입니다. 대시보드는 더 이르게(80% / 90%) 경고하고, 스캔 가드는 더 늦게(95%) 동작해 볼륨이 완전히 차는 것을 막습니다.
 
-`.env`에 설정하고 `docker-compose up -d`로 컨테이너를 다시 만드십시오. Helm에서는 `env.extraEnv`에 넣습니다.
+`.env`에 설정하고 컨테이너를 다시 만드십시오. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). Helm에서는 `env.extraEnv`에 넣습니다.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash
