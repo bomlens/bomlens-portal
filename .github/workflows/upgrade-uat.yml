@@ -113,6 +113,7 @@ on:
       - "scripts/ci/backup-restore-smoke.sh"
       - "docker-compose.yml"
       - "docker-compose.smoke.yml"
+      - "scripts/ci/loopback-ports.yml"
       - ".github/workflows/upgrade-uat.yml"
   schedule:
     - cron: "23 2 * * 4" # Thursdays 02:23 UTC
@@ -255,20 +256,6 @@ jobs:
           sudo chmod +x /usr/local/bin/docker-compose
           docker-compose --version
 
-      # The runner image runs an outbound-proxy on 127.0.0.2:443, so Traefik
-      # cannot bind 0.0.0.0:443 when upgrade.sh starts it. Published ports of new
-      # networks bind 127.0.0.1 instead, which is where every check connects. The
-      # compose files stay as an operator has them.
-      - name: Publish container ports on 127.0.0.1 only
-        run: |
-          set -euo pipefail
-          conf=/etc/docker/daemon.json
-          [ -s "$conf" ] || echo '{}' | sudo tee "$conf" >/dev/null
-          merged="$(sudo jq '. * {"default-network-opts": {"bridge": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}}}' "$conf")"
-          printf '%s\n' "$merged" | sudo tee "$conf"
-          sudo systemctl restart docker
-          docker version --format '{{.Server.Version}}'
-
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -318,7 +305,8 @@ jobs:
           # Cold initdb can outlast the backend's fixed DB wait, and production
           # heals that with `restart: unless-stopped`. Gate on health below
           # rather than on this exit code (same reasoning as the release gate).
-          docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml up -d \
+          docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
+            -f scripts/ci/loopback-ports.yml up -d \
             postgres redis backend worker-scan worker-default beat frontend || true
 
       - name: Wait for the previous release to be healthy
@@ -329,14 +317,15 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/health >/dev/null 2>&1; then
               echo "previous release is up"
-              # Without this the daemon option could be ignored and the port
-              # clash would come back only on some runners.
+              # A port on every address would clash with the runner's proxy
+              # when Traefik starts, but only on some runners.
               bound="$(docker port "$(docker ps -q --filter label=com.docker.compose.service=backend)" 8000/tcp)"
               if [ "$bound" != "127.0.0.1:8000" ]; then
                 echo "::error::the backend port is published on ${bound}, not on 127.0.0.1 only"
                 exit 1
               fi
-              docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml up -d \
+              docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
+                -f scripts/ci/loopback-ports.yml up -d \
                 postgres redis backend worker-scan worker-default beat frontend
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml ps
               exit 0
@@ -377,7 +366,7 @@ jobs:
         if: matrix.sca_contract == 'true'
         env:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
-          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_FILE: docker-compose.yml:scripts/ci/loopback-ports.yml
           SCAN_ENGINE: ""
           SCAN_CONTAINER_ENGINE: ""
         run: scripts/ci/sca-cutover-smoke.sh refused "${RUNNER_TEMP}/upgrade-state.json"
@@ -465,7 +454,8 @@ jobs:
           # release's files, and docker-compose 1.29.x cannot recreate a
           # container here (KeyError: 'ContainerConfig'). Only the backend,
           # removed above, is created.
-          docker-compose -f docker-compose.yml -f docker-compose.smoke.yml up -d --no-recreate \
+          docker-compose -f docker-compose.yml -f docker-compose.smoke.yml \
+            -f scripts/ci/loopback-ports.yml up -d --no-recreate \
             postgres redis backend
           for i in $(seq 1 40); do
             if curl -fsS http://localhost:8000/health/ready >/dev/null 2>&1; then
@@ -572,7 +562,7 @@ jobs:
       - name: Run scripts/upgrade.sh against the registry in .env
         env:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
-          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_FILE: docker-compose.yml:scripts/ci/loopback-ports.yml
           # Empty, so the compose file's own default applies, as it does for an
           # operator who never set an engine. The job-level `inprocess` was
           # for the mock scan of the previous release.
@@ -632,7 +622,7 @@ jobs:
       - name: Run scripts/upgrade.sh against a mirror set in .env
         env:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
-          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_FILE: docker-compose.yml:scripts/ci/loopback-ports.yml
           SCAN_ENGINE: ""
           SCAN_CONTAINER_ENGINE: ""
         run: |
@@ -701,7 +691,7 @@ jobs:
         env:
           IMAGE_REGISTRY: ${{ env.MIRROR_REGISTRY }}
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
-          COMPOSE_FILE: docker-compose.yml
+          COMPOSE_FILE: docker-compose.yml:scripts/ci/loopback-ports.yml
           SCAN_ENGINE: ""
           SCAN_CONTAINER_ENGINE: ""
         run: scripts/ci/security-check-smoke.sh "${RUNNER_TEMP}/upgrade-state.json"
@@ -817,7 +807,7 @@ jobs:
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.yml rm -fs backend worker-scan
-          docker-compose -f docker-compose.yml up -d --no-deps backend worker-scan
+          docker-compose -f docker-compose.yml -f scripts/ci/loopback-ports.yml up -d --no-deps backend worker-scan
           url="$(scripts/ci/stage4-upgrade-smoke.sh backend-url)"
           scripts/ci/stage4-upgrade-smoke.sh pipeline "$url" "${RUNNER_TEMP}/upgrade-state.json"
 
