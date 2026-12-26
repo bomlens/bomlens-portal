@@ -57,6 +57,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The empty SLA cell's help text no longer says the severity has no SLA when the
+  deadline has not been calculated yet. A newly seeded demo gives its findings SLA
+  deadlines; an already seeded one is not updated.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for
