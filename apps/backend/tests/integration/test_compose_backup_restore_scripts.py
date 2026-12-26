@@ -107,6 +107,11 @@ if service != "postgres" and command[:1] == ["psql"]:
 if command[:2] == ["python", "-c"]:
     # The check of the owner role's sign-in and ownership, before anything stops.
     sys.exit(os.environ.get("FAKE_OWNER_CHECK") or 0)
+if os.environ.get("FAKE_SCHEMA_DUMP_FAILS") and "--schema-only" in command:
+    # pg_dump loses its connection after it printed some of the privileges.
+    print("GRANT SELECT,UPDATE ON TABLE public.restore_probe TO "
+          + os.environ["FAKE_SCHEMA_DUMP_FAILS"] + ";")
+    sys.exit("pg_dump: error: server closed the connection unexpectedly")
 if os.environ.get("FAKE_CUT_BEFORE") and "ON_ERROR_STOP=1" in command:
     # restore.sh is killed: psql gets the input up to here and then its end.
     kept = sys.stdin.buffer.read().split(os.environ["FAKE_CUT_BEFORE"].encode())[0]
@@ -518,15 +523,39 @@ def test_what_the_start_would_need_is_checked_before_anything_stops(
     assert [c for c in source.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
 
 
-def test_a_runtime_role_that_may_rewrite_the_audit_log_is_not_started(
+def test_privileges_that_were_read_only_in_part_are_not_used(
     installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
 ) -> None:
     source, _ = installs
     _seed(source)
-    source.sql("CREATE TABLE audit_logs (id int)")
-    source.sql(f"GRANT SELECT, UPDATE ON audit_logs TO {runtime_role}")
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
     backup = _backup(source, tmp_path / "backups" / "screen")
     _strip_privileges(backup)
+    result = source.run(
+        "restore.sh", "--confirm", str(backup), FAKE_SCHEMA_DUMP_FAILS=runtime_role
+    )
+    assert result.returncode != 0
+    assert "could not be read" in result.stderr, result.stdout + result.stderr
+    assert [c for c in source.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
+
+
+@pytest.mark.parametrize("in_backup", [True, False], ids=["backup", "database"])
+@pytest.mark.parametrize("right", ["UPDATE", "DELETE", "TRUNCATE"])
+def test_a_runtime_role_that_may_rewrite_the_audit_log_is_not_started(
+    installs: tuple[Install, Install],
+    tmp_path: Path,
+    runtime_role: str,
+    right: str,
+    in_backup: bool,
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    source.sql("CREATE TABLE audit_logs (id int)")
+    source.sql(f"GRANT SELECT, {right} ON audit_logs TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    if not in_backup:
+        _strip_privileges(backup)
 
     result = source.run("restore.sh", "--confirm", str(backup))
     assert result.returncode != 0

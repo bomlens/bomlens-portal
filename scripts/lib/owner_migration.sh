@@ -34,6 +34,7 @@ _owner_migration_env() {
   case "$value" in
     \"*\"*) value="${value#\"}"; value="${value%%\"*}" ;;
     \'*\'*) value="${value#\'}"; value="${value%%\'*}" ;;
+    \#*) value="" ;;
     *)
       value="${value%%[[:space:]]#*}"
       value="${value%"${value##*[![:space:]]}"}"

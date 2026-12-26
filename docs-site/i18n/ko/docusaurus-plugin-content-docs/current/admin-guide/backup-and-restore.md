@@ -215,7 +215,8 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
 [나눈 데이터베이스 역할](./hardening.md)로 실행되는 클러스터는 이 방법으로 복원할 수
 없고, `scripts/restore.sh`는 docker-compose 전용입니다. 백업에는 일반 `pg_dump`
 덤프가 들어 있으므로, 소유자 역할로 `psql`을 실행해 복원한 뒤 실행 역할에 권한을
-다시 주십시오.
+다시 주십시오. `audit_logs`에는 `SELECT`와 `INSERT`만 주고,
+`REVOKE ALL ON FUNCTION audit_logs_scrub_pii(uuid) FROM PUBLIC`을 실행합니다.
 
 **삭제.** 차트는 PVC에 `helm.sh/resource-policy: keep` 어노테이션을 붙이므로
 `helm uninstall`을 실행해도 백업은 남습니다. 더 이상 필요 없으면 PVC를 직접

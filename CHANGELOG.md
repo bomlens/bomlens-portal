@@ -67,10 +67,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - `scripts/upgrade.sh` completes on an installation with separate database
   roles. It ran the migration as the runtime role, which cannot change the
   schema, and waited for a backend that is healthy only after the migration.
-  Before it stops a container it checks the owner's sign-in and `AUTO_MIGRATE`.
   It now runs it as the owner role before the rest of the stack starts, and
   neither script puts the owner's DSN, nor `install.sh` the first admin's
   password, on a command line.
+  Before it stops a container it checks the owner's sign-in and `AUTO_MIGRATE`.
 - Daily backups and backups from `/admin/backup` work on an installation with
   separate database roles. `pg_dump` runs as the runtime role, which could not
   read `vulnerability_finding_verdict_archive`; migration 0145 lets it read,

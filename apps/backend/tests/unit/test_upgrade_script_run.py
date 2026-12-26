@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -203,11 +204,24 @@ def test_a_second_run_still_names_the_first_release_and_backup(host: _Host) -> N
         again = host.upgrade()
         assert again.returncode != 0
         assert _way_back(again) == (True, "backups/first")
+        taken = max(b.name for b in host.backups() if b.name != "first")
+        assert f"The backup this run took is backups/{taken}." in again.stdout
+        assert f"It was taken on {date.today():%Y-%m-%d}" in again.stdout
     host.set(migration="")
     last = host.upgrade()
     assert last.returncode == 0, last.stdout + last.stderr
     assert _way_back(last) == (True, "backups/first")
     assert not host.state_file.exists()
+
+
+def test_the_same_release_on_a_changed_schema_is_an_unfinished_upgrade(host: _Host) -> None:
+    """The images went back to the old release; the database did not."""
+    old = host.root / "backups" / "old"
+    old.mkdir(parents=True)
+    (old / "postgres.sql.gz").touch()
+    host.state_file.write_text("0.30.2\n0.31.0\n0116\nbackups/old\n")
+    host.set(schema="0120")
+    assert _way_back(host.upgrade()) == (True, "backups/old")
 
 
 @pytest.mark.parametrize("stale", ["other-target", "no-backup", "rolled-back"])

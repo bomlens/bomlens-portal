@@ -138,6 +138,8 @@ def test_a_role_separated_stack_migrates_before_the_rest_starts(tmp_path: Path) 
         ('DATABASE_URL_OWNER="v"  # why', "v"),
         ("DATABASE_URL_OWNER=v # why", "v"),
         ("DATABASE_URL_OWNER=v#w", "v#w"),
+        ("DATABASE_URL_OWNER=#w\nDATABASE_URL=v", "v"),
+        ("DATABASE_URL_OWNER=  # w\nDATABASE_URL=v", "v"),
         ("DATABASE_URL_OWNER= v  ", "v"),
         ("DATABASE_URL_OWNER=v\r", "v"),
         ("DATABASE_URL_OWNER='v'\r", "v"),

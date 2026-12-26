@@ -218,7 +218,8 @@ restores it. A cluster whose portal runs under
 [separate database roles](./hardening.md) cannot restore this way, and
 `scripts/restore.sh` is for docker-compose only. The backups hold a plain
 `pg_dump`, so restore one with `psql` as the owner role, then grant the runtime
-role its privileges again.
+role its privileges again. On `audit_logs` grant it only `SELECT` and `INSERT`,
+and run `REVOKE ALL ON FUNCTION audit_logs_scrub_pii(uuid) FROM PUBLIC`.
 
 **Uninstall.** The chart annotates its PVC with
 `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the backups in
