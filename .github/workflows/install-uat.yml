@@ -668,11 +668,11 @@ jobs:
       - name: Stage 2 — owner-role migration (alembic upgrade head)
         run: |
           set -euo pipefail
-          docker-compose -f docker-compose.yml exec -T \
-            -e DATABASE_URL="$DATABASE_URL_OWNER" \
+          DATABASE_URL="$DATABASE_URL_OWNER" \
+            docker-compose -f docker-compose.yml exec -T -e DATABASE_URL \
             backend alembic upgrade head
-          docker-compose -f docker-compose.yml exec -T \
-            -e DATABASE_URL="$DATABASE_URL_OWNER" \
+          DATABASE_URL="$DATABASE_URL_OWNER" \
+            docker-compose -f docker-compose.yml exec -T -e DATABASE_URL \
             backend alembic current | grep -q "(head)"
 
       # /health/ready flips to 200 only once the schema == HEAD, read by the

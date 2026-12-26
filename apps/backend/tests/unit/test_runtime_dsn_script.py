@@ -67,7 +67,7 @@ def _code(name: str) -> str:
 
 def test_upgrade_removes_containers_before_it_starts_them_and_keeps_volumes() -> None:
     code = _code("upgrade.sh")
-    up = code.index('docker-compose "${COMPOSE_ARGS[@]}" up -d\n')
+    up = code.index('start_stack_and_migrate docker-compose "${COMPOSE_ARGS[@]}"')
     assert code.index('docker-compose "${COMPOSE_ARGS[@]}" rm -f\n') < up
     assert code.index("runtime_dsn_prepare\n") < code.index('"${COMPOSE_ARGS[@]}" pull')
     assert "down -v" not in code and "rm -f -v" not in code and "rm -fv" not in code

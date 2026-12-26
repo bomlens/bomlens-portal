@@ -858,16 +858,13 @@ done
 # in the live container environment (the L1 security contract). It is
 # idempotent (already-applied revisions are skipped), so on a single-role stack
 # (where the entrypoint already migrated) this is a harmless no-op confirmation.
+# Without DATABASE_URL_OWNER (one role) it runs with DATABASE_URL. The DSN goes
+# through the environment, never on the command line.
 title "Database migration (owner role)"
-owner_url=$(grep -E "^DATABASE_URL_OWNER=" .env | head -1 | cut -d= -f2- || true)
-if [[ -z "$owner_url" ]]; then
-  # Legacy / single-role deployments: fall back to DATABASE_URL.
-  owner_url=$(grep -E "^DATABASE_URL=" .env | head -1 | cut -d= -f2-)
-fi
+# shellcheck source=scripts/lib/owner_migration.sh
+source "$ROOT_DIR/scripts/lib/owner_migration.sh"
 # shellcheck disable=SC2086
-$DC "${COMPOSE_ARGS[@]}" exec -T \
-  -e DATABASE_URL="$owner_url" \
-  backend alembic upgrade head
+alembic_upgrade_as_owner $DC "${COMPOSE_ARGS[@]}"
 ok "schema is at HEAD"
 
 # Wait for READINESS before starting the fleet. /health/ready flips to 200 once
@@ -949,7 +946,6 @@ title "Installation complete"
 ok "BomLens Portal is running at: ${BOLD}$public_url${RESET}"
 note "Login:           $admin_email"
 note "Admin panel:     $public_url/admin"
-note "API docs:        $public_url/api/docs"
 note ""
 note "Next steps:"
 note "  1. Vulnerability data: the worker downloads the Trivy DB (~600 MB) on"

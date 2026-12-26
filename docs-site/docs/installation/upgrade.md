@@ -61,7 +61,7 @@ Flow:
 2. **`docker-compose pull`** — fetches the new images.
 3. **Worker CPU limit**: keeps the `WORKER_CPU_LIMIT` in `.env`. It writes one (the host's CPU count, at most 4) only when the value is missing or more than the host has, which `up` would refuse.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: creates every container again. docker-compose 1.29 cannot recreate an existing container on Docker Engine 26 or later. `rm` is run without `-v`, so volumes stay.
-5. **`alembic upgrade head`**: applies any new migrations.
+5. **`alembic upgrade head`**: applies any new migrations. With [separate database roles](../admin-guide/hardening.md) it runs as the owner role (`DATABASE_URL_OWNER`), after postgres, redis and the backend have started and before the workers do.
 6. **Records of earlier scans**: records the latest succeeded scan of each project as a [security check run](../admin-guide/security-check-uploads.md#self-scan-records). Safe to repeat, and a failure only prints a warning.
 7. **Health probe**: polls `/health` for up to 60 seconds.
 

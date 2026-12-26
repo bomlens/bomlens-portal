@@ -61,7 +61,7 @@ bash scripts/upgrade.sh
 2. **`docker-compose pull`**: 새 이미지 가져오기.
 3. **워커 CPU 한도**: `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
-5. **`alembic upgrade head`**: 새로운 마이그레이션 적용.
+5. **`alembic upgrade head`**: 새로운 마이그레이션 적용. [데이터베이스 역할을 나눈](../admin-guide/hardening.md) 설치에서는 postgres, redis, backend를 먼저 시작한 뒤 소유자 역할(`DATABASE_URL_OWNER`)로 실행하고, 그다음에 워커를 시작합니다.
 6. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
 7. **Health 프로브**: `/health`를 최대 60초간 폴링.
 

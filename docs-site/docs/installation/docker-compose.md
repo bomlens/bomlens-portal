@@ -230,7 +230,6 @@ Installation complete
 ✓ BomLens Portal is running at: https://trustedoss.example.com
   Login:           you@example.com
   Admin panel:     https://trustedoss.example.com/admin
-  API docs:        https://trustedoss.example.com/api/docs
 ```
 
 ## Step 3 — Sign in and verify

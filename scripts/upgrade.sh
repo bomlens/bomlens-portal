@@ -639,6 +639,18 @@ case "$worker_cpu_result" in
     ;;
 esac
 
+# The way back. restore.sh starts the stack with the IMAGE_TAG in .env, which
+# now names this release: run as it is, the new backend's AUTO_MIGRATE would
+# migrate the restored database straight back to this release's schema. So
+# IMAGE_TAG goes back first, and the guide's Rollback section empties the
+# schema before the restore.
+print_rollback_steps() {
+  note "To go back to ${running_version:-the release you upgraded from}, restore the pre-upgrade backup on that release:"
+  note "  1. Set IMAGE_TAG=${running_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
+  note "     restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again."
+  note "  2. Follow \"Rollback\" in the upgrade guide with backup=${pre_upgrade_backup:-<the backup taken before this upgrade>}."
+}
+
 # ---------------------------------------------------------------------------
 # 5. Recreate containers
 # ---------------------------------------------------------------------------
@@ -656,24 +668,32 @@ engine_env_prepare
 # `down -v`. This also clears what an interrupted earlier upgrade left behind.
 docker-compose "${COMPOSE_ARGS[@]}" stop
 docker-compose "${COMPOSE_ARGS[@]}" rm -f
-docker-compose "${COMPOSE_ARGS[@]}" up -d
-ok "containers running"
 
 # ---------------------------------------------------------------------------
-# 6. alembic upgrade head
+# 6. Start and alembic upgrade head
 # ---------------------------------------------------------------------------
-# Runs after `up -d`, and no new container serves before the schema is at
-# HEAD: with AUTO_MIGRATE=true the backend entrypoint migrates before uvicorn
-# starts; with AUTO_MIGRATE=false the backend stays `health: starting`
-# (/health/ready is 503 until the schema is at HEAD), Traefik routes no
-# traffic to a container that is not healthy, and workers and beat wait for
-# `backend: service_healthy`. A contract migration (0117) that refuses leaves
-# the schema at 0116 and the new backend unhealthy; set IMAGE_TAG back to the
+# With one database role: `up -d`, then the migration. With separate roles the
+# containers cannot migrate and the rest of the stack waits for a backend at
+# HEAD, so postgres, redis and the backend start first, the migration runs as
+# the owner role, and the rest follows (scripts/lib/owner_migration.sh).
+#
+# No new container serves before the schema is at HEAD: with AUTO_MIGRATE=true
+# the backend entrypoint migrates before uvicorn starts; with
+# AUTO_MIGRATE=false the backend stays `health: starting` (/health/ready is 503
+# until the schema is at HEAD), Traefik routes no traffic to a container that
+# is not healthy, and workers and beat wait for `backend: service_healthy`. A
+# contract migration (0117) that refuses leaves the schema at 0116 and the new
+# backend unhealthy; set IMAGE_TAG back to the
 # previous release and `up -d` to return to it (section 0.6 is there so this
 # does not happen).
-title "Database migration"
-docker-compose "${COMPOSE_ARGS[@]}" exec -T backend alembic upgrade head
-ok "schema is at HEAD"
+title "Starting the containers and migrating the database"
+# shellcheck source=scripts/lib/owner_migration.sh
+source "$ROOT_DIR/scripts/lib/owner_migration.sh"
+if ! start_stack_and_migrate docker-compose "${COMPOSE_ARGS[@]}"; then
+  print_rollback_steps
+  fail "the upgrade stopped here (see above). Fix the cause and run upgrade.sh again. Backend log: docker-compose ${COMPOSE_ARGS[*]} logs backend"
+fi
+ok "containers running, schema is at HEAD"
 
 # ---------------------------------------------------------------------------
 # 6.5 One-off data: security check records for scans made before the upgrade
@@ -691,18 +711,6 @@ fi
 # ---------------------------------------------------------------------------
 # 7. Health probe
 # ---------------------------------------------------------------------------
-# The way back. restore.sh starts the stack with the IMAGE_TAG in .env, which
-# now names this release: run as it is, the new backend's AUTO_MIGRATE would
-# migrate the restored database straight back to this release's schema. So
-# IMAGE_TAG goes back first, and the guide's Rollback section empties the
-# schema before the restore.
-print_rollback_steps() {
-  note "To go back to ${running_version:-the release you upgraded from}, restore the pre-upgrade backup on that release:"
-  note "  1. Set IMAGE_TAG=${running_version:-<previous-version>} in .env (it names ${target_version:-this release} now)."
-  note "     restore.sh starts the stack with that tag; left as it is, this release migrates the restored database again."
-  note "  2. Follow \"Rollback\" in the upgrade guide with backup=${pre_upgrade_backup:-<the backup taken before this upgrade>}."
-}
-
 title "Post-upgrade health probe"
 for _ in $(seq 1 30); do
   if docker-compose "${COMPOSE_ARGS[@]}" exec -T backend curl -fsS http://localhost:8000/health >/dev/null 2>&1; then

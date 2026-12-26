@@ -63,6 +63,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   in it was reported as restored and the workspace was replaced after it. A
   dump that was cut short is refused, as `scripts/restore.sh` does.
 - The workspace archive leaves out `.git`, as `scripts/backup.sh` does.
+- `scripts/upgrade.sh` completes on an installation with separate database
+  roles. It ran the migration as the runtime role, which cannot change the
+  schema, and waited for a backend that is healthy only after the migration.
+  It now runs it as the owner role before the rest of the stack starts, and
+  neither script puts the owner's DSN on a command line.
 - **Unarchive project** in the project settings always failed with 422, and
   nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,
