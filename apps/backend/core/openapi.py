@@ -68,6 +68,7 @@ from core.config import (
     risk_v2_enabled,
     security_check_reported_service_enabled,
     services_enabled,
+    slsa_builder_version,
     vcs_connections_enabled,
 )
 from core.errors import PROBLEM_CONTENT_TYPE
@@ -465,12 +466,14 @@ def install_openapi(app: FastAPI) -> None:
             gate_verdicts_enabled(),
             commit_status_pending_enabled(),
             block_priority_enabled(),
+            slsa_builder_version(),
         )
         if app.openapi_schema and getattr(app.state, "openapi_schema_key", None) == key:
             return app.openapi_schema
         schema = get_openapi(
             title=app.title,
-            version=app.version,
+            # The version the image was built as; "unknown" in a development build.
+            version=slsa_builder_version(),
             description=app.description,
             routes=app.routes,
         )

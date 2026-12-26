@@ -461,7 +461,7 @@ Settings that the chart has no value for, such as `DISK_HARD_LIMIT_PCT`, go into
 When paging the portal dev team, attach:
 
 - Scenario number (1-7) and PagerDuty alert URL.
-- Portal version: the `IMAGE_TAG` in `.env`, or the `bomlens_portal_build_info` series on `/metrics`. (The application's own `app.version` is a fixed string and does not follow the release.)
+- Portal version: the `IMAGE_TAG` in `.env`, or the `bomlens_portal_build_info` series on `/metrics`.
 - Last 2000 lines of the relevant container: `docker-compose logs --tail=2000 <svc>`
 - For Trivy DB issues: the worker's `/var/lib/trivy/db/metadata.json` content and `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.
 - For scan issues: `<scan_id>` and `/v1/scans/<scan_id>` full JSON.

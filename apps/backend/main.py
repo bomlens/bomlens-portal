@@ -337,8 +337,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
+    # The version of the API document is set when it is built
+    # (core.openapi.install_openapi).
     title="BomLens Portal API",
-    version="2.2.0",
     description=(
         "Open-source SCA and security posture: dependencies, pipeline results, "
         "and evidence in one place. CVE, license compliance, and SBOM "

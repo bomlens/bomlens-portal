@@ -493,7 +493,7 @@ WSS  /ws/scans/{scan_id}
 curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 ```
 
-스키마는 시작 시점에 재생성됩니다. 클라이언트를 생성한다면(`openapi-generator-cli`, `openapi-typescript`) 릴리스 태그에 핀하세요.
+스키마는 시작 시점에 다시 만들며, `info.version`은 이미지를 빌드할 때 넣은 버전입니다(`TRUSTEDOSS_VERSION`, 개발용 빌드에서는 `unknown`). 내려받은 파일에는 최신 릴리스 버전이 적혀 있습니다. 클라이언트를 생성한다면(`openapi-generator-cli`, `openapi-typescript`) 릴리스 태그에 핀하세요.
 
 ## 레이트 리밋
 

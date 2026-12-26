@@ -168,7 +168,8 @@ Do not use `scripts/release.sh`. It is an older helper that creates a tag and pu
    every install default to match: `IMAGE_TAG` in `.env.example`, the
    `${IMAGE_TAG:-...}` fallback in `docker-compose.yml` and
    `scripts/bundle-offline.sh`, the chart's `version`, `appVersion` and
-   `image.tag`, and the versions the install guides quote. The list lives in
+   `image.tag`, `info.version` of the published `openapi.json`, and the
+   versions the install guides quote. The list lives in
    `tools/release-refs/pins.json`.
 4. Confirm the release check passes locally:
    `node tools/release-refs/lint.mjs --release vX.Y.Z`. It fails when the

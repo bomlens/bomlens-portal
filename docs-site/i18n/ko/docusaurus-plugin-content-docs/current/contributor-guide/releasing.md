@@ -156,7 +156,7 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
    변경과 함께 커밋합니다. 이 명령은 새 `[X.Y.Z]` 제목을 읽어 설치 기본값을 모두
    그 버전으로 바꿉니다. 대상은 `.env.example`의 `IMAGE_TAG`,
    `docker-compose.yml`과 `scripts/bundle-offline.sh`의 `${IMAGE_TAG:-...}` 기본값,
-   차트의 `version`·`appVersion`·`image.tag`, 설치 가이드가 적어 둔 버전입니다.
+   차트의 `version`·`appVersion`·`image.tag`, 공개 `openapi.json`의 `info.version`, 설치 가이드가 적어 둔 버전입니다.
    목록은 `tools/release-refs/pins.json`에 있습니다.
 4. 릴리스 검사가 통과하는지 로컬에서 확인합니다.
    `node tools/release-refs/lint.mjs --release vX.Y.Z`는 `CHANGELOG.md`의 가장

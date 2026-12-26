@@ -503,7 +503,7 @@ The endpoint sends no `1000`. A client that observes one closed the socket itsel
 curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 ```
 
-The schema is regenerated at startup. Pin against a release tag if you generate clients (`openapi-generator-cli`, `openapi-typescript`).
+The schema is regenerated at startup, and its `info.version` is the version the image was built as (`TRUSTEDOSS_VERSION`; `unknown` in a development build). The downloaded file names the latest release. Pin against a release tag if you generate clients (`openapi-generator-cli`, `openapi-typescript`).
 
 ## Rate limits
 

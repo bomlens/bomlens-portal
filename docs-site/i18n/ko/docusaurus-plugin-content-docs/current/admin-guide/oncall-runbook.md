@@ -455,7 +455,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 포털 개발팀에 호출 시 다음을 첨부:
 
 - 시나리오 번호(1-7)와 PagerDuty 알림 URL.
-- 포털 버전: `.env`의 `IMAGE_TAG` 또는 `/metrics`의 `bomlens_portal_build_info` 시리즈. (애플리케이션의 `app.version`은 고정 문자열이라 릴리스를 따라가지 않습니다.)
+- 포털 버전: `.env`의 `IMAGE_TAG` 또는 `/metrics`의 `bomlens_portal_build_info` 시리즈.
 - 관련 컨테이너의 마지막 2000 라인: `docker-compose logs --tail=2000 <svc>`
 - Trivy DB 이슈: 워커의 `/var/lib/trivy/db/metadata.json` 내용 + `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.
 - 스캔 이슈: `<scan_id>`와 `/v1/scans/<scan_id>` 전체 JSON.
