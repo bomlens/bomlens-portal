@@ -213,7 +213,7 @@ export function GateResultCard({ projectId, scanId }: GateResultCardProps) {
               >
                 {t("overview.gate_card.pass_detail", {
                   defaultValue:
-                    "No critical CVEs or forbidden licenses block this build.",
+                    "Nothing in the gate's conditions blocks this build.",
                 })}
               </p>
             ) : null}

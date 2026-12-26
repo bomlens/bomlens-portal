@@ -181,7 +181,7 @@
       "check_policy": "검사별 게이트 정책",
       "gate_policy": "빌드 게이트 기준",
       "not_applicable": "검사 해당 없음",
-      "baseline_key": "기준 업로드 키",
+      "baseline_key": "근거 업로드 키",
       "org_setting": "조직 정책 설정",
       "service_attribute": "서비스 노출 또는 환경",
       "service_link": "서비스의 프로젝트 연결"
@@ -236,7 +236,7 @@
       "gate_policy_floor": "게이트 정책의 조직 하한",
       "not_applicable": "해당 없음 선언",
       "reason": "선언 사유",
-      "api_key_id": "기준 키",
+      "api_key_id": "근거 키",
       "exposure": "노출",
       "environment": "환경",
       "service_context": "프로젝트의 서비스 (노출 / 환경)"

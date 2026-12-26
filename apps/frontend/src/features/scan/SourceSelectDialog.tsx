@@ -866,7 +866,7 @@ function ContainerPanel({
       >
         {t("container.hint", {
           defaultValue:
-            "Trivy scans the image's OS packages for vulnerabilities, e.g. ghcr.io/org/app:1.2.3.",
+            "Trivy scans the image's OS packages and installed language packages for vulnerabilities, e.g. ghcr.io/org/app:1.2.3.",
         })}
       </p>
       {invalid ? (

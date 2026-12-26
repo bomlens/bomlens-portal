@@ -104,7 +104,7 @@
   "container": {
     "label": "Container image",
     "placeholder": "alpine:3.19",
-    "hint": "Trivy scans the image's OS packages for vulnerabilities, e.g. ghcr.io/org/app:1.2.3.",
+    "hint": "Trivy scans the image's OS packages and installed language packages for vulnerabilities, e.g. ghcr.io/org/app:1.2.3.",
     "subtitle": "Scan a container image for {{project}} with Trivy.",
     "errors": {
       "image_required": "Enter an image reference to scan."

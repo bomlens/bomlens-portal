@@ -99,7 +99,7 @@
     },
     "policy_gate_failed": {
       "title": "Build gate blocked a build",
-      "body": "The build gate blocked {{project_name}}: a forbidden license or a critical vulnerability was found."
+      "body": "The build gate blocked {{project_name}}: a forbidden license, a critical vulnerability, a known-malicious package or another gate condition was found."
     },
     "approval_pending": {
       "title": "Component approval waiting",
@@ -184,7 +184,7 @@
     "saving": "Saving…",
     "email": {
       "label": "Email",
-      "description": "Send a digest to your registered email address."
+      "description": "Email to your registered address. Most notifications are not sent by email yet."
     },
     "slack": {
       "label": "Slack",
