@@ -2,17 +2,17 @@
 # Copyright 2026 BomLens Portal contributors
 # BomLens Portal - production stack.
 #
-# Compose V1 file format (CLAUDE.md core rule #10: `docker-compose`, not
-# `docker compose`). Image tags are pinned to minor + patch (rule #9: no
-# `:latest`). All env values are read at runtime from `.env` — never baked
-# into images (rule #11).
+# Compose V1 file format: run it with `docker-compose`, not
+# `docker compose`. Image tags are pinned to minor + patch, never
+# `:latest`, so an install does not change by itself. All env values are
+# read at runtime from `.env`, never baked into images.
 #
 # Quick start:
 #   ./scripts/install.sh                        # interactive wizard
 #   docker-compose -f docker-compose.yml ps     # confirm `healthy` status
 #   open https://${DOMAIN}                      # served via Traefik + LE TLS
 #
-# Vulnerability data (v2.4.0+, ADR-0001): the worker downloads the Trivy DB on
+# Vulnerability data (v2.4.0+): the worker downloads the Trivy DB on
 # first boot (~600 MB, 1-3 minutes) — set TRIVY_DB_REPOSITORY in .env to point
 # at an air-gapped mirror. Dependency-Track was REMOVED in v2.4.0; there is no
 # longer a `docker-compose.dt.yml` overlay.
@@ -54,8 +54,8 @@ x-logging: &logging
   # appliance whose disk fills stops scanning, so the ring is bounded here
   # rather than left to each operator to discover.
   #
-  # 20 MB x 5 files is 100 MB per service and 800 MB across the eight that
-  # log, which buys days of INFO-level history on a busy deployment and is
+  # 20 MB x 5 files is 100 MB per service and about 1.1 GB across the
+  # eleven that log, which buys days of INFO-level history on a busy deployment and is
   # small beside the workspace volume the scans themselves need. Raise
   # LOG_MAX_SIZE for a noisy diagnosis; LOG_LEVEL=DEBUG fills this quickly.
   #
@@ -69,7 +69,7 @@ x-logging: &logging
 x-backend-env: &backend-env
   APP_ENV: ${APP_ENV:-prod}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
-  # Marathon bundle 8 (L1) — backend / worker / beat see ONLY the
+  # Database role separation: backend / worker / beat see ONLY the
   # DML-only runtime DSN. `core.config.database_url()` reads
   # DATABASE_URL_APP first, falls back to DATABASE_URL for legacy
   # single-role deployments. We deliberately do NOT propagate
@@ -78,22 +78,22 @@ x-backend-env: &backend-env
   # override from install.sh / upgrade.sh so the DDL run uses the
   # owner role exactly once, then exits. The runtime can never see
   # the owner DSN, so a runtime RCE cannot DROP TRIGGER on audit_logs.
-  # docker-compose V1 (1.29.2 — the project standard, CLAUDE.md rule #10) does
+  # docker-compose V1 (1.29.2, the version this project supports) does
   # NOT expand a NESTED default: `${DATABASE_URL_APP:-${DATABASE_URL}}` leaves a
-  # stray trailing `}` when DATABASE_URL_APP is set (L1), so the runtime got the
+  # stray trailing `}` when DATABASE_URL_APP is set, so the runtime got the
   # app DSN with a broken `.../trustedoss}` database name and could not connect.
   # The single-brace form parses under both. V1 does not expand `$B` inside it,
   # though: with DATABASE_URL_APP unset the containers get the text
   # "$DATABASE_URL". install.sh and upgrade.sh therefore always write
   # DATABASE_URL_APP (the owner DSN on a single-role install, the app role's on
-  # an L1 install, where the owner credentials never reach the runtime).
+  # a role-separated install, where the owner credentials never reach the runtime).
   DATABASE_URL_APP: ${DATABASE_URL_APP:-$DATABASE_URL}
   DATABASE_URL: ${DATABASE_URL_APP:-$DATABASE_URL}
-  # H1 — plumb the migration toggle INTO the container. The backend entrypoint
+  # Pass the migration toggle INTO the container. The backend entrypoint
   # reads AUTO_MIGRATE from its own environment (docker-entrypoint.sh); a value
   # in .env is only visible to compose interpolation, never to the container,
   # unless it is referenced here. Without this line install.sh's
-  # `AUTO_MIGRATE=false` for L1 role-separated stacks (the runtime app role has
+  # `AUTO_MIGRATE=false` for role-separated stacks (the runtime app role has
   # no DDL grant, so migrations run once as the owner via install.sh) was
   # silently dropped — the runtime defaulted back to true and attempted DDL as
   # trustedoss_app. Default `true` matches .env.example and the single-role path,
@@ -104,7 +104,8 @@ x-backend-env: &backend-env
   SECRET_KEY: ${SECRET_KEY}
   ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
   REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
-  # CLAUDE.md core rule #13 — production must enumerate origins explicitly.
+  # Production must enumerate origins explicitly: a wildcard would let any
+  # site call the API from a signed-in browser.
   # No wildcard fallback here: install.sh writes the value into .env.
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
   # Workspace is mounted from a host directory (WORKSPACE_HOST_PATH) so
@@ -120,28 +121,28 @@ x-backend-env: &backend-env
   # volume here; the production file did not. The archive is the workspace
   # plus a pg_dump, so it is sized like the workspace, not like the database.
   BACKUPS_ROOT: /opt/trustedoss/backups
-  # PR-A2: ORT_RULES_PATH removed — the backend no longer shells to ORT.
+  # There is no ORT_RULES_PATH: the backend no longer shells to ORT.
   # First-party license detection is done by scancode (bundled in the worker
   # image); third-party dependency licenses come declared from cdxgen. The
   # ort/rules.kts placeholder that was kept alongside this note is gone too —
   # a file nothing reads is not a reference, it is a thing to mistake for one.
-  # W6-#43a (ADR-0001): DT_URL / DT_API_KEY removed — vulnerability matching
+  # There is no DT_URL / DT_API_KEY: vulnerability matching
   # runs entirely from the worker via `trivy sbom` against the locally-cached
   # Trivy DB. Air-gapped sites override the upstream OCI registry with
   # TRIVY_DB_REPOSITORY (ghcr.io/aquasecurity/trivy-db by default).
   TRIVY_DB_REPOSITORY: ${TRIVY_DB_REPOSITORY:-ghcr.io/aquasecurity/trivy-db}
   # CI-only knob - NOT for operator use. "mock" short-circuits
   # cdxgen/scancode/Trivy in the worker to fixture frames instead of running
-  # the real toolchain (core.config.scan_backend_mode(), read at runtime per
-  # CLAUDE.md rule #11). A real deployment must never set this: it produces
+  # the real toolchain (core.config.scan_backend_mode(), read at
+  # runtime). A real deployment must never set this: it produces
   # placeholder results with zero real vulnerability data. Exists here (with
   # the same default as docker-compose.dev.yml) purely so install-uat.yml's
   # `install-uat-l1` job can trigger and complete a first-scan smoke against
-  # the published L1 role-separated stack within its CI time budget instead
+  # the published role-separated stack within its CI time budget instead
   # of running the 5-60 minute real pipeline (which also needs a live Trivy
   # DB the job deliberately skips via TRIVY_DB_BOOTSTRAP_ON_START=false).
   TRUSTEDOSS_SCAN_BACKEND: ${TRUSTEDOSS_SCAN_BACKEND:-real}
-  # W6-#44 — Trivy DB lifecycle. The worker downloads the DB on boot
+  # Trivy DB lifecycle. The worker downloads the DB on boot
   # (worker_ready signal hook) and the beat refreshes it weekly. The cache
   # path is mounted as a named volume on the worker — see the ``volumes:``
   # section below. Operators on air-gapped clusters set
@@ -165,21 +166,21 @@ x-backend-env: &backend-env
   SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
   TEAMS_WEBHOOK_URL: ${TEAMS_WEBHOOK_URL:-}
   # ---------------------------------------------------------------------------
-  # Concurrency / stability tuning knobs (work-B / B1 + A1 + A2).
+  # Concurrency / stability tuning knobs.
   #
-  # Backend reads every one of these via os.getenv() at runtime (CLAUDE.md
-  # rule #11) — they are NOT baked into the image, so an operator can tune
+  # Backend reads every one of these via os.getenv() at runtime:
+  # they are NOT baked into the image, so an operator can tune
   # them in .env and bounce the affected service. Defaults below are kept
   # in lock-step with .env.example; the ${VAR:-default} form means an
   # unset .env value resolves to the documented default rather than empty.
   #
-  # W1: number of uvicorn worker PROCESSES this container runs. Read by
+  # Number of uvicorn worker PROCESSES this container runs. Read by
   # apps/backend/Dockerfile.prod's CMD at container start (a shell `sh -c`
   # default expansion, not a Dockerfile ARG/ENV substitution done at build
   # time), so it works the same way every other knob on this page does.
   # Default 4 matches the image's own default when this is unset entirely
   # (e.g. `docker run` without compose); see the CMD comment in
-  # Dockerfile.prod. This is also what the W2 connection-budget formula
+  # Dockerfile.prod. This is also what the connection-budget formula
   # below multiplies DB_POOL_SIZE + DB_MAX_OVERFLOW by.
   UVICORN_WORKERS: ${UVICORN_WORKERS:-4}
   # DB connection pool — async (FastAPI) engine. Total connections opened by
@@ -196,13 +197,12 @@ x-backend-env: &backend-env
   DB_SYNC_MAX_OVERFLOW: ${DB_SYNC_MAX_OVERFLOW:-3}
   DB_SYNC_POOL_TIMEOUT: ${DB_SYNC_POOL_TIMEOUT:-30}
   DB_SYNC_POOL_RECYCLE: ${DB_SYNC_POOL_RECYCLE:-1800}
-  # W2: connection-budget fleet-shape hints for the boot-time over-budget
+  # Connection-budget fleet-shape hints for the boot-time over-budget
   # warning in main.py. UVICORN_WORKERS above is real (the Dockerfile CMD
-  # reads it too) and covers the process-per-container multiplier, so W1
-  # dropped the CONN_BUDGET_UVICORN_WORKERS hint that used to duplicate it
-  # (that was the double-configuration state W2 left behind: an operator
-  # changing worker count had to remember to update BOTH a real knob and an
-  # informational one that only fed the estimate). CONTAINER/POD replica
+  # reads it too) and covers the process-per-container multiplier, so
+  # there is no separate CONN_BUDGET_UVICORN_WORKERS hint: with one, an
+  # operator changing the worker count would have to update BOTH a real knob
+  # and an informational one that only feeds the estimate. CONTAINER/POD replica
   # counts have no such real knob yet (plain `docker-compose up` never
   # scales the backend service; WORKER_REPLICAS below only takes effect
   # under Swarm), so those two stay informational-only.
@@ -228,13 +228,12 @@ x-backend-env: &backend-env
   SCANCODE_MAX_FILES: ${SCANCODE_MAX_FILES:-20000}
   SCANCODE_MAX_DETECTIONS: ${SCANCODE_MAX_DETECTIONS:-5000}
   SCANCODE_MAX_RESULT_BYTES: ${SCANCODE_MAX_RESULT_BYTES:-268435456}
-  # scanoss vendored-OSS identification (BomLens parity Phase J, P3-11). The
+  # scanoss vendored-OSS identification. The
   # worker image ALWAYS ships the scanoss-py CLI (MIT); execution is gated
   # HERE — SCANOSS_ENABLED defaults false, so an unset .env leaves it off while
   # still letting an operator flip it on without a rebuild. SCANOSS_API_URL
   # defaults to the public OSS KB; point it at a private mirror for air-gapped
-  # / privacy-sensitive sites. Worker reads each via os.getenv() at runtime
-  # (rule #11).
+  # / privacy-sensitive sites. Worker reads each via os.getenv() at runtime.
   SCANOSS_ENABLED: ${SCANOSS_ENABLED:-false}
   SCANOSS_API_URL: ${SCANOSS_API_URL:-https://api.osskb.org}
   SCANOSS_API_KEY: ${SCANOSS_API_KEY:-}
@@ -257,25 +256,25 @@ x-backend-env: &backend-env
   # cosign key password). Unset in dev/CI derives from SECRET_KEY (WARNING);
   # APP_ENV=prod with no key FAILS CLOSED. See core/crypto.py + .env.example.
   GITHUB_APP_ENCRYPTION_KEY: ${GITHUB_APP_ENCRYPTION_KEY:-}
-  # A5 - dedicated, rotatable HMAC key for hashing stored API-key secrets
+  # Dedicated, rotatable HMAC key for hashing stored API-key secrets
   # (core.config.api_key_hmac_secret). Same fail-closed posture as
   # GITHUB_APP_ENCRYPTION_KEY above (unset in dev/CI derives from SECRET_KEY
   # with a WARNING; APP_ENV=prod with no key FAILS CLOSED), but unlike that
   # var this one sits on the default authenticated-API path, not an opt-in
   # integration. install.sh auto-generates it the same way it generates
   # SECRET_KEY, so a fresh prod install always ships one. Read via
-  # os.getenv() at runtime (rule #11); never baked into the image.
+  # os.getenv() at runtime; never baked into the image.
   API_KEY_HMAC_SECRET: ${API_KEY_HMAC_SECRET:-}
-  # cosign SBOM signing (v2.3-s1). KEY-BASED is the default (D2); keyless is
+  # cosign SBOM signing. KEY-BASED is the default; keyless is
   # opt-in via COSIGN_KEYLESS=true. Signing is best-effort — an unset key just
   # means unsigned SBOMs, not a failed scan. Worker reads each via os.getenv()
-  # at runtime (rule #11). The cosign key volume is mounted on the worker/beat
+  # at runtime. The cosign key volume is mounted on the worker/beat
   # services below (read-only) from COSIGN_KEYS_HOST_PATH.
   COSIGN_KEYLESS: ${COSIGN_KEYLESS:-false}
   COSIGN_KEY_PATH: ${COSIGN_KEY_PATH:-}
   COSIGN_KEY_PASSWORD_ENCRYPTED: ${COSIGN_KEY_PASSWORD_ENCRYPTED:-}
   COSIGN_TIMEOUT_SECONDS: ${COSIGN_TIMEOUT_SECONDS:-120}
-  # #400 - private package-registry auth for source-scan dependency
+  # Private package-registry auth for source-scan dependency
   # resolution (Maven / npm / pip). Empty by default: a public registry
   # needs none of this. Each variable only has an effect once BOTH (a) the
   # matching config file exists under the /etc/bomlens-portal/registry mount (see
@@ -499,7 +498,7 @@ x-backend-env: &backend-env
   TOOLCHAIN_CACHE_IDLE_SECONDS: ${TOOLCHAIN_CACHE_IDLE_SECONDS:-900}
   TOOLCHAIN_CACHE_MAX_BYTES: ${TOOLCHAIN_CACHE_MAX_BYTES:-8589934592}
   # The code's default list, written out: an empty value is an empty list,
-  # not "unset", and the cache cleaner then reclaims nothing (#583).
+  # not "unset", and the cache cleaner then reclaims nothing.
   TOOLCHAIN_CACHE_ROOTS: ${TOOLCHAIN_CACHE_ROOTS:-.m2/repository,.npm,.cache,.gradle,.nuget/packages,go/pkg/mod,.bundle,.composer}
   # compose-env-var wiring audit: self-registration policy, default team
   # role, API-key bookkeeping, and permission/token retention. Documented in
@@ -594,7 +593,7 @@ x-backend-env: &backend-env
   TICKET_WEBHOOK_URL: ${TICKET_WEBHOOK_URL:-}
   API_READ_RATE_LIMIT: ${API_READ_RATE_LIMIT:-60/minute}
   CSV_EXPORT_RATE_LIMIT: ${CSV_EXPORT_RATE_LIMIT:-5/minute}
-  # #583: keys .env.example offered that this anchor never listed, so setting
+  # Keys .env.example offered that this anchor never listed, so setting
   # them in .env changed nothing in the containers. Where the code has a
   # default, the value after `:-` is that default, because an empty string is
   # not the same as unset for `os.getenv(KEY, default)`. Where it has none, the
@@ -739,7 +738,7 @@ x-backend-env: &backend-env
   GITLAB_HOST_ALIASES: ${GITLAB_HOST_ALIASES:-}
   GITLAB_TOKEN: ${GITLAB_TOKEN:-}
   TRUSTEDOSS_GITLAB_TOKEN: ${TRUSTEDOSS_GITLAB_TOKEN:-}
-  # Private certificate authority and proxy variables (#571) are deliberately
+  # Private certificate authority and proxy variables are deliberately
   # NOT listed here, in any form. Set them with explicit values in
   # docker-compose.override.yml (the private-CA page shows it, next to the
   # mount the bundle needs anyway), or for proxies in ~/.docker/config.json.
@@ -824,20 +823,20 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-      # Marathon bundle 8 (L1) — runtime role provisioning. The init
+      # Runtime role provisioning for database role separation. The init
       # script reads POSTGRES_APP_USER / POSTGRES_APP_PASSWORD and
       # creates the trustedoss_app role on FIRST container boot only
       # (postgres-data volume is empty). Existing deployments with a
-      # populated volume keep their pre-L1 single-role posture until
+      # populated volume keep their single-role setup until
       # the operator manually creates the role + re-runs alembic.
       POSTGRES_APP_USER: ${POSTGRES_APP_USER:-trustedoss_app}
       POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:-}
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # First-boot init script that creates the L1 runtime role.
+      # First-boot init script that creates the runtime role.
       # Postgres only runs files in /docker-entrypoint-initdb.d/ when
-      # the data dir is empty (i.e. fresh install). Re-applying L1 to
-      # an existing deployment requires the operator to run the SQL
+      # the data dir is empty (i.e. fresh install). Separating the
+      # roles of an existing deployment requires the operator to run the SQL
       # by hand — see docs-site admin-guide for the runbook.
       - ./scripts/postgres-init.sh:/docker-entrypoint-initdb.d/10-trustedoss-app-role.sh:ro
     networks:
@@ -934,7 +933,7 @@ services:
     networks:
       - trustedoss
     healthcheck:
-      # v2.1 Track B (B1) — READINESS gate, not liveness. The compose
+      # READINESS gate, not liveness. The compose
       # `service_healthy` condition on worker / beat (below) must mean "the
       # Postgres schema is at the Alembic HEAD", not merely "uvicorn answers".
       # /health/ready returns 200 only when the schema == HEAD, so:
@@ -958,13 +957,13 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=trustedoss"
       - "traefik.http.services.backend.loadbalancer.server.port=8000"
-      # Marathon bundle 7 — API path consistency. Backend routers are
+      # API path consistency: backend routers are
       # mounted at /v1/*, /auth/*, /ws/* directly. Traefik now routes
       # those prefixes 1:1 to the backend service (no /api prefix, no
       # strip middleware). Operator-facing docs / CI integrations /
       # webhook URLs all reference /v1/... — this rule makes the
       # documented paths actually work against the prod stack. The
-      # `/health` PREFIX (v2.1 B1) routes BOTH /health (liveness) and
+      # `/health` PREFIX routes BOTH /health (liveness) and
       # /health/ready (readiness) to the backend so external probes /
       # load balancers reach the readiness gate, not just the in-container
       # Compose healthcheck. The backend `/metrics` endpoint exists but is
@@ -1011,7 +1010,7 @@ services:
           memory: 1G
 
   # ---------------------------------------------------------------------------
-  # Celery workers - split into two dedicated services (S3).
+  # Celery workers - split into two dedicated services.
   # `worker-scan` runs
   # cdxgen / scancode / Trivy for the scan pipeline
   # (scan_source/scan_container/ingest_sbom/scan_reachability). `worker-default`
@@ -1027,7 +1026,7 @@ services:
   # long closed, and leaving it open meant the isolation this split exists for
   # did not hold: a worker-default subscribed to "trustedoss.scan" can pick up
   # an hour-long scan, and the short, frequent tasks it is there to serve then
-  # queue behind it (ER11).
+  # queue behind it.
   #
   # So worker-default now takes "trustedoss.default" alone. worker-scan keeps
   # BOTH on purpose: it is the service that can actually run a scan task, so
@@ -1038,7 +1037,7 @@ services:
   # against tests/contracts/queue-names.json (worker_subscriptions), the same
   # vocabulary the Helm chart and celery_app.py's task_routes read.
   #
-  # Scaling out (work-B / B2, still true post-split): two knobs per service,
+  # Scaling out: two knobs per service,
   # used together:
   #
   #   * CELERY_CONCURRENCY / CELERY_DEFAULT_CONCURRENCY - parallel task slots
@@ -1053,10 +1052,9 @@ services:
   #                           more containers to spread load across cores /
   #                           hosts.
   #
-  # Bring up N containers of a given kind two ways (docker-compose V1 -
-  # CLAUDE.md #10):
+  # Bring up N containers of a given kind two ways (docker-compose V1):
   #
-  #   a) Ad-hoc:   docker-compose -f docker-compose.yml up -d --scale worker-scan=4
+  #   a) Ad-hoc:   docker-compose up -d --scale worker-scan=4
   #   b) Pinned:   set `deploy.replicas` below (Swarm mode) OR keep --scale in
   #                your install/upgrade scripts. We default to a single
   #                replica per service; uncomment `deploy.replicas` only
@@ -1084,14 +1082,13 @@ services:
     restart: unless-stopped
     logging: *logging
     command: celery -A tasks.celery_app worker --loglevel=info --concurrency=${CELERY_CONCURRENCY:-2} -Q ${WORKER_SCAN_QUEUES:-trustedoss.scan,trustedoss.default}
-    # S4: how long
-    # `docker-compose stop` / `down` waits after sending SIGTERM before it
+    # How long `docker-compose stop` / `down` waits after sending SIGTERM before it
     # SIGKILLs this container. Compose's own default is 10s, far shorter
     # than a scan can legitimately run. tasks/celery_app.py sets
     # task_acks_late=True + task_reject_on_worker_lost=True, so a SIGKILLed
     # worker's in-flight scan is not lost outright: it is redelivered and
     # RESTARTS FROM ZERO on another worker (or the same one, on the next
-    # `up`), which is exactly the discarded-progress paradox S4 exists to
+    # `up`), which is the lost progress this grace period exists to
     # avoid. SIGTERM alone already triggers Celery's warm shutdown (stop
     # consuming new tasks, let the running task finish), verified in
     # celery/apps/worker.py, and this image never sets REMAP_SIGTERM, so no
@@ -1115,9 +1112,9 @@ services:
       # COSIGN_KEY_PATH=/cosign/cosign.key. Harmless when keyless / unconfigured
       # - an empty/absent dir just yields unsigned SBOMs (best-effort). Scan-only:
       # cosign signing happens in tasks/scan_source.py, which only ever runs on
-      # this service post-S3 - worker-default does not mount this.
+      # this service; worker-default does not mount this.
       - ${COSIGN_KEYS_HOST_PATH:-./secrets/cosign}:/cosign:ro
-      # #400 - private package-registry auth for source-scan dependency
+      # Private package-registry auth for source-scan dependency
       # resolution. REGISTRY_CONFIG_HOST_PATH points at an operator-provided
       # directory (default ./secrets/registry) holding whichever of
       # settings.xml / .npmrc / pip.conf / .netrc it needs - cdxgen tolerates
@@ -1132,8 +1129,8 @@ services:
       - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/bomlens-portal/registry:ro
       # The same directory at the path releases before 0.27.0 used, so an .env
       # whose MVN_ARGS / NPM_CONFIG_USERCONFIG / PIP_CONFIG_FILE still name
-      # /etc/trusca/registry keeps working for one release (the worker logs a
-      # deprecation warning for each). Removed in the release after 0.27.0.
+      # /etc/trusca/registry keeps working (the worker logs a deprecation
+      # warning for each). A later release removes it.
       - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}:/etc/trusca/registry:ro
       # .netrc is the one file above with no pointer variable - every tool
       # that honours it (git, go, curl-based fetchers) reads $HOME/.netrc
@@ -1144,7 +1141,7 @@ services:
       # container path (a well-known Docker bind-mount gotcha), which would
       # shadow anything else expecting that path to be a file.
       # - ${REGISTRY_CONFIG_HOST_PATH:-./secrets/registry}/.netrc:/home/trustedoss/.netrc:ro
-      # W6-#44 — persistent Trivy DB cache. The worker downloads the DB
+      # Persistent Trivy DB cache. The worker downloads the DB
       # (~500 MiB) on boot via the worker_ready signal hook and refreshes it
       # weekly via the Celery beat. Without a persistent volume every
       # container restart would re-download the DB (3+ min cold-start hit).
@@ -1162,11 +1159,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # v2.1 — SCHEMA-READINESS gate (B1). The worker image (Dockerfile.worker)
+      # SCHEMA-READINESS gate. The worker image (Dockerfile.worker)
       # deliberately does NOT run migrations — backend is the sole migrator — so
-      # the worker waits for backend to be healthy before starting Celery. As of
-      # B1, backend's healthcheck probes /health/ready (schema == Alembic HEAD),
-      # so `service_healthy` now GUARANTEES the schema is migrated before any
+      # the worker waits for backend to be healthy before starting Celery.
+      # Backend's healthcheck probes /health/ready (schema == Alembic HEAD),
+      # so `service_healthy` GUARANTEES the schema is migrated before any
       # Celery task touches the DB — under BOTH toggles:
       #   * AUTO_MIGRATE=true  — backend runs `alembic upgrade head` on start and
       #     /health/ready flips to 200 once it finishes; the worker then starts.
@@ -1174,8 +1171,8 @@ services:
       #     `health: starting` (/health/ready = 503) until an EXTERNAL
       #     `alembic upgrade head` (owner role; install.sh / upgrade.sh) brings
       #     the schema to HEAD. The worker correctly WAITS for that, instead of
-      #     starting against a not-yet-migrated schema. (Pre-B1 this case degraded
-      #     to a plain ordering dependency — see docs-site deployment notes.)
+      #     starting against a not-yet-migrated schema. See the docs-site
+      #     deployment notes.
       backend:
         condition: service_healthy
     networks:
@@ -1212,20 +1209,20 @@ services:
           memory: 2G
 
   # ---------------------------------------------------------------------------
-  # Celery default-queue worker (S3) - notifications, audit export,
+  # Celery default-queue worker - notifications, audit export,
   # ticket webhooks, catalog-refresh beats, workspace/tarball retention
   # sweeps, the scan-schedule poll. Never forks a cdxgen/scancode/Trivy
   # pipeline, so it gets a much lighter resource profile than worker-scan
   # above, and a higher default concurrency is safe for the same reason.
   # Mirrors charts/trustedoss/values.yaml's worker.default block - see that
-  # file's comments for the full sizing rationale (S3 judgment call).
+  # file's comments for the full sizing rationale.
   # ---------------------------------------------------------------------------
   worker-default:
     image: ${IMAGE_REGISTRY:-ghcr.io/bomlens}/bomlens-portal-backend-worker:${IMAGE_TAG:-0.31.0}
     restart: unless-stopped
     logging: *logging
     command: celery -A tasks.celery_app worker --loglevel=info --concurrency=${CELERY_DEFAULT_CONCURRENCY:-4} -Q ${WORKER_DEFAULT_QUEUES:-trustedoss.default}
-    # S3 judgment call: shorter than worker-scan's 4200s - this service never
+    # Shorter than worker-scan's 4200s - this service never
     # runs a scan task. Mirrors charts/trustedoss/values.yaml's
     # worker.default.terminationGracePeriodSeconds.
     stop_grace_period: 3900s
@@ -1234,7 +1231,7 @@ services:
     volumes:
       - workspace:/workspace
       # trustedoss.vulnerability_rematch_one/_enqueue and
-      # trustedoss.trivy_db_refresh both run on this service (S3: neither is
+      # trustedoss.trivy_db_refresh both run on this service (neither is
       # a scan-pipeline task) and both read/write the Trivy DB cache, so this
       # mount is required here too, not just on worker-scan.
       - trivy-cache:/var/lib/trivy
@@ -1353,7 +1350,7 @@ services:
     # running this file, silently doubles the catalog refreshes, the retention
     # sweeps and the scan-schedule poll. There is no error to notice, only
     # duplicate work. Scale the workers instead, which is what a backlog
-    # actually needs (ER11). An HA deployment that genuinely needs a standby
+    # actually needs. An HA deployment that genuinely needs a standby
     # scheduler needs a locking scheduler such as RedBeat; this file does not
     # ship one.
     #
@@ -1368,7 +1365,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # v2.1 - SCHEMA-READINESS gate (B1, same rationale as the workers). beat
+      # SCHEMA-READINESS gate (same rationale as the workers). beat
       # already waits on worker-default-healthy (which in turn waits on
       # backend), so beat starts after backend. Since backend's healthcheck
       # now probes /health/ready (schema == Alembic HEAD), `service_healthy`
@@ -1379,7 +1376,7 @@ services:
       # the gate is self-documenting and holds even if the worker dependency
       # is relaxed.
       #
-      # S3: waits on worker-default specifically, not worker-scan - every
+      # Waits on worker-default specifically, not worker-scan - every
       # task beat's own schedule enqueues directly (source_archive_cleaner,
       # scan_source_cleaner, workspace_cleaner, backup.run, audit export,
       # the catalog-refresh beats, trivy_db_refresh, scan_schedule_poll) is a
@@ -1586,7 +1583,7 @@ volumes:
   redis-data:
   traefik-acme:
   workspace:
-  # W6-#44 — persistent Trivy vulnerability DB cache. Mounted on the worker
+  # Persistent Trivy vulnerability DB cache. Mounted on the worker
   # at /var/lib/trivy. The cache holds the ~500 MiB DB downloaded on first
   # boot (worker_ready signal hook) and refreshed weekly (beat task). A
   # named volume survives container restarts so a worker recycle does not

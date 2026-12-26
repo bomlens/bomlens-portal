@@ -30,10 +30,10 @@ x-backend-build: &backend-build
     context: ./apps/backend
     dockerfile: Dockerfile
 
-# Worker image carries the SCA toolchain (cdxgen / ORT / Trivy + JRE + Node).
+# Worker image carries the SCA toolchain (cdxgen / scancode / Trivy + JRE + Node).
 # Kept separate from the API image so the API stays slim (~200MB) and the
 # worker (~2.5GB) can be rolled / upgraded independently — see CLAUDE.md
-# core rule #3 (ORT/cdxgen/Trivy run inside Celery only).
+# core rule #3 (cdxgen/scancode/Trivy run inside Celery only).
 x-worker-build: &worker-build
   build:
     context: ./apps/backend
@@ -48,7 +48,7 @@ x-backend-env: &backend-env
   ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
   REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
-  # Mock vs. real cdxgen / ORT / Trivy. Default `real` so `up` against a fully
+  # Mock vs. real cdxgen / scancode / Trivy. Default `real` so `up` against a fully
   # provisioned worker image runs the actual toolchain. CI sets `mock` so the
   # e2e job keeps scan duration in seconds (worker emits fixture frames
   # instead of forking a 5-60min Java/Node pipeline). See
@@ -677,11 +677,9 @@ services:
       start_period: 60s
 
   # Celery Beat — picks up the periodic schedule registered in
-  # tasks.celery_app (`dt-health-heartbeat`, `dt-resync-hourly`,
-  # `dt-orphan-cleaner-six-hourly`). Without this sidecar the worker
-  # only runs ad-hoc tasks; the dt_resync hourly cadence (and the
-  # dt_health 60s heartbeat) were registered in PR #8 but had no
-  # process actually firing them.
+  # tasks.celery_app (Trivy DB refresh, vulnerability re-match, backup and
+  # the cleanup sweeps). Without this sidecar the worker only runs ad-hoc
+  # tasks and nothing fires the schedule.
   #
   # Re-uses the worker image so we only build / cache one heavy image.
   celery-beat:
