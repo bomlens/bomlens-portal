@@ -484,10 +484,11 @@ async def cancel_scan_endpoint(
 ) -> Response:
     """Cancel one of the caller's own team's scans.
 
-    PR-A1 (scan stability). Auth: any authenticated team member
-    (``developer`` or higher). The owning-team check lives in the service
+    PR-A1 (scan stability). Auth: ``developer`` or higher in the team that
+    owns the scan. The check lives in the service
     (``cancel_scan_for_actor``) which existence-hides other teams' scans as
-    404 — so a developer cannot probe scan ids belonging to other teams.
+    404, so a developer cannot probe scan ids belonging to other teams,
+    and answers a member below developer with 403.
 
     Admin force-cancel (``POST /v1/admin/scans/{id}/cancel``) remains separate
     and cross-team; the two share the same revoke + status-mutation core.

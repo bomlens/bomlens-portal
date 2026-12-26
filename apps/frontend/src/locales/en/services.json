@@ -61,7 +61,8 @@
     "not_found": "This was not found. It may have changed since the page loaded.",
     "project_archived": "This project is archived. Restore it first.",
     "project_not_found": "That project cannot be linked: it is not in the owner group's tree.",
-    "request_already_open": "A change request for this service is already waiting for a decision."
+    "request_already_open": "A change request for this service is already waiting for a decision.",
+    "service_tier_lowered": "This move would lower the service tier of a linked project, which needs approval. Unlink the project on the service page first. An archived project counts too: restore it to unlink it there."
   },
   "exposure": {
     "internal": "Internal",

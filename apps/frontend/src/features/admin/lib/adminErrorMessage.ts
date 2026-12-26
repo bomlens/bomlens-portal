@@ -35,6 +35,11 @@ const EXTENSION_KEY_MAP: Array<[string, string]> = [
   ["cross_organization_move", "admin.errors.cross_organization_move"],
 ];
 
+/** ``reason`` tokens, checked before the 409 fallback like the flags above. */
+const REASON_KEY_MAP: Record<string, string> = {
+  service_tier_lowered: "admin.errors.service_tier_lowered",
+};
+
 /**
  * Returns the i18n key best matching the problem details payload. Extension
  * fields are checked first because they're more specific than the generic
@@ -71,6 +76,8 @@ export function adminErrorMessageKey(err: unknown): string {
     for (const [field, key] of EXTENSION_KEY_MAP) {
       if (extras[field] === true) return key;
     }
+    const reasonKey = REASON_KEY_MAP[String(extras.reason ?? "")];
+    if (reasonKey) return reasonKey;
   }
   if (err.status === 409) return "admin.errors.slug_conflict";
   return "admin.errors.unknown";
@@ -104,6 +111,8 @@ export function adminErrorExtension(err: unknown): string {
     for (const [field] of EXTENSION_KEY_MAP) {
       if (extras[field] === true) return field;
     }
+    const reason = String(extras.reason ?? "");
+    if (REASON_KEY_MAP[reason]) return reason;
   }
   if (err.status === 409) return "slug_conflict";
   return "unknown";

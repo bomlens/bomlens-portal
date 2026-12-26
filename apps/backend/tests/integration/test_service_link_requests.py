@@ -24,6 +24,8 @@ from sqlalchemy import select, text, update
 from models import Team
 from models.change_request import ChangeRequest
 from models.service import Service, ServiceProject
+from services import service_link_changes
+from services.service_link_changes import LoweredProject, ReparentLowering
 from tests._db_required import migrate_to_head
 from tests._existing_policy_writes import bearer, factory_of
 from tests._helpers import make_membership, make_project, make_user
@@ -602,11 +604,18 @@ async def test_a_group_move_counts_an_archived_project_and_its_unlink_clears_it(
     moved = await _move(client, x, x.w.grand, x.w.sibling)
     assert moved.status_code == 409, moved.text
     assert moved.json()["lowered_project_count"] == 1
-    assert "archived" in moved.json()["detail"]
+    assert moved.json()["lowered_projects"] == [
+        {"project_id": str(x.w.p_grand.id), "archived": True}
+    ]
     assert await _parent_of(client, x.w.grand.id) == x.w.child.id
 
     asked = await _unlink(client, x.w.child_admin, x.service_id, x.w.p_grand.id)
     assert asked.status_code == 202, asked.text
+    approved = await decide(client, x.w.child_admin2, asked.json()["change_request_id"])
+    assert approved.status_code == 200, approved.text
+    again = await _move(client, x, x.w.grand, x.w.sibling)
+    assert again.status_code == 200, again.text
+    assert await _parent_of(client, x.w.grand.id) == x.w.sibling.id
 
 
 async def test_off_a_group_move_that_lowers_a_tier_applies(client: AsyncClient) -> None:
@@ -816,8 +825,50 @@ async def test_an_owner_move_counts_an_archived_project(
     moved = await patch(client, admin, edge, owner_group_id=str(x.w.child.id))
     assert moved.status_code == 409, moved.text
     assert moved.json()["lowered_project_count"] == 1
-    assert "archived" in moved.json()["detail"]
+    assert moved.json()["lowered_projects"] == [
+        {"project_id": str(x.w.p_grand.id), "archived": True}
+    ]
     assert await _owner_of(client, edge) == x.w.grand.id
+
+
+@pytest.mark.parametrize("archived", [False, True])
+async def test_an_owner_move_names_only_the_projects_the_caller_may_read(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, archived: bool
+) -> None:
+    """``edge`` moves from ``child`` to its parent by an administrator of
+    those two groups only. With the cascade off they cannot read ``p_grand``,
+    so the refusal counts it and says nothing else about it, archived or not."""
+    x, edge, _admin = await _owner_world(client, "loosening_only")
+    if archived:
+        await _archive(client, x)
+    lowering = ReparentLowering(
+        projects=(LoweredProject(x.w.p_grand.id, archived),), service_names=("edge",)
+    )
+
+    async def lowered(*_args: Any, **_kwargs: Any) -> ReparentLowering:
+        return lowering
+
+    monkeypatch.setattr(service_link_changes, "owner_move_lowering", lowered)
+    async with factory_of(client)() as session:
+        admin = await make_user(session)
+        await make_membership(session, user=admin, team=x.w.child, role="group_admin")
+        await make_membership(session, user=admin, team=x.w.root, role="group_admin")
+    moved_up = await patch(client, x.w.super_admin, edge, owner_group_id=str(x.w.child.id))
+    assert moved_up.status_code == 409, moved_up.text
+    assert moved_up.json()["lowered_projects"] == [
+        {"project_id": str(x.w.p_grand.id), "archived": archived}
+    ]
+    async with factory_of(client)() as session:
+        await session.execute(
+            update(Service).where(Service.id == edge).values(owner_group_id=x.w.child.id)
+        )
+        await session.commit()
+    monkeypatch.setenv("GROUP_CASCADE_ENABLED", "false")
+    moved = await patch(client, admin, edge, owner_group_id=str(x.w.root.id))
+    assert moved.status_code == 409, moved.text
+    assert moved.json()["lowered_project_count"] == 1
+    assert moved.json()["lowered_projects"] == []
+    assert str(x.w.p_grand.id) not in moved.text
 
 
 async def test_an_owner_move_that_lowers_nothing_applies_while_approval_is_asked(

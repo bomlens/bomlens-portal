@@ -33,6 +33,7 @@ describe("service write refusals", () => {
     [422, "attribute_change_alone", "attribute_change_alone"],
     [409, "already_open", "request_already_open"],
     [409, "change_requests_disabled", "change_requests_disabled"],
+    [409, "service_tier_lowered", "service_tier_lowered"],
   ] as const)("an update refused with %s %s reads as %s", (status, reason, token) => {
     const error = new ProblemError("x", {
       status,

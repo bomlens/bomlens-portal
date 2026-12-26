@@ -416,19 +416,27 @@ class GroupMoveLowersServiceTier(GroupHierarchyError):
     would lower some project's: a link the move leaves outside its service's
     owner tree stops counting, or one it brings back in counts again (D3-9,
     PR #858 review). Nothing moved. Unlink through a ``service_link``
-    request first. The caller is a super admin, so the services are named;
-    the projects are counted."""
+    request first. The caller is a super admin, so the services and the
+    projects (at most 100, each with whether it is archived) are named."""
 
     status_code = 409
     title = "Group Move Lowers a Service Tier"
 
-    def __init__(self, message: str, *, services: Sequence[str], project_count: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        services: Sequence[str],
+        project_count: int,
+        projects: Sequence[Mapping[str, object]],
+    ) -> None:
         super().__init__(message)
         self.extensions = {
             "type": CONFLICT_GROUP_MOVE_LOWERS_SERVICE_TIER,
             "reason": "service_tier_lowered",
             "lowered_services": list(services),
             "lowered_project_count": project_count,
+            "lowered_projects": list(projects),
         }
 
 
@@ -755,7 +763,7 @@ async def _reparent_locked(
     # D3-9 (PR #858 review): a move that lowers a project's effective
     # service tier is refused while the organization asks for approval,
     # judged under the organization lock this move holds.
-    from services.service_link_changes import reparent_lowering
+    from services.service_link_changes import lowered_projects_payload, reparent_lowering
 
     new_parent_path = list(locked[new_parent_id].path or []) if new_parent_id else None
     if await _approval_asked(session, moved.organization_id):
@@ -773,6 +781,7 @@ async def _reparent_locked(
                 "approval; unlink them through a change request first",
                 services=lowering.service_names,
                 project_count=lowering.project_count,
+                projects=lowered_projects_payload(lowering.projects),
             )
 
     # Unit 4-05b (stage 3 plan revision 1): no approval step, but the move's

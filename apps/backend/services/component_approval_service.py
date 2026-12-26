@@ -67,6 +67,7 @@ from models.scan import (  # explicit import avoids implicit lazy load
     Scan,
     ScanComponent,
 )
+from services.group_role import assert_may_write_project
 
 if TYPE_CHECKING:
     from schemas.approvals import ApprovalOut
@@ -519,7 +520,8 @@ async def create_approval(
     Open a new approval request for a component within a project.
 
     Guards:
-      1. The project must exist and the actor must be a member of its team.
+      1. The project must exist and the actor must be a developer or above in
+         its team.
       2. The component must belong to the project (via scan_components join).
       3. At most one open (pending / under_review) approval per (component, project).
          Enforced by both the DB partial unique index and a preflight query.
@@ -540,6 +542,7 @@ async def create_approval(
         resource_id=str(project_id),
         deny=lambda: ApprovalNotFound(f"project {project_id} not found"),
     )
+    await assert_may_write_project(session, actor, project.team_id, refuse=ApprovalForbidden)
     team_id = project.team_id
 
     # 2. Confirm the component exists (presence in the components table is

@@ -115,6 +115,7 @@ from core.authz import (  # noqa: E402
     super_admin_reaches,
     team_scope_filter,
 )
+from services.group_role import assert_may_write_project  # noqa: E402
 
 # All cross-team guards in this module flow through `assert_team_access`
 # so the `authz.cross_team_attempt` log shape is centralized.
@@ -158,7 +159,7 @@ async def create_project(
     """
     Insert a new project owned by `payload.team_id`.
 
-    - 403 if the actor is not a member of the target team (and not super_admin).
+    - 403 unless the actor is a developer or above in the target team.
     - 409 if (team_id, slug) already exists — caught from the unique constraint.
     """
     await assert_team_access(
@@ -172,6 +173,7 @@ async def create_project(
             f"actor is not a member of team {payload.team_id}",
         ),
     )
+    await assert_may_write_project(session, actor, payload.team_id, refuse=ProjectForbidden)
 
     _bind_audit_team(payload.team_id)
 
@@ -554,13 +556,14 @@ async def archive_project(
 
     M-10: archiving is a *developer*-level action, mirroring create — the
     user guide states "developer and above can create and archive projects".
-    It uses team membership (``core.authz.can_access_group``), NOT the
-    ``team_admin`` write gate that update/settings use. Cross-team escalation
-    is still blocked: a non-member (and non-super_admin) cannot archive.
+    The role is the one held in the project's own team, checked after the
+    reach check and before any state; it is NOT the ``team_admin`` write gate
+    that update/settings use.
     """
     project = await _load_project(session, project_id)
     if not await can_access_group(session, actor, project.team_id):
         raise ProjectForbidden("requires membership of the project's team")
+    await assert_may_write_project(session, actor, project.team_id, refuse=ProjectForbidden)
 
     _bind_audit_team(project.team_id)
 

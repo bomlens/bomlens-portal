@@ -66,6 +66,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   judged for approval, in the group move preview, and in the service tier check
   of a group or service move, since a project can be restored. The change
   request names the exempt projects and marks the archived ones.
+- A group or service move refused because it lowers a service tier now says so
+  on the screen, and the answer names the projects (`lowered_projects`).
 - The empty SLA cell's help text no longer says the severity has no SLA when the
   deadline has not been calculated yet. A newly seeded demo gives its findings SLA
   deadlines; an already seeded one is not updated.
@@ -83,6 +85,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The log of a failed SBOM signing keeps the end of the cosign output, where the
   error is, instead of the start.
 - XML password elements are hidden in scan logs.
+- Archiving or creating a project, starting, cancelling or deleting a scan,
+  uploading an SBOM or a source archive, issuing a project API key, asking for
+  a component approval and posting a pull request comment (a dry run excepted)
+  need `developer` or higher in the project's own group (403 otherwise). An API
+  key acts with its issuer's role. Issuing a webhook secret needs `team_admin`
+  in that group.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for
