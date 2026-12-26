@@ -17,13 +17,20 @@
  *
  * Budget is on the GZIPPED size, because that is what actually crosses the
  * network, and raw minified size does not reflect what a visitor waits on.
- * 400 KB gzip: measured floor was ~295 KB; this leaves headroom for
+ * The first budget, 400 KB gzip: measured floor was ~295 KB; this left headroom for
  * legitimate growth (the eager pages are real product surface, not just
  * vendor code) without being loose enough to miss the kind of regression
  * this exists to catch, matching this repo's "capture the real floor, set
  * the threshold with headroom over it" convention for baseline-derived
  * gates (see `tools/em-dash` and the visual-gate baselines for the same
  * shape of decision elsewhere in this codebase).
+ *
+ * Admin translations (2026-12-26): the entry chunk had reached 395.1 KB gzip
+ * of the 400 KB budget. Moving `admin.json` (both languages) out to the admin
+ * screens' chunks brought it to 379.2 KB. The budget is lowered to 390 KB so
+ * the saving is not silently spent, which leaves 10.8 KB for the changes
+ * queued behind this one. `checkAdminCatalogSplit` fails if those
+ * translations come back into the first page.
  *
  * CSS budget (Primer migration, stage 2)
  * --------------------------------------
@@ -54,7 +61,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DIST_DIR = fileURLToPath(new URL("../dist/", import.meta.url));
-const BUDGET_GZIP_BYTES = 400 * 1024;
+const BUDGET_GZIP_BYTES = 390 * 1024;
 const CSS_BUDGET_GZIP_BYTES = 76 * 1024;
 
 /** Total gzip size of every stylesheet Vite emitted. */
@@ -113,6 +120,60 @@ function findEntryChunk() {
   return join(DIST_DIR, match[1].replace(/^\//, ""));
 }
 
+/**
+ * The admin translations are loaded with the admin screens
+ * (`features/admin/adminLocale.ts`), not with the first page. Looks for
+ * sentences only `admin.json` has: none may be in a file `index.html` loads,
+ * and each has to be in some other chunk, or the search itself is broken.
+ * Returns what is wrong, or null.
+ */
+function checkAdminCatalogSplit() {
+  const locales = fileURLToPath(new URL("../src/locales/", import.meta.url));
+  const strings = (node) =>
+    typeof node === "string" ? [node] : Object.values(node).flatMap(strings);
+  const markers = [];
+  for (const lng of ["en", "ko"]) {
+    const read = (name) => JSON.parse(readFileSync(join(locales, lng, name), "utf-8"));
+    const elsewhere = new Set(
+      readdirSync(join(locales, lng))
+        .filter((name) => name !== "admin.json")
+        .flatMap((name) => strings(read(name))),
+    );
+    markers.push(
+      ...strings(read("admin.json"))
+        // Text a minifier writes into a chunk unchanged.
+        .filter((text) => !/["'`\\\n$]/.test(text) && !elsewhere.has(text))
+        .sort((a, b) => b.length - a.length)
+        .slice(0, 3),
+    );
+  }
+  const assets = join(DIST_DIR, "assets");
+  const chunks = new Map(
+    readdirSync(assets)
+      .filter((f) => f.endsWith(".js"))
+      .map((f) => [f, readFileSync(join(assets, f), "utf-8")]),
+  );
+  const html = readFileSync(join(DIST_DIR, "index.html"), "utf-8");
+  const firstLoad = [...chunks.keys()].filter((f) => html.includes(`/assets/${f}`));
+  if (markers.length < 6 || firstLoad.length === 0) {
+    return "could not pick admin sentences or find the first page's scripts";
+  }
+  for (const marker of markers) {
+    const holders = [...chunks].filter(([, code]) => code.includes(marker)).map(([f]) => f);
+    if (holders.length === 0) {
+      return `admin sentence not found in any chunk: ${marker.slice(0, 60)}`;
+    }
+    const eager = holders.filter((f) => firstLoad.includes(f));
+    if (eager.length > 0) {
+      return (
+        `the admin translations are back in the first page (${eager.join(", ")}). ` +
+        "Something outside features/admin imports admin.json or adminLocale."
+      );
+    }
+  }
+  return null;
+}
+
 const entryPath = findEntryChunk();
 const raw = readFileSync(entryPath);
 const gzipBytes = gzipSync(raw, { level: 9 }).length;
@@ -130,6 +191,12 @@ if (gzipBytes > BUDGET_GZIP_BYTES) {
       "growth is legitimate, raise BUDGET_GZIP_BYTES here with the same " +
       "reasoning this file's docstring uses.",
   );
+  process.exit(1);
+}
+
+const admin = checkAdminCatalogSplit();
+if (admin) {
+  console.error(`bundle-size-budget: ${admin}`);
   process.exit(1);
 }
 

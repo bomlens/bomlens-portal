@@ -19,6 +19,8 @@ import { expect, test } from "@playwright/test";
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
 import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import enAdmin from "../../src/locales/en/admin.json" with { type: "json" };
+import koAdmin from "../../src/locales/ko/admin.json" with { type: "json" };
 
 function tryAcquireSeed(
   testInfo: import("@playwright/test").TestInfo,
@@ -239,5 +241,37 @@ test.describe("@critical admin scans / disk / audit / health", () => {
       const badge = await health.getKevFeedBadgeStatus();
       expect(badge).toBe(panel.status);
     }
+  });
+
+  test("an admin screen opened first follows a language change", async ({
+    page,
+  }, testInfo) => {
+    const seed = tryAcquireSeed(testInfo, {
+      projectNames: ["admin-e2e-language"],
+      superAdmin: true,
+    });
+    if (seed === null) return;
+
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.email, seed.password);
+
+    // `goto` loads the document again, so the admin translations arrive with
+    // this screen and not from an earlier visit.
+    const portal = new PortalPage(page);
+    await portal.gotoAdminDisk();
+    const titles = { en: enAdmin.admin.disk.title, ko: koAdmin.admin.disk.title };
+    const heading = page
+      .getByTestId("admin-disk-page")
+      .getByRole("heading", { level: 1 });
+    const first = await portal.currentLanguage();
+    await expect(heading).toHaveText(titles[first]);
+
+    const second = await portal.toggleLanguage();
+    expect(second).not.toBe(first);
+    await expect(heading).toHaveText(titles[second]);
+    await expect(page.getByTestId("admin-disk-page")).not.toContainText(
+      /admin\.disk\./,
+    );
   });
 });

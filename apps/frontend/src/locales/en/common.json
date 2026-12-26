@@ -91,7 +91,16 @@
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
     "admin": {
-      "section": "Administration"
+      "section": "Administration",
+      "entry": "Admin",
+      "users": "Users",
+      "teams": "Teams",
+      "scans": "Scan queue",
+      "connections": "Code connections",
+      "disk": "Disk",
+      "audit": "Audit log",
+      "health": "System health",
+      "backup": "Backups"
     },
     "group": {
       "portfolio": "Portfolio",

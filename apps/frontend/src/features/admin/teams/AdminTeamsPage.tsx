@@ -26,6 +26,7 @@ import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Skeleton } from "@/components/primer/Skeleton";
+import "@/features/admin/adminLocale";
 import { useCreateTeam } from "@/features/admin/api/useAdminTeamMutations";
 import { useAdminTeams } from "@/features/admin/api/useAdminTeams";
 import { useToast } from "@/components/primer/toast";

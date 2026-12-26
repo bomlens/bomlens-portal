@@ -27,6 +27,7 @@ import { Badge } from "@/components/primer/badge";
 import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Skeleton } from "@/components/primer/Skeleton";
+import "@/features/admin/adminLocale";
 import { AdminScanDrawer, ScanStatusBadge } from "@/features/admin/scans/AdminScanDrawer";
 import {
   type AdminScanListItem,

@@ -26,6 +26,7 @@ import { FilterField } from "@/components/primer/FilterField";
 import { ListPagination } from "@/components/primer/ListPagination";
 import { TableRowsSkeleton } from "@/components/primer/skeletons";
 import { TableFrame } from "@/components/primer/TableFrame";
+import "@/features/admin/adminLocale";
 import { useAdminUsers } from "@/features/admin/api/useAdminUsers";
 import type { UserRole } from "@/features/admin/api/adminUsersApi";
 import { useToast } from "@/components/primer/toast";

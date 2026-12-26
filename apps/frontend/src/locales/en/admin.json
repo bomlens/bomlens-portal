@@ -1,17 +1,4 @@
 {
-  "nav": {
-    "admin": {
-      "entry": "Admin",
-      "users": "Users",
-      "teams": "Teams",
-      "scans": "Scan queue",
-      "connections": "Code connections",
-      "disk": "Disk",
-      "audit": "Audit log",
-      "health": "System health",
-      "backup": "Backups"
-    }
-  },
   "admin": {
     "users": {
       "title": "Users",

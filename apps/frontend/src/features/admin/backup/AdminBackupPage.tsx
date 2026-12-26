@@ -52,6 +52,7 @@ import { Notice } from "@/components/primer/Notice";
 import { PrimerDialog } from "@/components/primer/PrimerDialog";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { useToast } from "@/components/primer/toast";
+import "@/features/admin/adminLocale";
 import {
   adminErrorExtension,
   adminErrorMessageKey,

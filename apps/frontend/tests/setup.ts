@@ -4,6 +4,10 @@ import { afterEach, beforeAll, expect } from "vitest";
 import { cleanup } from "@testing-library/react";
 
 import i18n from "@/lib/i18n";
+// The app registers the admin translations with the admin screens' chunks. A
+// test that renders one part of a screen on its own needs them too;
+// `adminLocale.test.ts` checks that the screens themselves bring them.
+import "@/features/admin/adminLocale";
 
 // jsdom has no matchMedia. Primer's responsive components (ActionMenu, Dialog)
 // read it while rendering; "no query matches" is the desktop, full-width case.

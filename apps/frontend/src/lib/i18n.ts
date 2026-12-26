@@ -7,7 +7,6 @@ import { initReactI18next } from "react-i18next";
 import { LANGUAGE_STORAGE_KEY } from "@/lib/languageStorage";
 
 import enAbout from "@/locales/en/about.json";
-import enAdmin from "@/locales/en/admin.json";
 import enApprovals from "@/locales/en/approvals.json";
 import enIntake from "@/locales/en/intake.json";
 import enAuth from "@/locales/en/auth.json";
@@ -29,7 +28,6 @@ import enScans from "@/locales/en/scans.json";
 import enSearch from "@/locales/en/search.json";
 import enServices from "@/locales/en/services.json";
 import koAbout from "@/locales/ko/about.json";
-import koAdmin from "@/locales/ko/admin.json";
 import koApprovals from "@/locales/ko/approvals.json";
 import koIntake from "@/locales/ko/intake.json";
 import koAuth from "@/locales/ko/auth.json";
@@ -68,7 +66,6 @@ void i18n
         scans: enScans,
       search: enSearch,
       services: enServices,
-        admin: enAdmin,
         about: enAbout,
         approvals: enApprovals,
         intake: enIntake,
@@ -92,7 +89,6 @@ void i18n
         scans: koScans,
       search: koSearch,
       services: koServices,
-        admin: koAdmin,
         about: koAbout,
         approvals: koApprovals,
         intake: koIntake,
@@ -120,7 +116,6 @@ void i18n
       "scans",
     "search",
       "services",
-      "admin",
       "approvals",
       "intake",
       "dashboard",

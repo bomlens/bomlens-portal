@@ -88,6 +88,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   BomLens Portal keeps `pkg:golang/stdlib@<version>` in its inventory and
   findings, so triage decisions carry over. A downloaded SBOM is the engine's
   own file and has the new name.
+- The first page downloads about 16 KB (gzip) less: the admin translations
+  now load with the admin screens.
 
 ## [0.31.0] - 2026-12-26
 
