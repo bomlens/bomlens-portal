@@ -54,7 +54,7 @@ def _check(exc: DBAPIError, secret: str, sqlstate: str, name: str) -> None:
 async def test_an_async_error_holds_no_value(
     change: dict[str, Any], sqlstate: str, name: str
 ) -> None:
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     engine = build_engine()
     try:
         async with engine.connect() as connection:
@@ -69,7 +69,7 @@ async def test_an_async_error_holds_no_value(
 
 @pytest.mark.parametrize(("change", "sqlstate", "name"), _CASES)
 def test_a_sync_error_holds_no_value(change: dict[str, Any], sqlstate: str, name: str) -> None:
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     engine = build_sync_engine()
     try:
         with engine.connect() as connection:
@@ -83,7 +83,7 @@ def test_a_sync_error_holds_no_value(change: dict[str, Any], sqlstate: str, name
 
 
 async def test_an_async_value_of_the_wrong_type_is_not_named() -> None:
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     engine = build_engine()
     try:
         async with engine.connect() as connection:
@@ -97,7 +97,7 @@ async def test_an_async_value_of_the_wrong_type_is_not_named() -> None:
 
 
 def test_a_sync_error_does_not_quote_the_statement_with_its_values() -> None:
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     engine = build_sync_engine()
     try:
         with engine.connect() as connection, pytest.raises(DBAPIError) as caught:
@@ -116,7 +116,7 @@ async def test_the_request_error_log_names_the_constraint_only(
 
     from core.errors import install_exception_handlers
 
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     app = FastAPI()
 
     @app.get("/fail")

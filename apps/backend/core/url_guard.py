@@ -285,9 +285,10 @@ def _resolve_host_addresses(
     return out
 
 
+_WHITE_SPACE = re.compile(r"[\s\x00-\x1f\x7f]")
+
 # A tab or line break inside an address: ``urlsplit`` drops it and ``git`` does
 # not, so the two would read different addresses.
-_WHITE_SPACE = re.compile(r"[\s\x00-\x1f\x7f]")
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598

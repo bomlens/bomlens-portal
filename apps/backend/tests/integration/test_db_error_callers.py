@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import traceback
 import uuid
 from collections.abc import AsyncIterator, Iterator
 
@@ -102,7 +101,7 @@ async def test_an_error_met_while_handling_another_leaves_that_one_alone(
     async_engine: AsyncEngine, sync_engine: Engine, driver: str
 ) -> None:
     """And neither driver leaves the value in a ``__context__`` of its own."""
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     statement, values = text("SELECT CAST(CAST(:v AS text) AS uuid)"), {"v": secret}
     with pytest.raises(DBAPIError) as caught:
         try:
@@ -114,9 +113,17 @@ async def test_an_error_met_while_handling_another_leaves_that_one_alone(
             else:
                 with sync_engine.connect() as sync_connection:
                     sync_connection.execute(statement, values)
-    logged = "".join(traceback.format_exception(caught.value))
-    assert "the application's own reason" in logged
-    assert secret not in logged
+    # The whole chain: a traceback leaves out a suppressed ``__context__``.
+    seen: list[BaseException] = []
+    left: list[BaseException | None] = [caught.value]
+    while left:
+        error = left.pop()
+        if error is not None and error not in seen:
+            seen.append(error)
+            left += [error.__cause__, error.__context__]
+    messages = [str(error) for error in seen]
+    assert "the application's own reason" in messages
+    assert not any(secret in message for message in messages)
 
 
 async def test_a_deadlock_is_recognised(async_engine: AsyncEngine, table: str) -> None:
@@ -183,7 +190,7 @@ def test_celery_stores_the_error_without_the_value(sync_engine: Engine, table: s
 
     from tasks.celery_app import celery_app
 
-    secret = uuid.uuid4().hex
+    secret = f"value-{uuid.uuid4().hex}"
     with sync_engine.connect() as connection:
         connection.execute(text("CREATE TEMP TABLE s (a text UNIQUE)"))
         connection.execute(text("INSERT INTO s VALUES (:a)"), {"a": secret})
