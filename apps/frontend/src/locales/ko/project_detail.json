@@ -1614,7 +1614,8 @@
         "notice": "NOTICE",
         "sbom": "SBOM",
         "vuln_pdf": "취약점 PDF",
-        "vex_export": "VEX"
+        "vex_export": "VEX",
+        "vuln_xlsx": "취약점 Excel"
       },
       "filter": {
         "type_label": "종류",

@@ -42,6 +42,7 @@ import {
   CISA_CLUSTER_ORDER,
   G7_CLUSTER_ORDER,
 } from "@/features/scan/lib/g7Conformance";
+import { REPORT_TYPES } from "@/features/projects/api/reportHistoryApi";
 import { KNOWN_OBLIGATION_KINDS } from "@/features/projects/api/obligationsApi";
 import {
   CURRENCY_STATES,
@@ -104,6 +105,7 @@ import approvableStatusesFixture from "../../../../../tests/contracts/approvable
 import approvalReasonsFixture from "../../../../../tests/contracts/approval-failure-reasons.json";
 import gatePolicyProblemTypesFixture from "../../../../../tests/contracts/gate-policy-problem-types.json";
 import distributionModelsFixture from "../../../../../tests/contracts/distribution-models.json";
+import reportTypesFixture from "../../../../../tests/contracts/report-types.json";
 import apiKeyBreadthsFixture from "../../../../../tests/contracts/api-key-breadths.json";
 import fulfilmentStatusesFixture from "../../../../../tests/contracts/obligation-fulfilment-statuses.json";
 import externalPackageEcosystemsFixture from "../../../../../tests/contracts/external-package-ecosystems.json";
@@ -1066,6 +1068,18 @@ describe("API key breadths: the dropdown vs what the API accepts", () => {
     for (const [name, map] of surfaces) {
       for (const breadth of API_KEY_PERMISSION_BREADTHS) {
         expect(map[breadth], `${name} copy for ${breadth}`).toBeTruthy();
+      }
+    }
+  });
+});
+
+describe("report types: the history filter vs what a download records", () => {
+  it("REPORT_TYPES equals the shared fixture, with EN and KO labels", () => {
+    expect([...REPORT_TYPES]).toEqual(reportTypesFixture.report_types);
+    for (const ns of [enProjectDetail, koProjectDetail]) {
+      const labels = labelMap(ns, "reports", "history", "type");
+      for (const type of reportTypesFixture.report_types) {
+        expect(labels[type], type).toBeTruthy();
       }
     }
   });

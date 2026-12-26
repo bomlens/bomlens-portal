@@ -115,7 +115,7 @@ type ReportTypeUiMeta = {
   /** Badge tone (design-token via the cva variant). */
   tone: "info" | "accent" | "high" | "progress";
   /** Stable test-id slug used by `reports-card-*` + `reports-history-*`. */
-  slug: "notice" | "sbom" | "vuln-pdf" | "vex";
+  slug: "notice" | "sbom" | "vuln-pdf" | "vex" | "vuln-xlsx";
 };
 
 const REPORT_TYPE_UI: Record<ReportType, ReportTypeUiMeta> = {
@@ -125,6 +125,7 @@ const REPORT_TYPE_UI: Record<ReportType, ReportTypeUiMeta> = {
   sbom: { targetTab: "reports", tone: "accent", slug: "sbom" },
   vuln_pdf: { targetTab: "vulnerabilities", tone: "high", slug: "vuln-pdf" },
   vex_export: { targetTab: "vulnerabilities", tone: "progress", slug: "vex" },
+  vuln_xlsx: { targetTab: "vulnerabilities", tone: "high", slug: "vuln-xlsx" },
 };
 
 export interface ReportsTabProps {
@@ -486,7 +487,7 @@ export function ReportsTab({
 // ---------------------------------------------------------------------------
 
 interface GenerateCardProps {
-  slug: "notice" | "sbom" | "vuln-pdf" | "vex";
+  slug: "notice" | "sbom" | "vuln-pdf" | "vex" | "vuln-xlsx";
   target: ReportTypeUiMeta["targetTab"];
   /** Where the link points, for a new tab or a copied address. */
   href: string;

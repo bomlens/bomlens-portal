@@ -999,6 +999,21 @@ def test_the_unset_filter_sentinel_is_not_a_distribution_model() -> None:
     assert UNSET_DISTRIBUTION_MODEL not in DISTRIBUTION_MODELS
 
 
+def test_report_types_match_the_schema_literal_and_the_shared_fixture() -> None:
+    """A stored type the response schema lacks fails the whole history list."""
+    import json
+    from pathlib import Path
+
+    from models.report_download import REPORT_TYPE_VALUES
+    from schemas.report_download import ReportType
+
+    fixture = Path(__file__).resolve().parents[4] / "tests/contracts/report-types.json"
+    shared = json.loads(fixture.read_text(encoding="utf-8"))["report_types"]
+
+    assert set(typing.get_args(ReportType)) == set(REPORT_TYPE_VALUES)
+    assert set(REPORT_TYPE_VALUES) == set(shared)
+
+
 # ---------------------------------------------------------------------------
 # API key breadths: the validator, the CHECK constraint and the dropdown
 # ---------------------------------------------------------------------------

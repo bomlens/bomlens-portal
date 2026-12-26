@@ -33,7 +33,7 @@ import {
 } from "@/features/projects/api/reportHistoryApi";
 
 export interface UseReportHistoryFilters {
-  /** Multi-select type filter. Empty array → all four types. */
+  /** Multi-select type filter. Empty array → all types. */
   types: ReportType[];
   /** Optional scan id filter. */
   scanId?: string;

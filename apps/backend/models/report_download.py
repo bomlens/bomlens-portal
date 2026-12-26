@@ -5,7 +5,7 @@ Report-download history model — W3 #32a-1 (Reports center, persistence half).
 
 Table:
   - ``report_downloads`` — one row per successful (or attempted) export from
-    the Reports center: NOTICE / SBOM / vulnerability-PDF / VEX-export. Read-
+    the Reports center (``REPORT_TYPE_VALUES``). Read-
     only mutations are NOT captured by the SQLAlchemy ``before_flush`` audit
     listener (which only fires on INSERT/UPDATE/DELETE), so the download
     endpoints emit an explicit row here. This is the SCHEMA half only —
@@ -185,7 +185,7 @@ class ReportDownload(Base):
         nullable=True,
     )
 
-    # ENUM('notice', 'sbom', 'vuln_pdf', 'vex_export'). The migration owns
+    # ENUM of REPORT_TYPE_VALUES. The migration owns
     # CREATE TYPE; this binding has create_type=False.
     report_type: Mapped[str] = mapped_column(
         _report_type_enum(), nullable=False

@@ -4,8 +4,8 @@
 Report-download history schemas — W3 #32a-2 (Reports center, emit + list half).
 
 These shapes back the new ``GET /v1/projects/{project_id}/reports/history``
-surface and underpin the four download endpoints (NOTICE / SBOM / vulnerability
-PDF / VEX export) that emit one row apiece.
+surface and underpin the download endpoints (NOTICE / SBOM / vulnerability
+PDF and Excel / VEX export) that emit one row apiece.
 
 Design notes
 ------------
@@ -34,10 +34,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# Mirrors models.report_download.REPORT_TYPE_VALUES. Kept as a Literal here so
-# OpenAPI emits a clean enum and FastAPI Query() validation rejects unknown
-# tokens with a 422 RFC 7807 envelope before the service runs.
-ReportType = Literal["notice", "sbom", "vuln_pdf", "vex_export"]
+# Mirrors models.report_download.REPORT_TYPE_VALUES; a catalog test holds the
+# two equal. Kept as a Literal here so OpenAPI emits a clean enum and FastAPI
+# Query() validation rejects unknown tokens with a 422 RFC 7807 envelope before
+# the service runs.
+ReportType = Literal["notice", "sbom", "vuln_pdf", "vex_export", "vuln_xlsx"]
 
 
 class ReportDownloadUserSummary(BaseModel):
