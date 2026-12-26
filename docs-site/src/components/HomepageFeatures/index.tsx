@@ -67,8 +67,9 @@ const FEATURES: FeatureItem[] = [
     ),
     description: (
       <Translate id="homepage.feature.sec.desc">
-        Trivy-backed detection across NVD + OSV + GitHub Advisory + EPSS +
-        KEV. 7-state CycloneDX VEX triage, EPSS prioritization (column,
+        Trivy-backed detection across NVD + OSV + GitHub Advisory, with
+        CISA KEV and EPSS fetched separately for prioritization. 7-state
+        CycloneDX VEX triage, EPSS prioritization (column,
         sort, filter, policy gate), per-finding fix versions, an
         append-only audit log, and an automatic re-match beat that picks
         up new CVEs without a manual rescan.

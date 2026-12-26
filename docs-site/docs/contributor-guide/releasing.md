@@ -23,7 +23,7 @@ The workflow runs four stages in order, each depending on the previous one:
 2. **`merge`** — assembles a multi-arch manifest list per image and applies the
    version tags (`X.Y.Z` immutable, `X.Y` movable — never `:latest`).
 3. **`release`** — creates the GitHub Release as a **draft**. Notes come from
-   `docs-site/docs/release-notes/X.Y.Z.md` when present, otherwise from GitHub's
+   `docs-site/docs/release-notes/vX.Y.Z.md` when present, otherwise from GitHub's
    auto-generated notes. The job also generates a CycloneDX SBOM of the
    release's own source tree (syft) and attaches it as a Release asset
    (`bomlens-portal-X.Y.Z.cdx.json`, `trusca-X.Y.Z.cdx.json` up to 0.26.0).
@@ -146,7 +146,7 @@ it was.
    `python3 scripts/refresh_eol_snapshot.py` from `apps/backend`, and commit
    the updated snapshot with the release-prep changes.
 2. **Documentation sweep** — the release ships its docs, so before tagging:
-   - Write the release notes at `docs-site/docs/release-notes/X.Y.Z.md`
+   - Write the release notes at `docs-site/docs/release-notes/vX.Y.Z.md`
      (EN + KO mirror, wired into `sidebars.ts`), sourced from the
      `[Unreleased]` section of `CHANGELOG.md` — then move those entries under
      a new `[X.Y.Z]` heading.
@@ -184,18 +184,22 @@ it was.
    no `CHANGELOG.md` entry of its own) do not carry it, so the job prints a
    notice and lets the republish through. A future tag without its own
    changelog entry is blocked.
-5. Tag and push: `git tag -s vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
-   `-s` signs it and implies `-a`. A plain `git tag` makes a *lightweight*
-   tag, which is a ref pointing straight at a commit with no tag object, so it
-   cannot carry a signature at all. See [Signing release tags](#signing-release-tags).
+5. Tag and push: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
+   Release tags are not signed today. A plain `git tag` makes a *lightweight*
+   tag, which is a ref pointing straight at a commit with no tag object, so use
+   `-a` (or `-s` once a signing key is registered, see
+   [Signing release tags](#signing-release-tags)).
 6. Watch the `release-gate` job. When it goes green the Release is public and
    marked `latest` automatically — no manual step is needed.
 
 ## Signing release tags
 
-Release tags are signed with SSH by the release manager. The `tag-signature`
-job checks every release and is the first thing that runs, so once it is
-enforced an unsigned tag stops the release before anything is published.
+Release tags are not signed today. The `tag-signature` job runs first on every
+release and reports whether the tag carries a signature that
+`.github/allowed_signers` accepts. While it is not enforced, an unsigned tag is
+reported and the release continues. Once it is enforced, an unsigned tag stops
+the release before anything is published. The steps below set up SSH signing
+by the release manager.
 
 :::note Not enforced yet
 `REQUIRE_SIGNED_TAGS` is `"false"` in `release.yml`, so today the job reports

@@ -11,7 +11,7 @@ sidebar_position: 6
 API Key는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 클라이언트를 위한 자격증명입니다. 사용자의 JWT 세션을 소비하지 않고 머신 간 트래픽을 인증합니다.
 
 :::note 대상 독자
-소속 팀의 프로젝트에 대해 프로젝트 범위 Key를 발급하는 `developer`, 여기에 팀 범위 Key가 더해지는 `team_admin`, 조직 범위 Key까지 발급하는 `super_admin`.
+소속 팀의 프로젝트에 대해 프로젝트 범위 Key를 발급하는 `developer`, 여기에 팀 범위 Key가 더해지는 `group_admin`, 조직 범위 Key까지 발급하는 `super_admin`.
 :::
 
 ## /integrations UI로 관리하기

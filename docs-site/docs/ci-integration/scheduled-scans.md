@@ -13,7 +13,7 @@ A scheduled scan is one BomLens Portal starts on its own, on a recurring cadence
 The contract is opt-in both ways: with no schedule configured anywhere, nothing scans on its own, and a fresh install behaves exactly as it did before this feature existed. Configuration in this release is **API-only**; there is no settings-page UI yet.
 
 :::note Audience
-`super_admin` setting an organization-wide default cadence, and `team_admin` (or above, within that project's team) setting or clearing a project's own cadence. `developer` and above can read a project's effective schedule.
+`super_admin` setting an organization-wide default cadence, and Team Admin (or above, within that project's team) setting or clearing a project's own cadence. `developer` and above can read a project's effective schedule.
 :::
 
 ## Prerequisites
@@ -46,7 +46,7 @@ The API rejects an inconsistent combination with `422 Unprocessable Entity`:
 Two scopes exist, and only one ever governs a given project:
 
 - **Organization default**, one row per organization (`project_id` is null). A super-admin sets it once and it covers every project that has not made its own decision.
-- **Project schedule**, one row per project, set by that project's `team_admin` or above. It overrides the organization default the moment it exists.
+- **Project schedule**, one row per project, set by that project's Team Admin or above. It overrides the organization default the moment it exists.
 
 The fall-through is whole-row, not per-field. A project that has written its own schedule always wins over the organization default, **even if that schedule is `is_active: false`**: an explicit "no automatic scans here" is a decision, and it is never blended with, or overridden by, the organization default. Only a project with **no row of its own** inherits the organization default. A project with neither a row of its own nor an organization default to fall back to has no scheduled scans at all.
 
@@ -79,9 +79,9 @@ All paths are under `/v1/scan-schedules`.
 | Method | Path | Permission | Description |
 |---|---|---|---|
 | `PUT` | `/org/{organization_id}` | `super_admin` | Create or replace the organization's default schedule. |
-| `PUT` | `/projects/{project_id}` | `team_admin`+ on the project's team | Create or replace that project's own schedule. |
+| `PUT` | `/projects/{project_id}` | `group_admin`+ on the project's team | Create or replace that project's own schedule. |
 | `GET` | `/projects/{project_id}` | any team member (`developer`+) | Read the project's own schedule row. `404` if the project has none of its own; see [`effective`](#check-what-will-actually-fire) for "what applies here" instead. |
-| `DELETE` | `/projects/{project_id}` | `team_admin`+ on the project's team | Remove the project's own schedule so it follows the organization default again. `204` on success, `404` if it had none. |
+| `DELETE` | `/projects/{project_id}` | `group_admin`+ on the project's team | Remove the project's own schedule so it follows the organization default again. `204` on success, `404` if it had none. |
 | `GET` | `/effective/{project_id}` | any team member (`developer`+) | The schedule that actually governs this project, and which scope (`project` / `organization` / `none`) supplied it. |
 
 ## Set the organization default
@@ -165,7 +165,7 @@ The four checks in [How a schedule is defined](#how-a-schedule-is-defined) are t
 
 ### `403 Forbidden` on a `PUT` or `DELETE`
 
-The organization endpoint is `super_admin`-only. The project endpoints require `team_admin` or above **on that project's own team**: belonging to a different team, or holding `developer` on the right team, both answer `403`.
+The organization endpoint is `super_admin`-only. The project endpoints require Team Admin or above **on that project's own team**: belonging to a different team, or holding `developer` on the right team, both answer `403`.
 
 ### `404 Not Found` on `GET /projects/{project_id}`
 

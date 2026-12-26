@@ -32,10 +32,12 @@ All commands assume `docker-compose` V1 (hyphen) and a `bash` host shell.
 # Replace EMAIL/PASSWORD with the super-admin you created at install.
 EMAIL=admin@example.com
 PASSWORD=...
-ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/api/auth/login" \
+ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
   -H "Content-Type: application/json" \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" | jq -r '.access_token')
 ```
+
+For an account with multi-factor authentication turned on, the login answers `202` with `mfa_required` and an `mfa_token` instead of `access_token`, so `ACCESS_TOKEN` stays `null`. Use an account without it for these commands.
 :::
 
 ## Scenario 1 — Trivy DB stale or missing
@@ -218,10 +220,11 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ```
 
 ### Recover
-1. **Workspace cleanup** (almost always the answer):
+1. **Find what holds the space, then reduce it at the source.** Do not delete files in `/workspace` by age. A scan's working folder is removed when the scan ends, so what is old there is data the portal still uses: `scan-sources/` and `sbom-ingest/` hold the stored SBOMs behind automatic CVE re-matching (without one, re-matching stops for that scan with `no_stored_sbom`), `sbom-signatures/` holds signed SBOMs, and `archives/` serves source downloads. Deleting them loses those features.
    ```bash
-   docker-compose exec worker-scan find /workspace -mindepth 1 -mtime +30 -delete
+   docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
+   Then shrink the part that is large: shorten [scan retention](./scan-retention.md), lower `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (per-project ceiling on preserved source, default 1 GiB) or set `SCAN_SOURCE_RETENTION=sbom-only` (keeps only the SBOM, so re-matching keeps working but the file tree is not kept), or lower `SOURCE_ARCHIVE_RETENTION_HOURS` (default 24). Apply a changed value by creating the containers again, as in step 4 below, so that `worker-engine` reads it too.
 2. **Postgres bloat** (if `pg_database_size` > 2 GB and growth is recent): VACUUM the heavy tables.
    ```bash
    docker-compose exec postgres psql -U trustedoss -d trustedoss \
@@ -231,7 +234,9 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
    # Edit .env: DISK_HARD_LIMIT_PCT=98
-   docker-compose up -d backend worker-scan worker-default
+   docker-compose stop
+   docker-compose rm -f
+   docker-compose up -d
    ```
 
 ### Escalate

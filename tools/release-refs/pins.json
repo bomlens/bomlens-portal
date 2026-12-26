@@ -82,16 +82,6 @@
       "note": "usage text stating that fallback"
     },
     {
-      "file": "docs-site/docs/installation/docker-compose.md",
-      "pattern": "defaults to (\\d+\\.\\d+\\.\\d+)\\)",
-      "note": "stated IMAGE_TAG default in the quick-install comment"
-    },
-    {
-      "file": "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/installation/docker-compose.md",
-      "pattern": "기본값 (\\d+\\.\\d+\\.\\d+)\\)",
-      "note": "KO mirror of the stated IMAGE_TAG default"
-    },
-    {
       "file": "docs-site/docs/admin-guide/offline-install.md",
       "pattern": "--tag (\\d+\\.\\d+\\.\\d+) --registry",
       "note": "bundle command a reader copies"
@@ -117,11 +107,6 @@
       "note": "release the verification walkthrough resolves"
     },
     {
-      "file": "docs-site/docs/ci-integration/release-verification.md",
-      "pattern": "^git verify-tag v(\\d+\\.\\d+\\.\\d+)$",
-      "note": "tag the signature check verifies"
-    },
-    {
       "file": "docs-site/docs/admin-guide/vulnerability-data.md",
       "pattern": "bomlens-portal-backend-worker:(\\d+\\.\\d+\\.\\d+) \\\\",
       "note": "worker image the offline Trivy DB export runs"
@@ -130,11 +115,6 @@
       "file": "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/release-verification.md",
       "pattern": "^VERSION=(\\d+\\.\\d+\\.\\d+) ",
       "note": "KO mirror: release the verification walkthrough resolves"
-    },
-    {
-      "file": "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/release-verification.md",
-      "pattern": "^git verify-tag v(\\d+\\.\\d+\\.\\d+)$",
-      "note": "KO mirror: tag the signature check verifies"
     },
     {
       "file": "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/vulnerability-data.md",

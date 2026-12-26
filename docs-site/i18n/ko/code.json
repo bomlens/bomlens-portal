@@ -24,16 +24,16 @@
     "message": "GitHub"
   },
   "homepage.hero.command.aria": {
-    "message": "한 줄 명령으로 시작하기"
+    "message": "명령 몇 개로 시작하기"
   },
   "homepage.hero.stats.aria": {
     "message": "프로젝트 주요 지표"
   },
   "homepage.hero.stats.languages": {
-    "message": "30개 이상의 언어 · 빌드 시스템 탐지 (cdxgen)"
+    "message": "30개 이상의 언어 · 빌드 시스템 탐지"
   },
   "homepage.hero.stats.feeds": {
-    "message": "Trivy 단일 엔진 취약점 피드"
+    "message": "Trivy 엔진으로 대조하고, EPSS와 CISA KEV는 별도 피드에서 받아 반영"
   },
   "homepage.hero.stats.i18n": {
     "message": "첫 릴리스부터 UI · 문서 이중 언어 지원"
@@ -69,7 +69,7 @@
     "message": "SOC가 일하는 방식으로 취약점을 트리아지"
   },
   "homepage.feature.sec.desc": {
-    "message": "Trivy 기반 탐지 (NVD + OSV + GitHub Advisory + EPSS + KEV). 7단계 CycloneDX VEX 트리아지, EPSS 우선순위(컬럼·정렬·필터·정책 게이트), finding별 fix 버전, 추가 전용 감사 로그, 그리고 수동 재스캔 없이 새 CVE를 흡수하는 자동 재매칭 beat."
+    "message": "Trivy 기반 탐지 (NVD · OSV · GitHub Advisory)에 별도로 받는 CISA KEV와 EPSS를 더해 우선순위를 매깁니다. 7단계 CycloneDX VEX 트리아지, EPSS 우선순위(컬럼·정렬·필터·정책 게이트), finding별 fix 버전, 추가 전용 감사 로그, 그리고 수동 재스캔 없이 새 CVE를 흡수하는 자동 재매칭 beat."
   },
   "homepage.feature.learnMore": {
     "message": "자세히 보기 →"
@@ -443,5 +443,11 @@
   "theme.tags.tagsPageTitle": {
     "message": "태그",
     "description": "The title of the tag list page"
+  },
+  "homepage.hero.command.hint": {
+    "message": "그다음 http://localhost:5173 에 접속합니다. 로그인 계정과 다음 단계:"
+  },
+  "homepage.hero.command.hintLink": {
+    "message": "빠른 시작"
   }
 }

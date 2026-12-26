@@ -11,7 +11,7 @@ sidebar_position: 2
 A policy is the contract between "what the scanner found" and "what blocks a build". Get it wrong in one direction and every build turns red on day one and the team routes around the gate; wrong in the other and the gate never blocks anything. This page helps you design a license and vulnerability policy that is enforceable from the start and tightens over time.
 
 :::note Audience
-`team_admin` designing a team policy, and `super_admin` setting an organization-wide default. Familiarity with the [license classification tiers](../reference/license-policies.md) and the [build gate](../reference/env-variables.md#build--policy-gate). Software Composition Analysis (SCA) is the practice of inventorying and risk-scoring open-source dependencies, which is what these policies govern.
+Team Admin designing a team policy, and `super_admin` setting an organization-wide default. Familiarity with the [license classification tiers](../reference/license-policies.md) and the [build gate](../reference/env-variables.md#build--policy-gate). Software Composition Analysis (SCA) is the practice of inventorying and risk-scoring open-source dependencies, which is what these policies govern.
 :::
 
 ## What the gate actually evaluates {#what-the-gate-evaluates}
@@ -39,7 +39,7 @@ Every license resolves to one of three tiers. This is the spine of license polic
 Without a policy the portal classifies against a fixed built-in catalog. A [license policy](../reference/license-policies.md) makes that classification editable data — you can forbid a normally-permitted license, waive a normally-forbidden one for a single component, or set the posture for uncatalogued licenses — all at runtime, no redeploy. Resolve the scope precedence (team policy, else org default, else built-in catalog) as described in [effective policy resolution](../reference/license-policies.md#effective-policy-resolution).
 
 :::tip Set an org default, override per team
-Author one **org-default** policy as `super_admin` for the house rules, then let each `team_admin` override only where a team genuinely differs (for example, a team shipping a closed-source SaaS can treat copyleft more permissively than a team shipping a redistributed binary). Do not hand every team a blank policy — the org default is the safety net for a team that never authors one.
+Author one **org-default** policy as `super_admin` for the house rules, then let each Team Admin override only where a team genuinely differs (for example, a team shipping a closed-source SaaS can treat copyleft more permissively than a team shipping a redistributed binary). Do not hand every team a blank policy, the org default is the safety net for a team that never authors one.
 :::
 
 ### The uncatalogued-license posture is a real decision {#unknown-posture}

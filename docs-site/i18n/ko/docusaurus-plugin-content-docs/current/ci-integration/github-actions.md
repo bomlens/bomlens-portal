@@ -301,12 +301,12 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 장치는 아무것도 지키지 못합니다.
 
 ```yaml
-- uses: trustedoss/scan-action@v1
+- uses: bomlens/bomlens-portal/actions/scan@v0.30.2
   id: sca
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-    project-id: 8f1c...
+    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 
 - name: 악용 중인 결과를 즉시 드러내기
   if: steps.sca.outputs.kev-gate-count != '0'
@@ -326,12 +326,12 @@ permissions:
   security-events: write   # upload-sarif에 필요합니다
 
 steps:
-  - uses: trustedoss/scan-action@v1
+  - uses: bomlens/bomlens-portal/actions/scan@v0.30.2
     id: sca
     with:
       api-url: https://trustedoss.example.com
       api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-      project-id: 8f1c...
+      project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
       sarif-file: bomlens-portal.sarif
 
   - uses: github/codeql-action/upload-sarif@v3
@@ -382,7 +382,7 @@ SARIF 도구 이름은 `BomLens Portal`이고, 경보마다 지문은
 GATE_EPSS_THRESHOLD=0.5
 ```
 
-임계가 설정되면 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있을 때도 게이트가 실패합니다. 게이트 결과에는 추가 필드 `epss_gate_count`(위반 결과 수)와 `epss_threshold`(구성된 값)가 실리며, action은 `epss-gate-count`를 [출력](#출력)으로 노출합니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다(누락된 score는 `>=`를 만족할 수 없음). 전체 레퍼런스는 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#빌드--정책-게이트), 개념은 [EPSS — 악용 확률](../user-guide/vulnerabilities.md#epss--악용-확률) 참고.
+임계가 설정되면 미해결 결과 중 `epss_score >= GATE_EPSS_THRESHOLD`인 것이 있을 때도 게이트가 실패합니다. 게이트 결과에는 추가 필드 `epss_gate_count`(위반 결과 수)와 `epss_threshold`(구성된 값)가 실리며, action은 `epss-gate-count`를 [출력](#출력)으로 노출합니다. EPSS 값이 없는 결과는 게이트를 트리거하지 않습니다(누락된 score는 `>=`를 만족할 수 없음). 전체 레퍼런스는 [`GATE_EPSS_THRESHOLD`](../reference/env-variables.md#build--policy-gate), 개념은 [EPSS — 악용 확률](../user-guide/vulnerabilities.md#epss--악용-확률) 참고.
 
 #### 임계를 평가할 수 없을 때
 
