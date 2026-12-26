@@ -88,7 +88,11 @@ if str(BACKEND_ROOT) not in sys.path:
 from scripts import security_check_seed as scs  # noqa: E402
 from scripts.security_check_seed import SeedProject, SeedRun  # noqa: E402
 from services.demo_scope import DEMO_ORG_SLUG  # noqa: E402
-from services.sca_verdict_seed import link_seeded_scan, set_seeded_verdict  # noqa: E402
+from services.sca_verdict_seed import (  # noqa: E402
+    link_seeded_scan,
+    seed_sla_deadlines,
+    set_seeded_verdict,
+)
 from services.scan_service import (  # noqa: E402
     DEMO_SANDBOX_PROJECT_NAME as DEMO_SANDBOX_PROJECT_NAME,
 )
@@ -863,6 +867,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
             def _link_seeded(sync: Any) -> None:
                 for seeded_scan_id in seeded_scan_ids:
                     link_seeded_scan(sync, seeded_scan_id)
+                seed_sla_deadlines(sync, seeded_scan_ids)
 
             await session.run_sync(_link_seeded)
 
@@ -1772,6 +1777,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                     "Seeded in-triage justification carried verbatim to VEX."
                 ),
             )
+            seed_sla_deadlines(sync, [ana_scan.id])
 
         await session.run_sync(_ana_verdicts)
     summary["analysis_project"] = True
@@ -1867,6 +1873,7 @@ async def _seed_verify_baseline(session: Any) -> dict[str, Any]:
                 status="suppressed",
                 analysis_justification="Seeded suppression for the SUP_P fixture.",
             )
+            seed_sla_deadlines(sync, [sup_scan.id])
 
         await session.run_sync(_sup_verdict)
     summary["suppressed_project"] = True

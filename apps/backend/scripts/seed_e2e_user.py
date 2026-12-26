@@ -621,6 +621,16 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--with-sla-deadlines",
+        action="store_true",
+        default=False,
+        help=(
+            "Give the seeded scans' vulnerability findings the SLA deadline a "
+            "judged finding has, so the SLA column is filled. Off by default: "
+            "it also puts those findings in the finding workflow."
+        ),
+    )
+    parser.add_argument(
         "--with-obligations",
         action="store_true",
         default=False,
@@ -1004,6 +1014,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     kev_due_spread: str = "overdue,imminent,ok",
     with_obligations: bool = False,
     with_source: bool = False,
+    with_sla_deadlines: bool = False,
     super_admin: bool = False,
     extra_members: int = 0,
     extra_team_admin: bool = False,
@@ -1102,7 +1113,11 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
         Vulnerability,
         VulnerabilityFinding,
     )
-    from services.sca_verdict_seed import link_unlinked_scans, set_seeded_statuses
+    from services.sca_verdict_seed import (
+        link_unlinked_scans,
+        seed_sla_deadlines,
+        set_seeded_statuses,
+    )
 
     # When --no-password is set the password field is irrelevant — `chosen_password`
     # stays empty so the JSON output reflects "no password set" honestly.
@@ -2151,6 +2166,9 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
             await session.run_sync(lambda sync: link_unlinked_scans(sync))
             seeded_statuses = {finding.id: status for finding, status in seeded_findings}
             await session.run_sync(lambda sync: set_seeded_statuses(sync, seeded_statuses))
+            if with_sla_deadlines:
+                seeded_scan_ids = [uuid.UUID(s) for s in scan_ids]
+                await session.run_sync(lambda sync: seed_sla_deadlines(sync, seeded_scan_ids))
             await session.commit()
 
             security_checks_summary: dict[str, object] | None = None
@@ -2297,6 +2315,7 @@ def main() -> int:
                 kev_due_spread=args.kev_due_spread,
                 with_obligations=args.with_obligations,
                 with_source=args.with_source,
+                with_sla_deadlines=args.with_sla_deadlines,
                 super_admin=args.super_admin,
                 extra_members=args.extra_members,
                 extra_team_admin=args.extra_team_admin,
