@@ -147,6 +147,27 @@ describe("ProjectCreatePage", () => {
     });
   });
 
+  it("says that an SSH address cannot be cloned, and still accepts it", async () => {
+    const user = userEvent.setup();
+    mockedCreateProject.mockRejectedValueOnce(new Error("stay on the page"));
+    renderPage();
+    const input = screen.getByTestId("project-git-url-input");
+    expect(screen.queryByTestId("project-git-url-ssh-hint")).toBeNull();
+    await user.type(input, "git@github.com:org/repo.git");
+    expect(screen.getByTestId("project-git-url-ssh-hint")).toHaveTextContent(/HTTPS/);
+
+    await user.type(screen.getByTestId("project-name-input"), "My Project");
+    await user.click(screen.getByTestId("project-create-submit"));
+    await waitFor(() => expect(mockedCreateProject).toHaveBeenCalled());
+    expect(mockedCreateProject.mock.calls[0]?.[0]).toMatchObject({
+      git_url: "git@github.com:org/repo.git",
+    });
+
+    await user.clear(input);
+    await user.type(input, "https://github.com/org/repo.git");
+    expect(screen.queryByTestId("project-git-url-ssh-hint")).toBeNull();
+  });
+
   it("navigates to the new project after successful submission", async () => {
     const user = userEvent.setup();
     mockedCreateProject.mockResolvedValueOnce({

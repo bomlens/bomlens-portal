@@ -14,6 +14,7 @@ We pin:
 
 from __future__ import annotations
 
+import shutil
 import socket
 import uuid
 from pathlib import Path
@@ -163,6 +164,62 @@ def _zip(members: dict[str, bytes]) -> bytes:
         for name, data in members.items():
             zf.writestr(name, data)
     return buf.getvalue()
+
+@pytest.mark.parametrize(
+    "git_url",
+    [
+        "git@github.com:org/repo.git",
+        "ssh://git@github.com/org/repo.git",
+        "git+ssh://git@github.com/org/repo.git",
+        "SSH://git@github.com/org/repo.git",
+    ],
+)
+def test_fetch_source_says_why_an_ssh_address_cannot_be_cloned(
+    git_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks import scan_source
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    with pytest.raises(scan_source._FetchAborted) as caught:
+        scan_source._fetch_source(
+            scan_uuid=uuid.uuid4(), workspace=tmp_path, git_url=git_url, mock_only=False
+        )
+    message = str(caught.value)
+    assert "SSH address" in message
+    assert "HTTPS" in message and "Settings" in message
+
+
+@pytest.mark.parametrize(
+    ("git_url", "ssh_client"),
+    [
+        ("https://github.com/org/repo.git", None),
+        # user:token@ in an https address is not an SSH address.
+        ("https://user:token@github.com/org/repo.git", None),
+        # A worker image that was given an SSH client is left to clone.
+        ("git@github.com:org/repo.git", "/usr/bin/ssh"),
+    ],
+)
+def test_fetch_source_goes_on_when_the_address_can_be_cloned(
+    git_url: str,
+    ssh_client: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The next step is the address check, which this test makes refuse."""
+    from core.url_guard import GitUrlValidationError
+    from tasks import scan_source
+
+    def _refuse(_url: str) -> tuple[str, str]:
+        raise GitUrlValidationError("stop here")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: ssh_client)
+    monkeypatch.setattr(scan_source, "validate_git_url_with_ip", _refuse)
+
+    with pytest.raises(scan_source._FetchAborted, match="worker-side validation"):
+        scan_source._fetch_source(
+            scan_uuid=uuid.uuid4(), workspace=tmp_path, git_url=git_url, mock_only=False
+        )
 
 
 def test_fetch_source_upload_extracts_archive(

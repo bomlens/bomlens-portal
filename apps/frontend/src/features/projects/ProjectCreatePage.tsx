@@ -16,6 +16,7 @@ import { Textarea } from "@/components/primer/Textarea";
 import { PageTitle, Subtitle } from "@/components/primer/typography";
 import { createProject } from "@/lib/projectsApi";
 import { problemMessage } from "@/lib/problemMessage";
+import { isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
 import { useActiveTeam } from "@/hooks/useActiveTeam";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useAuthStore } from "@/stores/authStore";
@@ -99,15 +100,7 @@ export function ProjectCreatePage() {
     git_url: z
       .string()
       .refine(
-        // Mirror the backend _GIT_URL_PATTERN (apps/backend/schemas/scan.py):
-        // https/ssh/git+ssh/git URLs and the git@host: SCP form. The previous
-        // ^https? mirror wrongly rejected ssh:// and git@ URLs the backend
-        // accepts. Backend stays the source of truth.
-        (v) =>
-          v === "" ||
-          /^(https?:\/\/|ssh:\/\/|git\+ssh:\/\/|git:\/\/|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:).+/i.test(
-            v,
-          ),
+        (v) => v === "" || isRepositoryUrl(v),
         t("create.error_git_url_invalid"),
       ),
     default_branch: z
@@ -121,6 +114,7 @@ export function ProjectCreatePage() {
   const {
     register,
     handleSubmit,
+    watch,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -257,7 +251,11 @@ export function ProjectCreatePage() {
             data-testid="project-git-url-input"
             aria-invalid={errors.git_url ? "true" : "false"}
             aria-describedby={
-              errors.git_url ? "project-git-url-error" : undefined
+              errors.git_url
+                ? "project-git-url-error"
+                : isSshRepositoryUrl(watch("git_url"))
+                  ? "project-git-url-ssh-hint"
+                  : undefined
             }
           />
           {errors.git_url ? (
@@ -267,6 +265,15 @@ export function ProjectCreatePage() {
               aria-live="polite"
             >
               {errors.git_url.message}
+            </p>
+          ) : isSshRepositoryUrl(watch("git_url")) ? (
+            <p
+              id="project-git-url-ssh-hint"
+              data-testid="project-git-url-ssh-hint"
+              className="text-xs text-foreground"
+              aria-live="polite"
+            >
+              {t("create.git_url_ssh_hint")}
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">

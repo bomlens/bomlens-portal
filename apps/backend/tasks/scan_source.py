@@ -100,7 +100,11 @@ from core.config import (
 )
 from core.db import sync_session_scope
 from core.pii_mask import mask_pii, redact_url_userinfo
-from core.url_guard import GitUrlValidationError, validate_git_url_with_ip
+from core.url_guard import (
+    GitUrlValidationError,
+    is_ssh_git_url,
+    validate_git_url_with_ip,
+)
 from integrations import attestation as attestation_builder
 from integrations import cdxgen as cdxgen_adapter
 from integrations import cocoapods_lockfile, sbom_scope_filter, scan_executor
@@ -1045,8 +1049,8 @@ def build_authenticated_clone_url(normalized_url: str, credential: str | None) -
 
     parts = urlsplit(normalized_url)
     if (parts.scheme or "").lower() != "https":
-        # ssh:// / git@host: / git:// — token injection does not apply. Clone as
-        # today (SSH relies on key material mounted into the worker).
+        # ssh:// / git@host: / git:// - token injection does not apply. An
+        # SSH address gets here only in an image that has an SSH client.
         return normalized_url
     if parts.username or parts.password:
         # Already authenticated (operator put userinfo in git_url). Do not
@@ -1234,6 +1238,17 @@ def _fetch_source(
         )
         (source_dir / ".trustedoss-placeholder").write_text("scan-source workspace\n")
         return source_dir
+
+    # The worker image has no SSH client and the portal keeps no SSH key.
+    # Without this, git's own message ("cannot run ssh") is all a user sees.
+    # An image that was given a client goes on.
+    if not mock_only and is_ssh_git_url(git_url) and shutil.which("ssh") is None:
+        log.warning("scan_source_fetch_ssh_address", scan_id=str(scan_uuid))
+        raise _FetchAborted(
+            "the repository URL is an SSH address, and the portal cannot clone "
+            "over SSH. Change it to the HTTPS clone URL on the project's Settings "
+            "tab; for a private repository, store an access token there too"
+        )
 
     try:
         normalized_url, resolved_ip = validate_git_url_with_ip(git_url)

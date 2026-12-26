@@ -191,6 +191,15 @@ _SCP_USER_RE = re.compile(r"\A[A-Za-z0-9._~+-]+\Z")
 _SCP_HOST_RE = re.compile(r"\A[A-Za-z0-9.-]+\Z")
 
 
+def is_ssh_git_url(url: str) -> bool:
+    """Whether ``git`` would open ``url`` over SSH: ``ssh://``, ``git+ssh://``
+    or the ``user@host:path`` form."""
+    candidate = url.strip()
+    if "://" in candidate:
+        return candidate.split("://", 1)[0].lower() in {"ssh", "git+ssh"}
+    return _strip_scp_form(candidate) is not None
+
+
 def _scp_split_differs(url: str) -> bool:
     """Whether ``git`` would split this SCP-style URL differently from us.
 
@@ -514,6 +523,7 @@ __all__ = [
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
+    "is_ssh_git_url",
     "validate_git_url_with_ip",
     "screen_code_host",
     "screen_code_host_name",

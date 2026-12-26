@@ -559,3 +559,21 @@ def test_a_malformed_bracketed_host_raises_the_guard_error(url: str) -> None:
         validate_git_url(url)
     with pytest.raises(GitUrlValidationError, match="not a valid URL"):
         validate_git_url_with_ip(url)
+
+
+@pytest.mark.parametrize(
+    ("url", "ssh"),
+    [
+        ("ssh://git@github.com/org/repo.git", True),
+        ("git+ssh://git@github.com/org/repo.git", True),
+        (" git@github.com:org/repo.git", True),
+        ("https://github.com/org/repo.git", False),
+        ("https://user:token@github.com/org/repo.git", False),
+        ("git://github.com/org/repo.git", False),
+        ("", False),
+    ],
+)
+def test_is_ssh_git_url(url: str, ssh: bool) -> None:
+    from core.url_guard import is_ssh_git_url
+
+    assert is_ssh_git_url(url) is ssh

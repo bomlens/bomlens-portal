@@ -93,6 +93,32 @@ describe("SettingsTab", () => {
     mockedUnarchive.mockReset();
   });
 
+  it.each(["git@github.com:org/repo.git", "ssh://git@github.com/org/repo.git"])(
+    "saves other settings of a project registered with %s, and says it cannot be cloned",
+    async (address) => {
+      const user = userEvent.setup();
+      const stored = project({ git_url: address });
+      mockedUpdate.mockResolvedValue(stored);
+      renderTab(stored);
+      expect(screen.getByTestId("settings-git-url-ssh-hint")).toHaveTextContent(/HTTPS/);
+
+      const name = screen.getByTestId("settings-name-input");
+      await user.clear(name);
+      await user.type(name, "Renamed");
+      await user.click(screen.getByTestId("settings-save-button"));
+      await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+      expect(mockedUpdate.mock.calls[0]?.[1]).toMatchObject({
+        name: "Renamed",
+        git_url: address,
+      });
+    },
+  );
+
+  it("shows no SSH hint for an HTTPS address", () => {
+    renderTab();
+    expect(screen.queryByTestId("settings-git-url-ssh-hint")).toBeNull();
+  });
+
   it("pre-fills the form with the project's current values", () => {
     renderTab();
     const name = screen.getByTestId("settings-name-input") as HTMLInputElement;

@@ -566,6 +566,7 @@ docker-compose -f docker-compose.yml restart <worker>
 워커가 저장소에 도달하지 못했습니다. 확인:
 
 - 레포 URL이 정확한가? (워커에서 테스트: `docker-compose -f docker-compose.yml exec <worker> git ls-remote <url>`)
+- 저장소 URL이 SSH 주소(`git@host:…` 또는 `ssh://`)입니까? 스캔이 실패하고 그 이유를 알려 줍니다. 프로젝트의 **설정** 탭에서 HTTPS 클론 URL로 바꾸세요.
 - 사설 레포인가? 프로젝트 **설정**에서 자격 증명을 저장하세요 — [프로젝트 → 사설 저장소](./projects.md#사설-저장소).
 - 워커가 Git 호스트로 HTTPS 연결을 열 수 있는지 확인합니다. 사내 프록시는 `.env`가 아니라 `~/.docker/config.json`이나 `docker-compose.override.yml`에 설정하며, 소문자 이름도 필요합니다. `git clone`은 소문자 `http_proxy`만 읽기 때문입니다. [사설 인증기관 → 프록시를 거쳐 나가는 경우](../admin-guide/private-ca.md#outbound-proxy)를 참고합니다.
 

@@ -35,6 +35,7 @@ import { TabSection } from "@/features/projects/components/TabSection";
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
 import { problemMessage } from "@/lib/problemMessage";
 import { DISTRIBUTION_MODELS } from "@/lib/projectConstants";
+import { isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
 import {
   AI_USAGE_SCENARIOS,
   archiveProject,
@@ -75,7 +76,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
     git_url: z
       .string()
       .refine(
-        (v) => v === "" || /^https?:\/\//i.test(v),
+        (v) => v === "" || isRepositoryUrl(v),
         t("settings.errors.git_url_invalid"),
       ),
     default_branch: z
@@ -102,6 +103,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
     register,
     handleSubmit,
     reset,
+    watch,
     formState: { errors, isDirty },
   } = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -361,7 +363,11 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
               data-testid="settings-git-url-input"
               aria-invalid={errors.git_url ? "true" : "false"}
               aria-describedby={
-                errors.git_url ? "settings-git-url-error" : undefined
+                errors.git_url
+                  ? "settings-git-url-error"
+                  : isSshRepositoryUrl(watch("git_url"))
+                    ? "settings-git-url-ssh-hint"
+                    : undefined
               }
             />
             {errors.git_url ? (
@@ -372,6 +378,15 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
                 aria-live="polite"
               >
                 {errors.git_url.message}
+              </p>
+            ) : isSshRepositoryUrl(watch("git_url")) ? (
+              <p
+                id="settings-git-url-ssh-hint"
+                data-testid="settings-git-url-ssh-hint"
+                className="text-xs text-foreground"
+                aria-live="polite"
+              >
+                {t("settings.field.git_url_ssh_hint")}
               </p>
             ) : null}
           </div>

@@ -207,7 +207,7 @@ The token is encrypted when it is stored and is never shown again; the tab only 
 
 The stored token is used for `https` URLs only. A URL that already carries a token in its userinfo (`https://<token>@github.com/...`) is used as written and the stored token is ignored, so do not put a token in the URL. If you did, change the URL to the one without the token, store the token under **Settings**, and revoke the old token at the Git host. If the portal's encryption key (`GITHUB_APP_ENCRYPTION_KEY`) is malformed or, in production, empty, saving the credential returns `503`; see [Encryption key rotation](../admin-guide/encryption-key-rotation.md).
 
-SSH URLs are not supported for stored credentials.
+The portal cannot clone over SSH, and a stored credential is not used for an SSH URL. The registration and Settings screens say so when you enter one. The address is still saved, because uploading an SBOM and matching webhook deliveries do not need a clone. Change it to the HTTPS clone URL before you run a source scan.
 
 ## Project status above the tabs and on Overview {#project-status}
 
@@ -430,7 +430,7 @@ After creating a project:
 
 ### "Enter a valid repository URL" {#repository-url-is-invalid}
 
-The registration screen asks for a valid repository URL (`https://`, `ssh://`, `git@host:…` or `git+ssh://`). Use the HTTPS clone URL: the portal has no place to store an SSH key, so a project registered with an SSH URL cannot be cloned. The **Settings** tab accepts `http(s)` URLs only. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
+The registration screen asks for a valid repository URL (`https://`, `ssh://`, `git@host:…` or `git+ssh://`). The **Settings** tab accepts the same forms. Use the HTTPS clone URL: the portal has no place to store an SSH key, so a source scan of a project with an SSH URL fails with a message that says to change it. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
 
 <span id="project-slug-already-in-use"></span>
 
