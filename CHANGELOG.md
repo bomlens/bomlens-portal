@@ -125,8 +125,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - A notification routing rule can name `new_critical_cve`, the kind sent for a
   new Critical or High CVE, and a rule that names `cve_detected` now covers the
   same event.
-- Creating a service account no longer holds up other requests while its
-  password hash is computed.
+- Creating a service account and setting a new password from a reset link no
+  longer hold up other requests while the password hash is computed.
 - The webhook section of the integrations screen says how the secret is issued.
   It pointed to a settings screen that does not exist.
 - The closing notes of `install.sh` and `upgrade.sh` name only screens and

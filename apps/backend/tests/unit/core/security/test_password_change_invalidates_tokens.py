@@ -13,13 +13,18 @@ leaked. Thirty minutes of continued access is the wrong answer to that.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from core.security import password_change_invalidates, set_password
+from core.security import (
+    password_change_invalidates,
+    set_password,
+    set_password_async,
+)
 
 
 class _User:
@@ -118,6 +123,25 @@ def test_setting_a_password_stamps_the_time() -> None:
     assert user.hashed_password != "old-hash"
     assert user.password_changed_at is not None
     assert user.password_changed_at >= before
+
+
+async def test_a_request_hashes_the_new_password_in_a_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran_in: list[int] = []
+
+    def hash_here(plain: str) -> str:
+        ran_in.append(threading.get_ident())
+        return "new-hash"
+
+    monkeypatch.setattr("core.security.hash_password", hash_here)
+    user = _User()
+
+    await set_password_async(user, "a new passphrase for the account")
+
+    assert user.hashed_password == "new-hash"
+    assert user.password_changed_at is not None
+    assert ran_in and ran_in[0] != threading.get_ident()
 
 
 def test_a_token_minted_before_that_call_is_then_refused() -> None:
