@@ -50,7 +50,7 @@ PASSWORD = "owner-password-in-dot-env"
 SCRIPTS = REPO_ROOT / "scripts"
 
 FAKE_COMPOSE = """#!{python}
-import json, os, sys
+import json, os, sys, tempfile
 args = sys.argv[1:]
 files = []
 while args and args[0] in ("-f", "--file"):
@@ -67,6 +67,9 @@ if sub in ("stop", "rm", "up", "pull", "ps"):
     for name in rest:
         if not name.startswith("-") and name not in services:
             sys.exit("No such service: " + name)
+    if sub == "ps" and rest == ["-q", "backend"]:
+        print("backend-container")
+        sys.exit(0)
     if sub == "ps":
         # docker-compose warns on stderr on every call for some compose files.
         print("Some networks were defined but are not used", file=sys.stderr)
@@ -101,6 +104,21 @@ if service != "postgres" and command[:1] == ["psql"]:
     env.pop("PGPASSWORD", None)
     if os.environ.get("FAKE_SERVER_PGPASSWORD"):
         env["PGPASSWORD"] = os.environ["FAKE_SERVER_PGPASSWORD"]
+if command[:2] == ["python", "-c"]:
+    # The check of the owner role's sign-in and ownership, before anything stops.
+    sys.exit(os.environ.get("FAKE_OWNER_CHECK") or 0)
+if os.environ.get("FAKE_SCHEMA_DUMP_FAILS") and "--schema-only" in command:
+    # pg_dump loses its connection after it printed some of the privileges.
+    print("GRANT SELECT,UPDATE ON TABLE public.restore_probe TO "
+          + os.environ["FAKE_SCHEMA_DUMP_FAILS"] + ";")
+    sys.exit("pg_dump: error: server closed the connection unexpectedly")
+if os.environ.get("FAKE_CUT_BEFORE") and "ON_ERROR_STOP=1" in command:
+    # restore.sh is killed: psql gets the input up to here and then its end.
+    kept = sys.stdin.buffer.read().split(os.environ["FAKE_CUT_BEFORE"].encode())[0]
+    cut = tempfile.TemporaryFile()
+    cut.write(kept)
+    cut.seek(0)
+    os.dup2(cut.fileno(), 0)
 if service == "postgres" or command[:1] == ["psql"]:
     # The connection comes from the PG* variables: drop the container's own
     # host, user and database names.
@@ -220,6 +238,10 @@ class Install:
         fake = bin_dir / "docker-compose"
         fake.write_text(FAKE_COMPOSE.format(python=sys.executable))
         fake.chmod(0o755)
+        # `docker inspect` of the backend's health, after the start.
+        docker = bin_dir / "docker"
+        docker.write_text("#!/bin/sh\necho healthy\n")
+        docker.chmod(0o755)
         if not _host_tar_is_gnu():
             shim = bin_dir / "tar"
             shim.write_text(BSDTAR_SHIM)
@@ -372,6 +394,204 @@ def test_a_dump_that_fails_part_way_leaves_the_database_as_it_was(
     ), "the failed restore changed the database"
 
 
+@pytest.fixture
+def runtime_role(
+    installs: tuple[Install, Install], scratch_databases: list[str], server_env: dict[str, str]
+) -> Iterator[str]:
+    """Both installs with separate database roles, as install.sh writes them."""
+    role = f"restore_app_{uuid.uuid4().hex[:8]}"
+    main = server_env["PGMAINTDB"]
+    _psql(server_env, main, f"CREATE ROLE {role} NOLOGIN")
+    for install in installs:
+        with (install.root / ".env").open("a") as env:
+            env.write(
+                f"POSTGRES_APP_USER={role}\n"
+                "AUTO_MIGRATE=false\n"
+                "DATABASE_URL_OWNER=postgresql+asyncpg://trustedoss:o@postgres:5432/trustedoss\n"
+                f"DATABASE_URL_APP=postgresql+asyncpg://{role}:a@postgres:5432/trustedoss\n"
+            )
+    yield role
+    for database in scratch_databases:
+        _psql(server_env, database, f"DROP OWNED BY {role}")
+    _psql(server_env, main, f"DROP ROLE {role}")
+
+
+def _strip_privileges(backup: Path) -> None:
+    """What the admin screen's and the daily backup hold (--no-privileges)."""
+    dump = backup / "postgres.sql.gz"
+    lines = gzip.decompress(dump.read_bytes()).decode().splitlines(keepends=True)
+    kept = [ln for ln in lines if not ln.startswith(("GRANT ", "REVOKE "))]
+    assert len(kept) < len(lines), "the dump held no privileges to begin with"
+    dump.write_bytes(gzip.compress("".join(kept).encode()))
+    _rewrite_checksum(backup, "postgres.sql.gz")
+
+
+def _rights(install: Install, role: str, table: str) -> list[str]:
+    return [
+        right
+        for right in ("SELECT", "INSERT", "UPDATE", "DELETE")
+        if install.sql(f"SELECT has_table_privilege('{role}', '{table}', '{right}')") == "t"
+    ]
+
+
+def test_the_runtime_role_keeps_its_rights_after_a_dump_without_privileges(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql("CREATE TABLE restore_read_only (id int)")
+    source.sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON restore_probe TO {runtime_role}")
+    source.sql(f"GRANT SELECT ON restore_read_only TO {runtime_role}")
+    # As migration 0014 does: a table made later may be read and added to.
+    source.sql(f"ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT ON TABLES TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _rights(source, runtime_role, "restore_probe") == [
+        "SELECT",
+        "INSERT",
+        "UPDATE",
+        "DELETE",
+    ]
+    assert _rights(source, runtime_role, "restore_read_only") == ["SELECT"]
+    ups = [c["argv"] for c in source.calls() if c["argv"][0] == "up"]
+    assert ups == [["up", "-d", "postgres", "redis", "backend"], ["up", "-d"]]
+
+
+@pytest.mark.parametrize("cut_before", ["REVOKE ALL ON ALL TABLES", "\nCOMMIT;"])
+def test_an_interrupted_restore_keeps_the_rows_and_the_rights(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str, cut_before: str
+) -> None:
+    """Killed before the rights were given back, or just before the end: the
+    database has what it had, so running the restore again still works."""
+    source, _ = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON restore_probe TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+    source.sql("CREATE TABLE made_after_the_backup (id int)")
+    source.sql(f"GRANT SELECT, UPDATE ON made_after_the_backup TO {runtime_role}")
+    held = "SELECT relacl::text FROM pg_class WHERE relname = 'restore_probe'"
+    before = (source.sql("SELECT count(*) FROM restore_probe"), source.sql(held))
+    source.sql("DELETE FROM restore_probe")
+
+    source.run("restore.sh", "--confirm", str(backup), FAKE_CUT_BEFORE=cut_before)
+    assert (source.sql("SELECT count(*) FROM restore_probe"), source.sql(held)) == ("0", before[1])
+
+    again = source.run("restore.sh", "--confirm", str(backup))
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert source.sql("SELECT count(*) FROM restore_probe") == before[0]
+    assert len(_rights(source, runtime_role, "restore_probe")) == 4
+
+
+def test_a_table_the_backup_does_not_have_is_named_and_skipped(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+    source.sql("CREATE TABLE gone (id int)")
+    source.sql(f"GRANT SELECT ON gone TO {runtime_role}")
+    dump = backup / "postgres.sql.gz"
+    sql = gzip.decompress(dump.read_bytes()).decode()
+    head, sep, tail = sql.partition("CREATE TABLE")
+    dump.write_bytes(gzip.compress((head + "DROP TABLE public.gone;\n" + sep + tail).encode()))
+    _rewrite_checksum(backup, "postgres.sql.gz")
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "not in this backup, skipped" in result.stderr
+    assert _rights(source, runtime_role, "restore_probe") == ["SELECT", "UPDATE"]
+
+
+@pytest.mark.parametrize("why", ["owner", "auto-migrate"])
+def test_what_the_start_would_need_is_checked_before_anything_stops(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str, why: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    extra = {"FAKE_OWNER_CHECK": "the owner cannot sign in"} if why == "owner" else {}
+    if why == "auto-migrate":
+        with (source.root / ".env").open("a") as env:
+            env.write("AUTO_MIGRATE=true\n")
+    result = source.run("restore.sh", "--confirm", str(backup), **extra)
+    assert result.returncode != 0
+    assert "nothing was restored" in result.stderr
+    assert [c for c in source.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
+
+
+def test_privileges_that_were_read_only_in_part_are_not_used(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+    result = source.run(
+        "restore.sh", "--confirm", str(backup), FAKE_SCHEMA_DUMP_FAILS=runtime_role
+    )
+    assert result.returncode != 0
+    assert "could not be read" in result.stderr, result.stdout + result.stderr
+    assert [c for c in source.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
+
+
+@pytest.mark.parametrize("in_backup", [True, False], ids=["backup", "database"])
+@pytest.mark.parametrize("right", ["UPDATE", "DELETE", "TRUNCATE"])
+def test_a_runtime_role_that_may_rewrite_the_audit_log_is_not_started(
+    installs: tuple[Install, Install],
+    tmp_path: Path,
+    runtime_role: str,
+    right: str,
+    in_backup: bool,
+) -> None:
+    source, _ = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    source.sql("CREATE TABLE audit_logs (id int)")
+    source.sql(f"GRANT SELECT, {right} ON audit_logs TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    if not in_backup:
+        _strip_privileges(backup)
+
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "could change the audit log" in result.stderr, result.stdout + result.stderr
+    assert "rolled back" in result.stderr
+    assert [c for c in source.calls() if c["argv"][0] == "up"] == []
+
+
+def test_a_runtime_role_name_that_is_no_name_is_refused(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, _ = installs
+    _seed(source)
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    with (source.root / ".env").open("a") as env:
+        env.write("POSTGRES_APP_USER='x;--'\n")
+    result = source.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "illegal POSTGRES_APP_USER" in result.stderr
+
+
+def test_a_dump_without_privileges_is_refused_where_there_are_none_to_keep(
+    installs: tuple[Install, Install], tmp_path: Path, runtime_role: str
+) -> None:
+    source, target = installs
+    _seed(source)
+    source.sql(f"GRANT SELECT, UPDATE ON restore_probe TO {runtime_role}")
+    backup = _backup(source, tmp_path / "backups" / "screen")
+    _strip_privileges(backup)
+
+    result = target.run("restore.sh", "--confirm", str(backup))
+    assert result.returncode != 0
+    assert "Nothing was restored" in result.stderr, result.stdout + result.stderr
+    assert [c for c in target.calls() if c["argv"][0] in ("stop", "rm", "up")] == []
+
+
 @pytest.mark.parametrize("keep_checksums", [True, False], ids=["checksummed", "no-checksums"])
 def test_a_truncated_dump_is_refused_before_anything_stops(
     installs: tuple[Install, Install], tmp_path: Path, keep_checksums: bool
@@ -486,7 +706,6 @@ def test_the_dump_is_replayed_by_the_worker_image_with_the_password_in_the_envir
             "psql",
             "-v",
             "ON_ERROR_STOP=1",
-            "--single-transaction",
             "-h",
             "postgres",
             "-U",
@@ -535,7 +754,7 @@ def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
     # The last stop is the one docker-compose accepted.
     stop = max(i for i, argv in enumerate(calls) if argv[0] == "stop")
     [removal] = [i for i, argv in enumerate(calls) if argv[0] == "rm"]
-    [replay] = [i for i, argv in enumerate(calls) if "--single-transaction" in argv]
+    [replay] = [i for i, argv in enumerate(calls) if "ON_ERROR_STOP=1" in argv]
     assert worker in calls[replay]
     assert set(calls[stop][1:]) == set(services) - INFRASTRUCTURE
     assert calls[removal] == ["rm", "-f", *calls[stop][1:]]
@@ -579,7 +798,7 @@ def test_nothing_is_replayed_unless_the_application_stopped(
     assert message in result.stderr, result.stdout + result.stderr
     assert "application stopped" not in result.stdout
     calls = [c["argv"] for c in target.calls()]
-    assert not [a for a in calls if "--single-transaction" in a or a[0] == "up"], calls
+    assert not [a for a in calls if "ON_ERROR_STOP=1" in a or a[0] == "up"], calls
     if "FAKE_SERVICES" in extra_env:
         assert not [a for a in calls if a[0] in ("stop", "rm")], calls
 

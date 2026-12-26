@@ -61,7 +61,7 @@ bash scripts/upgrade.sh
 2. **`docker-compose pull`**: 새 이미지 가져오기.
 3. **워커 CPU 한도**: 0.31.0부터 `.env`의 `WORKER_CPU_LIMIT`를 그대로 둡니다. 값이 없거나 호스트의 CPU 수보다 커서 `up`이 거부할 때만 값(호스트 CPU 수, 최대 4)을 씁니다.
 4. **`docker-compose stop`, `rm -f`, `up -d`**: 모든 컨테이너를 다시 만듭니다. docker-compose 1.29는 Docker Engine 26 이상에서 기존 컨테이너를 재생성하지 못합니다. `rm`에 `-v`를 붙이지 않으므로 볼륨은 남습니다.
-5. **`alembic upgrade head`**: 새로운 마이그레이션 적용.
+5. **`alembic upgrade head`**: 새로운 마이그레이션 적용. [데이터베이스 역할을 나눈](../admin-guide/hardening.md) 설치에서는 postgres, redis, backend를 먼저 시작한 뒤 소유자 역할(`DATABASE_URL_OWNER`)로 실행하고, 그다음에 워커를 시작합니다. 컨테이너를 멈추기 전에 이 역할로 접속할 수 있는지, `AUTO_MIGRATE`가 `false`인지 확인합니다.
 6. **이전 스캔의 기록**: 프로젝트마다 마지막으로 성공한 스캔을 [보안 검사 실행 기록](../admin-guide/security-check-uploads.md#self-scan-records)으로 남깁니다. 다시 실행해도 안전하며, 실패하면 경고만 출력합니다.
 7. **Health 프로브**: `/health`를 최대 60초간 폴링.
 
@@ -79,7 +79,7 @@ Upgrade complete
     2. Follow "Rollback" in the upgrade guide with backup=backups/2026-05-09-030000.
 ```
 
-backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 출력합니다.
+backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 출력합니다. 실패한 뒤 다시 실행해도 첫 실행 전의 릴리스와 백업을 알려 줍니다.
 
 ## 3단계 — 업그레이드 검증
 
@@ -92,7 +92,7 @@ backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 
 
 마이그레이션은 forward-only이므로, 되돌리려면 업그레이드 전의 데이터베이스로 이전 릴리스를 다시 실행해야 합니다. 그 백업은 `upgrade.sh`가 만들어 둡니다. 아래 `<previous-version>`은 업그레이드 전에 쓰던 버전(예: `0.23.1`)으로 바꿔 실행합니다. 업그레이드 뒤에 예약 백업이 실행됐다면 `backup`에는 가장 최근 디렉터리 대신 `upgrade.sh`가 출력한 디렉터리를 지정합니다.
 
-아래처럼 `restore.sh`를 실행하기 전에 `IMAGE_TAG`를 되돌립니다. `restore.sh`는 `.env`의 태그로 스택을 시작하는데, 새 릴리스의 backend가 `AUTO_MIGRATE=true`로 뜨면 복원한 데이터베이스를 곧바로 새 스키마로 다시 마이그레이션합니다.
+아래처럼 `restore.sh`를 실행하기 전에 `IMAGE_TAG`를 되돌립니다. `restore.sh`는 `.env`의 태그로 스택을 시작하는데, 태그가 새 릴리스이면 복원한 데이터베이스를 곧바로 새 스키마로 다시 마이그레이션합니다.
 
 복원은 `git checkout v<previous-version>`보다 먼저, 지금 떠나는 릴리스의 `restore.sh`로 실행합니다. 이 변경 이전의 `restore.sh`는 작업 공간 아카이브를 컨테이너가 쓰는 작업 공간 볼륨이 아니라 호스트의 `WORKSPACE_HOST_PATH`에 풀고, 데이터베이스를 바꾸기 전에 백업을 확인하지도 않습니다. 체크아웃은 그다음에 하고, 이전 릴리스의 compose 파일로 스택을 다시 만듭니다.
 

@@ -26,10 +26,12 @@ sidebar_position: 99
 # EMAIL/PASSWORD 를 설치 시 생성한 super-admin 으로 교체하세요.
 EMAIL=admin@example.com
 PASSWORD=...
-ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/api/auth/login" \
+ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
   -H "Content-Type: application/json" \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}" | jq -r '.access_token')
 ```
+
+다중 인증을 켠 계정은 로그인 응답이 `access_token` 대신 `mfa_required`와 `mfa_token`이 담긴 `202`이므로 `ACCESS_TOKEN`이 `null`로 남습니다. 이 명령에는 다중 인증을 켜지 않은 계정을 쓰십시오.
 :::
 
 ## 시나리오 1 — Trivy DB stale 또는 누락 {#scenario-1--trivy-db-stale-or-missing}
@@ -212,10 +214,11 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ```
 
 ### 복구
-1. **Workspace 정리**(거의 항상 정답):
+1. **공간을 차지하는 대상을 찾고 근원에서 줄입니다.** `/workspace`의 파일을 기간으로 삭제하지 마십시오. 스캔 작업 폴더는 스캔이 끝나면 지워지므로, 오래 남은 것은 포털이 아직 쓰는 데이터입니다. `scan-sources/`와 `sbom-ingest/`에는 새 CVE 자동 재매칭이 쓰는 보관 SBOM이 있어(없으면 그 스캔의 재매칭이 `no_stored_sbom`으로 멈춥니다), `sbom-signatures/`에는 서명한 SBOM이, `archives/`에는 소스 내려받기용 파일이 있습니다. 지우면 이 기능을 잃습니다.
    ```bash
-   docker-compose exec worker-scan find /workspace -mindepth 1 -mtime +30 -delete
+   docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
+   그다음 큰 부분을 줄입니다. [스캔 보존](./scan-retention.md) 기간을 줄이거나, `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(프로젝트별 보관 소스 상한, 기본 1 GiB)를 낮추거나 `SCAN_SOURCE_RETENTION=sbom-only`(SBOM만 남기므로 재매칭은 계속 동작하지만 파일 트리는 보관하지 않습니다)로 설정하거나, `SOURCE_ARCHIVE_RETENTION_HOURS`(기본 24)를 낮춥니다. 바꾼 값은 아래 4번처럼 컨테이너를 다시 만들어 적용합니다. 그래야 `worker-engine`도 그 값을 읽습니다.
 2. **Postgres bloat**(`pg_database_size` > 2 GB 이고 최근 급증한 경우): 무거운 테이블을 VACUUM.
    ```bash
    docker-compose exec postgres psql -U trustedoss -d trustedoss \
@@ -225,7 +228,9 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 4. **일시적인 임계 상향**(임시 방편일 뿐, 근본 해결책이 아닙니다):
    ```bash
    # .env 편집: DISK_HARD_LIMIT_PCT=98
-   docker-compose up -d backend worker-scan worker-default
+   docker-compose stop
+   docker-compose rm -f
+   docker-compose up -d
    ```
 
 ### 에스컬레이션

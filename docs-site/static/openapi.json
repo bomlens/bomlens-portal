@@ -11303,7 +11303,7 @@
       },
       "ProjectUpdate": {
         "additionalProperties": false,
-        "description": "Inbound payload for PATCH /v1/projects/{project_id}.\n\n`team_id` and `slug` are intentionally NOT updatable: changing the team\nwould require re-scoping every audit log, scan, and finding; changing the\nslug would invalidate webhook URLs and CLI bookmarks. If the product ever\nneeds slug rename, model it as a separate `POST /v1/projects/{id}:rename`\noperation that does the rewrite in one transaction.",
+        "description": "Inbound payload for PATCH /v1/projects/{project_id}.\n\n`archived` restores only: archiving is `DELETE /v1/projects/{id}`, which a\ndeveloper may call, while this route needs the group admin role. Accepting\n`true` here would give one action two roles, so it is refused with 422.\n\n`team_id` and `slug` are intentionally NOT updatable: changing the team\nwould require re-scoping every audit log, scan, and finding; changing the\nslug would invalidate webhook URLs and CLI bookmarks. If the product ever\nneeds slug rename, model it as a separate `POST /v1/projects/{id}:rename`\noperation that does the rewrite in one transaction.",
         "properties": {
           "ai_usage_context": {
             "anyOf": [
@@ -11322,6 +11322,18 @@
             ],
             "description": "How this project intends to use its AI models ('internal', 'product', 'redistribute', 'outputs-only'). Send an empty string to clear it and judge against the full terms; omit the field to leave it unchanged.",
             "title": "Ai Usage Context"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send `false` to restore an archived project; on an active project it changes nothing. `true` is refused with 422: archive with `DELETE /v1/projects/{project_id}`.",
+            "title": "Archived"
           },
           "business_unit": {
             "anyOf": [
@@ -25678,6 +25690,9 @@
               }
             },
             "description": "Validation error"
+          },
+          "503": {
+            "description": "A restore could not get its locks in time: an upload is being judged or the group is being changed. Nothing was changed; retry after ``Retry-After``."
           }
         },
         "security": [
@@ -25685,7 +25700,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Update mutable project fields (role >= team_admin)",
+        "summary": "Update mutable project fields, or restore an archived project (role >= team_admin)",
         "tags": [
           "projects"
         ]
@@ -28947,7 +28962,7 @@
             "content": {
               "application/problem+json": {}
             },
-            "description": "Caller is not a member of the project's owning team, or a project-scoped API key targets a different project. RFC 7807."
+            "description": "Caller (for an API key, its issuer) is not a member of the project's owning team or is below developer in it, or a project-scoped API key targets a different project. RFC 7807."
           },
           "404": {
             "content": {

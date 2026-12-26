@@ -8,14 +8,8 @@
 # --offline <bundle.tar>` run needs so the target host never has to reach a
 # registry or the internet:
 #
-#   1. `docker save` of the six images docker-compose.yml actually pulls -
-#      traefik, postgres, redis, bomlens-portal-backend, bomlens-portal-backend-worker,
-#      bomlens-portal-frontend. The originating issue (#400) says "four images";
-#      measured against docker-compose.yml, six distinct image references
-#      are pulled (the backend-worker image is reused three times, for
-#      worker-scan / worker-default / beat, but that is still one `docker
-#      save` entry). An air-gapped `docker-compose up` needs the whole set,
-#      not an approximation of it, so this script bundles all six.
+#   1. `docker save` of every image docker-compose.yml names, read from that
+#      file, so an image added there is in the next bundle.
 #   2. A Trivy vulnerability DB snapshot (+ best-effort Java DB) via
 #      `trivy --download-db-only` / `--download-java-db-only`, so a fresh
 #      worker does not need `ghcr.io/aquasecurity/trivy-db` reachability.
@@ -41,8 +35,7 @@
 # everything above succeeded.
 #
 # CLAUDE.md compliance:
-#   - core rule #9 : every image reference below carries an explicit tag -
-#     never the floating "latest" tag.
+#   - core rule #9 : every image reference carries an explicit tag, never the floating "latest" tag.
 #   - core rule #10: docker-compose (V1, hyphen) is the only compose form
 #     referenced (in comments / follow-up instructions); this script itself
 #     only calls `docker` / `trivy` / `tar`, not compose.
@@ -143,18 +136,36 @@ fi
 IMAGE_REGISTRY="${CLI_REGISTRY:-${IMAGE_REGISTRY:-ghcr.io/bomlens}}"
 IMAGE_TAG="${CLI_TAG:-${IMAGE_TAG:-0.31.0}}"
 
-# The six images docker-compose.yml actually pulls (measured, not the
-# issue's approximate "four images" - see the header comment). The worker
-# image is one `docker save` entry even though three services
-# (worker-scan / worker-default / beat) reuse it.
-IMAGES=(
-  "traefik:v3.6.1"
-  "postgres:17.2-alpine"
-  "redis:7.4-alpine"
-  "${IMAGE_REGISTRY}/bomlens-portal-backend:${IMAGE_TAG}"
-  "${IMAGE_REGISTRY}/bomlens-portal-backend-worker:${IMAGE_TAG}"
-  "${IMAGE_REGISTRY}/bomlens-portal-frontend:${IMAGE_TAG}"
-)
+# The images docker-compose.yml names, with its variables filled in.
+#
+# An image pinned by digest is pulled by that digest and saved under its tag:
+# `docker load` restores tags, and Docker's classic image store has no digest
+# for a loaded image, so the offline host would not find `name:tag@sha256:...`.
+# Compose therefore has to name such an image through a `*_IMAGE` variable;
+# the manifest records the value that install.sh --offline writes to .env.
+IMAGES=()        # what is saved, and what the offline host looks for
+SOURCES=()       # what is pulled
+IMAGE_PINS=()    # NAME=value lines for the manifest
+while IFS= read -r ref; do
+  ref="$(sed -E "s|[$]\{IMAGE_REGISTRY:-[^}]*\}|${IMAGE_REGISTRY}|; s|[$]\{IMAGE_TAG:-[^}]*\}|${IMAGE_TAG}|" <<<"$ref")"
+  variable=""
+  if [[ "$ref" =~ ^\$\{([A-Z][A-Z0-9_]*_IMAGE):-([^}]+)\}$ ]]; then
+    variable="${BASH_REMATCH[1]}"
+    ref="${!variable:-${BASH_REMATCH[2]}}"
+  fi
+  [[ "$ref" != *'$'* ]] \
+    || fail "docker-compose.yml names the image $ref, and this script does not know how to fill in its variable."
+  source_ref="$ref"
+  if [[ "$ref" == *@* ]]; then
+    [[ -n "$variable" ]] \
+      || fail "docker-compose.yml names $ref by digest, which an offline host cannot look up after 'docker load'. Name it through a *_IMAGE variable there."
+    ref="${ref%%@*}"
+  fi
+  [[ -z "$variable" ]] || IMAGE_PINS+=("$variable=$ref")
+  SOURCES+=("$source_ref")
+  IMAGES+=("$ref")
+done < <(sed -n 's/^    image:[[:space:]]*//p' docker-compose.yml | sort -u)
+[[ ${#IMAGES[@]} -gt 0 ]] || fail "docker-compose.yml names no image."
 
 OUTPUT="${OUTPUT:-$ROOT_DIR/bomlens-portal-offline-bundle-${IMAGE_TAG}.tar}"
 PARTIAL_OUTPUT="${OUTPUT}.partial"
@@ -185,11 +196,15 @@ mkdir -p "$WORKDIR/images" "$WORKDIR/trivy-db" "$WORKDIR/charts" "$WORKDIR/compo
 # 3. docker save - pull locally first if an image is not already present.
 # ---------------------------------------------------------------------------
 title "Saving ${#IMAGES[@]} images"
-for img in "${IMAGES[@]}"; do
+for i in "${!IMAGES[@]}"; do
+  img="${SOURCES[$i]}"
   if ! docker image inspect "$img" >/dev/null 2>&1; then
     note "pulling $img (not present locally)"
     docker pull "$img" \
       || fail "failed to pull $img - this host needs internet egress and the image/tag must exist"
+  fi
+  if [[ "$img" != "${IMAGES[$i]}" ]]; then
+    docker tag "$img" "${IMAGES[$i]}" || fail "could not tag $img as ${IMAGES[$i]}"
   fi
   ok "have $img"
 done
@@ -245,6 +260,7 @@ ok "copied docker-compose.yml, docker-compose.dev.yml, .env.example"
   printf 'Created: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'IMAGE_REGISTRY=%s\n' "$IMAGE_REGISTRY"
   printf 'IMAGE_TAG=%s\n' "$IMAGE_TAG"
+  [[ ${#IMAGE_PINS[@]} -eq 0 ]] || printf '%s\n' "${IMAGE_PINS[@]}"
   printf 'Images:\n'
   for img in "${IMAGES[@]}"; do printf '  - %s\n' "$img"; done
   printf 'Trivy DB included: %s\n' "$([[ -f "$WORKDIR/trivy-db/db/metadata.json" ]] && echo yes || echo no)"

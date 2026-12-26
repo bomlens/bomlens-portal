@@ -135,6 +135,19 @@ async def count_stale(session: AsyncSession) -> RotationReport:
     return report
 
 
+async def count_encrypted(session: AsyncSession) -> RotationReport:
+    """How many encrypted values are stored, without needing a key.
+
+    For a deployment that has no key configured: whether that is a problem
+    depends only on whether there is anything to open.
+    """
+    report = RotationReport()
+    for column in ENCRYPTED_COLUMNS:
+        rows = await _read_rows(session, column)
+        report.columns.append(ColumnProgress(column=column, scanned=len(rows)))
+    return report
+
+
 async def reencrypt(session: AsyncSession) -> RotationReport:
     """Rewrite every row that is not on the newest key.
 
@@ -258,6 +271,7 @@ async def _read_rows(
 __all__ = [
     "ColumnProgress",
     "RotationReport",
+    "count_encrypted",
     "count_stale",
     "is_on_current_key",
     "reencrypt",

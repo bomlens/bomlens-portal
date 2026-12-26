@@ -691,7 +691,7 @@ async def _update_service(
         assert gate is not None  # an owner move always opens the gate
         await _refuse_organization_move(session, gate, service)
     if new_owner_group is not None and gate is not None and gate.gated:
-        await _refuse_lowering_owner_move(session, service, new_owner_group)
+        await _refuse_lowering_owner_move(session, actor, service, new_owner_group)
 
     final_owner = new_owner_group.id if new_owner_group is not None else old_owner
     new_name = changes.get("name")
@@ -790,26 +790,38 @@ async def _refuse_organization_move(
 
 
 async def _refuse_lowering_owner_move(
-    session: AsyncSession, service: Service, new_owner_group: Group
+    session: AsyncSession, actor: CurrentUser, service: Service, new_owner_group: Group
 ) -> None:
     """An owner move can change which links the reads count: with the group
     cascade off, moving the owner to a parent leaves the links of the old
     owner's projects stale, and a project keeps only its lower services.
     Refused while the organization asks for approval, in the shape of the
-    group move refusal (PR #858 final review)."""
+    group move refusal (PR #858 final review). Only the projects the caller
+    may read are named; the count covers all of them, as it always did."""
     lowering = await link_changes.owner_move_lowering(
         session, service, new_owner_group.id, new_owner_group.organization_id
     )
     if lowering.project_count:
+        ids = [item.project_id for item in lowering.projects]
+        readable = set(
+            (
+                await session.execute(
+                    select(Project.id).where(Project.id.in_(ids), team_scope_filter(actor))
+                )
+            ).scalars()
+        )
         raise ServiceConflict(
             f"the move would lower the service tier of {lowering.project_count} project(s) "
-            "while the organization asks for approval; unlink them through a change "
-            "request first",
+            "(archived ones included) while the organization asks for approval; "
+            "unlink them through a change request first",
             type_=CONFLICT_OWNER_MOVE_LOWERS_TIER,
             extensions={
                 "reason": "service_tier_lowered",
                 "lowered_services": list(lowering.service_names),
                 "lowered_project_count": lowering.project_count,
+                "lowered_projects": link_changes.lowered_projects_payload(
+                    item for item in lowering.projects if item.project_id in readable
+                ),
             },
         )
 

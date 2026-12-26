@@ -312,6 +312,43 @@ describe("Change requests on /approvals", () => {
     expect(said("enforcement_mode")).not.toContain("Loosens the policy");
   });
 
+  it("names the exempt projects a new block would not reach, and the archived ones", async () => {
+    const entry = { group_id: "g1", field: "enforcement_mode", before: "warn", after: "block" };
+    pending = [
+      request("check_policy", {
+        check_type: "sast",
+        previous: { enforcement_mode: "warn" },
+        values: { enforcement_mode: "block" },
+        loosened: [
+          { ...entry, project_id: "aaaaaaaa-1111" },
+          { ...entry, project_id: "bbbbbbbb-2222", project_archived: true },
+        ],
+        loosened_project_count: 2,
+      }),
+    ];
+    const get = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation((async (url: string) => {
+      if (url === "/v1/projects/aaaaaaaa-1111") return { data: { name: "Billing" } };
+      if (url === "/v1/projects/bbbbbbbb-2222") return { data: { name: "Legacy" } };
+      return get(url);
+    }) as never);
+    signIn("u2");
+    renderAt("/approvals?tab=changes&change=cr1");
+    const list = await screen.findByTestId("change-request-exempt");
+    await waitFor(() => expect(list).toHaveTextContent("Legacy"));
+    expect([...list.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      "Billing",
+      "Legacy (archived; applies when it is restored)",
+    ]);
+  });
+
+  it("lists no exempt projects when the request names none", async () => {
+    signIn("u2");
+    renderAt("/approvals?tab=changes&change=cr1");
+    expect(await screen.findByTestId("change-request-diff")).toBeInTheDocument();
+    expect(screen.queryByTestId("change-request-exempt")).not.toBeInTheDocument();
+  });
+
   it("warns when the policy moved after the request", async () => {
     revision = 4;
     signIn("u2");

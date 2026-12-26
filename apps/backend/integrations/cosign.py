@@ -829,6 +829,10 @@ def _safe_stderr(stderr: bytes | None) -> str:
     :func:`_scrub_secret_text` (token-shape redaction) first, then mask_pii (a
     no-op for the resulting str but kept so the documented masking pipeline is
     actually applied), then cap the length.
+
+    The cap keeps the end. cosign prints its deprecation notices and the
+    Sigstore terms first and the error last, so the start of a long stderr says
+    nothing about why signing failed.
     """
     if not stderr:
         return ""
@@ -838,7 +842,7 @@ def _safe_stderr(stderr: bytes | None) -> str:
     # but routing through it keeps a single, auditable masking entry point and
     # matches the module-docstring contract.
     masked = mask_pii(scrubbed)
-    return str(masked)[:1000]
+    return str(masked)[-1000:]
 
 
 # Free-text token shapes to redact from cosign stderr before logging. These are

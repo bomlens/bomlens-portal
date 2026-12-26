@@ -508,8 +508,8 @@ archived, which covers the first values after the setting is turned on and
 any change the steps above could not finish (for example because an upload
 held the check at that moment). Every finding is computed, open or closed,
 so a finding that is opened again has its priority at once. An archived
-project keeps the values it had; once it is no longer archived, the next
-daily pass brings them up to date.
+project keeps the values it had until it is
+[restored](./projects.md#restore), which computes them again.
 
 The order is stored as one number per finding (`priority_key`), so a list
 sorts on a single column; a lower number comes first. Its bits, from the most

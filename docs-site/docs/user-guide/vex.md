@@ -18,7 +18,7 @@ previously exported) document back onto your findings.
 :::note Audience
 Engineers exchanging triage with suppliers or downstream consumers. Export
 requires `developer` or higher; import is a bulk-triage action and requires
-`team_admin`.
+Team Admin.
 :::
 
 ## Export a VEX document
@@ -140,8 +140,8 @@ Typical uses:
 
 ### Permissions
 
-VEX import is a **bulk-triage** action — a single upload can transition many
-findings — so it requires **`team_admin`** within the project's team (the same
+VEX import is a **bulk-triage** action (a single upload can transition many
+findings), so it requires **Team Admin** within the project's team (the same
 bar as moving a finding *into* `Suppressed`). A `developer` who is a team member
 receives `403`; a non-member receives `404` (existence-hidden, same posture as
 export).
@@ -250,7 +250,7 @@ The response is a JSON summary:
 |---|---|
 | `200` | Import ran — see the summary (even when 0 applied). |
 | `401` | Not authenticated. |
-| `403` | Authenticated, member of the team, but not `team_admin`. |
+| `403` | Authenticated, member of the team, but not Team Admin. |
 | `404` | Project missing or caller not a team member (existence-hidden). |
 | `409` | The project is archived; restore it first. Until an upgrade moves the project's SCA verdicts to its security findings, an archived project still imports. Body is `application/problem+json`. |
 | `409` | The findings changed while the document was imported (another change wrote them at the same moment). Nothing was kept; import the document again. |
@@ -277,7 +277,7 @@ toolbar.
   statement resolved to), **Applied** (findings whose status actually changed),
   and **Skipped** — plus a per-statement list of skip reasons for anything that
   did not apply (unknown CVE/component, illegal transition, already at target, …).
-  Import is a bulk-triage action: the button is **only enabled for `team_admin`**
+  Import is a bulk-triage action: the button is **only enabled for Team Admin**
   (and `super_admin`). A `developer` sees it disabled with a tooltip explaining
   the requirement. A `403`, `413`, or `422` from the server is shown inline as a
   plain-language message — the dialog never leaves you guessing.

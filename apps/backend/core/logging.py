@@ -65,6 +65,12 @@ def configure_logging(level: str = "INFO") -> None:
     """
     global _CONFIGURED_LEVEL
 
+    # httpx logs the full address of every request at INFO, and httpcore its
+    # headers at DEBUG. Set on the loggers themselves, so neither this level
+    # nor Celery's own setup of the root logger turns them on.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
     log_level = getattr(logging, level.upper(), logging.INFO)
     if _CONFIGURED_LEVEL == log_level:
         return

@@ -4666,6 +4666,9 @@ def ticket_webhook_token() -> str | None:
 def ticket_webhook_events() -> frozenset[str]:
     """Which event kinds are worth a ticket. Empty means all of them.
 
+    All of the kinds in ``notifications.audience.SHAREABLE_KINDS``, that is: a
+    kind meant for one person is not posted even when it is listed here.
+
     A ticket is raised for work somebody has to do, and not everything the
     portal announces is that: a finished scan is worth a line in a channel and
     is not worth a ticket anybody will close. Deployments disagree about where
@@ -5024,7 +5027,9 @@ def permission_cache_ttl_seconds() -> int:
     So the number is the contract: whatever is written here is the longest a
     revocation can take to be felt, and the tests pin exactly that. An
     operator choosing a value is choosing how long they are willing to wait
-    for "you are no longer an administrator" to be true.
+    for "you are no longer an administrator" to be true. A project write is
+    stricter: ``services.group_role.assert_may_write_project`` reads the role in
+    the project's group from the database every time.
 
     Off rather than a small positive default, because a deployment that has
     not thought about that trade has not agreed to it, and the cost this saves

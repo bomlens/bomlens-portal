@@ -20,6 +20,17 @@ sidebar_position: 7.5
 때 인증합니다. 이 문서는 **소스** 스캔에서 cdxgen이 **프로젝트 의존성**을 해석할
 때 인증하는 방법을 다룹니다. 두 자격증명은 저장 방식도, 쓰이는 도구도 다릅니다.
 
+:::note in-process 엔진에서만 적용됩니다
+이 파일과 `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`, `PIP_CONFIG_FILE` 설정은 소스 스캔이
+워커의 자체 파이프라인(`SCAN_ENGINE=inprocess`)에서 실행될 때만 적용됩니다.
+`docker-compose.yml`과 Helm 차트의 기본값은 `SCAN_ENGINE=bomlens`이며, 이때는 엔진
+컨테이너가 의존성을 해석합니다. 엔진 컨테이너는 이 디렉터리를 마운트하지 않고 워커
+환경에서 프록시 변수, `GOPROXY`, `GOSUMDB`, 빌드 설정만 받으므로 이 파일로는 사설
+패키지를 해석하지 못합니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
+설정하십시오. 두 엔진의 차이는 [동적 스캔 실행기](./dynamic-scan-executor.md#scan-engine)에,
+전환 절차는 [엔진 끄기](./dynamic-scan-executor.md#engine-turn-off)에 있습니다.
+:::
+
 ## 규칙
 
 다음 네 파일 중 필요한 것만 한 디렉터리 아래에 둡니다.

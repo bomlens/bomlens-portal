@@ -11,7 +11,7 @@ sidebar_position: 1
 A **project** is the unit of source-tracked software the portal knows about. It owns scans, components, vulnerabilities, license findings, obligations, and a generated `NOTICE` file. Most workflows start by adding a project.
 
 :::note Audience
-Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; `team_admin` to change visibility.
+Engineers and team leads who scan their own services. Requires sign-in. The role on the project's team must be `developer` or higher to create / archive; Team Admin to restore an archived project or change visibility.
 :::
 
 ## Anatomy of a project
@@ -21,8 +21,8 @@ Engineers and team leads who scan their own services. Requires sign-in. The role
 | **Name** | Display label (free text). Need not be unique — two projects in the same team may share a name; the **slug** is the unique key. |
 | **Slug** | URL-safe identifier (`[a-z0-9-]+`). Unique within a team — a duplicate slug is rejected with `409`. |
 | **Description** | Optional free-text summary surfaced on the project list and Overview tab. |
-| **Git URL** | Git URL the scan pipeline clones from. HTTPS supported. Private repos require credentials embedded in the URL — see [Private repos](#private-repositories). |
-| **Default branch** | The branch the scan pipeline checks out (defaults to `main`). Editable from **Project Settings** after creation. |
+| **Git URL** | Git URL the scan pipeline clones from. HTTPS supported. A private repository needs a stored credential. See [Private repositories](#private-repositories). |
+| **Default branch** | The project's main line (defaults to `main`). The portal compares each scan's ref with it to tell default branch scans from scans of other refs. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
 | **Visibility** | `team` (the only value accepted in this release — visible to members of the owning team). Set automatically on creation; mutable only via PATCH. |
 | **Owning team** | The team the project belongs to. Defaults to the team selected in the global bar; if you belong to several, the creation form lets you override it. |
 | **Owning part of the organization** | Optional free text: a division, a cost center, a squad: whatever your organization calls it. Filters the project list. |
@@ -146,7 +146,7 @@ The response includes the project's UUID — keep it; it is the value you wire i
 
 **Required fields**: `team_id`, `name`, and `slug`. Optional: `description`, `git_url`, `default_branch`, and `visibility`. The schema rejects unknown fields (`extra="forbid"`), so omitting `team_id` or `slug` returns `422` (`missing: body.team_id`).
 
-Finding your `team_id`: in the UI the project-create form has a team selector, so you never type the UUID. Over the API **any** signed-in user reads their teams from `GET /auth/me` (the auth router is mounted at `/auth`, not `/v1`) — the response carries a `memberships[]` array, each entry with its `team_id`, `team_name`, and your `role` in that team. (`GET /v1/admin/teams` also lists teams but is **super-admin only** — a `team_admin` calling it gets `404`.) In this release the `team_id` field is **not** derived from your session — it must be in the request body.
+Finding your `team_id`: in the UI the project-create form has a team selector, so you never type the UUID. Over the API **any** signed-in user reads their teams from `GET /auth/me` (the auth router is mounted at `/auth`, not `/v1`), the response carries a `memberships[]` array, each entry with its `team_id`, `team_name`, and your `role` in that team. (`GET /v1/admin/teams` also lists teams but is **super-admin only**, a Team Admin calling it gets `404`.) In this release the `team_id` field is **not** derived from your session, it must be in the request body.
 
 ## Visibility
 
@@ -164,27 +164,43 @@ See [Roadmap](#roadmap) for `organization` (org-wide read) availability.
 
 The Archive action lives on **Project Settings → Archive** and uses an inline confirm strip to prevent accidents.
 
-## Private repositories
+### Restore an archived project {#restore}
 
-Source scans clone the repository from inside the worker container. Authentication option supported in this release:
+Open the project (on its group's page, tick **Include archived** to list it) and select **Unarchive project** in **Project Settings → Archive**. Over the API, send `{"archived": false}` to `PATCH /v1/projects/{id}`. A `developer` can archive a project, but only a Team Admin of its team or a `super_admin` can restore it; anyone else gets `403`. Restoring an active project changes nothing. `"archived": true` is refused with `422`: archive with `DELETE`. A `503` with `Retry-After` means an upload was being judged or the group was being changed; nothing was restored, so try again. The restore is one `unarchive` row in the audit log.
 
-- **HTTPS + Personal Access Token** — set the URL to `https://<token>@github.com/acme/checkout-service.git`. The token is stored as part of `git_url` and never returned by the API in plaintext form on read endpoints.
+What comes back:
 
-:::caution Private repos in this release
-Today the only supported credential model is **HTTPS + PAT
-embedded in the git URL**
-(`https://<token>@github.com/acme/payment-service.git`). The PAT is
-persisted in the project row (the API never returns it in plaintext
-on read endpoints, and `git_url` is masked in audit logs).
+- Scans, uploads and edits work again, and the project returns to lists, dashboards and service pages. Its history, settings, API keys, webhook secret and service links were never removed.
+- Webhook deliveries are accepted again with the same secret. See [Archived projects](../ci-integration/webhooks.md#archived-projects) for deliveries sent in the meantime.
+- Scheduled scans run at their next time. Runs missed while archived are not made up.
+- Approved exceptions, including those of the group, apply to the project's security findings at once, and their deadlines, priorities and open gate verdicts are computed again.
 
-Implications:
-- A leaked DB snapshot still leaks every embedded PAT. Use a
-  short-lived PAT with read-only scope.
-- SSH keys and GitHub-App installations are on the roadmap for
-  ; rotate aggressively in the meantime.
+What does not:
+
+- Deadlines are not extended by the time the project was archived. A finding whose deadline passed meanwhile is overdue as soon as the project is restored. With `FINDING_HISTORY_ENABLED` on, the next hourly run records it as a missed deadline. Deadlines that passed longer ago send no notification and show only in the overdue list.
+- Capacity retries and follow-up scans dropped because of the archive do not run. Start a scan instead.
+- Daily posture snapshots have no rows for the archived days.
+- A project removed with its team cannot be restored: deleting a team deletes its archived projects.
+
+:::caution Archived because a credential leaked?
+The webhook secret, the stored repository credential and the project's API keys work again as they were. If you archived the project because one of them leaked, revoke it at its source and replace it before you rely on the project again.
 :::
 
-For SSH deploy keys, see [Roadmap](#roadmap).
+The findings are those of the last scan until you scan again. New vulnerabilities published since are matched when the project's turn in the automatic re-match comes, or in the next scan.
+
+## Private repositories
+
+Source scans clone the repository from inside the worker container. A private repository is scanned with a read-only token that you store on the project:
+
+1. Register the project with the HTTPS URL **without** the token, for example `https://github.com/acme/checkout-service.git`.
+2. Open the project's **Settings** tab. Under **Git credential (private repository)**, paste the token into **Access token** and choose **Save credential**. A Team Admin of the project's team (or a super admin) can do this. A `developer` can register the project but must ask a Team Admin to save the token.
+3. Scan the project.
+
+The token is encrypted when it is stored and is never shown again; the tab only shows **Credential set**. Use **Replace** to store a new token and **Remove** to delete it. Over the API, send `git_credential` (at most 8192 characters) to `PATCH /v1/projects/{id}`, or `clear_git_credential: true` to remove it; sending both returns `422`. Project responses carry only `has_git_credential`.
+
+The stored token is used for `https` URLs only. A URL that already carries a token in its userinfo (`https://<token>@github.com/...`) is used as written and the stored token is ignored, so do not put a token in the URL. If you did, change the URL to the one without the token, store the token under **Settings**, and revoke the old token at the Git host. If the portal's encryption key (`GITHUB_APP_ENCRYPTION_KEY`) is malformed or, in production, empty, saving the credential returns `503`; see [Encryption key rotation](../admin-guide/encryption-key-rotation.md).
+
+SSH URLs are not supported for stored credentials.
 
 ## Project status above the tabs and on Overview {#project-status}
 
@@ -403,7 +419,7 @@ After creating a project:
 
 ### "Repository URL is invalid"
 
-The wizard validates the URL must start with `http://` or `https://` (HTTPS strongly preferred). `git@…` and `ssh://…` URLs are **not** accepted by the form in this release; use the HTTPS clone URL. The portal does not verify reachability — that happens at scan time. If the URL is rejected at form submission, double-check for typos.
+The wizard validates the URL must start with `http://` or `https://` (HTTPS strongly preferred). `git@…` and `ssh://…` URLs are **not** accepted by the form in this release; use the HTTPS clone URL. The portal does not verify reachability; that happens at scan time. A repository whose host name resolves to a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), a loopback or link-local address, or another reserved range is refused, when you save the URL and again when a scan starts. There is no setting that allows one in this release. If the URL is rejected at form submission, check for typos first, then what the host name resolves to on the server.
 
 ### "Project slug already in use"
 
@@ -413,7 +429,7 @@ different slug, e.g. `checkout-service-legacy`.
 
 ### Forbidden when creating a project
 
-Your role on the owning team is below `developer`. Ask a team admin to invite you with the right role — see [Users & teams](../admin-guide/users-and-teams.md).
+Your role on the owning team is below `developer`. Ask a super admin to give you the right role; see [Users & teams](../admin-guide/users-and-teams.md).
 
 ## Roadmap
 

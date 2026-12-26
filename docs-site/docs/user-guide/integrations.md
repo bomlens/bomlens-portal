@@ -14,7 +14,7 @@ sidebar_position: 9
 - **Webhooks** — inbound URLs the portal exposes for GitHub and GitLab to push repository events (push, pull request).
 
 :::note Audience
-`developer` to view and to issue project-scoped API keys for their own team's projects, `team_admin` to add team-scoped keys, `super_admin` to add org-scoped keys. The page hides actions you cannot perform.
+`developer` to view and to issue project-scoped API keys for their own team's projects, Team Admin to add team-scoped keys, `super_admin` to add org-scoped keys. The page hides actions you cannot perform.
 :::
 
 ## API keys
@@ -189,7 +189,7 @@ Items the manual previously promised that are not in this release; tracked for l
 - A custom expiry value on the key-creation form. Planned; today the form offers Never plus the 30 / 90 / 180 / 365-day presets, and any other TTL between 1 and 1825 days has to be issued through the API's `expires_in_days`.
 - A team / project picker on the key-creation form — planned; today the form takes plain UUID inputs.
 - **Project Settings → CI/CD** subtab with **Rotate webhook secret** action — planned; today the per-project `webhook_secret` is bootstrapped server-side.
-- Team-scoped audit log at `/audit` for `team_admin` users — planned; today the audit log is super-admin only at `/admin/audit`.
+- Team-scoped audit log at `/audit` for Team Admin users: planned; today the audit log is super-admin only at `/admin/audit`.
 
 ## See also
 

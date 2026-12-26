@@ -116,6 +116,11 @@ def _derive_key_from_secret() -> bytes:
     return base64.urlsafe_b64encode(digest)
 
 
+def encryption_key_is_set() -> bool:
+    """Whether the operator set a key at all, valid or not."""
+    return bool((os.getenv(_ENCRYPTION_KEY_ENV) or "").strip())
+
+
 def configured_keys() -> list[bytes]:
     """The encryption keys this process holds, newest first.
 

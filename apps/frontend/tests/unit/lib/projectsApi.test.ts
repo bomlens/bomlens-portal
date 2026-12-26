@@ -5,6 +5,9 @@
  * functions hit the request interceptor (Bearer header) and the response
  * interceptor (ProblemError mapping) for free.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import type {
   AxiosAdapter,
   AxiosResponse,
@@ -22,6 +25,7 @@ import {
   listProjects,
   listScans,
   triggerScan,
+  unarchiveProject,
   updateProject,
 } from "@/lib/projectsApi";
 import { useAuthStore } from "@/stores/authStore";
@@ -137,6 +141,28 @@ describe("projectsApi", () => {
     await updateProject("p1", { name: "Renamed" });
     expect(calls[0].method).toBe("patch");
     expect(calls[0].data).toMatchObject({ name: "Renamed" });
+  });
+
+  // The screen's tests replace this module, so nothing else compares what it
+  // sends with what the backend accepts: `ProjectUpdate` refuses unknown fields.
+  it("unarchiveProject sends a field the backend's ProjectUpdate has", async () => {
+    const { calls, restore: r } = installAdapter([
+      { status: 200, data: { id: "p1", archived_at: null } },
+    ]);
+    restore = r;
+    await unarchiveProject("p1");
+    expect(calls[0].method).toBe("patch");
+    expect(calls[0].url).toBe("/v1/projects/p1");
+    expect(calls[0].data).toEqual({ archived: false });
+
+    const source = readFileSync(
+      resolve(process.cwd(), "../backend/schemas/scan.py"),
+      "utf-8",
+    );
+    const schema = /^class ProjectUpdate\(.*?(?=^class )/ms.exec(source)?.[0];
+    expect(schema).toContain('extra="forbid"');
+    const fields = [...(schema ?? "").matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]);
+    expect(fields).toEqual(expect.arrayContaining(["name", ...Object.keys(calls[0].data as object)]));
   });
 
   it("archiveProject DELETEs", async () => {

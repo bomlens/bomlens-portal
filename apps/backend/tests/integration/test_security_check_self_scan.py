@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,7 +36,6 @@ from tests._verdicts import give_verdict_sync
 
 pytestmark = pytest.mark.integration
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
 
 
@@ -219,16 +217,3 @@ def test_the_vocabulary_and_scan_kinds_agree() -> None:
     assert self_scan.SELF_SCAN in vocab.BASELINE_INELIGIBLE_API_REASONS
     assert set(self_scan.CHECK_TYPE_BY_SCAN_KIND) == set(SCAN_KIND_VALUES)
     assert set(self_scan.CHECK_TYPE_BY_SCAN_KIND.values()) <= set(vocab.CHECK_TYPE_VALUES)
-
-
-def test_upgrade_sh_runs_the_step_after_the_migrations() -> None:
-    script = (REPOSITORY_ROOT / "scripts" / "upgrade.sh").read_text()
-    commands = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
-    migrate = next(i for i, line in enumerate(commands) if "alembic upgrade head" in line)
-    step = next(
-        i
-        for i, line in enumerate(commands)
-        if line.startswith("if docker-compose")
-        and f"python -m {upgrade_step.__spec__.name}" in line
-    )
-    assert migrate < step

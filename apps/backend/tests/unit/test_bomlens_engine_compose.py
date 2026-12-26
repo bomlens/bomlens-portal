@@ -44,7 +44,10 @@ def _compose() -> dict[str, Any]:
 def test_the_proxy_is_always_started_pinned_and_refuses_all_but_containers_and_images() -> None:
     proxy = _compose()["services"]["docker-socket-proxy"]
     assert "profiles" not in proxy
-    image = proxy["image"]
+    # Offline installs name the loaded image by tag instead; the default is pinned.
+    default = re.fullmatch(r"\$\{DOCKER_SOCKET_PROXY_IMAGE:-(.+)\}", proxy["image"])
+    assert default is not None, proxy["image"]
+    image = default[1]
     ref, _, digest = image.partition("@")
     assert ":" in ref.rsplit("/", 1)[-1] and not ref.endswith(":latest")
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest), image

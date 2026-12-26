@@ -306,12 +306,12 @@ normal for all three data-driven axes, and an option that fires on a normal
 state is one that gets switched off within a week, which protects nothing.
 
 ```yaml
-- uses: trustedoss/scan-action@v1
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   id: sca
   with:
     api-url: https://trustedoss.example.com
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-    project-id: 8f1c...
+    project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 
 - name: Escalate a known-exploited finding
   if: steps.sca.outputs.kev-gate-count != '0'
@@ -331,12 +331,12 @@ permissions:
   security-events: write   # required by upload-sarif
 
 steps:
-  - uses: trustedoss/scan-action@v1
+  - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
     id: sca
     with:
       api-url: https://trustedoss.example.com
       api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
-      project-id: 8f1c...
+      project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
       sarif-file: bomlens-portal.sarif
 
   - uses: github/codeql-action/upload-sarif@v3

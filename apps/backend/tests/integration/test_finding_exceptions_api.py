@@ -1673,12 +1673,15 @@ async def test_a_raced_request_whose_winner_is_gone_still_answers_409(
 
 
 async def test_a_restored_project_records_the_exceptions_that_cover_it(client, states_on) -> None:
-    """Note-3: archived, a group rule skipped it; restored, the restore hook
-    records the rule at once, with one audit row per finding."""
-    from models import Project
-    from services.finding_exception_service import refresh_restored_project
+    """Note-3: archived, a group rule skipped it; restored through the API, the
+    rule is recorded at once, with one audit row per finding."""
+    from models import Project, Team
 
     scene = await _seed(client)
+    async with _factory(client)() as s:
+        # Restoring needs the role in the project's own group.
+        child = await s.get(Team, scene.child_id)
+        await make_membership(s, user=scene.admin, team=child, role="group_admin")
     await _set(client, Project, scene.child_project_id, archived_at=datetime.now(tz=UTC))
     opened = await client.post(
         _group_route(scene.group_id),
@@ -1689,13 +1692,12 @@ async def test_a_restored_project_records_the_exceptions_that_cover_it(client, s
     assert (await _decide(client, scene.admin2, rule["approval_id"])).status_code == 200
     assert (await _recorded(client, scene))["child_r1"] is None
 
-    async with _factory(client)() as s:
-        await s.execute(
-            sa.update(Project).where(Project.id == scene.child_project_id).values(archived_at=None)
-        )
-        changed = await refresh_restored_project(s, scene.child_project_id, actor_id=scene.admin.id)
-        await s.commit()
-    assert changed == 1
+    restored = await client.patch(
+        f"/v1/projects/{scene.child_project_id}",
+        headers=_auth(scene.admin),
+        json={"archived": False},
+    )
+    assert restored.status_code == 200, restored.text
     assert (await _recorded(client, scene))["child_r1"] == uuid.UUID(rule["id"])
     from models import AuditLog
 

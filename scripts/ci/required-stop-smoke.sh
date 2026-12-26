@@ -82,7 +82,10 @@ main() {
   files="$(grep -oE "COMPOSE_FILE=[A-Za-z0-9.:-]+" "$log" | head -1 | cut -d= -f2)"
   [ -n "$files" ] || die "the refusal gives no COMPOSE_FILE for a docker-compose.override.yml"
   [ ! -e docker-compose.override.yml ] || die "docker-compose.override.yml exists already"
-  printf 'services:\n  backend:\n    environment:\n      UAT_OVERRIDE_MARKER: kept\n' >docker-compose.override.yml
+  # The ports of the CI runner too (see that file): the named release does not
+  # have it, and its network was created with that option.
+  cp scripts/ci/loopback-ports.yml docker-compose.override.yml
+  printf 'services:\n  backend:\n    environment:\n      UAT_OVERRIDE_MARKER: kept\n' >>docker-compose.override.yml
   printf 'APP_ENV=%s\nSECRET_KEY=%s\nDATABASE_URL=%s\nIMAGE_TAG=%s\nCOMPOSE_FILE=%s\n' \
     "$APP_ENV" "$SECRET_KEY" "$DATABASE_URL" "$named" "$files" >.env
   grep -E '^IMAGE_REGISTRY=' "$old_example" | tail -1 >>.env

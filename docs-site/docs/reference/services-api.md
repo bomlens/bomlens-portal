@@ -215,7 +215,9 @@ link outside its service's owner tree, so the findings list stops counting it,
 or bring a stale link back in. Under `loosening_only` or `all` such a move is
 refused with 409 `group-move-lowers-service-tier` (`reason`
 `service_tier_lowered`, the services by name in `lowered_services`, and
-`lowered_project_count`); unlink through a request first. The move preview
+`lowered_project_count`, archived projects included). `lowered_projects` names
+up to 100 of them (`project_id`, `archived`). Unlink through a request
+first, which works for an archived project too. The move preview
 reports the same before you move ([group moves](../admin-guide/users-and-teams.md#moving-a-group)).
 
 Moving a service to another owner group can do the same: with
@@ -223,7 +225,8 @@ Moving a service to another owner group can do the same: with
 tree, but the findings list stops counting its links to projects of the old
 owner group. Under `loosening_only` or `all` an owner move that lowers a linked
 project's tier is refused with 409 `service-owner-move-lowers-service-tier`,
-with the same `reason`, `lowered_services` and `lowered_project_count`.
+with the same `reason`, `lowered_services` and `lowered_project_count`; its
+`lowered_projects` names only the projects you can read.
 
 Changing `GROUP_CASCADE_ENABLED` itself changes which links count, so it can
 raise or lower effective service tiers at once, with no request and no audit

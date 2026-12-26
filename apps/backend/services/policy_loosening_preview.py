@@ -15,8 +15,8 @@ records the count and the ids in its own audit row.
 
 A project loosens when any field of its resolved build-gate policy, or of its
 resolved policy for any gate, is weaker after than before
-(``policy_strictness.loosens``). Live projects only: an archived project is
-judged by nothing.
+(``policy_strictness.loosens``). Archived projects count too: nothing judges
+one now, but it can be restored, and is then judged along the new chain.
 
 Group deletion is refused while the group holds a live project or a child
 group (``services.admin_team_service.delete_team``), so its preview is empty
@@ -55,7 +55,7 @@ PROJECT_ID_LIMIT = 100
 
 @dataclass(frozen=True)
 class LooseningPreview:
-    """The live projects a change reaches, and those whose policy loosens."""
+    """The projects a change reaches, archived or not, and those whose policy loosens."""
 
     affected_project_count: int = 0
     loosened_project_ids: tuple[uuid.UUID, ...] = ()
@@ -73,7 +73,7 @@ class LooseningPreview:
 class _Policies:
     gate: Mapping[uuid.UUID | None, GateRowValues]
     checks: Mapping[str, Mapping[uuid.UUID | None, RowValues]]
-    #: Per check type, the live projects with an exemption (a not applicable
+    #: Per check type, the projects with an exemption (a not applicable
     #: declaration or a baseline designation) no change request approved.
     exempt: Mapping[str, frozenset[uuid.UUID]] = field(default_factory=dict)
 
@@ -84,7 +84,9 @@ async def _policies(session: AsyncSession, organization_id: uuid.UUID) -> _Polic
     exempt: dict[str, frozenset[uuid.UUID]] = {}
     for check_type in CHECK_TYPE_VALUES:
         by_group = await unapproved_exemptions(session, organization_id, check_type)
-        exempt[check_type] = frozenset(pid for ids in by_group.values() for pid in ids)
+        exempt[check_type] = frozenset(
+            exemption.project_id for found in by_group.values() for exemption in found
+        )
     return _Policies(
         gate=await _gate_rows(session, organization_id),
         checks={t: await _rows(session, organization_id, t) for t in CHECK_TYPE_VALUES},
@@ -157,14 +159,15 @@ def project_loosens(
     return tuple(found)
 
 
-async def _live_projects(
+async def _projects_in(
     session: AsyncSession, group_ids: Sequence[uuid.UUID]
 ) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """(project, its group) of every project of the groups, archived or not."""
     if not group_ids:
         return []
     rows = await session.execute(
         select(Project.id, Project.team_id)
-        .where(Project.team_id.in_(group_ids), Project.archived_at.is_(None))
+        .where(Project.team_id.in_(group_ids))
         .order_by(Project.id)
     )
     return [(row.id, row.team_id) for row in rows]
@@ -216,11 +219,11 @@ async def preview_reparent(
     new_parent_id: uuid.UUID | None,
     new_parent_path: Sequence[uuid.UUID] | None,
 ) -> LooseningPreview:
-    """The live projects of the moved subtree whose policy loosens when
+    """The projects of the moved subtree whose policy loosens when
     ``group_id`` moves under ``new_parent_id`` (None: to the root). The caller
     has validated the move."""
     subtree = await _subtree(session, group_id)
-    projects = await _live_projects(session, list(subtree))
+    projects = await _projects_in(session, list(subtree))
     if not projects:
         return LooseningPreview()
     policies = await _policies(session, organization_id)
@@ -238,11 +241,11 @@ async def preview_reparent(
 async def preview_delete(
     session: AsyncSession, *, organization_id: uuid.UUID, group_id: uuid.UUID
 ) -> LooseningPreview:
-    """The live projects below ``group_id`` whose policy loosens when the
+    """The projects below ``group_id`` whose policy loosens when the
     group and its policy rows go. Its own projects go with it."""
     subtree = await _subtree(session, group_id)
     below = [gid for gid in subtree if gid != group_id]
-    projects = await _live_projects(session, below)
+    projects = await _projects_in(session, below)
     if not projects:
         return LooseningPreview()
     before = await _policies(session, organization_id)

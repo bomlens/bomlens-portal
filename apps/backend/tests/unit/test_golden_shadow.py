@@ -165,7 +165,8 @@ class TestOverlay:
     def test_the_socket_proxy_matches_production(self) -> None:
         mine = _overlay()["services"]["docker-socket-proxy"]
         prod = _prod()["services"]["docker-socket-proxy"]
-        for key in ("image", "environment", "cap_drop", "security_opt", "volumes"):
+        assert prod["image"] == "${DOCKER_SOCKET_PROXY_IMAGE:-" + mine["image"] + "}"
+        for key in ("environment", "cap_drop", "security_opt", "volumes"):
             assert mine[key] == prod[key], key
         assert mine["networks"] == ["docker-api"]
         # Production starts it with the stack; the dev stack the comparison runs on

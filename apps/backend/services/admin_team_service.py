@@ -744,7 +744,7 @@ async def delete_team(
     )
 
     # Unit 4-05b (stage 3 plan revision 1): the delete's audit row records the
-    # live projects whose resolved policy loosens when the group's policy rows
+    # projects whose resolved policy loosens when the group's policy rows
     # go with it. Always none while the checks above refuse a group with a
     # live project or a child group; recorded so that stays visible.
     from services.policy_loosening_preview import preview_delete
@@ -783,7 +783,7 @@ async def delete_team(
 
 
 async def delete_preview(session: AsyncSession, *, team_id: uuid.UUID) -> LooseningPreview:
-    """The live projects whose resolved policy would loosen if the group and
+    """The projects whose resolved policy would loosen if the group and
     its policy rows were deleted (unit 4-05b). Read-only; 404 for a group that
     does not exist. Says nothing about whether the delete would be refused."""
     from services.policy_loosening_preview import preview_delete

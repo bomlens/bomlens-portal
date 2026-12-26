@@ -86,11 +86,11 @@ SPDX 식별자로 키가 붙은 내장 카탈로그에서 오며, 프로젝트�
 
 ### 무엇이 빌드를 실패시키나요? {#gate-fail}
 
-정확히 두 조건입니다. 열려 있는 Critical CVE, 또는 라이선스가 `forbidden` tier로 해석되는 컴포넌트입니다. [Triage → 각 결정이 빌드 게이트에 닿는 지점](../user-guide/triage.md#gate-reach)을 참고하세요.
+기본으로는 열려 있는 Critical CVE, 라이선스가 `forbidden` tier로 해석되는 컴포넌트, 알려진 악성 패키지입니다. 운영자가 조건을 더 켤 수 있습니다. [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions)을 참고하세요.
 
 ### Rejected한 컴포넌트가 CI를 막지 않았습니다 — 왜인가요? {#rejected-not-blocked}
 
-설계상 그렇습니다. 게이트는 `forbidden` 라이선스 tier와 열린 Critical CVE만 읽고, 승인 판정은 읽지 않습니다. 라이선스를 차단하려면 그 tier를 `forbidden`으로 올리세요. [Triage → 컴포넌트 승인은 빌드를 게이팅하지 않는다](../user-guide/triage.md#approval-does-not-gate)를 참고하세요.
+설계상 그렇습니다. 게이트는 라이선스 tier와 취약점·악성 패키지 결과를 읽고, 승인 판정은 읽지 않습니다. 라이선스를 차단하려면 그 tier를 `forbidden`으로 올리세요. [Triage → 컴포넌트 승인은 빌드를 게이팅하지 않는다](../user-guide/triage.md#approval-does-not-gate)를 참고하세요.
 
 ### Critical은 아니지만 위험도가 높은 CVE로 빌드를 실패시킬 수 있나요? {#epss-gate}
 
@@ -112,7 +112,7 @@ VEX(Vulnerability Exploitability eXchange)는 CVE가 제품에 실제로 영향�
 
 ### CVE가 우리에게 영향을 주지 않는다고 어떻게 표시하나요? {#not-affected}
 
-finding을 제외 VEX 상태(`Not affected`, `False positive`, `Suppressed`, `Fixed`)로 옮기면 다음 스캔에서 빌드 게이트 카운트에서 빠집니다. [Triage](../user-guide/triage.md)와 [취약점](../user-guide/vulnerabilities.md#vex-상태-머신)을 참고하세요.
+finding을 `Not affected`, `False positive`, `Fixed`로 옮기면 새 스캔 없이 다음에 게이트를 평가할 때 빌드 게이트 카운트에서 빠집니다. `Suppressed`는 카운트에서 빠지지 않습니다. [빌드 게이트가 세는 것](../user-guide/merge-gates.md#gate-conditions), [Triage](../user-guide/triage.md), [취약점](../user-guide/vulnerabilities.md#vex-상태-머신)을 참고하세요.
 
 ### VEX 문서를 생성하거나 가져올 수 있나요? {#vex-export}
 
@@ -132,7 +132,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ### 역할에는 무엇이 있나요? {#roles}
 
-Super Admin(배포 전체), Team Admin(팀 설정·팀원), Developer(스캔 실행·결과 조회)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
+Super Admin(배포 전체), Team Admin(팀의 프로젝트·정책·승인), Developer(스캔 실행·결과 조회)입니다. [관리자 → 사용자와 팀](../admin-guide/users-and-teams.md)과 [모범 사례 → 팀 구조](../best-practices/team-structure.md)를 참고하세요.
 
 ### 백업과 복원은 어떻게 하나요? {#backup}
 

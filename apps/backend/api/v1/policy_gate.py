@@ -103,13 +103,14 @@ from services.gate_checks import (
     top_violations,
 )
 from services.gate_sarif import build_sarif
+from services.group_role import assert_may_write_project
 from services.host_text import TOP_VIOLATIONS, verdict_links
 from services.policy_gate import (
     _CLOSED_FINDING_STATUSES,
     GateResult,
     evaluate_gate,
 )
-from services.project_service import ProjectError, ProjectNotFound
+from services.project_service import ProjectError, ProjectForbidden, ProjectNotFound
 from services.sca_comment import (
     CommentSummary,
     CommitStatusNote,
@@ -1063,6 +1064,12 @@ async def post_pr_comment_endpoint(
         # problem would tell a caller outside the team that the scan exists
         # and name the project it belongs to.
         return scan_not_found
+    # Posting writes to the forge; a dry run only reads.
+    if not payload.dry_run:
+        try:
+            await assert_may_write_project(session, actor, project.team_id, refuse=ProjectForbidden)
+        except ProjectForbidden as exc:
+            return _problem_for_project_error(request, exc)
 
     # Comment on the scan the caller named, when that scan actually carries a
     # verdict. CI posts this immediately after polling its own scan to

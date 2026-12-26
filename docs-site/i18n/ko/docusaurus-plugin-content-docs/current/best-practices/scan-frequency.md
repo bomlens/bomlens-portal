@@ -11,7 +11,7 @@ sidebar_position: 1
 프로젝트를 얼마나 자주 스캔해야 할까요? 짧게 답하면, **새 CVE를 잡으려고 시간에 맞춰 스캔하지 말고 소스가 바뀔 때 스캔합니다.** 소스 스캔은 의존성 트리를 다시 읽습니다. 트리가 그대로인데 새로 알려진 취약점은 재스캔 없이 Trivy DB 재매칭 beat가 자동으로 탐지합니다. 이 페이지는 큐나 디스크를 넘치게 하지 않으면서 결과를 최신으로 유지하는 주기를 정하도록 돕습니다.
 
 :::note 대상 독자
-자기 팀의 스캔 정책을 정하는 `team_admin`·`super_admin`. CI 트리거와 [스캔 수명 주기](../user-guide/scans.md)에 익숙하다고 가정합니다. 이 문서는 결정 가이드입니다 — 멈추거나 실패한 스캔의 복구는 [on-call 런북](../admin-guide/oncall-runbook.md)을 참고하십시오.
+자기 팀의 스캔 정책을 정하는 팀 관리자·`super_admin`. CI 트리거와 [스캔 수명 주기](../user-guide/scans.md)에 익숙하다고 가정합니다. 이 문서는 결정 가이드입니다 — 멈추거나 실패한 스캔의 복구는 [on-call 런북](../admin-guide/oncall-runbook.md)을 참고하십시오.
 :::
 
 ## 자주 혼동되는 두 축 {#two-axes}
@@ -51,9 +51,9 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 이미 배포 중인 의존성에 대해 새로 공개된 CVE를 탐지하려고 스캔을 **예약하지 않습니다**. 두 백그라운드 작업이 그 일을 처리합니다.
 
 1. **Trivy DB 갱신**이 갱신된 취약점 데이터베이스를 받아 옵니다(기본 주간). [취약점 데이터](../admin-guide/vulnerability-data.md)를 참고하십시오.
-2. **재매칭 beat**가 몇 시간마다 기존 SBOM을 갱신된 데이터에 다시 대조하고, 새 항목마다 `cve_detected` 알림을 올립니다 — 사용자 관점의 설명은 [재탐지](../user-guide/vulnerabilities.md#재탐지)입니다.
+2. **재매칭 beat**가 몇 시간마다 기존 SBOM을 갱신된 데이터에 다시 대조하고, 배포에 웹훅이 설정되어 있으면 새 Critical·High CVE마다 Slack·Teams 메시지를 보냅니다 — 사용자 관점의 설명은 [재탐지](../user-guide/vulnerabilities.md#재탐지)입니다.
 
-그래서 소스 변경이 없는 유휴 프로젝트도 새 CVE 알림을 받습니다. 주기는 **소스 변경**의 문제이고 최신성은 **데이터베이스**의 문제이며, 데이터베이스는 이미 처리됩니다.
+그래서 소스 변경이 없는 유휴 프로젝트도 새 결과를 받고, 새 Critical·High CVE는 배포의 Slack·Teams 채널에 알림이 갑니다. 주기는 **소스 변경**의 문제이고 최신성은 **데이터베이스**의 문제이며, 데이터베이스는 이미 처리됩니다.
 
 :::caution 오래된 Trivy DB는 재탐지를 조용히 굶깁니다
 재매칭 beat는 자신이 읽는 데이터베이스만큼만 최신입니다. Trivy DB 갱신이 계속 실패하면, 스캔은 여전히 성공하더라도 새 CVE가 들어오지 않습니다. 이는 스캔 주기 결정이 아니라 데이터 최신성 사고입니다. [on-call 런북 시나리오 1](../admin-guide/oncall-runbook.md#scenario-1--trivy-db-stale-or-missing)로 진단·복구하십시오. `/admin/health`의 **Vulnerability data** 카드에서 오래됨 여부를 확인하십시오.
@@ -89,7 +89,7 @@ CI가 지나치게 잦다면, 스캔 단계를 의존성 매니페스트(`packag
 <!-- docs-uat: id=bp-scan-frequency-2 kind=manual tier=manual -->
 2. `main`으로의 push가 `main` 대상의 새 live 스냅샷을 만듭니다(이전 스냅샷은 프로젝트 스캔 이력에서 대체됨으로 표시됩니다).
 <!-- docs-uat: id=bp-scan-frequency-3 kind=manual tier=manual -->
-3. 최근 소스 스캔이 **없는** 프로젝트도 Trivy DB 갱신 후 새 `cve_detected` 알림을 보여 줍니다 — 예약이 아니라 재매칭 beat가 CVE 최신성을 담당한다는 증거입니다.
+3. 최근 소스 스캔이 **없는** 프로젝트도 Trivy DB 갱신 후 **취약점** 탭에 새 결과가 나타납니다 — 예약이 아니라 재매칭 beat가 CVE 최신성을 담당한다는 증거입니다.
 <!-- docs-uat: id=bp-scan-frequency-4 kind=manual tier=manual -->
 4. `/admin/health`의 **Vulnerability data** 카드가 최근 갱신(최신성 `fresh`)을 보고하여, beat가 대조할 최신 데이터가 있습니다.
 <!-- docs-uat: id=bp-scan-frequency-5 kind=manual tier=manual -->

@@ -717,6 +717,26 @@ def test_safe_stderr_caps_length() -> None:
     assert len(out) <= 1000
 
 
+def test_safe_stderr_keeps_the_error_cosign_prints_last() -> None:
+    """cosign prints deprecation notices and the Sigstore terms before the error."""
+    from integrations import cosign
+
+    notices = b"Flag --new-bundle-format has been deprecated\n" * 40
+    error = b'Error: signing b: Post "https://rekor.example.com/api": connection refused'
+    out = cosign._safe_stderr(notices + error)
+    assert len(out) == 1000
+    assert out.endswith("connection refused")
+
+
+def test_safe_stderr_scrubs_before_it_cuts() -> None:
+    """A cut that fell inside a secret would leave a tail no pattern matches."""
+    from integrations import cosign
+
+    secret = b"COSIGN_PASSWORD=" + b"s3cr3t" * 20
+    out = cosign._safe_stderr(b"n" * 200 + b" " + secret + b" " + b"y" * 950)
+    assert "s3cr3t" not in out
+
+
 def test_nonzero_exit_stderr_is_scrubbed_in_result_path(
     real_backend: None, cosign_installed: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

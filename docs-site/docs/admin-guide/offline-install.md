@@ -28,20 +28,18 @@ endpoint, nothing.
 
 | Component | Source | Always present? |
 |---|---|---|
-| The six images `docker-compose.yml` pulls | `docker save` | Yes |
+| Every image `docker-compose.yml` names | `docker save` | Yes |
 | Trivy vulnerability DB snapshot | `trivy --download-db-only` | Best-effort - omitted if `trivy` is not installed on the build host, or the download fails |
 | Trivy Java DB snapshot | `trivy --download-java-db-only` | Best-effort - a smaller nice-to-have; a missing one only affects jar-to-Maven-coordinate matching |
 | `charts/trustedoss/` | copied | Yes |
 | `docker-compose.yml`, `docker-compose.dev.yml`, `.env.example` | copied | Yes |
 
-The six images are traefik, postgres, redis, `bomlens-portal-backend`,
-`bomlens-portal-backend-worker`, and `bomlens-portal-frontend`. The originating issue for
-this feature described "four images"; measured against `docker-compose.yml`
-rather than assumed, the compose stack actually pulls six distinct image
-references (the backend-worker image is reused by three services -
-`worker-scan`, `worker-default`, and `beat` - but that is still one image to
-save and load). An air-gapped `docker-compose up` needs the whole set or it
-stalls on whichever image is missing, so the bundle carries all six.
+The images are traefik, postgres, redis, `docker-socket-proxy`,
+`bomlens-portal-backend`, `bomlens-portal-backend-worker` and
+`bomlens-portal-frontend`. The script reads the list from
+`docker-compose.yml`, and an air-gapped `docker-compose up` needs all of them.
+Bundles built by 0.30.2 and earlier leave out `docker-socket-proxy`; build the
+bundle with this release's script.
 
 ## 1. Build the bundle (on a connected host)
 
@@ -73,7 +71,7 @@ Without `-o`, the bundle is written to the repository root as
 named it `trusca-offline-bundle-<tag>.tar`; `install.sh --offline` accepts
 either, because it reads the bundle's `MANIFEST.txt` rather than its name.
 
-The script pulls any of the six images not already present locally, then
+The script pulls any of the images not already present locally, then
 `docker save`s all of them into one tar, downloads the Trivy DB (and, best
 effort, the Java DB) into a scratch cache directory, copies the Helm chart
 and the three Compose/env files, and packs everything into a single output
@@ -134,7 +132,7 @@ With `--offline` set, `install.sh`:
    a missing sidecar, aborts immediately - nothing below runs against an
    unverified bundle) and checks every member path inside the tar for a
    path-traversal or absolute-path shape, before extracting anything.
-2. Extracts the bundle to a scratch directory and `docker load`s the six
+2. Extracts the bundle to a scratch directory and `docker load`s the
    images, then confirms every image the bundle's own `MANIFEST.txt` lists
    is actually present in the local Docker daemon afterward - this replaces
    the `docker-compose pull` step entirely, so nothing in the normal install
@@ -144,6 +142,14 @@ With `--offline` set, `install.sh`:
    `INSTALL_*` override) has no reason to match the tag the bundle was
    actually built with, and `docker-compose.yml` needs to resolve to the
    images that were just loaded, not pull a mismatched one from the network.
+   It also sets `DOCKER_SOCKET_PROXY_IMAGE` to the tag the bundle holds:
+   `docker-compose.yml` pins that image by digest, and a loaded image can be
+   looked up by its digest only on some Docker image stores. The line stays in
+   `.env`, so later releases keep using that image. Before you upgrade from a
+   registry, remove it to return to the pinned digest. Before you upgrade from
+   a new bundle, set it to the value in that bundle's `MANIFEST.txt`.
+   The script then checks that every image `docker-compose.yml` names is
+   loaded, and stops before it starts anything if one is missing.
 4. If the bundle carries a Trivy DB snapshot, seeds the `trivy-cache` named
    volume from it (via `docker-compose run` against the `worker-scan`
    service, so it lands on the correct volume regardless of this
@@ -175,9 +181,6 @@ reach, then remove those two lines from `.env`:
 - the BomLens image `ghcr.io/sktelecom/bomlens-deep-license`
 - the cdxgen language images under `ghcr.io/cdxgen/` that the execution plan
   chooses for stage 1 (see [Stage 1 images](#bomlens-stage1-images))
-
-The `docker-socket-proxy` image that the engine worker reaches Docker through
-is not in the bundle either.
 
 BomLens Portal runs the BomLens images by digest. Each is a multi-platform index, so
 copy the whole index; a copy of one platform's image has a different
@@ -295,8 +298,8 @@ The bundle carries `charts/trustedoss/` for a Helm-based deploy, but
 help a Kubernetes cluster, whose kubelets pull images through their own
 container runtime from a registry, not from `docker load` on your
 workstation. For a Helm install across an air gap you additionally need an
-internal registry reachable by every node, and to push the six images
-there (`docker load` the bundle locally, re-tag each image for your internal
+internal registry reachable by every node, and to push the images
+there, except `docker-socket-proxy`, which only Compose uses (`docker load` the bundle locally, re-tag each image for your internal
 registry, `docker push`) before `helm install` - the chart's own
 `image.repository` values then point at that internal registry the same way
 [Private registries](./private-registries.md) documents for the container

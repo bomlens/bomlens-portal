@@ -143,6 +143,13 @@
   border: 0;
 }
 
+.heroCommandHint {
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
 .heroCommandPrompt {
   color: hsl(var(--muted-foreground));
   user-select: none;

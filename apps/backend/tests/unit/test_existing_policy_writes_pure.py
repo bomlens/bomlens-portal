@@ -168,10 +168,13 @@ def test_making_a_gate_block_loosens_for_each_unapproved_exemption() -> None:
     """PR #842 review M-1: the exempt project of a group whose gate starts to
     block is a loosening; a group that already blocked, or a write that does
     not make it block, is not."""
-    from services.check_policy_service import RowValues, judge
+    from services.check_policy_service import RowValues, UnapprovedExemption, judge
 
     exempt_project, other_project = uuid.uuid4(), uuid.uuid4()
-    exempt = {GRAND: [exempt_project], SIBLING: [other_project]}
+    exempt = {
+        GRAND: [UnapprovedExemption(exempt_project)],
+        SIBLING: [UnapprovedExemption(other_project)],
+    }
     blocking = judge(
         "iac",
         GROUPS,

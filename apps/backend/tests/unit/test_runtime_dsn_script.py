@@ -67,7 +67,7 @@ def _code(name: str) -> str:
 
 def test_upgrade_removes_containers_before_it_starts_them_and_keeps_volumes() -> None:
     code = _code("upgrade.sh")
-    up = code.index('docker-compose "${COMPOSE_ARGS[@]}" up -d\n')
+    up = code.index('start_stack_and_migrate docker-compose "${COMPOSE_ARGS[@]}"')
     assert code.index('docker-compose "${COMPOSE_ARGS[@]}" rm -f\n') < up
     assert code.index("runtime_dsn_prepare\n") < code.index('"${COMPOSE_ARGS[@]}" pull')
     assert "down -v" not in code and "rm -f -v" not in code and "rm -fv" not in code
@@ -77,7 +77,10 @@ def test_restore_removes_the_stopped_application_containers() -> None:
     code = _code("restore.sh")
     # dc is the script's docker-compose with the install's own compose files.
     assert 'dc() { docker-compose "${COMPOSE_ARGS[@]}" "$@"; }' in code
-    assert code.index('\ndc rm -f "${APP_SERVICES[@]}"') < code.index("\ndc up -d")
+    removed = code.index('\ndc rm -f "${APP_SERVICES[@]}"')
+    # One role, and separate roles.
+    assert removed < code.index("\n  dc up -d")
+    assert removed < code.index("\n  start_stack_and_migrate dc ")
     lists = re.findall(r"APP_SERVICES=\(([^)]*)\)", code)
     assert lists, "no list of application services found"
     assert all("postgres" not in names.split() for names in lists)

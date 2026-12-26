@@ -21,6 +21,15 @@ Two directory naming formats coexist in this release:
 - **CLI legacy** — `backups/YYYY-MM-DD-HHMMSS/` (used by `scripts/backup.sh` and the examples below).
 - **UI / Celery** — `backups/(auto|manual)-YYYYMMDDTHHMMSSZ/` (used by `apps/backend/tasks/backup.py` and the `/admin/backup` page; the prefix marks whether the backup came from the daily Celery Beat job or an operator click). The `auto-` retention sweep that the [Trigger a backup](#trigger-a-backup) section refers to keys off this prefix.
 
+The two formats also live in two different places on a Compose install:
+
+| Made by | Where it is stored | Format |
+|---|---|---|
+| `scripts/backup.sh` (run on the host) | the `backups/` directory next to `docker-compose.yml` | CLI legacy |
+| The daily Celery Beat job and the `/admin/backup` page | the `backups-data` named volume, mounted at `/opt/trustedoss/backups` in the containers | UI / Celery |
+
+The host's `backups/` directory does not contain the daily or UI backups. To copy those off the host, take them out of the volume first, as described in [Off-host storage](#off-host-storage).
+
 Both formats hold the same files (`postgres.sql.gz`, `workspace.tar.gz`, `security-checks.tar.gz`, `manifest.json`) and are interchangeable on the restore side; the restore script (and the UI restore endpoint) accept either.
 
 ```
@@ -32,7 +41,7 @@ backups/2026-05-09-030000/
 ```
 
 - **`postgres.sql.gz`** — full logical dump with `--clean --if-exists`. Re-applying it drops + recreates objects, then re-inserts data.
-- **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, or a host directory if an override file mounts one there. `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), the cdxgen SBOM cache (`<scan_id>/cdxgen/`), and the signed SBOM and signature of each project's latest signed scan (`sbom-signatures/`).
+- **`workspace.tar.gz`**: the scan workspace, which compose mounts at `/workspace`. That is the `workspace` named volume, which an override file can [point at a host directory](./disk-and-health.md#workspace-host-directory). `.git` directories are left out: a scan that is still running keeps its clone token in `.git/config`. `backup.sh` reads it through the backend container, so it needs the backend running; without it the backup is DB-only and the manifest says `has_workspace: false`. The archive holds one top-level directory, `workspace/`. Contains the per-scan source clones (`<scan_id>/source/`), the scancode license-detection output (`<scan_id>/scancode/scancode.json`), the cdxgen SBOM cache (`<scan_id>/cdxgen/`), and the signed SBOM and signature of each project's latest signed scan (`sbom-signatures/`).
 - **`security-checks.tar.gz`**: the cleaned copies of [security check uploads](./security-check-uploads.md). The `incoming/` directory (uploads not processed yet, which can contain secrets) is never included. Backups started from the UI or the daily job run on `worker-security-check`.
 - **`manifest.json`**: `timestamp`, `alembic_head`, `db_size`, `workspace_path`, `has_workspace`, `has_security_checks`, and a SHA-256 checksum for each file. The restore script checks the files against the checksums before it changes anything, and compares `alembic_head` with the live state afterwards.
 
@@ -112,7 +121,7 @@ Daily backups at **00:00 UTC** are scheduled by default in `apps/backend/tasks/b
 
 **Upload and restore…** accepts a previously downloaded `.tar.gz` archive (the bundle that `scripts/backup.sh` produces).
 
-1. Click **Upload and restore…** in the page header and select the archive (max **10 GB**; larger backups must use the CLI restore path). A confirmation dialog opens.
+1. Click **Upload and restore…** in the page header and select the archive. The limits are 10 GB for the uploaded file, 5 GiB for any single file inside it, and 50 GiB for everything once unpacked. Check the unpacked size before you upload: a workspace archive over a limit fails after the database has been restored. Restore larger backups with `scripts/restore.sh` on Compose, which applies none of these limits. A confirmation dialog opens.
 2. Read the warning in the dialog carefully. The restore overwrites the live database and workspace. The dialog also names the file you picked.
 3. Type the word **`restore`** (lower case, exact match) into the confirmation field. The red **Restore** button stays disabled until the typing-gate matches.
 4. Click **Restore**. **Cancel**, the close button or Escape closes the dialog without uploading anything.
@@ -124,6 +133,10 @@ Once the typing-gate matches, the destructive **Restore** button enables. The sc
 ![Admin backup — typing-gate satisfied, Restore button enabled](/img/screenshots/admin-backup-restore-typing-gate-enabled.png)
 
 The frontend submits the form with an explicit `X-Confirm-Restore: yes` header alongside the typed confirmation; the backend validates **both** the header and the `super_admin` role before queuing the restore task. Missing or mismatched headers return **HTTP 412 (Precondition Failed)** with a problem document carrying `type=urn:trustedoss:problem:restore_confirmation_required` and `title="Restore confirmation header missing"`. The 412 status matches RFC 9110 §15.5.13 — the request shape is well-formed; what is missing is the destructive-restore precondition. The double-gate is deliberate — restore is destructive and irreversible.
+
+The database is restored in one transaction that stops at the first error, and the workspace is replaced only after it succeeds. A damaged dump, a dump that was cut short, or an SQL error ends the restore as failed, and the database and the workspace stay as they were. The reason is in the audit log (`backup.restore_failed`).
+
+An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
 
 Progress streams the same way as a manual backup. A completed restore flips the row to `succeeded` and the live application reflects the restored state immediately (existing JWTs are revoked because the user table itself is replaced).
 
@@ -208,9 +221,18 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
   ./auto-20260509T000000Z
 ```
 
-**Restore.** Use **Upload and restore** on `/admin/backup` (archives up to
-10 GB). The uploaded archive is staged on the same PVC before the worker
-restores it.
+**Restore.** Use **Upload and restore** on `/admin/backup`. The uploaded
+archive is staged on the same PVC before the worker restores it. The same
+limits apply as in [Upload + restore from the UI](#upload--restore-from-the-ui):
+10 GB for the file, 5 GiB per file inside it, 50 GiB unpacked. `scripts/restore.sh` drives
+`docker-compose`, so there is no command-line restore for a Helm install; a
+backup beyond these limits cannot be restored through the chart.
+
+A cluster whose portal runs under [separate database roles](./hardening.md)
+cannot restore from this screen. The backups hold a plain `pg_dump`, so restore
+one with `psql` as the owner role, then grant the runtime role its privileges
+again. On `audit_logs` grant it only `SELECT` and `INSERT`, and run
+`REVOKE ALL ON FUNCTION audit_logs_scrub_pii(uuid) FROM PUBLIC`.
 
 **Uninstall.** The chart annotates its PVC with
 `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the backups in
@@ -219,14 +241,25 @@ place. Delete the PVC yourself once you no longer need them, or set
 
 ## Off-host storage
 
-Local backups protect against database corruption but not against host loss. Move backups off-host as part of your retention policy:
+Local backups protect against database corruption but not against host loss. Move backups off-host as part of your retention policy.
+
+First copy the daily and UI backups out of the `backups-data` volume into the host's `backups/` directory. `docker-compose cp` does not exist in Compose V1, so use `docker cp` on the backend container:
+
+<!-- docs-uat: id=backup-copy-volume-backups kind=manual tier=manual -->
+```bash
+docker cp "$(docker-compose ps -q backend)":/opt/trustedoss/backups/. ./backups/
+```
+
+`scripts/backup.sh` deletes directories directly under `backups/` that are older than `BACKUP_RETENTION_DAYS` (7 by default), whatever their name, so copies taken out of the volume are removed by it too. Sync them off the host before the next `backup.sh` run, or run it with `--no-prune`.
+
+Then sync the directory. Run both commands from the directory that holds `docker-compose.yml` (the example uses `/opt/trustedoss-portal`):
 
 <!-- docs-uat: id=backup-offhost-s3 kind=shell ctx=host tier=nightly waiver=external-s3-credentials -->
 ```bash
 # Example: AWS S3 nightly sync (run after backup.sh)
 aws s3 sync /opt/trustedoss-portal/backups/ \
-  s3://acme-trustedoss-backups/ \
-  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "manifest.json" \
+  s3://acme-trustedoss-backups/backups/ \
+  --exclude "*" --include "*.sql.gz" --include "*.tar.gz" --include "*manifest.json" \
   --storage-class STANDARD_IA
 ```
 
@@ -255,14 +288,14 @@ The script:
 
 1. Checks every file against the checksums in `manifest.json` and checks that each archive reads to the end. A mismatch, a file the manifest does not list, a file the manifest records that is missing, or a damaged archive stops the restore here, before anything is stopped. So does a workspace archive with an entry that would land outside the workspace: an absolute or `..` path, a hard link, a symlink pointing outside it, or more than one top-level directory. So does a database dump that does not end with the line pg_dump writes when it finishes (`-- PostgreSQL database dump complete`), checksums or not, since a dump cut short would otherwise restore as a partial database. A backup whose manifest has no checksums (taken by an older release) is still restored, and the script says the checksum check was skipped.
 
-   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore.
+   The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore. The same goes for an archive you upload on `/admin/backup`: a restore runs its dump with `psql`, so upload only backups you trust.
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
 3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
 5. Restarts the application containers.
 6. Verifies the live Alembic head matches `manifest.json` and warns if not.
 
-The containers start with the `IMAGE_TAG` in `.env`. When the backend starts with `AUTO_MIGRATE=true` (the default) on a newer release than the backup, it migrates the restored database to that release's schema. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
+The containers start with the `IMAGE_TAG` in `.env`. On a newer release than the backup, the restored database is migrated to that release's schema: by the backend with `AUTO_MIGRATE=true` (the default), or by `restore.sh` with separate database roles. To go back to an earlier release, set `IMAGE_TAG` first; see [Rollback](../installation/upgrade.md#rollback).
 
 A successful restore prints:
 
@@ -293,6 +326,18 @@ If the host is lost entirely:
    docker-compose stop backend frontend worker-scan worker-default worker-security-check beat
    ```
 
+   Then replace the values the installer generated in `.env` with those of the lost host. They are not in the backup, so keep a copy with your other secrets:
+
+   | Value | Without it |
+   |---|---|
+   | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again |
+   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read |
+   | `SECRET_KEY` | Everyone has to sign in again |
+   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes no longer match the older ones |
+   | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have |
+
+   Keep the new `POSTGRES_PASSWORD`: the new database was created with it. Step 5 recreates the containers with the values you put back.
+
 4. **Copy a backup** from off-host storage:
 
    ```bash
@@ -321,7 +366,7 @@ The portal does not support `alembic downgrade`. If you upgrade to a release who
 
 Resolution: the restored database is at the **older** head. The current container code is at the **newer** head. Two options:
 
-1. **Roll the code back**: `IMAGE_TAG` in `.env` to the version that produced the backup, then `docker-compose up -d`. The schema and code now match.
+1. **Roll the code back**: follow the [Rollback](../installation/upgrade.md#rollback) section of the upgrade guide, with `backup` set to this backup's directory and `<previous-version>` set to the release that made it. Do not only set `IMAGE_TAG` and run `scripts/restore.sh`: the newer release has already migrated the restored database, and a dump cannot drop tables that newer tables depend on, so the restore fails and rolls back. The Rollback section empties the schema first. With [separate database roles](./hardening.md) and a backup that holds no privileges (one the daily job or `/admin/backup` made), run `scripts/upgrade.sh` after emptying the schema and before `scripts/restore.sh`.
 2. **Re-apply forward migrations** — `alembic upgrade head` on the restored database. Forward-only data migrations should re-run cleanly because they are idempotent. **Test this in a staging environment first.**
 
 We recommend option (1) for incident recovery and option (2) only as a deliberate planned step.
@@ -413,7 +458,7 @@ The script runs `pg_dump` inside the postgres container — there should be no h
 <!-- docs-uat: id=backup-troubleshoot-roles kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
 docker-compose exec postgres \
-  psql -U postgres -c '\du'
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\du"'
 ```
 
 ### Restore stops with "checksum mismatch" or "is damaged"

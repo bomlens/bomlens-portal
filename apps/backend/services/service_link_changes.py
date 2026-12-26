@@ -43,7 +43,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 from sqlalchemy import select
@@ -79,6 +79,9 @@ ACTIONS: tuple[str, ...] = (LINK, UNLINK)
 
 #: The field a loosened entry names: the project's service contexts.
 CONTEXTS_FIELD = "service_contexts"
+
+#: Projects a refused move names; the count is always complete.
+LOWERED_LIST_LIMIT = 100
 
 
 def label(context: ServiceContext) -> str:
@@ -142,7 +145,8 @@ async def owner_move_lowering(
     new_organization_id: uuid.UUID,
 ) -> ReparentLowering:
     """What moving *service* to *new_owner_id* does to the effective service
-    tier of its live linked projects.
+    tier of its linked projects, archived ones included: a restored project
+    is read with the links it has then.
 
     Before: the project's contexts as the gate counts them now
     (:func:`project_contexts`). After: the same without this service, plus
@@ -152,13 +156,13 @@ async def owner_move_lowering(
     old owner's stored tree. The same lowering test as the link gate."""
     rows = (
         await session.execute(
-            select(Project.id, Project.group_id)
+            select(Project.id, Project.group_id, Project.archived_at.is_not(None).label("archived"))
             .join(ServiceProject, ServiceProject.project_id == Project.id)
-            .where(ServiceProject.service_id == service.id, Project.archived_at.is_(None))
+            .where(ServiceProject.service_id == service.id)
             .order_by(Project.id)
         )
     ).all()
-    lowered = 0
+    lowered: list[LoweredProject] = []
     for row in rows:
         linked = await project_contexts(session, row.id)
         before = {context for _service_id, context in linked}
@@ -175,17 +179,38 @@ async def owner_move_lowering(
         if counted_after.first() is not None:
             after.add((service.exposure, service.environment))
         if service_set_change_lowers_priority(before, after):
-            lowered += 1
-    return ReparentLowering(project_count=lowered, service_names=(service.name,) if lowered else ())
+            lowered.append(LoweredProject(row.id, row.archived))
+    return ReparentLowering(
+        projects=tuple(lowered), service_names=(service.name,) if lowered else ()
+    )
+
+
+class LoweredProject(NamedTuple):
+    """A project whose effective service tier a move lowers."""
+
+    project_id: uuid.UUID
+    archived: bool
+
+
+def lowered_projects_payload(projects: Iterable[LoweredProject]) -> list[dict[str, Any]]:
+    """The projects as a refusal names them, at most :data:`LOWERED_LIST_LIMIT`."""
+    return [
+        {"project_id": str(item.project_id), "archived": item.archived}
+        for item in list(projects)[:LOWERED_LIST_LIMIT]
+    ]
 
 
 @dataclass(frozen=True)
 class ReparentLowering:
-    """The live projects of a moved subtree whose effective service tier the
-    move lowers, counted, and the services whose links make it so, by name."""
+    """The projects of a moved subtree, archived or not, whose effective
+    service tier the move lowers, and the services whose links make it so, by name."""
 
-    project_count: int = 0
+    projects: tuple[LoweredProject, ...] = ()
     service_names: tuple[str, ...] = ()
+
+    @property
+    def project_count(self) -> int:
+        return len(self.projects)
 
 
 async def reparent_lowering(
@@ -201,17 +226,17 @@ async def reparent_lowering(
     A move changes the paths of the moved subtree only, and a link counts
     when its project is in the service's owner tree
     (:func:`services.group_service.in_subtree`, the in-memory form of the
-    reads' predicate). So only the subtree's live projects can change: a
+    reads' predicate). So only the subtree's projects can change: a
     link the move leaves outside its owner tree stops counting, one it
     brings back in counts again. Each project's contexts before and after
     go through the link gate's own test
     (:func:`services.finding_priority.service_set_change_lowers_priority`).
     """
     from services.group_service import in_subtree
-    from services.policy_loosening_preview import _live_projects, _subtree, moved_path
+    from services.policy_loosening_preview import _projects_in, _subtree, moved_path
 
     subtree = await _subtree(session, group_id)
-    projects = await _live_projects(session, list(subtree))
+    projects = await _projects_in(session, list(subtree))
     if not projects:
         return ReparentLowering()
     group_of = dict(projects)
@@ -231,10 +256,20 @@ async def reparent_lowering(
             )
         )
     ).all()
+    archived = set(
+        (
+            await session.execute(
+                select(Project.id).where(
+                    Project.id.in_(list({link.project_id for link in links})),
+                    Project.archived_at.is_not(None),
+                )
+            )
+        ).scalars()
+    )
     by_project: dict[uuid.UUID, list[Any]] = {}
     for link in links:
         by_project.setdefault(link.project_id, []).append(link)
-    lowered = 0
+    lowered: list[LoweredProject] = []
     names: set[str] = set()
     for project_id, project_links in by_project.items():
         project_group = group_of[project_id]
@@ -254,9 +289,9 @@ async def reparent_lowering(
             {(link.exposure, link.environment) for link in counted_before},
             {(link.exposure, link.environment) for link in counted_after},
         ):
-            lowered += 1
+            lowered.append(LoweredProject(project_id, project_id in archived))
             names.update(link.name for link in counted_before ^ counted_after)
-    return ReparentLowering(project_count=lowered, service_names=tuple(sorted(names)))
+    return ReparentLowering(projects=tuple(sorted(lowered)), service_names=tuple(sorted(names)))
 
 
 def contexts_after(

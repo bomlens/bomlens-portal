@@ -136,7 +136,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | `TRUSTEDOSS_PIN_COMMIT` | no | `false` | `true`이면 exit_code 모드의 스캔도 브랜치 대신 `CI_COMMIT_SHA`를 정확히 체크아웃합니다. |
 | `TRUSTEDOSS_UPLOAD_BUILT_COMMIT` | no | `false` | `true`이면 exit_code 모드의 SARIF 업로드 잡도 status 모드처럼 머지 요청의 소스 브랜치 헤드 대신 `CI_COMMIT_SHA`를 기록합니다. 파이프라인 전체에 설정합니다. 0.32.0부터 기본값 예정입니다. [SARIF 업로드](sarif-upload.md#gitlab-ci)를 참고하십시오. |
 | `TRUSTEDOSS_VERDICT_TIMEOUT` | no | `600` | status 모드에서 게이트가 아직 실행 중일 때 기다리는 최대 초. |
-| `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | 향후 GitLab Notes API 통합용 예약. 현재 릴리스에서는 요청이 스테이징되지만 백엔드가 전송할 수 없습니다 — 위 경고 참고. |
+| `TRUSTEDOSS_POST_MR_COMMENT` | no | `true` | `true`이면 머지 요청 파이프라인에서 SCA 보고서를 머지 요청 노트로 답니다. 포털에 `GITLAB_TOKEN`이 필요합니다(페이지 맨 위 안내 참고). 다른 값이면 이 단계를 건너뜁니다. |
 
 게이트 결과의 `gate` 값은 `pass` 또는 `fail`입니다. 그 밖의 값이 오면 판정을 기록하기 전에 `FATAL:` 줄을 남기고 종료 코드 1로 작업을 멈춥니다. 게이트 엔드포인트가 예상하지 못한 HTTP 상태를 돌려줄 때와 같은 처리이고, `TRUSTEDOSS_FAIL_ON_GATE`가 `false`여도 마찬가지입니다. 템플릿이 읽지 못한 판정을 통과로 다루지 않기 위해서입니다.
 
@@ -259,7 +259,12 @@ GitLab은 빈 변수를 제거합니다. 관련 환경 / 브랜치에 `TRUSTEDOS
 
 ### MR 노트가 게시되지 않음
 
-현재 릴리스에서는 정상 동작입니다 — GitLab Notes API 클라이언트가 아직 출하되지 않았습니다(페이지 상단 경고 참고). verdict를 표면화하려면 GitLab 측에서 빌드 게이트 종료 코드(`TRUSTEDOSS_FAIL_ON_GATE=true`)를 사용하세요.
+이 단계는 머지 요청 파이프라인(`CI_PIPELINE_SOURCE`가 `merge_request_event`)이고 `TRUSTEDOSS_POST_MR_COMMENT`가 `true`일 때만 실행합니다. 포털이 요청을 받으면 잡 로그에 `MR comment ...`가, 받지 못하면 `WARN:` 줄이 나옵니다. 노트 게시가 실패해도 잡은 실패하지 않습니다. 머지 요청 파이프라인인데도 노트가 없으면 다음 순서로 확인합니다.
+
+1. 포털에 `GITLAB_TOKEN`이 설정되어 있고 만료되지 않았는지 확인합니다.
+2. 토큰의 사용자가 스캔 대상 프로젝트에 노트를 쓸 수 있는지 확인합니다.
+3. 자체 호스팅 GitLab이면 `GITLAB_API_BASE`가 해당 인스턴스(`https://gitlab.example.com/api/v4`)를 가리키는지 확인합니다.
+4. 잡 로그의 `WARN:` 줄에 포털이 알려 준 이유가 있는지 읽습니다.
 
 ### 폴링 단계에서 잡이 시간 초과
 
@@ -267,7 +272,7 @@ GitLab은 빈 변수를 제거합니다. 관련 환경 / 브랜치에 `TRUSTEDOS
 
 ### `POST /scans`에서 "Forbidden"
 
-Key에는 동작별 권한이 없으므로 `scan:trigger` 누락이 원인일 수 없습니다. 둘 중 하나입니다. 발급한 사용자가 그 프로젝트의 팀 구성원이 아니거나, Key가 `TRUSTEDOSS_PROJECT_ID`와 다른 프로젝트에 묶여 있습니다. **/integrations → API keys**에서 Key의 scope를 확인하세요.
+Key에는 동작별 권한이 없으므로 `scan:trigger` 누락이 원인일 수 없습니다. 셋 중 하나입니다. 발급한 사용자가 그 프로젝트의 팀 구성원이 아니거나, 그 팀에서의 역할이 `developer` 미만이거나, Key가 `TRUSTEDOSS_PROJECT_ID`와 다른 프로젝트에 묶여 있습니다. **/integrations → API keys**에서 Key의 scope를, 그리고 프로젝트 팀에서 발급자의 역할을 확인하세요.
 
 참고로 `GET /gate-result`는 다른 프로젝트를 겨냥한 요청에 403이 아니라 404로 답합니다. 프로젝트의 존재 자체를 감추기 때문이고, 두 엔드포인트의 차이는 의도된 것입니다.
 

@@ -11,7 +11,7 @@ sidebar_position: 8
 CI and webhook automation trigger a scan on every push, pull request, and merge request. Left unbounded, that produces thousands of near-identical snapshots per project. The portal keeps the history useful and the disk bounded with a **retention model**: only the latest successful scan per target stays *live*, older snapshots are *superseded* and reclaimed after a grace window, and scans you explicitly mark as a release are kept forever.
 
 :::note Audience
-`super_admin` and `team_admin` operating a portal that receives automated scans. Familiarity with `.env` editing and `docker-compose up -d`. For the per-scan lifecycle (queued → running → succeeded), see [Scans](../user-guide/scans.md).
+`super_admin` and `group_admin` operating a portal that receives automated scans. Familiarity with `.env` editing and `docker-compose up -d`. For the per-scan lifecycle (queued → running → succeeded), see [Scans](../user-guide/scans.md).
 :::
 
 ## The retention model
@@ -134,11 +134,11 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 | Condition | Requirement / response |
 |---|---|
-| Caller role | `developer` or higher on the **owning** team. `force=true` requires `team_admin` or higher. |
+| Caller role | `developer` or higher on the **owning** team. `force=true` requires `group_admin` or higher. |
 | Other team's scan | `404 Not Found` — other teams' scans are existence-hidden. A `404` does not confirm the scan exists. |
-| Scan is `queued` or `running` | `409 Conflict` — the RFC 7807 body carries `scan_active: true`. An active scan cannot be deleted; [cancel it first](../user-guide/scans.md#cancel-a-scan), then delete. |
-| Scan has a `release` label, no `force` | `409 Conflict` — the RFC 7807 body carries `scan_release_protected: true`. Re-issue with `?force=true` as a `team_admin`. |
-| `force=true` by a non-`team_admin` | `403 Forbidden` — forcing the delete of a release-protected scan needs `team_admin`. |
+| Scan is `queued` or `running` | `409 Conflict`: the RFC 7807 body carries `scan_active: true`. An active scan cannot be deleted; [cancel it first](../user-guide/scans.md#cancel-a-scan), then delete. |
+| Scan has a `release` label, no `force` | `409 Conflict`: the RFC 7807 body carries `scan_release_protected: true`. Re-issue with `?force=true` as a `group_admin`. |
+| `force=true` by a non-`group_admin` | `403 Forbidden`: forcing the delete of a release-protected scan needs `group_admin`. |
 | Deleted | `204 No Content`. Artefacts and rows are gone; the audit log records a `scans` `delete` event. |
 
 ## Verify it worked

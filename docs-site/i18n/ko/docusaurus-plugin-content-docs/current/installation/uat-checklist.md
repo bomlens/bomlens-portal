@@ -80,7 +80,7 @@ bash scripts/install.sh
 ### (b) 비대화형
 
 ```bash
-INSTALL_HOST=http://portal.example.com \
+INSTALL_HOST=https://portal.example.com \
 INSTALL_ADMIN_EMAIL=admin@example.com \
 INSTALL_ADMIN_PASSWORD='ReplaceWithStrongPassphrase!' \
 bash scripts/install.sh --no-prompt
@@ -105,7 +105,7 @@ stdout에 한 번 출력합니다. 터미널이 스크롤되기 전에 캡처하
 ✓ super admin account ready
 
 Installation complete
-✓ BomLens Portal is running at: http://portal.example.com
+✓ BomLens Portal is running at: https://portal.example.com
 ```
 
 `docker-compose -f docker-compose.yml ps`의 모든 행이 `Up (healthy)`이어야

@@ -185,7 +185,7 @@ See [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md) for th
 
 ## Authorization (RBAC)
 
-`super_admin` (org), `team_admin` (per team), `developer` (per team). See [Users & teams → roles](../admin-guide/users-and-teams.md#roles).
+`super_admin` (org), Team Admin (per team), `developer` (per team). See [Users & teams → roles](../admin-guide/users-and-teams.md#roles).
 
 A request's effective role is derived from `(user, target_team)`. Cross-team API calls are 403.
 

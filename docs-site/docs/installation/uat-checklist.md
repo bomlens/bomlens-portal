@@ -80,7 +80,7 @@ The wizard asks for: public URL, super-admin email, super-admin password
 ### (b) Non-interactive
 
 ```bash
-INSTALL_HOST=http://portal.example.com \
+INSTALL_HOST=https://portal.example.com \
 INSTALL_ADMIN_EMAIL=admin@example.com \
 INSTALL_ADMIN_PASSWORD='ReplaceWithStrongPassphrase!' \
 bash scripts/install.sh --no-prompt
@@ -105,7 +105,7 @@ scrolls. Rotate it on first login.
 ✓ super admin account ready
 
 Installation complete
-✓ BomLens Portal is running at: http://portal.example.com
+✓ BomLens Portal is running at: https://portal.example.com
 ```
 
 `docker-compose -f docker-compose.yml ps` should show every row as

@@ -302,12 +302,16 @@ async def test_archive_project_cascade_matrix(
     project's `archived_at` must stay `None` either way, the outcome under
     test is authorization, not idempotency.
     """
-    from models import Project
+    from models import Project, Team
     from services.project_service import ProjectForbidden, archive_project
 
     user = await make_user(db_session)
     actor_group_id: uuid.UUID = getattr(fixture, actor_group_attr)
     target_project_id: uuid.UUID = getattr(fixture, target_project_attr)
+    # The write reads the role from the membership, not from the principal.
+    actor_group = await db_session.get(Team, actor_group_id)
+    assert actor_group is not None
+    await make_membership(db_session, user=user, team=actor_group)
     actor = principal_for(user, team_ids=[actor_group_id])
 
     should_succeed = cascade_on_access if cascade_enabled else (

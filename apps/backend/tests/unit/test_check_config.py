@@ -62,3 +62,37 @@ def test_catches_the_template_secret_key_incident(
     printed = capsys.readouterr().out
     assert "secret_key" in printed
     assert "template value" in printed
+
+
+@pytest.mark.parametrize(
+    ("app_env", "origins", "expected"),
+    [
+        ("prod", "http://localhost", 1),
+        ("prod", None, 1),
+        ("prod", "https://oss.example.com,http://other.example.com", 1),
+        ("prod", "https://oss.example.com", 0),
+        ("dev", "http://localhost:5173", 0),
+        ("dev", "*", 1),
+    ],
+)
+def test_applies_the_cors_rule_the_backend_starts_with(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    app_env: str,
+    origins: str | None,
+    expected: int,
+) -> None:
+    """``main.py`` refuses these at import, after the preflight had passed them."""
+    monkeypatch.setenv("APP_ENV", app_env)
+    monkeypatch.setenv("SECRET_KEY", "k3-" + "abcdef1234567890" * 3)
+    monkeypatch.setenv("API_KEY_HMAC_SECRET", "h7-" + "0987654321fedcba" * 3)
+    if origins is None:
+        monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    else:
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", origins)
+
+    code = check_config.run(quiet=True)
+    printed = capsys.readouterr().out
+
+    assert code == expected, printed
+    assert ("CORS_ALLOWED_ORIGINS" in printed) is bool(expected)

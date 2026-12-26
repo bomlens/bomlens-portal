@@ -1363,8 +1363,8 @@
       "active_title": "Archive project",
       "active_subtitle": "Archived projects are hidden from listings but their scan history is preserved.",
       "archived_title": "Archived",
-      "archived_subtitle": "This project is archived. Restore it to resume scanning.",
-      "confirm": "Archiving will hide this project from listings. Continue?"
+      "archived_subtitle": "This project is archived. A Team Admin can restore it to resume scanning.",
+      "confirm": "Archiving hides this project from listings and stops its scans. Only a Team Admin can restore it. Continue?"
     },
     "toast": {
       "saved": "Settings saved.",

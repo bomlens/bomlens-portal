@@ -174,9 +174,70 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- Password reset messages go only to the account's email address.
+- Outgoing request addresses are no longer written to the logs.
+- A restore from `/admin/backup` whose database part fails is recorded as
+  failed, and the database and the workspace stay as they were. `psql` ran
+  without `ON_ERROR_STOP`, so a dump with an error in it was reported as
+  restored and the workspace was replaced after it. A dump that was cut short
+  is refused, as `scripts/restore.sh` does.
+- The workspace archive leaves out `.git`, as `scripts/backup.sh` does.
+- `scripts/upgrade.sh` completes on an installation with separate database
+  roles. It ran the migration as the runtime role, which cannot change the
+  schema, and waited for a backend that is healthy only after the migration.
+  It now runs it as the owner role before the rest of the stack starts, and
+  neither script puts the owner's DSN, nor `install.sh` the first admin's
+  password, on a command line.
+  Before it stops a container it checks the owner's sign-in and `AUTO_MIGRATE`.
+- Daily backups and backups from `/admin/backup` work on an installation with
+  separate database roles. `pg_dump` runs as the runtime role, which could not
+  read `vulnerability_finding_verdict_archive`; migration 0145 lets it read,
+  not change, that table.
+- `/admin/backup` refuses a restore on such an installation before it starts and
+  names `scripts/restore.sh`. That script gives the runtime role its privileges
+  back when the backup holds none, as those two kinds do not.
+- `scripts/upgrade.sh`, run again after a failure, names the release and the
+  backup from before the first run in its rollback steps.
+- `scripts/bundle-offline.sh` packs every image `docker-compose.yml` names. It
+  left out `docker-socket-proxy`, so `install.sh --offline` stopped when the
+  stack started. That image is saved by tag, and the install sets the new
+  `DOCKER_SOCKET_PROXY_IMAGE` to it, because Docker's classic image store cannot
+  find a loaded image by digest. `install.sh --offline` names an image missing
+  from the bundle before it starts anything.
+- **Unarchive project** in the project settings always failed with 422, and
+  nothing else could restore a project. `PATCH /v1/projects/{id}` now accepts
+  `{"archived": false}` from a team admin. Approved exceptions, deadlines,
+  priorities and open gate verdicts are brought up to date; scans and webhook
+  deliveries missed meanwhile are not made up. `"archived": true` stays 422.
+- The declarations of archived projects also count when a policy change is
+  judged for approval, in the group move preview, and in the service tier check
+  of a group or service move, since a project can be restored. The change
+  request names the exempt projects and marks the archived ones.
+- A group or service move refused because it lowers a service tier now says so
+  on the screen, and the answer names the projects (`lowered_projects`).
 - The empty SLA cell's help text no longer says the severity has no SLA when the
   deadline has not been calculated yet. A newly seeded demo gives its findings SLA
   deadlines; an already seeded one is not updated.
+- `scripts/restore.sh` and the key rotation guide ran the encryption key check
+  in a form that does not start in the shipped image, and the restore reported
+  that as values left on an older key. Both now run
+  `python -m scripts.reencrypt_secrets`. An installation with no
+  `GITHUB_APP_ENCRYPTION_KEY` and no encrypted value passes the check, one with
+  values and no key is told so, and a check that could not run says that.
+- `scripts/install.sh` refuses an `http://` public URL in production before it
+  starts anything, and its default is `https://localhost`. The configuration
+  check in `install.sh`, `upgrade.sh` and the Helm hook now applies the
+  backend's rule for `CORS_ALLOWED_ORIGINS`; the backend used to pass the check
+  and then restart forever.
+- The log of a failed SBOM signing keeps the end of the cosign output, where the
+  error is, instead of the start.
+- XML password elements are hidden in scan logs.
+- Archiving or creating a project, starting, cancelling or deleting a scan,
+  uploading an SBOM or a source archive, issuing a project API key, asking for
+  a component approval and posting a pull request comment (a dry run excepted)
+  need `developer` or higher in the project's own group (403 otherwise). An API
+  key acts with its issuer's role. Issuing a webhook secret needs `group_admin`
+  in that group.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for

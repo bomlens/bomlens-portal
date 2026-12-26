@@ -17,6 +17,13 @@ This page is about that case. It is not about
 [air-gapped operation](./vulnerability-data.md#air-gapped), where there is no
 outbound connection to secure at all.
 
+:::caution Git hosts on a private address
+A certificate does not make every internal Git server reachable. A project whose
+Git host resolves to a private address cannot be registered or scanned in this
+release, whatever certificate it uses. See
+["Repository URL is invalid"](../user-guide/projects.md#repository-url-is-invalid).
+:::
+
 ## Two steps, in this order
 
 1. Put the certificate inside the containers.
