@@ -195,6 +195,72 @@
       "help": "When the daily SCA verdict consistency check last ran, in Unix seconds. No sample until it has run."
     },
     {
+      "name": "bomlens_portal_beat_last_published_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time beat last put a scheduled task on a queue. No sample when none is recorded or the record cannot be read."
+    },
+    {
+      "name": "bomlens_portal_installed_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time this installation was set up (its first organization)."
+    },
+    {
+      "name": "bomlens_portal_backup_auto_last_completed_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time the last automatic backup finished. Manual backups do not count. No sample until one has."
+    },
+    {
+      "name": "bomlens_portal_backup_last_restored_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time a backup was last restored in the portal. No sample until one has."
+    },
+    {
+      "name": "bomlens_portal_audit_export_last_run_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time of the last audit export run that reached the configured destination; 0 when none has. No sample without AUDIT_EXPORT_URL."
+    },
+    {
+      "name": "bomlens_portal_audit_export_last_advanced_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time the export position last moved (its creation if it never has)."
+    },
+    {
+      "name": "bomlens_portal_audit_export_oldest_pending_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time of the oldest audit row not yet exported. No sample when none waits."
+    },
+    {
+      "name": "bomlens_portal_audit_export_pending_rows",
+      "type": "gauge",
+      "labels": [],
+      "help": "Audit rows not yet exported, counted up to 10001."
+    },
+    {
+      "name": "bomlens_portal_schema_at_head",
+      "type": "gauge",
+      "labels": [],
+      "help": "1 when the database schema is at the revision this release expects, 0 when not."
+    },
+    {
+      "name": "bomlens_portal_rematch_uploads_without_original",
+      "type": "gauge",
+      "labels": [],
+      "help": "Newest SBOM uploads whose stored original is gone."
+    },
+    {
+      "name": "bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "Unix time the gate verdict repost last finished a run; 0 when none did in the last day. No sample while GATE_VERDICTS_ENABLED is off."
+    },
+    {
       "name": "bomlens_portal_broker_queue_backlog",
       "type": "gauge",
       "labels": [
@@ -209,6 +275,14 @@
       "labels": [],
       "help": "Age in seconds of the oldest scan still queued; 0 when nothing is queued.",
       "toggle": "QUEUE_BACKLOG_METRICS_ENABLED"
+    },
+    {
+      "name": "bomlens_portal_metrics_source_up",
+      "type": "gauge",
+      "labels": [
+        "source"
+      ],
+      "help": "1 when every read of this source in this scrape succeeded, 0 when one did not. The series it feeds have no sample then."
     }
   ]
 }

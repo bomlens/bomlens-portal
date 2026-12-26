@@ -15,11 +15,12 @@ groups:
   - name: bomlens-portal-scrape
     rules:
       - alert: TrustedOSSMetricsAbsent
-        # bomlens_portal_build_info is always 1 while /metrics is scraped, so
-        # its absence means every rule below has nothing to evaluate: the
-        # scrape broke, METRICS_ENABLED was turned off, or these rules were
-        # copied from a release whose series had other names (before 0.27.0
-        # they were trusca_*). Without this rule each of those is silent.
+        # bomlens_portal_build_info is always 1 while /metrics is scraped and
+        # its database answers, so its absence means the rules below have
+        # nothing to evaluate: the scrape broke, METRICS_ENABLED was turned
+        # off, the database does not answer, or these rules were copied from a
+        # release whose series had other names (before 0.27.0 they were
+        # trusca_*). Without this rule each of those is silent.
         expr: absent(bomlens_portal_build_info)
         for: 10m
         labels:
@@ -27,9 +28,21 @@ groups:
         annotations:
           summary: "No bomlens_portal_* series are being scraped"
           description: >-
-            Every other rule in this file evaluates to nothing until the
-            scrape returns. Check the scrape target, METRICS_ENABLED, and that
-            the rules match this release's series names.
+            Most other rules in this file evaluate to nothing until the
+            series returns. Check the scrape target, METRICS_ENABLED, the
+            database, and that the rules match this release's series names.
+
+      - alert: TrustedOSSMetricsSourceUnreadable
+        # A store the endpoint reads did not answer, so the series it feeds
+        # have no sample and the rules on them are quiet.
+        expr: bomlens_portal_metrics_source_up == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal metrics cannot read {{ $labels.source }}"
+          description: "See oncall-runbook.md Scenario 8."
+          runbook_scenario: "8"
 
   - name: bomlens-portal-vulnerability-database
     rules:
@@ -74,31 +87,128 @@ groups:
             value stops moving while everything else looks healthy.
 
       - alert: TrustedOSSAutoBackupNotSucceeding
-        # A task and outcome pair with no runs in the window has no sample at
-        # all, so "no successful backup" is an absent series, never a 0. The
-        # second half keeps this rule quiet while nothing is scraped, which
-        # TrustedOSSMetricsAbsent reports. It looks back an hour because a
-        # single missed scrape (a restart, an upgrade) would otherwise start
-        # the 3 days over. A manual backup also counts.
-        #
-        # absent() looks at every scraped portal at once. If one Prometheus
-        # scrapes several installations, copy this rule per installation and
-        # add its `job` label to both selectors.
-        #
-        # `for: 3d` IS the "3 days" in the runbook's Scenario 2 title: the
-        # expression asks about the trailing 24h window, and the rule fires
-        # once that has held continuously for 3 days. Retried and interrupted
-        # runs have outcomes of their own and do not count as succeeded.
-        expr: >-
-          absent(bomlens_portal_task_runs_24h{task="trustedoss.backup.run", outcome="succeeded"})
-          and on() last_over_time(bomlens_portal_build_info[1h])
-        for: 3d
+        # Judged on when the last automatic backup finished, not on task runs:
+        # a manual backup does not stand in for the schedule, and the time is
+        # kept in the database rather than in a 24h window of task history.
+        # Fires when the installation is older than 3 days and neither an
+        # automatic backup finished nor a restore happened in the last 3 days
+        # (a restored database has no record of the backup it came from). A
+        # series that was never written has no sample, so it cannot match the
+        # `unless`. Nothing fires while the database cannot be read
+        # (TrustedOSSMetricsSourceUnreadable reports that), and a missed scrape
+        # only delays this by the `for:`, because the expression compares
+        # times. With one Prometheus scraping several installations, each is
+        # matched by its own `job` and `instance` labels.
+        expr: |
+          (time() - bomlens_portal_installed_timestamp_seconds > 3 * 86400)
+          unless on(job, instance)
+            (time() - bomlens_portal_backup_auto_last_completed_timestamp_seconds <= 3 * 86400)
+          unless on(job, instance)
+            (time() - bomlens_portal_backup_last_restored_timestamp_seconds <= 3 * 86400)
+        for: 1h
         labels:
           severity: critical
         annotations:
-          summary: "BomLens Portal auto-backup has not succeeded in 3 days"
+          summary: "BomLens Portal auto-backup has not finished in 3 days"
           description: "See oncall-runbook.md Scenario 2."
           runbook_scenario: "2"
+
+  - name: bomlens-portal-scheduler
+    rules:
+      - alert: TrustedOSSBeatNotPublishing
+        # Entries run every five minutes, so three of them missed (the health
+        # page's threshold) means beat is not publishing.
+        expr: (time() - bomlens_portal_beat_last_published_timestamp_seconds) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal beat has stopped publishing scheduled tasks"
+          description: "See oncall-runbook.md Scenario 9."
+          runbook_scenario: "9"
+
+      - alert: TrustedOSSBeatNeverPublished
+        # No record at all while Redis answers: beat never ran against this
+        # Redis, or the record is not readable. Thirty minutes covers a new
+        # installation and an upgrade, where the first publish comes within
+        # five. `absent` looks at every scraped portal at once: copy this rule
+        # per installation and add its `job` label to both selectors.
+        expr: >-
+          absent(bomlens_portal_beat_last_published_timestamp_seconds)
+          and on() (bomlens_portal_metrics_source_up{source="redis"} == 1)
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal has no record of beat publishing"
+          description: "See oncall-runbook.md Scenario 9."
+          runbook_scenario: "9"
+
+      - alert: TrustedOSSGateVerdictRepostStalled
+        # Only published while GATE_VERDICTS_ENABLED is on; 0 when no run
+        # finished in the last day.
+        expr: (time() - bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds) > 900
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BomLens Portal is not reposting gate verdicts"
+          description: "See oncall-runbook.md Scenario 9."
+          runbook_scenario: "9"
+
+  - name: bomlens-portal-audit-export
+    rules:
+      # Only published while AUDIT_EXPORT_URL is set on the backend.
+      - alert: TrustedOSSAuditExportNotRunning
+        # The export runs every five minutes and only a delivered or empty run
+        # moves this time; 0 means none has yet.
+        expr: (time() - bomlens_portal_audit_export_last_run_timestamp_seconds) > 900
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal audit export has not completed a run"
+          description: "See oncall-runbook.md Scenario 10."
+          runbook_scenario: "10"
+
+      - alert: TrustedOSSAuditExportStuck
+        # Rows have waited half an hour and the position has not moved for 15
+        # minutes: a run completes but nothing advances, for example a session
+        # left open in a transaction.
+        expr: |
+          (time() - bomlens_portal_audit_export_oldest_pending_timestamp_seconds > 1800)
+          and on(job, instance)
+            (time() - bomlens_portal_audit_export_last_advanced_timestamp_seconds > 900)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BomLens Portal audit export position is not moving"
+          description: "See oncall-runbook.md Scenario 10."
+          runbook_scenario: "10"
+
+  - name: bomlens-portal-data
+    rules:
+      - alert: TrustedOSSSchemaBehind
+        # An upgrade migrates within this time.
+        expr: bomlens_portal_schema_at_head == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal database schema is not at the release's revision"
+          description: "See oncall-runbook.md Scenario 11."
+          runbook_scenario: "11"
+
+      - alert: TrustedOSSUploadOriginalLost
+        expr: bomlens_portal_rematch_uploads_without_original > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "BomLens Portal has lost the stored original of an upload"
+          description: "See oncall-runbook.md Scenario 12."
+          runbook_scenario: "12"
 
   - name: bomlens-portal-disk
     rules:
@@ -146,5 +256,17 @@ groups:
           severity: warning
         annotations:
           summary: "BomLens Portal default queue backlog is over threshold"
+          description: "See oncall-runbook.md Scenario 5."
+          runbook_scenario: "5"
+
+      - alert: TrustedOSSEngineQueueBacklogHigh
+        # Published only where the BomLens engine runs scans; same threshold
+        # as the scan queue, as on the health page.
+        expr: bomlens_portal_broker_queue_backlog{queue="trustedoss.engine"} > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "BomLens Portal engine queue backlog is over threshold"
           description: "See oncall-runbook.md Scenario 5."
           runbook_scenario: "5"

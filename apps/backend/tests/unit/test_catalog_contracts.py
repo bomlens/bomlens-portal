@@ -1336,11 +1336,9 @@ def test_the_severity_labels_a_metric_can_carry_are_the_finding_severities() -> 
     import inspect
 
     from models.scan import VULN_SEVERITY_VALUES
-    from services.metrics_service import render_metrics  # noqa: F401  (import guard)
+    from services.metrics_service import _open_findings_by_severity
 
-    source = inspect.getsource(
-        __import__("services.metrics_service", fromlist=["render_metrics"]).render_metrics
-    )
+    source = inspect.getsource(_open_findings_by_severity)
     assert "VULN_SEVERITY_VALUES" in source, (
         "the open-findings buckets must be seeded from the severity enum, not "
         "from a literal list that will fall behind it"
