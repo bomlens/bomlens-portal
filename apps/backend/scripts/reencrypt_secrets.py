@@ -99,6 +99,7 @@ async def _main() -> int:
         return 2
 
     from core.crypto import SecretEncryptionError, configured_keys, encryption_key_is_set
+    from core.db_errors import ENGINE_OPTIONS
     from services.key_rotation_service import count_encrypted, count_stale, reencrypt
 
     # None: no key is set and this environment refuses to derive one, which is
@@ -112,7 +113,7 @@ async def _main() -> int:
             return 2
         keys = None
 
-    engine = create_async_engine(url, future=True)
+    engine = create_async_engine(url, **ENGINE_OPTIONS, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:

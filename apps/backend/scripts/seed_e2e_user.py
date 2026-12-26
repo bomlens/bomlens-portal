@@ -1113,6 +1113,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     )
 
     from core.config import database_url
+    from core.db_errors import ENGINE_OPTIONS
     from core.security import (
         create_refresh_token,
         hash_password,
@@ -1173,7 +1174,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     if with_security_checks and not with_scan:
         with_scan = True
 
-    engine = create_async_engine(database_url(), pool_pre_ping=True, future=True)
+    engine = create_async_engine(database_url(), **ENGINE_OPTIONS, pool_pre_ping=True, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:

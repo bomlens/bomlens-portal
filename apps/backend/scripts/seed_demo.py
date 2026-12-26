@@ -493,6 +493,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
     )
 
     from core.config import database_url
+    from core.db_errors import ENGINE_OPTIONS
     from core.security import hash_password
     from models import (
         Component,
@@ -514,7 +515,7 @@ async def _seed(demo_only: bool = False) -> dict[str, Any]:  # noqa: PLR0915 —
         VulnerabilityFinding,
     )
 
-    engine = create_async_engine(database_url(), pool_pre_ping=True, future=True)
+    engine = create_async_engine(database_url(), **ENGINE_OPTIONS, pool_pre_ping=True, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
     try:

@@ -143,6 +143,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   fails when either committed file is out of date.
 - Project search returns the repository address in the form the project page
   shows, and compares against that form.
+- The log line of a database error names the constraint and the error code and
+  leaves the values out.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still
