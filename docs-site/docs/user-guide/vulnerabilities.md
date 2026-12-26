@@ -96,8 +96,8 @@ When several findings share the same disposition (for example, ten findings all 
 
 1. Tick the row-level checkboxes, or the header checkbox to select the rows loaded so far. The table loads 100 rows at a time as you scroll, and a selection holds at most 200 rows. If more than 200 findings share a disposition, narrow the filters and work through them in several rounds. The selection clears when you change the filters or the sort, so a stale selection cannot leak across views.
 2. The action bar at the top of the table shows the selected count and a **Set status to** list with the statuses that every selected row can move to. If the selected rows have no state in common that they can all move to, the list is disabled with a message explaining why. A `developer` is not offered **Suppressed**.
-3. Choose a status and **Apply**. The bulk action bar has no justification field, so move a finding that needs a justification (`Exploitable`, `Not affected`, `False positive`) from its drawer, one at a time.
-4. The result alert reads "N succeeded, M failed (of total)". It names at most 3 failed rows with the reason; for the rest it only counts them (**+N more**). The table reloads at once.
+3. Choose a status, enter the justification once and choose **Apply**. The same text is recorded on every row. `Exploitable`, `Not affected` and `False positive` need at least 10 characters, as in the drawer.
+4. The result alert reads "N succeeded, M failed (of total)". It names at most 3 failed rows with the reason; for the rest it only counts them (**+N more**). The table reloads at once. Refused rows stay selected and the justification stays in its field, so you can correct the request and apply it again.
 
 A request carries one target status for all selected rows. If your organization asks for a second person on that status (see [When a status needs a second person](./triage.md#transition-approvals)), the whole request is refused with `409` and no row changes.
 
@@ -106,6 +106,7 @@ The response is **per-row**: every selected finding gets an outcome. Each row ca
 - **transitioned**: `success: true`, `status_code: 200`, `error: null`. The status actually flipped.
 - **already_at_target**: `success: true`, `status_code: 200`, `error: "already_at_target"`. The row was already in the requested status; an idempotent no-op is a success, not a failure (it just writes no audit row).
 - **invalid_transition**: `success: false`, `status_code: 422`. The move is not allowed by the workflow matrix; the row carries `allowed_to` listing the legal next states.
+- **justification_required**: `success: false`, `status_code: 422`. The target needs a justification of at least 10 characters and the request had none, or a shorter one.
 - **forbidden**: `success: false`, `status_code: 403`. The actor's role is insufficient (e.g. a `developer` moving a row to `Suppressed`).
 - **not_found**: `success: false`, `status_code: 404`. The id is not a finding in this project.
 

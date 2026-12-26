@@ -54,6 +54,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   Writing needs `team_admin` by the nearest membership on the group path.
 - Reading a project's webhook status needs `team_admin` in the project's own
   group.
+- The bulk status change of SCA findings takes a justification, with the rule of
+  a single change: at least 10 characters for `exploitable`, `not_affected` and
+  `false_positive`. The bulk bar has a field for it, and rows the server refuses
+  stay selected with the text kept. **Before upgrading**, make automation that
+  calls `POST /v1/projects/{id}/vulnerabilities:bulk-transition` for these three
+  statuses send `justification`, and check `failed` in the answer: a row without
+  one is a per-row 422 with the code `justification_required` inside a 200.
 - Trivy gets the time limit the portal applies: 30 minutes for a container image
   scan or SBOM matching, `TRIVY_DB_BOOTSTRAP_TIMEOUT_SECONDS` for the first
   download of the vulnerability database and `TRIVY_DB_REFRESH_TIMEOUT_SECONDS`

@@ -1054,7 +1054,7 @@ export function VulnerabilitiesTab({
         selectedStatuses={selectedStatuses}
         projectRole={projectRole}
         readOnly={readOnly}
-        onCleared={clearSelection}
+        onSelectionChange={(ids) => setSelectedIds(new Set(ids))}
       />
 
       {vulnerabilities.isError ? (

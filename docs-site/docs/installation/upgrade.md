@@ -177,6 +177,10 @@ If people sign in through GitHub, Google or OIDC, check the callback registered 
 
 `PORTAL_PUBLIC_URL` on another host name than the one people use changes the callback too, so register that one. A sign-in through a provider that starts on another host name moves to the public address first and ends there, so people must be able to reach it. With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a provider answers 503 instead of taking the address from the request. If the portal is opened over `http://`, set `PORTAL_PUBLIC_URL` to that address so that links in mails work; on Helm this is the case to check when `ingress.tls.enabled` is `false`. Signing in through a provider needs `https://`: the browser does not keep the sign-in's cookies on an `http://` portal.
 
+## Upgrading to 0.31.1: automation and comments {#automation-0-31-1}
+
+- Automation that changes the status of many SCA findings through `POST /v1/projects/{id}/vulnerabilities:bulk-transition` has to send a `justification` of at least 10 characters for `exploitable`, `not_affected` and `false_positive`. The answer is HTTP 200 also when rows are refused, so check `failed` and the `error` of each row (`justification_required`).
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |

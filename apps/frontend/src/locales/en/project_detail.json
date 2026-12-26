@@ -703,6 +703,8 @@
       "target_label": "Set status to",
       "target_placeholder": "Choose status…",
       "no_common_target": "The selected findings have no status they can all transition to. Narrow the selection to findings in compatible statuses.",
+      "justification_label": "Justification",
+      "justification_required": "This status needs a justification of at least {{min}} characters. It is recorded on every selected finding.",
       "apply": "Apply",
       "applying": "Applying…",
       "clear": "Clear",
@@ -714,6 +716,7 @@
         "not_found": "Not found in this project",
         "forbidden": "Permission denied",
         "invalid_transition": "Transition not allowed",
+        "justification_required": "Justification needed",
         "already_at_target": "Already at target status",
         "envelope_error": "Request failed",
         "unknown": "Error"
