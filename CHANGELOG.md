@@ -122,6 +122,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   its second factor.
 - `info.version` of the API document is the version of the running image, and of
   the latest release in the published file. It was a fixed `2.2.0`.
+- A notification routing rule can name `new_critical_cve`, the kind sent for a
+  new Critical or High CVE, and a rule that names `cve_detected` now covers the
+  same event.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

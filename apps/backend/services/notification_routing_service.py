@@ -57,6 +57,11 @@ _SEVERITY_ORDER: tuple[str, ...] = (
 )
 
 
+#: A kind sent under one name and known to the inbox by another. A rule that
+#: names either covers the event.
+_OTHER_NAME: dict[str, str] = {"new_critical_cve": "cve_detected"}
+
+
 @dataclass(frozen=True)
 class ExtraDelivery:
     """What rules add to a notification that was going out anyway."""
@@ -99,7 +104,7 @@ def _matches(
     answer to that question, it is the absence of one.
     """
     kinds = [k for k in (rule.kinds or []) if isinstance(k, str)]
-    if kinds and kind not in kinds:
+    if kinds and kind not in kinds and _OTHER_NAME.get(kind) not in kinds:
         return False
 
     if rule.min_severity is not None:

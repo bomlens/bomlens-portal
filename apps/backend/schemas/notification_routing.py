@@ -11,6 +11,11 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from models.notification import NOTIFICATION_KIND_VALUES
 from models.scan import VULN_SEVERITY_VALUES
+from notifications.audience import SHAREABLE_KINDS
+
+#: What a rule may name: every kind that may go to somebody else, and every
+#: inbox kind, so a rule accepted by an earlier release stays valid.
+ROUTABLE_KINDS: frozenset[str] = SHAREABLE_KINDS | frozenset(NOTIFICATION_KIND_VALUES)
 
 
 class NotificationRoutingRuleIn(BaseModel):
@@ -27,7 +32,9 @@ class NotificationRoutingRuleIn(BaseModel):
     kinds: list[str] = Field(
         default_factory=list,
         description=(
-            "Notification kinds this rule covers. Empty means every kind."
+            "Notification kinds this rule covers. Empty means every kind. "
+            "`new_critical_cve` is a new Critical or High CVE found by the "
+            "re-match; `cve_detected` covers the same event."
         ),
     )
     min_severity: str | None = Field(
@@ -53,19 +60,19 @@ class NotificationRoutingRuleIn(BaseModel):
     @field_validator("kinds")
     @classmethod
     def _known_kinds(cls, value: list[str]) -> list[str]:
-        """A kind the portal never emits is a rule that will never fire.
+        """A kind nobody else may receive is a rule that will never fire.
 
         Refused at write time rather than stored: an operator who mistypes one
         would otherwise wait for an alert that cannot arrive, and nothing
         anywhere would say why.
         """
-        unknown = sorted(set(value) - set(NOTIFICATION_KIND_VALUES))
+        unknown = sorted(set(value) - ROUTABLE_KINDS)
         if unknown:
             raise ValueError(
                 "unknown notification kinds: "
                 + ", ".join(unknown)
                 + "; known kinds are "
-                + ", ".join(sorted(NOTIFICATION_KIND_VALUES))
+                + ", ".join(sorted(ROUTABLE_KINDS))
             )
         return value
 

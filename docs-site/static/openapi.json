@@ -12695,7 +12695,7 @@
             "type": "boolean"
           },
           "kinds": {
-            "description": "Notification kinds this rule covers. Empty means every kind.",
+            "description": "Notification kinds this rule covers. Empty means every kind. `new_critical_cve` is a new Critical or High CVE found by the re-match; `cve_detected` covers the same event.",
             "items": {
               "type": "string"
             },
