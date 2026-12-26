@@ -446,8 +446,40 @@ def _drain_to_memory(stream: IO[bytes], into: list[bytes], *, cap: int = 64 * 10
             stream.close()
 
 
+#: What psql says on stderr when it has run the whole dump.
+_DUMP_RAN = b"bomlens-portal: the dump ran to its end"
+
+
+def _drain_until_ran(stream: IO[bytes], into: list[bytes], ran: threading.Event) -> None:
+    """``_drain_to_memory`` for psql's stderr, setting ``ran`` at ``_DUMP_RAN``.
+
+    ``read1``, because ``read`` waits for a full buffer and the marker is the
+    last thing psql says before it is sent the COMMIT.
+    """
+    cap = 64 * 1024
+    kept = 0
+    tail = b""
+    try:
+        for chunk in iter(lambda: stream.read1(65536), b""):  # type: ignore[attr-defined]
+            if _DUMP_RAN in tail + chunk:
+                ran.set()
+            tail = (tail + chunk)[-len(_DUMP_RAN) :]
+            if kept < cap:
+                into.append(chunk[: cap - kept])
+                kept += len(chunk)
+    except (OSError, ValueError):
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
 def _feed_stdin(
-    source: IO[bytes], sink: IO[bytes], proc: subprocess.Popen[bytes], failed: list[Exception]
+    source: IO[bytes],
+    sink: IO[bytes],
+    proc: subprocess.Popen[bytes],
+    failed: list[Exception],
+    ran: threading.Event,
 ) -> None:
     """Pump a dump into psql's stdin as one transaction, then close it.
 
@@ -455,6 +487,11 @@ def _feed_stdin(
     the end of its input for the end of the script, so with
     ``--single-transaction`` a worker that was killed part way left psql to
     commit what it had been given.
+
+    It is sent only once psql says that it ran the dump (``ran``). A pipe holds
+    64 KiB, so a COMMIT written right after the dump could wait in it behind
+    statements that take minutes, and psql would run it after the worker was
+    gone: the database restored, the workspace not, and nothing recorded.
 
     On its own thread for the same reason the drains are: a child that has
     stopped reading (because its own output pipe is full) leaves this write
@@ -475,7 +512,12 @@ def _feed_stdin(
                 proc.kill()
                 return
             if not chunk:
-                sink.write(b"\nCOMMIT;\n")
+                sink.write(b"\n\\warn '" + _DUMP_RAN + b"'\n")
+                sink.flush()
+                while not ran.wait(0.2):
+                    if proc.poll() is not None:
+                        return
+                sink.write(b"COMMIT;\n")
                 return
             sink.write(chunk)
     except (OSError, ValueError):
@@ -498,6 +540,9 @@ def _wait_bounded(
     Raises ``error`` if the child outlives ``timeout``. The threads are joined
     afterwards rather than waited on first: joining a drain of a live child is
     the same unbounded wait this exists to remove.
+
+    Any other exception, such as the soft time limit of the task, ends the
+    child too: a psql left running would commit after the restore had failed.
     """
     try:
         returncode = proc.wait(timeout=timeout)
@@ -507,6 +552,10 @@ def _wait_bounded(
         for thread in drains:
             thread.join(timeout=5)
         raise error(f"{what} timed out after {exc.timeout}s") from exc
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
 
     for thread in drains:
         thread.join(timeout=30)
@@ -793,12 +842,13 @@ def _run_psql_restore(source_gz: Path) -> None:
             # product up, and the day somebody drops --quiet for a diagnosis, or
             # a psql release grows chattier, a restore stops halfway with the
             # database already dropped.
+            ran = threading.Event()
             drains = [
                 threading.Thread(
                     target=_drain_to_memory, args=(proc.stdout, captured_stdout), daemon=True
                 ),
                 threading.Thread(
-                    target=_drain_to_memory, args=(proc.stderr, captured_stderr), daemon=True
+                    target=_drain_until_ran, args=(proc.stderr, captured_stderr, ran), daemon=True
                 ),
             ]
             for thread in drains:
@@ -806,7 +856,7 @@ def _run_psql_restore(source_gz: Path) -> None:
 
             unread: list[Exception] = []
             feeder = threading.Thread(
-                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread), daemon=True
+                target=_feed_stdin, args=(gz_in, proc.stdin, proc, unread, ran), daemon=True
             )
             feeder.start()
 
@@ -820,6 +870,8 @@ def _run_psql_restore(source_gz: Path) -> None:
         if rc != 0:
             stderr = b"".join(captured_stderr).decode("utf-8", errors="replace")[-2048:]
             raise RestoreTaskError(f"psql exited {rc}: {stderr}")
+        if not ran.is_set():
+            raise RestoreTaskError("psql ended before the end of the dump, so nothing was restored")
     except FileNotFoundError as exc:
         raise RestoreTaskError(
             "psql binary not found on PATH — "

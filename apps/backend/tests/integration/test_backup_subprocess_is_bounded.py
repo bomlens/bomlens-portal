@@ -143,7 +143,9 @@ def test_a_restore_whose_child_writes_to_stdout_still_completes(
         "import sys\n"
         f"sys.stdout.write('NOTICE: relation exists\\n' * {_FLOOD_BYTES // 24})\n"
         "sys.stdout.flush()\n"
-        "sys.stdin.read()\n",
+        "for line in sys.stdin:\n"
+        "    if line.startswith('\\\\warn '):\n"
+        "        print(line[7:-2], file=sys.stderr, flush=True)\n",
     )
 
     source = tmp_path / "restore.sql.gz"
