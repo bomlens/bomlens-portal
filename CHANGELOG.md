@@ -62,6 +62,10 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   `{"archived": false}` from a team admin. Approved exceptions, deadlines,
   priorities and open gate verdicts are brought up to date; scans and webhook
   deliveries missed meanwhile are not made up. `"archived": true` stays 422.
+- The declarations of archived projects also count when a policy change is
+  judged for approval, in the group move preview, and in the service tier check
+  of a group or service move, since a project can be restored. The change
+  request names the exempt projects and marks the archived ones.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for
