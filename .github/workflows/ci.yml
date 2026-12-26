@@ -1618,9 +1618,17 @@ jobs:
         working-directory: docs-site
         run: npm ci --no-audit --no-fund
 
+      - name: Test the site plugins
+        working-directory: docs-site
+        run: npm test
+
       - name: Build site (EN + KO)
         working-directory: docs-site
         run: npm run build
+
+      - name: Check the generated HTML
+        working-directory: docs-site
+        run: npm run check-build
 
   # -------------------------------------------------------------------------
   # 6b) Static demo capture, check and build. The steps live in

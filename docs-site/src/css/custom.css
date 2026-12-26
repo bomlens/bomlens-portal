@@ -248,3 +248,9 @@ button:focus-visible,
   outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
 }
+
+/* Old anchors kept as empty spans next to the heading or link that holds the
+ * text now: stop below the sticky navbar, as headings do. */
+.markdown span[id]:empty {
+  scroll-margin-top: calc(var(--ifm-navbar-height) + 0.5rem);
+}
