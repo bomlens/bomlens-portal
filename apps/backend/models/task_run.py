@@ -69,7 +69,9 @@ NOW = text("now()")
 #:
 #: ``retrying``     this attempt failed and Celery will run another one.
 #: ``failed``       it failed and nothing will run it again.
-#: ``skipped``      it did no work; ``skipped_reason`` says why.
+#: ``skipped``      it did no work; ``skipped_reason`` says why. That includes
+#:                  tasks that catch their own failure and return a reason
+#:                  (``trivy_failed``, ``feed_unavailable``, ``unexpected:...``).
 #: ``interrupted``  the portal learned that this run will not report an end:
 #:                  its message was delivered again, or it was cancelled.
 #:                  ``finished_at`` is then when the portal learned it, not

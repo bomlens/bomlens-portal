@@ -123,7 +123,15 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     *_key_patterns(_CREDENTIAL_KEYS),
     # The same keys as a command option followed by its value, on a command
     # line (``--password x``) or in a printed argument list
-    # (``'--password', 'x'``). ``--password=x`` is an assignment, above.
+    # (``'--password', 'x'``). ``--password=x`` is an assignment, above. A
+    # quoted value goes first and up to its closing quote: it can hold spaces.
+    (
+        re.compile(
+            rf"(?i)((?<![\w-])--[\w-]{{0,40}}?(?:{_CREDENTIAL_KEYS}|api-?key)[\w-]{{0,40}}"
+            r"(?:[\"'],\s*|\s+))([\"'])(?:(?!\2)[^\n])*\2"
+        ),
+        r"\1\2***\2",
+    ),
     (
         re.compile(
             rf"(?i)((?<![\w-])--[\w-]{{0,40}}?(?:{_CREDENTIAL_KEYS}|api-?key)[\w-]{{0,40}}"

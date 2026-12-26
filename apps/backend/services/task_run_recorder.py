@@ -100,8 +100,8 @@ def record_start(
                     id=run_id,
                     task_name=task_name,
                     celery_task_id=celery_task_id,
-                    request_id=request_id,
-                    schedule_name=schedule_name[:128] if schedule_name else None,
+                    request_id=_header_text(request_id, 64),
+                    schedule_name=_header_text(schedule_name, 128),
                     attempt=max(attempt, 1),
                     started_at=datetime.now(UTC),
                 )
@@ -187,7 +187,13 @@ def record_stopped_by_parent(
         engine = create_engine(
             database_url_sync(),
             poolclass=NullPool,
-            connect_args={"connect_timeout": _PARENT_WAIT_SECONDS},
+            connect_args={
+                "connect_timeout": _PARENT_WAIT_SECONDS,
+                # The server enforces ``statement_timeout``, so it does not
+                # help when the network goes silent. This one is the kernel's,
+                # in milliseconds.
+                "tcp_user_timeout": _PARENT_WAIT_SECONDS * 1000,
+            },
         )
         with engine.begin() as connection:
             connection.execute(
@@ -196,6 +202,16 @@ def record_stopped_by_parent(
             connection.execute(statement)
     except Exception as exc:  # noqa: BLE001 - never stop the worker over history
         log.warning("task_run.record_stopped_failed", error=describe_error(exc))
+
+
+def _header_text(value: str | None, limit: int) -> str | None:
+    """A message header as its column can hold it: printable, and cut to fit.
+
+    A value the column refuses would cost the whole row.
+    """
+    if not value:
+        return None
+    return "".join(char for char in value if char.isprintable())[:limit] or None
 
 
 def _interrupt_open_runs(celery_task_id: str, attempt: int, detail_code: str) -> Update:

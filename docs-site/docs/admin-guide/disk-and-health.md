@@ -321,11 +321,20 @@ Each execution of a background task is one row in the `task_runs` table, and
 | `outcome` | Meaning |
 | --- | --- |
 | `succeeded` | The task finished |
-| `skipped` | It ran and did no work. `skipped_reason` says why, for example `disabled` for a task that is switched off |
-| `retrying` | This attempt failed and another one follows, in a row of its own |
-| `failed` | It failed and is not run again. An alert on failures belongs here, not on `retrying` |
+| `skipped` | It ran and did no work. `skipped_reason` says why, for example `disabled` for a task that is switched off. Some tasks also report their own failure this way, see below |
+| `retrying` | This attempt failed and another one follows, in a row of its own. None follows if the task is cancelled or expires while it waits |
+| `failed` | It failed and is not run again. An alert on failed runs belongs here, not on `retrying` |
 | `interrupted` | The portal learned that the run will not report an end. `result.detail_code` says how, when that is known: `task_run.redelivered` (its worker was stopped and the queue delivered the task again), `task_run.cancelled` or `task_run.expired` |
 | empty | Still running, or its worker was stopped and nothing has noticed yet |
+
+Tasks that refresh a catalog or the vulnerability database, and a few others,
+do not end as `failed` when their work fails. They keep the data they have and
+end as `skipped`, with a reason such as `trivy_failed`, `trivy_timeout`,
+`feed_unavailable` or `unexpected:` and the exception's type. An alert on
+`outcome="failed"` does not see these, and the metric does not carry the
+reason, so read `skipped_reason` to tell them from `disabled`. For the
+vulnerability database, alert on its age: the example rule
+`TrustedOSSVulnDbStale` does.
 
 For an interrupted run `finished_at` is when the portal noticed, so the run
 stopped at that time or earlier; the duration series leaves these runs out. A
@@ -345,8 +354,8 @@ type and at most a status (an HTTP status, a system error, an SQL error code),
 because a message can contain database values, URLs or command lines. In the
 stored messages, passwords, tokens and API keys are replaced with `***`. Such a
 filter knows only the forms it was written for, so treat the column as
-you treat the logs. The full message is in the worker's log under the same
-`task_id`.
+you treat the logs. The full message is in the worker's log, where
+`task_id` has the value of the row's `celery_task_id`.
 
 Rows written before 0.32.0 are not changed: `error` and `schedule_name` are
 empty in them, a retried attempt reads `failed`, a task that was switched off

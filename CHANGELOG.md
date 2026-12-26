@@ -99,7 +99,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   causes and where it was raised. The column was always empty. It also records
   which schedule entry sent a run, gives a redelivered run a result of its own,
   and marks a scheduled task that is switched off as `skipped` instead of
-  `succeeded`.
+  `succeeded`. A failed vulnerability database refresh, and a failed sweep for
+  expired anonymisation requests, are `skipped` with a reason too; they read
+  `succeeded` before.
 - A webhook delivery for a repository registered by several projects now goes
   to the project whose secret signed it. Before, one of them was picked in no
   fixed order, so deliveries could be refused. Each project now checks for

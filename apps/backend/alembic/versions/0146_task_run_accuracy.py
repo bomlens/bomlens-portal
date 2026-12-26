@@ -25,7 +25,9 @@ Notes:
   - No row is written. Older rows keep the outcome they have and a NULL
     ``schedule_name``.
   - A worker of the previous release keeps working: it writes neither the new
-    values nor the new column.
+    values nor the new column. If a message is delivered again while workers
+    of both releases run, the older one can close the newer one's row with its
+    own result, as it did before.
   - The grants of 0075 are on the table, so they cover the new column.
   - Takes an ``ACCESS EXCLUSIVE`` lock on ``task_runs`` while the check reads
     the table once and the index is built (one row per task execution, 90 days

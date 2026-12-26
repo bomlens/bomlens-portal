@@ -304,11 +304,18 @@ docker-compose -f docker-compose.yml exec backend \
 | `outcome` | 뜻 |
 | --- | --- |
 | `succeeded` | 작업이 끝났습니다 |
-| `skipped` | 실행됐지만 한 일이 없습니다. 이유는 `skipped_reason`에 있습니다. 예를 들어 꺼 둔 작업은 `disabled`입니다 |
-| `retrying` | 이번 시도는 실패했고 다음 시도가 이어집니다. 다음 시도는 별도 행에 남습니다 |
-| `failed` | 실패했고 다시 실행하지 않습니다. 실패 경보는 `retrying`이 아니라 이 값에 겁니다 |
+| `skipped` | 실행됐지만 한 일이 없습니다. 이유는 `skipped_reason`에 있습니다. 예를 들어 꺼 둔 작업은 `disabled`입니다. 자기 실패를 이 값으로 남기는 작업도 있습니다(아래 설명) |
+| `retrying` | 이번 시도는 실패했고 다음 시도가 이어집니다. 다음 시도는 별도 행에 남습니다. 기다리는 동안 작업이 취소되거나 만료되면 다음 시도는 없습니다 |
+| `failed` | 실패했고 다시 실행하지 않습니다. 실패한 실행에 대한 경보는 `retrying`이 아니라 이 값에 겁니다 |
 | `interrupted` | 실행이 종료를 보고하지 못한다는 것을 포털이 알게 됐습니다. 알게 된 경위를 알 수 있으면 `result.detail_code`에 적습니다. `task_run.redelivered`(워커가 중단돼 큐가 작업을 다시 전달함), `task_run.cancelled`(취소), `task_run.expired`(만료) 중 하나입니다 |
 | 비어 있음 | 아직 실행 중이거나, 워커가 중단됐지만 아직 확인되지 않았습니다 |
+
+카탈로그나 취약점 데이터베이스를 갱신하는 작업과 그 밖의 몇몇 작업은 실패해도 `failed`로
+끝나지 않습니다. 가지고 있던 데이터를 그대로 두고 `skipped`로 끝나며, 이유에 `trivy_failed`,
+`trivy_timeout`, `feed_unavailable`이나 `unexpected:`와 예외 종류를 남깁니다.
+`outcome="failed"`에 건 경보는 이런 실패를 잡지 못하고 지표에는 이유가 없으므로, 꺼 둔
+작업(`disabled`)과 구분하려면 `skipped_reason`을 확인하십시오. 취약점 데이터베이스는 마지막
+갱신 이후 지난 시간에 경보를 겁니다. 예시 규칙 `TrustedOSSVulnDbStale`이 이 방식입니다.
 
 `interrupted` 행의 `finished_at`은 포털이 알게 된 시각입니다. 실제로는 그 시각이나 그 전에
 멈췄으므로 소요 시간 계열에서는 이 실행을 제외합니다. 큐의 전달 제한 시간보다 오래 걸리는
@@ -325,7 +332,7 @@ docker-compose -f docker-compose.yml exec backend \
 값이나 URL, 명령줄이 들어 있을 수 있어서 종류와 상태 값(HTTP 상태, 시스템 오류, SQL 오류
 코드)만 남깁니다. 저장하는 메시지에서는 비밀번호, 토큰, API 키를 `***`로 바꿉니다. 이 처리는
 미리 정해 둔 형식만 알아보므로 이 컬럼도 로그와 같은 수준으로 다루십시오. 전체 메시지는 워커
-로그에서 같은 `task_id`로 찾을 수 있습니다.
+로그에 있습니다. 로그의 `task_id`가 행의 `celery_task_id`와 같은 값입니다.
 
 0.32.0 이전에 기록된 행은 바뀌지 않습니다. `error`와 `schedule_name`이 비어 있고, 재시도한
 시도가 `failed`로 남아 있습니다. 꺼 둔 작업이 `succeeded`로 남아 있을 수 있고, 워커가 중단된
