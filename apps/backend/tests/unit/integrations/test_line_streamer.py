@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -345,3 +346,62 @@ def test_streaming_caps_in_memory_capture_but_streams_every_line() -> None:
     assert len(completed.stdout) <= _MAX_CAPTURED_BYTES_PER_STREAM + len(line) + 8
     # The head of the capture (what callers slice for error messages) survives.
     assert completed.stdout.startswith(line.encode())
+
+
+@pytest.mark.parametrize("raised_in", ["wait", "join"])
+def test_an_exception_from_outside_ends_the_child(
+    raised_in: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Celery raises its soft time limit in this thread, wherever it is.
+
+    The child used to go on running, holding memory and the Trivy cache lock.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    children: list[subprocess.Popen[bytes]] = []
+    popen = subprocess.Popen
+
+    class Interrupted(popen):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)
+            children.append(self)
+            self.first = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            if self.first and raised_in == "wait":
+                self.first = False
+                raise SoftTimeLimitExceeded()
+            if raised_in == "join" and self.first:
+                self.first = False
+                return 0  # as if it had exited, with its pipes still open
+            return int(super().wait(timeout))
+
+    monkeypatch.setattr(subprocess, "Popen", Interrupted)
+    if raised_in == "join":
+        join = threading.Thread.join
+        calls: list[int] = []
+
+        def interrupted_join(self: threading.Thread, timeout: float | None = None) -> None:
+            if not calls:
+                calls.append(1)
+                raise SoftTimeLimitExceeded()
+            join(self, timeout)
+
+        monkeypatch.setattr(threading.Thread, "join", interrupted_join)
+
+    started = time.monotonic()
+    with pytest.raises(SoftTimeLimitExceeded):
+        run_with_line_streaming(
+            ["sleep", "30"],
+            timeout_seconds=60,
+            cwd=None,
+            env=None,
+            line_callback=lambda _stream, _line: None,
+            stage="unit",
+        )
+    (child,) = children
+    try:
+        assert child.returncode == -9
+        assert time.monotonic() - started < 10
+    finally:
+        child.kill()

@@ -95,6 +95,7 @@ from core.config import (
     demo_read_only,
     gate_verdicts_enabled,
     log_level,
+    public_address_warning,
     secret_key,
     validate_cors_origins,
     validate_demo_sandbox_limits,
@@ -124,6 +125,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(level=log_level())
     log = structlog.get_logger("startup")
     log.info("backend_starting", app_env=app_env())
+    if address_warning := public_address_warning():
+        log.warning("portal_public_address", detail=address_warning)
 
     # C-1: fail fast if SECRET_KEY is missing/short/a template value in non-dev
     # environments. secret_key() raises RuntimeError; we let it propagate so the

@@ -131,21 +131,12 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 별개로 **스캔 디스크 가드**는 단일 `DISK_HARD_LIMIT_PCT`(기본 `95`)를 사용해 작업 공간 볼륨이 그 값을 넘으면 **신규 스캔을 차단**합니다. 둘을 나눈 것은 의도입니다. 대시보드는 더 이르게(80% / 90%) 경고하고, 스캔 가드는 더 늦게(95%) 동작해 볼륨이 완전히 차는 것을 막습니다.
 
-compose 파일은 `DISK_HARD_LIMIT_PCT`를 전달하지 않으므로 `.env`에 적어도 효과가 없습니다. `docker-compose.override.yml`에서 `backend`, `worker-default`, `worker-scan`에 설정하고(예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로 `backend`에만 주면 기본값으로 계속 막힙니다) 컨테이너를 다시 만드십시오([compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on) 참고). Helm에서는 `env.extraEnv`에 넣습니다.
+`.env`에 설정하고 `docker-compose up -d`로 컨테이너를 다시 만드십시오. Helm에서는 `env.extraEnv`에 넣습니다.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
-```yaml
-# docker-compose.override.yml
-services:
-  backend:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-default:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-scan:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
+```bash
+# .env
+DISK_HARD_LIMIT_PCT=95
 ```
 
 허용 범위는 `50`부터 `100`까지입니다. 50 미만이면 대부분 비어 있는 볼륨에서도 모든 스캔을 거부하게 되어 임계값이라기보다 "아무것도 스캔되지 않는" 상태로 보이고, 100은 가드를 사실상 끄는 값입니다. 범위를 벗어난 값은 가까운 경계로 조정하고, 숫자가 아닌 값은 `95.0`으로 되돌립니다. 두 경우 모두 변수 이름을 담은 WARNING 로그를 남기므로 `docker-compose logs backend | grep DISK_HARD_LIMIT_PCT`로 적어 둔 값이 그대로 적용됐는지 확인할 수 있습니다.

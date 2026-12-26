@@ -129,10 +129,15 @@ test.describe("@licenses project licenses tab", () => {
 
     await portal.filterLicensesByCategory(["forbidden", "conditional"]);
 
-    const totalAfter = await portal.getLicenseRowCount();
     // The seed mixes all four categories evenly → forbidden + conditional
-    // is a strict subset.
-    expect(totalAfter).toBeLessThanOrEqual(totalBefore);
+    // is a strict subset. 0 is what the count reads while it loads.
+    let totalAfter = 0;
+    await expect
+      .poll(async () => {
+        totalAfter = await portal.getLicenseRowCount();
+        return totalAfter > 0 && totalAfter < totalBefore;
+      })
+      .toBe(true);
 
     // Every visible row carries one of the two filtered categories.
     const visibleCategories = await page
@@ -154,8 +159,7 @@ test.describe("@licenses project licenses tab", () => {
     // Hard reload → filter survives.
     await page.reload();
     await portal.selectLicensesTab();
-    const totalAfterReload = await portal.getLicenseRowCount();
-    expect(totalAfterReload).toBe(totalAfter);
+    await expect.poll(() => portal.getLicenseRowCount()).toBe(totalAfter);
   });
 
   test("S3) clicking a row opens the drawer and renders meta + affected sections", async ({
@@ -319,10 +323,13 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     // The seed carries forbidden-tier licenses (GPL family), which cannot be
     // shipped under MIT — so this facet has rows to find.
     await portal.filterLicensesByConflict("incompatible");
-    const after = await portal.getLicenseConflictVerdicts();
-    for (const verdict of after) {
-      expect(verdict).toBe("incompatible");
-    }
+    let after: string[] = [];
+    await expect
+      .poll(async () => {
+        after = await portal.getLicenseConflictVerdicts();
+        return after.length > 0 && after.every((v) => v === "incompatible");
+      })
+      .toBe(true);
 
     await page.reload();
     await portal.selectLicensesTab();
@@ -332,7 +339,8 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
 
     // Clearing the facet widens the grid again.
     await portal.filterLicensesByConflict(null);
-    const cleared = await portal.getLicenseConflictVerdicts();
-    expect(cleared.length).toBeGreaterThanOrEqual(after.length);
+    await expect
+      .poll(async () => (await portal.getLicenseConflictVerdicts()).length)
+      .toBeGreaterThanOrEqual(after.length);
   });
 });

@@ -372,37 +372,6 @@ docker-compose up -d
 
 Never add `-v` to `rm`: it would delete the named volumes with your data. Do not put `-f docker-compose.yml` on `up`: the override file `docker-compose.override.yml`, if you have one, would be skipped. A plain `docker-compose up -d` is not enough on docker-compose 1.29 with Docker Engine 26 or later, because it can stop halfway with `KeyError: 'ContainerConfig'`. `stop` waits for running scans, up to 70 minutes, and the portal is unavailable from `stop` until `up -d` finishes, so start when no scan is running. On Kubernetes, change the Helm values and run `helm upgrade` instead.
 
-### Variables the compose file does not pass on {#variables-not-passed-on}
-
-A line in `.env` reaches a container only when `docker-compose.yml` names the variable in that service's `environment`. A few settings that the application reads are not named there, so a line in `.env` changes nothing. Set them for the service that reads them in `docker-compose.override.yml`, which an upgrade does not replace:
-
-| Variable | Read by |
-|---|---|
-| `DISK_HARD_LIMIT_PCT` | `backend`, `worker-default` and `worker-scan` |
-| `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT` | `backend` |
-| `EOL_REFRESH_ENABLED` | `worker-scan` and `worker-default` |
-| `PASSWORD_RESET_BASE_URL` | `backend` (its default is `http://localhost:5173`, so password reset emails link to localhost until you set it) |
-
-```yaml
-# docker-compose.override.yml
-services:
-  backend:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-default:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-scan:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-```
-
-The `backend` checks the limit for scans started from the API. Scheduled scans, retries and follow-up scans are started by the workers (`_disk_over_hard_limit` in `scan_service.py`, called from `tasks/scan_scheduler.py`), so a value set on `backend` alone leaves those blocked at the default.
-
-The table is not the full list. [Environment variables](../reference/env-variables.md) names every setting that has this limit.
-
-Then create the containers again as above. On Helm, put such settings in the `env.extraEnv` map of your values file.
-
 ## Troubleshooting
 
 ### Port 80 or 443 already in use

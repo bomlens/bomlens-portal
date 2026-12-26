@@ -109,7 +109,7 @@ pull request's head commit when it is opened, reopened or updated.
   `PIPELINE_WEBHOOK_RATE_LIMIT` (default `1200/minute`, because the hook fires
   on every status change of every pipeline, all from the GitLab instance's
   address), the app by `WEBHOOK_RATE_LIMIT`. The body is limited by
-  `WEBHOOK_MAX_BODY_BYTES`. The shipped `docker-compose.yml` does not pass `PIPELINE_WEBHOOK_RATE_LIMIT`, `WEBHOOK_RATE_LIMIT` or `WEBHOOK_MAX_BODY_BYTES` to the backend, so on compose the defaults apply unless you add them to the backend's `environment` in an override file; on Helm use `env.extraEnv`.
+  `WEBHOOK_MAX_BODY_BYTES`. Set them in `.env`, or in `env.extraEnv` on Helm.
 - Secrets and tokens are never written to the log.
 
 ### When GitLab stops sending {#webhook-disabled}

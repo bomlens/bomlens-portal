@@ -36,7 +36,7 @@ CPU를 쓰거나 세션을 여는 공개 엔드포인트에는 처음부터 `slo
 
 - CI 러너나 NAT 뒤의 사무실 네트워크가 여러 사용자를 대신해 한 주소에서 스캔을 트리거하거나 토큰을 새로 고치면, 남용을 겨냥한 IP당 제한에 걸릴 수 있습니다. 이럴 때는 제한을 끄는 대신 해당 항목의 값을 올리십시오.
 - **`RATELIMIT_DISABLED`**는 테스트 전용 비상 스위치입니다(공유 IP를 쓰는 CI 러너가 e2e 스위트를 돌리다 로그인 제한에 걸리지 않게 하려고 존재합니다). API나 관리 화면에는 이 값을 바꿀 방법이 없으므로, 프로덕션 프로세스에 이 값이 들어가는 경로는 우연히 섞여 들어간 환경 변수뿐입니다 - 만약 그렇게 설정되면 백엔드의 모든 `slowapi` 제한이 한 번에 꺼집니다. 실제 트래픽을 받는 배포에는 이 값이 비어 있는지 확인하십시오.
-- **`WEBHOOK_MAX_BODY_BYTES`**와 **`WEBHOOK_RATE_LIMIT`**은 서명 검증 전에 인증되지 않은 호출자가 부담시킬 수 있는 비용을 제한합니다. 두 수신 엔드포인트 모두 서명을 검증하기 전에 본문을 읽어 버퍼링하기 때문입니다. [웹훅](../ci-integration/webhooks.md)을 참고하십시오. compose 파일은 이 두 변수를 전달하지 않으므로 `.env`에 적어도 효과가 없습니다. `docker-compose.override.yml`에서 backend에 설정하십시오([compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on) 참고). Helm에서는 `env.extraEnv`를 씁니다.
+- **`WEBHOOK_MAX_BODY_BYTES`**와 **`WEBHOOK_RATE_LIMIT`**은 서명 검증 전에 인증되지 않은 호출자가 부담시킬 수 있는 비용을 제한합니다. 두 수신 엔드포인트 모두 서명을 검증하기 전에 본문을 읽어 버퍼링하기 때문입니다. [웹훅](../ci-integration/webhooks.md)을 참고하십시오. `.env`에 설정하고, Helm에서는 `env.extraEnv`에 넣습니다.
 - **`WEBSOCKET_MAX_CONNECTIONS_PER_USER`** / **`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`**은 WebSocket 게이트웨이를 같은 방식으로 제한합니다. 공유 레지스트리를 기준으로 강제하므로 백엔드 프로세스 수와 무관하게 상한이 유지됩니다.
 - 팀별 **스캔 동시 실행 상한**은 사용자별 트리거 제한과 별개로 한 팀의 버스트가 공유 Celery 워커 풀을 독점하지 못하게 막습니다 - 공식과 산정 방법은 [Docker Compose - 스캔 용량](../installation/docker-compose.md#scan-capacity-sizing-and-scaling)을, 사용자별 절반은 환경 변수 참조의 `SCAN_TRIGGER_RATE_LIMIT`을 참고하십시오.
 
@@ -66,7 +66,7 @@ CPU를 쓰거나 세션을 여는 공개 엔드포인트에는 처음부터 `slo
   | 알려진 악성 패키지 | `MALICIOUS_REFRESH_ENABLED` | 꺼짐 | OSV(릴리스에 담긴 스냅샷을 다시 만들 때) |
   | 수명 종료 | `EOL_REFRESH_ENABLED` | 꺼짐 | `endoflife.date` |
 
-  피드를 끄면 릴리스에 함께 담긴 스냅샷이나 데이터가 그대로 동작합니다. compose 파일은 `EOL_REFRESH_ENABLED`를 전달하지 않습니다. [compose 파일이 전달하지 않는 변수](../installation/docker-compose.md#variables-not-passed-on)를 참고하십시오.
+  피드를 끄면 릴리스에 함께 담긴 스냅샷이나 데이터가 그대로 동작합니다.
 
 일반적인 인터넷 연결 설치에서는 이 값들을 건드릴 필요가 없습니다. 공개 인터넷에 전혀 닿아서는 안 되는 배포라면, Trivy DB 자체를 미러링하는 방법까지 함께 다루는 [취약점 데이터 - Air-gapped 운영](./vulnerability-data.md#air-gapped)을 참고하십시오.
 

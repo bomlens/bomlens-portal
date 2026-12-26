@@ -14,7 +14,8 @@ from __future__ import annotations
 import ipaddress
 import math
 import os
-from urllib.parse import quote_plus, urlparse
+import re
+from urllib.parse import quote_plus, urlparse, urlsplit
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://trustedoss:trustedoss@postgres:5432/trustedoss"
 DEFAULT_REDIS_URL = "redis://redis:6379/0"
@@ -256,6 +257,13 @@ _MAX_POOL_TIMEOUT_SECONDS = 3600  # 1h — far past any sane acquire wait
 _MAX_POOL_RECYCLE_SECONDS = 86_400  # 24h — past any proxy idle-reaper window
 
 
+def _warn_env(event: str, name: str, **fields: object) -> None:
+    # Local import keeps config import-time free of the logging stack.
+    import structlog
+
+    structlog.get_logger("config").warning(event, env_var=name, **fields)
+
+
 def _int_env(name: str, default: int, *, minimum: int = 0, maximum: int | None = None) -> int:
     """Parse an int env var, clamping to ``[minimum, maximum]`` and ignoring junk.
 
@@ -274,20 +282,60 @@ def _int_env(name: str, default: int, *, minimum: int = 0, maximum: int | None =
         try:
             value = int(raw)
         except ValueError:
+            _warn_env("config.int_env_invalid", name, fell_back_to=default)
             value = default
-    value = max(value, minimum)
+    if value < minimum:
+        # A minimum of 0 is a floor for "off" (-1 included), not a typo.
+        if minimum > 0:
+            _warn_env(
+                "config.int_env_clamped_to_min", name, requested=value, clamped_to=minimum
+            )
+        value = minimum
     if maximum is not None and value > maximum:
-        # Local import keeps config import-time free of the logging stack.
-        import structlog
-
-        structlog.get_logger("config").warning(
-            "config.int_env_clamped_to_max",
-            env_var=name,
-            requested=value,
-            clamped_to=maximum,
-        )
+        _warn_env("config.int_env_clamped_to_max", name, requested=value, clamped_to=maximum)
         value = maximum
     return value
+
+
+#: Rate limit settings whose value was refused, with that value: a warning is
+#: logged once per value, and ``scripts.check_config`` reports the names.
+_REJECTED_RATE_LIMITS: dict[str, str] = {}
+
+
+def _rate_limit_env(name: str, default: str) -> str:
+    """A rate limit in the notation of the limits library (``5/minute``).
+
+    slowapi answers a string it cannot parse by logging an error and applying
+    no limit at all, so ``5/min`` or ``off`` would leave the route open. A zero
+    parses, but ``0/minute`` refuses every request and ``5/0 minute`` names no
+    period. Such a value is refused here and the default stays in force.
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        _REJECTED_RATE_LIMITS.pop(name, None)
+        return default
+    from limits import parse_many
+
+    try:
+        parse_many(raw)
+        if re.search(r"(?<![0-9])0+(?![0-9])", raw):
+            raise ValueError("a rate limit of zero")
+    except ValueError:
+        if _REJECTED_RATE_LIMITS.get(name) != raw:
+            _REJECTED_RATE_LIMITS[name] = raw
+            import structlog
+
+            structlog.get_logger("config").warning(
+                "config.rate_limit_invalid", env_var=name, fell_back_to=default
+            )
+        return default
+    _REJECTED_RATE_LIMITS.pop(name, None)
+    return raw
+
+
+def rejected_rate_limits() -> dict[str, str]:
+    """The rate limit settings refused when they were last read, by name."""
+    return dict(_REJECTED_RATE_LIMITS)
 
 
 def _float_env(name: str, default: float, *, minimum: float, maximum: float) -> float:
@@ -518,7 +566,7 @@ def scan_trigger_rate_limit() -> str:
     tokens). Default 20/minute is generous for interactive use and CI bursts
     while still throttling a runaway script.
     """
-    return os.getenv("SCAN_TRIGGER_RATE_LIMIT", "20/minute")
+    return _rate_limit_env("SCAN_TRIGGER_RATE_LIMIT", "20/minute")
 
 
 def api_read_rate_limit() -> str:
@@ -539,7 +587,7 @@ def api_read_rate_limit() -> str:
     hot path. Default 60/minute is generous for a CI poller (typically 1 req
     every few seconds) while bounding abuse.
     """
-    return os.getenv("API_READ_RATE_LIMIT", "60/minute")
+    return _rate_limit_env("API_READ_RATE_LIMIT", "60/minute")
 
 
 def api_key_last_used_at_update_interval_seconds() -> int:
@@ -594,7 +642,7 @@ def search_rate_limit() -> str:
     ``_authenticated_user_key``. Default 20/minute comfortably covers
     interactive typing while capping abuse.
     """
-    return os.getenv("SEARCH_RATE_LIMIT", "20/minute")
+    return _rate_limit_env("SEARCH_RATE_LIMIT", "20/minute")
 
 
 def external_package_lookup_rate_limit() -> str:
@@ -606,7 +654,7 @@ def external_package_lookup_rate_limit() -> str:
     (a button click, not per-keystroke). Default 10/minute. Keyed per actor
     via ``_authenticated_user_key``.
     """
-    return os.getenv("EXTERNAL_PACKAGE_LOOKUP_RATE_LIMIT", "10/minute")
+    return _rate_limit_env("EXTERNAL_PACKAGE_LOOKUP_RATE_LIMIT", "10/minute")
 
 
 def external_advisory_lookup_rate_limit() -> str:
@@ -619,7 +667,7 @@ def external_advisory_lookup_rate_limit() -> str:
     ``search_rate_limit`` rather than the package lookup's tighter one.
     Keyed per actor via ``_authenticated_user_key``.
     """
-    return os.getenv("EXTERNAL_ADVISORY_LOOKUP_RATE_LIMIT", "20/minute")
+    return _rate_limit_env("EXTERNAL_ADVISORY_LOOKUP_RATE_LIMIT", "20/minute")
 
 
 def group_search_rate_limit() -> str:
@@ -643,7 +691,7 @@ def group_search_rate_limit() -> str:
     this limit applies to the whole endpoint rather than trying to split
     the two modes across two routes for one cost difference.
     """
-    return os.getenv("GROUP_SEARCH_RATE_LIMIT", "20/minute")
+    return _rate_limit_env("GROUP_SEARCH_RATE_LIMIT", "20/minute")
 
 
 def csv_export_rate_limit() -> str:
@@ -662,7 +710,7 @@ def csv_export_rate_limit() -> str:
     clicks Export, waits for the file, maybe re-narrows and clicks again) while
     making a scripted walk pointless.
     """
-    return os.getenv("CSV_EXPORT_RATE_LIMIT", "5/minute")
+    return _rate_limit_env("CSV_EXPORT_RATE_LIMIT", "5/minute")
 
 
 def ticket_status_refresh_rate_limit() -> str:
@@ -673,7 +721,7 @@ def ticket_status_refresh_rate_limit() -> str:
     third-party host, so it gets the package lookup's conservative budget
     rather than a looser one. Keyed per actor via ``_authenticated_user_key``.
     """
-    return os.getenv("TICKET_STATUS_REFRESH_RATE_LIMIT", "10/minute")
+    return _rate_limit_env("TICKET_STATUS_REFRESH_RATE_LIMIT", "10/minute")
 
 
 def scan_concurrency_cap_per_team() -> int:
@@ -798,7 +846,7 @@ def webhook_rate_limit() -> str:
     offers manual redelivery. Raise this rather than lose events if a large
     install trips it.
     """
-    return os.getenv("WEBHOOK_RATE_LIMIT", "120/minute")
+    return _rate_limit_env("WEBHOOK_RATE_LIMIT", "120/minute")
 
 
 def pipeline_webhook_rate_limit() -> str:
@@ -813,7 +861,7 @@ def pipeline_webhook_rate_limit() -> str:
     has its own, higher budget. Each request still costs one indexed lookup
     and one constant-time compare before anything is read.
     """
-    return os.getenv("PIPELINE_WEBHOOK_RATE_LIMIT", "1200/minute")
+    return _rate_limit_env("PIPELINE_WEBHOOK_RATE_LIMIT", "1200/minute")
 
 
 def placeholder_secret_reason(value: str) -> str | None:
@@ -3032,7 +3080,7 @@ def gate_verdict_rate_limit() -> str:
     write per pipeline for about one pipeline a second. Keyed per actor via
     ``_authenticated_user_key``. Read at call time (rule #11).
     """
-    return os.getenv("GATE_VERDICT_RATE_LIMIT", "60/minute")
+    return _rate_limit_env("GATE_VERDICT_RATE_LIMIT", "60/minute")
 
 
 def gate_verdict_max_concurrent_per_project() -> int:
@@ -3206,7 +3254,7 @@ def security_finding_mutation_rate_limit() -> str:
     limit keeps one person's retries from holding many connections at once.
     Keyed per actor via ``_authenticated_user_key``. Read at call time (rule #11).
     """
-    return os.getenv("SECURITY_FINDING_MUTATION_RATE_LIMIT", "30/minute")
+    return _rate_limit_env("SECURITY_FINDING_MUTATION_RATE_LIMIT", "30/minute")
 
 
 def devsecops_applied_window_days() -> int:
@@ -3317,9 +3365,10 @@ def broker_visibility_timeout_seconds() -> int:
     restore transaction against the same database while the first is still
     live.
 
-    Derived from the LARGER of the scan and backup hard limits plus a fixed
-    margin (never a hard-coded literal here), so retuning either
-    ``SCAN_HARD_TIME_LIMIT_SECONDS`` or ``BACKUP_SUBPROCESS_TIMEOUT`` moves
+    Derived from the LARGEST of the scan, backup and re-match hard limits plus
+    a fixed margin (never a hard-coded literal here), so retuning
+    ``SCAN_HARD_TIME_LIMIT_SECONDS``, ``BACKUP_SUBPROCESS_TIMEOUT`` or
+    ``TRIVY_TIMEOUT_SECONDS`` moves
     this value automatically and the invariant (visibility timeout exceeds
     every task's own hard limit) cannot drift out of sync no matter which
     side an operator raises. ``backup_task_time_limit_seconds()`` already
@@ -3332,7 +3381,11 @@ def broker_visibility_timeout_seconds() -> int:
     from re-reads the environment on every call.
     """
     return (
-        max(scan_hard_time_limit_seconds(), backup_task_time_limit_seconds())
+        max(
+            scan_hard_time_limit_seconds(),
+            backup_task_time_limit_seconds(),
+            vuln_rematch_task_time_limit_seconds(),
+        )
         + BROKER_VISIBILITY_TIMEOUT_MARGIN_SECONDS
     )
 
@@ -3556,7 +3609,9 @@ def stale_queued_scan_grace_seconds() -> int:
 
 def jsonb_row_size_limit_bytes() -> int:
     """Per-row JSON byte ceiling before truncate (I-1 guard)."""
-    return int(os.getenv("JSONB_ROW_SIZE_LIMIT_BYTES", str(256 * 1024)))
+    return _int_env(
+        "JSONB_ROW_SIZE_LIMIT_BYTES", 256 * 1024, minimum=1024, maximum=200 * 1024 * 1024
+    )
 
 
 def dependency_graph_max_nodes() -> int:
@@ -3819,6 +3874,43 @@ def trivy_db_bootstrap_timeout_seconds() -> int:
         default=15 * 60,
         minimum=30,
         maximum=60 * 60,
+    )
+
+
+def trivy_timeout_seconds() -> int:
+    """How long one ``trivy sbom`` run may take before it is stopped.
+
+    Covers vulnerability matching: in-process source scans, SBOM uploads and
+    re-matching. The BomLens engine's own steps have
+    ``SCAN_BOMLENS_STAGE2_TIMEOUT_SECONDS``. A scan's own time limit still
+    applies when it is the shorter one.
+    """
+    return _int_env("TRIVY_TIMEOUT_SECONDS", 1800, minimum=60, maximum=6 * 3600)
+
+
+# What a re-match does around its Trivy run: unpacking the SBOM before it, and
+# replacing the findings after it.
+VULN_REMATCH_TASK_TIME_LIMIT_MARGIN_SECONDS = 600
+
+
+def vuln_rematch_task_soft_time_limit_seconds() -> int:
+    """Celery ``soft_time_limit`` for ``trustedoss.vulnerability_rematch_one``.
+
+    The general limit, or enough for :func:`trivy_timeout_seconds` to end a
+    long Trivy run first: that timeout is what the scan's row should record.
+    """
+    return max(
+        default_task_soft_time_limit_seconds(),
+        trivy_timeout_seconds() + VULN_REMATCH_TASK_TIME_LIMIT_MARGIN_SECONDS,
+    )
+
+
+def vuln_rematch_task_time_limit_seconds() -> int:
+    """Hard (SIGKILL) limit paired with
+    :func:`vuln_rematch_task_soft_time_limit_seconds`."""
+    return max(
+        default_task_time_limit_seconds(),
+        vuln_rematch_task_soft_time_limit_seconds() + DEFAULT_TASK_TIMEOUT_MIN_GRACE_SECONDS,
     )
 
 
@@ -4099,6 +4191,9 @@ def eol_refresh_enabled() -> bool:
     }
 
 
+_DEFAULT_EOL_FEED_URL_TEMPLATE = "https://endoflife.date/api/{product}.json"
+
+
 def eol_feed_url_template() -> str:
     """URL template for the endoflife.date per-product API.
 
@@ -4107,7 +4202,9 @@ def eol_feed_url_template() -> str:
     ``core.url_guard``); point it at an internal mirror to keep the egress
     inside your network. Read at call time (rule #11).
     """
-    return os.getenv("EOL_FEED_URL_TEMPLATE", "https://endoflife.date/api/{product}.json").strip()
+    # Empty is the default too: compose cannot carry a default with braces in
+    # it (`${KEY:-...}` ends at the first `}`), so it passes an empty string.
+    return os.getenv("EOL_FEED_URL_TEMPLATE", "").strip() or _DEFAULT_EOL_FEED_URL_TEMPLATE
 
 
 def eol_refresh_timeout_seconds() -> int:
@@ -4209,7 +4306,7 @@ def websocket_auth_timeout_seconds() -> float:
     Default 1.0 second — generous for healthy clients, hostile to silent
     handshake-only attempts.
     """
-    return float(os.getenv("WEBSOCKET_AUTH_TIMEOUT_SECONDS", "1.0"))
+    return _float_env("WEBSOCKET_AUTH_TIMEOUT_SECONDS", 1.0, minimum=0.1, maximum=60)
 
 
 # ---------------------------------------------------------------------------
@@ -4313,7 +4410,7 @@ def smtp_from_address() -> str:
 
 
 def smtp_request_timeout_seconds() -> float:
-    return float(os.getenv("SMTP_TIMEOUT_SECONDS", "10"))
+    return _float_env("SMTP_TIMEOUT_SECONDS", 10, minimum=1, maximum=300)
 
 
 def slack_webhook_url() -> str | None:
@@ -4327,16 +4424,106 @@ def teams_webhook_url() -> str | None:
 
 
 def notification_http_timeout_seconds() -> float:
-    return float(os.getenv("NOTIFICATION_HTTP_TIMEOUT_SECONDS", "10"))
+    return _float_env("NOTIFICATION_HTTP_TIMEOUT_SECONDS", 10, minimum=1.0, maximum=120.0)
+
+
+_DEV_SPA_BASE = "http://localhost:5173"
+_DOMAIN_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?")
+
+
+_AUTHORITY_RE = re.compile(r"[A-Za-z0-9.\-]+(:[0-9]{1,5})?|\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?")
+_ADDRESS_PATH_RE = re.compile(r"[A-Za-z0-9._~/%\-]*")
+
+
+def clean_public_address(raw: str | None, *, schemes: tuple[str, ...]) -> str | None:
+    """``raw`` without a trailing slash when it is an address under one of
+    ``schemes`` with no user information, query or fragment; otherwise None."""
+    try:
+        parts = urlsplit((raw or "").strip())
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in schemes or parts.query or parts.fragment:
+        return None
+    if not _AUTHORITY_RE.fullmatch(parts.netloc) or not _ADDRESS_PATH_RE.fullmatch(parts.path):
+        return None
+    return f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}"
+
+
+def portal_public_base_url() -> str | None:
+    """The address people open this installation at, or None when unknown.
+
+    ``PORTAL_PUBLIC_URL`` when it is an address, else ``https://`` and
+    ``DOMAIN`` (what Traefik and the chart's Ingress route on; outside dev the
+    portal is served over https). Never the request's Host header: whoever
+    sends the request picks that, and it would end up in someone's mail.
+    """
+    url = clean_public_address(os.getenv("PORTAL_PUBLIC_URL"), schemes=("https", "http"))
+    if url:
+        return url
+    domain = os.getenv("DOMAIN", "").strip()
+    return f"https://{domain}" if _DOMAIN_RE.fullmatch(domain) else None
+
+
+def public_address_warning() -> str | None:
+    """What to tell the operator of a deployment whose own address is unknown,
+    unusable or not https, or None. A warning, never a refusal to start."""
+    if app_env() == "dev":
+        return None
+    configured = (os.getenv("PORTAL_PUBLIC_URL") or "").strip()
+    if configured and not clean_public_address(configured, schemes=("https", "http")):
+        return (
+            "PORTAL_PUBLIC_URL is not used: it has to be an address like "
+            "https://portal.example.com, without a user name, query or fragment."
+        )
+    if configured and not clean_public_address(configured, schemes=("https",)):
+        return (
+            "PORTAL_PUBLIC_URL starts with http://. Links in mails and the return from "
+            "sign-in then use http, and commit statuses carry no link. Use https://."
+        )
+    if portal_public_base_url():
+        return None
+    providers = [
+        name
+        for name, client_id, client_secret in (
+            ("GitHub", github_oauth_client_id(), github_oauth_client_secret()),
+            ("Google", google_oauth_client_id(), google_oauth_client_secret()),
+            ("OIDC", oidc_issuer() and oidc_client_id(), oidc_client_secret()),
+        )
+        if client_id and client_secret
+    ]
+    if providers:
+        return (
+            "the portal's public address is unknown, so signing in through "
+            f"{', '.join(providers)} is refused and links in mails may point at "
+            f"{_DEV_SPA_BASE}. Set DOMAIN or PORTAL_PUBLIC_URL."
+        )
+    unset = [
+        key
+        for key in (
+            "PASSWORD_RESET_BASE_URL",
+            "OAUTH_LOGIN_REDIRECT_DEFAULT",
+            "OAUTH_LOGIN_REDIRECT_FAILURE",
+        )
+        if not os.getenv(key, "").strip()
+    ]
+    if not unset:
+        return None
+    return (
+        f"the portal's public address is unknown, so {', '.join(unset)} point at "
+        f"{_DEV_SPA_BASE}. Set DOMAIN or PORTAL_PUBLIC_URL."
+    )
 
 
 def password_reset_base_url() -> str:
     """Frontend base URL embedded in password-reset emails.
 
-    The reset link template is ``{base}/reset-password?token={token}``. Defaults
-    to ``http://localhost:5173`` for the Vite dev server.
+    The reset link template is ``{base}/reset-password?token={token}``. Empty
+    means :func:`portal_public_base_url`, and the Vite dev server when that is
+    unknown (see :func:`public_address_warning`).
     """
-    return os.getenv("PASSWORD_RESET_BASE_URL", "http://localhost:5173").rstrip("/")
+    configured = os.getenv("PASSWORD_RESET_BASE_URL", "").strip().rstrip("/")
+    return configured or portal_public_base_url() or _DEV_SPA_BASE
 
 
 def login_throttle_enabled() -> bool:
@@ -4456,7 +4643,7 @@ def refresh_rate_limit() -> str:
     action every open tab performs on a schedule, so the ceiling has to clear
     a person with several tabs open without leaving room to poll.
     """
-    return os.getenv("REFRESH_RATE_LIMIT", "30/minute")
+    return _rate_limit_env("REFRESH_RATE_LIMIT", "30/minute")
 
 
 def registration_rate_limit() -> str:
@@ -4466,7 +4653,7 @@ def registration_rate_limit() -> str:
     the same default budget as login to keep unauthenticated callers from
     occupying a worker with unbounded CPU work.
     """
-    return os.getenv("REGISTRATION_RATE_LIMIT", "5/minute")
+    return _rate_limit_env("REGISTRATION_RATE_LIMIT", "5/minute")
 
 
 def client_error_report_rate_limit() -> str:
@@ -4478,7 +4665,7 @@ def client_error_report_rate_limit() -> str:
     every re-render for one visitor, and the cost per call here is a single
     log line, not a bcrypt hash.
     """
-    return os.getenv("CLIENT_ERROR_REPORT_RATE_LIMIT", "30/minute")
+    return _rate_limit_env("CLIENT_ERROR_REPORT_RATE_LIMIT", "30/minute")
 
 
 def password_reset_request_rate_limit() -> str:
@@ -4488,7 +4675,7 @@ def password_reset_request_rate_limit() -> str:
     email-level cooldown is enforced separately in the service so a single
     address cannot be spammed even if the limiter quota is shared across IPs.
     """
-    return os.getenv("PASSWORD_RESET_RATE_LIMIT", "5/minute")
+    return _rate_limit_env("PASSWORD_RESET_RATE_LIMIT", "5/minute")
 
 
 def password_reset_confirm_rate_limit() -> str:
@@ -4501,7 +4688,7 @@ def password_reset_confirm_rate_limit() -> str:
     concurrency-scaling-plan-2026-08-22.md); there is no basis for a looser
     default than login.
     """
-    return os.getenv("PASSWORD_RESET_CONFIRM_RATE_LIMIT", "5/minute")
+    return _rate_limit_env("PASSWORD_RESET_CONFIRM_RATE_LIMIT", "5/minute")
 
 
 def password_reset_email_cooldown_seconds() -> int:
@@ -4509,7 +4696,7 @@ def password_reset_email_cooldown_seconds() -> int:
 
     Returned to the client as ``Retry-After`` only when the cooldown trips.
     """
-    return int(os.getenv("PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS", "300"))
+    return _int_env("PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS", 300, minimum=0, maximum=86400)
 
 
 # ---------------------------------------------------------------------------
@@ -5168,7 +5355,7 @@ def oauth_state_ttl_seconds() -> int:
     /callback. Tighter than the access-token TTL because the only
     legitimate consumer is the redirect within the same browser session.
     """
-    return int(os.getenv("OAUTH_STATE_TTL_SECONDS", "300"))
+    return _int_env("OAUTH_STATE_TTL_SECONDS", 300, minimum=60, maximum=3600)
 
 
 def oauth_http_timeout_seconds() -> float:
@@ -5179,19 +5366,17 @@ def oauth_http_timeout_seconds() -> float:
     The user already paid the consent step, so retrying via "click sign
     in again" is acceptable on timeout.
     """
-    return float(os.getenv("OAUTH_HTTP_TIMEOUT_SECONDS", "10"))
+    return _float_env("OAUTH_HTTP_TIMEOUT_SECONDS", 10, minimum=1, maximum=120)
 
 
 def oauth_login_redirect_default() -> str:
     """Where the SPA lands after a successful OAuth callback.
 
     Used as the fallback when the caller does not supply ``redirect_after``.
-    Mirrors :func:`password_reset_base_url` for the dev Vite server default.
+    Empty follows the same order as :func:`password_reset_base_url`.
     """
-    return (
-        os.getenv("OAUTH_LOGIN_REDIRECT_DEFAULT", "http://localhost:5173/").rstrip("/")
-        or "http://localhost:5173"
-    )
+    configured = os.getenv("OAUTH_LOGIN_REDIRECT_DEFAULT", "").strip().rstrip("/")
+    return configured or portal_public_base_url() or _DEV_SPA_BASE
 
 
 def oauth_login_redirect_failure() -> str:
@@ -5200,10 +5385,8 @@ def oauth_login_redirect_failure() -> str:
     Receives ``?error=oauth_failed`` (or a more specific error code) so the
     UI can render an actionable message. Defaults to the SPA's /login route.
     """
-    return os.getenv(
-        "OAUTH_LOGIN_REDIRECT_FAILURE",
-        "http://localhost:5173/login",
-    ).rstrip("/")
+    configured = os.getenv("OAUTH_LOGIN_REDIRECT_FAILURE", "").strip().rstrip("/")
+    return configured or f"{portal_public_base_url() or _DEV_SPA_BASE}/login"
 
 
 # ---------------------------------------------------------------------------

@@ -363,37 +363,6 @@ docker-compose up -d
 
 `rm`에 `-v`를 붙이지 마십시오. 데이터가 든 명명 볼륨이 삭제됩니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오. `docker-compose.override.yml`이 있다면 적용되지 않습니다. docker-compose 1.29에서 Docker Engine 26 이상을 쓰면 `docker-compose up -d`만으로는 `KeyError: 'ContainerConfig'`로 중간에 멈출 수 있습니다. `stop`은 실행 중인 스캔을 최대 70분 기다리고, `stop`부터 `up -d`가 끝날 때까지 포털을 쓸 수 없으므로 실행 중인 스캔이 없을 때 시작하십시오. Kubernetes에서는 Helm 값을 바꾸고 `helm upgrade`를 실행합니다.
 
-### compose 파일이 전달하지 않는 변수 {#variables-not-passed-on}
-
-`.env`의 한 줄은 `docker-compose.yml`이 그 서비스의 `environment`에 변수를 적어 둔 경우에만 컨테이너에 닿습니다. 애플리케이션이 읽지만 compose 파일이 적어 두지 않은 설정이 몇 가지 있어, `.env`에 적어도 아무 일도 일어나지 않습니다. 업그레이드가 교체하지 않는 `docker-compose.override.yml`에서, 그 값을 읽는 서비스에 지정하십시오.
-
-| 변수 | 읽는 서비스 |
-|---|---|
-| `DISK_HARD_LIMIT_PCT` | `backend`, `worker-default`, `worker-scan` |
-| `WEBHOOK_MAX_BODY_BYTES`, `WEBHOOK_RATE_LIMIT` | `backend` |
-| `EOL_REFRESH_ENABLED` | `worker-scan`과 `worker-default` |
-| `PASSWORD_RESET_BASE_URL` | `backend`(기본값이 `http://localhost:5173`이라 설정하기 전까지 비밀번호 재설정 메일의 링크가 localhost를 가리킵니다) |
-
-```yaml
-# docker-compose.override.yml
-services:
-  backend:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-default:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-  worker-scan:
-    environment:
-      DISK_HARD_LIMIT_PCT: "95"
-```
-
-`backend`는 API로 시작하는 스캔의 한도를 확인합니다. 예약 스캔, 재시도, 후속 스캔은 작업자가 시작하므로(`scan_service.py`의 `_disk_over_hard_limit`, `tasks/scan_scheduler.py`에서 호출) `backend`에만 값을 주면 이들은 기본값으로 계속 막힙니다.
-
-이 표가 전체 목록은 아닙니다. 같은 제한이 있는 모든 설정은 [환경변수](../reference/env-variables.md)에 있습니다.
-
-그다음 위와 같이 컨테이너를 다시 만듭니다. Helm에서는 이런 설정을 values 파일의 `env.extraEnv` 맵에 넣습니다.
-
 ## 트러블슈팅
 
 ### 80 또는 443 포트 사용 중

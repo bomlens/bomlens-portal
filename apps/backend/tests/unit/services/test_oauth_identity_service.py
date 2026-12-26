@@ -175,7 +175,7 @@ async def test_user_has_password_false_for_oauth_only_account(
     db_session: AsyncSession,
 ) -> None:
     """Empty-string hash counts as 'no password' — same criterion as the
-    unlink 409 guard (``_password_is_set``), so the SPA's pre-disable
+    unlink 409 guard, so the SPA's pre-disable
     judgement can never disagree with the server-side block."""
     from services.oauth_identity_service import user_has_password
 
@@ -190,6 +190,98 @@ async def test_user_has_password_false_for_missing_user(
     from services.oauth_identity_service import user_has_password
 
     assert await user_has_password(db_session, user_id=uuid.uuid4()) is False
+
+
+async def _account(db_session: AsyncSession, made_by: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """An account with one identity, made the way ``made_by`` says."""
+    import secrets
+
+    from core.security import NO_PASSWORD, hash_password
+    from integrations.oauth import OAuthUserInfo
+    from models import User
+    from services.oauth_service import _create_user_with_personal_team
+
+    if made_by.startswith("sign-in"):
+        user, identity = await _create_user_with_personal_team(
+            db_session,
+            info=OAuthUserInfo(
+                provider="github",
+                provider_user_id=_unique_pid(),
+                email=f"{uuid.uuid4().hex}@example.com",
+                full_name=None,
+                avatar_url=None,
+            ),
+        )
+        if made_by == "sign-in, earlier version":
+            user.hashed_password = hash_password(secrets.token_urlsafe(48))
+        await db_session.commit()
+        return user.id, identity.id
+    password = "a real passphrase"  # noqa: S105
+    person = User(
+        email=f"{uuid.uuid4().hex}@example.com",
+        hashed_password=NO_PASSWORD if "no password" in made_by else hash_password(password),
+    )
+    db_session.add(person)
+    await db_session.commit()
+    row = await _make_identity(db_session, user_id=person.id)
+    return person.id, row.id
+
+
+@pytest.mark.parametrize(
+    ("made_by", "has_password"),
+    [
+        ("sign-in", False),
+        ("sign-in, earlier version", False),
+        ("administrator, no password", False),
+        ("registration", True),
+    ],
+)
+async def test_the_last_identity_stays_until_a_password_is_set(
+    made_by: str, has_password: bool, db_session: AsyncSession
+) -> None:
+    from core.security import set_password
+    from models import User
+    from services.oauth_identity_service import (
+        OAuthUnlinkBlocksLoginError,
+        unlink_oauth_identity,
+        user_has_password,
+    )
+
+    user_id, identity_id = await _account(db_session, made_by)
+    assert await user_has_password(db_session, user_id=user_id) is has_password
+    if not has_password:
+        with pytest.raises(OAuthUnlinkBlocksLoginError):
+            await unlink_oauth_identity(db_session, user_id=user_id, identity_id=identity_id)
+        await db_session.rollback()
+        user = (await db_session.execute(select(User).where(User.id == user_id))).scalar_one()
+        # What the reset mail does.
+        set_password(user, "a new passphrase")
+        await db_session.commit()
+        assert await user_has_password(db_session, user_id=user_id) is True
+    await unlink_oauth_identity(db_session, user_id=user_id, identity_id=identity_id)
+
+
+@pytest.mark.parametrize("stored", ["!", "", "not-a-hash"])
+async def test_an_account_without_a_password_is_refused_like_an_unknown_one(
+    stored: str, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same work is done, so the time says nothing; and the dummy hash that
+    makes it so must not become a password of the account."""
+    from services import auth_service
+
+    user = await make_user(db_session)
+    user.hashed_password = stored
+    await db_session.commit()
+    checked: list[str] = []
+
+    async def matches(_plain: str, hashed: str) -> bool:
+        checked.append(hashed)
+        return True
+
+    monkeypatch.setattr(auth_service, "verify_password_async", matches)
+    for email in (user.email, f"{uuid.uuid4().hex}@example.com"):
+        assert await auth_service.authenticate(db_session, email=email, password="x") is None
+    assert checked == [auth_service._DUMMY_BCRYPT_HASH] * 2
 
 
 # ---------------------------------------------------------------------------
@@ -263,10 +355,45 @@ async def test_unlink_last_identity_without_password_raises_blocks_login(
     assert [r.id for r in remaining] == [only.id]
 
 
+def _configure_google(monkeypatch: pytest.MonkeyPatch, *, secret: str) -> None:
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "an-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", secret)
+
+
+@pytest.mark.parametrize("secret", ["", "a-secret"])
+async def test_an_identity_of_a_provider_that_is_off_is_no_way_to_sign_in(
+    secret: str, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The one left behind has to work. The one removed may be of a provider
+    that is off."""
+    from services.oauth_identity_service import (
+        OAuthUnlinkBlocksLoginError,
+        unlink_oauth_identity,
+    )
+
+    monkeypatch.delenv("GITHUB_CLIENT_ID", raising=False)
+    _configure_google(monkeypatch, secret=secret)
+    user = await make_user(db_session)
+    user_id = user.id
+    await _set_user_password(db_session, user_id=user_id, has_password=False)
+    github = (await _make_identity(db_session, user_id=user_id, provider="github")).id
+    google = (await _make_identity(db_session, user_id=user_id, provider="google")).id
+
+    with pytest.raises(OAuthUnlinkBlocksLoginError):
+        await unlink_oauth_identity(db_session, user_id=user_id, identity_id=google)
+    await db_session.rollback()
+    if secret:
+        await unlink_oauth_identity(db_session, user_id=user_id, identity_id=github)
+    else:
+        with pytest.raises(OAuthUnlinkBlocksLoginError):
+            await unlink_oauth_identity(db_session, user_id=user_id, identity_id=github)
+
+
 async def test_unlink_one_of_two_without_password_succeeds(
-    db_session: AsyncSession,
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """OAuth-only user with 2 identities can remove one (other is the fallback)."""
+    _configure_google(monkeypatch, secret="a-secret")  # noqa: S106
     from services.oauth_identity_service import (
         list_user_oauth_identities,
         unlink_oauth_identity,
@@ -414,7 +541,7 @@ async def test_unlink_increments_audit_row_count_by_two(
 
 
 async def test_unlink_acquires_for_update_lock_on_owning_user(
-    db_session: AsyncSession,
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The unlink path must acquire a row-level lock on the owning User
     before counting siblings. We verify by inspecting the actual SQL
@@ -432,6 +559,8 @@ async def test_unlink_acquires_for_update_lock_on_owning_user(
 
     from services.oauth_identity_service import unlink_oauth_identity
 
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "an-id")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "x" * 24)
     user = await make_user(db_session)
     await _set_user_password(db_session, user_id=user.id, has_password=False)
     gh = await _make_identity(db_session, user_id=user.id, provider="github")

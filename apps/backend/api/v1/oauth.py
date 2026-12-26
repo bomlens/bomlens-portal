@@ -32,11 +32,13 @@ The 302 paths cannot use Problem Details by definition; the failure URL +
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
 import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,6 +47,8 @@ from core.config import (
     demo_read_only,
     oauth_login_redirect_default,
     oauth_login_redirect_failure,
+    oauth_state_ttl_seconds,
+    portal_public_base_url,
     refresh_token_expire_days,
 )
 from core.db import get_db
@@ -55,6 +59,7 @@ from schemas.oauth import OAuthProvidersResponse, OAuthProviderStatusOut
 from services.auth_service import StaleCredential
 from services.oauth_service import (
     NoOrganizationConfigured,
+    OAuthAddressUnknown,
     OAuthCallbackFailed,
     OAuthError,
     OAuthInvalidState,
@@ -71,6 +76,11 @@ log = structlog.get_logger("oauth.api")
 
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/auth"
+
+LOGIN_COOKIE_PREFIX = "oauth_login_"
+# One cookie per sign-in, so several tabs can be on a provider's page at once.
+# The oldest go when there are more, so that they never outgrow a header.
+MAX_OPEN_LOGINS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -93,14 +103,23 @@ def _problem_for_oauth_error(request: Request, exc: OAuthError) -> Response:
 def _redirect_uri_for(request: Request, provider: str) -> str:
     """Compute the absolute redirect_uri for the provider callback.
 
-    We cannot rely on a static config value because the deployment URL
-    varies (localhost / staging / prod / behind a proxy). We use Starlette's
-    ``request.url_for`` to build the canonical URL FastAPI registered for
-    the callback route — this stays correct across reverse-proxy
-    configurations as long as ``X-Forwarded-Proto`` / ``X-Forwarded-Host``
-    are honoured by the ASGI server.
+    The provider compares it with the address registered there, so it is the
+    portal's public address when that is known. The request says ``http``
+    behind a proxy that ends TLS, and its Host header is the sender's choice,
+    so only a development portal takes the address from there.
+
+    Raises:
+        OAuthAddressUnknown: no usable address is configured outside dev.
     """
-    return str(request.url_for("oauth_callback", provider=provider))
+    base = portal_public_base_url()
+    if base is None:
+        if app_env() != "dev":
+            raise OAuthAddressUnknown(
+                "Signing in through a provider needs the portal's public address. "
+                "An administrator has to set DOMAIN or PORTAL_PUBLIC_URL."
+            )
+        return str(request.url_for("oauth_callback", provider=provider))
+    return f"{base}{request.app.url_path_for('oauth_callback', provider=provider)}"
 
 
 def _set_refresh_cookie(response: Response, *, refresh_token: str) -> None:
@@ -113,6 +132,77 @@ def _set_refresh_cookie(response: Response, *, refresh_token: str) -> None:
         path=REFRESH_COOKIE_PATH,
         httponly=True,
         secure=is_prod,
+        samesite="lax",
+    )
+
+
+def _login_cookie_prefix() -> str:
+    """``__Host-`` in production: a browser then takes the cookie only from
+    this host over https, so a neighbouring host cannot put one there."""
+    return ("__Host-" if app_env() == "prod" else "") + LOGIN_COOKIE_PREFIX
+
+
+def _login_cookie_name(state: str) -> str:
+    return _login_cookie_prefix() + hashlib.sha256(state.encode()).hexdigest()[:16]
+
+
+def _delete_login_cookie(response: Response, name: str) -> None:
+    response.delete_cookie(
+        name, path="/", httponly=True, secure=app_env() == "prod", samesite="lax"
+    )
+
+
+#: Set on the one redirect of :func:`_start_at_public_address`.
+MOVED_PARAM = "at_public_address"
+
+
+def _start_at_public_address(
+    request: Request, provider: str, redirect_after: str | None
+) -> RedirectResponse | None:
+    """Send a sign-in opened on another host name to the public address, once.
+
+    The provider returns to the public address and the cookie stays with the
+    host that set it, so a sign-in started elsewhere cannot finish. Ports are
+    not compared, since cookies ignore them, nor is the scheme, which a proxy
+    that ends TLS changes. A proxy that rewrites Host always looks like another
+    host name, so a request that was already moved goes on from here.
+
+    The target is built from the configuration alone; ``redirect_after`` is
+    checked where it is used (``safe_redirect_after``).
+    """
+    base = portal_public_base_url()
+    if base is None or MOVED_PARAM in request.query_params:
+        return None
+    if (request.url.hostname or "").lower() == (urlsplit(base).hostname or "").lower():
+        return None
+    query = {MOVED_PARAM: "1"}
+    if redirect_after is not None:
+        query["redirect_after"] = redirect_after
+    path = request.app.url_path_for("oauth_authorize", provider=provider)
+    log.info("oauth_authorize_moved_to_public_address", provider=provider)
+    return RedirectResponse(
+        f"{base}{path}?{urlencode(query)}",
+        status_code=status.HTTP_302_FOUND,
+        # The answer depends on the host name and the settings of the moment.
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _set_login_cookie(
+    request: Request, response: Response, *, state: str, browser_secret: str
+) -> None:
+    """Leave the browser what the callback asks for. ``lax``, since the
+    provider's redirect comes from another site."""
+    opened = [name for name in request.cookies if name.startswith(_login_cookie_prefix())]
+    for name in opened[: max(0, len(opened) - MAX_OPEN_LOGINS + 1)]:
+        _delete_login_cookie(response, name)
+    response.set_cookie(
+        key=_login_cookie_name(state),
+        value=browser_secret,
+        max_age=oauth_state_ttl_seconds(),
+        path="/",
+        httponly=True,
+        secure=app_env() == "prod",
         samesite="lax",
     )
 
@@ -140,7 +230,13 @@ def _absolute_redirect(target: str | None) -> str:
     parsed = urlsplit(default)
     if not parsed.scheme or not parsed.netloc:
         return default
-    return f"{parsed.scheme}://{parsed.netloc}{target}"
+    # The path the portal itself is served under is: the front end names its
+    # pages without it, unless it was built to know it.
+    base = urlsplit(portal_public_base_url() or "")
+    prefix = base.path if (base.scheme, base.netloc) == (parsed.scheme, parsed.netloc) else ""
+    if target == prefix or target.startswith((f"{prefix}/", f"{prefix}?", f"{prefix}#")):
+        prefix = ""
+    return f"{parsed.scheme}://{parsed.netloc}{prefix}{target}"
 
 
 def _failure_redirect(reason: str) -> RedirectResponse:
@@ -251,9 +347,15 @@ async def authorize(
     """
     Public — no authentication required.
 
-    302 → provider's authorize URL with a signed state. Returns:
+    302 → provider's authorize URL with a signed state, or first to this
+    route on the portal's public address when it was opened on another host
+    name (:func:`_start_at_public_address`). Returns:
       - 503 + ``oauth_provider_disabled`` Problem Details when the
         provider's client id/secret is not configured.
+      - 503 Problem Details when the portal's own address is unknown (see
+        :func:`_redirect_uri_for`).
+      - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC
+        issuer's discovery document cannot be fetched or used.
       - 404 Problem Details when the provider name is unknown (FastAPI's
         Literal[] gate normally catches this; the explicit branch survives
         future enum widening).
@@ -269,20 +371,29 @@ async def authorize(
     if demo_read_only():
         return _demo_read_only_blocked(request, provider=provider)
 
-    callback_uri = _redirect_uri_for(request, provider)
+    moved = _start_at_public_address(request, provider, redirect_after)
+    if moved is not None:
+        return moved
+
     try:
-        url, _state = initiate_oauth(
+        callback_uri = _redirect_uri_for(request, provider)
+        # In a thread: the OIDC provider may first fetch its discovery document.
+        url, state, browser_secret = await run_in_threadpool(
+            initiate_oauth,
             provider=provider,
             redirect_uri=callback_uri,
             redirect_after=redirect_after,
         )
     except OAuthProviderUnknown as exc:
         return _problem_for_oauth_error(request, exc)
-    except OAuthProviderUnavailable as exc:
+    except (OAuthProviderUnavailable, OAuthAddressUnknown) as exc:
+        log.warning("oauth_authorize_unavailable", provider=provider, reason=exc.title)
         return _problem_for_oauth_error(request, exc)
 
     log.info("oauth_authorize", provider=provider)
-    return RedirectResponse(url, status_code=status.HTTP_302_FOUND)
+    response = RedirectResponse(url, status_code=status.HTTP_302_FOUND)
+    _set_login_cookie(request, response, state=state, browser_secret=browser_secret)
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +417,29 @@ async def callback(
     """
     Public — the provider's redirect lands here after consent.
 
+    Only the browser that opened ``authorize`` can finish: it holds a cookie
+    the state is checked against, and the cookie is spent whatever the answer.
+    """
+    response = await _finish_sign_in(
+        request, provider=provider, code=code, state=state, error=error, session=session
+    )
+    if state and _login_cookie_name(state) in request.cookies:
+        _delete_login_cookie(response, _login_cookie_name(state))
+    return response
+
+
+async def _finish_sign_in(
+    request: Request,
+    *,
+    provider: str,
+    code: str | None,
+    state: str | None,
+    error: str | None,
+    session: AsyncSession,
+) -> Response:
+    """
+    The callback's answer.
+
     Success path: 302 → ``redirect_after`` (or configured default) with the
     refresh-token HttpOnly cookie attached.
 
@@ -320,6 +454,17 @@ async def callback(
     if demo_read_only():
         return _demo_read_only_blocked(request, provider=provider)
 
+    if error == "redirect_uri_mismatch":
+        # The person did not cancel: the address registered with the provider
+        # is another one, and the operator needs the one that was sent.
+        log.error(
+            "oauth_callback_address_not_registered",
+            provider=provider,
+            portal_address=portal_public_base_url(),
+            callback_path=request.url.path,
+        )
+        return _failure_redirect("oauth_failed")
+
     if error:
         # User clicked "Cancel" on the consent page or the provider
         # otherwise declined. We do NOT log the raw provider error code
@@ -332,22 +477,22 @@ async def callback(
         log.warning("oauth_callback_missing_params", provider=provider)
         return _failure_redirect("oauth_missing_params")
 
-    callback_uri = _redirect_uri_for(request, provider)
-
     try:
+        callback_uri = _redirect_uri_for(request, provider)
         user, _access_token, refresh_token, redirect_after = await complete_oauth(
             session,
             provider=provider,
             code=code,
             state=state,
             redirect_uri=callback_uri,
+            browser_secret=request.cookies.get(_login_cookie_name(state)),
         )
     except OAuthInvalidState:
         log.warning("oauth_callback_invalid_state", provider=provider)
         return _failure_redirect("oauth_invalid_state")
     except OAuthProviderUnknown as exc:
         return _problem_for_oauth_error(request, exc)
-    except OAuthProviderUnavailable as exc:
+    except (OAuthProviderUnavailable, OAuthAddressUnknown) as exc:
         return _problem_for_oauth_error(request, exc)
     except OAuthCallbackFailed:
         log.warning("oauth_callback_failed", provider=provider)

@@ -114,9 +114,10 @@ test.describe("@search find-grade search page", () => {
     await search.toggleFacet("severity", "critical");
 
     expect(new URL(page.url()).searchParams.get("severity")).toBe("critical");
-    const after = await search.getTotal();
-    expect(after).toBe(promised);
-    expect(after).toBeLessThan(before);
+    // The page keeps the old results until the narrowed ones arrive, so the URL
+    // changes before the total does.
+    await expect.poll(() => search.getTotal()).toBe(promised);
+    expect(promised).toBeLessThan(before);
   });
 
   test("F3) a saved search survives a reload and reaches the dashboard", async ({

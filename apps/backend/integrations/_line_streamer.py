@@ -214,11 +214,14 @@ def run_with_line_streaming(
         name=f"{stage}-stderr-drain",
         daemon=True,
     )
-    stdout_thread.start()
-    stderr_thread.start()
-
     try:
+        stdout_thread.start()
+        stderr_thread.start()
         returncode = proc.wait(timeout=timeout_seconds)
+        # Process exited normally: let the drain threads finish reading
+        # whatever the kernel buffered after the process closed its pipes.
+        stdout_thread.join()
+        stderr_thread.join()
     except subprocess.TimeoutExpired:
         # Mirror subprocess.run's timeout semantics: terminate, drain, raise
         # with already-captured output attached. We use kill() (not
@@ -242,11 +245,12 @@ def run_with_line_streaming(
             output=captured_stdout,
             stderr=captured_stderr,
         ) from None
-
-    # Process exited normally — let the drain threads finish reading whatever
-    # the kernel buffered after the process closed its pipes.
-    stdout_thread.join()
-    stderr_thread.join()
+    except BaseException:
+        # Celery's soft time limit is raised in this thread, at any of the
+        # lines above. As in subprocess.run, the child does not outlive it.
+        proc.kill()
+        proc.wait()
+        raise
 
     return subprocess.CompletedProcess(
         args=cmd,

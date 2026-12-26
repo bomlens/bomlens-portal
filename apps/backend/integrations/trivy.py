@@ -38,6 +38,7 @@ import json
 import os
 import shutil
 import subprocess  # noqa: S404 — running a vetted local binary, not user input
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -45,7 +46,12 @@ from typing import Any, Literal
 
 import structlog
 
-from core.config import scan_backend_mode, trivy_db_bootstrap_on_start, workspace_root
+from core.config import (
+    scan_backend_mode,
+    trivy_db_bootstrap_on_start,
+    trivy_timeout_seconds,
+    workspace_root,
+)
 from integrations._line_streamer import LineCallback, run_with_line_streaming
 from integrations._subprocess_env import scrubbed_env_for_trivy
 
@@ -156,6 +162,23 @@ class TrivyResult:
 # ---------------------------------------------------------------------------
 
 
+def _own_time_limit(timeout_seconds: int) -> list[str]:
+    """The documented limit as Trivy's own, which is five minutes by default."""
+    return ["--timeout", f"{timeout_seconds}s"]
+
+
+# How much later the worker ends the process. Trivy then stops by itself and
+# removes its temporary files, except while a registry accepts the connection
+# and never answers: there only the worker's limit ends it.
+_KILL_AFTER_OWN_LIMIT_SECONDS = 30
+
+
+def _ran_out_of_time(started: float, timeout_seconds: int) -> bool:
+    """Whether a run that failed did so at its own limit. Judged by the clock:
+    Trivy exits 1 for this as for any other failure."""
+    return time.monotonic() - started >= timeout_seconds
+
+
 def _image_env(docker_config_dir: Path | None) -> dict[str, str]:
     """Trivy's environment, plus a registry-auth directory when there is one.
 
@@ -231,6 +254,7 @@ def run_trivy_image(
         # report is a list of vulnerable packages and the image has no
         # inventory to export or to run obligations against.
         "--list-all-pkgs",
+        *_own_time_limit(timeout_seconds),
     ]
     # Scan-log verbosity (feat/scan-log-verbosity): the report goes to
     # ``--output <file>`` regardless, so Trivy's stdout/stderr carry ONLY
@@ -251,10 +275,11 @@ def run_trivy_image(
         cmd.append("--skip-db-update")
     cmd.append(image_ref)
     log.info("trivy_start", image=image_ref, output=str(report_path), verbose=verbose)
+    started = time.monotonic()
     try:
         completed = run_with_line_streaming(
             cmd,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds + _KILL_AFTER_OWN_LIMIT_SECONDS,
             cwd=None,
             env=_image_env(docker_config_dir),
             line_callback=line_callback,
@@ -275,6 +300,11 @@ def run_trivy_image(
             image=image_ref,
             stderr=completed.stderr.decode("utf-8", errors="replace")[:4000],
         )
+        if _ran_out_of_time(started, timeout_seconds):
+            raise TrivyTimeout(
+                f"trivy image exceeded {timeout_seconds}s scanning {image_ref}",
+                safe_detail=f"Container image scan timed out: {image_ref}",
+            )
         raise TrivyFailed(
             f"trivy exited {completed.returncode}: "
             f"{completed.stderr.decode('utf-8', errors='replace')[:1000]}",
@@ -291,7 +321,7 @@ def run_trivy_sbom(
     sbom_path: Path,
     output_dir: Path,
     *,
-    timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: int | None = None,
     backend: str | None = None,
     line_callback: LineCallback | None = None,
     verbose: bool = False,
@@ -330,9 +360,8 @@ def run_trivy_sbom(
         output_dir: Directory the worker owns for this scan. The report is
             written as ``<output_dir>/trivy-sbom.json`` so a single workspace
             can hold both image and SBOM reports without collision.
-        timeout_seconds: Per-stage timeout (default 30 min — SBOM scans are
-            CPU-bound, no network pull, so they finish well under image
-            scans, but the first run still has to load the vuln DB).
+        timeout_seconds: Per-stage timeout. None reads
+            ``TRIVY_TIMEOUT_SECONDS`` (default 30 minutes).
         backend: Override the scan backend (``real`` or ``mock``). Tests pass
             ``mock`` directly; production callers leave this as ``None`` and
             let ``scan_backend_mode()`` resolve from the env at call time
@@ -357,6 +386,8 @@ def run_trivy_sbom(
         FileNotFoundError: The SBOM file does not exist (caught early so
             we do not waste a Trivy process on a missing input).
     """
+    if timeout_seconds is None:
+        timeout_seconds = trivy_timeout_seconds()
     output_dir = _ensure_inside_workspace(output_dir, label="output_dir")
     sbom_path = _ensure_inside_workspace(sbom_path, label="sbom_path")
 
@@ -393,6 +424,7 @@ def run_trivy_sbom(
         # paths against secret patterns. (security review finding on PR #196.)
         "--scanners",
         "vuln",
+        *_own_time_limit(timeout_seconds),
     ]
     # Scan-log verbosity (feat/scan-log-verbosity): see run_trivy_image. The
     # JSON report still lands in ``--output <file>``; dropping ``--quiet`` lets
@@ -407,10 +439,11 @@ def run_trivy_sbom(
     log.info(
         "trivy_sbom_start", sbom=str(sbom_path), output=str(report_path), verbose=verbose
     )
+    started = time.monotonic()
     try:
         completed = run_with_line_streaming(
             cmd,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds + _KILL_AFTER_OWN_LIMIT_SECONDS,
             cwd=None,
             env=scrubbed_env_for_trivy(),
             line_callback=line_callback,
@@ -431,6 +464,11 @@ def run_trivy_sbom(
             sbom=str(sbom_path),
             stderr=completed.stderr.decode("utf-8", errors="replace")[:4000],
         )
+        if _ran_out_of_time(started, timeout_seconds):
+            raise TrivyTimeout(
+                f"trivy sbom exceeded {timeout_seconds}s scanning {sbom_path}",
+                safe_detail=f"Vulnerability scan timed out for SBOM {sbom_path.name}",
+            )
         raise TrivyFailed(
             f"trivy sbom exited {completed.returncode}: "
             f"{completed.stderr.decode('utf-8', errors='replace')[:1000]}",
@@ -644,15 +682,17 @@ def download_db_only(*, timeout_seconds: int) -> TrivyDbDownloadResult:
         # ``--no-progress`` is the older alias; harmless if Trivy picks the
         # quiet flag, but defensive against a version that splits the two.
         "--no-progress",
+        *_own_time_limit(timeout_seconds),
     ]
     log.info("trivy_db_download_start", timeout_seconds=timeout_seconds)
     started = datetime.now(tz=UTC)
+    clock = time.monotonic()
     try:
         completed = subprocess.run(  # noqa: S603 — fixed args list
             cmd,
             capture_output=True,
             check=False,
-            timeout=timeout_seconds,
+            timeout=timeout_seconds + _KILL_AFTER_OWN_LIMIT_SECONDS,
             env=scrubbed_env_for_trivy(),
         )
     except subprocess.TimeoutExpired as exc:
@@ -689,6 +729,18 @@ def download_db_only(*, timeout_seconds: int) -> TrivyDbDownloadResult:
     elapsed = (datetime.now(tz=UTC) - started).total_seconds()
     if completed.returncode != 0:
         tail = completed.stderr.decode("utf-8", errors="replace")[-1000:]
+        if _ran_out_of_time(clock, timeout_seconds):
+            log.warning(
+                "trivy_db_download_timeout",
+                duration_seconds=elapsed,
+                timeout_seconds=timeout_seconds,
+            )
+            return TrivyDbDownloadResult(
+                status="timeout",
+                duration_seconds=elapsed,
+                error=f"trivy --download-db-only exceeded {timeout_seconds}s",
+                stderr_tail=tail or None,
+            )
         log.warning(
             "trivy_db_download_failed",
             returncode=completed.returncode,

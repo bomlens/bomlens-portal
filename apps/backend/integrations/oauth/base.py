@@ -110,13 +110,16 @@ class OAuthProvider(Protocol):
 
     name: ProviderName
 
-    def authorize_url(self, *, state: str, redirect_uri: str) -> str:
+    def authorize_url(
+        self, *, state: str, redirect_uri: str, code_challenge: str | None = None
+    ) -> str:
         """Return the URL the browser should be redirected to for consent.
 
         ``state`` is the signed JWT from :func:`services.oauth_service.initiate_oauth`
         and MUST be echoed back by the provider on /callback. ``redirect_uri``
         is the absolute URL of our /callback endpoint and must match the value
-        registered in the provider's developer console.
+        registered in the provider's developer console. ``code_challenge`` is
+        the S256 challenge of RFC 7636, sent where the provider supports it.
         """
         ...
 
@@ -125,8 +128,11 @@ class OAuthProvider(Protocol):
         *,
         code: str,
         redirect_uri: str,
+        code_verifier: str | None = None,
     ) -> str:
         """Swap the OAuth ``code`` query parameter for an access token.
+
+        ``code_verifier`` answers the challenge :meth:`authorize_url` sent.
 
         Raises :class:`OAuthProviderDisabled` if the client id/secret is not
         configured. Raises :class:`OAuthExchangeError` for any provider-side

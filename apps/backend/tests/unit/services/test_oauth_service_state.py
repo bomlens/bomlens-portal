@@ -16,6 +16,9 @@ import pytest
 
 from core.security import JWT_ALGORITHM
 
+# What the browser keeps while it is on the provider's page.
+SECRET = "a-secret-only-this-browser-holds"
+
 
 @pytest.fixture(autouse=True)
 def _stable_secret(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,8 +38,8 @@ def test_signed_state_round_trips_provider_and_redirect_after() -> None:
         _signed_state,
     )
 
-    state = _signed_state(provider="github", redirect_after="/projects/abc")
-    claims = _decode_state(state, expected_provider="github")
+    state = _signed_state(provider="github", redirect_after="/projects/abc", browser_secret=SECRET)
+    claims = _decode_state(state, expected_provider="github", browser_secret=SECRET)
 
     assert claims["type"] == STATE_TOKEN_TYPE
     assert claims["provider"] == "github"
@@ -50,19 +53,19 @@ def test_signed_state_nonce_is_unique_per_call() -> None:
     """Two consecutive states must carry distinct nonces (CSRF replay)."""
     from services.oauth_service import _decode_state, _signed_state
 
-    a = _signed_state(provider="github", redirect_after=None)
-    b = _signed_state(provider="github", redirect_after=None)
+    a = _signed_state(provider="github", redirect_after=None, browser_secret=SECRET)
+    b = _signed_state(provider="github", redirect_after=None, browser_secret=SECRET)
     assert a != b
-    nonce_a = _decode_state(a, expected_provider="github")["nonce"]
-    nonce_b = _decode_state(b, expected_provider="github")["nonce"]
+    nonce_a = _decode_state(a, expected_provider="github", browser_secret=SECRET)["nonce"]
+    nonce_b = _decode_state(b, expected_provider="github", browser_secret=SECRET)["nonce"]
     assert nonce_a != nonce_b
 
 
 def test_signed_state_omits_redirect_after_when_none() -> None:
     from services.oauth_service import _decode_state, _signed_state
 
-    state = _signed_state(provider="google", redirect_after=None)
-    claims = _decode_state(state, expected_provider="google")
+    state = _signed_state(provider="google", redirect_after=None, browser_secret=SECRET)
+    claims = _decode_state(state, expected_provider="google", browser_secret=SECRET)
     assert "redirect_after" not in claims
 
 
@@ -75,35 +78,36 @@ def test_decode_state_rejects_empty_token() -> None:
     from services.oauth_service import OAuthInvalidState, _decode_state
 
     with pytest.raises(OAuthInvalidState):
-        _decode_state("", expected_provider="github")
+        _decode_state("", expected_provider="github", browser_secret=SECRET)
 
 
 def test_decode_state_rejects_garbage_signature() -> None:
     from services.oauth_service import OAuthInvalidState, _decode_state
 
     with pytest.raises(OAuthInvalidState):
-        _decode_state("not-a-real-jwt", expected_provider="github")
+        _decode_state("not-a-real-jwt", expected_provider="github", browser_secret=SECRET)
 
 
 def test_decode_state_rejects_provider_mismatch() -> None:
     """A state minted for github must NOT validate on the google callback."""
     from services.oauth_service import OAuthInvalidState, _decode_state, _signed_state
 
-    state = _signed_state(provider="github", redirect_after=None)
+    state = _signed_state(provider="github", redirect_after=None, browser_secret=SECRET)
     with pytest.raises(OAuthInvalidState):
-        _decode_state(state, expected_provider="google")
+        _decode_state(state, expected_provider="google", browser_secret=SECRET)
 
 
 def test_decode_state_rejects_wrong_token_type(monkeypatch: pytest.MonkeyPatch) -> None:
     """A regular access JWT must NOT be accepted as an OAuth state."""
     from core.config import secret_key
-    from services.oauth_service import OAuthInvalidState, _decode_state
+    from services.oauth_service import OAuthInvalidState, _challenge_of, _decode_state
 
     # Hand-mint a JWT with type='access' (not 'oauth_state').
     now = int(time.time())
     token = jwt.encode(
         {
             "type": "access",
+            "challenge": _challenge_of(SECRET),
             "provider": "github",
             "iat": now,
             "exp": now + 60,
@@ -112,7 +116,7 @@ def test_decode_state_rejects_wrong_token_type(monkeypatch: pytest.MonkeyPatch) 
         algorithm=JWT_ALGORITHM,
     )
     with pytest.raises(OAuthInvalidState):
-        _decode_state(token, expected_provider="github")
+        _decode_state(token, expected_provider="github", browser_secret=SECRET)
 
 
 def test_decode_state_rejects_expired_token() -> None:
@@ -121,6 +125,7 @@ def test_decode_state_rejects_expired_token() -> None:
     from services.oauth_service import (
         STATE_TOKEN_TYPE,
         OAuthInvalidState,
+        _challenge_of,
         _decode_state,
     )
 
@@ -130,6 +135,7 @@ def test_decode_state_rejects_expired_token() -> None:
     token = jwt.encode(
         {
             "type": STATE_TOKEN_TYPE,
+            "challenge": _challenge_of(SECRET),
             "provider": "github",
             "iat": now,
             "exp": now + 1,  # 1s after iat → 119s in the past
@@ -138,18 +144,19 @@ def test_decode_state_rejects_expired_token() -> None:
         algorithm=JWT_ALGORITHM,
     )
     with pytest.raises(OAuthInvalidState):
-        _decode_state(token, expected_provider="github")
+        _decode_state(token, expected_provider="github", browser_secret=SECRET)
 
 
 def _state_claims(**overrides: object) -> dict[str, object]:
     """A valid state's claims; an override of ``None`` drops the claim."""
-    from services.oauth_service import STATE_TOKEN_TYPE
+    from services.oauth_service import STATE_TOKEN_TYPE, _challenge_of
 
     now = int(time.time())
     claims: dict[str, object] = {
         "type": STATE_TOKEN_TYPE,
         "provider": "github",
         "nonce": "n",
+        "challenge": _challenge_of(SECRET),
         "iat": now,
         "exp": now + 60,
     }
@@ -167,7 +174,8 @@ def test_decode_state_accepts_the_hand_built_control() -> None:
     from services.oauth_service import _decode_state
 
     token = jwt.encode(_state_claims(), secret_key(), algorithm=JWT_ALGORITHM)
-    assert _decode_state(token, expected_provider="github")["provider"] == "github"
+    claims = _decode_state(token, expected_provider="github", browser_secret=SECRET)
+    assert claims["provider"] == "github"
 
 
 def test_decode_state_accepts_an_iat_slightly_in_the_future() -> None:
@@ -178,7 +186,7 @@ def test_decode_state_accepts_an_iat_slightly_in_the_future() -> None:
 
     ahead = int(time.time()) + 5
     token = jwt.encode(_state_claims(iat=ahead), secret_key(), algorithm=JWT_ALGORITHM)
-    assert _decode_state(token, expected_provider="github")["iat"] == ahead
+    assert _decode_state(token, expected_provider="github", browser_secret=SECRET)["iat"] == ahead
 
 
 def test_decode_state_unusable_key_is_an_invalid_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,7 +204,7 @@ def test_decode_state_unusable_key_is_an_invalid_state(monkeypatch: pytest.Monke
     )
     monkeypatch.setattr("services.oauth_service.secret_key", lambda: pem)
     with pytest.raises(OAuthInvalidState) as info:
-        _decode_state(token, expected_provider="github")
+        _decode_state(token, expected_provider="github", browser_secret=SECRET)
     assert isinstance(info.value.__cause__, jwt.InvalidKeyError)
 
 
@@ -222,8 +230,28 @@ def test_decode_state_rejects_by_the_named_check(
     key = None if algorithm == "none" else secret_key()
     token = jwt.encode(_state_claims(**overrides), key, algorithm=algorithm)
     with pytest.raises(OAuthInvalidState) as info:
-        _decode_state(token, expected_provider="github")
+        _decode_state(token, expected_provider="github", browser_secret=SECRET)
     assert isinstance(info.value.__cause__, cause)
+
+
+@pytest.mark.parametrize("held", [None, "", "another-secret"])
+def test_decode_state_refuses_a_browser_that_did_not_start(held: str | None) -> None:
+    from services.oauth_service import OAuthInvalidState, _decode_state, _signed_state
+
+    state = _signed_state(provider="github", redirect_after=None, browser_secret=SECRET)
+    with pytest.raises(OAuthInvalidState, match="not started by this browser"):
+        _decode_state(state, expected_provider="github", browser_secret=held)
+
+
+@pytest.mark.parametrize("challenge", [None, "", 7])
+def test_decode_state_refuses_a_state_bound_to_no_browser(challenge: object) -> None:
+    """What a version before the binding minted."""
+    from core.config import secret_key
+    from services.oauth_service import OAuthInvalidState, _decode_state
+
+    token = jwt.encode(_state_claims(challenge=challenge), secret_key(), algorithm=JWT_ALGORITHM)
+    with pytest.raises(OAuthInvalidState, match="not started by this browser"):
+        _decode_state(token, expected_provider="github", browser_secret=SECRET)
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +320,7 @@ def test_initiate_oauth_returns_authorize_url_and_state(
     monkeypatch.setenv("GITHUB_CLIENT_ID", "test-id")
     monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-secret")
 
-    url, state = initiate_oauth(
+    url, state, secret = initiate_oauth(
         provider="github",
         redirect_uri="https://app.test/auth/oauth/github/callback",
         redirect_after="/dashboard",
@@ -302,7 +330,7 @@ def test_initiate_oauth_returns_authorize_url_and_state(
     # State must round-trip with redirect_after preserved.
     from services.oauth_service import _decode_state
 
-    claims = _decode_state(state, expected_provider="github")
+    claims = _decode_state(state, expected_provider="github", browser_secret=secret)
     assert claims["redirect_after"] == "/dashboard"
 
 
@@ -344,8 +372,8 @@ def test_signed_state_exp_matches_ttl_env(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("OAUTH_STATE_TTL_SECONDS", "120")
 
     before = int(datetime.now(tz=UTC).timestamp())
-    state = _signed_state(provider="github", redirect_after=None)
-    claims = _decode_state(state, expected_provider="github")
+    state = _signed_state(provider="github", redirect_after=None, browser_secret=SECRET)
+    claims = _decode_state(state, expected_provider="github", browser_secret=SECRET)
 
     # exp should be ~120s after iat with a small skew window.
     assert before + 120 - 5 <= claims["exp"] <= before + 120 + 5
@@ -430,11 +458,11 @@ def test_initiate_oauth_does_not_sign_an_unsafe_target(
     monkeypatch.setenv("GITHUB_CLIENT_ID", "cid")
     monkeypatch.setenv("GITHUB_CLIENT_SECRET", "csecret")
 
-    _url, state = initiate_oauth(
+    _url, state, secret = initiate_oauth(
         provider="github",
         redirect_uri="https://portal.example/api/v1/auth/oauth/github/callback",
         redirect_after="https://evil.example",
     )
 
-    claims = _decode_state(state, expected_provider="github")
+    claims = _decode_state(state, expected_provider="github", browser_secret=secret)
     assert "redirect_after" not in claims

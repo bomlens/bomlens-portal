@@ -134,6 +134,8 @@ env:
   deploymentRecords: false
   # PORTAL_PUBLIC_URL: the https address of the portal, used in the links sent
   # to a code host (merge request comment, commit status). Empty: no links.
+  # Password reset mails and the return from sign-in use it too, and
+  # https://<ingress.host> when it is empty.
   portalPublicUrl: ""
   # HOST_TEXT_LANGUAGE: language of the text written on a code host (commit
   # status description, merge request comment, job log summary): en or ko.
@@ -354,8 +356,9 @@ env:
     # rw on the worker (bootstrap + weekly refresh) and ro on the backend
     # (admin health / disk telemetry).
     dbCacheDir: "/var/lib/trivy"
-    # TRIVY_TIMEOUT_SECONDS — per-invocation wall clock for `trivy sbom`.
-    timeoutSeconds: 300
+    # TRIVY_TIMEOUT_SECONDS: longest one `trivy sbom` run may take.
+    # `timeoutSeconds`, the name before 0.31.1, is not read.
+    sbomTimeoutSeconds: 1800
 
   # -------------------------------------------------------------------------
   # DB connection pool (B1). Total connections per process = size + overflow,

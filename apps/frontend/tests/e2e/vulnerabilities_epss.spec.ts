@@ -164,9 +164,14 @@ test.describe.fixme("@critical @vulnerabilities project vulnerabilities EPSS", (
     // critical (0.001), and NULL (low) rows all drop.
     await portal.filterVulnerabilitiesByMinEpss(0.5);
 
-    const totalAfter = await portal.getVulnerabilityRowCount();
-    expect(totalAfter).toBeLessThan(totalBefore);
-    expect(totalAfter).toBeGreaterThanOrEqual(1);
+    // 0 is what the count reads while the narrowed list loads.
+    let totalAfter = 0;
+    await expect
+      .poll(async () => {
+        totalAfter = await portal.getVulnerabilityRowCount();
+        return totalAfter > 0 && totalAfter < totalBefore;
+      })
+      .toBe(true);
 
     // URL mirrors the filter.
     expect(new URL(sharedPage.url()).searchParams.get("min_epss")).toBe("0.5");
@@ -182,14 +187,16 @@ test.describe.fixme("@critical @vulnerabilities project vulnerabilities EPSS", (
     await sharedPage.reload();
     await portal.selectVulnerabilitiesTab();
     expect(new URL(sharedPage.url()).searchParams.get("min_epss")).toBe("0.5");
-    const totalAfterReload = await portal.getVulnerabilityRowCount();
-    expect(totalAfterReload).toBe(totalAfter);
+    await expect
+      .poll(() => portal.getVulnerabilityRowCount())
+      .toBe(totalAfter);
 
     // Clearing the filter restores the original count.
     await portal.filterVulnerabilitiesByMinEpss(null);
     expect(new URL(sharedPage.url()).searchParams.get("min_epss")).toBeNull();
-    const totalCleared = await portal.getVulnerabilityRowCount();
-    expect(totalCleared).toBe(totalBefore);
+    await expect
+      .poll(() => portal.getVulnerabilityRowCount())
+      .toBe(totalBefore);
   });
 
   test("E3) drawer surfaces a high-EPSS CVE's score + percentile", async () => {

@@ -92,16 +92,31 @@ def run(*, quiet: bool) -> int:
         except Exception as exc:  # noqa: BLE001 - the point is to catch every accessor's own validation error, not just ones we anticipated
             failures.append((name, f"{type(exc).__name__}: {exc}"))
 
+    # These fall back to the default instead of raising, so that a running
+    # portal keeps its limits. Here, before the start, they are still an error.
+    from core.config import rejected_rate_limits
+
+    failures += [
+        (name, f"{raw!r} is not a rate limit; write it like 5/minute")
+        for name, raw in sorted(rejected_rate_limits().items())
+    ]
+
     if failures:
         accessor_word = "accessor" if len(accessors) == 1 else "accessors"
         print(f"check-config: {len(failures)}/{len(accessors)} {accessor_word} failed:\n")
         for name, error in failures:
             print(f"  {name}: {error}")
         print(
-            "\nEach of these raised while reading its environment variables; "
+            "\nEach of these has a value the portal cannot use; "
             "fix the values in your .env / Helm values before starting the app."
         )
         return 1
+
+    # Said even with --quiet: links in mails would point at the wrong place.
+    from core.config import public_address_warning
+
+    if warning := public_address_warning():
+        print(f"check-config: warning: {warning}", file=sys.stderr)
 
     if not quiet:
         accessor_word = "accessor" if len(accessors) == 1 else "accessors"
@@ -114,7 +129,7 @@ def main() -> None:
     parser.add_argument(
         "--quiet",
         action="store_true",
-        help="print nothing on success; failures are always printed",
+        help="print nothing on success; failures and warnings are always printed",
     )
     args = parser.parse_args()
     sys.exit(run(quiet=args.quiet))

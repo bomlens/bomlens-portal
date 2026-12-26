@@ -8,21 +8,21 @@ misplaced: a document belonging to someone else, an endpoint that would carry
 the code in the clear, a userinfo response with no verified address, a claim
 under a name this deployment does not use.
 
-Both HTTP clients are mocked. The provider fetches discovery synchronously
-(the authorize path is a synchronous method) and everything else
-asynchronously, so a test that patched only one would exercise half the
-module and pass on the other half without calling it.
+The HTTP client is mocked. The discovery request runs on a loop of its own in
+the calling thread, which is a worker thread in the application.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 import pytest
 
-from integrations.oauth import get_provider
+from integrations.oauth import get_provider, oidc
 from integrations.oauth.base import OAuthExchangeError, OAuthProviderDisabled
 from integrations.oauth.oidc import OidcProvider, discover, reset_discovery_cache
 
@@ -57,7 +57,7 @@ def _configured(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def route(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, object]], None]:
-    """Serve canned responses to both the sync and the async client."""
+    """Serve canned responses."""
 
     def install(responses: dict[str, object]) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
@@ -69,20 +69,21 @@ def route(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, object]], None
                 return canned
             return httpx.Response(200, json=canned)
 
-        for client_class in (httpx.Client, httpx.AsyncClient):
-            real_init = client_class.__init__
-
-            def _patched(self, *args, _real=real_init, **kwargs):  # type: ignore[no-untyped-def]
-                kwargs["transport"] = (
-                    httpx.MockTransport(handler)
-                    if isinstance(self, httpx.Client)
-                    else httpx.MockTransport(handler)
-                )
-                _real(self, *args, **kwargs)
-
-            monkeypatch.setattr(client_class, "__init__", _patched)
+        _serve(monkeypatch, handler)
 
     return install
+
+
+def _serve(
+    monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]
+) -> None:
+    real_init = httpx.AsyncClient.__init__
+
+    def _patched(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        kwargs["transport"] = httpx.MockTransport(handler)
+        real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", _patched)
 
 
 # ---------------------------------------------------------------------------
@@ -186,18 +187,110 @@ def test_discovery_is_fetched_once_and_reused(monkeypatch: pytest.MonkeyPatch) -
         calls.append(str(request.url))
         return httpx.Response(200, json=_discovery_document())
 
-    real_init = httpx.Client.__init__
-
-    def _patched(self, *args, **kwargs):  # type: ignore[no-untyped-def]
-        kwargs["transport"] = httpx.MockTransport(handler)
-        real_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(httpx.Client, "__init__", _patched)
+    _serve(monkeypatch, handler)
 
     discover()
     discover()
 
     assert calls == [DISCOVERY_URL]
+
+
+class _Trickle(httpx.AsyncByteStream):
+    """A body that sends one byte often enough to never reach a read timeout."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            await asyncio.sleep(0.02)
+            yield b" "
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        (lambda: httpx.Response(200, stream=_Trickle()), "network failure"),
+        (lambda: httpx.Response(200, content=b" " * (oidc.DISCOVERY_MAX_BYTES + 1)), "too large"),
+        (lambda: httpx.Response(200, content=b"[" * 200_000), "non-JSON"),
+        (
+            lambda: httpx.Response(
+                200, json=_discovery_document(token_endpoint="https://[idp.example.test/token")
+            ),
+            "no usable token_endpoint",
+        ),
+    ],
+    ids=["trickle", "too large", "too deep", "malformed endpoint"],
+)
+def test_an_unusable_answer_is_a_failure_that_is_remembered(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[], httpx.Response], message: str
+) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return answer()
+
+    _serve(monkeypatch, handler)
+    monkeypatch.setattr(oidc, "DISCOVERY_TOTAL_SECONDS", 0.3)
+
+    started = time.monotonic()
+    for _ in range(2):
+        with pytest.raises(OAuthExchangeError, match=message):
+            discover()
+    assert time.monotonic() - started < 3
+    assert calls == [DISCOVERY_URL]
+
+
+def test_a_document_at_the_size_limit_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = json.dumps(_discovery_document()).encode()
+    padded = body + b" " * (oidc.DISCOVERY_MAX_BYTES - len(body))
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=padded))
+
+    assert discover().token == TOKEN_URL
+
+
+def test_a_malformed_issuer_is_a_configuration_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OIDC_ISSUER", "https://[idp.example.test")
+
+    with pytest.raises(OAuthProviderDisabled, match="not a usable URL"):
+        discover()
+
+
+@pytest.mark.parametrize("step", ["exchange", "userinfo"])
+async def test_a_slow_discovery_leaves_the_event_loop_free(
+    monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    def slow() -> oidc._Endpoints:
+        time.sleep(0.5)
+        raise OAuthExchangeError("slow")
+
+    monkeypatch.setattr(oidc, "discover", slow)
+    call = (
+        OidcProvider().exchange_code_for_token(code="c", redirect_uri="https://portal/cb")
+        if step == "exchange"
+        else OidcProvider().fetch_user_info(access_token="t")
+    )
+    task = asyncio.ensure_future(call)
+    ticks = 0
+    while not task.done():
+        await asyncio.sleep(0.01)
+        ticks += 1
+    with pytest.raises(OAuthExchangeError, match="slow"):
+        await task
+    assert ticks > 10
+
+
+@pytest.mark.parametrize("url", [TOKEN_URL, USERINFO_URL])
+async def test_an_answer_nested_too_deep_is_an_exchange_failure(route, url: str) -> None:
+    route(
+        {
+            DISCOVERY_URL: _discovery_document(),
+            url: httpx.Response(200, content=b"[" * 200_000),
+        }
+    )
+    with pytest.raises(OAuthExchangeError, match="non-JSON"):
+        if url == TOKEN_URL:
+            await OidcProvider().exchange_code_for_token(code="c", redirect_uri="https://p/cb")
+        else:
+            await OidcProvider().fetch_user_info(access_token="t")
 
 
 # ---------------------------------------------------------------------------

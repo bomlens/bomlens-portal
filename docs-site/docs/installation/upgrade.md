@@ -156,6 +156,27 @@ For major-version hops, follow the release-notes "Migration steps" section befor
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
 
+## Upgrading to 0.31.1: settings in `.env` that start to work {#settings-now-passed}
+
+On Docker Compose, about thirty documented settings never reached the containers, so writing them in `.env` changed nothing. They are passed from 0.31.1, and a value you wrote earlier takes effect at the upgrade. List yours before upgrading, and remove what you no longer want:
+
+<!-- docs-uat: id=upgrade-settings-now-passed kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+grep -nE '^(DISK_GUARD_EXTRA_PATHS|DISK_HARD_LIMIT_PCT|EOL_|JSONB_ROW_SIZE_LIMIT_BYTES|NOTIFICATION_HTTP_TIMEOUT_SECONDS|OAUTH_|PASSWORD_RESET_|(PIPELINE_)?WEBHOOK_(RATE|MAX)|REFRESH_RATE_LIMIT|REGISTRATION_RATE_LIMIT|SBOM_AUTHOR|SCAN_SCOPE_FILTER_|SMTP_(FROM|TIMEOUT|USE_)|TRIVY_TIMEOUT_SECONDS|WEBSOCKET_AUTH)' .env
+```
+
+Look at these in particular:
+
+- `TRIVY_TIMEOUT_SECONDS`: remove a value below `1800`. The reference used to show `300` as the default and suggest `600` to `900`, but matching always ran with 30 minutes. Such a value now shortens it. On Helm, `env.trivy.timeoutSeconds` is still not read; the key is `env.trivy.sbomTimeoutSeconds`.
+- `*_RATE_LIMIT`: the form is `5/minute`, with no zero in it. `upgrade.sh` stops on any other form, before it recreates a container.
+- `DISK_HARD_LIMIT_PCT`: new scans stop at this disk usage, `95` when unset. The on-call runbook suggested `98` during an incident; left in `.env`, it now loosens the guard. A value below `95` stops scans earlier than today.
+- `SMTP_USE_STARTTLS=false`: mail, and the mail server's password with it, goes out unencrypted.
+- `OAUTH_*` and `PASSWORD_RESET_BASE_URL`: remove a `localhost` address. Empty now means the portal's own address.
+
+If people sign in through GitHub, Google or OIDC, check the callback registered with the provider. The portal now announces `https://<your domain>/auth/oauth/<provider>/callback` (`PORTAL_PUBLIC_URL` in place of `https://<your domain>` when it is set). Behind a proxy that ends TLS it used to announce `http://`, so add the `https://` address before the upgrade, or the provider refuses the sign-in. A GitHub OAuth app that holds a single callback address cannot carry both: change it at the time of the upgrade.
+
+`PORTAL_PUBLIC_URL` on another host name than the one people use changes the callback too, so register that one. A sign-in through a provider that starts on another host name moves to the public address first and ends there, so people must be able to reach it. With neither `DOMAIN` nor `PORTAL_PUBLIC_URL` set, signing in through a provider answers 503 instead of taking the address from the request. If the portal is opened over `http://`, set `PORTAL_PUBLIC_URL` to that address so that links in mails work; on Helm this is the case to check when `ingress.tls.enabled` is `false`. Signing in through a provider needs `https://`: the browser does not keep the sign-in's cookies on an `http://` portal.
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |

@@ -103,7 +103,7 @@ def test_download_db_only_happy_path_returns_downloaded(
     assert "--download-db-only" in captured["cmd"]
     assert "--quiet" in captured["cmd"]
     # Timeout forwarded.
-    assert captured["timeout"] == 300
+    assert captured["timeout"] == 300 + 30
     # Env is the scrubbed env (no DATABASE_URL leakage).
     env = captured["env"] or {}
     assert "DATABASE_URL" not in env

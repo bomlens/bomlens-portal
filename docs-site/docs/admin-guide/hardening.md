@@ -36,7 +36,7 @@ Every public-facing endpoint that costs CPU or opens a session already carries a
 
 - A CI runner or NAT'd office triggering scans or refreshing tokens for many users from one address can hit the per-IP limits meant for abuse. Raise the specific limit rather than disabling it.
 - **`RATELIMIT_DISABLED`** is a test-only escape hatch (it exists so a shared-IP CI runner does not trip the login limit while running the end-to-end suite). It has no API or admin surface, so the only way it reaches a production process is a stray environment variable - if it is ever set there, every `slowapi` limit in the backend is off at once. Confirm it is unset on anything serving real traffic.
-- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits). The compose file does not pass these two variables on, so a line in `.env` has no effect there: set them for the backend in `docker-compose.override.yml` (see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on)). On Helm, use `env.extraEnv`.
+- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits). Set them in `.env`, or in `env.extraEnv` on Helm.
 - **`WEBSOCKET_MAX_CONNECTIONS_PER_USER`** / **`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`** cap the WebSocket gateway the same way, enforced against a shared registry so the cap holds regardless of how many backend processes you run.
 - The per-team **scan concurrency cap** protects the shared Celery worker pool from one team's burst independently of the per-user trigger limit - see [Docker Compose - Scan capacity](../installation/docker-compose.md#scan-capacity-sizing-and-scaling) for the formula and `SCAN_TRIGGER_RATE_LIMIT` in the reference for the per-user half.
 
@@ -66,7 +66,7 @@ A handful of enrichment stages call out to a public registry or feed by design; 
   | Known-malicious packages | `MALICIOUS_REFRESH_ENABLED` | off | OSV, to rebuild the snapshot that ships with the release |
   | End of life | `EOL_REFRESH_ENABLED` | off | `endoflife.date` |
 
-  With a feed off, the snapshot or data that came with the release still works. The compose file does not pass `EOL_REFRESH_ENABLED` on; see [Variables the compose file does not pass on](../installation/docker-compose.md#variables-not-passed-on).
+  With a feed off, the snapshot or data that came with the release still works.
 
 None of these need touching for a standard internet-connected install. For a deployment that must not reach the public internet at all, see [Vulnerability data - Air-gapped operation](./vulnerability-data.md#air-gapped), which covers mirroring the Trivy DB itself alongside these toggles.
 

@@ -108,10 +108,25 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     const totalBefore = await portal.getVulnerabilityRowCount();
 
     await portal.filterVulnerabilitiesBySeverity(["critical", "high"]);
+    // The URL changes before the rows do, and the status filter need not change
+    // the count, so the answer to the last request says what it has to become.
+    const narrowed = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname.endsWith("/vulnerabilities") &&
+        url.searchParams.getAll("severity").length > 0 &&
+        url.searchParams.getAll("status").join(",").split(",").length === 2
+      );
+    });
     await portal.filterVulnerabilitiesByStatus(["new", "analyzing"]);
-
-    const totalAfter = await portal.getVulnerabilityRowCount();
+    const { total: totalAfter } = (await (await narrowed).json()) as {
+      total: number;
+    };
+    expect(totalAfter).toBeGreaterThan(0);
     expect(totalAfter).toBeLessThanOrEqual(totalBefore);
+    await expect
+      .poll(() => portal.getVulnerabilityRowCount())
+      .toBe(totalAfter);
 
     // URL mirrors filters as CSV.
     const url = new URL(page.url());
@@ -123,8 +138,9 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     // Hard reload → filters survive.
     await page.reload();
     await portal.selectVulnerabilitiesTab();
-    const totalAfterReload = await portal.getVulnerabilityRowCount();
-    expect(totalAfterReload).toBe(totalAfter);
+    await expect
+      .poll(() => portal.getVulnerabilityRowCount())
+      .toBe(totalAfter);
   });
 
   test("S2b) a segment chip's count is the number of rows it opens", async ({
