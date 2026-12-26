@@ -150,7 +150,7 @@ test.describe("@auth recovery + oauth", () => {
     await expect(page).toHaveURL(/\/forgot-password$/);
   });
 
-  test("reset-password without ?token= renders the invalid-link error", async ({
+  test("reset-password without a token renders the invalid-link error", async ({
     page,
   }) => {
     const auth = new AuthHarness(page);
@@ -161,6 +161,57 @@ test.describe("@auth recovery + oauth", () => {
     // The "request a new link" affordance must be present so a stranded
     // user has a way back. Ids tracked by the harness.
     await expect(page.getByTestId("reset-forgot-link")).toBeVisible();
+  });
+
+  test("a reset link's token is in no address the browser asks for", async ({ page }) => {
+    const auth = new AuthHarness(page);
+    const token = `${"0123456789abcdef".repeat(2)}.${"s".repeat(43)}`;
+    const addresses: string[] = [];
+    const bodies: unknown[] = [];
+    page.on("request", (request) => {
+      addresses.push(request.url(), request.headers()["referer"] ?? "");
+    });
+    // Only the confirmation is answered here; no account is needed.
+    await page.route("**/auth/reset-password", async (route) => {
+      const request = route.request();
+      const cors = {
+        "access-control-allow-origin": new URL(auth.baseUrl).origin,
+        "access-control-allow-credentials": "true",
+        "access-control-allow-headers": "content-type,authorization",
+      };
+      if (request.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      bodies.push(request.postDataJSON());
+      await route.fulfill({ status: 204, headers: cors });
+    });
+
+    await auth.gotoResetPassword(token);
+    await expect(page.getByTestId("reset-form")).toBeVisible();
+    await expect(page).toHaveURL(`${auth.baseUrl}/reset-password`);
+
+    // Another link in the same tab changes only the fragment.
+    const second = token.replace(/s+$/, "t".repeat(43));
+    await page.goto(`${auth.baseUrl}/reset-password#token=${second}`);
+    await expect(page).toHaveURL(`${auth.baseUrl}/reset-password`);
+    await page.getByTestId("reset-password").fill("correct-horse-battery");
+    await page.getByTestId("reset-confirm").fill("correct-horse-battery");
+    await page.getByTestId("reset-submit").click();
+    await expect(page).toHaveURL(/\/login\?registered=1$/);
+
+    expect(bodies).toEqual([{ token: second, new_password: "correct-horse-battery" }]);
+    expect(addresses.length).toBeGreaterThan(2);
+    expect(addresses.filter((a) => a.includes("ssss") || a.includes("tttt"))).toEqual([]);
+
+    // Neither Back nor a reload brings a token back.
+    await page.goBack();
+    await auth.expectResetPasswordInvalidLink();
+    await expect(page).toHaveURL(`${auth.baseUrl}/reset-password`);
+    await auth.gotoResetPassword(token);
+    await expect(page.getByTestId("reset-form")).toBeVisible();
+    await page.reload();
+    await auth.expectResetPasswordInvalidLink();
   });
 
   test("login surfaces oauth_denied error and renders both provider buttons", async ({

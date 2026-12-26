@@ -118,6 +118,7 @@ from core.ratelimit import limiter, rate_limit_exceeded_handler
 # be re-evaluated when a request commits a policy, an exception or another row
 # the gates read. The worker and beat get it through tasks.celery_app.
 from services import gate_verdict_triggers as _gate_verdict_triggers  # noqa: F401
+from services.password_reset_requests import close_reset_requests
 
 
 @asynccontextmanager
@@ -325,6 +326,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Before the engine goes: these still write to the database.
+        await close_reset_requests(app)
         await engine.dispose()
         # The sign-in throttle keeps one Redis client for the process rather
         # than opening one per request on the pre-authentication path; this is

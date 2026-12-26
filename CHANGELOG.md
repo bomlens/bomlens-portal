@@ -95,6 +95,26 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 - The affected-component links in the license and obligation drawers open the
   component on the Components tab. The drawer only closed before.
+- **Reset password** on `/admin/users` emails the user a reset link, valid for
+  one hour, at the address on their account. A link they already had stops
+  working once the new email is queued. When no email is sent (the account is
+  deactivated, it signs in through an external provider and has no password, a
+  link was issued in the last few minutes, email is not configured, or the
+  queue is unreachable), the screen says why and the existing link keeps
+  working. `POST /v1/admin/users/{id}/password-reset` still answers `204` and
+  adds `409`, `429` and `503` with a `reason`.
+- `POST /auth/forgot-password` answers `204` before the request is handled and
+  does not wait for the queue. If the email cannot be queued, which is known
+  within 10 seconds, an earlier link keeps working and the next request is sent
+  right away.
+- Reset links have a new format. A link emailed before the upgrade no longer
+  works; request a new one.
+- Changing a password ends the account's remaining reset links.
+- The backend container gets 45 seconds to stop (`stop_grace_period`, Helm
+  `backend.terminationGracePeriodSeconds`): requests still open have 30 seconds
+  to finish, then password reset requests 10.
+- `scripts.check_config` and the startup log warn when `PASSWORD_RESET_BASE_URL`
+  is not an address, or has a user name, query or fragment.
 - Menus that open over a table, such as the filter and view menus on the
   Vulnerabilities tab, are drawn over the table's fixed header. The header
   covered one entry of the menu, which could not be clicked.

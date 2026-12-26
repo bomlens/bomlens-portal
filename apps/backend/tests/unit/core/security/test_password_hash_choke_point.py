@@ -245,28 +245,6 @@ def test_the_websocket_resolver_calls_the_password_change_check() -> None:
     )
 
 
-#: Modules that hash on the loop today, found when this guard was written.
-#:
-#: Each is one hash rather than ten, so none is the two-second stall that
-#: prompted the guard. They are listed rather than fixed because they belong to
-#: registration and password reset, not to the change that added this file, and
-#: because a list that names them is what makes them get paid off; a guard
-#: narrowed to avoid them would report a clean tree that is not clean.
-#:
-#: They are not equally exposed, and whoever pays this down should start with
-#: the ones that are reachable. Registration is no longer listed: its bcrypt
-#: call is off the event loop and the public route has a per-IP limit. The
-#: password-reset hash is behind a per-IP limit and a per-address cooldown,
-#: and the remaining two are admin-gated or behind a provider round trip.
-#:
-#: This list only shrinks.
-ALREADY_BLOCKING = {
-    "services/admin_user_service.py",
-    "services/oauth_service.py",
-    "services/password_reset_service.py",
-}
-
-
 def _sync_bcrypt_calls_inside_async(path: Path) -> list[tuple[int, str]]:
     """Every synchronous bcrypt call made from inside an ``async def``.
 
@@ -323,16 +301,23 @@ def test_no_coroutine_hashes_a_password_on_the_event_loop() -> None:
         for path in files
         if _sync_bcrypt_calls_inside_async(path)
     }
-    assert offenders or not ALREADY_BLOCKING, (
-        "the walk found nothing at all, including the known cases below, so "
-        "it is not looking where it thinks it is"
-    )
-
-    added = offenders - ALREADY_BLOCKING
-    assert not added, (
-        f"these modules hash a password on the event loop: {sorted(added)}. "
+    assert not offenders, (
+        f"these modules hash a password on the event loop: {sorted(offenders)}. "
         "Use hash_password_async / verify_password_async so the ~213ms per "
         "call runs in a thread instead of stalling every other request this "
-        "worker is serving. Do not add them to ALREADY_BLOCKING: that list is "
-        "debt being paid off, not a place to register new ones."
+        "worker is serving."
     )
+
+
+def test_the_walk_sees_a_hash_inside_a_coroutine(tmp_path: Path) -> None:
+    """The walk above finds nothing in the tree, so it is shown one built here."""
+    source = tmp_path / "module.py"
+    source.write_text(
+        "async def on_the_loop(p):\n"
+        "    return security.hash_password(p)\n"
+        "async def in_a_thread(p):\n"
+        "    return await run_in_threadpool(hash_password, p)\n"
+        "def outside(p, h):\n"
+        "    return verify_password(p, h)\n"
+    )
+    assert _sync_bcrypt_calls_inside_async(source) == [(2, "on_the_loop -> hash_password")]

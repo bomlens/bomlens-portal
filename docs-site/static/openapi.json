@@ -13023,7 +13023,7 @@
         "type": "object"
       },
       "OAuthIdentityListResponse": {
-        "description": "Response wrapper for ``GET /v1/users/me/oauth-identities``.\n\nSorted oldest-first; the caller renders the list as \"first connected\non T\". The response has no pagination — a single user is unlikely to\naccumulate enough identities to need it (GitHub + Google + maybe a\nfuture SSO IdP).\n\n``has_password`` (M-16, additive — frozen contract allows new fields,\nnever renames): whether the caller has a usable password. Lets the\nprofile page pre-disable the Unlink button on the last identity of an\nOAuth-only account instead of surfacing the server's 409\n(``oauth_unlink_blocks_login``) after the click. The boolean is\ncomputed with the SAME criterion the 409 guard uses\n(:func:`services.oauth_identity_service._password_is_set` — NULL and\nempty string both count as \"no password\"). The raw ``hashed_password``\nis never serialised — only this boolean.",
+        "description": "Response wrapper for ``GET /v1/users/me/oauth-identities``.\n\nSorted oldest-first; the caller renders the list as \"first connected\non T\". The response has no pagination — a single user is unlikely to\naccumulate enough identities to need it (GitHub + Google + maybe a\nfuture SSO IdP).\n\n``has_password`` (M-16, additive — frozen contract allows new fields,\nnever renames): whether the caller has a usable password. Lets the\nprofile page pre-disable the Unlink button on the last identity of an\nOAuth-only account instead of surfacing the server's 409\n(``oauth_unlink_blocks_login``) after the click. The boolean is\ncomputed with the SAME criterion the 409 guard uses\n(:func:`services.oauth_identity_service.user_has_password`). The raw\n``hashed_password`` is never serialised, only this boolean.",
         "properties": {
           "has_password": {
             "title": "Has Password",
@@ -17725,7 +17725,7 @@
         "type": "object"
       },
       "ResetPasswordRequest": {
-        "description": "Inbound payload for POST /auth/reset-password.\n\nThe new password reuses the registration policy (≥ 8 chars / NIST\n800-63B minimum). The token is a URL-safe string up to ~64 chars\n(``secrets.token_urlsafe(32)`` produces ~43 chars; we cap at 256 for\ndefence in depth against pathological inputs).",
+        "description": "Inbound payload for POST /auth/reset-password.\n\nThe new password reuses the registration policy (≥ 8 chars / NIST\n800-63B minimum). The token is the value from the emailed\nlink, passed on unchanged.",
         "properties": {
           "new_password": {
             "description": "At least 8 characters (NIST 800-63B minimum), not a common password.",
@@ -25981,7 +25981,7 @@
   "paths": {
     "/auth/forgot-password": {
       "post": {
-        "description": "Public — no authentication required, but limited per\n``PASSWORD_RESET_RATE_LIMIT`` (5/min/IP by default).\n\nBody shape: ``{\"email\": \"<address>\"}``. Always returns 204 + empty body\n(CWE-204). When the address matches a registered user we additionally\nenqueue an email via Celery. When the per-email cooldown is active we\nset ``Retry-After`` to the configured cooldown and STILL return 204.",
+        "description": "Public: no authentication required, but limited per\n``PASSWORD_RESET_RATE_LIMIT`` (5/min/IP by default).\n\nBody shape: ``{\"email\": \"<address>\"}``. Every request is answered with the\nsame 204, an empty body and a ``Retry-After`` with the configured interval\nbetween two emails to one address. The answer does not wait for the\nrequest to be handled. When the address belongs to an active user and no\nlink was issued within that interval, an email with a reset link follows.",
         "operationId": "forgot_password_auth_forgot_password_post",
         "requestBody": {
           "content": {
@@ -26299,7 +26299,7 @@
     },
     "/auth/oauth/{provider}/authorize": {
       "get": {
-        "description": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state. Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
+        "description": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state, or first to this\nroute on the portal's public address when it was opened on another host\nname (:func:`_start_at_public_address`). Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 503 Problem Details when the portal's own address is unknown (see\n    :func:`_redirect_uri_for`).\n  - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC\n    issuer's discovery document cannot be fetched or used.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
         "operationId": "oauth_authorize_auth_oauth__provider__authorize_get",
         "parameters": [
           {
@@ -26372,7 +26372,7 @@
     },
     "/auth/oauth/{provider}/callback": {
       "get": {
-        "description": "Public — the provider's redirect lands here after consent.\n\nSuccess path: 302 → ``redirect_after`` (or configured default) with the\nrefresh-token HttpOnly cookie attached.\n\nFailure path: 302 → configured failure URL with ``?error=<reason>``. The\nprovider's own ``?error=access_denied`` (user clicked \"Cancel\") falls\nthrough here too — we forward a normalised ``error=oauth_denied``.\n\nRead-only demo: if ``DEMO_READ_ONLY`` is enabled we 403 BEFORE any token\nexchange or DB write (see :func:`_demo_read_only_blocked`), so the callback\ncan never create/link a User or Team in the demo.",
+        "description": "Public — the provider's redirect lands here after consent.\n\nOnly the browser that opened ``authorize`` can finish: it holds a cookie\nthe state is checked against, and the cookie is spent whatever the answer.",
         "operationId": "oauth_callback_auth_oauth__provider__callback_get",
         "parameters": [
           {
@@ -26581,7 +26581,7 @@
     },
     "/auth/reset-password": {
       "post": {
-        "description": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): the token is guessable the same way a password is, and\nthe verify path costs a bcrypt call per live candidate, so this\nendpoint needs no less protection than login (F1).\n\nOn success: 204 + every refresh token for the user is revoked.\nOn bad / expired / used token: 422 problem+json.",
+        "description": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): every call costs one bcrypt comparison, whatever the\ntoken.\n\nOn success: 204 + every refresh token for the user is revoked.\nAny other token (malformed, unknown, expired, used): 422 problem+json.",
         "operationId": "reset_password_auth_reset_password_post",
         "requestBody": {
           "content": {
@@ -30683,7 +30683,7 @@
     },
     "/v1/admin/users/{user_id}/password-reset": {
       "post": {
-        "description": "Issues a one-shot reset token (bcrypt-hashed in storage) and returns 204.\n\nA follow-up change wires the SMTP / Slack delivery channel. Until then\nthe plaintext token is generated, persisted as a hash, audit-logged via\nthe listener (which masks the hash to ``***``), and discarded.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
+        "description": "Queues an email with a one-time reset link to the account's own address.\nThe link is the same as the one the forgot-password page sends: it is valid\nfor one hour and works once.\n\n204 means the email was queued, not that it was delivered. Any link the\nperson received earlier stops working. The link is not in the response, the\nlogs or the audit log.\n\nAny other answer means no email was queued, and a link the person already\nhas keeps working. The ``reason`` field says why:\n``password_reset_account_inactive``, ``password_reset_external_sign_in``,\n``password_reset_recently_sent`` (with ``Retry-After``),\n``password_reset_mail_not_configured`` or\n``password_reset_queue_unavailable``.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
         "operationId": "password_reset_endpoint_v1_admin_users__user_id__password_reset_post",
         "parameters": [
           {
@@ -30731,6 +30731,12 @@
             },
             "description": "Not found"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {}
+            },
+            "description": "Not sent: the account is deactivated, or it signs in through an external provider and has no password."
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -30740,6 +30746,18 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {}
+            },
+            "description": "Not sent: a link was issued recently and still works."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            },
+            "description": "Not sent: email is not configured, or the queue is unreachable."
           }
         },
         "security": [
@@ -30747,7 +30765,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Initiate a password reset (admin) — email delivery is wired separately",
+        "summary": "Email a person a password reset link",
         "tags": [
           "admin",
           "admin"

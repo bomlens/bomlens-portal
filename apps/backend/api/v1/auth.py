@@ -86,11 +86,11 @@ from services.auth_service import (
     rotate_refresh,
 )
 from services.mfa_service import MfaError, verify_second_factor
+from services.password_reset_requests import reset_requests
 from services.password_reset_service import (
     InvalidResetToken,
     PasswordResetError,
     consume_reset_token,
-    request_password_reset,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -587,10 +587,8 @@ async def me(
 # ---------------------------------------------------------------------------
 # Forgot password (PUBLIC — rate limited)
 #
-# CWE-204 contract: ALWAYS returns 204 regardless of whether the email
-# exists. The service-layer handles the timing-equivalent dummy work + the
-# Celery email enqueue when the email matches. See
-# :mod:`services.password_reset_service` for the design notes.
+# Every request gets the same status, body and headers, before the address is
+# looked up. The rest happens in :mod:`services.password_reset_requests`.
 # ---------------------------------------------------------------------------
 
 
@@ -600,29 +598,22 @@ async def me(
     summary="Request a password reset link (public, rate limited)",
 )
 @limiter.limit(password_reset_request_rate_limit())
-async def forgot_password(
-    request: Request,
-    payload: ForgotPasswordRequest,
-    session: AsyncSession = Depends(get_db),
-) -> Response:
-    """Public — no authentication required, but limited per
+async def forgot_password(request: Request, payload: ForgotPasswordRequest) -> Response:
+    """Public: no authentication required, but limited per
     ``PASSWORD_RESET_RATE_LIMIT`` (5/min/IP by default).
 
-    Body shape: ``{"email": "<address>"}``. Always returns 204 + empty body
-    (CWE-204). When the address matches a registered user we additionally
-    enqueue an email via Celery. When the per-email cooldown is active we
-    set ``Retry-After`` to the configured cooldown and STILL return 204.
+    Body shape: ``{"email": "<address>"}``. Every request is answered with the
+    same 204, an empty body and a ``Retry-After`` with the configured interval
+    between two emails to one address. The answer does not wait for the
+    request to be handled. When the address belongs to an active user and no
+    link was issued within that interval, an email with a reset link follows.
     """
-    outcome = await request_password_reset(session, email=str(payload.email))
+    reset_requests(request.app).submit(str(payload.email))
 
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    if outcome.get("cooldown_active") and outcome.get("retry_after_seconds"):
-        response.headers["Retry-After"] = str(outcome["retry_after_seconds"])
-    elif not outcome.get("matched"):
-        # Surface the configured cooldown as Retry-After even on the
-        # negative-match branch so an external observer cannot distinguish
-        # "your email is not registered" from "the cooldown is active".
-        response.headers["Retry-After"] = str(password_reset_email_cooldown_seconds())
+    interval = password_reset_email_cooldown_seconds()
+    if interval > 0:
+        response.headers["Retry-After"] = str(interval)
     return response
 
 
@@ -660,12 +651,11 @@ async def reset_password(
     """Public — the reset token is the credential.
 
     Limited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,
-    same as login): the token is guessable the same way a password is, and
-    the verify path costs a bcrypt call per live candidate, so this
-    endpoint needs no less protection than login (F1).
+    same as login): every call costs one bcrypt comparison, whatever the
+    token.
 
     On success: 204 + every refresh token for the user is revoked.
-    On bad / expired / used token: 422 problem+json.
+    Any other token (malformed, unknown, expired, used): 422 problem+json.
     """
     try:
         await consume_reset_token(

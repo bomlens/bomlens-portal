@@ -13,7 +13,10 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
+// The same setting as playwright.config.ts, so a run against another port does
+// not open whatever answers on the default one.
+const DEFAULT_BASE_URL =
+  process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:5173";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -69,12 +72,11 @@ export class AuthHarness {
   }
 
   /**
-   * Navigate to /reset-password. Pass `null` to omit the `?token=` query —
-   * exercises the "missing token" branch which renders an inline error
-   * block instead of the form.
+   * Open a reset link, `/reset-password#token=<token>`. Pass `null` for the
+   * page without a token, which says what to do instead of showing the form.
    */
   async gotoResetPassword(token: string | null): Promise<void> {
-    const suffix = token === null ? "" : `?token=${encodeURIComponent(token)}`;
+    const suffix = token === null ? "" : `#token=${encodeURIComponent(token)}`;
     await this.page.goto(`${this.baseUrl}/reset-password${suffix}`);
     await expect(this.page.getByTestId("reset-page")).toBeVisible({
       timeout: DEFAULT_TIMEOUT_MS,
@@ -136,7 +138,7 @@ export class AuthHarness {
 
   /**
    * Assert the "invalid reset link" UI is shown. Reached when /reset-password
-   * is opened without a `?token=` query (or with an empty token).
+   * is opened without a token, or with an older `?token=` link.
    */
   async expectResetPasswordInvalidLink(): Promise<void> {
     await expect(this.page.getByTestId("reset-invalid-link")).toBeVisible({

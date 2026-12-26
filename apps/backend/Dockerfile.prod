@@ -154,4 +154,9 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/app/docker-entrypoint.sh"]
 # 2-core deployment" this image has always shipped; operators raise it with
 # more cores instead of rewriting the whole command. `exec` hands the
 # process image to uvicorn directly (same PID chain tini already signals).
-CMD ["/bin/sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-4}"]
+#
+# --timeout-graceful-shutdown: requests still open 30 s after the stop signal
+# are ended. The application shuts down after that, so the container needs a
+# stop period longer than both together (docker-compose.yml stop_grace_period,
+# chart backend.terminationGracePeriodSeconds).
+CMD ["/bin/sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-4} --timeout-graceful-shutdown 30"]

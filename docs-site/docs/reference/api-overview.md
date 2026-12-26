@@ -508,7 +508,8 @@ The schema is regenerated at startup. Pin against a release tag if you generate 
 ## Rate limits
 
 - Login (`/auth/login`): IP-keyed 5/minute. 429 with `Retry-After: 60`.
-- Forgot password (`/auth/forgot-password`): IP-keyed 5/minute (configurable via `PASSWORD_RESET_RATE_LIMIT`); per-address cooldown returned as `Retry-After`.
+- Forgot password (`/auth/forgot-password`): IP-keyed 5/minute (configurable via `PASSWORD_RESET_RATE_LIMIT`). Every accepted request is answered with the same `204` before it is handled, with the per-address interval as `Retry-After`.
+- Admin password reset (`/v1/admin/users/{id}/password-reset`): the same per-address interval, answered as `429` with `Retry-After`. The other refusals are `409` (deactivated account, or external sign-in with no password) and `503` (email not configured, or the queue unreachable). `204` means the email was queued. The `reason` field names the case.
 
 The limits an integration meets first are these. They apply per key or per user unless noted, and each is read from the environment variable named in the table, except the row marked fixed:
 

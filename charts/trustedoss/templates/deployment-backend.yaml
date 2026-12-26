@@ -33,6 +33,7 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "trustedoss.serviceAccountName" (dict "root" $ "component" "backend") }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

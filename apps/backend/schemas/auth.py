@@ -182,9 +182,8 @@ class ResetPasswordRequest(BaseModel):
     """Inbound payload for POST /auth/reset-password.
 
     The new password reuses the registration policy (≥ 8 chars / NIST
-    800-63B minimum). The token is a URL-safe string up to ~64 chars
-    (``secrets.token_urlsafe(32)`` produces ~43 chars; we cap at 256 for
-    defence in depth against pathological inputs).
+    800-63B minimum). The token is the value from the emailed
+    link, passed on unchanged.
     """
 
     token: str = Field(min_length=8, max_length=256)

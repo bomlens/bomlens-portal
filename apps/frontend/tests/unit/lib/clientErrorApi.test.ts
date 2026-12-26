@@ -67,8 +67,8 @@ describe("reportClientError", () => {
     restore();
   });
 
-  it("posts the report with the current URL", async () => {
-    setLocation("https://portal.example/projects/1?reset_token=abc");
+  it("posts the report with the screen it happened on, without query or fragment", async () => {
+    setLocation("https://portal.example/reset-password?reset_token=abc#token=selector.verifier");
     const { calls, restore: r } = installAdapter(204);
     restore = r;
 
@@ -82,7 +82,7 @@ describe("reportClientError", () => {
       message: "boom",
       stack: "Error: boom\n at f",
       component_stack: "\n in F",
-      url: "https://portal.example/projects/1?reset_token=abc",
+      url: "https://portal.example/reset-password",
     });
   });
 

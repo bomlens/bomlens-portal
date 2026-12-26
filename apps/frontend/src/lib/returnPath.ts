@@ -75,7 +75,7 @@ export function safeReturnPath(candidate: unknown): string {
   // Normalised before the comparison, because the router is not literal
   // about either: `matchPath` treats `/login/`, `/LOGIN` and `/login//` as
   // the login screen, so an exact-match exclusion let all three back in.
-  // The one that mattered was `/reset-password/?token=<jwt>`, which would
+  // The one that mattered was `/reset-password/#token=<token>`, which would
   // then have been recorded and forwarded.
   const pathname = path.split(/[?#]/)[0].toLowerCase().replace(/\/+$/, "");
 

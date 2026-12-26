@@ -370,9 +370,9 @@ export async function postLogout(): Promise<void> {
  * regardless of whether the email exists, so the UI must show the same
  * confirmation either way (anti-enumeration, CWE-204).
  *
- * Per-email cooldown surfaces as a Retry-After header — we don't read it
- * here because surfacing it would itself leak existence; the caller treats
- * every outcome (including transport errors) the same.
+ * Every answer carries the interval between two emails as Retry-After. It
+ * says nothing about this request, so it is not read; the caller treats every
+ * outcome (including transport errors) the same.
  */
 export async function postForgotPassword(email: string): Promise<void> {
   await api.post("/auth/forgot-password", { email }, {

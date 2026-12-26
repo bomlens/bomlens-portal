@@ -27,6 +27,10 @@ reach a state-derived 409:
                                           VulnerabilityApprovalRequired)
   - transition request × already open   → ApprovalNotFound (not ApprovalAlreadyOpen)
   - transition decide  × decided        → ApprovalNotFound (not ApprovalAlreadyDecided)
+  - admin password reset × every state it refuses, queue down
+                                       → the 404 of an unknown user (not the 409,
+                                          429 or 503); pinned over HTTP in
+                                          admin/test_admin_password_reset_mail.py
   - org verdict list   × outsider       → VerdictNotFound (not a readable list)
   - effective verdict  × outsider       → VerdictNotFound (not the project's answer)
   - key issuance × unowned service account → ServiceAccountNotFound (not

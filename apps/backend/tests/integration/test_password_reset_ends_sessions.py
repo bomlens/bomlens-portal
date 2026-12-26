@@ -21,7 +21,7 @@ from sqlalchemy import select
 from core.security import create_access_token
 from models import PasswordResetToken, User
 from tests._db_required import migrate_to_head
-from tests._helpers import make_user
+from tests._helpers import ask_for_reset, make_user
 
 pytestmark = pytest.mark.integration
 
@@ -69,13 +69,13 @@ def captured_reset_email(monkeypatch):
         _noop.last = {"plaintext_token": plaintext_token, "user_id": user_id}
 
     _noop.last = None
-    monkeypatch.setattr(svc, "_enqueue_reset_email", _noop)
+    monkeypatch.setattr(svc, "queue_reset_email", _noop)
     return _noop
 
 
 async def _reset_password(client: AsyncClient, *, email: str, new_password: str, captured) -> None:
     """Run the real reset flow end to end, which is what rotates the hash."""
-    response = await client.post("/auth/forgot-password", json={"email": email})
+    response = await ask_for_reset(client, email)
     assert response.status_code in (200, 202, 204), response.text
 
     plaintext = (captured.last or {}).get("plaintext_token")

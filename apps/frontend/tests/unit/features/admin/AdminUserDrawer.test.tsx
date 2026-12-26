@@ -15,6 +15,7 @@ import type {
   RoleUpdatePayload,
 } from "@/features/admin/api/adminUsersApi";
 import { AdminUserDrawer } from "@/features/admin/users/AdminUserDrawer";
+import { ProblemError } from "@/lib/problem";
 
 vi.mock("@/features/admin/api/adminUsersApi", async () => {
   return {
@@ -154,7 +155,7 @@ describe("AdminUserDrawer", () => {
     );
   });
 
-  it("emits a success notification on password reset", async () => {
+  it("says only that the reset email was requested", async () => {
     mockedGet.mockResolvedValue(detail());
     mockedReset.mockResolvedValue();
     const { notify } = renderDrawer();
@@ -162,14 +163,52 @@ describe("AdminUserDrawer", () => {
       expect(screen.getByTestId("admin-user-drawer")).toBeInTheDocument();
     });
     await userEvent.click(screen.getByTestId("admin-user-action-reset"));
+    // What the user loses, before the administrator confirms.
+    expect(screen.getByTestId("admin-user-confirm-strip")).toHaveTextContent(
+      "A link they already received stops working.",
+    );
     await userEvent.click(screen.getByTestId("admin-user-confirm-ok"));
     await waitFor(() => {
-      expect(mockedReset).toHaveBeenCalledWith("u1");
+      expect(notify).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedReset).toHaveBeenCalledWith("u1");
+    expect(notify).toHaveBeenCalledWith(
+      "Password reset email requested. If it does not arrive, check the worker-default logs.",
+      "success",
+      "password_reset_sent",
+    );
+  });
+
+  it.each([
+    ["password_reset_account_inactive", 409, /deactivated: activate it/],
+    ["password_reset_external_sign_in", 409, /"Forgot your password\?" on the sign-in page/],
+    ["password_reset_mail_not_configured", 503, /set SMTP_HOST/],
+    ["password_reset_queue_unavailable", 503, /check that Redis is running/],
+    ["password_reset_recently_sent", 429, /ask the user to check their inbox/],
+  ])("says why no reset email was sent: %s", async (reason, status, action) => {
+    mockedGet.mockResolvedValue(detail());
+    const title = "Password Reset Email Not Sent";
+    mockedReset.mockRejectedValue(
+      new ProblemError(title, {
+        status,
+        title,
+        detail: title,
+        problem: { type: "about:blank", title, status, detail: title, reason },
+      }),
+    );
+    const { notify } = renderDrawer();
+    await waitFor(() => {
+      expect(screen.getByTestId("admin-user-drawer")).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByTestId("admin-user-action-reset"));
+    await userEvent.click(screen.getByTestId("admin-user-confirm-ok"));
+    await waitFor(() => {
+      expect(notify).toHaveBeenCalledTimes(1);
     });
     expect(notify).toHaveBeenCalledWith(
-      expect.any(String),
-      "success",
-      expect.any(String),
+      expect.stringMatching(action),
+      "error",
+      reason,
     );
   });
 
