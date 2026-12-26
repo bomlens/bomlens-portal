@@ -20,7 +20,7 @@ import operator
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -735,7 +735,7 @@ def test_the_engine_rule_counts_clean_ups_as_the_health_page_does(
     )
     expr = _rules()["TrustedOSSEngineNotReading"]["expr"]
 
-    assert f"/ {int(period.run_every.total_seconds())} + 2)" in expr
+    assert f"/ {int(cast(Any, period).run_every.total_seconds())} + 2)" in expr
     assert not fires(
         "TrustedOSSEngineNotReading",
         _with(_s("engine_queue_non_scan_messages", 14)),
