@@ -33,10 +33,10 @@ import { api } from "@/lib/api";
 
 /**
  * Closed enum — mirrors the Postgres ``report_type_enum``. Frozen contract:
- * the four download surfaces (NOTICE / SBOM / Vulnerability PDF / VEX export)
- * each emit exactly one of these tokens at write time.
+ * the download surfaces (NOTICE / SBOM / Vulnerability PDF and Excel / VEX
+ * export) each emit exactly one of these tokens at write time.
  */
-export type ReportType = "notice" | "sbom" | "vuln_pdf" | "vex_export";
+export type ReportType = "notice" | "sbom" | "vuln_pdf" | "vex_export" | "vuln_xlsx";
 
 /** Canonical ordering for the type filter dropdown + history row badges. */
 export const REPORT_TYPES: readonly ReportType[] = [
@@ -44,6 +44,7 @@ export const REPORT_TYPES: readonly ReportType[] = [
   "sbom",
   "vuln_pdf",
   "vex_export",
+  "vuln_xlsx",
 ] as const;
 
 export interface ReportDownloadUserSummary {
@@ -90,7 +91,7 @@ export interface ReportHistoryResponse {
 // ---------------------------------------------------------------------------
 
 export interface ListReportHistoryParams {
-  /** Optional multi-select report-type filter. Empty / undefined → all four. */
+  /** Optional multi-select report-type filter. Empty / undefined → all. */
   types?: ReportType[];
   /** Optional scan id (UUID string) filter. */
   scanId?: string;

@@ -389,7 +389,7 @@ API에서는 `GET /v1/projects/{id}/releases?release=4.0`이 그 버전 라벨�
 
 - **NOTICE**, **SBOM**, **취약점 PDF**, **VEX** 네 가지 **generate card**. **NOTICE**와 **취약점 PDF** 카드는 바로 내려받습니다. 나머지 둘은 링크입니다. **SBOM 다운로드로 이동**은 아래 SBOM 절로 스크롤하고, **취약점 탭으로 이동**은 VEX 내보내기와 가져오기가 있는 취약점 탭을 엽니다. 현재 고정한 `?scan=` 스냅샷은 이동 후에도 유지되고, 링크이므로 새 탭에서 열 수도 있습니다.
 - 카드 아래의 **SBOM 다운로드** 절. 기본 형식인 **CycloneDX JSON 다운로드**가 주 버튼이고, CycloneDX XML, SPDX JSON, SPDX Tag-Value가 그 옆에 있습니다. 그 아래 **서명 및 검증**에서 cosign으로 SBOM을 검증하는 데 쓰는 서명 번들(`.zip`)과 개별 서명 파일을 내려받습니다.
-- 우측 **최근 활동** 표의 컬럼: **시간** (상대 + 절대 시각), **작업자** (행위자 이메일, 삭제된 계정은 **삭제된 사용자**), **종류** (NOTICE / SBOM / Vulnerability PDF / VEX 중 하나), **형식** (정확한 포맷 문자열 — `cyclonedx-json`, `spdx-tv`, `openvex` 등), **스캔** (스캔 id 앞 8자), **크기** (humanize — 렌더러가 크기를 기록하지 않은 경우 `—`).
+- 우측 **최근 활동** 표의 컬럼: **시간** (상대 + 절대 시각), **작업자** (행위자 이메일, 삭제된 계정은 **삭제된 사용자**), **종류** (NOTICE, SBOM, 취약점 PDF, 취약점 Excel, VEX 중 하나), **형식** (정확한 포맷 문자열 — `cyclonedx-json`, `spdx-tv`, `openvex` 등), **스캔** (스캔 id 앞 8자), **크기** (humanize — 렌더러가 크기를 기록하지 않은 경우 `—`).
 - 툴바의 **종류** 멀티셀렉트 필터와 Prev / Next 페이지네이션. 둘 다 URL에 `?rpt_type=<type>` / `?rpt_page=<n>`으로 미러링되므로 필터된 뷰는 reload 안전·링크 공유 가능합니다.
 
 권한은 SBOM·PDF 익스포트와 동일한 자세입니다 — 팀에 `viewer` 이상 멤버는 이력을 읽을 수 있고, 비멤버는 `404`(existence-hide)를 받습니다. 이력 표는 **append-only** 입니다 — 편집·삭제·재실행 액션이 없습니다. 산출물을 다시 다운로드하려면 해당 generate card를 클릭해 도메인 탭에서 재익스포트하세요.

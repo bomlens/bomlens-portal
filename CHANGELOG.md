@@ -145,6 +145,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   to finish, then password reset requests 10.
 - `scripts.check_config` and the startup log warn when `PASSWORD_RESET_BASE_URL`
   is not an address, or has a user name, query or fragment.
+- The download history on a project's **Reports** tab failed to load once
+  somebody had downloaded the vulnerability report as Excel.
 - Menus that open over a table, such as the filter and view menus on the
   Vulnerabilities tab, are drawn over the table's fixed header. The header
   covered one entry of the menu, which could not be clicked.

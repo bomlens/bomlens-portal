@@ -1614,7 +1614,8 @@
         "notice": "Notice",
         "sbom": "SBOM",
         "vuln_pdf": "Vuln PDF",
-        "vex_export": "VEX"
+        "vex_export": "VEX",
+        "vuln_xlsx": "Vuln Excel"
       },
       "filter": {
         "type_label": "Type",

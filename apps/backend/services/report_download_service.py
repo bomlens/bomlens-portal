@@ -32,7 +32,7 @@ between the two would be a separate bug).
 Why not the SQLAlchemy audit listener
 -------------------------------------
 ``audit_logs`` is driven by ``before_flush`` and only fires on INSERT / UPDATE /
-DELETE on tracked tables. The four download endpoints are pure read paths —
+DELETE on tracked tables. The download endpoints are pure read paths;
 they make no flush, so they would be silently absent from the audit trail. A
 dedicated emit table with explicit INSERTs is the forward-compatible answer.
 """

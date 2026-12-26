@@ -17462,7 +17462,8 @@
               "notice",
               "sbom",
               "vuln_pdf",
-              "vex_export"
+              "vex_export",
+              "vuln_xlsx"
             ],
             "title": "Report Type",
             "type": "string"
@@ -42597,7 +42598,7 @@
             }
           },
           {
-            "description": "Optional filter — one or more report_type values to include. Repeat the parameter (``?type=notice&type=sbom``) for multi-select. Omit for all four types.",
+            "description": "Optional filter — one or more report_type values to include. Repeat the parameter (``?type=notice&type=sbom``) for multi-select. Omit for all types.",
             "in": "query",
             "name": "type",
             "required": false,
@@ -42609,7 +42610,8 @@
                       "notice",
                       "sbom",
                       "vuln_pdf",
-                      "vex_export"
+                      "vex_export",
+                      "vuln_xlsx"
                     ],
                     "type": "string"
                   },
@@ -42619,7 +42621,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional filter — one or more report_type values to include. Repeat the parameter (``?type=notice&type=sbom``) for multi-select. Omit for all four types.",
+              "description": "Optional filter — one or more report_type values to include. Repeat the parameter (``?type=notice&type=sbom``) for multi-select. Omit for all types.",
               "title": "Type"
             }
           },

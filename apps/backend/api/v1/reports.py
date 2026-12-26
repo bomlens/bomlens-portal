@@ -572,7 +572,7 @@ async def list_project_report_history_endpoint(
         description=(
             "Optional filter — one or more report_type values to include. "
             "Repeat the parameter (``?type=notice&type=sbom``) for multi-select. "
-            "Omit for all four types."
+            "Omit for all types."
         ),
     ),
     scan_id: uuid.UUID | None = Depends(snapshot_anchor),

@@ -17,7 +17,7 @@ Pinned cases:
   * Unknown project → 404.
   * Type filter narrows the result set.
   * Pagination boundary: 3 rows, page_size=2, page=2 returns the tail.
-  * Each of the four download endpoints emits exactly one row of the right shape.
+  * Each of the download endpoints emits exactly one row of the right shape.
   * VEX *import* (PR-out-of-scope) does NOT emit a report_downloads row.
 
 The PDF assertions skip on stale images (weasyprint native libs absent), mirroring
@@ -474,6 +474,22 @@ async def test_vuln_xlsx_endpoint_emits_one_row(client: AsyncClient) -> None:
     assert row.team_id == project.team_id
     assert row.user_id == user.id
     assert row.size_bytes is not None and row.size_bytes > 0
+
+
+async def test_the_history_lists_an_excel_download(client: AsyncClient) -> None:
+    _, user, project = await _seed(client)
+    headers = _bearer_for(user)
+    exported = await client.get(
+        f"/v1/projects/{project.id}/vulnerability-report.xlsx", headers=headers
+    )
+    assert exported.status_code == 200, exported.text
+
+    for query in ("", "?type=vuln_xlsx"):
+        listed = await client.get(
+            f"/v1/projects/{project.id}/reports/history{query}", headers=headers
+        )
+        assert listed.status_code == 200, listed.text
+        assert [item["report_type"] for item in listed.json()["items"]] == ["vuln_xlsx"]
 
 
 # ---------------------------------------------------------------------------

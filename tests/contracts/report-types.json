@@ -1,0 +1,4 @@
+{
+  "$comment": "The kinds of download a project's report history records. The database enum, the API response and the Reports tab must list the same ones: a kind the response schema lacks makes the whole history fail to load.",
+  "report_types": ["notice", "sbom", "vuln_pdf", "vex_export", "vuln_xlsx"]
+}
