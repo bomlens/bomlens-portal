@@ -126,6 +126,8 @@ class ReportDownload(Base):
         at emit time, or when the emit happens before the bytes are
         materialised.
       - No UPDATE / DELETE in normal operation. A correction is a new row.
+        Anonymising a user clears ``client_ip`` and ``user_agent`` on that
+        user's rows, as the database owner (``scripts.anonymise_user``).
       - Hard delete only via ON DELETE CASCADE when the parent project /
         team is removed.
 

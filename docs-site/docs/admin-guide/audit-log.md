@@ -25,7 +25,7 @@ Each entry has:
 |---|---|---|
 | `id` | UUID | Primary key. |
 | `created_at` | timestamptz | When the action occurred (server clock, UTC). |
-| `actor_user_id` | UUID | The user who performed the action (null for system jobs). |
+| `actor_user_id` | UUID | The user who performed the action. Signing up, signing in, renewing or ending a session and finishing a password reset name the account they belong to. A sign-in through an external provider names the account once the provider has confirmed it, also when the second factor is still to come. Null for system jobs, webhooks, and requests that do not show who made them, such as asking for a password reset. |
 | `team_id` | UUID | Team scope of the action when applicable (null for org-wide writes). |
 | `action` | text | `create`, `update`, `delete`, or one of the named actions in [Actions](#actions). The table is captured separately in `target_table`. Filter as `target_table=projects&action=create`. |
 | `target_table` | text | Table the affected object lives in (`projects`, `teams`, `users`, `vulnerability_findings`, …). |

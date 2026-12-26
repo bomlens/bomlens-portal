@@ -50,7 +50,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from core.audit import audit_context
+from core.audit import bind_audit_actor
 from core.config import (
     access_token_expire_minutes,
     api_key_hmac_secret,
@@ -874,9 +874,7 @@ def _bind_audit_actor(cu: CurrentUser) -> None:
     Runs on the cached path too: the audit trail is per request, and a request
     served from the cache mutates rows exactly like one that was not.
     """
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(cu.id)
-    audit_context.set(ctx)
+    bind_audit_actor(cu.id)
 
 
 async def get_optional_current_user(

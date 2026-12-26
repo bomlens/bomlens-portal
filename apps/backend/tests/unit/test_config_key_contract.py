@@ -698,7 +698,14 @@ def test_every_template_key_is_passed_or_declared_not_passed() -> None:
 # container, besides NOT_PASSED_TO_CONTAINERS (which lists template keys).
 DOCUMENTED_NOT_PASSED: dict[str, str] = {
     **dict.fromkeys(
-        ("ADMIN_EMAIL", "ADMIN_PASSWORD", "CONFIRM", "MODE", "SUBJECT_USER_ID"),
+        (
+            "ADMIN_EMAIL",
+            "ADMIN_PASSWORD",
+            "CLEAN_ALREADY_ANONYMISED",
+            "CONFIRM",
+            "MODE",
+            "SUBJECT_USER_ID",
+        ),
         "given to one run of an administration script with `-e`",
     ),
     "BACKUP_DIR": "an argument of the host's backup script",

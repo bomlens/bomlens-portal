@@ -25,7 +25,7 @@ sidebar_label: 감사 로그
 |---|---|---|
 | `id` | UUID | 기본 키. |
 | `created_at` | timestamptz | 작업 발생 시각(서버 시계, UTC). |
-| `actor_user_id` | UUID | 작업 수행 사용자(시스템 작업은 null). |
+| `actor_user_id` | UUID | 작업 수행 사용자. 가입, 로그인, 세션 갱신, 로그아웃, 비밀번호 재설정 완료는 해당 계정으로 기록합니다. 외부 로그인은 공급자가 계정을 확인하면 두 번째 요소를 내기 전이라도 해당 계정으로 기록합니다. 시스템 작업과 웹훅, 비밀번호 재설정 요청처럼 누가 했는지 알 수 없는 요청은 null입니다. |
 | `team_id` | UUID | 해당 시 작업의 팀 범위(조직 단위 쓰기는 null). |
 | `action` | text | `create`, `update`, `delete` 또는 [동작 목록](#actions)의 이름 있는 동작. 테이블은 `target_table`에 별도 캡처. 예: `target_table=projects&action=create`로 필터. |
 | `target_table` | text | 영향 받은 객체가 속한 테이블(`projects`, `teams`, `users`, `vulnerability_findings` 등). |

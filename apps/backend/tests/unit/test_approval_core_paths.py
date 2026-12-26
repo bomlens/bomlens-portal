@@ -191,8 +191,11 @@ ONE_PERSON: dict[str, str] = {
     "services/component_approval_service.py::apply_intake_decisions": (
         "carries an intake request's answer onto a scan's approval; records no decider"
     ),
-    "scripts/anonymise_user.py::anonymise": (
+    "scripts/anonymise_user.py::_record_erasure": (
         "the operator command copies who approved into its audit row; decides nothing"
+    ),
+    "services/user_data_inventory.py::<module>": (
+        "lists column names and what anonymising a user does with each; writes nothing"
     ),
     "scripts/seed_demo.py::_seed_verify_baseline": (
         "demo seed: writes an already decided component approval for the screens"

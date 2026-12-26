@@ -29,6 +29,8 @@ sidebar_label: 데이터 보존
 | `deployment_records` | 같은 서비스, 프로젝트, 환경의 새 기록으로 대체되었고 `AUDIT_LOG_RETENTION_DAYS`보다 오래된 기록. [게이트 판정](#gate-verdicts)을 봅니다. | 각 대상의 현재 기록은 아무리 오래되어도 남깁니다. | 매일 04:25 UTC |
 | `posture_daily_snapshots` | `day`가 `POSTURE_SNAPSHOT_RETENTION_DAYS`(기본 1095일, 최소 400일)보다 오래된 행. | 그룹과 함께 삭제된 프로젝트의 행을 포함해 3년 동안의 [일별 보안 상태 스냅샷](./posture-snapshots.md). | 매일 04:30 UTC |
 
+[사용자 익명화](./user-anonymisation.md)는 이 정리 작업을 기다리지 않습니다. 대상자의 토큰과 알림을 삭제하고, `report_downloads` 행에서는 접속 주소와 브라우저 정보만 지웁니다. 행 자체는 보존 기간이 끝날 때까지 남습니다.
+
 알림, 웹훅, 보고서 다운로드, 대기 상태, 작업 실행 기록의 정리는 스키마 변경이 필요 없습니다. 토큰 조건은 그 테이블에 이미 있는 인덱스(`ix_refresh_tokens_expires_at`, `ix_password_reset_tokens_expires_at`, `ix_webhook_deliveries_received_at`)로 동작합니다. `notifications`와 `report_downloads`는 `user_id`·`project_id`·`team_id`로 시작하는 복합 인덱스만 있어서, 이 정리 작업의 `created_at` 단독 조건은 순차 스캔으로 처리됩니다. 하루 한 번이라면 지금 규모에서는 받아들일 만합니다. 배포 규모가 커져 이 스캔이 부담될 때는 소스의 `tasks/operational_retention.py` 모듈 설명을 참고해 인덱스 추가를 검토합니다.
 
 ## 설정 {#configuration}

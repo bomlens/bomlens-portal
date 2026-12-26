@@ -15,6 +15,7 @@ outstanding obligations fills with completed work and stops being read.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -23,7 +24,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from models import Membership, Team, User
+from models import Membership, PasswordResetToken, Team, User
 from models.user_anonymisation_request import (
     ANONYMISATION_EXECUTED,
     UserAnonymisationRequest,
@@ -211,6 +212,54 @@ async def test_the_command_erases_and_marks_the_request_executed(
     assert not any(item.subject_user_id == subject_id for item in waiting_after), (
         "the completed erasure is still listed as outstanding"
     )
+
+
+async def test_the_command_locks_the_account_before_its_tokens(
+    session: AsyncSession,
+) -> None:
+    subject_id, _, _ = await _approved_subject(session)
+    session.add(
+        PasswordResetToken(
+            user_id=subject_id,
+            token_hash="not-a-real-hash",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+    )
+    await session.commit()
+    pid = await session.scalar(text("SELECT pg_backend_pid()"))
+    await session.commit()
+
+    engine = create_async_engine(require_database_url(), future=True)
+    try:
+        async with engine.connect() as holder, engine.connect() as probe:
+            await holder.execute(
+                text("SELECT 1 FROM users WHERE id = :u FOR UPDATE"), {"u": subject_id}
+            )
+            erasure = asyncio.create_task(anonymise(session, subject_id=subject_id))
+            try:
+                async with asyncio.timeout(20):
+                    while not await probe.scalar(
+                        text("SELECT cardinality(pg_blocking_pids(:p))"), {"p": pid}
+                    ):
+                        assert not erasure.done(), "it never waited for the account"
+                        await asyncio.sleep(0.05)
+
+                # Waiting for the account, the command holds none of its tokens.
+                # NOWAIT raises if it does.
+                await probe.execute(
+                    text(
+                        "SELECT 1 FROM password_reset_tokens WHERE user_id = :u "
+                        "FOR UPDATE NOWAIT"
+                    ),
+                    {"u": subject_id},
+                )
+                await probe.rollback()
+            finally:
+                await holder.rollback()
+                counts = await erasure
+            assert counts["password_reset_tokens"] == 1
+    finally:
+        await engine.dispose()
 
 
 async def test_the_command_refuses_without_an_approved_request(
