@@ -12,7 +12,8 @@ spine of these tests:
 Plus contract assertions:
   - All 4xx are application/problem+json (RFC 7807).
   - Audit log row produced for every mutation.
-  - Password reset issues bcrypt-hashed token; second call invalidates first.
+
+Password reset has its own file: ``test_admin_password_reset_mail.py``.
 """
 
 from __future__ import annotations
@@ -434,83 +435,3 @@ async def test_activate_user_returns_200(client: AsyncClient) -> None:
     )
     assert response.status_code == 200, response.text
     assert response.json()["is_active"] is True
-
-
-# ---------------------------------------------------------------------------
-# Password reset
-# ---------------------------------------------------------------------------
-
-
-async def test_password_reset_returns_204_and_persists_hash(
-    client: AsyncClient,
-) -> None:
-    from models import PasswordResetToken
-
-    factory = await _factory(client)
-    async with factory() as session:
-        target = await make_user(session)
-        admin = await make_user(session, is_superuser=True)
-
-    response = await client.post(
-        f"/v1/admin/users/{target.id}/password-reset",
-        headers=_bearer_for(admin),
-    )
-    assert response.status_code == 204
-
-    # Plaintext is never present in any response body. Even at 204 there is
-    # no body, but we double-check.
-    assert response.content == b""
-
-    factory = await _factory(client)
-    async with factory() as session:
-        rows = (
-            (
-                await session.execute(
-                    select(PasswordResetToken).where(
-                        PasswordResetToken.user_id == target.id,
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    assert rows
-    for row in rows:
-        # bcrypt hash format
-        assert row.token_hash.startswith("$2")
-
-
-async def test_password_reset_second_call_invalidates_first(
-    client: AsyncClient,
-) -> None:
-    from models import PasswordResetToken
-
-    factory = await _factory(client)
-    async with factory() as session:
-        target = await make_user(session)
-        admin = await make_user(session, is_superuser=True)
-
-    headers = _bearer_for(admin)
-    first = await client.post(f"/v1/admin/users/{target.id}/password-reset", headers=headers)
-    assert first.status_code == 204
-    second = await client.post(f"/v1/admin/users/{target.id}/password-reset", headers=headers)
-    assert second.status_code == 204
-
-    factory = await _factory(client)
-    async with factory() as session:
-        rows = (
-            (
-                await session.execute(
-                    select(PasswordResetToken)
-                    .where(PasswordResetToken.user_id == target.id)
-                    .order_by(PasswordResetToken.created_at.asc())
-                )
-            )
-            .scalars()
-            .all()
-        )
-    assert len(rows) >= 2
-    # The earliest must be invalidated; the latest must be live.
-    assert rows[0].invalidated_at is not None
-    assert rows[-1].invalidated_at is None
-    assert rows[-1].used_at is None

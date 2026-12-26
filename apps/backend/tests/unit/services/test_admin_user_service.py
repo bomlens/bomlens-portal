@@ -500,8 +500,21 @@ async def test_activate_user_restores_active_flag(db_session: AsyncSession) -> N
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def reset_mail(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
+    """Mail is configured, there is no cooldown, and nothing reaches a broker."""
+    queued: list[tuple[object, ...]] = []
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS", "0")
+    monkeypatch.setattr(
+        "tasks.publish.publish_within_limits", lambda _task, *args: queued.append(args)
+    )
+    return queued
+
+
 async def test_initiate_password_reset_persists_bcrypt_hash_and_ttl(
     db_session: AsyncSession,
+    reset_mail: list[tuple[object, ...]],
 ) -> None:
     from models import PasswordResetToken
     from services.admin_user_service import initiate_password_reset
@@ -527,10 +540,12 @@ async def test_initiate_password_reset_persists_bcrypt_hash_and_ttl(
     # TTL ~ 1 hour
     delta = row.expires_at - datetime.now(tz=UTC)
     assert timedelta(minutes=55) <= delta <= timedelta(minutes=65)
+    assert len(reset_mail) == 1
 
 
 async def test_initiate_password_reset_invalidates_prior_pending(
     db_session: AsyncSession,
+    reset_mail: list[tuple[object, ...]],
 ) -> None:
     """Issuing a second reset for the same user marks the first as invalidated."""
     from models import PasswordResetToken
@@ -561,6 +576,7 @@ async def test_initiate_password_reset_invalidates_prior_pending(
 
 async def test_initiate_password_reset_writes_audit_with_masked_hash(
     db_session: AsyncSession,
+    reset_mail: list[tuple[object, ...]],
 ) -> None:
     """The audit listener must mask the bcrypt hash to '***' in the diff."""
     from services.admin_user_service import initiate_password_reset

@@ -884,6 +884,10 @@ services:
     image: ${IMAGE_REGISTRY:-ghcr.io/bomlens}/bomlens-portal-backend:${IMAGE_TAG:-0.31.0}
     restart: unless-stopped
     logging: *logging
+    # Open requests get 30 s to finish (uvicorn --timeout-graceful-shutdown in
+    # Dockerfile.prod), then password reset requests 10 s
+    # (services/password_reset_requests.py). Docker's default is 10 s in all.
+    stop_grace_period: 45s
     environment:
       <<: *backend-env
       # Read while answering a request, so only the backend gets them.

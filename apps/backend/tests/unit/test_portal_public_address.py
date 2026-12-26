@@ -66,7 +66,7 @@ def test_empty_settings_take_the_installation_address(
 ) -> None:
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    assert _build_reset_url("tok") == f"{base}/reset-password?token=tok"
+    assert _build_reset_url("tok") == f"{base}/reset-password#token=tok"
     assert config.oauth_login_redirect_default() == base
     assert config.oauth_login_redirect_failure() == f"{base}/login"
 
@@ -140,6 +140,47 @@ def test_an_address_that_is_not_https_is_reported(
         return
     assert warning is not None and said in warning and warning in printed
     assert "user" not in warning.replace("user name", "")
+    monkeypatch.setenv("APP_ENV", "dev")
+    assert config.public_address_warning() is None
+
+
+@pytest.mark.parametrize(
+    ("address", "warned"),
+    [
+        ("", False),
+        ("https://portal.example/sca/", False),
+        ("http://portal.example", False),
+        ("mail.example", True),
+        ("https://user@portal.example", True),
+        ("https://portal.example/?a=1", True),
+        ("https://portal.example/#start", True),
+        ("https://portal.example/?", True),
+        ("https://portal.example#", True),
+        ("https://por\ttal.example", True),
+    ],
+)
+def test_a_reset_address_that_cannot_start_a_link_is_reported(
+    address: str,
+    warned: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setenv("DOMAIN", "portal.example")
+    monkeypatch.setenv("PASSWORD_RESET_BASE_URL", address)
+    assert check_config.run(quiet=True) == 0
+    printed = capsys.readouterr().err
+    assert ("PASSWORD_RESET_BASE_URL has to be" in printed) == warned
+    assert bool(printed) == warned
+    if not warned:
+        return
+    # The value itself may hold a password, so only the setting is named.
+    assert address not in printed
+    # An unusable portal address is still reported beside it.
+    monkeypatch.setenv("PORTAL_PUBLIC_URL", "portal.example")
+    both = config.public_address_warning()
+    assert both is not None and "PORTAL_PUBLIC_URL is not used" in both
+    assert "PASSWORD_RESET_BASE_URL has to be" in both
     monkeypatch.setenv("APP_ENV", "dev")
     assert config.public_address_warning() is None
 

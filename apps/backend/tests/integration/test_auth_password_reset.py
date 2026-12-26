@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests._db_required import migrate_to_head
+from tests._helpers import ask_for_reset
 
 PROBLEM_JSON = "application/problem+json"
 
@@ -69,7 +70,7 @@ def _disable_celery_dispatch(monkeypatch):
         }
 
     _noop.last = None
-    monkeypatch.setattr(svc, "_enqueue_reset_email", _noop)
+    monkeypatch.setattr(svc, "queue_reset_email", _noop)
     return _noop
 
 
@@ -122,10 +123,7 @@ async def _register_user(client: AsyncClient, email: str, password: str) -> None
 
 
 async def test_forgot_password_returns_204_for_unknown_email(client: AsyncClient) -> None:
-    response = await client.post(
-        "/auth/forgot-password",
-        json={"email": _unique_email("nobody")},
-    )
+    response = await ask_for_reset(client, _unique_email("nobody"))
     # CWE-204: must look identical to the matched branch.
     assert response.status_code == 204
     assert response.content == b""
@@ -141,7 +139,7 @@ async def test_forgot_password_creates_token_for_known_email(
     email = _unique_email("known")
     await _register_user(client, email, _strong_password())
 
-    response = await client.post("/auth/forgot-password", json={"email": email})
+    response = await ask_for_reset(client, email)
     assert response.status_code == 204
 
     user = (
@@ -169,18 +167,17 @@ async def test_forgot_password_creates_token_for_known_email(
 async def test_forgot_password_uniform_response_for_known_and_unknown(
     client: AsyncClient,
 ) -> None:
-    """CWE-204: response shape is identical (status + headers minus
-    Retry-After + body) regardless of whether the email exists."""
+    """CWE-204: the same answer whether or not the email exists. The whole
+    matrix of account states is in ``test_password_reset_requests.py``."""
     known_email = _unique_email("known")
     unknown_email = _unique_email("unknown")
     await _register_user(client, known_email, _strong_password())
 
-    r_known = await client.post("/auth/forgot-password", json={"email": known_email})
-    r_unknown = await client.post(
-        "/auth/forgot-password", json={"email": unknown_email}
-    )
+    r_known = await ask_for_reset(client, known_email)
+    r_unknown = await ask_for_reset(client, unknown_email)
     assert r_known.status_code == r_unknown.status_code == 204
     assert r_known.content == r_unknown.content == b""
+    assert r_known.headers.get("retry-after") == r_unknown.headers.get("retry-after") == "300"
 
 
 async def test_forgot_password_cooldown_does_not_enqueue_second_email(
@@ -199,12 +196,12 @@ async def test_forgot_password_cooldown_does_not_enqueue_second_email(
     await _register_user(client, email, _strong_password())
 
     # First call — creates the token.
-    r1 = await client.post("/auth/forgot-password", json={"email": email})
+    r1 = await ask_for_reset(client, email)
     assert r1.status_code == 204
     first_plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
     # Second call — must be a no-op (cooldown).
-    r2 = await client.post("/auth/forgot-password", json={"email": email})
+    r2 = await ask_for_reset(client, email)
     assert r2.status_code == 204
     # The fake enqueue's last payload is unchanged because cooldown skipped it.
     assert _disable_celery_dispatch.last["plaintext_token"] == first_plaintext
@@ -243,7 +240,7 @@ async def test_reset_password_happy_path_rotates_password(
     new_pw = _strong_password() + "X"
     await _register_user(client, email, old_pw)
 
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
+    forgot = await ask_for_reset(client, email)
     assert forgot.status_code == 204
     plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
@@ -293,7 +290,7 @@ async def test_reset_password_rejects_expired_token(
     email = _unique_email("expired")
     await _register_user(client, email, _strong_password())
 
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
+    forgot = await ask_for_reset(client, email)
     assert forgot.status_code == 204
     plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
@@ -329,7 +326,7 @@ async def test_reset_password_rejects_used_token(
     new_pw_1 = _strong_password() + "1"
     new_pw_2 = _strong_password() + "2"
 
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
+    forgot = await ask_for_reset(client, email)
     assert forgot.status_code == 204
     plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
@@ -354,7 +351,7 @@ async def test_reset_password_rejects_short_password(
     email = _unique_email("short")
     await _register_user(client, email, _strong_password())
 
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
+    forgot = await ask_for_reset(client, email)
     assert forgot.status_code == 204
     plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
@@ -405,7 +402,7 @@ async def test_reset_password_revokes_all_refresh_tokens(
     )
     assert len(active_before) >= 2
 
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
+    forgot = await ask_for_reset(client, email)
     assert forgot.status_code == 204
     plaintext = _disable_celery_dispatch.last["plaintext_token"]
 
@@ -450,11 +447,11 @@ async def test_forgot_password_invalidates_prior_pending_token(
     email = _unique_email("supersede")
     await _register_user(client, email, _strong_password())
 
-    r1 = await client.post("/auth/forgot-password", json={"email": email})
+    r1 = await ask_for_reset(client, email)
     assert r1.status_code == 204
     first_plain = _disable_celery_dispatch.last["plaintext_token"]
 
-    r2 = await client.post("/auth/forgot-password", json={"email": email})
+    r2 = await ask_for_reset(client, email)
     assert r2.status_code == 204
     second_plain = _disable_celery_dispatch.last["plaintext_token"]
     assert first_plain != second_plain
@@ -507,7 +504,7 @@ async def test_cooldown_of_zero_disables_the_window(
 
     seen: list[str] = []
     for _ in range(3):
-        response = await client.post("/auth/forgot-password", json={"email": email})
+        response = await ask_for_reset(client, email)
         assert response.status_code == 204
         assert response.headers.get("retry-after") is None
         seen.append(_disable_celery_dispatch.last["plaintext_token"])
@@ -541,11 +538,11 @@ async def test_cooldown_holds_when_the_application_clock_runs_ahead(
     email = _unique_email("skewed-clock")
     await _register_user(client, email, _strong_password())
 
-    r1 = await client.post("/auth/forgot-password", json={"email": email})
+    r1 = await ask_for_reset(client, email)
     assert r1.status_code == 204
     first = _disable_celery_dispatch.last["plaintext_token"]
 
-    r2 = await client.post("/auth/forgot-password", json={"email": email})
+    r2 = await ask_for_reset(client, email)
     assert r2.status_code == 204
     # Still inside the window: no second token, and Retry-After still says so.
     assert _disable_celery_dispatch.last["plaintext_token"] == first
@@ -553,12 +550,9 @@ async def test_cooldown_holds_when_the_application_clock_runs_ahead(
 
 
 # ---------------------------------------------------------------------------
-# /auth/reset-password: rate limit + bcrypt offload (F1,
-# concurrency-scaling-plan-2026-08-22.md; security-reviewer finding during
-# A1's review). Before F1 this endpoint had no rate limit at all, and its
-# bcrypt verify loop (up to 256 candidates, ~213ms each) ran synchronously
-# on the event loop, so a caller needing no authentication could stall the
-# whole worker. These tests need the limiter genuinely on, so they patch
+# /auth/reset-password: rate limit. How many hashes one call costs, and where
+# they run, is in test_password_reset_link_id.py. The limiter has to be
+# genuinely on here, so this patches
 # ``core.ratelimit.limiter.enabled`` directly rather than relying on the
 # module's ``_ratelimit_off`` autouse fixture, which only sets an env var
 # that ``core.ratelimit`` reads once at import time (whichever test file the
@@ -599,91 +593,3 @@ async def test_reset_password_rate_limit_returns_429_on_sixth_attempt(
     assert sixth.status_code == 429
     assert sixth.headers.get("Retry-After"), "missing Retry-After header"
     assert sixth.headers["content-type"].startswith(PROBLEM_JSON)
-
-
-async def test_reset_password_timing_stays_flat_between_valid_and_invalid_token(
-    client: AsyncClient,
-    db_session: AsyncSession,
-    _disable_celery_dispatch,
-) -> None:
-    """Quantitative half of the F1 timing-flatness contract: a made-up
-    token and the one genuinely live token in the system must not diverge
-    in wall-clock by more than a generous margin.
-
-    The candidate query is table-wide (every live token for every user, not
-    scoped to one), so the comparison only means anything against a known
-    candidate count. This suite's other tests each leave their own live
-    tokens behind, and ``consume_reset_token`` orders candidates
-    newest-first, so without cleanup the valid path (this test's own,
-    freshest token) matches almost immediately while the invalid path
-    scans every leftover row from earlier tests: an order-of-magnitude
-    difference that reflects test-suite pollution, not F1. Those earlier
-    tests have already made their own assertions by the time this one
-    runs, so invalidating their leftover rows first does not weaken
-    anything they checked; it just gives both branches here the same,
-    known candidate count (one) to compare against. With one candidate,
-    the valid path pays one bcrypt call (a match) and the invalid path
-    pays two (a miss, then the dummy hash) plus the valid path's own
-    extra password rewrite and refresh-token revocation, real but small
-    next to bcrypt, so the bound stays loose (generous multiplier, a
-    large absolute floor) rather than exact, matching the pattern in
-    tests/unit/services/test_api_key_service.py's equivalent contract.
-    """
-    import time
-
-    from sqlalchemy import update
-
-    from models import PasswordResetToken
-
-    async def _invalidate_all_live_tokens() -> None:
-        await db_session.execute(
-            update(PasswordResetToken)
-            .where(
-                PasswordResetToken.used_at.is_(None),
-                PasswordResetToken.invalidated_at.is_(None),
-            )
-            .values(invalidated_at=datetime.now(tz=UTC))
-            .execution_options(synchronize_session=False)
-        )
-        await db_session.commit()
-
-    email = _unique_email("timing")
-    await _register_user(client, email, _strong_password())
-
-    # Isolate: leave exactly one live candidate (our own) before measuring
-    # the valid path.
-    await _invalidate_all_live_tokens()
-    forgot = await client.post("/auth/forgot-password", json={"email": email})
-    assert forgot.status_code == 204
-    plaintext = _disable_celery_dispatch.last["plaintext_token"]
-
-    start = time.perf_counter()
-    valid = await client.post(
-        "/auth/reset-password",
-        json={"token": plaintext, "new_password": _strong_password() + "V"},
-    )
-    valid_elapsed = time.perf_counter() - start
-    assert valid.status_code == 204, valid.text
-
-    # Same isolation, same shape (one live candidate), guessed wrong.
-    await _invalidate_all_live_tokens()
-    forgot2 = await client.post("/auth/forgot-password", json={"email": email})
-    assert forgot2.status_code == 204
-
-    start = time.perf_counter()
-    invalid = await client.post(
-        "/auth/reset-password",
-        json={
-            "token": "this-token-does-not-exist-but-long-enough",
-            "new_password": _strong_password(),
-        },
-    )
-    invalid_elapsed = time.perf_counter() - start
-    assert invalid.status_code == 422
-
-    slower, faster = max(valid_elapsed, invalid_elapsed), min(valid_elapsed, invalid_elapsed)
-    assert slower <= faster * 4 + 0.5, (
-        f"valid-token elapsed {valid_elapsed * 1000:.1f}ms vs "
-        f"invalid-token elapsed {invalid_elapsed * 1000:.1f}ms diverged more "
-        "than the timing-flatness contract allows"
-    )

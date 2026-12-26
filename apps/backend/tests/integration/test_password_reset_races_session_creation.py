@@ -62,7 +62,7 @@ def captured_reset_email(monkeypatch):
         _capture.last = plaintext_token
 
     _capture.last = None
-    monkeypatch.setattr(svc, "_enqueue_reset_email", _capture)
+    monkeypatch.setattr(svc, "queue_reset_email", _capture)
     return _capture
 
 

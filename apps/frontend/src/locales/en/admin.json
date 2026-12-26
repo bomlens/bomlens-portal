@@ -43,7 +43,7 @@
       "confirm": {
         "deactivate": "Deactivate this user? Active sessions will be revoked.",
         "activate": "Re-activate this user?",
-        "reset_password": "Issue a password-reset link for this user?",
+        "reset_password": "Email this user a password reset link? A link they already received stops working.",
         "unlock_sign_in": "Clear the failed sign-in count for this address so it can be tried again?",
         "clear_mfa": "Remove this user's second factor? Their authenticator and recovery codes stop working, their sessions end, and they are notified."
       },
@@ -68,7 +68,7 @@
         "role_updated": "Role updated.",
         "deactivated": "User deactivated.",
         "activated": "User reactivated.",
-        "password_reset_sent": "Password-reset link issued.",
+        "password_reset_sent": "Password reset email requested. If it does not arrive, check the worker-default logs.",
         "sign_in_unlocked": "Sign-in unlocked.",
         "mfa_cleared": "Second factor removed."
       },
@@ -534,6 +534,11 @@
       "scan_not_found": "Scan not found.",
       "audit_export_too_large": "The export exceeds 100,000 rows. Narrow the filter window before retrying.",
       "cycle_detected": "This move would make the group its own ancestor. Choose a different parent.",
+      "password_reset_account_inactive": "No email was sent. This account is deactivated: activate it, then try again.",
+      "password_reset_external_sign_in": "No email was sent. This person signs in through an external provider and has no password. To set one, they can use \"Forgot your password?\" on the sign-in page.",
+      "password_reset_mail_not_configured": "No email was sent. Email is not configured: set SMTP_HOST and the other SMTP variables on the server.",
+      "password_reset_queue_unavailable": "No email was sent. The email could not be queued: check that Redis is running, then try again. A link the user already has still works.",
+      "password_reset_recently_sent": "No email was sent. A link was issued recently and still works: ask the user to check their inbox, or wait a few minutes and try again.",
       "service_tier_lowered": "This move would lower the service tier of a linked project, which needs approval. Unlink the project on the service page first. An archived project counts too: restore it to unlink it there.",
       "cross_organization_move": "This group and the selected parent belong to different organizations. Cross-organization moves are not allowed.",
       "demo_read_only": "This is a read-only live demo — creating, editing, and deleting are disabled.",

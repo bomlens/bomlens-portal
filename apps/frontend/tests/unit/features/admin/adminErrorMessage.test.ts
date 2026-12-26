@@ -57,6 +57,18 @@ describe("adminErrorMessageKey", () => {
     );
   });
 
+  it.each([
+    ["password_reset_account_inactive", 409],
+    ["password_reset_external_sign_in", 409],
+    ["password_reset_mail_not_configured", 503],
+    ["password_reset_queue_unavailable", 503],
+    ["password_reset_recently_sent", 429],
+  ])("says why a password reset was not sent: %s", (reason, status) => {
+    const refused = err(status, { reason });
+    expect(adminErrorMessageKey(refused)).toBe(`admin.errors.${reason}`);
+    expect(adminErrorExtension(refused)).toBe(reason);
+  });
+
   it("treats 409 without extensions as a slug conflict", () => {
     expect(adminErrorMessageKey(err(409, {}))).toBe(
       "admin.errors.slug_conflict",

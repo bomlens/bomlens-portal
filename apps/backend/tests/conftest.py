@@ -396,6 +396,10 @@ async def _isolate_engine_per_test() -> AsyncIterator[None]:
     engine = getattr(app.state, "engine", None)
     if engine is None:
         return
+    # Requests answered before they were handled use this loop and this engine.
+    from services.password_reset_requests import close_reset_requests
+
+    await close_reset_requests(app)
     await engine.dispose()
     if "engine" in app.state.__dict__:
         del app.state.__dict__["engine"]

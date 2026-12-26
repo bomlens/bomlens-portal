@@ -75,7 +75,7 @@ describe("safeReturnPath", () => {
   it("refuses the auth screens however the router would spell them", () => {
     // `matchPath` allows a trailing slash and is case-insensitive by
     // default, so an exact-match exclusion let all of these back in. The
-    // one that mattered was the reset screen, whose query carries a token.
+    // one that mattered was the reset screen, whose fragment carries a token.
     for (const path of [
       "/login/",
       "/LOGIN",
@@ -83,7 +83,8 @@ describe("safeReturnPath", () => {
       "/login//",
       "/Login?next=/x",
       "/register/",
-      "/reset-password/?token=eyJhbGciOi",
+      "/reset-password/#token=selector.verifier",
+      "/reset-password#token=selector.verifier",
       "/FORGOT-PASSWORD/",
     ]) {
       expect(safeReturnPath(path)).toBe(DEFAULT_RETURN_PATH);

@@ -24,7 +24,9 @@ export function reportClientError(report: ClientErrorReport): void {
       message: report.message.slice(0, 2000),
       stack: report.stack?.slice(0, 8000),
       component_stack: report.componentStack?.slice(0, 8000),
-      url: window.location.href,
+      // Which screen crashed. The query and the fragment can carry a
+      // credential, a reset link's token for one, and are not sent.
+      url: window.location.origin + window.location.pathname,
     })
     .catch(() => {
       // Best-effort. The user is already looking at the crash fallback;

@@ -78,9 +78,9 @@ fed straight back in. It carries no passwords in either direction.
 
 A password column is accepted but rarely wanted. On a deployment where people
 sign in through your identity provider, leave it out: the account is created
-with no password set, so it cannot be signed into until somebody sets one
-through the reset flow. A password that is present is held to the same policy
-as one chosen at signup.
+with no password set. That person signs in through the provider, or sets a
+password from **Forgot your password?** on the sign-in page. A password that is
+present is held to the same policy as one chosen at signup.
 
 A row with a malformed value (an unknown role, for example) makes the whole request fail: the screen refuses to send the file (`unknown_role`) and the API answers `422` for the whole request. Failures at the service step are independent: one address that already has an account does not stop the rows around it, and the result table lists every row. One request takes at most 500 rows, so split larger files. **Export** adds `is_active` and `last_login_at`, writes one team per person, and answers `413` above 50,000 rows.
 
@@ -278,7 +278,7 @@ What the script does, in order:
 5. If no row matches → creates a fresh super-admin with the supplied password.
 
 :::caution Password is left intact on reactivation
-The `ADMIN_PASSWORD` value is **only** used when the row is being created. On the reactivation path the password hash stays as it was — supply the current password, not a new one. If you have lost the password too, follow [Reset your password](../user-guide/auth-and-profile.md#reset-your-password) **after** reactivation lifts `is_active`, or use the operator-side `/admin/users/{id}/password-reset` endpoint from a second super-admin account.
+The `ADMIN_PASSWORD` value is **only** used when the row is being created. On the reactivation path the password hash stays as it was: supply the current password, not a new one. If you have lost the password too, follow [Reset your password](../user-guide/auth-and-profile.md#reset-your-password) **after** reactivation lifts `is_active`, or have a second super admin [send you a reset link](#send-a-password-reset-link).
 :::
 
 :::note Why a re-run, not a UI button?
@@ -287,8 +287,44 @@ Reactivating the *last* admin from the UI would be a bootstrap paradox — there
 
 ## Helping somebody who cannot sign in {#sign-in-recovery}
 
-The user drawer at **/admin/users → user** carries two actions for this, and
-they answer different problems. Both are recorded in the audit log.
+The user drawer at **/admin/users → user** carries three actions for this, and
+they answer different problems. All are recorded in the audit log.
+
+### A forgotten password {#send-a-password-reset-link}
+
+**Reset password** emails the user a link to choose a new password.
+
+1. **/admin/users** → user → **Reset password**.
+2. Confirm. A link the user already received stops working once the new email is
+   queued.
+
+The link goes only to the email address on the account. It is the same link the
+sign-in page sends: valid for one hour, for one use. You do not see it, and it
+is not written to the logs or the audit log.
+
+The confirmation means the email was queued, not that it arrived. If the user
+does not receive it, look at the worker that sends it:
+
+<!-- docs-uat: id=password-reset-mail-worker-logs kind=shell ctx=host tier=nightly waiver=production-compose-log-grep-diagnostic -->
+```bash
+docker-compose -f docker-compose.yml logs --tail=500 worker-default \
+  | grep -E 'email_|notification_channel_'
+```
+
+`email_send_failed` means the mail server could not be reached or refused the
+message for now, and the worker retries. `notification_channel_skipped` means
+the worker itself has no `SMTP_HOST`.
+
+When no email is sent, the portal says why, and a link the user already has
+keeps working:
+
+| Reason | What to do |
+|---|---|
+| The account is deactivated | Activate it first. |
+| The user signs in through an external provider and has no password | Nothing, if they can sign in there. To set a password, they can use **Forgot your password?** on the sign-in page. |
+| A link was issued recently and still works | Ask the user to check their inbox, or wait. The interval is `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS`, five minutes by default, and links the user requested count too. |
+| Email is not configured | Set the [SMTP variables](../reference/env-variables.md) for the backend and the workers. |
+| The email could not be queued | Check that Redis is running, then try again. It can take up to 10 seconds before the portal reports this. If Redis answered late, the user may still receive an email whose link does not work. A link the user already had, and the next one you send, do. |
 
 ### Sign-in is refused before the password is even checked
 

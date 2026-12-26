@@ -197,7 +197,9 @@ async def user_has_password(
 
     The unlink 409 guard (:func:`unlink_oauth_identity`) and ``has_password``
     on ``GET /v1/users/me/oauth-identities`` both ask here, so the frontend's
-    pre-disable judgement cannot disagree with the server-side block.
+    pre-disable judgement cannot disagree with the server-side block. The
+    administrator's password reset asks here too, and sends no link to an
+    account without a password.
 
     An account that an earlier version created at a provider sign-in holds the hash of a
     random value nobody knows instead of :data:`core.security.NO_PASSWORD`. It

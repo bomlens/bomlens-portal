@@ -9,7 +9,7 @@ Endpoints under ``/v1/admin/users``:
   - PATCH  /v1/admin/users/{user_id}/role                  — change role
   - PATCH  /v1/admin/users/{user_id}/deactivate            — deactivate + revoke refresh
   - PATCH  /v1/admin/users/{user_id}/activate              — re-activate
-  - POST   /v1/admin/users/{user_id}/password-reset        — issue reset token (204)
+  - POST   /v1/admin/users/{user_id}/password-reset        email a reset link (204)
   - POST   /v1/admin/users                                 add one person
   - POST   /v1/admin/users/bulk                            add many, row by row
   - POST   /v1/admin/users/bulk-deactivate                 deactivate many
@@ -96,13 +96,17 @@ def _problem_for_admin_user_error(request: Request, exc: AdminUserError) -> Resp
     # dicts confuse the spread-conflict heuristic against the named
     # ``instance`` arg.
     extensions: dict[str, object] = dict(exc.extensions)
-    return problem_response(
+    response = problem_response(
         status_code=exc.status_code,
         title=exc.title,
         detail=str(exc) or exc.title,
         instance=request.url.path,
-        **extensions,  # type: ignore[arg-type]
+        type_=exc.type_uri,
+        **extensions,
     )
+    if "retry_after_seconds" in extensions:
+        response.headers["Retry-After"] = str(extensions["retry_after_seconds"])
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -298,7 +302,24 @@ async def activate_user_endpoint(
 @router.post(
     "/{user_id}/password-reset",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Initiate a password reset (admin) — email delivery is wired separately",
+    summary="Email a person a password reset link",
+    responses={
+        409: {
+            "description": (
+                "Not sent: the account is deactivated, or it signs in through "
+                "an external provider and has no password."
+            ),
+            "content": {"application/problem+json": {}},
+        },
+        429: {
+            "description": "Not sent: a link was issued recently and still works.",
+            "content": {"application/problem+json": {}},
+        },
+        503: {
+            "description": "Not sent: email is not configured, or the queue is unreachable.",
+            "content": {"application/problem+json": {}},
+        },
+    },
 )
 async def password_reset_endpoint(
     request: Request,
@@ -307,11 +328,20 @@ async def password_reset_endpoint(
     actor: CurrentUser = Depends(require_super_admin_or_404()),
 ) -> Response:
     """
-    Issues a one-shot reset token (bcrypt-hashed in storage) and returns 204.
+    Queues an email with a one-time reset link to the account's own address.
+    The link is the same as the one the forgot-password page sends: it is valid
+    for one hour and works once.
 
-    A follow-up change wires the SMTP / Slack delivery channel. Until then
-    the plaintext token is generated, persisted as a hash, audit-logged via
-    the listener (which masks the hash to ``***``), and discarded.
+    204 means the email was queued, not that it was delivered. Any link the
+    person received earlier stops working. The link is not in the response, the
+    logs or the audit log.
+
+    Any other answer means no email was queued, and a link the person already
+    has keeps working. The ``reason`` field says why:
+    ``password_reset_account_inactive``, ``password_reset_external_sign_in``,
+    ``password_reset_recently_sent`` (with ``Retry-After``),
+    ``password_reset_mail_not_configured`` or
+    ``password_reset_queue_unavailable``.
 
     -- Account-enumeration semantics ------------------------------------------
 
@@ -331,16 +361,10 @@ async def password_reset_endpoint(
     actual reset email sent only when a match is found.
     """
     try:
-        reset_token_id = await initiate_password_reset(session, actor=actor, user_id=user_id)
+        await initiate_password_reset(session, actor=actor, user_id=user_id)
     except AdminUserError as exc:
         return _problem_for_admin_user_error(request, exc)
 
-    log.info(
-        "admin.user.password_reset_initiated",
-        actor_id=str(actor.id),
-        target_user_id=str(user_id),
-        reset_token_id=str(reset_token_id),
-    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

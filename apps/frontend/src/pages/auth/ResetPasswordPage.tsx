@@ -3,24 +3,30 @@
 /**
  * ResetPasswordPage — chore A1.
  *
- * Public page reached from the email link `/reset-password?token=<jwt>`.
+ * Public page reached from the email link `/reset-password#token=<token>`.
+ * The token is in the fragment, which a browser does not send, so it is in no
+ * access log and no Referer. It is read once, kept in this page's memory and
+ * taken out of the address; after a reload the page has no token.
+ *
  * Renders a new-password + confirm-password form, POSTs to
  * `/auth/reset-password` (PR #22 backend), and on 204 navigates to /login
  * with a success flag the LoginPage already knows how to render
  * (`?registered=1` semantics — same "account ready, sign in" affordance).
  *
  * Errors:
- *   - Missing `?token=` query → render an "invalid link" error block with
- *     a back-to-forgot link. No form is shown.
+ *   - No token (a reload, or a mail program that cut the address at the `#`)
+ *     → say what to do, with a link to request a new one. No form is shown.
+ *   - `?token=` → an older link, which no longer works. The same text as an
+ *     expired one, without asking the backend.
  *   - 422 from the backend (invalid / expired / reused) → inline alert
  *     using `auth.reset.errors.<title>` keys with a generic fallback so
  *     the user can request a fresh link.
  */
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { AuthLayout } from "@/pages/auth/AuthLayout";
@@ -86,8 +92,50 @@ function problemKey(err: ProblemError): string {
 export function ResetPasswordPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get("token");
+  const { pathname, search, hash } = useLocation();
+  const [kept, setKept] = useState<string | null>(null);
+
+  // Read on every change, not only on mount: opening another link in the same
+  // tab changes nothing but the fragment, and does not load the page again.
+  const inAddress = new URLSearchParams(hash.slice(1)).get("token");
+  useEffect(() => {
+    if (!inAddress) return;
+    setKept(inAddress);
+    // Through the router, so that its own copy of the address, which other
+    // components read, loses the token too.
+    navigate({ pathname }, { replace: true });
+  }, [inAddress, navigate, pathname]);
+
+  const token = inAddress || kept;
+  // A new link starts with an empty form and no error from the last one.
+  if (token) return <ResetForm key={token} token={token} />;
+
+  const olderLink = new URLSearchParams(search).has("token");
+  return (
+    <AuthLayout
+      testId="reset-page"
+      title={t("reset.title")}
+      subtitle={t("reset.subtitle")}
+      footer={
+        <Link
+          to="/forgot-password"
+          className="font-medium text-brand hover:underline"
+          data-testid="reset-forgot-link"
+        >
+          {t("reset.request_new")}
+        </Link>
+      }
+    >
+      <Notice tone="error" data-testid="reset-invalid-link">
+        {t(olderLink ? "reset.errors.expired" : "reset.errors.missing_token")}
+      </Notice>
+    </AuthLayout>
+  );
+}
+
+function ResetForm({ token }: { token: string }) {
+  const { t } = useTranslation("auth");
+  const navigate = useNavigate();
   const [apiErrorKey, setApiErrorKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -97,7 +145,6 @@ export function ResetPasswordPage() {
   });
 
   async function onSubmit(values: ResetValues) {
-    if (!token) return;
     setApiErrorKey(null);
     setSubmitting(true);
     try {
@@ -116,28 +163,6 @@ export function ResetPasswordPage() {
     } finally {
       setSubmitting(false);
     }
-  }
-
-  // Missing token → render an error state with a way back.
-  if (!token) {
-    return (
-      <AuthLayout
-        testId="reset-page"
-        title={t("reset.title")}
-        subtitle={t("reset.subtitle")}
-        footer={
-          <Link
-            to="/forgot-password"
-            className="font-medium text-brand hover:underline"
-            data-testid="reset-forgot-link"
-          >
-            {t("reset.request_new")}
-          </Link>
-        }
-      >
-        <Notice tone="error" data-testid="reset-invalid-link">{t("reset.errors.missing_token")}</Notice>
-      </AuthLayout>
-    );
   }
 
   return (

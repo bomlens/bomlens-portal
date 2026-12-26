@@ -1573,3 +1573,31 @@ def test_the_guide_documents_every_ownership_filter_token() -> None:
             "reachable and undocumented, so the only people who find it are "
             "the ones who read the source."
         )
+
+
+def test_every_reason_a_reset_email_was_not_sent_has_a_message() -> None:
+    """The refusals, the frontend map and both locales name the same reasons.
+
+    A reason the frontend does not know falls through to "a team with that slug
+    already exists" for a 409, and to "something went wrong" otherwise.
+    """
+    import json
+    import re
+    from pathlib import Path
+
+    from services.admin_user_service import PasswordResetNotSent, ResetRecentlySent
+
+    others = set(PasswordResetNotSent.__subclasses__()) - {ResetRecentlySent}
+    refusals = [cls("") for cls in others] + [ResetRecentlySent("", retry_after_seconds=1)]
+    raised = {str(refusal.extensions["reason"]) for refusal in refusals}
+    assert len(raised) == 5
+
+    source = Path(__file__).resolve().parents[3] / "frontend/src"
+    mapping = (source / "features/admin/lib/adminErrorMessage.ts").read_text(encoding="utf-8")
+    pairs = re.findall(r'^  (password_reset_\w+):\s+"admin\.errors\.(\w+)"', mapping, re.M)
+    assert {reason for reason, _ in pairs} == raised
+    assert all(reason == key for reason, key in pairs)
+    for locale in ("en", "ko"):
+        catalog = json.loads((source / f"locales/{locale}/admin.json").read_text(encoding="utf-8"))
+        errors = catalog["admin"]["errors"]
+        assert {key for key in errors if key.startswith("password_reset_")} == raised

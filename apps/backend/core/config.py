@@ -4469,9 +4469,29 @@ def portal_public_base_url() -> str | None:
 
 def public_address_warning() -> str | None:
     """What to tell the operator of a deployment whose own address is unknown,
-    unusable or not https, or None. A warning, never a refusal to start."""
+    unusable or not https, or whose reset links would not open, or None. A
+    warning, never a refusal to start."""
     if app_env() == "dev":
         return None
+    said = [w for w in (_portal_address_warning(), _reset_address_warning()) if w]
+    return " ".join(said) or None
+
+
+def _reset_address_warning() -> str | None:
+    configured = os.getenv("PASSWORD_RESET_BASE_URL", "").strip()
+    # The link starts with the value as written, so an empty query or fragment
+    # counts too, although a parsed address does not show it.
+    usable = clean_public_address(configured, schemes=("https", "http"))
+    if not configured or (usable and not re.search(r"[?#\s]", configured)):
+        return None
+    return (
+        "Links in password reset mails may not open: PASSWORD_RESET_BASE_URL has to be "
+        "an address like https://portal.example.com, without a user name, query or "
+        "fragment. Correct it, or leave it empty to use the portal's own address."
+    )
+
+
+def _portal_address_warning() -> str | None:
     configured = (os.getenv("PORTAL_PUBLIC_URL") or "").strip()
     if configured and not clean_public_address(configured, schemes=("https", "http")):
         return (
@@ -4520,7 +4540,7 @@ def public_address_warning() -> str | None:
 def password_reset_base_url() -> str:
     """Frontend base URL embedded in password-reset emails.
 
-    The reset link template is ``{base}/reset-password?token={token}``. Empty
+    The reset link template is ``{base}/reset-password#token={token}``. Empty
     means :func:`portal_public_base_url`, and the Vite dev server when that is
     unknown (see :func:`public_address_warning`).
     """

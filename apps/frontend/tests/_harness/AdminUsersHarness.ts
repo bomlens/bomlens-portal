@@ -31,7 +31,12 @@ export type AdminUserSuccessKey =
 export type AdminUserErrorExtension =
   | "last_super_admin_protected"
   | "cannot_modify_self"
-  | "invalid_role_assignment";
+  | "invalid_role_assignment"
+  | "password_reset_account_inactive"
+  | "password_reset_external_sign_in"
+  | "password_reset_mail_not_configured"
+  | "password_reset_queue_unavailable"
+  | "password_reset_recently_sent";
 
 export class AdminUsersHarness {
   readonly page: Page;
@@ -205,6 +210,11 @@ export class AdminUsersHarness {
     await this.page.getByTestId("admin-user-confirm-ok").click();
   }
 
+  /**
+   * Ask for a reset email. The toast is ``password_reset_sent`` once the email
+   * is queued; on a stack without SMTP it is the
+   * ``password_reset_mail_not_configured`` error.
+   */
   async resetPassword(): Promise<void> {
     await this.page.getByTestId("admin-user-action-reset").click();
     await expect(this.page.getByTestId("admin-user-confirm-strip")).toBeVisible({

@@ -534,7 +534,9 @@ services:
     # backend container went unhealthy.
     # `--timeout-graceful-shutdown 5` caps the shutdown wait so the next
     # boot doesn't sit on "Waiting for background tasks to complete." for
-    # minutes when a slow Celery thread is still alive.
+    # minutes when a slow Celery thread is still alive. The application then
+    # gets up to 10 s more (services/password_reset_requests.py).
+    stop_grace_period: 20s
     command: >-
       uvicorn main:app --host 0.0.0.0 --port 8000
       --reload

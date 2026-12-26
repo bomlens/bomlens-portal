@@ -23,6 +23,7 @@ from core.security import create_access_token
 from models import User
 from tests._db_required import migrate_to_head
 from tests._helpers import (
+    ask_for_reset,
     make_membership,
     make_organization,
     make_project,
@@ -275,9 +276,7 @@ async def test_a_service_account_cannot_be_sent_a_password_reset(client) -> None
     team, creator, _project = await _seed(client)
     account = await _create_account(client, user=creator, team_id=team.id)
 
-    response = await client.post(
-        "/auth/forgot-password", json={"email": account["email"]}
-    )
+    response = await ask_for_reset(client, account["email"])
 
     # The endpoint answers the same way for every address on purpose, so this
     # asserts the outcome rather than the wording: no reset row was created.

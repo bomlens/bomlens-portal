@@ -38,6 +38,18 @@ const EXTENSION_KEY_MAP: Array<[string, string]> = [
 /** ``reason`` tokens, checked before the 409 fallback like the flags above. */
 const REASON_KEY_MAP: Record<string, string> = {
   service_tier_lowered: "admin.errors.service_tier_lowered",
+  // Why a password reset email was not sent. Mirrors the refusals in
+  // `services/admin_user_service.py`; `test_catalog_contracts.py` holds the
+  // two lists together.
+  password_reset_account_inactive:
+    "admin.errors.password_reset_account_inactive",
+  password_reset_external_sign_in:
+    "admin.errors.password_reset_external_sign_in",
+  password_reset_mail_not_configured:
+    "admin.errors.password_reset_mail_not_configured",
+  password_reset_queue_unavailable:
+    "admin.errors.password_reset_queue_unavailable",
+  password_reset_recently_sent: "admin.errors.password_reset_recently_sent",
 };
 
 /**

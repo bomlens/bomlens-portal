@@ -5,58 +5,51 @@ Public password-reset service — Phase 6 PR #18.
 
 Two operations:
 
-  - :func:`request_password_reset` — issued by an unauthenticated caller via
-    ``POST /auth/forgot-password``. ALWAYS appears to succeed (uniform 204)
-    regardless of whether the email is registered (CWE-204). When a user
-    exists we:
-
-      1. Invalidate any prior live reset tokens for the user (single-pending
-         policy — same as the admin flow in :mod:`services.admin_user_service`).
-      2. Insert a fresh ``password_reset_tokens`` row with a bcrypt hash of
-         the plaintext token; ``expires_at = now() + 1 hour``.
-      3. Enqueue ``trustedoss.send_notification`` so the worker delivers the
-         reset link via the configured channels.
-
-    When the email is unregistered we still consume timing-equivalent work
-    (a bcrypt hash + a small DB read) so the response time does not leak
-    "this email exists".
+  - :func:`request_password_reset`: handles one ``POST /auth/forgot-password``
+    after the endpoint has answered (see
+    :mod:`services.password_reset_requests`). The endpoint gives every request
+    the same answer, so nothing here is reported back to it. When the address
+    belongs to an active person with no link from the last few minutes, it
+    sends one through :func:`send_reset_link`.
 
     A per-email cooldown (default 5 minutes via
     ``PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS``) prevents a single address
     from being hammered with reset emails even if the IP-level slowapi
-    bucket is shared (e.g. attacker behind CGNAT). When the cooldown
-    trips we still return 204 — but we do NOT enqueue another email and
-    we set ``Retry-After`` on the response so legitimate clients see a
-    hint.
+    bucket is shared (e.g. attacker behind CGNAT).
 
   - :func:`consume_reset_token` — invoked by ``POST /auth/reset-password``
-    with the plaintext token + new password. We:
+    with the token from the link and the new password. We:
 
-      1. Load every live (unused, non-expired, non-invalidated) token for
-         every user the bcrypt verify could possibly match. Bcrypt's
-         deterministic-per-hash structure means we cannot index by token
-         hash directly, so we narrow with ``expires_at > now()`` and walk
-         the survivors. The set is small (admin typically issues one row
-         per user, expired rows are pruned by a future Beat task).
-      2. ``verify_password`` against each survivor, off the event loop via
-         :func:`_match_reset_token_sync` (F1: up to 256 candidates at
-         bcrypt cost 12 is real CPU time, and this endpoint needs no
-         authentication to call). On a match we update the user's
+      1. Read the one row the token names and compare one hash, off the event
+         loop. A token that is malformed, or names no live row, is compared
+         with a fixed hash instead, so every token costs one comparison.
+      2. On a match, lock the user, read the row again, update the user's
          ``hashed_password``, mark the token as ``used_at = now()``, revoke
          ALL refresh tokens for the user (reuse-defence: a stolen access
          token cannot be refreshed after the password rotated), and commit.
-      3. On no match raise :class:`InvalidResetToken` so the router emits a
-         422 RFC 7807 Problem Details response.
+      3. Otherwise raise :class:`InvalidResetToken`, the same for every
+         reason, so the router emits a 422 RFC 7807 Problem Details response.
 
 Design notes:
 
-  - **Why bcrypt instead of sha256 for the token hash?** The admin flow
-    already stores bcrypt hashes (``token_hash`` column in
-    ``password_reset_tokens`` is sized for them and the schema migration
-    documents the choice). We use ``hash_password`` here so the lookup is
-    a verify-loop rather than a hash-and-compare; the alternative
-    (sha256-indexed lookup) would force a schema migration and break the
-    admin flow's invariants.
+  - **What a token is.** ``<row id>.<secret>`` (:class:`ResetLink`). The id
+    finds the row and is not a secret; it is in the logs and the audit trail.
+    Only the secret is hashed, with bcrypt, and only the email carries it.
+
+  - **Lock order.** The user's row first, the token's row second. Hashes are
+    computed before the user's row is locked.
+
+  - **Shared with the administrator's reset.** :func:`send_reset_link` and
+    :func:`wait_before_next_reset` also serve
+    ``POST /v1/admin/users/{id}/password-reset``
+    (:func:`services.admin_user_service.initiate_password_reset`), so a link
+    an administrator sends has the same format, lifetime, URL and recipient.
+    What differs is the answer: this module's public request never says why
+    nothing was sent, and the administrator's says exactly that.
+
+  - **Links end with the password.** Whatever changes a password also ends
+    the account's remaining links, in the same transaction
+    (:func:`invalidate_reset_links`).
 
   - **Why revoke all refresh tokens on reset?** Without this, an attacker
     who obtained a valid refresh token before the reset could keep
@@ -72,10 +65,13 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from sqlalchemy import func, select
@@ -88,9 +84,9 @@ from core.config import (
 from core.login_throttle import clear as clear_login_throttle
 from core.security import (
     hash_password,
+    hash_password_async,
     normalize_email,
     set_password,
-    verify_password,
     verify_password_async,
 )
 from models import PasswordResetToken, User
@@ -112,10 +108,8 @@ log = structlog.get_logger("auth.password_reset")
 # inside :func:`request_password_reset`.
 PASSWORD_RESET_TTL = timedelta(hours=1)
 
-# Pre-computed bcrypt hash for the timing-equivalent dummy work. Same
-# pattern as :data:`services.auth_service._DUMMY_BCRYPT_HASH` — a literal
-# input to :func:`hash_password`, not env-derived, so this is allowed at
-# module scope.
+# What a token that names no live row is compared with. A literal input to
+# :func:`hash_password`, not env-derived, so this is allowed at module scope.
 _DUMMY_BCRYPT_HASH = hash_password("dummy-anti-enum-pw-reset")
 
 
@@ -136,6 +130,15 @@ class InvalidResetToken(PasswordResetError):
     title = "Invalid or Expired Token"
 
 
+class ResetEmailNotQueued(Exception):
+    """The email is not known to be queued, and the new link does not work."""
+
+    def __init__(self, *, token_id: uuid.UUID, error_type: str) -> None:
+        super().__init__(error_type)
+        self.token_id = token_id
+        self.error_type = error_type
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -146,71 +149,161 @@ def _now() -> datetime:
 
 
 def _build_reset_url(token: str) -> str:
-    """Embed the plaintext token in the frontend reset-password URL.
+    """The link to the frontend's reset page, with the token after the ``#``.
+
+    A browser does not send that part, so no access log and no Referer has it.
 
     The base is ``PASSWORD_RESET_BASE_URL``, else the portal's own public
     address (:func:`core.config.password_reset_base_url`).
     """
     base = password_reset_base_url()
-    return f"{base}/reset-password?token={token}"
+    return f"{base}/reset-password#token={token}"
 
 
-def _enqueue_reset_email(
+#: ``<row id>.<secret>``: 32 hex digits, a dot, and ``token_urlsafe(32)``. All
+#: of it is safe in a URL, and the secret is shorter than the 72 bytes bcrypt
+#: reads.
+_TOKEN = re.compile(r"([0-9a-f]{32})\.([A-Za-z0-9_-]{43})")
+
+
+@dataclass(frozen=True)
+class ResetLink:
+    """A new one-time token, made before anything is locked."""
+
+    token_id: uuid.UUID
+    secret: str = field(repr=False)
+    secret_hash: str = field(repr=False)
+
+    @property
+    def token(self) -> str:
+        """What the emailed link carries. The only copy of the secret."""
+        return f"{self.token_id.hex}.{self.secret}"
+
+    def row(self, *, user_id: uuid.UUID) -> PasswordResetToken:
+        """The row to store."""
+        return PasswordResetToken(
+            id=self.token_id,
+            user_id=user_id,
+            token_hash=self.secret_hash,
+            expires_at=_now() + PASSWORD_RESET_TTL,
+        )
+
+
+async def new_reset_link() -> ResetLink:
+    """Make a token and its hash. Touches no database."""
+    secret = secrets.token_urlsafe(32)
+    return ResetLink(
+        token_id=uuid.uuid4(), secret=secret, secret_hash=await hash_password_async(secret)
+    )
+
+
+def _parse_reset_token(token: str) -> tuple[uuid.UUID, str] | None:
+    match = _TOKEN.fullmatch(token)
+    return None if match is None else (uuid.UUID(hex=match[1]), match[2])
+
+
+def queue_reset_email(
     *,
     plaintext_token: str,
     user_email: str,
     user_id: uuid.UUID,
 ) -> None:
-    """Send the reset email via the Celery worker.
+    """Queue the reset email for the worker, or raise within a few seconds.
 
-    We deliberately avoid the request-thread fast path — the SMTP server
+    Blocks on the broker, so an async caller runs it in a thread.
+
+    We deliberately avoid the request-thread fast path: the SMTP server
     might take seconds to respond and a synchronous send would block the
     auth endpoint past its budget. The worker carries the retry envelope.
 
-    Failures here are deliberately swallowed: the public endpoint must
-    return uniform 204 regardless of whether the email made it onto the
-    Celery queue. Operators monitor delivery via the worker logs (the
-    Celery task itself emits structured failure events that surface in
-    the same JSON stream).
+    Email only, and to the account's own address only.
     """
-    reset_url = _build_reset_url(plaintext_token)
-    expires_minutes = str(int(PASSWORD_RESET_TTL.total_seconds() // 60))
-
-    # Mask the local part of the email beyond the first character so the
-    # context (which is logged at INFO level by the dispatcher's builders)
-    # never carries the full address. The actual delivery uses the real
-    # ``to`` list — masking only happens in the rendered body hint.
-    user_email_hint = _hint_email(user_email)
-
     context: dict[str, Any] = {
-        "reset_url": reset_url,
-        "expires_minutes": expires_minutes,
-        "user_email_hint": user_email_hint,
+        "reset_url": _build_reset_url(plaintext_token),
+        "expires_minutes": str(int(PASSWORD_RESET_TTL.total_seconds() // 60)),
+        # Masked beyond the first character: this is the hint shown in the
+        # message body. Delivery uses the real address in the recipient list.
+        "user_email_hint": _hint_email(user_email),
         "user_id": str(user_id),
     }
 
-    try:
-        # Late import — avoid pulling Celery's app object into request
-        # threads during tests that mock the dispatcher directly.
-        from tasks.notify import send_notification_task
+    # Late import: avoid pulling Celery's app object into request threads
+    # during tests that mock the dispatcher directly.
+    from tasks.notify import send_notification_task
+    from tasks.publish import publish_within_limits
 
-        send_notification_task.delay(
-            NotificationKind.PASSWORD_RESET.value,
-            context,
-            [CHANNEL_EMAIL],
-            [user_email],
+    publish_within_limits(
+        send_notification_task,
+        NotificationKind.PASSWORD_RESET.value,
+        context,
+        [CHANNEL_EMAIL],
+        [user_email],
+    )
+
+
+async def invalidate_reset_links(
+    session: AsyncSession, *, user_id: uuid.UUID, issued_before: datetime | None = None
+) -> int:
+    """End this account's live links, or only those older than ``issued_before``.
+
+    Does not commit. Through the ORM, so each one is in the audit log.
+    """
+    now = _now()
+    stmt = select(PasswordResetToken).where(
+        PasswordResetToken.user_id == user_id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.invalidated_at.is_(None),
+        PasswordResetToken.expires_at > now,
+    )
+    if issued_before is not None:
+        stmt = stmt.where(PasswordResetToken.created_at < issued_before)
+    live = (await session.execute(stmt)).scalars().all()
+    for row in live:
+        row.invalidated_at = now
+    return len(live)
+
+
+async def send_reset_link(
+    session: AsyncSession,
+    *,
+    user: User,
+    link: ResetLink,
+    run_in_thread: Callable[..., Awaitable[None]],
+) -> tuple[uuid.UUID, int]:
+    """Email the user a new link, and end the earlier ones once it is queued.
+
+    The caller made ``link`` and then took the user's row lock. Storing the
+    token commits, which releases it: no lock and no connection is held while
+    the broker is asked.
+    Only links older than the new one are ended, so of two overlapping
+    requests the newest link that was queued is the one that works.
+
+    Returns the token's id and how many links it replaced. Raises
+    :class:`ResetEmailNotQueued` after ending the new link instead, so the
+    earlier ones keep working and the next request is not made to wait.
+    """
+    row = link.row(user_id=user.id)
+    session.add(row)
+    await session.commit()
+
+    try:
+        await run_in_thread(
+            queue_reset_email,
+            plaintext_token=link.token,
+            user_email=user.email,
+            user_id=user.id,
         )
-        log.info(
-            "password_reset_email_enqueued",
-            user_id=str(user_id),
-            channel="email",
-        )
-    except Exception as exc:  # noqa: BLE001 — broker outage must not 5xx the user
-        log.warning(
-            "password_reset_email_enqueue_failed",
-            user_id=str(user_id),
-            error_type=type(exc).__name__,
-        )
+    except Exception as exc:  # noqa: BLE001 (whatever the broker raised)
+        row.invalidated_at = _now()
+        await session.commit()
+        # The type only: a broker error can quote the message it failed to send.
+        raise ResetEmailNotQueued(token_id=row.id, error_type=type(exc).__name__) from None
+
+    replaced = await invalidate_reset_links(
+        session, user_id=user.id, issued_before=row.created_at
+    )
+    await session.commit()
+    return row.id, replaced
 
 
 def _hint_email(email: str) -> str:
@@ -227,13 +320,16 @@ def _hint_email(email: str) -> str:
     return f"{local[0]}***@{domain}"
 
 
-async def _has_recent_token(
+async def wait_before_next_reset(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
     cooldown: timedelta,
-) -> bool:
-    """True when the user already has a non-expired token issued within the cooldown.
+) -> timedelta | None:
+    """How long until this user may be sent another link, or None for now.
+
+    Counts live tokens issued within the cooldown. The newest one decides:
+    two requests that overlap can each leave a live token.
 
     The cutoff is computed by Postgres rather than here, because the value it
     is compared against is one Postgres wrote: ``created_at`` defaults to
@@ -244,14 +340,16 @@ async def _has_recent_token(
     "permanently on" for as long as the skew lasted, and a drifting deployment
     had a cooldown longer than the one it configured.
     """
-    stmt = select(PasswordResetToken.id).where(
+    stmt = select(
+        func.max(PasswordResetToken.created_at) + cooldown - func.now()
+    ).where(
         PasswordResetToken.user_id == user_id,
         PasswordResetToken.created_at >= func.now() - cooldown,
         PasswordResetToken.invalidated_at.is_(None),
         PasswordResetToken.used_at.is_(None),
     )
-    result = await session.execute(stmt)
-    return result.scalar_one_or_none() is not None
+    # A timestamp less a timestamp; the stubs type it as another timestamp.
+    return cast("timedelta | None", (await session.execute(stmt)).scalar_one_or_none())
 
 
 # ---------------------------------------------------------------------------
@@ -259,117 +357,84 @@ async def _has_recent_token(
 # ---------------------------------------------------------------------------
 
 
+def _can_be_sent_a_link(user: User | None) -> bool:
+    """A service account has no person to send a reset to, and its password is
+    unusable by construction. Treated exactly like an unknown address."""
+    return user is not None and user.is_active and not user.is_service_account
+
+
 async def request_password_reset(
     session: AsyncSession,
     *,
     email: str,
-) -> dict[str, Any]:
-    """Issue a reset token + enqueue an email if the email matches a user.
+    run_in_thread: Callable[..., Awaitable[None]] = asyncio.to_thread,
+) -> dict[str, bool]:
+    """Send a reset link if the address belongs to somebody who can use one.
 
-    Returns a dict with operational fields the router uses to set
-    ``Retry-After``. The body shape returned to the caller is ALWAYS 204
-    regardless of these values — the dict is internal.
-
-    Returns:
-        ``{"matched": bool, "cooldown_active": bool, "retry_after_seconds": int|None}``
-
-    Never raises for "user not found" — that branch must look identical
-    to the matching branch from a timing / response-shape perspective.
+    Returns ``{"matched", "cooldown_active", "queued"}`` for callers inside
+    the application. The person asking is never told.
     """
     normalized_email = normalize_email(email)
 
-    user_result = await session.execute(select(User).where(User.email == normalized_email))
-    user = user_result.scalar_one_or_none()
+    by_email = select(User).where(User.email == normalized_email)
 
-    cooldown_seconds = password_reset_email_cooldown_seconds()
-    cooldown = timedelta(seconds=cooldown_seconds)
-
-    # A service account has no person to send a reset to, and its password is
-    # unusable by construction. Treated exactly like an unknown address so the
-    # response cannot be used to find out which addresses are automation.
-    if user is None or not user.is_active or user.is_service_account:
-        # Timing-equivalent: pay one bcrypt + a tiny DB read so the
-        # response time does not depend on email existence. Off the event
-        # loop (F1, same pattern as core.security.verify_password_async):
-        # a synchronous bcrypt call here would stall every other request on
-        # this worker for the ~213ms the hash takes.
-        await verify_password_async("dummy-not-a-real-password", _DUMMY_BCRYPT_HASH)
+    user = (await session.execute(by_email)).scalar_one_or_none()
+    if _can_be_sent_a_link(user):
+        # Hashing takes a while: no lock and no connection is held meanwhile.
+        await session.rollback()
+        link = await new_reset_link()
+        # Locked until the token is stored, so of two overlapping requests the
+        # second sees the first one's token. NO KEY UPDATE, so rows that refer
+        # to this user can still be written.
+        user = (
+            await session.execute(
+                by_email.with_for_update(key_share=True).execution_options(
+                    populate_existing=True
+                )
+            )
+        ).scalar_one_or_none()
+    if user is None or not _can_be_sent_a_link(user):
         log.info(
             "password_reset_requested_unknown_email",
-            # Deliberately do NOT log the email — the structured field is
-            # what the operator sees.
+            # Deliberately do NOT log the email: the hint is what the operator
+            # sees.
             email_hint=_hint_email(normalized_email),
         )
-        return {"matched": False, "cooldown_active": False, "retry_after_seconds": None}
+        return {"matched": False, "cooldown_active": False, "queued": False}
 
-    # Cooldown check — must not enqueue a second email within the window.
-    cooldown_active = await _has_recent_token(session, user_id=user.id, cooldown=cooldown)
-    if cooldown_active:
+    cooldown_seconds = password_reset_email_cooldown_seconds()
+    wait = await wait_before_next_reset(
+        session, user_id=user.id, cooldown=timedelta(seconds=cooldown_seconds)
+    )
+    if wait is not None:
         log.info(
             "password_reset_cooldown_active",
             user_id=str(user.id),
             cooldown_seconds=cooldown_seconds,
         )
-        # Still pay timing-equivalent work so an attacker probing the
-        # cooldown branch does not learn about it via wall-clock. Off the
-        # event loop, same reason as the branch above.
-        await verify_password_async("dummy-not-a-real-password", _DUMMY_BCRYPT_HASH)
-        return {
-            "matched": True,
-            "cooldown_active": True,
-            "retry_after_seconds": cooldown_seconds,
-        }
+        return {"matched": True, "cooldown_active": True, "queued": False}
 
-    # Single-pending-token policy: invalidate any prior live tokens for
-    # this user. Mirrors :func:`services.admin_user_service.initiate_password_reset`
-    # so the two flows do not race.
-    now = _now()
-    live = (
-        (
-            await session.execute(
-                select(PasswordResetToken).where(
-                    PasswordResetToken.user_id == user.id,
-                    PasswordResetToken.used_at.is_(None),
-                    PasswordResetToken.invalidated_at.is_(None),
-                    PasswordResetToken.expires_at > now,
-                )
-            )
+    try:
+        token_id, replaced = await send_reset_link(
+            session, user=user, link=link, run_in_thread=run_in_thread
         )
-        .scalars()
-        .all()
-    )
-    for prior in live:
-        prior.invalidated_at = now
-
-    plaintext = secrets.token_urlsafe(32)
-    token_hash = hash_password(plaintext)
-    row = PasswordResetToken(
-        user_id=user.id,
-        token_hash=token_hash,
-        expires_at=now + PASSWORD_RESET_TTL,
-    )
-    session.add(row)
-    await session.commit()
-    await session.refresh(row)
+    except ResetEmailNotQueued as exc:
+        log.warning(
+            "password_reset_email_enqueue_failed",
+            user_id=str(user.id),
+            token_id=str(exc.token_id),
+            error_type=exc.error_type,
+        )
+        return {"matched": True, "cooldown_active": False, "queued": False}
 
     log.info(
-        "password_reset_token_issued",
+        "password_reset_email_enqueued",
         user_id=str(user.id),
-        token_id=str(row.id),
-        invalidated_count=len(live),
+        token_id=str(token_id),
+        invalidated_count=replaced,
+        channel="email",
     )
-
-    # Enqueue the email outside the transaction — the row is already
-    # persisted, so a Celery hiccup leaves an orphan token (acceptable;
-    # it will time-out in 1 hour) but never a "user got an email but
-    # the row never landed" situation.
-    _enqueue_reset_email(
-        plaintext_token=plaintext,
-        user_email=user.email,
-        user_id=user.id,
-    )
-
-    return {"matched": True, "cooldown_active": False, "retry_after_seconds": None}
+    return {"matched": True, "cooldown_active": False, "queued": True}
 
 
 # ---------------------------------------------------------------------------
@@ -377,36 +442,17 @@ async def request_password_reset(
 # ---------------------------------------------------------------------------
 
 
-def _match_reset_token_sync(
-    candidates: list[PasswordResetToken],
-    plaintext_token: str,
+async def _live_token(
+    session: AsyncSession, *, token_id: uuid.UUID, now: datetime
 ) -> PasswordResetToken | None:
-    """Bcrypt verify loop, run in a worker thread by the caller.
-
-    Tries each candidate's ``token_hash`` against ``plaintext_token`` in
-    order and returns the first match. When nothing matches it still pays
-    one dummy bcrypt verification, same reason as the "unknown email"
-    branch above: the "no candidates survived the query" and "candidates
-    existed but none matched" cases must cost the same, or an attacker who
-    can submit many reset attempts learns which one happened from the
-    wall clock.
-
-    This is a plain synchronous function, not a coroutine, deliberately:
-    up to 256 candidates (``consume_reset_token``'s query cap) times bcrypt
-    cost 12 (~213ms each, concurrency-scaling-plan-2026-08-22.md §1.5) is
-    up to ~54s of CPU. Before F1, that ran inline in the request coroutine
-    and stalled every other request on this worker for the duration; an
-    endpoint that needs no authentication made that free to trigger. The
-    caller offloads this whole function with a single ``asyncio.to_thread``
-    call rather than one call per candidate, since it's one unit of
-    CPU-bound work and 256 thread hops would only add overhead without
-    freeing the loop up any sooner.
-    """
-    for row in candidates:
-        if verify_password(plaintext_token, row.token_hash):
-            return row
-    verify_password(plaintext_token, _DUMMY_BCRYPT_HASH)
-    return None
+    """The row as it is now, if its link can still be used."""
+    stmt = select(PasswordResetToken).where(
+        PasswordResetToken.id == token_id,
+        PasswordResetToken.used_at.is_(None),
+        PasswordResetToken.invalidated_at.is_(None),
+        PasswordResetToken.expires_at > now,
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def consume_reset_token(
@@ -418,51 +464,49 @@ async def consume_reset_token(
     """Verify the token + rotate the user's password.
 
     Returns the updated :class:`User`. Raises :class:`InvalidResetToken`
-    when no live token bcrypt-matches the supplied plaintext.
+    unless the token names a live row and carries its secret.
 
     Side effects on success:
       - ``users.hashed_password`` rotated.
       - matching ``password_reset_tokens.used_at = now()``.
+      - the user's other live reset links invalidated.
       - all of the user's refresh tokens marked
         ``revoked_reason='password_reset'`` to invalidate any stolen
         sessions.
     """
-    if not plaintext_token:
-        raise InvalidResetToken("token is required")
-
     now = _now()
+    parsed = _parse_reset_token(plaintext_token)
+    row = None
+    if parsed is not None:
+        row = await _live_token(session, token_id=parsed[0], now=now)
 
-    # Pull every live row across all users. The set is small in practice
-    # (live = unused + not expired + not invalidated). We still cap the
-    # walk at a hard limit so a pathological table cannot stall the request.
-    stmt = (
-        select(PasswordResetToken)
-        .where(
-            PasswordResetToken.used_at.is_(None),
-            PasswordResetToken.invalidated_at.is_(None),
-            PasswordResetToken.expires_at > now,
-        )
-        .order_by(PasswordResetToken.created_at.desc())
-        .limit(256)  # G-1 — defensive cap; admin flow is single-pending
+    # One comparison whatever was sent. A malformed token is not itself hashed:
+    # bcrypt refuses some strings without doing any work.
+    matched = await verify_password_async(
+        parsed[1] if parsed is not None else "malformed",
+        row.token_hash if row is not None else _DUMMY_BCRYPT_HASH,
     )
-    result = await session.execute(stmt)
-    candidates = list(result.scalars().all())
-
-    # Off the event loop (F1): see _match_reset_token_sync's docstring for
-    # why the whole verify loop, dummy fallback included, goes through one
-    # asyncio.to_thread call rather than an awaited call per candidate.
-    matched = await asyncio.to_thread(_match_reset_token_sync, candidates, plaintext_token)
-
-    if matched is None:
+    if row is None or not matched:
         log.info("password_reset_consume_no_match")
         raise InvalidResetToken("token is invalid or expired")
 
-    user_result = await session.execute(select(User).where(User.id == matched.user_id))
+    user_result = await session.execute(
+        select(User)
+        .where(User.id == row.user_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
     user = user_result.scalar_one_or_none()
     # A service account has no person to send a reset to, and its password is
     # unusable by construction. Treated exactly like an unknown address so the
     # response cannot be used to find out which addresses are automation.
     if user is None or not user.is_active or user.is_service_account:
+        raise InvalidResetToken("token is invalid or expired")
+
+    # Read again under the user's lock: a password change that finished while
+    # the hash was being compared has ended this link.
+    used = await _live_token(session, token_id=row.id, now=now)
+    if used is None:
         raise InvalidResetToken("token is invalid or expired")
 
     # Rotate the password. `set_password` also stamps `password_changed_at`,
@@ -471,7 +515,7 @@ async def consume_reset_token(
     set_password(user, new_password)
 
     # Mark the token consumed.
-    matched.used_at = now
+    used.used_at = now
 
     # Send the user UPDATE now rather than at commit. That row is the lock every
     # session-creating path takes before it inserts (see the LOCK ORDER note in
@@ -480,6 +524,8 @@ async def consume_reset_token(
     # autoflush, the lock would be taken at some point inside the sweep instead,
     # and a creation could still slip its row in behind it.
     await session.flush()
+
+    links_ended = await invalidate_reset_links(session, user_id=user.id)
 
     # Revoke every refresh token the user still has. One statement rather than a
     # read-then-assign loop: the loop revoked the rows visible at SELECT time,
@@ -507,11 +553,12 @@ async def consume_reset_token(
     log.info(
         "password_reset_consumed",
         user_id=str(user.id),
-        token_id=str(matched.id),
+        token_id=str(used.id),
         # From the statement's own rowcount, so the number is what the database
         # actually changed. The old loop reported nothing and the count came
         # from len() of a list read a moment earlier.
         sessions_revoked=revoked_count,
+        links_ended=links_ended,
     )
 
     return user
@@ -521,6 +568,13 @@ __all__ = [
     "InvalidResetToken",
     "PASSWORD_RESET_TTL",
     "PasswordResetError",
+    "ResetEmailNotQueued",
+    "ResetLink",
     "consume_reset_token",
+    "invalidate_reset_links",
+    "new_reset_link",
+    "queue_reset_email",
     "request_password_reset",
+    "send_reset_link",
+    "wait_before_next_reset",
 ]

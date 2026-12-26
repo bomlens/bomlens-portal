@@ -682,6 +682,9 @@ backend:
   # by. Default 4 matches the image's own default when this is unset
   # entirely (e.g. a bare `docker run`).
   uvicornWorkers: 4
+  # Longer than the 30 s uvicorn gives open requests (Dockerfile.prod) plus the
+  # 10 s the application gives password reset requests it is still handling.
+  terminationGracePeriodSeconds: 45
   port: 8000
   # #431: CPU-based HPA, off by default, mirroring worker.default.autoscaling
   # below exactly (same rationale: a stateless HTTP tier whose CPU draw

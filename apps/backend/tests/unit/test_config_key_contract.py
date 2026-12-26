@@ -954,7 +954,11 @@ def test_the_two_languages_document_the_same_keys() -> None:
 # Where a setting the backend service alone gets may be read: code that runs
 # while a request is answered. A reader in tasks/ would see the default.
 _REQUEST_CODE = ("api/", "core/", "main.py", "integrations/oauth/", "scripts/")
-_REQUEST_SERVICES = {"services/oauth_service.py", "services/password_reset_service.py"}
+_REQUEST_SERVICES = {
+    "services/admin_user_service.py",
+    "services/oauth_service.py",
+    "services/password_reset_service.py",
+}
 
 
 def test_settings_only_the_backend_gets_are_read_only_there() -> None:

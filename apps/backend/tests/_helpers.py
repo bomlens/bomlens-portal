@@ -23,6 +23,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 from datetime import datetime  # noqa: TC003 — used in make_scan signature
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,6 +45,19 @@ def strong_password() -> str:
 # ---------------------------------------------------------------------------
 # Organization / Team / User / Membership
 # ---------------------------------------------------------------------------
+
+
+async def ask_for_reset(client: Any, email: str) -> Any:
+    """``POST /auth/forgot-password``, then wait until it has been handled.
+
+    The answer comes before the address is looked up, so a test that reads
+    what the request left behind has to wait for it.
+    """
+    from services.password_reset_requests import reset_requests
+
+    response = await client.post("/auth/forgot-password", json={"email": email})
+    await reset_requests(client._transport.app).settle()
+    return response
 
 
 async def make_organization(

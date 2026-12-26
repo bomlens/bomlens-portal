@@ -496,11 +496,18 @@ async def test_an_anonymised_account_cannot_be_authenticated_by_any_route(
     address tomorrow and the linking rule decides what that means.
     """
     from services.auth_service import authenticate
-    from services.password_reset_service import request_password_reset
+    from services.password_reset_service import (
+        InvalidResetToken,
+        consume_reset_token,
+        new_reset_link,
+        request_password_reset,
+    )
 
     subject = await make_user(session)
     requester = await make_user(session, is_superuser=True)
     approver = await make_user(session, is_superuser=True)
+    link = await new_reset_link()
+    session.add(link.row(user_id=subject.id))
     await session.commit()
     subject_id, subject_email = subject.id, subject.email
     old_hash = subject.hashed_password
@@ -533,6 +540,16 @@ async def test_an_anonymised_account_cannot_be_authenticated_by_any_route(
     outcome = await request_password_reset(session, email=subject_email)
     assert outcome["matched"] is False
     await session.commit()
+
+    #    A link sent before the erasure is gone too.
+    left = await session.execute(
+        text("SELECT count(*) FROM password_reset_tokens WHERE user_id = :u"), {"u": subject_id}
+    )
+    assert left.scalar_one() == 0
+    with pytest.raises(InvalidResetToken):
+        await consume_reset_token(
+            session, plaintext_token=link.token, new_password="a replacement password 9"
+        )
 
     # 3. OAuth. The identities are gone, so a returning provider cannot find
     #    this row by identity, and it cannot find it by address either because

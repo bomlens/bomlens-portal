@@ -9,12 +9,12 @@
       },
       "item": [
         {
-          "id": "ce2c7e64-841b-4e8c-9db6-132fe65cd8d2",
+          "id": "326edb1f-6b30-476c-85ba-600038f14603",
           "name": "Request a password reset link (public, rate limited)",
           "request": {
             "name": "Request a password reset link (public, rate limited)",
             "description": {
-              "content": "Public — no authentication required, but limited per\n``PASSWORD_RESET_RATE_LIMIT`` (5/min/IP by default).\n\nBody shape: ``{\"email\": \"<address>\"}``. Always returns 204 + empty body\n(CWE-204). When the address matches a registered user we additionally\nenqueue an email via Celery. When the per-email cooldown is active we\nset ``Retry-After`` to the configured cooldown and STILL return 204.",
+              "content": "Public: no authentication required, but limited per\n``PASSWORD_RESET_RATE_LIMIT`` (5/min/IP by default).\n\nBody shape: ``{\"email\": \"<address>\"}``. Every request is answered with the\nsame 204, an empty body and a ``Retry-After`` with the configured interval\nbetween two emails to one address. The answer does not wait for the\nrequest to be handled. When the address belongs to an active user and no\nlink was issued within that interval, an email with a reset link follows.",
               "type": "text/plain"
             },
             "url": {
@@ -50,7 +50,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"cz1g@lJzbfWlfhgjVdwBEUfiUiwIqfopdIDnp.grt\"\n}",
+              "raw": "{\n  \"email\": \"Ctc5XG7KKslOO3@OdJonrjMWlK.vp\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -60,7 +60,7 @@
           },
           "response": [
             {
-              "id": "0af2316d-63f9-4a15-9a0f-43b729fba5b1",
+              "id": "4e93633d-6557-4634-adcc-6578f08d9af5",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -77,7 +77,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"cz1g@lJzbfWlfhgjVdwBEUfiUiwIqfopdIDnp.grt\"\n}",
+                  "raw": "{\n  \"email\": \"Ctc5XG7KKslOO3@OdJonrjMWlK.vp\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -98,7 +98,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "4a795985-34c6-4252-91d1-0e4a522e6f41",
+              "id": "2f981fb0-6cfc-4362-bbe4-c1f7a1f45862",
               "name": "Not authenticated",
               "originalRequest": {
                 "url": {
@@ -121,7 +121,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"cz1g@lJzbfWlfhgjVdwBEUfiUiwIqfopdIDnp.grt\"\n}",
+                  "raw": "{\n  \"email\": \"Ctc5XG7KKslOO3@OdJonrjMWlK.vp\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -137,12 +137,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "14b67c36-76ab-4b4f-8b13-6ede442c34fa",
+              "id": "75b1376d-d413-4a8a-92f9-79d488aec49b",
               "name": "Not permitted for this caller",
               "originalRequest": {
                 "url": {
@@ -165,7 +165,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"cz1g@lJzbfWlfhgjVdwBEUfiUiwIqfopdIDnp.grt\"\n}",
+                  "raw": "{\n  \"email\": \"Ctc5XG7KKslOO3@OdJonrjMWlK.vp\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -181,12 +181,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "cfa68e2a-2cfd-4bfd-95e8-55ad4640c2e2",
+              "id": "8d2d68e3-fb39-42eb-96be-77ce0e08e5ef",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -209,7 +209,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"cz1g@lJzbfWlfhgjVdwBEUfiUiwIqfopdIDnp.grt\"\n}",
+                  "raw": "{\n  \"email\": \"Ctc5XG7KKslOO3@OdJonrjMWlK.vp\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -225,7 +225,7 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -1078,12 +1078,12 @@
           }
         },
         {
-          "id": "2c402091-398b-412e-bffc-9be5a3de38b4",
+          "id": "50610aff-bc26-4fec-9afa-46e781450afe",
           "name": "Begin OAuth sign-in (public, rate limited)",
           "request": {
             "name": "Begin OAuth sign-in (public, rate limited)",
             "description": {
-              "content": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state. Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
+              "content": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state, or first to this\nroute on the portal's public address when it was opened on another host\nname (:func:`_start_at_public_address`). Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 503 Problem Details when the portal's own address is unknown (see\n    :func:`_redirect_uri_for`).\n  - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC\n    issuer's discovery document cannot be fetched or used.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
               "type": "text/plain"
             },
             "url": {
@@ -1107,7 +1107,7 @@
                 {
                   "disabled": false,
                   "type": "any",
-                  "value": "oidc",
+                  "value": "google",
                   "key": "provider",
                   "description": "(Required) "
                 }
@@ -1124,7 +1124,7 @@
           },
           "response": [
             {
-              "id": "7b1f392c-1cb6-4aba-b9b2-49101dbb2b5c",
+              "id": "dd32af74-9593-459a-825b-79ac64db9221",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -1147,7 +1147,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1175,7 +1175,7 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "59eda0dc-d269-431b-94d6-5ef5befc2938",
+              "id": "d4ea1f01-ab57-48cd-b0d6-b22a9571baae",
               "name": "Not found",
               "originalRequest": {
                 "url": {
@@ -1198,7 +1198,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1221,12 +1221,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "28caa3e3-7702-4ba7-98f7-2633e35a0d04",
+              "id": "1fed92eb-6371-4fed-87b0-d6847cff880d",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -1249,7 +1249,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1272,7 +1272,7 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -1283,12 +1283,12 @@
           }
         },
         {
-          "id": "0284f6c0-fe29-45f2-af37-cd3bde036469",
+          "id": "38a3a706-1a66-49e8-a07a-aba4e9198c93",
           "name": "OAuth callback (public)",
           "request": {
             "name": "OAuth callback (public)",
             "description": {
-              "content": "Public — the provider's redirect lands here after consent.\n\nSuccess path: 302 → ``redirect_after`` (or configured default) with the\nrefresh-token HttpOnly cookie attached.\n\nFailure path: 302 → configured failure URL with ``?error=<reason>``. The\nprovider's own ``?error=access_denied`` (user clicked \"Cancel\") falls\nthrough here too — we forward a normalised ``error=oauth_denied``.\n\nRead-only demo: if ``DEMO_READ_ONLY`` is enabled we 403 BEFORE any token\nexchange or DB write (see :func:`_demo_read_only_blocked`), so the callback\ncan never create/link a User or Team in the demo.",
+              "content": "Public — the provider's redirect lands here after consent.\n\nOnly the browser that opened ``authorize`` can finish: it holds a cookie\nthe state is checked against, and the cookie is spent whatever the answer.",
               "type": "text/plain"
             },
             "url": {
@@ -1322,7 +1322,7 @@
                 {
                   "disabled": false,
                   "type": "any",
-                  "value": "oidc",
+                  "value": "google",
                   "key": "provider",
                   "description": "(Required) "
                 }
@@ -1339,7 +1339,7 @@
           },
           "response": [
             {
-              "id": "b1f28e6f-2aa3-4e2b-a726-6171aa1b1bb6",
+              "id": "8b8fd362-a9fb-4ab8-8bfe-6bd53e1a1ab6",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -1370,7 +1370,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1398,7 +1398,7 @@
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "24abd23a-1622-4801-9818-dea9b7174003",
+              "id": "bc2adf7c-45e1-417d-a1f0-b71f07cd6448",
               "name": "Not found",
               "originalRequest": {
                 "url": {
@@ -1429,7 +1429,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1452,12 +1452,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "dcf5c13e-38ec-4c33-a170-00d24bce6150",
+              "id": "dad2a984-490e-4c38-803a-2d2bd808b37a",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -1488,7 +1488,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "oidc",
+                      "value": "google",
                       "key": "provider",
                       "description": "(Required) "
                     }
@@ -1511,7 +1511,7 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -1803,12 +1803,12 @@
           }
         },
         {
-          "id": "b80d3560-98e2-49d8-b2cd-ef927a120057",
+          "id": "75894147-38f1-4cad-b024-9ddb416b8e68",
           "name": "Confirm a password reset using a one-shot token (public, rate limited)",
           "request": {
             "name": "Confirm a password reset using a one-shot token (public, rate limited)",
             "description": {
-              "content": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): the token is guessable the same way a password is, and\nthe verify path costs a bcrypt call per live candidate, so this\nendpoint needs no less protection than login (F1).\n\nOn success: 204 + every refresh token for the user is revoked.\nOn bad / expired / used token: 422 problem+json.",
+              "content": "Public — the reset token is the credential.\n\nLimited to ``PASSWORD_RESET_CONFIRM_RATE_LIMIT`` (5/min/IP by default,\nsame as login): every call costs one bcrypt comparison, whatever the\ntoken.\n\nOn success: 204 + every refresh token for the user is revoked.\nAny other token (malformed, unknown, expired, used): 422 problem+json.",
               "type": "text/plain"
             },
             "url": {
@@ -1844,7 +1844,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"token\": \"stringstr\",\n  \"new_password\": \"stringstring\"\n}",
+              "raw": "{\n  \"token\": \"stringstring\",\n  \"new_password\": \"stringstring\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1854,7 +1854,7 @@
           },
           "response": [
             {
-              "id": "e0ce27ca-b944-45e6-a7b7-6fb803cfca43",
+              "id": "9df6c100-608b-4f98-810e-0702363377d9",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -1871,7 +1871,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"token\": \"stringstr\",\n  \"new_password\": \"stringstring\"\n}",
+                  "raw": "{\n  \"token\": \"stringstring\",\n  \"new_password\": \"stringstring\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -1892,7 +1892,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "493e54dc-5ff2-4eea-ae70-b0f530ced9f7",
+              "id": "9e6e2f48-a034-462c-acb0-b1fe98ed311d",
               "name": "Not authenticated",
               "originalRequest": {
                 "url": {
@@ -1915,7 +1915,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"token\": \"stringstr\",\n  \"new_password\": \"stringstring\"\n}",
+                  "raw": "{\n  \"token\": \"stringstring\",\n  \"new_password\": \"stringstring\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -1931,12 +1931,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "ceffc69a-8f4b-4de8-a636-d361dcfbe298",
+              "id": "00f5bf39-dda4-4740-9fde-98a8c6ee8067",
               "name": "Not permitted for this caller",
               "originalRequest": {
                 "url": {
@@ -1959,7 +1959,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"token\": \"stringstr\",\n  \"new_password\": \"stringstring\"\n}",
+                  "raw": "{\n  \"token\": \"stringstring\",\n  \"new_password\": \"stringstring\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -1975,12 +1975,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "6fa82082-0a4e-4605-92dc-4e3dcaf1b451",
+              "id": "3d4ddaf6-f8a1-4eb3-87a7-3175df81924d",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -2003,7 +2003,7 @@
                 "method": "POST",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"token\": \"stringstr\",\n  \"new_password\": \"stringstring\"\n}",
+                  "raw": "{\n  \"token\": \"stringstring\",\n  \"new_password\": \"stringstring\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -2019,7 +2019,7 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -28432,12 +28432,12 @@
           }
         },
         {
-          "id": "71109303-54a6-43a9-9358-ad0f7bf6f392",
-          "name": "Initiate a password reset (admin) — email delivery is wired separately",
+          "id": "234c3a82-563d-4e71-83aa-7ba03cdc3fb7",
+          "name": "Email a person a password reset link",
           "request": {
-            "name": "Initiate a password reset (admin) — email delivery is wired separately",
+            "name": "Email a person a password reset link",
             "description": {
-              "content": "Issues a one-shot reset token (bcrypt-hashed in storage) and returns 204.\n\nA follow-up change wires the SMTP / Slack delivery channel. Until then\nthe plaintext token is generated, persisted as a hash, audit-logged via\nthe listener (which masks the hash to ``***``), and discarded.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
+              "content": "Queues an email with a one-time reset link to the account's own address.\nThe link is the same as the one the forgot-password page sends: it is valid\nfor one hour and works once.\n\n204 means the email was queued, not that it was delivered. Any link the\nperson received earlier stops working. The link is not in the response, the\nlogs or the audit log.\n\nAny other answer means no email was queued, and a link the person already\nhas keeps working. The ``reason`` field says why:\n``password_reset_account_inactive``, ``password_reset_external_sign_in``,\n``password_reset_recently_sent`` (with ``Retry-After``),\n``password_reset_mail_not_configured`` or\n``password_reset_queue_unavailable``.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
               "type": "text/plain"
             },
             "url": {
@@ -28456,7 +28456,7 @@
                 {
                   "disabled": false,
                   "type": "any",
-                  "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                  "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                   "key": "user_id",
                   "description": "(Required) "
                 }
@@ -28481,7 +28481,7 @@
           },
           "response": [
             {
-              "id": "98f59cdb-694d-4139-a434-fe335af30e01",
+              "id": "bf7cbe9e-4879-49c2-ad0d-caa3d511b986",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -28500,7 +28500,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28522,7 +28522,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "185ce23d-e192-4706-8945-593e46aec7d8",
+              "id": "f128444d-455e-4a68-81c0-6000fa510f49",
               "name": "Not authenticated",
               "originalRequest": {
                 "url": {
@@ -28541,7 +28541,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28564,12 +28564,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "e681bfc7-be9f-4718-a35d-9c9ed32f74df",
+              "id": "8bb4d63a-3ca0-4341-a702-b5794c5eaaf0",
               "name": "Not permitted for this caller",
               "originalRequest": {
                 "url": {
@@ -28588,7 +28588,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28611,12 +28611,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "145fd3eb-2af1-441a-8fed-2b91d38f172b",
+              "id": "7765f93e-62b2-468e-b667-7dda4819366f",
               "name": "Not found",
               "originalRequest": {
                 "url": {
@@ -28635,7 +28635,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28658,12 +28658,59 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "282d0e67-eb36-4980-a1bb-a3f904548875",
+              "id": "ae58855d-0941-4642-8e17-9db8ece39083",
+              "name": "Not sent: the account is deactivated, or it signs in through an external provider and has no password.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "730c0a16-385e-4188-af98-8b8a7dfb4638",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -28682,7 +28729,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28705,7 +28752,101 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "3aa34728-8b4d-4006-9758-3fb09606ec72",
+              "name": "Not sent: a link was issued recently and still works.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Too Many Requests",
+              "code": 429,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ecb8b744-963f-4416-b77e-5916cc6f2d04",
+              "name": "Not sent: email is not configured, or the queue is unreachable.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }
@@ -28716,12 +28857,12 @@
           }
         },
         {
-          "id": "6155d75c-0e51-4134-bb8d-4991933777e0",
-          "name": "Initiate a password reset (admin) — email delivery is wired separately",
+          "id": "234c3a82-563d-4e71-83aa-7ba03cdc3fb7",
+          "name": "Email a person a password reset link",
           "request": {
-            "name": "Initiate a password reset (admin) — email delivery is wired separately",
+            "name": "Email a person a password reset link",
             "description": {
-              "content": "Issues a one-shot reset token (bcrypt-hashed in storage) and returns 204.\n\nA follow-up change wires the SMTP / Slack delivery channel. Until then\nthe plaintext token is generated, persisted as a hash, audit-logged via\nthe listener (which masks the hash to ``***``), and discarded.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
+              "content": "Queues an email with a one-time reset link to the account's own address.\nThe link is the same as the one the forgot-password page sends: it is valid\nfor one hour and works once.\n\n204 means the email was queued, not that it was delivered. Any link the\nperson received earlier stops working. The link is not in the response, the\nlogs or the audit log.\n\nAny other answer means no email was queued, and a link the person already\nhas keeps working. The ``reason`` field says why:\n``password_reset_account_inactive``, ``password_reset_external_sign_in``,\n``password_reset_recently_sent`` (with ``Retry-After``),\n``password_reset_mail_not_configured`` or\n``password_reset_queue_unavailable``.\n\n-- Account-enumeration semantics ------------------------------------------\n\nThis endpoint returns 404 when ``user_id`` does not exist. That IS an\nenumeration oracle in isolation, but it is acceptable HERE because the\nroute is super-admin-gated by ``require_super_admin_or_404`` — any\ncaller who can reach this code path is already authorised to read the\nfull user list (``GET /v1/admin/users``), so the 404 leaks no\ninformation they did not already have. The trust boundary is ABOVE this\nendpoint, not at it.\n\nThe PUBLIC password-reset flow (\"forgot password\") MUST NOT copy this\n404-on-miss pattern. That endpoint is unauthenticated, so\na 404 vs. 204 split there would let an attacker enumerate registered\nemails (CWE-204 Observable Response Discrepancy). The public flow\nreturns a uniform 204 regardless of whether the email exists, with the\nactual reset email sent only when a match is found.",
               "type": "text/plain"
             },
             "url": {
@@ -28740,7 +28881,7 @@
                 {
                   "disabled": false,
                   "type": "any",
-                  "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                  "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                   "key": "user_id",
                   "description": "(Required) "
                 }
@@ -28765,7 +28906,7 @@
           },
           "response": [
             {
-              "id": "7098e4ae-b0b9-4c0b-9634-e900dbd3bb76",
+              "id": "bf7cbe9e-4879-49c2-ad0d-caa3d511b986",
               "name": "Successful Response",
               "originalRequest": {
                 "url": {
@@ -28784,7 +28925,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28806,7 +28947,7 @@
               "_postman_previewlanguage": "text"
             },
             {
-              "id": "6a4fda54-b9e6-4028-99b3-0dedc9b13b21",
+              "id": "f128444d-455e-4a68-81c0-6000fa510f49",
               "name": "Not authenticated",
               "originalRequest": {
                 "url": {
@@ -28825,7 +28966,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28848,12 +28989,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "e5ab1416-1920-45c8-93a4-3e933e83d52c",
+              "id": "8bb4d63a-3ca0-4341-a702-b5794c5eaaf0",
               "name": "Not permitted for this caller",
               "originalRequest": {
                 "url": {
@@ -28872,7 +29013,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28895,12 +29036,12 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "294c1cca-1d0f-48f8-94c8-7cd7bc0ed65b",
+              "id": "7765f93e-62b2-468e-b667-7dda4819366f",
               "name": "Not found",
               "originalRequest": {
                 "url": {
@@ -28919,7 +29060,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28942,12 +29083,59 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
               "_postman_previewlanguage": "json"
             },
             {
-              "id": "b7156b10-f965-4c32-aeb5-cae5387753ab",
+              "id": "ae58855d-0941-4642-8e17-9db8ece39083",
+              "name": "Not sent: the account is deactivated, or it signs in through an external provider and has no password.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "730c0a16-385e-4188-af98-8b8a7dfb4638",
               "name": "Validation error",
               "originalRequest": {
                 "url": {
@@ -28966,7 +29154,7 @@
                     {
                       "disabled": false,
                       "type": "any",
-                      "value": "dd4afd93-8310-e562-3efa-799386d71f9d",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
                       "key": "user_id",
                       "description": "(Required) "
                     }
@@ -28989,7 +29177,101 @@
                   "value": "application/problem+json"
                 }
               ],
-              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 8929,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5612,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "3aa34728-8b4d-4006-9758-3fb09606ec72",
+              "name": "Not sent: a link was issued recently and still works.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Too Many Requests",
+              "code": 429,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ecb8b744-963f-4416-b77e-5916cc6f2d04",
+              "name": "Not sent: email is not configured, or the queue is unreachable.",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "users",
+                    ":user_id",
+                    "password-reset"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": [
+                    {
+                      "disabled": false,
+                      "type": "any",
+                      "value": "a1cecd8e-fe26-d83e-a27d-784af0cf4663",
+                      "key": "user_id",
+                      "description": "(Required) "
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "POST",
+                "body": {}
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "\"\"",
               "cookie": [],
               "_postman_previewlanguage": "json"
             }

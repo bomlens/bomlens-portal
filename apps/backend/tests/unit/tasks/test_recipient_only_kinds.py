@@ -18,7 +18,7 @@ import pytest
 
 from tasks import notify, ticket_webhook
 
-_URL = "https://portal.example/reset-password?token=one-time-value"
+_URL = "https://portal.example/reset-password#token=one-time-value"
 _CONTEXT = {
     "reset_url": _URL,
     "expires_minutes": "60",

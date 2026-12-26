@@ -45,16 +45,18 @@ An address is refused after several wrong passwords, and the count is not only y
 
 1. From `/login`, click **Forgot your password?** to open `/forgot-password`.
 2. Enter the email associated with your account.
-3. Submit. The portal always returns a 204 No Content response — even if no account exists for that email — so an attacker cannot enumerate users.
+3. Submit. The portal gives every request the same answer, whether or not an account exists for that email.
 4. Check your inbox. If an account exists, a message with the subject **"BomLens Portal - Reset your password"** arrives within ~30 seconds.
 
-The reset link is **valid for 1 hour and can be used once**. After expiry or first use, the token is revoked.
+The reset link is **valid for 1 hour and can be used once**. After expiry or first use, the token is revoked. A new link replaces the earlier one, and changing the password ends every link that is left. If no email arrives, check your spam folder and ask again after five minutes, the default interval between two emails to one address.
 
 ![Forgot password page — email input with anti-enumeration submit](/img/screenshots/user-auth-forgot.png)
 
 ## Reset your password
 
-The link in the email lands on `/reset-password?token=<opaque>`.
+The link in the email opens `/reset-password#token=<token>`. The browser does not send the part after `#` to the server, and the page removes it from the address bar once it has read it.
+
+If the page says it was opened without the token, the mail program may have cut the address at the `#`, or the page was reloaded. Copy the whole address from the email and paste it into the address bar, or request a new link.
 
 1. Enter the new password (at least 8 characters, must not match the list of commonly used passwords).
 2. Confirm it in the second field.
@@ -173,7 +175,7 @@ The Connected Accounts panel highlights every external identity currently linked
 
 ![Profile — Connected Accounts panel showing the linked GitHub identity](/img/screenshots/user-profile-connected-accounts.png)
 
-Password sign-in is not displayed as a row in the Connected Accounts list in this release - it is implicit when your account was registered with email + password (or when you completed a password reset). An account created by a provider sign-in starts without a password. To set one, sign out and use [**Forgot your password?**](#forgot-your-password) with the account's email address. The portal has to be able to send mail for this. An operator can also use `/v1/admin/users/{id}/password-reset`.
+Password sign-in is not displayed as a row in the Connected Accounts list in this release - it is implicit when your account was registered with email + password (or when you completed a password reset). An account created by a provider sign-in starts without a password. To set one, sign out and use [**Forgot your password?**](#forgot-your-password) with the account's email address. The portal has to be able to send mail for this. An administrator cannot send a reset link to such an account.
 
 Each Connected Accounts row has an **Unlink** button. The portal protects you from locking yourself out:
 

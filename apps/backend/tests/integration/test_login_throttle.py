@@ -26,6 +26,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from tests._db_required import migrate_to_head
+from tests._helpers import ask_for_reset
 
 pytestmark = pytest.mark.integration
 
@@ -251,7 +252,7 @@ async def test_asking_for_a_reset_does_not_refill_the_budget(
     await _wrong_password(client, address)
     assert await seconds_until_retry(address) > 0
 
-    asked = await client.post("/auth/forgot-password", json={"email": address})
+    asked = await ask_for_reset(client, address)
     assert asked.status_code in (200, 202, 204), asked.text
 
     assert await seconds_until_retry(address) > 0, (
@@ -276,7 +277,7 @@ async def test_completing_a_reset_clears_the_count(client: AsyncClient, monkeypa
     def _capture(*, plaintext_token, user_email, user_id):
         captured["token"] = plaintext_token
 
-    monkeypatch.setattr(svc, "_enqueue_reset_email", _capture)
+    monkeypatch.setattr(svc, "queue_reset_email", _capture)
 
     email = f"unlocks-{unique_suffix()}@example.com"
     created = await client.post(
@@ -291,7 +292,7 @@ async def test_completing_a_reset_clears_the_count(client: AsyncClient, monkeypa
         await _wrong_password(client, email)
         assert await seconds_until_retry(email) > 0
 
-        await client.post("/auth/forgot-password", json={"email": email})
+        await ask_for_reset(client, email)
         assert captured.get("token"), "the reset flow sent no token"
 
         done = await client.post(
@@ -544,7 +545,7 @@ async def test_the_owner_can_still_reset_while_an_attacker_holds_the_address(
     def _capture(*, plaintext_token, user_email, user_id):
         tokens.append(plaintext_token)
 
-    monkeypatch.setattr(svc, "_enqueue_reset_email", _capture)
+    monkeypatch.setattr(svc, "queue_reset_email", _capture)
     # The cooldown only governs how often a new mail goes out; zero here so the
     # sequence under test takes seconds rather than a quarter of an hour.
     monkeypatch.setenv("PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS", "0")
@@ -563,7 +564,7 @@ async def test_the_owner_can_still_reset_while_an_attacker_holds_the_address(
         assert await seconds_until_retry(email) > 0
 
         for _ in range(3):
-            asked = await client.post("/auth/forgot-password", json={"email": email})
+            asked = await ask_for_reset(client, email)
             assert asked.status_code in (200, 202, 204), asked.text
 
         assert len(tokens) >= 2, f"expected several tokens, saw {len(tokens)}"

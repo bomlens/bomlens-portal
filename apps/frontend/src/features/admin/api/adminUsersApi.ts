@@ -129,8 +129,9 @@ export async function activateUser(userId: string): Promise<AdminUserDetail> {
 }
 
 /**
- * Issues a one-shot password-reset token. Backend returns 204 — we surface
- * void so callers don't accidentally read the empty body.
+ * Emails a password reset link to the account's own address. The 204 means the
+ * email was queued, not delivered. Every other answer means nothing was sent;
+ * its `reason` is mapped in `lib/adminErrorMessage.ts`.
  */
 export async function requestPasswordReset(userId: string): Promise<void> {
   await api.post(`/v1/admin/users/${userId}/password-reset`);

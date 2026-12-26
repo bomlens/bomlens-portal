@@ -296,8 +296,8 @@ async def _lock_user_row(session: AsyncSession, user_id: uuid.UUID) -> tuple[boo
 
     The id comes back alongside the hash so the two ways of getting nothing stay
     apart: no such user, and a user whose hash is NULL. ``hashed_password`` is
-    NOT NULL today and every signup path fills it (an OAuth signup stores the
-    bcrypt of a random string, precisely so the column has a value), so the
+    NOT NULL today and every signup path fills it (an account made by a provider
+    sign-in stores ``NO_PASSWORD``), so the
     second case does not arise. It is distinguished anyway because if the column
     is ever relaxed, ``None == None`` would read as "unchanged" and wave the
     request through, which is the wrong direction to fail in.
