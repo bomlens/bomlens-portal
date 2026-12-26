@@ -357,7 +357,7 @@ These apply to the demo SaaS deployment. Self-hosted installs leave them empty (
 
 ## Single sign-on (generic OpenID Connect)
 
-The deployment's own identity provider. One provider, not a list: an organisation has one, and every endpoint is read from its discovery document, so naming the issuer is most of the wiring. Leave `OIDC_ISSUER` empty and no SSO button appears.
+The deployment's own identity provider. One provider, not a list: an organisation has one, and every endpoint is read from its discovery document, so naming the issuer is most of the wiring. Leave `OIDC_ISSUER` empty and no SSO button appears. When the issuer's discovery document cannot be read, the same endpoint returns 503 with `oauth_provider_unreachable = true`.
 
 | Key | Default | Read by | Description |
 |---|---|---|---|

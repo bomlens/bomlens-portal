@@ -142,6 +142,13 @@ class OAuthAddressUnknown(OAuthError):
     title = "Portal Address Unknown"
 
 
+class OAuthProviderUnreachable(OAuthProviderUnavailable):
+    """The provider is configured, but its discovery document cannot be used."""
+
+    title = "OAuth Provider Unreachable"
+    extensions = {"oauth_provider_unreachable": True}
+
+
 class OAuthInvalidState(OAuthError):
     status_code = 400
     title = "Invalid OAuth State"
@@ -421,6 +428,12 @@ def initiate_oauth(
         )
     except OAuthProviderDisabled as exc:
         raise OAuthProviderUnavailable(str(exc)) from exc
+    except OAuthExchangeError as exc:
+        # The message can name the issuer; the log keeps it, the answer does not.
+        log.warning("oauth_authorize_provider_error", provider=provider, error=str(exc)[:200])
+        raise OAuthProviderUnreachable(
+            "the sign-in provider did not answer as expected; try again later"
+        ) from exc
     return url, state, browser_secret
 
 

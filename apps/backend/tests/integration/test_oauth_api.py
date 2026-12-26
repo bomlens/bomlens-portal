@@ -768,6 +768,50 @@ def _oidc_handler(
     return handler
 
 
+@pytest.mark.parametrize("answer", ["no network", "not found", "other issuer"])
+async def test_oidc_authorize_answers_503_while_the_issuer_does_not(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    from integrations.oauth.oidc import reset_discovery_cache
+
+    issuer = "https://idp-down.example.test"
+    monkeypatch.setenv("OIDC_ISSUER", issuer)
+    monkeypatch.setenv("OIDC_CLIENT_ID", "client-id")
+    monkeypatch.setenv("OIDC_CLIENT_SECRET", "client-secret")
+    reset_discovery_cache()
+
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        if answer == "no network":
+            raise httpx.ConnectError("refused", request=request)
+        if answer == "not found":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"issuer": "https://else.example.test"})
+
+    # Discovery uses the synchronous client.
+    real_init = httpx.Client.__init__
+
+    def _patched_init(self: httpx.Client, *args: Any, **kwargs: Any) -> None:
+        real_init(self, *args, **{**kwargs, "transport": httpx.MockTransport(handler)})
+
+    monkeypatch.setattr(httpx.Client, "__init__", _patched_init)
+    try:
+        response = await client.get("/auth/oauth/oidc/authorize")
+    finally:
+        reset_discovery_cache()
+    assert asked == [f"{issuer}/.well-known/openid-configuration"]
+    assert response.status_code == 503, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    body = response.json()
+    assert body["oauth_provider_unreachable"] is True
+    assert "oauth_provider_disabled" not in body
+    assert "idp-down" not in response.text
+
+
 async def test_oidc_callback_creates_the_user_and_stores_the_identity(
     client: AsyncClient,
     db_factory: async_sessionmaker[Any],

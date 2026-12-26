@@ -51,6 +51,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Unlinking the last connected account is refused while no password is set,
   unless another connected provider is on. The user guide says how to set a first
   password.
+- Starting an OIDC sign-in while the issuer's discovery document cannot be read
+  answers 503 with `oauth_provider_unreachable`.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

@@ -350,6 +350,8 @@ async def authorize(
         provider's client id/secret is not configured.
       - 503 Problem Details when the portal's own address is unknown (see
         :func:`_redirect_uri_for`).
+      - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC
+        issuer's discovery document cannot be fetched or used.
       - 404 Problem Details when the provider name is unknown (FastAPI's
         Literal[] gate normally catches this; the explicit branch survives
         future enum widening).
