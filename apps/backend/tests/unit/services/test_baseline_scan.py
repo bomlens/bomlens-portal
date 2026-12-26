@@ -20,6 +20,7 @@ def _baseline(
     *,
     default_branch: str | None = None,
     scan_ref: Any = "stored",
+    pins: tuple[str | None, str | None, str | None] = (None, None, None),
     **metadata: Any,
 ) -> bool:
     if raw is not None:
@@ -29,6 +30,9 @@ def _baseline(
         metadata=metadata,
         scan_ref=normalize_ref(raw) if scan_ref == "stored" else scan_ref,
         default_branch=default_branch,
+        requested_sha=pins[0],
+        scanned_sha=pins[1],
+        ref_tip_sha=pins[2],
     )
 
 
@@ -82,3 +86,21 @@ def test_a_refs_path_other_than_a_branch_is_never_the_main_line() -> None:
     path = "refs/remotes/origin/main"
     assert normalize_ref(path) == path
     assert not _baseline("source", path, default_branch=path)
+
+
+@pytest.mark.parametrize("raw", [None, "main"])
+@pytest.mark.parametrize(
+    ("pins", "expected"),
+    [
+        ((None, "a" * 40, None), True),
+        (("a" * 40, "a" * 40, "a" * 40), True),
+        (("a" * 40, "a" * 40, "b" * 40), False),
+        (("a" * 40, "a" * 40, None), False),
+        (("a" * 40, None, "a" * 40), False),
+        (("a" * 40, None, None), False),
+    ],
+)
+def test_a_pinned_scan_speaks_for_the_branch_only_from_its_tip(
+    raw: str | None, pins: tuple[str | None, str | None, str | None], expected: bool
+) -> None:
+    assert _baseline("source", raw, pins=pins) is expected

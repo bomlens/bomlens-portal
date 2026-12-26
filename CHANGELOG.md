@@ -81,7 +81,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - **Commit-pinned scans** (`COMMIT_PINNED_SCANS_ENABLED`, off by default): a scan
   request or webhook names a full commit, and the scan fails rather than scan
   another one. Every source scan now records the commit it checked out, whatever
-  the setting says. Migrations 0126 and 0127.
+  the setting says. Migrations 0126 and 0127. The result of a commit that was not
+  the ref's tip when it was scanned does not change the status of the default
+  branch's findings.
 - `GATE_FIELD_REFLECTS_EXCEPTIONS` (off by default): `gate` on `GET gate-result`,
   and so the CI exit code, leaves out critical findings that an approved
   exception releases.

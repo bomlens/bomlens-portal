@@ -20,7 +20,11 @@ branch holds, not something the person starting the scan supplied:
   ref, any other ``refs/`` path, or a ref the retention key cannot read
   (``Scan.ref`` NULL while ``metadata.ref`` is present, ``fix#1`` for one)
   is not baseline. The raw value is checked, before normalisation, because
-  normalisation turns ``refs/tags/main`` into ``main``.
+  normalisation turns ``refs/tags/main`` into ``main``;
+* a scan pinned to a commit counts only when that commit was the tip of its
+  ref (:func:`models.scan.current_result_candidate`, the rule for a ref's
+  current result). An older commit of the default branch, as a re-run job
+  scans it, says nothing about what the branch holds now.
 
 A bare name is taken as a branch: the CI templates pass the branch name
 (``$CI_COMMIT_REF_NAME``), and a bare value that names a tag cannot be told
@@ -46,6 +50,8 @@ from typing import Any
 from sqlalchemy import String, and_, case, cast, false, func, literal, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql.elements import ColumnElement
+
+from models.scan import current_result_candidate
 
 #: Scan kinds whose content the worker fetches from git.
 _GIT_SOURCE_KINDS = frozenset({"source"})
@@ -78,8 +84,13 @@ def is_baseline_scan(
     metadata: Mapping[str, Any] | None,
     scan_ref: str | None,
     default_branch: str | None,
+    requested_sha: str | None,
+    scanned_sha: str | None,
+    ref_tip_sha: str | None,
 ) -> bool:
     """Whether a scan is a baseline scan of its project (module docstring)."""
+    if requested_sha is not None and (scanned_sha is None or scanned_sha != ref_tip_sha):
+        return False
     meta = metadata or {}
     if kind in _GIT_SOURCE_KINDS:
         source_type = str(meta.get("source_type", "git")).strip(_WHITESPACE).lower()
@@ -133,13 +144,16 @@ def baseline_scan_condition(
     metadata: Any,
     scan_ref: Any,
     default_branch: Any,
+    pins: Any,
 ) -> ColumnElement[bool]:
     """:func:`is_baseline_scan` in SQL, over a scan's ``kind``, ``metadata``
     (JSONB), ``ref`` and its project's ``default_branch``. Never NULL.
+    ``pins`` is ``Scan`` or an alias of it, for the three commit columns.
 
     Usually ``baseline_scan_condition(kind=Scan.kind,
     metadata=Scan.scan_metadata, scan_ref=Scan.ref,
-    default_branch=Project.default_branch)`` with the project joined.
+    default_branch=Project.default_branch, pins=Scan)`` with the project
+    joined.
     """
     meta = _metadata(metadata)
     # One ``<>`` per kind rather than ``NOT IN``: a list parameter is
@@ -170,7 +184,9 @@ def baseline_scan_condition(
         false(),
     )
     by_ref = case((ref_absent, scan_ref.is_(None)), else_=named_main)
-    return func.coalesce(and_(from_git, ~fell_back, by_ref), false())
+    return func.coalesce(
+        and_(current_result_candidate(pins), from_git, ~fell_back, by_ref), false()
+    )
 
 
 __all__ = [
