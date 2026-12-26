@@ -485,6 +485,18 @@ async def test_engine_scans_are_counted_in_the_database_not_from_the_queue(
             body, "bomlens_portal_broker_queue_backlog"
         )
 
+        other = "bomlens_portal_engine_queue_non_scan_messages"
+        assert _samples(body, other)[""] == 20 - _samples(body, name)[""]
+        assert _samples(body, "bomlens_portal_engine_scan_time_limit_seconds")[""] > 0
+        started = "bomlens_portal_engine_scan_started_within_limit"
+        assert _samples(body, started)[""] in (0, 1)
+        async with _session() as session:
+            waiting = await session.get(Scan, ids[0])
+            assert waiting is not None
+            waiting.started_at = datetime.now(UTC)
+            await session.commit()
+        assert _samples(await _render(), started) == {"": 1}
+
         monkeypatch.setenv("SCAN_CONTAINER_ENGINE", "bomlens")
         assert _samples(await _render(), name)[""] >= before + 2
     finally:

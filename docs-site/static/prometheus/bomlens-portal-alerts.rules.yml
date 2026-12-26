@@ -297,6 +297,25 @@ groups:
           description: "See oncall-runbook.md Scenario 5."
           runbook_scenario: "5"
 
+      - alert: TrustedOSSEngineNotReading
+        # A stopped engine worker, as opposed to a backlog. Beat puts the
+        # worker's clean-up on the engine queue every five minutes (300 s):
+        # more of those waiting than fit in the longest a scan may run, plus
+        # two, with no engine scan started in that time, means nothing reads
+        # the queue. The health page judges it the same way.
+        expr: |
+          (last_over_time(bomlens_portal_engine_queue_non_scan_messages[10m])
+            > last_over_time(bomlens_portal_engine_scan_time_limit_seconds[10m]) / 300 + 2)
+          unless on(job, instance)
+            (last_over_time(bomlens_portal_engine_scan_started_within_limit[10m]) == 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal engine worker is not reading its queue"
+          description: "See oncall-runbook.md Scenario 5."
+          runbook_scenario: "5"
+
   # Opt-in: only fires if this deployment has QUEUE_BACKLOG_METRICS_ENABLED=true
   # (these series are absent otherwise, so the rule simply never matches).
   # Mirrors the built-in Slack/Teams alert (QUEUE_BACKLOG_ALERT_ENABLED) at

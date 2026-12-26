@@ -261,6 +261,24 @@
       "help": "Scans queued for the BomLens engine, counted in the database. No sample where the engine runs no scans."
     },
     {
+      "name": "bomlens_portal_engine_queue_non_scan_messages",
+      "type": "gauge",
+      "labels": [],
+      "help": "Messages on the engine queue beyond the queued scans: the worker's clean-up, sent every five minutes. They pile up when nothing reads the queue."
+    },
+    {
+      "name": "bomlens_portal_engine_scan_started_within_limit",
+      "type": "gauge",
+      "labels": [],
+      "help": "1 when an engine scan started within the longest a scan may run, else 0."
+    },
+    {
+      "name": "bomlens_portal_engine_scan_time_limit_seconds",
+      "type": "gauge",
+      "labels": [],
+      "help": "The longest a scan may run."
+    },
+    {
       "name": "bomlens_portal_schema_at_head",
       "type": "gauge",
       "labels": [],

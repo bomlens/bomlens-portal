@@ -4,7 +4,7 @@
 
 No Prometheus is available to the test run, so this evaluates the part of
 PromQL the rules use: selectors with ``=`` matchers, ``absent``,
-``time()``, ``- + *``, comparisons as filters, ``and`` / ``unless`` with
+``time()``, ``- + * /``, comparisons as filters, ``and`` / ``unless`` with
 ``on()``, ``last_over_time`` / ``avg_over_time`` / ``max_over_time`` /
 ``absent_over_time``, and ``for:``. Anything else raises, so a rule cannot
 pass by being unread. It is no substitute for ``promtool check rules``.
@@ -27,6 +27,7 @@ import yaml
 
 from services.admin_task_service import _STALE_INTERVALS
 from services.task_health import _CLOCK_SLACK
+from tasks.celery_app import _build_beat_schedule
 
 RULES = (
     Path(__file__).resolve().parents[4]
@@ -47,7 +48,7 @@ _T0 = 1_000 * _DAY
 
 _TOKEN = re.compile(
     r"\s*(?:(?P<num>\d+(?:\.\d+)?)(?![smhd\d])|(?P<dur>\d+[smhd])|(?P<name>[A-Za-z_][A-Za-z0-9_]*)"
-    r"|(?P<str>\"[^\"]*\")|(?P<op>==|<=|>=|[<>()\-+*{}\[\]=,]))"
+    r"|(?P<str>\"[^\"]*\")|(?P<op>==|<=|>=|[<>()\-+*/{}\[\]=,]))"
 )
 _OVER_TIME = ("last_over_time", "avg_over_time", "max_over_time", "absent_over_time")
 
@@ -146,9 +147,9 @@ class _Evaluation:
 
     def product(self) -> Any:
         left = self.factor()
-        while self.peek() == "*":
-            self.take()
-            left = self.combine(left, self.factor(), operator.mul)
+        while self.peek() in ("*", "/"):
+            apply = operator.mul if self.take() == "*" else operator.truediv
+            left = self.combine(left, self.factor(), apply)
         return left
 
     @staticmethod
@@ -314,6 +315,9 @@ def _healthy(now: float, instance: str = "a") -> dict[tuple[str, Labels], float]
         s("broker_queue_backlog", 0, queue="trustedoss.scan"),
         s("broker_queue_backlog", 0, queue="trustedoss.default"),
         s("engine_scans_queued", 0),
+        s("engine_queue_non_scan_messages", 1),
+        s("engine_scan_started_within_limit", 0),
+        s("engine_scan_time_limit_seconds", 3600),
     )
 
 
@@ -388,6 +392,10 @@ STOPPED: dict[str, tuple[Timeline, float]] = {
     ),
     "TrustedOSSDefaultQueueBacklogHigh": (
         _with(_s("broker_queue_backlog", 101, queue="trustedoss.default")),
+        3600,
+    ),
+    "TrustedOSSEngineNotReading": (
+        _with(_s("engine_queue_non_scan_messages", 15)),
         3600,
     ),
     "TrustedOSSEngineQueueBacklogHigh": (
@@ -701,6 +709,38 @@ def test_a_read_that_fails_more_often_than_not_is_reported(
         return {**_healthy(now), **_data(_s(series, up, **labels))}
 
     assert fires(alert, flapping, until=2 * 3600)
+
+
+def test_a_busy_engine_is_a_backlog_and_not_a_stopped_worker() -> None:
+    """Clean-ups wait behind scans; one that started lately shows the worker reads."""
+    busy = _with(
+        _s("engine_scans_queued", 40),
+        _s("engine_queue_non_scan_messages", 60),
+        _s("engine_scan_started_within_limit", 1),
+    )
+
+    assert fires("TrustedOSSEngineQueueBacklogHigh", busy, until=3600)
+    assert not fires("TrustedOSSEngineNotReading", busy, until=3600)
+
+
+def test_the_engine_rule_counts_clean_ups_as_the_health_page_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``limit / period`` clean-ups fit in the longest a scan may run, plus two."""
+    monkeypatch.setenv("SCAN_ENGINE", "bomlens")
+    period = next(
+        entry["schedule"]
+        for entry in _build_beat_schedule().values()
+        if entry["task"] == "trustedoss.bomlens_engine_reaper"
+    )
+    expr = _rules()["TrustedOSSEngineNotReading"]["expr"]
+
+    assert f"/ {int(period.run_every.total_seconds())} + 2)" in expr
+    assert not fires(
+        "TrustedOSSEngineNotReading",
+        _with(_s("engine_queue_non_scan_messages", 14)),
+        until=3600,
+    )
 
 
 def test_the_evaluator_refuses_what_it_does_not_know() -> None:

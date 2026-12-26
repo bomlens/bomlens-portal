@@ -56,6 +56,7 @@ from core.config import (
     redis_url,
     scan_container_engine,
     scan_engine,
+    scan_hard_time_limit_seconds,
     security_finding_states_enabled,
     slsa_builder_version,
     trustedoss_built_at,
@@ -497,19 +498,42 @@ async def _schema_at_head(session: AsyncSession) -> bool:
     return result.ready
 
 
-async def _engine_scans_queued(session: AsyncSession) -> int:
-    """Scans waiting for the BomLens engine, of the kinds it is set to run."""
-    kinds = [
+def _engine_kinds() -> list[str]:
+    return [
         kind
         for kind, engine in (("source", scan_engine()), ("container", scan_container_engine()))
         if engine == "bomlens"
     ]
-    return await _count(
-        session,
-        select(func.count())
-        .select_from(Scan)
-        .where(Scan.status == "queued", Scan.kind.in_(kinds)),
-    )
+
+
+async def _engine_scans(session: AsyncSession) -> tuple[int, bool]:
+    """``(scans waiting for the engine, whether one started within the time limit)``.
+
+    A slot is held for at most the scan time limit, so a working engine has
+    started a scan within it whenever one waits.
+    """
+    kinds = _engine_kinds()
+    limit = timedelta(seconds=scan_hard_time_limit_seconds())
+    row = (
+        await session.execute(
+            select(
+                select(func.count())
+                .select_from(Scan)
+                .where(Scan.status == "queued", Scan.kind.in_(kinds))
+                .scalar_subquery(),
+                select(Scan.id)
+                .where(Scan.started_at > func.now() - limit, Scan.kind.in_(kinds))
+                .exists(),
+            )
+        )
+    ).one()
+    return int(row[0]), bool(row[1])
+
+
+def _engine_queue_length() -> int:
+    from tasks.celery_app import _ENGINE_QUEUE
+
+    return read_queue_lengths([_ENGINE_QUEUE])[_ENGINE_QUEUE]
 
 
 def _timestamp(value: datetime | None) -> list[tuple[dict[str, str], float]]:
@@ -585,10 +609,12 @@ async def _document(reads: SourceReads) -> str:
     )
     last_recorded = await reads.database("task_run_last_recorded", _task_run_last_recorded)
     lost = await reads.database("lost_uploads", lost_uploads)
-    engine_queued = (
-        await reads.database("engine_scans_queued", _engine_scans_queued)
-        if engine_in_use()
-        else None
+    engine_on = engine_in_use()
+    engine_scans = (
+        await reads.database("engine_scans", _engine_scans) if engine_on else None
+    )
+    engine_messages = (
+        await reads.redis("engine_queue", _engine_queue_length) if engine_on else None
     )
     projects = await reads.optional("projects", _projects)
     scans_by_status = await reads.optional("scans", _scans_by_status)
@@ -932,7 +958,36 @@ async def _document(reads: SourceReads) -> str:
             "Scans queued for the BomLens engine, counted in the database. No sample "
             "where the engine runs no scans.",
             "gauge",
-            _value(engine_queued),
+            _value(None if engine_scans is None else engine_scans[0]),
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_engine_queue_non_scan_messages",
+            "Messages on the engine queue beyond the queued scans: the worker's "
+            "clean-up, sent every five minutes. They pile up when nothing reads the queue.",
+            "gauge",
+            _value(
+                None
+                if engine_scans is None or engine_messages is None
+                else max(engine_messages - engine_scans[0], 0)
+            ),
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_engine_scan_started_within_limit",
+            "1 when an engine scan started within the longest a scan may run, else 0.",
+            "gauge",
+            _value(None if engine_scans is None else int(engine_scans[1])),
+        )
+    )
+    document.append(
+        _block(
+            "bomlens_portal_engine_scan_time_limit_seconds",
+            "The longest a scan may run.",
+            "gauge",
+            _value(scan_hard_time_limit_seconds() if engine_on else None),
         )
     )
     document.append(
