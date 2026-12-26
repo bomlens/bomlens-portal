@@ -540,3 +540,34 @@ def test_install_refuses_a_manifest_value_that_is_no_image(tmp_path: Path) -> No
     result = _pin("IMAGE_REGISTRY=r\nIMAGE_TAG=1\nPROXY_IMAGE=$(id)\n", tmp_path)
     assert result.returncode != 0
     assert "PROXY_IMAGE=old" in (tmp_path / ".env").read_text()
+
+
+@pytest.mark.parametrize("held", [["r.example/a:1", "proxy:1"], ["r.example/a:1"]])
+def test_an_image_the_bundle_lacks_is_named_before_the_start(
+    tmp_path: Path, held: list[str]
+) -> None:
+    """A bundle built by an earlier release's script has no proxy image."""
+    source = _install_source()
+    start = source.index("# >>> offline image check")
+    block = source[start : source.index("# <<< offline image check", start)]
+    config = "services:\n  a:\n    image: r.example/a:1\n  p:\n    image: proxy:1\n"
+    (tmp_path / "config").write_text(config)
+    (tmp_path / "held").write_text("\n".join(held) + "\n")
+    stand_ins = (
+        "set -euo pipefail; DC=compose; COMPOSE_ARGS=(-f x)\n"
+        'fail() { echo "$1" >&2; exit 1; }\n'
+        "compose() { cat config; }\n"
+        'docker() { grep -qxF "$3" held; }\n'
+    )
+    result = subprocess.run(
+        ["bash", "-c", stand_ins + block],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if len(held) == 2:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0
+        assert "names: proxy:1. The stack was not started." in result.stderr

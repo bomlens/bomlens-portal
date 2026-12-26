@@ -768,6 +768,19 @@ note "compose files: ${COMPOSE_ARGS[*]}"
 
 if [[ -n "$OFFLINE_BUNDLE" ]]; then
   note "offline install (--offline) - skipping '$DC pull' (images were docker-loaded from the bundle in step 1b)"
+  # >>> offline image check (tests/unit/test_offline_install_bundle.py runs this)
+  # A bundle made by another release's script may lack an image this
+  # docker-compose.yml names. Found here, not when compose tries to pull it.
+  missing_images=""
+  # shellcheck disable=SC2086
+  compose_images="$($DC "${COMPOSE_ARGS[@]}" config | sed -n 's/^    image: *//p' | sort -u)" \
+    || fail "docker-compose could not read the configuration (see above)"
+  while IFS= read -r image_ref; do
+    docker image inspect "$image_ref" >/dev/null 2>&1 || missing_images+=" $image_ref"
+  done <<<"$compose_images"
+  [[ -z "$missing_images" ]] \
+    || fail "the bundle does not have these images docker-compose.yml names:${missing_images}. The stack was not started. Build the bundle again with this release's scripts/bundle-offline.sh."
+  # <<< offline image check
 
   if [[ -n "$OFFLINE_EXTRACT_DIR" && -d "$OFFLINE_EXTRACT_DIR/trivy-db" ]]; then
     title "Seeding the Trivy DB cache volume from the bundle"

@@ -144,7 +144,12 @@ With `--offline` set, `install.sh`:
    images that were just loaded, not pull a mismatched one from the network.
    It also sets `DOCKER_SOCKET_PROXY_IMAGE` to the tag the bundle holds:
    `docker-compose.yml` pins that image by digest, and a loaded image can be
-   looked up by its digest only on some Docker image stores.
+   looked up by its digest only on some Docker image stores. The line stays in
+   `.env`, so later releases keep using that image. Before you upgrade from a
+   registry, remove it to return to the pinned digest. Before you upgrade from
+   a new bundle, set it to the value in that bundle's `MANIFEST.txt`.
+   The script then checks that every image `docker-compose.yml` names is
+   loaded, and stops before it starts anything if one is missing.
 4. If the bundle carries a Trivy DB snapshot, seeds the `trivy-cache` named
    volume from it (via `docker-compose run` against the `worker-scan`
    service, so it lands on the correct volume regardless of this

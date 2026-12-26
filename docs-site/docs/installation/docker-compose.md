@@ -29,7 +29,7 @@ Verify your environment:
 ```bash
 docker-compose --version           # prints Compose 1.x (preferred)
 # …or, if you only have the V2 plugin, the wizard falls back to:
-docker compose version             # prints Compose v2.x
+docker compose version             # prints Compose v2.2.3 or later
 openssl version
 curl --version
 df -h /                            # at least 20 GB free

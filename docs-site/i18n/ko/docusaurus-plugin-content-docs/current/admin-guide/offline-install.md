@@ -139,7 +139,11 @@ bash scripts/install.sh --no-prompt --offline /path/to/bomlens-portal-offline-bu
    다시 pull하면 안 됩니다. `DOCKER_SOCKET_PROXY_IMAGE`도 번들에 든 태그로
    설정합니다. `docker-compose.yml`은 이 이미지를 다이제스트로 고정하는데, 불러온
    이미지를 다이제스트로 찾을 수 있는지는 Docker의 이미지 저장 방식에 따라 다르기
-   때문입니다.
+   때문입니다. 이 줄은 `.env`에 남으므로 이후 릴리스도 같은 이미지를 씁니다.
+   레지스트리에서 받아 업그레이드하기 전에는 이 줄을 지워 고정된 다이제스트로
+   돌아가고, 새 번들로 업그레이드하기 전에는 그 번들의 `MANIFEST.txt`에 적힌 값으로
+   바꿉니다. 그다음 `docker-compose.yml`에 적힌 이미지가 모두 있는지 확인하고,
+   빠진 것이 있으면 아무것도 시작하지 않고 멈춥니다.
 4. 번들에 Trivy DB 스냅샷이 있으면, 스택이 시작되기 전에 거기서
    `trivy-cache` 네임드 볼륨을 채웁니다(`worker-scan` 서비스에 대해
    `docker-compose run`을 실행하는 방식이라, 이 배포의

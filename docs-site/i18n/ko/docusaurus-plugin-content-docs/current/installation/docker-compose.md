@@ -29,7 +29,7 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 ```bash
 docker-compose --version           # Compose 1.x (권장)
 # …V2 플러그인만 있다면 마법사가 다음으로 폴백합니다:
-docker compose version             # Compose v2.x
+docker compose version             # Compose v2.2.3 이상
 openssl version
 curl --version
 df -h /                            # 20 GB 이상 여유
