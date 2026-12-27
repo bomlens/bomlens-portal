@@ -1,0 +1,45 @@
+{
+  "ref": "refs/heads/feature/rate-limit",
+  "before": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+  "after": "0000000000000000000000000000000000000000",
+  "repository": {
+    "id": 838271023,
+    "node_id": "R_kgDOMfbILw",
+    "name": "widgets",
+    "full_name": "acme/widgets",
+    "private": true,
+    "owner": {
+      "name": "acme",
+      "login": "acme",
+      "id": 9919,
+      "type": "Organization"
+    },
+    "html_url": "https://github.com/acme/widgets",
+    "url": "https://api.github.com/repos/acme/widgets",
+    "clone_url": "https://github.com/acme/widgets.git",
+    "ssh_url": "git@github.com:acme/widgets.git",
+    "default_branch": "main",
+    "master_branch": "main"
+  },
+  "pusher": {
+    "name": "octocat",
+    "email": "octocat@users.noreply.github.com"
+  },
+  "organization": {
+    "login": "acme",
+    "id": 9919
+  },
+  "sender": {
+    "login": "octocat",
+    "id": 583231,
+    "type": "User",
+    "site_admin": false
+  },
+  "created": false,
+  "deleted": true,
+  "forced": false,
+  "base_ref": null,
+  "compare": "https://github.com/acme/widgets/compare/4f2c9a1b7d3e...000000000000",
+  "commits": [],
+  "head_commit": null
+}

@@ -548,12 +548,12 @@ async def test_scan_schedule_write_outside_demo(
     world: _World, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, demo: bool
 ) -> None:
     from schemas.scan_schedule import ScanScheduleUpsertIn
-    from services.scan_schedule_service import ScanScheduleForbidden, upsert_project_schedule
+    from services.scan_schedule_service import ScanScheduleScopeNotFound, upsert_project_schedule
 
     _set_demo(monkeypatch, demo)
     payload = ScanScheduleUpsertIn(is_active=False)
     if demo:
-        with pytest.raises(ScanScheduleForbidden):
+        with pytest.raises(ScanScheduleScopeNotFound):
             await upsert_project_schedule(
                 session, world.admin, project_id=world.other_project_id, payload=payload
             )

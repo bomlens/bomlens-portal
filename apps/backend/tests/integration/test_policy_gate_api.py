@@ -86,7 +86,12 @@ async def _seed_team_and_user(client: AsyncClient, *, role: str = "developer"):
     return org, team, user
 
 
-async def _seed_project(client: AsyncClient, *, team_id: uuid.UUID):
+async def _seed_project(
+    client: AsyncClient,
+    *,
+    team_id: uuid.UUID,
+    git_url: str | None = "https://github.com/trustedoss/portal.git",
+):
     factory = await _factory(client)
     async with factory() as session:
         from sqlalchemy import select
@@ -94,7 +99,7 @@ async def _seed_project(client: AsyncClient, *, team_id: uuid.UUID):
         from models import Team
 
         team = (await session.execute(select(Team).where(Team.id == team_id))).scalar_one()
-        project = await make_project(session, team=team)
+        project = await make_project(session, team=team, git_url=git_url)
         project_id = project.id
     return project_id
 
@@ -633,6 +638,156 @@ async def test_post_pr_comment_posted_writes_audit_row(client, monkeypatch) -> N
     assert row.diff["comment_id"] == 987654
     # The GitHub token must never round-trip into the audit trail.
     assert "ghp_test_token" not in str(row.diff)
+
+
+GITLAB_API = "https://git.example.com/gitlab/api/v4"
+
+
+@pytest.mark.parametrize(
+    ("git_url", "provider", "repo", "accepted"),
+    [
+        ("https://github.com/acme/app.git", "github", "acme/app", True),
+        ("https://token@github.com/Acme/App/", "github", "acme/app", True),
+        ("git@github.com:acme/app.git", "github", "acme/app", True),
+        # Both are github.com to git: an absolute path, and SSH over port 443.
+        ("git@github.com:/acme/app.git", "github", "acme/app", True),
+        ("ssh://git@ssh.github.com:443/acme/app.git", "github", "acme/app", True),
+        # Other spellings of the same address.
+        ("https://www.github.com/acme/app", "github", "acme/app", True),
+        ("https://github.com./acme/app.git", "github", "acme/app", True),
+        ("git@github.com.:acme/app.git", "github", "acme/app", True),
+        ("https://github.com/Acme/App.GIT/", "github", "acme/app", True),
+        ("https://git.example.com./gitlab/acme/app.Git", "gitlab", "acme/app", True),
+        ("https://www.github.com.evil.com/acme/app", "github", "acme/app", False),
+        ("https://www.github.com@evil.com/acme/app", "github", "acme/app", False),
+        ("https://evil.www.github.com/acme/app", "github", "acme/app", False),
+        ("https://github.com../acme/app.git", "github", "acme/app", False),
+        ("https://github.com/acme/app.GIT.git", "github", "acme/app", False),
+        ("https://github.com/acme/appXgit", "github", "acme/app", False),
+        ("https://git.example.com/gitlab/acme/sub/app.git", "gitlab", "acme/sub/app", True),
+        ("ssh://git@git.example.com:2222/acme/sub/app.git", "gitlab", "acme/sub/app", True),
+        ("https://github.com/acme/app.git", "github", "acme/other", False),
+        ("https://github.com/acme/app.git", "github", "other/app", False),
+        # What comes before the @ is a user name, not the host.
+        ("https://github.com@evil.com/acme/app.git", "github", "acme/app", False),
+        ("git@github.com@evil.com:/acme/app.git", "github", "acme/app", False),
+        ("https://git.example.com@evil.com/gitlab/acme/app", "gitlab", "acme/app", False),
+        # The same path on another host is another repository.
+        ("https://git.example.com/acme/app.git", "github", "acme/app", False),
+        ("https://github.com/acme/app.git", "gitlab", "acme/app", False),
+        ("https://git.example.com/acme/app.git", "gitlab", "acme/app", False),
+        ("https://git.example.com/gitlab/acme/app.git", "gitlab", "gitlab/acme/app", False),
+        (None, "github", "acme/app", False),
+        ("not a url", "github", "acme/app", False),
+    ],
+)
+async def test_a_comment_goes_to_the_projects_own_repository(
+    client,
+    monkeypatch,
+    git_url: str | None,
+    provider: str,
+    repo: str,
+    accepted: bool,
+) -> None:
+    from api.v1 import policy_gate as pg
+    from services.sca_comment import PostedComment
+
+    calls: list[str] = []
+
+    async def forge(**kwargs):
+        calls.append(kwargs["repo_full_name"])
+        return PostedComment(status="posted", comment_id=1, comment_url=None, body_preview="b")
+
+    monkeypatch.setenv("GITLAB_API_BASE", GITLAB_API)
+    monkeypatch.setattr(pg, "post_pr_comment", forge)
+    monkeypatch.setattr(pg, "_resolve_comment_token", lambda _provider: "token")
+    _, team, user = await _seed_team_and_user(client)
+    project_id = await _seed_project(client, team_id=team.id, git_url=git_url)
+    scan_id = await _seed_succeeded_scan(client, project_id=project_id)
+    url = f"/v1/scans/{scan_id}/post-pr-comment"
+    body = {"provider": provider, "repo_full_name": repo, "pr_number": 7}
+
+    response = await client.post(url, headers=_bearer_for(user), json=body)
+    if accepted:
+        assert response.status_code == 200, response.text
+        assert calls == [repo]
+        return
+    assert response.status_code == 422, response.text
+    assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["title"] == "Repository Mismatch"
+    assert calls == []
+
+    # Who may post is answered first, and a dry run posts nothing to check.
+    _, _, outsider = await _seed_team_and_user(client)
+    hidden = await client.post(url, headers=_bearer_for(outsider), json=body)
+    assert hidden.status_code == 404, hidden.text
+    rehearsal = await client.post(url, headers=_bearer_for(user), json={**body, "dry_run": True})
+    assert rehearsal.status_code == 200, rehearsal.text
+
+
+@pytest.mark.parametrize(
+    ("aliases", "git_url", "repo", "reason"),
+    [
+        ("", "https://code.example/gitlab/acme/app.git", "acme/app", "GITLAB_HOST_ALIASES"),
+        ("other.example", "git@code.example:acme/app.git", "acme/app", "GITLAB_HOST_ALIASES"),
+        (" x.example, Code.Example ,", "https://code.example/gitlab/acme/app", "acme/app", None),
+        ("code.example", "git@code.example:acme/app.git", "acme/app", None),
+        ("code.example.", "git@code.example:acme/app.git", "acme/app", None),
+        # The name the portal calls stays accepted, and the path still decides.
+        ("code.example", "git@git.example.com:acme/app.git", "acme/app", None),
+        ("code.example", "git@code.example:acme/app.git", "acme/other", "renamed or moved"),
+        ("code.example", "https://code.example/acme/app.git", "acme/app", "renamed or moved"),
+        ("code.example", "git@code.example.evil:acme/app.git", "acme/app", "GITLAB_HOST_ALIASES"),
+        ("code.example", None, "acme/app", "no usable git_url"),
+    ],
+)
+def test_other_host_names_of_the_same_gitlab(
+    monkeypatch, aliases: str, git_url: str | None, repo: str, reason: str | None
+) -> None:
+    from services.sca_comment import SCACommentRepositoryMismatch, assert_comment_repository
+
+    monkeypatch.setenv("GITLAB_API_BASE", GITLAB_API)
+    monkeypatch.setenv("GITLAB_HOST_ALIASES", aliases)
+    if reason is None:
+        assert_comment_repository(git_url, provider="gitlab", repo_full_name=repo)
+        return
+    with pytest.raises(SCACommentRepositoryMismatch, match=reason) as refused:
+        assert_comment_repository(git_url, provider="gitlab", repo_full_name=repo)
+    # The CI templates print the title and the reason, cut at 300 characters.
+    assert len(f"{refused.value.title}: {refused.value}") <= 300
+
+
+def test_an_alias_that_is_not_a_host_name_is_reported(monkeypatch) -> None:
+    """It can match nothing, so the log says so. The value may hold a password."""
+    from structlog.testing import capture_logs
+
+    from services.sca_comment import gitlab_host_aliases
+
+    monkeypatch.setenv(
+        "GITLAB_HOST_ALIASES",
+        "https://user:hunter2@a.example,b.example:8443,c.example/gitlab,D.example,fd00::1",
+    )
+    with capture_logs() as logs:
+        assert gitlab_host_aliases() == {"d.example", "fd00::1"}
+    (entry,) = [e for e in logs if e["event"] == "gitlab_host_aliases_ignored"]
+    assert entry["log_level"] == "warning"
+    assert entry["ignored_positions"] == [1, 2, 3]
+    assert "hunter2" not in str(logs)
+
+    monkeypatch.setenv("GITLAB_HOST_ALIASES", "d.example, ,")
+    with capture_logs() as logs:
+        assert gitlab_host_aliases() == {"d.example"}
+    assert logs == []
+
+
+def test_the_gitlab_names_are_not_githubs(monkeypatch) -> None:
+    from services.sca_comment import SCACommentRepositoryMismatch, assert_comment_repository
+
+    monkeypatch.setenv("GITLAB_HOST_ALIASES", "code.example")
+    with pytest.raises(SCACommentRepositoryMismatch, match="github.com"):
+        assert_comment_repository(
+            "https://code.example/acme/app.git", provider="github", repo_full_name="acme/app"
+        )
 
 
 async def test_post_pr_comment_dry_run_writes_no_audit_row(client) -> None:

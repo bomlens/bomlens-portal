@@ -563,7 +563,8 @@ class PostPRCommentRequest(BaseModel):
             "longer. GitLab takes the full path including any groups it nests "
             "under, such as `group/subgroup/project`. Validated per provider "
             "so the service never builds an API path out of a segment count it "
-            "did not expect."
+            "did not expect. It must be the repository of the project's "
+            "`git_url`, except in a dry run (422 otherwise)."
         ),
     )
     pr_number: int = Field(

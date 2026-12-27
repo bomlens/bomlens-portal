@@ -213,7 +213,6 @@ async def test_a_delivery_pins_the_commit_it_names(
 @pytest.mark.parametrize(
     ("case", "value"),
     [
-        ("github_push", "0" * 40),
         ("github_push", "--upload-pack=touch /tmp/pwned"),
         ("github_push", "a" * 39),
         ("github_push", None),

@@ -1361,6 +1361,53 @@ async def test_bulk_transition_partial_failure_returns_200_with_mixed_rows(
     assert by_id[missing_id]["status_code"] == 404
 
 
+@pytest.mark.parametrize("target", ["exploitable", "not_affected", "false_positive"])
+@pytest.mark.parametrize("justification", [None, "", "too short", "   short   "])
+async def test_bulk_transition_needs_a_reason_where_the_single_change_does(
+    client, target: str, justification: str | None
+) -> None:
+    """The refused row stays as it was, and a row already there is a success."""
+    _, team, user = await _seed_team_with_user(client)
+    project_id, scan_id = await _seed_scanned_project(client, team_id=team.id)
+    moving = await _seed_finding(client, scan_id=scan_id, initial_status="analyzing")
+    there = await _seed_finding(client, scan_id=scan_id, initial_status=target)
+    illegal = await _seed_finding(client, scan_id=scan_id, initial_status="new")
+    headers = _bearer_for(user)
+    body = {"target_status": target}
+    if justification is not None:
+        body["justification"] = justification
+
+    response = await client.post(
+        f"/v1/projects/{project_id}/vulnerabilities:bulk-transition",
+        headers=headers,
+        json={**body, "finding_ids": [str(moving), str(there), str(illegal)]},
+    )
+    assert response.status_code == 200, response.text
+    outcome = {
+        r["finding_id"]: (r["status_code"], r["error"]) for r in response.json()["results"]
+    }
+    assert outcome == {
+        str(moving): (422, "justification_required"),
+        str(there): (200, "already_at_target"),
+        str(illegal): (422, "invalid_transition"),
+    }
+    detail = (await client.get(f"/v1/vulnerability_findings/{moving}", headers=headers)).json()
+    assert detail["status"] == "analyzing"
+
+    response = await client.post(
+        f"/v1/projects/{project_id}/vulnerabilities:bulk-transition",
+        headers=headers,
+        json={
+            "finding_ids": [str(moving)],
+            "target_status": target,
+            "justification": "ten chars!",
+        },
+    )
+    assert response.json()["succeeded"] == 1, response.text
+    detail = (await client.get(f"/v1/vulnerability_findings/{moving}", headers=headers)).json()
+    assert (detail["status"], detail["analysis_justification"]) == (target, "ten chars!")
+
+
 async def test_bulk_transition_developer_to_suppressed_is_per_row_403(client) -> None:
     """Developer attempts a bulk → suppressed: row reports 403, envelope is 200."""
     _, team, user = await _seed_team_with_user(client, role="developer")

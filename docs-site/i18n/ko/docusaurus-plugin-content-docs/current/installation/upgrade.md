@@ -177,6 +177,11 @@ GitHub, Google, OIDC로 로그인한다면 제공자에 등록한 콜백 주소�
 
 `PORTAL_PUBLIC_URL`이 사용자가 접속하는 주소와 다른 호스트이면 콜백도 그 주소로 바뀌므로 그 주소를 등록하세요. 다른 호스트에서 시작한 제공자 로그인은 먼저 공개 주소로 옮겨 가서 그곳에서 끝나므로, 사용자가 공개 주소에 접속할 수 있어야 합니다. `DOMAIN`과 `PORTAL_PUBLIC_URL`을 모두 설정하지 않으면 요청의 주소를 쓰지 않고, 제공자를 통한 로그인은 503을 반환합니다. 포털을 `http://`로 연다면 메일의 링크가 동작하도록 `PORTAL_PUBLIC_URL`에 그 주소를 설정하세요. Helm에서 `ingress.tls.enabled`가 `false`이면 이 경우에 해당하는지 확인하세요. 제공자를 통한 로그인에는 `https://`가 필요합니다. `http://` 포털에서는 브라우저가 로그인 쿠키를 보관하지 않습니다.
 
+## 0.31.1로 올릴 때: 자동화와 코멘트 {#automation-0-31-1}
+
+- `POST /v1/projects/{id}/vulnerabilities:bulk-transition`으로 SCA 결과 여러 건의 상태를 바꾸는 자동화는 `exploitable`, `not_affected`, `false_positive`로 바꿀 때 10자 이상의 `justification`을 보내야 합니다. 거부된 행이 있어도 응답은 HTTP 200이므로 `failed`와 각 행의 `error`(`justification_required`)를 확인하세요.
+- 풀 리퀘스트와 머지 요청 코멘트는 프로젝트의 **Git URL**에 적힌 저장소에 달고, 다른 저장소에는 `422`로 답합니다. 코멘트를 받는 프로젝트의 Git URL을 확인하세요. 프로젝트가 같은 GitLab의 다른 호스트 이름으로 클론한다면 그 이름을 `GITLAB_HOST_ALIASES`에 적으세요([GitLab CI](../ci-integration/gitlab-ci.md)).
+
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 
 | 지금 버전 | 올리는 순서 |

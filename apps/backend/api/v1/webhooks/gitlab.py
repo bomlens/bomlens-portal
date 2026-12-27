@@ -42,6 +42,7 @@ from core.errors import problem_response
 from core.ratelimit import limiter
 from services.webhook_service import (
     WebhookError,
+    names_no_commit,
     process_gitlab_webhook,
 )
 
@@ -99,7 +100,11 @@ def _extract_delivery_id(
          (``SecureRandom.uuid`` in ``WebHookService#build_headers``), so it
          separates deliveries but changes on a resend.
       2. ``object_attributes.id`` plus the head SHA (merge request hooks).
-      3. ``checkout_sha`` (push hooks — at least unique per push).
+      3. ``before`` of a push that deleted its branch. It comes ahead of
+         ``checkout_sha``, whose id belongs to the push of that commit. A
+         deletion is ignored, so two branches deleted at one commit may share
+         the id.
+      4. ``checkout_sha`` (push hooks: at least unique per push).
 
     The merge-request fallback must include the head SHA. ``object_attributes.id``
     identifies the merge request itself, not the delivery, so on its own every
@@ -125,6 +130,9 @@ def _extract_delivery_id(
             if isinstance(head_sha, str) and head_sha:
                 return f"obj:{oid}:{head_sha}"
             return f"obj:{oid}"
+    before = payload.get("before")
+    if names_no_commit(payload.get("after")) and isinstance(before, str) and before:
+        return f"deleted:{before}"
     sha = payload.get("checkout_sha")
     if isinstance(sha, str) and sha:
         return f"sha:{sha}"

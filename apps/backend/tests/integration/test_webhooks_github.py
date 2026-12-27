@@ -1218,3 +1218,61 @@ async def test_a_push_records_its_sender_on_a_system_scan(
     assert scan.scan_metadata.get("vcs_sender") == recorded
     assert ("vcs_sender" in scan.scan_metadata) == (recorded is not None)
     assert (scan.started_by_system, scan.requested_by_user_id) == (True, None)
+
+
+@pytest.mark.parametrize(
+    ("changes", "outcome"),
+    [
+        ({}, "ignored"),
+        # Either sign of a deletion is enough, for a tag as well.
+        ({"ref": "refs/tags/v1.2.0", "deleted": None}, "ignored"),
+        ({"after": None}, "ignored"),
+        # A repository that uses SHA-256 object names.
+        ({"deleted": None, "after": "0" * 64}, "ignored"),
+        # A new branch: the commit before it is the empty one, not the one after.
+        (
+            {
+                "created": True,
+                "deleted": False,
+                "before": "0" * 40,
+                "after": "4f2c9a1b7d3e5081ac6420f9e8b1d7c3a5920e64",
+            },
+            "enqueued",
+        ),
+    ],
+)
+async def test_deleting_a_branch_does_not_scan(
+    client: AsyncClient,
+    captured_dispatches: list[str],
+    changes: dict[str, object],
+    outcome: str,
+) -> None:
+    """GitHub reports a deletion as a push. The delivery is recorded and starts
+    no scan."""
+    project, secret = await _make_github_project(client)
+    payload = json.loads((FIXTURES / "github_push_branch_deleted.json").read_text())
+    payload["repository"]["clone_url"] = project.git_url
+    payload = {**payload, **changes}
+    body = json.dumps(payload).encode()
+    delivery_id = str(uuid.uuid4())
+    response = await client.post(
+        "/v1/webhooks/github",
+        content=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Hub-Signature-256": _sign(body, secret),
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": delivery_id,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == outcome
+    assert len(captured_dispatches) == (1 if outcome == "enqueued" else 0)
+    factory = await _factory(client)
+    async with factory() as session:
+        recorded = (
+            await session.execute(
+                select(WebhookDelivery.outcome).where(WebhookDelivery.delivery_id == delivery_id)
+            )
+        ).scalar_one()
+    assert recorded == outcome

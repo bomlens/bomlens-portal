@@ -177,18 +177,16 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 
 | 이벤트 | 동작 |
 |---|---|
-| GitHub `push` — 모든 브랜치·태그, 브랜치를 삭제하는 푸시 포함 | 그 ref를 키로 `source` 스캔을 트리거합니다. |
+| GitHub `push` — 모든 브랜치·태그 | 그 ref를 키로 `source` 스캔을 트리거합니다. |
 | GitHub `pull_request` — `opened`, `synchronize`, `reopened` | `pr-<번호>`를 키로 `source` 스캔을 트리거합니다. |
 | GitLab `Push Hook` — 모든 브랜치 | 그 ref를 키로 `source` 스캔을 트리거합니다. 태그 푸시는 `Tag Push Hook`으로 오며 스캔하지 않습니다. |
 | GitLab `Merge Request Hook` — `open`, `reopen`, `update` | `mr-<iid>`를 키로 `source` 스캔을 트리거합니다. |
 
-다른 이벤트는 수락되지만(200) 스캔을 트리거하지 않습니다. 위 목록 밖의 풀 리퀘스트 action도 마찬가지입니다. `closed`, `labeled`, `assigned` 같은 것들은 의존성 구성을 바꿀 수 없기 때문입니다. 수락된 전송은 모두 `webhook_deliveries`에 기록되고, 감사 리스너가 이를 `action=create`, `target_table=webhook_deliveries`로 남깁니다.
+다른 이벤트는 수락되지만(200) 스캔을 트리거하지 않습니다. 위 목록 밖의 풀 리퀘스트 action도 마찬가지입니다. `closed`, `labeled`, `assigned` 같은 것들은 의존성 구성을 바꿀 수 없기 때문입니다. 브랜치나 태그를 지우는 푸시도 스캔하지 않습니다. 수락된 전송은 모두 `webhook_deliveries`에 기록되고, 감사 리스너가 이를 `action=create`, `target_table=webhook_deliveries`로 남깁니다.
 
 바쁜 저장소에 적용하기 전에 알아 둘 것이 둘 있습니다.
 
 브랜치 필터가 없습니다. 어느 브랜치나 태그로 푸시해도 스캔이 큐에 들어가므로, 여러 브랜치를 한꺼번에 푸시하면 ref마다 하나씩 쌓입니다. 이 양이 부담되면 Git 호스트 쪽에서 원하는 이벤트만 선택하세요.
-
-브랜치를 삭제하는 푸시도 GitHub의 `push` 이벤트로 오며 포털은 이를 걸러 내지 않습니다. 삭제된 ref는 가져올 수 없으므로 스캔은 기본 브랜치로 넘어가고(아래 설명), 삭제된 브랜치 이름으로 저장됩니다. 이런 스캔은 기본 브랜치를 설명하는 것이니 무시하세요.
 
 스캔은 자신을 트리거한 ref를 체크아웃합니다. 푸시된 브랜치이거나 풀 리퀘스트의 merge ref입니다. 그래서 의존성을 추가한 풀 리퀘스트는 그 이벤트가 만든 스캔에 그대로 보입니다.
 
@@ -202,7 +200,7 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 |---|---|
 | `enqueued` | 스캔이 만들어졌습니다. `scan_id`가 그 스캔입니다. |
 | `duplicate` | 이 프로젝트에 이미 기록된 전송 id입니다. 같은 전송이 다시 온 것(예: Git 호스트에서 다시 보낸 경우)이며, 아무것도 하지 않은 것이 맞습니다. |
-| `ignored` | 스캔 대상 이벤트가 아닙니다. 목록 밖의 종류이거나, 의존성을 바꿀 수 없는 풀 리퀘스트 action입니다. |
+| `ignored` | 스캔 대상 이벤트가 아닙니다. 목록 밖의 종류이거나, 의존성을 바꿀 수 없는 풀 리퀘스트 action이거나, 브랜치나 태그를 지운 푸시입니다. |
 | `skipped_active_scan` | 새 전송이고 스캔 대상이었지만, 그 ref에 이미 대기 중이거나 실행 중인 스캔이 있어 두 번째를 만들지 않았습니다. |
 | `skipped_team_at_capacity` | 소유 팀이 동시 스캔 상한(`SCAN_CONCURRENCY_CAP_PER_TEAM`)에 도달했습니다. |
 | `skipped_disk_full` | 작업 볼륨이 `DISK_HARD_LIMIT_PCT`를 넘었습니다. 운영자 조치가 필요합니다. |

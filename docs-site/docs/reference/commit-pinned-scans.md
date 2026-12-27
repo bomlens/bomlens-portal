@@ -161,8 +161,8 @@ With the setting on, a webhook scan pins the commit its delivery names:
 | GitLab push and tag push | `checkout_sha` |
 | GitLab merge request | `object_attributes.last_commit.id` |
 
-A value that is not a full commit id (a deleted branch's all-zero `after`,
-for example) pins nothing, and the scan runs as an unpinned scan.
+A value that is not a full commit id (a shortened one, for example)
+pins nothing, and the scan runs as an unpinned scan.
 
 A pinned pull request or merge request scan covers the head commit of the
 request, not the result of merging it into the target branch. The commit

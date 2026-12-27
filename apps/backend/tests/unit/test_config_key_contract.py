@@ -472,6 +472,12 @@ def _gitlab_api_base() -> Any:
     return sca_comment.gitlab_api_base()
 
 
+def _gitlab_host_aliases() -> Any:
+    from services import sca_comment
+
+    return sca_comment.gitlab_host_aliases()
+
+
 def _registries() -> Any:
     from services import registry_allowlist
 
@@ -542,6 +548,7 @@ EMPTY_READS_AS_UNSET: dict[str, tuple[Callable[[], Any], str]] = {
     "GITLAB_TOKEN": (_comment_token("gitlab"), "glpat_token"),
     "TRUSTEDOSS_GITLAB_TOKEN": (_comment_token("gitlab"), "glpat_token"),
     "GITLAB_API_BASE": (_gitlab_api_base, "https://gitlab.example/api/v4"),
+    "GITLAB_HOST_ALIASES": (_gitlab_host_aliases, "gitlab.example"),
     "PORTAL_PUBLIC_URL": (_portal_url, "https://portal.example"),
     "CONTAINER_SCAN_ALLOWED_REGISTRIES": (_registries, "registry.example"),
     "OSORI_SNAPSHOT_PATH": (_osori_path, "/data/osori.json"),
@@ -888,6 +895,7 @@ DEFAULTS_READ_ELSEWHERE: dict[str, Callable[[], str]] = {
     "GATE_EPSS_ON_MISSING_DATA": _module_default(
         "services.policy_gate", "_resolve_epss_on_missing_data"
     ),
+    "GITLAB_API_BASE": _module_default("services.sca_comment", "gitlab_api_base"),
     "MALICIOUS_WAIVE_MAX_DAYS": _module_default(
         "services.license_policy_service", "_max_malicious_waive_days"
     ),

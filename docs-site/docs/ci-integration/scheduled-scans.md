@@ -12,7 +12,7 @@ A scheduled scan is one BomLens Portal starts on its own, on a recurring cadence
 The contract is opt-in both ways: with no schedule configured anywhere, nothing scans on its own, and a fresh install behaves exactly as it did before this feature existed. Configuration in this release is **API-only**; there is no settings-page UI yet.
 
 :::note Audience
-`super_admin` setting an organization-wide default cadence, and Team Admin (or above, within that project's team) setting or clearing a project's own cadence. `viewer` and above can read a project's effective schedule.
+`super_admin` setting an organization-wide default cadence, and Team Admin (or above, within that project's team) setting or clearing a project's own cadence. `viewer` and above can read the effective schedule of a project they can see.
 :::
 
 ## Prerequisites
@@ -75,7 +75,7 @@ A schedule that is due does not refire on every tick within its due window; the 
 
 ## API endpoints
 
-All paths are under `/v1/scan-schedules`.
+All paths are under `/v1/scan-schedules`. For a `developer` or higher, a project you cannot see is `404` on every one of them. A caller who is not a `developer` in any group gets `403` on `PUT` and `DELETE`.
 
 | Method | Path | Permission | Description |
 |---|---|---|---|
@@ -166,7 +166,7 @@ The four checks in [How a schedule is defined](#how-a-schedule-is-defined) are t
 
 ### `403 Forbidden` on a `PUT` or `DELETE`
 
-The organization endpoint is `super_admin`-only. The project endpoints require Team Admin or above **on that project's own team**: belonging to a different team, or holding `developer` on the right team, both answer `403`.
+The organization endpoint is `super_admin`-only. The project endpoints require Team Admin or above **on that project's own team**: holding `developer` on it answers `403`. A project you cannot see answers `404` for a `developer` or higher.
 
 ### `404 Not Found` on `GET /projects/{project_id}`
 

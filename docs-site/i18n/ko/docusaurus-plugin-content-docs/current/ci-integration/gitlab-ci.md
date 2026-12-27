@@ -19,6 +19,14 @@ sidebar_label: GitLab CI
   `https://gitlab.com/api/v4` 이고, 자체 호스팅은
   `https://gitlab.example.com/api/v4` 형태입니다.
 
+노트는 `GITLAB_API_BASE`의 호스트에서 프로젝트의 **Git URL**에 적힌 저장소에
+답니다. 다른 저장소이거나 프로젝트에 Git URL이 없으면 포털은 `422`로 답하고, 작업
+로그에 이유가 나옵니다. 프로젝트가 같은 GitLab의 다른 호스트 이름으로 클론한다면 그
+이름들을 `GITLAB_HOST_ALIASES`에 쉼표로 구분해 적습니다
+(`gitlab.example.com,git.internal.example`). 다른 GitLab 서버는 적지 마세요. 그
+서버의 프로젝트를 이 GitLab에서 경로가 같은 프로젝트로 취급하게 됩니다. 포트는
+비교하지 않으므로 한 호스트에서 도는 GitLab 두 대는 구분하지 않습니다.
+
 그 인스턴스가 사내 인증기관의 인증서를 쓴다면 이 호출도 다른 모든 외부 호출과 같은
 방식으로 검증합니다. [사설 인증기관](../admin-guide/private-ca.md)을 봅니다.
 :::
