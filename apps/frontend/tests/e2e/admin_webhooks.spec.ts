@@ -7,7 +7,7 @@ import { test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@critical admin incoming webhooks", () => {
   test.beforeEach(async ({ page }) => {
@@ -16,21 +16,12 @@ test.describe("@critical admin incoming webhooks", () => {
 
   test("lists deliveries, filters by outcome and says what to do", async ({
     page,
-  }, testInfo) => {
-    let seed: SeedSummary;
-    try {
-      seed = seedE2eUser({
-        projectNames: ["admin-e2e-webhooks"],
-        superAdmin: true,
-        withWebhookDeliveries: true,
-      });
-    } catch (err) {
-      testInfo.skip(
-        true,
-        `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
-      return;
-    }
+  }) => {
+    const seed = seedE2eUser({
+      projectNames: ["admin-e2e-webhooks"],
+      superAdmin: true,
+      withWebhookDeliveries: true,
+    });
     const [enqueued, diskFull] = seed.webhook_delivery_ids ?? [];
 
     const auth = new AuthHarness(page);
