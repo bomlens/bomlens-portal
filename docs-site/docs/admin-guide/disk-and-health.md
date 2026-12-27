@@ -168,7 +168,7 @@ Existing in-flight scans are **not** killed; only new submissions are rejected. 
 
 The scan workspace is the `workspace` volume, mounted at `/workspace` in the
 containers. The production compose (`docker-compose.yml`) fixes that path, so
-`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory and removes it when the scan ends, so such a directory outside a running scan is a leftover of a crash. What stays for good are the top-level directories `scan-sources/` (preserved sources and the SBOM of the latest scan of each project), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
+`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory and removes it when the scan ends, so such a directory outside a running scan is a leftover of a crash. What stays for good are the top-level directories `scan-sources/` (for each project, the preserved source and SBOM of the latest scan and of the newest default branch scan), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash

@@ -513,7 +513,7 @@ Each license carries **obligations**: duties you must honor when redistributing 
 - **Copyleft** — release derivative works under the same license terms.
 - **Modifications** — state changes prominently in modified files.
 - **Dynamic linking** — LGPL-style: end-users must be able to relink against a modified library.
-- **Patent** - a patent grant and its termination terms (for example Apache-2.0 §3, MPL-2.0 §5.2).
+- **Patent** - what the license says about patents, such as a grant and what ends it (for example Apache-2.0 §3, MPL-2.0 §2.1 and §5.2).
 
 `no-endorsement` (do not use the project name to endorse derivatives) is a known kind that the catalog does not produce today.
 

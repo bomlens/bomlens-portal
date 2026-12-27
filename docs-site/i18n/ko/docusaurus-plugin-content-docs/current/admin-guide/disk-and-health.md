@@ -161,7 +161,7 @@ DISK_HARD_LIMIT_PCT=95
 
 ### 1. 원인 식별
 
-스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업하고 스캔이 끝나면 지웁니다. 그러므로 실행 중인 스캔이 아닌데 남은 이런 디렉터리는 비정상 종료의 잔여물입니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 최근 스캔의 보관 소스와 SBOM), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
+스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업하고 스캔이 끝나면 지웁니다. 그러므로 실행 중인 스캔이 아닌데 남은 이런 디렉터리는 비정상 종료의 잔여물입니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 가장 최근 스캔과 가장 최근 기본 브랜치 스캔의 보관 소스와 SBOM), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
