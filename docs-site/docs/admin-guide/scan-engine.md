@@ -347,7 +347,7 @@ The engine worker decides right before it would copy the files, from what it fet
 | The default branch, or a branch or tag of the registered repository, however the scan was started | Yes |
 | A pull request or merge request, started by its [webhook](../ci-integration/webhooks.md#events-that-trigger-a-scan), when the delivery says that its source is the same repository | Yes |
 | The same from a fork, from a fork that has been deleted, or when the delivery does not say | No |
-| A pull request or merge request scanned from the screen, the API or a CI job, also one from the same repository: the portal has nothing to confirm its source with | No |
+| A pull request or merge request scanned from the screen, the API or a CI job, also one from the same repository: the portal has nothing to confirm its source with. A GitLab [merged results pipeline or merge train](../ci-integration/gate-mode.md#merged-results) that names its commit is one too, although it names the source branch as its ref | No |
 | A commit id given as the ref, or any other kind of ref | No |
 | A ref that was gone when the worker fetched it, so the default branch was scanned in its place | No |
 | An uploaded source archive, also one a CI job uploads: an archive does not say where it comes from | No |

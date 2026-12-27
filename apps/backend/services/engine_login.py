@@ -20,6 +20,12 @@ say what it is. :data:`FETCHED_REF_KEY` holds the full name git reported, and
 :data:`CHANGE_REQUEST_KEY` what the webhook receiver read from a signed
 delivery. Both are the server's: ``trigger_scan`` drops them from a request,
 and the second counts only on a scan the server itself started.
+
+One checkout is not described by the ref: a merge request's merged result. It is
+fetched by its commit id and is on no branch, while the ref beside it is the
+request's source branch. The worker marks it (``models.scan.MERGED_RESULT_KEY``)
+and it counts as a change request: nothing in that check says what the request
+merges into, so its contents may be on no branch either.
 """
 
 from __future__ import annotations
@@ -30,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from integrations.vcs import change_request_number, confirmed_change_request
+from models.scan import MERGED_RESULT_KEY
 
 if TYPE_CHECKING:
     from models import Scan
@@ -96,6 +103,8 @@ def withheld_reason(scan: Scan) -> str | None:
     metadata = scan.scan_metadata or {}
     if str(metadata.get("source_type", "git")).strip().lower() != "git":
         return UPLOADED_SOURCE
+    if MERGED_RESULT_KEY in metadata:
+        return CHANGE_REQUEST
     fetched = metadata.get(FETCHED_REF_KEY)
     if scan.sha_source == "ref_fallback":
         # The default branch was scanned under the name of a ref nobody could

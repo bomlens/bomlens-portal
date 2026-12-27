@@ -98,8 +98,27 @@ class _Remote:
             f"refs/keep-around/{self.request}",
         ):
             _git("update-ref", ref, self.request, cwd=self.path)
+        self._merge_request_8(work)
         # As GitHub and GitLab do: a commit by its id, a fork's included.
         _git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.path)
+
+    def _merge_request_8(self, work: Path) -> None:
+        """Merge request 8 merges ``feature``. GitLab made two commits for it that
+        are on no branch: the merged result and the merge train's."""
+        _git("checkout", "-q", "-b", "feature", cwd=work)
+        self.feature = self._commit(work, "feature")
+        _git("push", "-q", str(self.path), "feature", cwd=work)
+        _git("update-ref", "refs/merge-requests/8/head", self.feature, cwd=self.path)
+        self.results = {}
+        for kind in ("merge", "train"):
+            (work / "which.txt").write_text(kind, encoding="utf-8")
+            _git("add", "which.txt", cwd=work)
+            sha = _git(
+                "commit-tree", _git("write-tree", cwd=work),
+                "-p", self.main, "-p", self.feature, "-m", kind, cwd=work,
+            )  # fmt: skip
+            _git("push", "-q", str(self.path), f"{sha}:refs/merge-requests/8/{kind}", cwd=work)
+            self.results[kind] = sha
 
     @staticmethod
     def _commit(work: Path, label: str) -> str:
@@ -380,6 +399,49 @@ async def test_a_webhook_scan(
     assert (CHANGE_REQUEST_KEY in metadata) is case.endswith("same_repository")
 
 
+@pytest.mark.parametrize("ref", ["feature", "refs/heads/feature"])
+@pytest.mark.parametrize(
+    ("event", "commit", "expected"),
+    [
+        ("merged_result", "merge", "change_request"),
+        ("merge_train", "train", "change_request"),
+        # A pipeline of the branch, and a merge request pipeline on the branch's
+        # own commit: what is scanned is on the branch.
+        (None, "feature", None),
+        ("detached", "feature", None),
+        ("merged_result", "feature", None),
+    ],
+)
+async def test_a_gitlab_job_that_names_its_branch_and_commit(
+    client: AsyncClient,
+    remote: _Remote,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    event: str | None,
+    commit: str,
+    expected: str | None,
+    ref: str,
+) -> None:
+    """The template sends the source branch as the ref, also when the commit is
+    one GitLab made of the merge request."""
+    monkeypatch.setenv("COMMIT_PINNED_SCANS_ENABLED", "true")
+    project, headers = await _seed(client, "gitlab")
+    sha = remote.feature if commit == "feature" else remote.results[commit]
+    metadata: dict[str, Any] = {"ref": ref, "merge_request_iid": "8"}
+    if event is not None:
+        metadata["merge_request_event_type"] = event
+    response = await client.post(
+        f"/v1/projects/{project.id}/scans",
+        json={"kind": "source", "commit_sha": sha, "metadata": metadata},
+        headers=headers,
+    )
+    assert response.status_code in (201, 202), response.text
+    reason, recorded = _after_checkout(response.json()["id"], tmp_path)
+    assert recorded.get("merged_result_of") == (None if commit == "feature" else "8")
+    assert recorded[FETCHED_REF_KEY] == "refs/heads/feature"
+    assert reason == expected
+
+
 #: What a caller can send, and what the login decision must say.
 _CALLER_REFS: list[tuple[object, str | None]] = [
     (None, None),
@@ -552,6 +614,7 @@ async def test_a_scan_run_again_forgets_what_the_first_run_fetched(
     with sync_session_scope() as session:
         scan = session.get(Scan, uuid.UUID(scan_id))
         assert scan is not None
+        scan.scan_metadata = {**scan.scan_metadata, "merged_result_of": "8"}
         scan_source._reset_scan_for_rerun(session, scan)
         session.commit()
         assert engine_login.withheld_reason(scan) == "ref_unknown"

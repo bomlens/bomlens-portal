@@ -2494,6 +2494,7 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     scan.ref_tip_sha = None
     metadata = dict(scan.scan_metadata or {})
     metadata.pop(FETCHED_REF_KEY, None)
+    metadata.pop(MERGED_RESULT_KEY, None)
     scan.scan_metadata = metadata
 
 
