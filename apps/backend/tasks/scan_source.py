@@ -1851,8 +1851,14 @@ def find_on_ref(
     resolve_option: str | None,
     credential: str | None,
     pinned_sha: str,
+    fetched_ref: str | None,
 ) -> str:
     """Prove *pinned_sha* is on *stated_ref*; return the ref tip it was checked against.
+
+    *fetched_ref* is the full name the scan tree's fetch got for *stated_ref*
+    (:func:`read_fetched_ref`), which is what the scan records. Every fetch here
+    asks for the short name again, so each has to get that same ref: a branch
+    may be gone by now and a tag have its name.
 
     Deepens the ref's history in *probe* step by step, up to
     ``COMMIT_PINNED_SCAN_MAX_ANCESTRY_COMMITS``. Fails with "is not on" when
@@ -1879,6 +1885,12 @@ def find_on_ref(
             credential=credential,
             depth=depth,
         )
+        now = read_fetched_ref(probe)
+        if now != fetched_ref:
+            raise _FetchAborted(
+                f"the stated ref {stated_ref} was {fetched_ref or 'unnamed'} at first and"
+                f" {now or 'unnamed'} when its history was read; start the scan again"
+            )
         # The ref may have moved on since the scan tree's fetch; a newer tip
         # still has the same ancestors.
         tip = _read_fetched_tip(probe, stated_ref)
@@ -2042,6 +2054,7 @@ def fetch_pinned_commit(
                 resolve_option=resolve_option,
                 credential=credential,
                 pinned_sha=pinned_sha,
+                fetched_ref=fetched_ref,
             )
         except _NotOnRef as missing:
             if merge_request is None:
@@ -2112,9 +2125,15 @@ def read_fetched_ref(target: Path) -> str | None:
 
     The asked-for name does not say: git takes ``pull/7/merge`` for
     ``refs/pull/7/merge``, and a commit id for any commit the host has.
+    *target* is a working tree or a bare repository.
     """
+    folder = target / ".git"
     try:
-        lines = (target / ".git" / "FETCH_HEAD").read_text(encoding="utf-8").splitlines()
+        lines = (
+            ((folder if folder.is_dir() else target) / "FETCH_HEAD")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
     except (OSError, UnicodeDecodeError):
         return None
     match = _FETCH_HEAD_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
