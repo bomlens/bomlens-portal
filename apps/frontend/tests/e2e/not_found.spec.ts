@@ -13,7 +13,7 @@
  * Each one should now name what happened and offer a way back, and the way
  * back should work.
  *
- * Pre-requisites (auto-skip otherwise), identical to the other authenticated
+ * Pre-requisites (the seed fails otherwise), identical to the other authenticated
  * specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
@@ -24,28 +24,12 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const PROJECT_NAME = "not-found-smoke";
 
 /** A syntactically valid id that the backend will not know. */
 const ABSENT_ID = "00000000-0000-4000-8000-000000000000";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 test.describe("@not-found addresses that do not resolve", () => {
   test.beforeEach(async ({ page }) => {
@@ -55,9 +39,8 @@ test.describe("@not-found addresses that do not resolve", () => {
 
   test("a mistyped path lands on the 404 screen, which leads back to the dashboard", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -85,9 +68,8 @@ test.describe("@not-found addresses that do not resolve", () => {
 
   test("an unknown finding id explains itself and offers the list", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -110,9 +92,8 @@ test.describe("@not-found addresses that do not resolve", () => {
 
   test("an unknown scan id explains itself and offers the scan list", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);

@@ -16,7 +16,7 @@
  *   4. Close the tab mid-scan → a fresh page still loads (server decoupled
  *      from the gone client; the scan keeps running in Celery).
  *
- * Pre-requisites (auto-skip otherwise), identical to scan_flow.spec.ts:
+ * Pre-requisites (the seed fails otherwise), identical to scan_flow.spec.ts:
  *   - docker-compose -f docker-compose.dev.yml up -d  (worker in mock backend)
  *   - python3 on PATH for the seed helper.
  *
@@ -27,33 +27,17 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + python3 on PATH: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@abandonment client resilience", () => {
   test.beforeEach(async ({ page }) => {
     await new AuthHarness(page).clearAuthState();
   });
 
-  test("1) reload mid scan-progress re-bootstraps cleanly", async ({ page }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  test("1) reload mid scan-progress re-bootstraps cleanly", async ({
+    page,
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
     await auth.gotoLogin();
@@ -77,9 +61,8 @@ test.describe("@abandonment client resilience", () => {
 
   test("2) network drop mid-stream degrades gracefully + recovers", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
     await auth.gotoLogin();
@@ -100,9 +83,8 @@ test.describe("@abandonment client resilience", () => {
 
   test("3) cancelled PDF download leaves the page responsive", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
     await auth.gotoLogin();
@@ -123,9 +105,8 @@ test.describe("@abandonment client resilience", () => {
   test("4) closing the tab mid-scan leaves the server serving a fresh page", async ({
     context,
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
     await auth.gotoLogin();

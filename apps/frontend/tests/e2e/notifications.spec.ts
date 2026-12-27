@@ -15,7 +15,7 @@
  * is rooted in `data-testid` (locale-agnostic — EN/KO renders pass on the
  * same scenarios). No `page.waitForTimeout()` calls (harness gate).
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  */
@@ -23,23 +23,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { NotificationsHarness } from "../_harness/NotificationsHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@manual-aligned notifications", () => {
   test.beforeEach(async ({ page }) => {
@@ -49,11 +33,10 @@ test.describe("@manual-aligned notifications", () => {
 
   test("1) header bell click navigates to /notifications (no dropdown)", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["notifications-bell-nav"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -68,11 +51,10 @@ test.describe("@manual-aligned notifications", () => {
 
   test("2) inbox page mounts with empty card for a fresh user", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["notifications-inbox-empty"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -88,13 +70,10 @@ test.describe("@manual-aligned notifications", () => {
     await notifications.expectUnreadCount(0);
   });
 
-  test("3) a preference switch saves on change", async ({
-    page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("3) a preference switch saves on change", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["notifications-prefs-save"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -157,11 +136,10 @@ test.describe("@manual-aligned notifications", () => {
     for (const variant of adversarialPayloads) {
       test(`PR #36 M3 guard — ${variant.name} returns 422 + Problem`, async ({
         page,
-      }, testInfo) => {
-        const seed = tryAcquireSeed(testInfo, {
+      }) => {
+        const seed = seedE2eUser({
           projectNames: [`notif-adversarial-${slug(variant.name)}`],
         });
-        if (seed === null) return;
 
         const auth = new AuthHarness(page);
         await auth.gotoLogin();

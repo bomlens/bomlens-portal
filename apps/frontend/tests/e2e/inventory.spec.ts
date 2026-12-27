@@ -30,29 +30,13 @@ function uniquePrefix(testInfo: import("@playwright/test").TestInfo): string {
   return `inv${RUN_TOKEN}s${seedSequence}r${testInfo.retry}`;
 }
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
   opts: { projectNames: string[]; shareComponents?: boolean },
-): Promise<{ seed: SeedSummary; prefix: string } | null> {
+): Promise<{ seed: SeedSummary; prefix: string }> {
   const prefix = uniquePrefix(testInfo);
-  const seed = tryAcquireSeed(testInfo, {
+  const seed = seedE2eUser({
     projectNames: opts.projectNames,
     withScan: true,
     componentCount: 3,
@@ -64,7 +48,6 @@ async function bootstrap(
     shareComponents: opts.shareComponents ?? false,
     withRefreshToken: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -80,8 +63,7 @@ test.describe("@inventory organization-wide components", () => {
   test("I1) the sidebar reaches the inventory and it reports a total", async ({
     page,
   }, testInfo) => {
-    const boot = await bootstrap(testInfo, page, { projectNames: ["inv-solo"] });
-    if (boot === null) return;
+    await bootstrap(testInfo, page, { projectNames: ["inv-solo"] });
 
     const inventory = new InventoryHarness(page);
     await page.goto("http://localhost:5173/projects");
@@ -100,7 +82,6 @@ test.describe("@inventory organization-wide components", () => {
       projectNames: ["inv-one", "inv-two"],
       shareComponents: true,
     });
-    if (boot === null) return;
     const { prefix } = boot;
 
     const inventory = new InventoryHarness(page);
@@ -121,7 +102,6 @@ test.describe("@inventory organization-wide components", () => {
       projectNames: ["inv-drawer-a", "inv-drawer-b"],
       shareComponents: true,
     });
-    if (boot === null) return;
     const { prefix } = boot;
 
     const inventory = new InventoryHarness(page);
@@ -141,7 +121,6 @@ test.describe("@inventory organization-wide components", () => {
     const boot = await bootstrap(testInfo, page, {
       projectNames: ["inv-search"],
     });
-    if (boot === null) return;
     const { prefix } = boot;
 
     const inventory = new InventoryHarness(page);
@@ -168,10 +147,9 @@ test.describe("@inventory organization-wide components", () => {
   test("I5) a fruitless search shows the generic empty state", async ({
     page,
   }, testInfo) => {
-    const boot = await bootstrap(testInfo, page, {
+    await bootstrap(testInfo, page, {
       projectNames: ["inv-nomatch"],
     });
-    if (boot === null) return;
 
     const inventory = new InventoryHarness(page);
     await inventory.goto();

@@ -16,7 +16,7 @@
  * reaching into the store, and the second is what `auth.spec.ts` already
  * does for the interceptor.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -26,39 +26,20 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@session-return signing in returns you to the deep link", () => {
   test.beforeEach(async ({ page }) => {
     await new AuthHarness(page).clearAuthState();
   });
 
-  test("a deep link survives the sign-in it triggers", async ({
-    page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("a deep link survives the sign-in it triggers", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["a5-deep-link"],
       withScan: true,
       componentCount: 3,
       componentPrefix: `a5dl${Date.now().toString(36)}`,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -84,13 +65,10 @@ test.describe("@session-return signing in returns you to the deep link", () => {
     expect(new URL(page.url()).searchParams.get("tab")).toBe("components");
   });
 
-  test("a return target pointing off-site is dropped", async ({
-    page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("a return target pointing off-site is dropped", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["a5-open-redirect"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);

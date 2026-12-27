@@ -13,7 +13,7 @@
  * Tagged `@transition-approvals`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { ApprovalsHarness, type TransitionQueueStub } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
@@ -22,20 +22,12 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    return seedE2eUser({
-      projectNames: ["approvals-findings"],
-      extraMembers: 1,
-      extraTeamAdmin: true,
-    });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  return seedE2eUser({
+    projectNames: ["approvals-findings"],
+    extraMembers: 1,
+    extraTeamAdmin: true,
+  });
 }
 
 function row(
@@ -166,9 +158,8 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
 
   test("a Group Admin decides findings, holds and exceptions, and reads each refusal", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = groupAdmin(seed);
     const approvals = await signIn(page, admin.email, seed.password);
     const stub = queue(seed, admin.user_id);
@@ -212,9 +203,8 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
 
   test("SCA and other findings wait in one list, each with its check and its link", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const admin = groupAdmin(seed);
     const approvals = await signIn(page, admin.email, seed.password);
     await approvals.stubTransitionQueue(queue(seed, admin.user_id));
@@ -242,9 +232,8 @@ test.describe("@transition-approvals requests of the findings workflow", () => {
   for (const theme of THEMES) {
     test(`the queue of findings requests passes the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       await pinTheme(page, theme);
       const admin = groupAdmin(seed);
       const approvals = await signIn(page, admin.email, seed.password);

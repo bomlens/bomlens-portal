@@ -8,7 +8,7 @@
  * runs through a bearer-token fetch, a blob, and a synthetic anchor click,
  * and none of those exist under jsdom.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -18,23 +18,7 @@ import { expect, test, type Download } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 /** Click an export button and wait for the browser to take the file. */
 async function exportFrom(
@@ -53,14 +37,13 @@ test.describe("@csv-export the filtered table leaves as a file", () => {
 
   test("the vulnerabilities tab exports, and the file carries the header", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["b5-vuln-export"],
       withScan: true,
       componentCount: 3,
       componentPrefix: `b5v${Date.now().toString(36)}`,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -89,14 +72,13 @@ test.describe("@csv-export the filtered table leaves as a file", () => {
     ).toBeVisible();
   });
 
-  test("the components tab exports", async ({ page }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  test("the components tab exports", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["b5-components-export"],
       withScan: true,
       componentCount: 3,
       componentPrefix: `b5c${Date.now().toString(36)}`,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -112,15 +94,14 @@ test.describe("@csv-export the filtered table leaves as a file", () => {
 
   test("the inventory page exports what its filter narrowed to", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const prefix = `b5i${Date.now().toString(36)}`;
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["b5-inventory-export"],
       withScan: true,
       componentCount: 3,
       componentPrefix: prefix,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

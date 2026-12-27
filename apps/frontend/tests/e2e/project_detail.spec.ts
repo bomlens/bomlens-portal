@@ -24,11 +24,10 @@
  *      row is the worst; toggle to asc and the first row is the best.
  *   7. Settings → archive, then restore, against the real API.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *
  *   - docker-compose -f docker-compose.dev.yml up -d
- *   - python3 + DATABASE_URL reachable (the seed.ts harness skips the test
- *     with a descriptive reason if not).
+ *   - python3 + DATABASE_URL reachable.
  *
  * The seed adds a `succeeded` scan + N components per project. Scenario 2
  * (virtual scroll) is the only one that needs a large fixture; the others
@@ -47,39 +46,21 @@ const SMALL_FIXTURE_COMPONENTS = 50;
 // 250 rows guarantees ≥3 pages so we observe the loaded count cross 100.
 const VIRTUAL_SCROLL_COMPONENTS = 250;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 /**
  * Shared bootstrap: register a fresh user via the seed script (with scan +
  * components) and log them in via the auth harness. Returns the seed summary
  * so the spec can read the seeded project_id.
  */
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
   opts: { componentCount: number; componentPrefix?: string },
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: opts.componentCount,
     componentPrefix: opts.componentPrefix,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -95,11 +76,10 @@ test.describe("@project-detail project detail page", () => {
 
   test("1) opening a project lands on Overview with all four panels", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  }) => {
+    const seed = await bootstrap(page, {
       componentCount: SMALL_FIXTURE_COMPONENTS,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -129,11 +109,10 @@ test.describe("@project-detail project detail page", () => {
 
   test("2) Components tab loads first page and endReached fetches more", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  }) => {
+    await bootstrap(page, {
       componentCount: VIRTUAL_SCROLL_COMPONENTS,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -157,13 +136,10 @@ test.describe("@project-detail project detail page", () => {
     expect(loadedAfterScroll).toBeGreaterThan(firstPageLoaded);
   });
 
-  test("3) clicking a component row opens the drawer", async ({
-    page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  test("3) clicking a component row opens the drawer", async ({ page }) => {
+    await bootstrap(page, {
       componentCount: SMALL_FIXTURE_COMPONENTS,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -188,13 +164,12 @@ test.describe("@project-detail project detail page", () => {
 
   test("4) search narrows the components list and mirrors to URL", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // Use a known prefix so we can search by substring without learning ids.
-    const seed = await bootstrap(testInfo, page, {
+    await bootstrap(page, {
       componentCount: SMALL_FIXTURE_COMPONENTS,
       componentPrefix: "react",
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -225,11 +200,10 @@ test.describe("@project-detail project detail page", () => {
 
   test("5) severity filter narrows rows and mirrors to URL", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  }) => {
+    await bootstrap(page, {
       componentCount: SMALL_FIXTURE_COMPONENTS,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -266,13 +240,10 @@ test.describe("@project-detail project detail page", () => {
     }
   });
 
-  test("6) sort by severity respects asc/desc toggle", async ({
-    page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page, {
+  test("6) sort by severity respects asc/desc toggle", async ({ page }) => {
+    await bootstrap(page, {
       componentCount: SMALL_FIXTURE_COMPONENTS,
     });
-    if (seed === null) return;
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -283,33 +254,24 @@ test.describe("@project-detail project detail page", () => {
     // Sort by severity desc → first row's severity must be at the top of
     // the seeded distribution (critical / high are the only buckets with
     // findings; the seed uses round-robin so both exist).
-    await portal.sortComponentsBy("severity");
-    await portal.setComponentsOrder("desc");
-    const topSevDesc = await portal.getRowSeverity(0);
-    // Worst-case bucket present in the seed is 'critical'. Every other
-    // severity is strictly lower, so we accept anything ≥ high to stay
-    // resilient to seed-distribution drift.
-    expect(["critical", "high"]).toContain(topSevDesc);
+    await portal.sortComponentsBy("severity", "desc");
+    await expect.poll(() => portal.getRowSeverity(0)).toBe("critical");
 
     // Flip to asc → first row should now be the lowest severity bucket
     // present. The seed always includes 'none' (info/none rows have no
     // VulnerabilityFinding).
-    await portal.setComponentsOrder("asc");
-    const topSevAsc = await portal.getRowSeverity(0);
-    expect(["none", "info", "low"]).toContain(topSevAsc);
-    // Sanity: asc is strictly less severe than desc.
-    expect(topSevAsc).not.toBe(topSevDesc);
+    await portal.sortComponentsBy("severity", "asc");
+    await expect.poll(() => portal.getRowSeverity(0)).toBe("none");
   });
 
   test("7) an archived project is restored from its settings", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
     // The seeded user is a developer, who may archive but not restore.
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

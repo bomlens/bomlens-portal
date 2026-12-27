@@ -11,7 +11,7 @@
  * reusing the seeded one. A single account cannot exercise the rule at all,
  * which is precisely the constraint the guide warns operators about.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -21,26 +21,10 @@ import { expect, test } from "@playwright/test";
 
 import { ApprovalsHarness } from "../_harness/ApprovalsHarness";
 import { AuthHarness } from "../_harness/auth";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 function runNonce(): string {
   return Date.now().toString(36);
-}
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
 }
 
 test.describe("@transition-approvals a status change two people have to agree on", () => {
@@ -50,9 +34,9 @@ test.describe("@transition-approvals a status change two people have to agree on
 
   test("the requester cannot wave their own request through, a colleague can", async ({
     page,
-  }, testInfo) => {
+  }) => {
     const nonce = runNonce();
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: [`b3-approval-${nonce}`],
       withScan: true,
       componentCount: 3,
@@ -64,7 +48,6 @@ test.describe("@transition-approvals a status change two people have to agree on
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (!seed) return;
 
     const approver = seed.extra_members?.[0];
     expect(approver, "the seed did not produce a second team admin").toBeTruthy();

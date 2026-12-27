@@ -20,7 +20,7 @@
  *      drawer). The happy upload→scan→drawer path with a REAL archive is
  *      covered end-to-end by the golden-fixture harness (tests/e2e/golden/).
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - The worker container has `TRUSTEDOSS_SCAN_BACKEND=mock` exported, so
  *     cdxgen / ORT / Trivy are short-circuited and progress publishes
@@ -36,47 +36,7 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-/**
- * Wrap seedE2eUser so a missing prerequisite (Postgres unreachable, python
- * missing, etc.) skips the test instead of erroring it out — keeps CI noise
- * contained when the dev stack is down.
- */
-function tryAcquireSeed(
-  test: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    test.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH: ${
-        err instanceof Error ? err.message : String(err)
-      }`,
-    );
-    return null;
-  }
-}
-
-/**
- * KNOWN PRODUCT BUG (PR #9 hand-off):
- *
- *   apps/frontend/src/features/projects/ProjectListPage.tsx hardcodes
- *   `PROJECT_PAGE_SIZE = 200` and passes it to GET /v1/projects?size=200.
- *   The backend schema (apps/backend/api/v1/projects.py) caps `size` at
- *   `le=100`, so every list request returns 422 ("Input should be less
- *   than or equal to 100") and the page renders the destructive
- *   "Could not load projects." alert.
- *
- *   The fix is one-line — drop PROJECT_PAGE_SIZE to 100 (or raise the
- *   backend limit). Until that ships every scenario in this file would
- *   trip on the same alert. We mark them `test.fixme(...)` so they show
- *   up in CI as expected-fail rather than red, and the spec history
- *   captures the contract for when the frontend work unblocks them.
- */
-const KNOWN_PAGE_SIZE_BUG = false;
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@scan-flow project list + scan progress", () => {
   test.beforeEach(async ({ page }) => {
@@ -86,15 +46,8 @@ test.describe("@scan-flow project list + scan progress", () => {
 
   test("1) loaded list → scan trigger opens drawer with initial frame", async ({
     page,
-  }, testInfo) => {
-    test.fixme(
-      KNOWN_PAGE_SIZE_BUG,
-      "ProjectListPage requests ?size=200; backend caps at 100 → 422. " +
-        "Frontend-dev: lower PROJECT_PAGE_SIZE in ProjectListPage.tsx (or " +
-        "bump backend `size` ceiling). Unskip once the request validates.",
-    );
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -117,13 +70,8 @@ test.describe("@scan-flow project list + scan progress", () => {
 
   test("2) reconnecting notice does NOT appear during healthy flow", async ({
     page,
-  }, testInfo) => {
-    test.fixme(
-      KNOWN_PAGE_SIZE_BUG,
-      "Blocked by the same ?size=200 product bug — see scenario 1.",
-    );
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -143,15 +91,10 @@ test.describe("@scan-flow project list + scan progress", () => {
     await expect(page.getByTestId("scan-progress-reconnecting")).toHaveCount(0);
   });
 
-  test("3) search narrows the project list", async ({ page }, testInfo) => {
-    test.fixme(
-      KNOWN_PAGE_SIZE_BUG,
-      "Blocked by the same ?size=200 product bug — see scenario 1.",
-    );
-    const seed = tryAcquireSeed(testInfo, {
+  test("3) search narrows the project list", async ({ page }) => {
+    const seed = seedE2eUser({
       projectNames: ["alpha", "beta", "gamma"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -174,15 +117,10 @@ test.describe("@scan-flow project list + scan progress", () => {
 
   test("4) status filter narrows rows to running scans only", async ({
     page,
-  }, testInfo) => {
-    test.fixme(
-      KNOWN_PAGE_SIZE_BUG,
-      "Blocked by the same ?size=200 product bug — see scenario 1.",
-    );
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["alpha", "beta"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);
@@ -213,13 +151,8 @@ test.describe("@scan-flow project list + scan progress", () => {
 
   test("5) upload (.zip) source method gates submit + rejects an empty archive", async ({
     page,
-  }, testInfo) => {
-    test.fixme(
-      KNOWN_PAGE_SIZE_BUG,
-      "Blocked by the same ?size=200 product bug — see scenario 1.",
-    );
-    const seed = tryAcquireSeed(testInfo, { projectNames: ["alpha"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["alpha"] });
 
     const auth = new AuthHarness(page);
     const portal = new PortalPage(page);

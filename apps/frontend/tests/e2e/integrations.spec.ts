@@ -12,7 +12,7 @@
  *   - We do NOT exercise webhook copy buttons (clipboard is browser-gated
  *     and varies between headless modes).
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -23,25 +23,9 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { IntegrationsHarness } from "../_harness/integrations";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const PROJECT_NAME = "integrations-smoke";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 test.describe("@integrations api keys + webhooks page", () => {
   test.beforeEach(async ({ page }) => {
@@ -51,13 +35,12 @@ test.describe("@integrations api keys + webhooks page", () => {
 
   test("integrations page mounts and the create dialog opens then closes", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
 
     // Sign in as a TEAM_ADMIN, not the primary developer-role user. The
     // create-key button is role-gated to group_admin-or-above (L-18, commit
@@ -67,8 +50,7 @@ test.describe("@integrations api keys + webhooks page", () => {
     // group_admin extra member (same pattern as license_waive.spec.ts).
     const admin = seed.extra_members?.find((m) => m.role === "group_admin");
     if (admin == null) {
-      testInfo.skip(true, "seed did not return a group_admin extra member");
-      return;
+      throw new Error("the seed did not return a group_admin extra member");
     }
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

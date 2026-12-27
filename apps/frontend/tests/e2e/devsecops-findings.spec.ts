@@ -10,7 +10,7 @@
  * everything else on the page is the real stack. Selectors live in `tests/_harness/ProjectDevSecOpsHarness.ts`.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import {
@@ -22,16 +22,8 @@ import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-function acquireSeed(testInfo: TestInfo): SeedSummary | null {
-  try {
-    return seedE2eUser({ projectNames: ["devsecops-findings"] });
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
+function acquireSeed(): SeedSummary {
+  return seedE2eUser({ projectNames: ["devsecops-findings"] });
 }
 
 function finding(id: string, patch: Record<string, unknown> = {}) {
@@ -169,9 +161,8 @@ test.describe("@devsecops findings view", () => {
 
   test("the tab offers the view exactly when the server enables findings", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     const enabled = await tab.apiFindingsEnabled(seed.email, seed.password, projectId);
@@ -185,9 +176,8 @@ test.describe("@devsecops findings view", () => {
 
   test("a developer triages findings: drawer by URL, refusals, approval and bulk", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     await tab.stubFindingsApi(projectId, stub());
@@ -242,9 +232,8 @@ test.describe("@devsecops findings view", () => {
   for (const theme of THEMES) {
     test(`the list and the drawer pass the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const tab = await signIn(page, seed);
@@ -262,9 +251,8 @@ test.describe("@devsecops findings view", () => {
 
   test("priority: column, reasons, sort with open statuses and tier filter", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     const stubbed = priorityStub();
@@ -290,9 +278,8 @@ test.describe("@devsecops findings view", () => {
 
   test("priority stays out of the list while the server does not compute it", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo);
-    if (seed === null) return;
+  }) => {
+    const seed = acquireSeed();
     const projectId = seed.project_ids[0];
     const tab = await signIn(page, seed);
     await tab.stubFindingsApi(projectId, stub());
@@ -304,9 +291,8 @@ test.describe("@devsecops findings view", () => {
   for (const theme of THEMES) {
     test(`an explained priority row passes the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo);
-      if (seed === null) return;
+    }) => {
+      const seed = acquireSeed();
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const tab = await signIn(page, seed);

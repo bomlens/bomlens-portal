@@ -9,34 +9,18 @@
  * renders pass the same scenarios; toasts are matched by data-toast-key so
  * translated copy never enters the assertion.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
- *   - python3 + DATABASE_URL reachable (the seed helper auto-skips with
+ *   - python3 + DATABASE_URL reachable (the seed fails with
  *     a descriptive reason if not).
  */
 import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 import enAdmin from "../../src/locales/en/admin.json" with { type: "json" };
 import koAdmin from "../../src/locales/ko/admin.json" with { type: "json" };
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 test.describe("@critical admin scans / disk / audit / health", () => {
   test.beforeEach(async ({ page }) => {
@@ -46,12 +30,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("1) /admin/dt is removed — super admin lands on AdminNotFound", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-dt"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -72,13 +55,12 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("2) Scan Queue — tab switching + open drawer + status visible", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-scans"],
       superAdmin: true,
       withScan: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -116,12 +98,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("3) Disk page — three cards render with valid statuses", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-disk"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -142,12 +123,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("4) Audit log — search + CSV download captures a file", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-audit"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -176,12 +156,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("5) System Health — every backend component card renders", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-health"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -204,12 +183,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("6) KEV feed panel — renders on /admin/health with never-ran or a valid status (Phase C)", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-kev"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -245,12 +223,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("an admin screen opened first follows a language change", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-language"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

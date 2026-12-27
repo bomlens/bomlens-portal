@@ -61,19 +61,6 @@ test.describe("@auth gateway flows", () => {
   test("3) expired access token → auto-refresh → original request retried", async ({
     page,
   }) => {
-    // 1.7 (axios interceptor + window.__setAccessToken hook + automatic
-    // /auth/refresh on 401) is not yet merged. Until it is, this scenario is
-    // skipped. Removal procedure documented in the PR handoff.
-    const interceptorReady = await page.evaluate(() => {
-      const w = window as unknown as { __setAccessToken?: unknown };
-      return typeof w.__setAccessToken === "function";
-    }).catch(() => false);
-
-    test.skip(
-      !interceptorReady,
-      "1.7 axios interceptor not yet wired — unskip when window.__setAccessToken hook lands.",
-    );
-
     const auth = new AuthHarness(page);
     const email = auth.randomEmail();
     const password = auth.randomPassword();

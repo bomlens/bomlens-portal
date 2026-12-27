@@ -1,8 +1,8 @@
 /**
  * Vulnerabilities KEV E2E — Phase C / C4 (CISA Known Exploited Vulnerabilities).
  *
- * Sibling of `vulnerabilities_epss.spec.ts` (same sharedPage + seed-skip
- * conventions). Exercises the KEV surfaces of the project-detail
+ * Sibling of `vulnerabilities_epss.spec.ts` (same sharedPage
+ * convention). Exercises the KEV surfaces of the project-detail
  * Vulnerabilities tab against the docker-compose dev stack:
  *
  *   K1 — Catalog-listed CVEs carry the KEV badge; non-listed rows carry
@@ -28,7 +28,7 @@
  * per test would risk a 429 on a single-IP run. One login + one seed also
  * keeps every scenario reading the same deterministic fixture.
  *
- * Pre-requisites (auto-skip otherwise — see `beforeAll`):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed harness validates this)
  *
@@ -43,7 +43,7 @@ import { type Page, expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const PROJECT_NAME = "ci-kev";
 const VULNERABILITY_COUNT = 12;
@@ -52,32 +52,20 @@ const DUE_STATES = ["overdue", "imminent", "ok"] as const;
 
 // Shared across the serial block — created once in beforeAll.
 let sharedPage: Page;
-let seedFailed = false;
 
 test.describe.serial("@critical @vulnerabilities project vulnerabilities KEV", () => {
   test.beforeAll(async ({ browser }) => {
     sharedPage = await browser.newPage();
 
-    let seed: SeedSummary;
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        // Vulnerability-mode PURLs are run-suffixed by the script, so no
-        // cross-run collision handling is needed (unlike component-mode —
-        // see vulnerabilities_epss.spec.ts).
-        vulnerabilityCount: VULNERABILITY_COUNT,
-        kevCount: KEV_COUNT,
-        // Default spread ("overdue,imminent,ok") — stated explicitly so the
-        // K3 three-state assertion is self-documenting at the call site.
-        kevDueSpread: "overdue,imminent,ok",
-      });
-    } catch {
-      // Stack not up / python missing — flag so every test self-skips with a
-      // clear reason (we can't call test.skip from beforeAll directly).
-      seedFailed = true;
-      return;
-    }
+    const seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      vulnerabilityCount: VULNERABILITY_COUNT,
+      kevCount: KEV_COUNT,
+      // Default spread ("overdue,imminent,ok"), stated explicitly so the
+      // K3 three-state assertion is self-documenting at the call site.
+      kevDueSpread: "overdue,imminent,ok",
+    });
     expect(seed.kev_count).toBe(KEV_COUNT);
 
     const auth = new AuthHarness(sharedPage);
@@ -96,10 +84,6 @@ test.describe.serial("@critical @vulnerabilities project vulnerabilities KEV", (
   });
 
   test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
     // Re-enter the tab from the project list each time so every scenario
     // starts from the unfiltered default-sort list (a clean
     // `?tab=vulnerabilities` URL), independent of whatever sort/drawer the

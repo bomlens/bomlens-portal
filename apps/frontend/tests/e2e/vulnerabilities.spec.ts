@@ -14,7 +14,7 @@
  * scenarios are EN-locale-agnostic — every assertion uses `data-testid`
  * or `data-*` attributes, never translated strings.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
@@ -34,34 +34,16 @@ const PROJECT_NAME = "ci-vulns";
 // across statuses {new: 36, analyzing: 7, not_affected: 1}.
 const DEFAULT_VULN_COUNT = 44;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
-    componentCount: DEFAULT_VULN_COUNT,
-    componentPrefix: "vuln",
+    // No componentCount: those components bring findings of their own, and the
+    // counts below are the ones of this mix.
     vulnerabilityCount: DEFAULT_VULN_COUNT,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
@@ -77,9 +59,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S1) Vulnerabilities tab renders the seeded findings list", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -96,9 +77,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S2) severity + status multi-filter persists across reload", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -145,9 +125,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S2b) a segment chip's count is the number of rows it opens", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -179,9 +158,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S3) clicking a row opens the drawer and renders detail sections", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -221,9 +199,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S4) developer transitions new → analyzing and history grows", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -260,9 +237,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S6) 'By upgrade' groups findings into clusters and a finding opens the drawer", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -290,24 +266,17 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
       firstCluster.getByTestId("vulnerability-upgrade-cluster-fixes"),
     ).toBeVisible();
 
-    // When the seed produced a concrete upgrade (reason="ok"), the header
-    // names the recommended version. Otherwise the "no upgrade" reason shows —
-    // both are valid cluster shapes, so assert the recommended version only on
-    // the actionable clusters.
-    const okCluster = page.locator(
-      '[data-testid="vulnerability-upgrade-cluster"][data-reason="ok"]',
-    );
-    if ((await okCluster.count()) > 0) {
-      const recommended = await okCluster
-        .first()
-        .getAttribute("data-recommended-version");
-      expect(recommended && recommended.length).toBeTruthy();
-      await expect(
-        okCluster
-          .first()
-          .getByTestId("vulnerability-upgrade-cluster-recommended"),
-      ).toBeVisible();
-    }
+    // Half of the seeded findings have a fixed version, so some clusters name
+    // a recommended one.
+    const okCluster = page
+      .locator(
+        '[data-testid="vulnerability-upgrade-cluster"][data-reason="ok"]',
+      )
+      .first();
+    await expect(okCluster).toHaveAttribute("data-recommended-version", /\d/);
+    await expect(
+      okCluster.getByTestId("vulnerability-upgrade-cluster-recommended"),
+    ).toBeVisible();
 
     // Expand the first cluster and open one of its findings — the SAME
     // vulnerability drawer the flat list uses opens (URL mirrors ?vuln=<id>).
@@ -330,18 +299,16 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
 
   test("S5) developer cannot suppress — action button is disabled", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
     await portal.openProjectDetail(PROJECT_NAME);
     await portal.selectVulnerabilitiesTab();
 
-    // Open the first available row (any status). The drawer's allowed-
-    // transition set may or may not include `suppressed`; if it does,
-    // it must be disabled with `data-role-gated`.
+    // A new finding can move to suppressed, so its drawer has that action.
+    await portal.filterVulnerabilitiesByStatus(["new"]);
     const firstCveId = await page
       .getByTestId("vulnerability-row")
       .first()
@@ -350,15 +317,8 @@ test.describe("@vulnerabilities project vulnerabilities tab", () => {
     await portal.openVulnerabilityDrawer(firstCveId as string);
 
     const suppressBtn = page.getByTestId("vulnerability-drawer-action-suppressed");
-    if ((await suppressBtn.count()) > 0) {
-      await expect(suppressBtn).toBeDisabled();
-      await expect(suppressBtn).toHaveAttribute("data-role-gated", "true");
-    } else {
-      // Source state's outgoing edges don't include suppressed (e.g. the
-      // first row is in `exploitable`); the button isn't rendered, which
-      // is a stronger denial than "disabled". Either is acceptable.
-      expect(await suppressBtn.count()).toBe(0);
-    }
+    await expect(suppressBtn).toBeDisabled();
+    await expect(suppressBtn).toHaveAttribute("data-role-gated", "true");
 
     // Belt-and-braces: the status badge is unchanged from the row's
     // pre-click state. We don't assert a specific value (the seed mix

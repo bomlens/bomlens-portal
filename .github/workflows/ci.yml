@@ -1900,6 +1900,11 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://trustedoss:trustedoss@localhost:5432/trustedoss
           APP_ENV: dev
           PYTHON: python3
+          # Specs that need preserved source seed inside the backend
+          # container. The runner only has the V2 command.
+          COMPOSE_BIN: docker compose
+          # Also adds the reporter that fails the run on a skipped test
+          # (tests/_harness/unexpectedSkips.ts).
           CI: "true"
         run: npm run test:e2e -- ${{ matrix.grep_args }}
 

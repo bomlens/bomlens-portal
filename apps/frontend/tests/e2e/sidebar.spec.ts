@@ -8,7 +8,7 @@
  *   2. Narrow viewport (<lg): the fixed sidebar is replaced by a header
  *      hamburger that opens an overlay drawer, which closes on navigate.
  *
- * Pre-requisites (auto-skip otherwise), identical to the other authenticated
+ * Pre-requisites (the seed fails otherwise), identical to the other authenticated
  * specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
@@ -21,25 +21,9 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 const PROJECT_NAME = "sidebar-smoke";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 test.describe("@sidebar collapse rail + responsive drawer", () => {
   test.beforeEach(async ({ page }) => {
@@ -49,9 +33,8 @@ test.describe("@sidebar collapse rail + responsive drawer", () => {
 
   test("desktop: collapsing the sidebar persists across reload", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -81,9 +64,8 @@ test.describe("@sidebar collapse rail + responsive drawer", () => {
 
   test("narrow viewport: hamburger opens a drawer that closes on navigate", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     await page.setViewportSize({ width: 800, height: 700 });
 
@@ -106,12 +88,11 @@ test.describe("@sidebar collapse rail + responsive drawer", () => {
 
   test("the skip link takes the first Tab and moves focus to the content", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // jsdom will happily report that an anchor with href="#main-content" was
     // focused; whether the browser then moves focus to the target depends on
     // the target being focusable, which is exactly the part that regresses.
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -153,9 +134,8 @@ test.describe("@sidebar collapse rail + responsive drawer", () => {
 
   test("the account menu holds sign-out, theme, language and the docs link", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     // 390 px: the width at which theme and language used to disappear with no
     // replacement, which is the reason they moved into this menu.
@@ -189,9 +169,8 @@ test.describe("@sidebar collapse rail + responsive drawer", () => {
 
   test("? opens the shortcut sheet, but not while the user is typing", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, { projectNames: [PROJECT_NAME] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: [PROJECT_NAME] });
 
     await page.setViewportSize({ width: 1280, height: 800 });
 

@@ -43,7 +43,7 @@ import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 const PROJECT_NAME = "ci-column-alignment";
 const COMPONENT_COUNT = 6;
 const VULNERABILITY_COUNT = 4;
-/** Unique per run — `purl` is globally unique, so a fixed prefix collides. */
+/** Unique per run, so the names match no earlier run's rows. */
 const COMPONENT_PREFIX = `alignseed${Date.now().toString(36)}`;
 
 /** Cell geometry, as the browser laid it out. */
@@ -173,24 +173,18 @@ function expectColumnsAligned(geometry: TableGeometry, table: string): void {
 }
 
 let sharedPage: Page;
-let seedFailed = false;
 let seed: SeedSummary;
 
 test.describe.serial("@tables column headers align with their data", () => {
   test.beforeAll(async ({ browser }) => {
     sharedPage = await browser.newPage();
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        componentCount: COMPONENT_COUNT,
-        componentPrefix: COMPONENT_PREFIX,
-        vulnerabilityCount: VULNERABILITY_COUNT,
-      });
-    } catch {
-      seedFailed = true;
-      return;
-    }
+    seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix: COMPONENT_PREFIX,
+      vulnerabilityCount: VULNERABILITY_COUNT,
+    });
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
     await auth.gotoLogin();
@@ -202,10 +196,6 @@ test.describe.serial("@tables column headers align with their data", () => {
   });
 
   test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
     const portal = new PortalPage(sharedPage);
     await portal.gotoProjects();
     await portal.openProjectDetail(PROJECT_NAME);

@@ -19,7 +19,7 @@
  * Selectors live in the harness.
  */
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
@@ -28,21 +28,6 @@ import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 import { expectThemeApplied, pinTheme, THEMES } from "../_harness/theme";
 
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
-function acquireSeed(
-  testInfo: TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
 
 async function signIn(page: Page, seed: SeedSummary): Promise<PortalPage> {
   const auth = new AuthHarness(page);
@@ -67,9 +52,8 @@ function vulnerabilitySeed(name: string): Parameters<typeof seedE2eUser>[0] {
 test.describe("@vulnerabilities SCA verdict layer screens", () => {
   test("V1) the list and the drawer show the lifecycle beside the person's verdict", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, vulnerabilitySeed("sca-verdict-v1"));
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser(vulnerabilitySeed("sca-verdict-v1"));
     const projectId = seed.project_ids[0];
     const portal = await signIn(page, seed);
     const verdict = new ScaVerdictHarness(page);
@@ -91,9 +75,8 @@ test.describe("@vulnerabilities SCA verdict layer screens", () => {
 
   test("V2) a project without a default branch scan asks for a default branch", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, { projectNames: ["sca-verdict-v2"] });
-    if (seed === null) return;
+  }) => {
+    const seed = seedE2eUser({ projectNames: ["sca-verdict-v2"] });
     const projectId = seed.project_ids[0];
     const portal = await signIn(page, seed);
     const verdict = new ScaVerdictHarness(page);
@@ -108,12 +91,11 @@ test.describe("@vulnerabilities SCA verdict layer screens", () => {
 
   test("V3) a super admin sees the cutover panel on the health page", async ({
     page,
-  }, testInfo) => {
-    const seed = acquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["sca-verdict-v3"],
       superAdmin: true,
     });
-    if (seed === null) return;
     const portal = await signIn(page, seed);
     await portal.gotoAdminHealth();
     const verdict = new ScaVerdictHarness(page);
@@ -139,12 +121,11 @@ test.describe("@vulnerabilities SCA verdict layer screens", () => {
   for (const theme of THEMES) {
     test(`A) the stage 2b screens pass the accessibility scan (${theme})`, async ({
       page,
-    }, testInfo) => {
-      const seed = acquireSeed(testInfo, {
+    }) => {
+      const seed = seedE2eUser({
         ...vulnerabilitySeed("sca-verdict-a11y"),
         superAdmin: true,
       });
-      if (seed === null) return;
       const projectId = seed.project_ids[0];
       await pinTheme(page, theme);
       const portal = await signIn(page, seed);

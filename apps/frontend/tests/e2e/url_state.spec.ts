@@ -12,7 +12,7 @@
  * keeps its own history stack and never reloads, so neither the reload nor
  * the browser's own Back button is reachable there.
  *
- * Pre-requisites (auto-skip otherwise), as the other authenticated specs:
+ * Pre-requisites (the seed fails otherwise), as the other authenticated specs:
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 + DATABASE_URL reachable for the seed script.
  *
@@ -23,23 +23,7 @@ import { expect, test } from "@playwright/test";
 import { AuthHarness } from "../_harness/auth";
 import { NotificationsHarness } from "../_harness/NotificationsHarness";
 import { ScansQueueHarness } from "../_harness/ScansQueueHarness";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed: bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@url-state list filters live in the address bar", () => {
   test.beforeEach(async ({ page }) => {
@@ -48,12 +32,11 @@ test.describe("@url-state list filters live in the address bar", () => {
 
   test("a chosen tab survives a reload and a Back undoes it", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["b1-url-state"],
       withScan: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -82,13 +65,12 @@ test.describe("@url-state list filters live in the address bar", () => {
 
   test("the notification inbox filter survives a reload too", async ({
     page,
-  }, testInfo) => {
+  }) => {
     // A second screen, because the hook is shared but the wiring is not:
     // each screen decides which parameters it keeps and what it calls them.
-    const seed = tryAcquireSeed(testInfo, {
+    const seed = seedE2eUser({
       projectNames: ["b1-url-state-inbox"],
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
@@ -116,12 +98,11 @@ test.describe("@url-state list filters live in the address bar", () => {
 
   test("a filter a link carries is applied, and one it invents is not", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["b1-url-state-deep-link"],
       withScan: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();

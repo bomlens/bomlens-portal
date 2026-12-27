@@ -13,7 +13,7 @@
  * Selectors are `data-testid` / `data-*` (EN/KO-agnostic). Auth uses the
  * refresh-cookie path so a full suite run stays under the 5/min login limiter.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
  */
@@ -26,34 +26,16 @@ import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 const PROJECT_NAME = "ci-depgraph";
 const COMPONENT_COUNT = 6; // → 5 binary-tree edges, so the graph has real edges.
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: COMPONENT_COUNT,
     componentPrefix: "dep",
     withRefreshToken: true,
   });
-  if (seed === null) return null;
 
   const auth = new AuthHarness(page);
   await auth.loginViaRefreshCookie(seed.refresh_token!.token);
@@ -68,9 +50,8 @@ test.describe("@dependency-graph components graph view", () => {
 
   test("S1) toggle renders the dependency graph and persists in the URL", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();

@@ -41,33 +41,14 @@ const PROJECT_NAME_BASE = "ci-dual-surface";
 // finding/component — list density is irrelevant to the dual-surface contract.
 const VULN_COUNT = 6;
 const COMPONENT_COUNT = 8;
-// `uq_components_purl` is a global UNIQUE constraint; a fixed prefix collides
-// across both re-runs AND across the 4 tests in this file (each calls
-// `seedE2eUser` independently). Each test gets a fresh prefix derived from
-// the test title + run timestamp so the suite is re-runnable without
-// `dev-reset.sh`. Component i in test T is therefore named
+// Each test calls `seedE2eUser` on its own and gets a fresh prefix from the
+// test title and the run timestamp, so its names match no other rows. Component i in test T is therefore named
 // `dscomp-<runId>-<testSlug>-00000`.
 const RUN_ID = Date.now().toString(36);
 function makePrefix(testTitle: string): string {
   // Take the leading scenario letter (A/B/C/D) for a short, stable slug.
   const slug = testTitle.match(/^[A-Z]/)?.[0] ?? "x";
   return `dscomp-${RUN_ID}-${slug.toLowerCase()}`;
-}
-
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
 }
 
 interface BootstrapResult {
@@ -79,21 +60,20 @@ interface BootstrapResult {
 async function bootstrap(
   testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<BootstrapResult | null> {
+): Promise<BootstrapResult> {
   const componentPrefix = makePrefix(testInfo.title);
   // Per-test project name too, so concurrent reruns don't collide on
   // `uq_projects_team_id_name`.
   const projectName = `${PROJECT_NAME_BASE}-${RUN_ID}-${
     testInfo.title.match(/^[A-Z]/)?.[0]?.toLowerCase() ?? "x"
   }`;
-  const seed = tryAcquireSeed(testInfo, {
+  const seed = seedE2eUser({
     projectNames: [projectName],
     withScan: true,
     componentCount: COMPONENT_COUNT,
     componentPrefix,
     vulnerabilityCount: VULN_COUNT,
   });
-  if (seed === null) return null;
 
   // Each test does one password login. The suite has 4 tests, well below
   // the 5/min/IP limiter — but consecutive `playwright test` invocations
@@ -115,7 +95,6 @@ test.describe("@dual-surface dual-surface (drawer + page nav)", () => {
     page,
   }, testInfo) => {
     const fixture = await bootstrap(testInfo, page);
-    if (fixture === null) return;
     const { projectName } = fixture;
 
     const portal = new PortalPage(page);
@@ -173,7 +152,6 @@ test.describe("@dual-surface dual-surface (drawer + page nav)", () => {
     page,
   }, testInfo) => {
     const fixture = await bootstrap(testInfo, page);
-    if (fixture === null) return;
     const { projectName } = fixture;
 
     const portal = new PortalPage(page);
@@ -218,7 +196,6 @@ test.describe("@dual-surface dual-surface (drawer + page nav)", () => {
     page,
   }, testInfo) => {
     const fixture = await bootstrap(testInfo, page);
-    if (fixture === null) return;
     const { projectName, componentPrefix } = fixture;
 
     const portal = new PortalPage(page);
@@ -280,7 +257,6 @@ test.describe("@dual-surface dual-surface (drawer + page nav)", () => {
     page,
   }, testInfo) => {
     const fixture = await bootstrap(testInfo, page);
-    if (fixture === null) return;
     const { projectName } = fixture;
 
     const portal = new PortalPage(page);

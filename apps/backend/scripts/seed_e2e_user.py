@@ -165,6 +165,13 @@ if str(BACKEND_ROOT) not in sys.path:
 # at least twice).
 _SEVERITY_CYCLE = ("critical", "high", "medium", "low", "info", "none")
 _LICENSE_CATEGORY_CYCLE = ("forbidden", "conditional", "allowed", "unknown")
+# --real-licenses: one id per category, chosen so that an outbound license of MIT
+# gets a different verdict for each. "unknown" keeps its made-up id.
+_REAL_LICENSE_IDS: dict[str, str] = {
+    "forbidden": "GPL-3.0-only",
+    "conditional": "LGPL-2.1-only",
+    "allowed": "MIT",
+}
 
 # PR #11 — vulnerability seed mix.
 # Sum across buckets is the default `--vulnerability-count` (44) so callers
@@ -641,6 +648,17 @@ def _parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--real-licenses",
+        action="store_true",
+        default=False,
+        help=(
+            "Give the seed-licenses of --component-count real SPDX ids, so an "
+            "outbound license gets different verdicts for them. The 'unknown' "
+            "one keeps its made-up id. These rows are shared between seeds, so "
+            "this cannot be combined with --with-obligations."
+        ),
+    )
+    parser.add_argument(
         "--with-source",
         action="store_true",
         default=False,
@@ -1013,6 +1031,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     kev_count: int = 0,
     kev_due_spread: str = "overdue,imminent,ok",
     with_obligations: bool = False,
+    real_licenses: bool = False,
     with_source: bool = False,
     with_sla_deadlines: bool = False,
     super_admin: bool = False,
@@ -1042,6 +1061,11 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
         raise ValueError(
             "--no-password requires --with-oauth-identity so the seeded "
             "user has at least one authentication method."
+        )
+    if real_licenses and with_obligations:
+        raise ValueError(
+            "--real-licenses cannot be combined with --with-obligations: the "
+            "license rows are shared, and each seed would add its obligations."
         )
     # Phase C — KEV flags ride on the vulnerability-mode rows: without a
     # vuln-mode seed there is nothing to flag, and flagging fewer rows than
@@ -1080,6 +1104,7 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
     # is a clean exit-2, not a mid-transaction surprise.
     kev_spread_tokens = _parse_kev_due_spread(kev_due_spread)
     from create_super_admin import _ensure_organization
+    from sqlalchemy import select
     from sqlalchemy.ext.asyncio import (
         AsyncSession,
         async_sessionmaker,
@@ -1554,13 +1579,19 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 # license_finding deterministically per component.
                 licenses_by_cat: dict[str, License] = {}
                 for cat in _LICENSE_CATEGORY_CYCLE:
-                    spdx = f"E2E-{cat[:4].upper()}-{suffix}"
-                    licence = License(
-                        spdx_id=spdx,
-                        name=f"E2E License {cat}",
-                        category=cat,
+                    real_id = _REAL_LICENSE_IDS.get(cat) if real_licenses else None
+                    spdx = real_id or f"E2E-{cat[:4].upper()}-{suffix}"
+                    # A real id may be in the catalog already; spdx_id is unique.
+                    licence = await session.scalar(
+                        select(License).where(License.spdx_id == spdx)
                     )
-                    session.add(licence)
+                    if licence is None:
+                        licence = License(
+                            spdx_id=spdx,
+                            name=real_id or f"E2E License {cat}",
+                            category=cat,
+                        )
+                        session.add(licence)
                     licenses_by_cat[cat] = licence
                 await session.commit()
                 for licence in licenses_by_cat.values():
@@ -1627,7 +1658,14 @@ async def _seed(  # noqa: PLR0915 — a single linear seed routine reads better 
                 seeded_cv_ids: list[uuid.UUID] = []
                 for i in range(component_count):
                     cname = f"{component_prefix}-{i:05d}"
-                    purl = f"pkg:npm/{cname}"
+                    # A component purl is unique across the database, so two seeds
+                    # with one prefix need different ones. A fixed suffix asks for
+                    # the same strings each time and keeps the plain form.
+                    purl = (
+                        f"pkg:npm/{cname}"
+                        if stable_suffix
+                        else f"pkg:npm/{suffix}-{cname}"
+                    )
                     component = Component(
                         purl=purl,
                         package_type="npm",
@@ -2313,6 +2351,7 @@ def main() -> int:
                 kev_count=args.kev_count,
                 kev_due_spread=args.kev_due_spread,
                 with_obligations=args.with_obligations,
+                real_licenses=args.real_licenses,
                 with_source=args.with_source,
                 with_sla_deadlines=args.with_sla_deadlines,
                 super_admin=args.super_admin,

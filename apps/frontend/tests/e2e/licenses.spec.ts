@@ -22,7 +22,7 @@
  * scenarios are EN-locale-agnostic — every assertion uses `data-testid`
  * or `data-*` attributes, never translated strings.
  *
- * Pre-requisites (auto-skip otherwise):
+ * Pre-requisites (the seed fails otherwise):
  *
  *   - docker-compose -f docker-compose.dev.yml up -d
  *   - python3 reachable from host PATH (the seed.ts harness validates this)
@@ -44,37 +44,30 @@ const PROJECT_NAME = "ci-licenses";
 // Keeps the seed cheap while guaranteeing ≥ 1 row per category for S2.
 const DEFAULT_COMPONENT_COUNT = 16;
 
-function tryAcquireSeed(
-  testInfo: import("@playwright/test").TestInfo,
-  opts: Parameters<typeof seedE2eUser>[0],
-): SeedSummary | null {
-  try {
-    return seedE2eUser(opts);
-  } catch (err) {
-    testInfo.skip(
-      true,
-      `seed precondition failed — bring docker-compose dev up + ensure ` +
-        `python3 is on PATH: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return null;
-  }
-}
-
 async function bootstrap(
-  testInfo: import("@playwright/test").TestInfo,
   page: import("@playwright/test").Page,
-): Promise<SeedSummary | null> {
-  const seed = tryAcquireSeed(testInfo, {
+  {
+    asGroupAdmin = false,
+    realLicenses = false,
+  }: { asGroupAdmin?: boolean; realLicenses?: boolean } = {},
+): Promise<SeedSummary> {
+  const seed = seedE2eUser({
     projectNames: [PROJECT_NAME],
     withScan: true,
     componentCount: DEFAULT_COMPONENT_COUNT,
     componentPrefix: "lic",
+    extraMembers: asGroupAdmin ? 1 : 0,
+    extraTeamAdmin: asGroupAdmin,
+    realLicenses,
   });
-  if (seed === null) return null;
+  const admin = seed.extra_members?.find((m) => m.role === "group_admin");
+  if (asGroupAdmin && admin == null) {
+    throw new Error("the seed did not return a group_admin extra member");
+  }
 
   const auth = new AuthHarness(page);
   await auth.gotoLogin();
-  await auth.login(seed.email, seed.password);
+  await auth.login(admin?.email ?? seed.email, seed.password);
   return seed;
 }
 
@@ -86,9 +79,8 @@ test.describe("@licenses project licenses tab", () => {
 
   test("S1) Compliance grid renders license rows with valid categories", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -116,9 +108,8 @@ test.describe("@licenses project licenses tab", () => {
 
   test("S2) category multi-filter narrows results and persists across reload", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -145,6 +136,7 @@ test.describe("@licenses project licenses tab", () => {
       .evaluateAll((rows) =>
         rows.map((r) => r.getAttribute("data-category")).filter(Boolean),
       );
+    expect(visibleCategories.length).toBeGreaterThan(0);
     for (const cat of visibleCategories) {
       expect(["forbidden", "conditional"]).toContain(cat);
     }
@@ -164,9 +156,8 @@ test.describe("@licenses project licenses tab", () => {
 
   test("S3) clicking a row opens the drawer and renders meta + affected sections", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -205,9 +196,8 @@ test.describe("@licenses project licenses tab", () => {
 
   test("S4) cross-link from drawer pivots to the Components tab drawer", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    await bootstrap(page);
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -262,9 +252,9 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
 
   test("S5) declaring an outbound license turns on verdicts; clearing it turns them off", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    // The outbound license is a project setting, which a Group Admin saves.
+    await bootstrap(page, { asGroupAdmin: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -277,15 +267,20 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     await expect(
       page.getByTestId("compliance-outbound-undeclared"),
     ).toBeVisible();
-    expect(page.getByTestId("compliance-conflict-filter")).toHaveCount(0);
+    await expect(page.getByTestId("compliance-conflict-filter")).toHaveCount(0);
 
     // Declare one, come back, and every row now carries a verdict.
     await portal.setOutboundLicense("Apache-2.0");
     await portal.selectLicensesTab();
     expect(await portal.getDeclaredOutboundLicense()).toBe("Apache-2.0");
 
-    const verdicts = await portal.getLicenseConflictVerdicts();
-    expect(verdicts.length).toBeGreaterThanOrEqual(1);
+    let verdicts: string[] = [];
+    await expect
+      .poll(async () => {
+        verdicts = await portal.getLicenseConflictVerdicts();
+        return verdicts.length;
+      })
+      .toBeGreaterThanOrEqual(1);
     for (const verdict of verdicts) {
       expect([
         "incompatible",
@@ -307,9 +302,9 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
 
   test("S6) the verdict filter narrows the grid and survives a reload", async ({
     page,
-  }, testInfo) => {
-    const seed = await bootstrap(testInfo, page);
-    if (seed === null) return;
+  }) => {
+    // The outbound license is a project setting, which a Group Admin saves.
+    await bootstrap(page, { asGroupAdmin: true, realLicenses: true });
 
     const portal = new PortalPage(page);
     await portal.gotoProjects();
@@ -317,30 +312,28 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     await portal.setOutboundLicense("MIT");
     await portal.selectLicensesTab();
 
-    const before = await portal.getLicenseConflictVerdicts();
-    expect(before.length).toBeGreaterThanOrEqual(1);
+    // Under MIT the four seeded licenses get one verdict each.
+    const verdicts = () => portal.getLicenseConflictVerdicts();
+    await expect.poll(async () => (await verdicts()).length).toBe(4);
+    const all = await verdicts();
+    expect([...all].sort()).toEqual([
+      "compatible",
+      "conditional",
+      "incompatible",
+      "unknown",
+    ]);
 
-    // The seed carries forbidden-tier licenses (GPL family), which cannot be
-    // shipped under MIT — so this facet has rows to find.
     await portal.filterLicensesByConflict("incompatible");
-    let after: string[] = [];
-    await expect
-      .poll(async () => {
-        after = await portal.getLicenseConflictVerdicts();
-        return after.length > 0 && after.every((v) => v === "incompatible");
-      })
-      .toBe(true);
+    await expect.poll(verdicts).toEqual(["incompatible"]);
 
     await page.reload();
     await portal.selectLicensesTab();
     expect(
       new URL(page.url()).searchParams.get("compliance_conflict"),
     ).toBe("incompatible");
+    await expect.poll(verdicts).toEqual(["incompatible"]);
 
-    // Clearing the facet widens the grid again.
     await portal.filterLicensesByConflict(null);
-    await expect
-      .poll(async () => (await portal.getLicenseConflictVerdicts()).length)
-      .toBeGreaterThanOrEqual(after.length);
+    await expect.poll(verdicts).toEqual(all);
   });
 });

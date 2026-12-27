@@ -43,7 +43,9 @@ test.describe("@services risk v2", () => {
   });
 
   for (const theme of THEMES) {
-    test(`overview and dashboard show v2 in the ${theme} theme`, async ({ page }) => {
+    test(`overview and dashboard show v2 in the ${theme} theme`, async ({
+      page,
+    }) => {
       const seed = seedE2eUser({
         projectNames: ["risk-v2-screens"],
         extraMembers: 1,

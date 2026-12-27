@@ -1,8 +1,8 @@
 /**
  * Components EOL E2E — Phase M (endoflife.date end-of-life flagging).
  *
- * Structural sibling of `vulnerabilities_kev.spec.ts` (sharedPage + seed-skip
- * conventions). The seed stamps EOL columns on exactly the FIRST seeded
+ * Structural sibling of `vulnerabilities_kev.spec.ts` (same sharedPage
+ * convention). The seed stamps EOL columns on exactly the FIRST seeded
  * component (`<prefix>-00000`: eol_state='eol', eol_date=2020-01-01 — a
  * far-past date that can never flip with the run date); every other
  * component stays NULL (untracked). Scenarios:
@@ -34,7 +34,6 @@ const EOL_COMPONENT = `${PREFIX}-00000`;
 const UNTRACKED_COMPONENT = `${PREFIX}-00001`;
 
 let sharedPage: Page;
-let seedFailed = false;
 let seed: SeedSummary;
 
 test.describe.serial("@components end-of-life badge + filter", () => {
@@ -60,17 +59,12 @@ test.describe.serial("@components end-of-life badge + filter", () => {
         ]),
       );
     });
-    try {
-      seed = seedE2eUser({
-        projectNames: [PROJECT_NAME],
-        withScan: true,
-        componentCount: COMPONENT_COUNT,
-        componentPrefix: PREFIX,
-      });
-    } catch {
-      seedFailed = true;
-      return;
-    }
+    seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      withScan: true,
+      componentCount: COMPONENT_COUNT,
+      componentPrefix: PREFIX,
+    });
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
     await auth.gotoLogin();
@@ -82,10 +76,6 @@ test.describe.serial("@components end-of-life badge + filter", () => {
   });
 
   test.beforeEach(async () => {
-    test.skip(
-      seedFailed,
-      "seed precondition failed — bring docker-compose dev up + ensure python3 is on PATH",
-    );
     const portal = new PortalPage(sharedPage);
     await portal.gotoProjects();
     await portal.openProjectDetail(PROJECT_NAME);

@@ -24,7 +24,7 @@
  * Auth + seed run ONCE for the file (serial describe + shared page): login
  * is rate-limited at 5/IP/min, so one login serves every scenario.
  *
- * Pre-requisites (auto-skip otherwise): docker-compose dev stack up,
+ * Pre-requisites (the seed fails otherwise): docker-compose dev stack up,
  * python3 on PATH (seed harness validates).
  */
 import { type Page, expect, test } from "@playwright/test";
@@ -35,29 +35,21 @@ import { seedE2eUser, type SeedSummary } from "../_harness/seed";
 
 const FILTERED_PROJECT = "ci-scope-filter";
 const EXPECTED_DROPPED = 15; // seed writes {maven: 3, npm: 12}
-// Component-mode purls are NOT run-suffixed by the seed — a repeated default
-// prefix collides with earlier runs' catalog rows (see
-// vulnerabilities_epss.spec.ts), so mint one per run.
+// One prefix per run, so component names differ from earlier runs.
 const PREFIX = `scopeseed${Date.now().toString(36)}`;
 
 let sharedPage: Page;
-let seedFailed = false;
 let seed: SeedSummary;
 
 test.describe.serial("@components scope-filter summary note", () => {
   test.beforeAll(async ({ browser }) => {
     sharedPage = await browser.newPage();
-    try {
-      seed = seedE2eUser({
-        projectNames: [FILTERED_PROJECT],
-        withScan: true,
-        componentCount: 5,
-        componentPrefix: PREFIX,
-      });
-    } catch {
-      seedFailed = true;
-      return;
-    }
+    seed = seedE2eUser({
+      projectNames: [FILTERED_PROJECT],
+      withScan: true,
+      componentCount: 5,
+      componentPrefix: PREFIX,
+    });
     const auth = new AuthHarness(sharedPage);
     await auth.clearAuthState();
     await auth.gotoLogin();
@@ -69,7 +61,6 @@ test.describe.serial("@components scope-filter summary note", () => {
   });
 
   test("S1) summary band shows the excluded-components note with the summed count", async () => {
-    test.skip(seedFailed, "seed failed — dev stack not reachable");
     const portal = new PortalPage(sharedPage);
     await portal.gotoProjects();
     await portal.openProjectDetail(FILTERED_PROJECT);
@@ -84,7 +75,6 @@ test.describe.serial("@components scope-filter summary note", () => {
   });
 
   test("S2) the summary band itself renders regardless (note is additive)", async () => {
-    test.skip(seedFailed, "seed failed — dev stack not reachable");
     // The note must live INSIDE the existing summary band, not replace it —
     // the loaded/total copy stays the band's first child.
     const band = sharedPage.getByTestId("components-summary");
