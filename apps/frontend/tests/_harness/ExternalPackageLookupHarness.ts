@@ -10,8 +10,8 @@
  * endpoint" pattern as `auth.spec.ts`'s `**\/auth/oauth/providers` stub.
  */
 import { expect, type Page } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export class ExternalPackageLookupHarness {

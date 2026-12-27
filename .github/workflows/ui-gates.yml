@@ -412,6 +412,23 @@ jobs:
       # Never on a pull request or the nightly schedule: these are product
       # assets, and regenerating them on every PR would put a 44-PNG diff in
       # front of a reviewer who changed a button.
+      # The specs above leave their teams, users and projects behind, and they
+      # would show in the captured lists. Recreating the database costs less
+      # than a second stack.
+      - name: Reset the database for documentation screenshots
+        if: ${{ inputs.capture_screenshots && steps.scope.outputs.run == 'true' }}
+        run: |
+          docker compose -f docker-compose.dev.yml stop backend celery-worker
+          docker compose -f docker-compose.dev.yml exec -T postgres \
+            psql -U trustedoss -d postgres -v ON_ERROR_STOP=1 \
+            -c 'DROP DATABASE trustedoss WITH (FORCE)' \
+            -c 'CREATE DATABASE trustedoss'
+          docker compose -f docker-compose.dev.yml run --rm --no-deps backend \
+            alembic upgrade head
+          docker compose -f docker-compose.dev.yml up -d backend celery-worker
+          curl --fail --silent --show-error --retry 60 --retry-delay 2 \
+            --retry-all-errors http://localhost:8000/health
+
       - name: Capture documentation screenshots
         if: ${{ inputs.capture_screenshots && steps.scope.outputs.run == 'true' }}
         working-directory: apps/frontend

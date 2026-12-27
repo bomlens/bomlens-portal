@@ -116,6 +116,7 @@ test.describe.serial("@screenshots admin-guide/disk-and-health", () => {
     const health = new AdminHealthHarness(page);
     await page.goto("/admin/health");
     await health.expectMounted();
+    await health.scrollToComponentCards();
     await captureScreenshot(page, "admin-health-cards");
   });
 

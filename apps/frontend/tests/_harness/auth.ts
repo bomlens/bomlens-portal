@@ -12,11 +12,10 @@
  *  - Selectors live inside the harness; spec files never touch CSS/text.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
 // The same setting as playwright.config.ts, so a run against another port does
 // not open whatever answers on the default one.
-const DEFAULT_BASE_URL =
-  process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:5173";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 

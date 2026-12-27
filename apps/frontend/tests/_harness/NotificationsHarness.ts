@@ -23,8 +23,8 @@
  *     422 guard at the API layer.
  */
 import { expect, type APIResponse, type Page } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type NotificationChannel = "email" | "slack" | "teams" | "in_app";
@@ -199,6 +199,13 @@ export class NotificationsHarness {
     const loading = this.page.getByTestId("notifications-prefs-loading");
     const errorAlert = this.page.getByTestId("notifications-prefs-error");
     await expect(form.or(loading).or(errorAlert)).toBeVisible({
+      timeout: DEFAULT_TIMEOUT_MS,
+    });
+  }
+
+  /** Wait until the switches have their saved values, not the skeleton. */
+  async expectPreferencesLoaded(): Promise<void> {
+    await expect(this.page.getByTestId("notifications-prefs-form")).toBeVisible({
       timeout: DEFAULT_TIMEOUT_MS,
     });
   }

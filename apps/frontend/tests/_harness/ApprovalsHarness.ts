@@ -16,8 +16,8 @@
  * spec the next time the approvals flow lands an automated suite.
  */
 import { expect, type Page, type Route } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /** Subset of the BE ApprovalOut the API verbs below surface to specs. */
@@ -119,6 +119,13 @@ export class ApprovalsHarness {
   }
 
   // ───── drawer ─────────────────────────────────────────────────────────
+  /** Wait for the inbox to show at least one request. */
+  async expectAnyRow(): Promise<void> {
+    await expect(
+      this.page.getByTestId("approvals-row-action").first(),
+    ).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
+  }
+
   async openFirstRowDrawer(): Promise<void> {
     const action = this.page.getByTestId("approvals-row-action").first();
     await expect(action).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });

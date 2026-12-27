@@ -11,8 +11,8 @@
  * existing scan-flow spec.
  */
 import { expect, type Page } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type ScansTab = "running" | "queued" | "succeeded" | "failed" | "all";

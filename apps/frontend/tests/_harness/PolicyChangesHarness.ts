@@ -9,6 +9,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { ApprovalsHarness } from "./ApprovalsHarness";
+import { DEFAULT_BASE_URL } from "./urls";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -19,7 +20,7 @@ export class PolicyChangesHarness {
     readonly page: Page,
     private readonly apiBase = process.env.BACKEND_BASE_URL ??
       process.env.VITE_API_BASE_URL ??
-      "http://localhost:5173",
+      DEFAULT_BASE_URL,
   ) {
     this.api = new ApprovalsHarness(page);
   }

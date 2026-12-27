@@ -2,8 +2,8 @@
  * AdminHealthHarness — Phase 4 PR #14 §4.8.
  */
 import { expect, type Page } from "@playwright/test";
+import { DEFAULT_BASE_URL } from "./urls";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export type HealthComponentName =
@@ -43,6 +43,13 @@ export class AdminHealthHarness {
     await expect(
       this.page.getByTestId("admin-health-card").first(),
     ).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
+  }
+
+  /** Bring the component cards, below the data feeds, to the top of the view. */
+  async scrollToComponentCards(): Promise<void> {
+    const first = this.page.getByTestId("admin-health-card").first();
+    await first.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await expect(first).toBeInViewport({ ratio: 1 });
   }
 
   async expectAccessDenied(): Promise<void> {
