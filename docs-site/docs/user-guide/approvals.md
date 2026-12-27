@@ -42,7 +42,7 @@ Each row shows:
 - **Requested at** — the request timestamp.
 - **Open**: a button that appears when you hover the row or move focus into it, and opens the request's drawer. Selecting anywhere in the row does the same.
 
-![/approvals queue: table with Pending / Under review / Approved / Rejected status badges, component identity, project, requested-by actor, and per-row Actions](/img/screenshots/user-approvals-inbox.png)
+![/approvals queue: open requests with Pending and Under review status badges, component, project, requester and request time](/img/screenshots/user-approvals-inbox.png)
 
 ## Requesting approval
 

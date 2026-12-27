@@ -26,7 +26,12 @@ import { AdminDiskHarness } from "../_harness/AdminDiskHarness";
 import { AdminHealthHarness } from "../_harness/AdminHealthHarness";
 import { AdminTeamsHarness } from "../_harness/AdminTeamsHarness";
 import { AdminUsersHarness } from "../_harness/AdminUsersHarness";
-import { applyAuthFromSeed, captureScreenshot, captureSection } from "./_helpers";
+import {
+  applyAuthFromSeed,
+  captureScreenshot,
+  captureSection,
+  fitViewportTo,
+} from "./_helpers";
 
 // ════════════════════════════════════════════════════════════════════
 // admin/users-and-teams
@@ -110,13 +115,15 @@ test.describe.serial("@screenshots admin-guide/disk-and-health", () => {
     await captureScreenshot(page, "admin-disk-list");
   });
 
-  test("admin-health-cards — System health four-card overview", async ({
+  test("admin-health-cards: system health page down to the component cards", async ({
     page,
   }) => {
     const health = new AdminHealthHarness(page);
     await page.goto("/admin/health");
     await health.expectMounted();
-    await health.scrollToComponentCards();
+    // Keep the page title in the picture: grow the window instead of
+    // scrolling down to the cards.
+    await fitViewportTo(page, "admin-health-grid");
     await captureScreenshot(page, "admin-health-cards");
   });
 

@@ -20,7 +20,7 @@ BomLens Portal은 세 가지 대화형 로그인 방식, 즉 **이메일 + 비�
 2. 이메일과 비밀번호를 입력합니다.
 3. 제출합니다.
 
-![이메일·비밀번호 입력과 OAuth 공급자 버튼이 표시된 로그인 페이지 — KO locale](/img/screenshots/user-auth-login-ko.png)
+![이메일과 비밀번호 입력, 비밀번호 찾기 링크, 회원가입 링크가 있는 로그인 페이지](/img/screenshots/user-auth-login-ko.png)
 
 **서버 측 동작**
 

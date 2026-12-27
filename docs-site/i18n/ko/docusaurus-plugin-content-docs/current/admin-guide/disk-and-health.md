@@ -14,7 +14,7 @@ sidebar_label: 디스크와 상태
 
 이 둘이 함께 사용자가 알아채기 전에 문제를 잡습니다.
 
-![Admin 시스템 Health — postgres·redis·celery 그리고 vulnerability data 행 개요](/img/screenshots/admin-health-cards.png)
+![Admin 시스템 Health: 데이터 피드와 상태 상자, 그 아래 PostgreSQL, Redis, Celery 작업자, 디스크, 진행 중인 스캔, 오류, CVE 재매칭의 상태 카드](/img/screenshots/admin-health-cards.png)
 
 ![Admin 디스크 사용량 — workspace·db 카드와 사용률 게이지](/img/screenshots/admin-disk-list.png)
 

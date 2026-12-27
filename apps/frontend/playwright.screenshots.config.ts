@@ -38,7 +38,7 @@ export default defineConfig({
   // resulting cookies + localStorage via `use.storageState` so the
   // backend's 5/min IP login rate limit (CLAUDE.md §품질·보안 §3) is
   // never triggered during the bulk capture matrix.
-  globalSetup: "./tests/screenshots/global-setup.ts",
+  globalSetup: "./tests/screenshots/global-setup-docs.ts",
   use: {
     baseURL,
     trace: "retain-on-failure",

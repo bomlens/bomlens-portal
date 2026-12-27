@@ -20,7 +20,7 @@ Any signed-in user. No special role required to manage your own identities. The 
 2. Enter your email and password.
 3. Submit.
 
-![Login page with email + password fields and OAuth provider buttons](/img/screenshots/user-auth-login.png)
+![Login page with email and password fields, the password reset link and the sign-up link](/img/screenshots/user-auth-login.png)
 
 **What happens server-side**
 

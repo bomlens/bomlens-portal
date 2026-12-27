@@ -79,19 +79,17 @@ Visibility (`team`) is set by the server. Review the project's settings in **Pro
 
 ### The project list {#project-list}
 
-The **Projects** sidebar entry lands on the project list: every project your team memberships reach, with status badges, severity counts, a **Scan** action (a play icon shown when you hover the row or move focus into it), and a compact per-project meta row showing `n scans · m releases · last scan <relative time>`:
+The **Projects** sidebar entry lands on the project list: every project your team memberships reach, with status badges, severity counts, a **Scan** action (a play icon shown when you hover the row or move focus into it), and columns for the number of releases and scans and the time of the last scan:
 
-![/projects list: table with the project name and team, vulnerability counts by severity, releases, scans, and the last scan with its status](/img/screenshots/user-projects-list.png)
+![/projects list: table with the project name, vulnerability counts by severity, releases, scans, and the last scan with its status](/img/screenshots/user-projects-list.png)
 
-<!-- screenshot above predates the scan_count/release_count/last_scan_at meta row added by #30; refresh post-merge -->
-
-The meta row sums:
+The three columns are:
 
 - **scans** — total scans this project has ever run (any status; archived runs included).
 - **releases** — count of release snapshots the project has accumulated (see [Releases](#the-releases-tab)).
-- **last scan** - relative time of the most recent scan attempt, whatever its status. A dash until the first scan is made.
+- **last scan** - relative time of the most recent scan attempt, whatever its status. Blank until the first scan is made.
 
-The list endpoint aggregates these three fields server-side in a single query, so the row is cheap to render even on portfolios of hundreds of projects.
+The list endpoint aggregates these three fields server-side in a single query, so the list is cheap to render even on portfolios of hundreds of projects.
 
 ### Finding a project
 
@@ -343,8 +341,6 @@ The Overview tab has a **Project info** card next to the risk gauges. It collaps
 | **Default branch** | Editable from **Settings**. |
 | **Visibility** | **Team-only**. |
 | **Credential** | **Credential configured** when a Git credential is stored. See [Private repositories](#private-repositories). |
-
-The card is the same data the project-list meta row exposes, surfaced once at the top of the detail page so the reader does not have to bounce back to the list to remember the project's repo URL.
 
 ## The Releases tab {#the-releases-tab}
 

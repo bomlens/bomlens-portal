@@ -42,7 +42,7 @@ sidebar_label: 승인
 - **요청 시각 (Requested at)** — 요청 타임스탬프.
 - **열기** — 행에 마우스를 올리거나 행 안으로 포커스를 옮기면 나타나는 버튼으로, 요청 드로어를 엽니다. 행의 아무 곳이나 눌러도 같습니다.
 
-![/approvals 대기열 — Pending / Under Review / Approved / Rejected 상태 배지, 컴포넌트 식별자, 프로젝트, 요청자(actor), 행별 Actions 컬럼이 있는 표](/img/screenshots/user-approvals-inbox.png)
+![/approvals 대기열: 대기 중과 검토 중 상태 배지, 컴포넌트, 프로젝트, 요청자, 요청 시각이 있는 열린 요청 표](/img/screenshots/user-approvals-inbox.png)
 
 ## 승인 요청
 

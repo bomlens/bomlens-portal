@@ -517,9 +517,9 @@ Each license carries **obligations**: duties you must honor when redistributing 
 
 `no-endorsement` (do not use the project name to endorse derivatives) is a known kind that the catalog does not produce today.
 
-The **Compliance** tab with the **Has obligations** toggle on consolidates obligations across components. The **NOTICE file** group at the right end of the toolbar exports it: pick a format (**Text** or **HTML**) and click **Download** to save a NOTICE document summarizing every attribution and license. The endpoint also serves a `markdown` variant via the API. The document carries a copyright line per component (falling back to the component's registry URL when the SBOM recorded no holder) and closes with a **License Texts** section embedding the full text of every license in the project, so the `license_text_inclusion_required` obligation is satisfied by the NOTICE itself. See [SBOM → NOTICE file](./sbom.md#notice-file) for the format / MIME / extension table and the section-by-section contents.
+The **Compliance** tab with the **Has obligations** toggle on lists the licenses that carry obligations, one row per license with its obligation chips. The **NOTICE file** group at the right end of the toolbar exports it: pick a format (**Text** or **HTML**) and click **Download** to save a NOTICE document summarizing every attribution and license. The endpoint also serves a `markdown` variant via the API. The document carries a copyright line per component (falling back to the component's registry URL when the SBOM recorded no holder) and closes with a **License Texts** section embedding the full text of every license in the project, so the `license_text_inclusion_required` obligation is satisfied by the NOTICE itself. See [SBOM → NOTICE file](./sbom.md#notice-file) for the format / MIME / extension table and the section-by-section contents.
 
-![Project detail — Compliance tab with the Has obligations toggle on, showing the per-component obligations distribution](/img/screenshots/user-obligations-distribution.png)
+![Project detail: Compliance tab with the Has obligations toggle on, one row per license with its obligations](/img/screenshots/user-obligations-distribution.png)
 
 ### Recording that an obligation was met {#fulfilment}
 
