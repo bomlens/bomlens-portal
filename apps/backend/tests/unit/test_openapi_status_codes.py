@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 BomLens Portal contributors
-"""The API document names the status codes of the result upload and of sign-in."""
+"""The API document names the error answers its routes send."""
 
 from __future__ import annotations
 
@@ -63,3 +63,12 @@ def test_sign_in_declares_the_second_factor_answer() -> None:
     body = json.loads(bytes(sent.body))
     assert set(body) == set(model["properties"]) == set(model["required"])
     assert body["mfa_required"] is True
+
+
+def test_the_effective_schedule_declares_the_body_of_its_404() -> None:
+    """The route sends a problem body, so the document names that model."""
+    path = "/v1/scan-schedules/effective/{project_id}"
+    declared = app.openapi()["paths"][path]["get"]["responses"]["404"]
+    assert declared["description"] == "Project not found."
+    schema = declared["content"][PROBLEM_CONTENT_TYPE]["schema"]
+    assert schema == {"$ref": "#/components/schemas/ProblemDetail"}

@@ -118,8 +118,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   result. The Action's SARIF file describes that scan too. Copy the Jenkins
   example again to get this. Without the pin the requests are unchanged.
 - The API reference names every status the result upload answers with (408, 409,
-  413, 415, 429 and 503 were missing) and the 202 of a sign-in that still needs
-  its second factor.
+  413, 415, 429 and 503 were missing), the 202 of a sign-in that still needs
+  its second factor, and the body of the 404 of a project's effective scan
+  schedule.
 - `info.version` of the API document is the version of the running image, and of
   the latest release in the published file. It was a fixed `2.2.0`.
 - A notification routing rule can name `new_critical_cve`, the kind sent for a

@@ -96147,6 +96147,12 @@
                     }
                   ]
                 },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
                 "method": "GET",
                 "body": {}
               },
@@ -96155,12 +96161,12 @@
               "header": [
                 {
                   "key": "Content-Type",
-                  "value": "text/plain"
+                  "value": "application/problem+json"
                 }
               ],
-              "body": "",
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 463,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
               "cookie": [],
-              "_postman_previewlanguage": "text"
+              "_postman_previewlanguage": "json"
             },
             {
               "id": "24e6fdde-ee24-4a1f-8a15-90ac74cd3d85",

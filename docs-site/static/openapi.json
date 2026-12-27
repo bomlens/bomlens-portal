@@ -48015,6 +48015,13 @@
             "description": "Not permitted for this caller"
           },
           "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
             "description": "Project not found."
           },
           "422": {

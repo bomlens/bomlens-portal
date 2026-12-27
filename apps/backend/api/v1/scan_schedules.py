@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db import get_db
 from core.errors import problem_response
+from core.openapi import problem_response_entry
 from core.security import CurrentUser, require_role
 from schemas.scan_schedule import (
     EffectiveScanScheduleOut,
@@ -182,7 +183,7 @@ async def delete_project_schedule_endpoint(
     "/effective/{project_id}",
     response_model=EffectiveScanScheduleOut,
     summary="What will actually scan this project on a schedule, if anything",
-    responses={404: {"description": "Project not found."}},
+    responses={404: problem_response_entry("Project not found.")},
 )
 async def effective_schedule_endpoint(
     request: Request,
