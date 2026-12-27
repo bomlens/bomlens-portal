@@ -72,3 +72,17 @@ test("the check of a finished build finds what the build let through", () => {
   assert.match(problems, /nul\.html: NUL character/);
   assert.equal(checkBuild(build).length, 2);
 });
+
+test("a ** that shows as text in the body is found, one inside code is not", () => {
+  const build = path.join(dir, "stars");
+  fs.mkdirSync(build);
+  fs.writeFileSync(
+    path.join(build, "ok.html"),
+    "<article><p>a <strong>b</strong></p><pre>x ** y</pre><code>2 ** 3</code></article><script>'**'</script>",
+  );
+  assert.deepEqual(checkBuild(build), []);
+  fs.writeFileSync(path.join(build, "bad.html"), "<article><p>**지원 종료(EOL)**를 표시</p></article>");
+  const problems = checkBuild(build);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /bad\.html: "\*\*" shows as text near ".*\*\*를/);
+});
