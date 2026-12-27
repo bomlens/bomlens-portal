@@ -179,7 +179,7 @@ Password sign-in is not displayed as a row in the Connected Accounts list in thi
 
 Each Connected Accounts row has an **Unlink** button. Before you unlink:
 
-- If unlinking would leave you with **no sign-in method** (you have no password, and no other connected account whose provider is switched on for this portal), the request returns HTTP 409 and the UI shows an alert: *"This is your only way to sign in. Set a password before unlinking."* Set a password with **Forgot your password?** before you unlink your last external identity. An account created by signing in with GitHub or Google has no password you know.
+- From 0.31.1, if unlinking would leave you with **no sign-in method** (you have no password, and no other connected account whose provider is switched on for this portal), the request returns HTTP 409 and the UI shows an alert: *"This is your only way to sign in. Set a password before unlinking."* Set a password with **Forgot your password?** before you unlink your last external identity. An account created by signing in with GitHub or Google has no password you know.
 - The fallback path is **Forgot your password?** - request a reset link, set a password, then return to `/profile` and unlink.
 
 Linking a new provider is symmetric: sign out, sign in with the new provider, and the new identity attaches automatically because the verified email matches the existing account.

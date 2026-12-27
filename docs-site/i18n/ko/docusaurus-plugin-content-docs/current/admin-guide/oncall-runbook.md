@@ -238,12 +238,12 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 3. **Trivy DB 볼륨**(`/admin/disk`가 `trivy_db`를 원인으로 표시): Trivy DB는 약 500 MB이며 더 이상 자라선 안 됩니다. 만약 커졌다면 캐시를 비우고 재다운로드 (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). `TRIVY_DB_BOOTSTRAP_ON_START=false`에서는 이렇게 하지 마십시오. 부팅 때 내려받지 않으므로 데이터베이스가 없는 채로 남습니다.
 4. **일시적인 임계 상향**(임시 방편일 뿐, 근본 해결책이 아닙니다):
    ```bash
-   # .env에 DISK_HARD_LIMIT_PCT=98
+   # .env에 DISK_HARD_LIMIT_PCT=98 (0.31.1부터)
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
-   backend와 작업자는 컨테이너를 만들 때 이 값을 읽습니다. 공간을 확보하면 이 줄을 지우십시오.
+   0.31.0에서는 `.env` 대신 [override 파일](../reference/env-variables.md#읽기-순서)에서 `backend`, `worker-default`, `worker-scan`에 설정합니다. backend와 작업자는 컨테이너를 만들 때 이 값을 읽습니다. 공간을 확보하면 이 줄을 지우십시오.
 
 ### 에스컬레이션
 - workspace 정리 후에도 디스크가 90% 초과로 남아 있거나,

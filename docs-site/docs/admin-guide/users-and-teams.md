@@ -278,7 +278,7 @@ What the script does, in order:
 5. If no row matches → creates a fresh super-admin with the supplied password.
 
 :::caution Password is left intact on reactivation
-The `ADMIN_PASSWORD` value is **only** used when the row is being created. On the reactivation path the password hash stays as it was, so supply the current password, not a new one. If you have lost the password too, follow [Reset your password](../user-guide/auth-and-profile.md#reset-your-password) **after** reactivation lifts `is_active`, or have a second super admin [send you a reset link](#send-a-password-reset-link).
+The `ADMIN_PASSWORD` value is **only** used when the row is being created. On the reactivation path the password hash stays as it was, so supply the current password, not a new one. If you have lost the password too, follow [Reset your password](../user-guide/auth-and-profile.md#reset-your-password) **after** reactivation lifts `is_active`, or, from 0.31.1, have a second super admin [send you a reset link](#send-a-password-reset-link).
 :::
 
 :::note Why a re-run, not a UI button?
@@ -292,7 +292,9 @@ they answer different problems. All are recorded in the audit log.
 
 ### A forgotten password {#send-a-password-reset-link}
 
-**Reset password** emails the user a link to choose a new password.
+From 0.31.1, **Reset password** emails the user a link to choose a new password.
+On any release, users can ask for the same link themselves with
+**Forgot your password?** on the sign-in page.
 
 1. **/admin/users** → user → **Reset password**.
 2. Confirm. A link the user already received stops working once the new email is

@@ -165,7 +165,7 @@ See [Roadmap](#roadmap) for `organization` (org-wide read) availability.
 
 ## Archive
 
-- **Archive**: keeps the project, its history, scans, and findings, but hides it from default lists and disables new scans. Its obligation records can be read but not changed. Useful when a service is retired but you still need its compliance trail.
+- **Archive**: keeps the project, its history, scans, and findings, but hides it from default lists and disables new scans. From 0.31.1 its obligation records can be read but not changed. Useful when a service is retired but you still need its compliance trail.
 
 `DELETE /v1/projects/{id}` performs a soft-delete (archive). The portal does not currently expose a permanent-delete operation; audit-log entries persist regardless.
 
@@ -389,7 +389,7 @@ The **Reports** tab is a single landing page that unifies the project's download
 
 - Four **generate cards** for **NOTICE**, **SBOM**, **Vulnerability PDF**, and **VEX**. The **NOTICE** and **Vulnerability PDF** cards download directly. The other two are links: **Jump to SBOM downloads** scrolls to the SBOM section below, and **Go to Vulnerabilities** opens the Vulnerabilities tab, where VEX export and import live. The currently pinned `?scan=` snapshot is preserved across the jump, and a link opens in a new tab like any other.
 - An **SBOM downloads** section below the cards. **Download CycloneDX JSON**, the default export, is the primary button; CycloneDX XML, SPDX JSON and SPDX Tag-Value sit beside it. Under them, **Signature & verification** offers the signature bundle (`.zip`) and the individual signature artifacts for checking the SBOM with cosign.
-- A **Recent activity** table on the right, with columns **When** (relative + absolute timestamp), **Who** (the actor's email; **Deleted user** for an account that was removed), **Type** (Notice, SBOM, Vuln PDF, Vuln Excel or VEX), **Format** (the exact format string - `cyclonedx-json`, `spdx-tv`, `openvex`, etc.), **Scan** (first eight characters of the scan id), and **Size** (humanized; a dash when the renderer did not record a size).
+- A **Recent activity** table on the right, with columns **When** (relative + absolute timestamp), **Who** (the actor's email; **Deleted user** for an account that was removed), **Type** (Notice, SBOM, Vuln PDF, VEX or, from 0.31.1, Vuln Excel), **Format** (the exact format string - `cyclonedx-json`, `spdx-tv`, `openvex`, etc.), **Scan** (first eight characters of the scan id), and **Size** (humanized; a dash when the renderer did not record a size).
 - A toolbar **Type** multi-select filter and Prev / Next pagination, both mirrored to the URL as `?rpt_type=<type>` / `?rpt_page=<n>` so a filtered view is reload-safe and link-shareable.
 
 Authorisation is the same posture as the SBOM and PDF exports - any team member with at least `viewer` can read history; non-members receive `404` (existence-hide). The history table is **append-only**: there is no edit, delete, or replay action. To re-download an artifact, click the relevant generate card and re-export it from the domain tab.

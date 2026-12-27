@@ -163,7 +163,7 @@ bash scripts/install.sh
 5. 포털이 노출될 **공개 URL**(`https://`)을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
 6. **마이그레이션 정책 결정**: L1 역할 분리 스택(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)을 감지하면 `.env`에 `AUTO_MIGRATE=false`를 기록해 런타임 컨테이너가 app 역할로 DDL을 시도하지 않게 합니다. 단일 역할 스택은 기본값 `true` 유지.
 7. `docker-compose pull` — 고정된 이미지 풀.
-8. 컨테이너를 띄우기 전에 설정을 한 번 검사합니다(backend 이미지에서 `python -m scripts.check_config`). 잘못된 값이 있으면 여기서 멈춥니다. 이어서 클론에서 마운트한 파일을 컨테이너가 읽을 수 있는지 확인합니다([컨테이너가 클론의 파일을 읽지 못함](#unreadable-files) 참고).
+8. 컨테이너를 띄우기 전에 설정을 한 번 검사합니다(backend 이미지에서 `python -m scripts.check_config`). 잘못된 값이 있으면 여기서 멈춥니다. 0.31.1부터는 이어서 클론에서 마운트한 파일을 컨테이너가 읽을 수 있는지 확인합니다([컨테이너가 클론의 파일을 읽지 못함](#unreadable-files) 참고).
 9. `postgres`, `redis`, `backend`만 먼저 올리고, 백엔드 `/health`가 200 응답할 때까지 60초 폴링.
 10. **owner** 역할(`DATABASE_URL_OWNER`)로 `alembic upgrade head`를 한 번 실행합니다. L1에서는 권위 있는 DDL 패스(런타임 컨테이너는 DML 전용 app DSN만 보유)이고, 단일 역할 스택에서 entrypoint가 이미 마이그레이션한 경우 멱등 재확인이므로 이미 적용된 리비전은 건너뜁니다.
 11. `docker-compose up -d`로 나머지(워커, beat, frontend)를 기동.

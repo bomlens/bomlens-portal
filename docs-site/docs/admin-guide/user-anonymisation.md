@@ -116,7 +116,7 @@ Signing the request row with an application secret was considered and not done. 
 
 ## Accounts that are already anonymised {#already-anonymised}
 
-Run this once after upgrading. It clears the second factor, the recovery codes, the in-app notifications and the client details of report downloads for every account that is already anonymised:
+Run this once after upgrading to 0.31.1 or later. It clears the second factor, the recovery codes, the in-app notifications and the client details of report downloads for every account that is already anonymised:
 
 ```bash
 docker-compose -f docker-compose.yml exec -T \

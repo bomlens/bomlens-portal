@@ -18,7 +18,7 @@ sidebar_label: 환경 변수
 1. 레포 루트의 `.env`를 `docker-compose`가 자동 로드합니다.
 2. 백엔드 코드는 `os.getenv()`를 **런타임에** 호출하며, 모듈 import 시점에 읽지 않습니다. Compose는 컨테이너를 만들 때만 `.env`를 읽으므로, 값을 바꾼 뒤에는 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). `docker-compose restart`는 이전 값을 그대로 씁니다. 재빌드는 필요 없습니다.
 3. Compose는 `docker-compose.yml`의 `${VAR}` 참조를 `docker-compose up` 시점에 `.env`에서 치환합니다.
-4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. `.env.example`의 키는 모두 백엔드, 워커, beat에 전달되고 API 요청에만 쓰는 키는 백엔드에만 전달됩니다. 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
+4. `.env`의 키는 `docker-compose.yml`이 해당 서비스의 `environment`에 적어 둔 경우에만 컨테이너에 전달됩니다. compose는 파일 전체를 넘기지 않습니다. 0.31.0에서는 `docker-compose.yml`에 없는 키를 `docker-compose.override.yml`에서 그 키를 읽는 서비스의 `environment`에 적습니다. 0.31.1부터는 `.env.example`의 키가 모두 백엔드, 워커, beat에 전달되고 API 요청에만 쓰는 키는 백엔드에만 전달됩니다. 다음 키만 의도적으로 제외합니다. compose가 직접 읽는 키(이미지 태그, 복제본 수, 큐, 호스트 경로, Traefik 설정), 이미지에 빌드 시점에 들어가는 빌드 정보(`TRUSTEDOSS_VERSION`, `TRUSTEDOSS_COMMIT`, `TRUSTEDOSS_BUILT_AT`, `CDXGEN_VERSION`, scancode 라이브러리 경로), 호스트 스크립트만 읽는 키(`BACKUP_RETENTION_DAYS`, `BACKUP_OFFSITE_*`), 데이터베이스 절에서 설명하는 DSN 구성 키와 `DATABASE_URL_OWNER`, 그리고 `docker-compose.dev.yml`만 전달하는 `RATELIMIT_DISABLED`입니다.
 5. `docker-compose`를 실행하는 셸에 export된 값은 `.env`보다 우선합니다. 그래서 명령줄 도구용으로 export해 둔 개인 `GITHUB_TOKEN`이나 `GITLAB_TOKEN`이 포털에 전달되고, 포털은 그 토큰으로 풀 리퀘스트 코멘트를 게시합니다. 이 변수를 export하지 않은 셸에서 `docker-compose`를 실행하세요. 포털은 일반 이름을 먼저 읽으므로 `TRUSTEDOSS_GITHUB_TOKEN` / `TRUSTEDOSS_GITLAB_TOKEN`을 설정해도 해결되지 않습니다.
 6. 요청 횟수 제한은 `5/minute`, `100/hour`처럼 횟수와 기간으로 적습니다. 기간은 `second`, `minute`, `hour`, `day`, `month`, `year` 중 하나입니다. 다른 형식(`5`, `5/min`, `off`)이면 포털은 기본값을 쓰고 로그에 `config.rate_limit_invalid`를 남깁니다. `install.sh`, `upgrade.sh`, Helm 훅이 시작 전에 돌리는 설정 검사는 실패하고 그 키를 알려 줍니다.
 
@@ -33,7 +33,7 @@ sidebar_label: 환경 변수
 | `SECRET_KEY` | 마법사(`openssl rand -hex 32`) | `config.py` | JWT 서명 키 (HS256). 비-dev에서 최소 32자. 회전 시 모든 refresh token 무효. |
 | `DATABASE_URL` | 마법사 | `config.py`, `docker-compose.yml` | `postgresql+asyncpg://user:pass@postgres:5432/trustedoss`. compose 서비스명 `postgres` 호스트 사용. |
 | `CORS_ALLOWED_ORIGINS` | 마법사 | `config.py` | 콤마 분리. 프로덕션은 origin을 명시적으로 열거해야 하며 `allow_credentials=true`와 함께 `*` 사용 시 부팅에서 거부됩니다. |
-| `DOMAIN` | 마법사 | `docker-compose.yml`, `config.py` | Traefik의 host-rule이 쓰는 호스트명입니다. 다른 주소를 설정하지 않았을 때 포털이 보내는 링크에도 씁니다. scheme과 path는 뺍니다. |
+| `DOMAIN` | 마법사 | `docker-compose.yml`, `config.py` | Traefik의 host-rule이 쓰는 호스트명입니다. 0.31.1부터는 다른 주소를 설정하지 않았을 때 포털이 보내는 링크에도 씁니다. scheme과 path는 뺍니다. |
 | `API_KEY_HMAC_SECRET` | 마법사 | `config.py` | 저장된 API 키를 보호하는 키. 32자 이상. `APP_ENV`가 `dev`가 아니면 필수이며, 없으면 백엔드가 시작을 거부합니다. 값을 바꾸면 이전 값으로 발급한 API 키가 인증되지 않으므로 한 번 정하고 유지하세요. |
 | `POSTGRES_PASSWORD` | 마법사 | `docker-compose.yml` | 번들 `postgres` 서비스의 PostgreSQL 슈퍼유저(소유자 역할) 비밀번호. `trustedoss`는 자리 표시 값일 뿐이므로, 마법사 없이 `.env`를 작성한다면 실제 값을 정하세요. `$`와 공백은 피합니다. |
 
@@ -104,7 +104,7 @@ sidebar_label: 환경 변수
 | `TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | `integrations/trivy.py` | Trivy DB를 받아오는 OCI 저장소. air-gapped 사내 미러로 오버라이드 — [Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조. |
 | `TRIVY_DB_REFRESH_HOURS` | `168` (주간) | `integrations/trivy.py` | 갱신 일정이 아닙니다. Celery beat 태스크 `trivy_db_refresh`는 이 값과 관계없이 일요일 03:00에 실행됩니다. 이 값은 상태 화면의 다음 갱신 시각과, BomLens 엔진 스캔이 허용하는 데이터베이스의 최대 나이(일 단위로 올림한 간격의 2배에 2일을 더한 값, 최대 30일, 기본 16일)를 정합니다. `TRIVY_DB_BOOTSTRAP_ON_START=false`이면 재매칭 대기열 판단에도 쓰입니다. 일정을 바꾸지 않고 이 값만 낮추지 마세요. 데이터베이스가 허용 기간을 넘기면 스캔이 실패합니다. [취약점 데이터](../admin-guide/vulnerability-data.md)를 참고하세요. |
 | `TRIVY_CACHE_DIR` | `/var/lib/trivy` | `integrations/trivy.py` | DB가 풀리는 디렉터리. 공유 `trivy-cache` 볼륨이 뒷받침 — 워커(rw)와 backend(ro)가 함께 마운트해 관리자 health/disk 패널이 DB 상태를 읽을 수 있다. |
-| `TRIVY_TIMEOUT_SECONDS` | `1800` | `config.py` | `trivy sbom` 한 번에 허용하는 최대 시간(초)이며 60에서 21600까지입니다. in-process 소스 스캔과 SBOM 업로드의 취약점 매칭, 재매칭에 적용합니다. 스캔 자체의 시간 제한(`SCAN_SOFT_TIME_LIMIT_SECONDS`)도 그대로 적용됩니다. `3000`을 넘기면 기본 워커가 멈출 때 기다리는 시간(`docker-compose.yml`에서 `worker-default`의 `stop_grace_period`, Helm은 `worker.default.terminationGracePeriodSeconds`, 둘 다 3900초)도 이 값에 900을 더한 값 이상으로 올리세요. 그러지 않으면 재시작할 때 재매칭이 중간에 끊기고 처음부터 다시 실행됩니다. BomLens 엔진은 `SCAN_BOMLENS_STAGE2_TIMEOUT_SECONDS`를 씁니다. |
+| `TRIVY_TIMEOUT_SECONDS` | `1800` | `config.py` | 0.31.1부터 `trivy sbom` 한 번에 허용하는 최대 시간(초)이며 60에서 21600까지입니다. 0.31.0에서는 1800초로 고정되어 있습니다. in-process 소스 스캔과 SBOM 업로드의 취약점 매칭, 재매칭에 적용합니다. 스캔 자체의 시간 제한(`SCAN_SOFT_TIME_LIMIT_SECONDS`)도 그대로 적용됩니다. `3000`을 넘기면 기본 워커가 멈출 때 기다리는 시간(`docker-compose.yml`에서 `worker-default`의 `stop_grace_period`, Helm은 `worker.default.terminationGracePeriodSeconds`, 둘 다 3900초)도 이 값에 900을 더한 값 이상으로 올리세요. 그러지 않으면 재시작할 때 재매칭이 중간에 끊기고 처음부터 다시 실행됩니다. BomLens 엔진은 `SCAN_BOMLENS_STAGE2_TIMEOUT_SECONDS`를 씁니다. |
 
 ### KEV 카탈로그 {#kev-catalog}
 
@@ -161,7 +161,7 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `VCS_CONNECTIONS_ENABLED` | `false` | `config.py` | [코드 호스트 연결](../admin-guide/vcs-connections.md)입니다. super_admin이 GitHub나 GitLab 호스트용 액세스 토큰을 등록해 그룹에 연결하고, GitHub App 자격 증명이 커밋 상태를 게시하도록 허용합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있는 동안 `/v1/admin/vcs-connections` 경로와 앱 자격 증명의 커밋 상태 허용 경로는 모두 404를 응답하고 OpenAPI 문서에서도 빠지며, 어떤 프로젝트도 연결을 쓰지 않습니다. 풀 리퀘스트 코멘트는 설정과 상관없이 지금처럼 `GITHUB_TOKEN`과 `GITLAB_TOKEN`을 씁니다. 연결 호출은 환경의 프록시가 그 호스트에 적용되면(`HTTPS_PROXY`나 `ALL_PROXY` 설정, `NO_PROXY`에 없는 호스트) 프록시를 거치고, 그렇지 않으면 호스트 이름을 확인한 주소로 바로 접속합니다. |
 | `DEPLOYMENT_RECORDS_ENABLED` | `false` | `config.py` | [배포 기록](deployment-records-api.md)입니다. 사람이나 CI가 어떤 서비스가 어느 환경에서 프로젝트의 어떤 스캔이나 릴리스를 돌리는지 보고합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있는 동안 배포 경로 두 개는 404를 응답하고 OpenAPI 문서에서도 빠지며, 기록은 쓰이지 않고, 결과 목록 필터는 `priority_reason=deployed_production`을 모르는 값처럼 거절하며, 저장된 우선순위는 지금처럼 모델 p1로 계산합니다. 모델 p2는 이 변수와 `SERVICES_ENABLED`가 모두 켜져 있을 때만 적용됩니다. 서비스가 꺼져 있으면 이 값과 상관없이 모델 p1 그대로입니다. 이때 `PRIORITY_STORAGE_ENABLED`도 켜져 있으면, 아직 연결된 서비스의 현재 기록이 운영에서 돈다고 보고한 스캔에 있는 결과는 근거 코드 `deployed_production`을 받고 등급이 한 단계 올라갑니다. 경로를 쓰려면 `SERVICES_ENABLED`도 켜야 합니다. 켜거나 끄면 모델이 바뀌고, 저장된 값은 다음 재계산 계기나 매일 도는 보강 작업 때 바뀐 모델로 다시 계산됩니다. |
 | `GATE_VERDICTS_ENABLED` | `false` | `config.py` | [게이트 판정](gate-verdicts-api.md)입니다. `POST /v1/projects/{id}/gate-verdicts`가 커밋의 모든 게이트를 평가해 판정을 저장하고, 프로젝트의 코드 호스트 연결로 커밋 상태를 게시합니다. 게시하려면 `VCS_CONNECTIONS_ENABLED`도 켜야 하고, 연결이 없으면 판정만 저장하고 `posted: false`로 답합니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켭니다. 꺼져 있으면 이 경로는 404로 답하고 OpenAPI 문서에서 빠집니다. 결과를 모르거나 실패한 상태를 다시 게시하고 저장된 판정을 다시 평가하는 `trustedoss.gate_verdict_repost`(5분마다, 기본 일정에 포함)를 beat 프로세스가 돌려야 하며, beat 일정에 이 작업이 없으면 설정해도 꺼진 상태로 남고 로그에 설정 오류 `config.gate_verdicts_without_repost`를 남깁니다. [재평가와 재게시](gate-verdicts-api.md#reevaluation)를 봅니다. |
-| `PORTAL_PUBLIC_URL` | _(비어 있음)_ | `policy_gate.py`, `portal_urls.py` | 코드 호스트에 보내는 링크에 쓰는 이 포털의 주소입니다. 머지 요청·풀 리퀘스트 코멘트의 프로젝트 링크와, 게이트 판정 커밋 상태에서 판정 화면으로 가는 링크에 씁니다. 커밋 상태 링크는 사용자 정보, 쿼리, 조각이 없는 https 주소일 때만 보냅니다. 비어 있으면 링크가 없습니다. 비밀번호 재설정 메일과 로그인 뒤 돌아가는 주소에도 씁니다. `APP_ENV=dev`가 아닐 때 `http://` 주소이거나 주소 형식이 아니면 `python -m scripts.check_config`와 시작할 때의 백엔드 로그에 경고가 나옵니다. |
+| `PORTAL_PUBLIC_URL` | _(비어 있음)_ | `policy_gate.py`, `portal_urls.py` | 코드 호스트에 보내는 링크에 쓰는 이 포털의 주소입니다. 머지 요청·풀 리퀘스트 코멘트의 프로젝트 링크와, 게이트 판정 커밋 상태에서 판정 화면으로 가는 링크에 씁니다. 커밋 상태 링크는 사용자 정보, 쿼리, 조각이 없는 https 주소일 때만 보냅니다. 비어 있으면 링크가 없습니다. 0.31.1부터는 비밀번호 재설정 메일과 로그인 뒤 돌아가는 주소에도 쓰며, `APP_ENV=dev`가 아닐 때 `http://` 주소이거나 주소 형식이 아니면 `python -m scripts.check_config`와 시작할 때의 백엔드 로그에 경고가 나옵니다. |
 | `GITLAB_API_BASE` | `https://gitlab.com/api/v4` | `sca_comment.py` | 머지 요청 코멘트를 게시할 GitLab의 API 주소입니다. 자체 호스팅 GitLab이면 설정합니다. 프로젝트의 Git URL이 이 호스트에 있을 때만 코멘트를 게시합니다. [GitLab CI](../ci-integration/gitlab-ci.md)를 봅니다. |
 | `GITLAB_HOST_ALIASES` | _(비어 있음)_ | `sca_comment.py` | 같은 GitLab의 다른 호스트 이름을 쉼표로 구분해 적습니다. 프로젝트가 다른 이름으로 클론할 때 씁니다. 호스트 이름만 적으며, 스킴·포트·경로가 붙은 항목은 빼고 로그에 경고 `gitlab_host_aliases_ignored`를 남깁니다. 다른 GitLab 서버는 적지 않습니다. 포트는 비교하지 않으므로 한 호스트의 GitLab 두 대는 구분하지 않습니다. |
 | `HOST_TEXT_LANGUAGE` | `en` | `config.py` | 포털이 코드 호스트에 쓰는 글의 언어입니다. 게이트 판정 커밋 상태 설명, 머지 요청·풀 리퀘스트 코멘트, CI 잡 로그 요약에 적용합니다. `en` 또는 `ko`이며, 다른 값은 `en`으로 처리하고 한 번 로그에 남깁니다. 배포 전체에 하나의 값을 씁니다. 코멘트의 게이트 사유 줄과 탐지 결과의 값은 영어 그대로입니다. |
@@ -337,14 +337,14 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
-| `PASSWORD_RESET_BASE_URL` | (비어 있음) | `config.py` | 비밀번호 재설정 메일의 링크가 시작하는 주소입니다. 링크는 `{base}/reset-password#token={token}` 형식입니다. 비어 있으면 `PORTAL_PUBLIC_URL`, 그다음 `https://`와 `DOMAIN`(Helm은 `ingress.host`), 그다음 `http://localhost:5173`을 씁니다. `APP_ENV=dev`가 아닌 설치에서 마지막 주소를 쓰게 되면 `python -m scripts.check_config`와 백엔드 시작 로그가 경고합니다. 값이 주소가 아니거나 사용자 이름, 쿼리, `#` 뒷부분이 들어 있어도 경고합니다. 요청이 보낸 주소는 쓰지 않습니다. |
+| `PASSWORD_RESET_BASE_URL` | (비어 있음) | `config.py` | 비밀번호 재설정 메일의 링크가 시작하는 주소입니다. 0.31.0의 기본값은 `http://localhost:5173`이므로 포털 주소를 설정합니다. 링크는 `{base}/reset-password#token={token}` 형식입니다. 0.31.1부터 비어 있으면 `PORTAL_PUBLIC_URL`, 그다음 `https://`와 `DOMAIN`(Helm은 `ingress.host`), 그다음 `http://localhost:5173`을 씁니다. `APP_ENV=dev`가 아닌 설치에서 마지막 주소를 쓰게 되면 `python -m scripts.check_config`와 백엔드 시작 로그가 경고합니다. 값이 주소가 아니거나 사용자 이름, 쿼리, `#` 뒷부분이 들어 있어도 경고합니다. 요청이 보낸 주소는 쓰지 않습니다. |
 | `PASSWORD_RESET_RATE_LIMIT` | `5/minute` | `config.py` | `POST /auth/forgot-password`에 대한 IP별 slowapi 한도. |
 | `REFRESH_RATE_LIMIT` | `30/minute` | `config.py` | `POST /auth/refresh`의 IP당 slowapi 상한입니다. 열려 있는 탭마다 주기적으로 갱신하므로 로그인 상한보다 높게 두되, 훔친 refresh 쿠키를 반복 호출해 갓 발급된 access 토큰을 계속 손에 쥐고 있을 수는 없을 만큼 낮게 잡았습니다. |
 | `LOGIN_THROTTLE_ENABLED` | `true` | `config.py` | 실패한 로그인을 IP뿐 아니라 주소 단위로도 셀지 여부입니다. 끄면 IP 제한만 남는데, 그것은 여러 주소에 흩어진 추측을 보지 못합니다. |
 | `LOGIN_THROTTLE_FAILURES` | `10` | `config.py` | 한 주소가 거절되기까지 허용하는 연속 실패 횟수입니다. IP 제한(분당 5회)보다 일부러 높게 둡니다. 5로 두면 한 대에서 로그인하는 사람이 이쪽에 먼저 걸려서, 문서에 적힌 IP 제한의 여섯 번째 429에 도달할 수 없고 비밀번호를 잘못 입력한 사람이 더 가혹한 쪽을 만나게 됩니다. 이 통제는 여러 출처에서 한 주소로 실패가 쌓이는 경우를 위한 것입니다. |
 | `LOGIN_THROTTLE_WINDOWS` | `60,300,900,1800` | `config.py` | 거절이 이어질 때 각 구간의 길이입니다(초). 마지막 값이 상한이며 그 뒤로는 되풀이됩니다. 구간은 스스로 만료되고, 다음 구간을 열려면 시도 한 번이 아니라 문턱만큼의 새 실패가 필요합니다. 그래서 남을 막아 두려면 추측을 계속 이어 가야 합니다. 다만 완전히 막을 수는 없습니다. N회 실패로 거절하는 장치는 N회 실패를 공급할 수 있는 사람이 계속 열어 둘 수 있습니다. 공격자가 멈추지 않아도 되는 복귀 경로는 둘입니다. 받은 편지함이 필요한 비밀번호 재설정, 그리고 `POST /v1/admin/users/{id}/unlock-sign-in` 입니다. 1 미만 값은 경고와 함께 거부됩니다. |
 | `PASSWORD_RESET_CONFIRM_RATE_LIMIT` | `5/minute` | `config.py` | `POST /auth/reset-password`에 대한 IP별 slowapi 한도. 토큰이 무엇이든 호출할 때마다 bcrypt 비교를 한 번 하므로 기본값이 로그인과 같습니다. |
-| `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS` | `300` | `config.py` | 같은 주소로 두 번째 재설정 이메일 발송까지 최소 초 수. 사용자와 관리자의 요청에 함께 적용됩니다. 로그인 화면의 요청에는 항상 `Retry-After`로 반환합니다. 최대 86400이며 `0`이면 간격과 헤더를 모두 쓰지 않습니다. |
+| `PASSWORD_RESET_EMAIL_COOLDOWN_SECONDS` | `300` | `config.py` | 같은 주소로 두 번째 재설정 이메일 발송까지 최소 초 수. 0.31.1부터 관리자가 보내는 재설정에도 적용됩니다. 로그인 화면의 요청에는 항상 `Retry-After`로 반환합니다. 최대 86400이며 `0`이면 간격과 헤더를 모두 쓰지 않습니다. |
 
 ## OAuth (데모 SaaS 전용)
 
@@ -358,12 +358,12 @@ superseded·노후 스캔 스냅샷을 회수하는 자동 보존 sweep을 조�
 | `GOOGLE_CLIENT_SECRET` | (비어있음) | `config.py` | Google OAuth client secret. |
 | `OAUTH_STATE_TTL_SECONDS` | `300` | `config.py` | 공급자를 통한 로그인에 허용하는 시간(초)입니다. 공급자 페이지를 열 때부터 돌아올 때까지입니다. 로그인을 시작한 브라우저에서 끝내야 하며, 그 브라우저는 이 시간 동안 쿠키를 보관합니다. 범위는 60~3600입니다. |
 | `OAUTH_HTTP_TIMEOUT_SECONDS` | `10` | `config.py` | OAuth 공급자 API로의 아웃바운드 HTTP 타임아웃(1~120). |
-| `OAUTH_LOGIN_REDIRECT_DEFAULT` | (비어 있음) | `config.py` | 통합 인증을 포함해 외부 공급자로 로그인한 뒤 브라우저가 돌아오는 주소입니다. 비어 있으면 `PASSWORD_RESET_BASE_URL`이 비어 있을 때와 같은 주소를 씁니다. |
-| `OAUTH_LOGIN_REDIRECT_FAILURE` | (비어 있음) | `config.py` | 그 로그인이 실패했을 때 돌아오는 주소이며 `?error=oauth_failed`가 붙습니다. 비어 있으면 같은 주소의 `/login`입니다. |
+| `OAUTH_LOGIN_REDIRECT_DEFAULT` | (비어 있음) | `config.py` | 통합 인증을 포함해 외부 공급자로 로그인한 뒤 브라우저가 돌아오는 주소입니다. 0.31.0의 기본값은 `http://localhost:5173/`이므로 포털 주소를 설정합니다. 0.31.1부터 비어 있으면 `PASSWORD_RESET_BASE_URL`이 비어 있을 때와 같은 주소를 씁니다. |
+| `OAUTH_LOGIN_REDIRECT_FAILURE` | (비어 있음) | `config.py` | 그 로그인이 실패했을 때 돌아오는 주소이며 `?error=oauth_failed`가 붙습니다. 0.31.0의 기본값은 `http://localhost:5173/login`입니다. 0.31.1부터 비어 있으면 같은 주소의 `/login`입니다. |
 
 ## 통합 인증 (일반 OpenID Connect) {#single-sign-on-generic-openid-connect}
 
-배포처 자체의 인증 제공자입니다. 목록이 아니라 하나입니다. 조직에는 인증 제공자가 하나 있고, 모든 엔드포인트를 발급자의 탐색 문서에서 읽으므로 발급자를 적는 것이 설정의 대부분입니다. `OIDC_ISSUER`를 비워 두면 SSO 버튼이 나타나지 않습니다. 발급자의 탐색 문서를 읽을 수 없으면 같은 엔드포인트가 503과 `oauth_provider_unreachable = true`를 반환합니다.
+배포처 자체의 인증 제공자입니다. 목록이 아니라 하나입니다. 조직에는 인증 제공자가 하나 있고, 모든 엔드포인트를 발급자의 탐색 문서에서 읽으므로 발급자를 적는 것이 설정의 대부분입니다. `OIDC_ISSUER`를 비워 두면 SSO 버튼이 나타나지 않습니다. 0.31.1부터 발급자의 탐색 문서를 읽을 수 없으면 같은 엔드포인트가 503과 `oauth_provider_unreachable = true`를 반환합니다.
 
 | 키 | 기본값 | 읽는 곳 | 설명 |
 |---|---|---|---|
@@ -512,7 +512,7 @@ Compose 배포에는 오토스케일러 계층이 없으므로, 대기열이 밀
 | `DEMO_SUPER_ADMIN_PASSWORD` | 이 저장소에 공개된 고정값 | `apps/backend/scripts/seed_demo.py` | 시드된 모든 데모 계정에 부여되는 비밀번호입니다. 설정하지 않으면 생성된 값이 아니라 공개된 고정값이 쓰이므로, 남이 접근할 수 있는 인스턴스에서는 직접 값을 정하세요. `APP_ENV`가 `dev`나 `demo`가 아니면 시드 자체가 실행되지 않습니다. 설정할 경우 12자 이상이어야 합니다. |
 | `SUBJECT_USER_ID` | - | `apps/backend/scripts/anonymise_user.py` | 익명화 명령이 개인정보를 지울 대상 사용자입니다. UUID 여야 하며 그 밖의 값이면 명령이 중단됩니다. [사용자 익명화](../admin-guide/user-anonymisation.md)를 참고하십시오. |
 | `CONFIRM` | - | `apps/backend/scripts/anonymise_user.py` | 익명화를 실행하려면 `yes` 여야 합니다. 슈퍼 관리자 두 명의 승인은 대상자에 대한 결정이고, 이 값은 운영자가 지금 이 배포에서 이 식별자를 대상으로 실행할 뜻이 있음을 확인하는 것입니다. 되돌릴 수 없습니다. |
-| `CLEAN_ALREADY_ANONYMISED` | - | `apps/backend/scripts/anonymise_user.py` | `yes`로 지정하면 이미 익명화한 모든 계정에서 2단계 인증 정보, 앱 내 알림, 다운로드의 접속 정보를 지웁니다. `CONFIRM=yes`가 함께 필요하고 `SUBJECT_USER_ID`는 지정하지 않습니다. 데이터베이스 소유자 자격증명으로 실행해야 합니다. [이미 익명화한 계정](../admin-guide/user-anonymisation.md#already-anonymised)을 참고하십시오. |
+| `CLEAN_ALREADY_ANONYMISED` | - | `apps/backend/scripts/anonymise_user.py` | 0.31.1부터 쓸 수 있습니다. `yes`로 지정하면 이미 익명화한 모든 계정에서 2단계 인증 정보, 앱 내 알림, 다운로드의 접속 정보를 지웁니다. `CONFIRM=yes`가 함께 필요하고 `SUBJECT_USER_ID`는 지정하지 않습니다. 데이터베이스 소유자 자격증명으로 실행해야 합니다. [이미 익명화한 계정](../admin-guide/user-anonymisation.md#already-anonymised)을 참고하십시오. |
 | `MODE` | `count` | `python -m scripts.reencrypt_secrets` | `count`는 이전 키로 암호화된 비밀값이 몇 개 남았는지만 알려 주고, `rewrite`는 최신 키로 옮깁니다. `GITHUB_APP_ENCRYPTION_KEY`에서 이전 키를 빼기 전에 `count`가 0이어야 합니다. 뺀 키로 암호화된 값은 되찾을 수 없습니다. [암호화 키 교체](../admin-guide/encryption-key-rotation.md)를 참고하십시오. |
 
 ## 검증 {#validation}

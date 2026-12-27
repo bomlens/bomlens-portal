@@ -73,7 +73,7 @@ supersedes nothing: the ref's earlier result stays the current one. A
 ### GitLab merged results pipelines and merge trains {#merged-results}
 
 These pipelines run on a commit GitLab makes by merging the source branch into
-the target branch, and that commit is on no branch. The worker accepts it when
+the target branch, and that commit is on no branch. From 0.31.1, the worker accepts it when
 all of these hold:
 
 - the portal knows the repository is on GitLab: it is on gitlab.com, a

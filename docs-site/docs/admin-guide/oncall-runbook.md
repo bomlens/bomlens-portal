@@ -240,12 +240,12 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 3. **Trivy DB volume** (if `/admin/disk` shows `trivy_db` at fault): the Trivy DB is ~500 MB and should not grow further; if it has, prune the cache and re-download (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). Do not do this with `TRIVY_DB_BOOTSTRAP_ON_START=false`: nothing downloads on boot there, and the database stays missing.
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
-   # in .env: DISK_HARD_LIMIT_PCT=98
+   # in .env (from 0.31.1): DISK_HARD_LIMIT_PCT=98
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
-   The backend and the workers read the value when their containers are created. Remove the line once space is free.
+   On 0.31.0, set it for `backend`, `worker-default` and `worker-scan` in an [override file](../reference/env-variables.md#reading-order) instead. The backend and the workers read the value when their containers are created. Remove the line once space is free.
 
 ### Escalate
 - After workspace cleanup, disk still > 90%, OR

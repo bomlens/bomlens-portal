@@ -450,7 +450,7 @@ detection checks, KEV, EPSS, reachability and a fixed version do not apply,
 so they add no unknown code there. Reachability analysis covers Go projects
 only, so most findings carry `reachability_unknown`.
 
-Reachability and the fixed version come from the newest scan of the project's
+From 0.31.1, reachability and the fixed version come from the newest scan of the project's
 default branch that saw the finding. For a finding no such scan saw, they come
 from the last portal scan that did. A scan of another branch does not change
 them for a finding the default branch has. An SBOM uploaded without a ref counts
@@ -506,7 +506,7 @@ when an input changes:
 
 - an upload of the check is processed, or a portal scan of the project is saved;
 - a person changes a finding's status or verdict;
-- the check's baseline source or the project's default branch changes;
+- the check's baseline source or, from 0.31.1, the project's default branch changes;
 - the daily EPSS or KEV refresh changes a score or a listing;
 - reachability analysis finishes;
 - a scan is deleted, by hand or by scan retention, so the inputs it gave are gone;

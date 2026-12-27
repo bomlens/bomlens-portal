@@ -71,7 +71,7 @@ PostgreSQL is the single source of truth for everything the screens show. Files 
 | Place | What it holds |
 |---|---|
 | PostgreSQL | Identity and access (`users`, `groups`, `memberships`, `api_keys`), projects and scans, components and licences, `vulnerability_findings` with their VEX state, obligations and approvals, security check runs and findings, `gate_policies` and `gate_verdicts`, `audit_logs`, and notifications. Migrations are forward-only Alembic. |
-| Volume `workspace` | Scan working folders, deleted after each scan, and the preserved source and SBOM of each project's latest successful scan and newest default branch scan (`scan-sources/`), the uploaded SBOMs (`sbom-ingest/`) and the signed SBOMs (`sbom-signatures/`). Re-matching and the source tree view read the first two. |
+| Volume `workspace` | Scan working folders, deleted after each scan, and the preserved source and SBOM of each project's latest successful scan and, from 0.31.1, newest default branch scan (`scan-sources/`), the uploaded SBOMs (`sbom-ingest/`) and the signed SBOMs (`sbom-signatures/`). Re-matching and the source tree view read the first two. |
 | Volume `trivy-cache` | The Trivy vulnerability database. The scan workers and the engine worker read it; the backend mounts it read-only. |
 | Volume `security-checks-data` | Uploaded security check documents. Mounted only by the backend and the security check worker. |
 | Volume `backups-data` | Backups written by the daily task and the ones made from the screen. |

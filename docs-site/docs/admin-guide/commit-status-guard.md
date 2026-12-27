@@ -111,7 +111,8 @@ pull request's head commit when it is opened, reopened or updated.
   `PIPELINE_WEBHOOK_RATE_LIMIT` (default `1200/minute`, because the hook fires
   on every status change of every pipeline, all from the GitLab instance's
   address), the app by `WEBHOOK_RATE_LIMIT`. The body is limited by
-  `WEBHOOK_MAX_BODY_BYTES`. Set them in `.env`, or in `env.extraEnv` on Helm.
+  `WEBHOOK_MAX_BODY_BYTES`. From 0.31.1, set them in `.env`; on 0.31.0, in an
+  [override file](../reference/env-variables.md#reading-order). On Helm, use `env.extraEnv`.
 - Secrets and tokens are never written to the log.
 
 ### When GitLab stops sending {#webhook-disabled}

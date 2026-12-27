@@ -209,12 +209,13 @@ commit is `GIT_COMMIT`. A pull request build that merges the target branch
 locally has a commit the code host never saw, which the portal cannot fetch, so
 build the pull request's own revision when you turn this on.
 
-The gate then judges that scan, named by its id and its commit, not the ref's
+From 0.31.1, with the template, the example or the Action of that release, the gate
+then judges that scan, named by its id and its commit, not the ref's
 latest result. The Action's `sarif-file` describes the same scan. If a scan of the
 same commit that started later finishes first, a portal with `GATE_CHECKS_ENABLED` refuses the
 older one with 422 and the job fails; run it again.
 
-The gates of uploaded SARIF results are read for the same commit, so in a GitLab
+That request reads the gates of uploaded SARIF results for the same commit, so in a GitLab
 merged results pipeline also set `TRUSTEDOSS_UPLOAD_BUILT_COMMIT: "true"`.
 Otherwise the upload job records the source branch head and those gates read as
 no run.

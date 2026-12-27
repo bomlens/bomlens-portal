@@ -171,7 +171,7 @@ The wizard does the following in order:
 5. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
 6. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
 7. `docker-compose pull` - pulls the pinned images.
-8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here. Then it checks that the containers can read the files mounted from the clone; see [A container cannot read a file of the clone](#unreadable-files).
+8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here. From 0.31.1 it then checks that the containers can read the files mounted from the clone; see [A container cannot read a file of the clone](#unreadable-files).
 9. Starts `postgres`, `redis` and `backend` only, and waits for the backend `/health` endpoint to return 200 (60-second timeout).
 10. Runs `alembic upgrade head` once as the **owner** role (`DATABASE_URL_OWNER`). On L1 this is the authoritative DDL pass (the runtime container only holds the DML-only app DSN); on a single-role stack where the entrypoint already migrated it is an idempotent re-check - already-applied revisions are skipped.
 11. `docker-compose up -d` starts the rest of the stack (workers, beat, frontend).
