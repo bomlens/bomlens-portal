@@ -141,4 +141,4 @@ def test_the_guide_states_that_api_keys_are_not_covered() -> None:
     korean = USER_GUIDE_KO.read_text(encoding="utf-8")
 
     assert "**API keys keep working.**" in english
-    assert "**API Key는 그대로 동작합니다.**" in korean
+    assert "**API 키는 그대로 동작합니다.**" in korean

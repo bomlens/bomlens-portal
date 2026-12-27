@@ -253,7 +253,7 @@ PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-com
 ```bash
 owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
-[ -n "$owner" ] || echo "no address in .env: stop here"
+[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
 
 [ -n "$owner" ] \
   && bash scripts/backup.sh \
