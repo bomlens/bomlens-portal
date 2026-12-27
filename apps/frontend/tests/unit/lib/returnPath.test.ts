@@ -7,7 +7,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_RETURN_PATH, safeReturnPath } from "@/lib/returnPath";
+import {
+  DEFAULT_RETURN_PATH,
+  returnPathFrom,
+  safeReturnPath,
+} from "@/lib/returnPath";
 
 describe("safeReturnPath", () => {
   it("keeps an in-app path, with its query and hash", () => {
@@ -123,5 +127,22 @@ describe("safeReturnPath", () => {
   it("trims before deciding, so padding cannot smuggle a host past it", () => {
     expect(safeReturnPath("  //evil.example  ")).toBe(DEFAULT_RETURN_PATH);
     expect(safeReturnPath("  /projects  ")).toBe("/projects");
+  });
+});
+
+describe("returnPathFrom", () => {
+  it.each([
+    ["", ""],
+    ["#row-7", "#row-7"],
+    ["#a=1&b=c%20d", "#a=1&b=c%20d"],
+    ["#mfa_token=example", ""],
+    ["#row-7&mfa_token=example", "#row-7"],
+    ["#mfa_token=example&row-7", "#row-7"],
+    ["#mfa%5Ftoken=example", ""],
+    ["#not_mfa_token=1", "#not_mfa_token=1"],
+  ])("records the fragment %s as %s", (hash, kept) => {
+    expect(
+      returnPathFrom({ pathname: "/projects", search: "?q=1", hash }),
+    ).toBe(`/projects?q=1${kept}`);
   });
 });

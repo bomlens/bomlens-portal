@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation } from "react-router-dom";
 
+import { returnPathFrom } from "@/lib/returnPath";
 import { useAuthStore } from "@/stores/authStore";
 
 interface RequireAuthProps {
@@ -51,7 +52,7 @@ export function RequireAuth({ children }: RequireAuthProps) {
         replace
         // A5 added the hash: a deep link into a screen that uses one was
         // losing it on the round trip through sign-in.
-        state={{ from: location.pathname + location.search + location.hash }}
+        state={{ from: returnPathFrom(location) }}
       />
     );
   }

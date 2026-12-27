@@ -83,6 +83,25 @@ export class AuthHarness {
     });
   }
 
+  /**
+   * Arrive from a provider the way an account that owes a code does, at the
+   * address the callback sends, and wait for the code step.
+   */
+  async arriveOwingCode(redirectAfter: string, pendingToken: string): Promise<void> {
+    await this.page.goto(
+      `${this.baseUrl}/login?redirect_after=${encodeURIComponent(redirectAfter)}` +
+        `#mfa_token=${encodeURIComponent(pendingToken)}`,
+    );
+    await expect(this.page.getByTestId("login-mfa-form")).toBeVisible();
+    await expect(this.page.getByTestId("login-form")).toBeHidden();
+  }
+
+  /** Fill the code step and submit it. */
+  async submitCode(code: string): Promise<void> {
+    await this.page.getByTestId("login-mfa-code").fill(code);
+    await this.page.getByTestId("login-mfa-submit").click();
+  }
+
   // ───── high-level verbs ────────────────────────────────────────────────
   async register({ email, password, displayName }: RegisterInput): Promise<void> {
     await this.page

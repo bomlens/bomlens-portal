@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { returnPathFrom } from "@/lib/returnPath";
 import { useAuthStore } from "@/stores/authStore";
 
 /**
@@ -42,7 +43,7 @@ export function AuthExpiredListener() {
       navigate("/login", {
         replace: true,
         state: {
-          from: location.pathname + location.search + location.hash,
+          from: returnPathFrom(location),
           expired: true,
         },
       });

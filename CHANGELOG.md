@@ -181,6 +181,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   is not an address, or has a user name, query or fragment.
 - The download history on a project's **Reports** tab failed to load once
   somebody had downloaded the vulnerability report as Excel.
+- An account with two-factor sign-in can finish signing in through a provider:
+  the sign-in page takes its code, then opens the page the person was going to.
+  A wrong password or code keeps that page too.
 - Menus that open over a table, such as the filter and view menus on the
   Vulnerabilities tab, are drawn over the table's fixed header. The header
   covered one entry of the menu, which could not be clicked.
