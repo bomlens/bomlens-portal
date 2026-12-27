@@ -24,8 +24,9 @@ sidebar_label: 사설 레지스트리 (의존성 해석)
 워커의 자체 파이프라인(`SCAN_ENGINE=inprocess`)에서 실행될 때만 적용됩니다.
 `docker-compose.yml`과 Helm 차트의 기본값은 `SCAN_ENGINE=bomlens`이며, 이때는 엔진
 컨테이너가 의존성을 해석합니다. 엔진 컨테이너는 이 디렉터리를 마운트하지 않고 워커
-환경에서 프록시 변수, `GOPROXY`, `GOSUMDB`, 빌드 설정만 받으므로 이 파일로는 사설
-패키지를 해석하지 못합니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
+환경에서 프록시 변수, `GOPROXY`, `GOSUMDB`, 빌드 설정과
+[로그인이 필요 없는 미러 주소](./scan-engine.md#engine-registries)만 받으므로 이
+파일로는 사설 패키지를 해석하지 못합니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
 설정하십시오. 두 엔진의 차이는 [스캔 엔진](./scan-engine.md)에,
 전환 절차는 [엔진 끄기](./scan-engine.md#engine-turn-off)에 있습니다.
 :::

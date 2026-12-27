@@ -64,7 +64,8 @@ VENDOR_SCAN_SUFFIXES = {".py", ".ts", ".tsx", ".sh", ".json", ".jq"}
 # allowlist below.
 UPSTREAM_PATH_RE = re.compile(r"docker/(?:lib|web)/")
 PORT_DECLARATION_RE = re.compile(
-    r"(?:vendored\s+(?:from|verbatim)|ports?\s+(?:of\s+)?BomLens|"
+    # \b: `import BomLensEngineError` is not a port of anything.
+    r"\b(?:vendored\s+(?:from|verbatim)|ports?\s+(?:of\s+)?BomLens|"
     r"ported\s+from\s+BomLens|port\s+of\s+BomLens)",
     re.IGNORECASE,
 )
@@ -152,6 +153,20 @@ def _derivative_sources() -> list[Path]:
             ):
                 found.add(path.relative_to(REPO_ROOT))
     return sorted(found - NOT_DERIVATIVE)
+
+
+@pytest.mark.parametrize(
+    ("text", "declares"),
+    [
+        ("Ported from BomLens", True),
+        ("this module ports BomLens' table", True),
+        ("a port of BomLens", True),
+        ("vendored verbatim", True),
+        ("from x import BomLensEngineError", False),
+    ],
+)
+def test_a_port_is_told_from_an_import(text: str, declares: bool) -> None:
+    assert bool(PORT_DECLARATION_RE.search(text)) is declares
 
 
 def test_derivative_sources_are_all_attributed(notices_text: str) -> None:
