@@ -96,7 +96,9 @@ ok "wrote $out_dir/postgres.sql.gz ($(du -h "$out_dir/postgres.sql.gz" | cut -f1
 # a scan container wrote under another user are read too. The archive keeps
 # the layout it always had: one top-level directory named after the path.
 # .git is left out: a scan in progress keeps its clone token in .git/config,
-# and a clone's history is of no use once restored.
+# and a clone's history is of no use once restored. .registry and bomlens/tmp-*
+# are left out too: a scan in progress keeps copies of the engine's Maven and
+# Gradle settings there, credentials included.
 workspace_dir='${WORKSPACE_HOST_PATH:-/workspace}'
 has_workspace=false
 workspace_path=$(dc exec -T -u 0 backend \
@@ -107,7 +109,10 @@ case "$workspace_path" in
     # tar exits 1 when a file changed while it was read; the archive is usable.
     tar_status=0
     dc exec -T -u 0 backend \
-      sh -c 'tar -C "$(dirname "$1")" --exclude=.git -czf - "$(basename "$1")"' tar "$workspace_path" \
+      sh -c 'name=$(basename "$1") && tar -C "$(dirname "$1")" --exclude=.git \
+        --anchored --no-wildcards-match-slash \
+        --exclude="$name/*/.registry" --exclude="$name/*/bomlens/tmp-*" \
+        -czf - "$name"' tar "$workspace_path" \
       > "$out_dir/workspace.tar.gz" || tar_status=$?
     [[ $tar_status -le 1 ]] || fail "could not archive the workspace (tar exit $tar_status)"
     gzip -t "$out_dir/workspace.tar.gz" || fail "the workspace archive is incomplete"

@@ -15,6 +15,7 @@ The plan and result files the effects copy are real BomLens output
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -161,6 +162,30 @@ class FakeBackend:
         if behaviour.oom:
             return ContainerOutcome(started=True, exit_code=137, oom_killed=True)
         return ContainerOutcome(started=True, exit_code=behaviour.exit_code)
+
+
+class RootsFolder:
+    """A folder a killed container left: root's, as the worker sees it.
+
+    The worker cannot delete from it nor change its mode. The test is its real
+    owner, so it is read-only and ``os.chmod`` answers as for another user's.
+    :meth:`hand_over` is what ``chown`` does and no more: the mode stays.
+    """
+
+    def __init__(self, monkeypatch: Any, folder: Path) -> None:
+        self.folder, self._roots = folder, True
+        folder.chmod(0o555)
+        real = os.chmod
+
+        def chmod(path: Any, *args: Any, **kwargs: Any) -> None:
+            if self._roots and Path(path) == folder:
+                raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+            real(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "chmod", chmod)
+
+    def hand_over(self) -> None:
+        self._roots = False
 
 
 def install_backend(monkeypatch: Any, backend: FakeBackend) -> None:

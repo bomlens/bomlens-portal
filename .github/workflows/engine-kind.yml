@@ -16,6 +16,9 @@ name: engine-kind
 # its token and Role, the Jobs mount the workspace by sub-path and write it, a
 # Job without a network cannot reach the internet and one with a network
 # reaches the registries, and an engine Job's pod has no service account token.
+# A Maven repository in another namespace that asks for a login is reached only
+# with networkPolicy.engineJobs.extraEgress and the login in the Secret mounted
+# on the engine worker (tests/e2e/engine-registry), and the login is in no Job.
 #
 # Single-node kind: the claims are ReadWriteOnce there (local-path storage); a
 # real cluster needs ReadWriteMany (the chart's default).
@@ -29,6 +32,7 @@ on:
     paths:
       - ".github/workflows/engine-kind.yml"
       - "tests/e2e/engine-kind/**"
+      - "tests/e2e/engine-registry/**"
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
   engine-kind:
     name: engine on kind
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     env:
       NS: bomlens-portal
       RELEASE: t
@@ -209,6 +213,141 @@ jobs:
         run: |
           POD=$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=worker-engine -o name | head -1)
           kubectl -n "$NS" exec -i "$POD" -- sh -c 'cd /app && python -' < tests/e2e/engine-kind/check_engine.py
+
+      # ---- Maven and Gradle repositories that need a login ----------------
+      # The login is made here, masked, and is in the two Secrets below alone.
+      - name: A repository in another namespace that needs a login
+        run: |
+          REGISTRY_USER="scan-$(openssl rand -hex 4)"
+          REGISTRY_PASSWORD="$(openssl rand -hex 20)"
+          echo "::add-mask::$REGISTRY_PASSWORD"
+          (umask 077 && printf 'export REGISTRY_USER=%s REGISTRY_PASSWORD=%s\n' \
+            "$REGISTRY_USER" "$REGISTRY_PASSWORD" > "$RUNNER_TEMP/registry-login")
+          export REGISTRY_USER REGISTRY_PASSWORD
+          kubectl create namespace registry
+          kubectl -n registry create configmap maven-server \
+            --from-file=tests/e2e/engine-registry/maven_server.py
+          kubectl -n registry create secret generic login \
+            --from-literal=REGISTRY_USER="$REGISTRY_USER" \
+            --from-literal=REGISTRY_PASSWORD="$REGISTRY_PASSWORD"
+          kubectl -n registry apply -f - <<'YAML'
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: maven
+            labels: {app: maven}
+          spec:
+            containers:
+              - name: maven
+                image: bomlens-portal-worker:ci
+                imagePullPolicy: Never
+                command: ["python", "/srv/maven_server.py", "8081"]
+                envFrom: [{secretRef: {name: login}}]
+                readinessProbe: {httpGet: {path: /healthz, port: 8081}}
+                volumeMounts: [{name: server, mountPath: /srv}]
+            volumes:
+              - name: server
+                configMap: {name: maven-server}
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: maven
+          spec:
+            selector: {app: maven}
+            ports: [{port: 8081}]
+          YAML
+          kubectl -n registry wait --for=condition=Ready pod/maven --timeout=180s
+          URL=http://maven.registry.svc.cluster.local:8081/repository/maven/
+          echo "REGISTRY_URL=$URL" >> "$GITHUB_ENV"
+          for login in with without; do
+            python3 - "$URL" "$login" "$RUNNER_TEMP/settings-$login" <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, "tests/e2e/engine-registry")
+          import registry_case
+          registry_case.settings_files(
+              pathlib.Path(sys.argv[3]), sys.argv[1], os.environ["REGISTRY_USER"],
+              os.environ["REGISTRY_PASSWORD"] if sys.argv[2] == "with" else None)
+          PY
+            kubectl -n "$NS" create secret generic "engine-registry-$login" \
+              --from-file="$RUNNER_TEMP/settings-$login"
+          done
+
+      - name: Reached only with the policy open and with the login
+        run: |
+          # shellcheck disable=SC1091
+          . "$RUNNER_TEMP/registry-login"
+          cat > /tmp/open.yaml <<'VALUES'
+          networkPolicy:
+            engineJobs:
+              extraEgress:
+                - to:
+                    - namespaceSelector:
+                        matchLabels:
+                          kubernetes.io/metadata.name: registry
+                  ports:
+                    - port: 8081
+                      protocol: TCP
+          VALUES
+          # What the API server shows of the Jobs and their pods while they run.
+          mkdir -p /tmp/seen
+          (while :; do
+            kubectl -n "$NS" get jobs,pods,events -o yaml > "/tmp/seen/$(date +%s%N).yaml" 2>/dev/null
+            sleep 1
+          done) &
+          WATCH=$!
+          trap 'kill $WATCH' EXIT
+
+          answers() { kubectl -n registry logs maven | grep -c " $1 " || true; }
+          run_case() {  # <secret: with|without> <expected> <values files...>
+            local login=$1 expected=$2; shift 2
+            cat > /tmp/files.yaml <<VALUES
+          worker:
+            engine:
+              extraVolumes:
+                - name: engine-registry
+                  secret:
+                    secretName: engine-registry-$login
+              extraVolumeMounts:
+                - name: engine-registry
+                  mountPath: /etc/bomlens-portal/engine-registry
+                  readOnly: true
+          VALUES
+            helm upgrade "$RELEASE" charts/trustedoss -n "$NS" -f /tmp/base.yaml -f /tmp/engine.yaml \
+              -f /tmp/files.yaml "$@"
+            kubectl -n "$NS" rollout status "deployment/$RELEASE-trustedoss-worker-engine" --timeout=300s
+            # The pod of the revision before may still be on its way out.
+            POD=$(kubectl -n "$NS" get pod -l app.kubernetes.io/component=worker-engine \
+              --sort-by=.metadata.creationTimestamp -o name | tail -1)
+            for f in registry_case.py check_kind.py; do
+              kubectl -n "$NS" exec -i "$POD" -- sh -c "cat > /tmp/$f" < "tests/e2e/engine-registry/$f"
+            done
+            kubectl -n "$NS" exec "$POD" -- \
+              sh -c "cd /app && PYTHONPATH=/app:/tmp python /tmp/check_kind.py '$REGISTRY_URL' $expected"
+          }
+
+          echo "== the login, the policy closed"
+          run_case with absent
+          test "$(answers 200)" -eq 0 && test "$(answers 401)" -eq 0
+
+          echo "== the policy open, no login"
+          run_case without absent -f /tmp/open.yaml
+          test "$(answers 200)" -eq 0
+          # It got as far as the repository: the login is what was missing.
+          test "$(answers 401)" -gt 0
+
+          echo "== the policy open and the login"
+          run_case with present -f /tmp/open.yaml
+          test "$(answers 200)" -gt 0
+
+          kubectl -n "$NS" logs "$POD" | grep bomlens_registry_files_in_use
+          kill $WATCH; trap - EXIT
+          kubectl -n "$NS" logs "$POD" > /tmp/seen/worker-engine.log
+          python3 tests/e2e/engine-registry/find_password.py /bomlens-settings/m2/settings.xml /tmp/seen/*
+
+      - name: Requests the repository answered
+        if: always()
+        run: kubectl -n registry logs maven | sort | uniq -c || true
 
       - name: The Jobs' pods have no service account token
         run: |

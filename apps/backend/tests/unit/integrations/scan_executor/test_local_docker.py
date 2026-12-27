@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 from integrations import cdxgen as cdxgen_adapter
 from integrations.scan_executor._docker_volume import DockerVolumeError
@@ -222,6 +224,28 @@ def test_sidecar_nonzero_raises_and_cleans_up(
         LocalDockerExecutor().generate_sbom(req)
     # finally still force-removes the container.
     assert captured.get("rm_calls")
+
+
+def test_sidecar_error_output_is_redacted_before_it_is_cut(
+    monkeypatch: pytest.MonkeyPatch, _docker_present: None, tmp_path: Path
+) -> None:
+    key = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+        .decode()
+    )
+    assert len(key) > 1000
+    stderr = f"[FATAL] Non-parseable settings: hunter2\nhttps://bot:hunter3@h.example/\n{key}"
+    _stub_sidecar(monkeypatch)
+    monkeypatch.setattr(
+        f"{_MOD}.run_with_line_streaming",
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, 1, b"", stderr.encode()),
+    )
+    with pytest.raises(cdxgen_adapter.CdxgenFailed) as caught:
+        LocalDockerExecutor().generate_sbom(_request(tmp_path, detected_env="android"))
+    message = str(caught.value)
+    assert "hunter" not in message and key.splitlines()[1] not in message
+    assert "settings: ***" in message and "https://***@h.example/" in message
 
 
 def test_sidecar_missing_sbom_raises(

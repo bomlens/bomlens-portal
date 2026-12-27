@@ -68,6 +68,7 @@ services:
       - scan-workspace:/tmp/trustedoss
       - backups-data:/opt/trustedoss/backups
       - ${COSIGN_KEYS_HOST_PATH:-./secrets/cosign}:/cosign:ro
+      - ${ENGINE_REGISTRY_CONFIG_HOST_PATH:-./secrets/engine-registry}:/etc/bomlens-portal/engine-registry:ro
     depends_on:
       postgres:
         condition: service_healthy

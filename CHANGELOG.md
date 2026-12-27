@@ -226,6 +226,18 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   crates.io holds the index address, there and in the VEX files and the Excel
   report. `docker-compose.yml` now gives `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`
   and `PIP_CONFIG_FILE` to `worker-scan` only.
+- The BomLens engine takes Maven and Gradle logins from settings files
+  (`settings.xml`, `settings-security.xml`, `gradle.properties`) in a folder
+  only the engine worker mounts: `ENGINE_REGISTRY_CONFIG_HOST_PATH` in compose,
+  `worker.engine.extraVolumes` in Helm. A file that is there is used by every
+  source scan on the engine, and the build of every scanned project can read
+  it, a pull request from a fork included, so use a read-only account made for
+  scans. Read the scan engine guide before adding one. A settings file that is
+  not in the right form or cannot be read fails the scan before a container
+  starts. The folder of the in-process pipeline is not used, so an upgrade
+  changes nothing by itself. Backups leave the scans' copies out.
+- A scan's workspace is removed when a build left read-only folders in it, as Go
+  does with its module cache. Such folders stayed on the disk until now.
 
 ### Fixed
 

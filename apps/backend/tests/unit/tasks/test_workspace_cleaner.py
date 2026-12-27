@@ -20,10 +20,13 @@ from __future__ import annotations
 import os
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests._bomlens_engine import RootsFolder
 
 
 def _age_dir(path: Path, seconds: int) -> None:
@@ -266,3 +269,86 @@ def test_cleaner_reclaims_old_no_row_dir(
     result = mod.workspace_cleaner_task.run()
     assert result["reclaimed"] == [str(no_row_uuid)]
     assert not no_row_dir.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_registry_copy_the_cleaner_cannot_remove_stays_findable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import structlog
+
+    import tasks.workspace_cleaner as mod
+
+    monkeypatch.setenv("WORKSPACE_HOST_PATH", str(tmp_path))
+    scan_id = uuid.uuid4()
+    workspace = tmp_path / str(scan_id)
+    (workspace / ".registry").mkdir(parents=True)
+    (workspace / ".registry" / "settings.xml").write_text("x")
+    (workspace / "source").mkdir()
+    (workspace / "scan.log").write_text("x")
+    home = workspace / "bomlens" / "tmp-1-stage1" / "sbomhome"
+    home.mkdir(parents=True)
+    (home / "gradle.properties").write_text("x")
+    home_of_root = RootsFolder(monkeypatch, home)
+    _age_dir(workspace, 9999)
+
+    @contextmanager
+    def fake_scope() -> Any:
+        yield object()
+
+    monkeypatch.setattr(mod, "sync_session_scope", fake_scope)
+    monkeypatch.setattr(mod, "_scan_id_states", lambda session, ids: (set(), set(ids)))
+    with structlog.testing.capture_logs() as logs:
+        result = mod.workspace_cleaner_task.run()
+    assert (result["reclaimed"], result["skipped"]) == ([], 1)
+    events = [e["event"] for e in logs]
+    assert "bomlens_registry_files_left_behind" in events
+    assert "workspace_cleaner_left_behind" in events
+    assert "workspace_reclaimed" not in events
+    # The mark for the reaper is there, the login's copy and the rest are not.
+    assert sorted(p.name for p in workspace.iterdir()) == [".registry", "bomlens"]
+    assert list((workspace / ".registry").iterdir()) == []
+
+    home_of_root.hand_over()
+    _age_dir(workspace, 9999)
+    assert mod.workspace_cleaner_task.run()["reclaimed"] == [str(scan_id)]
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+@pytest.mark.parametrize("mark", [True, False])
+def test_folders_their_owner_cannot_write_to_are_reclaimed(tmp_path: Path, mark: bool) -> None:
+    """A Go module cache is read-only, with and without registry copies."""
+    import tasks.workspace_cleaner as mod
+
+    workspace = tmp_path / str(uuid.uuid4())
+    module = workspace / "bomlens" / "tmp-1-stage1" / "mod"
+    module.mkdir(parents=True)
+    (module / "go.mod").write_text("x")
+    module.chmod(0o555)
+    if mark:
+        (workspace / ".registry").mkdir()
+    assert mod._reclaim(workspace) is True
+    assert not workspace.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove everything")
+def test_a_workspace_without_copies_that_stays_is_logged_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import structlog
+
+    import tasks.workspace_cleaner as mod
+
+    locked = tmp_path / str(uuid.uuid4()) / "bomlens"
+    locked.mkdir(parents=True)
+    (locked / "file").write_text("x")
+    of_root = RootsFolder(monkeypatch, locked)
+    with structlog.testing.capture_logs() as logs:
+        assert mod._reclaim(locked.parent) is False
+    assert [(e["event"], e["scan_id"]) for e in logs] == [
+        ("workspace_cleaner_left_behind", locked.parent.name)
+    ]
+    # Its mode is as it was: the owner may change it, and that is enough.
+    of_root.hand_over()
+    assert mod._reclaim(locked.parent) is True

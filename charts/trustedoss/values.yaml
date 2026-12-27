@@ -254,7 +254,7 @@ env:
 
   # Private package-registry auth for source-scan dependency resolution
   # (Maven / npm / pip) is NOT set here. It is scoped to
-  # worker-scan only (the one workload that runs cdxgen) via
+  # worker-scan only (the one workload that runs cdxgen itself) via
   # worker.scan.extraEnv / extraVolumes / extraVolumeMounts below, rather
   # than through the four-workload mechanism above - see that block's
   # comment for the full walkthrough.
@@ -911,6 +911,31 @@ worker:
     # registry addresses for stage 1 (PIP_INDEX_URL, ...) go here; an internal
     # mirror also needs networkPolicy.engineJobs.extraEgress. No secrets.
     extraEnv: {}
+    # Maven and Gradle repositories that need a login. Mount a Secret with
+    # settings.xml, settings-security.xml or gradle.properties (exactly these
+    # names) at /etc/bomlens-portal/engine-registry. A file that is there is
+    # used by every source scan on the engine; nothing else turns it on.
+    #
+    # The build of every scanned project can read these files, whichever team
+    # it belongs to. Use a read-only account made for scans, with a token you
+    # can rotate, and read the admin guide first ("Maven and Gradle
+    # repositories that need a login"). While a scan runs, a copy is on the
+    # workspace claim, which backend, worker-scan, worker-default and
+    # worker-security-check mount too, and which a volume snapshot holds.
+    #
+    #   kubectl create secret generic engine-registry \
+    #     --from-file=settings.xml=./settings.xml
+    #
+    #   extraVolumes:
+    #     - name: engine-registry
+    #       secret:
+    #         secretName: engine-registry
+    #   extraVolumeMounts:
+    #     - name: engine-registry
+    #       mountPath: /etc/bomlens-portal/engine-registry
+    #       readOnly: true
+    extraVolumes: []
+    extraVolumeMounts: []
     # Pod settings of the engine's Jobs (SCAN_ENGINE_K8S_*).
     jobs:
       # Pull secrets, node selector and priority class of the engine Pods.
@@ -1062,9 +1087,12 @@ worker:
     # Private package-registry auth for source-scan dependency resolution
     # (Maven / npm / pip). Scoped to worker-scan ONLY (unlike
     # the top-level env.extraVolumes/extraEnv, which land on backend / beat /
-    # both workers) - this is the one workload that runs cdxgen, so a
-    # credential file has no reason to be readable from the other three
-    # pods. The container-image registry credentials of the admin
+    # both workers) - this is the one workload that runs cdxgen itself, so
+    # the in-process pipeline's credential files belong here alone. The
+    # BomLens engine does not read them: its own files are
+    # worker.engine.extraVolumes above, and while a scan runs their copies are
+    # on the workspace claim that the other workloads mount as well.
+    # The container-image registry credentials of the admin
     # UI (RegistryCredential) are a separate setting: they
     # authenticate Trivy pulling an IMAGE; this authenticates cdxgen
     # resolving a PROJECT's dependencies during a source scan.

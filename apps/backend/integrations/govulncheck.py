@@ -69,6 +69,7 @@ from pathlib import Path
 import structlog
 
 from core.config import govulncheck_max_output_bytes, govulncheck_timeout_seconds
+from integrations._secret_scrub import scrubbed_head
 from integrations._subprocess_env import scrubbed_env_for_prep
 
 log = structlog.get_logger("integrations.govulncheck")
@@ -256,7 +257,7 @@ def _run(
 
     if not verdicts and proc.returncode not in (0, 3):
         raise GovulncheckFailed(
-            f"exit={proc.returncode}, stderr={(proc.stderr or '')[:200]!r}"
+            f"exit={proc.returncode}, stderr={scrubbed_head(proc.stderr or '', 200)!r}"
         )
 
     log.info(
