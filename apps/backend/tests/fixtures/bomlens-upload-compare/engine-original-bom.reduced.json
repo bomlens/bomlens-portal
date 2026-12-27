@@ -1,0 +1,740 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "33f728b554a40d89",
+      "name": "docker.io/library/traefik",
+      "properties": [
+        {
+          "name": "bomlens:scan-target",
+          "value": "true"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:oci/traefik@sha256%3A3a2a0d7933eedf9410023fa29d65852da2e34a1793dbe98c5fa674ab4756b1bc?arch=amd64&repository_url=docker.io/library/traefik&tag=v3.2.0",
+      "type": "container",
+      "version": "v3.2.0"
+    },
+    {
+      "bom-ref": "os:alpine@3.20.3",
+      "description": "Alpine Linux v3.20",
+      "externalReferences": [
+        {
+          "type": "issue-tracker",
+          "url": "https://gitlab.alpinelinux.org/alpine/aports/-/issues"
+        },
+        {
+          "type": "website",
+          "url": "https://alpinelinux.org/"
+        }
+      ],
+      "name": "alpine",
+      "properties": [
+        {
+          "name": "syft:distro:extendedSupport",
+          "value": "false"
+        },
+        {
+          "name": "syft:distro:id",
+          "value": "alpine"
+        },
+        {
+          "name": "syft:distro:prettyName",
+          "value": "Alpine Linux v3.20"
+        },
+        {
+          "name": "syft:distro:versionID",
+          "value": "3.20.3"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "swid": {
+        "name": "alpine",
+        "tagId": "alpine",
+        "version": "3.20.3"
+      },
+      "type": "operating-system",
+      "version": "3.20.3"
+    },
+    {
+      "bom-ref": "854e76543d3940d8",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "cabb8c59fff147813b4ab4feb08dbce348445909"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "42de297577993675efecf295acf0260e26128458048b3081451e1ac43f611b49"
+        }
+      ],
+      "name": "/bin/busybox",
+      "properties": [
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "type": "file"
+    },
+    {
+      "bom-ref": "0eff8e8eab38d107",
+      "hashes": [
+        {
+          "alg": "SHA-1",
+          "content": "3af08548ef78cfdedcf349880c2c6a1a48763a0e"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "9c102bcc376af1498d549b77bdbfa815ae86faa1d2d82f040e616b18ef2df2d4"
+        }
+      ],
+      "name": "/etc/apk/keys/alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub",
+      "properties": [
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "type": "file"
+    },
+    {
+      "bom-ref": "pkg:apk/alpine/busybox@1.36.1-r29?arch=x86_64&distro=alpine-3.20.3&package-id=12d09cbd0b90469b",
+      "cpe": "cpe:2.3:a:busybox:busybox:1.36.1:*:*:*:*:*:*:*",
+      "description": "Size optimized toolbox of many common UNIX utilities",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://busybox.net/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-2.0-only"
+          }
+        }
+      ],
+      "name": "busybox",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "apk-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "apk"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "apk-db-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:cb4edf05ace2bec635e5d795645fd116e1835e4a16f933f500ddcd6b86248c35"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/lib/apk/db/installed"
+        },
+        {
+          "name": "syft:metadata:gitCommitOfApkPort",
+          "value": "1747c01fb96905f101c25609011589d28e01cbb8"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "929792"
+        },
+        {
+          "name": "syft:metadata:originPackage",
+          "value": "busybox"
+        },
+        {
+          "name": "syft:metadata:provides:0",
+          "value": "cmd:busybox=1.36.1-r29"
+        },
+        {
+          "name": "syft:metadata:pullChecksum",
+          "value": "Q1yY8lhMF1VhgegJgkcXfqaNabDJw="
+        },
+        {
+          "name": "syft:metadata:pullDependencies:0",
+          "value": "so:libc.musl-x86_64.so.1"
+        },
+        {
+          "name": "syft:metadata:size",
+          "value": "504534"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcName",
+          "value": "busybox"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcVersion",
+          "value": "1.36.1-r29"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "strong-copyleft"
+        },
+        {
+          "name": "bomlens:cpeSource",
+          "value": "name-map"
+        }
+      ],
+      "publisher": "S\u00f6ren Tempel <address removed>",
+      "purl": "pkg:apk/alpine/busybox@1.36.1-r29?arch=x86_64&distro=3.20.3",
+      "supplier": {
+        "name": "Alpine"
+      },
+      "type": "library",
+      "version": "1.36.1-r29"
+    },
+    {
+      "bom-ref": "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=alpine-3.20.3&package-id=d3d609391a838c28",
+      "cpe": "cpe:2.3:a:musl-libc:musl:1.2.5:*:*:*:*:*:*:*",
+      "description": "the musl c library (libc) implementation",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://musl.libc.org/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "musl",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "apk-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "apk"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "apk-db-entry"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:musl_libc:musl:1.2.5-r0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:musl:musl:1.2.5-r0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:cb4edf05ace2bec635e5d795645fd116e1835e4a16f933f500ddcd6b86248c35"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/lib/apk/db/installed"
+        },
+        {
+          "name": "syft:metadata:gitCommitOfApkPort",
+          "value": "4fe5bdbe47b100daa6380f81c4c8ea3f99b61362"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "667648"
+        },
+        {
+          "name": "syft:metadata:originPackage",
+          "value": "musl"
+        },
+        {
+          "name": "syft:metadata:provides:0",
+          "value": "so:libc.musl-x86_64.so.1=1"
+        },
+        {
+          "name": "syft:metadata:pullChecksum",
+          "value": "Q1PS2iNeHDH3BF6TgqSMu/pcc3XIY="
+        },
+        {
+          "name": "syft:metadata:size",
+          "value": "407468"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcName",
+          "value": "musl"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcVersion",
+          "value": "1.2.5-r0"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:cpeSource",
+          "value": "distro-version-strip"
+        }
+      ],
+      "publisher": "Natanael Copa <address removed>",
+      "purl": "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=3.20.3",
+      "supplier": {
+        "name": "Alpine"
+      },
+      "type": "library",
+      "version": "1.2.5-r0"
+    },
+    {
+      "bom-ref": "pkg:apk/alpine/zlib@1.3.1-r1?arch=x86_64&distro=alpine-3.20.3&package-id=a36b587caf20794b",
+      "cpe": "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*",
+      "description": "A compression/decompression Library",
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://zlib.net/"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        }
+      ],
+      "name": "zlib",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "apk-db-cataloger"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "apk"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "apk-db-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:cb4edf05ace2bec635e5d795645fd116e1835e4a16f933f500ddcd6b86248c35"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/lib/apk/db/installed"
+        },
+        {
+          "name": "syft:metadata:gitCommitOfApkPort",
+          "value": "fad2d175bd85eb4c5566765375392a7394dfbcf2"
+        },
+        {
+          "name": "syft:metadata:installedSize",
+          "value": "110592"
+        },
+        {
+          "name": "syft:metadata:originPackage",
+          "value": "zlib"
+        },
+        {
+          "name": "syft:metadata:provides:0",
+          "value": "so:libz.so.1=1.3.1"
+        },
+        {
+          "name": "syft:metadata:pullChecksum",
+          "value": "Q1m6byU+KYLg5ucctBh+PWtsS7rpk="
+        },
+        {
+          "name": "syft:metadata:pullDependencies:0",
+          "value": "so:libc.musl-x86_64.so.1"
+        },
+        {
+          "name": "syft:metadata:size",
+          "value": "53904"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcName",
+          "value": "zlib"
+        },
+        {
+          "name": "aquasecurity:trivy:SrcVersion",
+          "value": "1.3.1-r1"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        },
+        {
+          "name": "bomlens:cpeSource",
+          "value": "name-map"
+        }
+      ],
+      "publisher": "Natanael Copa <address removed>",
+      "purl": "pkg:apk/alpine/zlib@1.3.1-r1?arch=x86_64&distro=3.20.3",
+      "supplier": {
+        "name": "Alpine"
+      },
+      "type": "library",
+      "version": "1.3.1-r1"
+    },
+    {
+      "bom-ref": "pkg:golang/stdlib@1.23.2?package-id=c3ffaeda346ffd60",
+      "cpe": "cpe:2.3:a:golang:go:1.23.2:-:*:*:*:*:*:*",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "name": "stdlib",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:69593ffecd0e9d2acb7f0069952eda16e1caa21355f0adffb4036c6f8157c565"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/usr/local/bin/traefik"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.23.2"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "permissive"
+        }
+      ],
+      "purl": "pkg:github/golang/go@go1.23.2",
+      "type": "library",
+      "version": "go1.23.2"
+    },
+    {
+      "bom-ref": "pkg:golang/cloud.google.com/go/auth/oauth2adapt@v0.2.4?package-id=a037d3b14ece5571",
+      "cpe": "cpe:2.3:a:go:auth\\/oauth2adapt:v0.2.4:*:*:*:*:*:*:*",
+      "name": "cloud.google.com/go/auth/oauth2adapt",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:69593ffecd0e9d2acb7f0069952eda16e1caa21355f0adffb4036c6f8157c565"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/usr/local/bin/traefik"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "amd64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.23.2"
+        },
+        {
+          "name": "syft:metadata:h1Digest",
+          "value": "h1:0GWE/FUsXhf6C+jAkWgYm7X9tK8cuEIfy19DBn6B6bY="
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/traefik/v3"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/cloud.google.com/go/auth/oauth2adapt@v0.2.4",
+      "type": "library",
+      "version": "v0.2.4"
+    },
+    {
+      "bom-ref": "pkg:golang/cloud.google.com/go/auth@v0.9.3?package-id=f5fad0b352bcbcce",
+      "cpe": "cpe:2.3:a:go:auth:v0.9.3:*:*:*:*:*:*:*",
+      "name": "cloud.google.com/go/auth",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:69593ffecd0e9d2acb7f0069952eda16e1caa21355f0adffb4036c6f8157c565"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/usr/local/bin/traefik"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "amd64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.23.2"
+        },
+        {
+          "name": "syft:metadata:h1Digest",
+          "value": "h1:VOEUIAADkkLtyfr3BLa3R8Ed/j6w1jTBmARx+wb5w5U="
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/traefik/v3"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/cloud.google.com/go/auth@v0.9.3",
+      "type": "library",
+      "version": "v0.9.3"
+    },
+    {
+      "bom-ref": "pkg:golang/cloud.google.com/go/compute/metadata@v0.5.1?package-id=e06f1090ea162c93",
+      "cpe": "cpe:2.3:a:go:compute\\/metadata:v0.5.1:*:*:*:*:*:*:*",
+      "name": "cloud.google.com/go/compute/metadata",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:69593ffecd0e9d2acb7f0069952eda16e1caa21355f0adffb4036c6f8157c565"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/usr/local/bin/traefik"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "amd64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.23.2"
+        },
+        {
+          "name": "syft:metadata:h1Digest",
+          "value": "h1:NM6oZeZNlYjiwYje+sYFjEpP0Q0zCan1bmQW/KmIrGs="
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/traefik/v3"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/cloud.google.com/go/compute/metadata@v0.5.1",
+      "type": "library",
+      "version": "v0.5.1"
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/adamslevy/jsonrpc2/v14@v14.1.0?package-id=1b9c9883b93a5252",
+      "cpe": "cpe:2.3:a:AdamSLevy:jsonrpc2\\/v14:v14.1.0:*:*:*:*:*:*:*",
+      "name": "github.com/AdamSLevy/jsonrpc2/v14",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "go-module-binary-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "go"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "go-module"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "go-module-buildinfo-entry"
+        },
+        {
+          "name": "syft:location:0:layerID",
+          "value": "sha256:69593ffecd0e9d2acb7f0069952eda16e1caa21355f0adffb4036c6f8157c565"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/usr/local/bin/traefik"
+        },
+        {
+          "name": "syft:metadata:architecture",
+          "value": "amd64"
+        },
+        {
+          "name": "syft:metadata:goCompiledVersion",
+          "value": "go1.23.2"
+        },
+        {
+          "name": "syft:metadata:h1Digest",
+          "value": "h1:Dy3M9aegiI7d7PF1LUdjbVigJReo+QOceYsMyFh9qoE="
+        },
+        {
+          "name": "syft:metadata:mainModule",
+          "value": "github.com/traefik/traefik/v3"
+        },
+        {
+          "name": "bomlens:licenseClass",
+          "value": "uncategorized"
+        }
+      ],
+      "purl": "pkg:golang/github.com/AdamSLevy/jsonrpc2/v14@v14.1.0",
+      "type": "library",
+      "version": "v14.1.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "33f728b554a40d89"
+      ],
+      "ref": "bomlens-root:golden_upload-compare@437a4ea12f55"
+    },
+    {
+      "dependsOn": [
+        "0eff8e8eab38d107",
+        "854e76543d3940d8",
+        "os:alpine@3.20.3",
+        "pkg:golang/cloud.google.com/go/auth/oauth2adapt@v0.2.4?package-id=a037d3b14ece5571",
+        "pkg:golang/cloud.google.com/go/auth@v0.9.3?package-id=f5fad0b352bcbcce",
+        "pkg:golang/cloud.google.com/go/compute/metadata@v0.5.1?package-id=e06f1090ea162c93",
+        "pkg:golang/github.com/adamslevy/jsonrpc2/v14@v14.1.0?package-id=1b9c9883b93a5252",
+        "pkg:golang/stdlib@1.23.2?package-id=c3ffaeda346ffd60"
+      ],
+      "ref": "33f728b554a40d89"
+    },
+    {
+      "dependsOn": [
+        "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=alpine-3.20.3&package-id=d3d609391a838c28"
+      ],
+      "ref": "pkg:apk/alpine/busybox@1.36.1-r29?arch=x86_64&distro=alpine-3.20.3&package-id=12d09cbd0b90469b"
+    },
+    {
+      "dependsOn": [
+        "pkg:apk/alpine/musl@1.2.5-r0?arch=x86_64&distro=alpine-3.20.3&package-id=d3d609391a838c28"
+      ],
+      "ref": "pkg:apk/alpine/zlib@1.3.1-r1?arch=x86_64&distro=alpine-3.20.3&package-id=a36b587caf20794b"
+    }
+  ],
+  "metadata": {
+    "authors": [
+      {
+        "name": "BomLens 1.16.0"
+      }
+    ],
+    "component": {
+      "bom-ref": "bomlens-root:golden_upload-compare@437a4ea12f55",
+      "name": "golden_upload-compare",
+      "properties": [
+        {
+          "name": "bomlens:go-main-module",
+          "value": "github.com/traefik/traefik/v3"
+        }
+      ],
+      "type": "container",
+      "version": "437a4ea12f55"
+    },
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "properties": [
+      {
+        "name": "bomlens:undeclared-fields",
+        "value": "unknown-to-author"
+      },
+      {
+        "name": "bomlens:sbom-author-source",
+        "value": "tool"
+      }
+    ],
+    "timestamp": "2026-12-24T08:33:34Z",
+    "tools": {
+      "components": [
+        {
+          "author": "anchore",
+          "name": "syft",
+          "type": "application",
+          "version": "1.57.2"
+        },
+        {
+          "name": "BomLens",
+          "publisher": "SK Telecom",
+          "type": "application",
+          "version": "1.16.0"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:acb3baa7-f054-4819-9bc3-744e4dbe499e",
+  "specVersion": "1.6",
+  "version": 1
+}

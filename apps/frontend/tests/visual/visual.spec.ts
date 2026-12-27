@@ -107,20 +107,25 @@ async function hideDevChrome(page: Page): Promise<void> {
 }
 
 /**
- * Give the notification rows' relative time one width.
+ * Give every relative time one width.
  *
  * A mask covers the element's own box, so "just now" and "2 minutes ago"
- * leave masks of different widths and the gate reads the clock after all.
+ * leave masks of different widths, and in a table the columns beside it move
+ * as well. `<RelativeTime>` keeps the absolute instant, which names its
+ * timezone, in `title` when the text is relative; times shown as an instant
+ * keep their own width.
  */
-async function pinRowTimeWidth(page: Page): Promise<void> {
+async function pinRelativeTimeWidth(page: Page): Promise<void> {
   await page.addStyleTag({
     content: `
-      [data-testid="notifications-row-time"] {
+      time[title*="UTC"] {
+        display: inline-block !important;
         flex: none !important;
         width: 120px !important;
-        overflow: hidden !important;
         white-space: nowrap !important;
       }
+      /* This column has a width of its own, narrower than that. */
+      time[data-testid="project-row-scan-meta-when"] { width: 100% !important; }
     `,
   });
 }
@@ -191,7 +196,7 @@ test.describe.serial("@visual", () => {
             await screen.visit(page, { projectId: readPrimaryProjectId() });
             await expectThemeApplied(page, theme);
             await hideDevChrome(page);
-            await pinRowTimeWidth(page);
+            await pinRelativeTimeWidth(page);
             await waitForWebFonts(page);
             await expect(page).toHaveScreenshot(`${screen.id}${suffix}.png`, {
               mask: volatileRegions(page),

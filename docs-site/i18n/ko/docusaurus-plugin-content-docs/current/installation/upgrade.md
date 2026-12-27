@@ -204,6 +204,17 @@ GitHub, Google, OIDC로 로그인한다면 제공자에 등록한 콜백 주소�
 
 프로젝트에 저장한 Git 토큰은 저장소 URL이 가리키는 서버에만 씁니다. 토큰이 저장된 프로젝트의 `git_url`을 `PATCH /v1/projects/{id}`로 다른 스킴, 호스트, 포트로 바꾸거나 비우는 스크립트는 같은 요청에 `git_credential`이나 `clear_git_credential: true`를 함께 보내야 합니다. 둘 다 없으면 API는 `reason: "git_credential_required"`가 담긴 `422`를 반환하고 아무것도 바꾸지 않습니다. 토큰이 있는지는 프로젝트 응답의 `has_git_credential`로 알 수 있습니다. 같은 서버 안에서 경로만 바꿀 때는 더 보낼 것이 없습니다. [사설 저장소](../user-guide/projects.md#사설-저장소)를 참고하세요.
 
+## 0.31.1로 올릴 때: BomLens 업로드 형식 호환이 켜짐 {#format-compat-default}
+
+`BOMLENS_FORMAT_COMPAT_ENABLED`의 기본값이 켜짐이므로, 업로드한 BomLens SBOM과 가져온
+VEX 문서를 엔진이 직접 수행한 스캔과 같은 방식으로 읽습니다
+([BomLens 1.15.13 이상이 작성한 SBOM](../ci-integration/sbom-upload.md#bomlens-format)).
+기본값은 이 설정이 어디에도 적혀 있지 않을 때만 적용됩니다. 다음 두 값이 있으면 꺼진 채로
+남습니다. 하나는 `.env`에 직접 적은 `BOMLENS_FORMAT_COMPAT_ENABLED=false`이고, 다른 하나는
+0.31.0 차트로 설치한 Helm 릴리스를 `--reuse-values`로 올릴 때 유지되는
+`env.bomlensFormatCompat: false`입니다. 그 줄을 지우거나 `true`로 바꾸면 켜집니다.
+`.env.example`의 줄은 주석이므로 `upgrade.sh`가 `.env`에 아무것도 더하지 않습니다.
+
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 
 | 지금 버전 | 올리는 순서 |

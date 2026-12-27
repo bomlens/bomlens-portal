@@ -1050,6 +1050,33 @@ jobs:
             --api "$GOLDEN_API" --images "$GOLDEN_IMAGES" \
             --results-out golden-results
 
+      # Upload path comparison (BOMLENS_FORMAT_COMPAT_ENABLED): scans a Go
+      # image with the engine, uploads the engine's own SBOM to a second
+      # project and compares the stored components of the two. Not a baseline
+      # case, so the image is not in container_images.json.
+      - name: Upload path comparison (engine scan vs uploaded engine SBOM)
+        if: env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        env:
+          GOLDEN_API: http://localhost:8000
+          GOLDEN_EMAIL: admin@demo.trustedoss.dev
+          GOLDEN_PASSWORD: DemoTest2026!
+          GOLDEN_POLL_TIMEOUT: "1200"
+          # A Docker Hub official image holding a Go binary, by index digest
+          # (traefik v3.2.0).
+          GOLDEN_UPLOAD_COMPARE_IMAGE: docker.io/library/traefik:v3.2.0@sha256:d12741b971f5c833919db2b680191dc23d5d96ef17e41a914e3c593a8c663ac4
+        run: |
+          cd apps/backend/tests/e2e/golden
+          python upload_compare.py --api "$GOLDEN_API" \
+            --image "$GOLDEN_UPLOAD_COMPARE_IMAGE" --out "$GITHUB_WORKSPACE/golden-upload-compare"
+
+      - name: Upload the upload path comparison
+        if: always() && env.UPDATE_BASELINES != 'true' && env.SHADOW != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-upload-compare
+          path: golden-upload-compare/
+          if-no-files-found: ignore
+
       - name: Regenerate container baselines (review the diff before committing)
         if: env.UPDATE_BASELINES == 'true' && env.SHADOW != 'true'
         env:
