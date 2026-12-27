@@ -19,6 +19,9 @@ the policy in one place.
 from __future__ import annotations
 
 import re
+from typing import Any
+
+from sqlalchemy import ColumnElement, func
 
 _LIKE_ESCAPE_RE = re.compile(r"([\\%_])")
 
@@ -34,4 +37,18 @@ def escape_like(value: str) -> str:
     return _LIKE_ESCAPE_RE.sub(r"\\\1", value)
 
 
-__all__ = ["escape_like"]
+# The same cuts as ``core.pii_mask.mask_git_url``: the host ends at the first
+# ``/``, ``?`` or ``#``, the sign-in part at the last ``@`` before that, and
+# the user at the first ``:``.
+_HTTP_USERINFO = r"^(https?://)[^/?#]*@"
+_NAMED_USERINFO = r"^((?:(?:git\+)?ssh|git)://[^/?#:]*):[^/?#]*@"
+
+
+def git_url_without_credentials(column: Any) -> ColumnElement[str | None]:
+    """The repository address a search compares: ``column`` without the part
+    that ``core.pii_mask.mask_git_url`` hides when the address is shown."""
+    without_http = func.regexp_replace(column, _HTTP_USERINFO, r"\1", "i")
+    return func.regexp_replace(without_http, _NAMED_USERINFO, r"\1@", "i")
+
+
+__all__ = ["escape_like", "git_url_without_credentials"]

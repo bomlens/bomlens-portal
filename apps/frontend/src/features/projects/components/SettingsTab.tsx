@@ -30,12 +30,19 @@ import { Button } from "@/components/primer/Button";
 import { Input } from "@/components/primer/Input";
 import { Label } from "@/components/primer/Label";
 import { Textarea } from "@/components/primer/Textarea";
+import { CredentialForNewServer } from "@/features/projects/components/CredentialForNewServer";
 import { StatusPublisherNotice } from "@/features/projects/components/StatusPublisherNotice";
 import { TabSection } from "@/features/projects/components/TabSection";
 import { DefaultBranchHint } from "@/features/projects/components/DefaultBranchHint";
+import { ProblemError } from "@/lib/problem";
 import { problemMessage } from "@/lib/problemMessage";
 import { DISTRIBUTION_MODELS } from "@/lib/projectConstants";
-import { hasSshPassword, isRepositoryUrl, isSshRepositoryUrl } from "@/lib/repositoryUrl";
+import {
+  hasSshPassword,
+  isRepositoryUrl,
+  isSshRepositoryUrl,
+  repositoryServer,
+} from "@/lib/repositoryUrl";
 import {
   AI_USAGE_SCENARIOS,
   archiveProject,
@@ -61,12 +68,21 @@ interface FormValues {
   distribution_model: string;
 }
 
+/** The 422s of a save that have their own sentence, by the problem's `reason`. */
+const SAVE_REASONS = ["git_credential_required", "git_url_masked"] as const;
+
+function saveReason(error: unknown): (typeof SAVE_REASONS)[number] | undefined {
+  if (!(error instanceof ProblemError)) return undefined;
+  return SAVE_REASONS.find((reason) => reason === error.problem?.reason);
+}
+
 export function SettingsTab({ projectId, project }: SettingsTabProps) {
   const { t } = useTranslation("project_detail");
   const queryClient = useQueryClient();
   const [confirmingArchive, setConfirmingArchive] = useState(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
 
+  const storedGitUrl = project?.git_url ?? "";
   const formSchema = z.object({
     name: z
       .string()
@@ -76,7 +92,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
     git_url: z
       .string()
       .refine(
-        (v) => v === "" || isRepositoryUrl(v),
+        (v) => v === "" || v === storedGitUrl || isRepositoryUrl(v),
         t("settings.errors.git_url_invalid"),
       )
       .refine((v) => !hasSshPassword(v), t("settings.errors.git_url_password")),
@@ -140,12 +156,34 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
     });
   }, [project, reset, isDirty]);
 
+  // The stored token is for the server of the stored address. A save that moves
+  // the address says what becomes of the token in the same request.
+  const [newServerToken, setNewServerToken] = useState("");
+  const [removeOldToken, setRemoveOldToken] = useState(false);
+  const [answerMissing, setAnswerMissing] = useState(false);
+  // The project on the screen can be older than the token.
+  const [serverAsked, setServerAsked] = useState(false);
+  const needsCredentialAnswer =
+    ((project?.has_git_credential ?? false) || serverAsked) &&
+    repositoryServer(watch("git_url")) !== repositoryServer(project?.git_url);
+
+  function forgetCredentialAnswer() {
+    setNewServerToken("");
+    setRemoveOldToken(false);
+    setAnswerMissing(false);
+    setServerAsked(false);
+  }
+
   const saveMutation = useMutation({
     mutationFn: (values: FormValues) =>
       updateProject(projectId, {
         name: values.name,
         description: values.description || null,
-        git_url: values.git_url || null,
+        // Sent only when it changed: an address stored before a rule on new
+        // ones existed must not stop the other settings from being saved.
+        ...(values.git_url !== storedGitUrl
+          ? { git_url: values.git_url || null }
+          : {}),
         default_branch: values.default_branch || null,
         // Empty clears the declaration; the server normalises "" to null.
         declared_license: values.declared_license,
@@ -154,6 +192,11 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         business_unit: values.business_unit,
         owner_contact: values.owner_contact,
         distribution_model: values.distribution_model,
+        ...(needsCredentialAnswer
+          ? removeOldToken
+            ? { clear_git_credential: true }
+            : { git_credential: newServerToken.trim() }
+          : {}),
       }),
     // Error surfaced locally (toast/inline) — keep the global error toast quiet.
     meta: { errorToast: false },
@@ -162,6 +205,7 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         queryKey: ["projects", projectId, "summary"],
       });
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      forgetCredentialAnswer();
       reset({
         name: next.name ?? "",
         description: next.description ?? "",
@@ -174,6 +218,9 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
         distribution_model: next.distribution_model ?? "",
       });
       setActionToast(t("settings.toast.saved"));
+    },
+    onError: (error) => {
+      if (saveReason(error) === "git_credential_required") setServerAsked(true);
     },
   });
 
@@ -255,14 +302,17 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
 
   const isArchived = project?.archived_at != null;
 
-  const submitError = saveMutation.error
-    ? problemMessage(saveMutation.error, t, {
-        // This surface knows its 409 (a duplicate project name) and its 503
-        // (server configuration), both of which the shared wording misses.
-        prefix: "settings.errors",
-        action: "settings.errors.save_failed",
-      })
-    : null;
+  const submitReason = saveReason(saveMutation.error);
+  const submitError = submitReason
+    ? t(`settings.errors.${submitReason}`)
+    : saveMutation.error
+      ? problemMessage(saveMutation.error, t, {
+          // This surface knows its 409 (a duplicate project name) and its 503
+          // (server configuration), both of which the shared wording misses.
+          prefix: "settings.errors",
+          action: "settings.errors.save_failed",
+        })
+      : null;
 
   const archiveErrorSource = archiveMutation.error ?? unarchiveMutation.error;
   const archiveError = archiveErrorSource
@@ -273,6 +323,10 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
 
   function onSubmit(values: FormValues) {
     setActionToast(null);
+    if (needsCredentialAnswer && !removeOldToken && newServerToken.trim() === "") {
+      setAnswerMissing(true);
+      return;
+    }
     saveMutation.mutate(values);
   }
 
@@ -389,6 +443,21 @@ export function SettingsTab({ projectId, project }: SettingsTabProps) {
               >
                 {t("settings.field.git_url_ssh_hint")}
               </p>
+            ) : null}
+            {needsCredentialAnswer && !errors.git_url ? (
+              <CredentialForNewServer
+                token={newServerToken}
+                onTokenChange={(token) => {
+                  setNewServerToken(token);
+                  setAnswerMissing(false);
+                }}
+                remove={removeOldToken}
+                onRemoveChange={(remove) => {
+                  setRemoveOldToken(remove);
+                  setAnswerMissing(false);
+                }}
+                missing={answerMissing}
+              />
             ) : null}
           </div>
 

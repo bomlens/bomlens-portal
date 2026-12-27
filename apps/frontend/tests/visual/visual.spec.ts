@@ -106,6 +106,25 @@ async function hideDevChrome(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Give the notification rows' relative time one width.
+ *
+ * A mask covers the element's own box, so "just now" and "2 minutes ago"
+ * leave masks of different widths and the gate reads the clock after all.
+ */
+async function pinRowTimeWidth(page: Page): Promise<void> {
+  await page.addStyleTag({
+    content: `
+      [data-testid="notifications-row-time"] {
+        flex: none !important;
+        width: 120px !important;
+        overflow: hidden !important;
+        white-space: nowrap !important;
+      }
+    `,
+  });
+}
+
 // The font wait moved to `../_harness/fonts` (#113): the documentation
 // screenshot pipeline takes the same shutter and had no wait at all, so a
 // capture run that lost the race shipped a page in the fallback typeface into
@@ -172,6 +191,7 @@ test.describe.serial("@visual", () => {
             await screen.visit(page, { projectId: readPrimaryProjectId() });
             await expectThemeApplied(page, theme);
             await hideDevChrome(page);
+            await pinRowTimeWidth(page);
             await waitForWebFonts(page);
             await expect(page).toHaveScreenshot(`${screen.id}${suffix}.png`, {
               mask: volatileRegions(page),

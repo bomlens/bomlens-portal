@@ -58,6 +58,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from core.config import database_url_owner_sync  # noqa: E402  (import after sys.path tweak)
+from core.db_errors import ENGINE_OPTIONS  # noqa: E402
 from models import Base  # noqa: E402  (import after sys.path tweak)
 
 config = context.config
@@ -105,7 +106,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
         # M1 / CLAUDE.md §5 — never echo the DSN or bound params (incl. the
         # password) into a failed-statement traceback.
-        hide_parameters=True,
+        **ENGINE_OPTIONS,
     )
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)

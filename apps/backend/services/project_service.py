@@ -35,9 +35,10 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from core.audit import bind_audit_team as _bind_audit_team
 from core.crypto import SecretEncryptionError, encrypt_secret
-from core.pii_mask import url_userinfo_is_redacted
+from core.pii_mask import mask_git_url, url_userinfo_is_redacted
 from core.security import CurrentUser
-from core.sql_safety import escape_like
+from core.sql_safety import escape_like, git_url_without_credentials
+from core.url_guard import git_url_server
 from models import Project
 from schemas.scan import ProjectCreate, ProjectUpdate
 
@@ -60,6 +61,8 @@ class ProjectError(Exception):
 
     status_code: int = 400
     title: str = "Project Error"
+    #: The machine-readable ``reason`` of the problem response, if it has one.
+    reason: str | None = None
 
 
 class ProjectNotFound(ProjectError):
@@ -82,6 +85,23 @@ class ProjectArchiveNotAccepted(ProjectError):
 
     status_code = 422
     title = "Archive Not Accepted Here"
+
+
+class ProjectGitCredentialRequired(ProjectError):
+    """The address moves to another server and the request does not say what
+    becomes of the stored git credential."""
+
+    status_code = 422
+    title = "Git Credential Required"
+    reason = "git_credential_required"
+
+
+class ProjectGitUrlMasked(ProjectError):
+    """An address with ``***`` for its sign-in part that is not the stored one."""
+
+    status_code = 422
+    title = "Masked Repository Address"
+    reason = "git_url_masked"
 
 
 class ProjectBusy(ProjectError):
@@ -329,7 +349,7 @@ async def list_projects(
         predicate = or_(
             Project.name.ilike(like, escape="\\"),
             Project.slug.ilike(like, escape="\\"),
-            Project.git_url.ilike(like, escape="\\"),
+            git_url_without_credentials(Project.git_url).ilike(like, escape="\\"),
         )
         conds.append(predicate)
 
@@ -378,6 +398,20 @@ async def list_projects(
 async def _load_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
     result = await session.execute(select(Project).where(Project.id == project_id))
     project = result.scalar_one_or_none()
+    if project is None:
+        raise ProjectNotFound(f"project {project_id} not found")
+    return project
+
+
+async def _lock_project(session: AsyncSession, project_id: uuid.UUID) -> Project:
+    """The project as it is now, held until the transaction ends."""
+    locked = await session.execute(
+        select(Project)
+        .where(Project.id == project_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    project = locked.scalar_one_or_none()
     if project is None:
         raise ProjectNotFound(f"project {project_id} not found")
     return project
@@ -462,6 +496,11 @@ async def update_project(
     if not restore and not updates and "archived" in payload.model_fields_set:
         return project
 
+    # The address and the credential are judged together, so neither may change
+    # between the check below and the commit.
+    if updates.keys() & {"git_url", "git_credential", "clear_git_credential"}:
+        project = await _lock_project(session, project_id)
+
     # C-2 round-trip guard — a git_url read back from the API has its userinfo
     # redacted to ``https://***@host/...``. The settings form prefills git_url
     # from that masked read, so an unchanged save re-submits the mask. Persisting
@@ -470,6 +509,11 @@ async def update_project(
     # supplies a fresh URL (no ``***`` userinfo) and flows through normally.
     incoming_git_url = updates.get("git_url")
     if isinstance(incoming_git_url, str) and url_userinfo_is_redacted(incoming_git_url):
+        if incoming_git_url != mask_git_url(project.git_url):
+            raise ProjectGitUrlMasked(
+                "git_url holds *** in place of a user name or password and is not the"
+                " stored address; send the whole address"
+            )
         updates.pop("git_url")
         log.info("project_update_ignored_redacted_git_url", project_id=str(project.id))
 
@@ -481,6 +525,20 @@ async def update_project(
     # `updates` so the generic loop below never sees them.
     raw_credential = updates.pop("git_credential", None)
     clear_credential = updates.pop("clear_git_credential", False)
+
+    sets_credential = isinstance(raw_credential, str) and raw_credential.strip() != ""
+    # A stored credential belongs to the server it was stored for.
+    if (
+        "git_url" in updates
+        and project.git_credential_encrypted is not None
+        and not sets_credential
+        and not clear_credential
+        and git_url_server(updates["git_url"]) != git_url_server(project.git_url)
+    ):
+        raise ProjectGitCredentialRequired(
+            "git_url names another server than the one the stored git credential is for;"
+            " send git_credential for the new server, or clear_git_credential=true"
+        )
 
     # `audit_fields` is the credential-free list we log + record (we log the
     # *fact* a credential changed, never the value).
@@ -589,6 +647,8 @@ async def archive_project(
 
 __all__ = [
     "ProjectArchiveNotAccepted",
+    "ProjectGitCredentialRequired",
+    "ProjectGitUrlMasked",
     "ProjectBusy",
     "ProjectCredentialEncryptionError",
     "ProjectError",

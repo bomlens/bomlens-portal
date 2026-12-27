@@ -184,6 +184,10 @@ GitHub, Google, OIDC로 로그인한다면 제공자에 등록한 콜백 주소�
 - `POST /v1/projects/{id}/vulnerabilities:bulk-transition`으로 SCA 결과 여러 건의 상태를 바꾸는 자동화는 `exploitable`, `not_affected`, `false_positive`로 바꿀 때 10자 이상의 `justification`을 보내야 합니다. 거부된 행이 있어도 응답은 HTTP 200이므로 `failed`와 각 행의 `error`(`justification_required`)를 확인하세요.
 - 풀 리퀘스트와 머지 요청 코멘트는 프로젝트의 **Git URL**에 적힌 저장소에 달고, 다른 저장소에는 `422`로 답합니다. 코멘트를 받는 프로젝트의 Git URL을 확인하세요. 프로젝트가 같은 GitLab의 다른 호스트 이름으로 클론한다면 그 이름을 `GITLAB_HOST_ALIASES`에 적으세요([GitLab CI](../ci-integration/gitlab-ci.md)).
 
+## 0.31.1로 올릴 때: 저장소 URL을 바꾸는 스크립트 {#repository-url-scripts}
+
+프로젝트에 저장한 Git 토큰은 저장소 URL이 가리키는 서버에만 씁니다. 토큰이 저장된 프로젝트의 `git_url`을 `PATCH /v1/projects/{id}`로 다른 스킴, 호스트, 포트로 바꾸거나 비우는 스크립트는 같은 요청에 `git_credential`이나 `clear_git_credential: true`를 함께 보내야 합니다. 둘 다 없으면 API는 `reason: "git_credential_required"`가 담긴 `422`를 반환하고 아무것도 바꾸지 않습니다. 토큰이 있는지는 프로젝트 응답의 `has_git_credential`로 알 수 있습니다. 같은 서버 안에서 경로만 바꿀 때는 더 보낼 것이 없습니다. [사설 저장소](../user-guide/projects.md#사설-저장소)를 참고하세요.
+
 ## 0.31.0으로 올릴 때 {#upgrade-0-31-0}
 
 | 지금 버전 | 올리는 순서 |

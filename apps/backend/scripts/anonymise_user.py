@@ -80,6 +80,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import aliased
 
+from core.db_errors import ENGINE_OPTIONS
 from core.security import set_password
 from models import Membership, Organization, Team, User
 from models.auth import PasswordResetToken, RefreshToken, UserRecoveryCode
@@ -546,7 +547,7 @@ async def _main_clean(url: str) -> int:
         print("refusing to run without CONFIRM=yes. This cannot be undone.", file=sys.stderr)
         return 2
 
-    engine = create_async_engine(url, future=True)
+    engine = create_async_engine(url, **ENGINE_OPTIONS, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:
@@ -593,7 +594,7 @@ async def _main() -> int:
         )
         return 2
 
-    engine = create_async_engine(url, future=True)
+    engine = create_async_engine(url, **ENGINE_OPTIONS, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:

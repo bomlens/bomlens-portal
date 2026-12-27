@@ -272,7 +272,10 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     // Declare one, come back, and every row now carries a verdict.
     await portal.setOutboundLicense("Apache-2.0");
     await portal.selectLicensesTab();
-    expect(await portal.getDeclaredOutboundLicense()).toBe("Apache-2.0");
+    // The tab shows the value it had until the refetch after the save lands.
+    await expect
+      .poll(() => portal.getDeclaredOutboundLicense())
+      .toBe("Apache-2.0");
 
     let verdicts: string[] = [];
     await expect
@@ -294,7 +297,7 @@ test.describe("@licenses outbound-license conflict (gap #27)", () => {
     // reachable in both directions, not a one-way door.
     await portal.setOutboundLicense("");
     await portal.selectLicensesTab();
-    expect(await portal.getDeclaredOutboundLicense()).toBeNull();
+    await expect.poll(() => portal.getDeclaredOutboundLicense()).toBeNull();
     await expect(
       page.getByTestId("compliance-outbound-undeclared"),
     ).toBeVisible();

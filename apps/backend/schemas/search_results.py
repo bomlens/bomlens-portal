@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+from core.pii_mask import mask_git_url
 
 
 class SearchFacetBucket(BaseModel):
@@ -46,6 +48,11 @@ class ProjectResult(BaseModel):
     project_slug: str
     git_url: str | None = None
     archived: bool = False
+
+    @field_serializer("git_url")
+    def _shown_git_url(self, value: str | None) -> str | None:
+        """The form ``ProjectPublic`` shows."""
+        return mask_git_url(value)
 
 
 class ComponentResult(BaseModel):

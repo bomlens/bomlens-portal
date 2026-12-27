@@ -75,7 +75,7 @@ Below the inbox, the **Delivery preferences** section shows four **global, per-c
 | Channel | What is sent today |
 |---|---|
 | In-app | Every notification in the [Triggers](#triggers) table that has a sender. |
-| Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed`, new Critical and High CVEs found by the re-match (`new_critical_cve`) and exhausted webhook retries (`webhook_capacity_retry_exhausted`). A person's own notifications are not sent to the email address on their account. |
+| Email | The password reset message, and messages that a [routing rule](#routing-rules) sends to addresses an administrator added. The rule must add the email channel as well as the addresses. This covers `scan_completed`, new Critical and High CVEs found by the re-match (`new_critical_cve`, from 0.31.1) and exhausted webhook retries (`webhook_capacity_retry_exhausted`). A person's own notifications are not sent to the email address on their account. |
 | Slack, Teams | The approval decision for a request you filed (`approval_state_changed`, when your switch for the channel is on), new Critical and High CVEs found by the re-match (to the deployment's webhook, not to individuals), and operator alerts such as a backed-up scan queue, exhausted webhook retries and a failed Trivy DB refresh. A routing rule can add messages, such as `scan_completed`. |
 
 A routing rule applies only to an event that names a project, and only to kinds that have external message text. `scan_failed` and `vuln_sla_breach` stay in-app even when a rule matches.
@@ -128,7 +128,7 @@ went before.
 
 ### Writing a rule {#writing-a-rule}
 
-There is no screen for rules; use the API. The fields are `name` (required, up to 200 characters), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients` (at most 50 addresses) and `is_active`. An unknown kind, severity or channel is refused with `422`. A rule applies only to events that carry a project, so `approval_state_changed`, `malicious_detected` and similar events are not reached by it. For new CVEs name `new_critical_cve`; `cve_detected` covers the same event. Example, mailing the security team about new CVEs of High severity or above in one team:
+There is no screen for rules; use the API. The fields are `name` (required, up to 200 characters), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients` (at most 50 addresses) and `is_active`. An unknown kind, severity or channel is refused with `422`. A rule applies only to events that carry a project, so `approval_state_changed`, `malicious_detected` and similar events are not reached by it. For new CVEs, from 0.31.1, name `new_critical_cve`; `cve_detected` covers the same event. Before that `new_critical_cve` is refused, so leave `kinds` out. Example, mailing the security team about new CVEs of High severity or above in one team:
 
 <!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash

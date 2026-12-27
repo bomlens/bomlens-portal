@@ -396,10 +396,11 @@ async def _seed(
     )
 
     from core.config import database_url
+    from core.db_errors import ENGINE_OPTIONS
     from models import Component, ComponentVersion, Organization, Project, Scan, ScanComponent, Team
 
     started = time.perf_counter()
-    engine = create_async_engine(database_url(), pool_pre_ping=True, future=True)
+    engine = create_async_engine(database_url(), **ENGINE_OPTIONS, pool_pre_ping=True, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
     try:

@@ -75,7 +75,7 @@ sidebar_label: 알림
 | 채널 | 현재 보내는 것 |
 |---|---|
 | 인앱 | [트리거](#트리거) 표에서 발송 코드가 있는 모든 알림. |
-| 이메일 | 비밀번호 재설정 메일, 그리고 [라우팅 규칙](#routing-rules)이 관리자가 추가한 주소로 보내는 메일입니다. 규칙에 주소와 함께 이메일 채널도 추가해야 합니다. `scan_completed`, 재매칭이 찾은 새 Critical·High CVE(`new_critical_cve`), 웹훅 재시도 소진(`webhook_capacity_retry_exhausted`)이 해당합니다. 개인의 알림은 계정에 등록한 이메일 주소로 보내지 않습니다. |
+| 이메일 | 비밀번호 재설정 메일, 그리고 [라우팅 규칙](#routing-rules)이 관리자가 추가한 주소로 보내는 메일입니다. 규칙에 주소와 함께 이메일 채널도 추가해야 합니다. `scan_completed`, 재매칭이 찾은 새 Critical·High CVE(0.31.1부터 `new_critical_cve`), 웹훅 재시도 소진(`webhook_capacity_retry_exhausted`)이 해당합니다. 개인의 알림은 계정에 등록한 이메일 주소로 보내지 않습니다. |
 | Slack, Teams | 내가 올린 승인 요청의 결정(`approval_state_changed`, 해당 채널 스위치가 켜져 있을 때), 재매칭이 찾은 새 Critical·High CVE(개인이 아니라 배포에 설정한 웹훅으로), 스캔 큐 적체·웹훅 재시도 소진·Trivy DB 갱신 실패 같은 운영자 알림. 라우팅 규칙으로 `scan_completed` 같은 메시지를 더할 수 있습니다. |
 
 라우팅 규칙은 프로젝트가 있는 이벤트에만, 그리고 외부 채널용 문안이 있는 종류에만 적용됩니다. `scan_failed`와 `vuln_sla_breach`는 규칙이 맞아도 인앱에만 남습니다.
@@ -125,7 +125,7 @@ sidebar_label: 알림
 
 ### 규칙 쓰기 {#writing-a-rule}
 
-규칙을 만드는 화면은 없으므로 API를 씁니다. 필드는 `name`(필수, 200자 이하), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients`(최대 50개), `is_active`입니다. 알 수 없는 종류, 심각도, 채널은 `422`로 거절합니다. 규칙은 프로젝트 정보가 있는 이벤트에만 적용되므로 `approval_state_changed`, `malicious_detected` 같은 이벤트에는 닿지 않습니다. 새 CVE를 받으려면 `new_critical_cve`를 적습니다. `cve_detected`도 같은 이벤트를 뜻합니다. 한 팀의 High 이상 새 CVE를 보안 팀에 메일로 보내는 예시입니다.
+규칙을 만드는 화면은 없으므로 API를 씁니다. 필드는 `name`(필수, 200자 이하), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients`(최대 50개), `is_active`입니다. 알 수 없는 종류, 심각도, 채널은 `422`로 거절합니다. 규칙은 프로젝트 정보가 있는 이벤트에만 적용되므로 `approval_state_changed`, `malicious_detected` 같은 이벤트에는 닿지 않습니다. 0.31.1부터 새 CVE를 받으려면 `new_critical_cve`를 적습니다. `cve_detected`도 같은 이벤트를 뜻합니다. 그 전 버전은 `new_critical_cve`를 거절하므로 `kinds`를 생략하세요. 한 팀의 High 이상 새 CVE를 보안 팀에 메일로 보내는 예시입니다.
 
 <!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash

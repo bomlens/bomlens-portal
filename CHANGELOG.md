@@ -138,9 +138,21 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   take no password in an SSH or `git://` address, and project responses and the
   audit log show one as `***`.
 - A repository or ticket address with a tab, a line break or another control
-  character in it is refused.
+  character in it is refused, and a new repository address with a space.
+- A repository address sent back with `***` in it is taken only when it is the one
+  the project shows. With another path or server the API answers 422 with
+  `git_url_masked`.
 - The published OpenAPI document and Postman collection match the code: CI
   fails when either committed file is out of date.
+- Project search returns the repository address in the form the project page
+  shows, and compares against that form.
+- The log line of a database error names the constraint and the error code and
+  leaves the values out.
+- A project's stored Git token goes with the server of its repository URL.
+  Changing the URL to another scheme, host or port, or emptying it, takes a new
+  token or the removal of the stored one in the same save; the API answers 422
+  with `git_credential_required` otherwise. A script that changes `git_url`
+  alone on such a project has to send one of the two.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

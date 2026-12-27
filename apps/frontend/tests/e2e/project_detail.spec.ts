@@ -23,6 +23,8 @@
  *   6. Sort key + order toggle — when sorting by severity desc the first
  *      row is the worst; toggle to asc and the first row is the best.
  *   7. Settings → archive, then restore, against the real API.
+ *   8. Settings → a repository URL on another server asks about the stored
+ *      token, and saves both together.
  *
  * Pre-requisites (the seed fails otherwise):
  *
@@ -289,5 +291,41 @@ test.describe("@project-detail project detail page", () => {
     // Back in the list, which leaves archived projects out.
     await portal.gotoProjects();
     await portal.expectProjectRowVisible(PROJECT_NAME);
+  });
+
+  test("8) a repository URL on another server takes a token with it", async ({
+    page,
+  }) => {
+    const seed = seedE2eUser({
+      projectNames: [PROJECT_NAME],
+      extraMembers: 1,
+      extraTeamAdmin: true,
+    });
+    const auth = new AuthHarness(page);
+    await auth.gotoLogin();
+    await auth.login(seed.extra_members![0].email, seed.password);
+
+    const portal = new PortalPage(page);
+    const settings = { tab: "settings" };
+    const address = page.getByTestId("settings-git-url-input");
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await portal.storeGitCredentialInSettings("first-token");
+    const before = await address.inputValue();
+
+    // A literal public address: the server resolves a name when it saves one.
+    const moved = "https://1.1.1.1/acme/api.git";
+    await portal.saveRepositoryUrl(moved);
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await expect(address).toHaveValue(before);
+
+    await portal.saveRepositoryUrl(moved, { token: "second-token" });
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await expect(address).toHaveValue(moved);
+    await expect(page.getByTestId("project-git-credential-configured")).toBeVisible();
+
+    await portal.saveRepositoryUrl("", "remove");
+    await portal.gotoProjectDetail(seed.project_ids[0], settings);
+    await expect(address).toHaveValue("");
+    await expect(page.getByTestId("project-git-credential-input")).toBeVisible();
   });
 });

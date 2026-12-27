@@ -87,6 +87,11 @@ Values pass through a masking helper that replaces sensitive subtrees with
 `***`, and credentials embedded in connection strings are stripped before an
 error is logged.
 
+A database error is logged with its type, the constraint or column it names,
+the PostgreSQL error code (`SQLSTATE`) and the statement with its placeholders.
+The values of the row are left out. To see them, look the row up in the
+database, or read PostgreSQL's own log, which this does not change.
+
 This is a floor, not a guarantee about your own additions: a field a future
 integration logs under an unrecognised name is not masked by magic. If you
 ship logs off-host, treat them as containing operational data about who did

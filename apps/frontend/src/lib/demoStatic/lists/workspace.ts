@@ -111,8 +111,8 @@ function projects(full: Row, query: Query): Row {
   }
   const term = q?.trim();
   if (term) {
-    // `git_url` is matched as stored and shown with any credentials masked;
-    // the two agree for every address without credentials in it.
+    // The server compares `git_url` without credentials; the captured rows
+    // hold none.
     rows = rows.filter(
       (r) =>
         ilikeContains(r.name, term) ||

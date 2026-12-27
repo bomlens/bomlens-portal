@@ -107,12 +107,38 @@ describe("SettingsTab", () => {
       await user.type(name, "Renamed");
       await user.click(screen.getByTestId("settings-save-button"));
       await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
-      expect(mockedUpdate.mock.calls[0]?.[1]).toMatchObject({
-        name: "Renamed",
-        git_url: address,
-      });
+      const sent = mockedUpdate.mock.calls[0]?.[1];
+      expect(sent).toMatchObject({ name: "Renamed" });
+      expect(sent).not.toHaveProperty("git_url");
     },
   );
+
+  it.each([
+    "https://github.com/org/my\trepo.git",
+    "https://github.com/org/my repo.git",
+    "https://github.com:port/org/repo.git",
+    "https://***@github.com/org/repo.git",
+  ])("saves other settings without sending the stored address %j", async (address) => {
+    const user = userEvent.setup();
+    const stored = project({ git_url: address, has_git_credential: true });
+    mockedUpdate.mockResolvedValue(stored);
+    renderTab(stored);
+    await user.type(screen.getByTestId("settings-name-input"), " two");
+    await user.click(screen.getByTestId("settings-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+    expect(mockedUpdate.mock.calls[0]?.[1]).not.toHaveProperty("git_url");
+  });
+
+  it("refuses a space in a new address", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    const url = screen.getByTestId("settings-git-url-input");
+    await user.clear(url);
+    await user.type(url, "https://github.com/org/my repo.git");
+    await user.click(screen.getByTestId("settings-save-button"));
+    expect(await screen.findByTestId("settings-git-url-error")).toBeInTheDocument();
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
 
   it.each(["ssh", "git"])("refuses a password in an %s:// address", async (scheme) => {
     const user = userEvent.setup();
@@ -133,6 +159,78 @@ describe("SettingsTab", () => {
     await user.type(screen.getByTestId("settings-name-input"), " two");
     await user.click(screen.getByTestId("settings-save-button"));
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+  });
+
+  describe("a repository URL on another server, with a token stored", () => {
+    const stored = project({ has_git_credential: true });
+
+    async function moveTo(address: string, from: ProjectPublic = stored) {
+      const user = userEvent.setup();
+      mockedUpdate.mockResolvedValue(from);
+      renderTab(from);
+      const url = screen.getByTestId("settings-git-url-input");
+      await user.clear(url);
+      if (address) await user.type(url, address);
+      return user;
+    }
+
+    it("asks for an answer before it saves, and sends the new token", async () => {
+      const user = await moveTo("https://git.example.com/example/demo");
+      await user.click(screen.getByTestId("settings-save-button"));
+      expect(await screen.findByTestId("settings-new-server-error")).toBeInTheDocument();
+      expect(mockedUpdate).not.toHaveBeenCalled();
+
+      await user.type(screen.getByTestId("settings-new-server-token"), " new-token ");
+      await user.click(screen.getByTestId("settings-save-button"));
+      await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+      const sent = mockedUpdate.mock.calls[0]?.[1];
+      expect(sent).toMatchObject({
+        git_url: "https://git.example.com/example/demo",
+        git_credential: "new-token",
+      });
+      expect(sent).not.toHaveProperty("clear_git_credential");
+    });
+
+    it("sends the removal when the address is emptied", async () => {
+      const user = await moveTo("");
+      await user.type(screen.getByTestId("settings-new-server-token"), "typed");
+      await user.click(screen.getByTestId("settings-new-server-remove"));
+      await user.click(screen.getByTestId("settings-save-button"));
+      await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+      const sent = mockedUpdate.mock.calls[0]?.[1];
+      expect(sent).toMatchObject({ git_url: null, clear_git_credential: true });
+      expect(sent).not.toHaveProperty("git_credential");
+    });
+
+    it("asks nothing for another path on the same server", async () => {
+      await moveTo("https://github.com:443/example/other");
+      expect(screen.queryByTestId("settings-new-server")).toBeNull();
+    });
+
+    it("asks nothing without a stored token until the server does", async () => {
+      const user = await moveTo("https://git.example.com/example/demo", project());
+      expect(screen.queryByTestId("settings-new-server")).toBeNull();
+      mockedUpdate.mockReset();
+      mockedUpdate.mockRejectedValue(
+        new ProblemError("Git Credential Required", {
+          status: 422,
+          title: "Git Credential Required",
+          detail: "server text",
+          problem: {
+            type: "about:blank",
+            title: "Git Credential Required",
+            status: 422,
+            detail: "server text",
+            reason: "git_credential_required",
+          },
+        }),
+      );
+      await user.click(screen.getByTestId("settings-save-button"));
+      expect(await screen.findByTestId("settings-save-error")).toHaveTextContent(
+        /token for the new server/,
+      );
+      expect(screen.getByTestId("settings-new-server")).toBeInTheDocument();
+    });
   });
 
   it("shows no SSH hint for an HTTPS address", () => {

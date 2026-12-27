@@ -200,6 +200,29 @@ def is_ssh_git_url(url: str) -> bool:
     return _strip_scp_form(candidate) is not None
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ssh": 22, "git": 9418}
+
+
+def git_url_server(url: str | None) -> tuple[str, str, int | None] | None:
+    """The server an address names, as ``(scheme, host, port)``; None for no address.
+
+    A default port and the ``user@host:path`` form compare equal to their
+    written-out forms. An address that names no server equals only itself.
+    """
+    candidate = (url or "").strip()
+    if not candidate:
+        return None
+    try:
+        parts = urlsplit(_strip_scp_form(candidate) or candidate)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        return ("", candidate, None)
+    if not host:
+        return ("", candidate, None)
+    scheme = parts.scheme.lower().removeprefix("git+")
+    return (scheme, host, _DEFAULT_PORTS.get(scheme) if port is None else port)
+
+
 def _scp_split_differs(url: str) -> bool:
     """Whether ``git`` would split this SCP-style URL differently from us.
 
@@ -261,6 +284,8 @@ def _resolve_host_addresses(
         )
     return out
 
+
+_WHITE_SPACE = re.compile(r"[\s\x00-\x1f\x7f]")
 
 # A tab or line break inside an address: ``urlsplit`` drops it and ``git`` does
 # not, so the two would read different addresses.
@@ -392,6 +417,8 @@ def validate_git_url(url: str) -> str:
     This is the schema-layer entry point. The worker-side fetch path uses
     :func:`validate_git_url_with_ip` so it can pin the resolved address
     into the ``git`` invocation and close the DNS-rebinding TOCTOU window.
+
+    White space is refused here only, so an address stored before still scans.
     """
     normalized, _ip = _validate_and_resolve(
         url,
@@ -400,6 +427,8 @@ def validate_git_url(url: str) -> str:
         allowed_schemes=_GIT_ALLOWED_SCHEMES,
         strip_scp_form=True,
     )
+    if _WHITE_SPACE.search(normalized):
+        raise GitUrlValidationError("git_url must not contain a space")
     return normalized
 
 
@@ -529,6 +558,7 @@ __all__ = [
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
+    "git_url_server",
     "is_ssh_git_url",
     "validate_git_url_with_ip",
     "screen_code_host",

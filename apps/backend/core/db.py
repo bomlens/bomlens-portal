@@ -38,6 +38,7 @@ from .config import (
     db_sync_pool_size,
     db_sync_pool_timeout_seconds,
 )
+from .db_errors import ENGINE_OPTIONS
 
 
 def build_engine() -> AsyncEngine:
@@ -50,6 +51,7 @@ def build_engine() -> AsyncEngine:
     """
     engine = create_async_engine(
         database_url(),
+        **ENGINE_OPTIONS,
         pool_pre_ping=True,
         future=True,
         pool_size=db_pool_size(),
@@ -129,6 +131,7 @@ def build_sync_engine() -> Engine:
     """
     engine = create_engine(
         database_url_sync(),
+        **ENGINE_OPTIONS,
         pool_pre_ping=True,
         future=True,
         pool_size=db_sync_pool_size(),

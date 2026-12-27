@@ -48,6 +48,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from core.config import database_url
+from core.db_errors import ENGINE_OPTIONS
 from core.security import hash_password
 from models import Organization, User
 
@@ -93,7 +94,7 @@ async def _main() -> int:
         print("ADMIN_PASSWORD must be at least 12 characters", file=sys.stderr)
         return 2
 
-    engine = create_async_engine(database_url())
+    engine = create_async_engine(database_url(), **ENGINE_OPTIONS)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with factory() as session:
