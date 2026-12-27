@@ -6,7 +6,8 @@
 ``check_kind.py <url> present|absent``: whether the library only the
 repository's own POM names has to be in the SBOM. The settings files are the
 mounted Secret's. Like ``tests/e2e/engine-kind/check_engine.py`` it calls the
-adapter the scan tasks call, without the database.
+adapter the scan tasks call, without the database. So which scans get the files
+is not what this checks: ``check_compose.py`` does.
 """
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ def scan(kind: str, url: str) -> tuple[set[str], str | None, Path, list[str], di
             fetch_license=False,
             deep_license=False,
             include_non_shipped=False,
+            # The scan task decides this from the scan's row; there is none here.
+            withhold_login=lambda: None,
             line_sink=sink,
             on_finish=records.append,
         )

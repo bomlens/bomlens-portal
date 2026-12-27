@@ -18,6 +18,7 @@ methods.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -38,6 +39,7 @@ from integrations.vcs.base import (
     VcsUnauthorized,
     author_from,
     clip_description,
+    same_id,
     validate_sha,
     validate_state,
     validate_status_name,
@@ -134,6 +136,22 @@ def _check_run_from(payload: dict[str, Any]) -> CommitStatus:
 
 class GitHubAdapter(VcsAdapter):
     host_kind = "github"
+    change_request_ref = re.compile(r"refs/pull/([1-9][0-9]{0,17})/(?:head|merge)")
+
+    @staticmethod
+    def confirmed_change_request(payload: dict[str, Any]) -> int | None:
+        """By repository id: ``head.repo`` is null once the fork is deleted, and
+        ``head.repo.fork`` says that the repository is itself a fork of another,
+        which is also true of a pull request inside such a repository."""
+        pull = payload.get("pull_request")
+        pull = pull if isinstance(pull, dict) else {}
+        ids = []
+        for side in ("head", "base"):
+            branch = pull.get(side)
+            repo = branch.get("repo") if isinstance(branch, dict) else None
+            ids.append(repo.get("id") if isinstance(repo, dict) else None)
+        number = pull.get("number")
+        return number if same_id(number, number) and same_id(*ids) else None
 
     def _headers(self) -> dict[str, str]:
         return github_headers(self._credential.token, self._agent)

@@ -1,0 +1,90 @@
+{
+  "_source": {
+    "github": "GET https://api.github.com/repos/actions/checkout/pulls?state=all",
+    "gitlab": "GET https://gitlab.com/api/v4/projects/278964/merge_requests?state=all",
+    "read_on": "2026-12-25",
+    "note": "Real answers, cut to the fields that say where a change request comes from. A webhook delivery carries the same object as pull_request and object_attributes."
+  },
+  "github": {
+    "same_repository": {
+      "number": 2622,
+      "state": "open",
+      "head": {
+        "ref": "fix-workflow-run-pin-check-v2",
+        "sha": "830bba2f1cc1b527ff6dc92c77bff8bff9435eda",
+        "repo": {
+          "id": 197814629,
+          "name": "checkout",
+          "fork": false
+        }
+      },
+      "base": {
+        "ref": "releases/v2",
+        "sha": "0717577d45739eb3c851188b29f50ed6c0b2194e",
+        "repo": {
+          "id": 197814629,
+          "name": "checkout",
+          "fork": false
+        }
+      }
+    },
+    "fork": {
+      "number": 2630,
+      "state": "open",
+      "head": {
+        "ref": "fix/checkout-semver-patches",
+        "sha": "cd65d193f36ec87919b80a2db727372d637f2955",
+        "repo": {
+          "id": 1502475801,
+          "name": "checkout",
+          "fork": true
+        }
+      },
+      "base": {
+        "ref": "main",
+        "sha": "f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a",
+        "repo": {
+          "id": 197814629,
+          "name": "checkout",
+          "fork": false
+        }
+      }
+    },
+    "fork_deleted": {
+      "number": 2607,
+      "state": "closed",
+      "head": {
+        "ref": "upstream/security-20261026",
+        "sha": "c3024dfac542bb46ebccc7829ddf1f95e0be8da9",
+        "repo": null
+      },
+      "base": {
+        "ref": "main",
+        "sha": "f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a",
+        "repo": {
+          "id": 197814629,
+          "name": "checkout",
+          "fork": false
+        }
+      }
+    }
+  },
+  "gitlab": {
+    "same_repository": {
+      "iid": 286599,
+      "state": "opened",
+      "source_branch": "duo/fix/518736-feature-flag-remove-labels",
+      "target_branch": "master",
+      "source_project_id": 278964,
+      "target_project_id": 278964
+    },
+    "fork": {
+      "iid": 286596,
+      "state": "opened",
+      "source_branch": "582020-monitor-incident-type",
+      "target_branch": "master",
+      "source_project_id": 41372369,
+      "target_project_id": 278964
+    }
+  }
+}

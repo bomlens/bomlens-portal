@@ -101,6 +101,36 @@ function scan(status: ScanPublic["status"]): ScanPublic {
   } as unknown as ScanPublic;
 }
 
+describe("ScanDetailPage registry login notice", () => {
+  beforeEach(() => mockedGetScan.mockReset());
+
+  it.each([
+    ["uploaded_source", /was uploaded/],
+    ["change_request", /not confirmed to come from the registered repository/],
+    ["ref_not_found", /the default branch was scanned instead/],
+    ["ref_unknown", /could not confirm that it is a branch or tag/],
+  ] as const)("says why a succeeded scan had no login: %s", async (reason, text) => {
+    mockedGetScan.mockResolvedValue({
+      ...scan("succeeded"),
+      registry_login_withheld: reason,
+    });
+    renderPage();
+    const notice = await screen.findByTestId("scan-login-withheld");
+    expect(notice).toHaveTextContent(text);
+    expect(notice).toHaveTextContent(/dependencies may be missing/);
+  });
+
+  it.each([null, undefined])("shows nothing when it is %s", async (reason) => {
+    mockedGetScan.mockResolvedValue({
+      ...scan("succeeded"),
+      registry_login_withheld: reason,
+    });
+    renderPage();
+    await screen.findByTestId("scan-detail-page-progress");
+    expect(screen.queryByTestId("scan-login-withheld")).toBeNull();
+  });
+});
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

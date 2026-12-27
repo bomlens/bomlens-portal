@@ -5589,7 +5589,8 @@
               "unavailable",
               "budget_exhausted",
               "no_components",
-              "unmatched_distribution"
+              "unmatched_distribution",
+              "login_withheld"
             ],
             "title": "Reason",
             "type": "string"
@@ -18832,6 +18833,23 @@
               }
             ],
             "title": "Ref"
+          },
+          "registry_login_withheld": {
+            "anyOf": [
+              {
+                "enum": [
+                  "uploaded_source",
+                  "change_request",
+                  "ref_not_found",
+                  "ref_unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry Login Withheld"
           },
           "release": {
             "anyOf": [
