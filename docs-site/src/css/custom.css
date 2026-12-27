@@ -197,6 +197,10 @@ code {
   color: hsl(var(--brand-strong));
   text-decoration-color: currentColor;
 }
+/* Link text is too faint on the tinted code background inside a tip. */
+.theme-admonition a code {
+  background: hsl(var(--background));
+}
 
 /* Table of contents: smaller, muted, the current entry in body colour. */
 .table-of-contents {
@@ -253,4 +257,55 @@ button:focus-visible,
  * text now: stop below the sticky navbar, as headings do. */
 .markdown span[id]:empty {
   scroll-margin-top: calc(var(--ifm-navbar-height) + 0.5rem);
+}
+
+/* API reference (Redoc). Its colours are picked for a light page and the theme
+   option is shared by both themes, so the ones that are too faint are set here.
+   Selectors use roles and element names, not the generated class names, and
+   need !important to win over the generated rules. */
+.redocusaurus p > code,
+.redocusaurus li > code {
+  color: #b3261e !important;
+}
+/* Response tabs sit on the dark right-hand panel in both themes. */
+.redocusaurus li.tab-error[aria-selected="false"] {
+  color: #ff7b72 !important;
+}
+.redocusaurus li.tab-success[aria-selected="false"] {
+  color: #4ade80 !important;
+}
+
+[data-theme="dark"] .redocusaurus p > code,
+[data-theme="dark"] .redocusaurus li > code,
+[data-theme="dark"] .redocusaurus td[kind="field"] > div,
+[data-theme="dark"] .redocusaurus h5 > div {
+  color: #ff8a85 !important;
+}
+/* Format, title and pattern on a field's type line. */
+[data-theme="dark"] .redocusaurus td div > div > span:nth-child(n + 3) {
+  color: inherit !important;
+}
+/* Response rows carry green or red text on a faint tint of the same colour.
+   currentColor here is the inherited one, so each row keeps its hue. */
+[data-theme="dark"] .redocusaurus button > strong,
+[data-theme="dark"] .redocusaurus button > div > p {
+  color: color-mix(in srgb, currentColor 55%, white) !important;
+}
+/* The selected tab of the right-hand panel is white. */
+[data-theme="dark"] .redocusaurus li.react-tabs__tab--selected {
+  background-color: hsl(var(--muted)) !important;
+}
+[data-theme="dark"] .redocusaurus li.react-tabs__tab--selected:not(.tab-error):not(.tab-success) {
+  color: hsl(var(--foreground)) !important;
+}
+[data-theme="dark"] .redocusaurus li.tab-error[aria-selected="true"] {
+  color: #ff7b72 !important;
+}
+[data-theme="dark"] .redocusaurus li.tab-success[aria-selected="true"] {
+  color: #4ade80 !important;
+}
+/* "Any of" switch: the chosen button is filled with the light primary and the
+   others are white, so dark text reads on both. */
+[data-theme="dark"] .redocusaurus span + div:has(> button + button) > button {
+  color: #0d1117 !important;
 }

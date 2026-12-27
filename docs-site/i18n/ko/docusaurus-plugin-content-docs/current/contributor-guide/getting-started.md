@@ -48,7 +48,7 @@ git rebase origin/main
 
 dev 스택은 PostgreSQL 17, Redis 7, Celery worker, FastAPI 백엔드(`--reload`),
 HMR 가능한 Vite dev 서버로 구성됩니다. 정본 기동 절차(env 파일, `up -d`, 데모 시드와 로그인 계정)는
-[Quickstart 1~3단계](../quickstart.md)입니다. 한 번 따라 한 뒤 여기로
+[빠른 시작 1~3단계](../quickstart.md)입니다. 한 번 따라 한 뒤 여기로
 돌아오세요. 백엔드 컨테이너는 시작할 때 대기 중인 마이그레이션을 적용합니다. 최초 시작은 이미지를 받고 캐시를 데우느라 ~3분 정도
 걸립니다. 이후 시작은 ~10초.
 

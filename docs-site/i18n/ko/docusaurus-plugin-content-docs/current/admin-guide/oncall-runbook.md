@@ -467,5 +467,5 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 - [알림](./alerting.md) — 위 PagerDuty 알림 이름 뒤에 있는 예시 Prometheus 규칙, 그리고 아직 없는 시나리오.
 - [취약점 데이터 (Trivy DB)](./vulnerability-data.md) — DB 라이프사이클과 트러블슈팅.
 - [백업·복원](./backup-and-restore.md) — 백업 보존 + 복원 흐름.
-- [디스크·health](./disk-and-health.md) — 디스크 임계 모델 + Health 대시보드.
+- [디스크와 상태](./disk-and-health.md) — 디스크 임계 모델 + Health 대시보드.
 - [Docker Compose - 스캔 용량](../installation/docker-compose.md#scan-capacity-sizing-and-scaling) — 슬롯 용량 계산식과 `worker-scan`/`worker-default` 확장.

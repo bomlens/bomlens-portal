@@ -24,8 +24,8 @@ DevSecOps 현황도 보여 줍니다. CI가 보안 도구의 결과를 SARIF로 
 
 BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계는 앞 단계를 바탕으로 이어집니다.
 
-1. **체험**: [Quickstart](./quickstart.md)에서 몇 개의 명령으로 데모 데이터셋과 함께 실행합니다.
-2. **실제 프로젝트 첫 스캔**: [Quickstart 5단계](./quickstart.md#first-real-scan)에서 데모 스택 그대로 프로젝트를 등록하고 자기 코드를 스캔합니다.
+1. **체험**: [빠른 시작](./quickstart.md)에서 몇 개의 명령으로 데모 데이터셋과 함께 실행합니다.
+2. **실제 프로젝트 첫 스캔**: [빠른 시작 5단계](./quickstart.md#first-real-scan)에서 데모 스택 그대로 프로젝트를 등록하고 자기 코드를 스캔합니다.
 3. **프로덕션으로 이행**: [Docker Compose](./installation/docker-compose.md) 또는 [Helm 차트](./installation/helm.md)를 사용합니다.
 
 설치보다 평가가 먼저라면? 설치나 계정 없이 브라우저에서 읽기 전용 [정적 데모](https://bomlens.github.io/bomlens-portal/demo/)를 둘러보십시오([데모에서 볼 수 있는 것](./installation/live-demo.md#try-the-static-demo)).

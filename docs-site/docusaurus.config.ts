@@ -4,9 +4,9 @@
 // on every push to `main` by .github/workflows/docs.yml and deployed to
 // GitHub Pages at https://bomlens.github.io/bomlens-portal/.
 
-import { themes as prismThemes } from "prism-react-renderer";
 import bomlensTokensPlugin from "./plugins/bomlens-tokens";
 import nulCharactersPlugin from "./plugins/nul-characters";
+import { darkCodeTheme, lightCodeTheme } from "./plugins/prism-themes";
 import redirectsPlugin, { FORWARDS } from "./plugins/redirects";
 import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
@@ -68,8 +68,13 @@ const config: Config = {
           showLastUpdateTime: true,
         },
         blog: false,
-        // Pages that only forward to their new address.
-        sitemap: { ignorePatterns: Object.keys(FORWARDS).map((from) => `**/${from}`) },
+        // Pages that only forward to their new address, and the page left at the
+        // address of the discontinued hosted demo.
+        sitemap: {
+          ignorePatterns: [...Object.keys(FORWARDS), "docs/installation/gcp-deploy"].map(
+            (from) => `**/${from}`,
+          ),
+        },
         theme: {
           customCss: "./src/css/custom.css",
         },
@@ -95,6 +100,8 @@ const config: Config = {
         theme: {
           // The BomLens brand blue, the site's primary in the light theme.
           primaryColor: "#1d4ed8",
+          // Links and buttons on the dark canvas need the lighter shade.
+          primaryColorDark: "#60a5fa",
         },
       },
     ],
@@ -214,8 +221,8 @@ const config: Config = {
       copyright: `Copyright © BomLens Portal contributors. Licensed under Apache-2.0.`,
     },
     prism: {
-      theme: prismThemes.github,
-      darkTheme: prismThemes.oneDark,
+      theme: lightCodeTheme,
+      darkTheme: darkCodeTheme,
       additionalLanguages: [
         "bash",
         "yaml",
@@ -243,6 +250,9 @@ const config: Config = {
         docsRouteBasePath: "/docs",
         highlightSearchTermsOnTargetPage: true,
         searchResultLimits: 8,
+        // The maintainers' install test list outranks the install guide for
+        // "install"; it stays readable but is left out of search.
+        ignoreFiles: [/uat-checklist/],
       },
     ],
     "@docusaurus/theme-mermaid",
