@@ -59,7 +59,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.audit import audit_context
+from core.audit import bind_audit_actor
 from core.config import (
     auto_register_enabled,
     default_member_role,
@@ -510,15 +510,6 @@ async def complete_oauth(
 
     user, identity = await _resolve_or_create_user(session, info=info)
 
-    # Bind the user into the audit context BEFORE the commit so any flush
-    # inside _resolve_or_create_user produced audit_logs rows attributed
-    # to the correct actor. (The audit listener reads ContextVars at flush
-    # time; binding before _issue_token_pair_in_session covers the second
-    # commit path too.)
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(user.id)
-    audit_context.set(ctx)
-
     if user.is_service_account:
         # The chokepoint, deliberately here rather than only on the branch that
         # looks up by address. There are three ways to arrive at a user in
@@ -662,22 +653,24 @@ async def _resolve_or_create_user(
     )
     identity = (await session.execute(stmt)).scalar_one_or_none()
     if identity is not None:
-        # Refresh metadata from the provider (people DO change their
-        # avatar / display email — stay current).
-        identity.email = info.email
-        if info.avatar_url is not None:
-            identity.avatar_url = info.avatar_url
         user = (
             await session.execute(select(User).where(User.id == identity.user_id))
         ).scalar_one_or_none()
-        if user is None:
-            # The User was hard-deleted but the CASCADE on the FK should
-            # have removed this identity row too. Defensive fallthrough:
-            # delete the orphan identity and create a fresh User.
-            await session.delete(identity)
-            await session.flush()
-        else:
+        if user is not None:
+            # The provider confirmed the account, so the request is this
+            # person's from here, the changes below included.
+            bind_audit_actor(user.id)
+            # Refresh metadata from the provider (people DO change their
+            # avatar / display email, so stay current).
+            identity.email = info.email
+            if info.avatar_url is not None:
+                identity.avatar_url = info.avatar_url
             return user, identity
+        # The User was hard-deleted but the CASCADE on the FK should
+        # have removed this identity row too. Defensive fallthrough:
+        # delete the orphan identity and create a fresh User.
+        await session.delete(identity)
+        await session.flush()
 
     # (b) Existing User by email?
     #
@@ -696,6 +689,7 @@ async def _resolve_or_create_user(
 
     if user is not None:
         _refuse_unvouched_link(info)
+        bind_audit_actor(user.id)
 
         # Link a new identity to the existing User. Two flows could race
         # here (same external account being linked to two different
@@ -715,6 +709,7 @@ async def _resolve_or_create_user(
             await session.flush()
         except IntegrityError:
             await session.rollback()
+            bind_audit_actor(None)
             # Re-resolve via branch (a) — someone else just linked.
             existing = (
                 await session.execute(
@@ -735,6 +730,7 @@ async def _resolve_or_create_user(
                 raise OAuthCallbackFailed(
                     "OAuth identity references a missing user"
                 ) from None
+            bind_audit_actor(re_user.id)
             return re_user, existing
         return user, identity
 
@@ -796,6 +792,9 @@ async def _create_user_with_personal_team(
     account (CWE-287). Setting one requires the ``/auth/forgot-password`` flow.
     """
     user = User(
+        # Chosen here rather than by the database, so that the row creating the
+        # account can already name it as the actor.
+        id=uuid.uuid4(),
         email=info.email,
         hashed_password=NO_PASSWORD,
         full_name=info.full_name,
@@ -807,6 +806,7 @@ async def _create_user_with_personal_team(
         # as verified: later flows read this flag and would trust it.
         is_verified=info.email_can_link_existing_account,
     )
+    bind_audit_actor(user.id)
     session.add(user)
     try:
         await session.flush()
@@ -816,6 +816,8 @@ async def _create_user_with_personal_team(
         # Re-resolve via the email lookup path; if that finds a User we
         # link via branch (b). If still nothing, fail loudly.
         await session.rollback()
+        # That account does not exist, and naming it would break the next write.
+        bind_audit_actor(None)
         existing = (
             await session.execute(
                 select(User).where(
@@ -835,6 +837,7 @@ async def _create_user_with_personal_team(
         # race belongs to someone, and an unvouched address does not get to
         # claim it just because the collision routed us here.
         _refuse_unvouched_link(info)
+        bind_audit_actor(existing.id)
         identity = OAuthIdentity(
             user_id=existing.id,
             provider=info.provider,

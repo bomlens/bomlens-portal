@@ -176,6 +176,15 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   executable bit and the installation has one database role.
 - A restore commits only after the whole dump has been applied, both from the
   portal and with `restore.sh`. One that is stopped before that is rolled back.
+- Anonymising a user also clears the client address and browser recorded with
+  their downloads, their second factor and recovery codes, and their own in-app
+  notifications. After upgrading, run `python -m scripts.anonymise_user` once
+  with `CLEAN_ALREADY_ANONYMISED=yes` to clear the same from accounts that are
+  already anonymised; see
+  [User anonymisation](docs-site/docs/admin-guide/user-anonymisation.md#already-anonymised).
+- Audit rows written while signing up, signing in through a provider, renewing or
+  ending a session, or finishing a password reset name that account as the
+  actor.
 - `restore.sh` does not start while another restore of the installation runs.
 - A restore from the portal that reaches its time limit is recorded in the audit
   log as `backup.restore_failed`, with the stage it was in.

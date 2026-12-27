@@ -322,6 +322,29 @@ def bind_audit_team(team_id: uuid.UUID) -> None:
     audit_context.set(ctx)
 
 
+def bind_audit_actor(user_id: uuid.UUID | None) -> None:
+    """Name the person this request belongs to on the audit rows it writes next.
+
+    The listener reads the actor when a flush happens, so this has to run
+    BEFORE the write: a row flushed earlier keeps the address and the browser
+    and names nobody, and anonymising the person then cannot find it.
+
+    Call it once the request has shown whose it is: an access token or API key,
+    a live refresh token, a completed sign-in, an account the request itself
+    creates, a provider's answer, a reset token. A request anybody can make for
+    somebody else's account (asking for a password reset), a refused credential
+    and a password with the second factor still owed stay without an actor. The
+    audit log would otherwise say that person did it.
+
+    ``None`` takes the name off again. A path that rolls back and carries on
+    uses it when the account it named was never created. The binding lives in
+    the request's own context, which ``AuditContextMiddleware`` discards.
+    """
+    ctx = dict(audit_context.get() or {})
+    ctx["user_id"] = str(user_id) if user_id is not None else None
+    audit_context.set(ctx)
+
+
 def _read_ctx() -> dict[str, Any]:
     """Internal helper: snapshot for the listener (defensive copy)."""
     return get_audit_context()
@@ -797,6 +820,7 @@ def _after_soft_rollback(session: Session, _previous_transaction: Any) -> None:
 
 __all__ = [
     "audit_context",
+    "bind_audit_actor",
     "bind_audit_team",
     "build_audit_action",
     "get_audit_context",

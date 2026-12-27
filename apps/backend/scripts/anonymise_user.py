@@ -27,10 +27,13 @@ automatically.
 
 What it does, and what it cannot
 --------------------------------
-Erased: the account's email and name, its OAuth links (which carry the
-provider's own copy of the address), its sessions and reset tokens, its saved
-searches, and the ip and user_agent on its audit rows. A personal team named
-or described after the person is renamed.
+Erased: the account's email and name, its password and second factor (secret
+and recovery codes), its OAuth links (which carry the provider's own copy of
+the address), its sessions and reset tokens, its saved searches, its in-app
+notifications, the ip and user_agent on its audit rows, and the client_ip and
+user_agent on its report downloads. A personal team named or described after
+the person is renamed. ``services.user_data_inventory`` lists every column
+with its answer, and tests hold this command to it.
 
 Retained, and stated rather than hidden: the audit rows themselves, including
 their ``diff``. A diff records what a change contained, and rows written
@@ -40,6 +43,24 @@ an exception wide enough to rewrite diffs would end the immutability of the
 audit trail. The processing procedure documents this, because an erasure that
 quietly leaves an address behind while reporting success is worse than one
 that says what it kept.
+
+Accounts that are already anonymised
+------------------------------------
+One run, as the database owner, clears the second factor, notifications and
+download client details of every such account::
+
+    docker-compose -f docker-compose.yml exec -T \\
+      -e DATABASE_URL_OWNER="$(grep ^DATABASE_URL_OWNER= .env | cut -d= -f2-)" \\
+      -e CLEAN_ALREADY_ANONYMISED=yes \\
+      -e CONFIRM=yes \\
+      backend python -m scripts.anonymise_user
+
+It needs no new approval because it completes an erasure two people already
+approved, so it checks that this is what it is looking at: an ``executed``
+request with the audit record of being opened and approved, and an account
+that is deactivated and carries the placeholder address. The request row alone
+would not do, since the application can write one. See
+:func:`clean_already_anonymised`.
 """
 
 from __future__ import annotations
@@ -50,17 +71,26 @@ import os
 import secrets
 import sys
 import uuid
+from collections import Counter
+from dataclasses import dataclass, field
 
 import structlog
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import aliased
 
 from core.security import set_password
 from models import Membership, Organization, Team, User
-from models.auth import PasswordResetToken, RefreshToken
+from models.auth import PasswordResetToken, RefreshToken, UserRecoveryCode
+from models.notification import Notification
 from models.oauth_identity import OAuthIdentity
+from models.report_download import ReportDownload
 from models.saved_search import SavedSearch
+from models.user_anonymisation_request import (
+    ANONYMISATION_EXECUTED,
+    UserAnonymisationRequest,
+)
 from services.oauth_service import personal_team_name
 from services.user_anonymisation_service import (
     approved_request_for,
@@ -115,6 +145,93 @@ def _database_url() -> str:
 _other_members = aliased(Membership)
 
 
+#: What the audit log must hold for a request opened and approved in the portal.
+_REQUEST_ACTIONS = {"create", "update"}
+
+#: Why :func:`clean_already_anonymised` passed over an account.
+NOT_ANONYMISED = "the account is active or does not carry the placeholder address"
+NOT_CORROBORATED = (
+    "no executed request has an audit record of being opened and approved through the portal"
+)
+
+
+async def _erase_repeatable(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str, int]:
+    """The steps that are also run over already anonymised accounts.
+
+    Each one touches only this person's own rows and matches nothing the
+    second time, so a repeat reports zero. ``repeatable`` in
+    ``services.user_data_inventory`` marks the same columns.
+    """
+    counts: dict[str, int] = {}
+    # The rows stay, as the audit rows do: who took which report is the
+    # organization's record, and the address it was taken from is not.
+    counts["report_downloads_cleared"] = (
+        await session.execute(
+            update(ReportDownload)
+            .where(ReportDownload.user_id == subject_id)
+            .where(
+                or_(ReportDownload.client_ip.is_not(None), ReportDownload.user_agent.is_not(None))
+            )
+            .values(client_ip=None, user_agent=None)
+        )
+    ).rowcount
+    counts["user_recovery_codes"] = (
+        await session.execute(
+            delete(UserRecoveryCode).where(UserRecoveryCode.user_id == subject_id)
+        )
+    ).rowcount
+    counts["mfa_cleared"] = (
+        await session.execute(
+            update(User)
+            .where(User.id == subject_id)
+            .where(
+                or_(
+                    User.mfa_enabled.is_(True),
+                    User.mfa_secret_encrypted.is_not(None),
+                    User.mfa_last_counter.is_not(None),
+                )
+            )
+            .values(mfa_enabled=False, mfa_secret_encrypted=None, mfa_last_counter=None)
+        )
+    ).rowcount
+    # Their own inbox only, which nobody else can open. A notification can
+    # name a code host account, and for an administrator that can be their own.
+    counts["notifications"] = (
+        await session.execute(delete(Notification).where(Notification.user_id == subject_id))
+    ).rowcount
+    return counts
+
+
+async def _record_erasure(
+    session: AsyncSession,
+    *,
+    subject_id: uuid.UUID,
+    request: UserAnonymisationRequest,
+    counts: dict[str, int],
+    already_anonymised: bool = False,
+) -> None:
+    """The audit row of one run: ids and counts, no values at all."""
+    diff: dict[str, object] = {
+        "request_id": str(request.id),
+        "requested_by_user_id": str(request.requested_by_user_id),
+        "approved_by_user_id": str(request.approved_by_user_id),
+        "counts": counts,
+    }
+    if already_anonymised:
+        diff["already_anonymised"] = True
+    await session.execute(
+        text(
+            "INSERT INTO audit_logs "
+            "(actor_user_id, action, target_table, target_id, diff) "
+            "VALUES (NULL, 'anonymise', 'users', :target, CAST(:diff AS jsonb))"
+        ),
+        # ``actor_user_id`` is NULL because the actor is an operator at a
+        # shell, not a user of the portal. The request row names the two
+        # people who authorised it and this points at that row.
+        {"target": str(subject_id), "diff": json.dumps(diff)},
+    )
+
+
 async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str, int]:
     """Erase what can be erased, in one transaction. Returns counts, not values."""
     request = await approved_request_for(session, subject_user_id=subject_id)
@@ -137,7 +254,7 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
     # people named on the backlog, and if they did agree, the fix is to make
     # the request through the product.
     actions = await corroborating_audit_actions(session, request_id=request.id)
-    missing = {"create", "update"} - actions
+    missing = _REQUEST_ACTIONS - actions
     if missing:
         raise SystemExit(
             f"request {request.id} has no audit record of being "
@@ -149,7 +266,9 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
             f"({request.approved_by_user_id}) before going further."
         )
 
-    user = await session.get(User, subject_id)
+    # The account before anything that hangs off it, the order every sign-in and
+    # reset path locks in. Taking it last could deadlock with one of them.
+    user = await session.get(User, subject_id, with_for_update=True)
     if user is None:
         raise SystemExit(f"no such user: {subject_id}")
 
@@ -177,6 +296,7 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
             delete(SavedSearch).where(SavedSearch.user_id == subject_id)
         )
     ).rowcount
+    counts.update(await _erase_repeatable(session, subject_id=subject_id))
 
     # Personal teams only, and "personal" is read from the schema rather than
     # guessed from the text: a team under an organisation flagged
@@ -272,27 +392,7 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
     # back into the immutable trail as the last act of erasing it.
     #
     # Hence a hand-built row carrying ids and counts and no values at all.
-    await session.execute(
-        text(
-            "INSERT INTO audit_logs "
-            "(actor_user_id, action, target_table, target_id, diff) "
-            "VALUES (NULL, 'anonymise', 'users', :target, CAST(:diff AS jsonb))"
-        ),
-        {
-            "target": str(subject_id),
-            # ``actor_user_id`` is NULL because the actor is an operator at a
-            # shell, not a user of the portal. The request row names the two
-            # people who authorised it and this points at that row.
-            "diff": json.dumps(
-                {
-                    "request_id": str(request.id),
-                    "requested_by_user_id": str(request.requested_by_user_id),
-                    "approved_by_user_id": str(request.approved_by_user_id),
-                    "counts": counts,
-                }
-            ),
-        },
-    )
+    await _record_erasure(session, subject_id=subject_id, request=request, counts=counts)
 
     await mark_executed(session, request_id=request.id)
     await session.commit()
@@ -301,11 +401,177 @@ async def anonymise(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str
     return counts
 
 
+@dataclass
+class CleaningResult:
+    """What one pass over the already anonymised accounts did."""
+
+    cleaned: dict[uuid.UUID, dict[str, int]] = field(default_factory=dict)
+    #: Accounts with nothing left to erase.
+    unchanged: int = 0
+    skipped: dict[uuid.UUID, str] = field(default_factory=dict)
+    #: Accounts whose transaction the database refused, with the error's type.
+    failed: dict[uuid.UUID, str] = field(default_factory=dict)
+
+
+async def _completed_request(
+    session: AsyncSession, *, subject_id: uuid.UUID
+) -> UserAnonymisationRequest | None:
+    """The newest executed request the audit log corroborates, if there is one."""
+    requests = (
+        await session.execute(
+            select(UserAnonymisationRequest)
+            .where(UserAnonymisationRequest.subject_user_id == subject_id)
+            .where(UserAnonymisationRequest.state == ANONYMISATION_EXECUTED)
+            .order_by(UserAnonymisationRequest.executed_at.desc().nulls_last())
+        )
+    ).scalars()
+    for request in requests.all():
+        if await corroborating_audit_actions(session, request_id=request.id) >= _REQUEST_ACTIONS:
+            return request
+    return None
+
+
+async def _clean_one(session: AsyncSession, *, subject_id: uuid.UUID) -> dict[str, int] | str:
+    """Finish one earlier erasure and commit it. Counts, or why it was skipped."""
+    # Locked, so the account cannot be given an address back between the check
+    # and the erasure.
+    user = await session.get(User, subject_id, with_for_update=True)
+    if user is None or user.is_active or user.email != _tombstone_email(subject_id):
+        return NOT_ANONYMISED
+    request = await _completed_request(session, subject_id=subject_id)
+    if request is None:
+        return NOT_CORROBORATED
+
+    counts = await _erase_repeatable(session, subject_id=subject_id)
+    if any(counts.values()):
+        await _record_erasure(
+            session,
+            subject_id=subject_id,
+            request=request,
+            counts=counts,
+            already_anonymised=True,
+        )
+    await session.commit()
+    return counts
+
+
+async def clean_already_anonymised(
+    factory: async_sessionmaker[AsyncSession],
+) -> CleaningResult:
+    """Erase what earlier versions left, for every account they anonymised.
+
+    One transaction per account: an account that does not qualify, or that the
+    database refuses, is reported and the rest are still done. Only
+    :func:`_erase_repeatable` runs. The address, the password and the team name
+    were dealt with by the approved run and are not touched again.
+    """
+    result = CleaningResult()
+    async with factory() as session:
+        subjects = (
+            await session.execute(
+                select(UserAnonymisationRequest.subject_user_id)
+                .where(UserAnonymisationRequest.state == ANONYMISATION_EXECUTED)
+                .distinct()
+                .order_by(UserAnonymisationRequest.subject_user_id)
+            )
+        ).scalars().all()
+
+    for subject_id in subjects:
+        try:
+            async with factory() as session:
+                outcome = await _clean_one(session, subject_id=subject_id)
+        except SQLAlchemyError as exc:
+            # The type only: the message of a database error can quote values.
+            result.failed[subject_id] = type(exc).__name__
+            log.error(
+                "anonymisation_cleaning_failed",
+                subject_user_id=str(subject_id),
+                error_type=type(exc).__name__,
+            )
+            continue
+        if isinstance(outcome, str):
+            result.skipped[subject_id] = outcome
+        elif any(outcome.values()):
+            result.cleaned[subject_id] = outcome
+            log.warning(
+                "anonymisation_cleaning_completed", subject_user_id=str(subject_id), **outcome
+            )
+        else:
+            result.unchanged += 1
+    return result
+
+
+async def _is_table_owner(session: AsyncSession) -> bool:
+    """Whether this connection may act as the owner of the portal's tables."""
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT pg_has_role(current_user, relowner, 'MEMBER') "
+                "FROM pg_class WHERE oid = 'report_downloads'::regclass"
+            )
+        )
+    )
+
+
+def _print_cleaning(result: CleaningResult) -> None:
+    totals: Counter[str] = Counter()
+    for counts in result.cleaned.values():
+        totals.update(counts)
+    print(
+        f"already anonymised accounts: {len(result.cleaned)} cleaned, "
+        f"{result.unchanged} with nothing left, {len(result.skipped)} skipped, "
+        f"{len(result.failed)} failed"
+    )
+    for key in sorted(totals):
+        print(f"  {key}: {totals[key]}")
+    for subject_id, reason in result.skipped.items():
+        print(f"  skipped {subject_id}: {reason}")
+    for subject_id, error in result.failed.items():
+        print(f"  failed {subject_id}: {error}")
+
+
+def _yes(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"yes", "y", "true", "1"}
+
+
+async def _main_clean(url: str) -> int:
+    if os.getenv("SUBJECT_USER_ID", "").strip():
+        print(
+            "CLEAN_ALREADY_ANONYMISED covers every anonymised account; "
+            "unset SUBJECT_USER_ID or unset CLEAN_ALREADY_ANONYMISED",
+            file=sys.stderr,
+        )
+        return 2
+    if not _yes("CONFIRM"):
+        print("refusing to run without CONFIRM=yes. This cannot be undone.", file=sys.stderr)
+        return 2
+
+    engine = create_async_engine(url, future=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    try:
+        async with factory() as session:
+            if not await _is_table_owner(session):
+                print(
+                    "this connection does not own the portal's tables; "
+                    "set DATABASE_URL_OWNER to the owner credential",
+                    file=sys.stderr,
+                )
+                return 2
+        result = await clean_already_anonymised(factory)
+    finally:
+        await engine.dispose()
+
+    _print_cleaning(result)
+    return 1 if result.failed else 0
+
+
 async def _main() -> int:
     url = _database_url()
     if not url:
         print("DATABASE_URL_OWNER or DATABASE_URL must be set", file=sys.stderr)
         return 2
+    if _yes("CLEAN_ALREADY_ANONYMISED"):
+        return await _main_clean(url)
 
     raw = os.getenv("SUBJECT_USER_ID", "").strip()
     if not raw:
@@ -317,7 +583,7 @@ async def _main() -> int:
         print(f"SUBJECT_USER_ID is not a UUID: {raw!r}", file=sys.stderr)
         return 2
 
-    if os.getenv("CONFIRM", "").strip().lower() not in {"yes", "y", "true", "1"}:
+    if not _yes("CONFIRM"):
         # Two people already agreed, and this still asks. The approval was a
         # decision about the subject; this is a check that the operator meant
         # to run it now, against this id, on this deployment.

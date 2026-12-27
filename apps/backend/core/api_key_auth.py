@@ -43,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from core.audit import audit_context
+from core.audit import bind_audit_actor
 from core.db import get_db
 from core.security import (
     CurrentUser,
@@ -323,9 +323,7 @@ async def get_api_key_principal(
 
 def bind_api_key_audit_actor(principal: CurrentUser) -> None:
     """Put the key's issuer into the audit context as the actor."""
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(principal.id)
-    audit_context.set(ctx)
+    bind_audit_actor(principal.id)
 
 
 def require_role_or_api_key(

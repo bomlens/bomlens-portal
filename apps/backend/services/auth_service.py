@@ -29,6 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import bind_audit_actor
 from core.config import self_registration_enabled
 from core.security import (
     TOKEN_TYPE_REFRESH,
@@ -167,6 +168,9 @@ async def register_user(
     normalized_email = normalize_email(email)
 
     user = User(
+        # Chosen here rather than by the database, so that the row creating the
+        # account can already name it as the actor.
+        id=uuid.uuid4(),
         email=normalized_email,
         # Bcrypt is CPU-bound and registration is public. Keep the request
         # coroutine responsive while the route-level IP limiter bounds how
@@ -177,6 +181,7 @@ async def register_user(
         is_superuser=False,
         is_verified=False,
     )
+    bind_audit_actor(user.id)
     session.add(user)
     try:
         # Flush (not commit) so we hold user.id for the personal team while the
@@ -185,6 +190,7 @@ async def register_user(
         await session.flush()
     except IntegrityError as exc:
         await session.rollback()
+        bind_audit_actor(None)
         raise EmailAlreadyExists(f"email already registered: {normalized_email}") from exc
 
     if _register_creates_team():
@@ -209,6 +215,7 @@ async def register_user(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
+        bind_audit_actor(None)
         raise EmailAlreadyExists(f"email already registered: {normalized_email}") from exc
 
     await session.refresh(user)
@@ -525,6 +532,10 @@ async def rotate_refresh(
     if user is None or not user.is_active:
         raise InvalidRefreshToken("user inactive")
 
+    # The token is live and its owner may use it: from here the request is theirs.
+    # Not earlier, because a spent token may be in the hands of whoever stole it.
+    bind_audit_actor(user.id)
+
     # Mark current row revoked, mint new pair pointing back via parent_jti.
     row.revoked_at = now
     row.revoked_reason = "rotated"
@@ -579,6 +590,7 @@ async def revoke_refresh(
     if row is None or row.revoked_at is not None:
         await session.commit()
         return
+    bind_audit_actor(row.user_id)
     row.revoked_at = datetime.now(tz=UTC)
     row.revoked_reason = "logout"
     await session.commit()

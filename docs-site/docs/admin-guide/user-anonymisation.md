@@ -7,7 +7,7 @@ sidebar_label: User anonymisation
 
 # Erasing a user's personal data
 
-Anonymising a user strips their name and address from the account, removes their sign-in links and sessions, and clears the client details recorded against their audit rows. It cannot be undone, and it is asked for by one person about another.
+Anonymising a user strips their name and address from the account, removes their sign-in links and sessions, and clears the client details recorded with their audit rows and report downloads. It cannot be undone, and it is asked for by one person about another.
 
 This page is the procedure. It also states plainly what the operation does not erase, because an erasure that quietly leaves something behind while reporting success is worse than one that says what it kept.
 
@@ -104,12 +104,37 @@ Signing the request row with an application secret was considered and not done. 
 
 | Where | What goes |
 |---|---|
-| `users` | Email (replaced with a non-routable placeholder), full name, password hash. The account is deactivated. |
+| `users` | Email (replaced with a non-routable placeholder), full name, password hash, and the second factor (secret and last used code). The account is deactivated. |
+| `user_recovery_codes` | All of them, used or not. |
 | `oauth_identities` | Every linked provider, including the provider's own copy of the address. |
 | `refresh_tokens`, `password_reset_tokens` | All of them. Live sessions stop working. |
 | `saved_searches` | The subject's saved queries, which are free text they wrote. |
-| `audit_logs` | `ip` and `user_agent` on rows where the subject is the actor. |
+| `notifications` | The subject's own in-app notifications. |
+| `audit_logs` | `ip` and `user_agent` on rows where the subject is the actor. Rows without an actor are [retained](#what-is-retained). |
+| `report_downloads` | `client_ip` and `user_agent` on the subject's downloads. The row stays: who downloaded which report, and when. |
 | Personal team | Renamed to `Personal team (<id prefix>)` and its description cleared, only for a team under an organisation flagged personal in which the subject is the sole member. |
+
+## Accounts that are already anonymised {#already-anonymised}
+
+Run this once after upgrading. It clears the second factor, the recovery codes, the in-app notifications and the client details of report downloads for every account that is already anonymised:
+
+```bash
+docker-compose -f docker-compose.yml exec -T \
+  -e DATABASE_URL_OWNER="$(grep ^DATABASE_URL_OWNER= .env | cut -d= -f2-)" \
+  -e CLEAN_ALREADY_ANONYMISED=yes \
+  -e CONFIRM=yes \
+  backend python -m scripts.anonymise_user
+```
+
+It needs no new request, because it completes an erasure two people already approved. It handles an account only when all of these hold, and skips it otherwise:
+
+- there is an executed request for it, with the audit rows of being opened and approved in the portal;
+- the account is deactivated;
+- its email is the placeholder this command writes.
+
+It runs as the database owner and refuses any other role. It does not touch the email, the password or the team name again. Each account is one transaction, so a skipped or failed account does not hold up the others. The output gives the number of accounts cleaned, unchanged, skipped and failed, what was cleared, and the user id and reason for each one skipped. The exit code is `1` when an account failed. Running it again is safe: an account with nothing left is not changed and gets no new audit row.
+
+An account is also skipped when the audit rows of its request were [purged](./audit-log.md#retention). Open a new request for it, have it approved and run the command with `SUBJECT_USER_ID`; that clears the same things.
 
 ## The account survives; the login does not
 
@@ -123,15 +148,38 @@ The row stays because audit entries reference it, and that reference is what kee
 
 Read this section before telling anyone their data has been erased.
 
-**Audit `diff` contents.** An audit row records what a change contained, and a row written before this version can hold the subject's old address inside its `diff`. The trigger exception this operation relies on forbids touching `diff` at all. That is deliberate: an exception wide enough to rewrite diffs would end the immutability of the audit trail, which is the property that makes it evidence. Rows written since the masking was added carry a one-way hash instead of the address where the value sat in a column named `email`, `full_name`, `email_recipients`, `owner_contact`, `username` or `token_username`: the masking works by column name, so an address typed into a free-text field is not masked. Do not enter contact details in such fields. And a hash prevents reading an address out of the record while still allowing a specific address to be confirmed by comparison, which is pseudonymisation rather than anonymisation and should be described that way.
+**Audit `diff` contents.** An audit row records what a change contained, and the trigger exception this operation relies on forbids touching `diff` at all. That is deliberate: an exception wide enough to rewrite diffs would end the immutability of the audit trail, which is the property that makes it evidence. What a `diff` can hold about the subject:
+
+- **Addresses and names as a hash.** Values in columns such as `email`, `full_name`, `username`, `owner_contact`, `email_recipients` and `token_username` are recorded as a one-way hash. A hash prevents reading an address out of the record while still allowing a specific address to be confirmed by comparison, which is pseudonymisation rather than anonymisation and should be described that way.
+- **Text as it was written.** Masking goes by column name, so everything else is recorded as it was: the title and body of a notification (the deleted ones included), a team's name and description, justifications and notes, and branch names. Do not enter contact details in free-text fields.
+- **Code host account names.** Scan metadata names the account whose push started a scan, and a `commit_status.forged` row names the account that wrote the status.
+- **Rows written before the masking** can hold the address or the name itself.
+
+**Audit rows that name no actor.** `ip` and `user_agent` are cleared on the rows where the subject is the actor. A row without an actor keeps both, because this operation finds rows by their actor. Its `diff` or `target_id` can still hold the account's id. Such rows come from a request that does not show who made it, such as asking for a password reset, or from an earlier version that recorded no actor.
 
 **Shared team names and descriptions.** If someone put the subject's address into a shared team's name or description, it stays. Other people navigate by that name, and an erasure about one person is not a licence to rewrite a record a group depends on. Change it deliberately, by hand, if you decide it should change.
+
+**Free text and account names in shared records.** Justifications, decision notes and evidence notes are part of the record of a decision and can mention anybody. A project's owner contact, a service's owning team and the account name of a stored registry, ticket or code host credential are settings other people use. Scan metadata can hold the code host account whose push started the scan, and an imported SBOM or VEX document the author it names. None of these is changed. Search for the person's name and address, and edit by hand what should change. Branch names on projects, scans and security check runs stay too.
+
+**Service accounts.** A service account is an account of its own and keeps its display name, also when it was named after the subject. If the name should go, create a service account with another name, issue its keys again and deactivate the old one.
+
+**Other people's notifications.** A notification somebody else received can name a code host account or an API key. It stays until [notification retention](./data-retention.md) removes it.
+
+**What describes activity without an address.** Team memberships, notification switches, the time of the last sign-in, and the rows that say this account requested, approved, uploaded or downloaded something. They point at the stripped account, some of them by its id alone. The address (slug) of a personal team created by a provider sign-in keeps a short hash of the provider's account id.
+
+**Copies outside the database.** Audit rows already sent to a log collector by [continuous export](./audit-log.md#continuous-export) carry the `ip` and `user_agent` they had then, and container logs keep what was logged. Apply the retention rules of those systems.
 
 **Notification routing rules.** Email recipients configured in routing rules are addresses somebody entered as a destination, not attributes of an account, and they are not touched here. Review them separately.
 
 **Personal teams created before this version.** Those were named after the person. Only the subject's own is renamed by this operation; others keep whatever they were called until the person they belong to is anonymised.
 
-**Backups taken before the erasure.** A backup contains the account as it was. Restoring one brings the email and name back, and brings the request row back as `executed`, so the command will not simply re-run against it. The nightly automated backups are kept for 7 days, and backups made with `scripts/backup.sh` for `BACKUP_RETENTION_DAYS` (7 by default); off-site copies and any point-in-time recovery window are governed separately. Decide, as part of your procedure, whether to discard the affected backups or to redo the erasure after a restore. To redo it, open a fresh request and have it approved again: an executed request does not hold the subject's slot, so a new one can be opened for the same person, and the command runs against that. Do not try to re-run the old one; it is marked executed and will be refused.
+**Backups taken before the erasure.** A backup contains the account as it was, and restoring one brings the email, the name and everything else in the table above back. The nightly automated backups are kept for 7 days, and backups made with `scripts/backup.sh` for `BACKUP_RETENTION_DAYS` (7 by default); off-site copies and any point-in-time recovery window are governed separately. Decide, as part of your procedure, whether to discard the affected backups or to redo the erasure after a restore. Keep your own list of who was anonymised and when, because the restored database does not know about an erasure made after the backup. What to do after a restore depends on what the backup held:
+
+- **The request was approved but not run yet.** It is back on the *Anonymization awaiting execution* panel. Run [the command](#3-an-operator-runs-the-command) for that user again.
+- **There was no approved request yet.** Open a request and have it approved, as the first time.
+- **The account was already anonymised.** Run [the command for already anonymised accounts](#already-anonymised) in case the backup still holds what it clears.
+
+An executed request is never run a second time. It does not hold the subject's slot, so a new one can be opened for the same person at any time.
 
 A restore is not the only way the old values come back. They persist in the database's own pages until Postgres reclaims them. See [Backup and restore](./backup-and-restore.md).
 

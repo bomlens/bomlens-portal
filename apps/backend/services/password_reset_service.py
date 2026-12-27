@@ -77,6 +77,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.audit import bind_audit_actor
 from core.config import (
     password_reset_base_url,
     password_reset_email_cooldown_seconds,
@@ -508,6 +509,10 @@ async def consume_reset_token(
     used = await _live_token(session, token_id=row.id, now=now)
     if used is None:
         raise InvalidResetToken("token is invalid or expired")
+
+    # The token went to the account's own mailbox, so whoever presents it is the
+    # person. Asking for one names nobody: anybody can ask for any address.
+    bind_audit_actor(user.id)
 
     # Rotate the password. `set_password` also stamps `password_changed_at`,
     # which is what refuses the access tokens already in circulation; assigning

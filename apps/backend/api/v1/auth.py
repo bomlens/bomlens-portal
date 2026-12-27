@@ -28,7 +28,7 @@ import structlog
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.audit import audit_context
+from core.audit import bind_audit_actor
 from core.config import (
     access_token_expire_minutes,
     app_env,
@@ -282,16 +282,14 @@ async def login(
         exc = InvalidCredentials("invalid email or password")
         return _problem_for_auth_error(request, exc)
 
-    # Bind audit context so the listener has the actor for last_login_at update.
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(user.id)
-    audit_context.set(ctx)
-
     if user.mfa_enabled:
         # No session yet. What goes back proves the password and nothing else,
         # and the type check refuses it on every other route, so a client that
         # ignores the code screen has nothing to ignore it with.
         return _mfa_required_response(user)
+
+    # The sign-in is complete, so the rows it writes name the person.
+    bind_audit_actor(user.id)
 
     try:
         # The account has no second factor, which is why the branch above did
@@ -376,18 +374,13 @@ async def refresh(
     Reuse detected (cookie already rotated): 401, entire chain revoked.
     """
     try:
-        access_token, new_refresh, _, user = await rotate_refresh(
+        access_token, new_refresh, _, _user = await rotate_refresh(
             session, raw_refresh=refresh_token or ""
         )
     except RefreshReuseDetected as exc:
         return _problem_for_auth_error(request, exc)
     except InvalidRefreshToken as exc:
         return _problem_for_auth_error(request, exc)
-
-    # Audit context: bind the user so this rotation is attributed.
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(user.id)
-    audit_context.set(ctx)
 
     body = TokenResponse(
         access_token=access_token,
@@ -483,9 +476,7 @@ async def mfa_verify(
             return _throttled_response(request, wait)
         return _problem_for_auth_error(request, InvalidCredentials("invalid code"))
 
-    ctx = dict(audit_context.get() or {})
-    ctx["user_id"] = str(user.id)
-    audit_context.set(ctx)
+    bind_audit_actor(user.id)
 
     try:
         # ``verify_second_factor`` returned without raising, a few lines up.
