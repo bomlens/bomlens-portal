@@ -187,3 +187,54 @@ def test_every_workflow_step_with_a_signing_key_signs_offline() -> None:
     worker = yaml.safe_load((ROOT / OVERRIDE).read_text())["services"]["worker-engine"]
     assert worker["environment"] == {"COSIGN_KEY_REKOR_UPLOAD_ENABLED": "false"}
     assert worker["extra_hosts"] == ["rekor.sigstore.dev:127.0.0.1"]
+
+
+@pytest.mark.parametrize(
+    ("ended", "logged", "passes"),
+    [
+        ("succeeded", False, True),
+        ("succeeded", True, False),
+        ("succeeded", None, False),
+        # The value is written before the signature: without it, none was made.
+        ("failed", None, True),
+        ("failed", True, False),
+    ],
+)
+@pytest.mark.parametrize("kind", ["maven", "go"])
+def test_a_scan_without_the_login_and_the_go_scan_must_not_be_in_the_log(
+    compose_check: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    kind: str,
+    ended: str,
+    logged: bool | None,
+    passes: bool,
+) -> None:
+    metadata: dict[str, object] = {"scan_engine_run": {"registry_files": compose_check.ROLES}}
+    if logged is not None:
+        metadata["signature_public_log"] = logged
+
+    class Watch:
+        inspected: dict[str, bytes] = {}
+
+        def __init__(self, *_args: object) -> None: ...
+
+        def __enter__(self) -> Watch:
+            return self
+
+        def __exit__(self, *_exc: object) -> None: ...
+
+    monkeypatch.setattr(compose_check, "Watch", Watch)
+    monkeypatch.setattr(compose_check, "uploaded", lambda *_a: ("p", {}))
+    monkeypatch.setattr(compose_check, "output", lambda *_a: b"scan.log")
+    monkeypatch.setattr(compose_check, "get", lambda *_a: (404, b""))
+    monkeypatch.setattr(
+        compose_check.golden, "_run_scan", lambda *_a: ("s", ended, {"metadata": metadata}, None)
+    )
+    said: list[tuple[bool, str]] = []
+    monkeypatch.setattr(compose_check, "check", lambda ok, what: said.append((ok, what)))
+    if kind == "go":
+        compose_check.go_scan("t", tmp_path, tmp_path)
+    else:
+        compose_check.scan("t", kind, "http://r/", tmp_path, tmp_path, False, {})
+    assert [ok for ok, what in said if "public log" in what] == [passes]
