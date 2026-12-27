@@ -118,6 +118,7 @@ class DegradedStage(BaseModel):
         "budget_exhausted",
         "no_components",
         "unmatched_distribution",
+        "login_withheld",
     ]
     engine_detail: str | None = Field(
         default=None,

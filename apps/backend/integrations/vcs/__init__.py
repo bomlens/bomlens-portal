@@ -10,6 +10,8 @@ variables), resolved in ``services.vcs_connection_service``.
 
 from __future__ import annotations
 
+from typing import Any
+
 import httpx
 
 from integrations.vcs.base import (
@@ -49,6 +51,18 @@ def adapter_for(
     return cls(credential, http_client=http_client, agent=agent, timeout=timeout)
 
 
+def change_request_number(host_kind: str, ref: str) -> int | None:
+    """The pull or merge request ``ref`` belongs to on that kind of host."""
+    cls = _ADAPTERS.get(host_kind)
+    return None if cls is None else cls.change_request_number(ref)
+
+
+def confirmed_change_request(host_kind: str, payload: dict[str, Any]) -> int | None:
+    """The pull or merge request of a delivery, if it is the repository's own."""
+    cls = _ADAPTERS.get(host_kind)
+    return None if cls is None else cls.confirmed_change_request(payload)
+
+
 __all__ = [
     "CommitStatus",
     "GitHubAdapter",
@@ -68,4 +82,6 @@ __all__ = [
     "VcsRefused",
     "VcsUnauthorized",
     "adapter_for",
+    "change_request_number",
+    "confirmed_change_request",
 ]

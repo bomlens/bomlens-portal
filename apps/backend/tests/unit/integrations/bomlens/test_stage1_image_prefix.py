@@ -87,6 +87,7 @@ def _run(workspace: Path, backend: FakeBackend, monkeypatch: pytest.MonkeyPatch)
             fetch_license=False,
             deep_license=False,
             include_non_shipped=False,
+            withhold_login=lambda: None,
         )
     except engine.EngineWroteNoResult:
         # No stage 2 effect is scripted: the run ends without a result, which

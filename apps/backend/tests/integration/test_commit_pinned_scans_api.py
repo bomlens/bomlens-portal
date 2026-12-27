@@ -44,6 +44,7 @@ OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 #: The ScanPublic keys a trigger returned before unit 4-06. The response
 #: model is unchanged; the new columns are not exposed.
 _SCAN_PUBLIC_KEYS = {
+    "registry_login_withheld",
     "id",
     "project_id",
     "kind",

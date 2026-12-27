@@ -311,6 +311,7 @@ def test_the_history_is_fetched_as_commits_only_and_left_without_a_promisor(
         resolve_option=None,
         credential=None,
         pinned_sha=remote.shas["old"],
+        fetched_ref="refs/heads/main",
     )
     assert tip == remote.shas["main"]
     tree = subprocess.run(
@@ -323,6 +324,56 @@ def test_the_history_is_fetched_as_commits_only_and_left_without_a_promisor(
     config = _git("config", "--list", "--local", cwd=probe)
     assert "promisor" not in config
     assert "partialclonefilter" not in config
+
+
+@pytest.mark.parametrize("moment", ["before the history", "between two steps"])
+@pytest.mark.parametrize("pinned", ["old", "fork"])
+def test_a_name_that_becomes_another_ref_during_the_check_ends_the_scan(
+    remote: _Remote,
+    tmp_path: Path,
+    recorded: dict[str, list[dict[str, Any]]],
+    monkeypatch: pytest.MonkeyPatch,
+    moment: str,
+    pinned: str,
+) -> None:
+    """A branch goes away and a tag has its name, with the commit on it."""
+    from tasks import scan_source
+
+    _git("update-ref", "refs/heads/release", remote.shas["main"], cwd=remote.path)
+    monkeypatch.setattr(scan_source, "ancestry_depths", lambda _limit: [2, 50])
+    real, fetches = scan_source._deepen_probe, []
+
+    def deepen(**kwargs: Any) -> None:
+        fetches.append(kwargs["depth"])
+        if len(fetches) == (1 if moment == "before the history" else 2):
+            _git("update-ref", "-d", "refs/heads/release", cwd=remote.path)
+            _git("update-ref", "refs/tags/release", remote.shas[pinned], cwd=remote.path)
+        real(**kwargs)
+
+    monkeypatch.setattr(scan_source, "_deepen_probe", deepen)
+    with pytest.raises(scan_source._FetchAborted) as caught:
+        _run(remote, tmp_path, ref="release", pinned_sha=remote.shas[pinned])
+    assert str(caught.value) == (
+        "the stated ref release was refs/heads/release at first and refs/tags/release"
+        " when its history was read; start the scan again"
+    )
+    assert recorded == {"sha": [], "fallback": [], "default_clone": []}
+    assert not (tmp_path / "source" / "ref-history.git").exists()
+
+
+@pytest.mark.parametrize(
+    "ref", ["main", "heads/main", "refs/heads/main", "v1", "refs/tags/v1", "pull/7/head"]
+)
+def test_the_same_ref_is_named_alike_in_both_fetches(
+    remote: _Remote, tmp_path: Path, recorded: dict[str, list[dict[str, Any]]], ref: str
+) -> None:
+    """The history is read in a bare repository, which keeps the name elsewhere."""
+    _git("update-ref", "refs/tags/v1", remote.shas["main"], cwd=remote.path)
+    pinned = remote.shas["middle" if "pull" in ref else "old"]
+    _run(remote, tmp_path, ref=ref, pinned_sha=pinned)
+    full = {"main": "refs/heads/main", "heads/main": "refs/heads/main", "v1": "refs/tags/v1"}
+    expected = full.get(ref, "refs/pull/7/head" if "pull" in ref else ref)
+    assert [(c["scanned_sha"], c["fetched_ref"]) for c in recorded["sha"]] == [(pinned, expected)]
 
 
 def test_the_history_repository_is_removed_after_the_check(
