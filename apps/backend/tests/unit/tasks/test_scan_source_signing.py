@@ -43,6 +43,7 @@ def _patch_persist(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         calls.append({"scan_uuid": scan_uuid, "kind": kind, "path": path, "sha256": sha256})
 
     monkeypatch.setattr(mod, "_persist_artifact", _fake_persist)
+    monkeypatch.setattr(mod, "_record_public_log", lambda *_a: None)
     return calls
 
 
@@ -107,6 +108,51 @@ def test_sign_skip_persists_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     # Must not raise.
     mod._sign_sbom(scan_uuid=uuid.uuid4(), sbom_path=sbom, workspace=tmp_path)
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("key", "keyless", "recorded"),
+    [("/cosign/cosign.key", "false", True), ("", "true", True), ("", "false", False)],
+)
+def test_a_failed_signature_is_recorded_only_where_signing_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, keyless: str, recorded: bool
+) -> None:
+    monkeypatch.setenv("COSIGN_KEY_PATH", key)
+    monkeypatch.setenv("COSIGN_KEYLESS", keyless)
+    monkeypatch.setattr(
+        "tasks.scan_source.cosign_adapter.sign_blob",
+        lambda **_k: SignResult(signed=False, skip_reason="cosign_nonzero_exit"),
+    )
+    stages: list[str] = []
+    monkeypatch.setattr(mod, "record_stage_outcome", lambda _scan, stage: stages.append(stage))
+
+    sbom = _make_sbom(tmp_path)
+    assert mod._sign_sbom(scan_uuid=uuid.uuid4(), sbom_path=sbom, workspace=tmp_path) is False
+    assert stages == (["sign"] if recorded else [])
+
+
+def test_no_signature_is_stored_when_its_log_state_cannot_be(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the state, VERIFY.md would tell the reader to look in the log."""
+    sig = tmp_path / "sbom.cdx.json.sig"
+    sig.write_text("signature")
+    monkeypatch.setattr(
+        "tasks.scan_source.cosign_adapter.sign_blob",
+        lambda **_k: SignResult(signed=True, mode="key", signature_path=sig),
+    )
+    calls = _patch_persist(monkeypatch)
+    stages: list[str] = []
+    monkeypatch.setattr(mod, "record_stage_outcome", lambda _scan, stage: stages.append(stage))
+
+    def db_down(*_a: Any) -> None:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(mod, "_record_public_log", db_down)
+    sbom = _make_sbom(tmp_path)
+    assert mod._sign_sbom(scan_uuid=uuid.uuid4(), sbom_path=sbom, workspace=tmp_path) is False
+    assert calls == []
+    assert stages == ["sign"]
 
 
 def test_sign_swallows_unexpected_adapter_error(
