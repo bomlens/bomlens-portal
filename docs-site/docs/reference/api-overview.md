@@ -137,6 +137,39 @@ The examples in this guide use `ACCESS_TOKEN`, `TEAM_ID`, `PROJECT_ID` and `SCAN
    [ -n "$ACCESS_TOKEN" ] || echo "No token: wrong password, or a multi-factor account (see above)."
    ```
 
+   For an account with multi-factor authentication, run the password block above, then these three in place of the second block. The first gets the pending token, which lasts 5 minutes:
+
+   <!-- docs-uat: id=api-overview-mfa-pending kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   export EMAIL=you@example.com
+   MFA_TOKEN=$(jq -n '{email: env.EMAIL, password: env.PASSWORD}' \
+     | curl -fsS -X POST "https://<your-host>/auth/login" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.mfa_token // empty')
+   unset PASSWORD
+   export MFA_TOKEN
+   [ -n "$MFA_TOKEN" ] || echo "No mfa_token: wrong password, or no second factor on this account."
+   ```
+
+   Type the code from the authenticator app. Run this line alone:
+
+   <!-- docs-uat: id=api-overview-mfa-code kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   read -r -s -p "Code: " CODE; echo; export CODE
+   ```
+
+   Then exchange both for the access token. The password and the code are not on any command line:
+
+   <!-- docs-uat: id=api-overview-mfa-token kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   ACCESS_TOKEN=$(jq -n '{mfa_token: env.MFA_TOKEN, code: env.CODE}' \
+     | curl -fsS -X POST "https://<your-host>/auth/mfa/verify" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.access_token // empty')
+   unset CODE MFA_TOKEN
+   [ -n "$ACCESS_TOKEN" ] || echo "No token: wrong or expired code."
+   ```
+
 2. Read your team. `memberships` lists every team you belong to, with your role in it. Use the `team_id` of the team that owns the project.
 
    <!-- docs-uat: id=api-overview-get-team kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->

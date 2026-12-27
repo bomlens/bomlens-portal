@@ -325,6 +325,20 @@ Restore complete
    git checkout "v<release>" && bash scripts/install.sh
    ```
 
+   잃어버린 호스트의 릴리스를 모르면 백업의 `manifest.json`에서 `alembic_head`를 확인하고,
+   클론에서 `git checkout` 전에 다음을 실행하십시오. 그 스키마를 쓰는 릴리스가 출력되며, 그중
+   가장 새것을 씁니다.
+
+   <!-- docs-uat: id=backup-find-release kind=shell ctx=host tier=manual waiver=operator-step-on-a-replacement-host -->
+   ```bash
+   alembic_head=0145   # 백업의 manifest.json에 있는 alembic_head
+   for t in $(git tag --list 'v*' --sort=version:refname); do
+     head=$(git ls-tree --name-only "$t" apps/backend/alembic/versions/ |
+       sed -n 's#.*/\([0-9]\{4\}\)_.*#\1#p' | sort | tail -1)
+     if [ "$head" = "$alembic_head" ]; then echo "$t"; fi
+   done
+   ```
+
    3~5단계는 이 폴더(`bomlens-portal`)에서 실행합니다. `docker-compose`와 `restore.sh`가 이 폴더의 파일을 읽습니다.
 
 3. 상태를 깔끔히 교체하기 위해 **스택 중지**:
@@ -335,17 +349,23 @@ Restore complete
 
    그다음 설치 스크립트가 `.env`에 새로 만든 값을 잃어버린 호스트의 값으로 바꿉니다. 이 값들은 백업에 들어 있지 않으므로 다른 비밀 값과 함께 따로 보관해야 합니다.
 
-   | 값 | 없으면 |
-   |---|---|
-   | `API_KEY_HMAC_SECRET` | 모든 API 키가 동작하지 않고(`401`) 다시 발급해야 합니다 |
-   | `GITHUB_APP_ENCRYPTION_KEY`(설정했던 경우) | 저장된 자격 증명(Git, 레지스트리, 웹훅, 다중 인증 비밀)을 읽을 수 없습니다 |
-   | `SECRET_KEY` | 모든 사용자가 다시 로그인해야 합니다 |
-   | `AUDIT_HASH_KEY`(설정했던 경우) | 새 감사 로그의 해시가 이전 해시와 맞지 않습니다 |
-   | `secrets/cosign/`의 파일과 `COSIGN_KEY_PASSWORD_ENCRYPTED`(SBOM에 서명하는 경우) | 검증자가 가진 키로 새 SBOM에 서명할 수 없습니다 |
+   | 값 | 없으면 | 잃어버렸다면 |
+   |---|---|---|
+   | `API_KEY_HMAC_SECRET` | 모든 API 키가 동작하지 않고(`401`) 다시 발급해야 합니다 | 새 값을 그대로 두고 API 키를 새로 발급합니다 |
+   | `GITHUB_APP_ENCRYPTION_KEY`(설정했던 경우) | 저장된 자격 증명(Git, 레지스트리, 웹훅, 다중 인증 비밀)을 읽을 수 없습니다 | 새 키를 넣고 자격 증명을 다시 입력합니다. 2단계 인증은 아래를 보십시오 |
+   | `SECRET_KEY` | 모든 사용자가 다시 로그인해야 합니다 | 새 값을 그대로 둡니다 |
+   | `AUDIT_HASH_KEY`(설정했던 경우) | 새 감사 로그의 해시가 이전 해시와 맞지 않습니다 | 되살릴 것은 없습니다. 이전 기록은 그대로 읽을 수 있습니다 |
+   | `secrets/cosign/`의 파일과 `COSIGN_KEY_PASSWORD_ENCRYPTED`(SBOM에 서명하는 경우) | 검증자가 가진 키로 새 SBOM에 서명할 수 없습니다 | 키 쌍을 새로 만들고 검증자에게 새 공개 키를 줍니다 |
+
+   이전 암호화 키가 없으면 2단계 인증을 켠 사용자는 복구 코드로도 로그인할 수 없습니다.
+   로그인할 수 있는 super admin이
+   [2단계 인증 해제](./users-and-teams.md#sign-in-recovery)를 합니다. 그런 사람이 없으면 새
+   이메일 주소로 [super admin을 하나 더 만들고](./users-and-teams.md#recovering-a-deactivated-super-admin)
+   그 계정에서 해제합니다.
 
    `POSTGRES_PASSWORD`는 새 값을 그대로 둡니다. 새 데이터베이스가 그 값으로 만들어졌습니다. 되돌린 값은 5단계에서 컨테이너를 다시 만들 때 적용됩니다.
 
-4. 호스트 외부 저장소에서 클론의 `backups/` 폴더로 **백업 복사**:
+4. 호스트 외부 저장소에서 클론의 `backups/` 폴더로 **백업 복사**. 이 예시는 이 호스트에 AWS CLI와 그 버킷을 읽을 수 있는 자격 증명이 필요합니다.
 
    ```bash
    aws s3 cp s3://acme-trustedoss-backups/backups/2026-05-09-030000 \

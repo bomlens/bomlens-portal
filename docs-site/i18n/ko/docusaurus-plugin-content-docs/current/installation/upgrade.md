@@ -270,15 +270,22 @@ fi
 git fetch --tags
 git checkout "v$through"
 sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
-# 데이터베이스 역할을 나눴다면 이 줄 대신 다음 절의 명령을 실행
+```
+
+[데이터베이스 역할을 나눈 설치](#upgrade-0-31-0-separate-roles)는 여기서 멈추고, 다음
+블록을 실행하지 말고 그 절을 따르십시오. 나누지 않았다면 다음을 실행합니다.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-run kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 bash scripts/upgrade.sh
 ```
 
 #### 데이터베이스 역할을 나눈 설치 {#upgrade-0-31-0-separate-roles}
 
-`.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
-`ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
-대신 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 첫 블록의 한 단계라도 실패하면 `owner`가 비워져 두 번째 블록은 아무것도 하지 않습니다. 두 번째 블록은 첫 블록이 오류 없이 끝난 뒤에만 실행하십시오. 각 블록은 실패한 단계에서 멈추고, 주소를 찾지 못하면 시작하지 않습니다. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
+`grep '^AUTO_MIGRATE=' .env`가 `AUTO_MIGRATE=false`를 출력하는지 확인하십시오. `.env`의
+`IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면 `ghcr.io/bomlens`로 직접 바꾸십시오. 여기서는
+`docker-compose pull`을 직접 실행하므로, `upgrade.sh`가 옛 이름을 바꿔 주기 전에 이미지를
+받습니다. 위의 첫 블록을 실행한 뒤 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 소유자 주소는 `.env`의 `DATABASE_URL_OWNER`이며, 비어 있으면 `DATABASE_URL`입니다([데이터베이스 설정](../reference/env-variables.md#database)). 두 번째 블록은 첫 블록이 준비되었다고 알린 뒤에만 실행하십시오. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
 PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-compose start postgres`를, 컨테이너가
 없으면 `docker-compose up -d postgres`를 실행하십시오.
 
@@ -288,12 +295,30 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
 
-[ -n "$owner" ] \
-  && bash scripts/backup.sh \
-  && docker-compose pull \
-  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
-  || { owner=; echo "중단됨: 두 번째 블록을 실행하지 마십시오"; }
+if [ -z "$owner" ]; then
+  echo "소유자 주소 없음: .env에 DATABASE_URL_OWNER를 넣고 이 블록을 다시 실행하십시오"
+elif bash scripts/backup.sh &&
+  docker-compose pull &&
+  docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check; then
+  echo "두 번째 블록을 실행할 수 있습니다"
+else
+  owner=
+  echo "백업, 이미지 받기 또는 중지 실패: 두 번째 블록을 실행하지 마십시오"
+fi
 ```
+
+블록이 실패로 끝나면 안내 문구 위의 마지막 줄들을 확인하십시오. 백업이나 이미지 받기가
+실패하면 이전 컨테이너는 계속 실행 중입니다. `stop`이 실패하면 일부만 멈췄을 수 있으니, 다시
+시작한 뒤 원인을 고치고 블록을 다시 실행하십시오.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-start-again kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose start
+docker-compose ps
+```
+
+여기서 `docker-compose up -d`는 실행하지 마십시오. 새 태그로 컨테이너를 다시 만듭니다.
+업그레이드를 그만두려면 `IMAGE_TAG`도 되돌리고 이전 릴리스를 체크아웃하십시오.
 
 0.21.0 이하라면 지금 `worker` 컨테이너 하나를 멈추십시오. `docker ps`로 이름을 찾아
 `docker stop <이름>`을 실행합니다. 더 새로운 릴리스는 여기서 멈출 것이 없습니다.
@@ -395,9 +420,22 @@ kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
 ```
 
 `pairs_left: 0`과 `approvals_left_finding_id: 0`을 출력하고 0으로 끝나면
-진행하십시오. 1로 끝나면 그곳에서 옮기기를 마칩니다. 단계마다 무엇이 바뀌는지와 Docker
-Compose 명령은 [릴리스 노트](../release-notes/v0.31.0.md#upgrade-action)에 있습니다. Helm에서는
+진행하십시오. 1로 끝나면 그곳에서 옮기기를 마칩니다. 먼저 `--arm`을 할 필요는 없습니다.
+`--arm`은 백그라운드 작업을 시작시킬 뿐이고, 아래 명령이 판정을 직접 옮깁니다. `--dry-run`의
+출력을 읽은 뒤에 다음 명령을 실행하십시오. 단계마다 무엇이 바뀌는지는
+[릴리스 노트](../release-notes/v0.31.0.md#upgrade-action)에 있습니다. Docker Compose에서는
 다음을 실행합니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+Helm에서는 다음을 실행합니다.
 
 <!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash

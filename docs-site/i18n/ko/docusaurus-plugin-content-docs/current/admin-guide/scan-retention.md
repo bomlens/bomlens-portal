@@ -81,6 +81,23 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 
 보존이 절대 회수하지 않도록 스캔을 고정하려면 — 예를 들어 태그 릴리스를 뒷받침하는 스캔 — 트리거 시 `metadata.release` 라벨을 설정하십시오. release 라벨 스캔은 **불변**입니다 — 유예 기간·age 상한·keep-last 트림에서 모두 면제됩니다.
 
+**라벨은 스캔을 시작할 때 붙이십시오.** 이미 있는 스캔에는 나중에 붙일 수 없습니다.
+라벨 없이 스캔한 버전을 이미 출고했다면 다음과 같이 하십시오.
+
+- 보관 정책이 그 스캔을 지우기 전에, [SBOM 내보내기](../user-guide/sbom.md#api에서-다운로드)에
+  `?scan_id=<SCAN_ID>`를 붙여 그 스캔의 SBOM을 내려받습니다.
+- SBOM에 서명한다면 [서명 묶음](../ci-integration/sbom-signature-verification.md)도 보관합니다.
+  묶음은 `scan_id`를 받지 않고 프로젝트의 서명된 스캔 하나에 대한 것이므로,
+  `X-Signed-Scan-Id`가 그 스캔을 가리키는 동안 내려받으십시오.
+- 같은 버전을 다시 스캔하면 라벨을 붙일 수 있지만 결과가 같다고 보장되지 않습니다. 스캐너,
+  취약점 데이터, 해석한 의존성이 달라졌을 수 있습니다.
+
+**화면의 스캔 버튼은** Git 저장소의 **기본 브랜치만 스캔합니다.** 그래서 거기에 적은
+**버전**은 기본 브랜치의 코드에 붙습니다. 태그를 스캔해 라벨을 붙이려면 API에서
+`metadata.ref`와 `metadata.release`를 함께 보내십시오. 작업자가 그 ref를 가져오지 못하면
+라벨은 그대로 둔 채 기본 브랜치를 스캔하고 `metadata.ref_fallback`을 남기므로, 릴리스
+스캔에서는 이 필드를 확인하십시오.
+
 `<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 
 <!-- docs-uat: id=scan-retention-release-label kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
@@ -92,7 +109,63 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   -d '{"kind": "source", "metadata": {"ref": "refs/tags/v2.0.0", "release": "v2.0.0"}}' | jq .
 ```
 
-`release` 값은 자유 형식 라벨입니다(버전 문자열이 관례). CI에서는 태그 push에서 실행되는 워크플로에만 설정하여, 일상적 브랜치·PR 스캔은 회수 가능한 상태로 두고 release 스캔만 영구 컴플라이언스 기록으로 누적되게 하십시오.
+`release` 값은 버전 문자열 같은 라벨입니다. 영문자, 숫자, `.`, `_`, `/`, `-`로 100자까지 쓸 수 있습니다. `v1.0.0+build.2` 같은 태그는 `422`로 거절됩니다.
+
+### CI에서 태그를 푸시할 때 {#release-label-from-ci}
+
+라벨은 태그 push에서만 도는 잡에서 붙이십시오. 그래야 평소의 브랜치·PR 스캔은 회수할 수 있는 상태로 남습니다. [GitHub Action](../ci-integration/github-actions.md)과 [GitLab 템플릿](../ci-integration/gitlab-ci.md)에는 라벨 입력이 없으므로, 아래 예시는 API로 별도의 스캔을 시작합니다. 잡은 스캔을 시작하기만 하니, 성공했는지는 포털에서 확인하십시오.
+
+포털은 `refs/tags/v1.0.0`과 `v1.0.0`을 같은 ref로 보고, 한 ref의 스캔은 한 번에 하나만 실행합니다. 같은 태그에서 Action이나 템플릿을 함께 실행하지 마십시오. 나중에 시작한 쪽이 `409`를 받고, 그것이 이 호출이면 라벨이 붙은 스캔이 남지 않습니다.
+
+GitHub Actions, `.github/workflows/release-scan.yml`:
+
+```yaml
+name: Release scan
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release-scan:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: 태그를 라벨로 붙여 스캔 시작
+        env:
+          TRUSTEDOSS_API_URL: https://<your-host>
+          TRUSTEDOSS_API_KEY: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          TRUSTEDOSS_PROJECT_ID: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+        run: |
+          jq -nc --arg ref "$GITHUB_REF" --arg release "$GITHUB_REF_NAME" \
+            '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
+          printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+            curl -q -K - --fail-with-body -sS -X POST \
+              -H "Content-Type: application/json" -d @body.json \
+              "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+```
+
+GitLab CI, `.gitlab-ci.yml`. [템플릿](../ci-integration/gitlab-ci.md)이 쓰는 변수를 그대로 씁니다.
+
+```yaml
+release-scan:
+  stage: test
+  image: alpine:3.20
+  rules:
+    - if: $CI_COMMIT_TAG
+  # TRUSTEDOSS_API_KEY의 범위를 이 환경으로 제한했다면 필요합니다.
+  environment:
+    name: trusca-upload
+    action: access
+  script:
+    - apk add --no-cache curl jq
+    - >
+      jq -nc --arg ref "refs/tags/$CI_COMMIT_TAG" --arg release "$CI_COMMIT_TAG"
+      '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
+    - >
+      printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+      curl -q -K - --fail-with-body -sS -X POST
+      -H "Content-Type: application/json" -d @body.json
+      "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+```
 
 :::note 브랜치 트래픽은 릴리스를 밀어내지 않습니다
 라벨이 **서로 다른** 두 릴리스는 같은 브랜치에 있어도 나란히 live로 남고, 그 브랜치에 push가 들어와도 둘 다 물러나지 않습니다. 라벨을 두는 이유가 이것입니다. 브랜치 포인터는 계속 움직이지만, 출시한 버전은 그 브랜치의 무관한 트래픽 때문에 물러나서는 안 됩니다.

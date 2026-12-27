@@ -329,6 +329,20 @@ If the host is lost entirely:
    git checkout "v<release>" && bash scripts/install.sh
    ```
 
+   If you do not know which release the lost host ran, read `alembic_head` in the
+   backup's `manifest.json` and run this in the clone, before the `git checkout`.
+   It prints the releases with that schema; take the newest of them.
+
+   <!-- docs-uat: id=backup-find-release kind=shell ctx=host tier=manual waiver=operator-step-on-a-replacement-host -->
+   ```bash
+   alembic_head=0145   # alembic_head in the backup's manifest.json
+   for t in $(git tag --list 'v*' --sort=version:refname); do
+     head=$(git ls-tree --name-only "$t" apps/backend/alembic/versions/ |
+       sed -n 's#.*/\([0-9]\{4\}\)_.*#\1#p' | sort | tail -1)
+     if [ "$head" = "$alembic_head" ]; then echo "$t"; fi
+   done
+   ```
+
    Run steps 3 to 5 in this folder (`bomlens-portal`): `docker-compose` and `restore.sh` read the files there.
 
 3. **Stop the stack** so you can swap state cleanly:
@@ -339,17 +353,23 @@ If the host is lost entirely:
 
    Then replace the values the installer generated in `.env` with those of the lost host. They are not in the backup, so keep a copy with your other secrets:
 
-   | Value | Without it |
-   |---|---|
-   | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again |
-   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read |
-   | `SECRET_KEY` | Everyone has to sign in again |
-   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes of sign-in identities no longer match the older ones |
-   | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have |
+   | Value | Without it | If you have lost it |
+   |---|---|---|
+   | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again | Keep the new value and issue new API keys |
+   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read | Set a new key and enter the credentials again. For second factors, see below |
+   | `SECRET_KEY` | Everyone has to sign in again | Keep the new value |
+   | `AUDIT_HASH_KEY`, if it was set | New audit log hashes of sign-in identities no longer match the older ones | Nothing to recover; older entries stay readable |
+   | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have | Make a new key pair and give your verifiers the new public key |
+
+   Without the old encryption key, a user who turned on a second factor cannot
+   sign in, with a recovery code either. A super admin who can sign in uses
+   [Clear second factor](./users-and-teams.md#sign-in-recovery). If none can,
+   [create another super admin](./users-and-teams.md#recovering-a-deactivated-super-admin)
+   under a new email address and clear the factor from that account.
 
    Keep the new `POSTGRES_PASSWORD`: the new database was created with it. Step 5 recreates the containers with the values you put back.
 
-4. **Copy a backup** from off-host storage into the `backups/` folder of the clone:
+4. **Copy a backup** from off-host storage into the `backups/` folder of the clone. The example needs the AWS CLI on this host, with credentials that can read the bucket:
 
    ```bash
    aws s3 cp s3://acme-trustedoss-backups/backups/2026-05-09-030000 \

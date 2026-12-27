@@ -1,5 +1,11 @@
 {
   "references": {
+    ".github/workflows/release-scan.yml": {
+      "reason": "A workflow the reader creates in their own repository.",
+      "pages": [
+        "admin-guide/scan-retention.md"
+      ]
+    },
     ".github/workflows/sca.yml": {
       "reason": "A workflow the reader creates in their own repository.",
       "pages": [

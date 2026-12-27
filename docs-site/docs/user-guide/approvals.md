@@ -288,6 +288,13 @@ You need to be a direct Team Admin of the project's group, or a super admin. A T
 
 By design in this release, see the [Rejected verdict caveat](#rejected-verdict). The build gate evaluates the `forbidden` license tier only; the approval verdict does not back-propagate to the underlying license category. To block the build, remove the dependency, or change the license's tier to `forbidden` in the [license policy](../reference/license-policies.md): on the **Policies** screen add a row under **Category overrides** (or set `category_overrides` over the API). It needs no redeploy and counts from the next time the gate is evaluated. The override applies to every component under that license in the policy's scope, not only the rejected one. To keep one component under a license you forbid in general, add a [license exception](../reference/license-policies.md#license_exceptions) for it. [License policy design](../best-practices/policy-design.md#approval-workflow) explains when to use which.
 
+To add the override in the portal, as a Team Admin of the team or a super admin:
+
+1. Open **Policies** in the sidebar.
+2. Pick the team in **Team** and click **Edit team policy**.
+3. Check that **Policy enabled** is on. Under **Category overrides**, click **Add override**, enter the SPDX id and choose the forbidden category.
+4. Click **Save policy**.
+
 ### Approved verdict still warns in the next scan
 
 Approval does not change the risk score, the gate result or the conditional-license warning, so a new scan shows the same warnings. The decision is a record of who agreed to the use. The component leaves the queue, and a new request opens only when the set of licenses changes.

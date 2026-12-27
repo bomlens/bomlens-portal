@@ -270,15 +270,22 @@ fi
 git fetch --tags
 git checkout "v$through"
 sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
-# With separate database roles, run the commands of the next section instead
+```
+
+With [separate database roles](#upgrade-0-31-0-separate-roles), stop here: do
+not run the next block, follow that section. Otherwise run:
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-run kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 bash scripts/upgrade.sh
 ```
 
 #### With separate database roles {#upgrade-0-31-0-separate-roles}
 
-Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
-if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
-run these commands in place of `bash scripts/upgrade.sh`. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. If a step of the first block fails, it empties `owner` and the second block does nothing; run the second block only after the first one ended without an error. Each block stops at the first step that fails, and does not start if no address was found. The portal is
+Make sure that `grep '^AUTO_MIGRATE=' .env` prints `AUTO_MIGRATE=false`. If `.env`
+names `ghcr.io/trustedoss` as `IMAGE_REGISTRY`, change it to `ghcr.io/bomlens` by
+hand: you run `docker-compose pull` yourself here, before `upgrade.sh` gets to
+rewrite the old name. After the first block above, run these commands. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. The owner's address is `DATABASE_URL_OWNER` in `.env`, or `DATABASE_URL` when that is empty ([database settings](../reference/env-variables.md#database)). Run the second block only after the first one says it is ready. The portal is
 down from the `stop` until the second block ends. PostgreSQL has to be running: if it is
 not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
 its container is gone.
@@ -289,12 +296,31 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
 
-[ -n "$owner" ] \
-  && bash scripts/backup.sh \
-  && docker-compose pull \
-  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
-  || { owner=; echo "stopped: do not run the second block"; }
+if [ -z "$owner" ]; then
+  echo "no owner address: set DATABASE_URL_OWNER in .env, then run this block again"
+elif bash scripts/backup.sh &&
+  docker-compose pull &&
+  docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check; then
+  echo "ready for the second block"
+else
+  owner=
+  echo "backup, pull or stop failed: do not run the second block"
+fi
 ```
+
+If the block ends with a failure, read the last lines above the message. A failed
+backup or pull leaves the old containers running. A failed `stop` can leave some
+of them stopped; start them again, correct the cause and run the block again:
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-start-again kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose start
+docker-compose ps
+```
+
+Do not run `docker-compose up -d` here: it would create the containers again on
+the new tag. To give up the upgrade, also set `IMAGE_TAG` back and check out the
+release you came from.
 
 On 0.21.0 and older, stop the single `worker` container now: find its name with
 `docker ps` and run `docker stop <name>`. Newer releases have nothing to stop here.
@@ -407,9 +433,23 @@ kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
 ```
 
 Continue when it prints `pairs_left: 0` and `approvals_left_finding_id: 0`
-and exits 0. If it exits 1, finish the move there. The
+and exits 0. If it exits 1, finish the move there. You do not have to arm
+anything first (`--arm`): arming only starts the background task, and the
+commands below move the verdicts themselves. Read the output of each
+`--dry-run` before the command after it; the
 [release notes](../release-notes/v0.31.0.md#upgrade-action) explain what each
-step changes and have the Docker Compose commands. With Helm:
+step changes. With Docker Compose:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
+docker-compose exec backend python -m scripts.sca_verdict_cutover --check
+```
+
+With Helm:
 
 <!-- docs-uat: id=upgrade-sca-contract-finish-helm kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash

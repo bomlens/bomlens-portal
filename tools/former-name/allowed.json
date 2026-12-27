@@ -302,7 +302,9 @@
       "docs-site/docs/ci-integration/sarif-upload.md",
       "docs-site/docs/ci-integration/gitlab-ci.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/sarif-upload.md",
-      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/gitlab-ci.md"
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/gitlab-ci.md",
+      "docs-site/docs/admin-guide/scan-retention.md",
+      "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/admin-guide/scan-retention.md"
     ],
     "patterns": [
       "trusca-(upload|baseline|sarif)"

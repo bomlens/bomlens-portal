@@ -123,10 +123,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 기본으로는 <strong>가장 최근에 성공한 스캔(latest succeeded)</strong>의 SBOM을 내보냅니다. 이전 버전은 `?release=v4.0`(스캔에 붙인 릴리스 라벨)이나 `?scan_id=<id>`로 내보냅니다. 같은 두 매개변수를 `/notice`에도 쓸 수 있고, 둘 다 주면 `scan_id`가 우선합니다.
 
+릴리스 라벨은 스캔을 시작할 때만 붙일 수 있습니다. 라벨 없이 출고한 버전은 [스캔을 영구 보존하는 법](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)을 보십시오.
+
 :::caution 감사 증거 — 출고하는 스캔에 라벨을 붙이세요
 외부 감사관은 보통 특정 릴리스 시점의 SBOM을 요청합니다(예: "4.0에
 출고된 것은 무엇인가?"). 출고하는 버전의 스캔은 트리거할 때 릴리스
-라벨을 붙이고, 나중에 `?release=<라벨>`로 내보내세요. 포털에서는 스캔 다이얼로그의 **버전** 입력칸([스캔](./scans.md#ui에서))에 라벨을 적습니다. API에서는 `metadata.release`를 보냅니다. GitHub Action, GitLab 템플릿, Jenkinsfile에는 이 값을 넣는 입력이 없으므로, 태그 빌드의 스캔은 [스캔을 영구 보존하는 법](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)의 API 호출로 시작하십시오. 릴리스 라벨이 붙은
+라벨을 붙이고, 나중에 `?release=<라벨>`로 내보내세요. 포털에서는 스캔 다이얼로그의 **버전** 입력칸([스캔](./scans.md#ui에서))에 라벨을 적습니다. 이 방법은 기본 브랜치를 스캔하므로, 태그에 라벨을 붙이려면 API에서 `metadata.ref`와 `metadata.release`를 함께 보냅니다. GitHub Action, GitLab 템플릿, Jenkinsfile에는 이 값을 넣는 입력이 없으므로, 태그 빌드의 스캔은 [스캔을 영구 보존하는 법](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)의 API 호출로 시작하십시오. 릴리스 라벨이 붙은
 스캔은 보관 정책이 지우지 않습니다. 라벨이 없는 스캔은 같은 ref의 더 새
 스캔으로 대체되면 유예 기간(기본 7일)이 지난 뒤 지워지므로, 나중에 증명해야 할 버전에는 반드시 라벨을
 붙여야 합니다.

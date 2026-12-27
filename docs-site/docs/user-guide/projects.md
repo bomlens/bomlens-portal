@@ -18,7 +18,7 @@ Engineers and team leads who scan their own services. Requires sign-in. The role
 | Field | Description |
 |---|---|
 | **Name** | Display label (free text). Need not be unique — two projects in the same team may share a name; the **slug** is the unique key. |
-| **Slug** | URL-safe identifier (`[a-z0-9-]+`). Unique within a team - a duplicate slug is rejected with `409`. The registration screen derives it from the name; over the API you send it. |
+| **Slug** | URL-safe identifier: 1 to 64 lowercase letters, digits and `-`, not starting or ending with `-`; `organization` is reserved. Unique within a team - a duplicate slug is rejected with `409`. The registration screen derives it from the name; over the API you send it. |
 | **Description** | Optional free-text summary surfaced on the project list and Overview tab. |
 | **Git URL** | Optional. Git URL the scan pipeline clones from; without one, upload a `.zip` or a folder when you scan. Use HTTPS (see [Troubleshooting](#troubleshooting)). A private repository needs a stored credential. See [Private repositories](#private-repositories). |
 | **Default branch** | The project's main line (defaults to `main`). The portal compares each scan's ref with it to tell default branch scans from scans of other refs. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
