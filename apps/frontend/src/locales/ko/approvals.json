@@ -117,6 +117,7 @@
       "rejected_exception": "거절했습니다. 예외는 적용되지 않습니다.",
       "failed_subject_busy_after": "결과를 처리하는 중입니다. {{count}}초 뒤에 다시 시도하세요.",
       "failed_subject_busy_after_other": "결과를 처리하는 중입니다. {{count}}초 뒤에 다시 시도하세요.",
+      "failed_group_rule_busy": "규칙이 적용되는 프로젝트가 너무 많아 한 번에 처리하지 못했거나, 그 프로젝트의 결과를 처리하는 중입니다. 더 낮은 그룹에 예외를 요청하거나 나중에 다시 시도하세요.",
       "failed_rate_limited": "짧은 시간에 변경이 너무 많습니다. 1분 정도 기다린 뒤 다시 시도하세요.",
       "failed_rate_limited_after": "짧은 시간에 변경이 너무 많습니다. {{count}}초 뒤에 다시 시도하세요.",
       "failed_rate_limited_after_other": "짧은 시간에 변경이 너무 많습니다. {{count}}초 뒤에 다시 시도하세요.",

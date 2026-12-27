@@ -36,9 +36,11 @@ identical requests cannot both pass the duplicate check. Revoking takes the
 locks the approval takes, in its order (:func:`_lock_exception`): the
 ``(project_id, check_type)`` judgment lock first when the exception has one,
 the exception row ``FOR UPDATE``, then the judgment lock of every pair the
-exception reaches, in sorted order, inside one deadline
-(:func:`core.config.security_finding_api_lock_timeout_seconds`). Out of time,
-the answer is 503 with ``Retry-After``.
+exception reaches, in sorted order. The waits for the locks share one limit
+(:func:`core.config.security_finding_api_lock_timeout_seconds`); the
+calculation in between does not count. Out of time, the answer is 503 with
+``Retry-After``. An approval also gives up, and changes nothing, once it has
+held its locks for ``APPROVAL_HOLD_LIMIT_SECONDS``.
 
 Audit. ``finding_exceptions`` and ``transition_approvals`` are audited by the
 ORM listener: one row for the request, one per decision or revocation. Each
@@ -171,7 +173,23 @@ _EXPIRY_CHECK = "ck_finding_exceptions_expiry_after_request"
 
 
 class LockBudgetSpent(Exception):
-    """The request's lock deadline passed before every pair was locked."""
+    """The request's time to wait for locks ran out before every pair was locked."""
+
+
+class ApprovalTooWide(Exception):
+    """An approval held its judgment locks too long and is taken back."""
+
+
+#: How long an approval may keep judgment locks, from the first one it takes.
+#: Shorter than the two minutes an upload waits for a lock, so that an upload of
+#: a project the exception reaches usually only waits. Not a guarantee: it is
+#: checked before each pair, and a pair that has begun is finished. A
+#: revocation, a restore and the expiry have no such limit: refusing them would
+#: leave an exception in force, or a project in the archive.
+APPROVAL_HOLD_LIMIT_SECONDS = 90
+
+#: ``session.info``: when :func:`lock_pairs_first` got its first lock.
+_LOCKED_SINCE = "finding_exception_locked_since"
 
 
 def utc_today() -> date:
@@ -259,14 +277,21 @@ def _deadline() -> float:
 
 
 def deadline_locker(deadline: float) -> apply_mod.PairLocker:
-    """A pair locker that spends one deadline over every lock it takes."""
+    """A pair locker that shares the time left until ``deadline`` between the
+    locks it takes. Only the time spent on taking them counts, not what the
+    caller calculates in between: a change that reaches many findings or
+    projects may take longer than a person should wait for a lock."""
+    left = deadline - time.monotonic()
 
     def lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
-        left_ms = int((deadline - time.monotonic()) * 1000)
+        nonlocal left
+        left_ms = int(left * 1000)
         if left_ms <= 0:
             raise LockBudgetSpent()
         session.execute(select(func.set_config("lock_timeout", f"{left_ms}ms", True)))
+        started = time.monotonic()
         session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+        left -= time.monotonic() - started
 
     return lock
 
@@ -293,9 +318,11 @@ async def lock_pairs_first(
     several for a path pattern over every gate or a group rule."""
     exception = (await session.execute(select(X).where(X.id == exception_id))).scalar_one()
     pairs = await session.run_sync(lambda sync: apply_mod.pairs_reached(sync, exception))
+    session.info.pop(_LOCKED_SINCE, None)
     for project_id, check_type in pairs:
         await _set_lock_budget(session, deadline)
         await session.execute(_JUDGMENT_LOCK_SQL, _judgment_lock_params(project_id, check_type))
+        session.info.setdefault(_LOCKED_SINCE, time.monotonic())
 
 
 async def _lock_exception(
@@ -329,14 +356,22 @@ def _refresh_sync(
     actor_id: uuid.UUID | None,
     cause: str,
     assume_active: Sequence[uuid.UUID] = (),
+    hold_until: float | None = None,
 ) -> int:
     ctx = get_audit_context()
+    take = deadline_locker(deadline)
+
+    def lock(session: Session, project_id: uuid.UUID, check_type: str) -> None:
+        if hold_until is not None and time.monotonic() >= hold_until:
+            raise ApprovalTooWide()
+        take(session, project_id, check_type)
+
     with session.no_autoflush:
         changes = apply_mod.refresh_exception(
             session,
             exception,
             today=today,
-            lock=deadline_locker(deadline),
+            lock=lock,
             assume_active=assume_active,
         )
         rows = apply_mod.audit_rows(
@@ -362,9 +397,12 @@ async def apply_approval(
     Called by the approval path with the exception's new status set but not
     flushed, so the approval and the exception each write one audit row when
     the caller flushes. Raises :class:`LockBudgetSpent` or a lock timeout
-    (``DBAPIError``) when an upload holds a pair too long.
+    (``DBAPIError``) when an upload holds a pair too long, and
+    :class:`ApprovalTooWide` when the locks have been held for
+    ``APPROVAL_HOLD_LIMIT_SECONDS`` with pairs left; the caller rolls back.
     """
     deadline = _deadline()
+    since = session.info.get(_LOCKED_SINCE, time.monotonic())
     exception_id = exception.id
     return await session.run_sync(
         lambda sync: _refresh_sync(
@@ -375,6 +413,7 @@ async def apply_approval(
             actor_id=actor_id,
             cause="exception_approved",
             assume_active=[exception_id],
+            hold_until=since + APPROVAL_HOLD_LIMIT_SECONDS,
         )
     )
 
@@ -403,8 +442,8 @@ async def refresh_restored_project(
     For the path that brings a project back from the archive, inside its
     transaction and before it commits: archived findings record nothing
     (N6), so without this they would stay uncovered until the next upload or
-    exception change. Takes each gate's judgment lock in sorted order inside
-    one deadline; a lock that does not come in time raises
+    exception change. Takes each gate's judgment lock in sorted order; only
+    the waits count against the limit, and a lock that does not come in time raises
     :class:`LockBudgetSpent` or a lock timeout for the caller to answer 503.
     Writes one audit row per changed finding. Nothing while
     ``SECURITY_FINDING_STATES_ENABLED`` is off.

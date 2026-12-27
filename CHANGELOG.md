@@ -315,6 +315,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - Audit rows written while signing up, signing in through a provider, renewing or
   ending a session, or finishing a password reset name that account as the
   actor.
+- Restoring an archived project, and approving or revoking an exception, no
+  longer answer 503 because the calculation takes more than 10 seconds. They
+  still do when a lock is not free within 10 seconds. Uploads and changes of the
+  projects an exception reaches wait until its calculation ends. An approval
+  that has held its locks for 90 seconds with projects left is taken back, and
+  its answer says to ask for a narrower exception.
 - `restore.sh` does not start while another restore of the installation runs.
 - A restore from the portal that reaches its time limit is recorded in the audit
   log as `backup.restore_failed`, with the stage it was in.

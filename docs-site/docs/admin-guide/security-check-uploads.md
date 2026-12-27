@@ -462,6 +462,9 @@ These hold the lock longest:
   see 503 on hold decisions or uploads queue up behind them, release holds in
   smaller batches.
 - An upload with many findings that change status at once.
+- Approving or revoking a rule exception of a group with many projects or
+  findings below it. It keeps the lock of the check in every project it reaches
+  until the last one is calculated.
 - The first pass of the [package identity task](../installation/upgrade.md#package-identity-backfill)
   on a project and check with many package findings, once after the upgrade.
 
@@ -469,7 +472,18 @@ These hold the lock longest:
 
 Approving, revoking or expiring a rule exception of a group takes the
 judgment lock of every project the rule reaches, one per project and
-archived projects included, inside one transaction and one 10-second budget.
+archived projects included, inside one transaction. For an approval or a
+revocation, the waits for these locks share one limit of 10 seconds, and the
+answer is 503 when it runs out. The time the calculation takes does not count
+against it. Uploads and changes of that check, in every project the rule
+reaches, wait until the calculation has ended for all of them.
+
+An approval that has held its locks for 90 seconds with projects left is taken
+back: nothing changes, and the 503 answer, which has no `Retry-After`,
+says that the exception covers too much. Ask for the rule on a lower group. A revocation, the daily expiry and the
+restore of a project have no such limit, because stopping them would leave the
+exception in force or the project in the archive.
+
 PostgreSQL keeps these locks in a shared table whose size is
 `max_locks_per_transaction` times `max_connections` (64 and 100 by default),
 shared by every session. A rule on a group with thousands of projects below it
@@ -480,7 +494,8 @@ answer 503. This release sets no limit on the size of the tree.
 - Ask for group rules on the lowest group that needs them, not on the root.
 - If a group rule has to cover thousands of projects, raise
   `max_locks_per_transaction` in PostgreSQL (a restart is needed) before
-  approving it.
+  approving it. This does not extend the 90 seconds an approval has, so a rule
+  that takes longer still has to be asked for on lower groups.
 - A failed expiry is retried the next day and logged as
   `security_finding.exception_expiry.failed`; watch for it after approving a
   wide rule.

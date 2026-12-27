@@ -907,12 +907,22 @@ class _ExceptionSubject(_Subject):
             exception.status = EXCEPTION_ACTIVE_STATUS
             exception.approver_user_id = actor.id
             exception.approved_at = now
-            from services.finding_exception_service import LockBudgetSpent, apply_approval
+            from services.finding_exception_service import (
+                ApprovalTooWide,
+                LockBudgetSpent,
+                apply_approval,
+            )
 
             try:
                 await apply_approval(session, exception, actor_id=actor.id)
             except LockBudgetSpent as exc:
                 raise ApprovalSubjectBusy("an upload is being judged; try again shortly") from exc
+            except ApprovalTooWide as exc:
+                raise ApprovalSubjectBusy(
+                    "the exception covers too much to apply at once, and nothing was"
+                    " changed; ask for a narrower one, for example on a lower group",
+                    retry=False,
+                ) from exc
             return
         reason = (note or "").strip()
         if not reason:
