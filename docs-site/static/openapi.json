@@ -14704,7 +14704,7 @@
             "type": "string"
           },
           "repo_full_name": {
-            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect.",
+            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, except in a dry run (422 otherwise).",
             "maxLength": 140,
             "minLength": 3,
             "title": "Repo Full Name",
@@ -24291,7 +24291,7 @@
                 "type": "null"
               }
             ],
-            "description": "Short machine-readable OUTCOME code. Failure codes: ``not_found`` / ``forbidden`` / ``invalid_transition``. Success codes: ``already_at_target`` for an idempotent no-op (the row was already in the requested status; ``success=true``). ``null`` for a row that was actually transitioned.",
+            "description": "Short machine-readable OUTCOME code. Failure codes: ``not_found`` / ``forbidden`` / ``invalid_transition`` / ``justification_required``. Success codes: ``already_at_target`` for an idempotent no-op (the row was already in the requested status; ``success=true``). ``null`` for a row that was actually transitioned.",
             "title": "Error"
           },
           "finding_id": {
@@ -24300,7 +24300,7 @@
             "type": "string"
           },
           "status_code": {
-            "description": "HTTP-style status for this row: 200 (transitioned OR already at target — both success), 403 (role insufficient for `→ suppressed`), 404 (id not found in this project), 422 (transition not allowed by the matrix).",
+            "description": "HTTP-style status for this row: 200 (transitioned OR already at target — both success), 403 (role insufficient for `→ suppressed`), 404 (id not found in this project), 422 (transition not allowed by the matrix, or the target needs a justification).",
             "maximum": 599.0,
             "minimum": 200.0,
             "title": "Status Code",
@@ -24344,7 +24344,7 @@
                 "type": "null"
               }
             ],
-            "description": "Free-form note recorded as ``analysis_justification`` on every successfully-transitioned row. Omit to leave each row's existing justification untouched.",
+            "description": "Free-form note recorded as ``analysis_justification`` on every successfully-transitioned row. ``exploitable``, ``not_affected`` and ``false_positive`` need at least 10 characters; a row that would move there without them is a per-row 422. For other targets, omit to leave each row's existing justification untouched.",
             "title": "Justification"
           },
           "target_status": {
@@ -47898,14 +47898,7 @@
             "description": "Not permitted for this caller"
           },
           "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not found"
+            "description": "Project not found."
           },
           "422": {
             "content": {

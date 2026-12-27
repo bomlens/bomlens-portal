@@ -182,7 +182,7 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 | GitLab `Push Hook` — 모든 브랜치 | 그 ref를 키로 `source` 스캔을 트리거합니다. 태그 푸시는 `Tag Push Hook`으로 오며 스캔하지 않습니다. |
 | GitLab `Merge Request Hook` — `open`, `reopen`, `update` | `mr-<iid>`를 키로 `source` 스캔을 트리거합니다. |
 
-다른 이벤트는 수락되지만(200) 스캔을 트리거하지 않습니다. 위 목록 밖의 풀 리퀘스트 action도 마찬가지입니다. `closed`, `labeled`, `assigned` 같은 것들은 의존성 구성을 바꿀 수 없기 때문입니다. 브랜치나 태그를 지우는 푸시도 스캔하지 않습니다. 수락된 전송은 모두 `webhook_deliveries`에 기록되고, 감사 리스너가 이를 `action=create`, `target_table=webhook_deliveries`로 남깁니다.
+다른 이벤트는 수락되지만(200) 스캔을 트리거하지 않습니다. 위 목록 밖의 풀 리퀘스트 action도 마찬가지입니다. `closed`, `labeled`, `assigned` 같은 것들은 의존성 구성을 바꿀 수 없기 때문입니다. 0.31.1부터는 브랜치나 태그를 지우는 푸시도 스캔하지 않습니다. 수락된 전송은 모두 `webhook_deliveries`에 기록되고, 감사 리스너가 이를 `action=create`, `target_table=webhook_deliveries`로 남깁니다.
 
 바쁜 저장소에 적용하기 전에 알아 둘 것이 둘 있습니다.
 
@@ -200,7 +200,7 @@ GitLab은 기본으로 HMAC을 지원하지 않습니다. 보안 정책상 HMAC�
 |---|---|
 | `enqueued` | 스캔이 만들어졌습니다. `scan_id`가 그 스캔입니다. |
 | `duplicate` | 이 프로젝트에 이미 기록된 전송 id입니다. 같은 전송이 다시 온 것(예: Git 호스트에서 다시 보낸 경우)이며, 아무것도 하지 않은 것이 맞습니다. |
-| `ignored` | 스캔 대상 이벤트가 아닙니다. 목록 밖의 종류이거나, 의존성을 바꿀 수 없는 풀 리퀘스트 action이거나, 브랜치나 태그를 지운 푸시입니다. |
+| `ignored` | 스캔 대상 이벤트가 아닙니다. 목록 밖의 종류이거나, 의존성을 바꿀 수 없는 풀 리퀘스트 action이거나, (0.31.1부터) 브랜치나 태그를 지운 푸시입니다. |
 | `skipped_active_scan` | 새 전송이고 스캔 대상이었지만, 그 ref에 이미 대기 중이거나 실행 중인 스캔이 있어 두 번째를 만들지 않았습니다. |
 | `skipped_team_at_capacity` | 소유 팀이 동시 스캔 상한(`SCAN_CONCURRENCY_CAP_PER_TEAM`)에 도달했습니다. |
 | `skipped_disk_full` | 작업 볼륨이 `DISK_HARD_LIMIT_PCT`를 넘었습니다. 운영자 조치가 필요합니다. |

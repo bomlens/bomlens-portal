@@ -184,7 +184,7 @@
     "saving": "저장 중…",
     "email": {
       "label": "이메일",
-      "description": "등록된 이메일 주소로 보냅니다. 아직 대부분의 알림은 이메일로 보내지 않습니다."
+      "description": "개인 알림은 아직 계정의 이메일 주소로 보내지 않습니다."
     },
     "slack": {
       "label": "Slack",

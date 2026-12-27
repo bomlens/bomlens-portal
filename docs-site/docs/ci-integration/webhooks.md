@@ -185,7 +185,7 @@ The portal stores `(provider, project, delivery_id)` in `webhook_deliveries` wit
 | GitLab `Push Hook`, any branch | Triggers a `source` scan, keyed to that ref. Tag pushes arrive as `Tag Push Hook`, which is not scanned. |
 | GitLab `Merge Request Hook` — `open`, `reopen`, `update` | Triggers a `source` scan keyed to `mr-<iid>`. |
 
-Other events are accepted (200) but do not trigger scans, and so are pull request actions outside the list above: `closed`, `labeled`, `assigned` and the rest cannot change the dependency set. A push that deletes a branch or tag does not scan either. Every accepted delivery is recorded in `webhook_deliveries`, which the audit listener logs as `action=create`, `target_table=webhook_deliveries`.
+Other events are accepted (200) but do not trigger scans, and so are pull request actions outside the list above: `closed`, `labeled`, `assigned` and the rest cannot change the dependency set. From 0.31.1, a push that deletes a branch or tag does not scan either. Every accepted delivery is recorded in `webhook_deliveries`, which the audit listener logs as `action=create`, `target_table=webhook_deliveries`.
 
 Two things are worth knowing before enabling this on a busy repository.
 
@@ -203,7 +203,7 @@ With [commit-pinned scans](../reference/commit-pinned-scans.md#webhooks) turned 
 |---|---|
 | `enqueued` | A scan was created. `scan_id` names it. |
 | `duplicate` | This delivery id was already recorded for this project: a replay of a delivery, for example a redelivery from the Git host. Nothing was done, which is correct. |
-| `ignored` | The event is not one we scan on: an unlisted type, a pull request action that cannot change dependencies, or a push that deletes a branch or tag. |
+| `ignored` | The event is not one we scan on: an unlisted type, a pull request action that cannot change dependencies, or, from 0.31.1, a push that deletes a branch or tag. |
 | `skipped_active_scan` | The delivery was new and scannable, but that ref already had a queued or running scan, so no second one was started. |
 | `skipped_team_at_capacity` | The owning team is at its concurrent-scan cap (`SCAN_CONCURRENCY_CAP_PER_TEAM`). |
 | `skipped_disk_full` | The workspace volume is over `DISK_HARD_LIMIT_PCT`. Operator action needed. |

@@ -184,7 +184,7 @@
     "saving": "Saving…",
     "email": {
       "label": "Email",
-      "description": "Email to your registered address. Most notifications are not sent by email yet."
+      "description": "Your own notifications are not sent to your account's email address yet."
     },
     "slack": {
       "label": "Slack",
