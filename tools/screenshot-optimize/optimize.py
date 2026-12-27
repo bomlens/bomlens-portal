@@ -22,7 +22,13 @@ from pathlib import Path
 
 from PIL import Image
 
-QUALITIES = ("75-90", "90-100")
+#: pngquant settings. Every one is tried and the smallest file that keeps the
+#: colors wins; without dithering (``--nofs``) flat UI art compresses better.
+CANDIDATES = tuple(
+    (f"--quality={quality}", *dither)
+    for quality in ("75-90", "90-100")
+    for dither in ((), ("--nofs",))
+)
 #: Difference between the highest and lowest channel from which a color reads
 #: as a color rather than a gray.
 MIN_CHROMA = 60
@@ -59,22 +65,26 @@ def lost_colors(original: Path, candidate: Path) -> list[str]:
 
 def optimize(original: Path, output: Path) -> str:
     """Write ``output`` from ``original`` and return how it was reduced."""
-    used = "lossless"
+    used, best = "lossless", original.stat().st_size
     shutil.copyfile(original, output)
-    for quality in QUALITIES:
-        trial = output.with_suffix(".trial")
+    trial = output.with_suffix(".trial")
+    for options in CANDIDATES:
+        command = ["pngquant", *options, "--speed", "1", "--force"]
         done = subprocess.run(
-            ["pngquant", f"--quality={quality}", "--speed", "1", "--force",
-             "--skip-if-larger", "--output", str(trial), str(original)],
-            check=False,
+            [*command, "--output", str(trial), str(original)], check=False
         )
-        # Non-zero: the quality range cannot be met, or the result is larger.
-        if done.returncode == 0 and not lost_colors(original, trial):
+        # Non-zero: the quality range cannot be met.
+        if (
+            done.returncode == 0
+            and trial.stat().st_size < best
+            and not lost_colors(original, trial)
+        ):
+            used, best = " ".join(options), trial.stat().st_size
             trial.replace(output)
-            used = quality
-            break
         trial.unlink(missing_ok=True)
-    subprocess.run(["optipng", "-quiet", "-o2", "-strip", "all", str(output)], check=True)
+    subprocess.run(
+        ["optipng", "-quiet", "-o5", "-strip", "all", str(output)], check=True
+    )
     return used
 
 
@@ -87,8 +97,10 @@ def main(argv: list[str]) -> int:
         how = "" if check_only else optimize(original, output)
         lost = lost_colors(original, output)
         failed += bool(lost)
-        print(f"{original.name}: {how} {original.stat().st_size} -> {output.stat().st_size}"
-              + (f" LOST {' '.join(lost[:8])}" if lost else ""))
+        print(
+            f"{original.name}: {how} {original.stat().st_size} -> {output.stat().st_size}"
+            + (f" LOST {' '.join(lost[:8])}" if lost else "")
+        )
     return 1 if failed else 0
 
 
