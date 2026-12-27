@@ -145,7 +145,7 @@ flowchart LR
 | BomLens 엔진 이미지(`ghcr.io`) | 엔진 작업자(Docker 데몬을 통해) | 이미지 내려받기 요청 | `SCAN_BOMLENS_*` 이미지 설정. 오프라인 설치는 내장 엔진을 씁니다 |
 | 감사 로그 내보내기 | 기본 큐의 작업자 | 수집기로 보내는 감사 로그 항목 | `AUDIT_EXPORT_URL`(비어 있으면 내보내지 않음) |
 | 외부 로그인 제공자 | 백엔드 | GitHub, Google 또는 사내 OIDC 제공자와 주고받는 로그인 교환 | `GITHUB_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `OIDC_ISSUER`(비어 있으면 꺼짐) |
-| Sigstore(Fulcio, Rekor) | SBOM에 서명하는 작업자 | 서명 요청 | `COSIGN_KEYLESS`(기본 꺼짐) |
+| Sigstore(Fulcio, Rekor) | SBOM에 서명하는 작업자 | 서명 요청 | `COSIGN_KEYLESS`, 또는 Rekor만 쓰는 `COSIGN_KEY_REKOR_UPLOAD_ENABLED`(둘 다 기본 꺼짐) |
 | Let's Encrypt | `traefik` | 인증서 발급 요청 | Traefik 인증서 설정 |
 | SCANOSS | 스캔 작업자 | 소스 파일의 지문 | `SCANOSS_ENABLED`(기본 꺼짐) |
 | 코드 호스트 API | 백엔드와 작업자 | 커밋 상태, 풀 리퀘스트 코멘트, 개선 풀 리퀘스트 | VCS 연결과 이를 쓰는 기능 |

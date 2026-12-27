@@ -484,6 +484,7 @@ Compose 배포에는 오토스케일러 계층이 없으므로, 대기열이 밀
 
 | 키 | 기본값 | 읽는 위치 | 설명 |
 |---|---|---|---|
+| `COSIGN_KEY_REKOR_UPLOAD_ENABLED` | `false` | `config.py` | `COSIGN_KEY_PATH`로 서명할 때 모든 SBOM 서명과 attestation을 공개 Rekor 로그에도 기록합니다. 한번 남긴 기록은 지울 수 없습니다. 꺼 두면 아무것도 보내지 않고 인터넷 접속 없이 서명하지만, 서명을 만든 시각은 증명하지 못합니다. 참이나 거짓으로 읽을 수 없는 값이면 스캔에 서명하지 않습니다. keyless 서명은 항상 로그를 씁니다. [공개 Rekor 로그](../ci-integration/sbom-signature-verification.md#rekor)를 참고하십시오. |
 | `TICKET_WEBHOOK_URL` | (빈 값) | `config.py` | 티켓으로 만들 이벤트를 보낼 주소입니다. 비우면 꺼지고 아무것도 호출하지 않습니다. 포털은 구조화된 JSON 이벤트를 보내고, 티켓으로 바꾸는 일은 직접 만든 어댑터가 합니다. 전송은 백그라운드 작업이 합니다. |
 | `TICKET_WEBHOOK_TOKEN` | (빈 값) | `config.py` | 이벤트와 함께 보내는 Bearer 토큰입니다. 비우면 보내지 않습니다. 주소의 경로에 이미 비밀값이 들어 있으면 비워 두면 됩니다. |
 | `TICKET_WEBHOOK_EVENTS` | (빈 값) | `config.py` | 티켓으로 만들 이벤트 종류를 쉼표로 구분해 적습니다. 비우면 모든 종류를 뜻하지만, 한 사람에게만 보내는 종류(`account_security`, `password_reset`, `user_deactivated`)는 보내지 않습니다. 비웠을 때의 뜻은 알림 라우팅 규칙에서 조건을 비운 것과 같습니다. |

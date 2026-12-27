@@ -47,6 +47,7 @@ def _patch_persist(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         calls.append({"scan_uuid": scan_uuid, "kind": kind, "path": path, "sha256": sha256})
 
     monkeypatch.setattr(mod, "_persist_artifact", _fake_persist)
+    monkeypatch.setattr(mod, "_record_public_log", lambda *_a: None)
     return calls
 
 
@@ -119,11 +120,15 @@ def test_attest_skip_persists_nothing(tmp_path: Path, monkeypatch: pytest.Monkey
         lambda **_k: AttestResult(attested=False, skip_reason="cosign_not_installed"),
     )
     calls = _patch_persist(monkeypatch)
+    stages: list[str] = []
+    monkeypatch.setattr(mod, "record_stage_outcome", lambda _scan, stage: stages.append(stage))
 
     mod._attest_sbom(
         scan_uuid=uuid.uuid4(), project_id=uuid.uuid4(), sbom_path=sbom, workspace=tmp_path
     )
     assert calls == []
+    # The SBOM was signed, so signing is on and this is a failure.
+    assert stages == ["attest"]
 
 
 def test_attest_swallows_unexpected_adapter_error(
