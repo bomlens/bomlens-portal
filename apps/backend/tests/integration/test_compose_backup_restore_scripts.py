@@ -1065,7 +1065,9 @@ def test_restore_stops_every_service_that_writes_whatever_the_compose_file_has(
     # The last stop is the one docker-compose accepted.
     stop = max(i for i, argv in enumerate(calls) if argv[0] == "stop")
     [removal] = [i for i, argv in enumerate(calls) if argv[0] == "rm"]
-    [replay] = [i for i, argv in enumerate(calls) if "ON_ERROR_STOP=1" in argv]
+    [replay] = [
+        i for i, argv in enumerate(calls) if "PGAPPNAME=bomlens-portal-restore" in argv
+    ]
     assert worker in calls[replay]
     assert set(calls[stop][1:]) == set(services) - INFRASTRUCTURE
     assert calls[removal] == ["rm", "-f", *calls[stop][1:]]
