@@ -22,6 +22,7 @@ import { AdminHealthHarness } from "./AdminHealthHarness";
 import { AdminScansHarness } from "./AdminScansHarness";
 import { AdminTeamsHarness } from "./AdminTeamsHarness";
 import { AdminUsersHarness } from "./AdminUsersHarness";
+import { DEFAULT_BASE_URL } from "./urls";
 
 // We deliberately re-declare the supported-language tuple here instead of
 // importing from `@/lib/i18n`. The product i18n module pulls in JSON locale
@@ -33,8 +34,6 @@ import { AdminUsersHarness } from "./AdminUsersHarness";
 // the contract.
 const SUPPORTED_LANGUAGES = ["en", "ko"] as const;
 type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
-
-const DEFAULT_BASE_URL = "http://localhost:5173";
 
 export class PortalPage {
   readonly page: Page;

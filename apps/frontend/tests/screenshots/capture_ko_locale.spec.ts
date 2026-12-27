@@ -34,6 +34,7 @@
 import { test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
+import { NotificationsHarness } from "../_harness/NotificationsHarness";
 import {
   applyAuthFromSeed,
   captureLocaleScreenshot,
@@ -91,6 +92,7 @@ test.describe.serial("@screenshots-ko user-guide (authenticated, ko)", () => {
     await page
       .getByTestId("notifications-prefs-section")
       .waitFor({ state: "visible", timeout: 10_000 });
+    await new NotificationsHarness(page).expectPreferencesLoaded();
     await captureLocaleScreenshot(page, "user-notifications-prefs", "ko");
   });
 });

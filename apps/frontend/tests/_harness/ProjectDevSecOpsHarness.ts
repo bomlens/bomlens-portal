@@ -9,9 +9,9 @@ import { gzipSync } from "node:zlib";
 import { expect, type Locator, type Route } from "@playwright/test";
 
 import { PortalPage } from "./PortalPage";
+import { DEFAULT_API_URL } from "./urls";
 
 const TIMEOUT = 10_000;
-const BACKEND_URL = process.env.E2E_BACKEND_URL ?? "http://localhost:8000";
 
 export type CheckKey =
   | "secret_detection"
@@ -905,13 +905,13 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     password: string,
     projectId: string,
   ): Promise<string> {
-    const login = await this.page.request.post(`${BACKEND_URL}/auth/login`, {
+    const login = await this.page.request.post(`${DEFAULT_API_URL}/auth/login`, {
       data: { email, password },
     });
     expect(login.ok(), await login.text()).toBe(true);
     const { access_token: token } = (await login.json()) as { access_token: string };
     const response = await this.page.request.get(
-      `${BACKEND_URL}/v1/projects/${projectId}/vulnerabilities`,
+      `${DEFAULT_API_URL}/v1/projects/${projectId}/vulnerabilities`,
       { headers: { Authorization: `Bearer ${token}` } },
     );
     expect(response.ok(), await response.text()).toBe(true);
@@ -1431,7 +1431,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     password: string,
     projectId: string,
   ): Promise<boolean> {
-    const login = await this.page.request.post(`${BACKEND_URL}/auth/login`, {
+    const login = await this.page.request.post(`${DEFAULT_API_URL}/auth/login`, {
       data: { email, password },
     });
     expect(login.ok(), await login.text()).toBe(true);
@@ -1439,13 +1439,13 @@ export class ProjectDevSecOpsHarness extends PortalPage {
       access_token: string;
     };
     const headers = { Authorization: `Bearer ${token}` };
-    const about = await this.page.request.get(`${BACKEND_URL}/v1/about`, { headers });
+    const about = await this.page.request.get(`${DEFAULT_API_URL}/v1/about`, { headers });
     expect(about.ok()).toBe(true);
     const enabled =
       ((await about.json()) as { features?: Record<string, boolean> }).features
         ?.security_finding_states === true;
     const response = await this.page.request.get(
-      `${BACKEND_URL}/v1/projects/${projectId}/findings?limit=1`,
+      `${DEFAULT_API_URL}/v1/projects/${projectId}/findings?limit=1`,
       { headers },
     );
     if (enabled) {
@@ -1464,7 +1464,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
     password: string,
     projectId: string,
   ): Promise<string> {
-    const login = await this.page.request.post(`${BACKEND_URL}/auth/login`, {
+    const login = await this.page.request.post(`${DEFAULT_API_URL}/auth/login`, {
       data: { email, password },
     });
     expect(login.ok(), await login.text()).toBe(true);
@@ -1495,7 +1495,7 @@ export class ProjectDevSecOpsHarness extends PortalPage {
       ],
     };
     const response = await this.page.request.post(
-      `${BACKEND_URL}/v1/projects/${projectId}/security-checks/sarif`,
+      `${DEFAULT_API_URL}/v1/projects/${projectId}/security-checks/sarif`,
       {
         headers: { Authorization: `Bearer ${token}` },
         multipart: {

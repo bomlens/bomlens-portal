@@ -974,7 +974,7 @@ ok "super admin account ready"
 # 7. Done
 # ---------------------------------------------------------------------------
 title "Installation complete"
-ok "BomLens Portal is running at: ${BOLD}$public_url${RESET}"
+ok "BomLens Portal is running at: $public_url"
 note "Login:           $admin_email"
 note "Admin panel:     $public_url/admin"
 note ""

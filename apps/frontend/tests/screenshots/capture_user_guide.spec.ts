@@ -253,14 +253,14 @@ test.describe.serial("@screenshots user-guide/components-and-licenses", () => {
     await captureScreenshot(page, "user-components-list");
   });
 
-  test("user-licenses-donut — Licenses tab distribution", async ({ page }) => {
+  test("user-licenses-list: license rows of the Compliance tab", async ({ page }) => {
     const portal = new PortalPage(page);
     await portal.gotoProjects();
     await portal.openProjectDetail(primaryProject());
     await portal.expectProjectDetailMounted();
     await portal.selectLicensesTab();
     await portal.expectLicensesTabReady();
-    await captureScreenshot(page, "user-licenses-donut");
+    await captureScreenshot(page, "user-licenses-list");
   });
 });
 
@@ -336,25 +336,23 @@ test.describe.serial("@screenshots user-guide/vulnerabilities", () => {
 });
 
 // ════════════════════════════════════════════════════════════════════
-// approvals (empty inbox — fresh super-admin without policy hits)
+// approvals
 // ════════════════════════════════════════════════════════════════════
 
 test.describe.serial("@screenshots user-guide/approvals", () => {
   test.beforeEach(async ({ page }) => {
     await applyAuthFromSeed(page);
+    // The seed creates no approval requests, and an empty inbox shows
+    // nothing the guide talks about.
+    await ensureSeededPendingApproval();
   });
 
-  // The empty inbox is itself a valid guide asset — most fresh
-  // installations land on this view until the first policy hit. The
-  // harness mount predicate now keys on the always-rendered table +
-  // pagination wrappers (rather than the empty-tbody zero-height race
-  // the original `tbody OR empty-cell` fallback hit) so the capture
-  // settles deterministically.
-  test("user-approvals-inbox — approvals page mounted (empty until policy hits)", async ({
+  test("user-approvals-inbox: inbox with a pending request", async ({
     page,
   }) => {
     const approvals = new ApprovalsHarness(page);
     await approvals.gotoApprovals();
+    await approvals.expectAnyRow();
     await captureScreenshot(page, "user-approvals-inbox");
   });
 
@@ -367,7 +365,6 @@ test.describe.serial("@screenshots user-guide/approvals", () => {
   test("user-approvals-decision-drawer — drawer with Start Review / Reject decision buttons", async ({
     page,
   }) => {
-    await ensureSeededPendingApproval();
     const approvals = new ApprovalsHarness(page);
     await approvals.gotoApprovals();
     await approvals.openFirstRowDrawer();
@@ -497,6 +494,7 @@ test.describe.serial("@screenshots user-guide/notifications", () => {
     const notif = new NotificationsHarness(page);
     await notif.gotoNotifications();
     await notif.gotoPreferences();
+    await notif.expectPreferencesLoaded();
     await captureSection(
       page,
       "user-notifications-prefs",
