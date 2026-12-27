@@ -176,6 +176,15 @@ def uploaded(token: str, name: str, project: Path) -> tuple[str, dict]:
     return pid, {"kind": "source", "metadata": request}
 
 
+def not_in_the_public_log(label: str, ended: str, metadata: dict) -> None:
+    """The value is written before the signature: only a failed scan may lack it."""
+    logged = metadata.get("signature_public_log")
+    check(
+        logged is False or (logged is None and ended == "failed"),
+        f"{label}: no signature is in the public log ({logged})",
+    )
+
+
 def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
          needles: dict[str, bytes]) -> None:
     label = f"{kind}, {'with' if login else 'without'} the login"
@@ -191,6 +200,7 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
           "| stage 1 exit", run.get("stage1_exit_code"), "| files", run.get("registry_files"),
           "| degraded", json.dumps(metadata.get("stage_outcomes"))[:600])
     check(run.get("registry_files") == ROLES, f"{label}: the metadata names the roles")
+    not_in_the_public_log(label, ended, metadata)
 
     status, sbom = get(token, f"/v1/projects/{pid}/sbom?format=cyclonedx-json")
     found = case.internal_components(json.loads(sbom)) if status == 200 else set()
@@ -241,9 +251,6 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
         read = any(True for d in member for _ in case.find(d, case.forms("", says)))
         check(read, f"{label}: signature bundle: {end}")
     search(f"{label}: signature bundle", signed, needles)
-    # Written before the signature, so a missing value is a failure too.
-    logged = metadata.get("signature_public_log")
-    check(logged is False, f"{label}: the signature is not in the public log ({logged})")
     status, text = get(token, f"/v1/scans/{sid}/log")
     check(status == 200 and len(text) > 0, f"{label}: the scan log (HTTP {status})")
     search(f"{label}: scan log", {"log": text}, needles)
@@ -262,6 +269,7 @@ def go_scan(token: str, work: Path, volume: Path) -> None:
     metadata = row.get("metadata") or row.get("scan_metadata") or {}
     run = metadata.get("scan_engine_run") or {}
     check(run.get("registry_files") == ROLES, "go: the scan had the files")
+    not_in_the_public_log("go", ended, metadata)
     cache = output(
         "sudo", "find", str(folder / "during" / sid / "bomlens"), "-path", "*/tmp-*/pkg/mod/*",
         "-type", "d", "!", "-perm", "-200",

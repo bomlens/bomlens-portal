@@ -97,7 +97,7 @@ def main() -> int:
         """Stage 1's Gradle settings: a link, which a search for the password skips."""
         found = subprocess.run(  # noqa: S603
             ["sudo", "find", str(folder / "bomlens"), "-path", "*/tmp-*",
-             "-name", "gradle.properties"], capture_output=True, check=False,
+             "-type", "l", "-name", "gradle.properties"], capture_output=True, check=False,
         )
         return [str(Path(p).relative_to(folder)) for p in found.stdout.decode().splitlines()]
 

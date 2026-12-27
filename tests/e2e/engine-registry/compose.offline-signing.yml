@@ -5,8 +5,9 @@
 # the engine worker a signing key. An entry in the public transparency log
 # cannot be deleted, and this key and these SBOMs belong to one test run.
 #
-# The product keeps key signatures out of the log by default. Should that ever
-# change, the log's name leads nowhere: signing fails, and so does the check.
+# The product keeps key signatures out of the log by default. As a second guard
+# one name, rekor.sigstore.dev, leads nowhere, so an entry sent to it fails and
+# so does the check. No other name of the log is blocked.
 services:
   worker-engine:
     environment:
