@@ -71,6 +71,8 @@ The command refuses unless an approved request exists, and the database refuses 
 
 Everything the command does runs in one transaction. A refusal leaves nothing half-done.
 
+The value of `DATABASE_URL_OWNER` can be in quotes in `.env`. If it is not a valid URL, the command names the variable and exits with `2`. The usual reason is an `@` in the password: write it as `%40`.
+
 On Kubernetes the command runs inside the backend pod. The pod does not carry the owner credential, so pass it in from the secret that holds `DATABASE_URL_OWNER`. Replace the names with yours:
 
 ```bash

@@ -83,6 +83,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   from the project's group path, as the other project writes do, so a
   `developer` or higher in a group above can record. The records of an archived
   project are read-only: a change answers 409 until the project is restored.
+- The portal, the database migration, `python -m scripts.anonymise_user` and
+  `python -m scripts.reencrypt_secrets` read a database address that is in
+  quotes. When the value is not a valid URL, they name the variable and stop.
 - `python -m scripts.sca_identity_backfill --check` skips an audit row that
   holds an invalid finding id, with a warning.
 - The obligation catalog's patent entries follow the license texts. GPL-2.0

@@ -32,7 +32,7 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from sqlalchemy import engine_from_config, make_url, pool, text
+from sqlalchemy import engine_from_config, pool, text
 
 from alembic import context
 
@@ -58,6 +58,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from core.config import database_url_owner_sync  # noqa: E402  (import after sys.path tweak)
+from core.database_url import DatabaseUrlError  # noqa: E402
 from core.db_errors import ENGINE_OPTIONS  # noqa: E402
 from models import Base  # noqa: E402  (import after sys.path tweak)
 
@@ -73,17 +74,13 @@ def _resolved_url() -> str:
     # Use the owner DSN so DDL has table ownership. Falls back to
     # DATABASE_URL when DATABASE_URL_OWNER is unset (legacy / dev /
     # single-role deployments).
-    url = database_url_owner_sync()
     try:
-        make_url(url)
-    except Exception:
-        # The error of a DSN that does not parse can quote part of it, and a
-        # password with an unescaped ``:``, ``/`` or ``@`` is the usual cause.
-        raise SystemExit(
-            "The database URL for the migration (DATABASE_URL_OWNER, or DATABASE_URL) is not a "
-            "valid URL. Percent-encode the special characters in its password."
-        ) from None
-    return url
+        return database_url_owner_sync()
+    except DatabaseUrlError:
+        # Both names: install.sh and upgrade.sh hand the owner's URL over as
+        # DATABASE_URL.
+        error = DatabaseUrlError("DATABASE_URL_OWNER, or DATABASE_URL when it is not set,")
+        raise SystemExit(f"The migration cannot start: {error}") from None
 
 
 def run_migrations_offline() -> None:

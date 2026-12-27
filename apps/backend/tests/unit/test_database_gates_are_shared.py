@@ -52,6 +52,10 @@ EXEMPT: dict[str, str] = {
     "unit/test_alembic_env_url.py": (
         "runs alembic only with a URL it must refuse, before any connection"
     ),
+    "unit/test_database_url.py": (
+        "Tests the tool itself: how database_url() and the commands read or "
+        "refuse a URL, before any connection"
+    ),
     "unit/core/test_config_database_url.py": (
         "Tests the tool itself: core.config.database_url is the subject, and it "
         "is exercised by deleting DATABASE_URL from the environment. Gating on "

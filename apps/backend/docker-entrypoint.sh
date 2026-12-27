@@ -128,10 +128,16 @@ if [ "$migrate" -eq 1 ]; then
   i=1
   db_ready=0
   while [ "$i" -le "$attempts" ]; do
-    if alembic current >/dev/null 2>&1; then
+    if reason=$(alembic current 2>&1 >/dev/null); then
       db_ready=1
       log "database reachable (alembic current ok) after attempt ${i}/${attempts}"
       break
+    fi
+    # alembic/env.py: the URL cannot be used, so another attempt is no help.
+    refused=$(printf '%s\n' "$reason" | grep '^The migration cannot start:' || true)
+    if [ -n "$refused" ]; then
+      log "ERROR: $refused"
+      exit 1
     fi
     if [ "$i" -lt "$attempts" ]; then
       log "database not reachable yet (attempt ${i}/${attempts}); retrying in ${delay}s"
