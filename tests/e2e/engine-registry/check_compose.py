@@ -378,14 +378,15 @@ def broken_settings(token: str, url: str, work: Path, volume: Path, settings: Pa
     print(f"\n== {label}", flush=True)
     folder = work / "broken"
     case.maven_project(folder / "project", url)
-    pid, body = uploaded(token, "registry-broken", folder / "project")
+    # From the repository's branch: a scan that gets no login never reads the file.
+    pid, body = from_git(token, "registry-broken", folder / "project"), of_ref(BRANCH)
     path = settings / "settings.xml"
     whole = path.read_text(encoding="utf-8")
     assert password in whole
     path.write_text(whole.replace(password, f"{password}&"), encoding="utf-8")
     try:
         with Watch(volume, folder / "during") as watch:
-            _sid, ended, row, _ = golden._run_scan(API, token, pid, body)
+            sid, ended, row, _ = golden._run_scan(API, token, pid, body)
     finally:
         path.write_text(whole, encoding="utf-8")
     text = json.dumps(row)
@@ -396,10 +397,9 @@ def broken_settings(token: str, url: str, work: Path, volume: Path, settings: Pa
     )
     during = files_under(folder / "during")
     started = any(b"/bomlens-settings/" in data for data in watch.inspected.values())
-    logs = [n for n in during if n.endswith("bomlens-stage1.log")]
+    logs = [n for n in during if n.startswith(sid) and n.endswith("bomlens-stage1.log")]
     check(not started and not logs, f"{label}: no container was started {logs}")
-    # An uploaded project was there, so the copy is not an empty one.
-    check(bool(during), f"{label}: the workspace was copied")
+    check(any(n.startswith(sid) for n in during), f"{label}: its workspace was captured")
     search(f"{label}: the workspace", during, needles)
     search(f"{label}: the scan's row in the API", {"row": text.encode()}, needles)
 
