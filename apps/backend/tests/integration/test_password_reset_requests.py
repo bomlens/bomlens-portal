@@ -479,7 +479,7 @@ async def test_two_links_used_at_once_change_the_password_once(
 
 
 def test_every_password_change_ends_the_links() -> None:
-    """The callers of ``set_password`` and where each one ends the links.
+    """The callers of ``set_password``, or its async form, and where each one ends the links.
 
     A new caller has to end them too, in the same transaction, and be added.
     """
@@ -492,7 +492,7 @@ def test_every_password_change_ends_the_links() -> None:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call):
                 name = getattr(node.func, "id", getattr(node.func, "attr", None))
-                if name == "set_password":
+                if name in {"set_password", "set_password_async"}:
                     callers.add(relative)
     assert callers == {
         "services/password_reset_service.py",  # test_using_one_link_ends_the_others

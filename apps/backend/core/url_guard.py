@@ -191,6 +191,15 @@ _SCP_USER_RE = re.compile(r"\A[A-Za-z0-9._~+-]+\Z")
 _SCP_HOST_RE = re.compile(r"\A[A-Za-z0-9.-]+\Z")
 
 
+def is_ssh_git_url(url: str) -> bool:
+    """Whether ``git`` would open ``url`` over SSH: ``ssh://``, ``git+ssh://``
+    or the ``user@host:path`` form."""
+    candidate = url.strip()
+    if "://" in candidate:
+        return candidate.split("://", 1)[0].lower() in {"ssh", "git+ssh"}
+    return _strip_scp_form(candidate) is not None
+
+
 def _scp_split_differs(url: str) -> bool:
     """Whether ``git`` would split this SCP-style URL differently from us.
 
@@ -253,6 +262,10 @@ def _resolve_host_addresses(
     return out
 
 
+# A tab or line break inside an address: ``urlsplit`` drops it and ``git`` does
+# not, so the two would read different addresses.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+
 _CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")  # RFC 6598
 
 
@@ -310,6 +323,8 @@ def _validate_and_resolve(
     candidate = url.strip()
     if len(candidate) > _MAX_URL_LENGTH:
         raise error_cls(f"{field_name} exceeds {_MAX_URL_LENGTH} characters")
+    if _CONTROL_CHARACTERS.search(candidate):
+        raise error_cls(f"{field_name} must not contain a tab, a line break or a control character")
 
     # Translate the SCP-style form (git@host:path) into ssh:// before parsing.
     # urlsplit treats scp form as path-only, which would let internal hosts
@@ -514,6 +529,7 @@ __all__ = [
     "TicketUrlValidationError",
     "UrlValidationError",
     "validate_git_url",
+    "is_ssh_git_url",
     "validate_git_url_with_ip",
     "screen_code_host",
     "screen_code_host_name",

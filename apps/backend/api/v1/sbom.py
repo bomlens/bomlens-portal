@@ -6,7 +6,8 @@ SBOM export HTTP surface — Phase 3 (Step 4).
 Endpoint:
   - GET /v1/projects/{project_id}/sbom?format=...
 
-Auth: every route requires a valid access token (``require_role("developer")``).
+Auth: every read requires a valid access token (``require_role("viewer")``);
+uploading an SBOM requires developer.
 IDOR is enforced inline — outsiders see 404 (existence-hide), exactly as for
 component detail. We use 404-not-403 here because the SBOM endpoint is the
 only one in the project surface that can leak structural details (component
@@ -375,7 +376,7 @@ async def export_project_sbom_endpoint(
 # service layer (see ``services/sbom_signature.py``).
 #
 # Auth + IDOR are identical to the SBOM export endpoint above: every route needs
-# a valid access token (``require_role("developer")``) and re-uses ``get_project``
+# a valid access token (``require_role("viewer")``) and re-uses ``get_project``
 # so an outsider sees a 404 (existence-hide), never a 403. A scan that was never
 # signed (signing skipped) has no signature artifacts, so the locators return
 # None and we surface a 404 with an actionable RFC 7807 envelope.

@@ -41,6 +41,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -48,6 +49,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_ROOT = REPO_ROOT / "apps" / "backend"
 DEFAULT_OUTPUT = REPO_ROOT / "docs-site" / "static" / "openapi.json"
+CHART = REPO_ROOT / "charts" / "trustedoss" / "Chart.yaml"
 
 # Placeholder runtime env so ``import main`` succeeds without real services.
 # These are NOT used by ``app.openapi()`` — they only satisfy module-level /
@@ -62,8 +64,18 @@ _DUMMY_ENV = {
 }
 
 
+def release_version() -> str:
+    """The release the committed document names: the chart's ``appVersion``,
+    which ``tools/release-refs`` keeps at the newest release."""
+    match = re.search(r'^appVersion: "([^"]+)"$', CHART.read_text(encoding="utf-8"), re.M)
+    if match is None:
+        raise SystemExit(f"no appVersion in {CHART}")
+    return match.group(1)
+
+
 def _build_spec() -> dict:
     """Import the FastAPI app (read-only) and return its OpenAPI schema."""
+    os.environ["TRUSTEDOSS_VERSION"] = release_version()
     for key, value in _DUMMY_ENV.items():
         os.environ.setdefault(key, value)
 

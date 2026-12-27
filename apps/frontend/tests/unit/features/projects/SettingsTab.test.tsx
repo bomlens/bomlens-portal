@@ -93,6 +93,53 @@ describe("SettingsTab", () => {
     mockedUnarchive.mockReset();
   });
 
+  it.each(["git@github.com:org/repo.git", "ssh://git@github.com/org/repo.git"])(
+    "saves other settings of a project registered with %s, and says it cannot be cloned",
+    async (address) => {
+      const user = userEvent.setup();
+      const stored = project({ git_url: address });
+      mockedUpdate.mockResolvedValue(stored);
+      renderTab(stored);
+      expect(screen.getByTestId("settings-git-url-ssh-hint")).toHaveTextContent(/HTTPS/);
+
+      const name = screen.getByTestId("settings-name-input");
+      await user.clear(name);
+      await user.type(name, "Renamed");
+      await user.click(screen.getByTestId("settings-save-button"));
+      await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+      expect(mockedUpdate.mock.calls[0]?.[1]).toMatchObject({
+        name: "Renamed",
+        git_url: address,
+      });
+    },
+  );
+
+  it.each(["ssh", "git"])("refuses a password in an %s:// address", async (scheme) => {
+    const user = userEvent.setup();
+    renderTab();
+    const url = screen.getByTestId("settings-git-url-input");
+    await user.clear(url);
+    await user.type(url, `${scheme}://git:hunter2@github.com/org/repo.git`);
+    await user.click(screen.getByTestId("settings-save-button"));
+    expect(await screen.findByTestId("settings-git-url-error")).toHaveTextContent(/password/i);
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("saves other settings when the stored SSH address comes back masked", async () => {
+    const user = userEvent.setup();
+    const stored = project({ git_url: "ssh://git:***@github.com/org/repo.git" });
+    mockedUpdate.mockResolvedValue(stored);
+    renderTab(stored);
+    await user.type(screen.getByTestId("settings-name-input"), " two");
+    await user.click(screen.getByTestId("settings-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows no SSH hint for an HTTPS address", () => {
+    renderTab();
+    expect(screen.queryByTestId("settings-git-url-ssh-hint")).toBeNull();
+  });
+
   it("pre-fills the form with the project's current values", () => {
     renderTab();
     const name = screen.getByTestId("settings-name-input") as HTMLInputElement;

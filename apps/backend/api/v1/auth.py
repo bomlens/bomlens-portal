@@ -21,7 +21,6 @@ works against `localhost` browsers.
 
 from __future__ import annotations
 
-import json
 import uuid
 
 import structlog
@@ -49,6 +48,7 @@ from core.login_throttle import (
     spend_attempt,
     spend_once,
 )
+from core.openapi import problem_response_entry
 from core.ratelimit import LOGIN_RATE_LIMIT, limiter
 from core.security import (
     MFA_PENDING_EXPIRE_MINUTES,
@@ -64,6 +64,7 @@ from schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     MembershipPublic,
+    MfaRequiredResponse,
     MfaVerifyRequest,
     RegisterRequest,
     ResetPasswordRequest,
@@ -99,6 +100,10 @@ log = structlog.get_logger("auth.api")
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/auth"
 
+_TOO_MANY_ATTEMPTS = problem_response_entry(
+    "Too many attempts. `Retry-After` says when to try again."
+)
+
 
 def _mfa_required_response(user: User) -> Response:
     """202 with a pending token: the password was right, a code is owed.
@@ -107,15 +112,15 @@ def _mfa_required_response(user: User) -> Response:
     refused. The body carries the pending token rather than a cookie, so
     nothing about this response resembles a session.
     """
-    body = {
-        "mfa_required": True,
-        "mfa_token": create_mfa_pending_token(
+    body = MfaRequiredResponse(
+        mfa_required=True,
+        mfa_token=create_mfa_pending_token(
             subject=str(user.id), token_type=TOKEN_TYPE_MFA_PENDING
         ),
-        "expires_in": MFA_PENDING_EXPIRE_MINUTES * 60,
-    }
+        expires_in=MFA_PENDING_EXPIRE_MINUTES * 60,
+    )
     return Response(
-        content=json.dumps(body),
+        content=body.model_dump_json(),
         media_type="application/json",
         status_code=status.HTTP_202_ACCEPTED,
     )
@@ -243,6 +248,13 @@ del _name
     "/login",
     response_model=TokenResponse,
     summary="Login (public, rate limited)",
+    responses={
+        202: {
+            "model": MfaRequiredResponse,
+            "description": "The password is right and the account has a second factor.",
+        },
+        429: _TOO_MANY_ATTEMPTS,
+    },
 )
 @limiter.limit(LOGIN_RATE_LIMIT)
 async def login(
@@ -254,6 +266,7 @@ async def login(
     Public — no authentication required, but limited to 5 attempts/minute/IP.
 
     On success: 200 + access_token in the body, refresh as HttpOnly cookie.
+    With a second factor on the account: 202 + `mfa_token`, and no session yet.
     On bad credentials: 401 problem+json.
     """
     # Refused before the password is looked at, and refused the same way
@@ -400,6 +413,7 @@ async def refresh(
     "/mfa/verify",
     response_model=TokenResponse,
     summary="Finish a sign-in by supplying the second factor (public, rate limited)",
+    responses={429: _TOO_MANY_ATTEMPTS},
 )
 @limiter.limit(LOGIN_RATE_LIMIT)
 async def mfa_verify(

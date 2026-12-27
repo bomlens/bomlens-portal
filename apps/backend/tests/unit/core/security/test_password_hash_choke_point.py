@@ -253,7 +253,7 @@ def _sync_bcrypt_calls_inside_async(path: Path) -> list[tuple[int, str]]:
     one, and neither is the same call made from a synchronous helper (which
     blocks nothing but its own caller).
     """
-    blocking = {"hash_password", "verify_password"}
+    blocking = {"hash_password", "verify_password", "set_password"}
     found: list[tuple[int, str]] = []
 
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -303,7 +303,7 @@ def test_no_coroutine_hashes_a_password_on_the_event_loop() -> None:
     }
     assert not offenders, (
         f"these modules hash a password on the event loop: {sorted(offenders)}. "
-        "Use hash_password_async / verify_password_async so the ~213ms per "
+        "Use hash_password_async / verify_password_async / set_password_async so the ~213ms per "
         "call runs in a thread instead of stalling every other request this "
         "worker is serving."
     )

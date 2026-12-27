@@ -47,7 +47,7 @@ Every other request in the collection needs `{{bearerToken}}` set the same way b
 
 ## Regenerating it
 
-The committed file is only a fallback for local doc builds and can be older than the code; the published docs site regenerates it on every deploy (`tools/postman/dump_postman_collection.mjs`, run by `.github/workflows/docs.yml` right after the OpenAPI spec). To regenerate it yourself, regenerate the OpenAPI spec first, because the collection is built from it: Run these from the repository root, with the backend's Python dependencies installed.
+CI fails when the committed OpenAPI spec does not match the code, or the committed collection does not match the spec. The published docs site also regenerates both on every deploy. After a change to the API, regenerate both files and commit them; start with the OpenAPI spec, because the collection is built from it. Run these from the repository root on Python 3.12, with the backend's Python dependencies installed.
 
 ```bash
 python scripts/dump_openapi.py

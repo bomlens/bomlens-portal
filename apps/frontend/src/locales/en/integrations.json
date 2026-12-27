@@ -112,7 +112,7 @@
   },
   "webhooks": {
     "section_title": "Webhook URLs",
-    "section_description": "Point your repository's webhook configuration to one of these URLs. The shared secret is issued per project and is shown once when it is issued; a team admin can issue one from the project's webhook settings.",
+    "section_description": "Point your repository's webhook configuration to one of these URLs. The shared secret is issued per project and is shown once when it is issued; a team admin issues one with POST /v1/projects/{project_id}/webhook-secret. There is no screen for it.",
     "github": {
       "label": "GitHub",
       "header": "Header: X-Hub-Signature-256 (HMAC-SHA256 of the body)"

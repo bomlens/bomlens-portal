@@ -87,7 +87,7 @@ from core.security import (
     hash_password,
     hash_password_async,
     normalize_email,
-    set_password,
+    set_password_async,
     verify_password_async,
 )
 from models import PasswordResetToken, User
@@ -514,10 +514,10 @@ async def consume_reset_token(
     # person. Asking for one names nobody: anybody can ask for any address.
     bind_audit_actor(user.id)
 
-    # Rotate the password. `set_password` also stamps `password_changed_at`,
+    # Rotate the password. `set_password_async` also stamps `password_changed_at`,
     # which is what refuses the access tokens already in circulation; assigning
     # the hash directly would leave those alive until they expire.
-    set_password(user, new_password)
+    await set_password_async(user, new_password)
 
     # Mark the token consumed.
     used.used_at = now

@@ -12,6 +12,11 @@
       "note": "released container image tag"
     },
     {
+      "file": "docs-site/static/openapi.json",
+      "pattern": "^    \"version\": \"(\\d+\\.\\d+\\.\\d+)\"$",
+      "note": "info.version of the published API document"
+    },
+    {
       "file": "charts/trustedoss/values.yaml",
       "pattern": "^  tag: \"(\\d+\\.\\d+\\.\\d+)\"$",
       "note": "image.tag default a chart install pulls"

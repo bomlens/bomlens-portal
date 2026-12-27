@@ -117,6 +117,30 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   Action asks for the gate of the scan it started, not of the ref's latest
   result. The Action's SARIF file describes that scan too. Copy the Jenkins
   example again to get this. Without the pin the requests are unchanged.
+- The API reference names every status the result upload answers with (408, 409,
+  413, 415, 429 and 503 were missing), the 202 of a sign-in that still needs
+  its second factor, and the body of the 404 of a project's effective scan
+  schedule.
+- `info.version` of the API document is the version of the running image, and of
+  the latest release in the published file. It was a fixed `2.2.0`.
+- A notification routing rule can name `new_critical_cve`, the kind sent for a
+  new Critical or High CVE, and a rule that names `cve_detected` now covers the
+  same event.
+- Creating a service account and setting a new password from a reset link no
+  longer hold up other requests while the password hash is computed.
+- The webhook section of the integrations screen says how the secret is issued.
+  It pointed to a settings screen that does not exist.
+- The closing notes of `install.sh` and `upgrade.sh` name only screens and
+  buttons that exist.
+- A project can keep an SSH repository address: the Settings tab saves it, the
+  registration and Settings screens say that source scans need the HTTPS clone
+  URL, and a source scan of such a project fails with that reason. The screens
+  take no password in an SSH or `git://` address, and project responses and the
+  audit log show one as `***`.
+- A repository or ticket address with a tab, a line break or another control
+  character in it is refused.
+- The published OpenAPI document and Postman collection match the code: CI
+  fails when either committed file is out of date.
 - The BomLens scan engine is updated from 1.15.7 to 1.19.0. Results can
   differ from earlier scans of the same target: the engine marks Go
   modules that only a macOS or Windows build uses as `scope: excluded` (still

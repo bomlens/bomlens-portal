@@ -103,7 +103,8 @@
     "description_placeholder": "간단한 설명 (선택사항)",
     "git_url_label": "Git URL",
     "git_url_placeholder": "https://github.com/org/repo",
-    "git_url_hint": "선택. 비워 두면 스캔 시 .zip 또는 폴더를 업로드할 수 있습니다. HTTPS·SSH(git@host:…)·git+ssh URL을 지원합니다. 비공개 저장소는 여기에 토큰 없이 등록한 뒤, 첫 스캔 전에 설정 탭에서 액세스 토큰을 저장하세요.",
+    "git_url_hint": "선택. 비워 두면 스캔 시 .zip 또는 폴더를 업로드할 수 있습니다. HTTPS 클론 URL을 쓰세요. 비공개 저장소는 여기에 토큰 없이 등록한 뒤, 첫 스캔 전에 설정 탭에서 액세스 토큰을 저장하세요.",
+    "git_url_ssh_hint": "포털은 SSH로 저장소를 복제할 수 없습니다. 소스 스캔을 하려면 HTTPS 클론 URL을 쓰세요. SSH 주소도 저장은 됩니다.",
     "default_branch_label": "기본 브랜치",
     "default_branch_placeholder": "main (선택)",
     "team_label": "팀",
@@ -120,6 +121,7 @@
     "error_name_max": "이름은 100자 이하여야 합니다",
     "error_description_max": "설명은 500자 이하여야 합니다",
     "error_git_url_invalid": "유효한 저장소 URL을 입력하세요 (https://, ssh://, git@host:…, git+ssh://)",
+    "error_git_url_password": "주소에서 비밀번호를 빼세요. 예: ssh://git@host/org/repo",
     "error_default_branch_invalid": "브랜치 이름은 영문·숫자와 . _ / - 만 사용할 수 있습니다",
     "error_failed": "프로젝트를 등록하지 못했습니다.",
     "errors": {

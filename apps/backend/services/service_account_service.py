@@ -32,7 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.authz import super_admin_reaches
-from core.security import CurrentUser, forget_principal, hash_password
+from core.security import CurrentUser, forget_principal, hash_password_async
 from models import Membership, Team, User
 
 log = structlog.get_logger("services.service_account")
@@ -102,7 +102,7 @@ async def _can_administer_team(
     return actor.team_roles.get(team_id) in {"group_admin", "super_admin"}
 
 
-def _unusable_password() -> str:
+async def _unusable_password() -> str:
     """A hash nothing can present a password for.
 
     A real bcrypt hash of a value nobody holds, rather than a sentinel string:
@@ -111,7 +111,7 @@ def _unusable_password() -> str:
     timing and leaves no shape in the column that a future reader could take
     for a marker to special-case.
     """
-    return hash_password(secrets.token_urlsafe(48))
+    return await hash_password_async(secrets.token_urlsafe(48))
 
 
 def _address_for(slug: str, team_id: uuid.UUID) -> str:
@@ -178,7 +178,7 @@ async def create_service_account(
 
     account = User(
         email=_address_for(slug, team_id),
-        hashed_password=_unusable_password(),
+        hashed_password=await _unusable_password(),
         full_name=display_name.strip() or slug,
         is_active=True,
         is_superuser=False,

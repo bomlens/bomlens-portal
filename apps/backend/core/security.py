@@ -196,9 +196,20 @@ def set_password(user: Any, plain: str) -> None:
 
     Typed loosely on purpose: ``models`` imports from this module, so naming
     ``User`` here would be a cycle. ``test_password_change_invalidates_tokens``
-    asserts every production path that rotates a hash comes through here.
+    asserts every production path that rotates a hash comes through here, or
+    through :func:`set_password_async` in a request.
     """
-    user.hashed_password = hash_password(plain)
+    _store_password_hash(user, hash_password(plain))
+
+
+async def set_password_async(user: Any, plain: str) -> None:
+    """Same as :func:`set_password`, with the hash computed off the event loop."""
+    _store_password_hash(user, await hash_password_async(plain))
+
+
+def _store_password_hash(user: Any, password_hash: str) -> None:
+    """The two halves of a password change, for the two callers above."""
+    user.hashed_password = password_hash
     user.password_changed_at = datetime.now(UTC)
     # The permission cache is keyed by user, not by token, so an entry warmed
     # before this call carries the OLD timestamp and would keep serving tokens
@@ -986,6 +997,8 @@ __all__ = [
     "get_current_user",
     "get_optional_current_user",
     "hash_password",
+    "set_password",
+    "set_password_async",
     "hash_refresh_token",
     "require_role",
     "require_super_admin_or_404",

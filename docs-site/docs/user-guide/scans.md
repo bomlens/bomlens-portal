@@ -580,6 +580,7 @@ If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRE
 The worker could not reach the repository. Check:
 
 - Is the repo URL correct? (Test from the worker: `docker-compose -f docker-compose.yml exec <worker> git ls-remote <url>`.)
+- Is the repo URL an SSH address (`git@host:…` or `ssh://`)? The scan fails and says so. Change it to the HTTPS clone URL on the project's **Settings** tab.
 - Is the repo private? Store a credential on the project under **Settings**. See [Projects → Private repositories](./projects.md#private-repositories).
 - Does the worker have outbound HTTPS to your Git host? Corporate proxies go in `~/.docker/config.json` or `docker-compose.override.yml`, not in `.env`, and need the lower-case names too, because `git clone` reads only lower-case `http_proxy`. See [Private certificate authorities → Going out through a proxy](../admin-guide/private-ca.md#outbound-proxy).
 
