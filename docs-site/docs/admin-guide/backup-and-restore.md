@@ -110,7 +110,7 @@ The page header carries the actions: **Refresh**, **Upload and restore…**, and
 
 ![Admin backup — toast confirmation right after manual trigger](/img/screenshots/admin-backup-trigger-toast.png)
 
-Each row shows the name, the kind (**Auto** for backups made by Celery Beat, **Manual** for the others), the creation time, the size, the database revision, and the **Download**, **Restore** and **Delete** actions. Auto backups are subject to the **7-day automatic retention** policy and are pruned in chronological order; the **Auto** label carries a tooltip that says so. A backup that did not finish (no `manifest.json`, which a run writes last) carries an **Incomplete** badge and cannot be restored. Manual backups have no automatic retention and are deleted only when you click **Delete**.
+Each row shows the name, the kind (**Auto** for backups made by Celery Beat, **Manual** for the others), the creation time, the size, the database revision, and the **Download**, **Restore** and **Delete** actions. Auto backups are subject to the **7-day automatic retention** policy and are pruned in chronological order; the **Auto** label carries a tooltip that says so. A backup that did not finish (no `manifest.json`, which a run writes last) carries an **Incomplete** badge and cannot be restored. A backup that is still running shows the same badge until it finishes. Manual backups have no automatic retention and are deleted only when you click **Delete**.
 
 The result of each run is in the audit log: `backup.completed`, `backup.failed`, `backup.restored` and `backup.restore_failed`.
 

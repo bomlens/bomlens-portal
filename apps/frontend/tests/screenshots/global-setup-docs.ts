@@ -9,18 +9,57 @@
  * visual and accessibility configs share that one, and their baselines must not
  * change with the documentation's sample data.
  */
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { request, type APIResponse, type FullConfig } from "@playwright/test";
 
 import { DEFAULT_API_URL } from "../_harness/urls";
 import globalSetup, { SEED_PATH } from "./global-setup";
 
+// They have never been scanned, so their cells are empty. The names sort after
+// the seeded `screenshots-*` projects, which fill the top of the project list.
 const EXTRA_PROJECTS = [
-  "example-billing-api",
-  "example-mobile-app",
-  "example-web-store",
+  "web-billing-example",
+  "web-mobile-example",
+  "web-store-example",
 ];
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BACKEND_DIR = path.resolve(HERE, "../../../backend");
+
+/**
+ * Link the seeded scans the way a scan save does. The shared seed links only
+ * scans that hold findings, so a seeded project without any keeps no cutover
+ * time and System health counts it as "Not moved".
+ */
+function linkSeededScans(scanIds: string[]): void {
+  const env = {
+    ...process.env,
+    APP_ENV: process.env.APP_ENV ?? "dev",
+    DATABASE_URL:
+      process.env.DATABASE_URL ??
+      "postgresql+asyncpg://trustedoss:trustedoss@localhost:5432/trustedoss",
+    PYTHONPATH: BACKEND_DIR,
+  };
+  const script = path.join(HERE, "link_seeded_scans.py");
+  for (const python of [process.env.PYTHON, "python3.11", "python3"]) {
+    if (!python) continue;
+    const result = spawnSync(python, [script, ...scanIds], {
+      cwd: BACKEND_DIR,
+      encoding: "utf8",
+      env,
+    });
+    if (result.error) continue;
+    if (result.status !== 0) {
+      throw new Error(`screenshot data: link scans failed: ${result.stderr}`);
+    }
+    return;
+  }
+  throw new Error("screenshot data: no python interpreter to link scans");
+}
 
 async function body<T>(response: APIResponse, step: string): Promise<T> {
   if (!response.ok()) {
@@ -37,7 +76,9 @@ export default async function docsSetup(config: FullConfig): Promise<void> {
     accessToken: string;
     team_id: string;
     project_ids: string[];
+    scan_ids: string[];
   };
+  linkSeededScans(seed.scan_ids);
   const api = await request.newContext({
     baseURL: DEFAULT_API_URL,
     extraHTTPHeaders: { Authorization: `Bearer ${seed.accessToken}` },

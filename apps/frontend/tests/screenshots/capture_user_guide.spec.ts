@@ -333,6 +333,8 @@ test.describe.serial("@screenshots user-guide/vulnerabilities", () => {
       page,
       "user-vulns-bulk-bar",
       "vulnerabilities-bulk-action-bar",
+      // No margin: it would take in half a line above and below the bar.
+      0,
     );
   });
 });

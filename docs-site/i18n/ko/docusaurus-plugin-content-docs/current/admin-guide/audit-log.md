@@ -161,7 +161,7 @@ Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_op
 
 테이블은 가상화 — 1만 항목도 부드럽게 스크롤.
 
-![감사 로그 드로어 — 단일 행의 전체 diff JSON 패널 (PII 마스킹 + request_id 상관자)](/img/screenshots/admin-audit-row-diff.png)
+![감사 로그 드로어 — 단일 행의 요청 ID와 전체 diff JSON 패널](/img/screenshots/admin-audit-row-diff.png)
 
 ## CSV 내보내기
 
