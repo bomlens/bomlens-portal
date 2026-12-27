@@ -369,3 +369,43 @@ def test_every_missing_prerequisite_is_reported_at_once(tmp_path: Path) -> None:
     for each in ("workspace.persistence.enabled", "trivyCache.persistence.enabled"):
         assert each in message
     assert "networkPolicy.enabled" in message
+
+
+def test_the_registry_files_are_mounted_on_the_engine_worker_alone(tmp_path: Path) -> None:
+    from integrations.bomlens.registry_files import ENGINE_REGISTRY_DIR
+
+    files: dict[str, Any] = {
+        "worker": {
+            "engine": {
+                "extraVolumes": [
+                    {"name": "engine-registry", "secret": {"secretName": "engine-registry"}}
+                ],
+                "extraVolumeMounts": [
+                    {
+                        "name": "engine-registry",
+                        "mountPath": ENGINE_REGISTRY_DIR,
+                        "readOnly": True,
+                    }
+                ],
+            }
+        }
+    }
+    docs = _render(tmp_path, _ENGINE, files)
+    holders = [
+        (d["kind"], d["metadata"]["name"]) for d in docs if "engine-registry" in yaml.safe_dump(d)
+    ]
+    assert len(holders) == 1 and holders[0][0] == "Deployment"
+    assert holders[0][1].endswith("-worker-engine")
+    (engine,) = [d for d in docs if (d["kind"], d["metadata"]["name"]) == holders[0]]
+    pod = engine["spec"]["template"]["spec"]
+    assert files["worker"]["engine"]["extraVolumes"][0] in pod["volumes"]
+    (mount,) = [
+        m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "engine-registry"
+    ]
+    assert mount == files["worker"]["engine"]["extraVolumeMounts"][0]
+    # Beside the chart-wide ones, not in their place.
+    assert len(pod["volumes"]) > 1
+
+
+def test_without_registry_files_the_engine_worker_has_no_such_mount(tmp_path: Path) -> None:
+    assert "engine-registry" not in yaml.safe_dump_all(_render(tmp_path, _ENGINE))

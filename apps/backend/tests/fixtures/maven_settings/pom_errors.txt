@@ -1,0 +1,17 @@
+[FATAL] Non-parseable POM /tmp/p/amp/pom.xml: entity reference names can not start with character '<' (position: START_TAG seen ...<version>1.0&<... @2:15)  @ line 2, column 15
+[ERROR]     Non-parseable POM /tmp/p/amp/pom.xml: entity reference names can not start with character '<' (position: START_TAG seen ...<version>1.0&<... @2:15)  @ line 2, column 15 -> [Help 2]
+[FATAL] Non-parseable POM /tmp/p/closing/pom.xml: end tag name </versio> must match start tag name <version> from line 2 (position: TEXT seen ...<version>1.0</versio>... @2:22)  @ line 2, column 22
+[ERROR]     Non-parseable POM /tmp/p/closing/pom.xml: end tag name </versio> must match start tag name <version> from line 2 (position: TEXT seen ...<version>1.0</versio>... @2:22)  @ line 2, column 22 -> [Help 2]
+[FATAL] Non-parseable POM /tmp/p/entity/pom.xml: could not resolve entity named 'foo' (position: START_TAG seen ...<version>1.0&foo;... @2:18)  @ line 2, column 18
+[ERROR]     Non-parseable POM /tmp/p/entity/pom.xml: could not resolve entity named 'foo' (position: START_TAG seen ...<version>1.0&foo;... @2:18)  @ line 2, column 18 -> [Help 2]
+[FATAL] Non-parseable POM /tmp/p/lt/pom.xml: unexpected character in markup 0 (position: START_TAG seen ...</artifactId>\n<version>1<0... @2:13)  @ line 2, column 13
+[ERROR]     Non-parseable POM /tmp/p/lt/pom.xml: unexpected character in markup 0 (position: START_TAG seen ...</artifactId>\n<version>1<0... @2:13)  @ line 2, column 13 -> [Help 2]
+[ERROR]     Non-parseable POM /tmp/p/amp/pom.xml: Unable to read model: Unexpected character '<' (code 60) (expected a name start character)
+[ERROR]         - [FATAL] Non-parseable POM /tmp/p/amp/pom.xml: Unable to read model: Unexpected character '<' (code 60) (expected a name start character)
+    - [FATAL] Non-parseable POM /tmp/p/amp/pom.xml: Unable to read model: Unexpected character '<' (code 60) (expected a name start character)
+[ERROR]     Non-parseable POM /tmp/p/closing/pom.xml: Unable to read model: Unexpected close tag </versio>; expected </version>.
+[ERROR]         - [FATAL] Non-parseable POM /tmp/p/closing/pom.xml: Unable to read model: Unexpected close tag </versio>; expected </version>.
+    - [FATAL] Non-parseable POM /tmp/p/closing/pom.xml: Unable to read model: Unexpected close tag </versio>; expected </version>.
+[ERROR]     Non-parseable POM /tmp/p/lt/pom.xml: Unable to read model: Unexpected character '0' (code 48) in content after '<' (malformed start element?).
+[ERROR]         - [FATAL] Non-parseable POM /tmp/p/lt/pom.xml: Unable to read model: Unexpected character '0' (code 48) in content after '<' (malformed start element?).
+    - [FATAL] Non-parseable POM /tmp/p/lt/pom.xml: Unable to read model: Unexpected character '0' (code 48) in content after '<' (malformed start element?).

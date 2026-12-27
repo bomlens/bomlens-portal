@@ -53,6 +53,7 @@ from core.config import (
     workspace_root,
 )
 from integrations._line_streamer import LineCallback, run_with_line_streaming
+from integrations._secret_scrub import scrubbed_head, scrubbed_tail
 from integrations._subprocess_env import scrubbed_env_for_trivy
 
 log = structlog.get_logger("integrations.trivy")
@@ -298,7 +299,7 @@ def run_trivy_image(
             "trivy_failed",
             returncode=completed.returncode,
             image=image_ref,
-            stderr=completed.stderr.decode("utf-8", errors="replace")[:4000],
+            stderr=scrubbed_head(_decoded(completed.stderr), 4000),
         )
         if _ran_out_of_time(started, timeout_seconds):
             raise TrivyTimeout(
@@ -307,7 +308,7 @@ def run_trivy_image(
             )
         raise TrivyFailed(
             f"trivy exited {completed.returncode}: "
-            f"{completed.stderr.decode('utf-8', errors='replace')[:1000]}",
+            f"{scrubbed_head(_decoded(completed.stderr), 1000)}",
             safe_detail=f"Container image scan failed: {image_ref}",
         )
 
@@ -462,7 +463,7 @@ def run_trivy_sbom(
             "trivy_sbom_failed",
             returncode=completed.returncode,
             sbom=str(sbom_path),
-            stderr=completed.stderr.decode("utf-8", errors="replace")[:4000],
+            stderr=scrubbed_head(_decoded(completed.stderr), 4000),
         )
         if _ran_out_of_time(started, timeout_seconds):
             raise TrivyTimeout(
@@ -471,7 +472,7 @@ def run_trivy_sbom(
             )
         raise TrivyFailed(
             f"trivy sbom exited {completed.returncode}: "
-            f"{completed.stderr.decode('utf-8', errors='replace')[:1000]}",
+            f"{scrubbed_head(_decoded(completed.stderr), 1000)}",
             safe_detail=f"Vulnerability scan failed for SBOM {sbom_path.name}",
         )
 
@@ -484,6 +485,10 @@ def run_trivy_sbom(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _decoded(output: bytes) -> str:
+    return output.decode("utf-8", errors="replace")
 
 
 def _load_json(path: Path) -> dict[str, Any]:
@@ -699,7 +704,7 @@ def download_db_only(*, timeout_seconds: int) -> TrivyDbDownloadResult:
         elapsed = (datetime.now(tz=UTC) - started).total_seconds()
         tail = ""
         if exc.stderr:
-            tail = exc.stderr.decode("utf-8", errors="replace")[-1000:]
+            tail = scrubbed_tail(_decoded(exc.stderr), 1000)
         log.warning(
             "trivy_db_download_timeout",
             duration_seconds=elapsed,
@@ -728,7 +733,7 @@ def download_db_only(*, timeout_seconds: int) -> TrivyDbDownloadResult:
 
     elapsed = (datetime.now(tz=UTC) - started).total_seconds()
     if completed.returncode != 0:
-        tail = completed.stderr.decode("utf-8", errors="replace")[-1000:]
+        tail = scrubbed_tail(_decoded(completed.stderr), 1000)
         if _ran_out_of_time(clock, timeout_seconds):
             log.warning(
                 "trivy_db_download_timeout",

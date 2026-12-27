@@ -114,7 +114,7 @@ from integrations import cocoapods_lockfile, sbom_scope_filter, scan_executor
 from integrations import cosign as cosign_adapter
 from integrations import scancode as scancode_adapter
 from integrations import scanoss as scanoss_adapter
-from integrations._secret_scrub import scrub_secrets
+from integrations._secret_scrub import scrub_secrets, scrubbed_head
 from integrations._size_guard import enforce_jsonb_row_size_limit
 from integrations._subprocess_env import scrubbed_env_for_prep
 from integrations.bomlens import contract as bomlens_contract
@@ -3890,7 +3890,7 @@ def _run_prep(
                 "prep_failed",
                 step=name,
                 scan_id=str(scan_uuid),
-                stderr=scrub_secrets((result.stderr or "")[:4000])[:500],
+                stderr=scrubbed_head(result.stderr or "", 500),
             )
             record_stage_outcome(scan_uuid, "prep")
     except subprocess.TimeoutExpired:

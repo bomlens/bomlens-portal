@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 # ---------------------------------------------------------------------------
 # _prepare_for_cdxgen — ecosystem dispatch
@@ -508,6 +509,25 @@ def test_run_prep_swallows_nonzero_returncode(
     )
 
     _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+
+
+def test_run_prep_redacts_the_error_output_before_it_cuts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks.scan_source import _run_prep
+
+    # The cut at 500 characters falls inside the login, before its "@".
+    stderr = "x" * 480 + " https://bot:hunter2secret@registry.example/"
+    monkeypatch.setattr(
+        "tasks.scan_source.subprocess.run",
+        lambda *a, **_kw: subprocess.CompletedProcess(a, 1, "", stderr),
+    )
+    monkeypatch.setattr("tasks.scan_source.record_stage_outcome", lambda *_a, **_kw: None)
+    with structlog.testing.capture_logs() as logs:
+        _run_prep("bundle lock", ["bundle", "lock"], tmp_path, 60, uuid.uuid4())
+    [failed] = [e for e in logs if e["event"] == "prep_failed"]
+    assert "bot" not in failed["stderr"] and "hunter" not in failed["stderr"]
+    assert failed["stderr"].startswith("xxx") and len(failed["stderr"]) <= 500
 
 
 def test_run_prep_swallows_timeout(
