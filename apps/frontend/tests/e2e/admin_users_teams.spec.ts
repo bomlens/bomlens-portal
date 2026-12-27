@@ -85,13 +85,12 @@ test.describe("@critical admin users & teams", () => {
 
   test("5) the activity filter finds accounts that never signed in", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-activity"],
       superAdmin: true,
       extraMembers: 1,
     });
-    if (seed === null) return;
     const idle = seed.extra_members![0];
 
     const auth = new AuthHarness(page);
