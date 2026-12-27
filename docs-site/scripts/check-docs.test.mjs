@@ -84,7 +84,8 @@ for (const [name, wrong] of [
   ["celery application", "`celery -A tasks.celery_app worker`"],
   ["make target", "```\nmake dev-down\n```"],
   ["npm script", "`npm run biuld`"],
-  ["GitHub link", "[x](https://github.com/bomlens/bomlens-portal/blob/main/scripts/gone.sh)"],
+  // Put together here so that release-refs does not read it as a real link.
+  ["GitHub link", `[x](https://github.com/bomlens/bomlens-portal/blob/main/${"scripts/gone.sh"})`],
 ]) {
   test(`a wrong ${name} is reported`, () => {
     const problems = paths(`Text.\n\n${wrong}\n`);
