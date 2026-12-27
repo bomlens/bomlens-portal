@@ -113,7 +113,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 
 ### CI에서 태그를 푸시할 때 {#release-label-from-ci}
 
-라벨은 태그 push에서만 도는 잡에서 붙이십시오. 그래야 평소의 브랜치·PR 스캔은 회수할 수 있는 상태로 남습니다. [GitHub Action](../ci-integration/github-actions.md)과 [GitLab 템플릿](../ci-integration/gitlab-ci.md)에는 라벨 입력이 없으므로, 아래 예시는 API로 별도의 스캔을 시작합니다. 잡은 스캔을 시작하기만 하니, 성공했는지는 포털에서 확인하십시오.
+라벨은 태그 push에서만 도는 잡에서 붙이십시오. 그래야 평소의 브랜치·PR 스캔은 회수할 수 있는 상태로 남습니다. [GitHub Action](../ci-integration/github-actions.md)과 [GitLab 템플릿](../ci-integration/gitlab-ci.md)에는 라벨 입력이 없으므로, 아래 예시는 API로 별도의 스캔을 시작합니다. 잡은 스캔을 시작하기만 하니, 성공했는지는 포털에서 확인하거나, [이 반복문](../user-guide/scans.md#start-from-the-api)으로 잡이 끝까지 기다리게 하십시오.
 
 포털은 `refs/tags/v1.0.0`과 `v1.0.0`을 같은 ref로 보고, 한 ref의 스캔은 한 번에 하나만 실행합니다. 같은 태그에서 Action이나 템플릿을 함께 실행하지 마십시오. 나중에 시작한 쪽이 `409`를 받고, 그것이 이 호출이면 라벨이 붙은 스캔이 남지 않습니다.
 

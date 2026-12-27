@@ -85,7 +85,7 @@ Backup → backups/2026-05-09-030000
 
 ✓ wrote backups/2026-05-09-030000/postgres.sql.gz (12M)
 ✓ wrote backups/2026-05-09-030000/workspace.tar.gz (840M)
-✓ wrote backups/2026-05-09-030000/manifest.json (alembic head = 9f1c8d2a3b4e)
+✓ wrote backups/2026-05-09-030000/manifest.json (alembic head = 0145)
 
 Backup complete
   backups/2026-05-09-030000
@@ -307,7 +307,7 @@ A successful restore prints:
 ✓ database restored
 ✓ workspace restored
 ✓ application restarted
-✓ alembic head matches manifest (9f1c8d2a3b4e)
+✓ alembic head matches manifest (0145)
 
 Restore complete
 ```
@@ -331,7 +331,8 @@ If the host is lost entirely:
 
    If you do not know which release the lost host ran, read `alembic_head` in the
    backup's `manifest.json` and run this in the clone, before the `git checkout`.
-   It prints the releases with that schema; take the newest of them.
+   It prints the releases with that schema; take the newest of them. In a clone that
+   is older than the backup, run `git fetch --tags` first.
 
    <!-- docs-uat: id=backup-find-release kind=shell ctx=host tier=manual waiver=operator-step-on-a-replacement-host -->
    ```bash
@@ -393,7 +394,7 @@ Step 5 (the restore itself) is the only step measured directly; see [Recovery ob
 The portal does not support `alembic downgrade`. If you upgrade to a release whose migration leaves the schema in a state your **older** backup cannot consume directly, the restore script's manifest check will warn:
 
 ```text
-! alembic head mismatch. expected=9f1c8d2a3b4e current=ab12cd34ef56
+! alembic head mismatch. expected=0145 current=0116
 ! Run: docker-compose -f docker-compose.yml exec backend alembic upgrade head
 ```
 

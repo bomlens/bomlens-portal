@@ -190,7 +190,7 @@ Trivy는 이미지의 **베이스 OS 릴리스**가 서비스 지원이 종료�
 컨테이너 스캔은 저장소가 아닌 이미지 참조를 읽습니다. `git_url`이 없는 프로젝트도 컨테이너 스캔을 실행할 수 있습니다. Source / Container 선택은 프로젝트의 소스 설정과 무관합니다.
 :::
 
-### API에서
+### API에서 {#start-from-the-api}
 
 스캔 엔드포인트는 액세스 토큰과 [API 키](../admin-guide/api-keys.md)(`TRUSTEDOSS_API_KEY`)를 모두 받습니다. `PROJECT_ID`는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다. 이 명령은 새 스캔의 `id`를 다음 명령에서 쓰도록 `SCAN_ID`에 보관합니다.
 
