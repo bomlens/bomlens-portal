@@ -186,6 +186,18 @@ If people sign in through GitHub, Google or OIDC, check the callback registered 
 
 A project's stored Git token goes with the server of its repository URL. A script that changes `git_url` through `PATCH /v1/projects/{id}` to another scheme, host or port, or empties it, has to send `git_credential` or `clear_git_credential: true` in the same request when the project has a stored token. Without either, the API answers `422` with `reason: "git_credential_required"` and changes nothing. `has_git_credential` in the project response says whether there is a token. A change of path on the same server needs nothing more. See [Private repositories](../user-guide/projects.md#private-repositories).
 
+## Upgrading to 0.31.1: BomLens upload format compatibility is on {#format-compat-default}
+
+`BOMLENS_FORMAT_COMPAT_ENABLED` defaults to on, so an uploaded BomLens SBOM
+and an imported VEX document are read as the engine's own scans are
+([SBOMs written by BomLens 1.15.13 or later](../ci-integration/sbom-upload.md#bomlens-format)).
+The default applies only where the setting is not written down. Two values
+keep it off: a `BOMLENS_FORMAT_COMPAT_ENABLED=false` that you wrote in `.env`,
+and the `env.bomlensFormatCompat: false` that a Helm release installed from the
+0.31.0 chart keeps when you upgrade with `--reuse-values`. Remove the line, or
+set `true`, to turn it on. The `.env.example` line is a comment, so
+`upgrade.sh` adds nothing to `.env`.
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |
