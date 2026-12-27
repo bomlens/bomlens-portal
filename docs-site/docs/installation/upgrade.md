@@ -267,9 +267,9 @@ if [ -f docker-compose.override.yml ] && ! grep -q '^COMPOSE_FILE=' .env; then
   echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
 fi
 
-git fetch --tags
-git checkout "v$through"
-sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+git fetch --tags &&
+  git checkout "v$through" &&
+  sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
 ```
 
 With [separate database roles](#upgrade-0-31-0-separate-roles), stop here: do
@@ -294,7 +294,7 @@ its container is gone.
 ```bash
 owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
-[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+[ -n "$owner" ] && echo "owner address found"
 
 if [ -z "$owner" ]; then
   echo "no owner address: set DATABASE_URL_OWNER in .env, then run this block again"
@@ -443,8 +443,20 @@ step changes. With Docker Compose:
 <!-- docs-uat: id=upgrade-sca-contract-finish-compose kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+```
+
+Read that output. Then make the move and preview what is left for `--finalize`:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose-move kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover
 docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+```
+
+Read that preview. Then finalize and check:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose-finalize kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 ```
@@ -455,8 +467,20 @@ With Helm:
 ```bash
 backend=deploy/<release>-trustedoss-backend
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+```
+
+Read that output. Then, in the same shell (it holds `backend`), make the move and preview what is left:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm-move kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+```
+
+Read that preview. Then finalize and check:
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm-finalize kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
 ```

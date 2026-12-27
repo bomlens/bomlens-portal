@@ -258,7 +258,7 @@ curl -sS -H "Authorization: Bearer <access-token>" \
 
 현재 릴리스의 의도된 동작입니다 — [거절 결정의 주의 사항](#rejected-verdict) 참고. 빌드 게이트는 `forbidden` 라이선스 단계만 평가하며, 승인 결정은 컴포넌트의 라이선스 카테고리로 역전파되지 않습니다. 빌드를 차단하려면 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md)에서 해당 라이선스의 단계를 `forbidden`으로 바꾸십시오. **정책** 화면의 **분류 예외**(category overrides)에 행을 추가하거나 API에서 `category_overrides`를 설정합니다. 재배포가 필요 없고 다음에 게이트를 평가할 때부터 적용됩니다. 이 설정은 거절한 컴포넌트만이 아니라 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다. 일반적으로는 금지하는 라이선스 아래의 컴포넌트 하나만 계속 쓰려면 그 컴포넌트에 [라이선스 예외](../reference/license-policies.md#license_exceptions)를 추가하십시오. 어느 쪽을 쓸지는 [라이선스 정책 설계](../best-practices/policy-design.md#approval-workflow)에 있습니다.
 
-화면에서 예외를 추가하려면 그 팀의 Team Admin이나 super admin이 다음과 같이 합니다.
+화면에서 예외를 추가하려면 그 팀의 팀 관리자나 슈퍼 관리자가 다음과 같이 합니다.
 
 1. 사이드바에서 **정책**을 엽니다.
 2. **팀**에서 팀을 고르고 **팀 정책 편집**을 누릅니다.

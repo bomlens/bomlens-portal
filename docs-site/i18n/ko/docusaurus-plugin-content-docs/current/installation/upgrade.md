@@ -267,9 +267,9 @@ if [ -f docker-compose.override.yml ] && ! grep -q '^COMPOSE_FILE=' .env; then
   echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
 fi
 
-git fetch --tags
-git checkout "v$through"
-sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
+git fetch --tags &&
+  git checkout "v$through" &&
+  sed -i "s/^IMAGE_TAG=.*/IMAGE_TAG=$through/" .env
 ```
 
 [데이터베이스 역할을 나눈 설치](#upgrade-0-31-0-separate-roles)는 여기서 멈추고, 다음
@@ -293,7 +293,7 @@ PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-com
 ```bash
 owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
-[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+[ -n "$owner" ] && echo "owner address found"
 
 if [ -z "$owner" ]; then
   echo "소유자 주소 없음: .env에 DATABASE_URL_OWNER를 넣고 이 블록을 다시 실행하십시오"
@@ -429,8 +429,20 @@ kubectl -n <namespace> exec deploy/<release>-trustedoss-backend -- \
 <!-- docs-uat: id=upgrade-sca-contract-finish-compose kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover --dry-run
+```
+
+출력을 읽은 다음, 옮기고 `--finalize`로 마감할 것을 미리 봅니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose-move kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover
 docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize --dry-run
+```
+
+미리 보기를 읽은 다음, 마감하고 확인합니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-compose-finalize kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 docker-compose exec backend python -m scripts.sca_verdict_cutover --finalize
 docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 ```
@@ -441,8 +453,20 @@ Helm에서는 다음을 실행합니다.
 ```bash
 backend=deploy/<release>-trustedoss-backend
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --dry-run
+```
+
+출력을 읽은 다음, `backend` 변수가 있는 같은 셸에서 옮기고 남은 것을 미리 봅니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm-move kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize --dry-run
+```
+
+미리 보기를 읽은 다음, 마감하고 확인합니다.
+
+<!-- docs-uat: id=upgrade-sca-contract-finish-helm-finalize kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --finalize
 kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover --check
 ```

@@ -356,7 +356,7 @@ If the host is lost entirely:
    | Value | Without it | If you have lost it |
    |---|---|---|
    | `API_KEY_HMAC_SECRET` | Every API key stops working (`401`) and has to be issued again | Keep the new value and issue new API keys |
-   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read | Set a new key and enter the credentials again. For second factors, see below |
+   | `GITHUB_APP_ENCRYPTION_KEY`, if it was set | Stored credentials (Git, registry, webhook, MFA secrets) cannot be read | Set a new key and enter the credentials again. If you sign SBOMs, also encrypt the cosign key password under the new key and replace `COSIGN_KEY_PASSWORD_ENCRYPTED` (step 2 of [Operator key setup](../ci-integration/sbom-signature-verification.md#5-operator-key-setup)). For second factors, see below |
    | `SECRET_KEY` | Everyone has to sign in again | Keep the new value |
    | `AUDIT_HASH_KEY`, if it was set | New audit log hashes of sign-in identities no longer match the older ones | Nothing to recover; older entries stay readable |
    | The files in `secrets/cosign/` and `COSIGN_KEY_PASSWORD_ENCRYPTED`, if you sign SBOMs | New SBOMs cannot be signed with the key your verifiers have | Make a new key pair and give your verifiers the new public key |
