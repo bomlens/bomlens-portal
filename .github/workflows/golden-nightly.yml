@@ -635,11 +635,7 @@ jobs:
             -w /out --entrypoint cosign celery-worker generate-key-pair
           # Signed without an entry in the public transparency log: see
           # tests/e2e/engine-registry/compose.offline-signing.yml.
-          WORKER_PATH=$(docker-compose exec -T celery-worker printenv PATH)
-          {
-            echo "COSIGN_KEY_PATH=/cosign/cosign.key"
-            echo "PATH=/opt/cosign-offline:$WORKER_PATH"
-          } >> "$GOLDEN_ENGINE_ENV_FILE"
+          echo "COSIGN_KEY_PATH=/cosign/cosign.key" >> "$GOLDEN_ENGINE_ENV_FILE"
 
           # The files are there when the worker starts, for the start warning.
           python - "$URL" <<'PY'

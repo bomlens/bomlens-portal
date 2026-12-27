@@ -438,9 +438,10 @@ def remove(scan_dir: Path) -> bool:
     restore run mounts the same files as the stage 1 it follows.
 
     On Docker the containers' ``/tmp`` is a folder in the workspace too, and
-    the engine copies ``gradle.properties`` into the Gradle home there. It takes
-    its copy away itself unless it is killed, so those folders go as well. A
-    killed container's files belong to root and the worker cannot remove them.
+    the engine makes a Gradle home there whose ``gradle.properties`` links to the
+    mounted copy, beside whatever the build itself wrote. A killed container
+    leaves it, so those folders go as well. Its files belong to root and the
+    worker cannot remove them.
     The copies' own folder then stays, empty, so the reaper finds the scan
     again and can have the files handed over first
     (``tasks.bomlens_engine_reaper.reclaim_registry_copies``).

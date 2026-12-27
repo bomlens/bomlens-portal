@@ -241,6 +241,9 @@ def scan(token: str, kind: str, url: str, work: Path, volume: Path, login: bool,
         read = any(True for d in member for _ in case.find(d, case.forms("", says)))
         check(read, f"{label}: signature bundle: {end}")
     search(f"{label}: signature bundle", signed, needles)
+    # Written before the signature, so a missing value is a failure too.
+    logged = metadata.get("signature_public_log")
+    check(logged is False, f"{label}: the signature is not in the public log ({logged})")
     status, text = get(token, f"/v1/scans/{sid}/log")
     check(status == 200 and len(text) > 0, f"{label}: the scan log (HTTP {status})")
     search(f"{label}: scan log", {"log": text}, needles)
@@ -312,24 +315,13 @@ def require_offline_signing() -> None:
     """Stop before the first scan unless nothing it signs can be published."""
     found = output(
         "docker-compose", "exec", "-T", "worker-engine", "sh", "-c",
-        "command -v cosign; getent hosts rekor.sigstore.dev",
+        "python -c 'from core.config import cosign_key_rekor_upload_enabled as upload, "
+        "cosign_keyless as keyless; print(upload(), keyless())'; "
+        "getent hosts rekor.sigstore.dev",
     ).decode().split()
-    if found[:2] != ["/opt/cosign-offline/cosign", "127.0.0.1"]:
+    if found != ["False", "False", "127.0.0.1", "rekor.sigstore.dev"]:
         raise SystemExit(f"FAIL  the engine worker could publish what it signs: {found}")
     print("ok    signing is offline", found, flush=True)
-
-
-def signed_offline(calls: str) -> list[str]:
-    """What is wrong with the calls ``cosign-offline/cosign`` wrote down."""
-    lines = calls.splitlines()
-    made = [line for line in lines if line.startswith("call ")]
-    wrong = [f"no {c}" for c in ("sign-blob", "attest-blob")
-             if not any(line.startswith(f"call {c} ") for line in made)]
-    wrong += [line for line in made if " --tlog-upload=false " not in line]
-    wrong += [line for line in lines if "tlog entry created" in line or "rekor" in line.lower()]
-    if [line for line in lines if line.startswith("exit ")] != ["exit 0"] * len(made):
-        wrong.append("a call failed")
-    return wrong
 
 
 def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> None:
@@ -355,13 +347,6 @@ def whole_installation(work: Path, volume: Path, needles: dict[str, bytes]) -> N
     for expected in (b"INSERT INTO public.audit_logs", b"maven-settings"):
         check(expected in dump, f"the database dump has {expected.decode()}")
     search("the database", {"dump": dump}, needles)
-
-    calls = output(
-        "docker-compose", "exec", "-T", "worker-engine", "cat", "/tmp/cosign-calls.log"  # noqa: S108
-    ).decode()
-    wrong = signed_offline(calls)
-    made = sum(line.startswith("call ") for line in calls.splitlines())
-    check(not wrong, f"{made} signature(s), none in the public log {wrong}")
 
     logs = {}
     for service in ("worker-engine", "backend", "celery-worker", "docker-socket-proxy"):
