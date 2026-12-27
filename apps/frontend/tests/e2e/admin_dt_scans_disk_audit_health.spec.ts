@@ -226,12 +226,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("5b) Database diagnostics - opened from the PostgreSQL card", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-database"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
