@@ -3,7 +3,8 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-const DEFAULT_BASE_URL = "http://localhost:5173";
+import { DEFAULT_BASE_URL } from "./urls";
+
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 export class AdminWebhooksHarness {
