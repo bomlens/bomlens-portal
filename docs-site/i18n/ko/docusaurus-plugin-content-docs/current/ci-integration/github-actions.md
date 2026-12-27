@@ -23,7 +23,7 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
 
 - **러너가 접근할 수 있는 포털.** GitHub 호스트 러너는
   `http://localhost:5173`에 접근할 수 없습니다 —
-  [Quickstart](../quickstart.md)의 노트북 데모 스택으로는 부족합니다.
+  [빠른 시작](../quickstart.md)의 노트북 데모 스택으로는 부족합니다.
   네트워크로 접근 가능한 URL을 가진 BomLens Portal 배포가 필요하고
   ([Docker Compose 설치](../installation/docker-compose.md) 참고), 그 URL이
   `api-url`이 됩니다. 같은 네트워크 안의 셀프 호스트 러너라면 내부 URL도

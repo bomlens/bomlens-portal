@@ -40,7 +40,7 @@ BomLens Portal을 실제로 쓰려고 설치하기 전에 살펴보는 방법은
   캡처한 값 그대로입니다.
 
 자기 코드를 스캔하려면 [BomLens Portal을 설치](docker-compose.md)하거나
-[Quickstart](../quickstart.md)를 따라 하세요.
+[빠른 시작](../quickstart.md)을 따라 하세요.
 
 ## 읽기 전용 데모 직접 운영하기 {#run-your-own-read-only-demo}
 

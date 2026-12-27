@@ -85,6 +85,6 @@ scrape_configs:
 
 ## 함께 보기
 
-- [디스크·health - 지표 스크레이핑](./disk-and-health.md#metrics): 전체 계열 목록, 그리고 그중 둘(취약점 DB 신선도, 태스크 기록기)이 알림을 걸 만하다고 따로 언급되는 이유.
+- [디스크와 상태 - 지표 스크레이핑](./disk-and-health.md#metrics): 전체 계열 목록, 그리고 그중 둘(취약점 DB 신선도, 태스크 기록기)이 알림을 걸 만하다고 따로 언급되는 이유.
 - [온콜 런북](./oncall-runbook.md): 이 알림들이 울렸을 때 할 일.
 - [환경변수](../reference/env-variables.md): `METRICS_ENABLED`, `METRICS_TOKEN`, `QUEUE_BACKLOG_METRICS_ENABLED`, 그리고 두 큐 적체 규칙이 그대로 따르는 임계·지속·쿨다운 값.

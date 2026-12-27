@@ -21,7 +21,7 @@ sidebar_label: FAQ
 
 ### 가장 빠르게 동작을 확인하는 방법은? {#quickstart}
 
-[Quickstart](../quickstart.md)를 따라가면 스택을 띄우고 프로젝트를 만들어 첫 스캔까지 처음부터 끝까지 실행합니다.
+[빠른 시작](../quickstart.md)을 따라가면 스택을 띄우고 프로젝트를 만들어 첫 스캔까지 처음부터 끝까지 실행합니다.
 
 ### 어떤 종류의 분석을 실행할 수 있나요? {#analysis-types}
 
@@ -147,7 +147,7 @@ CycloneDX(JSON/XML)와 SPDX(JSON/Tag-Value)를 지원하며, 선택적으로 정
 
 ## 함께 보기 {#see-also}
 
-- [Quickstart](../quickstart.md) — 가장 빠른 처음부터 끝까지의 경로
+- [빠른 시작](../quickstart.md) - 가장 빠른 처음부터 끝까지의 경로
 - [분석 유형](./analysis-types.md) — 각 스캔 종류가 산출하는 것
 - [Triage](../user-guide/triage.md) — finding이 빌드 게이트 결정이 되는 과정
 - [모범 사례](../best-practices/scan-frequency.md) — 운영 결정(빈도·정책·팀·업그레이드)

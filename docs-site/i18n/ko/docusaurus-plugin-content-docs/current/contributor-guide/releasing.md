@@ -34,7 +34,7 @@ BomLens Portal 릴리스는 `vX.Y.Z` 형식의 git 태그를 push하면 시작�
    `docker-compose.yml`을 기동합니다. 이때 작은 오버레이
    [`docker-compose.smoke.yml`](https://github.com/bomlens/bomlens-portal/blob/main/docker-compose.smoke.yml)이
    backend와 frontend 포트를 노출해 Traefik/DNS/TLS 없이도 스모크를 돌릴 수
-   있게 합니다. 그다음 문서화된 Quickstart first-scan 스모크를 실행합니다.
+   있게 합니다. 그다음 문서화된 빠른 시작의 첫 스캔 스모크를 실행합니다.
    헬스 폴링 → `create_super_admin` → 로그인 → projects API 순서입니다. 성공하면
    `gh release edit <tag> --draft=false --latest`로 Release를 공개합니다. 공개한
    뒤에는 `static-demo` 잡이 이 태그로 공개 데모를 만듭니다([정적
@@ -256,4 +256,4 @@ gh workflow run demo-bundle.yml --ref vX.Y.Z -f ref=vX.Y.Z
 - [시작하기](./getting-started.md) — dev 스택, 첫 PR.
 - [Docker Compose 설치](../installation/docker-compose.md) — 게이트가 실증하는
   운영자 설치 경로.
-- [Quickstart](../quickstart.md) — 게이트 스모크가 본뜬 first-scan 시나리오.
+- [빠른 시작](../quickstart.md) - 게이트 스모크가 본뜬 first-scan 시나리오.

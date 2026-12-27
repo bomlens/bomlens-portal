@@ -75,7 +75,7 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 2. **ref 없는 성공 스캔과 모든 실패/취소 스캔** 중 프로젝트당 최신 `SCAN_RETENTION_KEEP_LAST`개를 보존하고, 나머지 중 `SCAN_RETENTION_MAX_AGE_DAYS`보다 오래된 것을 회수합니다.
 3. **ref의 live 스냅샷**(정리 작업이 아니라 대체 처리가 관리)과 `metadata.release` 라벨이 붙은 스캔은 절대 건드리지 않습니다.
 
-스캔 회수는 DB 행(컴포넌트·라이선스·결과)을 삭제합니다. `scan-sources/`의 보관한 소스 묶음과 다른 작업 공간 폴더는 별도의 정리 작업이 각자의 주기로 지웁니다([디스크·health](./disk-and-health.md#디스크가-가득-찼을-때-할-일) 참고). 감사 로그는 회수된 스캔마다 사유 — `superseded`(1단계) 또는 `aged`(2단계) — 와 함께 `scans` `delete` 이벤트를 기록합니다.
+스캔 회수는 DB 행(컴포넌트·라이선스·결과)을 삭제합니다. `scan-sources/`의 보관한 소스 묶음과 다른 작업 공간 폴더는 별도의 정리 작업이 각자의 주기로 지웁니다([디스크와 상태](./disk-and-health.md#디스크가-가득-찼을-때-할-일) 참고). 감사 로그는 회수된 스캔마다 사유 — `superseded`(1단계) 또는 `aged`(2단계) — 와 함께 `scans` `delete` 이벤트를 기록합니다.
 
 ## 스캔을 영구 보존하는 법 (release 라벨) {#keep-a-scan-forever-release-label}
 
@@ -178,7 +178,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 ### 정리 작업 회수보다 디스크가 더 빨리 참 {#disk-fills-faster-than-sweep}
 
-정리 작업은 6시간 주기로 실행되므로 CI 부하가 큰 날에는 추월당할 수 있습니다. `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`를 낮춰 대체된 스냅샷을 더 일찍 회수하거나, 최악의 항목을 수동 삭제하십시오. workspace 수준 아티팩트 정리는 [디스크·health → 디스크가 찼을 때](./disk-and-health.md#디스크가-가득-찼을-때-할-일)를 참고하십시오.
+정리 작업은 6시간 주기로 실행되므로 CI 부하가 큰 날에는 추월당할 수 있습니다. `SCAN_RETENTION_SUPERSEDED_GRACE_DAYS`를 낮춰 대체된 스냅샷을 더 일찍 회수하거나, 최악의 항목을 수동 삭제하십시오. workspace 수준 아티팩트 정리는 [디스크와 상태 → 디스크가 찼을 때](./disk-and-health.md#디스크가-가득-찼을-때-할-일)를 참고하십시오.
 
 ### 스캔 삭제 시 `409` {#409-on-delete}
 
@@ -189,6 +189,6 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 - [스캔](../user-guide/scans.md) — 스캔 단위 라이프사이클과 취소 흐름
 - [GitHub Actions](../ci-integration/github-actions.md) — 보존 키로서 ref 전달
 - [GitLab CI](../ci-integration/gitlab-ci.md) — 보존 키로서 ref 전달
-- [디스크·health](./disk-and-health.md) — workspace 아티팩트 정리
+- [디스크와 상태](./disk-and-health.md) — workspace 아티팩트 정리
 - [감사 로그](./audit-log.md) — 회수·삭제 이벤트
 - [환경변수 → 스캔 보존](../reference/env-variables.md#scan-retention)

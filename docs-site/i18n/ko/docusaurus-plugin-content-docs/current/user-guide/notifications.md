@@ -230,4 +230,4 @@ curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
 
 - [인증과 프로필](./auth-and-profile.md): 로그인, 비밀번호 재설정, 프로필을 설명합니다.
 - [통합](./integrations.md) — Webhook 시크릿은 알림 채널과 별개입니다.
-- [디스크·시스템 health](../admin-guide/disk-and-health.md) — SMTP / Slack / Teams의 운영자 셋업.
+- [디스크와 시스템 상태](../admin-guide/disk-and-health.md) - SMTP / Slack / Teams의 운영자 셋업.

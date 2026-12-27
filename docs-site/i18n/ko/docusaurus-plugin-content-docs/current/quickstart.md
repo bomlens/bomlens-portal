@@ -1,12 +1,12 @@
 ---
 id: quickstart
-title: Quickstart
+title: 빠른 시작
 description: dev Docker Compose 스택과 데모 데이터셋으로 노트북에서 BomLens Portal을 띄우고, 실제 저장소 첫 스캔까지 실행합니다.
 sidebar_label: 빠른 시작
 slug: /quickstart
 ---
 
-# Quickstart
+# 빠른 시작
 
 노트북에서 BomLens Portal을 실행합니다. 본 페이지는 데이터가 채워진
 대시보드를 곧바로 보여주고, [5단계](#first-real-scan)에서 실제 저장소의 첫

@@ -1,11 +1,11 @@
 ---
 id: disk-and-health
-title: 디스크 및 시스템 health
-description: 시스템 health 대시보드 읽기, 디스크 압박 가드 설정, 스캔이 실패하기 전 조기 경고에 대응합니다.
-sidebar_label: 디스크·health
+title: 디스크와 시스템 상태
+description: 시스템 상태 대시보드 읽기, 디스크 압박 가드 설정, 스캔이 실패하기 전 조기 경고에 대응합니다.
+sidebar_label: 디스크와 상태
 ---
 
-# 디스크 및 시스템 health
+# 디스크와 시스템 상태
 
 포털은 두 운영자 대시보드를 `/admin` 아래 노출합니다.
 
@@ -22,7 +22,7 @@ sidebar_label: 디스크·health
 호스트를 운영하는 `super_admin`. `docker-compose ps`와 기본 셸에 익숙해야 합니다.
 :::
 
-## 시스템 health 대시보드 {#health}
+## 시스템 상태 대시보드 {#health}
 
 <!-- docs-uat: id=health-api kind=api auth=admin url=/v1/admin/health expect=status:200 tier=nightly -->
 **/admin/health** 페이지는 포털이 의존하는 모든 컴포넌트를 나열합니다. 각 행:

@@ -22,7 +22,7 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 - **`curl`**: 설치 후 health 프로브에 사용.
 - **외부 HTTPS 접근**: 포털 이미지 **및** Trivy DB가 게시되는 GitHub Container Registry(`ghcr.io`)에 도달 가능해야 합니다. air-gapped 운영은 Trivy DB를 사내 OCI 레지스트리에 미러링하는 방식으로 지원합니다. [취약점 데이터 — Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조.
 - **디스크**: 50 GB 이상 여유. 어림값으로 포털과 스캔 엔진 이미지가 약 13 GB이고, 스캔하는 언어마다 받는 cdxgen 이미지가 하나당 3~6 GB입니다. 업그레이드하면 이전 이미지를 지울 때까지 두 릴리스의 이미지가 함께 남습니다. 여기에 데이터베이스, 작업 공간, 최소 7일치 백업이 더해집니다. 백업에는 작업 공간 전체가 들어가므로 바쁜 설치에는 더 두십시오.
-- **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요. 평가용 스택의 사양은 [Quickstart](../quickstart.md)가 기준입니다.
+- **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요. 평가용 스택의 사양은 [빠른 시작](../quickstart.md)이 기준입니다.
 
 환경 검증:
 
@@ -50,12 +50,12 @@ docker-compose --version    # docker-compose version 1.29.2
 프로덕션 호스트를 준비하기 전에 BomLens Portal을 *체험*하고 싶으신가요?
 **dev 스택**(`docker-compose.dev.yml`)은 클론에서 포털을 띄우고 현실적인 데모
 데이터를 시드합니다. 클론·마이그레이션·`up`·시드·로그인 계정까지의 절차는
-[Quickstart](../quickstart.md)가 단일 기준입니다. [실제 저장소 첫
-스캔](../quickstart.md#first-real-scan)으로 끝납니다. 본 페이지는 Quickstart가
+[빠른 시작](../quickstart.md)이 단일 기준입니다. [실제 저장소 첫
+스캔](../quickstart.md#first-real-scan)으로 끝납니다. 본 페이지는 빠른 시작이
 다루지 않는 것만 담습니다: 프로덕션 사양, TLS, 그리고 아래의 설치 마법사.
 
 :::note 언제 사용하나
-노트북이나 일회용 클라우드 VM. 필요한 사양과 첫 시작에 걸리는 시간(이미지를 빌드합니다)은 Quickstart에 있습니다. 실제 배포에는
+노트북이나 일회용 클라우드 VM. 필요한 사양과 첫 시작에 걸리는 시간(이미지를 빌드합니다)은 빠른 시작에 있습니다. 실제 배포에는
 [설치 마법사](#2단계--설치-마법사-실행)를 사용하세요. dev 스택은 프로덕션
 하드닝(TLS, 역할 분리, 6 GB 스캔 워커)을 첫 체험의 낮은 마찰과 맞바꿉니다. 공개
 인터넷에 노출하지 마세요.
@@ -77,7 +77,7 @@ air-gapped 평가(`ghcr.io` egress 없음)는 [취약점 데이터 — Air-gappe
 [설치 마법사](#2단계--설치-마법사-실행)를 사용하세요.
 :::
 
-다 사용한 뒤의 정리는 [Quickstart — 스택 종료](../quickstart.md#스택-종료)를
+다 사용한 뒤의 정리는 [빠른 시작 - 스택 종료](../quickstart.md#스택-종료)를
 참고하세요.
 
 ## HTTPS 배포의 사전 요구사항 {#prerequisites-for-https-deployments}
