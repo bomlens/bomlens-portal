@@ -315,6 +315,10 @@ x-backend-env: &backend-env
   SCAN_WORKER_CONTAINER: ${SCAN_WORKER_CONTAINER:-}
   SCAN_WORKSPACE_MOUNT: ${SCAN_WORKSPACE_MOUNT:-/tmp/trustedoss}
   SCAN_WORKSPACE_VOLUME: ${SCAN_WORKSPACE_VOLUME:-}
+  # Where the scan-workspace volume is mounted below. Not read from .env: the
+  # example file carries the production path, and the admin disk page then
+  # reported a directory that does not exist in these containers.
+  WORKSPACE_HOST_PATH: /tmp/trustedoss
   # BomLens scan engine (preview). Engine scans run only on an engine worker
   # that consumes trustedoss.engine and nothing else (docker-compose.yml's
   # worker-engine); this file defines none, so do not set SCAN_ENGINE=bomlens

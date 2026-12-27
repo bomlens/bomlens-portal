@@ -510,7 +510,7 @@
       "restore": {
         "warning": "Restoring will overwrite ALL data including users, projects, and scans. This is irreversible.",
         "type_to_confirm": "Type '{{token}}' to confirm",
-        "queued_banner": "Restore queued. The portal is unavailable while it restores. Reload the page after 30 seconds.",
+        "queued_banner": "Restore queued. The portal is not restarted. Do not use it while the restore runs, and sign in again when it has finished.",
         "dialog_title": "Restore from this backup?",
         "file_label": "Backup file"
       },

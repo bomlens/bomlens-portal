@@ -567,7 +567,8 @@ async def restore_backup_endpoint(
         task_id=str(async_result.id),
         message=(
             f"Restore enqueued from uploaded archive (saved as {target_name}). "
-            "The application will restart when the task completes."
+            "The application is not restarted; the audit log records "
+            "backup.restored when the restore completes."
         ),
     )
     return Response(

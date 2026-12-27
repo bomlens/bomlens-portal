@@ -157,6 +157,13 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 
 ### Fixed
 
+- The last line of `scripts/install.sh` printed `\033[1m` around the portal address.
+- The development compose stack shows the scan workspace on the admin disk page
+  instead of `Unavailable`.
+- The Email switch in notification preferences said it sends a digest. It now says
+  that your own notifications are not sent by email yet.
+- The response and the banner after a restore from the UI no longer say the
+  application restarts or becomes unavailable. Sign in again when it has finished.
 - The affected-component links in the license and obligation drawers open the
   component on the Components tab. The drawer only closed before.
 - **Reset password** on `/admin/users` emails the user a reset link, valid for
