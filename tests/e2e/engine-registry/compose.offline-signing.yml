@@ -2,14 +2,14 @@
 # Copyright 2026 BomLens Portal contributors
 #
 # Layered over compose.bomlens.yml by the one golden-nightly.yml step that gives
-# the engine worker a signing key. The product signs as it always does; here
-# nothing it signs may reach the public transparency log.
+# the engine worker a signing key. An entry in the public transparency log
+# cannot be deleted, and this key and these SBOMs belong to one test run.
 #
-# The step puts /opt/cosign-offline first on the worker's PATH. Should that ever
-# be missed, the log's name leads nowhere: signing fails, and so does the check.
+# The product keeps key signatures out of the log by default. Should that ever
+# change, the log's name leads nowhere: signing fails, and so does the check.
 services:
   worker-engine:
-    volumes:
-      - ./tests/e2e/engine-registry/cosign-offline:/opt/cosign-offline:ro
+    environment:
+      COSIGN_KEY_REKOR_UPLOAD_ENABLED: "false"
     extra_hosts:
       - "rekor.sigstore.dev:127.0.0.1"

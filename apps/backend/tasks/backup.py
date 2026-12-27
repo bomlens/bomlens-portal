@@ -923,7 +923,7 @@ def _holds_registry_files(member: str) -> bool:
 
     ``<workspace>/<scan>/.registry`` holds the copies of the operator's Maven
     and Gradle settings, and ``bomlens/tmp-*`` is the engine containers'
-    ``/tmp``, where Gradle's is copied again. Neither is of use once restored.
+    ``/tmp``, where a build can write them again. Neither is of use once restored.
     """
     parts = member.split("/")
     return parts[2:3] == [registry_files.COPY_DIR_NAME] or (

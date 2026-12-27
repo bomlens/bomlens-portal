@@ -3,10 +3,11 @@
 """A login left by a killed worker and a killed stage 1, on the compose stack.
 
 Run by ``golden-nightly.yml`` after ``check_compose.py``, with its environment.
-Stage 1 copies ``gradle.properties`` into the Gradle home in its ``/tmp``, as root,
-in the workspace. Nothing removes that copy when the engine worker and the
-container are both killed while the build runs. The reaper has to: this kills
-them, shows that the worker cannot remove what is left, and runs the reaper.
+Stage 1 makes a Gradle home in its ``/tmp``, as root, in the workspace, whose
+``gradle.properties`` links to the scan's copy of the login. Nothing removes
+either when the engine worker and the container are both killed while the build
+runs. The reaper has to: this kills them, shows that the worker cannot remove
+all that is left, and runs the reaper.
 """
 
 from __future__ import annotations
@@ -93,15 +94,24 @@ def main() -> int:
     folder = args.volume / scan_id
 
     def in_tmp() -> list[str]:
-        return [n for n in holding(folder, password) if n.startswith("bomlens/tmp-")]
+        """Stage 1's Gradle settings: a link, which a search for the password skips."""
+        found = subprocess.run(  # noqa: S603
+            ["sudo", "find", str(folder / "bomlens"), "-path", "*/tmp-*",
+             "-name", "gradle.properties"], capture_output=True, check=False,
+        )
+        return [str(Path(p).relative_to(folder)) for p in found.stdout.decode().splitlines()]
 
-    wait_for("the login in stage 1's /tmp", 600, in_tmp)
+    wait_for("the Gradle settings in stage 1's /tmp", 600, in_tmp)
     worker = compose.output("docker-compose", "ps", "-q", "worker-engine").decode().split()[0]
     # The worker first: alive, it would see the container end and clean up.
     for container in (worker, *engine_containers(scan_id)):
         subprocess.run(["docker", "kill", container], check=False)  # noqa: S603
-    left = in_tmp()
-    compose.check(bool(left), f"killed: the login is still there {left}")
+    left = holding(folder, password)
+    compose.check(
+        any(n.startswith(f"{compose.COPIES}/") for n in left),
+        f"killed: the login is still there {left}",
+    )
+    compose.check(bool(in_tmp()), "killed: and so are the Gradle settings in /tmp")
 
     status, _, _ = golden._req("POST", f"{compose.API}/v1/scans/{scan_id}/cancel", token=token)
     compose.check(status < 300, f"killed: the scan was cancelled (HTTP {status})")
@@ -115,7 +125,7 @@ def main() -> int:
         f"print(remove(Path(workspace_root()) / '{scan_id}'))"
     )
     compose.check(alone == "False", f"killed: the worker alone cannot remove it ({alone})")
-    compose.check(bool(in_tmp()), "killed: and the login is still there")
+    compose.check(bool(in_tmp()), "killed: and the Gradle settings are still there")
 
     # Past the time a cancelled scan's own worker may still need.
     aged = compose.output(
