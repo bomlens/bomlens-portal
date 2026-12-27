@@ -202,7 +202,7 @@ The end-of-life verdict comes from Trivy's bundled vulnerability database, so it
 A container scan reads an image reference, not the repository. A project with no `git_url` can still run container scans. The Source / Container choice is independent of the project's source configuration.
 :::
 
-### From the API
+### From the API {#start-from-the-api}
 
 The scan endpoints accept an [API key](../admin-guide/api-keys.md) (`TRUSTEDOSS_API_KEY`) as well as an access token. `PROJECT_ID` comes from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids). The command keeps the new scan's `id` in `SCAN_ID` for the next one.
 

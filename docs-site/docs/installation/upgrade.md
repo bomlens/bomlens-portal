@@ -282,7 +282,9 @@ bash scripts/upgrade.sh
 
 #### With separate database roles {#upgrade-0-31-0-separate-roles}
 
-Make sure that `grep '^AUTO_MIGRATE=' .env` prints `AUTO_MIGRATE=false`. If `.env`
+Make sure that `grep '^AUTO_MIGRATE=' .env` prints `AUTO_MIGRATE=false`. If it
+prints anything else or nothing, set that line in `.env`: otherwise the backend tries
+to migrate as the runtime role and stops. If `.env`
 names `ghcr.io/trustedoss` as `IMAGE_REGISTRY`, change it to `ghcr.io/bomlens` by
 hand: you run `docker-compose pull` yourself here, before `upgrade.sh` gets to
 rewrite the old name. After the first block above, run these commands. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. The owner's address is `DATABASE_URL_OWNER` in `.env`, or `DATABASE_URL` when that is empty ([database settings](../reference/env-variables.md#database)). Run the second block only after the first one says it is ready. The portal is

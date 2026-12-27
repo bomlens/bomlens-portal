@@ -85,7 +85,7 @@ Backup → backups/2026-05-09-030000
 
 ✓ wrote backups/2026-05-09-030000/postgres.sql.gz (12M)
 ✓ wrote backups/2026-05-09-030000/workspace.tar.gz (840M)
-✓ wrote backups/2026-05-09-030000/manifest.json (alembic head = 9f1c8d2a3b4e)
+✓ wrote backups/2026-05-09-030000/manifest.json (alembic head = 0145)
 
 Backup complete
   backups/2026-05-09-030000
@@ -303,7 +303,7 @@ Continue? [y/N]
 ✓ database restored
 ✓ workspace restored
 ✓ application restarted
-✓ alembic head matches manifest (9f1c8d2a3b4e)
+✓ alembic head matches manifest (0145)
 
 Restore complete
 ```
@@ -327,7 +327,7 @@ Restore complete
 
    잃어버린 호스트의 릴리스를 모르면 백업의 `manifest.json`에서 `alembic_head`를 확인하고,
    클론에서 `git checkout` 전에 다음을 실행하십시오. 그 스키마를 쓰는 릴리스가 출력되며, 그중
-   가장 새것을 씁니다.
+   가장 새것을 씁니다. 백업보다 오래된 클론이라면 먼저 `git fetch --tags`를 실행하십시오.
 
    <!-- docs-uat: id=backup-find-release kind=shell ctx=host tier=manual waiver=operator-step-on-a-replacement-host -->
    ```bash
@@ -389,7 +389,7 @@ Restore complete
 포털은 `alembic downgrade`를 지원하지 않습니다. **이전** 백업이 직접 소비할 수 없는 상태로 마이그레이션이 스키마를 둔 새 릴리스로 업그레이드한 경우, 복원 스크립트의 manifest 체크가 경고합니다.
 
 ```text
-! alembic head mismatch. expected=9f1c8d2a3b4e current=ab12cd34ef56
+! alembic head mismatch. expected=0145 current=0116
 ! Run: docker-compose -f docker-compose.yml exec backend alembic upgrade head
 ```
 

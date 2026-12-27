@@ -88,7 +88,7 @@ jobs:
           if [[ $inflation_percent -gt $max ]]; then
             echo
             echo "::error::Screenshot PNG cumulative size grew ${inflation_percent}% over baseline (cap ${max}%)."
-            echo "::error::Run \`make screenshots-optimize\` locally to compress, OR label the PR \`screenshots:size-gate-skip\` to override."
+            echo "::error::Run \`make screenshots-optimize\` (tools/screenshot-optimize/optimize.py, keeps the colors) to compress, OR label the PR \`screenshots:size-gate-skip\` to override."
             exit 1
           fi
           echo

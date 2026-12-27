@@ -115,7 +115,7 @@ The `release` value is a label such as a version string: letters, digits and `.`
 
 ### From CI, on a tag push {#release-label-from-ci}
 
-Set the label only in a job that runs on a tag push, so that everyday branch and pull request scans stay reclaimable. The [GitHub Action](../ci-integration/github-actions.md) and the [GitLab template](../ci-integration/gitlab-ci.md) have no input for it, so these examples start a scan of their own with the API. The job only starts the scan; check in the portal that it succeeds.
+Set the label only in a job that runs on a tag push, so that everyday branch and pull request scans stay reclaimable. The [GitHub Action](../ci-integration/github-actions.md) and the [GitLab template](../ci-integration/gitlab-ci.md) have no input for it, so these examples start a scan of their own with the API. The job only starts the scan; check in the portal that it succeeds, or make the job wait with [this loop](../user-guide/scans.md#start-from-the-api).
 
 The portal treats `refs/tags/v1.0.0` and `v1.0.0` as the same ref and runs one scan of a ref at a time. Do not run the action or the template on the same tag: whichever starts second gets `409`, and if that is this call, no scan carries the label.
 

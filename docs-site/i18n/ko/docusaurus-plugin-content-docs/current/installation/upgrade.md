@@ -282,7 +282,9 @@ bash scripts/upgrade.sh
 
 #### 데이터베이스 역할을 나눈 설치 {#upgrade-0-31-0-separate-roles}
 
-`grep '^AUTO_MIGRATE=' .env`가 `AUTO_MIGRATE=false`를 출력하는지 확인하십시오. `.env`의
+`grep '^AUTO_MIGRATE=' .env`가 `AUTO_MIGRATE=false`를 출력하는지 확인하십시오. 다른 값이
+나오거나 아무것도 나오지 않으면 `.env`에 이 줄을 넣으십시오. 그러지 않으면 backend가 런타임
+역할로 마이그레이션을 시도하다가 멈춥니다. `.env`의
 `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면 `ghcr.io/bomlens`로 직접 바꾸십시오. 여기서는
 `docker-compose pull`을 직접 실행하므로, `upgrade.sh`가 옛 이름을 바꿔 주기 전에 이미지를
 받습니다. 위의 첫 블록을 실행한 뒤 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 소유자 주소는 `.env`의 `DATABASE_URL_OWNER`이며, 비어 있으면 `DATABASE_URL`입니다([데이터베이스 설정](../reference/env-variables.md#database)). 두 번째 블록은 첫 블록이 준비되었다고 알린 뒤에만 실행하십시오. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
