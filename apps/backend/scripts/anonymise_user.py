@@ -547,7 +547,7 @@ async def _main_clean(url: str) -> int:
         print("refusing to run without CONFIRM=yes. This cannot be undone.", file=sys.stderr)
         return 2
 
-    engine = create_async_engine(url, future=True)
+    engine = create_async_engine(url, **ENGINE_OPTIONS, future=True)
     factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
         async with factory() as session:
