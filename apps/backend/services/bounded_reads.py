@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_e
 from sqlalchemy.pool import NullPool
 
 from core.config import database_url
+from core.db_errors import ENGINE_OPTIONS
 
 log = structlog.get_logger("services.bounded_reads")
 
@@ -182,7 +183,10 @@ class DatabaseReads:
         # The runtime role's address, as the request pool uses: an install
         # with separate roles must not read as the owner here.
         engine = create_async_engine(
-            database_url(), poolclass=NullPool, connect_args={"timeout": budget}
+            database_url(),
+            **ENGINE_OPTIONS,
+            poolclass=NullPool,
+            connect_args={"timeout": budget},
         )
 
         # First in line: SQLAlchemy's own listeners query the new connection,
