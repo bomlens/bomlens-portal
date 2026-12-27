@@ -278,7 +278,7 @@ Admin 엔드포인트는 추가로 **404-existence-hide** 패턴(존재 은닉)�
 
 - **로그** — `docker-compose logs <service>`(구조화 JSON, `structlog`).
 - **Health** — `/health`(backend), `/healthz`(frontend 컨테이너), 운영자 대시보드용 `/admin/health` UI.
-- **Metrics** — `METRICS_ENABLED`를 켜면 백엔드가 Prometheus `/metrics` 엔드포인트를 제공합니다(기본 꺼짐). Traefik도 액세스 로그를 남깁니다.
+- **Metrics** — `METRICS_ENABLED`를 켜면 백엔드가 Prometheus `/metrics` 엔드포인트를 제공합니다(기본 꺼짐). [경보 규칙 예시](../admin-guide/alerting.md)가 있습니다. Traefik도 액세스 로그를 남깁니다.
 
 OpenTelemetry 추적은 이 릴리스에 없습니다.
 

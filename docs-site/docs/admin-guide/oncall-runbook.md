@@ -111,16 +111,19 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding` (example rule, see [Alerting](./a
 
 [Scheduled tasks](./scheduled-tasks.md) shows whether `daily-auto-backup` is late and why.
 
+After the portal was stopped for more than three days, the alert fires an hour after the start and clears once the next scheduled backup has finished.
+
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. If METRICS_ENABLED, no output here is what fired the alert:
-#    a task with no successful run in the last day has no sample; a retried
-#    or interrupted run does not count as one. A curl
-#    error is different: 404 means METRICS_ENABLED is off. Ask the backend
-#    directly, because Compose does not route /metrics to the public address.
+# 0. If METRICS_ENABLED, these are the times that fired the alert: when the
+#    last automatic backup finished (no line: none has), and when the
+#    installation was set up or last restored. A restore from the app or with
+#    scripts/restore.sh holds the alert for three days. A curl error is different: 404
+#    means METRICS_ENABLED is off. Ask the backend directly, because Compose
+#    does not route /metrics to the public address.
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
+  | grep -E '^bomlens_portal_(backup_|installed_|metrics_source_up)'
 # 1. Celery Beat schedule heartbeat
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. Worker logs for backup task runs
@@ -258,7 +261,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ## Scenario 5 - Queue backlog alert fired
 
 ### Symptom
-A Slack/Teams message titled "Queue backlog alert" for `trustedoss.scan` or `trustedoss.default` (the existing notification channels, this is not a new integration). Requires `QUEUE_BACKLOG_ALERT_ENABLED` + `QUEUE_BACKLOG_METRICS_ENABLED` to both be on; see [Environment variables - Queue backlog alert](../reference/env-variables.md) and [Docker Compose - Scan capacity](../installation/docker-compose.md#scan-capacity-sizing-and-scaling).
+A Slack/Teams message titled "Queue backlog alert" for `trustedoss.scan` or `trustedoss.default` (the existing notification channels, this is not a new integration). `TrustedOSSEngineQueueBacklogHigh` is the same situation for scans waiting for the BomLens engine, whose service is `worker-engine`; it needs no switch besides `METRICS_ENABLED`, and there is no Slack/Teams message for it. `TrustedOSSEngineNotReading` is different: nothing reads the engine queue, so the engine worker is stopped or hung. Restart `worker-engine` rather than scaling it. The Slack/Teams message requires `QUEUE_BACKLOG_ALERT_ENABLED` + `QUEUE_BACKLOG_METRICS_ENABLED` to both be on; see [Environment variables - Queue backlog alert](../reference/env-variables.md) and [Docker Compose - Scan capacity](../installation/docker-compose.md#scan-capacity-sizing-and-scaling).
 
 ### Customer impact
 - `trustedoss.scan`: new scans queue behind existing ones and take longer to start. Nothing fails outright, this is a capacity signal, not an error.
@@ -270,7 +273,7 @@ A Slack/Teams message titled "Queue backlog alert" for `trustedoss.scan` or `tru
 # 1. Current backlog and oldest-queued-scan wait (needs METRICS_ENABLED too)
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
-  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
+  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds|bomlens_portal_engine_scans_queued'
 # 2. Are the worker-scan replicas actually up and consuming?
 docker-compose -f docker-compose.yml ps worker-scan
 docker-compose -f docker-compose.yml exec worker-scan celery -A tasks.celery_app inspect active
@@ -445,6 +448,101 @@ Only if `degraded` persists for an extended period (hours) with no
 corresponding Redis outage found in steps 2-3 above. That is a bug in the
 probe itself, not an infrastructure incident.
 
+## Scenario 8 - Metrics cannot read a source {#metrics-source}
+
+### Symptom
+`TrustedOSSMetricsSourceUnreadable`, with the `source` label `database`,
+`redis` or `disk`. The series that source feeds have no sample, so their rules
+are quiet until it reads again. `TrustedOSSMetricsReadFailing` (warning) is
+narrower: one database count, named in its `read` label, keeps failing while
+the database itself answers.
+
+### Diagnose
+<!-- docs-uat: id=oncall-metrics-source-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+# 1. Which source, and what the backend logged about it.
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -E '^bomlens_portal_metrics_(source_up|optional_read_up)'
+docker-compose -f docker-compose.yml logs --tail=2000 backend | grep -E 'metrics_(database|redis|vuln_db)|admin\.disk'
+# 2. database
+docker-compose -f docker-compose.yml exec postgres pg_isready -U trustedoss -d trustedoss
+# 3. redis
+docker-compose -f docker-compose.yml exec backend python -c \
+  "from redis import Redis; from core.config import redis_url; print(Redis.from_url(redis_url(), socket_timeout=1).ping())"
+# 4. disk
+docker-compose -f docker-compose.yml exec backend df -h /workspace
+```
+
+### Recover
+Start or repair the store that failed (`docker-compose -f docker-compose.yml up -d postgres redis`), or restore the workspace mount. `pg_isready` only shows that PostgreSQL accepts connections. A `database` source that reads 0 while it succeeds has a read that failed: the log line `metrics_database_read_failed` names the read and the error type, for example a time limit (`TimeoutError`, check the load and locks on the database), a missing grant or table (`ProgrammingError`, check the application role's privileges and the schema revision) or too many connections. A failing count in `TrustedOSSMetricsReadFailing` is read the same way; on a large installation it is usually the time limit, and the other metrics are unaffected.
+
+## Scenario 9 - Scheduled tasks stopped {#scheduler-stopped}
+
+### Symptom
+`TrustedOSSBeatNotPublishing`, `TrustedOSSBeatNeverPublished` or
+`TrustedOSSGateVerdictRepostStalled`. Backups, database refreshes and other
+scheduled work do not happen, and no task fails.
+
+### Diagnose
+<!-- docs-uat: id=oncall-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml ps beat worker-default
+docker-compose -f docker-compose.yml logs --tail=200 beat
+docker-compose -f docker-compose.yml logs --tail=500 worker-default | grep gate_verdict_repost
+```
+
+### Recover
+`docker-compose -f docker-compose.yml up -d beat`, or `restart beat` when it runs but logs no `Scheduler: Sending due task`. Only one beat may run. For the repost, check that `worker-default` is up: [Scheduled tasks](./scheduled-tasks.md) shows the last run.
+
+## Scenario 10 - Audit export stopped {#audit-export-stopped}
+
+### Symptom
+`TrustedOSSAuditExportNotRunning` or `TrustedOSSAuditExportStuck`. Audit rows
+stay in the portal; the collector falls behind.
+
+### Diagnose
+<!-- docs-uat: id=oncall-audit-export-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml logs --tail=2000 worker-default | grep audit_export
+# A session left in a transaction holds the export back.
+docker-compose -f docker-compose.yml exec postgres psql -U trustedoss -d trustedoss \
+  -c "SELECT pid, usename, state, xact_start FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 5"
+```
+
+### Recover
+Fix the collector when the log shows a rejected or unreachable delivery. End a session that has been in a transaction for hours once you know what it is. Rows are sent in order after that; none is skipped.
+
+## Scenario 11 - Database schema behind {#schema-behind}
+
+### Symptom
+`TrustedOSSSchemaBehind`, usually after an upgrade that did not finish.
+
+### Diagnose
+<!-- docs-uat: id=oncall-schema-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+curl -sS -i "https://<your-host>/health/ready"
+docker-compose -f docker-compose.yml logs --tail=500 backend | grep -i -E 'alembic|readiness'
+```
+
+### Recover
+Finish the upgrade with `scripts/upgrade.sh` ([Upgrade](../installation/upgrade.md)). Do not downgrade the schema.
+
+## Scenario 12 - Stored upload lost {#upload-lost}
+
+### Symptom
+`TrustedOSSUploadOriginalLost`. The newest SBOM upload of a branch has no
+stored file, so new CVEs are not matched against it.
+
+### Diagnose
+<!-- docs-uat: id=oncall-upload-lost-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml exec backend ls /workspace/sbom-ingest
+```
+
+### Recover
+Upload the SBOM again, or restore the workspace from a backup ([Backup and restore](./backup-and-restore.md)). The alert clears once the newer upload is the current result.
+
 ## Commands on Kubernetes {#kubernetes}
 
 The scenarios above show Compose commands. On a Helm install the same checks use `kubectl`. Every workload carries the label `app.kubernetes.io/component=<service>`, where `<service>` is the Compose service name (`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`), so the commands do not depend on the release name:
@@ -464,7 +562,7 @@ Settings that the chart has no value for, such as `DISK_HARD_LIMIT_PCT`, go into
 
 When paging the portal dev team, attach:
 
-- Scenario number (1-7) and PagerDuty alert URL.
+- Scenario number and PagerDuty alert URL.
 - Portal version: the `IMAGE_TAG` in `.env`, or the `bomlens_portal_build_info` series on `/metrics`.
 - Last 2000 lines of the relevant container: `docker-compose logs --tail=2000 <svc>`
 - For Trivy DB issues: the worker's `/var/lib/trivy/db/metadata.json` content and `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.

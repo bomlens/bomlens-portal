@@ -272,7 +272,7 @@ Out of the box:
 
 - **Logs** — `docker-compose logs <service>` (structured JSON, `structlog`).
 - **Health** — `/health` (backend), `/healthz` (frontend container), `/admin/health` UI for the operator dashboard.
-- **Metrics**: the backend serves a Prometheus `/metrics` endpoint when `METRICS_ENABLED` is on (off by default). Traefik also writes an access log.
+- **Metrics**: the backend serves a Prometheus `/metrics` endpoint when `METRICS_ENABLED` is on (off by default), with [example alerting rules](../admin-guide/alerting.md). Traefik also writes an access log.
 
 OpenTelemetry tracing is not in this release.
 

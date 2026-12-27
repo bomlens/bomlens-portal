@@ -411,6 +411,31 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |
 | `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | 0.30.x의 cutover beat가 시간 예산을 넘겨 되돌린 프로젝트와 패키지 검사를 세던 시리즈의 잔여물입니다. 0.31.0부터는 cutover를 실행하는 beat가 없어 이 시리즈를 갱신하는 것이 없고 값이 바뀌지 않습니다. 남은 쌍은 cutover 스크립트로 옮깁니다([취약점 판정 이전](../installation/upgrade.md#sca-verdict-cutover-removal)).
+| `bomlens_portal_beat_last_published_timestamp_seconds` | | beat가 마지막으로 예약 작업을 큐에 넣은 Unix 시각 |
+| `bomlens_portal_beat_started_timestamp_seconds` | | 실행 중인 beat가 시작한 Unix 시각 |
+| `bomlens_portal_installed_timestamp_seconds` | | 이 설치를 처음 구성한 Unix 시각 |
+| `bomlens_portal_backup_auto_last_completed_timestamp_seconds` | | 마지막 자동 백업이 끝난 Unix 시각. 수동 백업은 세지 않습니다 |
+| `bomlens_portal_backup_last_restored_timestamp_seconds` | | 포털이나 `scripts/restore.sh`로 마지막으로 백업을 복원한 Unix 시각 |
+| `bomlens_portal_audit_export_last_run_timestamp_seconds` | | 마지막으로 끝까지 간 [감사 로그 내보내기](./audit-log.md) 실행의 Unix 시각. 한 번도 없으면 `0`. `AUDIT_EXPORT_URL`이 있을 때만 냅니다 |
+| `bomlens_portal_audit_export_last_advanced_timestamp_seconds` | | 내보내기 위치가 마지막으로 나아간 Unix 시각 |
+| `bomlens_portal_audit_export_oldest_pending_timestamp_seconds` | | 아직 내보내지 않은 가장 오래된 감사 행의 Unix 시각. 밀린 행이 없으면 표본이 없습니다 |
+| `bomlens_portal_audit_export_pending_rows` | | 아직 내보내지 않은 감사 행 수. 10001까지만 셉니다 |
+| `bomlens_portal_audit_export_lag_seconds` | | `AUDIT_EXPORT_LAG_SECONDS` 값. `AUDIT_EXPORT_URL`이 있을 때만 냅니다 |
+| `bomlens_portal_schema_at_head` | | 데이터베이스가 이 릴리스의 리비전이면 `1`, 아니면 `0` |
+| `bomlens_portal_rematch_uploads_without_original` | | 저장해 둔 원본이 없어진 최신 SBOM 업로드 수 |
+| `bomlens_portal_gate_verdict_repost_last_run_timestamp_seconds` | | 게이트 판정 다시 게시가 마지막으로 끝난 Unix 시각. 최근 하루에 없으면 `0`. `GATE_VERDICTS_ENABLED`일 때만 냅니다 |
+| `bomlens_portal_engine_scans_queued` | | BomLens 엔진을 기다리는 스캔 수를 데이터베이스에서 셉니다(엔진 큐에는 정리 작업 메시지도 들어갑니다). 엔진으로 스캔하는 설치에서만 냅니다 |
+| `bomlens_portal_engine_queue_non_scan_messages` | | 엔진 큐 메시지에서 대기 중인 스캔을 뺀 수(5분마다 보내는 정리 작업) |
+| `bomlens_portal_engine_scan_started_within_limit` | | 스캔 최대 실행 시간 안에 엔진 스캔이 시작됐으면 `1` |
+| `bomlens_portal_engine_scan_time_limit_seconds` | | 스캔의 최대 실행 시간 |
+| `bomlens_portal_metrics_source_up` | `source` | `database`, `redis`, `disk`가 응답했고 알림 규칙이 쓰는 값을 모두 읽었으면 `1`, 아니면 `0` |
+| `bomlens_portal_metrics_optional_read_up` | `read` | 나머지 데이터베이스 집계를 항목별로 같은 방식으로 냅니다. 느린 집계 하나가 데이터베이스 중단으로 보이지 않게 합니다 |
+
+읽지 못한 계열은 0이 아니라 표본이 없습니다.
+`bomlens_portal_metrics_source_up`이 어느 저장소인지,
+`bomlens_portal_metrics_optional_read_up`이 어느 집계인지 알려 줍니다.
+데이터베이스가 아예 응답하지 않으면 `bomlens_portal_build_info`도 표본이
+없습니다. 수집은 전용 데이터베이스 연결로 읽으며 8초가 지나면 포기합니다.
 
 프로젝트·패키지·저장소·사람 이름은 출력 어디에도 나오지 않습니다. 목록은
 저장소의 픽스처로 고정돼 있어, 누군가 공개해도 되는지 판단하지 않으면 계열을

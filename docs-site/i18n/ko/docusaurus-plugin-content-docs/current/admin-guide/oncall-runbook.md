@@ -107,16 +107,19 @@ PagerDuty: `TrustedOSSAutoBackupNotSucceeding`(예시 규칙, [알림](./alertin
 
 [예약 작업](./scheduled-tasks.md)에서 `daily-auto-backup`이 늦었는지와 그 이유를 볼 수 있습니다.
 
+포털을 3일 넘게 멈췄다가 시작하면 한 시간 뒤에 이 알림이 울리고, 다음 예약 백업이 끝나면 해소됩니다.
+
 <!-- docs-uat: id=oncall-backup-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-logs -->
 ```bash
-# 0. METRICS_ENABLED라면 여기서 출력이 없는 것이 알림을 울린 상태입니다.
-#    최근 하루에 성공한 실행이 없으면 표본 자체가 없습니다. 재시도하거나
-#    중단된 실행은 성공으로 세지 않습니다. curl 오류는
-#    다른 경우입니다. 404는 METRICS_ENABLED가 꺼져 있다는 뜻입니다. Compose는
-#    /metrics를 공개 주소로 연결하지 않으므로 백엔드에 직접 요청합니다.
+# 0. METRICS_ENABLED라면 아래 시각이 알림의 근거입니다. 마지막 자동 백업이
+#    끝난 시각(줄이 없으면 한 번도 없음)과 설치 또는 마지막 복원 시각입니다.
+#    앱이나 scripts/restore.sh로 복원하면 3일 동안 알림이 울리지 않습니다.
+#    curl 오류는 다른 경우입니다. 404는 METRICS_ENABLED가 꺼져 있다는
+#    뜻입니다. Compose는 /metrics를 공개 주소로 연결하지 않으므로 백엔드에
+#    직접 요청합니다.
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
-  | grep -A2 '^bomlens_portal_task_runs_24h{outcome="succeeded",task="trustedoss.backup.run"'
+  | grep -E '^bomlens_portal_(backup_|installed_|metrics_source_up)'
 # 1. Celery Beat 스케줄 하트비트
 docker-compose logs --tail=500 beat | grep daily-auto-backup
 # 2. 워커 로그에서 백업 태스크 실행
@@ -258,7 +261,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ## 시나리오 5 — 큐 적체 알림 발생 {#scenario-5---queue-backlog-alert-fired}
 
 ### 증상
-`trustedoss.scan` 또는 `trustedoss.default`에 대해 "Queue backlog alert" 제목의 Slack/Teams 메시지(기존 알림 채널이며 새로 붙인 연동이 아닙니다). `QUEUE_BACKLOG_ALERT_ENABLED`와 `QUEUE_BACKLOG_METRICS_ENABLED`가 둘 다 켜져 있어야 발생합니다. [환경변수 - 큐 적체 알림](../reference/env-variables.md)과 [Docker Compose - 스캔 용량](../installation/docker-compose.md#scan-capacity-sizing-and-scaling)을 참고하세요.
+`trustedoss.scan` 또는 `trustedoss.default`에 대해 "Queue backlog alert" 제목의 Slack/Teams 메시지(기존 알림 채널이며 새로 붙인 연동이 아닙니다). `QUEUE_BACKLOG_ALERT_ENABLED`와 `QUEUE_BACKLOG_METRICS_ENABLED`가 둘 다 켜져 있어야 발생합니다. [환경변수 - 큐 적체 알림](../reference/env-variables.md)과 [Docker Compose - 스캔 용량](../installation/docker-compose.md#scan-capacity-sizing-and-scaling)을 참고하세요. `TrustedOSSEngineQueueBacklogHigh`는 BomLens 엔진을 기다리는 스캔의 같은 상황이며, 담당 서비스는 `worker-engine`입니다. 이 규칙은 `METRICS_ENABLED` 외의 설정이 필요 없고 Slack/Teams 메시지는 없습니다. `TrustedOSSEngineNotReading`은 다릅니다. 엔진 큐를 아무도 읽지 않는 상태이므로 엔진 워커가 멈췄거나 응답하지 않습니다. 늘리지 말고 `worker-engine`을 다시 시작합니다.
 
 ### 고객 영향
 - `trustedoss.scan`: 새 스캔이 기존 스캔 뒤로 밀려 시작까지 더 오래 걸립니다. 아무것도 실패하지는 않습니다 - 오류가 아니라 용량 신호입니다.
@@ -270,7 +273,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 # 1. 현재 적체량과 가장 오래 기다린 스캔의 대기 시간(METRICS_ENABLED도 필요)
 docker-compose -f docker-compose.yml exec -T backend \
   sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
-  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds'
+  | grep -E 'bomlens_portal_broker_queue_backlog|bomlens_portal_scan_queue_wait_seconds|bomlens_portal_engine_scans_queued'
 # 2. worker-scan 레플리카가 실제로 떠서 소비하고 있는가?
 docker-compose -f docker-compose.yml ps worker-scan
 docker-compose -f docker-compose.yml exec worker-scan celery -A tasks.celery_app inspect active
@@ -439,6 +442,100 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 몇 시간 넘게 이어질 때만 올립니다. 그럴 때는 인프라 장애가 아니라
 점검 로직 자체의 결함입니다.
 
+## 시나리오 8 - 지표가 원본을 읽지 못함 {#metrics-source}
+
+### 증상
+`TrustedOSSMetricsSourceUnreadable`. `source` 라벨이 `database`, `redis`,
+`disk` 가운데 하나입니다. 그곳에서 읽는 계열은 표본이 없으므로, 다시 읽을
+때까지 해당 규칙은 울리지 않습니다. `TrustedOSSMetricsReadFailing`(warning)은 범위가 좁습니다. 데이터베이스는
+응답하는데 `read` 라벨의 집계 하나가 계속 실패하는 경우입니다.
+
+### 진단
+<!-- docs-uat: id=oncall-metrics-source-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+# 1. 어느 곳인지, 백엔드가 무엇을 남겼는지 확인합니다.
+docker-compose -f docker-compose.yml exec -T backend \
+  sh -c 'curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" http://localhost:8000/metrics' \
+  | grep -E '^bomlens_portal_metrics_(source_up|optional_read_up)'
+docker-compose -f docker-compose.yml logs --tail=2000 backend | grep -E 'metrics_(database|redis|vuln_db)|admin\.disk'
+# 2. database
+docker-compose -f docker-compose.yml exec postgres pg_isready -U trustedoss -d trustedoss
+# 3. redis
+docker-compose -f docker-compose.yml exec backend python -c \
+  "from redis import Redis; from core.config import redis_url; print(Redis.from_url(redis_url(), socket_timeout=1).ping())"
+# 4. disk
+docker-compose -f docker-compose.yml exec backend df -h /workspace
+```
+
+### 복구
+실패한 저장소를 올리거나 고치고(`docker-compose -f docker-compose.yml up -d postgres redis`), 워크스페이스 마운트를 되돌립니다. `pg_isready`는 PostgreSQL이 연결을 받는지만 보여 줍니다. 성공하는데 `database`가 0이면 읽기 하나가 실패한 것입니다. 로그의 `metrics_database_read_failed`에 읽기 이름과 오류 종류가 남습니다. 시간 제한(`TimeoutError`, 데이터베이스 부하와 잠금 확인), 권한이나 테이블 없음(`ProgrammingError`, 애플리케이션 계정의 권한과 스키마 리비전 확인), 연결 수 초과 등이 원인일 수 있습니다. `TrustedOSSMetricsReadFailing`의 집계도 같은 방식으로 확인합니다. 규모가 큰 설치에서는 대개 시간 제한이며 다른 지표에는 영향이 없습니다.
+
+## 시나리오 9 - 예약 작업이 멈춤 {#scheduler-stopped}
+
+### 증상
+`TrustedOSSBeatNotPublishing`, `TrustedOSSBeatNeverPublished`,
+`TrustedOSSGateVerdictRepostStalled` 가운데 하나입니다. 백업, DB 갱신 같은
+예약 작업이 돌지 않지만 실패한 작업은 남지 않습니다.
+
+### 진단
+<!-- docs-uat: id=oncall-beat-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml ps beat worker-default
+docker-compose -f docker-compose.yml logs --tail=200 beat
+docker-compose -f docker-compose.yml logs --tail=500 worker-default | grep gate_verdict_repost
+```
+
+### 복구
+`docker-compose -f docker-compose.yml up -d beat`를 실행합니다. 컨테이너는 떠 있는데 `Scheduler: Sending due task` 로그가 없으면 `restart beat`를 실행합니다. beat는 하나만 띄워야 합니다. 다시 게시가 문제라면 `worker-default`가 떠 있는지 확인합니다. 마지막 실행은 [예약 작업](./scheduled-tasks.md)에서 볼 수 있습니다.
+
+## 시나리오 10 - 감사 로그 내보내기가 멈춤 {#audit-export-stopped}
+
+### 증상
+`TrustedOSSAuditExportNotRunning` 또는 `TrustedOSSAuditExportStuck`. 감사
+행은 포털에 남아 있고 수집기만 뒤처집니다.
+
+### 진단
+<!-- docs-uat: id=oncall-audit-export-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml logs --tail=2000 worker-default | grep audit_export
+# 트랜잭션을 연 채 남은 세션이 있으면 내보내기가 그 앞에서 멈춥니다.
+docker-compose -f docker-compose.yml exec postgres psql -U trustedoss -d trustedoss \
+  -c "SELECT pid, usename, state, xact_start FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 5"
+```
+
+### 복구
+로그에 전송 거부나 연결 실패가 있으면 수집기를 고칩니다. 몇 시간째 트랜잭션에 있는 세션은 무엇인지 확인한 뒤 끝냅니다. 그 뒤에는 순서대로 전송되며 빠지는 행은 없습니다.
+
+## 시나리오 11 - 데이터베이스 스키마가 뒤처짐 {#schema-behind}
+
+### 증상
+`TrustedOSSSchemaBehind`. 보통 업그레이드가 끝까지 되지 않은 경우입니다.
+
+### 진단
+<!-- docs-uat: id=oncall-schema-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+curl -sS -i "https://<your-host>/health/ready"
+docker-compose -f docker-compose.yml logs --tail=500 backend | grep -i -E 'alembic|readiness'
+```
+
+### 복구
+`scripts/upgrade.sh`로 업그레이드를 마칩니다([업그레이드](../installation/upgrade.md)). 스키마를 되돌리지 않습니다.
+
+## 시나리오 12 - 저장한 업로드를 잃음 {#upload-lost}
+
+### 증상
+`TrustedOSSUploadOriginalLost`. 어떤 브랜치의 최신 SBOM 업로드 파일이 없어,
+새 CVE를 대조할 수 없습니다.
+
+### 진단
+<!-- docs-uat: id=oncall-upload-lost-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose -->
+```bash
+docker-compose -f docker-compose.yml exec backend ls /workspace/sbom-ingest
+```
+
+### 복구
+SBOM을 다시 올리거나 백업에서 워크스페이스를 복원합니다([백업·복원](./backup-and-restore.md)). 새 업로드가 현재 결과가 되면 알림이 해제됩니다.
+
 ## Kubernetes에서의 명령 {#kubernetes}
 
 위 시나리오는 Compose 명령을 보여 줍니다. Helm으로 설치했다면 같은 점검을 `kubectl`로 합니다. 모든 워크로드에는 `app.kubernetes.io/component=<서비스>` 라벨이 있고, `<서비스>`는 Compose 서비스 이름(`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`)과 같습니다. 그래서 명령이 릴리스 이름에 의존하지 않습니다.
@@ -458,7 +555,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 
 포털 개발팀에 호출 시 다음을 첨부:
 
-- 시나리오 번호(1-7)와 PagerDuty 알림 URL.
+- 시나리오 번호와 PagerDuty 알림 URL.
 - 포털 버전: `.env`의 `IMAGE_TAG` 또는 `/metrics`의 `bomlens_portal_build_info` 시리즈.
 - 관련 컨테이너의 마지막 2000 라인: `docker-compose logs --tail=2000 <svc>`
 - Trivy DB 이슈: 워커의 `/var/lib/trivy/db/metadata.json` 내용 + `docker-compose logs --tail=500 worker-scan worker-default | grep trivy_db`.
