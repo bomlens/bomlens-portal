@@ -24057,7 +24057,7 @@
               }
             ],
             "description": "Median; null with no sample.",
-            "title": "P50 Seconds"
+            "title": "Median seconds"
           },
           "p95_seconds": {
             "anyOf": [
@@ -24069,7 +24069,7 @@
               }
             ],
             "description": "95th percentile; null with no sample.",
-            "title": "P95 Seconds"
+            "title": "95th percentile seconds"
           },
           "samples": {
             "title": "Samples",
@@ -24094,7 +24094,7 @@
               }
             ],
             "description": "Median; null with no sample.",
-            "title": "P50 Seconds"
+            "title": "Median seconds"
           },
           "p95_seconds": {
             "anyOf": [
@@ -24106,7 +24106,7 @@
               }
             ],
             "description": "95th percentile; null with no sample.",
-            "title": "P95 Seconds"
+            "title": "95th percentile seconds"
           },
           "samples": {
             "title": "Samples",
