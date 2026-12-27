@@ -157,7 +157,7 @@ Default columns: time, actor, target table, action, target ID and request ID. Cl
 
 The table is virtualized; 10k entries scroll smoothly.
 
-![Audit log drawer — full diff JSON panel for a single row, with the request ID](/img/screenshots/admin-audit-row-diff.png)
+![Audit log drawer: full diff JSON panel for a single row, with the request ID](/img/screenshots/admin-audit-row-diff.png)
 
 ## Export to CSV
 
