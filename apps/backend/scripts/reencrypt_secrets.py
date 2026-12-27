@@ -38,12 +38,14 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from core.database_url import DatabaseUrlError, database_url_from
+
 if TYPE_CHECKING:
     from services.key_rotation_service import RotationReport
 
 
 def _database_url() -> str:
-    return (os.getenv("DATABASE_URL_OWNER") or os.getenv("DATABASE_URL") or "").strip()
+    return database_url_from("DATABASE_URL_OWNER") or database_url_from("DATABASE_URL")
 
 
 def _rows(count: int) -> str:
@@ -88,7 +90,11 @@ def _report_without_a_key(report: RotationReport) -> int:
 
 
 async def _main() -> int:
-    url = _database_url()
+    try:
+        url = _database_url()
+    except DatabaseUrlError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if not url:
         print("DATABASE_URL_OWNER or DATABASE_URL must be set", file=sys.stderr)
         return 2

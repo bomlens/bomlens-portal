@@ -80,6 +80,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import aliased
 
+from core.database_url import DatabaseUrlError, database_url_from
 from core.db_errors import ENGINE_OPTIONS
 from core.security import set_password
 from models import Membership, Organization, Team, User
@@ -138,7 +139,7 @@ def _database_url() -> str:
     ones. See the admin guide for what a single-role install does and does not
     get.
     """
-    return os.getenv("DATABASE_URL_OWNER") or os.getenv("DATABASE_URL") or ""
+    return database_url_from("DATABASE_URL_OWNER") or database_url_from("DATABASE_URL")
 
 
 #: A second handle on ``memberships`` so the "only member" subquery can count
@@ -567,7 +568,11 @@ async def _main_clean(url: str) -> int:
 
 
 async def _main() -> int:
-    url = _database_url()
+    try:
+        url = _database_url()
+    except DatabaseUrlError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if not url:
         print("DATABASE_URL_OWNER or DATABASE_URL must be set", file=sys.stderr)
         return 2

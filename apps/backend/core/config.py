@@ -17,6 +17,8 @@ import os
 import re
 from urllib.parse import quote_plus, urlparse, urlsplit
 
+from core.database_url import database_url_from
+
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://trustedoss:trustedoss@postgres:5432/trustedoss"
 DEFAULT_REDIS_URL = "redis://redis:6379/0"
 
@@ -74,7 +76,8 @@ def database_url() -> str:
        paths use :func:`database_url_owner` instead.
     2. ``DATABASE_URL`` — single connection string (legacy / dev /
        single-role deployments). Preserves docker-compose dev/prod and
-       any operator-supplied DSN. Returned verbatim.
+       any operator-supplied DSN. Blanks and quotes around either are
+       dropped, and one that is no usable URL raises ``DatabaseUrlError``.
     3. Composed from ``DB_USER`` / ``DB_PASSWORD`` / ``DB_HOST`` / ``DB_NAME``
        (+ optional ``DB_PORT``, default ``5432``). Used by the GCP Cloud Run
        module which mounts ``DB_PASSWORD`` from Secret Manager — building the
@@ -90,10 +93,7 @@ def database_url() -> str:
     passwords containing ``@``, ``:``, ``/``, ``#``, or ``%`` survive the round
     trip into asyncpg's DSN parser.
     """
-    runtime_url = os.getenv("DATABASE_URL_APP")
-    if runtime_url:
-        return runtime_url
-    direct = os.getenv("DATABASE_URL")
+    direct = database_url_from("DATABASE_URL_APP") or database_url_from("DATABASE_URL")
     if direct:
         return direct
 
@@ -171,14 +171,11 @@ def database_url_owner() -> str:
 
     Per CLAUDE.md core rule #11 — read at call time.
     """
-    owner_url = os.getenv("DATABASE_URL_OWNER")
+    # DATABASE_URL is the legacy single-role DSN. We deliberately do NOT
+    # consult DATABASE_URL_APP here: see the docstring.
+    owner_url = database_url_from("DATABASE_URL_OWNER") or database_url_from("DATABASE_URL")
     if owner_url:
         return owner_url
-    # Fall back to the legacy single-role DSN. We deliberately do NOT
-    # consult DATABASE_URL_APP here — see docstring.
-    direct = os.getenv("DATABASE_URL")
-    if direct:
-        return direct
     # Compose from DB_* env or use the default — duplicate the
     # database_url() composition path so the owner fallback shape stays
     # symmetric with the runtime fallback shape.

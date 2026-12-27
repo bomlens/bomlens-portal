@@ -138,6 +138,34 @@ def test_a_whole_dump_restores_the_database_and_the_workspace(install: _Install)
     assert [entry.action for entry in install.audit.all_added] == ["backup.restored"]
 
 
+def test_a_backup_and_its_restore_sign_in_with_characters_that_are_not_encoded(
+    install: _Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tasks import backup as task_module
+
+    role, password = f"probe_{uuid.uuid4().hex[:8]}", "p/w#x?y"
+    install.sql(f"CREATE ROLE {role} LOGIN PASSWORD '{password}'")
+    try:
+        install.sql(f"GRANT CREATE, USAGE ON SCHEMA public TO {role}")
+        install.sql(f"ALTER TABLE restore_probe OWNER TO {role}")
+        at = f"{install.url.host}:{install.url.port}/{install.url.database}"
+        monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://{role}:{password}@{at}")
+
+        taken = task_module.run_backup_task.run(kind="manual", actor_user_id=None)
+        install.sql("INSERT INTO restore_probe VALUES ('later')")
+        assert install.notes() == ["after-backup", "from-backup", "later"]
+        task_module.restore_backup_task.run(name=taken["name"], actor_user_id=str(uuid.uuid4()))
+
+        assert install.notes() == ["after-backup", "from-backup"]
+        assert [entry.action for entry in install.audit.all_added] == [
+            "backup.completed",
+            "backup.restored",
+        ]
+    finally:
+        install.sql(f"DROP OWNED BY {role}")
+        install.sql(f"DROP ROLE {role}")
+
+
 def test_the_key_newer_pg_dump_writes_last_is_accepted(tmp_path: Path) -> None:
     from tasks.backup import RestoreTaskError, _require_whole_dump
 

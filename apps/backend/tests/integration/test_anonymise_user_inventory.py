@@ -468,6 +468,23 @@ async def test_the_command_cleans_every_earlier_erasure(session: AsyncSession) -
     assert not _still_there(before, await _read(session, person), repeatable_only=True)
 
 
+@pytest.mark.parametrize("quote", ['"', "'"])
+async def test_the_command_reads_a_url_in_quotes(session: AsyncSession, quote: str) -> None:
+    """The guide copies the value out of ``.env``, where quotes are allowed."""
+    person = await _anonymised_earlier(session)
+    before = await _read(session, person)
+    await session.rollback()
+
+    done = _run(
+        DATABASE_URL_OWNER=f"{quote}{require_database_url()}{quote}",
+        CLEAN_ALREADY_ANONYMISED="yes",
+        CONFIRM="yes",
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert not _still_there(before, await _read(session, person), repeatable_only=True)
+
+
 async def test_the_application_role_is_refused(session: AsyncSession) -> None:
     """Told before anything runs, rather than as a permission error per account."""
     person = await _anonymised_earlier(session)

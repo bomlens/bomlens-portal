@@ -89,6 +89,9 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   from the project's group path, as the other project writes do, so a
   `developer` or higher in a group above can record. The records of an archived
   project are read-only: a change answers 409 until the project is restored.
+- The portal, the database migration, `python -m scripts.anonymise_user` and
+  `python -m scripts.reencrypt_secrets` read a database address that is in
+  quotes. When the value is not a valid URL, they name the variable and stop.
 - `python -m scripts.sca_identity_backfill --check` skips an audit row that
   holds an invalid finding id, with a warning.
 - The obligation catalog's patent entries follow the license texts. GPL-2.0
@@ -239,6 +242,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The backend container gets 45 seconds to stop (`stop_grace_period`, Helm
   `backend.terminationGracePeriodSeconds`): requests still open have 30 seconds
   to finish, then password reset requests 10.
+- A backup taken by the portal and a restore from it read the database address
+  the way the application does, so a password with `/`, `#` or `?` in it works,
+  and so does a socket given as `?host=`.
+- A backup that fails because the database is down is tried again and leaves no
+  folder behind.
 - `scripts.check_config` and the startup log warn when `PASSWORD_RESET_BASE_URL`
   is not an address, or has a user name, query or fragment.
 - The download history on a project's **Reports** tab failed to load once
