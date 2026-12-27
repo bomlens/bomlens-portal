@@ -157,18 +157,22 @@ function repository(files) {
   };
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // `*`, `<name>`, `{en,ko}` and `...` stand for something the reader fills in.
 function pathExists(repo, written) {
   const name = written.replace(/[.,:;]+$/, "").replace(/\/+$/, "");
   if (!/[*<{]|\.\.\./.test(name)) return Boolean(repo.find(name));
   const source = name
     .split(/(\*\*|\*|<[^>]*>|\{[^}]*\}|\.\.\.)/)
-    .map((part, i) => (i % 2 === 0 ? part.replace(/[.+?^$()|[\]\\]/g, "\\$&") : part === "*" || part[0] === "<" ? "[^/]+" : ".*"))
+    .map((part, i) => (i % 2 === 0 ? escapeRegExp(part) : part === "*" || part[0] === "<" ? "[^/]+" : ".*"))
     .join("");
-  return BASES.some((base) => repo.matching(new RegExp(`^${base.replace(/\./g, "\\.")}${source}$`)));
+  return BASES.some((base) => repo.matching(new RegExp(`^${escapeRegExp(base)}${source}$`)));
 }
 
-const MAKE = /(?:^\s*(?:\$\s+)?|[;&|(]\s*)(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)*make\s+([^;&|#)]*)/g;
+// A value starts with a quoted part or with another character, never both ways,
+// so a long line of assignments does not backtrack.
+const MAKE = /(?:^\s*(?:\$\s+)?|[;&|(]\s*)(?:[A-Za-z_]\w*=(?:(?:"[^"]*"|'[^']*'|[^\s"'])\S*)?\s+)*make\s+([^;&|#)]*)/g;
 
 /** The package a command in `dir` belongs to, or null when it cannot be told. */
 function packageOf(dir, npm) {

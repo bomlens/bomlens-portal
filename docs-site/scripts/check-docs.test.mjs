@@ -5,6 +5,7 @@
 // it. The last test runs the checks on this repository.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -76,6 +77,12 @@ for (const [name, wrong] of [
   ["module of our package", "`python3 -m tasks.gone`"],
   ["second make target", "`make dev-up dev-down`"],
   ["make target after a variable", "`E2E=1 make dev-down`"],
+  ["make target after an empty variable", "`E2E= make dev-down`"],
+  ["make target after a double-quoted value", '`ARGS="-k a b" make dev-down`'],
+  ["make target after a single-quoted value", "`ARGS='-k a b' make dev-down`"],
+  ["make target after a value that goes on past its quote", '`ARGS="a b"/c make dev-down`'],
+  ["make target after a value with a quote inside", "`MSG=it's make dev-down`"],
+  ["make target after two variables", "`(cd apps && A=1 B=\"2 3\" make dev-down)`"],
   ["npm script of the package changed to", "```bash\ncd apps/frontend\nnpm run build\n```"],
   ["npm script of the prefixed package", "`npm --prefix apps/frontend run build`"],
   ["npm script with a trailing prefix", "`npm run build --prefix apps/frontend`"],
@@ -93,6 +100,18 @@ for (const [name, wrong] of [
     assert.match(problems[0], /page\.md:\d+ /);
   });
 }
+
+test("a long line of assignments is read at once", () => {
+  // In another process: a regular expression that backtracks cannot be stopped from this one.
+  const files = { ...repo, [`${DOCS}/page.md`]: `\`\`\`bash\nA=${'"" A='.repeat(5000)}\n\`\`\`\n` };
+  const root = tree(files);
+  const script = [
+    `import { checkPaths } from ${JSON.stringify(new URL("./check-docs.mjs", import.meta.url).href)};`,
+    `checkPaths(${JSON.stringify(root)}, { files: ${JSON.stringify(Object.keys(files))} });`,
+  ].join("\n");
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { timeout: 20_000, encoding: "utf8" });
+  assert.equal(run.status, 0, run.error?.message ?? run.stderr);
+});
 
 test("release notes are not read and an allowed reference passes on its page only", () => {
   const files = {
