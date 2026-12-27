@@ -143,13 +143,15 @@ case "$COMMAND" in
 
   through)
     stop="${1:?through needs the stop tag}"
-    block="$(python3 - "$GUIDE" "$GUIDE_BLOCK" <<'PYTHON'
+    block="$(python3 - "$GUIDE" "$GUIDE_BLOCK" "${GUIDE_BLOCK}-migrate" <<'PYTHON'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
-_, found, rest = text.partition(f"<!-- docs-uat: id={sys.argv[2]} ")
-if not found:
-    sys.exit(f"no block {sys.argv[2]} in {sys.argv[1]}")
-print(rest.split("```bash\n", 1)[1].split("\n```", 1)[0])
+# The guide runs both blocks in one shell: the second uses the first's variable.
+for block_id in sys.argv[2:]:
+    _, found, rest = text.partition(f"<!-- docs-uat: id={block_id} ")
+    if not found:
+        sys.exit(f"no block {block_id} in {sys.argv[1]}")
+    print(rest.split("```bash\n", 1)[1].split("\n```", 1)[0])
 PYTHON
 )"
     printf 'from %s:\n%s\n' "$GUIDE" "$block"
