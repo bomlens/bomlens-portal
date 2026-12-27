@@ -66,14 +66,16 @@ sidebar_label: 승인
 3. 드로어에는 컴포넌트, 프로젝트, 팀, 상태, 요청자, 결정자가 나옵니다. 라이선스와 의무사항은 나오지 않으므로 프로젝트의 **컴포넌트** 탭과 **컴플라이언스** 탭에서 확인합니다.
 4. **승인** 또는 **거절**을 선택합니다. 컴포넌트 요청에는 드로어에 메모 입력칸이 없습니다. 감사용으로 메모를 남기려면 API에서 `decision_note`(2000자 이하)를 지정합니다.
 
+   `<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`은 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
    ```bash
    # 응답의 ETag 헤더에서 현재 버전을 읽습니다
-   curl -sS -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
+   curl -sS -D - -o /dev/null -H "Authorization: Bearer $ACCESS_TOKEN" \
      https://<your-host>/v1/approvals/<request-uuid>
 
    # 그 값을 따옴표까지 포함해 If-Match로 보냅니다
    curl -sS -X PATCH https://<your-host>/v1/approvals/<request-uuid>/transition \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
      -H 'If-Match: "<version>"' \
      -d '{"action": "approved", "decision_note": "Dynamic linking only, notice added"}'
    ```
@@ -102,7 +104,7 @@ sidebar_label: 승인
 않습니다**. 후속 스캔은 컴포넌트를 여전히 `conditional`로 분류하고
 빌드는 진행됩니다. 거절 시 forbidden으로 승격되는 promotion-on-rejection
 ([로드맵](#로드맵))이 적용되기 전까지는 의사결정을 둘 중 한 방법으로 강제하십시오.
-코드 리뷰에서 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md#category_overrides)(**정책 → 분류 재정의**)에서
+코드 리뷰에서 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md#category_overrides)(**정책 → 분류 예외**)에서
 그 라이선스의 단계를 `forbidden`으로 바꿔 빌드를 차단하게 합니다. 후자는 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다.
 :::
 
@@ -254,7 +256,7 @@ curl -sS -H "Authorization: Bearer <access-token>" \
 
 ### 거절 결정이 다음 CI 빌드를 차단하지 않음
 
-현재 릴리스의 의도된 동작입니다 — [거절 결정의 주의 사항](#rejected-verdict) 참고. 빌드 게이트는 `forbidden` 라이선스 단계만 평가하며, 승인 결정은 컴포넌트의 라이선스 카테고리로 역전파되지 않습니다. 빌드를 차단하려면 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md)에서 해당 라이선스의 단계를 `forbidden`으로 바꾸십시오. **정책** 화면의 **분류 재정의**에 행을 추가하거나 API에서 `category_overrides`를 설정합니다. 재배포가 필요 없고 다음에 게이트를 평가할 때부터 적용됩니다. 이 재정의는 거절한 컴포넌트만이 아니라 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다. 일반적으로는 금지하는 라이선스 아래의 컴포넌트 하나만 계속 쓰려면 그 컴포넌트에 [라이선스 예외](../reference/license-policies.md#license_exceptions)를 추가하십시오. 어느 쪽을 쓸지는 [라이선스 정책 설계](../best-practices/policy-design.md#approval-workflow)에 있습니다.
+현재 릴리스의 의도된 동작입니다 — [거절 결정의 주의 사항](#rejected-verdict) 참고. 빌드 게이트는 `forbidden` 라이선스 단계만 평가하며, 승인 결정은 컴포넌트의 라이선스 카테고리로 역전파되지 않습니다. 빌드를 차단하려면 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md)에서 해당 라이선스의 단계를 `forbidden`으로 바꾸십시오. **정책** 화면의 **분류 예외**(category overrides)에 행을 추가하거나 API에서 `category_overrides`를 설정합니다. 재배포가 필요 없고 다음에 게이트를 평가할 때부터 적용됩니다. 이 재정의는 거절한 컴포넌트만이 아니라 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다. 일반적으로는 금지하는 라이선스 아래의 컴포넌트 하나만 계속 쓰려면 그 컴포넌트에 [라이선스 예외](../reference/license-policies.md#license_exceptions)를 추가하십시오. 어느 쪽을 쓸지는 [라이선스 정책 설계](../best-practices/policy-design.md#approval-workflow)에 있습니다.
 
 ### 승인 결정이 다음 스캔에서도 경고로 표시됨
 

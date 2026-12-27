@@ -17,6 +17,8 @@ sidebar_label: 통합
 :::
 
 ## API 키
+<span id="api-key"></span>
+
 
 `/integrations`를 열고 **API 키** 섹션으로 스크롤합니다. 목록은 본인이 관리할 수 있는 모든 Key를 표시합니다 — 라벨, prefix, scope, 만료, 마지막 사용 메타데이터. 마지막 사용 시각은 정확한 요청 시각이 아니라 15분 단위로 반올림됩니다. 이유는 [Key 목록](../admin-guide/api-keys.md#listing-keys)을 참고하세요.
 
@@ -85,7 +87,7 @@ scope는 키가 어디에 닿을 수 있는지를 정하고, 권한 폭은 거�
 <!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -sS -X POST https://<your-host>/v1/api-keys \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "nightly-build", "scope": "team", "team_id": "<team-uuid>", "service_account_id": "<service-account-uuid>"}'
 ```
 

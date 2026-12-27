@@ -134,7 +134,7 @@ Compose와 Helm 설치의 기본 엔진인 BomLens 엔진은 인증 정보가 �
 <!-- docs-uat: id=scans-registry-credential-put kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -X PUT \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"registry_host":"ghcr.io","username":"bot","password":"'"$TOKEN_VALUE"'"}' \
   "https://<your-host>/v1/admin/organizations/$ORG_ID/registry-credentials"
@@ -500,7 +500,7 @@ SPDX Tag-Value 업로드는 정상적으로 스캔되지만 여기에는 요약�
 
 <!-- docs-uat: id=scans-api-provenance kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
-curl -sS -H "Authorization: Bearer $TOKEN" \
+curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
   "$PORTAL/v1/scans/$SCAN_ID/provenance"
 ```
 

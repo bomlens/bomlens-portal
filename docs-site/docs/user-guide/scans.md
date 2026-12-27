@@ -140,7 +140,7 @@ registry per organization:
 <!-- docs-uat: id=scans-registry-credential-put kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -X PUT \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"registry_host":"ghcr.io","username":"bot","password":"'"$TOKEN_VALUE"'"}' \
   "https://<your-host>/v1/admin/organizations/$ORG_ID/registry-credentials"
@@ -513,7 +513,7 @@ The panel does not appear when nothing was recorded — scans that ran before th
 
 <!-- docs-uat: id=scans-api-provenance kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
-curl -sS -H "Authorization: Bearer $TOKEN" \
+curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" \
   "$PORTAL/v1/scans/$SCAN_ID/provenance"
 ```
 

@@ -49,8 +49,8 @@ grep '^IMAGE_TAG=' .env
 
 | You run | Read, besides the steps below |
 |---|---|
-| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), then the 0.31.1 sections. Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
-| 0.31.0 | [Settings in `.env` that start to work](#settings-now-passed) and [automation and comments](#automation-0-31-1), which belong to 0.31.1 |
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), then, when you upgrade to 0.31.1, the 0.31.1 sections. Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Settings in `.env` that start to work](#settings-now-passed) and [automation and comments](#automation-0-31-1), when you upgrade to 0.31.1 |
 
 ## Step 2 — Run the upgrade wrapper
 
@@ -243,8 +243,8 @@ bash scripts/upgrade.sh
 
 Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
 if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
-run these commands in place of `bash scripts/upgrade.sh`. The long command stops at the first step that fails, and does not start if no address was found. The portal is
-down from the `stop` until the last one ends. PostgreSQL has to be running: if it is
+run these commands in place of `bash scripts/upgrade.sh`. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. Each block stops at the first step that fails, and does not start if no address was found. The portal is
+down from the `stop` until the second block ends. PostgreSQL has to be running: if it is
 not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
 its container is gone.
 
@@ -257,7 +257,16 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] \
   && bash scripts/backup.sh \
   && docker-compose pull \
-  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
+  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+```
+
+On 0.21.0 and older, stop the single `worker` container now: find its name with
+`docker ps` and run `docker stop <name>`. Newer releases have nothing to stop here.
+Then run the second block.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-migrate kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+[ -n "$owner" ] \
   && DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head \
   && bash scripts/upgrade.sh
 ```
@@ -266,16 +275,13 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
   first one, whatever the script prints at its end. Check out the tag of 0.31.0
   before you run the [rollback commands](#rollback): the `restore.sh` of 0.30.2
   goes on after an error in the dump, and does not read `docker-compose.override.yml`.
-- 0.21.0 and older have one `worker` container, which the `stop` line does not name.
-  Stop it right after that line: find its name with `docker ps` and run
-  `docker stop <name>`.
 - If the migration fails, the schema is unchanged when you come from 0.25.0 or
   later, and `docker-compose start` starts the old containers again. From 0.24.0
   or older, part of the migrations may have been kept: do not start the old
-  release. Correct the cause and run the last two steps again, or go back with
+  release. Correct the cause and run the second block again, or go back with
   the first backup.
 - If you ran `upgrade.sh` first and it stopped with an unhealthy backend, run the
-  three `owner` lines and then the last two steps of the long command. The backup to go back with is
+  three `owner` lines and then the second block. The backup to go back with is
   the one that run took.
 
 ### After 0.30.2 {#upgrade-0-31-0-after-0-30-2}

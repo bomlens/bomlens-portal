@@ -66,14 +66,16 @@ The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed
 3. The drawer shows the component, project, team, status, requester and decider. It does not show the license or obligations: read them on the project's **Components** and **Compliance** tabs.
 4. Choose **Approve** or **Reject**. For a component request the drawer has no note field. To keep a note for audit, set `decision_note` (up to 2000 characters) through the API:
 
+   Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` comes from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
    ```bash
    # Read the current version from the ETag response header
-   curl -sS -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
+   curl -sS -D - -o /dev/null -H "Authorization: Bearer $ACCESS_TOKEN" \
      https://<your-host>/v1/approvals/<request-uuid>
 
    # Send that value in If-Match, quotes included
    curl -sS -X PATCH https://<your-host>/v1/approvals/<request-uuid>/transition \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
      -H 'If-Match: "<version>"' \
      -d '{"action": "approved", "decision_note": "Dynamic linking only, notice added"}'
    ```

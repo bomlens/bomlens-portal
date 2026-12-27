@@ -117,14 +117,24 @@ The examples in this guide use `ACCESS_TOKEN`, `TEAM_ID`, `PROJECT_ID` and `SCAN
 
 1. Sign in. The password is read without being shown. The token lasts 30 minutes (see [Bearer JWT](#authentication)); run the command again when a call answers `401`. Sign-in is limited to 5 attempts a minute per IP address (`429`). For an account with multi-factor authentication the answer is `202` and has no token: send its `mfa_token` and the code to `POST /auth/mfa/verify`, in a JSON body with the fields `mfa_token` and `code`.
 
+   Run this first, alone, and type the password (nothing is shown). It is a separate block because the shell would read the next pasted line as the password.
+
+   <!-- docs-uat: id=api-overview-get-token-password kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   read -r -s -p "Password: " PASSWORD; echo; export PASSWORD
+   ```
+
+   Then run this. The password goes to `curl` on standard input, so it does not show in the process list. A multi-factor account answers `202` without a token, and `curl -f` does not treat that as an error, so the last line reports an empty token.
+
    <!-- docs-uat: id=api-overview-get-token kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
    ```bash
-   EMAIL=you@example.com
-   read -r -s -p "Password: " PASSWORD; echo
-   ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
-     -H "Content-Type: application/json" \
-     -d "$(jq -n --arg email "$EMAIL" --arg password "$PASSWORD" '{email: $email, password: $password}')" \
-     | jq -r .access_token)
+   export EMAIL=you@example.com
+   ACCESS_TOKEN=$(jq -n '{email: env.EMAIL, password: env.PASSWORD}' \
+     | curl -fsS -X POST "https://<your-host>/auth/login" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.access_token // empty')
+   unset PASSWORD
+   [ -n "$ACCESS_TOKEN" ] || echo "No token: wrong password, or a multi-factor account (see above)."
    ```
 
 2. Read your team. `memberships` lists every team you belong to, with your role in it. Use the `team_id` of the team that owns the project.

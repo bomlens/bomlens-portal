@@ -163,6 +163,8 @@ UI 테이블·배지에는 `Forbidden` / `Conditional` / `Allowed` / `Unknown` �
 `/admin/users/<id>`의 Memberships 드로어에 표시됩니다.
 
 ## API 키 범위
+<span id="api-key-범위"></span>
+
 
 API 키는 단일 **scope**를 가집니다.
 

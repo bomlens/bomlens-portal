@@ -109,10 +109,10 @@ returns (valid for 30 minutes).
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```
 
-`-OJ` saves the file under the server-supplied name (`sbom-signature-<slug>.zip`). Substitute `<your-domain>` with your deployment's host and `${PROJECT_ID}` / `${ACCESS_TOKEN}` with your values.
+`-OJ` saves the file under the server-supplied name (`sbom-signature-<slug>.zip`). Substitute `<your-host>` with your deployment's host and `${PROJECT_ID}` / `${ACCESS_TOKEN}` with your values.
 
 :::tip Read VERIFY.md first
 Each bundle ships a `VERIFY.md` whose commands name the **exact** files in *that* bundle (key-based vs keyless, attestation present or not). When the bundle's contents and this page disagree, trust `VERIFY.md` — it is generated from the artifacts you actually received.

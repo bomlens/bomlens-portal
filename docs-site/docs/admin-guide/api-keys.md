@@ -76,7 +76,7 @@ Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the ID
 <!-- docs-uat: id=apikeys-create-ttl kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X POST "https://<your-host>/v1/api-keys" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"name": "ci-key", "scope": "project", "project_id": "<uuid>", "permission_breadth": "read_write", "expires_in_days": 90}'
 ```
 

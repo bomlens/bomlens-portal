@@ -85,7 +85,7 @@ Create one in the **Service accounts** panel on this page, above the keys. Only 
 <!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -sS -X POST https://<your-host>/v1/api-keys \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "nightly-build", "scope": "team", "team_id": "<team-uuid>", "service_account_id": "<service-account-uuid>"}'
 ```
 

@@ -389,11 +389,11 @@ SELECT tgname FROM pg_trigger
 <!-- docs-uat: id=audit-verify-action kind=shell ctx=host expect=exit:0 tier=nightly -->
 ```bash
 SLUG=audit-verify-probe-$(date +%s)
-TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
+ACCESS_TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@demo.trustedoss.dev","password":"DemoTest2026!"}' | jq -r .access_token)
 curl -fsS -X POST http://localhost:8000/v1/admin/teams \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d "{\"name\":\"$SLUG\",\"slug\":\"$SLUG\"}"
 ```
 

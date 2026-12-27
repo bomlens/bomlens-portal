@@ -6,6 +6,8 @@ sidebar_label: API 키
 ---
 
 # API 키
+<span id="api-key"></span>
+
 
 API 키는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 클라이언트를 위한 자격증명입니다. 사용자의 JWT 세션을 소비하지 않고 머신 간 트래픽을 인증합니다.
 
@@ -76,7 +78,7 @@ Key는 선택적 만료(TTL)를 지원합니다. 발급 시 `expires_in_days`(1-
 <!-- docs-uat: id=apikeys-create-ttl kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X POST "https://<your-host>/v1/api-keys" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"name": "ci-key", "scope": "project", "project_id": "<uuid>", "permission_breadth": "read_write", "expires_in_days": 90}'
 ```
 
@@ -102,6 +104,8 @@ curl -sS -X POST "https://<your-host>/v1/api-keys" \
 같은 **/integrations** 흐름이지만, 팀 경계를 넘는 Key는 scope를 `org`로 설정할 수 있습니다(드묾 — 대부분의 CI 통합은 `team` 또는 `project` scope에 머물러야 함).
 
 ## API 키 사용
+<span id="api-key-사용"></span>
+
 
 `Authorization` 헤더에 Bearer 토큰으로 Key를 전달합니다. [API 키를 받는
 주소](../reference/api-overview.md#api-key-endpoints)에서만 받고, 나머지는
@@ -156,6 +160,8 @@ Key 라이프사이클 이벤트가 로그됩니다.
 현재 릴리스에서는 API 키 인증의 요청별 감사 행이 발행되지 않습니다(`api_key.use` 이벤트는 로드맵). API 키 요청으로 생성되는 감사 행은 도메인 액션(예: `target_table=scans&action=create`)을 그대로 기록하며, Key의 prefix는 요청에 대한 구조화된 로그에 캡처되지만 감사 행의 `actor_user_id`는 발급한 사용자입니다(Key 자체가 아님).
 
 ## Webhook 시크릿 vs API 키
+<span id="webhook-시크릿-vs-api-key"></span>
+
 
 이 둘은 호환되지 않습니다. 포털은 다음을 구분합니다.
 

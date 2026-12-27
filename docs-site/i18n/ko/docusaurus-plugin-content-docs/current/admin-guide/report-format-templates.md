@@ -17,7 +17,7 @@ sidebar_label: 보고서 형식 템플릿
 
 조직당 행 하나이며, PDF/HTML 보고서에만 적용됩니다. 별도의 Excel 보고서는 자체적으로 더 넓은 열 구성을 유지하며 이 설정의 영향을 받지 않습니다.
 
-- `header_text`(8,000자 이하)와 `org_label`(200자 이하)은 마크업이 아니라 순수 텍스트이며, 더 길면 `422`로 거절합니다. 조직 UUID는 `GET /v1/admin/organizations` 응답에 있고, `${JWT}`는 슈퍼 관리자가 `POST /auth/login`으로 받은 `access_token`입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
+- `header_text`(8,000자 이하)와 `org_label`(200자 이하)은 마크업이 아니라 순수 텍스트이며, 더 길면 `422`로 거절합니다. 조직 UUID는 `GET /v1/admin/organizations` 응답에 있고, `${ACCESS_TOKEN}`는 슈퍼 관리자가 `POST /auth/login`으로 받은 `access_token`입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
 - `vulnerability_columns`와 `component_columns`는 각각 고정된 어휘의 **부분집합**입니다. 열을 더 적게 고른다고 해서 열의 순서를 바꾸거나 이름을 바꾸거나 값을 계산하지 않습니다. 지정하지 않은 열을 숨길 뿐이고, 남은 열은 전체 보고서가 이미 쓰는 순서 그대로 나옵니다.
 - 취약점 열: `cve`, `cvss`, `summary`, `status`.
 - 컴포넌트 열: `name`, `version`, `license`, `severity`, `vulns`.
@@ -45,7 +45,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 <!-- docs-uat: id=report-format-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organization-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"org_label": "Acme Corp", "vulnerability_columns": ["cve", "cvss", "status"]}'
 ```
 
@@ -55,7 +55,7 @@ curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organizatio
 
 <!-- docs-uat: id=report-format-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   "https://<your-host>/v1/report-format-templates/org/<organization-uuid>"
 ```
 

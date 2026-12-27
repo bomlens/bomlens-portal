@@ -159,7 +159,7 @@ sidebar_label: 라이선스 정책
    - **이름** — 선택적 표시 라벨.
    - **미분류 라이선스 처리** — 카탈로그·오버라이드 어디에도 없는 라이선스의 분류.
    - **복합 표현식 전략** — `AND` / `OR` / `WITH` 해석 방식.
-   - **분류 재정의** — SPDX id를 분류에 매핑하는 행을 추가·편집·삭제.
+   - **분류 예외** — SPDX id를 분류에 매핑하는 행을 추가·편집·삭제.
    - **라이선스 예외**: 예외 추가·삭제(SPDX id·사유 필수, 만료일·컴포넌트 PURL
      선택).
 3. **저장 또는 초기화.** **정책 저장**은 upsert `PUT`을 보내고, **기본값으로
@@ -250,9 +250,11 @@ sidebar_label: 라이선스 정책
 
 ### 예시
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 `TEAM_ID`는 [토큰과 ID 얻기](./api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 ```bash
-curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
-  -H "Authorization: Bearer $JWT" \
+curl -X PUT https://<your-host>/v1/license-policies/teams/$TEAM_ID \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
         "name": "Engineering policy",

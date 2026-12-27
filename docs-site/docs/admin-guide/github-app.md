@@ -83,18 +83,18 @@ A non-member who probes a credential id gets `404` (existence-hide), not `403`, 
 
 ## Example calls {#examples}
 
-`$TOKEN` is a sign-in token of a Team Admin (see [API keys](./api-keys.md) for non-interactive use).
+`$ACCESS_TOKEN` is a sign-in token of a Team Admin (see [API keys](./api-keys.md) for non-interactive use).
 
 Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
 
 ```bash
 # Register a credential
 curl -sS -X POST "https://<your-host>/v1/github-app-credentials?team_id=<team-uuid>" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d '{"app_id": "123456", "app_slug": "my-app", "private_key": "<PEM text>", "webhook_secret": "<secret>"}'
 
 # List the credentials you can see
-curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-credentials
+curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" https://<your-host>/v1/github-app-credentials
 ```
 
 ## Related configuration

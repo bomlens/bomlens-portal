@@ -53,6 +53,8 @@ Authorization: Bearer <access_token>
 `mfa_token`과 인증 앱의 코드를 `POST /auth/mfa/verify`로 보내면, 일반 로그인과 같이 액세스 토큰과 refresh 쿠키로 답합니다. 첫 호출에서 `200`과 `access_token`을 기대하는 클라이언트는 이 단계에서 멈춥니다. OpenAPI 스키마에는 이 `202`가 선언되어 있지 않습니다.
 
 ### API 키 (머신 클라이언트)
+<span id="api-key-머신-클라이언트"></span>
+
 
 <!-- docs-uat: id=api-overview-api-key-header kind=manual tier=manual waiver=header-format-illustration -->
 ```http
@@ -116,14 +118,24 @@ Authorization: Bearer tos_<prefix>_<secret>
 
 1. 로그인합니다. 비밀번호는 화면에 표시되지 않고 입력됩니다. 토큰은 30분 동안 유효하며([Bearer JWT](#인증) 참고), 호출이 `401`을 돌려주면 이 명령을 다시 실행하십시오. 로그인은 IP 주소당 분당 5회로 제한됩니다(`429`). 다중 인증을 켠 계정은 토큰 없이 `202`로 응답합니다. 이때는 응답의 `mfa_token`과 인증 코드를 `mfa_token`, `code` 필드를 가진 JSON 본문으로 `POST /auth/mfa/verify`에 보내십시오.
 
+   먼저 이 줄만 따로 실행하고 비밀번호를 입력하십시오(화면에 표시되지 않습니다). 블록을 나눈 이유는 붙여넣은 다음 줄을 셸이 비밀번호로 읽기 때문입니다.
+
+   <!-- docs-uat: id=api-overview-get-token-password kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   read -r -s -p "Password: " PASSWORD; echo; export PASSWORD
+   ```
+
+   그다음 이 블록을 실행합니다. 비밀번호는 표준 입력으로 `curl`에 넘어가므로 프로세스 목록에 보이지 않습니다. 다중 인증 계정은 토큰 없이 `202`로 응답하고 `curl -f`는 이를 오류로 보지 않으므로, 마지막 줄이 토큰이 비었음을 알립니다.
+
    <!-- docs-uat: id=api-overview-get-token kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
    ```bash
-   EMAIL=you@example.com
-   read -r -s -p "Password: " PASSWORD; echo
-   ACCESS_TOKEN=$(curl -fsS -X POST "https://<your-host>/auth/login" \
-     -H "Content-Type: application/json" \
-     -d "$(jq -n --arg email "$EMAIL" --arg password "$PASSWORD" '{email: $email, password: $password}')" \
-     | jq -r .access_token)
+   export EMAIL=you@example.com
+   ACCESS_TOKEN=$(jq -n '{email: env.EMAIL, password: env.PASSWORD}' \
+     | curl -fsS -X POST "https://<your-host>/auth/login" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.access_token // empty')
+   unset PASSWORD
+   [ -n "$ACCESS_TOKEN" ] || echo "토큰 없음: 비밀번호가 틀렸거나 다중 인증 계정입니다(위 설명 참고)."
    ```
 
 2. 팀을 확인합니다. `memberships`에 소속된 모든 팀과 그 팀에서의 역할이 나옵니다. 프로젝트를 소유한 팀의 `team_id`를 쓰십시오.

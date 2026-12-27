@@ -149,6 +149,8 @@ curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
 규칙은 `DELETE /v1/notification-rules/{rule_id}`로 지웁니다(`204`).
 
 ## 종 아이콘은 얼마나 자주 갱신되나요? {#how-fresh-is-the-bell}
+<span id="종-아이콘은-얼마나-신선한가"></span>
+
 
 프론트엔드는 탭이 활성 상태인 동안 **60초마다** 읽지 않은 개수를 폴링합니다. 두 가지 최적화로 채널을 가볍게 유지합니다.
 

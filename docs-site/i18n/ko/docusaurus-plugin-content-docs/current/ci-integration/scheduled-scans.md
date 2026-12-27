@@ -94,7 +94,7 @@ Celery beat 작업 하나가 **15분 고정 주기**로 돌며 모든 일정을 
 <!-- docs-uat: id=scheduled-scans-org-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X PUT "https://<your-host>/v1/scan-schedules/org/<organization-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "daily", "hour": 3, "timezone": "UTC"}'
 ```
 
@@ -105,7 +105,7 @@ curl -sS -X PUT "https://<your-host>/v1/scan-schedules/org/<organization-uuid>" 
 <!-- docs-uat: id=scheduled-scans-project-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X PUT "https://<your-host>/v1/scan-schedules/projects/<project-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "weekly", "hour": 9, "day_of_week": 0, "timezone": "Asia/Seoul"}'
 ```
 
@@ -117,7 +117,7 @@ curl -sS -X PUT "https://<your-host>/v1/scan-schedules/projects/<project-uuid>" 
 
 <!-- docs-uat: id=scheduled-scans-effective-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   "https://<your-host>/v1/scan-schedules/effective/<project-uuid>"
 ```
 

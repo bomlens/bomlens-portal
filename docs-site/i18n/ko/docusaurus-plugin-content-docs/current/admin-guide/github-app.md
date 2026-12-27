@@ -83,18 +83,18 @@ sidebar_label: GitHub App 연결
 
 ## 호출 예시 {#examples}
 
-`$TOKEN`은 팀 관리자의 로그인 토큰입니다(비대화형 사용은 [API 키](./api-keys.md) 참고).
+`$ACCESS_TOKEN`은 팀 관리자의 로그인 토큰입니다(비대화형 사용은 [API 키](./api-keys.md) 참고).
 
 `<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 
 ```bash
 # 자격증명 등록
 curl -sS -X POST "https://<your-host>/v1/github-app-credentials?team_id=<team-uuid>" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d '{"app_id": "123456", "app_slug": "my-app", "private_key": "<PEM text>", "webhook_secret": "<secret>"}'
 
 # 볼 수 있는 자격증명 목록
-curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-credentials
+curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" https://<your-host>/v1/github-app-credentials
 ```
 
 ## 관련 설정

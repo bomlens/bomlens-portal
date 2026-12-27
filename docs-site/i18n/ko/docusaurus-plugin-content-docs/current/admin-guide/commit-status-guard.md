@@ -64,7 +64,7 @@ GitHub에서는 대상 브랜치의 브랜치 보호 규칙이나 룰셋에 게�
 
 GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 
-- URL: `https://<portal>/v1/webhooks/gitlab/projects/<project-id>/pipeline`.
+- URL: `https://<your-host>/v1/webhooks/gitlab/projects/<project-id>/pipeline`.
   `<project-id>`는 포털 프로젝트의 id입니다.
 - Secret token: 프로젝트의 웹훅 비밀값입니다.
   [웹훅 비밀값 발급](../ci-integration/webhooks.md#webhook-시크릿-발급)을 봅니다.
@@ -82,7 +82,7 @@ GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 ### GitHub {#webhooks-github}
 
 포털에 자격 증명을 등록한 GitHub App의 설정에서 웹훅 URL을
-`https://<portal>/v1/webhooks/github-app`으로, 웹훅 비밀값을 자격 증명에 등록한
+`https://<your-host>/v1/webhooks/github-app`으로, 웹훅 비밀값을 자격 증명에 등록한
 값으로 정하고, 앱이 **Pull request** 이벤트를 받도록 구독합니다. 포털은 풀 리퀘스트가
 열리거나 다시 열리거나 갱신될 때 헤드 커밋에 대기 상태를 게시합니다.
 

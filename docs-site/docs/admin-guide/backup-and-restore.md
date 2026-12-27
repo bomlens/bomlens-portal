@@ -321,13 +321,12 @@ Files in the workspace belong to rows in the database. If you start the portal w
 If the host is lost entirely:
 
 1. **Provision a replacement host** with the same OS / kernel / Docker version.
-2. **Install the portal** from a clone, at the release that took the backup or a newer one. The backup does not record the release, so keep the `IMAGE_TAG` of the lost host with your other secrets. An older release cannot read a newer schema; a newer one migrates the restored database forward. Use the same public URL where possible (your DNS will repoint).
+2. **Install the portal** from a clone, at the release that took the backup, not a newer one. The backup does not record the release, so keep the `IMAGE_TAG` of the lost host with your other secrets. A newer release creates its newer schema first, and the dump cannot drop tables that the newer tables depend on, so the restore fails and rolls back. Upgrade after the restore (step 6). Use the same public URL where possible (your DNS will repoint).
 
    ```bash
    git clone https://github.com/bomlens/bomlens-portal.git
    cd bomlens-portal
-   git checkout v<release>
-   bash scripts/install.sh
+   git checkout "v<release>" && bash scripts/install.sh
    ```
 
    Run steps 3 to 5 in this folder (`bomlens-portal`): `docker-compose` and `restore.sh` read the files there.
@@ -363,7 +362,9 @@ If the host is lost entirely:
    bash scripts/restore.sh backups/2026-05-09-030000
    ```
 
-6. **Sign in** as the original super-admin. Verify projects, scans, and audit log.
+6. **Upgrade** if you want to run a newer release than the backup's: follow the [upgrade guide](../installation/upgrade.md), which migrates the restored database forward.
+
+7. **Sign in** as the original super-admin. Verify projects, scans, and audit log.
 
 Step 5 (the restore itself) is the only step measured directly; see [Recovery objectives (RPO/RTO)](#recovery-objectives) above (~36 seconds at demo scale, growing with database size). Steps 1-2 (provisioning a replacement host, installing the portal) and the download in step 4 depend on your own infrastructure and network, and this repository has no basis for putting a number on them: budget those against your actual provisioning and transfer times rather than a fixed total.
 

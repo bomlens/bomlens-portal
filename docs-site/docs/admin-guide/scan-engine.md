@@ -248,6 +248,7 @@ To check it on a cluster: `kubectl -n <namespace> get deployment <release>-trust
 
 ## Licenses of the engine images {#engine-image-licences}
 
+
 The engine images are not part of BomLens Portal's images, Helm chart or offline bundle. The engine worker pulls them when a scan needs them and runs each as a separate container. Each image carries its own license terms, which are summarised in section 4 of `THIRD_PARTY_NOTICES.md`.
 
 | Image | Source | License | Notices and source inside the image |

@@ -270,9 +270,11 @@ existence-hide (a non-super-admin sees `404`).
 
 ### Example
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and `TEAM_ID` come from [Get a token and the IDs](./api-overview.md#get-a-token-and-ids).
+
 ```bash
-curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
-  -H "Authorization: Bearer $JWT" \
+curl -X PUT https://<your-host>/v1/license-policies/teams/$TEAM_ID \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
         "name": "Engineering policy",

@@ -17,7 +17,7 @@ An organization can set a header line, replace the default brand text, and narro
 
 One row per organization, covering the PDF/HTML report only; the separate Excel report keeps its own, wider column set and is not affected.
 
-- `header_text` (at most 8,000 characters) and `org_label` (at most 200) are plain text, not markup; a longer value is refused with `422`. The organization UUID is in the answer of `GET /v1/admin/organizations`, and `${JWT}` is the super admin's `access_token` from `POST /auth/login`. `header_text` adds one line under the report header; `org_label` replaces the "BomLens Portal" brand text. Both are HTML-escaped exactly like every other value the report already prints.
+- `header_text` (at most 8,000 characters) and `org_label` (at most 200) are plain text, not markup; a longer value is refused with `422`. The organization UUID is in the answer of `GET /v1/admin/organizations`, and `${ACCESS_TOKEN}` is the super admin's `access_token` from `POST /auth/login`. `header_text` adds one line under the report header; `org_label` replaces the "BomLens Portal" brand text. Both are HTML-escaped exactly like every other value the report already prints.
 - `vulnerability_columns` and `component_columns` are each a non-empty **subset** of a fixed vocabulary. Selecting fewer columns never reorders, renames, or computes a column; it only hides ones you did not list, always rendered in the same order the full report already uses.
 - Vulnerability columns: `cve`, `cvss`, `summary`, `status`.
 - Component columns: `name`, `version`, `license`, `severity`, `vulns`.
@@ -45,7 +45,7 @@ A column name outside the fixed vocabulary answers `422 Unprocessable Entity`, w
 <!-- docs-uat: id=report-format-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organization-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"org_label": "Acme Corp", "vulnerability_columns": ["cve", "cvss", "status"]}'
 ```
 
@@ -55,7 +55,7 @@ Every field is optional, but at least one is required; a `PUT` with none of `hea
 
 <!-- docs-uat: id=report-format-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   "https://<your-host>/v1/report-format-templates/org/<organization-uuid>"
 ```
 
