@@ -99,7 +99,7 @@
     },
     "policy_gate_failed": {
       "title": "빌드 게이트가 빌드를 차단함",
-      "body": "{{project_name}}에서 금지 라이선스 또는 치명적 취약점이 발견되어 빌드 게이트가 차단했습니다."
+      "body": "{{project_name}}에서 금지 라이선스, 치명적 취약점, 알려진 악성 패키지 또는 다른 게이트 조건에 걸리는 항목이 발견되어 빌드 게이트가 차단했습니다."
     },
     "approval_pending": {
       "title": "컴포넌트 승인 대기",
@@ -184,7 +184,7 @@
     "saving": "저장 중…",
     "email": {
       "label": "이메일",
-      "description": "등록된 이메일 주소로 요약을 전송합니다."
+      "description": "개인 알림은 아직 계정의 이메일 주소로 보내지 않습니다."
     },
     "slack": {
       "label": "Slack",
@@ -224,8 +224,8 @@
       "unchanged": "선언은 바뀌지 않았습니다."
     },
     "baseline_key": {
-      "name": "기준 업로드 키",
-      "unchanged": "기준 키는 바뀌지 않았습니다."
+      "name": "근거 업로드 키",
+      "unchanged": "근거 키는 바뀌지 않았습니다."
     },
     "org_setting": {
       "name": "조직 정책 설정",

@@ -150,7 +150,7 @@ class RecentScan(BaseModel):
     release: str | None = Field(
         default=None,
         description=(
-            "Feature #18 Part A — the optional release/version label the scan was "
+            "The optional release/version label the scan was "
             'triggered with (e.g. "v1.2.3"), read from ``scans.metadata.release``. '
             "``null`` when the scan carried no release label."
         ),

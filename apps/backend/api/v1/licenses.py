@@ -122,7 +122,7 @@ async def list_project_licenses_endpoint(
         default=None,
         pattern=r"^(behavioral_use|non_commercial)$",
         description=(
-            "Filter to licenses carrying an AI review flag (Phase D). "
+            "Filter to licenses carrying an AI review flag. "
             "behavioral_use = RAIL/Llama/Gemma/Falcon community licenses; "
             "non_commercial = CC-BY-NC…. Omit to list all licenses."
         ),
@@ -131,8 +131,8 @@ async def list_project_licenses_endpoint(
         default=None,
         pattern=r"^(compatible|conditional|incompatible|unknown)$",
         description=(
-            "Filter to licenses carrying this outbound-conflict verdict (gap "
-            "#27). Matches nothing when the project declares no outbound "
+            "Filter to licenses carrying this outbound-conflict verdict. "
+            "Matches nothing when the project declares no outbound "
             "license, since nothing is assessed without one. Omit to list all."
         ),
     ),

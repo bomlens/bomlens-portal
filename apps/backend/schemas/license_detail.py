@@ -129,7 +129,7 @@ class LicenseListItem(BaseModel):
         default=None,
         description=(
             "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). "
-            "Null for ORT custom licenses (LicenseRef-*)."
+            "Null for custom licenses (LicenseRef-*)."
         ),
     )
     name: str
@@ -152,7 +152,7 @@ class LicenseListItem(BaseModel):
     category: LicenseCategory
     kind: LicenseFindingKind = Field(
         description=(
-            "ORT classification kind on the representative finding "
+            "Classification kind on the representative finding "
             "(declared / concluded / detected)."
         ),
     )
@@ -176,7 +176,7 @@ class LicenseListItem(BaseModel):
         default=None,
         description=(
             "How this license sits against the project's declared outbound "
-            "license (gap #27). Null when the project declares none — nothing "
+            "license. Null when the project declares none: nothing "
             "was assessed, which is NOT the same as no conflict. Advisory: a "
             "documentation aid, never a legal determination."
         ),
@@ -206,7 +206,7 @@ class LicenseDistribution(BaseModel):
 
 
 class ConflictSummary(BaseModel):
-    """Counts of distinct licenses per outbound-conflict verdict (gap #27).
+    """Counts of distinct licenses per outbound-conflict verdict.
 
     Computed over the whole scan, not the active page — the point of the
     summary is to say "three of the licenses here cannot be shipped under what
@@ -260,7 +260,7 @@ class AffectedComponentByLicense(BaseModel):
         default=None,
         description=(
             "Repo-relative path of the file that produced the finding "
-            "(e.g. LICENSE, package.json). Null when ORT did not record one."
+            "(e.g. LICENSE, package.json). Null when the scanner did not record one."
         ),
     )
 
@@ -311,13 +311,13 @@ class LicenseDetailResponse(BaseModel):
     )
     reference_url: str | None = None
     finding_kind: LicenseFindingKind = Field(
-        description="ORT classification kind on this specific finding row.",
+        description="Classification kind on this specific finding row.",
     )
     ort_match: dict[str, Any] | None = Field(
         default=None,
         description=(
             "Best-effort pass-through of license_findings.raw_data. The shape "
-            "is not contractual: ORT may include matched-text excerpts, "
+            "is not contractual: it may include matched-text excerpts, "
             "license-detector confidence, copyright statements, and similar. "
             "Frontends should render this defensively. ``null`` when the "
             "scan pipeline did not emit any raw data for the finding."

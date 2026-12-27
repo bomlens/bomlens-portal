@@ -33,7 +33,7 @@ VEX(Vulnerability Exploitability eXchange)는 CVE가 제품에 실제로 영향�
 | 표면 | 적용 대상 | 기록되는 결정 | 빌드 차단 게이트에 도달? |
 |---|---|---|---|
 | [VEX 취약점 분류](#vex-state-machine) | 컴포넌트의 CVE 발견 항목 | 발견 항목의 악용 가능성 결정 (신규 → 분석 중 → 종료 VEX 상태) | **예** — 제외 상태는 Critical CVE 집계에서 빠집니다 |
-| [컴포넌트 승인](./approvals.md#상태-머신) | 조건부 라이선스(LGPL, MPL, EPL, CDDL)를 보유한 컴포넌트 | 컴포넌트의 라이선스 사용 승인 여부 (대기 → 검토 중 → 승인 / 반려) | **아니요** — 게이트는 승인 결정을 읽지 않습니다([주의 사항](#approval-does-not-gate) 참고) |
+| [컴포넌트 승인](./approvals.md#상태-머신) | 조건부 라이선스(LGPL, MPL, EPL, CDDL)를 보유한 컴포넌트 | 컴포넌트의 라이선스 사용 승인 여부 (대기 → 검토 중 → 승인 / 거절) | **아니요**: 게이트는 승인 결정을 읽지 않습니다([주의 사항](#approval-does-not-gate) 참고) |
 | [빌드 차단 게이트](./merge-gates.md#gate-conditions) | 프로젝트의 최근 성공 스캔 | CI 통과 / 차단 | 게이트 자체가 결과입니다 — VEX 결정과 `forbidden` 라이선스 단계를 읽습니다 |
 
 ## 발견 항목의 흐름 {#flow}
@@ -66,7 +66,7 @@ stateDiagram-v2
 두 경로는 설계상 독립적입니다.
 
 - **CVE 발견 항목**은 [VEX 결정](#vex-state-machine)으로 분류합니다. 모든 발견 항목은 `New`에서 시작해 `Analyzing`을 거쳐 종료 상태에 도달합니다. 세 가지 *제외* 상태(`Not affected`, `False positive`, `Fixed`)는 발견 항목을 빌드 차단 게이트 집계에서 뺍니다. *열린* 상태(`New`, `Analyzing`, `Exploitable`)는 계속 집계하고, `Suppressed`도 마찬가지입니다. `Suppressed`는 팀의 결정을 기록할 뿐 게이트 집계에서 빼지 않습니다. 여러 발견 항목이 같은 결정을 공유하면 드로어를 하나씩 열지 말고 [일괄 전환](./vulnerabilities.md#bulk-transition)하십시오.
-- **조건부 라이선스 컴포넌트**는 이와 나란히 [컴포넌트 승인](./approvals.md#상태-머신) 요청을 만듭니다. 검토자가 승인하거나 반려하고 결정은 감사용으로 기록되지만, 게이트는 이 결정을 참조하지 않습니다(아래 참고).
+- **조건부 라이선스 컴포넌트**는 이와 나란히 [컴포넌트 승인](./approvals.md#상태-머신) 요청을 만듭니다. 검토자가 승인하거나 거절하고 결정은 감사용으로 기록되지만, 게이트는 이 결정을 참조하지 않습니다(아래 참고).
 
 ## 각 결정이 빌드 차단 게이트에 도달하는 지점 {#gate-reach}
 
@@ -81,7 +81,7 @@ VEX 분류는 취약점 조건에 직접 반영됩니다. 결과를 `Not affecte
 ### 컴포넌트 승인은 빌드를 차단하지 않습니다 {#approval-does-not-gate}
 
 :::warning
-**반려(Rejected)**된 컴포넌트 승인은 빌드를 차단하지 **않습니다**. 게이트는 `forbidden` 라이선스 단계만 평가하며(`apps/backend/services/policy_gate.py`), 승인 결정은 절대 읽지 않습니다. 반려된 컴포넌트는 다음 스캔에서도 `conditional`로 분류되고 빌드는 진행됩니다. 전체 설명과 수동 후속 조치(의존성 제거 또는 라이선스를 `forbidden`으로 승격)는 [반려 결정 주의 사항](./approvals.md#rejected-verdict)을 참고하십시오.
+**거절(Rejected)**된 컴포넌트 승인은 빌드를 차단하지 **않습니다**. 게이트는 `forbidden` 라이선스 단계만 평가하며(`apps/backend/services/policy_gate.py`), 승인 결정은 절대 읽지 않습니다. 거절된 컴포넌트는 다음 스캔에서도 `conditional`로 분류되고 빌드는 진행됩니다. 전체 설명과 수동 후속 조치(의존성 제거 또는 라이선스를 `forbidden`으로 승격)는 [거절 결정 주의 사항](./approvals.md#rejected-verdict)을 참고하십시오.
 :::
 
 라이선스가 실제로 CI를 차단하게 하려면 승인 결정이 아니라 라이선스 단계를 바꾸십시오. 팀은 [라이선스 정책](../reference/license-policies.md#동적-게이트-평가)을 통해 재배포 없이 런타임에 라이선스를 `forbidden`으로 승격할 수 있습니다. Critical이 아닌 CVE가 CI를 차단하게 하려면 [EPSS 빌드 차단 게이트 차원](../ci-integration/github-actions.md#epss로-빌드-게이팅-선택)을 추가하십시오.
@@ -280,11 +280,13 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 <!-- docs-uat: id=triage-vex-badge kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 2. VEX 상태 배지가 페이지 새로 고침 없이 새 상태를 반영합니다.
 <!-- docs-uat: id=triage-approval-not-gated kind=manual tier=manual -->
-3. 조건부 라이선스 컴포넌트의 승인을 반려한 뒤 다시 스캔합니다. 빌드 게이트 판정은 **바뀌지 않으며** — 승인이 게이트에 도달하지 않음을 확인 — [Approvals](./approvals.md) 큐와 감사 로그는 모두 반려 결정을 기록합니다.
+3. 조건부 라이선스 컴포넌트의 승인을 거절한 뒤 다시 스캔합니다. 빌드 게이트 판정은 **바뀌지 않으며**(승인은 게이트에 반영되지 않습니다), [승인](./approvals.md) 큐와 감사 로그는 모두 거절 결정을 기록합니다.
 
 ## 트러블슈팅
 
-### 반려한 컴포넌트가 CI를 차단하지 않음
+<span id="반려한-컴포넌트가-ci를-차단하지-않음"></span>
+
+### 거절한 컴포넌트가 CI를 차단하지 않음
 
 의도된 동작입니다. 컴포넌트 승인은 게이트에 도달하지 않습니다. [컴포넌트 승인은 빌드를 차단하지 않습니다](#approval-does-not-gate)를 참고하십시오. [라이선스 정책](../reference/license-policies.md#동적-게이트-평가)으로 라이선스를 `forbidden`으로 승격하거나 의존성을 제거해 차단하십시오.
 
@@ -299,6 +301,6 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 ## 함께 보기
 
 - [취약점](./vulnerabilities.md) — 전체 VEX 상태 머신, 심각도 모델, 일괄 전환
-- [승인](./approvals.md) — 컴포넌트 승인 워크플로우와 반려 결정 주의 사항
+- [승인](./approvals.md): 컴포넌트 승인 워크플로우와 거절 결정 주의 사항
 - [GitHub Actions](../ci-integration/github-actions.md) — 빌드 차단 게이트를 CI에 연결
 - [라이선스 정책](../reference/license-policies.md) — 라이선스 단계를 바꿔 실제로 게이트가 걸리게 하기

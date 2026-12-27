@@ -37,8 +37,8 @@ sidebar_label: SBOM
 - **라이선스** — 스캔의 라이선스 finding에서 채웁니다. CycloneDX는 컴포넌트
   `licenses` 배열을 사용하고(*concluded* → *declared* → *detected* 우선순위),
   SPDX는 `licenseDeclared`·`licenseConcluded`를 SPDX license expression으로
-  채웁니다. 탐지된 라이선스가 없거나 SPDX 식별자가 없는 라이선스(ORT
-  `LicenseRef-*`)는 SPDX에서 스펙 sentinel `NOASSERTION`으로 출력됩니다
+  채웁니다. 탐지된 라이선스가 없거나 SPDX 식별자가 없는 라이선스
+  (`LicenseRef-*`)는 SPDX에서 스펙 sentinel `NOASSERTION`으로 출력됩니다
   (CycloneDX는 라이선스 이름을 그대로 담음). `copyrightText`는 현재 항상
   `NOASSERTION`입니다.
 - **최상위 버전** — `metadata.component.version`은 스캔된 릴리스를 반영합니다.

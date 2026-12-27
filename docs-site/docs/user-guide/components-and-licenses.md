@@ -270,7 +270,7 @@ see [Environment variables](../reference/env-variables.md).
 
 ## Table view vs. graph view
 
-The Components tab has a **Table / Graph** toggle at the right end of the filter row, next to the **Columns** and **Export CSV** buttons. All three are icon buttons; hover or focus one to see its name. **Table** is the default virtualized list above. **Graph** renders the scan's resolved **dependency graph** (every *parent → child* edge the scanner recorded) as an interactive node-link diagram (left-to-right layout), so you can see *how* a package is pulled in rather than just *that* it is present. Each node is coloured by its highest-severity finding (colour is never the only signal: the detail panel and the tree fallback show a severity label too), and a search box highlights matching packages. Clicking a node opens its details beside the canvas.
+The Components tab has a **Table / Graph** toggle at the right end of the filter bar, next to **View** and **Export CSV**. Hover or focus a button to see its name. **Table** is the default virtualized list above. **Graph** renders the scan's resolved **dependency graph** (every *parent → child* edge the scanner recorded) as an interactive node-link diagram (left-to-right layout), so you can see *how* a package is pulled in rather than just *that* it is present. Each node is coloured by its highest-severity finding (colour is never the only signal: the detail panel and the tree fallback show a severity label too), and a search box highlights matching packages. Clicking a node opens its details beside the canvas.
 
 The choice is mirrored into `?view=graph` so a reload or shared link keeps the graph open; the graph is scoped to the currently pinned `?scan=` snapshot like every other tab.
 
@@ -297,7 +297,7 @@ For the approval state of a conditional-license component, switch to the project
 
 ## Direct vs. transitive (dependency depth) {#dependency-depth}
 
-Starting in this release the pipeline collects the **dependency graph** that `cdxgen` records (which package depends on which) and computes, for each component, its **depth** — the shortest distance from a graph root:
+The pipeline collects the **dependency graph** that `cdxgen` records (which package depends on which) and computes, for each component, its **depth**: the shortest distance from a graph root:
 
 | Depth | Meaning | Label |
 |---|---|---|
@@ -319,7 +319,7 @@ A component can be reached by several paths at once (a "diamond" — two of your
 
 The **Compliance** tab on a project lists the licenses of the scan, one row per SPDX identifier. The columns are the license, its classification, an **Outbound conflict** mark (when you set an **Outbound license** for the project), the affected components, obligations, the NOTICE file, overrides and exceptions. The filters are search, classification, has obligations, outbound conflict, and sort. The `Has obligations` toggle flips the same surface into the obligations view (see [Obligations](#obligations)). The distribution charts are on the **Overview** tab and the project list, not here.
 
-![Project detail — Compliance tab with the tier distribution bar and per-license rows](/img/screenshots/user-licenses-donut.png)
+![Project detail: Compliance tab with one row per license](/img/screenshots/user-licenses-list.png)
 
 Every license is classified into one of four tiers. The **code value** column
 shows the value used in API responses, audit logs, and the build gate;
@@ -376,7 +376,7 @@ historical scan.
 
 ## AI license review flags {#ai-license-review-flags}
 
-Some licenses restrict *how* you may use a component in ways the four-tier legal classification above does not capture, and that standard open-source compliance tooling often misses. BomLens Portal surfaces two such restriction classes as an amber **Review needed** flag, shown next to the license tier badge and filterable on the Compliance tab.
+Some licenses restrict *how* you may use a component in ways the four-tier legal classification above does not capture, and that standard open-source compliance tooling often misses. BomLens Portal marks two such restriction classes with a review flag, shown as a badge in the license drawer.
 
 The flag is deliberately narrow. It marks only AI-relevant restrictions the tier model (`allowed` / `conditional` / `forbidden` / `unknown`) does not already express. Ordinary open-source licenses - MIT, Apache-2.0, the BSD family, GPL / LGPL - never carry it.
 
@@ -453,7 +453,7 @@ against `MIT OR GPL-3.0-only` even though the GPL branch alone would allow it.
 
 ## Declared vs. detected {#declared-vs-detected}
 
-Each license finding has a **kind** that tells you where the license came from. The kind shows as a provenance badge in the components table, the Compliance tab, and the component drawer, and you can filter the Compliance tab by it.
+Each license finding has a **kind** that tells you where the license came from. The kind shows as a badge in the license drawer. The tables have no filter for it.
 
 | Kind | Source | What it tells you |
 |---|---|---|
@@ -513,7 +513,7 @@ Each license carries **obligations**: duties you must honor when redistributing 
 - **Copyleft** — release derivative works under the same license terms.
 - **Modifications** — state changes prominently in modified files.
 - **Dynamic linking** — LGPL-style: end-users must be able to relink against a modified library.
-- **Patent** - a patent grant and its termination terms (for example Apache-2.0 §3, MPL-2.0 §5.2).
+- **Patent** - what the license says about patents, such as a grant and what ends it (for example Apache-2.0 §3, MPL-2.0 §2.1 and §5.2).
 
 `no-endorsement` (do not use the project name to endorse derivatives) is a known kind that the catalog does not produce today.
 
@@ -550,7 +550,7 @@ Marking an obligation *Done* stamps who did it and when. Reopening it clears
 that stamp, so a record never reads "not done, finished on Tuesday".
 
 A `developer` or higher in the project's group can record fulfilment, not only
-a team administrator, and a role held in a group above it counts: the person who ships the release is usually the person who added
+a team administrator. From 0.31.1 a role held in a group above it counts too: the person who ships the release is usually the person who added
 the attribution. A viewer may read the record but not write it.
 
 :::note The record does not change the NOTICE
@@ -615,7 +615,7 @@ The license could not be parsed, or the SPDX ID was not in the classifier's exac
 
 ### Classification looks wrong
 
-Classification starts from the built-in SPDX-to-tier catalog (see [Classification source](#license-classification) above) and the [license policies](../reference/license-policies.md) of your organization and team can override it. If the catalog entry is correct but a detected license disagrees with the declared one, review both findings in the component drawer (see [Declared vs. detected](#declared-vs-detected)).
+Classification starts from the built-in SPDX-to-tier catalog (see [Classification source](#license-classification) above) and the [license policies](../reference/license-policies.md) of your organization and team can override it. If the catalog entry is correct but a detected license disagrees with the declared one, review both findings in the license drawer (see [Declared vs. detected](#declared-vs-detected)).
 
 ### Lockfile not detected
 

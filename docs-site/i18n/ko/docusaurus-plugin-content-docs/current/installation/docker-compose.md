@@ -21,7 +21,7 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 - **`openssl`**: SECRET_KEY와 데이터베이스 비밀번호 생성에 사용.
 - **`curl`**: 설치 후 health 프로브에 사용.
 - **외부 HTTPS 접근**: 포털 이미지 **및** Trivy DB가 게시되는 GitHub Container Registry(`ghcr.io`)에 도달 가능해야 합니다. air-gapped 운영은 Trivy DB를 사내 OCI 레지스트리에 미러링하는 방식으로 지원합니다. [취약점 데이터 — Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조.
-- **디스크**: 이미지·workspace 마운트·최소 7일치 백업을 위해 20 GB 이상 여유. 바쁜 설치의 백업에는 작업 공간 전체가 들어가므로 더 두십시오.
+- **디스크**: 50 GB 이상 여유. 어림값으로 포털과 스캔 엔진 이미지가 약 13 GB이고, 스캔하는 언어마다 받는 cdxgen 이미지가 하나당 3~6 GB입니다. 업그레이드하면 이전 이미지를 지울 때까지 두 릴리스의 이미지가 함께 남습니다. 여기에 데이터베이스, 작업 공간, 최소 7일치 백업이 더해집니다. 백업에는 작업 공간 전체가 들어가므로 바쁜 설치에는 더 두십시오.
 - **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요. 평가용 스택의 사양은 [Quickstart](../quickstart.md)가 기준입니다.
 
 환경 검증:
@@ -33,7 +33,7 @@ docker compose version             # Compose v2.2.3 이상
 openssl version
 curl --version
 python3 --version
-df -h /                            # 20 GB 이상 여유
+df -h /                            # 50 GB 이상 여유
 ```
 
 Docker Engine을 설치한 뒤 Compose V1(버전 고정)을 설치하려면 다음과 같이 합니다.
@@ -163,11 +163,11 @@ bash scripts/install.sh
 5. 포털이 노출될 **공개 URL**(`https://`)을 입력받아 `.env`에 `CORS_ALLOWED_ORIGINS`와 `DOMAIN`을 기록.
 6. **마이그레이션 정책 결정**: L1 역할 분리 스택(`DATABASE_URL_OWNER`가 설정돼 있고 런타임 DSN과 다름)을 감지하면 `.env`에 `AUTO_MIGRATE=false`를 기록해 런타임 컨테이너가 app 역할로 DDL을 시도하지 않게 합니다. 단일 역할 스택은 기본값 `true` 유지.
 7. `docker-compose pull` — 고정된 이미지 풀.
-8. 컨테이너를 띄우기 전에 설정을 한 번 검사합니다(backend 이미지에서 `python -m scripts.check_config`). 잘못된 값이 있으면 여기서 멈춥니다. 이어서 클론에서 마운트한 파일을 컨테이너가 읽을 수 있는지 확인합니다([컨테이너가 클론의 파일을 읽지 못함](#unreadable-files) 참고).
+8. 컨테이너를 띄우기 전에 설정을 한 번 검사합니다(backend 이미지에서 `python -m scripts.check_config`). 잘못된 값이 있으면 여기서 멈춥니다. 0.31.1부터는 이어서 클론에서 마운트한 파일을 컨테이너가 읽을 수 있는지 확인합니다([컨테이너가 클론의 파일을 읽지 못함](#unreadable-files) 참고).
 9. `postgres`, `redis`, `backend`만 먼저 올리고, 백엔드 `/health`가 200 응답할 때까지 60초 폴링.
 10. **owner** 역할(`DATABASE_URL_OWNER`)로 `alembic upgrade head`를 한 번 실행합니다. L1에서는 권위 있는 DDL 패스(런타임 컨테이너는 DML 전용 app DSN만 보유)이고, 단일 역할 스택에서 entrypoint가 이미 마이그레이션한 경우 멱등 재확인이므로 이미 적용된 리비전은 건너뜁니다.
 11. `docker-compose up -d`로 나머지(워커, beat, frontend)를 기동.
-12. 첫 super-admin 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다. `--no-prompt`에서 `INSTALL_ADMIN_PASSWORD`가 없으면 비밀번호를 생성해 한 번 출력합니다.
+12. 첫 슈퍼 관리자 이메일과 비밀번호(12자 이상, 확인 입력) 입력. 자동 마이그레이션은 사용자를 만들지 않으므로 이 단계는 항상 실행됩니다. `--no-prompt`에서 `INSTALL_ADMIN_PASSWORD`가 없으면 비밀번호를 생성해 한 번 출력합니다.
 13. 최종 URL과 다음 단계 안내 출력.
 
 ### 마법사 직후에 정할 두 가지 {#after-the-wizard}
@@ -191,8 +191,8 @@ Installation complete
 ## 3단계 — 로그인 및 검증
 
 1. 마법사가 출력한 URL을 엽니다.
-2. super-admin 자격증명으로 로그인.
-3. **/admin/health** 방문. backend, postgres, redis, worker, beat 모두 **녹색**이어야 합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
+2. 슈퍼 관리자 자격증명으로 로그인.
+3. **/admin/health** 방문. PostgreSQL, Redis, Celery 워커, 디스크, 실행 중 스캔, 최근 24시간 오류, CVE 재매칭이 모두 **녹색**이어야 합니다. 스캔을 실행하는 `worker-engine`과 `beat`의 행은 없으므로 `docker-compose ps`로 확인합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
 
 Trivy DB 운영(갱신 주기, air-gapped 미러, 트러블슈팅)은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
 
@@ -282,10 +282,12 @@ services:
 ```
 
 ```bash
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
-`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose up -d`를 실행합니다. `worker-default`를 늘려도 스캔
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). `worker-default`를 늘려도 스캔
 처리량은 늘지 않습니다. `up`에 `-f docker-compose.yml`을 붙이지 마십시오.
 덮어쓰기 파일이 적용되지 않습니다. 명령줄의 `--scale`은 다음
 `docker-compose up -d`(`scripts/upgrade.sh` 안의 것 포함)까지만 유효하고, 그 뒤에는
@@ -329,7 +331,7 @@ docker-compose up -d
 
 - [ ] `https://<your-host>` 열기 — 로그인 화면이 렌더링되고
   브라우저가 유효한 TLS 자물쇠를 표시(HTTPS 인 경우).
-- [ ] 설치할 때 정한 super-admin 이메일과 비밀번호로 로그인.
+- [ ] 설치할 때 정한 슈퍼 관리자 이메일과 비밀번호로 로그인.
 - [ ] 워커가 **첫 Trivy DB 다운로드**를 마치기를 대기 —
   `docker-compose logs --tail=100 worker-scan worker-default | grep trivy_db`
   가 첫 부팅 후 1~3분 내에 `trivy_db_download_complete`를 보여줍니다.
@@ -341,7 +343,7 @@ docker-compose up -d
   UUID를 요구합니다. [동료 온보딩](../admin-guide/users-and-teams.md#onboarding-teammates)을
   참고하세요. `/register`는 `AUTH_SELF_REGISTRATION`이 `true`인 동안에만
   동작합니다. (`/admin/users`의 멤버십은 읽기 전용입니다.)
-- [ ] 동료 세션으로 전환 → `/projects` → **새 프로젝트**에서 작은
+- [ ] 동료 세션으로 전환 → `/projects` → **프로젝트 등록**에서 작은
   공개 레포(테스트용)로 프로젝트 생성.
 - [ ] 스캔을 트리거; 우측 슬라이드 진행 드로어가 약 2~5분 안에
   단계를 차례로 지나가야 합니다.
@@ -422,7 +424,7 @@ docker-compose exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-a
 
 ### 설치 중 디스크 부족
 
-cdxgen + scancode + Trivy의 Docker 레이어 캐시는 ~4 GB입니다. `/var/lib/docker`가 가득 차면 풀이 중단됩니다. 공간을 확보한 뒤 `docker-compose pull`과 `docker-compose up -d`를 다시 실행합니다.
+포털과 스캔 엔진 이미지가 약 13 GB이고, cdxgen 이미지가 여기에 더해집니다([사전 요구사항](#사전-요구사항) 참고). `/var/lib/docker`가 가득 차면 풀이 중단됩니다. 공간을 확보한 뒤 `docker-compose pull`과 `docker-compose up -d`를 다시 실행합니다.
 
 ### `.env`를 새로 시작하기
 

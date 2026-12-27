@@ -23,7 +23,7 @@ Two settings close these gaps. Both are off by default.
 - `COMMIT_STATUS_FORGERY_CHECK_ENABLED` (Helm: `env.commitStatusForgeryCheck`): every 5 minutes the portal reads the
   statuses on recent commits. Where another account wrote a status under the
   gate's name, it posts its own again, records an audit entry and notifies the
-  group admins.
+  Team Admins.
 
 Both need `GATE_VERDICTS_ENABLED` and the beat entry
 `trustedoss.commit_status_guard` (every 5 minutes, in the default schedule).
@@ -111,7 +111,8 @@ pull request's head commit when it is opened, reopened or updated.
   `PIPELINE_WEBHOOK_RATE_LIMIT` (default `1200/minute`, because the hook fires
   on every status change of every pipeline, all from the GitLab instance's
   address), the app by `WEBHOOK_RATE_LIMIT`. The body is limited by
-  `WEBHOOK_MAX_BODY_BYTES`. Set them in `.env`, or in `env.extraEnv` on Helm.
+  `WEBHOOK_MAX_BODY_BYTES`. From 0.31.1, set them in `.env`; on 0.31.0, in an
+  [override file](../reference/env-variables.md#reading-order). On Helm, use `env.extraEnv`.
 - Secrets and tokens are never written to the log.
 
 ### When GitLab stops sending {#webhook-disabled}
@@ -192,7 +193,7 @@ When it finds one, the portal:
 - posts its own status again (the verdict, or `pending` if there is none yet);
 - records the audit action `commit_status.forged` with the forged state and the
   author's id and name;
-- sends the notification "Commit status overwritten" to the group admins who
+- sends the notification "Commit status overwritten" to the Team Admins who
   have in-app notifications on.
 
 The same account forging the same commit again within an hour is posted over

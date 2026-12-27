@@ -292,7 +292,7 @@
       "no_scan_badge": "No scan yet",
       "no_scan_detail": "Run a successful scan to evaluate the build gate.",
       "pass": "Pass",
-      "pass_detail": "No critical CVEs or forbidden licenses block this build.",
+      "pass_detail": "Nothing in the gate's conditions blocks this build.",
       "reason": {
         "incomplete_scan_incomplete": "The scan is incomplete, so components, dependencies or vulnerability matches may be missing and the counts understate the risk",
         "incomplete_scan_unknown": "The scan's completeness could not be established, and the gate is set to block in that case",

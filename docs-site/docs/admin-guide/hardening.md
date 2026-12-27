@@ -36,7 +36,7 @@ Every public-facing endpoint that costs CPU or opens a session already carries a
 
 - A CI runner or NAT'd office triggering scans or refreshing tokens for many users from one address can hit the per-IP limits meant for abuse. Raise the specific limit rather than disabling it.
 - **`RATELIMIT_DISABLED`** is a test-only escape hatch (it exists so a shared-IP CI runner does not trip the login limit while running the end-to-end suite). It has no API or admin surface, so the only way it reaches a production process is a stray environment variable - if it is ever set there, every `slowapi` limit in the backend is off at once. Confirm it is unset on anything serving real traffic.
-- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits). Set them in `.env`, or in `env.extraEnv` on Helm.
+- **`WEBHOOK_MAX_BODY_BYTES`** and **`WEBHOOK_RATE_LIMIT`** bound what an unauthenticated caller can cost before the signature check runs, because the receivers read and buffer the body before verifying it. See [Webhooks](../ci-integration/webhooks.md#request-limits). From 0.31.1, set them in `.env`; on 0.31.0, in an [override file](../reference/env-variables.md#reading-order). On Helm, use `env.extraEnv`.
 - **`WEBSOCKET_MAX_CONNECTIONS_PER_USER`** / **`WEBSOCKET_MAX_CONNECTIONS_GLOBAL`** cap the WebSocket gateway the same way, enforced against a shared registry so the cap holds regardless of how many backend processes you run.
 - The per-team **scan concurrency cap** protects the shared Celery worker pool from one team's burst independently of the per-user trigger limit - see [Docker Compose - Scan capacity](../installation/docker-compose.md#scan-capacity-sizing-and-scaling) for the formula and `SCAN_TRIGGER_RATE_LIMIT` in the reference for the per-user half.
 
@@ -95,7 +95,7 @@ Raise the specific `*_RATE_LIMIT` env var for that endpoint rather than reaching
 
 ### An operator forgot which secrets `GITHUB_APP_ENCRYPTION_KEY` actually covers
 
-It is every encrypted column, not only GitHub App keys. See [Adding a new encrypted column](./encryption-key-rotation.md#adding-a-new-encrypted-column) for the authoritative list.
+It is every encrypted column, not only GitHub App keys. See [Rotating the encryption key](./encryption-key-rotation.md) for the list.
 
 ## See also
 

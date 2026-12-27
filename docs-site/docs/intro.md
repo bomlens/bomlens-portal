@@ -54,10 +54,10 @@ Evaluating rather than installing? Click through the read-only
 | Component detection | Discovers packages across 30+ language ecosystems (npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems, …). |
 | License classification | Allowed / conditional / forbidden tiers, with auto-generated `NOTICE` files. Forbidden licenses block the build. |
 | Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory via a local DB. CISA KEV and EPSS are fetched separately and added for prioritization (EPSS is off until you enable it). A re-match every 6 hours picks up new CVEs after each weekly DB refresh. |
-| Container scanning | Trivy detects OS-package CVEs in container images. |
+| Container scanning | Trivy detects CVEs in the OS packages and installed language packages of container images. |
 | SBOM export | CycloneDX (JSON / XML) and SPDX (JSON / Tag-Value), byte-stable. |
 | SBOM ingest | Upload a CycloneDX or SPDX SBOM your own tooling produced; BomLens Portal scores its conformance (pass / warn / fail) and matches CVEs without cloning your source. |
-| CI/CD integration | GitHub Action, GitLab CI template, Jenkinsfile example, REST API + API keys. Build gate exits `1` on Critical CVE or forbidden license. |
+| CI/CD integration | GitHub Action, GitLab CI template, Jenkinsfile example, REST API + API keys. The build gate exits `1` on a Critical CVE, a forbidden license or a known-malicious package. |
 | Workflow | Component approval, append-only audit log, notifications via email / Slack / Teams. |
 | Bilingual | English and Korean — UI, error messages, and this documentation site. |
 

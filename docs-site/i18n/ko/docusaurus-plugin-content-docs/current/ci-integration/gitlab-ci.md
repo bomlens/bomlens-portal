@@ -225,7 +225,7 @@ sca:
 
 워커가 체크아웃하는 것도 이 ref입니다. 그래서 스캔은 저장소의 기본 HEAD가 아니라 그 브랜치의 코드를 봅니다. 워커가 시작할 시점에 그 ref가 사라졌다면(머지 후 브랜치가 삭제된 경우 등) 기본 브랜치로 넘어가고 원하던 ref를 `metadata.ref_fallback`에 기록합니다.
 
-템플릿은 MR IID도 `metadata.merge_request_iid`로 함께 보내지만 이 값은 참고용으로 기록될 뿐 보존 키가 되지 않습니다. 그래서 MR의 스캔은 `mr-<iid>`가 아니라 소스 브랜치 이름으로 묶입니다. MR 단위로 묶고 싶다면 트리거와 게이트 조회 양쪽에서 ref로 `refs/merge-requests/$CI_MERGE_REQUEST_IID/head`를 보내세요. 이 ref는 머지 요청의 소스 브랜치 헤드이므로 워커는 이 형태로 받아도 소스 브랜치 끝을 체크아웃합니다. 이 템플릿은 병합 결과를 스캔하지 않습니다. 병합 결과 파이프라인에서는 `TRUSTEDOSS_PIN_COMMIT`을 켜지 마세요. 이때 `CI_COMMIT_SHA`는 머지 커밋인데, 고정할 커밋은 [ref에 들어 있어야](../reference/commit-pinned-scans.md#request) 하고 머지 커밋은 소스 브랜치에 없으므로 스캔이 실패합니다.
+템플릿은 MR IID도 `metadata.merge_request_iid`로 함께 보냅니다. 0.31.1부터 포털은 이 값을 [병합 결과](../reference/commit-pinned-scans.md#merged-results)를 확인할 때 씁니다. 보존 키로는 쓰지 않습니다. 그래서 MR의 스캔은 `mr-<iid>`가 아니라 소스 브랜치 이름으로 묶입니다. MR 단위로 묶고 싶다면 트리거와 게이트 조회 양쪽에서 ref로 `refs/merge-requests/$CI_MERGE_REQUEST_IID/head`를 보내세요. 이 ref는 머지 요청의 소스 브랜치 헤드이므로 워커는 이 형태로 받아도 소스 브랜치 끝을 체크아웃합니다. 병합 결과를 스캔하려면 스캔을 그 커밋에 고정합니다. 0.31.1과 그 릴리스의 템플릿이 필요합니다([병합 결과 파이프라인](gate-mode.md#merged-results)).
 
 같은 ref가 게이트 조회에도 쓰이고, 이것이 MR의 판정을 그 MR의 것으로 지켜 줍니다. ref가 없으면 포털은 프로젝트 메인 라인에서 가장 최근에 성공한 스캔으로 답하므로, 자기 스캔이 끝나기를 기다린 MR 파이프라인이 정작 `main` 기준으로 판정됩니다.
 

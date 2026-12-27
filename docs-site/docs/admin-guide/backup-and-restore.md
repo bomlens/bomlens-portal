@@ -139,7 +139,7 @@ The database is restored in one transaction that stops at the first error, and t
 
 An installation with [separate database roles](./hardening.md) cannot restore from this screen. The portal runs as a role that does not own the tables, so the restore is refused before anything changes, and the reason names the script to use. Restore with [`scripts/restore.sh`](#restore-from-a-backup), which connects as the owner. A file that this screen or the daily job made holds no privileges, so the script gives the runtime role back the ones the database had before the restore. It does so in the restore's own transaction, so an interrupted restore can be run again. On a database without those privileges there are none to give back, and the script stops before it changes anything. In that case set `IMAGE_TAG` to the release the backup was made on, empty the schema as under [Rollback](../installation/upgrade.md#rollback), run `scripts/upgrade.sh`, then restore.
 
-The page shows *"Restore queued."* and the portal is unavailable while the restore runs; reload it after about 30 seconds and check the audit log for `backup.restored`. The application then reflects the restored state (existing JWTs are revoked because the user table itself is replaced). If the backup came from an earlier schema, recreate the backend container so that it migrates the database forward: `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d`.
+The page shows *"Restore queued."* Do not use the portal while the restore runs. The containers are not restarted. After about 30 seconds, sign in again and check the audit log for `backup.restored`. If a page shows an error once after the restore, reload it. If the backup came from an earlier schema, recreate the backend container so that it migrates the database forward: `docker-compose stop backend`, `docker-compose rm -f backend`, `docker-compose up -d`.
 
 ## Schedule automated backups
 
@@ -292,7 +292,7 @@ The script:
 
    The checksums detect damage, not tampering: anyone who can write to the backup directory can rewrite `manifest.json` as well. Write access to the backup directory is the trust boundary, so keep it to the people who may restore. The same goes for an archive you upload on `/admin/backup`: a restore runs its dump with `psql`, so upload only backups you trust.
 2. Stops `backend`, `frontend`, `worker-scan`, `worker-default`, `worker-security-check`, `beat` (and `worker-engine`). Postgres + Redis stay up. If they cannot be stopped, the restore ends here and the database is left as it was.
-3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). It commits only after the whole dump has been applied, so a restore that is stopped before that is rolled back too. If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
+3. Restores `postgres.sql.gz` into the live database in one transaction that stops at the first error (`pg_dump --clean` drops objects first). From 0.31.1 it commits only after the whole dump has been applied, so a restore that is stopped before that is rolled back too. If any statement fails, the whole restore is rolled back: the database stays as it was, the script exits non-zero, and the application containers stay stopped until you run `docker-compose up -d`.
 4. Restores `workspace.tar.gz` into the workspace volume through a one-off backend container. It is extracted into a staging directory in the same volume first, set-user-ID and set-group-ID bits are cleared, and only then are the old files replaced. If the extraction fails, the workspace stays as it was and the script says the database is restored but the workspace is not; run the restore again. It also restores `security-checks.tar.gz` into the security check volume. Backups taken by older releases, whose top-level directory is named after their `WORKSPACE_HOST_PATH`, restore the same way. Uploads that were still waiting when the backup was taken have no original, so those runs end as failed and their CI jobs have to upload again. A backup without this file leaves the volume as it is.
 5. Restarts the application containers.
 6. Verifies the live Alembic head matches `manifest.json` and warns if not.
@@ -475,7 +475,7 @@ A file in the backup directory is not the one the backup wrote, or was cut short
 
 ### "the psql of another restore still runs"
 
-`restore.sh` found the `psql` container of another restore of this installation, and stopped and changed nothing. Wait for that restore to finish.
+From 0.31.1, `restore.sh` checks for this. It found the `psql` container of another restore of this installation, and stopped and changed nothing. Wait for that restore to finish.
 
 If that restore was stopped, with Ctrl+C or because its terminal closed, its `psql` rolls back and its container ends once the current statement or its wait for a lock is over. The next `restore.sh` removes a container that has ended. If the container stays, remove it with the id from the message: `docker rm -f <container id>`. Its database session can outlive the container until that statement or wait is over, and the next restore waits for it.
 

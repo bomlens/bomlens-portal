@@ -452,8 +452,8 @@ class GateResultResponse(BaseModel):
         default=0,
         ge=0,
         description="Subset of the open critical findings on the evaluated scan "
-        "that an analyser has additionally proven REACHABLE (reachable IS TRUE) — "
-        "a v2.3 priority signal. Always populated; ``0`` when no finding is proven "
+        "that an analyser has additionally proven REACHABLE (reachable IS TRUE), "
+        "a priority signal. Always populated; ``0`` when no finding is proven "
         "reachable or no reachability analysis has run. By default this does NOT "
         "change the verdict (it is informational), unless the reachable-only "
         "critical mode is enabled (see ``reachable_gate_enforced``).",

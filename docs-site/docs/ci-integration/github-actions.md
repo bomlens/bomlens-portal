@@ -232,7 +232,7 @@ The PR comment still posts; the check stays green.
     image-ref: ghcr.io/acme/api:${{ github.sha }}
 ```
 
-Container scans run Trivy on the image's OS packages. `image-ref` is required — the portal has no default image for a project, and a container scan without one is rejected at trigger time rather than failing later in a worker.
+Container scans run Trivy on the image's OS packages and installed language packages. `image-ref` is required: the portal has no default image for a project, and a container scan without one is rejected at trigger time rather than failing later in a worker.
 
 The portal pulls the image itself, so push it before this step runs. A tag that exists only in the runner's local Docker daemon is not reachable, and a private registry needs credentials configured on the portal rather than on the runner.
 

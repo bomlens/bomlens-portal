@@ -21,7 +21,7 @@
       "conditional_examples": "LGPL-2.1, LGPL-3.0, MPL-2.0, EPL-2.0, CDDL-1.0",
       "forbidden_effect": "Blocks the build",
       "forbidden_examples": "GPL-2.0, GPL-3.0, AGPL-3.0, SSPL-1.0, BUSL-1.1, CC-BY-NC-4.0",
-      "gate": "Build gate default: a build fails when the latest scan has an open critical vulnerability or a component with a forbidden license. A team can add stricter conditions in its build gate settings."
+      "gate": "Build gate default: a build fails when the latest scan has an open critical vulnerability, a component with a forbidden license or a known-malicious package. A team can add stricter conditions in its build gate settings."
     },
     "column": {
       "scope": "Scope",

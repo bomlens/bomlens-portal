@@ -46,9 +46,9 @@ body:
         - Vulnerabilities
         - Licenses & Obligations
         - SBOM / Reports
-        - Scan pipeline (cdxgen / ORT / Trivy)
-        - Dependency-Track integration
-        - Admin (users / teams / DT / disk / audit)
+        - Scan pipeline (BomLens / cdxgen / scancode / Trivy)
+        - Vulnerability data (Trivy DB / KEV / EPSS)
+        - Admin (users / teams / disk / audit / health)
         - CI/CD (API key / webhook / build gate)
         - Notifications
         - i18n (EN / KO)
@@ -108,5 +108,5 @@ body:
       options:
         - label: I searched existing issues for duplicates.
           required: true
-        - label: I checked the v2 execution plan and confirmed this is not already roadmapped (or noted where it diverges).
+        - label: I checked ROADMAP.md and confirmed this is not already planned (or noted where it differs).
           required: true

@@ -89,7 +89,7 @@ class ObligationListItem(BaseModel):
         default=None,
         description=(
             "SPDX short identifier of the parent license. "
-            "Null for ORT custom licenses (LicenseRef-*)."
+            "Null for custom licenses (LicenseRef-*)."
         ),
     )
     license_name: str = Field(description="Full name of the parent license.")

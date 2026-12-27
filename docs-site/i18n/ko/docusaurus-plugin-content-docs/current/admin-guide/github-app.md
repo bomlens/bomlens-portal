@@ -7,9 +7,9 @@ sidebar_label: GitHub App 연결
 
 # GitHub App 연결
 
-**GitHub App**은 BomLens Portal이 세분화된 저장소별 접근에 사용하는 자격증명입니다. 리메디에이션 풀 리퀘스트([참고](../reference/remediation-pull-request.md)), 커밋 상태 게시([커밋 상태 가드](./commit-status-guard.md)), `/v1/webhooks/github-app`로 오는 App 웹훅 수신에 쓰입니다. PAT(Personal Access Token)와 달리 GitHub App은 다음과 같습니다.
+**GitHub App**은 BomLens Portal이 세분화된 저장소별 접근에 사용하는 자격증명입니다. 보안 조치 풀 리퀘스트([참고](../reference/remediation-pull-request.md)), 커밋 상태 게시([커밋 상태 가드](./commit-status-guard.md)), `/v1/webhooks/github-app`로 오는 App 웹훅 수신에 쓰입니다. PAT(Personal Access Token)와 달리 GitHub App은 다음과 같습니다.
 
-- **설치 가능** — 조직/저장소 단위로 설치하고 세분화된 권한을 부여합니다. 쓰려는 용도에 필요한 것만 부여하세요. 리메디에이션 풀 리퀘스트는 `contents`와 `pull_requests` 쓰기, 커밋 상태는 commit statuses 쓰기, 위조 검사는 checks 읽기입니다.
+- **설치 가능** — 조직/저장소 단위로 설치하고 세분화된 권한을 부여합니다. 쓰려는 용도에 필요한 것만 부여하세요. 보안 조치 풀 리퀘스트는 `contents`와 `pull_requests` 쓰기, 커밋 상태는 commit statuses 쓰기, 위조 검사는 checks 읽기입니다.
 - **단기 토큰** — BomLens Portal은 작업마다 새 설치 액세스 토큰을 발급하며, 장기 비밀은 서버 밖으로 나가지 않습니다.
 - **멀티테넌트** — 각 팀이 자신의 App을 독립적으로 등록·관리합니다.
 
@@ -50,7 +50,7 @@ sidebar_label: GitHub App 연결
 2. 미설정 시 `APP_ENV=prod`가 아니면 `SECRET_KEY`에서 결정론적으로 키를 **파생**해 로컬/개발 환경이 추가 설정 없이 동작하며, 파생 키를 쓸 때마다 구조화된 `WARNING` 로그가 남습니다. `APP_ENV=prod`에서는 파생하지 않고 거부하므로 키를 설정하기 전에는 자격증명 등록이 실패합니다. `scripts/install.sh`는 `GITHUB_APP_ENCRYPTION_KEY`를 비워 두므로 첫 App을 등록하기 전에 설정하세요.
 
 :::warning 신중한 회전
-파생 키는 `SECRET_KEY`와 함께 바뀝니다. 전용 `GITHUB_APP_ENCRYPTION_KEY` 없이 운영하면 **`SECRET_KEY`를 회전할 때 저장된 모든 GitHub App 자격증명을 복호화할 수 없게 됩니다** — App을 모두 재등록해야 합니다. 프로덕션에서는 독립적으로 회전 가능한 전용 `GITHUB_APP_ENCRYPTION_KEY`를 설정하세요.
+`APP_ENV=prod`에서는 키를 파생하지 않으며, 전용 키를 설정하기 전까지 자격증명 저장을 거부합니다. `APP_ENV=prod`가 아닌 환경에서는 파생 키가 `SECRET_KEY`와 함께 바뀝니다. 전용 `GITHUB_APP_ENCRYPTION_KEY` 없이 운영하면 **`SECRET_KEY`를 회전할 때 저장된 모든 GitHub App 자격증명을 복호화할 수 없게 됩니다** — App을 모두 재등록해야 합니다. 프로덕션에서는 독립적으로 회전 가능한 전용 `GITHUB_APP_ENCRYPTION_KEY`를 설정하세요.
 :::
 
 복호화할 수 없는 자격증명(키가 회전된 경우)은 사용 시 깔끔한 오류로 표면화되며, 키가 절대 누출되지 않습니다.
@@ -72,11 +72,11 @@ sidebar_label: GitHub App 연결
 | 메서드 | 경로 | 역할 | 용도 |
 |--------|------|------|------|
 | `POST` | `/v1/github-app-credentials?team_id=…` | `group_admin` | 자격증명 등록(201). 개인 키 미반환. |
-| `GET` | `/v1/github-app-credentials` | 멤버 | 호출자가 볼 수 있는 자격증명 목록. |
-| `GET` | `/v1/github-app-credentials/{id}` | 멤버 | 단일 자격증명 메타데이터 조회. |
+| `GET` | `/v1/github-app-credentials` | `developer` 이상 | 호출자가 볼 수 있는 자격증명 목록. |
+| `GET` | `/v1/github-app-credentials/{id}` | `developer` 이상 | 단일 자격증명 메타데이터 조회. |
 | `DELETE` | `/v1/github-app-credentials/{id}` | `group_admin` | 폐기(소프트 삭제). 멱등. |
 | `POST` | `/v1/github-app-credentials/{id}/installations` | `group_admin` | 설치 연결/옵트인. 재연결 시 멱등. |
-| `GET` | `/v1/github-app-credentials/{id}/installations` | 멤버 | 자격증명의 설치 목록. |
+| `GET` | `/v1/github-app-credentials/{id}/installations` | `developer` 이상 | 자격증명의 설치 목록. |
 | `DELETE` | `/v1/github-app-credentials/{id}/installations/{installation_id}` | `group_admin` | 설치 연결 해제. 멱등. |
 
 비멤버가 자격증명 id를 탐색하면 `403`이 아닌 `404`(존재 숨김)를 받아 id 열거를 막습니다.
@@ -99,5 +99,5 @@ curl -sS -H "Authorization: Bearer $TOKEN" https://<your-host>/v1/github-app-cre
 
 | 변수 | 기본값 | 용도 |
 |------|--------|------|
-| `GITHUB_APP_ENCRYPTION_KEY` | _(`SECRET_KEY`에서 파생)_ | 저장 시 자격증명 암호화용 Fernet 키. |
+| `GITHUB_APP_ENCRYPTION_KEY` | (없음. `APP_ENV=prod`에서는 필수. 다른 환경에서는 `SECRET_KEY`에서 파생) | 저장 시 자격증명 암호화용 Fernet 키. [교체](./encryption-key-rotation.md)할 때는 쉼표로 여러 키를 적습니다. |
 | `GITHUB_API_URL` | `https://api.github.com` | GitHub REST 베이스. GitHub Enterprise Server는 재정의. |

@@ -1,13 +1,13 @@
 ---
 id: audit-log
 title: Audit log
-description: Read, filter, and export the append-only audit log of every write operation in BomLens Portal.
+description: Read, filter, and export the append-only audit log of data changes in BomLens Portal.
 sidebar_label: Audit log
 ---
 
 # Audit log
 
-Every write operation in the portal is recorded to an **append-only** audit log. The log is the source of truth for "who did what, when, and to what" — it is the first place to look when investigating an incident or fulfilling a compliance request.
+Changes to the portal's data are recorded in an **append-only** audit log, one entry for each changed row; [What gets logged](#what-gets-logged) lists the exceptions. The log is the source of truth for "who did what, when, and to what"; it is the first place to look when investigating an incident or fulfilling a compliance request.
 
 The `/admin/audit` page exposes the toolbar (actor / target table / action / time-range filters) and the row table over the live data:
 
@@ -44,7 +44,7 @@ The append-only contract is enforced **at two layers**:
    
    A super-admin running raw `psql` with `UPDATE audit_logs ...`, `DELETE FROM audit_logs ...`, or `TRUNCATE TABLE audit_logs` gets `ERROR: audit_logs is append-only (TG_OP=…)` and the transaction is aborted. INSERT is unaffected — the listener path stays functional.
 
-These triggers close a defense-in-depth gap that PR #44 had documented as roadmap. **Known residual bypass**: in the default install the migration role and the runtime app role are the same PostgreSQL role (`trustedoss`). That role owns the function and the triggers, which means it can `DROP TRIGGER` / `ALTER FUNCTION ... OWNER` and bypass the gate via "DROP TRIGGER → mutate → re-CREATE TRIGGER". A Phase 7 / 8 hardening PR is expected to split the runtime role from the migration role (`trustedoss_app` DML-only on `audit_logs` + `trustedoss_owner` for migrations) at which point the triggers become unbypassable from the runtime app. Until then, the bypass is observable: `DROP TRIGGER` is itself a DDL statement, captured by `pg_event_trigger` (future audit-of-audit hardening) and by the operator's session log for two-operator retention purges.
+**Known residual bypass**: in the default install the migration role and the runtime application role are the same PostgreSQL role (`trustedoss`). That role owns the function and the triggers, so it can drop a trigger, change rows and create the trigger again. To run the portal as a role that does not own these tables, set up [separate database roles](./hardening.md).
 
 ### The one exception, and its shape
 
@@ -203,7 +203,7 @@ curl -sS \
 
 ### "Who deleted project X?"
 
-Filter: `target_table=projects&action=archive&action_match=exact&target_id=<project-uuid>` (the admin page adds `action_match=exact` for you; without it `archive` also matches `unarchive`). There is exactly one row. Project deletion is a *soft delete* (the row's `archived_at` is filled, nothing is physically removed), so the audit verb is `archive`; `action=delete` only matches physically deleted rows (memberships, teams' hard deletes, …). Restoring an archived project writes a matching `action=unarchive` row.
+Filter: `target_table=projects&action=archive&action_match=exact` (the admin page adds `action_match=exact` for you; without it `archive` also matches `unarchive`). The filter lists every archived project; there is no filter for one target. To find one project, use SQL: `SELECT * FROM audit_logs WHERE target_table = 'projects' AND action = 'archive' AND target_id = '<project-uuid>'`. Project deletion is a *soft delete* (the row's `archived_at` is filled, nothing is physically removed), so the audit verb is `archive`; `action=delete` only matches physically deleted rows (memberships, teams' hard deletes, …). Restoring an archived project writes a matching `action=unarchive` row.
 
 ### "What did user Y do last week?"
 
@@ -215,7 +215,7 @@ Filter: pick Y in **Actor** by their email, date range last 7 days. The actions 
 
 ### "Trace one request end-to-end"
 
-When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Look that `request_id` up with SQL (`SELECT * FROM audit_logs WHERE request_id = '<id>'`; the page has no `request_id` filter) and you get the canonical record of every write the request triggered. Cross-reference with structured logs:
+When a user reports an error, ask them for the `X-Request-ID` shown on the error page. Look that `request_id` up with SQL (`SELECT * FROM audit_logs WHERE request_id = '<id>'`; the page has no `request_id` filter) and you get the audit entries of the request. Cross-reference with structured logs:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash

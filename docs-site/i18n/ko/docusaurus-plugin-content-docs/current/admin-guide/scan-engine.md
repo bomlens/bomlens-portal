@@ -101,6 +101,8 @@ SCAN_TRIVY_CACHE_VOLUME=<project>_trivy-cache
 
 # 스택을 시작함. 엔진 워커와 Docker API 프록시가 함께 시작되고, API·beat·워커가
 # 새 값을 읽음
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
@@ -223,7 +225,7 @@ worker:
 
 ### 업그레이드와 롤백 {#upgrade-and-rollback}
 
-기존 릴리스에 `helm upgrade`를 실행하면 위의 값이나 폴백 값 세 개를 제공하기 전까지 실패합니다. `--reuse-values`로도 피할 수 없습니다. 새 기본값이 이전 values에 없으므로 같은 검사가 적용됩니다. 업그레이드할 때 값을 함께 제공하고, 실행 중인 스캔이 없을 때 업그레이드하십시오. 업그레이드 전에 큐에 들어간 스캔은 큐에 들어갈 때 정해진 엔진에서 끝납니다.
+기존 릴리스에 `helm upgrade`를 실행하면 위의 값이나 폴백 값 세 개를 제공하기 전까지 실패합니다. `--reuse-values`로도 피할 수 없습니다. 새 기본값이 이전 values에 없으므로 같은 검사가 적용됩니다. 업그레이드에는 설치할 때 쓴 `-f` 파일과 `--set` 값에 이 값을 더해 제공하고, 실행 중인 스캔이 없을 때 업그레이드하십시오. 업그레이드 전에 큐에 들어간 스캔은 큐에 들어갈 때 정해진 엔진에서 끝납니다.
 
 되돌리려면 엔진 값을 먼저 바꾸고 다시 업그레이드하십시오. `env.scan.engine`과 `env.scan.containerEngine`을 `inprocess`로 바꾸고, 엔진으로 큐에 들어간 스캔이 끝나거나 취소되게 한 뒤 `worker.engine.enabled: false`로 바꿉니다. 이 용도로 `helm rollback`을 쓰지 마십시오. 엔진 워커가 사라져 큐에 남은 엔진 스캔을 처리할 소비자가 없어지고, 큐에 스캔이 있는 프로젝트는 다른 스캔을 시작하지 않습니다.
 
@@ -275,6 +277,8 @@ skopeo inspect --override-os linux --override-arch amd64 \
 SCAN_ENGINE=inprocess
 SCAN_CONTAINER_ENGINE=inprocess
 
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d    # API, beat, 워커가 두 설정을 다시 읽음
 
 # 엔진 워커가 작업을 마친 뒤: 남은 엔진 컨테이너 제거(워커가 멈출 때 처리 중이던

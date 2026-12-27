@@ -26,8 +26,8 @@ const FEATURES: FeatureItem[] = [
     description: (
       <Translate id="homepage.feature.ci.desc">
         A composite GitHub Action, a GitLab CI template, and a worked
-        Jenkinsfile. Critical CVEs and forbidden licenses fail the build
-        (`exit 1`); PR / MR comments post automatically with a per-finding
+        Jenkinsfile. Critical CVEs, forbidden licenses and known-malicious
+        packages fail the build (`exit 1`); PR / MR comments post automatically with a per-finding
         breakdown.
       </Translate>
     ),

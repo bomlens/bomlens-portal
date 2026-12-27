@@ -177,7 +177,7 @@ docker-compose logs --tail=200 worker-engine
 docker-compose exec worker-engine ps -ef
 # 3. With SCAN_ENGINE=inprocess the scan runs on worker-scan instead:
 docker-compose exec worker-scan celery -A tasks.celery_app inspect active
-docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
+docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|scancode|trivy'
 ```
 
 ### Recover
@@ -227,7 +227,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ```
 
 ### Recover
-1. **Find what holds the space, then reduce it at the source.** Do not delete files in `/workspace` by age. A scan's working folder is removed when the scan ends, so what is old there is data the portal still uses: `scan-sources/` and `sbom-ingest/` hold the stored SBOMs behind automatic CVE re-matching (without one, re-matching stops for that scan with `no_stored_sbom`), `sbom-signatures/` holds signed SBOMs, and `archives/` serves source downloads. Deleting them loses those features.
+1. **Find what holds the space, then reduce it at the source.** Do not delete files in `/workspace` by age. A cleanup removes a scan's working folder within about 45 minutes of its end, so what is old there is data the portal still uses: `scan-sources/` and `sbom-ingest/` hold the stored SBOMs behind automatic CVE re-matching (without one, re-matching stops for that scan with `no_stored_sbom`), `sbom-signatures/` holds signed SBOMs, and `archives/` serves source downloads. Deleting them loses those features.
    ```bash
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```
@@ -240,12 +240,12 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 3. **Trivy DB volume** (if `/admin/disk` shows `trivy_db` at fault): the Trivy DB is ~500 MB and should not grow further; if it has, prune the cache and re-download (`docker-compose -f docker-compose.yml exec worker-scan rm -rf /var/lib/trivy/db && docker-compose restart worker-scan`). Do not do this with `TRIVY_DB_BOOTSTRAP_ON_START=false`: nothing downloads on boot there, and the database stays missing.
 4. **Temporary threshold raise** (only as a stop-gap, NOT a fix):
    ```bash
-   # in .env: DISK_HARD_LIMIT_PCT=98
+   # in .env (from 0.31.1): DISK_HARD_LIMIT_PCT=98
    docker-compose stop
    docker-compose rm -f
    docker-compose up -d
    ```
-   The backend and the workers read the value when their containers are created. Remove the line once space is free.
+   On 0.31.0, set it for `backend`, `worker-default` and `worker-scan` in an [override file](../reference/env-variables.md#reading-order) instead. The backend and the workers read the value when their containers are created. Remove the line once space is free.
 
 ### Escalate
 - After workspace cleanup, disk still > 90%, OR
@@ -283,6 +283,8 @@ curl -fsS "https://<your-host>/v1/admin/scans?status=queued" \
 1. **This is arrival rate over capacity (the common case)**: scale the worker service the alert named. `worker-scan` for scan throughput, `worker-default` for everything else; scaling the wrong one does nothing (see the capacity guide linked above):
    ```bash
    # .env: WORKER_REPLICAS=4 (WORKER_DEFAULT_REPLICAS=N for worker-default), then
+   docker-compose stop
+   docker-compose rm -f
    docker-compose up -d
    ```
    In the default installation scans do not run on `worker-scan`. The BomLens engine runs them on `worker-engine`, whose concurrency is `ENGINE_CONCURRENCY` (default 2): raise it in `.env` and create the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`). Scaling `worker-scan` speeds up scans only with `SCAN_ENGINE=inprocess`. The alert above does not measure the `trustedoss.engine` queue, so no alert comes when `worker-engine` falls behind.
@@ -421,7 +423,7 @@ docker-compose -f docker-compose.yml logs --tail=100 redis
 
 ### Recover
 1. **Redis container down or restarting**: bring it back
-   (`docker-compose -f docker-compose.yml up -d redis`) and confirm step 2
+   (`docker-compose up -d redis`) and confirm step 2
    above returns `True`. `/health/ready`'s `redis` field flips to `"ok"` on
    the next poll: there is no cache to clear or service to restart on the
    backend side, the field is read live on every request.
@@ -450,7 +452,7 @@ The scenarios above show Compose commands. On a Helm install the same checks use
 | `docker-compose restart worker-engine` | `kubectl -n trustedoss rollout restart deployment -l app.kubernetes.io/component=worker-engine` |
 | `docker-compose ps` | `kubectl -n trustedoss get pods` |
 | `WORKER_REPLICAS=4` in `.env` | set `worker.scan.replicaCount` (scans with `SCAN_ENGINE=inprocess`) or `worker.engine.replicaCount` (the default engine) and run `helm upgrade` with the values you installed with, see [Helm](../installation/helm.md) |
-| change a value in `.env` | change the Helm values (or `env.extraEnv`) and run `helm upgrade` |
+| change a value in `.env` | change the Helm values (or `env.extraEnv`) and run `helm upgrade` with the same `-f` files and `--set` values you installed with |
 
 Settings that the chart has no value for, such as `DISK_HARD_LIMIT_PCT`, go into the `env.extraEnv` map of the values file, which reaches the backend, the workers and the beat.
 

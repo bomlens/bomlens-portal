@@ -29,6 +29,8 @@ Schema migration:
   A pre-install/pre-upgrade Job ran `alembic upgrade head` as the OWNER DB role.
   Pods stay NotReady (/health/ready = 503) until the schema is at HEAD. Watch:
     kubectl -n {{ .Release.Namespace }} get jobs -l app.kubernetes.io/component=migrate
+  A Job that succeeded is deleted, so an empty list means the migration
+  finished. A listed Job is still running or has failed; read its log.
   {{- else }}
   migrationJob.enabled=false — you must run `alembic upgrade head` out-of-band
   (as the owner role) before the backend will become Ready.
@@ -79,28 +81,33 @@ further. The backend also logs this at boot by querying Postgres' actual
 configured max_connections.
 {{- end }}
 
+Give every upgrade the same -f files and --set values you installed with: Helm
+drops the ones you leave out. Without the values files the upgrade fails.
+Without --set fullnameOverride, if you used it, every object is renamed: the
+upgrade starts with an empty database and deletes the workspace volume claim.
+
 Scale the scan worker out (preferred over raising concurrency — it is the
 one that can queue behind an hour-long scan):
-  helm upgrade {{ .Release.Name }} . --set worker.scan.replicaCount=4
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set worker.scan.replicaCount=4
   # or enable CPU-based autoscaling:
-  helm upgrade {{ .Release.Name }} . --set worker.scan.autoscaling.enabled=true
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set worker.scan.autoscaling.enabled=true
   # or, for queue-depth-based autoscaling (requires KEDA already installed —
   # see README.md "Queue-depth autoscaling (KEDA)"):
-  helm upgrade {{ .Release.Name }} . --set worker.scan.autoscaling.enabled=true --set worker.scan.autoscaling.mode=queue
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set worker.scan.autoscaling.enabled=true --set worker.scan.autoscaling.mode=queue
 
 Scale the default-queue worker out (notifications / audit export /
 catalog refreshes):
-  helm upgrade {{ .Release.Name }} . --set worker.default.replicaCount=2
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set worker.default.replicaCount=2
   # or enable CPU-based autoscaling:
-  helm upgrade {{ .Release.Name }} . --set worker.default.autoscaling.enabled=true
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set worker.default.autoscaling.enabled=true
 
 Scale the backend out (#431):
-  helm upgrade {{ .Release.Name }} . --set backend.replicaCount=4
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set backend.replicaCount=4
   # or enable CPU-based autoscaling (leave backend.replicaCount set to your
   # chosen ceiling too — the Deployment itself ignores it once autoscaling
   # is on, but CONN_BUDGET_BACKEND_REPLICAS above still reads it, same as
   # the worker HPAs already do):
-  helm upgrade {{ .Release.Name }} . --set backend.autoscaling.enabled=true --set backend.replicaCount=6
+  helm upgrade {{ .Release.Name }} . -f <your values files> --set <your install values> --set backend.autoscaling.enabled=true --set backend.replicaCount=6
 
 {{ if .Values.ingress.enabled -}}
 Reach the portal:
@@ -109,7 +116,7 @@ Reach the portal:
 {{- if not .Values.env.corsAllowedOrigins }}
 
 WARNING: env.corsAllowedOrigins is empty. Production CORS MUST enumerate origins
-(CLAUDE.md core rule #13). Set it to "https://{{ .Values.ingress.host }}".
+explicitly. Set it to "https://{{ .Values.ingress.host }}".
 {{- end }}
 {{- if and (not .Values.ingress.tls.enabled) (not .Values.env.portalPublicUrl) }}
 

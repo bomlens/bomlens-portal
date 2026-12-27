@@ -55,14 +55,14 @@ sidebar_label: 디스크·health
 ### CVE 재매칭 행 {#cve-re-matching}
 
 - **밀린 스캔이 계속 남아 있을 때**: beat와 작업자가 실행 중인지 확인하십시오. 실행 중이면 처리할 수 있는 수(기본값으로 72시간에 약 600개)보다 스캔이 많은 것입니다. `VULN_REMATCH_BATCH_SIZE`를 올리고 작업자 컨테이너를 다시 만드십시오.
-- **저장된 SBOM이 없는 스캔**의 수도 함께 보입니다. 압축 파일은 프로젝트마다 최대 두 개, 곧 가장 최근 스캔의 것과 (다른 스캔이라면) 가장 최근 기본 브랜치 스캔의 것만 보관하므로 일부가 없는 것은 정상입니다. 둘을 합쳐 `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(기본값 1 GiB)에 이르면 두 번째 것은 지웁니다. 재매칭할 수 있는 스캔이 하나도 남지 않았고 저장되어 있어야 할 SBOM이 없으면 `degraded`입니다. 작업 공간 볼륨이 마운트되어 있는지, 데이터베이스와 함께 복원했는지 확인하십시오. `SCAN_SOURCE_RETENTION=none`이면 이 판단에서 소스 스캔을 제외합니다.
+- **저장된 SBOM이 없는 스캔**의 수도 함께 보입니다. 압축 파일은 프로젝트마다 가장 최근 스캔의 것과, 0.31.1부터는 (다른 스캔이라면) 가장 최근 기본 브랜치 스캔의 것까지만 보관하므로 일부가 없는 것은 정상입니다. 둘을 합쳐 `SCAN_SOURCE_PROJECT_QUOTA_BYTES`(기본값 1 GiB)에 이르면 두 번째 것은 지웁니다. 재매칭할 수 있는 스캔이 하나도 남지 않았고 저장되어 있어야 할 SBOM이 없으면 `degraded`입니다. 작업 공간 볼륨이 마운트되어 있는지, 데이터베이스와 함께 복원했는지 확인하십시오. `SCAN_SOURCE_RETENTION=none`이면 이 판단에서 소스 스캔을 제외합니다.
 - **컨테이너 스캔**은 재매칭하지 않으며 세지도 않습니다.
 - beat가 멈추고 새 데이터베이스도 오지 않으면 이 행은 `ok`로 남습니다. 이때는 **데이터 피드** 상자의 Trivy DB 행이 데이터베이스가 오래됐다고 알립니다.
 
 ### endoflife.date 스냅샷 행 {#eol-panel}
 
 <!-- docs-uat: id=eol-health-api kind=api auth=admin url=/v1/admin/eol/health expect=status:200 tier=nightly -->
-**데이터 피드** 상자의 Trivy DB·KEV 피드 행 아래에 있는 **endoflife.date 스냅샷** 행은 Components 탭
+**데이터 피드** 상자의 Trivy DB·KEV 피드 행 아래에 있는 **endoflife.date 스냅샷** 행은 컴포넌트 탭
 [EOL 배지](../user-guide/components-and-licenses.md#end-of-life-flagging)의
 데이터셋 상태를 보여줍니다.
 
@@ -131,7 +131,7 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 별개로 **스캔 디스크 가드**는 단일 `DISK_HARD_LIMIT_PCT`(기본 `95`)를 사용해 작업 공간 볼륨이 그 값을 넘으면 **신규 스캔을 차단**합니다. 둘을 나눈 것은 의도입니다. 대시보드는 더 이르게(80% / 90%) 경고하고, 스캔 가드는 더 늦게(95%) 동작해 볼륨이 완전히 차는 것을 막습니다.
 
-`.env`에 설정하고 `docker-compose up -d`로 컨테이너를 다시 만드십시오. Helm에서는 `env.extraEnv`에 넣습니다.
+0.31.1부터는 `.env`에 설정합니다. 0.31.0에서는 [override 파일](../reference/env-variables.md#읽기-순서)에서 `backend`, `worker-default`, `worker-scan`에 설정합니다. 그런 다음 컨테이너를 다시 만드십시오. `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). Helm에서는 `env.extraEnv`에 넣습니다.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -161,7 +161,7 @@ DISK_HARD_LIMIT_PCT=95
 
 ### 1. 원인 식별
 
-스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업하고 스캔이 끝나면 지웁니다. 그러므로 실행 중인 스캔이 아닌데 남은 이런 디렉터리는 비정상 종료의 잔여물입니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 최근 스캔의 보관 소스와 SBOM), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
+스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업합니다. 스캔이 끝나면 [로그 내려받기](../user-guide/scans.md#scan-log-download)에 쓰는 `scan.log`만 남기고 비웁니다. 30분마다 도는 정리 작업이, 끝난 스캔의 디렉터리가 `WORKSPACE_ORPHAN_MAX_AGE_SECONDS`(기본값 900초)보다 오래되면 지우고, 스캔이 데이터베이스에 없는 디렉터리는 그 두 배가 지나면 지웁니다. 대기 중이거나 실행 중인 스캔의 디렉터리는 지우지 않습니다. 스캔이 끝났는데 `scan.log` 말고 다른 파일도 있으면 작업자가 갑자기 멈춘 경우이며, 같은 정리 작업이 지웁니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 가장 최근 스캔의 보관 소스와 SBOM, 0.31.1부터는 가장 최근 기본 브랜치 스캔의 것도), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -183,7 +183,7 @@ docker-compose -f docker-compose.yml exec backend \
 
 바꾼 값은 컨테이너를 다시 만들어(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`) 적용합니다. 그래야 `worker-engine`도 읽습니다.
 
-더 이상 실행 중이지 않은 스캔(**/admin/scans**에서 확인)의 `/workspace/<scan_id>/` 디렉터리는 잔여물이므로 지워도 됩니다.
+끝난 스캔의 `/workspace/<scan_id>/` 디렉터리는 정리 작업이 알아서 지웁니다. 공간을 더 빨리 확보하려면 더 이상 실행 중이지 않은 스캔(**/admin/scans**에서 확인)의 디렉터리를 직접 지웁니다. 지운 뒤에는 그 스캔의 로그를 내려받을 수 없습니다.
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash
@@ -248,7 +248,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 
 ## /admin/scans — 스캔 큐와 워커 모니터링
 
-`/admin/scans` 페이지(super-admin 전용)는 조직 전체의 실행 중·대기·성공·실패 스캔을 나열합니다. 운영자는 다음을 수행할 수 있습니다.
+`/admin/scans` 페이지(슈퍼 관리자 전용)는 조직 전체의 실행 중·대기·성공·실패 스캔을 나열합니다. 운영자는 다음을 수행할 수 있습니다.
 
 - 임의 태스크의 전체 progress 페이로드 + 마지막 로그 프레임 검사.
 - 멈춘 스캔 강제 취소(`POST /v1/admin/scans/{scan_id}/cancel`).
@@ -362,6 +362,8 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 - `/admin/disk` API — 카드별 분해 JSON(workspace, trivy_db, postgres, redis).
 - 호스트: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. 앞 명령은 Docker 볼륨이 있는 파일시스템을 보여 주며, 작업 공간이 여기에 있습니다.
 :::
+
+Kubernetes에서는 [Kubernetes에서의 명령](./oncall-runbook.md#kubernetes)을 참고하세요.
 
 ### Health 페이지는 모두 `healthy`인데 사용자가 불만
 

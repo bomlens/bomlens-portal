@@ -18,7 +18,7 @@ API keys are credentials for **non-interactive** clients — CI runners, webhook
 Most users issue and revoke their own keys from the [Integrations page](../user-guide/integrations.md). The `/integrations` UI:
 
 - Lists every key the signed-in user is permitted to manage.
-- Opens a one-time reveal modal on **Create**, with a copy-to-clipboard button and a hard warning that the full key is shown only once.
+- Opens a one-time reveal modal on **Create key**, with a copy-to-clipboard button and a hard warning that the full key is shown only once.
 - Offers per-row **Revoke** with a confirmation dialog; a revoked key is refused from its next request.
 
 ![/integrations — API keys section that admins use to mint and revoke keys](/img/screenshots/user-integrations-keys.png)
@@ -91,7 +91,7 @@ curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
    - **Project**: required when scope is `project`; pick it by name from the list (type to search). **Team** when scope is `team`
    - **What this key may do**: Read only (the default, recommended) or Read and write; pick read-write for a key that will trigger scans
    - **Expiration**: **Never expires** (the default), or a 30 / 90 / 180 / 365-day preset, submitted as `expires_in_days`
-5. **Create**.
+5. **Create key**.
 
 The full key is shown **once** in a modal. Copy it and store it in your CI's secret store (GitHub secrets, GitLab CI variables, Jenkins credentials). After you close the modal, only the prefix is visible from the UI; the full key is unrecoverable.
 

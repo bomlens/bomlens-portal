@@ -484,7 +484,7 @@ async def cancel_scan_endpoint(
 ) -> Response:
     """Cancel one of the caller's own team's scans.
 
-    PR-A1 (scan stability). Auth: ``developer`` or higher in the team that
+    Auth: ``developer`` or higher in the team that
     owns the scan. The check lives in the service
     (``cancel_scan_for_actor``) which existence-hides other teams' scans as
     404, so a developer cannot probe scan ids belonging to other teams,
@@ -545,7 +545,7 @@ async def delete_scan_endpoint(
 ) -> Response:
     """Hard-delete a terminal scan and (via cascade) its findings / components.
 
-    DT-style retention reclaims most stale scans automatically; this is the
+    Retention reclaims most stale scans automatically; this is the
     manual escape hatch. Auth: any team member (``developer``+). The owning-team
     check lives in the service (``delete_scan``), which existence-hides other
     teams' scans as 404. Active scans (queued/running) return 409 — cancel

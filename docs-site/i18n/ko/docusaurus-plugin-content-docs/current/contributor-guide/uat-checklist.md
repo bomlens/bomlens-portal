@@ -1,7 +1,7 @@
 ---
 id: uat-checklist
 title: 설치 UAT 체크리스트
-description: 운영자 fresh-OS 검증 — Ubuntu 22.04 / Rocky Linux 9에서 설치 + 백업 + 호스트간 복원 라운드트립.
+description: 새로 설치한 OS에서 하는 운영자 검증입니다. Ubuntu 22.04와 Rocky Linux 9에서 설치, 백업, 다른 호스트로의 복원까지 확인합니다.
 sidebar_label: 설치 UAT 체크리스트
 ---
 
@@ -15,7 +15,7 @@ sidebar_label: 설치 UAT 체크리스트
 때마다 다시 수행하세요.
 
 :::note 대상 독자
-clean Ubuntu 22.04 LTS 또는 Rocky Linux 9 호스트에 `sudo` 권한이 있는
+새로 설치한 Ubuntu 22.04 LTS 또는 Rocky Linux 9 호스트에 `sudo` 권한이 있는
 플랫폼/SRE 엔지니어. `docker-compose`, `psql`, SSH에 익숙해야 합니다.
 :::
 
@@ -74,7 +74,7 @@ cd bomlens-portal
 bash scripts/install.sh
 ```
 
-마법사가 묻는 항목: 공개 URL, super-admin 이메일, super-admin 비밀번호
+마법사가 묻는 항목: 공개 URL, 슈퍼 관리자 이메일, 슈퍼 관리자 비밀번호
 (두 번, 비표시). 합리적 기본값을 제공합니다.
 
 ### (b) 비대화형
@@ -113,7 +113,7 @@ Installation complete
 
 ## 3. 첫 로그인 + 프로젝트 생성
 
-1. 공개 URL을 브라우저로 열고 부트스트랩 super-admin으로 로그인.
+1. 공개 URL을 브라우저로 열고 부트스트랩 슈퍼 관리자로 로그인.
 2. Team 생성 (`/admin/teams` → **새 팀**).
 3. 실제 Git URL로 프로젝트 생성 (`/projects/new`).
 4. 스캔을 트리거. `/scans`에서 WebSocket 진행 피드가 작은 저장소 기준

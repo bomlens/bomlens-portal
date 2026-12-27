@@ -209,7 +209,7 @@ BomLens Portal은 EU 인공지능법, AI 기본법, EU 사이버복원력법을 
 - 취약점 — Trivy가 PURL로 컴포넌트와 매칭한 CVE 발견 항목.
 - 선언 라이선스 — 각 컴포넌트가 SBOM에 선언한 라이선스.
 - 의존성 그래프 — SBOM의 `dependencies`로 구성.
-- 빌드 게이트 — Critical CVE와 금지 분류 라이선스가 게이트를 발동하므로, 이 엔드포인트를 호출한 다음 게이트를 확인하는 CI 단계는 소스 스캔과 동일하게 빌드를 차단할 수 있습니다.
+- 빌드 게이트 — Critical CVE, 금지 분류 라이선스, 알려진 악성 패키지가 있으면 게이트가 실패하므로, 이 엔드포인트를 호출한 다음 게이트를 확인하는 CI 단계는 소스 스캔과 동일하게 빌드를 차단할 수 있습니다.
 
 **채워지지 않는 것(소스/저장소 스캔에서만 나옵니다):**
 
@@ -276,7 +276,7 @@ CycloneDX는 컴포넌트 타입으로 `firmware`, `device`, `device-driver`, `m
 
 CentOS Stream, Fedora, Raspbian, Kali처럼 권고가 따로 있는 배포판은 바꾸지 않습니다. SPDX 문서(JSON과 Tag-Value)에서도 같은 이름을 바꿉니다.
 
-이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/scan-engine.md)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.19.0 버전은 `rhel`, `sles`, `ol`, `almalinux`, `amzn`만 바꿉니다.
+이 변환은 BomLens Portal이 스캔하는 사본에 적용합니다. [BomLens 엔진](../admin-guide/scan-engine.md)으로 실행한 스캔의 첫 보고는 엔진이 만들며, 엔진이 바꾸는 이름은 더 적습니다. 1.15.7 버전(0.31.0)은 `rhel`과 `sles` 네임스페이스만 읽고, 1.19.0 버전(0.31.1부터)은 `rhel`, `sles`, `ol`, `almalinux`, `amzn`만 바꿉니다.
 
 ## 배포판이 여러 개인 SBOM {#several-distributions}
 
@@ -315,7 +315,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 | `404` | 프로젝트가 없거나, 호출자에게 숨겨짐(존재 은닉). |
 | `409` | 이 프로젝트와 `ref`에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
 | `413` | 업로드가 용량 상한(`SBOM_INGEST_MAX_BYTES`)을 초과. |
-| `415` | 업로드의 콘텐츠 타입과 파일명이 모두 잘못됨. `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`를 쓰거나, `.json` / `.cdx.json` / `.spdx` / `.tag` 파일명을 쓰세요. |
+| `415` | 업로드의 콘텐츠 타입과 파일명이 모두 잘못됨. `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx` / `application/octet-stream`를 쓰거나, `.json` / `.cdx.json` / `.spdx` / `.tag` 파일명을 쓰세요. |
 | `422` | 업로드가 유효한 CycloneDX-JSON 또는 SPDX(JSON/Tag-Value) 문서가 아님 — `bomFormat`이 잘못됐거나, 지원하지 않는 CycloneDX `specVersion`이거나, `components`/`packages`가 잘못됐거나, `SBOM_INGEST_MAX_COMPONENTS`보다 많거나, 지나치게 깊게 중첩됨. |
 | `429` | 레이트 리밋에 걸렸거나 팀의 동시 스캔 상한에 도달. 응답에 `Retry-After` 헤더가 실립니다. |
 
@@ -335,7 +335,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 ### `415 Unsupported Media Type`
 
-BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다. 업로드가 허용된 미디어 타입(`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`)이나 인식되는 파일명(`.json`, `.cdx.json`, `.spdx`, `.tag`)을 설정하는지 확인하세요. SPDX RDF/XML과 CycloneDX XML은 여기서 받지 않습니다.
+BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다. 업로드가 허용된 미디어 타입(`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`, `application/octet-stream`)이나 인식되는 파일명(`.json`, `.cdx.json`, `.spdx`, `.tag`)을 설정하는지 확인하세요. SPDX RDF/XML과 CycloneDX XML은 여기서 받지 않습니다.
 
 ### `422 Unprocessable Entity`
 

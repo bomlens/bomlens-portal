@@ -194,7 +194,7 @@ async def list_project_vulnerabilities_endpoint(
     license_category: list[str] | None = Query(
         default=None,
         description=(
-            "W2 #33 — License risk-axis filter. Repeatable; accepted values: "
+            "License risk-axis filter. Repeatable; accepted values: "
             "``forbidden``, ``conditional``, ``allowed``, ``unknown`` (the cv "
             "had no license finding in this scan). Unknown values are dropped, "
             "so a query that filters ONLY by unknown values returns an empty "
@@ -215,7 +215,7 @@ async def list_project_vulnerabilities_endpoint(
         default=None,
         pattern=r"^(true|false|unknown)$",
         description=(
-            "Tri-state reachability filter (v2.3). ``true`` → only findings whose "
+            "Tri-state reachability filter. ``true`` → only findings whose "
             "vulnerable symbol is reachable on the call graph; ``false`` → only "
             "findings an analyser proved NOT reachable; ``unknown`` → only "
             "not-analysed findings (reachable IS NULL). Omit to disable the "
@@ -226,7 +226,7 @@ async def list_project_vulnerabilities_endpoint(
         default=None,
         pattern=r"^(overdue|imminent|ok)$",
         description=(
-            "X1 SLA filter (single value). ``overdue`` → past the per-severity "
+            "SLA filter (single value). ``overdue`` → past the per-severity "
             "SLA due date; ``imminent`` → due within 7 days; ``ok`` → inside "
             "the window. Findings with no SLA (info / unknown severity) never "
             "match any token. Omit to disable SLA filtering."
@@ -383,7 +383,7 @@ async def export_project_vulnerabilities_csv_endpoint(
     would invite a caller to walk the table with a script.
 
     ``sort``/``order`` are still accepted and still validated (an invalid
-    value still 422s), but no longer decide the exported rows' order (#463):
+    value still 422s), but no longer decide the exported rows' order:
     the export walks a fixed key (the finding id) instead of the screen's 8
     sort modes, so a filtered export that reaches real depth does not pay
     for ``OFFSET``'s cost growing with it. Kept on the signature rather than
@@ -555,7 +555,7 @@ async def get_vulnerability_finding_endpoint(
         200: {
             "description": (
                 "Status transitioned, OR the finding was already at the "
-                "requested status (idempotent no-op — M-26). Body is the "
+                "requested status (idempotent no-op). Body is the "
                 "post-commit detail payload."
             ),
         },
@@ -807,7 +807,7 @@ async def bulk_transition_vulnerabilities_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("developer")),
 ) -> Response:
-    """W2 #33b — apply one VEX transition across many findings in one round-trip.
+    """Apply one VEX transition across many findings in one round-trip.
 
     Per-row failures (404 / 403 / 422) are surfaced in the response envelope
     so the UI can render "succeeded N · failed M" with per-row details.

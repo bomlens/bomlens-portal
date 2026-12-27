@@ -302,17 +302,15 @@ _PROVIDER_ORDER: tuple[Literal["github", "google", "oidc"], ...] = ("github", "g
 )
 async def list_providers() -> OAuthProvidersResponse:
     """
-    Public — no authentication required (explicit exception to CLAUDE.md
-    core rule #12: the consumer is the anonymous /login page, which must
-    decide which OAuth sign-in buttons to render BEFORE any credential
-    exists).
+    Public: no authentication required (the consumer is the anonymous /login
+    page, which must decide which OAuth sign-in buttons to render BEFORE
+    any credential exists).
 
     Always lists every supported provider with a bare ``configured``
     boolean. ``configured`` is ``True`` only when both the client id AND
     client secret are set — the same condition under which
-    ``/{provider}/authorize`` actually works (M-15: a half-configured or
-    unconfigured provider previously surfaced as a rendered button that
-    503'd on click).
+    ``/{provider}/authorize`` actually works (a half-configured provider would
+    render a button that answers 503 on click).
 
     Security: the response carries booleans only — never client ids,
     secrets, or any other configuration detail.
@@ -349,7 +347,7 @@ async def authorize(
 
     302 → provider's authorize URL with a signed state, or first to this
     route on the portal's public address when it was opened on another host
-    name (:func:`_start_at_public_address`). Returns:
+    name. Returns:
       - 503 + ``oauth_provider_disabled`` Problem Details when the
         provider's client id/secret is not configured.
       - 503 Problem Details when the portal's own address is unknown (see

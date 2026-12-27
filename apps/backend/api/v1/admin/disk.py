@@ -26,7 +26,7 @@ log = structlog.get_logger("admin.disk.api")
 @router.get(
     "",
     response_model=AdminDiskOut,
-    summary="Disk usage telemetry (admin) — workspace / DT volume / Postgres / Redis",
+    summary="Disk usage telemetry (admin): workspace / Postgres / Redis",
 )
 async def get_disk_endpoint(
     request: Request,  # noqa: ARG001

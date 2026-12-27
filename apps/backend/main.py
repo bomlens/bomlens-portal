@@ -592,15 +592,15 @@ app.include_router(health_router)
 async def health() -> dict[str, object]:
     """Cheap PURE-LIVENESS probe used by docker-compose / k8s liveness checks.
 
-    PUBLIC / unauthenticated (CLAUDE.md rule #12 explicit exception). This proves
-    only that the uvicorn process is accepting requests — it does NOT touch the
-    database and says nothing about schema state. For "is the schema migrated and
-    safe to serve traffic / start workers", use GET /health/ready (api/v1/health.py).
+    PUBLIC / unauthenticated. This proves only that the uvicorn process is accepting
+    requests; it does NOT touch the database and says nothing about schema state.
+    For "is the schema migrated and safe to serve traffic / start workers", use GET
+    /health/ready.
 
-    v2.1 Track B (B5): also surfaces ``demo_read_only`` so the SPA can render the
-    read-only banner and disable write actions without needing a separate build.
-    The flag is resolved at request time (CLAUDE.md rule #11), so the same image
-    behaves correctly whether DEMO_READ_ONLY is set or not.
+    Also surfaces ``demo_read_only`` so the SPA can render the read-only banner and
+    disable write actions without needing a separate build. The flag is resolved at
+    request time, so the same image behaves correctly whether DEMO_READ_ONLY is set
+    or not.
 
     Also surfaces ``demo_sandbox_scans`` — only true when the read-only demo has
     the opt-in sandbox carve-out enabled (both ``DEMO_READ_ONLY`` and

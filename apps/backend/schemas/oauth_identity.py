@@ -71,8 +71,7 @@ class OAuthIdentityListResponse(BaseModel):
     accumulate enough identities to need it (GitHub + Google + maybe a
     future SSO IdP).
 
-    ``has_password`` (M-16, additive — frozen contract allows new fields,
-    never renames): whether the caller has a usable password. Lets the
+    ``has_password``: whether the caller has a usable password. Lets the
     profile page pre-disable the Unlink button on the last identity of an
     OAuth-only account instead of surfacing the server's 409
     (``oauth_unlink_blocks_login``) after the click. The boolean is

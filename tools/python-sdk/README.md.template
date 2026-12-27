@@ -7,7 +7,7 @@ Official Python client for the [BomLens Portal](https://github.com/bomlens/bomle
 Download the wheel from the [GitHub Release](https://github.com/bomlens/bomlens-portal/releases) matching your deployment's version and install it directly:
 
 ```bash
-pip install bomlens_portal_client-2.2.0-py3-none-any.whl
+pip install bomlens_portal_client-<version>-py3-none-any.whl
 ```
 
 There is no PyPI package yet (roadmap) — the wheel attached to each release is generated from that exact release's API, so pinning the wheel to your deployment's version keeps the client and server in step.
@@ -79,7 +79,7 @@ FastAPI derives each operation id from its Python function's own name, so `trigg
 This package is not committed to the `bomlens-portal` repository (see `tools/python-sdk/generate.sh`'s own comment for why). To build it yourself, from a checkout of the version you want:
 
 ```bash
-bash tools/python-sdk/generate.sh 2.2.0
+bash tools/python-sdk/generate.sh <version>
 ```
 
 Requires Node (for the generator) and a JVM (the generator itself runs on one — this is a build-time tool, unrelated to the product's own JVM-free runtime).

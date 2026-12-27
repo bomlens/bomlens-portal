@@ -86,8 +86,8 @@ A pragmatic way to use BomLens Portal inside a CRA programme:
 
 1. Generate and archive an **SBOM per release** (CycloneDX or SPDX) as your
    documented component inventory.
-2. Enable the **CI build gate** so that builds with open Critical CVEs or
-   forbidden licenses fail, and keep the **Trivy DB refresh + auto re-match** running so new CVEs
+2. Enable the **CI build gate** so that builds with open Critical CVEs,
+   forbidden licenses or known-malicious packages fail, and keep the **Trivy DB refresh + auto re-match** running so new CVEs
    against shipped SBOMs surface automatically.
 3. Turn the EPSS sync on (`EPSS_REFRESH_ENABLED=true`), then triage with **KEV
    and EPSS** to catch the actively-exploited findings that

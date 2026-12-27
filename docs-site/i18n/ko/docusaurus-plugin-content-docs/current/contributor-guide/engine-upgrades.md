@@ -146,7 +146,7 @@ gh workflow run golden-nightly.yml --ref engine/bomlens-next -f engine=bomlens
 - 결과가 **바뀌지 않는** 올림은 언제든 머지할 수 있습니다. 바뀌지 않는다는 것은
   golden 사례가 모두 `same`이고, 픽스처 diff에 스캔이 보고하는 내용의 변화가
   없다는 뜻입니다.
-- 결과가 **바뀌는** 올림은 다음 minor 릴리스를 자른 뒤에 머지합니다. 사용자에게
+- 결과가 **바뀌는** 올림은 다음 minor 릴리스를 낸 뒤에 머지합니다. 사용자에게
   무엇이 달라지는지 `CHANGELOG.md` 항목을 추가합니다.
 
 결과가 바뀌는 올림에는 대개 사람의 커밋도 필요합니다. 새 golden baseline(이

@@ -161,7 +161,7 @@ CI 워크플로는 lint, typecheck, 단위 테스트, 통합 테스트, 문서 �
 
 ## 가이드 스크린샷 재생성 {#regenerate-guide-screenshots}
 
-사용자, 관리자, 컨트리뷰터 가이드는 `docs-site/static/img/screenshots/` 아래의 PNG 캡처를 동반합니다. 이 캡처는 Playwright spec(`apps/frontend/tests/screenshots/capture.spec.ts`)이 갓 시드한 super-admin으로 SPA를 드라이브하여 생성합니다.
+사용자, 관리자, 컨트리뷰터 가이드는 `docs-site/static/img/screenshots/` 아래의 PNG 캡처를 동반합니다. 이 캡처는 Playwright spec(`apps/frontend/tests/screenshots/capture.spec.ts`)이 갓 시드한 슈퍼 관리자로 SPA를 드라이브하여 생성합니다.
 
 캡처는 내 컴퓨터가 아니라 CI에서 찍으십시오. 로컬 스택에는 이전 실행이 남긴 데이터가 쌓여 있어, 그 상태로 찍으면 가이드에 다른 수치가 실립니다. 화면 게이트 워크플로를 캡처 입력과 함께 실행하고 `doc-screenshots` 아티팩트를 내려받습니다.
 

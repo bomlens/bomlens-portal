@@ -198,7 +198,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 ## 근거로 인정되는 업로드 {#evidence}
 
 지정한 키로 올린 업로드만 결과가 해결됐다는 근거로 인정됩니다. 프로젝트의
-DevSecOps 탭에서 Team Admin이 검사별로
+DevSecOps 탭에서 팀 관리자가 검사별로
 [근거 업로드 키를 지정합니다](../user-guide/devsecops.md#baseline-keys). 서비스 계정
 키를 권장합니다. 키를 사용하는 잡이 다음을 모두 지킬 때만 지정합니다.
 

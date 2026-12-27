@@ -119,8 +119,8 @@ async def list_project_compliance_endpoint(
         default=None,
         pattern=r"^(compatible|conditional|incompatible|unknown)$",
         description=(
-            "Filter to licenses carrying this outbound-conflict verdict (gap "
-            "#27). Matches nothing when the project declares no outbound "
+            "Filter to licenses carrying this outbound-conflict verdict. "
+            "Matches nothing when the project declares no outbound "
             "license, since nothing is assessed without one. Omit to list all."
         ),
     ),

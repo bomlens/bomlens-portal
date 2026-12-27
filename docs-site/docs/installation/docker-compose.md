@@ -21,7 +21,7 @@ Operators with `sudo` on a Linux host. Familiarity with `docker-compose` and bas
 - **`openssl`** — used to generate the SECRET_KEY and database password.
 - **`curl`**: used by the post-install health probe.
 - **Outbound HTTPS** to GitHub Container Registry (`ghcr.io`, where the portal images **and** the Trivy DB are published). For air-gapped operation, mirror the Trivy DB to an internal OCI registry — see [Vulnerability data — Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped).
-- **Disk:** ≥ 20 GB free for images, the workspace mount, and at least seven days of backups. The backup of a busy installation includes the whole workspace, so give it more.
+- **Disk:** ≥ 50 GB free. These are rough figures: the portal and scan engine images take about 13 GB, and each cdxgen image, one per language you scan, another 3 to 6 GB. An upgrade leaves the images of both releases on the host until you remove the old ones. The database, the workspace and at least seven days of backups come on top. A backup includes the whole workspace, so give a busy installation more.
 - **CPU/RAM:** 4 vCPU / 8 GB RAM minimum. Real source scans (cdxgen + scancode) peak at ~6 GB on the worker - give it headroom. The [Quickstart](../quickstart.md) is the one place for the sizing of the evaluation stack.
 
 Verify your environment:
@@ -33,7 +33,7 @@ docker compose version             # prints Compose v2.2.3 or later
 openssl version
 curl --version
 python3 --version
-df -h /                            # at least 20 GB free
+df -h /                            # at least 50 GB free
 ```
 
 To install Compose V1 (version-pinned) after Docker Engine:
@@ -171,7 +171,7 @@ The wizard does the following in order:
 5. Prompts for the **public URL** the portal should be reachable at (`https://`), then writes `CORS_ALLOWED_ORIGINS` and `DOMAIN` to `.env`.
 6. Decides the **migration policy**: if it detects an L1 role-separated stack (`DATABASE_URL_OWNER` is set and differs from the runtime DSN), it writes `AUTO_MIGRATE=false` to `.env` so the runtime container does not attempt an app-role DDL run; single-role stacks keep the default `true`.
 7. `docker-compose pull` - pulls the pinned images.
-8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here. Then it checks that the containers can read the files mounted from the clone; see [A container cannot read a file of the clone](#unreadable-files).
+8. Checks the configuration once (`python -m scripts.check_config` in the backend image), before any container starts. A bad value stops the wizard here. From 0.31.1 it then checks that the containers can read the files mounted from the clone; see [A container cannot read a file of the clone](#unreadable-files).
 9. Starts `postgres`, `redis` and `backend` only, and waits for the backend `/health` endpoint to return 200 (60-second timeout).
 10. Runs `alembic upgrade head` once as the **owner** role (`DATABASE_URL_OWNER`). On L1 this is the authoritative DDL pass (the runtime container only holds the DML-only app DSN); on a single-role stack where the entrypoint already migrated it is an idempotent re-check - already-applied revisions are skipped.
 11. `docker-compose up -d` starts the rest of the stack (workers, beat, frontend).
@@ -200,7 +200,7 @@ Installation complete
 
 1. Open the URL printed by the wizard.
 2. Sign in with the super-admin credentials.
-3. Visit **/admin/health** - every component should be **green**: backend, postgres, redis, worker, beat. The worker downloads the Trivy DB on first boot (1–3 minutes); the **Trivy DB** row of the **Data feeds** box turns green once the download completes.
+3. Visit **/admin/health** - every component should be **green**: PostgreSQL, Redis, Celery worker, Disk, Active scans, Errors (last 24h) and CVE re-matching. The page has no row for `worker-engine`, which runs the scans, or for `beat`; check them with `docker-compose ps`. The worker downloads the Trivy DB on first boot (1–3 minutes); the **Trivy DB** row of the **Data feeds** box turns green once the download completes.
 
 To operate the Trivy DB (refresh cadence, air-gapped mirror, troubleshooting), see [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
 
@@ -293,10 +293,12 @@ services:
 ```
 
 ```bash
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
-With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and run `docker-compose up -d`. Scaling `worker-default` does nothing for scan
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). Scaling `worker-default` does nothing for scan
 throughput. Do not put `-f docker-compose.yml` on `up`: it would skip the
 override file. A `--scale` on the command line works only until the next
 `docker-compose up -d`, including the one in `scripts/upgrade.sh`, which
@@ -351,7 +353,7 @@ After `bash scripts/install.sh` completes:
   `/register` works only while `AUTH_SELF_REGISTRATION` is `true`.
   (`/admin/users` shows memberships read-only.)
 - [ ] Switch to the teammate's session → create a project at
-  `/projects` → **New project** with a small public repo (test).
+  `/projects` → **Register project** with a small public repo (test).
 - [ ] Trigger a scan; the right-slide progress drawer should walk
   through its steps in about 2-5 minutes.
 - [ ] Open the project's **Vulnerabilities** tab — any CVEs from
@@ -431,7 +433,7 @@ Then run the wizard again and keep the `.env` you have (answer **Y** at the prom
 
 ### Out of disk space mid-install
 
-The Docker layer cache for `cdxgen` + scancode + Trivy is around 4 GB. If `/var/lib/docker` runs out, the pull aborts. Free space and re-run `docker-compose pull` followed by `docker-compose up -d`.
+The portal and scan engine images take about 13 GB, and the cdxgen images come on top (see [Prerequisites](#prerequisites)). If `/var/lib/docker` runs out, the pull aborts. Free space and re-run `docker-compose pull` followed by `docker-compose up -d`.
 
 ### Need to start over with a fresh `.env`
 

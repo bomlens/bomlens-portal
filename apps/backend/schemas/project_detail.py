@@ -217,7 +217,7 @@ class ProjectOverviewResponse(BaseModel):
     eol_count: int = Field(
         default=0,
         description=(
-            "Phase M — count of distinct components in the anchored scan "
+            "Count of distinct components in the anchored scan "
             "whose release cycle is past its published end-of-life "
             "(endoflife.date). A supply-chain risk axis distinct from CVEs: "
             "an EOL runtime gets no upstream fixes."
@@ -235,7 +235,7 @@ class ProjectOverviewResponse(BaseModel):
     malicious_count: int = Field(
         default=0,
         description=(
-            "#26 — count of distinct components in the anchored scan that the "
+            "Count of distinct components in the anchored scan that the "
             "vendored OSV MAL- snapshot lists as known-malicious. Counts only "
             "``flagged``; a catalog that was never assessed yields 0 here, so "
             "surfaces must read snapshot presence before rendering this as "
@@ -358,7 +358,7 @@ class ProjectOverviewResponse(BaseModel):
     has_git_credential: bool = Field(
         default=False,
         description=(
-            "Feature #18 Part B — True when a private-repo git credential is "
+            "True when a private-repo git credential is "
             "configured for this project. Read-only; the plaintext and ciphertext "
             "are NEVER returned. The UI uses this to show a 'credential configured' "
             "badge and to drive the set/rotate/clear control."
@@ -380,7 +380,7 @@ class ProjectOverviewResponse(BaseModel):
             "Users who can read the project via org-wide visibility but hold no "
             "membership default to the least-privileged 'developer'. The "
             "frontend uses this (not the global JWT role) to gate team-scoped "
-            "actions such as vulnerability suppression (BUG-005)."
+            "actions such as vulnerability suppression."
         ),
     )
 
@@ -424,7 +424,7 @@ class ComponentSummary(BaseModel):
         default=None,
         ge=0,
         description=(
-            "Shortest-path distance from a dependency-graph root (v2.2): 1 = "
+            "Shortest-path distance from a dependency-graph root: 1 = "
             "direct, 2+ = transitive. The shallowest path when the component "
             "appears at several. ``null`` when the scan carried no dependency "
             "graph (older scans / flat-list ecosystems)."
@@ -441,7 +441,7 @@ class ComponentSummary(BaseModel):
     dependency_scope: Literal["required", "optional", "excluded"] | None = Field(
         default=None,
         description=(
-            "W2 #31 — commercial-SCA-style 'Usage' for the component, derived from the "
+            "'Usage' for the component, derived from the "
             "CycloneDX ``component.scope`` field cdxgen emits. The value is "
             "aggregated across the same cv's dependency paths (``required`` "
             "wins over ``optional`` — a component used at runtime from any "
@@ -456,7 +456,7 @@ class ComponentSummary(BaseModel):
     eol_state: Literal["eol", "supported", "unknown"] | None = Field(
         default=None,
         description=(
-            "Phase M — endoflife.date verdict for this component version. "
+            "Endoflife.date verdict for this component version. "
             "``eol`` = release cycle past its published end-of-life; "
             "``supported`` = tracked and still supported; ``unknown`` = "
             "tracked product but the cycle could not be decided; ``null`` = "
@@ -474,7 +474,7 @@ class ComponentSummary(BaseModel):
     malicious_state: Literal["flagged", "clear"] | None = Field(
         default=None,
         description=(
-            "Known-malicious verdict for this component version (#26). "
+            "Known-malicious verdict for this component version. "
             "``flagged`` = the package appears in the vendored OSV MAL- "
             "snapshot, meaning it was published to attack whoever installs "
             "it; ``clear`` = the snapshot was consulted and did not list it; "
@@ -543,7 +543,7 @@ class VulnerabilityRef(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    cve_id: str = Field(description="DT/NVD external id (e.g. CVE-2024-1234, GHSA-...).")
+    cve_id: str = Field(description="External id (e.g. CVE-2024-1234, GHSA-...).")
     severity: str
     cvss: float | None = None
     epss_score: float | None = Field(
@@ -567,8 +567,8 @@ class VulnerabilityRef(BaseModel):
         default=None,
         description=(
             "Version that remediates this CVE for this component, when the scan "
-            "pipeline could determine one from DT findings (v2.2). ``null`` when "
-            "DT reported no fix version, or for findings scanned before v2.2."
+            "pipeline could determine one from the scanner data. ``null`` when "
+            "the scanner reported no fix version, or for findings from old scans."
         ),
     )
 
@@ -576,7 +576,7 @@ class VulnerabilityRef(BaseModel):
 class ObligationRef(BaseModel):
     """Compact license-obligation reference attached to a component detail.
 
-    M-20 — the Components drawer renders the duties carried by the
+    The Components drawer renders the duties carried by the
     component's license(s) without a second request. This is a deliberately
     lean projection of the obligations catalog: the full drawer shape
     (affected components, truncation flags, …) stays on
@@ -605,7 +605,7 @@ class ObligationRef(BaseModel):
     license: str = Field(
         description=(
             "Display identifier of the parent license: its SPDX short id, "
-            "falling back to the license name for ORT custom licenses "
+            "falling back to the license name for custom licenses "
             "(LicenseRef-*) that carry no SPDX id."
         ),
     )
@@ -629,7 +629,7 @@ class ComponentDetailResponse(BaseModel):
     obligations: list[ObligationRef] = Field(
         default_factory=list,
         description=(
-            "M-20 — duties carried by every license observed for this "
+            "Duties carried by every license observed for this "
             "component in the anchoring scan, ordered by (kind, license, id) "
             "for a deterministic response. Empty when the component has no "
             "license, the license is not in the catalog, or the catalog "
@@ -641,7 +641,7 @@ class ComponentDetailResponse(BaseModel):
         default=None,
         ge=0,
         description=(
-            "Shortest-path distance from a dependency-graph root (v2.2): 1 = "
+            "Shortest-path distance from a dependency-graph root: 1 = "
             "direct, 2+ = transitive. ``null`` when the scan carried no "
             "dependency graph."
         ),
@@ -653,7 +653,7 @@ class ComponentDetailResponse(BaseModel):
     dependency_scope: Literal["required", "optional", "excluded"] | None = Field(
         default=None,
         description=(
-            "W2 #31 — commercial-SCA-style 'Usage' for the chosen (shallowest) path. "
+            "'Usage' for the chosen (shallowest) path. "
             "``null`` when cdxgen left the field unset on that path. Drawers "
             "surface the row's own scope rather than an aggregate, because "
             "depth/direct already pin one path."
@@ -662,7 +662,7 @@ class ComponentDetailResponse(BaseModel):
     malicious_state: Literal["flagged", "clear"] | None = Field(
         default=None,
         description=(
-            "#26 — known-malicious verdict (see ComponentSummary."
+            "Known-malicious verdict (see ComponentSummary."
             "malicious_state for the full contract). ``clear`` means the "
             "snapshot was consulted and did not list it; ``null`` means it "
             "was never assessed."
@@ -677,7 +677,7 @@ class ComponentDetailResponse(BaseModel):
     eol_state: Literal["eol", "supported", "unknown"] | None = Field(
         default=None,
         description=(
-            "Phase M — endoflife.date verdict (see ComponentSummary.eol_state "
+            "Endoflife.date verdict (see ComponentSummary.eol_state "
             "for the vocabulary). ``null`` = not a tracked product."
         ),
     )

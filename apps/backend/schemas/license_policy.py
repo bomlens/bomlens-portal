@@ -146,7 +146,7 @@ class LicenseException(BaseModel):
 
 
 class MaliciousException(BaseModel):
-    """One temporary waiver for a package the malicious snapshot flags (#26).
+    """One temporary waiver for a package the malicious snapshot flags.
 
     Separate from :class:`LicenseException` rather than an extra shape on it:
     that one keys on ``spdx_id`` and this one on a package identifier, and the

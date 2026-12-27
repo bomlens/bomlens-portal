@@ -78,12 +78,12 @@ A deployment that mounted the socket or set `DOCKER_HOST` on its scan worker for
 
 ### 2. Isolate sidecar egress {#2-isolate-sidecar-egress}
 
-A Gradle build needs to reach package registries (Google's Maven, Maven Central), so the sidecar keeps internet egress — but it must not be able to reach `postgres`, `redis`, or the backend. Put the sidecar on a **separate** network from the app services by setting `SCAN_SIDECAR_NETWORK` to the dedicated `scan-egress` network (defined in compose):
+A Gradle build needs to reach package registries (Google's Maven, Maven Central), so the sidecar keeps internet egress, but it must not be able to reach `postgres`, `redis`, or the backend. Put the sidecar on a **separate** network from the app services by setting `SCAN_SIDECAR_NETWORK` to the dedicated `scan-egress` network. Compose treats it as external: `install.sh` and `upgrade.sh` create it, or you create it by hand (see [Scan engine](./scan-engine.md)):
 
 <!-- docs-uat: id=dynamic-scan-executor-network kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
 # In the portal's .env — <project> is the compose project prefix
-SCAN_SIDECAR_NETWORK=trustedoss-scan-egress   # create it by hand first, see the engine section below
+SCAN_SIDECAR_NETWORK=trustedoss-scan-egress   # must exist before the workers start
 ```
 
 If you leave `SCAN_SIDECAR_NETWORK` unset, the sidecar lands on the default bridge — where it can reach internal services — and the worker logs a startup **warning**. In production, constrain egress further to only the registries you need (Google, Maven) with a firewall or egress proxy.
@@ -100,7 +100,7 @@ SCAN_WORKSPACE_VOLUME=<project>_workspace   # compose-prefixed name of the `work
 SCAN_ANDROID_IMAGE_TAG=<semver>                   # a version you chose, or sha256:<digest>; compose defaults to latest, which is refused
 ```
 
-Recreate the workers after editing `.env` (`docker-compose -f docker-compose.yml up -d worker-scan worker-default`). The executor keys are read at runtime via `os.getenv`.
+After editing `.env`, create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). The executor keys are read at runtime via `os.getenv`.
 
 ## Verify it worked {#verify-it-worked}
 
@@ -128,7 +128,7 @@ Sections of this page moved to other pages. A link that still uses an old anchor
 
 ## Environment variable reference {#environment-variable-reference}
 
-These mirror the **Dynamic scan executor** section of `.env.example`. All are read at runtime via `os.getenv`. Edit `.env` and recreate the workers with `docker-compose up -d`. See [Environment variables → Scan pipeline](../reference/env-variables.md#scan-pipeline) for the canonical reference.
+These mirror the **Dynamic scan executor** section of `.env.example`. All are read at runtime via `os.getenv`. Edit `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). See [Environment variables → Scan pipeline](../reference/env-variables.md#scan-pipeline) for the canonical reference.
 
 The settings of the BomLens engine (`SCAN_ENGINE`, `SCAN_CONTAINER_ENGINE`, `SCAN_BOMLENS_*`, `SCAN_TRIVY_CACHE_VOLUME`) are on [Scan engine](./scan-engine.md#engine-environment).
 

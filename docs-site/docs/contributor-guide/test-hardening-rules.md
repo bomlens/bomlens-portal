@@ -13,7 +13,7 @@ An external verification team executed 1,360 guide-derived cases against the
 live portal and surfaced 70 unique defects that our unit / functional / e2e
 suites - all green - had missed. The post-mortem traced them to a handful of
 structural blind spots; each rule below closes one and names the defect class
-that proved it. These rules are binding for new PRs (they mirror CLAUDE.md §2).
+that proved it. These rules are binding for new PRs.
 Rules 6 to 8 came later, from the 2026-09 adoption-readiness review.
 
 ## 1. Security assertions are permission × state matrices {#1-security-assertions-are-permission--state-matrices}

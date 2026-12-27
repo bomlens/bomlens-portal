@@ -196,8 +196,8 @@ endpoint that accepts an API key.
   is local to the worker.
 - **`audit_logs`.** Append-only table recording the state-changing
   operations and business events the portal logs. See [Audit log](../admin-guide/audit-log.md).
-- **Workspace.** Per-scan checkout directory under
-  `/opt/trustedoss/workspace` (host) / `/workspace` (container).
+- **Workspace.** Per-scan checkout directory under `/workspace` in the
+  containers. Compose keeps it in the named volume `<project>_workspace`.
   Removed by a sweep that runs every 30 minutes, once the scan has finished and
   the directory is older than `WORKSPACE_ORPHAN_MAX_AGE_SECONDS` (default 900).
 
@@ -226,22 +226,8 @@ word applies.
 
 ### Writing rules for screen text
 
-- Sentence case for headings, buttons, labels and status names. Proper nouns
-  and acronyms keep their case.
-- A button names the action it takes (**Delete backup**, **Cancel scan**),
-  never a bare **Confirm** or **OK**. When a confirm strip has two buttons,
-  neither is just **Cancel** if that word could also mean the action.
-- A failure starts with "Could not ..." and says what to do next. It does not
-  say "Please", blame the person, or name internal parts such as the task
-  queue or the backend.
-- An empty state says why it is empty and what to do next: run a scan, change
-  or clear the filters, or who to ask.
-- A count that can be 1 either has a singular and a plural form
-  ("1 release label", "3 release labels") or reads as a label with the number
-  after it ("Not applicable cells left out: 1"). Korean uses one form with a
-  counter word (개, 건, 회).
-- No em dash, in English or Korean. Use a period, a comma, a colon or
-  parentheses.
+These rules are in the contributor guide:
+[Writing rules for screen text](../contributor-guide/coding-standards.md#screen-text).
 
 ## See also
 

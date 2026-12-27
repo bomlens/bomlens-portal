@@ -103,7 +103,7 @@ API는 다음 순서에서 처음 해당하는 응답을 돌려줍니다. 인증
 | `/runs/{run_id}/rules` | Viewer | 규칙별 결과 건수 |
 | `/runs/{run_id}/document` | Developer | gzip으로 압축한 정제 SARIF 사본 |
 | `/upload-keys` | Developer | 업로드에 쓸 수 있는 API 키, 지금 업로드할 수 있는지, 거절 내역 |
-| `/{check_type}/baseline-keys` | 조회는 Developer, 변경은 Team Admin | 근거 업로드 키 |
+| `/{check_type}/baseline-keys` | 조회는 Developer, 변경은 팀 관리자 | 근거 업로드 키 |
 
 `GET /v1/api-keys/{key_id}/upload-rejections`는 최근 24시간 동안 키 하나에서
 거절된 업로드를 모두 보여 줍니다. 그 키를 볼 수 있는 사용자가 호출합니다.
@@ -152,8 +152,8 @@ API는 다음 순서에서 처음 해당하는 응답을 돌려줍니다. 인증
 
 ## 근거 업로드 키 {#baseline-keys}
 
-Team Admin은 점검마다 업로드를 근거로 인정할 API 키를 지정합니다. 키는 읽기와
-쓰기가 가능하고, 프로젝트를 대상으로 하며, 그 프로젝트의 Team Admin이나 `developer`
+팀 관리자는 점검마다 업로드를 근거로 인정할 API 키를 지정합니다. 키는 읽기와
+쓰기가 가능하고, 프로젝트를 대상으로 하며, 그 프로젝트의 팀 관리자나 `developer`
 이상의 역할을 가진 서비스 계정이 발급한 것이어야 합니다. 요청할 때는 이 키를 쓰는
 작업이 기본 브랜치에서 실행되고, 전체를 스캔하며, SARIF를 걸러 내지 않는다는
 점도 함께 선언합니다.
@@ -236,7 +236,7 @@ PUT /v1/projects/{project_id}/security-checks/{check_type}/baseline-source
 ```
 
 `baseline_source`는 `sarif_upload`, `self_scan`, 기본값을 뜻하는 `null` 중
-하나입니다. 사유는 필수입니다. 조회에는 Viewer 역할이, 변경에는 Team Admin
+하나입니다. 사유는 필수입니다. 조회에는 Viewer 역할이, 변경에는 팀 관리자
 역할이 필요합니다. 변경은 누가 왜 바꿨는지와 함께 감사 로그에 남습니다.
 `self_scan`은 포털이 그 검사를 스캔한 적이 있어야 합니다. 스캔한 적이 없으면
 그 검사에 보이는 결과가 하나도 없게 되므로 문제 유형
@@ -277,7 +277,7 @@ SLA는 처음 탐지한 때가 아니라 전환한 때부터 셉니다. 같은 �
 
 ## 보존 기간 {#retention}
 
-Helm: 이 쪽의 `SECURITY_CHECK_*`, `DEVSECOPS_*`, SLA 설정 대부분은 차트에 전용 값이 없습니다. `env.extraEnv`에 넣고(예: `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`) `helm upgrade`를 실행하세요. 알림, 티켓 연동, 승인의 스위치도 같습니다. Compose에서는 `docker-compose.yml`이 넘기는 변수만 `.env`로 설정하고, 그렇지 않은 변수는 override 파일에서 서비스의 `environment`에 추가합니다.
+Helm: 이 쪽의 `SECURITY_CHECK_*`, `DEVSECOPS_*`, SLA 설정 대부분은 차트에 전용 값이 없습니다. `env.extraEnv`에 넣고(예: `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`) 설치할 때 쓴 `-f` 파일과 `--set` 값을 모두 넣어 `helm upgrade`를 실행하세요. 알림, 티켓 연동, 승인의 스위치도 같습니다. Compose에서는 `docker-compose.yml`이 넘기는 변수만 `.env`로 설정하고, 그렇지 않은 변수는 override 파일에서 서비스의 `environment`에 추가합니다.
 
 정리 작업은 `worker-security-check`에서 6시간마다 실행합니다.
 
@@ -306,7 +306,7 @@ Helm: 이 쪽의 `SECURITY_CHECK_*`, `DEVSECOPS_*`, SLA 설정 대부분은 차�
 
 ## 팀 관리자에게 보내는 경고 {#warnings}
 
-하루에 한 번 실행하는 작업이 프로젝트의 Team Admin에게 인앱 알림을 보냅니다.
+하루에 한 번 실행하는 작업이 프로젝트의 팀 관리자에게 인앱 알림을 보냅니다.
 
 - 근거 업로드 키가 14일 안에 만료되거나 근거 키의 조건을 더 이상 충족하지 않을
   때(지정마다 한 번)
@@ -365,9 +365,9 @@ docker-compose exec backend python -m scripts.security_finding_initial_calc
 
 예외는 보안 검사 결과의 위험을 정해진 날까지 받아들이는 기록입니다. 범위는 결과
 하나, 프로젝트의 규칙 하나, 프로젝트의 경로 패턴, 그룹의 규칙 하나입니다.
-모든 예외에는 두 번째 사람이 필요합니다. 요청자가 아닌 그룹의 Team Admin이 승인
-대기 목록에서 결정합니다. 결과 하나보다 넓은 범위는 Team Admin이 요청하므로 Group
-Admin 두 사람이 합의하게 됩니다. 필드와 응답은
+모든 예외에는 두 번째 사람이 필요합니다. 요청자가 아닌 그룹의 팀 관리자가 승인
+대기 목록에서 결정합니다. 결과 하나보다 넓은 범위는 팀 관리자가 요청하므로 팀
+관리자 두 사람이 합의하게 됩니다. 필드와 응답은
 [보안 결과 API](../reference/security-findings-api.md#exceptions)를 봅니다.
 
 `SECURITY_FINDING_EXCEPTION_MAX_DAYS`(기본값 180, 최대 1095)는 모든 범위의 예외가
@@ -375,7 +375,7 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 짧아지지 않지만, 아직 기다리는 요청 가운데 새 상한을 넘는 요청은 승인할 수 없습니다.
 
 보안 검사 작업자에서 매일 02:55 UTC에 도는 작업이 마지막 날이 지난 승인된 예외를
-끝내고, 결과에서 그 예외를 지우며, 그룹의 Team Admin에게, 그리고 아직 그 프로젝트나
+끝내고, 결과에서 그 예외를 지우며, 그룹의 팀 관리자에게, 그리고 아직 그 프로젝트나
 그룹을 볼 수 있는 요청자와 승인자에게 앱 알림을 보냅니다. 다른 예외가 적용되지 않으면
 결과는 원래 상태로 다시 보입니다. 작업이 늦게 돌더라도 조회는 마지막 날이 끝난 예외를
 적용 중으로 보지 않습니다. 그룹 규칙은 `GROUP_CASCADE_ENABLED`가 켜져 있을 때만 하위
@@ -483,7 +483,7 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 ### 기능 끄기 {#findings-workflow-off}
 
 `SECURITY_FINDING_STATES_ENABLED=false`로 두고(Helm은 `env.securityFindingStates=false`)
-백엔드와 작업자를 다시 시작합니다. **결과** 보기가 사라지고, 결과 API는 404로
+백엔드와 작업자의 컨테이너를 다시 만듭니다(`docker-compose restart`는 `.env`를 다시 읽지 않습니다). **결과** 보기가 사라지고, 결과 API는 404로
 응답하며, 이 기능의 예약 작업은 아무것도 하지 않습니다. 저장된 상태, 보류, 예외는
 데이터베이스에 남고, 업로드는 계속 받아 현황 보기에 보여 줍니다.
 

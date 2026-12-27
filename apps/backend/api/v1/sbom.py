@@ -271,7 +271,7 @@ async def export_project_sbom_endpoint(
     profile: SBOMProfile | None = Query(
         default=None,
         description=(
-            "Optional policy profile (C3). Applies the project's effective "
+            "Optional policy profile. Applies the project's effective "
             "license policy: 'policy-annotated' flags each violating component "
             "in place (CycloneDX properties / SPDX annotations); "
             "'policy-filtered' drops forbidden components (and their VEX "
@@ -923,7 +923,7 @@ async def _sbom_preflight(request: Request, session: AsyncSession) -> Response |
                 "team's concurrent-scan cap is reached. RFC 7807 + Retry-After; "
                 "the concurrency-cap variant adds `limit` and, when the "
                 "deployment has queue-backlog metrics on, an "
-                "`estimated_wait_seconds` extension field (S7)."
+                "`estimated_wait_seconds` extension field."
             ),
             "content": {"application/problem+json": {}},
         },

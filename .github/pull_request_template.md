@@ -27,13 +27,6 @@ See CONTRIBUTING.md for the full PR process.
 - [ ] `chore` / `ci` / `build` — tooling, infra, dependencies
 - [ ] `perf` — performance improvement
 
-## Phase / Roadmap
-
-<!-- Which Phase from docs/v2-execution-plan.md does this PR belong to? -->
-
-- Phase: <!-- e.g. Phase 0 PR #4, Phase 1 PR #5 -->
-- Roadmap reference: <!-- e.g. §3.1 task 0.8 -->
-
 ## Checklist
 
 ### Code quality
@@ -70,7 +63,6 @@ See CONTRIBUTING.md for the full PR process.
 
 - [ ] OpenAPI schema reflects new / changed endpoints
 - [ ] Docusaurus page added / updated for the user-facing change
-- [ ] `CLAUDE.md` / `docs/v2-execution-plan.md` / `MEMORY.md` consistent with this change
 
 ## Test Results
 

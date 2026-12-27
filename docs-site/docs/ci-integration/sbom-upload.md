@@ -209,7 +209,7 @@ An uploaded SBOM carries only what the producing tool wrote into it, so BomLens 
 - Vulnerabilities — CVE findings, matched by Trivy against the components by PURL.
 - Declared licenses — the license each component declares in the SBOM.
 - Dependency graph — built from the SBOM's `dependencies`.
-- Build gate — Critical CVEs and forbidden-classification licenses trip the gate, so a CI step that calls this endpoint and then checks the gate can block a build the same way a source scan does.
+- Build gate: Critical CVEs, forbidden-classification licenses and known-malicious packages trip the gate, so a CI step that calls this endpoint and then checks the gate can block a build the same way a source scan does.
 
 **Not filled in (these come only from a source or repository scan):**
 
@@ -276,7 +276,7 @@ Some generators name a distribution by the `ID` in its `/etc/os-release`, which 
 
 Distributions with advisories of their own, such as CentOS Stream, Fedora, Raspbian or Kali, are not renamed. The same names are translated in SPDX documents, JSON and Tag-Value.
 
-This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/scan-engine.md) is made by the engine, which translates fewer names: version 1.19.0 translates `rhel`, `sles`, `ol`, `almalinux` and `amzn` only.
+This applies to the copy BomLens Portal scans. The first report of a scan run by the [BomLens engine](../admin-guide/scan-engine.md) is made by the engine, which translates fewer names: version 1.15.7 (0.31.0) reads `rhel` and the `sles` namespace only, and version 1.19.0 (from 0.31.1) translates `rhel`, `sles`, `ol`, `almalinux` and `amzn` only.
 
 ## Several distributions in one SBOM {#several-distributions}
 
@@ -315,7 +315,7 @@ All errors are RFC 7807 (Problem Details for HTTP APIs) responses with the `appl
 | `404` | The project does not exist, or it is hidden from the caller (existence-hide). |
 | `409` | A scan is already queued or running for this project and `ref`, or the project is archived. |
 | `413` | The upload exceeds the size cap (`SBOM_INGEST_MAX_BYTES`). |
-| `415` | The upload's media type and filename are both wrong. Use `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`, or a `.json` / `.cdx.json` / `.spdx` / `.tag` filename. |
+| `415` | The upload's media type and filename are both wrong. Use `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx` / `application/octet-stream`, or a `.json` / `.cdx.json` / `.spdx` / `.tag` filename. |
 | `422` | The upload is not a valid CycloneDX-JSON or SPDX (JSON/Tag-Value) document — wrong `bomFormat`, an unsupported CycloneDX `specVersion`, malformed `components`/`packages`, more than `SBOM_INGEST_MAX_COMPONENTS`, or too deeply nested. |
 | `429` | Rate limited, or the team's concurrent-scan cap is reached. The response carries a `Retry-After` header. |
 
@@ -335,7 +335,7 @@ A scan is already queued or running for this project and `ref`. BomLens Portal a
 
 ### `415 Unsupported Media Type`
 
-BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the upload sets an accepted media type (`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`) or a recognised filename (`.json`, `.cdx.json`, `.spdx`, `.tag`). SPDX RDF/XML and CycloneDX XML are not accepted here.
+BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the upload sets an accepted media type (`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`, `application/octet-stream`) or a recognised filename (`.json`, `.cdx.json`, `.spdx`, `.tag`). SPDX RDF/XML and CycloneDX XML are not accepted here.
 
 ### `422 Unprocessable Entity`
 

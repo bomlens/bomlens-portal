@@ -118,7 +118,8 @@ created Pod's ServiceAccount or volumes, so a compromised worker could read the
 release's Secrets through a Pod log. Restrict engine Job Pods with a
 ValidatingAdmissionPolicy; see the administrator guide section `engine-helm`.
 
-**Upgrading an existing release.** `helm upgrade` (also with `--reuse-values`)
+**Upgrading an existing release.** Give every upgrade the same `-f` files and
+`--set` values you installed with. `helm upgrade` (also with `--reuse-values`)
 fails until the values above or the three fallback values are supplied. To go back
 to the in-process engine, change the engine values and upgrade; do not use
 `helm rollback`, which removes the engine worker and leaves queued engine scans with
@@ -220,7 +221,7 @@ connections before alembic runs.
 | `env.hostTextLanguage` | `en` | `HOST_TEXT_LANGUAGE`: language of the text written on a code host (commit status description, merge request comment, job log summary), `en` or `ko`. |
 | `env.gateVerdictRepostWindowDays` | `30` | `GATE_VERDICT_REPOST_WINDOW_DAYS`: days a stored gate verdict may be reposted and keeps the scan and security check runs it stands on out of retention. |
 | `env.commitStatusPending` | `false` | `COMMIT_STATUS_PENDING_ENABLED`: a pending commit status under the gate's name when a pipeline starts (GitLab Pipeline Hook to `/v1/webhooks/gitlab/projects/{id}/pipeline`) or a pull request is updated (GitHub App webhook to `/v1/webhooks/github-app`), until the verdict replaces it. Needs `env.gateVerdicts`. While `false` both routes answer 404. |
-| `env.commitStatusForgeryCheck` | `false` | `COMMIT_STATUS_FORGERY_CHECK_ENABLED`: every 5 minutes, post the gate's status again over one another account wrote under its name, with an audit row and a notification to the group admins. Needs `env.gateVerdicts`. |
+| `env.commitStatusForgeryCheck` | `false` | `COMMIT_STATUS_FORGERY_CHECK_ENABLED`: every 5 minutes, post the gate's status again over one another account wrote under its name, with an audit row and a notification to the Team Admins. Needs `env.gateVerdicts`. |
 | `env.postureSnapshots` | `false` | `POSTURE_SNAPSHOTS_ENABLED`: the daily posture snapshot of every live project (maturity, gate states, open, overdue, held and excepted findings). While `false` nothing is written. |
 | `env.postureSnapshotRetentionDays` | `1095` | `POSTURE_SNAPSHOT_RETENTION_DAYS`: days a posture snapshot is kept, at least 400. |
 | `env.securityFindingStates` | `true` | `SECURITY_FINDING_STATES_ENABLED`: finding statuses, held resolutions, exceptions and the Findings view. `false` keeps uploads and coverage only; turning it off and on again later is not supported cleanly (see the security check uploads admin guide). |
@@ -308,7 +309,7 @@ until it binds.
 | Key | Default | Description |
 |---|---|---|
 | `postgres.bundled` | `true` | Run Postgres in-cluster. `false` → use `env.database.*`. |
-| `postgres.image.tag` | `17.2-alpine` | Pinned (CLAUDE.md #9). |
+| `postgres.image.tag` | `17.2-alpine` | Pinned; never `latest`. |
 | `postgres.auth.username` / `password` / `database` | `trustedoss` / `""` / `trustedoss` | Owner role. `password` required when bundled. |
 | `postgres.auth.roleSeparation` | `false` | L1 split: DML-only app role + owner role for DDL. |
 | `postgres.auth.appUsername` / `appPassword` | `trustedoss_app` / `""` | Runtime role (required when role-separated). |
@@ -321,7 +322,7 @@ until it binds.
 | Key | Default | Description |
 |---|---|---|
 | `redis.bundled` | `true` | Run Redis in-cluster. `false` → use `env.redis.url`. |
-| `redis.image.tag` | `7.4-alpine` | Pinned (CLAUDE.md #9). |
+| `redis.image.tag` | `7.4-alpine` | Pinned; never `latest`. |
 | `redis.service.port` | `6379` | |
 | `redis.persistence.enabled` | `false` | Broker queue is transient; enable for at-least-once across restarts. |
 | `redis.resources` | see `values.yaml` | |
@@ -341,31 +342,31 @@ until it binds.
 | Key | Default | Description |
 |---|---|---|
 | `backend.replicaCount` | `2` | |
-| `backend.uvicornWorkers` | `4` | W1: real knob, injected as `UVICORN_WORKERS` (`deployment-backend.yaml`) which `apps/backend/Dockerfile.prod`'s CMD reads at container start. Also what the connection-budget formula (see NOTES.txt) multiplies `env.dbPool.size`/`maxOverflow` by. |
+| `backend.uvicornWorkers` | `4` | Injected as `UVICORN_WORKERS` (`deployment-backend.yaml`) which `apps/backend/Dockerfile.prod`'s CMD reads at container start. Also what the connection-budget formula (see NOTES.txt) multiplies `env.dbPool.size`/`maxOverflow` by. |
 | `backend.terminationGracePeriodSeconds` | `45` | Longer than the 30 s uvicorn gives open requests plus the 10 s the application gives password reset requests it is still handling. Keep it above their sum. |
 | `backend.port` | `8000` | |
 | `backend.healthPath` / `readyPath` | `/health` / `/health/ready` | Liveness / readiness (schema-gated). |
-| `backend.podDisruptionBudget.maxUnavailable` | `1` | W8: renders `pdb-backend.yaml` unconditionally (no toggle; this closes an existing availability gap). `1` never blocks eviction, including at `replicaCount: 1`. |
-| `backend.topologySpreadConstraints` | hostname + zone, `ScheduleAnyway` | W8: spreads backend pods across nodes/zones (`deployment-backend.yaml`) so draining one node cannot take every replica down at once. Soft (`ScheduleAnyway`) so a single-node cluster still schedules; set `[]` to disable. |
-| `worker.queues.scan` / `worker.queues.default` | `trustedoss.scan` / `trustedoss.default` | S3: the two Celery queue names. `default` is unchanged from the pre-split single queue (`task_default_queue`). Cross-checked against `tests/contracts/queue-names.json`, which `apps/backend/tasks/celery_app.py`'s `task_routes` also reads. |
+| `backend.podDisruptionBudget.maxUnavailable` | `1` | Renders `pdb-backend.yaml` unconditionally (no toggle). `1` never blocks eviction, including at `replicaCount: 1`. |
+| `backend.topologySpreadConstraints` | hostname + zone, `ScheduleAnyway` | Spreads backend pods across nodes/zones (`deployment-backend.yaml`) so draining one node cannot take every replica down at once. Soft (`ScheduleAnyway`) so a single-node cluster still schedules; set `[]` to disable. |
+| `worker.queues.scan` / `worker.queues.default` | `trustedoss.scan` / `trustedoss.default` | The two Celery queue names. `default` is unchanged from the pre-split single queue (`task_default_queue`). Cross-checked against `tests/contracts/queue-names.json`, which `apps/backend/tasks/celery_app.py`'s `task_routes` also reads. |
 | `worker.subscriptions.scan` | `["trustedoss.scan","trustedoss.default"]` | Queues worker-scan consumes. Keeps the default queue so it can drain a pre-split scan message left there; narrow after confirming that queue has drained (see "Queue split transition"). |
 | `worker.subscriptions.default` | `["trustedoss.default"]` | Queues worker-default consumes. Deliberately excludes the scan queue: a worker-default that took it could pick up an hour-long scan and the short tasks it exists to serve would queue behind it. |
 | `worker.scan.replicaCount` | `2` | Prefer scaling pods over `concurrency`. |
 | `worker.scan.concurrency` | `2` | Prefork slots per pod. |
 | `worker.scan.autoscaling.enabled` | `false` | Optional autoscaler (off by default). |
 | `worker.scan.autoscaling.mode` | `cpu` | `cpu` (HorizontalPodAutoscaler) or `queue` (KEDA ScaledObject on the scan queue's depth). See "Queue-depth autoscaling (KEDA)" below. Scan-worker-only - the default worker has no `mode` key. |
-| `worker.scan.terminationGracePeriodSeconds` | `4200` (70 min) | S4: must clear the backend's scan hard time limit (`scan_hard_time_limit_seconds()`, default 3900s) with margin, so a scaled-down or evicted pod finishes an in-flight scan instead of losing it to a redelivery-from-zero. |
+| `worker.scan.terminationGracePeriodSeconds` | `4200` (70 min) | Must clear the backend's scan hard time limit (`scan_hard_time_limit_seconds()`, default 3900s) with margin, so a scaled-down or evicted pod finishes an in-flight scan instead of losing it to a redelivery-from-zero. |
 | `worker.scan.extraEnv` / `extraVolumes` / `extraVolumeMounts` | `{}` / `[]` / `[]` | Issue #400: private package-registry auth for source-scan dependency resolution (Maven/npm/pip). Scoped to worker-scan alone, unlike the chart-wide `env.extraEnv`/`extraVolumes` above. See the worked example in `values.yaml`. |
 | `worker.default.replicaCount` | `1` | Notifications / audit export / catalog refreshes / the scan-schedule poll. |
 | `worker.default.concurrency` | `4` | Higher than the scan worker's default - none of these tasks fork a full pipeline. |
-| `worker.default.autoscaling.enabled` | `false` | CPU-based only (no `mode` key - see S3's judgment call in `values.yaml`). |
-| `worker.default.terminationGracePeriodSeconds` | `3900` (65 min) | S3: sized off `BACKUP_SUBPROCESS_TIMEOUT`'s default (3600s, `apps/backend/tasks/backup.py`) + the same 300s margin S4 uses, not the scan worker's 4200s - this worker never runs a scan task. |
+| `worker.default.autoscaling.enabled` | `false` | CPU-based only (no `mode` key; the reason is in `values.yaml`). |
+| `worker.default.terminationGracePeriodSeconds` | `3900` (65 min) | Sized off `BACKUP_SUBPROCESS_TIMEOUT`'s default (3600s, `apps/backend/tasks/backup.py`) + the same 300s margin the scan worker uses, not the scan worker's 4200s - this worker never runs a scan task. |
 | `beat.resources` | see `values.yaml` | Singleton scheduler. |
 | `frontend.replicaCount` | `2` | |
 | `frontend.port` / `healthPath` | `8080` / `/healthz` | |
 | `*.resources` | see `values.yaml` | `requests` + `limits` set on every container. |
 
-### Queue split transition (S3)
+### Queue split transition
 
 Chart versions before this unit rendered ONE worker Deployment consuming ONE
 queue (`trustedoss.default`) for everything - the scan pipeline and every
@@ -402,7 +403,8 @@ message still sitting in `worker.queues.default` in a cluster upgrading late.
    `QUEUE_BACKLOG_METRICS_ENABLED=true`, the `bomlens_portal_broker_queue_backlog`
    metric with `queue="trustedoss.default"`, M2) should be back to its
    steady-state depth, not still working through a pre-upgrade spike.
-3. `helm upgrade <release> . --set worker.subscriptions.scan={trustedoss.scan}`.
+3. `helm upgrade <release> . -f <your values files> --set <your install values> --set worker.subscriptions.scan={trustedoss.scan}`,
+   with the same `-f` files and `--set` values you installed with.
    No template changes needed - this is a values-only edit. After it lands,
    `worker-scan` only drains `worker.queues.scan`; a scan message that lands
    on the default queue will sit unconsumed, so step 2 matters.

@@ -140,7 +140,7 @@ class ComplianceRow(BaseModel):
         default=None,
         description=(
             "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). "
-            "Null for ORT custom licenses (LicenseRef-*)."
+            "Null for custom licenses (LicenseRef-*)."
         ),
     )
     license_name: str
@@ -150,13 +150,13 @@ class ComplianceRow(BaseModel):
         description=(
             "Where the row's category came from. ``static`` = catalog default "
             "(``licenses.category``). Reserved values ``policy``/``compound`` "
-            "anticipate policy-override semantics (v2.5+); today the service "
+            "anticipate policy-override semantics; today the service "
             "always emits ``static``."
         ),
     )
     kind: LicenseFindingKind = Field(
         description=(
-            "ORT classification kind on the representative finding "
+            "Classification kind on the representative finding "
             "(declared / concluded / detected)."
         ),
     )
@@ -194,7 +194,7 @@ class ComplianceRow(BaseModel):
     category_override_source: str | None = Field(
         default=None,
         description=(
-            "Reserved for v2.5+ policy-override surfacing. Today always "
+            "Reserved for policy-override surfacing. Today always "
             "``null``; clients should render an override badge only when the "
             "value is non-null."
         ),
@@ -203,7 +203,7 @@ class ComplianceRow(BaseModel):
         default=None,
         description=(
             "How this license sits against the project's declared outbound "
-            "license (gap #27). Null when the project declares none — nothing "
+            "license. Null when the project declares none: nothing "
             "was assessed, which is NOT the same as no conflict. Advisory: a "
             "documentation aid, never a legal determination."
         ),

@@ -102,6 +102,8 @@ SCAN_TRIVY_CACHE_VOLUME=<project>_trivy-cache
 
 # Start the stack: the engine worker and its Docker API proxy start with it, and
 # the API, beat and workers read the new values
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d
 ```
 
@@ -224,7 +226,7 @@ With them, none of the engine requirements above apply, and the `worker-engine` 
 
 ### Upgrade and rollback {#upgrade-and-rollback}
 
-`helm upgrade` on an existing release fails until you supply the values above or the three fallback values. `--reuse-values` does not avoid this: the new defaults are not in the old values, so the same checks apply. Supply the values on the upgrade, and upgrade while no scan is running, because scans queued before the upgrade finish on the engine they were queued for.
+`helm upgrade` on an existing release fails until you supply the values above or the three fallback values. `--reuse-values` does not avoid this: the new defaults are not in the old values, so the same checks apply. Supply the values on the upgrade, together with the `-f` files and `--set` values you installed with, and upgrade while no scan is running, because scans queued before the upgrade finish on the engine they were queued for.
 
 To go back, change the engine values first and upgrade again: set `env.scan.engine` and `env.scan.containerEngine` to `inprocess`, let queued engine scans finish or cancel them, then set `worker.engine.enabled: false`. Do not use `helm rollback` for this. It removes the engine worker and leaves queued engine scans with no consumer, and a project with a queued scan does not start another.
 
@@ -276,6 +278,8 @@ Both services have `restart: unless-stopped` and start with every `docker-compos
 SCAN_ENGINE=inprocess
 SCAN_CONTAINER_ENGINE=inprocess
 
+docker-compose stop
+docker-compose rm -f
 docker-compose up -d    # the API, beat and workers read both settings again
 
 # Once the engine worker is idle: remove engine containers still left (a scan

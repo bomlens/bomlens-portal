@@ -13,7 +13,7 @@ This page answers the questions new adopters ask most often, and points to the p
 
 ### What does BomLens Portal actually do? {#what-is-bomlens-portal}
 
-It scans your projects for open-source components, classifies their licenses, matches known vulnerabilities (CVEs) against them, and can fail a CI build on a forbidden license or a Critical vulnerability. It is a self-hosted software composition analysis (SCA) portal. See the [Introduction](../intro.md).
+It scans your projects for open-source components, classifies their licenses, matches known vulnerabilities (CVEs) against them, and can fail a CI build on a forbidden license, a Critical vulnerability or a known-malicious package. It is a self-hosted software composition analysis (SCA) portal. See the [Introduction](../intro.md).
 
 ### How do I install it? {#install}
 
@@ -25,7 +25,7 @@ Follow the [Quickstart](../quickstart.md) — it brings up the stack, creates a 
 
 ### What kinds of analysis can it run? {#analysis-types}
 
-Four: a source SBOM scan, a container image scan, the build gate, and a reachability signal (Go modules today, via `govulncheck`). The [Analysis types](./analysis-types.md) reference lays out what each consumes and produces in one matrix.
+Five: a source SBOM scan, a container image scan, uploaded results of external security checks, the build gate, and a reachability signal (Go modules today, via `govulncheck`). The [Analysis types](./analysis-types.md) reference lays out what each consumes and produces in one matrix.
 
 ## Scanning {#scanning}
 

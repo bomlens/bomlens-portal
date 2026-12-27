@@ -309,30 +309,6 @@ test.describe.serial("@screenshots user-guide/vulnerabilities", () => {
     await captureScreenshot(page, "user-vulns-drawer-vex");
   });
 
-  // Drawer's "Recommended upgrade" section — shipped in the same drawer
-  // body as the VEX action buttons but typically lives below the fold.
-  // Captured as a section so the figure matches the "Recommended
-  // upgrade" prose in the user guide.
-  test("user-vulns-drawer-upgrade — drawer Recommended upgrade panel", async ({
-    page,
-  }) => {
-    const portal = new PortalPage(page);
-    await portal.gotoProjects();
-    await portal.openProjectDetail(primaryProject());
-    await portal.expectProjectDetailMounted();
-    await portal.selectVulnerabilitiesTab();
-    await portal.expectVulnerabilitiesTabReady();
-    await portal.openFirstVulnerabilityDrawer();
-    await page
-      .getByTestId("vulnerability-drawer-upgrade")
-      .scrollIntoViewIfNeeded();
-    await captureSection(
-      page,
-      "user-vulns-drawer-upgrade",
-      "vulnerability-drawer-upgrade",
-    );
-  });
-
   // Bulk action bar shown after multi-selecting rows. We tick the first
   // two row checkboxes (the seed always seeds ≥ 30 findings), which
   // triggers the bar's render, then capture the bar element.

@@ -736,7 +736,7 @@ async def get_project_overview_endpoint(
 @router.get(
     "/{project_id}/governance",
     response_model=ProjectGovernance,
-    summary="Risk score, gate verdict, KEV deadlines, approvals and trend (W17 band)",
+    summary="Risk score, gate verdict, KEV deadlines, approvals and trend",
 )
 async def get_project_governance_endpoint(
     request: Request,
@@ -787,16 +787,15 @@ async def list_project_components_endpoint(
     direct: bool | None = Query(
         default=None,
         description=(
-            "W2 #31 — Direct/Transitive toggle. ``true`` keeps only direct "
+            "Direct/Transitive toggle. ``true`` keeps only direct "
             "deps (graph depth 1), ``false`` only transitive (or graph-less) "
-            "deps. Omit to include both. commercial-SCA equivalent of the 'Dependency "
-            "type' facet."
+            "deps. Omit to include both."
         ),
     ),
     dependency_scope: list[str] | None = Query(
         default=None,
         description=(
-            "W2 #31 — commercial-SCA-style 'Usage' facet. Repeatable; accepted values: "
+            "'Usage' facet. Repeatable; accepted values: "
             "``required``, ``optional``, ``excluded`` (only with "
             "``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope "
             "bucket — common for SBOMs that don't encode scope). Unknown "
@@ -807,7 +806,7 @@ async def list_project_components_endpoint(
     eol: bool | None = Query(
         default=None,
         description=(
-            "Phase M — end-of-life facet. ``true`` keeps only components "
+            "End-of-life facet. ``true`` keeps only components "
             "whose release cycle is past its published end-of-life "
             "(endoflife.date); ``false`` keeps everything else, including "
             "untracked components. Omit to include both. Boolean mirrors "
@@ -827,7 +826,7 @@ async def list_project_components_endpoint(
     malicious: bool | None = Query(
         default=None,
         description=(
-            "Known-malicious facet (#26). ``true`` keeps only components the "
+            "Known-malicious facet. ``true`` keeps only components the "
             "vendored OSV MAL- snapshot lists as published-to-attack; "
             "``false`` keeps everything else, INCLUDING components that were "
             "never assessed. Omit to include both. Note the asymmetry with "
@@ -917,7 +916,7 @@ async def export_project_components_csv_endpoint(
     check the list performs is the one this performs.
 
     ``sort``/``order`` are still accepted and validated but no longer decide
-    the exported rows' order (#463): the export walks a fixed key (the
+    the exported rows' order: the export walks a fixed key (the
     component_version id) instead, so a bill of materials that reaches real
     depth does not pay for ``OFFSET``'s cost growing with it.
     """
@@ -1183,8 +1182,8 @@ async def get_dependency_graph_endpoint(
                 "with a Retry-After header; the concurrency-cap variant adds a "
                 "`limit` extension field and, when the deployment has queue-"
                 "backlog metrics on, an `estimated_wait_seconds` extension "
-                "field (S7). (The live per-team active-scan count is "
-                "intentionally not exposed - see M1.)"
+                "field. The live per-team active-scan count is "
+                "intentionally not exposed."
             ),
             "content": {"application/problem+json": {}},
         },
@@ -1410,40 +1409,38 @@ async def list_assignable_members_endpoint(
 
     The set is exactly what ``services.assignee`` will accept, because both go
     through one predicate rather than two copies of three conditions.
-
-    A premise the group-hierarchy cascade broke, and this PR closed
-    ------------------------------------------------------------------------
-    Deriving the team from the project used to be safe because reaching a
-    project meant being on its team, full stop. A later change made
-    ``get_project`` above cascade-aware (it now runs its team gate through
-    ``core.authz.assert_team_access`` / ``can_access_group``, same as every
-    other single-resource surface), so that premise no longer holds
-    unconditionally: with the cascade flag on, an actor can reach
-    ``get_project`` through an ANCESTOR group's direct membership, without
-    being a direct member of ``project.team_id`` itself.
-
-    ``services.assignee`` (the picker below, and the write-time eligibility
-    check the assignment PATCH uses) already anticipated this: PR 2-C widened
-    it to the project's team's ancestors when
-    :func:`core.config.group_cascade_enabled` is on, specifically so this
-    route would not need a second, coordinated change once ``get_project``
-    itself was cascaded. It was. So this route's set stays exactly what
-    ``services.assignee`` accepts, in both flag states, with no change needed
-    here.
-
-    Organization-wide visibility (a *different* widening, not the group
-    cascade) would still end the "reaching a project means being on its
-    team" premise for ``get_project`` itself. Somebody on another team could
-    then read the project, and this route would hand them its members,
-    which is the enumeration the tests here refuse. Whoever enables it has
-    to decide what this endpoint does: most likely keep it on team
-    membership rather than on project access, since being allowed to read a
-    project's findings is not the same as being allowed to list the people
-    on it.
-
-    ``core.authz.team_scope_filter`` carries a pointer back here, because
-    that is the file the change lands in.
     """
+    # Why the team is derived from the project and access is not re-checked.
+    # Deriving the team from the project used to be safe because reaching a
+    # project meant being on its team, full stop. A later change made
+    # ``get_project`` above cascade-aware (it now runs its team gate through
+    # ``core.authz.assert_team_access`` / ``can_access_group``, same as every
+    # other single-resource surface), so that premise no longer holds
+    # unconditionally: with the cascade flag on, an actor can reach
+    # ``get_project`` through an ANCESTOR group's direct membership, without
+    # being a direct member of ``project.team_id`` itself.
+    #
+    # ``services.assignee`` (the picker below, and the write-time eligibility
+    # check the assignment PATCH uses) already anticipated this: it was widened
+    # to the project's team's ancestors when
+    # :func:`core.config.group_cascade_enabled` is on, specifically so this
+    # route would not need a second, coordinated change once ``get_project``
+    # itself was cascaded. It was. So this route's set stays exactly what
+    # ``services.assignee`` accepts, in both flag states, with no change needed
+    # here.
+    #
+    # Organization-wide visibility (a *different* widening, not the group
+    # cascade) would still end the "reaching a project means being on its
+    # team" premise for ``get_project`` itself. Somebody on another team could
+    # then read the project, and this route would hand them its members,
+    # which is the enumeration the tests here refuse. Whoever enables it has
+    # to decide what this endpoint does: most likely keep it on team
+    # membership rather than on project access, since being allowed to read a
+    # project's findings is not the same as being allowed to list the people
+    # on it.
+    #
+    # ``core.authz.team_scope_filter`` carries a pointer back here, because
+    # that is the file the change lands in.
     from services.assignee import list_assignable_members
 
     try:

@@ -1,13 +1,13 @@
 ---
 id: users-and-teams
 title: 사용자 및 팀
-description: BomLens Portal의 사용자·팀 관리 — RBAC 역할, 마지막 super-admin 보호, 초대, 조직 vs. 팀 모델.
+description: BomLens Portal의 사용자·팀 관리 — RBAC 역할, 마지막 슈퍼 관리자 보호, 초대, 조직 vs. 팀 모델.
 sidebar_label: 사용자 및 팀
 ---
 
 # 사용자 및 팀
 
-포털은 권한을 조직 하나, 팀 여러 개, 역할 세 가지로 모델링합니다. 모든 사용자는 하나 이상의 팀에 소속되며 프로젝트는 팀에 귀속됩니다. 배포당 정확히 하나의 조직이 존재합니다.
+포털은 권한을 조직 하나, 팀 여러 개, 역할 네 가지(슈퍼 관리자, 팀 관리자, 개발자, 열람자)로 모델링합니다. 사용자는 여러 팀에 속할 수 있고, 슈퍼 관리자는 팀이 없을 수도 있습니다. 프로젝트는 팀에 귀속됩니다. 배포당 정확히 하나의 조직이 존재합니다.
 
 :::note 대상 독자
 배포를 구성하고 팀과 멤버를 관리하는 슈퍼 관리자, 그리고 자기 역할의 권한을 확인하려는 팀 관리자.
@@ -17,15 +17,15 @@ sidebar_label: 사용자 및 팀
 
 ```
 Organization (배포당 하나)
-├── Super Admin            — 시스템 전반(install.sh 이후의 본인)
+├── 슈퍼 관리자            - 시스템 전반(install.sh 이후의 본인)
 ├── Team A
-│   ├── Team Admin         - 팀의 프로젝트와 승인 처리
-│   └── Developer          — 스캔 실행, 결과 분류
+│   ├── 팀 관리자          - 팀의 프로젝트와 승인 처리
+│   └── 개발자             - 스캔 실행, 결과 분류
 └── Team B
     └── ...
 ```
 
-- **Organization** — 배포의 경계. super-admin은 조직 단위.
+- **Organization** — 배포의 경계. 슈퍼 관리자는 조직 단위.
 - **Team** — 프로젝트·스캔·결과가 속하는 단위.
 - **User** — 이메일 + 비밀번호(또는 데모 SaaS의 OAuth ID)를 가진 사람.
 
@@ -224,7 +224,7 @@ API 키 인증은 발급자가 아직 활성인지 확인합니다. 그래서 �
 
 사용자는 팀의 프로젝트 접근을 잃지만 계정은 남습니다. 계정 자체를 비활성화하려면 [비활성화](#사용자-비활성화) 참고.
 
-## 마지막 super-admin 보호 {#last-super-admin-protection}
+## 마지막 슈퍼 관리자 보호 {#last-super-admin-protection}
 
 포털은 조직의 마지막 활성 `super_admin` 강등·비활성화를 **거부**합니다. 사전 체크는 `SELECT … FOR UPDATE` 트랜잭션 안에서 실행되어 동시 강등 시도가 경합되지 않고 직렬화됩니다. 시도하면 API가 다음을 반환합니다.
 
@@ -241,7 +241,7 @@ API 키 인증은 발급자가 아직 활성인지 확인합니다. 그래서 �
 
 `last_super_admin_protected: true` 확장 필드는 클라이언트가 본 가드를 일반적인 422 검증 실패와 구분할 수 있게 합니다.
 
-마지막 super-admin 교체:
+마지막 슈퍼 관리자 교체:
 
 1. 다른 사용자를 `super_admin`으로 먼저 승격.
 2. 그 다음 원래 사용자를 강등·비활성화.
@@ -249,11 +249,11 @@ API 키 인증은 발급자가 아직 활성인지 확인합니다. 그래서 �
 가드는 두 계층으로 강제됩니다.
 
 1. **API 계층** — `admin_user_service`의 `SELECT … FOR UPDATE` 행 락 카운트가 commit 전에 강등·비활성화 시도를 거부.
-2. **DB 계층** — PostgreSQL 트리거(`trg_last_super_admin`, 마이그레이션 `0013`)가 활성 super-admin 수를 0으로 만드는 모든 `UPDATE`/`DELETE`에 대해 `SQLSTATE 23514`를 발생. 직접 `psql` 쓰기로 API를 우회하더라도 동일하게 차단됩니다. 어느 계층이 잡았든 동일한 `last_super_admin_protected` Problem Details 확장 필드가 반환됩니다.
+2. **DB 계층** — PostgreSQL 트리거(`trg_last_super_admin`, 마이그레이션 `0013`)가 활성 슈퍼 관리자 수를 0으로 만드는 모든 `UPDATE`/`DELETE`에 대해 `SQLSTATE 23514`를 발생. 직접 `psql` 쓰기로 API를 우회하더라도 동일하게 차단됩니다. 어느 계층이 잡았든 동일한 `last_super_admin_protected` Problem Details 확장 필드가 반환됩니다.
 
-## 비활성화된 super-admin 복구 {#recovering-a-deactivated-super-admin}
+## 비활성화된 슈퍼 관리자 복구 {#recovering-a-deactivated-super-admin}
 
-[마지막 super-admin 보호](#last-super-admin-protection) 가드에도 불구하고 **마지막** super-admin 행의 `is_active`가 `false`로 뒤집힌 경우 — 예를 들어 배포 DB 대상 통합 테스트가 `deactivate_user`를 트립했거나, 다른 super-admin이 교체자를 승격하기 전에 본인을 강등한 경우 — 설치 시 `scripts/install.sh`가 사용한 부트스트랩 스크립트를 같은 방식으로 다시 실행합니다. 스크립트는 기존 행을 감지해 저장된 비밀번호는 건드리지 않고 `is_active` 만 다시 `true`로 올립니다.
+[마지막 슈퍼 관리자 보호](#last-super-admin-protection) 가드에도 불구하고 **마지막** 슈퍼 관리자 행의 `is_active`가 `false`로 뒤집힌 경우 — 예를 들어 배포 DB 대상 통합 테스트가 `deactivate_user`를 트립했거나, 다른 슈퍼 관리자가 교체자를 승격하기 전에 본인을 강등한 경우 — 설치 시 `scripts/install.sh`가 사용한 부트스트랩 스크립트를 같은 방식으로 다시 실행합니다. 스크립트는 기존 행을 감지해 저장된 비밀번호는 건드리지 않고 `is_active` 만 다시 `true`로 올립니다.
 
 <!-- docs-uat: id=users-recover-superadmin kind=shell ctx=host tier=nightly waiver=production-compose-operator-recovery-with-placeholder-creds -->
 ```bash
@@ -269,14 +269,14 @@ docker-compose -f docker-compose.yml exec -T \
 2. 행이 존재하고 `super_admin`이며 비활성 상태이면 `is_active`를 `true`로 되돌리고 커밋한 뒤 `super admin <email> reactivated`를 출력합니다. 저장된 비밀번호 해시는 **그대로 둡니다**(행이 비활성된 사실만 잊은 경우 재실행이 비파괴적으로 동작하도록).
 3. 행이 존재하고 이미 활성이면 `super admin <email> already exists — noop`을 출력한 뒤 0으로 종료합니다.
 4. 행이 존재하지만 `super_admin`이 **아니면** 에러를 출력한 뒤 비0으로 종료합니다. 재실행 전에 수동으로 승격·교체해야 합니다.
-5. 일치하는 행이 없으면 전달된 비밀번호로 새 super-admin을 생성합니다.
+5. 일치하는 행이 없으면 전달된 비밀번호로 새 슈퍼 관리자를 생성합니다.
 
 :::caution 재활성화 경로에서는 비밀번호가 유지됩니다
-`ADMIN_PASSWORD` 값은 행이 생성될 때만 사용됩니다. 재활성화 경로에서는 비밀번호 해시가 그대로 유지되므로 **현재** 비밀번호를 그대로 전달하면 됩니다(새 비밀번호 아님). 비밀번호도 잊었다면 재활성화로 `is_active`가 회복된 뒤 [비밀번호 재설정](../user-guide/auth-and-profile.md#비밀번호-재설정) 절차를 따르거나, 다른 super-admin에게 [재설정 링크를 보내 달라고](#send-a-password-reset-link) 요청하세요.
+`ADMIN_PASSWORD` 값은 행이 생성될 때만 사용됩니다. 재활성화 경로에서는 비밀번호 해시가 그대로 유지되므로 **현재** 비밀번호를 그대로 전달하면 됩니다(새 비밀번호 아님). 비밀번호도 잊었다면 재활성화로 `is_active`가 회복된 뒤 [비밀번호 재설정](../user-guide/auth-and-profile.md#비밀번호-재설정) 절차를 따르거나, 0.31.1부터는 다른 슈퍼 관리자에게 [재설정 링크를 보내 달라고](#send-a-password-reset-link) 요청할 수도 있습니다.
 :::
 
 :::note 왜 UI 버튼이 아닌 재실행 방식인가요?
-UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 발생합니다 — 버튼을 누를 활성 관리자가 없으니까요. 스크립트는 백엔드 컨테이너 안에서 DB 자격증명으로 직접 실행되므로 어떤 super-admin 도 로그인할 수 없는 상황에서도 안전한 복구 해치 역할을 합니다. 동작은 멱등합니다 — 이미 활성인 행에는 영향이 없습니다(no-op).
+UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 발생합니다 — 버튼을 누를 활성 관리자가 없으니까요. 스크립트는 백엔드 컨테이너 안에서 DB 자격증명으로 직접 실행되므로 어떤 슈퍼 관리자도 로그인할 수 없는 상황에서도 안전한 복구 해치 역할을 합니다. 동작은 멱등합니다 — 이미 활성인 행에는 영향이 없습니다(no-op).
 :::
 
 ## 로그인하지 못하는 사용자 돕기 {#sign-in-recovery}
@@ -286,7 +286,9 @@ UI에서 *마지막* 관리자를 재활성화하면 부트스트랩 역설이 �
 
 ### 비밀번호를 잊어버린 경우 {#send-a-password-reset-link}
 
-**비밀번호 재설정**은 새 비밀번호를 정할 수 있는 링크를 사용자에게 메일로 보냅니다.
+0.31.1부터 **비밀번호 재설정**은 새 비밀번호를 정할 수 있는 링크를 사용자에게 메일로
+보냅니다. 어느 릴리스에서나 사용자가 로그인 화면의 **비밀번호를 잊으셨나요?**에서 같은
+링크를 직접 요청할 수 있습니다.
 
 1. **/admin/users** → 사용자 → **비밀번호 재설정**.
 2. 확인합니다. 새 메일의 발송 작업이 등록되면 사용자가 이미 받은 링크는 더 이상 쓸
@@ -462,9 +464,9 @@ docker-compose -f docker-compose.yml logs --tail=500 worker-default \
 
 팀 이름은 `super_admin`만 변경할 수 있고, 다른 사용자는 `404`를 받습니다. 팀의 `name`, `slug`, `description`은 `PATCH /v1/admin/teams/{team_id}`로 변경 가능합니다.
 
-팀 아카이브(새 프로젝트 생성을 차단하면서 기존 프로젝트는 읽기 가능하게 유지하는 숨김 상태)는 로드맵 항목입니다. 이번 릴리스에서는 `super_admin`이 팀 이름을 변경하거나 팀을 삭제할 수 있습니다.
+팀 보관(새 프로젝트 생성을 차단하면서 기존 프로젝트는 읽기 가능하게 유지하는 숨김 상태)는 로드맵 항목입니다. 이번 릴리스에서는 `super_admin`이 팀 이름을 변경하거나 팀을 삭제할 수 있습니다.
 
-팀 삭제는 **가드**됩니다: `DELETE /v1/admin/teams/{team_id}`는 팀에 **아카이브되지 않은** 프로젝트가 남아 있으면 `409`(RFC 7807 본문에 `team_has_projects: true`와 `project_count`)로 거부되고, 어느 프로젝트든 queued/running 스캔이 있으면 `422`(`team_has_active_scans: true`)로 거부됩니다. 먼저 모든 프로젝트를 아카이브한 뒤(Project Settings → Archive) 팀을 삭제하세요. 하위 그룹이 있는 팀은 `409`(`Team Has Children`)로 거절되므로 하위 그룹을 먼저 삭제하거나 옮기세요. 다른 구성원이 남아 있는데 마지막 팀 관리자를 빼거나 내리면 `422`(`last_team_admin_protected`)이므로 다른 팀 관리자를 먼저 지정하세요. `GET /v1/admin/teams/{team_id}/delete-preview`는 삭제하면 정책이 느슨해지는 프로젝트를 보여 줍니다. 아카이브된 프로젝트는 삭제를 막지 않습니다. 라이브 프로젝트가 없으면 팀 삭제가 CASCADE로 그 프로젝트(및 스캔·finding)를 함께 제거합니다. 같은 조직에서 정책 변경, 변경 요청 결정, 그룹 이동이 기록되는 동안에는 삭제가 기다립니다. 10초를 넘으면 `503`(`Group Hierarchy Busy`)을 반환하고 아무것도 삭제하지 않습니다.
+팀 삭제는 **가드**됩니다: `DELETE /v1/admin/teams/{team_id}`는 팀에 **보관되지 않은** 프로젝트가 남아 있으면 `409`(RFC 7807 본문에 `team_has_projects: true`와 `project_count`)로 거부되고, 어느 프로젝트든 queued/running 스캔이 있으면 `422`(`team_has_active_scans: true`)로 거부됩니다. 먼저 모든 프로젝트를 보관한 뒤(프로젝트 설정 → 보관) 팀을 삭제하세요. 하위 그룹이 있는 팀은 `409`(`Team Has Children`)로 거절되므로 하위 그룹을 먼저 삭제하거나 옮기세요. 다른 구성원이 남아 있는데 마지막 팀 관리자를 빼거나 내리면 `422`(`last_team_admin_protected`)이므로 다른 팀 관리자를 먼저 지정하세요. `GET /v1/admin/teams/{team_id}/delete-preview`는 삭제하면 정책이 느슨해지는 프로젝트를 보여 줍니다. 보관된 프로젝트는 삭제를 막지 않습니다. 라이브 프로젝트가 없으면 팀 삭제가 CASCADE로 그 프로젝트(및 스캔·finding)를 함께 제거합니다. 같은 조직에서 정책 변경, 변경 요청 결정, 그룹 이동이 기록되는 동안에는 삭제가 기다립니다. 10초를 넘으면 `503`(`Group Hierarchy Busy`)을 반환하고 아무것도 삭제하지 않습니다.
 
 ## 세션
 
@@ -520,7 +522,7 @@ docker-compose -f docker-compose.yml logs --tail=500 worker-default \
 다음 기능들은 초기 문서에서 다른 곳에 기술되었으나 이번 릴리스에는 **반영되지 않았습니다**. 향후 마이너 릴리스를 위해 추적합니다.
 
 - 24시간 일회성 활성화 링크와 `pending` 사용자 상태가 있는 이메일 기반 초대 흐름.
-- 팀 아카이브 상태(읽기 접근은 보존하면서 숨김+비활성화).
+- 팀 보관 상태(읽기 접근은 보존하면서 숨김+비활성화).
 
 ## 함께 보기
 

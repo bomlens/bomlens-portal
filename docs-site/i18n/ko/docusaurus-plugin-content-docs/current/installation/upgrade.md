@@ -84,7 +84,7 @@ backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 
 
 1. 포털에 로그인.
 2. **/admin/health** 방문. 모든 컴포넌트가 녹색이어야 합니다.
-3. 알려진 프로젝트(혹은 가장 최근 스캔된 프로젝트)에 작은 스캔을 실행. WebSocket 진행률이 **Completed**까지 이동하는지 확인.
+3. 알려진 프로젝트(혹은 가장 최근 스캔된 프로젝트)에 작은 스캔을 실행. WebSocket 진행률이 **성공**으로 끝나는지 확인.
 4. 릴리스 노트가 새 admin 화면이나 설정을 안내한다면 한 번씩 점검합니다.
 
 ## 롤백
@@ -683,7 +683,7 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 작업 `trustedoss.sca_verdict_consistency`는 매일 03:25 UTC에 판정마다 한 곳에만
 있는지 점검합니다. 결함 종류는 [메트릭 수집](../admin-guide/disk-and-health.md#metrics)의
 `bomlens_portal_sca_verdict_consistency_defects` 설명에 있습니다. 결함을 찾은
-날에는 모든 super admin이 결함 수와 프로젝트·검사 수를 알림으로 받습니다. 관리자
+날에는 모든 슈퍼 관리자가 결함 수와 프로젝트·검사 수를 알림으로 받습니다. 관리자
 상태는 프로젝트별로 보여 줍니다.
 
 <!-- docs-uat: id=sca-verdict-cutover-status kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->

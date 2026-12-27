@@ -15,6 +15,10 @@
     "message": "설치",
     "description": "Navbar item with label Install"
   },
+  "item.label.User guide": {
+    "message": "사용자 가이드",
+    "description": "Navbar item with label User guide"
+  },
   "item.label.Admin": {
     "message": "관리자",
     "description": "Navbar item with label Admin"

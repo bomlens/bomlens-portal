@@ -274,7 +274,7 @@ the setting; the other checks answer 422 with the problem type
 
 ## Retention {#retention}
 
-Helm: most of the `SECURITY_CHECK_*`, `DEVSECOPS_*` and SLA settings on this page have no chart value of their own. Put them in `env.extraEnv`, for example `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`, then run `helm upgrade`. The same applies to the switches of notifications, ticket integration and approvals. With Compose, set the variable in `.env` only if `docker-compose.yml` passes it; otherwise add it to the service's `environment` in an override file.
+Helm: most of the `SECURITY_CHECK_*`, `DEVSECOPS_*` and SLA settings on this page have no chart value of their own. Put them in `env.extraEnv`, for example `env.extraEnv.SECURITY_CHECK_RUN_RETENTION_DAYS: "400"`, then run `helm upgrade` with the same `-f` files and `--set` values you installed with. The same applies to the switches of notifications, ticket integration and approvals. With Compose, set the variable in `.env` only if `docker-compose.yml` passes it; otherwise add it to the service's `environment` in an override file.
 
 A cleanup task runs every six hours on `worker-security-check`.
 
@@ -507,7 +507,7 @@ pruned automatically; plan its size as described in
 ### Turning the workflow off {#findings-workflow-off}
 
 Set `SECURITY_FINDING_STATES_ENABLED=false` (`env.securityFindingStates=false`
-in Helm) and restart the backend and workers. The **Findings** view is hidden,
+in Helm) and create the containers of the backend and workers again (`docker-compose restart` does not read `.env`). The **Findings** view is hidden,
 the findings API answers 404, and the workflow's scheduled tasks do nothing.
 Stored statuses, holds and exceptions stay in the database, and uploads are
 still received and shown on the Status view.

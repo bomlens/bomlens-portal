@@ -1,13 +1,13 @@
 ---
 id: audit-log
 title: 감사 로그
-description: BomLens Portal에서 모든 쓰기 작업의 추가 전용 감사 로그를 읽고 필터하고 내보냅니다.
+description: BomLens Portal에서 데이터 변경을 남기는 추가 전용 감사 로그를 읽고 필터하고 내보냅니다.
 sidebar_label: 감사 로그
 ---
 
 # 감사 로그
 
-포털의 모든 쓰기 작업은 **추가 전용** 감사 로그에 기록됩니다. 로그는 "누가 언제 무엇을 무엇에 했는가"의 진실의 원천 — 사고 조사·컴플라이언스 요청 응대 시 가장 먼저 보는 곳입니다.
+포털 데이터의 변경은 바뀐 행마다 한 건씩 **추가 전용** 감사 로그에 기록됩니다. 예외는 [무엇이 기록되는가](#what-gets-logged)에 있습니다. 로그는 "누가 언제 무엇을 무엇에 했는가"의 진실의 원천이며, 사고 조사나 컴플라이언스 요청에 답할 때 가장 먼저 보는 곳입니다.
 
 `/admin/audit` 페이지는 툴바(actor / target table / action / 시간 범위 필터)와 라이브 데이터 위의 행 표를 노출합니다:
 
@@ -42,9 +42,9 @@ sidebar_label: 감사 로그
    - `audit_logs_immutable_trigger` — BEFORE UPDATE OR DELETE, FOR EACH ROW.
    - `audit_logs_immutable_truncate` — BEFORE TRUNCATE, FOR EACH STATEMENT (PostgreSQL은 row 트리거를 UPDATE / DELETE 에서만 발사 — TRUNCATE는 BEFORE-row를 우회하므로 테이블 wipe 경로에는 별도 statement-level 가드가 필요).
    
-   super-admin이 raw `psql`로 `UPDATE audit_logs ...`, `DELETE FROM audit_logs ...`, `TRUNCATE TABLE audit_logs`를 실행하면 `ERROR: audit_logs is append-only (TG_OP=…)`와 함께 트랜잭션이 abort 됩니다. INSERT는 영향받지 않으므로 리스너 경로는 정상 동작합니다.
+   슈퍼 관리자가 raw `psql`로 `UPDATE audit_logs ...`, `DELETE FROM audit_logs ...`, `TRUNCATE TABLE audit_logs`를 실행하면 `ERROR: audit_logs is append-only (TG_OP=…)`와 함께 트랜잭션이 abort 됩니다. INSERT는 영향받지 않으므로 리스너 경로는 정상 동작합니다.
 
-이 트리거들은 PR #44가 로드맵으로 문서화했던 defense-in-depth 갭을 닫습니다. **알려진 잔여 우회**: 기본 설치에서는 마이그레이션 role과 런타임 앱 role이 동일한 PostgreSQL role (`trustedoss`) 입니다. 이 role이 함수와 트리거를 소유하므로 `DROP TRIGGER` / `ALTER FUNCTION ... OWNER`를 통해 "DROP TRIGGER → mutate → re-CREATE TRIGGER" 우회가 가능합니다. Phase 7 / 8 강화 PR에서 런타임 role과 마이그레이션 role 분리(`trustedoss_app`은 `audit_logs`에 DML 만 + `trustedoss_owner`는 마이그레이션)가 예정되어 있으며, 분리 후에는 런타임 앱에서 우회 불가능. 그 전까지 우회는 관측 가능합니다 — `DROP TRIGGER`는 DDL 문이라 `pg_event_trigger` (향후 audit-of-audit 강화)와 두-운영자 retention purge의 운영자 세션 로그가 포착합니다.
+**알려진 잔여 우회**: 기본 설치에서는 마이그레이션 역할과 실행 중인 애플리케이션의 역할이 같은 PostgreSQL 역할(`trustedoss`)입니다. 이 역할이 함수와 트리거를 소유하므로 트리거를 지우고 행을 바꾼 뒤 트리거를 다시 만들 수 있습니다. 포털을 이 테이블의 소유자가 아닌 역할로 실행하려면 [데이터베이스 역할 분리](./hardening.md)를 설정하세요.
 
 ### 하나뿐인 예외와 그 범위
 
@@ -94,7 +94,9 @@ SELECT count(*)
              OR diff ->> 'evidence_url' ~ '^([^/@]*:/+)?[^/@]*[^/@*][^/@]*@'));
 ```
 
-## 무엇이 기록되는가
+<span id="무엇이-기록되는가"></span>
+
+## 무엇이 기록되는가 {#what-gets-logged}
 
 인증된 `POST`, `PATCH`, `PUT`, `DELETE`는 바뀐 데이터베이스 행마다 항목 하나를 만듭니다. 행이 여러 개 바뀌면 항목도 여럿이고, 아무것도 바꾸지 않은 요청은 항목이 없습니다. 읽기 엔드포인트(`GET`)는 기록하지 않습니다. `security_check_results`, `report_downloads`, `audit_export_cursors` 등 11개 테이블은 제외됩니다. SBOM 내보내기는 structlog `sbom_exported` 이벤트를 발신하지만 현재 릴리스에서는 `audit_logs` 행을 **생성하지 않습니다** — 내보내기를 감사 테이블에 통합하는 것은 로드맵 항목입니다.
 
@@ -109,7 +111,7 @@ SELECT count(*)
 
 "누가 언제 무엇을 다운로드했나" 컴플라이언스 감사 시
 `docker-compose logs backend | grep sbom_exported`와 Loki / journald
-집계기를 확인하세요. SBOM과 NOTICE 다운로드는 프로젝트의 보고서 이력(**Reports** 탭의 최근 활동)에도 남습니다.
+집계기를 확인하세요. SBOM과 NOTICE 다운로드는 프로젝트의 보고서 이력(**보고서** 탭의 최근 활동)에도 남습니다.
 :::
 
 백그라운드 작업(Celery)은 다릅니다. 자동 기록기는 API 프로세스에만 붙어 있으므로, 작업자는 코드가 명시적으로 기록하는 경우(백업, 익명화, 승인 자동 등록 등. 아래 표)에만 행을 남깁니다.
@@ -205,7 +207,7 @@ curl -sS \
 
 ### "프로젝트 X를 누가 삭제했나?"
 
-필터: `target_table=projects&action=archive&action_match=exact&target_id=<project-uuid>`(관리자 화면은 `action_match=exact`를 자동으로 붙입니다. 이 값이 없으면 `archive`가 `unarchive`와도 일치합니다). 정확히 한 행이 있습니다. 프로젝트 삭제는 *soft delete*(행의 `archived_at`만 채워지고 물리 삭제 없음)라 감사 동사가 `archive`입니다. `action=delete`는 물리 삭제된 행(memberships, teams의 hard delete 등)에만 해당합니다. 보관된 프로젝트를 복원하면 대응하는 `action=unarchive` 행이 남습니다.
+필터: `target_table=projects&action=archive&action_match=exact`(관리자 화면은 `action_match=exact`를 자동으로 붙입니다. 이 값이 없으면 `archive`가 `unarchive`와도 일치합니다). 이 필터는 보관된 프로젝트를 모두 보여 주며, 대상 하나를 고르는 필터는 없습니다. 한 프로젝트를 찾으려면 SQL을 씁니다: `SELECT * FROM audit_logs WHERE target_table = 'projects' AND action = 'archive' AND target_id = '<project-uuid>'`. 프로젝트 삭제는 *soft delete*(행의 `archived_at`만 채워지고 물리 삭제 없음)라 감사 동사가 `archive`입니다. `action=delete`는 물리 삭제된 행(memberships, teams의 hard delete 등)에만 해당합니다. 보관된 프로젝트를 복원하면 대응하는 `action=unarchive` 행이 남습니다.
 
 ### "사용자 Y가 지난주에 무엇을 했나?"
 
@@ -217,7 +219,7 @@ curl -sS \
 
 ### "한 요청을 end-to-end 추적"
 
-사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 본 `request_id`를 SQL(`SELECT * FROM audit_logs WHERE request_id = '<id>'`)로 조회하면(화면에는 `request_id` 필터가 없습니다) 요청이 트리거한 모든 쓰기의 정식 기록을 얻습니다. 구조화 로그와 교차 참조:
+사용자가 오류를 신고하면 오류 페이지에 표시된 `X-Request-ID`를 요청하세요. 본 `request_id`를 SQL(`SELECT * FROM audit_logs WHERE request_id = '<id>'`)로 조회하면(화면에는 `request_id` 필터가 없습니다) 그 요청이 남긴 감사 기록을 얻습니다. 구조화 로그와 교차 참조:
 
 <!-- docs-uat: id=audit-log-correlate kind=shell ctx=host tier=nightly waiver=illustrative-log-grep-no-deterministic-assertion -->
 ```bash
@@ -436,7 +438,7 @@ curl -fsS -X POST http://localhost:8000/v1/admin/teams \
 
 - 동작이 읽기 전용(감사 행 없음).
 - 동작이 감사 hook 발신 전 실패(commit 전 500). `request_id`로 구조화 로그 확인.
-- 행위자가 본 행을 읽을 권한 없음(team-admin 범위는 다른 팀 행을 숨김). super-admin 세션 사용. 팀 관리자는 `GET /v1/audit`로 자기 팀의 행을 읽습니다(화면은 없음).
+- 행위자가 본 행을 읽을 권한 없음(팀 관리자 범위는 다른 팀 행을 숨김). 슈퍼 관리자 세션 사용. 팀 관리자는 `GET /v1/audit`로 자기 팀의 행을 읽습니다(화면은 없음).
 
 <span id="csv-내보내기가-잘림"></span>
 

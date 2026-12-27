@@ -55,7 +55,7 @@ The portal does not separately probe `backend`, `worker-scan`, `worker-default`,
 ### CVE re-matching row {#cve-re-matching}
 
 - **Scans stay behind**: check that the beat and the workers run. If they do, there are more scans than the runs get through, about 600 in 72 hours by default. Raise `VULN_REMATCH_BATCH_SIZE` and recreate the worker containers.
-- **Scans without a stored SBOM** are counted next to the others. Some are normal, because a project keeps two archives at most: the latest scan's, and the newest default branch scan's when that is another scan. The second is dropped when the two together reach `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (default 1 GiB). When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
+- **Scans without a stored SBOM** are counted next to the others. Some are normal, because a project keeps the archive of its latest scan and, from 0.31.1, that of its newest default branch scan when that is another scan. The second is dropped when the two together reach `SCAN_SOURCE_PROJECT_QUOTA_BYTES` (default 1 GiB). When no scan is left that can be matched and stored SBOMs are missing, the row is `degraded`: check that the workspace volume is mounted and was restored with the database. With `SCAN_SOURCE_RETENTION=none`, source scans do not count for this.
 - **Container scans** are never matched again and not counted.
 - If the beat stops and no new database arrives either, this row stays `ok`. The Trivy DB row of the **Data feeds** box then reports the old database.
 
@@ -136,7 +136,7 @@ DISK_THRESHOLD_CRITICAL_PCT=90
 
 Separately, the **scan disk-guard** uses a single `DISK_HARD_LIMIT_PCT` (default `95`) to **block new scans** when the workspace volume crosses that line. The two are separate on purpose: the dashboard warns earlier (80% / 90%), and the scan guard acts later (95%) so that the volume does not fill up completely.
 
-Set it in `.env` and create the containers again with `docker-compose up -d`. On Helm, put it in `env.extraEnv`.
+From 0.31.1, set it in `.env`; on 0.31.0, set it for `backend`, `worker-default` and `worker-scan` in an [override file](../reference/env-variables.md#reading-order). Then create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). On Helm, put it in `env.extraEnv`.
 
 <!-- docs-uat: id=disk-hard-limit-env kind=shell ctx=host tier=nightly waiver=env-config-snippet-not-a-command -->
 ```bash
@@ -168,7 +168,7 @@ Existing in-flight scans are **not** killed; only new submissions are rejected. 
 
 The scan workspace is the `workspace` volume, mounted at `/workspace` in the
 containers. The production compose (`docker-compose.yml`) fixes that path, so
-`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory and removes it when the scan ends, so such a directory outside a running scan is a leftover of a crash. What stays for good are the top-level directories `scan-sources/` (preserved sources and the SBOM of the latest scan of each project), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
+`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory. When the scan ends, it empties the directory except for `scan.log`, which [Download log](../user-guide/scans.md#scan-log-download) serves. A cleanup that runs every 30 minutes then removes the directory of a finished scan once it is older than `WORKSPACE_ORPHAN_MAX_AGE_SECONDS` (default 900), and one whose scan is no longer in the database after twice that time. It never touches a queued or running scan. A directory that holds more than `scan.log` after its scan ended comes from a worker that was stopped abruptly, and the same cleanup removes it. What stays for good are the top-level directories `scan-sources/` (for each project, the preserved source and SBOM of the latest scan and, from 0.31.1, of the newest default branch scan), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -190,7 +190,7 @@ Do not delete files in `/workspace` by age: the four directories above are data 
 
 Apply a changed value by creating the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`), so that `worker-engine` reads it too.
 
-A `/workspace/<scan_id>/` directory of a scan that is no longer running (check **/admin/scans**) is a leftover and can be removed:
+The cleanup removes the `/workspace/<scan_id>/` directories of finished scans by itself. To get the space back sooner, remove the directory of a scan that is no longer running (check **/admin/scans**). Its log can no longer be downloaded after that:
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash
@@ -379,6 +379,8 @@ After making changes:
 - `/admin/disk` API — per-card breakdown JSON (workspace, trivy_db, postgres, redis).
 - Host: `df -h "$(docker info -f '{{.DockerRootDir}}')" && docker system df`. The first command shows the filesystem that holds Docker's volumes, which is where the workspace lives.
 :::
+
+On Kubernetes, see [Commands on Kubernetes](./oncall-runbook.md#kubernetes).
 
 ### Health page says everything is `healthy` but users complain
 

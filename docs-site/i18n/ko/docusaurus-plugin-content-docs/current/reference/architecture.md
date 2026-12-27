@@ -75,7 +75,7 @@ flowchart TB
 | 위치 | 담는 것 |
 |---|---|
 | PostgreSQL | 사용자와 접근(`users`, `groups`, `memberships`, `api_keys`), 프로젝트와 스캔, 컴포넌트와 라이선스, VEX 상태가 있는 `vulnerability_findings`, 의무사항과 승인, 보안 검사 실행과 결과, `gate_policies`와 `gate_verdicts`, `audit_logs`, 알림. 마이그레이션은 Alembic이며 앞으로만 진행합니다. |
-| 볼륨 `workspace` | 스캔 작업 폴더(스캔이 끝나면 지웁니다), 프로젝트별 마지막 성공 스캔의 보존된 소스와 SBOM(`scan-sources/`), 업로드한 SBOM(`sbom-ingest/`), 서명한 SBOM(`sbom-signatures/`). 재매칭과 소스 트리 화면은 앞의 두 폴더를 읽습니다. |
+| 볼륨 `workspace` | 스캔 작업 폴더(스캔이 끝난 뒤 정리 작업이 지웁니다), 프로젝트마다 가장 최근 성공한 스캔의 보존된 소스와 SBOM(`scan-sources/`, 0.31.1부터는 가장 최근 기본 브랜치 스캔의 것도), 업로드한 SBOM(`sbom-ingest/`), 서명한 SBOM(`sbom-signatures/`). 재매칭과 소스 트리 화면은 앞의 두 폴더를 읽습니다. |
 | 볼륨 `trivy-cache` | Trivy 취약점 DB. 스캔 작업자와 엔진 작업자가 읽고, 백엔드는 읽기 전용으로 마운트합니다. |
 | 볼륨 `security-checks-data` | 업로드된 보안 검사 문서. 백엔드와 보안 검사 작업자만 마운트합니다. |
 | 볼륨 `backups-data` | 매일 실행하는 작업이 만든 백업과 화면에서 만든 백업. |
@@ -280,7 +280,7 @@ Admin 엔드포인트는 추가로 **404-existence-hide** 패턴(존재 은닉)�
 - **Health** — `/health`(backend), `/healthz`(frontend 컨테이너), 운영자 대시보드용 `/admin/health` UI.
 - **Metrics** — `METRICS_ENABLED`를 켜면 백엔드가 Prometheus `/metrics` 엔드포인트를 제공합니다(기본 꺼짐). Traefik도 액세스 로그를 남깁니다.
 
-OpenTelemetry tracing exporter와 번들 Jaeger 오버레이는 GA 이후 로드맵(Phase B) 항목이며 — 이 릴리스에는 `docker-compose.tracing.yml` 파일이 없습니다.
+OpenTelemetry 추적은 이 릴리스에 없습니다.
 
 ## 배포 토폴로지
 

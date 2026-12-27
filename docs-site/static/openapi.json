@@ -221,7 +221,7 @@
         "type": "object"
       },
       "APIKeyHashMigrationOut": {
-        "description": "Response for ``GET /v1/admin/api-keys/hash-migration`` (A5).\n\nA5: API-key hashing moved\nfrom bcrypt to a fast keyed HMAC-SHA256, expand-first. A key issued\nbefore that change keeps its bcrypt hash until it is reissued (there is\nno bulk-migration job), so this endpoint gives an operator the count\nneeded to confirm \"every active key has moved\" before the follow-up\nchange that drops bcrypt-hash reads from the auth path.",
+        "description": "Response for ``GET /v1/admin/api-keys/hash-migration``.\n\nAPI-key hashing moved from bcrypt to a fast keyed HMAC-SHA256. A key issued\nbefore that change keeps its bcrypt hash until it is reissued (there is no\nbulk-migration job), so this endpoint gives an operator the count needed to\nconfirm \"every active key has moved\" before a release drops bcrypt-hash reads\nfrom the auth path.",
         "properties": {
           "active_total": {
             "description": "legacy_bcrypt_count + hmac_sha256_count.",
@@ -1500,7 +1500,7 @@
         "type": "object"
       },
       "AdminUserListItem": {
-        "description": "Row in the paginated list response (lightweight).\n\nH-2: ``role`` / ``team_count`` are a membership *rollup* (highest-effective\nrole + membership count) computed by ``list_users`` in one aggregate query,\nso the role column / team count no longer require opening the detail\ndrawer. Full memberships stay on :class:`AdminUserDetail`.",
+        "description": "Row in the paginated list response (lightweight).\n\n``role`` / ``team_count`` are a membership *rollup* (highest-effective\nrole + membership count) computed by ``list_users`` in one aggregate query,\nso the role column / team count no longer require opening the detail\ndrawer. Full memberships stay on :class:`AdminUserDetail`.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -1651,7 +1651,7 @@
                 "type": "null"
               }
             ],
-            "description": "Version that remediates this CVE for this component, when the scan pipeline could determine one from DT findings (v2.2). Per-(component × CVE): the same CVE may be fixed at different versions across packages. ``null`` when DT reported no fix version, or for findings scanned before v2.2.",
+            "description": "Version that remediates this CVE for this component, when the scan pipeline could determine one from the scanner data. Per-(component × CVE): the same CVE may be fixed at different versions across packages. ``null`` when the scanner reported no fix version, or for findings from old scans.",
             "title": "Fixed Version"
           },
           "name": {
@@ -1712,7 +1712,7 @@
                 "type": "null"
               }
             ],
-            "description": "Repo-relative path of the file that produced the finding (e.g. LICENSE, package.json). Null when ORT did not record one.",
+            "description": "Repo-relative path of the file that produced the finding (e.g. LICENSE, package.json). Null when the scanner did not record one.",
             "title": "Source Path"
           },
           "version": {
@@ -1755,7 +1755,7 @@
         "type": "object"
       },
       "AiLicenseReason": {
-        "description": "One declared license and what the registry says about it (gap #28).",
+        "description": "One declared license and what the registry says about it.",
         "properties": {
           "conditions": {
             "description": "Condition ids that bind the selected scenario. Resolve against ``condition_labels`` on the assessment.",
@@ -2364,7 +2364,7 @@
         "type": "object"
       },
       "AssignableMember": {
-        "description": "One person who may be named as the owner of work in this project (ER65).\n\nTwo fields, and the omissions are the design. No email: the admin team view\ncarries one because an administrator auditing who can reach a team needs\nit, and a picker does not, so a screen that only has to name colleagues\ndoes not become a place addresses are collected from. No role, which does\nnot change who may be named. Service accounts are absent from the list\nentirely rather than flagged, because they are not assignable.",
+        "description": "One person who may be named as the owner of work in this project.\n\nTwo fields, and the omissions are the design. No email: the admin team view\ncarries one because an administrator auditing who can reach a team needs\nit, and a picker does not, so a screen that only has to name colleagues\ndoes not become a place addresses are collected from. No role, which does\nnot change who may be named. Service accounts are absent from the list\nentirely rather than flagged, because they are not assignable.",
         "properties": {
           "full_name": {
             "anyOf": [
@@ -4273,12 +4273,12 @@
                 "type": "null"
               }
             ],
-            "description": "Reserved for v2.5+ policy-override surfacing. Today always ``null``; clients should render an override badge only when the value is non-null.",
+            "description": "Reserved for policy-override surfacing. Today always ``null``; clients should render an override badge only when the value is non-null.",
             "title": "Category Override Source"
           },
           "category_source": {
             "default": "static",
-            "description": "Where the row's category came from. ``static`` = catalog default (``licenses.category``). Reserved values ``policy``/``compound`` anticipate policy-override semantics (v2.5+); today the service always emits ``static``.",
+            "description": "Where the row's category came from. ``static`` = catalog default (``licenses.category``). Reserved values ``policy``/``compound`` anticipate policy-override semantics; today the service always emits ``static``.",
             "title": "Category Source",
             "type": "string"
           },
@@ -4291,10 +4291,10 @@
                 "type": "null"
               }
             ],
-            "description": "How this license sits against the project's declared outbound license (gap #27). Null when the project declares none — nothing was assessed, which is NOT the same as no conflict. Advisory: a documentation aid, never a legal determination."
+            "description": "How this license sits against the project's declared outbound license. Null when the project declares none: nothing was assessed, which is NOT the same as no conflict. Advisory: a documentation aid, never a legal determination."
           },
           "kind": {
-            "description": "ORT classification kind on the representative finding (declared / concluded / detected).",
+            "description": "Classification kind on the representative finding (declared / concluded / detected).",
             "enum": [
               "declared",
               "concluded",
@@ -4342,7 +4342,7 @@
                 "type": "null"
               }
             ],
-            "description": "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). Null for ORT custom licenses (LicenseRef-*).",
+            "description": "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). Null for custom licenses (LicenseRef-*).",
             "title": "Spdx Id"
           }
         },
@@ -4426,7 +4426,7 @@
                 "type": "null"
               }
             ],
-            "description": "W2 #31 — commercial-SCA-style 'Usage' for the chosen (shallowest) path. ``null`` when cdxgen left the field unset on that path. Drawers surface the row's own scope rather than an aggregate, because depth/direct already pin one path.",
+            "description": "'Usage' for the chosen (shallowest) path. ``null`` when cdxgen left the field unset on that path. Drawers surface the row's own scope rather than an aggregate, because depth/direct already pin one path.",
             "title": "Dependency Scope"
           },
           "depth": {
@@ -4439,7 +4439,7 @@
                 "type": "null"
               }
             ],
-            "description": "Shortest-path distance from a dependency-graph root (v2.2): 1 = direct, 2+ = transitive. ``null`` when the scan carried no dependency graph.",
+            "description": "Shortest-path distance from a dependency-graph root: 1 = direct, 2+ = transitive. ``null`` when the scan carried no dependency graph.",
             "title": "Depth"
           },
           "direct": {
@@ -4511,7 +4511,7 @@
                 "type": "null"
               }
             ],
-            "description": "Phase M — endoflife.date verdict (see ComponentSummary.eol_state for the vocabulary). ``null`` = not a tracked product.",
+            "description": "Endoflife.date verdict (see ComponentSummary.eol_state for the vocabulary). ``null`` = not a tracked product.",
             "title": "Eol State"
           },
           "id": {
@@ -4577,7 +4577,7 @@
                 "type": "null"
               }
             ],
-            "description": "#26 — known-malicious verdict (see ComponentSummary.malicious_state for the full contract). ``clear`` means the snapshot was consulted and did not list it; ``null`` means it was never assessed.",
+            "description": "Known-malicious verdict (see ComponentSummary.malicious_state for the full contract). ``clear`` means the snapshot was consulted and did not list it; ``null`` means it was never assessed.",
             "title": "Malicious State"
           },
           "name": {
@@ -4585,7 +4585,7 @@
             "type": "string"
           },
           "obligations": {
-            "description": "M-20 — duties carried by every license observed for this component in the anchoring scan, ordered by (kind, license, id) for a deterministic response. Empty when the component has no license, the license is not in the catalog, or the catalog defines no obligations for it.",
+            "description": "Duties carried by every license observed for this component in the anchoring scan, ordered by (kind, license, id) for a deterministic response. Empty when the component has no license, the license is not in the catalog, or the catalog defines no obligations for it.",
             "items": {
               "$ref": "#/components/schemas/ObligationRef"
             },
@@ -4838,7 +4838,7 @@
                 "type": "null"
               }
             ],
-            "description": "W2 #31 — commercial-SCA-style 'Usage' for the component, derived from the CycloneDX ``component.scope`` field cdxgen emits. The value is aggregated across the same cv's dependency paths (``required`` wins over ``optional`` — a component used at runtime from any path is reported as ``required``). ``excluded`` only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``, when every path says so. ``null`` when every path left scope unset (the common case for ecosystems whose SBOMs do not encode scope) — the UI renders that as '—' rather than guessing.",
+            "description": "'Usage' for the component, derived from the CycloneDX ``component.scope`` field cdxgen emits. The value is aggregated across the same cv's dependency paths (``required`` wins over ``optional`` — a component used at runtime from any path is reported as ``required``). ``excluded`` only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``, when every path says so. ``null`` when every path left scope unset (the common case for ecosystems whose SBOMs do not encode scope) — the UI renders that as '—' rather than guessing.",
             "title": "Dependency Scope"
           },
           "depth": {
@@ -4851,7 +4851,7 @@
                 "type": "null"
               }
             ],
-            "description": "Shortest-path distance from a dependency-graph root (v2.2): 1 = direct, 2+ = transitive. The shallowest path when the component appears at several. ``null`` when the scan carried no dependency graph (older scans / flat-list ecosystems).",
+            "description": "Shortest-path distance from a dependency-graph root: 1 = direct, 2+ = transitive. The shallowest path when the component appears at several. ``null`` when the scan carried no dependency graph (older scans / flat-list ecosystems).",
             "title": "Depth"
           },
           "direct": {
@@ -4887,7 +4887,7 @@
                 "type": "null"
               }
             ],
-            "description": "Phase M — endoflife.date verdict for this component version. ``eol`` = release cycle past its published end-of-life; ``supported`` = tracked and still supported; ``unknown`` = tracked product but the cycle could not be decided; ``null`` = not a tracked product (closed whitelist — never guessed). The UI renders a badge only for ``eol`` (absence is the signal).",
+            "description": "Endoflife.date verdict for this component version. ``eol`` = release cycle past its published end-of-life; ``supported`` = tracked and still supported; ``unknown`` = tracked product but the cycle could not be decided; ``null`` = not a tracked product (closed whitelist — never guessed). The UI renders a badge only for ``eol`` (absence is the signal).",
             "title": "Eol State"
           },
           "id": {
@@ -4955,7 +4955,7 @@
                 "type": "null"
               }
             ],
-            "description": "Known-malicious verdict for this component version (#26). ``flagged`` = the package appears in the vendored OSV MAL- snapshot, meaning it was published to attack whoever installs it; ``clear`` = the snapshot was consulted and did not list it; ``null`` = NOT ASSESSED (no snapshot loaded, or flagging disabled). ``clear`` and ``null`` must not be conflated on screen — the index is a deny list, so 'absent from it' is a real answer while 'never looked' is not. This is deliberately NOT a vulnerability: it creates no finding and never enters severity counts, because the response is removal plus credential rotation rather than an upgrade.",
+            "description": "Known-malicious verdict for this component version. ``flagged`` = the package appears in the vendored OSV MAL- snapshot, meaning it was published to attack whoever installs it; ``clear`` = the snapshot was consulted and did not list it; ``null`` = NOT ASSESSED (no snapshot loaded, or flagging disabled). ``clear`` and ``null`` must not be conflated on screen — the index is a deny list, so 'absent from it' is a real answer while 'never looked' is not. This is deliberately NOT a vulnerability: it creates no finding and never enters severity counts, because the response is removal plus credential rotation rather than an upgrade.",
             "title": "Malicious State"
           },
           "name": {
@@ -5008,7 +5008,7 @@
         "type": "object"
       },
       "ConflictSummary": {
-        "description": "Counts of distinct licenses per outbound-conflict verdict (gap #27).\n\nComputed over the whole scan, not the active page — the point of the\nsummary is to say \"three of the licenses here cannot be shipped under what\nyou declared\" before the user has paged to them.",
+        "description": "Counts of distinct licenses per outbound-conflict verdict.\n\nComputed over the whole scan, not the active page — the point of the\nsummary is to say \"three of the licenses here cannot be shipped under what\nyou declared\" before the user has paged to them.",
         "properties": {
           "compatible": {
             "default": 0,
@@ -6487,7 +6487,7 @@
         "type": "object"
       },
       "EolStatusOut": {
-        "description": "Response of ``GET /v1/admin/eol/health`` — Phase M EOL snapshot panel.\n\nStructural mirror of :class:`KevFeedStatusOut` with the dataset-specific\nadditions: the EFFECTIVE snapshot date (max of vendored and fetched — the\ndataset the weekly re-stamp actually used), its origin, and the re-stamp\ncounters that update on every tick (the re-stamp half runs even when the\nfetch is disabled).",
+        "description": "Response of ``GET /v1/admin/eol/health`` for the EOL snapshot panel.\n\nStructural mirror of :class:`KevFeedStatusOut` with the dataset-specific\nadditions: the EFFECTIVE snapshot date (max of vendored and fetched — the\ndataset the weekly re-stamp actually used), its origin, and the re-stamp\ncounters that update on every tick (the re-stamp half runs even when the\nfetch is disabled).",
         "properties": {
           "cleared": {
             "anyOf": [
@@ -8376,7 +8376,7 @@
           },
           "reachable_critical_cve_count": {
             "default": 0,
-            "description": "Subset of the open critical findings on the evaluated scan that an analyser has additionally proven REACHABLE (reachable IS TRUE) — a v2.3 priority signal. Always populated; ``0`` when no finding is proven reachable or no reachability analysis has run. By default this does NOT change the verdict (it is informational), unless the reachable-only critical mode is enabled (see ``reachable_gate_enforced``).",
+            "description": "Subset of the open critical findings on the evaluated scan that an analyser has additionally proven REACHABLE (reachable IS TRUE), a priority signal. Always populated; ``0`` when no finding is proven reachable or no reachability analysis has run. By default this does NOT change the verdict (it is informational), unless the reachable-only critical mode is enabled (see ``reachable_gate_enforced``).",
             "minimum": 0.0,
             "title": "Reachable Critical Cve Count",
             "type": "integer"
@@ -9188,7 +9188,7 @@
         "type": "object"
       },
       "GroupBreadcrumbEntry": {
-        "description": "One ancestor (or self) hop in a group's path. id/name/slug ONLY.\n\nSecurity-review note: this model's field set is the enforcement\nmechanism for \"breadcrumb responses do not leak member/project/stat\ndata\", do not add fields here without re-reading the module docstring.",
+        "description": "One ancestor (or self) hop in a group's path. id/name/slug ONLY.\n\nThis model's field set is the enforcement mechanism for \"breadcrumb\nresponses do not leak member/project/stat data\", so do not add fields here.",
         "properties": {
           "id": {
             "format": "uuid",
@@ -9613,7 +9613,7 @@
         "type": "object"
       },
       "GroupMovePreviewOut": {
-        "description": "What a group move would do: the policy loosening (4-05b) and the\nservice tiers it lowers (D3-9). The move refuses those tiers (409\ngroup-move-lowers-service-tier) while the organization asks for\napproval; the preview says so before the admin confirms. Under ``off``\nthe three fields below are left out: the response is the\nPolicyLooseningPreviewOut it was before.",
+        "description": "What a group move would do: the policy loosening and the\nservice tiers it lowers. The move refuses those tiers (409\ngroup-move-lowers-service-tier) while the organization asks for\napproval; the preview says so before the admin confirms. Under ``off``\nthe three fields below are left out: the response is the\nPolicyLooseningPreviewOut it was before.",
         "properties": {
           "affected_project_count": {
             "description": "Projects whose group chain the change touches, archived ones included.",
@@ -10605,7 +10605,7 @@
         "type": "object"
       },
       "KevFeedStatusOut": {
-        "description": "Response of ``GET /v1/admin/kev/health`` — Phase C KEV feed panel.\n\nIndependent panel schema, deliberately NOT a new arm on the\n``HealthComponent`` name Literal — the aggregated ``/v1/admin/health``\nprobe set and the per-feed panels (Trivy DB, KEV) are separate surfaces\n(same split as ``TrivyDbStatusOut``).\n\nEvery sync-derived field is optional: before the first beat tick ever\nruns there is no ``kev_sync_state`` row, and a skipped tick carries no\ncounters. The FE keys the empty state off ``last_attempt_at is None``\n(\"never ran\"). Configuration-derived fields (``enabled``, ``feed_host``,\n``next_refresh_at``) reflect runtime env / the live beat schedule, so\nthey survive the no-row case.",
+        "description": "Response of ``GET /v1/admin/kev/health`` for the KEV feed panel.\n\nIndependent panel schema, deliberately NOT a new arm on the\n``HealthComponent`` name Literal — the aggregated ``/v1/admin/health``\nprobe set and the per-feed panels (Trivy DB, KEV) are separate surfaces\n(same split as ``TrivyDbStatusOut``).\n\nEvery sync-derived field is optional: before the first beat tick ever\nruns there is no ``kev_sync_state`` row, and a skipped tick carries no\ncounters. The FE keys the empty state off ``last_attempt_at is None``\n(\"never ran\"). Configuration-derived fields (``enabled``, ``feed_host``,\n``next_refresh_at``) reflect runtime env / the live beat schedule, so\nthey survive the no-row case.",
         "properties": {
           "delisted": {
             "anyOf": [
@@ -10927,7 +10927,7 @@
             "type": "string"
           },
           "finding_kind": {
-            "description": "ORT classification kind on this specific finding row.",
+            "description": "Classification kind on this specific finding row.",
             "enum": [
               "declared",
               "concluded",
@@ -10976,7 +10976,7 @@
                 "type": "null"
               }
             ],
-            "description": "Best-effort pass-through of license_findings.raw_data. The shape is not contractual: ORT may include matched-text excerpts, license-detector confidence, copyright statements, and similar. Frontends should render this defensively. ``null`` when the scan pipeline did not emit any raw data for the finding.",
+            "description": "Best-effort pass-through of license_findings.raw_data. The shape is not contractual: it may include matched-text excerpts, license-detector confidence, copyright statements, and similar. Frontends should render this defensively. ``null`` when the scan pipeline did not emit any raw data for the finding.",
             "title": "Ort Match"
           },
           "osori": {
@@ -11177,7 +11177,7 @@
                 "type": "null"
               }
             ],
-            "description": "How this license sits against the project's declared outbound license (gap #27). Null when the project declares none — nothing was assessed, which is NOT the same as no conflict. Advisory: a documentation aid, never a legal determination."
+            "description": "How this license sits against the project's declared outbound license. Null when the project declares none: nothing was assessed, which is NOT the same as no conflict. Advisory: a documentation aid, never a legal determination."
           },
           "id": {
             "description": "license_findings.id of a representative finding for this license in the latest scan. Used as the drawer's primary key.",
@@ -11196,7 +11196,7 @@
             "type": "boolean"
           },
           "kind": {
-            "description": "ORT classification kind on the representative finding (declared / concluded / detected).",
+            "description": "Classification kind on the representative finding (declared / concluded / detected).",
             "enum": [
               "declared",
               "concluded",
@@ -11246,7 +11246,7 @@
                 "type": "null"
               }
             ],
-            "description": "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). Null for ORT custom licenses (LicenseRef-*).",
+            "description": "SPDX short identifier (MIT, Apache-2.0, GPL-3.0-only, ...). Null for custom licenses (LicenseRef-*).",
             "title": "Spdx Id"
           },
           "summary": {
@@ -11824,7 +11824,7 @@
       },
       "MaliciousException": {
         "additionalProperties": false,
-        "description": "One temporary waiver for a package the malicious snapshot flags (#26).\n\nSeparate from :class:`LicenseException` rather than an extra shape on it:\nthat one keys on ``spdx_id`` and this one on a package identifier, and the\nexpiry rules differ.\n\n``expires_at`` is REQUIRED here, where the licence waiver treats it as\noptional. A licence exception can reasonably be permanent — a lawyer\ncleared this dependency and the answer does not change. A malicious flag is\neither a mistake upstream (fixed by challenging the advisory, which lands\nin the next snapshot) or correct (in which case the package must go). Both\nresolve, so an open-ended waiver would only hide an unfinished decision.",
+        "description": "One temporary waiver for a package the malicious snapshot flags.\n\nSeparate from :class:`LicenseException` rather than an extra shape on it:\nthat one keys on ``spdx_id`` and this one on a package identifier, and the\nexpiry rules differ.\n\n``expires_at`` is REQUIRED here, where the licence waiver treats it as\noptional. A licence exception can reasonably be permanent — a lawyer\ncleared this dependency and the answer does not change. A malicious flag is\neither a mistake upstream (fixed by challenging the advisory, which lands\nin the next snapshot) or correct (in which case the package must go). Both\nresolve, so an open-ended waiver would only hide an unfinished decision.",
         "properties": {
           "component_purl": {
             "maxLength": 1024,
@@ -11853,7 +11853,7 @@
         "type": "object"
       },
       "MaliciousStatusOut": {
-        "description": "Response of ``GET /v1/admin/malicious/health`` — #26 snapshot panel.\n\nSibling of :class:`EolStatusOut`. Two fields differ in meaning and are\nworth reading carefully:\n\n``snapshot_date`` warns past 60 days rather than EOL's 180. End-of-life\ndates move on a product's release calendar; malicious advisories are\npublished daily, so a two-month-old snapshot has stopped answering the\nquestion it is asked.\n\n``newly_flagged`` is the number of catalog rows that went from clear to\nflagged on the last re-stamp — packages already in stock that an advisory\ncaught up with. That is the count this beat exists to produce.",
+        "description": "Response of ``GET /v1/admin/malicious/health`` for the snapshot panel.\n\nSibling of :class:`EolStatusOut`. Two fields differ in meaning and are\nworth reading carefully:\n\n``snapshot_date`` warns past 60 days rather than EOL's 180. End-of-life\ndates move on a product's release calendar; malicious advisories are\npublished daily, so a two-month-old snapshot has stopped answering the\nquestion it is asked.\n\n``newly_flagged`` is the number of catalog rows that went from clear to\nflagged on the last re-stamp — packages already in stock that an advisory\ncaught up with. That is the count this beat exists to produce.",
         "properties": {
           "ecosystems": {
             "description": "Ecosystems the snapshot covers.",
@@ -13023,7 +13023,7 @@
         "type": "object"
       },
       "OAuthIdentityListResponse": {
-        "description": "Response wrapper for ``GET /v1/users/me/oauth-identities``.\n\nSorted oldest-first; the caller renders the list as \"first connected\non T\". The response has no pagination — a single user is unlikely to\naccumulate enough identities to need it (GitHub + Google + maybe a\nfuture SSO IdP).\n\n``has_password`` (M-16, additive — frozen contract allows new fields,\nnever renames): whether the caller has a usable password. Lets the\nprofile page pre-disable the Unlink button on the last identity of an\nOAuth-only account instead of surfacing the server's 409\n(``oauth_unlink_blocks_login``) after the click. The boolean is\ncomputed with the SAME criterion the 409 guard uses\n(:func:`services.oauth_identity_service.user_has_password`). The raw\n``hashed_password`` is never serialised, only this boolean.",
+        "description": "Response wrapper for ``GET /v1/users/me/oauth-identities``.\n\nSorted oldest-first; the caller renders the list as \"first connected\non T\". The response has no pagination — a single user is unlikely to\naccumulate enough identities to need it (GitHub + Google + maybe a\nfuture SSO IdP).\n\n``has_password``: whether the caller has a usable password. Lets the\nprofile page pre-disable the Unlink button on the last identity of an\nOAuth-only account instead of surfacing the server's 409\n(``oauth_unlink_blocks_login``) after the click. The boolean is\ncomputed with the SAME criterion the 409 guard uses\n(:func:`services.oauth_identity_service.user_has_password`). The raw\n``hashed_password`` is never serialised, only this boolean.",
         "properties": {
           "has_password": {
             "title": "Has Password",
@@ -13654,7 +13654,7 @@
                 "type": "null"
               }
             ],
-            "description": "SPDX short identifier of the parent license. Null for ORT custom licenses (LicenseRef-*).",
+            "description": "SPDX short identifier of the parent license. Null for custom licenses (LicenseRef-*).",
             "title": "License Spdx Id"
           },
           "link": {
@@ -13738,7 +13738,7 @@
         "type": "object"
       },
       "ObligationRef": {
-        "description": "Compact license-obligation reference attached to a component detail.\n\nM-20 — the Components drawer renders the duties carried by the\ncomponent's license(s) without a second request. This is a deliberately\nlean projection of the obligations catalog: the full drawer shape\n(affected components, truncation flags, …) stays on\n:class:`schemas.obligation_detail.ObligationDetailResponse`, reachable\nfrom the Obligations tab.",
+        "description": "Compact license-obligation reference attached to a component detail.\n\nThe Components drawer renders the duties carried by the\ncomponent's license(s) without a second request. This is a deliberately\nlean projection of the obligations catalog: the full drawer shape\n(affected components, truncation flags, …) stays on\n:class:`schemas.obligation_detail.ObligationDetailResponse`, reachable\nfrom the Obligations tab.",
         "properties": {
           "id": {
             "description": "obligations.id (catalog row).",
@@ -13753,7 +13753,7 @@
             "type": "string"
           },
           "license": {
-            "description": "Display identifier of the parent license: its SPDX short id, falling back to the license name for ORT custom licenses (LicenseRef-*) that carry no SPDX id.",
+            "description": "Display identifier of the parent license: its SPDX short id, falling back to the license name for custom licenses (LicenseRef-*) that carry no SPDX id.",
             "title": "License",
             "type": "string"
           },
@@ -14457,7 +14457,7 @@
         "type": "object"
       },
       "PolicyLooseningPreviewOut": {
-        "description": "What a group move or a group deletion would do to project policies.\n\nRead-only (unit 4-05b). The move or delete itself records the same count\nand ids in its audit row; neither waits for an approval.",
+        "description": "What a group move or a group deletion would do to project policies.\n\nRead-only. The move or delete itself records the same count\nand ids in its audit row; neither waits for an approval.",
         "properties": {
           "affected_project_count": {
             "description": "Projects whose group chain the change touches, archived ones included.",
@@ -14704,7 +14704,7 @@
             "type": "string"
           },
           "repo_full_name": {
-            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect.",
+            "description": "The project's full path. The name says `repo` because the whole surface speaks GitHub, down to `post-pr-comment` in the path; the format is the provider's. GitHub takes `owner/repo` and nothing longer. GitLab takes the full path including any groups it nests under, such as `group/subgroup/project`. Validated per provider so the service never builds an API path out of a segment count it did not expect. It must be the repository of the project's `git_url`, except in a dry run (422 otherwise).",
             "maxLength": 140,
             "minLength": 3,
             "title": "Repo Full Name",
@@ -15755,7 +15755,7 @@
             "title": "Component Outcome"
           },
           "current_user_role": {
-            "description": "The requesting user's effective role *within this project's owning team*: 'super_admin' for platform superusers, otherwise the user's membership role on the project's team ('team_admin' / 'developer'). Users who can read the project via org-wide visibility but hold no membership default to the least-privileged 'developer'. The frontend uses this (not the global JWT role) to gate team-scoped actions such as vulnerability suppression (BUG-005).",
+            "description": "The requesting user's effective role *within this project's owning team*: 'super_admin' for platform superusers, otherwise the user's membership role on the project's team ('team_admin' / 'developer'). Users who can read the project via org-wide visibility but hold no membership default to the least-privileged 'developer'. The frontend uses this (not the global JWT role) to gate team-scoped actions such as vulnerability suppression.",
             "enum": [
               "super_admin",
               "group_admin",
@@ -15775,13 +15775,13 @@
           },
           "eol_count": {
             "default": 0,
-            "description": "Phase M — count of distinct components in the anchored scan whose release cycle is past its published end-of-life (endoflife.date). A supply-chain risk axis distinct from CVEs: an EOL runtime gets no upstream fixes.",
+            "description": "Count of distinct components in the anchored scan whose release cycle is past its published end-of-life (endoflife.date). A supply-chain risk axis distinct from CVEs: an EOL runtime gets no upstream fixes.",
             "title": "Eol Count",
             "type": "integer"
           },
           "has_git_credential": {
             "default": false,
-            "description": "Feature #18 Part B — True when a private-repo git credential is configured for this project. Read-only; the plaintext and ciphertext are NEVER returned. The UI uses this to show a 'credential configured' badge and to drive the set/rotate/clear control.",
+            "description": "True when a private-repo git credential is configured for this project. Read-only; the plaintext and ciphertext are NEVER returned. The UI uses this to show a 'credential configured' badge and to drive the set/rotate/clear control.",
             "title": "Has Git Credential",
             "type": "boolean"
           },
@@ -15839,7 +15839,7 @@
           },
           "malicious_count": {
             "default": 0,
-            "description": "#26 — count of distinct components in the anchored scan that the vendored OSV MAL- snapshot lists as known-malicious. Counts only ``flagged``; a catalog that was never assessed yields 0 here, so surfaces must read snapshot presence before rendering this as reassurance.",
+            "description": "Count of distinct components in the anchored scan that the vendored OSV MAL- snapshot lists as known-malicious. Counts only ``flagged``; a catalog that was never assessed yields 0 here, so surfaces must read snapshot presence before rendering this as reassurance.",
             "title": "Malicious Count",
             "type": "integer"
           },
@@ -16551,7 +16551,7 @@
         "type": "object"
       },
       "ProjectVerdictCutover": {
-        "description": "Where one package gate's vulnerability verdicts of the project live\n(stage 2b, unit 2b-10a): on the finding layer (``cut_over``), or still on\nthe scan rows, and why.",
+        "description": "Where one package gate's vulnerability verdicts of the project live:\non the finding layer (``cut_over``), or still on the scan rows, and why.",
         "properties": {
           "check_type": {
             "enum": [
@@ -16745,7 +16745,7 @@
                 "type": "null"
               }
             ],
-            "description": "Feature #18 Part A — the optional release/version label the scan was triggered with (e.g. \"v1.2.3\"), read from ``scans.metadata.release``. ``null`` when the scan carried no release label.",
+            "description": "The optional release/version label the scan was triggered with (e.g. \"v1.2.3\"), read from ``scans.metadata.release``. ``null`` when the scan carried no release label.",
             "title": "Release"
           },
           "scan_id": {
@@ -18325,7 +18325,7 @@
         "type": "object"
       },
       "ScaVerdictConsistencyOut": {
-        "description": "The daily consistency check's last result (unit 2b-10d, plan 4.3).",
+        "description": "The daily consistency check's last result.",
         "properties": {
           "checked_at": {
             "description": "When the check ran.",
@@ -18447,7 +18447,7 @@
             "additionalProperties": {
               "type": "integer"
             },
-            "description": "Of the `cut_over` pairs, those finalized instead (stage 2b-16b: their verdict moved without a first resolution or an SLA start, and live judgment takes them from their next default branch scan), by the reason they were finalized for, every reason present.",
+            "description": "Of the `cut_over` pairs, those finalized instead (their verdict moved without a first resolution or an SLA start, and live judgment takes them from their next default branch scan), by the reason they were finalized for, every reason present.",
             "propertyNames": {
               "enum": [
                 "upload_only",
@@ -18594,7 +18594,7 @@
       },
       "ScanCreate": {
         "additionalProperties": false,
-        "description": "Inbound payload for POST /v1/projects/{project_id}/scans.\n\n`kind` selects the scan pipeline (source = cdxgen + ORT + DT;\ncontainer = Trivy). All scan inputs (git_ref, image_ref, ORT options)\ntravel inside `metadata` so the schema does not have to grow a field\nevery time the pipeline learns a new knob.",
+        "description": "Inbound payload for POST /v1/projects/{project_id}/scans.\n\n`kind` selects the scan pipeline (source tree, container image or\nuploaded SBOM). All scan inputs (git_ref, image_ref and the options)\ntravel inside `metadata`, so the schema does not have to grow a field\nevery time the pipeline learns a new option.",
         "properties": {
           "kind": {
             "default": "source",
@@ -19226,7 +19226,7 @@
         "type": "object"
       },
       "SearchFacetBucket": {
-        "description": "One facet value and how many results carry it.\n\nCounts are computed over the whole matching set, not the current page —\na facet that only counted the visible rows would tell the user nothing\nabout what clicking it would do. Whole here means \"up to\n``services.search_results_service.RESULT_COUNT_CAP``\" (Q3,\n2026-08-24): when the page's ``counts_capped`` is true, every bucket's\n``count`` is a floor rather than the true count too, since it was tallied\nfrom the same bounded window ``total`` was.",
+        "description": "One facet value and how many results carry it.\n\nCounts are computed over the whole matching set, not the current page —\na facet that only counted the visible rows would tell the user nothing\nabout what clicking it would do. Whole here means \"up to\nthe result cap\": when the page's ``counts_capped`` is true, every bucket's\n``count`` is a floor rather than the true count too, since it was tallied\nfrom the same bounded window ``total`` was.",
         "properties": {
           "count": {
             "title": "Count",
@@ -22652,7 +22652,7 @@
         "type": "object"
       },
       "TicketStatusRefreshOut": {
-        "description": "Response of POST /vulnerability_findings/{id}/ticket-status/refresh (#385).\n\nAlways 200 once the finding itself was found and had a `ticket_url` to\ncheck; a failed OUTBOUND call (no credential, SSRF-rejected URL, the\ntracker rejecting the token, the issue not existing) is not an HTTP\nerror, it is `ticket_check_error` carrying why. See\n`services.ticket_status_service`'s module docstring.",
+        "description": "Response of POST /vulnerability_findings/{id}/ticket-status/refresh.\n\nAlways 200 once the finding itself was found and had a `ticket_url` to\ncheck; a failed OUTBOUND call (no credential, SSRF-rejected URL, the\ntracker rejecting the token, the issue not existing) is not an HTTP\nerror, it is `ticket_check_error` carrying why.",
         "properties": {
           "finding_id": {
             "format": "uuid",
@@ -23223,7 +23223,7 @@
             "title": "Db Version"
           },
           "freshness": {
-            "description": "``fresh`` (< 7d), ``stale`` (7-14d), ``very_stale`` (> 14d), or ``unknown`` (DB not yet downloaded).",
+            "description": "``fresh`` (< 7d), ``stale`` (7 to 14 days), ``very_stale`` (> 14d), or ``unknown`` (DB not yet downloaded).",
             "enum": [
               "fresh",
               "stale",
@@ -23469,7 +23469,7 @@
                 "type": "null"
               }
             ],
-            "description": "Version that remediates THIS CVE for THIS component (per-finding, v2.2). ``null`` when the scanner reported no fix — which forces the whole cluster's ``reason`` to ``no_fix_version``.",
+            "description": "Version that remediates THIS CVE for THIS component (per-finding). ``null`` when the scanner reported no fix, which forces the whole cluster's ``reason`` to ``no_fix_version``.",
             "example": "4.17.21",
             "title": "Fixed Version"
           },
@@ -23567,7 +23567,7 @@
         "type": "object"
       },
       "UpgradeRecommendation": {
-        "description": "Minimum-safe-upgrade recommendation for a finding's component (v2.2 2.2-a3).\n\nComputed from the per-finding ``fixed_version`` values (2.2-a1) of *all* the\ncomponent's open CVEs in the same scan: ``recommended_version`` is their\nsemver maximum — the lowest version that resolves every open finding for\nthis component at once. ``null`` ``recommended_version`` with a ``reason``\nmeans we declined to recommend (see below); the UI then shows a \"no\nrecommendation\" hint rather than a misleading partial upgrade.\n\nThe ``direct`` / ``max_severity`` / ``max_epss`` fields are *priority\nsignals* (not used to compute the version) so the drawer / PR comment can\nflag the highest-leverage upgrades — a direct dependency with a high-EPSS\ncritical CVE is the one to bump first.",
+        "description": "Minimum-safe-upgrade recommendation for a finding's component.\n\nComputed from the per-finding ``fixed_version`` values of *all* the\ncomponent's open CVEs in the same scan: ``recommended_version`` is their\nsemver maximum — the lowest version that resolves every open finding for\nthis component at once. ``null`` ``recommended_version`` with a ``reason``\nmeans we declined to recommend (see below); the UI then shows a \"no\nrecommendation\" hint rather than a misleading partial upgrade.\n\nThe ``direct`` / ``max_severity`` / ``max_epss`` fields are *priority\nsignals* (not used to compute the version) so the drawer / PR comment can\nflag the highest-leverage upgrades — a direct dependency with a high-EPSS\ncritical CVE is the one to bump first.",
         "properties": {
           "direct": {
             "description": "Priority signal: the component is a direct dependency (the scan's ``direct`` flag or graph depth == 1) — actionable in the developer's own manifest right now.",
@@ -24038,7 +24038,7 @@
       },
       "VexOrigin": {
         "additionalProperties": true,
-        "description": "Provenance of the VEX document that drove a finding's last transition.\n\nPopulated only when ``analysis_source == 'vex_import'`` (NULL otherwise).\nShape mirrors what ``services/vex_import.py`` persists onto the\n``vex_origin`` JSONB column: the document @id / serialNumber, author,\ndocument timestamp, the VEX status the matching statement carried, and when\nthe import ran. All fields are optional because the two VEX dialects carry\ndifferent provenance and producers routinely omit fields.\n\nSecurity note: every field here is analyst-/document-supplied text. The\nfrontend renders it via React's default text escaping (never\n``dangerouslySetInnerHTML``); the storage layer already strips control\nchars / NULs. ``extra=\"allow\"`` keeps any future provenance key the import\npersists, but the UI only renders the typed fields.",
+        "description": "Provenance of the VEX document that drove a finding's last transition.\n\nPopulated only when ``analysis_source == 'vex_import'`` (NULL otherwise).\nCarries the document @id / serialNumber, author, document timestamp, the VEX\nstatus the matching statement carried, and when the import ran. All fields are\noptional because the two VEX dialects carry different provenance and producers\nroutinely omit fields.\n\nSecurity note: every field here is analyst-/document-supplied text. The\nfrontend renders it via React's default text escaping (never\n``dangerouslySetInnerHTML``); the storage layer already strips control\nchars / NULs. ``extra=\"allow\"`` keeps any future provenance key the import\npersists, but the UI only renders the typed fields.",
         "properties": {
           "author": {
             "anyOf": [
@@ -24122,7 +24122,7 @@
       },
       "VulnerabilityAssignmentUpdate": {
         "additionalProperties": false,
-        "description": "PATCH body for /vulnerability_findings/{id}/assignment (ER28a).\n\nEvery field is optional and every field is nullable, which are different\nthings here. An ABSENT field is left alone; a field sent as ``null`` is\ncleared. Without that distinction there is no way to unassign a finding,\nbecause \"no assignee\" and \"do not touch the assignee\" would look the same\non the wire. The server reads ``model_fields_set`` to tell them apart, so\n``{\"assignee_user_id\": null}`` unassigns and ``{}`` is rejected rather\nthan silently doing nothing.",
+        "description": "PATCH body for /vulnerability_findings/{id}/assignment.\n\nEvery field is optional and every field is nullable, which are different\nthings here. An ABSENT field is left alone; a field sent as ``null`` is\ncleared. Without that distinction there is no way to unassign a finding,\nbecause \"no assignee\" and \"do not touch the assignee\" would look the same\non the wire. The server reads ``model_fields_set`` to tell them apart, so\n``{\"assignee_user_id\": null}`` unassigns and ``{}`` is rejected rather\nthan silently doing nothing.",
         "properties": {
           "assignee_user_id": {
             "anyOf": [
@@ -24291,7 +24291,7 @@
                 "type": "null"
               }
             ],
-            "description": "Short machine-readable OUTCOME code. Failure codes: ``not_found`` / ``forbidden`` / ``invalid_transition``. Success codes: ``already_at_target`` for an idempotent no-op (M-29 — the row was already in the requested status; ``success=true``). ``null`` for a row that was actually transitioned.",
+            "description": "Short machine-readable OUTCOME code. Failure codes: ``not_found`` / ``forbidden`` / ``invalid_transition`` / ``justification_required``. Success codes: ``already_at_target`` for an idempotent no-op (the row was already in the requested status; ``success=true``). ``null`` for a row that was actually transitioned.",
             "title": "Error"
           },
           "finding_id": {
@@ -24300,7 +24300,7 @@
             "type": "string"
           },
           "status_code": {
-            "description": "HTTP-style status for this row: 200 (transitioned OR already at target — both success), 403 (role insufficient for `→ suppressed`), 404 (id not found in this project), 422 (transition not allowed by the matrix).",
+            "description": "HTTP-style status for this row: 200 (transitioned OR already at target — both success), 403 (role insufficient for `→ suppressed`), 404 (id not found in this project), 422 (transition not allowed by the matrix, or the target needs a justification).",
             "maximum": 599.0,
             "minimum": 200.0,
             "title": "Status Code",
@@ -24344,7 +24344,7 @@
                 "type": "null"
               }
             ],
-            "description": "Free-form note recorded as ``analysis_justification`` on every successfully-transitioned row. Omit to leave each row's existing justification untouched.",
+            "description": "Free-form note recorded as ``analysis_justification`` on every successfully-transitioned row. ``exploitable``, ``not_affected`` and ``false_positive`` need at least 10 characters; a row that would move there without them is a per-row 422. For other targets, omit to leave each row's existing justification untouched.",
             "title": "Justification"
           },
           "target_status": {
@@ -24371,7 +24371,7 @@
       },
       "VulnerabilityDetailResponse": {
         "additionalProperties": false,
-        "description": "Full drawer payload for a single vulnerability_findings row.\n\n``extra=\"forbid\"``: the API builds this response with\n``model_validate(payload)`` against the service's payload dict rather than\nnaming each field by hand (issue #382: a hand-maintained kwarg list\ndropped fields the service already computed). ``forbid`` is the half of\nthat fix a plain ``model_validate`` would not give on its own: without it,\na payload key this model does not declare is silently discarded instead of\nsurfacing the drift as a 500. A field the payload FAILS to include is\nstill caught here too, because most fields have no default, so Pydantic\nraises rather than filling in ``null``.",
+        "description": "Full drawer payload for a single vulnerability_findings row.\n\n``extra=\"forbid\"``: the API builds this response with\n``model_validate(payload)`` against the service's payload dict rather than\nnaming each field by hand (a hand-maintained kwarg list can drop\nfields the service already computed). ``forbid`` is the half of\nthat fix a plain ``model_validate`` would not give on its own: without it,\na payload key this model does not declare is silently discarded instead of\nsurfacing the drift as a 500. A field the payload FAILS to include is\nstill caught here too, because most fields have no default, so Pydantic\nraises rather than filling in ``null``.",
         "properties": {
           "affected_components": {
             "items": {
@@ -24583,7 +24583,7 @@
             "title": "Epss Score"
           },
           "first_detected_at": {
-            "description": "When this (component_version × CVE) pair was FIRST detected in the project (X1 SLA/aging). Carried forward across re-scans / re-matches; falls back to ``created_at`` for rows written before the SLA feature.",
+            "description": "When this (component_version × CVE) pair was FIRST detected in the project (SLA and aging). Carried forward across re-scans / re-matches; falls back to ``created_at`` for rows written before the SLA feature.",
             "format": "date-time",
             "title": "First Detected At",
             "type": "string"
@@ -24718,7 +24718,7 @@
                 "type": "null"
               }
             ],
-            "description": "Tri-state reachability signal (v2.3). ``true`` = the vulnerable symbol is reachable on the project's call graph; ``false`` = analysed and NOT reachable; ``null`` = not analysed. Drives the drawer's reachability badge.",
+            "description": "Tri-state reachability signal. ``true`` = the vulnerable symbol is reachable on the project's call graph; ``false`` = analysed and NOT reachable; ``null`` = not analysed. Drives the drawer's reachability badge.",
             "example": true,
             "title": "Reachable"
           },
@@ -24904,7 +24904,7 @@
                 "type": "null"
               }
             ],
-            "description": "The tracker's own status name, from the last time somebody clicked 'refresh ticket status' (#385). `null` if nobody ever has.",
+            "description": "The tracker's own status name, from the last time somebody clicked 'refresh ticket status'. `null` if nobody ever has.",
             "title": "Ticket Status"
           },
           "ticket_url": {
@@ -24933,7 +24933,7 @@
                 "type": "null"
               }
             ],
-            "description": "Minimum-safe-upgrade recommendation for this finding's component (v2.2 2.2-a3). ``null`` only on legacy responses; otherwise present with a ``reason`` even when no concrete version could be recommended."
+            "description": "Minimum-safe-upgrade recommendation for this finding's component. ``null`` only on legacy responses; otherwise present with a ``reason`` even when no concrete version could be recommended."
           },
           "verdict_cut_over": {
             "default": false,
@@ -25098,7 +25098,7 @@
           },
           "component_license_category": {
             "default": "unknown",
-            "description": "W2 #33 — commercial-SCA-style 'License risk axis' alongside severity/EPSS. Worst-category license attached to THIS row's component_version in this scan (mirrors the components-tab classification, sharing _license_rank_case so the two tabs never disagree). ``unknown`` when the cv has no license finding in this scan; never invented. Kept alongside ``affected_component_license_category`` for back-compat — both fields encode the same value but ``component_license_category`` is non-null (defaults to ``unknown``) and the new field is null-bearing so the UI can tell 'never had a license finding' from a stale-cached row.",
+            "description": "'License risk axis' alongside severity/EPSS. Worst-category license attached to THIS row's component_version in this scan (mirrors the components-tab classification, sharing _license_rank_case so the two tabs never disagree). ``unknown`` when the cv has no license finding in this scan; never invented. Kept alongside ``affected_component_license_category`` for back-compat — both fields encode the same value but ``component_license_category`` is non-null (defaults to ``unknown``) and the new field is null-bearing so the UI can tell 'never had a license finding' from a stale-cached row.",
             "enum": [
               "forbidden",
               "conditional",
@@ -25205,7 +25205,7 @@
             "title": "Epss Score"
           },
           "first_detected_at": {
-            "description": "When this (component_version × CVE) pair was FIRST detected in the project (X1 SLA/aging). Carried forward across re-scans and re-matches — unlike ``discovered_at``, which resets with every new scan's finding row. Falls back to ``discovered_at`` for rows written before the SLA feature.",
+            "description": "When this (component_version × CVE) pair was FIRST detected in the project (SLA and aging). Carried forward across re-scans and re-matches — unlike ``discovered_at``, which resets with every new scan's finding row. Falls back to ``discovered_at`` for rows written before the SLA feature.",
             "format": "date-time",
             "title": "First Detected At",
             "type": "string"
@@ -25299,7 +25299,7 @@
                 "type": "null"
               }
             ],
-            "description": "Tri-state reachability signal (v2.3). ``true`` = the vulnerable symbol is reachable on the project's call graph; ``false`` = an analyser ran and concluded it is NOT reachable; ``null`` = not analysed (no reachability run, or the package was out of the analyser's language scope). Drives the list's reachability badge and the ``?reachable=`` filter / ``sort=reachable`` ranking.",
+            "description": "Tri-state reachability signal. ``true`` = the vulnerable symbol is reachable on the project's call graph; ``false`` = an analyser ran and concluded it is NOT reachable; ``null`` = not analysed (no reachability run, or the package was out of the analyser's language scope). Drives the list's reachability badge and the ``?reachable=`` filter / ``sort=reachable`` ranking.",
             "example": true,
             "title": "Reachable"
           },
@@ -25518,7 +25518,7 @@
         "description": "Compact CVE reference attached to a component detail.",
         "properties": {
           "cve_id": {
-            "description": "DT/NVD external id (e.g. CVE-2024-1234, GHSA-...).",
+            "description": "External id (e.g. CVE-2024-1234, GHSA-...).",
             "title": "Cve Id",
             "type": "string"
           },
@@ -25581,7 +25581,7 @@
                 "type": "null"
               }
             ],
-            "description": "Version that remediates this CVE for this component, when the scan pipeline could determine one from DT findings (v2.2). ``null`` when DT reported no fix version, or for findings scanned before v2.2.",
+            "description": "Version that remediates this CVE for this component, when the scan pipeline could determine one from the scanner data. ``null`` when the scanner reported no fix version, or for findings from old scans.",
             "title": "Fixed Version"
           },
           "severity": {
@@ -25998,26 +25998,6 @@
           "204": {
             "description": "Successful Response"
           },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -26029,11 +26009,7 @@
             "description": "Validation error"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Request a password reset link (public, rate limited)",
         "tags": [
           "auth"
@@ -26119,26 +26095,6 @@
           "204": {
             "description": "Successful Response"
           },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -26150,11 +26106,7 @@
             "description": "Validation error"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Logout (revoke refresh cookie)",
         "tags": [
           "auth"
@@ -26243,16 +26195,6 @@
             },
             "description": "Not authenticated"
           },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -26264,11 +26206,7 @@
             "description": "Validation error"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Finish a sign-in by supplying the second factor (public, rate limited)",
         "tags": [
           "auth"
@@ -26277,7 +26215,7 @@
     },
     "/auth/oauth/providers": {
       "get": {
-        "description": "Public — no authentication required (explicit exception to CLAUDE.md\ncore rule #12: the consumer is the anonymous /login page, which must\ndecide which OAuth sign-in buttons to render BEFORE any credential\nexists).\n\nAlways lists every supported provider with a bare ``configured``\nboolean. ``configured`` is ``True`` only when both the client id AND\nclient secret are set — the same condition under which\n``/{provider}/authorize`` actually works (M-15: a half-configured or\nunconfigured provider previously surfaced as a rendered button that\n503'd on click).\n\nSecurity: the response carries booleans only — never client ids,\nsecrets, or any other configuration detail.",
+        "description": "Public: no authentication required (the consumer is the anonymous /login\npage, which must decide which OAuth sign-in buttons to render BEFORE\nany credential exists).\n\nAlways lists every supported provider with a bare ``configured``\nboolean. ``configured`` is ``True`` only when both the client id AND\nclient secret are set — the same condition under which\n``/{provider}/authorize`` actually works (a half-configured provider would\nrender a button that answers 503 on click).\n\nSecurity: the response carries booleans only — never client ids,\nsecrets, or any other configuration detail.",
         "operationId": "oauth_providers_auth_oauth_providers_get",
         "responses": {
           "200": {
@@ -26300,7 +26238,7 @@
     },
     "/auth/oauth/{provider}/authorize": {
       "get": {
-        "description": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state, or first to this\nroute on the portal's public address when it was opened on another host\nname (:func:`_start_at_public_address`). Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 503 Problem Details when the portal's own address is unknown (see\n    :func:`_redirect_uri_for`).\n  - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC\n    issuer's discovery document cannot be fetched or used.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
+        "description": "Public — no authentication required.\n\n302 → provider's authorize URL with a signed state, or first to this\nroute on the portal's public address when it was opened on another host\nname. Returns:\n  - 503 + ``oauth_provider_disabled`` Problem Details when the\n    provider's client id/secret is not configured.\n  - 503 Problem Details when the portal's own address is unknown (see\n    :func:`_redirect_uri_for`).\n  - 503 + ``oauth_provider_unreachable`` Problem Details when the OIDC\n    issuer's discovery document cannot be fetched or used.\n  - 404 Problem Details when the provider name is unknown (FastAPI's\n    Literal[] gate normally catches this; the explicit branch survives\n    future enum widening).\n  - 403 ``demo_read_only`` Problem Details when the deployment runs in\n    read-only live-demo mode (OAuth sign-in is a write; see\n    :func:`_demo_read_only_blocked`).\n  - 429 when an IP exceeds ``OAUTH_AUTHORIZE_RATE_LIMIT``. Looser than\n    the login limit on purpose: there is no credential to guess here, and\n    an office behind one NAT address signs in together. The limit is a\n    backstop; what actually bounds the cost of a cold discovery cache is\n    the provider's own failure cache.",
         "operationId": "oauth_authorize_auth_oauth__provider__authorize_get",
         "parameters": [
           {
@@ -26598,26 +26536,6 @@
           "204": {
             "description": "Successful Response"
           },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -26629,11 +26547,7 @@
             "description": "Validation error"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Confirm a password reset using a one-shot token (public, rate limited)",
         "tags": [
           "auth"
@@ -26642,7 +26556,7 @@
     },
     "/health": {
       "get": {
-        "description": "Cheap PURE-LIVENESS probe used by docker-compose / k8s liveness checks.\n\nPUBLIC / unauthenticated (CLAUDE.md rule #12 explicit exception). This proves\nonly that the uvicorn process is accepting requests — it does NOT touch the\ndatabase and says nothing about schema state. For \"is the schema migrated and\nsafe to serve traffic / start workers\", use GET /health/ready (api/v1/health.py).\n\nv2.1 Track B (B5): also surfaces ``demo_read_only`` so the SPA can render the\nread-only banner and disable write actions without needing a separate build.\nThe flag is resolved at request time (CLAUDE.md rule #11), so the same image\nbehaves correctly whether DEMO_READ_ONLY is set or not.\n\nAlso surfaces ``demo_sandbox_scans`` — only true when the read-only demo has\nthe opt-in sandbox carve-out enabled (both ``DEMO_READ_ONLY`` and\n``DEMO_ALLOW_SANDBOX_SCANS``). The SPA uses it to re-enable the bounded\nscan / SBOM-ingest affordances on the Demo Sandbox project while keeping\nevery other write disabled.",
+        "description": "Cheap PURE-LIVENESS probe used by docker-compose / k8s liveness checks.\n\nPUBLIC / unauthenticated. This proves only that the uvicorn process is accepting\nrequests; it does NOT touch the database and says nothing about schema state.\nFor \"is the schema migrated and safe to serve traffic / start workers\", use GET\n/health/ready.\n\nAlso surfaces ``demo_read_only`` so the SPA can render the read-only banner and\ndisable write actions without needing a separate build. The flag is resolved at\nrequest time, so the same image behaves correctly whether DEMO_READ_ONLY is set\nor not.\n\nAlso surfaces ``demo_sandbox_scans`` — only true when the read-only demo has\nthe opt-in sandbox carve-out enabled (both ``DEMO_READ_ONLY`` and\n``DEMO_ALLOW_SANDBOX_SCANS``). The SPA uses it to re-enable the bounded\nscan / SBOM-ingest affordances on the Demo Sandbox project while keeping\nevery other write disabled.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -26667,7 +26581,7 @@
     },
     "/health/ready": {
       "get": {
-        "description": "Return 200 when the DB schema matches the Alembic HEAD, else 503.\n\nPUBLIC: no auth dependency by design (probe endpoint — see module docstring\nand CLAUDE.md core rule #12). The check is read-only (a single SELECT on\n``alembic_version`` plus an in-image read of the script tree).\n\nThe ``redis`` field is observational only (issue #399): it never changes\nthe status code, so a Redis outage does not pull the backend out of an\norchestrator's rotation for a dependency the request path already fails\nopen through. See ``core.readiness`` for the reasoning.",
+        "description": "Return 200 when the DB schema matches the Alembic HEAD, else 503.\n\nPUBLIC: no auth dependency by design (probe endpoint). The check is read-only (a\nsingle SELECT on ``alembic_version`` plus an in-image read of the script tree).\n\nThe ``redis`` field is observational only: it never changes the status code, so\na Redis outage does not pull the backend out of an orchestrator's rotation for a\ndependency the request path already fails open through.",
         "operationId": "health_ready_health_ready_get",
         "responses": {
           "200": {
@@ -26895,7 +26809,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Active API-key count by stored-hash format (bcrypt vs HMAC-SHA256, A5)",
+        "summary": "Active API-key count by stored-hash format (bcrypt vs HMAC-SHA256)",
         "tags": [
           "admin",
           "admin"
@@ -27812,7 +27726,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Disk usage telemetry (admin) — workspace / DT volume / Postgres / Redis",
+        "summary": "Disk usage telemetry (admin): workspace / Postgres / Redis",
         "tags": [
           "admin",
           "admin"
@@ -27926,7 +27840,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "System health summary (admin) — postgres / redis / celery / DT / disk",
+        "summary": "System health summary (admin): postgres / redis / celery / disk",
         "tags": [
           "admin",
           "admin"
@@ -32082,26 +31996,6 @@
           "204": {
             "description": "Successful Response"
           },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -32113,11 +32007,7 @@
             "description": "Validation error"
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Report a frontend render crash",
         "tags": [
           "client-errors"
@@ -32683,7 +32573,7 @@
     },
     "/v1/gate-policies/effective/{project_id}": {
       "get": {
-        "description": "Resolve the policy, then fill the gaps the way the gate itself does.\n\nA value shown here without saying where it came from invites the wrong\nedit: an operator who sees a threshold and assumes their group set it will\nlook for a row that does not exist. ``sources`` names the group(s) or\norganization that supplied each value, with ``deployment`` for the ones\nno policy decided. ``sources_legacy`` is the deprecated pre-group-hierarchy\nstring form of the same information (see its own docstring).\n\nThis endpoint used to resolve and return a project's policy with no\nteam/group membership check at all -- ``require_role(\"viewer\")`` is a\ncoarse, route-level floor, not a project-scoped one. Once ``sources``\nstarted naming the actual contributing groups, that gap widened from\nleaking \"a threshold is team-set\" to leaking real group names and the\nancestor chain to any authenticated stranger. Hidden rather than\nrefused, same as ``get_team_policy``'s own scope check below: existence\nof another organization's project/group is not this caller's business\neither.",
+        "description": "Resolve the policy, then fill the gaps the way the gate itself does.\n\nA value shown here without saying where it came from invites the wrong\nedit: an operator who sees a threshold and assumes their group set it will\nlook for a row that does not exist. ``sources`` names the group(s) or\norganization that supplied each value, with ``deployment`` for the ones\nno policy decided. ``sources_legacy`` is the deprecated pre-group-hierarchy\nstring form of the same information.\n\nA project whose group the caller cannot read answers 404, the same as one\nthat does not exist.",
         "operationId": "effective_policy_endpoint_v1_gate_policies_effective__project_id__get",
         "parameters": [
           {
@@ -35006,7 +34896,7 @@
     },
     "/v1/inventory/components/export.csv": {
       "get": {
-        "description": "The same rows the list endpoint would return, without the paging.\n\nThe scope is the caller's own: the list service resolves which teams the\nactor can read and the export calls that same service, so a member of one\nteam never receives another team's packages.\n\n``sort``/``order`` are still accepted and validated but no longer decide\nthe exported rows' order (#463): the export walks a fixed key (the\ncomponent id) instead, since this is the org-wide rollup, the export\nmost likely to reach a depth where ``OFFSET``'s cost matters.",
+        "description": "The same rows the list endpoint would return, without the paging.\n\nThe scope is the caller's own: the list service resolves which teams the\nactor can read and the export calls that same service, so a member of one\nteam never receives another team's packages.\n\n``sort``/``order`` are still accepted and validated but no longer decide\nthe exported rows' order: the export walks a fixed key (the\ncomponent id) instead, since this is the org-wide rollup, the export\nmost likely to reach a depth where ``OFFSET``'s cost matters.",
         "operationId": "export_inventory_components_csv_endpoint_v1_inventory_components_export_csv_get",
         "parameters": [
           {
@@ -37935,7 +37825,7 @@
     },
     "/v1/projects/{project_id}/assignable-members": {
       "get": {
-        "description": "Who may be named as the owner of a finding or an obligation here.\n\nAddressed by project rather than by team because that is what a caller\nholds: the screen is a project's finding list, and asking it for a team id\nwould mean handing out team ids to look work up by. The team is derived\nhere, and access is the project's own rule.\n\n``developer`` for the same reason the assignment PATCH is: a caller who may\nperform an assignment has to be able to compose one, and a list gated\nhigher would leave the write reachable only by somebody who already knew\nthe id.\n\nThe set is exactly what ``services.assignee`` will accept, because both go\nthrough one predicate rather than two copies of three conditions.\n\nA premise the group-hierarchy cascade broke, and this PR closed\n------------------------------------------------------------------------\nDeriving the team from the project used to be safe because reaching a\nproject meant being on its team, full stop. A later change made\n``get_project`` above cascade-aware (it now runs its team gate through\n``core.authz.assert_team_access`` / ``can_access_group``, same as every\nother single-resource surface), so that premise no longer holds\nunconditionally: with the cascade flag on, an actor can reach\n``get_project`` through an ANCESTOR group's direct membership, without\nbeing a direct member of ``project.team_id`` itself.\n\n``services.assignee`` (the picker below, and the write-time eligibility\ncheck the assignment PATCH uses) already anticipated this: PR 2-C widened\nit to the project's team's ancestors when\n:func:`core.config.group_cascade_enabled` is on, specifically so this\nroute would not need a second, coordinated change once ``get_project``\nitself was cascaded. It was. So this route's set stays exactly what\n``services.assignee`` accepts, in both flag states, with no change needed\nhere.\n\nOrganization-wide visibility (a *different* widening, not the group\ncascade) would still end the \"reaching a project means being on its\nteam\" premise for ``get_project`` itself. Somebody on another team could\nthen read the project, and this route would hand them its members,\nwhich is the enumeration the tests here refuse. Whoever enables it has\nto decide what this endpoint does: most likely keep it on team\nmembership rather than on project access, since being allowed to read a\nproject's findings is not the same as being allowed to list the people\non it.\n\n``core.authz.team_scope_filter`` carries a pointer back here, because\nthat is the file the change lands in.",
+        "description": "Who may be named as the owner of a finding or an obligation here.\n\nAddressed by project rather than by team because that is what a caller\nholds: the screen is a project's finding list, and asking it for a team id\nwould mean handing out team ids to look work up by. The team is derived\nhere, and access is the project's own rule.\n\n``developer`` for the same reason the assignment PATCH is: a caller who may\nperform an assignment has to be able to compose one, and a list gated\nhigher would leave the write reachable only by somebody who already knew\nthe id.\n\nThe set is exactly what ``services.assignee`` will accept, because both go\nthrough one predicate rather than two copies of three conditions.",
         "operationId": "list_assignable_members_endpoint_v1_projects__project_id__assignable_members_get",
         "parameters": [
           {
@@ -38137,7 +38027,7 @@
             }
           },
           {
-            "description": "Filter to licenses carrying this outbound-conflict verdict (gap #27). Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
+            "description": "Filter to licenses carrying this outbound-conflict verdict. Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
             "in": "query",
             "name": "conflict",
             "required": false,
@@ -38151,7 +38041,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to licenses carrying this outbound-conflict verdict (gap #27). Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
+              "description": "Filter to licenses carrying this outbound-conflict verdict. Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
               "title": "Conflict"
             }
           },
@@ -38350,7 +38240,7 @@
             }
           },
           {
-            "description": "W2 #31 — Direct/Transitive toggle. ``true`` keeps only direct deps (graph depth 1), ``false`` only transitive (or graph-less) deps. Omit to include both. commercial-SCA equivalent of the 'Dependency type' facet.",
+            "description": "Direct/Transitive toggle. ``true`` keeps only direct deps (graph depth 1), ``false`` only transitive (or graph-less) deps. Omit to include both.",
             "in": "query",
             "name": "direct",
             "required": false,
@@ -38363,12 +38253,12 @@
                   "type": "null"
                 }
               ],
-              "description": "W2 #31 — Direct/Transitive toggle. ``true`` keeps only direct deps (graph depth 1), ``false`` only transitive (or graph-less) deps. Omit to include both. commercial-SCA equivalent of the 'Dependency type' facet.",
+              "description": "Direct/Transitive toggle. ``true`` keeps only direct deps (graph depth 1), ``false`` only transitive (or graph-less) deps. Omit to include both.",
               "title": "Direct"
             }
           },
           {
-            "description": "W2 #31 — commercial-SCA-style 'Usage' facet. Repeatable; accepted values: ``required``, ``optional``, ``excluded`` (only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope bucket — common for SBOMs that don't encode scope). Unknown values are dropped, so a query that filters only by unknown values returns an empty page (not a 422). Omit to include all.",
+            "description": "'Usage' facet. Repeatable; accepted values: ``required``, ``optional``, ``excluded`` (only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope bucket — common for SBOMs that don't encode scope). Unknown values are dropped, so a query that filters only by unknown values returns an empty page (not a 422). Omit to include all.",
             "in": "query",
             "name": "dependency_scope",
             "required": false,
@@ -38384,12 +38274,12 @@
                   "type": "null"
                 }
               ],
-              "description": "W2 #31 — commercial-SCA-style 'Usage' facet. Repeatable; accepted values: ``required``, ``optional``, ``excluded`` (only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope bucket — common for SBOMs that don't encode scope). Unknown values are dropped, so a query that filters only by unknown values returns an empty page (not a 422). Omit to include all.",
+              "description": "'Usage' facet. Repeatable; accepted values: ``required``, ``optional``, ``excluded`` (only with ``DEPENDENCY_SCOPE_EXCLUDED_ENABLED``), ``unspecified`` (the NULL-scope bucket — common for SBOMs that don't encode scope). Unknown values are dropped, so a query that filters only by unknown values returns an empty page (not a 422). Omit to include all.",
               "title": "Dependency Scope"
             }
           },
           {
-            "description": "Phase M — end-of-life facet. ``true`` keeps only components whose release cycle is past its published end-of-life (endoflife.date); ``false`` keeps everything else, including untracked components. Omit to include both. Boolean mirrors the KEV filter UX.",
+            "description": "End-of-life facet. ``true`` keeps only components whose release cycle is past its published end-of-life (endoflife.date); ``false`` keeps everything else, including untracked components. Omit to include both. Boolean mirrors the KEV filter UX.",
             "in": "query",
             "name": "eol",
             "required": false,
@@ -38402,7 +38292,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Phase M — end-of-life facet. ``true`` keeps only components whose release cycle is past its published end-of-life (endoflife.date); ``false`` keeps everything else, including untracked components. Omit to include both. Boolean mirrors the KEV filter UX.",
+              "description": "End-of-life facet. ``true`` keeps only components whose release cycle is past its published end-of-life (endoflife.date); ``false`` keeps everything else, including untracked components. Omit to include both. Boolean mirrors the KEV filter UX.",
               "title": "Eol"
             }
           },
@@ -38425,7 +38315,7 @@
             }
           },
           {
-            "description": "Known-malicious facet (#26). ``true`` keeps only components the vendored OSV MAL- snapshot lists as published-to-attack; ``false`` keeps everything else, INCLUDING components that were never assessed. Omit to include both. Note the asymmetry with ``eol``: this axis is not a vulnerability — a flagged package is removed and its reachable credentials rotated, not upgraded — so it creates no finding and never enters severity counts.",
+            "description": "Known-malicious facet. ``true`` keeps only components the vendored OSV MAL- snapshot lists as published-to-attack; ``false`` keeps everything else, INCLUDING components that were never assessed. Omit to include both. Note the asymmetry with ``eol``: this axis is not a vulnerability — a flagged package is removed and its reachable credentials rotated, not upgraded — so it creates no finding and never enters severity counts.",
             "in": "query",
             "name": "malicious",
             "required": false,
@@ -38438,7 +38328,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Known-malicious facet (#26). ``true`` keeps only components the vendored OSV MAL- snapshot lists as published-to-attack; ``false`` keeps everything else, INCLUDING components that were never assessed. Omit to include both. Note the asymmetry with ``eol``: this axis is not a vulnerability — a flagged package is removed and its reachable credentials rotated, not upgraded — so it creates no finding and never enters severity counts.",
+              "description": "Known-malicious facet. ``true`` keeps only components the vendored OSV MAL- snapshot lists as published-to-attack; ``false`` keeps everything else, INCLUDING components that were never assessed. Omit to include both. Note the asymmetry with ``eol``: this axis is not a vulnerability — a flagged package is removed and its reachable credentials rotated, not upgraded — so it creates no finding and never enters severity counts.",
               "title": "Malicious"
             }
           },
@@ -38568,7 +38458,7 @@
     },
     "/v1/projects/{project_id}/components/export.csv": {
       "get": {
-        "description": "The same rows the list endpoint would return, without the paging.\n\nFilters are applied by the list service itself rather than by a second\nquery, so the file and the screen cannot disagree, and the cross-team\ncheck the list performs is the one this performs.\n\n``sort``/``order`` are still accepted and validated but no longer decide\nthe exported rows' order (#463): the export walks a fixed key (the\ncomponent_version id) instead, so a bill of materials that reaches real\ndepth does not pay for ``OFFSET``'s cost growing with it.",
+        "description": "The same rows the list endpoint would return, without the paging.\n\nFilters are applied by the list service itself rather than by a second\nquery, so the file and the screen cannot disagree, and the cross-team\ncheck the list performs is the one this performs.\n\n``sort``/``order`` are still accepted and validated but no longer decide\nthe exported rows' order: the export walks a fixed key (the\ncomponent_version id) instead, so a bill of materials that reaches real\ndepth does not pay for ``OFFSET``'s cost growing with it.",
         "operationId": "export_project_components_csv_endpoint_v1_projects__project_id__components_export_csv_get",
         "parameters": [
           {
@@ -40929,7 +40819,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Risk score, gate verdict, KEV deadlines, approvals and trend (W17 band)",
+        "summary": "Risk score, gate verdict, KEV deadlines, approvals and trend",
         "tags": [
           "projects"
         ]
@@ -41050,7 +40940,7 @@
             }
           },
           {
-            "description": "Filter to licenses carrying an AI review flag (Phase D). behavioral_use = RAIL/Llama/Gemma/Falcon community licenses; non_commercial = CC-BY-NC…. Omit to list all licenses.",
+            "description": "Filter to licenses carrying an AI review flag. behavioral_use = RAIL/Llama/Gemma/Falcon community licenses; non_commercial = CC-BY-NC…. Omit to list all licenses.",
             "in": "query",
             "name": "review_flag",
             "required": false,
@@ -41064,12 +40954,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to licenses carrying an AI review flag (Phase D). behavioral_use = RAIL/Llama/Gemma/Falcon community licenses; non_commercial = CC-BY-NC…. Omit to list all licenses.",
+              "description": "Filter to licenses carrying an AI review flag. behavioral_use = RAIL/Llama/Gemma/Falcon community licenses; non_commercial = CC-BY-NC…. Omit to list all licenses.",
               "title": "Review Flag"
             }
           },
           {
-            "description": "Filter to licenses carrying this outbound-conflict verdict (gap #27). Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
+            "description": "Filter to licenses carrying this outbound-conflict verdict. Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
             "in": "query",
             "name": "conflict",
             "required": false,
@@ -41083,7 +40973,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to licenses carrying this outbound-conflict verdict (gap #27). Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
+              "description": "Filter to licenses carrying this outbound-conflict verdict. Matches nothing when the project declares no outbound license, since nothing is assessed without one. Omit to list all.",
               "title": "Conflict"
             }
           },
@@ -41966,10 +41856,13 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "Caller is not a member of the project's team."
+            "description": "Needs developer or higher in the project's group."
           },
           "404": {
             "description": "No such project, or not the caller's to see."
+          },
+          "409": {
+            "description": "The project is archived."
           },
           "422": {
             "content": {
@@ -42049,10 +41942,13 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "Caller is not a member of the project's team."
+            "description": "Needs developer or higher in the project's group."
           },
           "404": {
             "description": "No such project or obligation, or not the caller's to see."
+          },
+          "409": {
+            "description": "The project is archived, or somebody recorded this at the same time."
           },
           "412": {
             "description": "The If-Match version is stale; reload and retry."
@@ -42783,7 +42679,7 @@
             }
           },
           {
-            "description": "Optional policy profile (C3). Applies the project's effective license policy: 'policy-annotated' flags each violating component in place (CycloneDX properties / SPDX annotations); 'policy-filtered' drops forbidden components (and their VEX entries), recording the excluded count on the document. Omit for the canonical default export. No export is signed: the signed SBOM is in the signature bundle.",
+            "description": "Optional policy profile. Applies the project's effective license policy: 'policy-annotated' flags each violating component in place (CycloneDX properties / SPDX annotations); 'policy-filtered' drops forbidden components (and their VEX entries), recording the excluded count on the document. Omit for the canonical default export. No export is signed: the signed SBOM is in the signature bundle.",
             "in": "query",
             "name": "profile",
             "required": false,
@@ -42800,7 +42696,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional policy profile (C3). Applies the project's effective license policy: 'policy-annotated' flags each violating component in place (CycloneDX properties / SPDX annotations); 'policy-filtered' drops forbidden components (and their VEX entries), recording the excluded count on the document. Omit for the canonical default export. No export is signed: the signed SBOM is in the signature bundle.",
+              "description": "Optional policy profile. Applies the project's effective license policy: 'policy-annotated' flags each violating component in place (CycloneDX properties / SPDX annotations); 'policy-filtered' drops forbidden components (and their VEX entries), recording the excluded count on the document. Omit for the canonical default export. No export is signed: the signed SBOM is in the signature bundle.",
               "title": "Profile"
             }
           },
@@ -42974,7 +42870,7 @@
             "content": {
               "application/problem+json": {}
             },
-            "description": "Rate limited (too many scan creations from this user) or the team's concurrent-scan cap is reached. RFC 7807 + Retry-After; the concurrency-cap variant adds `limit` and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field (S7)."
+            "description": "Rate limited (too many scan creations from this user) or the team's concurrent-scan cap is reached. RFC 7807 + Retry-After; the concurrency-cap variant adds `limit` and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field."
           }
         },
         "security": [
@@ -43565,7 +43461,7 @@
             "content": {
               "application/problem+json": {}
             },
-            "description": "Rate limited (too many triggers from this user) or the team's concurrent-scan cap is reached. RFC 7807 problem+json with a Retry-After header; the concurrency-cap variant adds a `limit` extension field and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field (S7). (The live per-team active-scan count is intentionally not exposed - see M1.)"
+            "description": "Rate limited (too many triggers from this user) or the team's concurrent-scan cap is reached. RFC 7807 problem+json with a Retry-After header; the concurrency-cap variant adds a `limit` extension field and, when the deployment has queue-backlog metrics on, an `estimated_wait_seconds` extension field. The live per-team active-scan count is intentionally not exposed."
           }
         },
         "security": [
@@ -46423,7 +46319,7 @@
             }
           },
           {
-            "description": "W2 #33 — License risk-axis filter. Repeatable; accepted values: ``forbidden``, ``conditional``, ``allowed``, ``unknown`` (the cv had no license finding in this scan). Unknown values are dropped, so a query that filters ONLY by unknown values returns an empty page (not a 422). Omit to include all categories.",
+            "description": "License risk-axis filter. Repeatable; accepted values: ``forbidden``, ``conditional``, ``allowed``, ``unknown`` (the cv had no license finding in this scan). Unknown values are dropped, so a query that filters ONLY by unknown values returns an empty page (not a 422). Omit to include all categories.",
             "in": "query",
             "name": "license_category",
             "required": false,
@@ -46439,7 +46335,7 @@
                   "type": "null"
                 }
               ],
-              "description": "W2 #33 — License risk-axis filter. Repeatable; accepted values: ``forbidden``, ``conditional``, ``allowed``, ``unknown`` (the cv had no license finding in this scan). Unknown values are dropped, so a query that filters ONLY by unknown values returns an empty page (not a 422). Omit to include all categories.",
+              "description": "License risk-axis filter. Repeatable; accepted values: ``forbidden``, ``conditional``, ``allowed``, ``unknown`` (the cv had no license finding in this scan). Unknown values are dropped, so a query that filters ONLY by unknown values returns an empty page (not a 422). Omit to include all categories.",
               "title": "License Category"
             }
           },
@@ -46464,7 +46360,7 @@
             }
           },
           {
-            "description": "Tri-state reachability filter (v2.3). ``true`` → only findings whose vulnerable symbol is reachable on the call graph; ``false`` → only findings an analyser proved NOT reachable; ``unknown`` → only not-analysed findings (reachable IS NULL). Omit to disable the reachability filter.",
+            "description": "Tri-state reachability filter. ``true`` → only findings whose vulnerable symbol is reachable on the call graph; ``false`` → only findings an analyser proved NOT reachable; ``unknown`` → only not-analysed findings (reachable IS NULL). Omit to disable the reachability filter.",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -46478,12 +46374,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Tri-state reachability filter (v2.3). ``true`` → only findings whose vulnerable symbol is reachable on the call graph; ``false`` → only findings an analyser proved NOT reachable; ``unknown`` → only not-analysed findings (reachable IS NULL). Omit to disable the reachability filter.",
+              "description": "Tri-state reachability filter. ``true`` → only findings whose vulnerable symbol is reachable on the call graph; ``false`` → only findings an analyser proved NOT reachable; ``unknown`` → only not-analysed findings (reachable IS NULL). Omit to disable the reachability filter.",
               "title": "Reachable"
             }
           },
           {
-            "description": "X1 SLA filter (single value). ``overdue`` → past the per-severity SLA due date; ``imminent`` → due within 7 days; ``ok`` → inside the window. Findings with no SLA (info / unknown severity) never match any token. Omit to disable SLA filtering.",
+            "description": "SLA filter (single value). ``overdue`` → past the per-severity SLA due date; ``imminent`` → due within 7 days; ``ok`` → inside the window. Findings with no SLA (info / unknown severity) never match any token. Omit to disable SLA filtering.",
             "in": "query",
             "name": "sla",
             "required": false,
@@ -46497,7 +46393,7 @@
                   "type": "null"
                 }
               ],
-              "description": "X1 SLA filter (single value). ``overdue`` → past the per-severity SLA due date; ``imminent`` → due within 7 days; ``ok`` → inside the window. Findings with no SLA (info / unknown severity) never match any token. Omit to disable SLA filtering.",
+              "description": "SLA filter (single value). ``overdue`` → past the per-severity SLA due date; ``imminent`` → due within 7 days; ``ok`` → inside the window. Findings with no SLA (info / unknown severity) never match any token. Omit to disable SLA filtering.",
               "title": "Sla"
             }
           },
@@ -46679,7 +46575,7 @@
     },
     "/v1/projects/{project_id}/vulnerabilities/export.csv": {
       "get": {
-        "description": "The same rows the list endpoint would return, without the paging.\n\nEvery filter the list accepts is accepted here and applied by the same\ncode: the export pages the list service rather than rebuilding its query,\nso a filter that narrows the screen narrows the file identically, and the\ncross-team check the list performs is the one this performs.\n\n``limit`` and ``offset`` are deliberately absent. Exporting \"page 3 of\nwhat I am looking at\" is not a thing anyone wants, and accepting them\nwould invite a caller to walk the table with a script.\n\n``sort``/``order`` are still accepted and still validated (an invalid\nvalue still 422s), but no longer decide the exported rows' order (#463):\nthe export walks a fixed key (the finding id) instead of the screen's 8\nsort modes, so a filtered export that reaches real depth does not pay\nfor ``OFFSET``'s cost growing with it. Kept on the signature rather than\ndropped so an existing caller's `?sort=...&order=...` keeps 200ing\ninstead of 422ing on an unknown parameter.",
+        "description": "The same rows the list endpoint would return, without the paging.\n\nEvery filter the list accepts is accepted here and applied by the same\ncode: the export pages the list service rather than rebuilding its query,\nso a filter that narrows the screen narrows the file identically, and the\ncross-team check the list performs is the one this performs.\n\n``limit`` and ``offset`` are deliberately absent. Exporting \"page 3 of\nwhat I am looking at\" is not a thing anyone wants, and accepting them\nwould invite a caller to walk the table with a script.\n\n``sort``/``order`` are still accepted and still validated (an invalid\nvalue still 422s), but no longer decide the exported rows' order:\nthe export walks a fixed key (the finding id) instead of the screen's 8\nsort modes, so a filtered export that reaches real depth does not pay\nfor ``OFFSET``'s cost growing with it. Kept on the signature rather than\ndropped so an existing caller's `?sort=...&order=...` keeps 200ing\ninstead of 422ing on an unknown parameter.",
         "operationId": "export_project_vulnerabilities_csv_endpoint_v1_projects__project_id__vulnerabilities_export_csv_get",
         "parameters": [
           {
@@ -47110,7 +47006,7 @@
     },
     "/v1/projects/{project_id}/vulnerabilities:bulk-transition": {
       "post": {
-        "description": "W2 #33b — apply one VEX transition across many findings in one round-trip.\n\nPer-row failures (404 / 403 / 422) are surfaced in the response envelope\nso the UI can render \"succeeded N · failed M\" with per-row details.\nOnly envelope-level shape violations (empty list, > cap, unknown enum)\nreturn RFC 7807 — those would still abort a per-row partial commit, so\nthey belong on the envelope rather than masquerading as per-row outcomes.",
+        "description": "Apply one VEX transition across many findings in one round-trip.\n\nPer-row failures (404 / 403 / 422) are surfaced in the response envelope\nso the UI can render \"succeeded N · failed M\" with per-row details.\nOnly envelope-level shape violations (empty list, > cap, unknown enum)\nreturn RFC 7807 — those would still abort a per-row partial commit, so\nthey belong on the envelope rather than masquerading as per-row outcomes.",
         "operationId": "bulk_transition_vulnerabilities_endpoint_v1_projects__project_id__vulnerabilities_bulk_transition_post",
         "parameters": [
           {
@@ -48002,14 +47898,7 @@
             "description": "Not permitted for this caller"
           },
           "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not found"
+            "description": "Project not found."
           },
           "422": {
             "content": {
@@ -48408,7 +48297,7 @@
     },
     "/v1/scans/{scan_id}": {
       "delete": {
-        "description": "Hard-delete a terminal scan and (via cascade) its findings / components.\n\nDT-style retention reclaims most stale scans automatically; this is the\nmanual escape hatch. Auth: any team member (``developer``+). The owning-team\ncheck lives in the service (``delete_scan``), which existence-hides other\nteams' scans as 404. Active scans (queued/running) return 409 — cancel\nfirst. A release-labelled scan returns 409 unless ``force=true``.",
+        "description": "Hard-delete a terminal scan and (via cascade) its findings / components.\n\nRetention reclaims most stale scans automatically; this is the\nmanual escape hatch. Auth: any team member (``developer``+). The owning-team\ncheck lives in the service (``delete_scan``), which existence-hides other\nteams' scans as 404. Active scans (queued/running) return 409 — cancel\nfirst. A release-labelled scan returns 409 unless ``force=true``.",
         "operationId": "delete_scan_endpoint_v1_scans__scan_id__delete",
         "parameters": [
           {
@@ -48564,7 +48453,7 @@
     },
     "/v1/scans/{scan_id}/cancel": {
       "post": {
-        "description": "Cancel one of the caller's own team's scans.\n\nPR-A1 (scan stability). Auth: ``developer`` or higher in the team that\nowns the scan. The check lives in the service\n(``cancel_scan_for_actor``) which existence-hides other teams' scans as\n404, so a developer cannot probe scan ids belonging to other teams,\nand answers a member below developer with 403.\n\nAdmin force-cancel (``POST /v1/admin/scans/{id}/cancel``) remains separate\nand cross-team; the two share the same revoke + status-mutation core.",
+        "description": "Cancel one of the caller's own team's scans.\n\nAuth: ``developer`` or higher in the team that\nowns the scan. The check lives in the service\n(``cancel_scan_for_actor``) which existence-hides other teams' scans as\n404, so a developer cannot probe scan ids belonging to other teams,\nand answers a member below developer with 403.\n\nAdmin force-cancel (``POST /v1/admin/scans/{id}/cancel``) remains separate\nand cross-team; the two share the same revoke + status-mutation core.",
         "operationId": "cancel_scan_endpoint_v1_scans__scan_id__cancel_post",
         "parameters": [
           {
@@ -50351,7 +50240,7 @@
         ]
       },
       "put": {
-        "description": "Full-row update — every channel field must be supplied.\n\nThe body's only meaningful inputs are the four channel toggles. Any\nadditional fields a caller may send (``user_id``, ``id``, ...) are\nignored: Pydantic strips unknown fields by default and the service is\nkeyed off ``actor.id``, never the body.\n\nChore O / M3 — In-app notifications cannot be disabled. The frontend\ndocuments the in-app switch as \"rendered but disabled\"; this server-\nside guard closes the API drift where a direct PUT could opt out.",
+        "description": "Full-row update — every channel field must be supplied.\n\nThe body's only meaningful inputs are the four channel toggles. Any\nadditional fields a caller may send (``user_id``, ``id``, ...) are\nignored: Pydantic strips unknown fields by default and the service is\nkeyed off ``actor.id``, never the body.\n\nIn-app notifications cannot be disabled. The screen shows the in-app\nswitch as disabled, and a direct PUT that turns it off is refused.",
         "operationId": "put_notification_prefs_v1_users_me_notification_prefs_put",
         "requestBody": {
           "content": {
@@ -50729,7 +50618,7 @@
                 }
               }
             },
-            "description": "Status transitioned, OR the finding was already at the requested status (idempotent no-op — M-26). Body is the post-commit detail payload."
+            "description": "Status transitioned, OR the finding was already at the requested status (idempotent no-op). Body is the post-commit detail payload."
           },
           "401": {
             "content": {
@@ -50916,16 +50805,6 @@
           "401": {
             "description": "HMAC verification failed."
           },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "404": {
             "description": "The payload carried no recognisable repository URL. A URL that simply matches no project answers 401, identical to a bad signature, so the status code cannot be used to enumerate which repositories this portal watches."
           },
@@ -50946,11 +50825,7 @@
             "description": "Source IP over ``WEBHOOK_RATE_LIMIT`` (default 120/minute). The delivery is not recorded; redeliver it from the Git host."
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Receive a GitHub webhook delivery",
         "tags": [
           "webhooks"
@@ -51057,16 +50932,6 @@
           "401": {
             "description": "X-Gitlab-Token mismatch."
           },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetail"
-                }
-              }
-            },
-            "description": "Not permitted for this caller"
-          },
           "404": {
             "description": "The payload carried no recognisable repository URL. A URL that simply matches no project answers 401, identical to a bad token, so the status code cannot be used to enumerate which repositories this portal watches."
           },
@@ -51087,11 +50952,7 @@
             "description": "Source IP over ``WEBHOOK_RATE_LIMIT`` (default 120/minute). The delivery is not recorded; redeliver it from the Git host."
           }
         },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
+        "security": [],
         "summary": "Receive a GitLab webhook delivery",
         "tags": [
           "webhooks"

@@ -84,7 +84,7 @@ If the backend does not become healthy, the script prints the same steps before 
 
 1. Sign in to the portal.
 2. Visit **/admin/health** — every component should be green.
-3. Trigger a small scan against a known project (or re-scan the most recently scanned one). Watch the WebSocket progress feed go to **Completed**.
+3. Trigger a small scan against a known project (or re-scan the most recently scanned one). Watch the WebSocket progress feed go to **Succeeded**.
 4. If the release notes call out new admin screens or settings, walk them once.
 
 ## Rollback

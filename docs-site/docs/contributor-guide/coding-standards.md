@@ -155,6 +155,16 @@ invocation into the file's header comment, and a different output path
 would make the diff "stale" on that line alone, regardless of whether the
 actual pins changed.
 
+## Encrypted columns {#encrypted-columns}
+
+`apps/backend/core/encrypted_columns.py` lists every column holding ciphertext
+and the key that opens it. Rotation walks that list, so a column missing from
+it is a column rotation skips, and its rows stay on a key the operator is about
+to remove.
+
+A contract test fails if the list and the code disagree, or if a column changes
+which key opens it without a migration that re-encrypts the existing rows.
+
 ## RFC 7807 — `application/problem+json`
 
 Every 4xx and 5xx response uses `application/problem+json`. The base shape:
@@ -164,7 +174,7 @@ Every 4xx and 5xx response uses `application/problem+json`. The base shape:
   "type": "https://trustedoss.dev/problems/forbidden",
   "title": "Forbidden",
   "status": 403,
-  "detail": "API key 'tos_a1b2c3d4_…' lacks the scan:trigger permission.",
+  "detail": "API key 'tos_a1b2c3d4_…' is read-only and cannot start a scan.",
   "instance": "/v1/projects/42/scans"
 }
 ```
@@ -249,6 +259,25 @@ In code the key is the path, for example `login.email_label`. Rules:
 - **No string concatenation.** Use i18next interpolation, `"unread_count": "{{count}} unread"`. Plurals use the `_one` and `_other` suffixes (`"total_one"`, `"total_other"`).
 
 When you remove a key from a component, the same check catches the orphan in the EN and KO files; remove it from both.
+
+## Writing rules for screen text {#screen-text}
+
+- Sentence case for headings, buttons, labels and status names. Proper nouns
+  and acronyms keep their case.
+- A button names the action it takes (**Delete backup**, **Cancel scan**),
+  never a bare **Confirm** or **OK**. When a confirm strip has two buttons,
+  neither is just **Cancel** if that word could also mean the action.
+- A failure starts with "Could not ..." and says what to do next. It does not
+  say "Please", blame the person, or name internal parts such as the task
+  queue or the backend.
+- An empty state says why it is empty and what to do next: run a scan, change
+  or clear the filters, or who to ask.
+- A count that can be 1 either has a singular and a plural form
+  ("1 release label", "3 release labels") or reads as a label with the number
+  after it ("Not applicable cells left out: 1"). Korean uses one form with a
+  counter word (개, 건, 회).
+- No em dash, in English or Korean. Use a period, a comma, a colon or
+  parentheses.
 
 ## Server-generated output is English-only
 

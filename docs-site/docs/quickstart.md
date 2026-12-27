@@ -20,9 +20,10 @@ production deployment, see
 ## Prerequisites
 
 - Docker + `docker-compose` (V1, hyphenated) — V2 plugin also works.
-- 4 vCPU / 8 GB RAM free, 10 GB free disk. The first start builds the backend,
-  frontend and worker images (the worker image is about 2.5 GB), so allow
-  extra time and disk on a slow connection or a small machine.
+- 4 vCPU / 8 GB RAM free, 20 GB free disk. The first start builds the worker
+  image (about 7.5 GB), the backend image (1.3 GB) and the frontend image (1 GB),
+  and the build cache takes disk too. Allow extra time on a slow connection or a
+  small machine.
 
 ## 1. Start the stack
 
@@ -101,11 +102,12 @@ intentionally weak - never reuse it on a host that anyone else can reach.
 <!-- docs-uat: id=qs-projects kind=ui harness=expectVisibleProjectCount(5) tier=gate -->
 - **Projects → the Frontend team's project** — the richest dataset; click the
   **Vulnerabilities** tab to see the 7-state VEX triage flow.
-- **Compliance** tab - the donut shows the allowed / conditional /
-  forbidden mix.
+- **Compliance** tab: one row per license with its category (allowed,
+  conditional, forbidden). The license distribution chart is on the
+  **Overview** tab.
 - **Reports** tab - download CycloneDX or SPDX.
 
-![Project list — five seeded projects with severity roll-up](/img/screenshots/user-projects-list.png)
+![Project list with the vulnerability counts by severity and the last scan of each project; sample data, not the seeded projects](/img/screenshots/user-projects-list.png)
 
 ## 5. Scan your first real project {#first-real-scan}
 
@@ -113,17 +115,20 @@ The seeded data shows what a triaged portfolio looks like; the real test is
 your own code. Still on the demo stack:
 
 <!-- docs-uat: id=qs-first-real-scan kind=manual tier=manual -->
-1. Click **Projects** in the sidebar, then **New project** (top-right).
+1. Click **Projects** in the sidebar, then **Register project** (top-right).
 2. Enter a **Name** and a public **Git URL** — any repository with a lockfile
    works - then click **Create project**.
 3. Click **Scan** (on the project row in the list, or in the project detail
    header), keep the **Source** scan type, and click **Start scan**.
-4. A drawer streams the pipeline stages live (fetch → cdxgen → scancode →
-   vuln match → finalize). A small repository takes a few minutes; you can
+4. A drawer streams the pipeline stages live (fetch → prep → cdxgen → sign →
+   scancode → approvals → trivy → finalize). A small repository takes a few minutes; you can
    close the tab — the scan keeps running on the worker.
 5. When the scan succeeds, the **Components** tab lists what was found and the
    **Vulnerabilities** tab shows the open findings — switch it to the
    **By upgrade** view for the exact version bumps that would clear them.
+
+The development stack skips the scancode stage (`SCANCODE_MAX_FILES` is `0`
+there), so no licenses are detected from your own source files.
 
 :::note First boot downloads the vulnerability DB
 On a fresh stack the worker downloads the Trivy vulnerability database in the
@@ -148,7 +153,7 @@ it from your laptop, with an API key:
 
 <!-- docs-uat: id=qs-first-gate kind=manual tier=manual -->
 1. Open **Integrations** in the sidebar, find **API keys** and click **Create API key**.
-   Pick the scope **project** and your project, then **Create**. Copy the key; it is shown once.
+   Pick the scope **project** and your project, then click **Create key**. Copy the key; it is shown once.
 2. Put the key in a shell variable: `export TRUSTEDOSS_API_KEY='...'`, with the key between the quotes.
 3. Copy the project id from the address bar (`/projects/<project-id>`), put it in the address below and ask for the result:
 

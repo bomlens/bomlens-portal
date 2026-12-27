@@ -21,7 +21,7 @@ sidebar_label: 대기 상태와 위조 알림
   막힌 채로 남습니다.
 - `COMMIT_STATUS_FORGERY_CHECK_ENABLED`(Helm: `env.commitStatusForgeryCheck`): 포털이 5분마다 최근 커밋의 상태를
   읽습니다. 다른 계정이 게이트 이름으로 상태를 썼으면 포털 상태를 다시 게시하고,
-  감사 기록을 남기고, 그룹 관리자에게 알립니다.
+  감사 기록을 남기고, 팀 관리자에게 알립니다.
 
 두 설정 모두 `GATE_VERDICTS_ENABLED`와 beat 일정의 `trustedoss.commit_status_guard`
 (5분마다, 기본 일정에 포함)가 있어야 합니다. 둘 중 하나라도 없으면 두 설정은 꺼진
@@ -103,7 +103,8 @@ GitLab에서 프로젝트 웹훅을 추가합니다(**Settings > Webhooks**).
 - 요청 수는 보낸 주소마다 제한합니다. Pipeline Hook은 `PIPELINE_WEBHOOK_RATE_LIMIT`
   (기본값 `1200/minute`)를 따릅니다. 모든 파이프라인의 상태가 바뀔 때마다 GitLab
   인스턴스의 한 주소에서 전송되기 때문입니다. 앱은 `WEBHOOK_RATE_LIMIT`를 따릅니다.
-  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다. `.env`에 설정하고, Helm에서는 `env.extraEnv`에 넣습니다.
+  본문 크기는 `WEBHOOK_MAX_BODY_BYTES`로 제한합니다. 0.31.1부터는 `.env`에,
+  0.31.0에서는 [override 파일](../reference/env-variables.md#읽기-순서)에 설정합니다. Helm에서는 `env.extraEnv`에 넣습니다.
 - 비밀값과 토큰은 로그에 남기지 않습니다.
 
 ### GitLab이 전송을 멈출 때 {#webhook-disabled}
@@ -177,7 +178,7 @@ GitHub에서는 게이트 이름의 체크 런(check run)도 함께 조회합니
 - 포털 상태(판정, 판정이 아직 없으면 `pending`)를 다시 게시합니다.
 - 위조된 상태와 작성자 id, 이름을 담아 감사 동작 `commit_status.forged`를
   기록합니다.
-- 앱 내 알림을 켠 그룹 관리자에게 "커밋 상태 덮어쓰기" 알림을 보냅니다.
+- 앱 내 알림을 켠 팀 관리자에게 "커밋 상태 덮어쓰기" 알림을 보냅니다.
 
 같은 계정이 한 시간 안에 같은 커밋을 다시 위조하면 그때마다 덮어쓰지만, 기록과
 알림은 한 번만 남깁니다. 공용 앱의 워크플로 실행은 모두 작성자가 같으므로 체크

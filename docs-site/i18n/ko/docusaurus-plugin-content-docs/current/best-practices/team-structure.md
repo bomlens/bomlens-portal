@@ -1,7 +1,7 @@
 ---
 id: team-structure
 title: 팀 구조
-description: BomLens Portal의 조직·팀·역할을 구성합니다 — Super Admin / Team Admin / Developer / Viewer, 프로젝트 가시성, 그리고 팀을 언제 나눌지.
+description: BomLens Portal의 조직·팀·역할을 구성합니다. 슈퍼 관리자 / 팀 관리자 / 개발자 / 뷰어, 프로젝트 가시성, 그리고 팀을 언제 나눌지.
 sidebar_label: 팀 구조
 ---
 
@@ -17,11 +17,11 @@ BomLens Portal은 권한을 하나의 **조직**, 다수의 팀, 네 가지 역�
 
 ```
 Organization (배포당 하나)
-├── Super Admin        — 시스템 전반: 모든 /admin 화면, 팀 생성·삭제, 모든 프로젝트 편집
+├── 슈퍼 관리자        - 시스템 전반: 모든 /admin 화면, 팀 생성·삭제, 모든 프로젝트 편집
 ├── Team A
-│   ├── Team Admin     - Team A의 프로젝트·정책·API Key 관리, 승인 처리
-│   ├── Developer      — Team A 프로젝트의 스캔 실행, 결과 분류
-│   └── Viewer         — Team A 프로젝트를 읽기만 함, 아무것도 바꾸지 못함
+│   ├── 팀 관리자      - Team A의 프로젝트·정책·API Key 관리, 승인 처리
+│   ├── 개발자         - Team A 프로젝트의 스캔 실행, 결과 분류
+│   └── 뷰어           - Team A 프로젝트를 읽기만 함, 아무것도 바꾸지 못함
 └── Team B
     └── ...
 ```
@@ -36,13 +36,13 @@ Organization (배포당 하나)
 
 | 역할 | 부여 대상 | 부적합 |
 |---|---|---|
-| **`super_admin`** | 배포를 운영하는 운영자 — 설치, 업그레이드, 백업, Trivy DB, 조직 전반 정책. | 일반 엔지니어. super-admin은 모든 팀 데이터를 읽습니다. |
+| **`super_admin`** | 배포를 운영하는 운영자 — 설치, 업그레이드, 백업, Trivy DB, 조직 전반 정책. | 일반 엔지니어. 슈퍼 관리자는 모든 팀 데이터를 읽습니다. |
 | **팀 관리자** | 팀의 기술 리드나 컴플라이언스 담당. 팀의 프로젝트, 정책, API Key를 관리하고 승인을 처리합니다. 멤버 추가와 제거는 슈퍼 관리자가 합니다. | 팀의 모든 엔지니어. |
 | **`developer`** | 스캔·분류하는 엔지니어. | 보고서만 읽으면 되는 사람 — 그런 사람에게는 `viewer`를 주십시오. |
 | **`viewer`** | 결과를 읽기만 하는 사람: 감사 담당, 관리자, 컴포넌트를 가져다 쓰는 다른 팀의 엔지니어. | 스캔을 시작하거나 결과를 분류해야 하는 사람. |
 
-:::caution super-admin을 최소 둘 유지하십시오
-포털은 *마지막* 활성 `super_admin`의 강등·비활성화를 거부하지만, 그 가드는 하한선이지 계획이 아닙니다. 오프보딩이나 잊은 비밀번호가 `/admin` 접근을 막지 않도록 항상 두 번째 super-admin을 두십시오. [마지막 super-admin 보호](../admin-guide/users-and-teams.md#last-super-admin-protection)를 참고하십시오.
+:::caution 슈퍼 관리자를 최소 둘 유지하십시오
+포털은 *마지막* 활성 `super_admin`의 강등·비활성화를 거부하지만, 그 가드는 하한선이지 계획이 아닙니다. 오프보딩이나 잊은 비밀번호가 `/admin` 접근을 막지 않도록 항상 두 번째 슈퍼 관리자를 두십시오. [마지막 슈퍼 관리자 보호](../admin-guide/users-and-teams.md#last-super-admin-protection)를 참고하십시오.
 :::
 
 `super_admin`은 아껴 부여하십시오 — 조직 전반이며 팀 경계를 넘습니다. 대부분의 컴플라이언스 담당은 자신이 소유한 팀의 팀 관리자만 있으면 됩니다.
@@ -90,7 +90,7 @@ Organization (배포당 하나)
 
 ## 함께 보기
 
-- [사용자 및 팀](../admin-guide/users-and-teams.md) — 역할, 멤버십, 마지막 super-admin 보호, 팀 생성
+- [사용자 및 팀](../admin-guide/users-and-teams.md) — 역할, 멤버십, 마지막 슈퍼 관리자 보호, 팀 생성
 - [사용자 및 팀 — 역할](../admin-guide/users-and-teams.md#roles) — 전체 권한 표
 - [사용자 및 팀 — 중첩 그룹](../admin-guide/users-and-teams.md#nested-groups) — 팀 이동, 하위 그룹 만들기, 권한 상속
 - [승인 — 교차 프로젝트 승인](../user-guide/approvals.md#프로젝트-간-승인) — 판정이 전파되지 않는 이유

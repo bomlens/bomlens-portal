@@ -21,8 +21,8 @@ CI·웹훅 자동화는 push·pull request·merge request 마다 스캔을 트�
 target = (project_id, normalized_ref)
 
 scan #1 on main  ──► live
-scan #2 on main  ──► live, scan #1 superseded ──► grace 후 회수
-scan #3 on main  ──► live, scan #2 superseded ──► grace 후 회수
+scan #2 on main  ──► live, scan #1 대체됨 ──► 유예 기간 뒤 회수
+scan #3 on main  ──► live, scan #2 대체됨 ──► 유예 기간 뒤 회수
 ```
 
 - **Live** — 타겟의 가장 최근 성공 스캔. 항상 조회 가능하며 나이만으로는 회수되지 않습니다.
@@ -50,7 +50,7 @@ scan #3 on main  ──► live, scan #2 superseded ──► grace 후 회수
 <!-- docs-uat: id=scan-retention-env kind=shell ctx=host tier=manual waiver=env-config-snippet-not-a-command -->
 ```bash
 # 포털의 .env
-SCAN_RETENTION_SUPERSEDED_GRACE_DAYS=7    # superseded 스냅샷을 회수 전 이만큼 보존
+SCAN_RETENTION_SUPERSEDED_GRACE_DAYS=7    # 대체된 스냅샷을 회수하기 전에 보존하는 일수
 SCAN_RETENTION_KEEP_LAST=30               # ref-less / 실패 스캔의 프로젝트당 하한
 SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상한
 ```

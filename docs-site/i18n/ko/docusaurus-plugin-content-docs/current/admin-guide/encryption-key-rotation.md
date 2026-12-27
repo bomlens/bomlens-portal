@@ -8,7 +8,8 @@ sidebar_label: 암호화 키 교체
 
 `GITHUB_APP_ENCRYPTION_KEY`는 이 배포가 저장하는 모든 비밀을 암호화합니다. 이름보다
 범위가 넓습니다. GitHub App 개인키와 웹훅 시크릿, 프로젝트별 git 자격증명, 사설
-레지스트리 비밀번호, 프로젝트 웹훅 시크릿에 걸립니다.
+레지스트리 비밀번호, 프로젝트 웹훅 시크릿, 티켓 추적 시스템 토큰, 코드 호스트 연결 토큰,
+2단계 인증 시크릿이 대상입니다.
 
 이 변수는 콤마로 구분한 목록을 받습니다. 첫 번째 키가 암호화하고 모든 키가 복호화합니다.
 그래서 비밀을 다시 입력하지 않고 교체할 수 있고, 같은 이유로 한 단계 일찍 키를 빼면 데이터를 잃습니다.
@@ -70,7 +71,7 @@ done
 
 **Helm인 경우.** 콤마로 구분한 목록을 values 파일의 `env.secret.githubAppEncryptionKey`에
 넣거나(`--set`은 콤마에서 값을 나누므로 파일을 씁니다), 기존 Secret의
-`GITHUB_APP_ENCRYPTION_KEY` 항목에 넣은 뒤 `helm upgrade`를 실행합니다. Secret이 바뀌어도
+`GITHUB_APP_ENCRYPTION_KEY` 항목에 넣은 뒤, 설치할 때 쓴 `-f` 파일과 `--set` 값을 모두 넣어 `helm upgrade`를 실행합니다. Secret이 바뀌어도
 파드는 다시 시작되지 않으므로 직접 다시 시작합니다.
 
 <!-- docs-uat: id=key-rotation-helm-restart kind=manual tier=manual -->
@@ -136,7 +137,7 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 ```
 
 같은 방법으로 컨테이너를 다시 만들고(`restart`가 아니라 `docker-compose stop`,
-`docker-compose rm -f`, `docker-compose up -d`. Helm은 `helm upgrade`와 위의 다시 시작),
+`docker-compose rm -f`, `docker-compose up -d`. Helm은 위와 같은 `helm upgrade`와 다시 시작),
 확인 반복문을 다시 실행합니다. 모든 줄이 `keys configured: 1`이어야 하고 개수 확인은
 `Nothing is on an older key`를 보고해야 합니다. 옛 키 제거는 컨테이너를 다시 만드는 시점에 적용되고 위험해지므로, 3단계가 통과한 뒤에만
 이 단계를 진행하십시오.
@@ -172,9 +173,5 @@ GITHUB_APP_ENCRYPTION_KEY=<new-key>
 
 ## 암호화 컬럼을 새로 추가할 때 {#adding-a-new-encrypted-column}
 
-`apps/backend/core/encrypted_columns.py`가 암호문을 담는 컬럼과 그것을 여는 키를 전부
-적습니다. 교체는 그 목록을 훑으므로, 목록에 없는 컬럼은 교체가 건너뛰고 그 행들은 운영자가
-곧 빼려는 키에 남습니다.
-
-목록과 코드가 어긋나거나, 재암호화 마이그레이션 없이 컬럼의 키가 바뀌면 계약 테스트가
-실패합니다.
+개발할 때 하는 일이라 기여자 가이드의 [암호화 컬럼](../contributor-guide/coding-standards.md#encrypted-columns)으로
+옮겼습니다.

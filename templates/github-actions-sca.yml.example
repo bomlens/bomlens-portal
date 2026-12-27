@@ -34,8 +34,8 @@ jobs:
     name: TrustedOSS SCA scan
     runs-on: ubuntu-latest
     # 35 min: the action's default poll-timeout is 30 min, plus a small
-    # buffer for setup. Real ORT runs typically finish in 5–60 min — bump
-    # this and `poll-timeout-seconds` together if your projects are larger.
+    # buffer for setup. Scans of large repositories can take up to
+    # 60 min: bump this and `poll-timeout-seconds` together if your projects are larger.
     timeout-minutes: 35
     permissions:
       # checkout is all the action needs. The SCA comment is written by the

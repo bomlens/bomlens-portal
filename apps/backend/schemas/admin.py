@@ -63,7 +63,7 @@ class TeamMembershipPublic(BaseModel):
 class AdminUserListItem(BaseModel):
     """Row in the paginated list response (lightweight).
 
-    H-2: ``role`` / ``team_count`` are a membership *rollup* (highest-effective
+    ``role`` / ``team_count`` are a membership *rollup* (highest-effective
     role + membership count) computed by ``list_users`` in one aggregate query,
     so the role column / team count no longer require opening the detail
     drawer. Full memberships stay on :class:`AdminUserDetail`.
@@ -483,7 +483,7 @@ class AdminGroupReparentRequest(BaseModel):
 class PolicyLooseningPreviewOut(BaseModel):
     """What a group move or a group deletion would do to project policies.
 
-    Read-only (unit 4-05b). The move or delete itself records the same count
+    Read-only. The move or delete itself records the same count
     and ids in its audit row; neither waits for an approval.
     """
 
@@ -501,8 +501,8 @@ class PolicyLooseningPreviewOut(BaseModel):
 
 
 class GroupMovePreviewOut(PolicyLooseningPreviewOut):
-    """What a group move would do: the policy loosening (4-05b) and the
-    service tiers it lowers (D3-9). The move refuses those tiers (409
+    """What a group move would do: the policy loosening and the
+    service tiers it lowers. The move refuses those tiers (409
     group-move-lowers-service-tier) while the organization asks for
     approval; the preview says so before the admin confirms. Under ``off``
     the three fields below are left out: the response is the

@@ -120,7 +120,7 @@ kubectl exec deploy/<release>-trustedoss-backend -- env \
 
 ## 이미 익명화한 계정 {#already-anonymised}
 
-업그레이드한 뒤 아래 명령을 한 번 실행하십시오. 이미 익명화한 모든 계정에서도 2단계 인증 정보, 복구 코드, 앱 내 알림, 보고서 다운로드의 접속 정보를 지웁니다.
+0.31.1 이상으로 업그레이드한 뒤 아래 명령을 한 번 실행하십시오. 이미 익명화한 모든 계정에서도 2단계 인증 정보, 복구 코드, 앱 내 알림, 보고서 다운로드의 접속 정보를 지웁니다.
 
 ```bash
 docker-compose -f docker-compose.yml exec -T \

@@ -18,8 +18,8 @@ description: 결과 우선순위, 서비스, 리스크 모델 v2의 설정, 켜�
 | `SERVICES_ENABLED` | `env.services` | `false` | [서비스 API](../reference/services-api.md)와 **서비스** 화면이 나타납니다 | 0.31.0 |
 | `RISK_V2_ENABLED` | `env.riskV2` | `false` | 프로젝트 개요와 거버넌스 응답에 `risk_v2`가 실리고, 개요 탭에 표시됩니다 | 0.32.0 |
 
-`true`, `1`, `yes`, `on`만 설정을 켭니다. 각 설정을 `.env`에 적고 `docker-compose up -d`를
-실행하면 바뀐 컨테이너를 다시 만듭니다(`restart`는 이전 값을 유지합니다). Helm에서는 값을
+`true`, `1`, `yes`, `on`만 설정을 켭니다. 각 설정을 `.env`에 적고
+`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](../installation/docker-compose.md#apply-env-changes) 참고). Helm에서는 값을
 바꾸고 릴리스를 업그레이드합니다. `PRIORITY_STORAGE_ENABLED`는 백엔드, 작업자, beat에 모두
 전달해야 합니다.
 

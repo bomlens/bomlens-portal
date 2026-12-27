@@ -17,8 +17,8 @@ Engineers with `developer` or higher on the project's team. Scanning a private r
 
 | Kind | Pipeline | What it detects |
 |---|---|---|
-| **`source`** | `cdxgen` (CycloneDX generator) → scancode (first-party license detection) → Trivy (`trivy sbom`) | Components and their **declared** licenses (from dependency metadata) plus **detected** licenses (scancode reading your own first-party source), and CVEs (Common Vulnerabilities and Exposures) matched by the local Trivy DB against NVD + OSV + GHSA + EPSS + KEV. |
-| **`container`** | Trivy (Aqua Security container scanner) | The full package inventory of a container image with declared licenses, plus OS-package vulnerabilities and (limited) language-package CVEs. |
+| **`source`** | `cdxgen` (CycloneDX generator) → scancode (first-party license detection) → Trivy (`trivy sbom`) | Components and their **declared** licenses (from dependency metadata) plus **detected** licenses (scancode reading your own first-party source), and CVEs (Common Vulnerabilities and Exposures) matched by the local Trivy DB against NVD + OSV + GHSA. The portal fetches EPSS and KEV separately. |
+| **`container`** | Trivy (Aqua Security container scanner) | The full package inventory of a container image with declared licenses, plus the CVEs in its OS packages and in the language packages installed in the image. |
 | **`sbom`** | conformance scoring → component persistence → Trivy (`trivy sbom`) | An SBOM your own tooling already produced (CycloneDX-JSON or SPDX). BomLens Portal does not clone or build your source; it scores the SBOM's quality, persists its components, and matches CVEs. See [SBOM upload](#received-sboms-uploaded) below. |
 
 ### Which engine runs the scan {#scan-engine}
@@ -67,7 +67,7 @@ Scans triggered without a ref — the **Scan** button, and API calls that omit `
 Wait for the conflicting scan to reach a terminal state, or **Cancel** it, before re-triggering. The same guard applies to UI, API, and CI clients.
 :::
 
-![Scan progress drawer — bootstrap → fetch → cdxgen → scancode → vuln_match → finalize stages, live over WebSocket](/img/screenshots/user-scans-progress-drawer.png)
+![Scan progress drawer showing the pipeline stages live](/img/screenshots/user-scans-progress-drawer.png)
 
 :::note Branch selection for source scans
 The **Scan** button scans the default branch of the remote repository, the branch a plain `git clone` checks out. The project's `default_branch` setting does not change which branch is scanned. To scan another branch or a tag, start the scan over the API and name it in `metadata.ref`:
@@ -81,7 +81,7 @@ Send it with `POST /v1/projects/{id}/scans`. If the ref no longer exists when th
 
 ### Scan a container image
 
-Pick **Container** in the scan dialog to scan a built image instead of source. Trivy (the Aqua Security container scanner) inspects the image's **OS packages** for known vulnerabilities — complementary to a source scan, which covers your application's dependency tree.
+Pick **Container** in the scan dialog to scan a built image instead of source. Trivy (the Aqua Security container scanner) checks the image's **OS packages and installed language packages** for known vulnerabilities. A source scan covers your application's full dependency tree, so the two complement each other.
 
 The scan stores every package Trivy lists in the image, not only the ones with a CVE. Each package appears as a component with its declared licenses (one finding per license) and the dependency links between packages, so the project's SBOM export and license views cover the whole image. A package that lists many licenses keeps all of them. Scans recorded before this change hold only the vulnerable packages; scan the image again to get the full inventory.
 
@@ -90,7 +90,7 @@ The scan stores every package Trivy lists in the image, not only the ones with a
 3. Enter the **container image** reference in `name:tag` form, for example `alpine:3.19` or `ghcr.io/org/app:1.2.3`. The image must be pullable from the worker. Public registries work as shipped; a private registry needs a credential an administrator has stored for it (see [Private registries](#private-registries) below). An operator may also restrict which registries are allowed at all (see [Allowed registries](#allowed-registries)), in which case an image outside that list is rejected when you start the scan.
 4. Click **Start scan**.
 
-The same progress drawer opens. When the scan reaches `succeeded`, the OS-package vulnerabilities appear under the project's **Vulnerabilities** tab.
+The same progress drawer opens. When the scan reaches `succeeded`, the vulnerabilities found in the image appear under the project's **Vulnerabilities** tab.
 
 :::note Container scans on the BomLens engine
 Docker Compose and Helm installs run container scans on the BomLens scan engine by default (`SCAN_CONTAINER_ENGINE=bomlens`, see [Scan engine](../admin-guide/scan-engine.md#engine-container-scans)). The dialog and the results look the same as on the in-process engine. Two things differ: the image reference must be a plain registry reference (`[registry/]name[:tag][@sha256:digest]`), and an image from a registry with a stored credential (a [private registry](#private-registries)) is not scanned: the scan is created and then fails before any container starts, with a message that names the registry and asks for the `inprocess` engine. To scan exactly the image you built, give its digest.
@@ -287,12 +287,12 @@ queued ─────► running ─────► succeeded
 
 The progress view shows real-time stage transitions:
 
-1. **Bootstrapping** — preparing the workspace.
-2. **Fetching source** — `git clone` (or `git fetch` + checkout for an existing workspace).
-3. **Detecting components** — `cdxgen` walks the repo and emits a CycloneDX SBOM, with **declared** licenses read from each dependency's package metadata. Immediately after, the **runtime-scope post-filter** drops non-deployable dependencies (Maven `test`/`provided`, npm `devDependencies`) so every later stage — signing, persistence, vulnerability matching — sees the deployable set; see [Components & licenses → Runtime-scope filtering](./components-and-licenses.md#runtime-scope-filtering).
-4. **Detecting first-party licenses** — scancode scans the project's own source files and records the **detected** licenses it finds, each tagged with the `source_path` of the file it came from (see [Components & licenses → Detected vs. declared](./components-and-licenses.md#declared-vs-detected)). This stage is best-effort: if scancode is not installed, times out, or the tree is too large, the scan continues with declared licenses only — a degraded but non-fatal outcome. Legal-tier classification is then applied from the built-in classifier catalog (see [Components & licenses → Classification source](./components-and-licenses.md#license-classification)).
-5. **Resolving vulnerabilities** — `trivy sbom` matches the CycloneDX SBOM against the local Trivy DB (NVD + OSV + GHSA + EPSS + KEV). No network call per scan.
-6. **Persisting** — components, licenses, and findings are written to PostgreSQL.
+1. **Workspace prep**: preparing the workspace.
+2. **Fetch source**: `git clone` (or `git fetch` + checkout for an existing workspace).
+3. **cdxgen (SBOM)**: `cdxgen` walks the repo and emits a CycloneDX SBOM, with **declared** licenses read from each dependency's package metadata. Immediately after, the **runtime-scope post-filter** drops non-deployable dependencies (Maven `test`/`provided`, npm `devDependencies`) so every later stage (signing, persistence, vulnerability matching) sees the deployable set; see [Components & licenses → Runtime-scope filtering](./components-and-licenses.md#runtime-scope-filtering).
+4. **ScanCode (license)**: scancode scans the project's own source files and records the **detected** licenses it finds, each tagged with the `source_path` of the file it came from (see [Components & licenses → Detected vs. declared](./components-and-licenses.md#declared-vs-detected)). This stage is best-effort: if scancode is not installed, times out, or the tree is too large, the scan continues with declared licenses only, a degraded but non-fatal outcome. Legal-tier classification is then applied from the built-in classifier catalog (see [Components & licenses → Classification source](./components-and-licenses.md#license-classification)).
+5. **Trivy (CVE match)**: `trivy sbom` matches the CycloneDX SBOM against the local Trivy DB (NVD + OSV + GHSA). No network call per scan. The portal fetches EPSS and KEV separately.
+6. **Finalize**: components, licenses, and findings are written to PostgreSQL.
 
 :::note First-party detection uses scancode
 scancode detects licenses in **first-party** code. Third-party dependency sources are deliberately not downloaded - that kept per-scan runtime within budget - so dependency licenses stay **declared** (from cdxgen) and scancode adds **detected** licenses for the code your team actually wrote.
@@ -573,7 +573,7 @@ If the worker is unhealthy, restart it:
 docker-compose -f docker-compose.yml restart <worker>
 ```
 
-If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRENCY` or `CELERY_CONCURRENCY`) in `.env` and run `docker-compose up -d <worker>` to scale up. Each `worker-scan` slot needs ~2 GB of RAM.
+If the queue is saturated, increase the setting from the table (`ENGINE_CONCURRENCY` or `CELERY_CONCURRENCY`) in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](../installation/docker-compose.md#apply-env-changes)). Each `worker-scan` slot needs ~2 GB of RAM.
 
 ### Scan failed with `git clone` error
 
