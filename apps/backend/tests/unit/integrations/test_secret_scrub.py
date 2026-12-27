@@ -10,9 +10,15 @@ token prefixes with no key beside them.
 
 from __future__ import annotations
 
+import re
+import time
+from pathlib import Path
+
 import pytest
 
-from integrations._secret_scrub import scrub_secrets
+from integrations._secret_scrub import scrub_secrets, scrubbed_head, scrubbed_tail
+
+_MAVEN = Path(__file__).resolve().parents[2] / "fixtures" / "maven_settings"
 
 
 @pytest.mark.parametrize(
@@ -150,3 +156,99 @@ def test_a_credential_in_another_spelling_is_redacted(raw: str, expected: str, s
 )
 def test_lookalikes_of_the_new_spellings_are_left_alone(clean: str) -> None:
     assert scrub_secrets(clean) == clean
+
+
+# --------------------------------------------------------------------------
+# Maven errors about its settings files that no ``settings.xml`` header marks.
+# Recorded, see ``fixtures/maven_settings/README.md``.
+# --------------------------------------------------------------------------
+
+_VALUE = re.compile("Zx9q|Key7|Wv2|Tst|ab3D|cd9")
+
+
+def _recorded(name: str) -> list[str]:
+    return (_MAVEN / name).read_text(encoding="utf-8").splitlines()
+
+
+def test_no_part_of_a_value_survives_in_the_recorded_errors() -> None:
+    lines = _recorded("other_errors.txt")
+    assert len(lines) == 66
+    for line in lines:
+        assert _VALUE.search(line), line
+        out = scrub_secrets(line)
+        assert not _VALUE.search(out), out
+        assert "***" in out
+        # A second pass, as the log and the error message each make one.
+        assert scrub_secrets(out) == out
+
+
+def test_a_recorded_error_is_hidden_wherever_it_is_cut() -> None:
+    for line in _recorded("other_errors.txt"):
+        first = _VALUE.search(line)
+        assert first is not None
+        for end in range(first.start() + 4, len(line)):
+            assert not _VALUE.search(scrub_secrets(line[:end])), line[:end]
+
+
+def test_what_helps_to_find_the_error_stays() -> None:
+    hidden = {scrub_secrets(line) for line in _recorded("other_errors.txt")}
+    assert "[FATAL] Non-parseable toolchains /c/t-amp.xml: ***  @ line 5, column 30" in hidden
+    assert (
+        "[DEBUG] Failed to decrypt password for server private: "
+        "org.sonatype.plexus.components.sec.dispatcher.SecDispatcherException: "
+        "org.codehaus.plexus.util.xml.pull.XmlPullParserException: ***"
+    ) in hidden
+    assert "[WARNING] [stderr] [Fatal Error] :2:25: ***" in hidden
+    assert (
+        "[WARNING] Unrecognised tag: 'token' (position: START_TAG seen *** @6:14)"
+        "  @ /w/s-comment.xml, line 6, column 14"
+    ) in hidden
+
+
+def test_a_missing_master_password_file_is_still_named() -> None:
+    line = (
+        "[DEBUG] Failed to decrypt password for server private: "
+        "org.sonatype.plexus.components.sec.dispatcher.SecDispatcherException: "
+        "java.io.FileNotFoundException: /m2/settings-security.xml (No such file or directory)"
+    )
+    assert scrub_secrets(line) == line
+
+
+def test_a_broken_pom_keeps_its_diagnosis() -> None:
+    lines = _recorded("pom_errors.txt")
+    assert len(lines) == 17
+    for line in lines:
+        assert scrub_secrets(line) == line
+    for line in (
+        "[ERROR] Malformed POM /p/pom.xml: Unrecognised tag: 'nam' (position: START_TAG seen "
+        "...</version>\\n  <nam>... @5:8)  @ /p/pom.xml, line 5, column 8",
+        "[Fatal Error] pom.xml:3:7: The entity \"nbsp\" was referenced, but not declared.",
+        "[Fatal Error] lib-1.0.pom:3:7: The entity \"nbsp\" was referenced, but not declared.",
+    ):
+        assert scrub_secrets(line) == line
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["XmlPullParserException: ", "a.bException: ", "[Fatal Error] :1:1: ", "not TEXT (position: ",
+     "Unrecognised tag: '", "Unknown attribute 'a' (position: START_TAG seen "],
+)
+def test_repeated_parser_words_stay_cheap(unit: str) -> None:
+    payload = unit * (200_000 // len(unit))
+    start = time.perf_counter()
+    scrub_secrets(payload)
+    assert time.perf_counter() - start < 2
+
+
+def test_output_is_redacted_before_it_is_cut() -> None:
+    url = "https://bot:hunter2secret@registry.example/v2/"
+    # The cut falls inside the credential on either side.
+    for limit in range(10, 40):
+        assert "hunter" not in scrubbed_head(f"GET {url}", limit)
+        assert "secret" not in scrubbed_tail(f"GET {url}", limit)
+    assert scrubbed_head("a\nb\nc", 3) == "a\nb"
+    assert scrubbed_tail("a\nb\nc", 3) == "b\nc"
+    # Not only the last line, and a window that starts inside a value.
+    assert "hunter" not in scrubbed_head("Cookie: hunter2\nmore", 100)
+    long = "password=" + "hunter2" * 20_000 + "\nend of output"
+    assert scrubbed_tail(long, 1000) == "end of output"

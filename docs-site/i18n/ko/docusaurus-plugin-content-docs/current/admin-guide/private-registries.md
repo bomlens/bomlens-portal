@@ -26,7 +26,8 @@ sidebar_label: 사설 레지스트리 (의존성 해석)
 컨테이너가 의존성을 해석합니다. 엔진 컨테이너는 이 디렉터리를 마운트하지 않고 워커
 환경에서 프록시 변수, `GOPROXY`, `GOSUMDB`, 빌드 설정과
 [로그인이 필요 없는 미러 주소](./scan-engine.md#engine-registries)만 받으므로 이
-파일로는 사설 패키지를 해석하지 못합니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
+파일로는 사설 패키지를 해석하지 못합니다. Maven과 Gradle의 로그인 정보는
+[별도 폴더](./scan-engine.md#engine-registry-files)에서 읽습니다. 이 문서의 방법을 쓰려면 `SCAN_ENGINE=inprocess`로
 설정하십시오. 두 엔진의 차이는 [스캔 엔진](./scan-engine.md)에,
 전환 절차는 [엔진 끄기](./scan-engine.md#engine-turn-off)에 있습니다.
 :::

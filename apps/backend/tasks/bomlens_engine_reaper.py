@@ -30,6 +30,10 @@ API: every five minutes from beat when the BomLens engine is in use, and right
 away when a scan is cancelled. It never touches a container without the
 engine label.
 
+It also removes the copies of the Maven and Gradle settings files a killed
+worker left in a scan's workspace (:func:`reclaim_registry_copies`): only the
+engine worker can tell that no container still needs them.
+
 Before the package, the runner started containers labelled
 ``trusca.role=bomlens-engine``. Those of this installation are removed too
 (:func:`remove_legacy_containers`), so an upgrade does not leave one behind.
@@ -38,19 +42,28 @@ That path can go once no installation upgrades from such a release.
 
 from __future__ import annotations
 
+import os
 import subprocess  # noqa: S404 - the docker CLI, fixed arguments
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import structlog
 from sqlalchemy import select
 
-from core.config import portal_instance_id, scan_engine_backend
+from core.config import (
+    portal_instance_id,
+    scan_engine_backend,
+    workspace_orphan_max_age_seconds,
+    workspace_root,
+)
 from core.db import sync_session_scope
-from integrations.bomlens import engine
+from integrations.bomlens import engine, registry_files
 from models import Scan
 from tasks.celery_app import celery_app
+from tasks.workspace_cleaner import _TERMINAL_STATUSES
 
 log = structlog.get_logger("tasks.bomlens_engine_reaper")
 
@@ -70,6 +83,11 @@ def _scan_statuses(scan_hexes: set[str]) -> dict[str, str]:
         return {scan_id.hex: str(status) for scan_id, status in rows}
 
 
+#: The component of a container that hands a scan's files to the worker, the
+#: runner's and the one :func:`reclaim_registry_copies` starts.
+_HAND_OVER = "engine-chown"
+
+
 def _reap_reason(
     container: engine.EngineContainer, statuses: dict[str, str], now: float
 ) -> str | None:
@@ -84,6 +102,10 @@ def _reap_reason(
         return "unlabelled"
     if container.deadline < now:
         return "past_deadline"
+    if container.component == _HAND_OVER:
+        # Its scan has ended, or a worker still ends it. Cut short, root's
+        # files stay where the worker cannot remove them.
+        return None
     status = statuses.get(container.scan_id)
     if status is None:
         return None
@@ -136,8 +158,19 @@ def _reap_listed(client: Any, containers: list[Any], moment: float, label: str) 
         reason = _reap_reason(container, statuses, moment)
         if reason is None:
             continue
-        # The backend refuses a name outside this installation's scope.
-        if client.remove_engine_container(container.name):
+        try:
+            # The backend refuses a name outside this installation's scope.
+            gone = client.remove_engine_container(container.name)
+        except Exception:  # noqa: BLE001 - the others are still to be removed
+            log.warning(
+                "bomlens_reaper_remove_failed",
+                container=container.name,
+                scan_id=container.scan_id,
+                reason=reason,
+                exc_info=True,
+            )
+            continue
+        if gone:
             removed += 1
             log.warning(
                 "bomlens_reaper_removed",
@@ -186,6 +219,133 @@ def reap_engine_containers(
     return {"seen": seen, "removed": removed}
 
 
+#: How long a scan must have ended before its registry copies count as left
+#: behind. A cancelled scan's worker still runs: it stops stage 1 and starts
+#: the restore run, which mounts the copies, and between the two no container
+#: of the scan is listed.
+_COPIES_GRACE = timedelta(minutes=10)
+
+#: The longest time between two containers started for the same scan's copies.
+_MAX_WAIT_SECONDS = 24 * 3600
+
+
+def _scan_dirs_with_copies(root: Path) -> dict[str, Path]:
+    """``{scan hex: folder}`` for the workspaces that hold registry copies."""
+    found: dict[str, Path] = {}
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return {}
+    for child in children:
+        try:
+            scan_hex = uuid.UUID(child.name).hex
+        except ValueError:
+            continue
+        if not child.is_symlink() and os.path.lexists(child / registry_files.COPY_DIR_NAME):
+            found[scan_hex] = child
+    return found
+
+
+def _ended_scans(held: dict[str, Path], now: datetime) -> dict[str, float]:
+    """Of these scans, the ones that ended before the grace, and the ones this
+    database does not know whose copies are as old as the workspace cleaner
+    asks of such a folder. With the time each ended; for an unknown one, the
+    time its workspace last changed."""
+    with sync_session_scope() as session:
+        rows = session.execute(
+            select(Scan.id, Scan.status, Scan.completed_at).where(
+                Scan.id.in_([uuid.UUID(hex=h) for h in held])
+            )
+        ).all()
+    known = {scan_id.hex for scan_id, _, _ in rows}
+    ended = {
+        scan_id.hex: completed_at.timestamp()
+        for scan_id, status, completed_at in rows
+        if status in _TERMINAL_STATUSES
+        and completed_at is not None
+        and completed_at < now - _COPIES_GRACE
+    }
+    oldest = now.timestamp() - 2 * workspace_orphan_max_age_seconds()
+    for scan_hex in set(held) - known:
+        try:
+            if (held[scan_hex] / registry_files.COPY_DIR_NAME).lstat().st_mtime < oldest:
+                ended[scan_hex] = held[scan_hex].lstat().st_mtime
+        except OSError:
+            continue
+    return ended
+
+
+def _claim_attempt(folder: Path, ended: float, now: float) -> bool:
+    """Whether to start a container for this scan now; records that it is.
+
+    What one container could not hand over, the next one five minutes later
+    will not either. The wait is as long as the scan had been over at the last
+    attempt, so it doubles, up to a day. That time is kept as the modification
+    time of the copies' folder: it outlives a restart and goes with the folder.
+    """
+    mark = folder / registry_files.COPY_DIR_NAME
+    last = mark.lstat().st_mtime
+    # One in the future is from a clock that was wrong.
+    if last <= now < last + min(last - ended, _MAX_WAIT_SECONDS):
+        return False
+    os.utime(mark, (now, now), follow_symlinks=False)
+    return True
+
+
+def _remove_copies(
+    scan_hex: str, folder: Path, backend: Any | None, *, ended: float, now: float
+) -> bool:
+    """Remove the copies of a scan with no container left; whether they are gone."""
+    if registry_files.remove(folder):
+        return True
+    # Root's files, from a stage 1 that was killed: handed over, then removed.
+    try:
+        if not _claim_attempt(folder, ended, now):
+            return False
+        if not engine.take_ownership(folder, scan_hex, backend):
+            return False
+    except Exception:  # noqa: BLE001 - the other scans are still to be looked at
+        log.warning("bomlens_registry_copies_not_handed_over", scan_id=scan_hex, exc_info=True)
+        return False
+    return registry_files.remove(folder)
+
+
+def reclaim_registry_copies(backend: Any | None = None, *, now: datetime | None = None) -> int:
+    """Remove the registry file copies a killed worker left; the count removed.
+
+    A run removes its own copies. One whose worker was killed cannot, and the
+    workspace cleaner takes the folder only hours later. A copy goes here when
+    its scan ended a while ago and no engine container of it is left. The age
+    of the folder says nothing about a scan this database knows: a restore run
+    may still need it.
+    """
+    held = _scan_dirs_with_copies(Path(workspace_root()))
+    if not held:
+        return 0
+    moment = now or datetime.now(UTC)
+    ended = _ended_scans(held, moment)
+    if not ended:
+        return 0
+    try:
+        client = backend or engine.engine_backend()
+        listed = client.list_engine_containers(engine.instance_labels())
+    except Exception:  # noqa: BLE001 - not knowing what runs, nothing is removed
+        log.warning("bomlens_registry_copies_not_checked", exc_info=True)
+        return 0
+    if any(c.scan_id is None for c in listed):
+        # Whose it is cannot be told; the reaper removes it first.
+        return 0
+    removed = 0
+    for scan_hex in sorted(ended.keys() - {c.scan_id for c in listed}):
+        # A copy that stays is logged, and found again by the next run.
+        if _remove_copies(
+            scan_hex, held[scan_hex], client, ended=ended[scan_hex], now=moment.timestamp()
+        ):
+            removed += 1
+            log.warning("bomlens_registry_copies_reclaimed", scan_id=scan_hex)
+    return removed
+
+
 @celery_app.task(  # type: ignore[misc]
     name="trustedoss.bomlens_engine_reaper",
 )
@@ -194,7 +354,8 @@ def bomlens_engine_reaper_task() -> dict[str, Any]:
     counts = reap_engine_containers()
     # The containers of the runner before the package were Docker containers.
     legacy = remove_legacy_containers() if scan_engine_backend() == "docker" else 0
-    return {**(counts or {}), "legacy_removed": legacy}
+    copies = reclaim_registry_copies()
+    return {**(counts or {}), "legacy_removed": legacy, "registry_copies_removed": copies}
 
 
 def enqueue_reap(app: Any | None = None) -> None:
@@ -209,5 +370,6 @@ __all__ = [
     "bomlens_engine_reaper_task",
     "enqueue_reap",
     "reap_engine_containers",
+    "reclaim_registry_copies",
     "remove_legacy_containers",
 ]

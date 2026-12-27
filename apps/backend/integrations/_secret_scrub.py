@@ -84,9 +84,11 @@ def _key_patterns(key: str) -> tuple[tuple[re.Pattern[str], str], ...]:
 #: the tag or a stray ``&`` or ``<`` puts any part of a value in any of them, so
 #: the message is hidden whole, whatever it says. The file and the line and
 #: column stay. Everything after the header on the line counts as message.
-_SETTINGS_ERROR = re.compile(r"(Non-parseable settings)([^\r\n]*)")
+_SETTINGS_ERROR = re.compile(r"(Non-parseable (?:settings|toolchains))([^\r\n]*)")
 _SETTINGS_ERROR_FILE = re.compile(r" /[^:\r\n]*: ")
 _SETTINGS_ERROR_PLACE = re.compile(r"  @ /[^:\r\n]*, line \d+, column \d+\s*$")
+#: The end of the same line for a ``toolchains.xml``, which names no file there.
+_TOOLCHAINS_ERROR_PLACE = re.compile(r"  @ line \d{1,9}, column \d{1,9}\s*$")
 
 
 def _hide_settings_error(match: re.Match[str]) -> str:
@@ -99,8 +101,38 @@ def _hide_settings_error(match: re.Match[str]) -> str:
     place = f"  @ {start.strip(' :')}, line "
     at = message.rfind(place) if file else -1
     end = message[at:] if at >= 0 and _SETTINGS_ERROR_PLACE.fullmatch(message[at:]) else ""
+    if match.group(1).endswith("toolchains") and file:
+        place_only = _TOOLCHAINS_ERROR_PLACE.search(message)
+        end = place_only.group(0) if place_only else ""
     return f"{match.group(1)}{start}***{end}"
 
+
+#: The same parsers' errors where no header says which file it was: a stack
+#: trace, and what Maven prints under ``-X`` for a ``settings-security.xml`` it
+#: cannot read. The message is hidden, the exception names stay. A broken POM
+#: loses nothing: Maven prints its message on the ``Non-parseable POM`` line,
+#: which is left alone.
+_PARSER_EXCEPTION = re.compile(
+    r"\b((?:XmlPullParser|XmlReader|XMLStream|Wstx\w{1,40})Exception:"
+    r"(?:[ \t]+[\w.$]{1,200}(?:Exception|Error):)*)[ \t]+[^\s][^\r\n]*"
+)
+#: The JDK's parser writes to standard error by itself. A POM is named there.
+_JDK_PARSER_ERROR = re.compile(
+    r"(\[Fatal Error\] (?![^\s:]{0,400}(?:pom\.xml|\.pom):)[^\s:]{0,400}:\d+:\d+: )[^\r\n]+"
+)
+#: Text where Maven expects a tag, such as a password whose own tag was
+#: forgotten. It is a warning, with no header but a POM's.
+_XML_STRAY_TEXT = re.compile(
+    r"(?<!: )(\bexpected START_TAG or END_TAG not TEXT \(position: TEXT seen )"
+    r"[^\r\n]*?(?= @\d+:\d+\)|[\r\n]|$)"
+)
+
+#: The excerpt in a warning about an element or attribute Maven does not know:
+#: whatever stands before it, such as a comment with an old value.
+_XML_UNKNOWN_NAME = re.compile(
+    r"(?<!: )(\bUn(?:recognised tag: '|known attribute ')[^\r\n]{0,400}?"
+    r"\(position: [A-Z_]{1,40} seen )[^\r\n]*?(?= @\d+:\d+\)|[\r\n]|$)"
+)
 
 #: The rules below are for the same text without that header.
 #:
@@ -273,6 +305,10 @@ def scrub_secrets(line: str) -> str:
     """
     try:
         line = _SETTINGS_ERROR.sub(_hide_settings_error, line)
+        line = _PARSER_EXCEPTION.sub(r"\1 ***", line)
+        line = _JDK_PARSER_ERROR.sub(r"\1***", line)
+        line = _XML_STRAY_TEXT.sub(r"\1***", line)
+        line = _XML_UNKNOWN_NAME.sub(r"\1***", line)
         for pattern, replacement in _SECRET_PATTERNS:
             line = pattern.sub(replacement, line)
         if "%" in line:
@@ -283,4 +319,30 @@ def scrub_secrets(line: str) -> str:
         return "***(redaction failed)***"
 
 
-__all__ = ["scrub_secrets"]
+#: How much of a tool's error output is read for a message.
+_OUTPUT_WINDOW_CHARS = 64 * 1024
+
+
+def _scrub_lines(text: str) -> str:
+    return "\n".join(scrub_secrets(line) for line in text.split("\n"))
+
+
+def scrubbed_head(text: str, limit: int) -> str:
+    """The first ``limit`` characters of a tool's output, redacted.
+
+    Redacted before it is cut: a credential that the cut leaves in half no
+    longer has the shape a rule knows.
+    """
+    return _scrub_lines(text[: _OUTPUT_WINDOW_CHARS + limit])[:limit]
+
+
+def scrubbed_tail(text: str, limit: int) -> str:
+    """The last ``limit`` characters of a tool's output, redacted before the cut."""
+    window = text[-(_OUTPUT_WINDOW_CHARS + limit) :]
+    if len(window) < len(text):
+        # The first line has lost its start.
+        window = window.partition("\n")[2]
+    return _scrub_lines(window)[-limit:]
+
+
+__all__ = ["scrub_secrets", "scrubbed_head", "scrubbed_tail"]

@@ -85,6 +85,7 @@ from sqlalchemy import func, select
 from core.config import backup_subprocess_timeout_seconds, database_url
 from core.database_url import DatabaseUrlError, connect_arguments
 from core.db import sync_session_scope
+from integrations.bomlens import registry_files
 from models import AuditLog
 from services.backup_service import (
     _REQUIRED_ARTIFACTS,
@@ -929,6 +930,19 @@ _MAX_MEMBER_BYTES = 5 * 1024**3
 _MAX_TOTAL_BYTES = 50 * 1024**3
 
 
+def _holds_registry_files(member: str) -> bool:
+    """Whether a workspace member is one a running scan keeps credentials in.
+
+    ``<workspace>/<scan>/.registry`` holds the copies of the operator's Maven
+    and Gradle settings, and ``bomlens/tmp-*`` is the engine containers'
+    ``/tmp``, where a build can write them again. Neither is of use once restored.
+    """
+    parts = member.split("/")
+    return parts[2:3] == [registry_files.COPY_DIR_NAME] or (
+        parts[2:3] == ["bomlens"] and len(parts) > 3 and parts[3].startswith("tmp-")
+    )
+
+
 def _create_workspace_archive(
     target_tar_gz: Path, *, clock: Callable[[], float] = time.monotonic
 ) -> bool:
@@ -969,7 +983,7 @@ def _create_workspace_archive(
             raise BackupTaskError(f"workspace tar timed out after {timeout}s")
         # Leaves the entry out, and everything below it. The same rule as
         # scripts/backup.sh.
-        if info.name.rpartition("/")[2] != ".git":
+        if info.name.rpartition("/")[2] != ".git" and not _holds_registry_files(info.name):
             return info
         # tarfile stores a later hard link to the same file as a link to this
         # name, which will not be in the archive.

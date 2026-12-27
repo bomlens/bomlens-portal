@@ -258,7 +258,8 @@ class Test_scrub_secrets:
         # Every fragment of every password in the files, however it was cut.
         fragments = ("Zx9q", "Key7", "Zz9", "bad-more", "Tst", "ab3D", "DDDD", "cd9", "one two")
         place = re.compile(r"settings (/settings/\w+\.xml): \*\*\*  @ \1, line \d+, column \d+$")
-        # The last two lines are about another element: nothing to hide.
+        # The last two lines are about another element. The text before it is
+        # hidden all the same, since a value can stand in it.
         for line in lines[:-2]:
             assert any(f in line for f in fragments), line
             out = _scrub_secrets(line)
@@ -267,7 +268,9 @@ class Test_scrub_secrets:
             # What an operator needs to fix the file is still there.
             assert place.search(out), out
         for line in lines[-2:]:
-            assert _scrub_secrets(line) == line
+            start, _, rest = line.partition(" seen ")
+            place_only = rest[rest.rindex(" @", 0, rest.index(")  @ ")) :]
+            assert _scrub_secrets(line) == f"{start} seen ***{place_only}"
         # The same text in one piece, as cdxgen's stderr is scrubbed.
         whole = _scrub_secrets("\n".join(lines))
         assert not any(f in whole for f in fragments)

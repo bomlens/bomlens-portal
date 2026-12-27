@@ -41,6 +41,7 @@ import structlog
 from core.config import scan_backend_mode
 from integrations import cdxgen as cdxgen_adapter
 from integrations._line_streamer import LineCallback, run_with_line_streaming
+from integrations._secret_scrub import scrubbed_head
 from integrations.scan_executor import source_detect
 from integrations.scan_executor._docker_volume import DockerVolumeError, volume_run_args
 from integrations.scan_executor.base import (
@@ -358,11 +359,14 @@ class LocalDockerExecutor(ScanExecutor):
 
         if completed.returncode != 0:
             # The sidecar runs untrusted build code that could echo a secret to
-            # stderr; redact PEM private-key blocks before this lands in the
-            # persisted scan error.
-            stderr = _PRIVATE_KEY_RE.sub(
-                "***(private key redacted)***",
-                completed.stderr.decode("utf-8", errors="replace")[:1000],
+            # stderr; redact PEM private-key blocks and credentials before this
+            # lands in the persisted scan error, and before it is cut.
+            stderr = scrubbed_head(
+                _PRIVATE_KEY_RE.sub(
+                    "***(private key redacted)***",
+                    completed.stderr.decode("utf-8", errors="replace"),
+                ),
+                1000,
             )
             raise cdxgen_adapter.CdxgenFailed(
                 f"{request.detected_env} sidecar exited {completed.returncode}: {stderr}",

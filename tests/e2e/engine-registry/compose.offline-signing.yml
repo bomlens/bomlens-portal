@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 BomLens Portal contributors
+#
+# Layered over compose.bomlens.yml by the one golden-nightly.yml step that gives
+# the engine worker a signing key. An entry in the public transparency log
+# cannot be deleted, and this key and these SBOMs belong to one test run.
+#
+# The product keeps key signatures out of the log by default. As a second guard
+# one name, rekor.sigstore.dev, leads nowhere, so an entry sent to it fails and
+# so does the check. No other name of the log is blocked.
+services:
+  worker-engine:
+    environment:
+      COSIGN_KEY_REKOR_UPLOAD_ENABLED: "false"
+    extra_hosts:
+      - "rekor.sigstore.dev:127.0.0.1"

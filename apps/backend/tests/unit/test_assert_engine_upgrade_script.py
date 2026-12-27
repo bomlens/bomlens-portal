@@ -42,6 +42,9 @@ HEALTHY = {
     "ENGINE_WORKSPACE": "p_workspace",
     "SCAN_TRIVY": "p_trivy-cache",
     "ENGINE_ENV_TRIVY": "p_trivy-cache",
+    "SCAN_SEES_FILES": "0",
+    "ENGINE_MOUNTS": "/workspace /cosign /etc/bomlens-portal/engine-registry",
+    "ENGINE_ROLES": "roles:",
 }
 
 FAKE_DOCKER = r"""#!/bin/sh
@@ -58,13 +61,18 @@ case "$1" in
         *service=worker-scan) echo "$SCAN" ;;
       esac ;;
   logs) echo "$LOG" ;;
-  exec) exit "$PING" ;;
+  exec) case "$*" in
+          *"test -s"*) exit "$SCAN_SEES_FILES" ;;
+          *present_roles*) echo "$ENGINE_ROLES"; exit 0 ;;
+          *) exit "$PING" ;;
+        esac ;;
   inspect)
     case "$3" in
       *Health*) echo "$HEALTH" ;;
       *RestartCount*) if [ "$4" = e1 ]; then echo "$ENGINE_STATE"; else echo "$PROXY_STATE"; fi ;;
       *'"/workspace"'*) echo "$ENGINE_WORKSPACE" ;;
       *'"/var/lib/trivy"'*) echo "$SCAN_TRIVY" ;;
+      *"println .Destination"*) printf '%s\n' $ENGINE_MOUNTS ;;
       *Config.Env*)
         echo "SCAN_WORKSPACE_VOLUME=p_workspace"
         echo "SCAN_TRIVY_CACHE_VOLUME=$ENGINE_ENV_TRIVY" ;;
@@ -116,6 +124,24 @@ def test_a_healthy_upgrade_passes(tmp_path: Path) -> None:
         ({"ENGINE_WORKSPACE": "other_workspace"}, "at /workspace"),
         ({"SCAN_TRIVY": "other_trivy"}, "keeps its Trivy database"),
         ({"ENGINE_ENV_TRIVY": ""}, "started with other volume names"),
+        ({"SCAN_SEES_FILES": "1"}, "worker-scan does not see the settings.xml"),
+        ({"ENGINE_MOUNTS": "/workspace"}, "no engine-registry mount"),
+        (
+            {
+                "ENGINE_MOUNTS": "/etc/bomlens-portal/registry /etc/bomlens-portal/engine-registry"
+            },
+            "mounts the in-process pipeline's registry files",
+        ),
+        (
+            # former-name-allow: the in-process files' mount path before 0.27.0
+            {"ENGINE_MOUNTS": "/etc/trusca/registry /etc/bomlens-portal/engine-registry"},
+            "mounts the in-process pipeline's registry files",
+        ),
+        ({"ENGINE_ROLES": "roles: maven-settings"}, "the engine takes registry files"),
+        (
+            {"LOG": "celery@x ready.\nbomlens_registry_files_in_use"},
+            "reports registry files in use",
+        ),
     ],
 )
 def test_each_broken_condition_fails_for_its_own_reason(
@@ -163,3 +189,11 @@ def test_the_workflow_runs_the_checks_around_upgrade_sh() -> None:
     upgrade = runs.index("bash scripts/upgrade.sh")
     after = runs.index("assert-engine-upgrade.sh after")
     assert before < upgrade < after
+
+
+def test_the_workflow_leaves_the_old_files_before_the_upgrade() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/upgrade-uat.yml").read_text())
+    runs = "\n".join(s.get("run", "") for s in workflow["jobs"]["upgrade-uat"]["steps"])
+    written = runs.index("for name in settings.xml gradle.properties")
+    assert '> "secrets/registry/${name}"' in runs[written:]
+    assert written < runs.index("bash scripts/upgrade.sh")

@@ -79,7 +79,7 @@ On-disk log persistence (this PR — scan log download):
 from __future__ import annotations
 
 import json
-import shutil
+import os
 import threading
 import uuid
 from collections.abc import Callable
@@ -99,6 +99,7 @@ from core.config import (
     workspace_root,
 )
 from integrations._secret_scrub import scrub_secrets as _scrub_secrets
+from integrations.bomlens import registry_files
 
 log = structlog.get_logger("tasks.progress")
 
@@ -268,6 +269,33 @@ def mark_log_restart(scan_id: uuid.UUID | str) -> None:
     publish_log(scan_id, stage="pipeline", stream="stdout", line=ATTEMPT_RESTARTED_LINE)
 
 
+def remove_all_but(workspace: Path, keep: set[str]) -> None:
+    """Remove what is in ``workspace`` but the names in ``keep``; never raises.
+
+    A link is removed under any name, not followed.
+    """
+    try:
+        entries = list(workspace.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_symlink():
+                entry.unlink(missing_ok=True)
+            elif entry.name in keep:
+                continue
+            elif not entry.is_dir():
+                entry.unlink(missing_ok=True)
+            else:
+                registry_files.remove_tree(entry)
+        except OSError as exc:
+            log.warning(
+                "scan_workspace_entry_remove_failed",
+                scan_id=workspace.name,
+                error=str(exc),
+            )
+
+
 def remove_scan_workspace(scan_id: uuid.UUID | str, workspace: Path) -> None:
     """Close the scan's log handle and empty its workspace, keeping ``scan.log``.
 
@@ -294,24 +322,12 @@ def remove_scan_workspace(scan_id: uuid.UUID | str, workspace: Path) -> None:
                 error=str(exc),
             )
         return
-    try:
-        entries = list(workspace.iterdir())
-    except OSError:
-        return
-    for entry in entries:
-        try:
-            if entry.is_symlink() or not entry.is_dir():
-                if entry.name == SCAN_LOG_FILENAME and not entry.is_symlink():
-                    continue
-                entry.unlink(missing_ok=True)
-            else:
-                shutil.rmtree(entry, ignore_errors=True)
-        except OSError as exc:
-            log.warning(
-                "scan_workspace_entry_remove_failed",
-                scan_id=str(scan_id),
-                error=str(exc),
-            )
+    keep = {SCAN_LOG_FILENAME}
+    if os.path.lexists(workspace / registry_files.COPY_DIR_NAME):
+        # The engine could not remove its copies of the registry files, or a
+        # container still has them. The reaper finds the scan by that folder.
+        keep |= {registry_files.COPY_DIR_NAME, "bomlens"}
+    remove_all_but(workspace, keep)
     try:
         workspace.rmdir()
     except OSError:
