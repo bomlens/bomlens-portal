@@ -12,7 +12,7 @@ The portal exposes two operator dashboards under `/admin`:
 - **/admin/health** - current state of every container service plus the **Data feeds** box (Trivy DB freshness among them).
 - **/admin/disk** — workspace and database storage usage with a configurable hard limit.
 
-![Admin System Health: status cards for PostgreSQL, Redis, the Celery worker, disk, active scans, errors and CVE re-matching](/img/screenshots/admin-health-cards.png)
+![Admin System Health: the data feeds and status boxes, then status cards for PostgreSQL, Redis, the Celery worker, disk, active scans, errors and CVE re-matching](/img/screenshots/admin-health-cards.png)
 
 ![Admin Disk usage — workspace + database cards with usage gauges](/img/screenshots/admin-disk-list.png)
 

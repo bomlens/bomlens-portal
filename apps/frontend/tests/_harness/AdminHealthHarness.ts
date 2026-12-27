@@ -45,13 +45,6 @@ export class AdminHealthHarness {
     ).toBeVisible({ timeout: DEFAULT_TIMEOUT_MS });
   }
 
-  /** Bring the component cards, below the data feeds, to the top of the view. */
-  async scrollToComponentCards(): Promise<void> {
-    const first = this.page.getByTestId("admin-health-card").first();
-    await first.evaluate((el) => el.scrollIntoView({ block: "start" }));
-    await expect(first).toBeInViewport({ ratio: 1 });
-  }
-
   async expectAccessDenied(): Promise<void> {
     await expect(this.page.getByTestId("admin-not-found")).toBeVisible({
       timeout: DEFAULT_TIMEOUT_MS,

@@ -87,7 +87,7 @@ The three columns are:
 
 - **scans** — total scans this project has ever run (any status; archived runs included).
 - **releases** — count of release snapshots the project has accumulated (see [Releases](#the-releases-tab)).
-- **last scan** - relative time of the most recent scan attempt, whatever its status. A dash until the first scan is made.
+- **last scan** - relative time of the most recent scan attempt, whatever its status. Blank until the first scan is made.
 
 The list endpoint aggregates these three fields server-side in a single query, so the list is cheap to render even on portfolios of hundreds of projects.
 
@@ -341,8 +341,6 @@ The Overview tab has a **Project info** card next to the risk gauges. It collaps
 | **Default branch** | Editable from **Settings**. |
 | **Visibility** | **Team-only**. |
 | **Credential** | **Credential configured** when a Git credential is stored. See [Private repositories](#private-repositories). |
-
-The card is the same data the project list shows in its columns, surfaced once at the top of the detail page so the reader does not have to bounce back to the list to remember the project's repo URL.
 
 ## The Releases tab {#the-releases-tab}
 
