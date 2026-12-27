@@ -18,6 +18,7 @@ import { Button } from "@/components/primer/Button";
 import { Skeleton } from "@/components/primer/Skeleton";
 import { TableFrame } from "@/components/primer/TableFrame";
 import { formatBytes } from "@/features/admin/disk/AdminDiskPage";
+import "@/features/admin/adminLocale";
 import {
   useDatabaseDiagnostics,
   type DatabaseConnections,
