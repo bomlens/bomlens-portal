@@ -21,7 +21,7 @@ Operators with `sudo` on a Linux host. Familiarity with `docker-compose` and bas
 - **`openssl`** — used to generate the SECRET_KEY and database password.
 - **`curl`**: used by the post-install health probe.
 - **Outbound HTTPS** to GitHub Container Registry (`ghcr.io`, where the portal images **and** the Trivy DB are published). For air-gapped operation, mirror the Trivy DB to an internal OCI registry — see [Vulnerability data — Air-gapped operation](../admin-guide/vulnerability-data.md#air-gapped).
-- **Disk:** ≥ 20 GB free for images, the workspace mount, and at least seven days of backups. The backup of a busy installation includes the whole workspace, so give it more.
+- **Disk:** ≥ 50 GB free. These are rough figures: the portal and scan engine images take about 13 GB, and each cdxgen image, one per language you scan, another 3 to 6 GB. An upgrade leaves the images of both releases on the host until you remove the old ones. The database, the workspace and at least seven days of backups come on top. A backup includes the whole workspace, so give a busy installation more.
 - **CPU/RAM:** 4 vCPU / 8 GB RAM minimum. Real source scans (cdxgen + scancode) peak at ~6 GB on the worker - give it headroom. The [Quickstart](../quickstart.md) is the one place for the sizing of the evaluation stack.
 
 Verify your environment:
@@ -33,7 +33,7 @@ docker compose version             # prints Compose v2.2.3 or later
 openssl version
 curl --version
 python3 --version
-df -h /                            # at least 20 GB free
+df -h /                            # at least 50 GB free
 ```
 
 To install Compose V1 (version-pinned) after Docker Engine:
@@ -433,7 +433,7 @@ Then run the wizard again and keep the `.env` you have (answer **Y** at the prom
 
 ### Out of disk space mid-install
 
-The Docker layer cache for `cdxgen` + scancode + Trivy is around 4 GB. If `/var/lib/docker` runs out, the pull aborts. Free space and re-run `docker-compose pull` followed by `docker-compose up -d`.
+The portal and scan engine images take about 13 GB, and the cdxgen images come on top (see [Prerequisites](#prerequisites)). If `/var/lib/docker` runs out, the pull aborts. Free space and re-run `docker-compose pull` followed by `docker-compose up -d`.
 
 ### Need to start over with a fresh `.env`
 

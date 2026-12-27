@@ -21,7 +21,7 @@ Linux 호스트에서 `sudo` 권한을 가진 운영자. `docker-compose`와 기
 - **`openssl`**: SECRET_KEY와 데이터베이스 비밀번호 생성에 사용.
 - **`curl`**: 설치 후 health 프로브에 사용.
 - **외부 HTTPS 접근**: 포털 이미지 **및** Trivy DB가 게시되는 GitHub Container Registry(`ghcr.io`)에 도달 가능해야 합니다. air-gapped 운영은 Trivy DB를 사내 OCI 레지스트리에 미러링하는 방식으로 지원합니다. [취약점 데이터 — Air-gapped 운영](../admin-guide/vulnerability-data.md#air-gapped) 참조.
-- **디스크**: 이미지·workspace 마운트·최소 7일치 백업을 위해 20 GB 이상 여유. 바쁜 설치의 백업에는 작업 공간 전체가 들어가므로 더 두십시오.
+- **디스크**: 50 GB 이상 여유. 어림값으로 포털과 스캔 엔진 이미지가 약 13 GB이고, 스캔하는 언어마다 받는 cdxgen 이미지가 하나당 3~6 GB입니다. 업그레이드하면 이전 이미지를 지울 때까지 두 릴리스의 이미지가 함께 남습니다. 여기에 데이터베이스, 작업 공간, 최소 7일치 백업이 더해집니다. 백업에는 작업 공간 전체가 들어가므로 바쁜 설치에는 더 두십시오.
 - **CPU/RAM**: 최소 4 vCPU / 8 GB RAM. 실제 소스 스캔(cdxgen + scancode)은 워커에서 ~6 GB까지 사용하므로 여유를 확보해 두세요. 평가용 스택의 사양은 [Quickstart](../quickstart.md)가 기준입니다.
 
 환경 검증:
@@ -33,7 +33,7 @@ docker compose version             # Compose v2.2.3 이상
 openssl version
 curl --version
 python3 --version
-df -h /                            # 20 GB 이상 여유
+df -h /                            # 50 GB 이상 여유
 ```
 
 Docker Engine을 설치한 뒤 Compose V1(버전 고정)을 설치하려면 다음과 같이 합니다.
@@ -424,7 +424,7 @@ docker-compose exec -T postgres bash /docker-entrypoint-initdb.d/10-trustedoss-a
 
 ### 설치 중 디스크 부족
 
-cdxgen + scancode + Trivy의 Docker 레이어 캐시는 ~4 GB입니다. `/var/lib/docker`가 가득 차면 풀이 중단됩니다. 공간을 확보한 뒤 `docker-compose pull`과 `docker-compose up -d`를 다시 실행합니다.
+포털과 스캔 엔진 이미지가 약 13 GB이고, cdxgen 이미지가 여기에 더해집니다([사전 요구사항](#사전-요구사항) 참고). `/var/lib/docker`가 가득 차면 풀이 중단됩니다. 공간을 확보한 뒤 `docker-compose pull`과 `docker-compose up -d`를 다시 실행합니다.
 
 ### `.env`를 새로 시작하기
 
