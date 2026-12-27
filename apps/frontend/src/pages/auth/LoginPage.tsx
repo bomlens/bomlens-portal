@@ -117,7 +117,12 @@ export function LoginPage() {
   const navState = location.state as
     | { from?: unknown; expired?: unknown }
     | null;
-  const returnTo = safeReturnPath(navState?.from);
+  // `?redirect_after` says the same after a provider sign-in, which comes back
+  // on a fresh page with no router state. Router state goes first: only this
+  // application writes it, while anybody can put a query string in a link.
+  const returnTo = safeReturnPath(
+    navState?.from ?? searchParams.get("redirect_after"),
+  );
   // Captured once, so the banner survives the history rewrite below that
   // stops it reappearing later.
   const [sessionExpired] = useState(() => navState?.expired === true);
@@ -127,17 +132,17 @@ export function LoginPage() {
   // than a query string because no server needs to read it, and what is never
   // sent cannot appear in a Referer header or an access log.
   // The static demo's routes live in the fragment, and it has no OAuth.
+  const { pathname, search, hash, state: routerState } = location;
+  const tokenInAddress = staticDemo
+    ? null
+    : new URLSearchParams(hash.slice(1)).get("mfa_token");
   useEffect(() => {
-    if (staticDemo) return;
-    const hash = window.location?.hash ?? "";
-    if (!hash.includes("mfa_token=")) return;
-    const token = new URLSearchParams(hash.slice(1)).get("mfa_token");
-    if (!token) return;
-    setPendingToken(token);
-    // Out of the address bar immediately. The history entry keeps it either
-    // way, but this stops it travelling into a copied link or a bookmark.
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  }, [staticDemo]);
+    if (!tokenInAddress) return;
+    setPendingToken(tokenInAddress);
+    // Through the router, so its own location is updated too.
+    // The query stays: it says where to go once the code is accepted.
+    navigate({ pathname, search }, { replace: true, state: routerState });
+  }, [tokenInAddress, navigate, pathname, search, routerState]);
 
   // Show it once, then take the flag out of the history entry. `expired`
   // survives a reload and comes back with the Back button, so without this
@@ -150,8 +155,11 @@ export function LoginPage() {
     // shape of what the router keeps in `history.state` is its own business
     // (it nests the caller's state under a key), and reaching in would go
     // quietly inert the day that changes, bringing the stale banner back.
-    navigate(".", { replace: true, state: { from: navState.from } });
-  }, [navState, navigate]);
+    navigate(
+      { pathname, search },
+      { replace: true, state: { from: navState.from } },
+    );
+  }, [navState, navigate, pathname, search]);
 
   // chore B — OAuth error codes are forwarded via ?error=oauth_*. We keep
   // the raw value local so a malicious URL like ?error=<script> stays
@@ -166,13 +174,13 @@ export function LoginPage() {
   }, [rawError]);
 
   // The OAuth `redirect_after` propagates through the provider round-trip:
-  // - SPA reads it from the URL query (or defaults to "/").
+  // - SPA takes it from `returnTo` above (router state, the URL query or "/").
   // - We pass it to /auth/oauth/<provider>/authorize so the backend stamps
   //   it into the signed state JWT.
   // - The provider posts back to /auth/oauth/<provider>/callback, which 302s
-  //   the user to that URL. Note we URI-encode but DO NOT validate the value
-  //   here — the backend (services/oauth_service.py) is the source of truth
-  //   for which redirect_after values are safe.
+  //   the user to that URL, or back here with it when a code is owed. The
+  //   backend (services/oauth_service.py) is the source of truth for which
+  //   redirect_after values are safe.
   // A5 extended this: when the user arrived from a guarded page, that page
   // is the natural destination for the provider round-trip too. Otherwise
   // signing in with a password returned the user to where they meant to go
@@ -195,8 +203,7 @@ export function LoginPage() {
   // provider flow leaves the page, and the SPA that boots on the callback
   // has no router state. Password sign-in keeps the whole path. Losing a
   // filter is the cheaper of the two costs.
-  const rawRedirectAfter = searchParams.get("redirect_after") ?? returnTo;
-  const redirectAfter = safeReturnPath(rawRedirectAfter).split(/[?#]/)[0];
+  const redirectAfter = returnTo.split(/[?#]/)[0];
 
   // If a refresh cookie is alive (e.g., user reloaded /login after auth) the
   // store will resolve to "authenticated" via bootstrap → bounce onward.

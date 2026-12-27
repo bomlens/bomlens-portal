@@ -92,3 +92,27 @@ export function safeReturnPath(candidate: unknown): string {
 
   return path;
 }
+
+/** Fragment parameters that belong to signing in, not to the page. */
+const SIGN_IN_PARAMS = ["mfa_token"];
+
+/**
+ * The address of the page someone is sent to sign in from, for `state.from`.
+ *
+ * The fragment is part of it, except for what the sign-in itself uses.
+ */
+export function returnPathFrom(location: {
+  pathname: string;
+  search: string;
+  hash: string;
+}): string {
+  const kept = location.hash
+    .replace(/^#/, "")
+    .split("&")
+    .filter((part) => {
+      const params = new URLSearchParams(part);
+      return !SIGN_IN_PARAMS.some((name) => params.has(name));
+    })
+    .join("&");
+  return location.pathname + location.search + (kept ? `#${kept}` : "");
+}

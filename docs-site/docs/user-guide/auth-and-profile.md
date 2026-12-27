@@ -152,7 +152,7 @@ Finish in the browser you started in, within five minutes. A return address open
 
 **First-time OAuth sign-in** auto-creates an account from the provider's verified email. A personal team is provisioned automatically, named `Personal team (<first characters of your id>)`.
 
-If you have turned on two-factor sign-in, the portal asks for the code after the provider redirects you back, before anything is signed in.
+If you have turned on two-factor sign-in, the portal asks for the code after the provider redirects you back, before anything is signed in. The right code opens the page you were going to.
 
 **Subsequent sign-ins** look up the existing identity by `(provider, provider_user_id)`. Once an identity is linked, the provider's `email` is not looked at again; only the identity id is. The first time a provider identity is seen, the portal links it to the existing account with the same email, but only when the provider says it verified that address. That limit prevents takeover through an address the provider never confirmed.
 

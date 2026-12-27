@@ -330,7 +330,10 @@ function toAuthUser(u: UserPublicWire): AuthUser {
 }
 
 export async function postLogin(payload: LoginPayload): Promise<LoginResult> {
-  const { data } = await api.post<LoginResult>("/auth/login", payload);
+  // A refused password is the answer, not an ended session to renew.
+  const { data } = await api.post<LoginResult>("/auth/login", payload, {
+    _skipAuthRefresh: true,
+  } as AxiosRequestConfig & { _skipAuthRefresh?: boolean });
   return data;
 }
 
@@ -339,7 +342,10 @@ export async function postMfaVerify(payload: {
   mfa_token: string;
   code: string;
 }): Promise<TokenResponse> {
-  const { data } = await api.post<TokenResponse>("/auth/mfa/verify", payload);
+  // As above: a refused code leaves the person on the code step.
+  const { data } = await api.post<TokenResponse>("/auth/mfa/verify", payload, {
+    _skipAuthRefresh: true,
+  } as AxiosRequestConfig & { _skipAuthRefresh?: boolean });
   return data;
 }
 

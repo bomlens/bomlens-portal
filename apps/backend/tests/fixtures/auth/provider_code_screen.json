@@ -1,0 +1,5 @@
+{
+  "_about": "Where the callback of a provider sign-in sends an account that owes a code. test_oauth_code_screen.py compares the callback's Location with it; ProviderCodeScreen.test.tsx starts the front end from it.",
+  "redirect_after": "/profile?view=all#accounts",
+  "location": "http://localhost:5173/login?redirect_after=/profile%3Fview%3Dall%23accounts#mfa_token={token}"
+}

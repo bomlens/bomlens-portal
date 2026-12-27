@@ -140,14 +140,18 @@ describe("LoginPage in the static demo", () => {
 
   it("leaves the fragment alone: under hash routing it is the route", async () => {
     await serveUsers(["explore"]);
-    const replace = vi.spyOn(window.history, "replaceState");
-    // The shape the OAuth hand-off leaves; rewriting the address for it would
-    // drop the hash route.
-    window.location.hash = "#mfa_token=abc";
-    renderLogin();
+    const hash = "#/login?redirect_after=/projects/p1#mfa_token=abc";
+    window.location.hash = hash;
+    render(
+      <AppProviders>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+        </Routes>
+      </AppProviders>,
+    );
 
     await screen.findByTestId("static-demo-role-explore");
-    expect(replace).not.toHaveBeenCalledWith(null, "", expect.anything());
+    expect(window.location.hash).toBe(hash);
     expect(screen.queryByTestId("login-mfa-form")).not.toBeInTheDocument();
     window.location.hash = "";
   });

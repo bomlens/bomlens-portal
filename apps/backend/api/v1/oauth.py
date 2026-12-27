@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import hashlib
 from typing import Any, Literal
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -69,6 +69,7 @@ from services.oauth_service import (
     complete_oauth,
     initiate_oauth,
     oauth_provider_configured,
+    safe_redirect_after,
 )
 
 router = APIRouter(prefix="/auth/oauth", tags=["auth"])
@@ -207,6 +208,21 @@ def _set_login_cookie(
     )
 
 
+def _front_end() -> tuple[str, str] | None:
+    """The SPA's origin and the path the portal is served under there, or
+    ``None`` when ``OAUTH_LOGIN_REDIRECT_DEFAULT`` is not an address."""
+    parsed = urlsplit(oauth_login_redirect_default())
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    base = urlsplit(portal_public_base_url() or "")
+    same = (base.scheme, base.netloc) == (parsed.scheme, parsed.netloc)
+    return f"{parsed.scheme}://{parsed.netloc}", base.path if same else ""
+
+
+def _is_under(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith((f"{prefix}/", f"{prefix}?", f"{prefix}#"))
+
+
 def _absolute_redirect(target: str | None) -> str:
     """Resolve a validated ``redirect_after`` against the SPA's own origin.
 
@@ -227,16 +243,46 @@ def _absolute_redirect(target: str | None) -> str:
     # ``/dashboard/dashboard``. A path target means "this path on the front
     # end", which is an origin plus a path, so the default's own path is not
     # part of the answer.
-    parsed = urlsplit(default)
-    if not parsed.scheme or not parsed.netloc:
+    front_end = _front_end()
+    if front_end is None:
         return default
     # The path the portal itself is served under is: the front end names its
     # pages without it, unless it was built to know it.
-    base = urlsplit(portal_public_base_url() or "")
-    prefix = base.path if (base.scheme, base.netloc) == (parsed.scheme, parsed.netloc) else ""
-    if target == prefix or target.startswith((f"{prefix}/", f"{prefix}?", f"{prefix}#")):
+    origin, prefix = front_end
+    if _is_under(target, prefix):
         prefix = ""
-    return f"{parsed.scheme}://{parsed.netloc}{prefix}{target}"
+    return f"{origin}{prefix}{target}"
+
+
+def _page_named_by_front_end(target: str | None) -> str:
+    """The page of a validated ``redirect_after`` as the SPA names it.
+
+    A path is what the SPA itself sent, so it goes back unchanged. An address
+    (an older caller's, or the configured default) becomes the path behind the
+    front end's own. The result is checked again, since what is left of an
+    address may read as another host.
+    """
+    page = target or oauth_login_redirect_default()
+    if not page.startswith("/"):
+        parts = urlsplit(page)
+        page = urlunsplit(("", "", parts.path or "/", parts.query, parts.fragment))
+        prefix = (_front_end() or ("", ""))[1]
+        if prefix and _is_under(page, prefix):
+            page = page[len(prefix) :]
+            if not page.startswith("/"):
+                page = f"/{page}"
+    return safe_redirect_after(page) or "/"
+
+
+def _code_screen_address(target: str | None, *, pending_token: str) -> str:
+    """The sign-in page, which asks for the code and then opens ``target``.
+
+    The SPA reads both names in ``LoginPage.tsx``; the two sides are held
+    together by ``tests/fixtures/auth/provider_code_screen.json``.
+    """
+    page = quote(_page_named_by_front_end(target), safe="/")
+    login = _absolute_redirect("/login") if _front_end() else "/login"
+    return f"{login}?redirect_after={page}#mfa_token={quote(pending_token, safe='')}"
 
 
 def _failure_redirect(reason: str) -> RedirectResponse:
@@ -439,7 +485,8 @@ async def _finish_sign_in(
     The callback's answer.
 
     Success path: 302 → ``redirect_after`` (or configured default) with the
-    refresh-token HttpOnly cookie attached.
+    refresh-token HttpOnly cookie attached. An account that owes a second
+    factor goes to the sign-in page's code step instead, without the cookie.
 
     Failure path: 302 → configured failure URL with ``?error=<reason>``. The
     provider's own ``?error=access_denied`` (user clicked "Cancel") falls
@@ -543,14 +590,12 @@ async def _finish_sign_in(
         # The pending token rides in the fragment rather than the query. Its
         # reader is the SPA, not this server, and a fragment is not sent to
         # servers at all -- so it stays out of Referer headers, proxy logs and
-        # access logs. Browser history still holds it, which is why it lives
-        # five minutes and is spent on first use.
+        # access logs. It lives five minutes and is spent on first use.
         pending = create_mfa_pending_token(
             subject=str(user.id), token_type=TOKEN_TYPE_MFA_PENDING
         )
-        separator = "&" if "#" in target else "#"
         response = RedirectResponse(
-            f"{target}{separator}mfa_token={quote(pending, safe='')}",
+            _code_screen_address(redirect_after, pending_token=pending),
             status_code=status.HTTP_302_FOUND,
         )
         log.info("oauth_callback_mfa_required", provider=provider, user_id=str(user.id))

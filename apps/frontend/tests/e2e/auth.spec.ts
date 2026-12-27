@@ -201,6 +201,64 @@ test.describe("@auth recovery + oauth", () => {
     await auth.expectResetPasswordInvalidLink();
   });
 
+  test("a provider sign-in that owes a code asks for it and opens the page", async ({ page }) => {
+    const auth = new AuthHarness(page);
+    const bodies: unknown[] = [];
+    // The provider's half needs a provider, so the API is answered here.
+    const answers: Record<string, (body: { code?: string }) => [number, unknown]> = {
+      "/auth/mfa/verify": (body) => {
+        bodies.push(body);
+        return body.code === "123456"
+          ? [200, { access_token: "example", token_type: "bearer", expires_in: 1800 }]
+          : [401, { title: "Invalid credentials", status: 401 }];
+      },
+      "/auth/me": () => [
+        200,
+        {
+          id: "00000000-0000-4000-8000-000000000001",
+          email: "example@example.com",
+          full_name: "Example",
+          is_active: true,
+          is_superuser: false,
+          created_at: "2026-01-01T00:00:00Z",
+          memberships: [],
+        },
+      ],
+    };
+    await page.route(/\/auth\/(mfa\/verify|me)$|\/v1\//, async (route) => {
+      const request = route.request();
+      const cors = {
+        "access-control-allow-origin": new URL(auth.baseUrl).origin,
+        "access-control-allow-credentials": "true",
+        "access-control-allow-headers": "content-type,authorization",
+      };
+      if (request.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: cors });
+        return;
+      }
+      const reply = answers[new URL(request.url()).pathname];
+      const [status, body] = reply
+        ? reply(request.postData() ? request.postDataJSON() : {})
+        : [404, { title: "Not found", status: 404 }];
+      await route.fulfill({ status, headers: cors, json: body });
+    });
+
+    await auth.arriveOwingCode("/projects", "example-pending");
+    const signIn = new URL(page.url());
+    expect(signIn.searchParams.get("redirect_after")).toBe("/projects");
+    expect(signIn.hash).toBe("");
+
+    await auth.submitCode("000000");
+    await auth.expectAlert();
+    await auth.submitCode("123456");
+    await page.waitForURL((url) => url.pathname === "/projects");
+    await expect(page.getByTestId("login-page")).toBeHidden();
+    expect(bodies).toEqual([
+      { mfa_token: "example-pending", code: "000000" },
+      { mfa_token: "example-pending", code: "123456" },
+    ]);
+  });
+
   test("login surfaces oauth_denied error and renders both provider buttons", async ({
     page,
   }) => {
