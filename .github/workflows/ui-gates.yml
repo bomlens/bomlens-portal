@@ -444,11 +444,10 @@ jobs:
 
       # The committed screenshots are quantized, and screenshot-size-gate.yml
       # fails a PR whose PNGs grow more than 10%. Raw Playwright captures are
-      # two to five times larger, and the local `make screenshots-optimize`
-      # needs tools a contributor may not have, so the artifact is optimized
-      # here. A file that would lose a color (a severity mark) stays lossless;
-      # see tools/screenshot-optimize/optimize.py. optipng stands in for
-      # oxipng, which ubuntu-22.04 does not package.
+      # two to five times larger, so the artifact is optimized here with the
+      # tool `make screenshots-optimize` runs locally. A file that would lose a
+      # color (a severity mark) stays lossless; see
+      # tools/screenshot-optimize/optimize.py.
       - name: Optimize documentation screenshots
         if: ${{ inputs.capture_screenshots && steps.scope.outputs.run == 'true' }}
         working-directory: docs-site/static/img/screenshots

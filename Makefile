@@ -145,56 +145,23 @@ screenshots-clean:
 	rm -rf $(SCREENSHOT_STAGING)
 	@echo "removed $(SCREENSHOT_STAGING) (committed assets under $(SCREENSHOT_DIR) untouched)"
 
-# Marathon bundle 9 (4f) — PNG compression automation.
-# Runs oxipng (lossless) followed by pngquant (perceptual lossy quant).
-# pngquant before oxipng would inflate the file; oxipng before pngquant
-# loses oxipng's DEFLATE pass on the post-quant bitstream — pngquant
-# pipes to oxipng in one shot for the optimal size.
-#
-# Tools are installed in a tiny Alpine container so operators do not
-# have to apt/brew install on the host. The container mounts the
-# screenshot dir read-write; processed files replace originals
-# in-place. Idempotent — re-running after a clean capture saves a few
-# more bytes from any pixel-noise drift.
-#
-# Quality:
-#   - oxipng -o 4         — exhaustive level 4 (vs the brutal -o max
-#                           which costs minutes for ~5% extra savings).
-#   - pngquant 75-90      — quality floor 75, ceiling 90; the -- forces
-#                           output to stdout so we can pipe to oxipng.
-#                           No --skip-if-larger; we accept marginal
-#                           "no-shrinkage" PNGs to keep the runner
-#                           simple (the size-gate workflow catches
-#                           regressions overall, not per-file).
-# The `-s` guard on the temp file is not defensive programming — the `&&`
-# chain it replaced destroyed all 44 assets. `> "$f.tmp"` succeeds whether
-# or not the pipeline behind it wrote anything, so a failing oxipng left an
-# empty file that `mv` then moved over the original. Every screenshot became
-# 0 bytes, and the recipe reported "-> 0 (0%)" for each one as though that
-# were a compression ratio.
-#
-# G0-5 — `--stdout`, not `--out -`. oxipng has no convention that `-` means
-# standard output: it took the argument as a literal filename, wrote the
-# optimized bytes into a file called `-`, and left its actual stdout empty.
-# The `-s` guard above then did its job and kept every original, so the target
-# was a no-op that reported "-> same size" on all 44 files while quietly
-# leaving a `screenshots/-` artifact behind. The flag it wanted all along is
-# `--stdout` (oxipng 9.x). With it the pipeline compresses as designed:
-# 128,443 -> 38,988 bytes on the first asset measured, and no stray file.
+# PNG compression for the committed guide pictures, the same step CI runs on a
+# captured set. tools/screenshot-optimize/optimize.py keeps the smallest file
+# that still has every color of the original (severity marks, panel tints) and
+# leaves a picture lossless when no setting does. It runs in a throwaway Alpine
+# container, so pngquant, optipng and Pillow need not be installed on the host,
+# and replaces the files in place. The originals live only inside the container,
+# and a failure part way leaves each file either optimized or as it was.
+# DOCKER_RUN_FLAGS takes extra `docker run` options, such as CPU limits.
 .PHONY: screenshots-optimize
 screenshots-optimize:
-	@docker run --rm -v $(PWD)/$(SCREENSHOT_DIR):/work alpine:3.20 \
-		sh -c 'apk add --no-cache oxipng pngquant >/dev/null && \
-		       cd /work && \
-		       for f in *.png; do \
-		         [ -f "$$f" ] || continue; \
-		         orig=$$(wc -c < "$$f"); \
-		         pngquant --quality=75-90 --speed 1 --force --output - "$$f" 2>/dev/null \
-		           | oxipng -o 4 --strip safe - --stdout > "$$f.tmp" 2>/dev/null; \
-		         if [ -s "$$f.tmp" ]; then mv "$$f.tmp" "$$f"; else rm -f "$$f.tmp"; fi; \
-		         after=$$(wc -c < "$$f"); \
-		         printf "%-55s %8d -> %8d (%d%%)\n" "$$f" "$$orig" "$$after" "$$((after * 100 / orig))"; \
-		       done'
+	@docker run --rm $(DOCKER_RUN_FLAGS) \
+		-v $(PWD)/$(SCREENSHOT_DIR):/work \
+		-v $(PWD)/tools/screenshot-optimize:/tool:ro \
+		alpine:3.20 \
+		sh -c 'apk add --no-cache python3 py3-pillow pngquant optipng >/dev/null && \
+		       mkdir /originals && cp /work/*.png /originals/ && \
+		       PYTHONDONTWRITEBYTECODE=1 python3 /tool/optimize.py /originals /work'
 	@echo
 	@# Single quotes, not backticks. Backticks in a recipe are command
 	@# substitution: this line used to RUN `git diff --stat` and, worse,
@@ -202,7 +169,7 @@ screenshots-optimize:
 	@# recaptured them from the local database, overwriting a set that had
 	@# just been pulled from CI. The message said "re-run if you suspect a
 	@# regression" while re-running unconditionally.
-	@echo "screenshots-optimize done. Review with 'git diff --stat'. Re-run 'make screenshots-capture' if visual regression is suspected."
+	@echo "screenshots-optimize done. Review with 'git diff --stat'."
 
 # Marathon bundle 9 (4c) — Animated walkthroughs.
 #

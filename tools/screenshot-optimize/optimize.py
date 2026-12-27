@@ -18,6 +18,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image
@@ -42,6 +43,10 @@ AREA_PIXELS = 300
 MAX_AREA_SHIFT = 4
 
 
+def _pixels(image: Image.Image) -> Iterator[tuple[int, ...]]:
+    return zip(*[iter(image.tobytes())] * 3)
+
+
 def lost_colors(original: Path, candidate: Path) -> list[str]:
     """The colors of ``original`` that ``candidate`` no longer shows."""
     with Image.open(original) as a, Image.open(candidate) as b:
@@ -55,7 +60,9 @@ def lost_colors(original: Path, candidate: Path) -> list[str]:
         elif count >= MIN_PIXELS and max(color) - min(color) >= MIN_CHROMA:
             limits[color] = MAX_SHIFT
     sums = {color: [0, 0, 0, 0] for color in limits}
-    for was, now in zip(before.getdata(), after.getdata()):
+    # The raw bytes of an RGB image, three at a time. ``getdata()`` goes away in
+    # Pillow 14 and its replacement is missing from older releases.
+    for was, now in zip(_pixels(before), _pixels(after)):
         total = sums.get(was)
         if total is not None:
             total[0] += 1
