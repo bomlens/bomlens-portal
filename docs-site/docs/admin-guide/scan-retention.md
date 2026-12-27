@@ -81,11 +81,13 @@ Reclaiming a scan deletes its database rows (components, licenses, findings). Th
 
 To pin a scan so retention never reclaims it — for example the scan that backs a tagged release — set a `metadata.release` label when you trigger it. A release-labelled scan is **immutable**: it is exempt from the grace window, the age ceiling, and the keep-last trim.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=scan-retention-release-label kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
   -d '{"kind": "source", "metadata": {"ref": "refs/tags/v2.0.0", "release": "v2.0.0"}}' | jq .
 ```
@@ -115,7 +117,7 @@ returns (valid for 30 minutes).
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}" \
+  "https://<your-host>/v1/scans/${SCAN_ID}" \
   | jq .
 ```
 
@@ -125,7 +127,7 @@ To delete a scan that carries a `metadata.release` label, add `?force=true`:
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}?force=true" \
+  "https://<your-host>/v1/scans/${SCAN_ID}?force=true" \
   | jq .
 ```
 

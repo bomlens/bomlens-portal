@@ -13,7 +13,7 @@ Images for these releases are published as `trustedoss/trusca-*` packages, which
 
 ## 0.20.1: known-malicious packages fail the build
 
-A build that passed on 0.20.0 can fail on 0.20.1 when it carries a package named by an OSV `MAL-` advisory. Severity is not weighed, because the published package is the attack and there is no version to upgrade to. A licence policy can carry `malicious_exceptions` with a reason and a required expiry of at most 30 days (`MALICIOUS_WAIVE_MAX_DAYS`). `GATE_MALICIOUS_ENABLED=false` keeps the verdicts visible without blocking. A weekly re-check on Sundays at 02:40 UTC alerts the teams whose latest scan carries a package that was flagged after it shipped.
+A build that passed on 0.20.0 can fail on 0.20.1 when it carries a package named by an OSV `MAL-` advisory. Severity is not weighed, because the published package is the attack and there is no version to upgrade to. A license policy can carry `malicious_exceptions` with a reason and a required expiry of at most 30 days (`MALICIOUS_WAIVE_MAX_DAYS`). `GATE_MALICIOUS_ENABLED=false` keeps the verdicts visible without blocking. A weekly re-check on Sundays at 02:40 UTC alerts the teams whose latest scan carries a package that was flagged after it shipped.
 
 ## 0.22.5: `vuln_data_available` removed from the project overview API
 

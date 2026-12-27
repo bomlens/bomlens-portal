@@ -19,7 +19,7 @@ sidebar_label: 스캔
 |---|---|---|
 | **`source`** | `cdxgen` → scancode(first-party 라이선스 탐지) → Trivy(`trivy sbom`) | 컴포넌트와 그 **declared** 라이선스(의존성 메타데이터에서), **detected** 라이선스(scancode가 직접 스캔한 first-party 소스), 로컬 Trivy DB가 NVD + OSV + GHSA로 매칭한 CVE(Common Vulnerabilities and Exposures). EPSS와 KEV는 포털이 따로 받습니다. |
 | **`container`** | Trivy | 컨테이너 이미지의 전체 패키지 목록과 선언된 라이선스, 그리고 OS 패키지와 이미지에 설치된 언어 패키지의 CVE. |
-| **`sbom`** | 적합성 채점 → 컴포넌트 적재 → Trivy(`trivy sbom`) | 고객 도구가 이미 생성한 SBOM(CycloneDX-JSON 또는 SPDX). BomLens Portal은 소스를 복제·빌드하지 않고 SBOM의 품질을 채점하고 컴포넌트를 적재하며 CVE를 매칭합니다. 아래 [SBOM 업로드](#받은-sbom-업로드) 참고. |
+| **`sbom`** | 적합성 채점 → 컴포넌트 적재 → Trivy(`trivy sbom`) | 자체 도구가 이미 생성한 SBOM(CycloneDX-JSON 또는 SPDX). BomLens Portal은 소스를 복제·빌드하지 않고 SBOM의 품질을 채점하고 컴포넌트를 적재하며 CVE를 매칭합니다. 아래 [SBOM 업로드](#받은-sbom-업로드) 참고. |
 
 ### 어떤 엔진이 스캔을 실행하는가 {#scan-engine}
 
@@ -49,7 +49,9 @@ Compose와 Helm 설치는 소스와 컨테이너 스캔을 BomLens 엔진(`worke
 3. **스캔 다이얼로그**가 열립니다. 상단에서 스캔 종류를 선택합니다.
    - **소스** — 프로젝트 소스에 cdxgen + scancode + Trivy 실행. 기본값입니다.
    - **컨테이너** — 지정한 컨테이너 이미지에 Trivy 실행. [컨테이너 이미지 스캔](#컨테이너-이미지-스캔) 참고.
-4. **소스** 스캔이면 소스 제공 방식(Git URL, 업로드한 `.zip`, 브라우저에서 압축할 폴더)을 고른 뒤 **스캔 시작**을 클릭합니다.
+4. **소스** 스캔이면 소스 제공 방식(Git URL, 업로드한 `.zip`, 브라우저에서 압축할 폴더)을 고릅니다.
+5. 선택 사항: **버전** 입력칸에 `v1.2.3` 같은 이름을 적으면 스캔에 [릴리스 라벨](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)이 붙습니다. 출고하는 모든 버전의 스캔에 붙이십시오. 라벨이 붙은 스캔은 보관 정책이 지우지 않고, 나중에 `?release=v1.2.3`으로 그 SBOM을 내보낼 수 있습니다. 이 입력칸은 모든 스캔 종류에 적용됩니다.
+6. **스캔 시작**을 클릭합니다.
 
 :::tip 상세 로그 (디버그)
 in-process 엔진에서는 스캔 다이얼로그의 **상세 로그 (디버그)** 토글(기본 꺼짐)이 아래 설명대로 동작합니다. BomLens 엔진은 이 토글을 받지 않습니다([어떤 엔진이 스캔을 실행하는가](#scan-engine) 참고). 표준 진행 로그만 보려면 꺼 두세요. 특정 스캔에서 켜면 cdxgen / scancode / Trivy의 **전체** 진단 출력이 [단계별 로그 패널](#스캔-진행-보기)로 스트리밍됩니다 — cdxgen은 디버그 모드로, scancode는 파일별 라인을, Trivy는 `--debug`로 전환됩니다. 컴포넌트가 너무 적게 잡히거나, 라이선스를 놓치거나, 예상치 못한 CVE가 매칭된 원인을 디버깅할 때 사용하세요. 상세 출력은 양이 많을 수 있으며, 스캔당 라인 예산(`SCAN_LOG_MAX_LINES_PER_SCAN`, 기본 20000)이 여전히 상한을 둡니다. 자격 증명은 로그로 나갈 때 마스킹되며, 상세 **source** 스캔은 스캔된 각 파일 경로도 함께 기록합니다 — 해당 스캔을 열 수 있는 팀원 누구에게나 보이므로, 로그를 폭넓게 공유할 때는 내부/신뢰된 프로젝트에서 사용하는 것을 권장합니다. API 에서는 `metadata.verbosity`를 `"verbose"`로 설정합니다(없거나 `"normal"` 이면 조용한 로그 유지).
@@ -127,13 +129,15 @@ Compose와 Helm 설치의 기본 엔진인 BomLens 엔진은 인증 정보가 �
 기업 이미지는 대부분 공개되어 있지 않습니다. 슈퍼 관리자가 조직마다 레지스트리별로
 로그인을 하나씩 저장합니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=scans-registry-credential-put kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -X PUT \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"registry_host":"ghcr.io","username":"bot","password":"'"$TOKEN_VALUE"'"}' \
-  "https://trustedoss.example.com/v1/admin/organizations/$ORG_ID/registry-credentials"
+  "https://<your-host>/v1/admin/organizations/$ORG_ID/registry-credentials"
 ```
 
 `registry_host`는 이미지 참조에 나오는 그대로의 호스트입니다(`ghcr.io`,
@@ -188,21 +192,24 @@ Trivy는 이미지의 **베이스 OS 릴리스**가 서비스 지원이 종료�
 
 ### API에서
 
+스캔 엔드포인트는 액세스 토큰과 [API 키](../admin-guide/api-keys.md)(`TRUSTEDOSS_API_KEY`)를 모두 받습니다. `PROJECT_ID`는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다. 이 명령은 새 스캔의 `id`를 다음 명령에서 쓰도록 `SCAN_ID`에 보관합니다.
+
 <!-- docs-uat: id=scans-api-start-source kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
-  curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+SCAN_ID=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS -X POST \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
-  -d '{"kind": "source"}' | jq .
+  -d '{"kind": "source"}' | jq -r .id)
+echo "${SCAN_ID}"
 ```
 
-응답에 스캔 UUID가 포함됩니다. 폴링:
+`SCAN_ID`에 스캔 UUID가 들어 있습니다. 폴링:
 
 <!-- docs-uat: id=scans-api-poll-status kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
-  curl -q -K - -sS "https://trustedoss.example.com/v1/scans/${SCAN_ID}" \
+  curl -q -K - -sS "https://<your-host>/v1/scans/${SCAN_ID}" \
   | jq .status
 ```
 
@@ -212,20 +219,20 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
   -d '{"kind": "container", "metadata": {"image_ref": "alpine:3.19"}}' | jq .
 ```
 
 #### Git 호스트에 없는 소스 스캔 {#api-source-upload}
 
-`.zip`을 `POST /v1/projects/{id}/source-archive`로 보냅니다(`developer` 이상, 최대 `SOURCE_ARCHIVE_MAX_BYTES`, 기본 100 MiB). 응답에 `archive_id`가 있습니다. `{"kind": "source", "metadata": {"source_type": "upload", "archive_id": "<archive_id>"}}`로 스캔을 시작합니다. 업로드는 `400`(쓸 수 없는 아카이브), `413`(너무 큼), `415`(허용하지 않는 콘텐츠 유형), `507`(프로젝트에 보관한 아카이브가 `SOURCE_ARCHIVE_PROJECT_QUOTA_BYTES`, 기본 500 MiB를 넘음)로 거절될 수 있습니다. 업로드에는 사용자의 액세스 토큰(`POST /auth/login`)이 필요하며, API Key로 부르면 `401`입니다. 그다음 스캔 시작은 둘 다 받습니다.
+`.zip`을 `POST /v1/projects/{id}/source-archive`로 보냅니다(`developer` 이상, 최대 `SOURCE_ARCHIVE_MAX_BYTES`, 기본 100 MiB). 응답에 `archive_id`가 있습니다. `{"kind": "source", "metadata": {"source_type": "upload", "archive_id": "<archive_id>"}}`로 스캔을 시작합니다. 업로드는 `400`(쓸 수 없는 아카이브), `413`(너무 큼), `415`(허용하지 않는 콘텐츠 유형), `507`(프로젝트에 보관한 아카이브가 `SOURCE_ARCHIVE_PROJECT_QUOTA_BYTES`, 기본 500 MiB를 넘음)로 거절될 수 있습니다. 업로드에는 사용자의 액세스 토큰(`POST /auth/login`)이 필요하며, API 키로 부르면 `401`입니다. 그다음 스캔 시작은 둘 다 받습니다.
 
 #### 스캔을 시작할 때의 오류 {#api-scan-errors}
 
 | 상태 | 원인 |
 |---|---|
-| `403` | 프로젝트 팀의 구성원이 아니거나, 역할이 `developer`보다 낮거나, API Key가 다른 프로젝트의 것입니다. |
+| `403` | 프로젝트 팀의 구성원이 아니거나, 역할이 `developer`보다 낮거나, API 키가 다른 프로젝트의 것입니다. |
 | `404` | 프로젝트나 업로드한 아카이브가 없습니다. |
 | `409` | 같은 브랜치에서 이미 스캔이 진행 중이거나(진행 중인 스캔이 요청한 커밋과 같은 커밋이면 응답의 `active_scan_id`에 그 스캔이 나옴) 프로젝트가 보관되었습니다. |
 | `422` | 스캔할 소스가 없거나, 컨테이너 스캔에 이미지 이름이 없거나, 허용하지 않는 레지스트리입니다. |
@@ -241,13 +248,13 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 빌드나 CI가 이미 SBOM을 생성한다면, BomLens Portal이 소스를 복제·스캔하게 하는 대신 그 SBOM을 업로드할 수 있습니다. 이렇게 하면 **`sbom`** 스캔이 생성됩니다. BomLens Portal은 SBOM의 컴포넌트를 적재하고, Trivy로 CVE를 매칭하고, 선언 라이선스를 분류합니다 — 소스 스캔에서 얻는 컴포넌트·취약점·라이선스 화면을 그대로 제공하며, 빌드 게이트도 동일하게 실행됩니다.
 
 - **포맷**: CycloneDX-JSON, 또는 SPDX(JSON·Tag-Value). 매칭에서는 Trivy가 포맷을 자동 감지하고, 컴포넌트 그래프를 위해 SPDX는 내부적으로 CycloneDX로 변환됩니다.
-- **업로드 방법**: API Key로 `POST /v1/projects/{project_id}/sbom-ingest`. 필드·크기 제한·오류를 포함한 전체 안내는 [SBOM 업로드](../ci-integration/sbom-upload.md)에 있습니다.
+- **업로드 방법**: API 키로 `POST /v1/projects/{project_id}/sbom-ingest`. 필드·크기 제한·오류를 포함한 전체 안내는 [SBOM 업로드](../ci-integration/sbom-upload.md)에 있습니다.
 
 ### 적합성(conformance) 결과
 
-공급사가 제공한 SBOM은 버전·PURL·의존성 그래프가 빠진 "껍데기"일 수 있으므로, BomLens Portal은 인제스트 시 SBOM의 **품질**을 채점하고 스캔 상세 페이지에 **pass / warn / fail** 배지와 요구사항별 표를 표시합니다. 이 결과는 **자문(advisory)**입니다 — `fail`이어도 인제스트를 막지 않으며(CVE 매칭은 계속 수행) SBOM을 받아들일지 공급사에 반려할지 판단하는 근거가 됩니다. 필수 검사에는 타임스탬프, 도구 정보, 최상위 컴포넌트, 컴포넌트 name+version 100%, PURL 커버리지 ≥ 90%, `pkg:generic` 자리표시자 없음, 전이 의존성 그래프가 포함됩니다. 이 가운데 컴포넌트 단위 검사는 패키지 컴포넌트만 대상으로 셉니다. 파일이나 데이터셋 항목은 패키지 버전도 PURL도 담을 수 없어 감점 대상이 아니며, 문서 전체가 그런 항목뿐이면 통과가 아니라 경고입니다. 한편 라이선스·해시 커버리지는 권장(warn만)입니다. UI 패널이나 `GET /v1/projects/{project_id}/scans/{scan_id}/conformance`로 읽습니다 — [SBOM 업로드 → 적합성 결과 읽기](../ci-integration/sbom-upload.md#적합성conformance-결과-읽기) 참고.
+공급사가 제공한 SBOM은 버전·PURL·의존성 그래프가 빠진 "껍데기"일 수 있으므로, BomLens Portal은 인제스트 시 SBOM의 **품질**을 채점하고 스캔 상세 페이지에 **pass / warn / fail** 배지와 요구사항별 표를 표시합니다. 이 결과는 <strong>자문(advisory)</strong>입니다 — `fail`이어도 인제스트를 막지 않으며(CVE 매칭은 계속 수행) SBOM을 받아들일지 공급사에 반려할지 판단하는 근거가 됩니다. 필수 검사에는 타임스탬프, 도구 정보, 최상위 컴포넌트, 컴포넌트 name+version 100%, PURL 커버리지 ≥ 90%, `pkg:generic` 자리표시자 없음, 전이 의존성 그래프가 포함됩니다. 이 가운데 컴포넌트 단위 검사는 패키지 컴포넌트만 대상으로 셉니다. 파일이나 데이터셋 항목은 패키지 버전도 PURL도 담을 수 없어 감점 대상이 아니며, 문서 전체가 그런 항목뿐이면 통과가 아니라 경고입니다. 한편 라이선스·해시 커버리지는 권장(warn만)입니다. UI 패널이나 `GET /v1/projects/{project_id}/scans/{scan_id}/conformance`로 읽습니다 — [SBOM 업로드 → 적합성 결과 읽기](../ci-integration/sbom-upload.md#적합성conformance-결과-읽기) 참고.
 
-CycloneDX 문서라면 결과에 **규제 필드 검사** 5종 — SHA-512 체크섬, 컴포넌트 제작 주체, 컴포넌트 파일명, 소스·배포 URI, 전달 파일 속성 커버리지(기준 `SBOM_CONFORMANCE_FIELD_MIN_PCT`, 기본 `80`) — 도 함께 실립니다. 5종 모두 권고이며 판정 불변입니다. pass / warn / fail 배지를 움직이는 일이 없습니다. 대신 이 검사들은 **규제 대응표(crosswalk)**의 입력이 됩니다. 대응표는 각 검사를 4개 프레임워크 — BSI TR-03183-2(EU 사이버복원력법), CISA 2026 최소 요소, EU 인공지능법 부속서 IV, AI 기본법(대한민국) — 의 문서화 요구와 상호 참조하고, 프레임워크별로 충족 / 결측 / 사람 검토 필요 / 실패를 집계합니다. 대응표는 컴플라이언스 판정이 아니라 문서화 준비를 돕는 자료이며, 응답에 그 면책 문구가 그대로 실립니다. [SBOM 업로드 → 규제 필드 검사](../ci-integration/sbom-upload.md#규제-필드-검사권고) 참고.
+CycloneDX 문서라면 결과에 **규제 필드 검사** 5종 — SHA-512 체크섬, 컴포넌트 제작 주체, 컴포넌트 파일명, 소스·배포 URI, 전달 파일 속성 커버리지(기준 `SBOM_CONFORMANCE_FIELD_MIN_PCT`, 기본 `80`) — 도 함께 실립니다. 5종 모두 권고이며 판정 불변입니다. pass / warn / fail 배지를 움직이는 일이 없습니다. 대신 이 검사들은 <strong>규제 대응표(crosswalk)</strong>의 입력이 됩니다. 대응표는 각 검사를 4개 프레임워크 — BSI TR-03183-2(EU 사이버복원력법), CISA 2026 최소 요소, EU 인공지능법 부속서 IV, AI 기본법(대한민국) — 의 문서화 요구와 상호 참조하고, 프레임워크별로 충족 / 결측 / 사람 검토 필요 / 실패를 집계합니다. 대응표는 컴플라이언스 판정이 아니라 문서화 준비를 돕는 자료이며, 응답에 그 면책 문구가 그대로 실립니다. [SBOM 업로드 → 규제 필드 검사](../ci-integration/sbom-upload.md#규제-필드-검사권고) 참고.
 
 모든 CycloneDX 문서는 **2026 SBOM 최소 요소**(데이터 필드 17종과 실무 6종, 권고 검사 23종)로도 함께 채점합니다. 이 기준은 2021년 NTIA 최소 요소를 대체했고 모든 소프트웨어에 적용됩니다. CycloneDX `specVersion` 1.7도 받으며, 업로드한 문서에 `machine-learning-model` 컴포넌트가 있으면 그 위에 권고 성격의 **G7 AI SBOM 최소요소(Minimum Elements)** 체크리스트(7개 클러스터, 51개 요소)가 더해집니다. 두 기준선 모두 권고입니다 — [SBOM 적합성 기준선](./ai-sbom-conformance.md) 참고.
 
@@ -409,7 +416,7 @@ Swift 툴체인, CocoaPods CLI가 필요하지 않습니다.
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}/cancel" \
+  "https://<your-host>/v1/scans/${SCAN_ID}/cancel" \
   | jq .
 ```
 
@@ -510,7 +517,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 <!-- docs-uat: id=scans-vulns-tab-ready kind=ui harness=vulnerabilitiesTabReady(portal-web) tier=nightly -->
 3. 취약점 수가 표시(프로젝트가 정말 깨끗하면 0일 수도 있음).
 <!-- docs-uat: id=scans-last-scan-timestamp kind=sql ctx=postgres expect=rows:>0 fixture=seed_demo tier=nightly -->
-4. 개요 탭의 마지막 스캔 타임스탬프가 "방금"을 반영.
+4. 개요 탭의 마지막 스캔 타임스탬프가 "방금"을 반영합니다. 아래 쿼리는 데이터베이스에 접근할 수 있는 운영자용입니다.
 
    ```sql
    SELECT count(*) FROM scans s

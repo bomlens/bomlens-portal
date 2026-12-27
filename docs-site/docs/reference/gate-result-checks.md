@@ -218,7 +218,7 @@ can differ. The cases are:
   reads the current scan of `ref` (or of the project), `checks` reads the
   scan of that commit. Compare `scan_id` with `checks[].scan_id` for `sca`.
 
-The other blockers of the legacy gate (forbidden licences, EPSS, KEV, end of
+The other blockers of the legacy gate (forbidden licenses, EPSS, KEV, end of
 life, incomplete scans, malicious packages) fail both, and an exception does
 not release them. With `GATE_FIELD_REFLECTS_EXCEPTIONS` on, `gate` reads exceptions too (see below).
 
@@ -238,7 +238,7 @@ releases is left out. The other fields follow:
 - `critical_cve_count` drops by the critical findings released, and
   `reachable_critical_cve_count` by those of them proven reachable.
 - `gate` is `fail` only while a critical finding is left or another blocker
-  holds (forbidden licences, EPSS, KEV, end of life, incomplete scans,
+  holds (forbidden licenses, EPSS, KEV, end of life, incomplete scans,
   malicious packages). No exception releases those.
 - `reason` drops the critical clause or gives the new count, and ends with
   `N critical CVE(s) released by an exception`, so a pass that an exception

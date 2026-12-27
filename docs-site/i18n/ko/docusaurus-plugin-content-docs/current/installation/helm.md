@@ -100,7 +100,7 @@ helm lint charts/trustedoss \
   --set env.secret.apiKeyHmacSecret="$HMAC_SECRET" \
   --set env.secret.githubAppEncryptionKey="$GITHUB_APP_KEY" \
   --set postgres.auth.password=throwaway \
-  --set ingress.host=trustedoss.example.com \
+  --set "ingress.host=<your-host>" \
   --set networkPolicy.enabled=true \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].to[0].ipBlock.cidr=10.0.0.1/32' \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].ports[0].port=6443'
@@ -109,7 +109,7 @@ helm template trustedoss charts/trustedoss --namespace trustedoss \
   --set env.secret.apiKeyHmacSecret="$HMAC_SECRET" \
   --set env.secret.githubAppEncryptionKey="$GITHUB_APP_KEY" \
   --set postgres.auth.password=throwaway \
-  --set ingress.host=trustedoss.example.com \
+  --set "ingress.host=<your-host>" \
   --set networkPolicy.enabled=true \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].to[0].ipBlock.cidr=10.0.0.1/32' \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].ports[0].port=6443' \
@@ -182,11 +182,11 @@ helm install trustedoss ./charts/trustedoss \
   -f ../values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
   --set trivyCache.persistence.size=5Gi \
-  --set ingress.host=trustedoss.example.com \
-  --set env.corsAllowedOrigins=https://trustedoss.example.com
+  --set "ingress.host=<your-host>" \
+  --set "env.corsAllowedOrigins=https://<your-host>"
 ```
 
-`trustedoss.example.com`을 자신의 호스트명으로 바꾸고, 해당 호스트의 DNS가 인그레스
+`<your-host>`을 자신의 호스트명으로 바꾸고, 해당 호스트의 DNS가 인그레스
 컨트롤러를 가리키는지 확인하십시오. `-f` 경로는 `values.engine.yaml`과 `values.secret.yaml`이
 체크아웃 옆에 있다고 가정합니다(모든 `helm` 명령은 체크아웃이 있는 디렉터리에서 실행하십시오).
 파일을 저장한 위치에 맞게 바꾸십시오. 이후 모든 `helm upgrade`에도 같은 `-f` 파일과 `--set` 값을 줍니다.
@@ -261,9 +261,9 @@ env:
   secret:
     # 여섯 개 키를 모두 담은 사전 생성 Secret (아래 참고)
     existingSecret: trustedoss-prod-secrets
-  corsAllowedOrigins: https://trustedoss.example.com
+  corsAllowedOrigins: https://<your-host>
 ingress:
-  host: trustedoss.example.com
+  host: <your-host>
 networkPolicy:
   enabled: true
   workerEngine:
@@ -460,8 +460,8 @@ helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   -f values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
   --set trivyCache.persistence.size=5Gi \
-  --set ingress.host=trustedoss.example.com \
-  --set env.corsAllowedOrigins=https://trustedoss.example.com
+  --set "ingress.host=<your-host>" \
+  --set "env.corsAllowedOrigins=https://<your-host>"
 ```
 
 `fullnameOverride`를 빼면 모든 객체의 이름(`charts/trustedoss/templates/_helpers.tpl`의 `trustedoss.fullname`)이 바뀌어 PostgreSQL StatefulSet과 작업 공간 클레임도 달라집니다. 그러면 빈 데이터베이스로 시작하고, 기존 PostgreSQL은 쓰이지 않은 채 남으며, 기존 작업 공간 클레임은 그 안의 스캔 파일과 함께 삭제됩니다. [운영](#production) 설치라면 설치할 때 쓴 값 파일을 그대로 씁니다.

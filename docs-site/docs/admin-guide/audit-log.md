@@ -163,13 +163,15 @@ The table is virtualized; 10k entries scroll smoothly.
 
 The **Export CSV** button at the right of the page header exports the **currently filtered** result set, up to 100,000 rows per export; a larger result is refused with `413` and no file is made. The CSV is UTF-8 with a leading byte-order mark (`EF BB BF`) so Excel on Korean / Japanese / Chinese locales auto-detects the encoding instead of falling back to CP949 / SJIS / GB18030 and rendering non-ASCII actor emails or audit row diffs as mojibake. Tools that already auto-detect UTF-8 (LibreOffice, awk, Python's `csv` / `utf-8-sig` codecs) silently strip the BOM.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 For larger windows, paginate via the API:
 
 <!-- docs-uat: id=audit-api-paginate kind=api auth=admin url=/v1/admin/audit?page=1&page_size=10 expect=status:200 tier=nightly -->
 ```bash
 curl -sS \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  "https://trustedoss.example.com/v1/admin/audit?from=2026-01-01&to=2026-01-31&page=1&page_size=200"
+  "https://<your-host>/v1/admin/audit?from=2026-01-01&to=2026-01-31&page=1&page_size=200"
 ```
 
 The response is paginated by `page` + `page_size`. `page_size` is capped at
@@ -196,7 +198,7 @@ Any other `action_match` value returns `422`.
 ```bash
 curl -sS \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  "https://trustedoss.example.com/v1/admin/audit?target_table=projects&action=archive&action_match=exact"
+  "https://<your-host>/v1/admin/audit?target_table=projects&action=archive&action_match=exact"
 ```
 
 ## Common queries

@@ -50,12 +50,12 @@ backups/2026-05-09-030000/
 
 ## 복구 목표(RPO/RTO) {#recovery-objectives}
 
-**RPO(Recovery Point Objective)**는 이 릴리스가 주기적인 논리 백업만 제공하고 WAL 아카이빙이나 시점 복구(PITR)는 없어서, 지속적 복제가 아니라 백업 주기로 결정됩니다.
+<strong>RPO(Recovery Point Objective)</strong>는 이 릴리스가 주기적인 논리 백업만 제공하고 WAL 아카이빙이나 시점 복구(PITR)는 없어서, 지속적 복제가 아니라 백업 주기로 결정됩니다.
 
 - 추가 설정 없이 기본으로 도는 백업은 Celery Beat의 일일 잡(00:00 UTC)뿐입니다. 최악의 경우 다음 예정 백업 직전 시점까지, 즉 RPO는 최대 24시간에 조금 못 미칩니다.
 - [cron 레시피](#자동-백업-스케줄링)를 쓰기 부하와 `pg_dump` 소요 시간이 감당할 수 있는 간격으로 추가하면 RPO는 그 간격만큼 좁아집니다(예: 매시간 cron이면 RPO ≤ 1시간).
 
-**PITR을 도입하지 않은 이유.** WAL을 계속 아카이빙하면 RPO를 0에 가깝게 낮출 수 있지만, 이는 아카이브 대상·별도 보존 정책·다른 복원 절차가 필요한 새로운 인프라이고, 새 데이터 저장소에는 명시적이고 문서화된 이유가 필요합니다. 지금까지 그런 필요는 기록된 적이 없습니다. 쓰기 부하가 낮은 배포라면 운영자가 원하는 간격으로 `cron`이 `backup.sh`를 돌리는 것만으로도 RPO를 0에 임의로 가깝게 만들 수 있고, 그보다 더 촘촘한 RPO가 필요하다는 요구도 아직 없었습니다. 이는 빠뜨린 것이 아니라 지금 시점에 의도적으로 선택한 트레이드오프입니다 — "`backup.sh`를 창구 시간을 너무 많이 잡아먹지 않는 선에서 얼마나 자주 돌릴 수 있는가"보다 더 촘촘한 RPO가 실제 배포에서 필요해지면 다시 검토합니다.
+**PITR을 도입하지 않은 이유.** WAL을 계속 아카이빙하면 RPO를 0에 가깝게 낮출 수 있지만, 이는 아카이브 대상·별도 보존 정책·다른 복원 절차가 필요한 새로운 인프라이고, 새 데이터 저장소에는 명시적이고 문서화된 이유가 필요합니다. 지금까지 그런 필요는 기록된 적이 없습니다. 쓰기 부하가 낮은 배포라면 운영자가 원하는 간격으로 `cron`이 `backup.sh`를 돌리는 것만으로도 RPO를 0에 임의로 가깝게 만들 수 있고, 그보다 더 촘촘한 RPO가 필요하다는 요구도 아직 없었습니다. 이는 빠뜨린 것이 아니라 지금 시점에 의도적으로 선택한 트레이드오프입니다 — "`backup.sh`를 허용된 점검 시간을 넘지 않는 선에서 얼마나 자주 돌릴 수 있는가"보다 더 촘촘한 RPO가 실제 배포에서 필요해지면 다시 검토합니다.
 
 **RTO(Recovery Time Objective).** docker-compose 개발 스택(12코어·18GB 호스트)에서 `python -m scripts.seed_demo`로 데모 데이터셋(프로젝트 10개, 데이터베이스 약 12MB)을 채운 뒤 처음부터 끝까지 직접 측정했습니다.
 
@@ -65,7 +65,7 @@ backups/2026-05-09-030000/
 | `scripts/restore.sh --confirm`(앱 컨테이너 중지 → DB 복원 → 전체 스택 `up -d` → health 확인) | 33초 |
 | 백엔드가 정상 응답을 재개하기까지 | +3초 |
 
-이 데모 규모 데이터베이스를 복원하고 전체 스택을 다시 띄우는 데 처음부터 끝까지 **약 38초**가 걸렸습니다. 이 값은 복원 절차 자체의 실측 하한선입니다 — 이 데이터 크기에서는 컨테이너 중지·기동 오버헤드가 지배적이고, `pg_dump`/`pg_restore` 소요 시간은 실제 데이터베이스 크기에 비례해 늘어납니다. 그러므로 수 GB 규모 `postgres.sql.gz`를 복원해야 하는 운영 환경은 이 수치보다 비례해서 더 오래 걸립니다.
+이 데모 규모 데이터베이스를 복원하고 전체 스택을 다시 띄우는 데 처음부터 끝까지 **약 36초**(복원 33초와 백엔드 응답까지 3초)가 걸렸습니다. 이 값은 복원 절차 자체의 실측 하한선입니다 — 이 데이터 크기에서는 컨테이너 중지·기동 오버헤드가 지배적이고, `pg_dump`/`pg_restore` 소요 시간은 실제 데이터베이스 크기에 비례해 늘어납니다. 그러므로 수 GB 규모 `postgres.sql.gz`를 복원해야 하는 운영 환경은 이 수치보다 비례해서 더 오래 걸립니다.
 
 아래 [재해 복구 런북](#재해-복구-런북)은 이 복원 단계 위에 호스트 프로비저닝, DNS, 호스트 외부 저장소 다운로드 시간을 더합니다. 이 부분은 운영자 자신의 인프라와 네트워크에 달려 있어 이 저장소가 일반적으로 잴 수 있는 값이 아닙니다 — 어떤 고정된 수치를 보장으로 받아들이기보다 자신의 실제 프로비저닝·전송 시간에 맞춰 예산을 잡으세요.
 
@@ -120,9 +120,9 @@ Backup complete
 
 ### UI에서 Upload + Restore
 
-**파일 업로드 및 복원…**은 이전에 다운로드한 `.tar.gz` 아카이브(이 화면에서 받은 백업, 또는 백업 디렉터리 하나를 직접 묶은 tar)를 받습니다. `scripts/backup.sh`는 아카이브가 아니라 디렉터리를 만들므로 먼저 디렉터리 이름이 최상위에 오도록 묶습니다. 예: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. 아카이브에는 최상위 디렉터리가 하나만 있어야 하고, 그 안에 `postgres.sql.gz`와 `manifest.json`이 있어야 합니다.
+<strong>파일 업로드 및 복원…</strong>은 이전에 다운로드한 `.tar.gz` 아카이브(이 화면에서 받은 백업, 또는 백업 디렉터리 하나를 직접 묶은 tar)를 받습니다. `scripts/backup.sh`는 아카이브가 아니라 디렉터리를 만들므로 먼저 디렉터리 이름이 최상위에 오도록 묶습니다. 예: `tar -C backups -czf backup.tar.gz 2026-05-09-030000`. 아카이브에는 최상위 디렉터리가 하나만 있어야 하고, 그 안에 `postgres.sql.gz`와 `manifest.json`이 있어야 합니다.
 
-1. 페이지 머리글의 **파일 업로드 및 복원…**을 클릭해 아카이브를 선택합니다. 한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 업로드하기 전에 풀었을 때의 크기를 확인하십시오. 한도를 넘는 작업 공간 아카이브는 데이터베이스를 복원한 뒤에 실패합니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다. 확인 대화상자가 열립니다.
+1. 페이지 머리글의 <strong>파일 업로드 및 복원…</strong>을 클릭해 아카이브를 선택합니다. 한도는 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 전체 50 GiB입니다. 업로드하기 전에 풀었을 때의 크기를 확인하십시오. 한도를 넘는 작업 공간 아카이브는 데이터베이스를 복원한 뒤에 실패합니다. 더 큰 백업은 한도가 없는 Compose의 `scripts/restore.sh`로 복원합니다. 확인 대화상자가 열립니다.
 2. 대화상자의 경고를 주의 깊게 읽으세요. 복원은 라이브 데이터베이스와 workspace를 덮어씁니다. 대화상자에는 선택한 파일 이름도 나옵니다.
 3. 확인 필드에 **`restore`**(소문자, 정확히 일치)를 입력하세요. 입력이 일치할 때까지 빨간 **복원** 버튼은 비활성화 상태입니다.
 4. **복원**을 클릭합니다. **취소**, 닫기 버튼, Escape 키 중 하나를 쓰면 아무것도 업로드하지 않고 대화상자가 닫힙니다.
@@ -133,7 +133,7 @@ Backup complete
 
 ![Admin 백업 — 타이핑 게이트 통과 후 활성화된 Restore 버튼](/img/screenshots/admin-backup-restore-typing-gate-enabled.png)
 
-프론트엔드는 입력된 확인과 함께 명시적으로 `X-Confirm-Restore: yes` 헤더를 폼에 실어 제출하며, 백엔드는 복원 태스크를 큐에 넣기 전에 **헤더와 `super_admin` 역할 모두**를 검증합니다. 누락 또는 불일치 헤더는 **HTTP 412 (Precondition Failed)**와 `type=urn:trustedoss:problem:restore_confirmation_required`, `title="Restore confirmation header missing"`를 가진 problem document로 응답합니다. 412는 RFC 9110 §15.5.13에 부합 — 요청 자체는 well-formed 이며 누락된 것은 파괴적 복원의 사전조건(precondition)입니다. 이중 게이트는 의도된 설계입니다 — 복원은 파괴적이고 되돌릴 수 없습니다.
+프론트엔드는 입력된 확인과 함께 명시적으로 `X-Confirm-Restore: yes` 헤더를 폼에 실어 제출하며, 백엔드는 복원 태스크를 큐에 넣기 전에 **헤더와 `super_admin` 역할 모두**를 검증합니다. 누락 또는 불일치 헤더는 <strong>HTTP 412 (Precondition Failed)</strong>와 `type=urn:trustedoss:problem:restore_confirmation_required`, `title="Restore confirmation header missing"`를 가진 problem document로 응답합니다. 412는 RFC 9110 §15.5.13에 부합 — 요청 자체는 well-formed 이며 누락된 것은 파괴적 복원의 사전조건(precondition)입니다. 이중 게이트는 의도된 설계입니다 — 복원은 파괴적이고 되돌릴 수 없습니다.
 
 데이터베이스는 첫 오류에서 멈추는 한 트랜잭션으로 복원하고, 워크스페이스는 그것이 성공한 뒤에만 바꿉니다. 덤프가 손상됐거나 중간에 잘렸거나 SQL 오류가 나면 복원은 실패로 끝나고, 데이터베이스와 워크스페이스는 그대로 남습니다. 이유는 감사 로그(`backup.restore_failed`)에 있습니다.
 
@@ -221,7 +221,7 @@ kubectl -n trustedoss cp "$POD:/opt/trustedoss/backups/auto-20260509T000000Z" \
   ./auto-20260509T000000Z
 ```
 
-**복원.** `/admin/backup`의 **파일 업로드 및 복원…**을 사용합니다. 업로드한
+**복원.** `/admin/backup`의 <strong>파일 업로드 및 복원…</strong>을 사용합니다. 업로드한
 아카이브는 같은 PVC에 놓인 뒤 워커가 복원합니다. 한도는 [UI에서 Upload + Restore](#ui에서-upload--restore)와
 같습니다. 업로드 파일 10 GB, 아카이브 안의 파일 하나당 5 GiB, 풀었을 때 50 GiB입니다.
 `scripts/restore.sh`는 `docker-compose`를 쓰므로 Helm 설치에는 명령줄 복원이 없습니다.
@@ -280,7 +280,7 @@ About to restore from backups/2026-05-09-030000
 Continue? [y/N]
 ```
 
-**`y`** 입력으로 진행.
+`y`를 입력하면 진행합니다. 스크립트에서 확인 프롬프트를 건너뛰려면 `--confirm`을 붙입니다(`bash scripts/restore.sh --confirm backups/<디렉터리>`).
 
 스크립트 동작:
 
@@ -317,7 +317,17 @@ Restore complete
 호스트 전체가 손실되면:
 
 1. **동일 OS·커널·Docker 버전의 대체 호스트 프로비저닝**.
-2. `bash scripts/install.sh`로 **포털 설치**. 가능하면 동일 공개 URL 사용(DNS 재포인팅).
+2. 백업을 만든 릴리스, 또는 그보다 새 릴리스로 **포털 설치**. 백업에는 릴리스가 기록되지 않으므로 잃어버린 호스트의 `IMAGE_TAG`를 다른 비밀 값과 함께 보관해 두십시오. 오래된 릴리스는 새 스키마를 읽지 못하고, 새 릴리스는 복원한 데이터베이스를 앞으로 마이그레이션합니다. 가능하면 동일 공개 URL을 쓰십시오(DNS를 다시 가리키게 합니다).
+
+   ```bash
+   git clone https://github.com/bomlens/bomlens-portal.git
+   cd bomlens-portal
+   git checkout v<release>
+   bash scripts/install.sh
+   ```
+
+   3~5단계는 이 폴더(`bomlens-portal`)에서 실행합니다. `docker-compose`와 `restore.sh`가 이 폴더의 파일을 읽습니다.
+
 3. 상태를 깔끔히 교체하기 위해 **스택 중지**:
 
    ```bash
@@ -336,11 +346,11 @@ Restore complete
 
    `POSTGRES_PASSWORD`는 새 값을 그대로 둡니다. 새 데이터베이스가 그 값으로 만들어졌습니다. 되돌린 값은 5단계에서 컨테이너를 다시 만들 때 적용됩니다.
 
-4. 호스트 외부 저장소에서 **백업 복사**:
+4. 호스트 외부 저장소에서 클론의 `backups/` 폴더로 **백업 복사**:
 
    ```bash
    aws s3 cp s3://acme-trustedoss-backups/backups/2026-05-09-030000 \
-     /opt/trustedoss-portal/backups/2026-05-09-030000 --recursive
+     backups/2026-05-09-030000 --recursive
    ```
 
 5. **복원**:
@@ -351,7 +361,7 @@ Restore complete
 
 6. 원래 슈퍼 관리자로 **로그인**. 프로젝트·스캔·감사 로그 검증.
 
-5단계(복원 자체)만 직접 측정한 값이 있습니다 — 위 [복구 목표(RPO/RTO)](#recovery-objectives)를 참고하세요(데모 규모 기준 약 35초, 데이터베이스 크기가 커지면 비례해서 늘어남). 1~2단계(대체 호스트 프로비저닝, 포털 설치)와 4단계의 다운로드는 각 운영자의 인프라와 네트워크에 달려 있어 이 저장소가 근거를 가지고 수치를 매길 수 있는 부분이 아닙니다 — 고정된 합산치 대신 실제 프로비저닝·전송 시간에 맞춰 예산을 잡으세요.
+5단계(복원 자체)만 직접 측정한 값이 있습니다 — 위 [복구 목표(RPO/RTO)](#recovery-objectives)를 참고하세요(데모 규모 기준 약 36초, 데이터베이스 크기가 커지면 비례해서 늘어남). 1~2단계(대체 호스트 프로비저닝, 포털 설치)와 4단계의 다운로드는 각 운영자의 인프라와 네트워크에 달려 있어 이 저장소가 근거를 가지고 수치를 매길 수 있는 부분이 아닙니다 — 고정된 합산치 대신 실제 프로비저닝·전송 시간에 맞춰 예산을 잡으세요.
 
 ## Forward-only 마이그레이션과 복원 {#forward-only-migrations-and-restore}
 
@@ -387,7 +397,7 @@ gpg --symmetric --cipher-algo AES256 \
 shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz,security-checks.tar.gz}
 ```
 
-이 방법은 `scripts/backup.sh`가 만든 백업에 적용됩니다. 매일 도는 작업과 `/admin/backup` 화면은 `backups-data` 볼륨에 평문 파일을 쓰며 여기서는 암호화되지 않으므로 볼륨 자체를 보호하십시오. 복원 시 `gpg --decrypt`를 먼저, 그 다음 표준 복원 흐름. 분기별로 복호화 경로를 테스트하세요.
+이 방법은 `scripts/backup.sh`가 만든 백업에 적용됩니다. 매일 도는 작업과 `/admin/backup` 화면은 `backups-data` 볼륨에 평문 파일을 쓰며 여기서는 암호화되지 않으므로 볼륨 자체를 보호하십시오. 복원할 때는 먼저 파일마다 복호화하고(`gpg --output backups/<디렉터리>/postgres.sql.gz --decrypt backups/<디렉터리>/postgres.sql.gz.gpg`, 나머지 두 파일도 같게) 그다음 표준 복원 흐름을 따릅니다. 분기별로 복호화 경로를 테스트하세요.
 
 ## systemd 타이머 레시피 {#systemd-타이머-레시피}
 
@@ -504,7 +514,7 @@ docker-compose start worker-scan worker-engine
 
 다음 기능들은 초기 문서에 언급되었으나 이 릴리스에는 **반영되지 않았습니다**.
 
-- `BACKUP_DAILY_ENABLED=false` env 토글로 Celery Beat 일일 스케줄을 옵트아웃(현재는 스케줄이 항상 켜져 있음 — 호스트 스케줄러를 추가로 사용하되 대체로는 사용하지 마세요).
+- `BACKUP_DAILY_ENABLED=false` env 토글로 Celery Beat 일일 스케줄을 옵트아웃(현재는 스케줄이 항상 켜져 있음 — 호스트 스케줄러는 이 스케줄을 대신하지 못하므로, 추가로만 사용하십시오).
 
 ## 함께 보기
 

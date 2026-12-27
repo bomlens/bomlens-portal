@@ -1,7 +1,7 @@
 ---
 id: integrations
 title: 통합
-description: /integrations 페이지에서 CI 러너용 API Key를 발급하고 GitHub·GitLab Webhook을 구성합니다.
+description: /integrations 페이지에서 CI 러너용 API 키를 발급하고 GitHub·GitLab Webhook을 구성합니다.
 sidebar_label: 통합
 ---
 
@@ -9,14 +9,14 @@ sidebar_label: 통합
 
 `/integrations`는 **비대화형 자격증명**을 다루는 사용자용 허브입니다. 두 가지 서로 다른 항목을 묶습니다.
 
-- **API Key** — CI 러너·스크립트·외부 서비스가 포털 API에 인증할 때 사용하는 자격증명.
+- **API 키** — CI 러너·스크립트·외부 서비스가 포털 API에 인증할 때 사용하는 자격증명.
 - **Webhook** — GitHub와 GitLab이 저장소 이벤트(push, pull request)를 푸시하기 위해 포털이 노출하는 인바운드 URL.
 
 :::note 대상 독자
-조회와 소속 팀 프로젝트의 프로젝트 범위 API Key 발급은 `developer`, 팀 범위 Key 발급은 팀 관리자, 조직 범위 Key 발급은 `super_admin`. 페이지는 본인이 수행할 수 없는 동작을 숨깁니다.
+조회와 소속 팀 프로젝트의 프로젝트 범위 API 키 발급은 `developer`, 팀 범위 Key 발급은 팀 관리자, 조직 범위 Key 발급은 `super_admin`. 페이지는 본인이 수행할 수 없는 동작을 숨깁니다.
 :::
 
-## API Key
+## API 키
 
 `/integrations`를 열고 **API 키** 섹션으로 스크롤합니다. 목록은 본인이 관리할 수 있는 모든 Key를 표시합니다 — 라벨, prefix, scope, 만료, 마지막 사용 메타데이터. 마지막 사용 시각은 정확한 요청 시각이 아니라 15분 단위로 반올림됩니다. 이유는 [Key 목록](../admin-guide/api-keys.md#listing-keys)을 참고하세요.
 
@@ -80,6 +80,8 @@ scope는 키가 어디에 닿을 수 있는지를 정하고, 권한 폭은 거�
 
 이 페이지의 키 목록 위에 있는 [서비스 계정] 패널에서 만듭니다. 그 팀의 직접 팀 관리자(또는 슈퍼 관리자)만 만들 수 있습니다. 키 발급 폼에는 서비스 계정을 고르는 칸이 없으므로 `POST /v1/api-keys`에 `service_account_id`를 넣어 발급합니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -sS -X POST https://<your-host>/v1/api-keys \
@@ -109,7 +111,7 @@ curl -sS -X POST https://<your-host>/v1/api-keys \
 
 ### Key 사용
 
-모든 요청의 `Authorization` 헤더에 Key를 `Bearer` 스킴으로 전달하세요. API Key는 **스캔 트리거**, **상태 폴링** 같은 CI 호출을 인증합니다. [전체 목록](../reference/api-overview.md#api-key-endpoints)은 짧으며 그 밖의 주소에서는 받지 않습니다(예: `GET /v1/projects`는 JWT 전용이며 Key에는 `401`을 반환합니다).
+모든 요청의 `Authorization` 헤더에 Key를 `Bearer` 스킴으로 전달하세요. API 키는 **스캔 트리거**, **상태 폴링** 같은 CI 호출을 인증합니다. [전체 목록](../reference/api-overview.md#api-key-endpoints)은 짧으며 그 밖의 주소에서는 받지 않습니다(예: `GET /v1/projects`는 JWT 전용이며 Key에는 `401`을 반환합니다).
 
 <!-- docs-uat: id=integrations-api-trigger-scan kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
@@ -117,7 +119,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
   -H "Content-Type: application/json" \
   -d '{"kind":"source"}' \
-  https://trustedoss.example.com/v1/projects/<project-id>/scans
+  https://<your-host>/v1/projects/<project-id>/scans
 ```
 
 **GitHub Actions**에서는 Key를 저장소 또는 조직 시크릿에 보관하고 환경 변수로 노출합니다.
@@ -147,11 +149,11 @@ stage('Scan') {
 
 ### Key 폐기
 
-API Key 목록에서 행에 마우스를 올리고 **폐기**를 클릭한 뒤 다이얼로그에서 확인합니다. 폐기는 다음 요청부터 적용되며 되돌릴 수 없습니다.
+API 키 목록에서 행에 마우스를 올리고 **폐기**를 클릭한 뒤 다이얼로그에서 확인합니다. 폐기는 다음 요청부터 적용되며 되돌릴 수 없습니다.
 
 ## Webhook
 
-**Webhooks** 섹션으로 스크롤합니다. API Key와 달리 Webhook URL은 **고정**입니다 — 포털이 well-known 경로로 노출하며, 공급자(GitHub / GitLab)에서 그 URL로 요청을 보내도록 연결합니다.
+**Webhooks** 섹션으로 스크롤합니다. API 키와 달리 Webhook URL은 **고정**입니다 — 포털이 well-known 경로로 노출하며, 공급자(GitHub / GitLab)에서 그 URL로 요청을 보내도록 연결합니다.
 
 ![통합 — GitHub와 GitLab URL 카드가 있는 Webhooks 섹션](/img/screenshots/user-integrations-webhooks.png)
 

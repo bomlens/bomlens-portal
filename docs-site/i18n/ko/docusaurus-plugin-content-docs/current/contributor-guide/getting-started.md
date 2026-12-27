@@ -131,7 +131,7 @@ cd apps/frontend && npm test
 cd apps/frontend && npm run test:e2e
 ```
 
-PR 머지 게이트는 **변경된 코드의 line coverage ≥ 80 %**와 모든 필수 검사 통과입니다. Playwright 시험은 PR에서 실행되지 않고 야간과 수동 실행에서만 돕니다. 사용자 흐름을 바꿨다면 직접 실행하고(`gh workflow run ci.yml --ref <브랜치>`, 쓰기 권한이 없으면 메인테이너에게 실행을 부탁하십시오) 결과 링크를 PR에 적으십시오([테스트 가이드](./testing-guide.md#coverage-gate) 참고).
+PR 머지 게이트는 <strong>변경된 코드의 line coverage ≥ 80 %</strong>와 모든 필수 검사 통과입니다. Playwright 시험은 PR에서 실행되지 않고 야간과 수동 실행에서만 돕니다. 사용자 흐름을 바꿨다면 직접 실행하고(`gh workflow run ci.yml --ref <브랜치>`, 쓰기 권한이 없으면 메인테이너에게 실행을 부탁하십시오) 결과 링크를 PR에 적으십시오([테스트 가이드](./testing-guide.md#coverage-gate) 참고).
 
 ## 첫 PR
 

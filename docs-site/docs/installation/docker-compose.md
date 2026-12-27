@@ -111,7 +111,7 @@ The public URL must start with `https://`. The backend does not start with an
 `http://` address in production (`APP_ENV=prod`, the default), so the wizard
 refuses one before it starts anything.
 
-## Installing without a clone {#quick-install-no-clone}
+## Installing without a clone is not supported {#quick-install-no-clone}
 
 Installing from fetched files alone (the compose file and `.env.example`, with no clone) is not a supported path. A production `.env` needs more than `SECRET_KEY` and the Postgres passwords: `API_KEY_HMAC_SECRET`, a `DATABASE_URL` that carries the new database password, the runtime DSN, and the scan volumes and network the default scan engine uses. [`scripts/install.sh`](https://github.com/bomlens/bomlens-portal/blob/main/scripts/install.sh) sets all of them (and creates the engine's egress network `trustedoss-scan-egress`), so use it.
 
@@ -150,7 +150,7 @@ git clone https://github.com/bomlens/bomlens-portal.git
 cd bomlens-portal
 ```
 
-If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs:
+If you maintain a fork, clone the fork instead. Pin to a release tag for reproducible installs. `v0.31.0` is the latest release at the time of writing; the [release notes](../release-notes/index.md) list the newest one:
 
 ```bash
 git checkout v0.31.0
@@ -189,11 +189,13 @@ The wizard does the following in order:
 
 ### What you should see at the end
 
+Replace `<your-host>` with the address of your portal.
+
 ```
 Installation complete
-✓ BomLens Portal is running at: https://trustedoss.example.com
+✓ BomLens Portal is running at: https://<your-host>
   Login:           you@example.com
-  Admin panel:     https://trustedoss.example.com/admin
+  Admin panel:     https://<your-host>/admin
 ```
 
 ## Step 3 — Sign in and verify

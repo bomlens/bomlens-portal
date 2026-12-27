@@ -193,7 +193,7 @@ log.info("auth.login.success", email=mask_pii(email))
 # 출력: { ..., "email": "ha***@example.com" }
 ```
 
-마스킹 대상: 이메일, 풀 네임, raw 토큰, API Key full secret(prefix는 무방), Webhook URL, OAuth `code` 쿼리 파라미터.
+마스킹 대상: 이메일, 풀 네임, raw 토큰, API 키 full secret(prefix는 무방), Webhook URL, OAuth `code` 쿼리 파라미터.
 
 <span id="i18n-키---kebab-case"></span>
 

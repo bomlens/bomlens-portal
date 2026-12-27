@@ -35,8 +35,8 @@ The order to turn them on in is in
 
 | CI job mode | What it reads | Which gates can stop a merge | Exceptions |
 |---|---|---|---|
-| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licences and its other conditions) | By default `gate` does not read them (`GATE_FIELD_REFLECTS_EXCEPTIONS`, off by default; see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)) |
-| Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception takes that finding out of the count; other blocking reasons, such as a forbidden licence, still fail the status |
+| Exit code (default) | `GET gate-result`, field `gate` | The SCA build gate (critical vulnerabilities, forbidden licenses and its other conditions) | By default `gate` does not read them (`GATE_FIELD_REFLECTS_EXCEPTIONS`, off by default; see [Exceptions in gate](../reference/gate-result-checks.md#exceptions-in-gate)) |
+| Commit status | The portal's verdict, posted on the commit | SCA only, in this release | An approved exception takes that finding out of the count; other blocking reasons, such as a forbidden license, still fail the status |
 
 In commit status mode the other five gates (secret detection, SAST, IaC,
 container, DAST) are judged and shown, but their status effect stays at
@@ -122,9 +122,9 @@ Blocked: sca 2 at or above critical, forbidden license, 1 released by exception.
 ```
 
 Here the SCA gate blocks on two critical findings still counted and on a
-forbidden licence, one finding is released by an exception, and one gate in
+forbidden license, one finding is released by an exception, and one gate in
 observe mode fails too, which blocks nothing. That last number counts gates, not
-findings: a gate can fail on a forbidden licence or a missing run with no
+findings: a gate can fail on a forbidden license or a missing run with no
 finding to count. When the description is too long for the host (140 characters
 on GitHub, 255 on GitLab), what the observe gates would block is left out first,
 then the details of warn gates; the blocking gate's reasons go last.
@@ -164,9 +164,9 @@ the verdict page name the reason that is left.
 - An exception that reaches its last day, or is revoked, stops releasing. The
   next judgement counts the finding again and the status can turn `failed`.
 - An exception does not release the other blockers of the SCA build gate:
-  forbidden licences, EPSS, KEV, end of life, incomplete scans and malicious
-  packages. Licence and malicious package exceptions are part of the
-  [licence policies](../reference/license-policies.md).
+  forbidden licenses, EPSS, KEV, end of life, incomplete scans and malicious
+  packages. License and malicious package exceptions are part of the
+  [license policies](../reference/license-policies.md).
 - By default the exit code mode's `gate` field does not read these exceptions.
   A job that fails the build on `gate` keeps failing, unless the operator turned
   on `GATE_FIELD_REFLECTS_EXCEPTIONS` (see

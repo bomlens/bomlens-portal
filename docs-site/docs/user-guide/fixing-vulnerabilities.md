@@ -40,12 +40,14 @@ The fixed version appears as `fixed_version` on the finding detail's affected co
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=vulns-api-finding-detail kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # finding detail - fixed_version on each affected component
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
-  "https://trustedoss.example.com/v1/vulnerability_findings/${FINDING_ID}"
+  "https://<your-host>/v1/vulnerability_findings/${FINDING_ID}"
 ```
 
 ```json
@@ -159,7 +161,7 @@ returns (valid for 30 minutes).
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
 ```
 
 A cluster in the response looks like this (finding fields abbreviated):

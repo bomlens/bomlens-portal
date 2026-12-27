@@ -10,7 +10,7 @@ sidebar_label: SBOM
 포털은 가장 최근 성공 스캔으로부터 **Software Bill of Materials**(SBOM) 산출물을 생성합니다. 4가지 교환 포맷과 attribution `NOTICE` 파일을 지원합니다.
 
 :::note 내보내기 vs 업로드
-이 페이지는 BomLens Portal이 스캔으로부터 생성한 SBOM을 **내보내는(export)** 방법을 다룹니다. 반대로 고객 도구가 이미 만든 SBOM(CycloneDX 또는 SPDX)을 **업로드**해 BomLens Portal이 CVE를 매칭하고 적합성을 채점하게 하려면 [SBOM 업로드](../ci-integration/sbom-upload.md)와 [스캔 → SBOM 업로드](./scans.md#받은-sbom-업로드)을 참고하세요.
+이 페이지는 BomLens Portal이 스캔으로부터 생성한 SBOM을 **내보내는(export)** 방법을 다룹니다. 반대로 자체 도구가 이미 만든 SBOM(CycloneDX 또는 SPDX)을 **업로드**해 BomLens Portal이 CVE를 매칭하고 적합성을 채점하게 하려면 [SBOM 업로드](../ci-integration/sbom-upload.md)와 [스캔 → SBOM 업로드](./scans.md#받은-sbom-업로드)을 참고하세요.
 :::
 
 ![프로젝트 상세 — 포맷 버튼과 마지막 스캔 요약이 있는 보고서 탭의 SBOM 다운로드 절](/img/screenshots/user-sbom-tab.png)
@@ -28,7 +28,7 @@ sidebar_label: SBOM
 | **SPDX 2.3 (JSON)** | `spdx-json` | `application/spdx+json` | 규제 산업에서 폭넓게 수용. |
 | **SPDX 2.3 (Tag-Value)** | `spdx-tv` | `text/spdx` | 원래의 SPDX 라인 기반 포맷. |
 
-두 포맷 모두 동일한 내부 모델에서 생성되므로 컴포넌트 목록은 (포맷별 필드 제외) 동일합니다.
+네 포맷 모두 동일한 내부 모델에서 생성되므로 컴포넌트 목록은 (포맷별 필드 제외) 동일합니다.
 
 ## 컴포넌트별 포함 내용
 
@@ -104,27 +104,29 @@ API는 SBOM을 CycloneDX JSON으로 제공합니다:
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
 
 `format` 허용값: `cyclonedx-json`, `cyclonedx-xml`, `spdx-json`, `spdx-tv`.
 
-기본으로는 **가장 최근에 성공한 스캔(latest succeeded)**의 SBOM을 내보냅니다. 이전 버전은 `?release=v4.0`(스캔에 붙인 릴리스 라벨)이나 `?scan_id=<id>`로 내보냅니다. 같은 두 매개변수를 `/notice`에도 쓸 수 있고, 둘 다 주면 `scan_id`가 우선합니다.
+기본으로는 <strong>가장 최근에 성공한 스캔(latest succeeded)</strong>의 SBOM을 내보냅니다. 이전 버전은 `?release=v4.0`(스캔에 붙인 릴리스 라벨)이나 `?scan_id=<id>`로 내보냅니다. 같은 두 매개변수를 `/notice`에도 쓸 수 있고, 둘 다 주면 `scan_id`가 우선합니다.
 
 :::caution 감사 증거 — 출고하는 스캔에 라벨을 붙이세요
 외부 감사관은 보통 특정 릴리스 시점의 SBOM을 요청합니다(예: "4.0에
 출고된 것은 무엇인가?"). 출고하는 버전의 스캔은 트리거할 때 릴리스
-라벨을 붙이고, 나중에 `?release=<라벨>`로 내보내세요. 릴리스 라벨이 붙은
+라벨을 붙이고, 나중에 `?release=<라벨>`로 내보내세요. 포털에서는 스캔 다이얼로그의 **버전** 입력칸([스캔](./scans.md#ui에서))에 라벨을 적습니다. API에서는 `metadata.release`를 보냅니다. GitHub Action, GitLab 템플릿, Jenkinsfile에는 이 값을 넣는 입력이 없으므로, 태그 빌드의 스캔은 [스캔을 영구 보존하는 법](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)의 API 호출로 시작하십시오. 릴리스 라벨이 붙은
 스캔은 보관 정책이 지우지 않습니다. 라벨이 없는 스캔은 같은 ref의 더 새
 스캔으로 대체되면 유예 기간(기본 7일)이 지난 뒤 지워지므로, 나중에 증명해야 할 버전에는 반드시 라벨을
 붙여야 합니다.
@@ -157,7 +159,7 @@ GPL은 그래도 표시됩니다.
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
 
 `profile` 허용값: `policy-annotated`, `policy-filtered`. 프로파일 내보내기는
@@ -225,12 +227,12 @@ NOTICE 엔드포인트는 `format` 쿼리 값을 받습니다(기본 `text`).
   # 일반 텍스트(기본)
   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
-    "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
+    "https://<your-host>/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
-    "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
+    "https://<your-host>/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```
 
   `format` 허용값: `text`, `markdown`, `html`. `download=true`를 전달하면 응답에 `Content-Disposition: attachment`가 설정되고 `-OJ`가 서버 제공 파일명(`NOTICE-<project>.<ext>`)으로 저장합니다. 생략하면 본문을 인라인으로 스트리밍합니다.
@@ -260,7 +262,7 @@ VEX 상태는 CycloneDX `analysis.state`로 매핑되고, 분석가의 자유 �
 내보내지 않습니다. 이 enum의 항목은 자유 형식의 분석가 서술로는 추론할 수 없는
 정밀한 의미를 가지므로, 노트는 `analysis.detail`에 유지됩니다.
 
-프로젝트의 취약점 판정을 결과 층으로 옮긴 뒤에는
+프로젝트의 취약점 판정을 결과 기록으로 옮긴 뒤에는
 ([자동 해결과 재발](./triage.md#finding-lifecycle) 참고) 지난 스캔이
 보여 주는 방식대로 내보내는 스캔 기준으로 상태를 읽습니다.
 
@@ -357,7 +359,7 @@ SBOM·NOTICE 본문은 구조적 세부(컴포넌트 이름·버전)를 노출�
 
 매뉴얼이 이전에 약속했으나 아직 없는 항목.
 
-- **취약점 보고서**는 _이미 구현_되어 있습니다 — **PDF**로, v0.13.0부터는 **Excel(`.xlsx`)** 로도 제공됩니다. [취약점 → 보고서 다운로드 (PDF 또는 Excel)](./reports.md#download-a-report-pdf-or-excel)(`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`) 참고. 아직 **구현되지 않은** 것은 독립형 **컴포넌트 Excel** 내보내기와 **컴플라이언스 PDF**이며 향후 릴리스에서 제공됩니다. 컴포넌트 표가 즉시 필요한 이해관계자는 SBOM(CycloneDX JSON)을 선호 도구로 소비하십시오.
+- **취약점 보고서**는 <em>이미 구현</em>되어 있습니다 — **PDF**로, v0.13.0부터는 **Excel(`.xlsx`)** 로도 제공됩니다. [취약점 → 보고서 다운로드 (PDF 또는 Excel)](./reports.md#download-a-report-pdf-or-excel)(`GET /v1/projects/{id}/vulnerability-report.pdf` / `.xlsx`) 참고. 아직 **구현되지 않은** 것은 독립형 **컴포넌트 Excel** 내보내기와 **컴플라이언스 PDF**이며 향후 릴리스에서 제공됩니다. 컴포넌트 표가 즉시 필요한 이해관계자는 SBOM(CycloneDX JSON)을 선호 도구로 소비하십시오.
 - NOTICE 조립을 위한 컴포넌트 드로어의 수동 저작권 오버라이드 — 예정.
 
 ## 함께 보기

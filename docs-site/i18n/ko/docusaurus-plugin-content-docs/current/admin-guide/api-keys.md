@@ -1,13 +1,13 @@
 ---
 id: api-keys
-title: API Key
-description: 서비스 계정과 CI 통합을 위한 API Key 발급·scope·회전.
-sidebar_label: API Key
+title: API 키
+description: 서비스 계정과 CI 통합을 위한 API 키 발급·scope·회전.
+sidebar_label: API 키
 ---
 
-# API Key
+# API 키
 
-API Key는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 클라이언트를 위한 자격증명입니다. 사용자의 JWT 세션을 소비하지 않고 머신 간 트래픽을 인증합니다.
+API 키는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 클라이언트를 위한 자격증명입니다. 사용자의 JWT 세션을 소비하지 않고 머신 간 트래픽을 인증합니다.
 
 :::note 대상 독자
 소속 팀의 프로젝트에 대해 프로젝트 범위 Key를 발급하는 `developer`, 여기에 팀 범위 Key가 더해지는 `group_admin`, 조직 범위 Key까지 발급하는 `super_admin`.
@@ -27,7 +27,7 @@ API Key는 CI 러너, Webhook, 스크립트, GitHub Action 같은 비대화형 �
 
 ![/integrations — Label과 scope 입력이 있는 API key 생성 다이얼로그](/img/screenshots/user-integrations-key-create.png)
 
-이 페이지는 **서버 측 동작** — Key 형태, 해싱, scope 시멘틱, 감사 로그, 회전 전략을 다룹니다. CI에 Key를 연결하기만 하면 되는 사용자는 [통합 사용자 가이드](../user-guide/integrations.md)에서 멈춰도 됩니다.
+이 페이지는 **서버 측 동작** — Key 형태, 해싱, scope 동작, 감사 로그, 회전 전략을 다룹니다. CI에 Key를 연결하기만 하면 되는 사용자는 [통합 사용자 가이드](../user-guide/integrations.md)에서 멈춰도 됩니다.
 
 ## Key 형태
 
@@ -71,9 +71,11 @@ Key는 요청 시점에 발급한 사용자의 역할을 상속하되, 자신의
 
 Key는 선택적 만료(TTL)를 지원합니다. 발급 시 `expires_in_days`(1-1825)를 지정하면 그만큼의 일수가 지난 뒤 인증이 거부되므로, 유출된 CI 키(파이프라인 로그, 포크 PR 러너)가 수동 폐기 없이 스스로 만료됩니다. 생략하면 만료 없는 Key(기존 기본값)가 됩니다. CI 키는 TTL을 설정하고 회전하는 것을 권장합니다. 위 읽기 전용/읽기·쓰기 구분보다 더 세분화된 `allowed_actions` taxonomy(`scan:trigger`, `scan:read`, `report:download` 등)는 여전히 로드맵입니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=apikeys-create-ttl kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
+curl -sS -X POST "https://<your-host>/v1/api-keys" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"name": "ci-key", "scope": "project", "project_id": "<uuid>", "permission_breadth": "read_write", "expires_in_days": 90}'
 ```
@@ -99,7 +101,7 @@ curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
 
 같은 **/integrations** 흐름이지만, 팀 경계를 넘는 Key는 scope를 `org`로 설정할 수 있습니다(드묾 — 대부분의 CI 통합은 `team` 또는 `project` scope에 머물러야 함).
 
-## API Key 사용
+## API 키 사용
 
 `Authorization` 헤더에 Bearer 토큰으로 Key를 전달합니다. [API 키를 받는
 주소](../reference/api-overview.md#api-key-endpoints)에서만 받고, 나머지는
@@ -109,7 +111,7 @@ curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS \
-  https://trustedoss.example.com/v1/projects/<project-id>/gate-result
+  https://<your-host>/v1/projects/<project-id>/gate-result
 ```
 
 추적하려면 Key의 마지막 사용 시각을 확인하세요.
@@ -149,15 +151,15 @@ UI는 라벨, prefix, scope(`org` / `team` / `project`), 권한 범위(읽기 �
 Key 라이프사이클 이벤트가 로그됩니다.
 
 - `target_table=api_keys&action=create` — Key 행이 insert될 때 ORM 리스너가 발신(actor, target prefix, scope).
-- `api_key.revoked` — 명시적 폐기 시 API Key 서비스가 발신하는 **structlog 이벤트 전용**(actor, target prefix). v0.10.0 에서는 `audit_logs` 행을 **생성하지 않습니다**. 단, ORM 리스너가 `revoked_at` 변경에 대한 `api_keys.update` 행을 여전히 기록하므로 폐기 자체는 감사 테이블에 캡처됩니다 — 다만 structlog 이벤트 이름이 아닌 `target_table=api_keys&action=update`로 기록됩니다.
+- `api_key.revoked` — 명시적 폐기 시 API 키 서비스가 발신하는 **structlog 이벤트 전용**(actor, target prefix). v0.10.0 에서는 `audit_logs` 행을 **생성하지 않습니다**. 단, ORM 리스너가 `revoked_at` 변경에 대한 `api_keys.update` 행을 여전히 기록하므로 폐기 자체는 감사 테이블에 캡처됩니다 — 다만 structlog 이벤트 이름이 아닌 `target_table=api_keys&action=update`로 기록됩니다.
 
-현재 릴리스에서는 API Key 인증의 요청별 감사 행이 발행되지 않습니다(`api_key.use` 이벤트는 로드맵). API Key 요청으로 생성되는 감사 행은 도메인 액션(예: `target_table=scans&action=create`)을 그대로 기록하며, Key의 prefix는 요청에 대한 구조화된 로그에 캡처되지만 감사 행의 `actor_user_id`는 발급한 사용자입니다(Key 자체가 아님).
+현재 릴리스에서는 API 키 인증의 요청별 감사 행이 발행되지 않습니다(`api_key.use` 이벤트는 로드맵). API 키 요청으로 생성되는 감사 행은 도메인 액션(예: `target_table=scans&action=create`)을 그대로 기록하며, Key의 prefix는 요청에 대한 구조화된 로그에 캡처되지만 감사 행의 `actor_user_id`는 발급한 사용자입니다(Key 자체가 아님).
 
-## Webhook 시크릿 vs API Key
+## Webhook 시크릿 vs API 키
 
 이 둘은 호환되지 않습니다. 포털은 다음을 구분합니다.
 
-- **API Key** — CI 클라이언트에서 포털 API로 향하는 아웃바운드.
+- **API 키** — CI 클라이언트에서 포털 API로 향하는 아웃바운드.
 - **Webhook 시크릿** — Webhook의 인바운드 HMAC 서명 검증에 사용(GitHub `X-Hub-Signature-256`, GitLab `X-Gitlab-Token`).
 
 Webhook 흐름은 [Webhooks](../ci-integration/webhooks.md) 참고.

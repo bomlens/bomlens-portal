@@ -29,11 +29,13 @@ The PDF endpoint also accepts `vulnerability_columns` / `component_columns` as r
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=report-format-request-override kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
 ```
 
 A column name outside the fixed vocabulary answers `422 Unprocessable Entity`, whether it comes from the query string or from a `PUT` to this row.
@@ -42,7 +44,7 @@ A column name outside the fixed vocabulary answers `422 Unprocessable Entity`, w
 
 <!-- docs-uat: id=report-format-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>" \
+curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organization-uuid>" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"org_label": "Acme Corp", "vulnerability_columns": ["cve", "cvss", "status"]}'
 ```
@@ -54,7 +56,7 @@ Every field is optional, but at least one is required; a `PUT` with none of `hea
 <!-- docs-uat: id=report-format-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>"
+  "https://<your-host>/v1/report-format-templates/org/<organization-uuid>"
 ```
 
 `404 Not Found` means the organization has not written a row, not an error. `DELETE` the same path to remove it; reports revert to the unformatted output on the next request.

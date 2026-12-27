@@ -27,7 +27,7 @@ API를 손으로 직접 눌러 보며 탐색하는 엔지니어, 또는 실제 �
 
 | 변수 | 채울 값 |
 |---|---|
-| `baseUrl` | 배포된 인스턴스의 URL, 끝의 슬래시는 뺍니다(예: `https://trustedoss.example.com`). 기본값은 이 자리표시자입니다. |
+| `baseUrl` | 배포된 인스턴스의 URL, 끝의 슬래시는 뺍니다(예: `https://<your-host>`). 컬렉션에는 자리표시자 `https://trustedoss.example.com`이 들어 있으므로 포털의 주소로 바꾸십시오. |
 | `bearerToken` | JWT 액세스 토큰입니다. `tos_...` 형식의 [API 키](../admin-guide/api-keys.md)는 [API 키를 받는 주소](../reference/api-overview.md#api-key-endpoints)에서만 쓸 수 있습니다. 비워 두고 아래의 Login 요청을 먼저 실행하면 자동으로 채워집니다. |
 
 Postman에서는 컬렉션 이름 → **Variables** 탭 → **Current value** 열에서 값을 넣습니다.

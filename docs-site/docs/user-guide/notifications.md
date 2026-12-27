@@ -11,7 +11,7 @@ sidebar_label: Notifications
 The notification system tells you about events on projects you care about: scheduled scans finishing or failing, approval decisions on requests you filed, findings past their remediation deadline, newly published malicious-package advisories, and the security check events listed under [Triggers](#triggers). Notifications go out over **four channels** (in-app, email, Slack, Microsoft Teams), and you decide globally which channels you receive on. Which events reach which channel today is spelled out under [What each channel carries](#channels-today).
 
 :::note Audience
-Any signed-in user. The header bell and `/notifications` page are visible to every role; operators configure the transports with the `SMTP_*`, `SLACK_WEBHOOK_URL` and `TEAMS_WEBHOOK_URL` settings listed in [Environment variables](../reference/env-variables.md). Notifications are deleted after 180 days (`NOTIFICATION_RETENTION_DAYS`).
+Any signed-in user. Routing rules, the way to mail others about new CVEs, have no screen: a Team Admin writes them over the API ([Writing a rule](#writing-a-rule)). The header bell and `/notifications` page are visible to every role; operators configure the transports with the `SMTP_*`, `SLACK_WEBHOOK_URL` and `TEAMS_WEBHOOK_URL` settings listed in [Environment variables](../reference/env-variables.md). Notifications are deleted after 180 days (`NOTIFICATION_RETENTION_DAYS`).
 :::
 
 :::note
@@ -45,7 +45,7 @@ Each row shows:
 - **Body** - one or two lines.
 - **Kind icon**: the icon shows the kind of notification (scan, approval, security and so on), not the channel it travelled through.
 - **Timestamp** — absolute on hover, relative otherwise.
-- **Mark read** — a click anywhere on the row marks it read; the row dim-loads.
+- **Mark read**: a click anywhere on the row marks it read; the row dims.
 - **Open** — clicking navigates to the source resource and marks read on the way.
 
 Bulk actions: **Mark all as read** marks every unread notification of yours as read, not only the page you see.
@@ -66,9 +66,19 @@ Below the inbox, the **Delivery preferences** section shows four **global, per-c
 | Channel | Default | Notes |
 |---|---|---|
 | In-app | on | The fallback channel. It cannot be turned off. |
-| Email | on | Requires `SMTP_*` configured by the operator. See [What each channel carries](#channels-today): most notifications are not sent by email. |
+| Email | on (but your own notifications are not mailed) | Requires `SMTP_*` configured by the operator. The switch does not send your notifications to your account's address: email goes only to the addresses a [routing rule](#routing-rules) adds. See [What each channel carries](#channels-today). |
 | Slack | off | Requires `SLACK_WEBHOOK_URL` configured. |
 | Teams | off | Requires `TEAMS_WEBHOOK_URL` configured. |
+
+### How to get new Critical and High CVEs {#new-cve-alerts}
+
+A new Critical or High CVE found by the re-match does not reach your inbox. It reaches you in one of these ways:
+
+| Way | Set up by | Where |
+|---|---|---|
+| Slack or Teams message | An operator sets `SLACK_WEBHOOK_URL` or `TEAMS_WEBHOOK_URL` in `.env` | The channel of the webhook. One webhook serves the whole deployment |
+| Email | A Team Admin writes a [routing rule](#writing-a-rule) for `new_critical_cve` (from 0.31.1; before that, one with no kind list) with the email channel and the addresses | The addresses in the rule |
+| In the portal | Nothing is sent. Open the project's **Vulnerabilities** tab, or the [dashboard](./dashboard.md) | The screen |
 
 ### What each channel carries {#channels-today}
 
@@ -116,10 +126,9 @@ because those apply to the team too.
 
 :::note Rules add, and never take away
 Every rule whose condition matches contributes, and the results are combined.
-A rule cannot remove a recipient or switch off a channel somebody enabled: two
-mechanisms deciding one question would mean the silencing one wins an argument
-nobody had, and a person whose notifications quietly stopped would have no way
-to find out why.
+A rule cannot remove a recipient or switch off a channel somebody enabled. If a
+rule could turn notifications off, a person's notifications could stop without
+any sign of why, so rules only add.
 
 Write no rules and nothing changes. Every notification goes exactly where it
 went before.
@@ -128,12 +137,14 @@ went before.
 
 ### Writing a rule {#writing-a-rule}
 
-There is no screen for rules; use the API. The fields are `name` (required, up to 200 characters), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients` (at most 50 addresses) and `is_active`. An unknown kind, severity or channel is refused with `422`. A rule applies only to events that carry a project, so `approval_state_changed`, `malicious_detected` and similar events are not reached by it. For new CVEs, from 0.31.1, name `new_critical_cve`; `cve_detected` covers the same event. Before that `new_critical_cve` is refused, so leave `kinds` out. Example, mailing the security team about new CVEs of High severity or above in one team:
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
+There is no screen for rules; use the API. Only a Team Admin of the team, or a super admin, can write one (`group_admin` or higher); a developer asks a Team Admin. `TEAM_ID` is the `team_id` of the team in the answer of `GET /auth/me`. The fields are `name` (required, up to 200 characters), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients` (at most 50 addresses) and `is_active`. An unknown kind, severity or channel is refused with `422`. A rule applies only to events that carry a project, so `approval_state_changed`, `malicious_detected` and similar events are not reached by it. For new CVEs, from 0.31.1, name `new_critical_cve`; `cve_detected` covers the same event. Before that `new_critical_cve` is refused, so leave `kinds` out. Example, mailing the security team about new CVEs of High severity or above in one team:
 
 <!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
-curl -sS -X POST https://<your-host>/v1/notification-rules/teams/<team-uuid> \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
   -d '{"name": "Security team: high CVEs", "kinds": ["new_critical_cve"], "min_severity": "high", "channels": ["email"], "email_recipients": ["security@example.com"]}'
 ```
 
@@ -168,7 +179,7 @@ These triggers fire notifications:
 | `change_request_decided` | A change request that you filed (a policy, a service link or another protected setting) was applied, rejected or expired. It links to **Approvals**. |
 | `commit_status_forged` | An account other than the portal wrote a commit status under the project's status name, and the portal posted its own status again. It goes to the Team Admins of the project and links to the project's DevSecOps tab. |
 | `exception_requested` | Somebody asked for a [finding exception](./devsecops-findings.md#exceptions-request) and it waits for a decision. It goes to the Team Admin the requester named to decide it; when nobody was named, to every Team Admin of the exception's group, including those of a group above it when groups pass access down. The requester is never told. It links to **Approvals**. |
-| `exception_decided` | A finding exception you asked for was approved or rejected. You are told only while your account is active and you can still read the group. An approval says the gate verdicts it reaches are judged again; other blocking reasons, such as a forbidden licence, still count. |
+| `exception_decided` | A finding exception you asked for was approved or rejected. You are told only while your account is active and you can still read the group. An approval says the gate verdicts it reaches are judged again; other blocking reasons, such as a forbidden license, still count. |
 
 Channel selection is global: the **Delivery preferences** section decides which channels deliver every trigger. Some triggers are delivered **in-app only** and never go out via email, Slack, or Teams: `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested` and `exception_decided`.
 

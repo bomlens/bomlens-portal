@@ -25,9 +25,11 @@ A template is one preface and one footer, per format (`text`, `markdown`, `html`
 
 Get the two values the calls need first. The organization UUID is in the answer of `GET /v1/admin/organizations`. `${JWT}` is the access token of a super admin: the `access_token` returned by `POST /auth/login` (see the [API overview](../reference/api-overview.md)). API keys are not accepted. Each text field takes at most 8,000 characters; a longer value is refused with `422`. A team created by self-registration sits in its own personal organization, so a template of your company's organization does not apply to those teams.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=notice-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/notice-templates/org/<organization-uuid>/text" \
+curl -sS -X PUT "https://<your-host>/v1/notice-templates/org/<organization-uuid>/text" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"preface": "Internal distribution only.", "footer": "© Example Corp. All rights reserved."}'
 ```
@@ -41,7 +43,7 @@ Write one template per format your organization actually downloads. A team that 
 <!-- docs-uat: id=notice-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/notice-templates/org/<organization-uuid>/text"
+  "https://<your-host>/v1/notice-templates/org/<organization-uuid>/text"
 ```
 
 `404 Not Found` means the organization has not written a template for that format, not an error. `DELETE` the same path to remove one; the NOTICE reverts to its untemplated output on the next request.

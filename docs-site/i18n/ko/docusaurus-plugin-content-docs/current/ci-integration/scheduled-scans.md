@@ -89,9 +89,11 @@ Celery beat 작업 하나가 **15분 고정 주기**로 돌며 모든 일정을 
 
 ## 조직 기본값 설정
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=scheduled-scans-org-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/org/<organization-uuid>" \
+curl -sS -X PUT "https://<your-host>/v1/scan-schedules/org/<organization-uuid>" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "daily", "hour": 3, "timezone": "UTC"}'
 ```
@@ -102,7 +104,7 @@ curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/org/<organizat
 
 <!-- docs-uat: id=scheduled-scans-project-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/projects/<project-uuid>" \
+curl -sS -X PUT "https://<your-host>/v1/scan-schedules/projects/<project-uuid>" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "weekly", "hour": 9, "day_of_week": 0, "timezone": "Asia/Seoul"}'
 ```
@@ -116,7 +118,7 @@ curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/projects/<proj
 <!-- docs-uat: id=scheduled-scans-effective-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/scan-schedules/effective/<project-uuid>"
+  "https://<your-host>/v1/scan-schedules/effective/<project-uuid>"
 ```
 
 ```json

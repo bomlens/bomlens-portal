@@ -29,11 +29,13 @@ PDF 엔드포인트는 `vulnerability_columns`·`component_columns`를 반복 �
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=report-format-request-override kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
 ```
 
 고정된 어휘 밖의 열 이름은 쿼리 문자열에서 왔든 이 행에 대한 `PUT`에서 왔든 `422 Unprocessable Entity`로 거부됩니다.
@@ -42,7 +44,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 <!-- docs-uat: id=report-format-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>" \
+curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organization-uuid>" \
   -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
   -d '{"org_label": "Acme Corp", "vulnerability_columns": ["cve", "cvss", "status"]}'
 ```
@@ -54,7 +56,7 @@ curl -sS -X PUT "https://trustedoss.example.com/v1/report-format-templates/org/<
 <!-- docs-uat: id=report-format-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
 curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>"
+  "https://<your-host>/v1/report-format-templates/org/<organization-uuid>"
 ```
 
 `404 Not Found`은 조직이 아직 행을 쓰지 않았다는 뜻일 뿐, 오류가 아닙니다. 같은 경로에 `DELETE`를 보내면 제거되고, 다음 요청부터 보고서는 서식 없는 출력으로 돌아갑니다.

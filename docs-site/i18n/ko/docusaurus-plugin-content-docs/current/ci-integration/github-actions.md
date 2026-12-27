@@ -10,7 +10,7 @@ sidebar_label: GitHub Actions
 BomLens Portal 컴포지트 액션은 BomLens Portal 스캔을 트리거하고 종료를 기다린 다음 빌드 게이트를 평가하고 (pull request에서는) SCA 보고서를 PR로 다시 게시합니다. 게이트가 실패하면 non-zero로 종료해 PR 체크가 빨갛게 변하고 브랜치 보호 룰이 머지를 차단합니다.
 
 :::note 대상 독자
-GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. 포털용 API Key가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
+GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. 포털용 API 키가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
 :::
 
 :::note 액션 출처
@@ -28,10 +28,17 @@ GitHub Actions를 사용하는 GitHub 저장소를 운영하는 엔지니어. �
   ([Docker Compose 설치](../installation/docker-compose.md) 참고), 그 URL이
   `api-url`이 됩니다. 같은 네트워크 안의 셀프 호스트 러너라면 내부 URL도
   됩니다.
-- **API Key.** 포털의 **통합** 화면에서 발급합니다 — 아래
+- **API 키.** 포털의 **통합** 화면에서 발급합니다 — 아래
   설정 1단계에서 다룹니다.
 - **프로젝트 id.** 저장소가 매핑되는 포털 프로젝트의 id로, 포털 주소
   `/projects/<uuid>`에서 마지막 경로 조각입니다. 아래 설정 3단계에서 다룹니다.
+
+워크플로를 커밋하기 전에 아래 설정 1~3단계를 마치십시오. 워크플로는 그 단계에서 만든 시크릿과
+변수를 읽으므로, 마치지 않으면 빈 값으로 실행됩니다.
+
+PR 코멘트는 선택 사항입니다. 포털이 자신의 GitHub 토큰으로 코멘트를 게시하므로 포털 관리자가
+먼저 `GITHUB_TOKEN`을 설정해야 합니다([PR 코멘트는 어떻게 게시되나](#pr-코멘트는-어떻게-게시되나)).
+설정하지 않아도 검사는 동작하고 코멘트만 나타나지 않습니다.
 
 ## 빠른 시작
 
@@ -43,6 +50,8 @@ action의 기본값인 종료 코드 모드로 시작하십시오. 게이트가 
 
 게이트가 실패하면 잡이 실패합니다. `gate-mode`를 설정하지 않았을 때 action이 이렇게
 동작합니다.
+
+`<your-host>`를 포털의 주소로 바꾸십시오.
 
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
@@ -63,7 +72,7 @@ jobs:
       - name: BomLens Portal SCA scan
         uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
-          api-url: https://trustedoss.example.com
+          api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
           project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```
@@ -113,7 +122,7 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 
 ## 셋업
 
-### 1. API Key 생성
+### 1. API 키 생성
 
 포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 스코프는 `project`를 선택하고 CI가 스캔할 프로젝트에 바인딩합니다(한 팀의 모든 프로젝트를 커버해야 한다면 `team`). "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정합니다. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급한 사용자의 역할을 그대로 물려받습니다. 스코프와 권한 범위 모델은 [API keys](../admin-guide/api-keys.md) 참고.
 
@@ -141,8 +150,8 @@ GitHub에서 상태를 필수로 지정하기 전까지는 아무것도 병합�
 
 | 이름 | 필수 | 기본값 | 설명 |
 |---|---|---|---|
-| `api-url` | yes | — | 포털 base URL, 예: `https://trustedoss.example.com`. 끝의 슬래시는 무방. |
-| `api-key` | yes | — | API Key. **항상** `${{ secrets.* }}`로 공급. |
+| `api-url` | yes | — | 포털 base URL, 예: `https://<your-host>`. 끝의 슬래시는 무방. |
+| `api-key` | yes | — | API 키. **항상** `${{ secrets.* }}`로 공급. |
 | `project-id` | yes | — | 프로젝트 UUID. |
 | `scan-kind` | no | `source` | `source`(cdxgen + scancode + Trivy) 또는 `container`(Trivy 이미지 스캔). |
 | `image-ref` | `scan-kind: container`일 때 필수 | — | 포털이 받아 올 이미지. 예: `ghcr.io/acme/api:1.4.0`. 이 스텝 전에 푸시해 두세요. |
@@ -188,7 +197,7 @@ status 모드에서는 액션이 게이트 결과를 읽지 않으므로 `reason
   id: sca
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: 'false'    # 수집만, 실패 안 함
@@ -209,7 +218,7 @@ status 모드에서는 액션이 게이트 결과를 읽지 않으므로 `reason
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: 'false'
@@ -222,7 +231,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     scan-kind: container
@@ -241,7 +250,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 - name: SCA — source
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     scan-kind: source
@@ -249,7 +258,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 - name: SCA — container
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_IMAGE_PROJECT_ID }}
     scan-kind: container
@@ -268,7 +277,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
@@ -306,7 +315,7 @@ PR 코멘트는 그대로 게시되며 체크는 green으로 유지됩니다.
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   id: sca
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 
@@ -331,7 +340,7 @@ steps:
   - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
     id: sca
     with:
-      api-url: https://trustedoss.example.com
+      api-url: https://<your-host>
       api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
       project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
       sarif-file: bomlens-portal.sarif
@@ -476,7 +485,7 @@ worker가 과부하이거나(`poll-timeout-seconds`를 늘려보세요) 스캔�
 
 ### 트리거가 레이트 리밋에 걸림 (`429`)
 
-action은 `Retry-After`를 존중해 최대 네 번까지 다시 시도한 뒤 실패합니다. 보통은 API Key 하나를 여러 저장소에서 함께 쓰는 것이 원인입니다. 제한은 Key 단위이므로 저장소마다 Key를 따로 발급하세요.
+action은 `Retry-After`를 존중해 최대 네 번까지 다시 시도한 뒤 실패합니다. 보통은 API 키 하나를 여러 저장소에서 함께 쓰는 것이 원인입니다. 제한은 Key 단위이므로 저장소마다 Key를 따로 발급하세요.
 
 ### action에서 `403 Forbidden`
 
@@ -533,7 +542,7 @@ jobs:
         if: steps.changed.outputs.scan == 'true'
         uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
-          api-url: https://trustedoss.example.com
+          api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
           project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```

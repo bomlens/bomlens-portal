@@ -44,6 +44,7 @@ Evaluating rather than installing? Click through the read-only
 | A developer who scans projects | [Projects](./user-guide/projects.md), [Scans](./user-guide/scans.md), [Vulnerabilities](./user-guide/vulnerabilities.md) |
 | A security reviewer | [Triage](./user-guide/triage.md), [DevSecOps findings](./user-guide/devsecops-findings.md), [Merge gates and gate verdicts](./user-guide/merge-gates.md) |
 | An administrator | [Users & teams](./admin-guide/users-and-teams.md), [Hardening a production deployment](./admin-guide/hardening.md), [Backup & restore](./admin-guide/backup-and-restore.md) |
+| Open-source compliance (license policy, NOTICE files, SBOMs for customers) | [License policy design](./best-practices/policy-design.md), [Components & licenses](./user-guide/components-and-licenses.md), [Approvals](./user-guide/approvals.md), [SBOM](./user-guide/sbom.md) |
 | A CI owner | [GitHub Actions](./ci-integration/github-actions.md) or [GitLab CI](./ci-integration/gitlab-ci.md), [API keys](./admin-guide/api-keys.md) |
 | A contributor | [Getting started](./contributor-guide/getting-started.md) |
 
@@ -52,7 +53,7 @@ Evaluating rather than installing? Click through the read-only
 | Capability | Detail |
 |---|---|
 | Component detection | Discovers packages across 30+ language ecosystems (npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems, …). |
-| License classification | Allowed / conditional / forbidden tiers, with auto-generated `NOTICE` files. Forbidden licenses block the build. |
+| License classification | Allowed / conditional / forbidden tiers (a license the catalog does not know is shown as unknown), with auto-generated `NOTICE` files. Forbidden licenses block the build. |
 | Vulnerability detection | Trivy matches components against NVD + OSV + GitHub Advisory via a local DB. CISA KEV and EPSS are fetched separately and added for prioritization (EPSS is off until you enable it). A re-match every 6 hours picks up new CVEs after each weekly DB refresh. |
 | Container scanning | Trivy detects CVEs in the OS packages and installed language packages of container images. |
 | SBOM export | CycloneDX (JSON / XML) and SPDX (JSON / Tag-Value), byte-stable. |

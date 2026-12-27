@@ -49,6 +49,8 @@ the portal settings it needs are off by default.
 The job fails when the gate fails. This is what the template does when
 `TRUSTEDOSS_GATE_MODE` is not set.
 
+Replace `<your-host>` with the address of your portal.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -56,7 +58,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_API_URL: 'https://<your-host>'
   TRUSTEDOSS_PROJECT_ID: '<project UUID>'
   # TRUSTEDOSS_API_KEY is a masked CI/CD variable — never put it here.
 ```
@@ -119,11 +121,11 @@ In your GitLab project: **Settings → CI/CD → Variables → Add variable**.
 - Value: the full key (`tos_<prefix>_<secret>`)
 - Type: `Variable`
 - Flags: **Masked** (yes), **Protected** (only if every pipeline that uses the key runs on a protected ref; merge request pipelines usually do not)
-- Environment scope: `trusca-upload`, only if your template is from 0.26.0 or later, as the include on this page is. With 0.25.0 or earlier, keep `*`, or the job receives no key
+- Environment scope: leave the default `*`, which always works. To limit which jobs receive the key, set `trusca-upload`, the environment the template declares (its name predates the product's rename). This needs a template from 0.26.0 or later, as the include on this page is; with 0.25.0 or earlier keep `*`, or the job receives no key
 
 The masked flag prevents the key from appearing verbatim in job logs.
 
-With the environment scope, only jobs that declare the `trusca-upload` environment receive the key. `.trustedoss-sca` declares it with `action: access`, which creates no deployment. The default scope (`*`) keeps working, and every job in the pipeline then receives the key. Environment-scoped variables are not visible in `rules:`, so a job whose condition tests the key variable must change that condition, or it drops out of the pipeline. The scope does not stop someone who can edit `.gitlab-ci.yml` on a branch: they can declare the environment and read a key that is not Protected. For SARIF uploads and their second key, see [Upload SARIF results](./sarif-upload.md#gitlab-ci).
+With the `trusca-upload` scope, only jobs that declare the `trusca-upload` environment receive the key. `.trustedoss-sca` declares it with `action: access`, which creates no deployment. The default scope (`*`) keeps working, and every job in the pipeline then receives the key. Environment-scoped variables are not visible in `rules:`, so a job whose condition tests the key variable must change that condition, or it drops out of the pipeline. The scope does not stop someone who can edit `.gitlab-ci.yml` on a branch: they can declare the environment and read a key that is not Protected. For SARIF uploads and their second key, see [Upload SARIF results](./sarif-upload.md#gitlab-ci).
 
 ### 3. Set the URL and project ID
 
@@ -163,7 +165,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_API_URL: 'https://<your-host>'
   TRUSTEDOSS_PROJECT_ID: '<project UUID>'
   TRUSTEDOSS_FAIL_ON_GATE: 'false'
 

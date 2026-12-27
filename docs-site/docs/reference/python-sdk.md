@@ -31,13 +31,15 @@ The package was called `trusca_client` before 0.27.0. The wheel still contains a
 
 The same four-step scenario as the [Postman collection](./postman-collection.md): log in, create a project, trigger a scan, then export its SBOM.
 
+Replace `<your-host>` with the address of your portal.
+
 ```python
 import bomlens_portal_client
 from bomlens_portal_client.models.login_request import LoginRequest
 from bomlens_portal_client.models.project_create import ProjectCreate
 from bomlens_portal_client.models.scan_create import ScanCreate
 
-configuration = bomlens_portal_client.Configuration(host="https://trustedoss.example.com")
+configuration = bomlens_portal_client.Configuration(host="https://<your-host>")
 
 with bomlens_portal_client.ApiClient(configuration) as api_client:
     auth_api = bomlens_portal_client.AuthApi(api_client)

@@ -15,10 +15,12 @@ Webhook은 Git 호스트가 포털로 이벤트를 푸시하게 합니다 — �
 
 ## 엔드포인트
 
+`<your-host>`를 포털의 주소로 바꾸십시오.
+
 | 출처 | URL | 인증 |
 |---|---|---|
-| GitHub | `POST https://trustedoss.example.com/v1/webhooks/github` | `X-Hub-Signature-256`의 HMAC-SHA256 서명. |
-| GitLab | `POST https://trustedoss.example.com/v1/webhooks/gitlab` | `X-Gitlab-Token`의 토큰. |
+| GitHub | `POST https://<your-host>/v1/webhooks/github` | `X-Hub-Signature-256`의 HMAC-SHA256 서명. |
+| GitLab | `POST https://<your-host>/v1/webhooks/gitlab` | `X-Gitlab-Token`의 토큰. |
 
 두 엔드포인트 모두 공개(JWT 없음)이지만 프로젝트의 webhook secret을 요구합니다. 시크릿은 프로젝트별이며 Webhook 활성화 시 생성됩니다.
 

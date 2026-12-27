@@ -39,10 +39,12 @@ Send the document as `multipart/form-data`:
 
 Authenticate with the API key as a bearer token. The header is `Authorization: Bearer <API_KEY>` — **not** `X-Api-Key`.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
   curl -q -K - -X POST \
-  https://trustedoss.example.com/v1/projects/<PROJECT_ID>/sbom-ingest \
+  https://<your-host>/v1/projects/<PROJECT_ID>/sbom-ingest \
   -F "sbom=@bom.cdx.json" \
   -F "ref=main" \
   -F "release=v1.2.3"
@@ -71,7 +73,7 @@ Poll the scan with the same bearer token until it reaches a terminal state (`suc
 
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-  curl -q -K - https://trustedoss.example.com/v1/scans/<SCAN_ID>
+  curl -q -K - https://<your-host>/v1/scans/<SCAN_ID>
 ```
 
 `status` moves `queued → running → succeeded`. A reasonable cadence is one poll every 30 seconds. Once `status` is `succeeded`, open the project in the portal to read components, vulnerabilities, and licenses.
@@ -83,7 +85,7 @@ When you upload an SBOM, BomLens Portal scores its **quality** against a fixed b
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
   curl -q -K - \
-  https://trustedoss.example.com/v1/projects/<PROJECT_ID>/scans/<SCAN_ID>/conformance
+  https://<your-host>/v1/projects/<PROJECT_ID>/scans/<SCAN_ID>/conformance
 ```
 
 The response is the verdict for that scan:

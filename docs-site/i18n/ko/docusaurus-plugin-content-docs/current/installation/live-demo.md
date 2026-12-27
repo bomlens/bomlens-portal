@@ -13,7 +13,7 @@ BomLens Portal을 실제로 쓰려고 설치하기 전에 살펴보는 방법은
 ## 정적 데모 둘러보기 {#try-the-static-demo}
 
 정적 데모는
-**[bomlens.github.io/bomlens-portal/demo/](https://bomlens.github.io/bomlens-portal/demo/)**에
+<strong>[bomlens.github.io/bomlens-portal/demo/](https://bomlens.github.io/bomlens-portal/demo/)</strong>에
 있습니다. 릴리스를 만들 때 캡처한 API 응답으로 동작하는 웹 앱 빌드라서, 브라우저
 안에서만 동작하고 서버로는 아무것도 보내지 않습니다.
 
@@ -83,7 +83,7 @@ DEMO_READ_ONLY=true
 
 - **읽기는 항상 통과**: `GET`, `HEAD`, `OPTIONS`(마지막은 CORS preflight 유지용).
 - **쓰기는 기본 차단**: 모든 `POST`, `PUT`, `PATCH`, `DELETE`(및 기타 메서드)는
-  **허용 목록(allow-list)**에 없으면 거부됩니다.
+  <strong>허용 목록(allow-list)</strong>에 없으면 거부됩니다.
 - 허용 목록은 데모에 꼭 필요한 인증 흐름뿐입니다: `POST /auth/login`,
   `POST /auth/refresh`, `POST /auth/logout`과, `DEMO_ALLOW_SANDBOX_SCANS`를 켰을 때 아래 두 스캔 쓰기입니다. 그 외 회원가입, 비밀번호 재설정·
   변경, 프로젝트 생성, 스캔 트리거, 승인, 설정, 웹훅, 파일 업로드는 모두

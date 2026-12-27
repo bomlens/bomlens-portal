@@ -124,8 +124,8 @@ your own code. Still on the demo stack:
    scancode → approvals → trivy → finalize). A small repository takes a few minutes; you can
    close the tab — the scan keeps running on the worker.
 5. When the scan succeeds, the **Components** tab lists what was found and the
-   **Vulnerabilities** tab shows the open findings — switch it to the
-   **By upgrade** view for the exact version bumps that would clear them.
+   **Vulnerabilities** tab shows the open findings. Set
+   **Group by** to **By upgrade** for the exact version bumps that would clear them.
 
 The development stack skips the scancode stage (`SCANCODE_MAX_FILES` is `0`
 there), so no licenses are detected from your own source files.

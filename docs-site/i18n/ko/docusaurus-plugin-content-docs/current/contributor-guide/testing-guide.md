@@ -7,7 +7,7 @@ sidebar_label: 테스트 가이드
 
 # 테스트 가이드
 
-테스트는 1급 시민입니다. PR 머지 게이트는 **변경된 코드의 line coverage ≥ 80 %**이며, Playwright E2E 스위트는 PR에서 실행되지 않습니다(아래 [커버리지 게이트](#coverage-gate) 참고). 이 페이지는 레이아웃, 하네스 패턴, 정적 분석으로는 못 잡는 버그를 잡는 적대적 입력 규칙을 다룹니다.
+테스트는 1급 시민입니다. PR 머지 게이트는 <strong>변경된 코드의 line coverage ≥ 80 %</strong>이며, Playwright E2E 스위트는 PR에서 실행되지 않습니다(아래 [커버리지 게이트](#coverage-gate) 참고). 이 페이지는 레이아웃, 하네스 패턴, 정적 분석으로는 못 잡는 버그를 잡는 적대적 입력 규칙을 다룹니다.
 
 :::note 대상 독자
 모든 컨트리뷰터. `apps/backend/`나 `apps/frontend/`를 건드리는 모든 PR에 적용.

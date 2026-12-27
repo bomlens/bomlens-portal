@@ -82,17 +82,17 @@ sidebar_label: 디스크·health
 실시간 갱신은 **기본 꺼짐**입니다 — [환경변수](../reference/env-variables.md)의
 `EOL_REFRESH_ENABLED`를 참고하십시오.
 
-### 결과 층으로 옮긴 취약점 판정 {#sca-verdict-cutover-panel}
+### 결과 기록으로 옮긴 취약점 판정 {#sca-verdict-cutover-panel}
 
 <!-- docs-uat: id=health-sca-verdict-cutover-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
 **/admin/health**의 익명화 대기 목록 아래에는 프로젝트마다 `sca`·`container` 검사의
 취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal)).
 `GET /v1/admin/sca-verdict-cutover`를 읽고 1분마다 다시 읽습니다.
-0.31.0부터는 모든 프로젝트와 검사가 결과 층에서 판정을 읽으므로 건수는 모두 옮긴
+0.31.0부터는 모든 프로젝트와 검사가 결과 기록에서 판정을 읽으므로 건수는 모두 옮긴
 것으로 나옵니다. 0.30.x의 전환 beat가 없어졌으므로 이 패널에서 켜거나 시작할 것은
 없습니다.
 
-- **결과 층으로 옮긴 취약점 판정**: 프로젝트·검사의 상태마다 건수 행이 하나씩
+- **결과 기록으로 옮긴 취약점 판정**: 프로젝트·검사의 상태마다 건수 행이 하나씩
   있습니다(`cut_over`는 **옮김**, 나머지는 옮기지 못한 이유). `bomlens_portal_sca_verdict_pairs`
   지표와 전환 스크립트 `--check`와 같은 수입니다. 부제에 남은 수가 나옵니다.
   마지막 행 **그중 마감함**은 옮긴 것 가운데
@@ -293,7 +293,7 @@ BomLens 엔진은 작업 공간을 볼륨 이름으로 마운트하므로, 디�
 | `bomlens_portal_scan_scancode_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔 가운데 프로젝트 자체 파일의 라이선스 탐지가 실행되지 않은 스캔 수. 관리자가 일부러 끈 경우는 세지 않습니다 |
 | `bomlens_portal_scan_license_lookups_skipped_24h` | `reason` | 최근 하루 동안 끝난 스캔이 하지 못한 라이선스 조회 수의 합. 조회 300건을 건너뛴 스캔 하나는 300으로 셉니다 |
 | `bomlens_portal_rematch_scans` | `state` | [자동 재매칭](./vulnerability-data.md#re-detection) 상태별 현재 스캔 결과 수: `current`(최신), `overdue`(너무 오래 기다림, 기준은 [`vulnerability_rematch` 점검](#health)과 같음), `failing`(똑같이 늦었지만 마지막 비교 뒤에 시도했고 결과가 없음), `no_sbom`(SBOM이 저장되어 있지 않아 비교할 수 없음), `container`(재매칭하지 않음). `VULN_REMATCH_BATCH_SIZE`가 기본값 50이면 72시간 동안 약 600개를 처리합니다. `overdue`가 계속 남아 있으면 beat가 멈췄거나 스캔이 그보다 많다는 뜻입니다. beat를 확인한 뒤 값을 올리십시오 |
-| `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 층으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `stale_baseline_scan`은 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`보다 오래되었고 그 뒤 스캔은 다른 브랜치의 것이므로 기본 브랜치를 확인해야 하며, `upload_only`는 업로드한 소스 압축 파일만 있어 기본 브랜치를 정해도 풀리지 않고, `no_unit_target`은 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없으며, `units_held`는 모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었다는 뜻이고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
+| `bomlens_portal_sca_verdict_pairs` | `state` | 프로젝트와 패키지 게이트(SCA, 컨테이너)의 쌍 수를 취약점 판정이 어디에 있는지로 나눈 값. `cut_over`는 결과 기록으로 옮겨진 쌍이고, 나머지는 아직 스캔 행에 남은 쌍과 그 이유입니다. `pending`은 다음 실행에서 옮겨지고, `unlinked_rows`는 연결 채움을 기다리며, `no_baseline_scan`은 기본 브랜치 스캔이 아직 없으므로 기본 브랜치를 정해야 하고, `stale_baseline_scan`은 기본 브랜치 스캔이 `SECURITY_CHECK_TARGET_RETIRE_DAYS`보다 오래되었고 그 뒤 스캔은 다른 브랜치의 것이므로 기본 브랜치를 확인해야 하며, `upload_only`는 업로드한 소스 압축 파일만 있어 기본 브랜치를 정해도 풀리지 않고, `no_unit_target`은 무엇을 스캔했는지 알 수 있는 기본 브랜치 스캔이 없으며, `units_held`는 모든 이미지나 SBOM 주제의 가장 최근 기본 브랜치 스캔이 결과를 한꺼번에 너무 많이 잃었다는 뜻이고, `states_disabled`는 결과 워크플로가 꺼져 있다는 뜻입니다. `unit_already_judged`는 옮기기 전에 그 쌍의 스캔 하나가 이미 판정 단위로 판정되어, 그 단위에 무엇이 있는지 알 수 없어 옮기지 않은 쌍입니다. 정상적으로는 생기지 않으므로 발견하면 보고해 주세요 |
 | `bomlens_portal_sca_verdict_consistency_defects` | `check_type`, `kind` | 취약점 판정의 일일 정합 점검이 찾은 결함 수를 프로젝트 전체로 합한 값입니다. 정상 설치에서는 모두 0입니다. `unlinked_rows`는 옮겨진 쌍에서 어느 결과에도 연결되지 않은 스캔 행, `identity_verdict_not_cut_over`는 옮기지 않았거나 되돌린 쌍의 결과에 사람 판정이 남은 경우, `open_conflicts`는 식별 채움이 합치지 못한 결과, `old_kind_pending_approvals`는 옮겨진 쌍의 스캔 행에 아직 대기 중인 요청, `unjudged_scans`는 옮겨진 쌍에서 판정되지 않은 기본 브랜치 스캔, `untargeted_rows`는 단위의 현재 스캔이 보이는데 판정이 기록하지 않은 결과입니다. 점검이 한 번 돌기 전에는 값이 없고, 관리자 상태(`GET /v1/admin/sca-verdict-cutover`의 `consistency`)에 쌍 목록이 나옵니다 |
 | `bomlens_portal_sca_verdict_consistency_checked_timestamp_seconds` | 없음 | 그 점검이 마지막으로 돈 시각입니다. 점검이 돌기 전이나 결과가 사흘보다 오래되면 값이 없습니다 |
 | `bomlens_portal_sca_verdict_time_budget_pairs` | `repeated` | 0.30.x의 cutover beat가 시간 예산을 넘겨 되돌린 프로젝트와 패키지 검사를 세던 시리즈의 잔여물입니다. 0.31.0부터는 cutover를 실행하는 beat가 없어 이 시리즈를 갱신하는 것이 없고 값이 바뀌지 않습니다. 남은 쌍은 cutover 스크립트로 옮깁니다([취약점 판정 이전](../installation/upgrade.md#sca-verdict-cutover-removal)).

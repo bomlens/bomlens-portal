@@ -49,7 +49,9 @@ See [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md) for the ope
 3. The **scan dialog** opens. At the top, choose the scan type:
    - **Source** — runs cdxgen + scancode + Trivy on the project's source. This is the default.
    - **Container** — runs Trivy on a container image you name. See [Scan a container image](#scan-a-container-image).
-4. For a **Source** scan, pick how to provide the source (Git URL, an uploaded `.zip`, or a folder zipped in the browser), then click **Start scan**.
+4. For a **Source** scan, pick how to provide the source (Git URL, an uploaded `.zip`, or a folder zipped in the browser).
+5. Optional: type a name such as `v1.2.3` in the **Version** field to give the scan a [release label](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). Do this for the scan of every version you ship: retention never removes a labeled scan, and `?release=v1.2.3` exports its SBOM later. The field applies to every scan type.
+6. Click **Start scan**.
 
 :::tip Verbose logs (debug)
 On the in-process engine, the scan dialog's **Verbose logs (debug)** toggle (off by default) works as described here; the BomLens engine does not take it (see [Which engine runs the scan](#scan-engine)).
@@ -130,6 +132,8 @@ registry during a **source** scan, see
 The BomLens engine, the default on Compose and Helm installs, refuses an image from a registry that has a stored credential, and it also refuses a registry given as an IP address or `localhost` unless the administrator allowed it. To scan private images, an administrator has to set `SCAN_CONTAINER_ENGINE=inprocess`. With the default engine, storing a credential makes scans of that registry's images fail.
 :::
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 Most enterprise images are not public. A super-admin stores one login per
 registry per organization:
 
@@ -139,7 +143,7 @@ curl -X PUT \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"registry_host":"ghcr.io","username":"bot","password":"'"$TOKEN_VALUE"'"}' \
-  "https://trustedoss.example.com/v1/admin/organizations/$ORG_ID/registry-credentials"
+  "https://<your-host>/v1/admin/organizations/$ORG_ID/registry-credentials"
 ```
 
 `registry_host` is the host as it appears in an image reference (`ghcr.io`,
@@ -200,21 +204,24 @@ A container scan reads an image reference, not the repository. A project with no
 
 ### From the API
 
+The scan endpoints accept an [API key](../admin-guide/api-keys.md) (`TRUSTEDOSS_API_KEY`) as well as an access token. `PROJECT_ID` comes from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids). The command keeps the new scan's `id` in `SCAN_ID` for the next one.
+
 <!-- docs-uat: id=scans-api-start-source kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
-  curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+SCAN_ID=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+  curl -q -K - -fsS -X POST \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
-  -d '{"kind": "source"}' | jq .
+  -d '{"kind": "source"}' | jq -r .id)
+echo "${SCAN_ID}"
 ```
 
-The response carries the scan UUID. Poll:
+`SCAN_ID` now holds the scan UUID. Poll:
 
 <!-- docs-uat: id=scans-api-poll-status kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
-  curl -q -K - -sS "https://trustedoss.example.com/v1/scans/${SCAN_ID}" \
+  curl -q -K - -sS "https://<your-host>/v1/scans/${SCAN_ID}" \
   | jq .status
 ```
 
@@ -224,7 +231,7 @@ For a container scan, set `kind` to `container` and pass the image reference und
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
   -d '{"kind": "container", "metadata": {"image_ref": "alpine:3.19"}}' | jq .
 ```
@@ -422,7 +429,7 @@ returns (valid for 30 minutes).
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}/cancel" \
+  "https://<your-host>/v1/scans/${SCAN_ID}/cancel" \
   | jq .
 ```
 
@@ -523,7 +530,7 @@ After a scan completes:
 <!-- docs-uat: id=scans-vulns-tab-ready kind=ui harness=vulnerabilitiesTabReady(portal-web) tier=nightly -->
 3. The Vulnerabilities count is visible (may be 0 if the project is genuinely clean).
 <!-- docs-uat: id=scans-last-scan-timestamp kind=sql ctx=postgres expect=rows:>0 fixture=seed_demo tier=nightly -->
-4. The Last scan timestamp on the Overview tab reflects "now".
+4. The Last scan timestamp on the Overview tab reflects "now". The query below is for operators with database access.
 
    ```sql
    SELECT count(*) FROM scans s

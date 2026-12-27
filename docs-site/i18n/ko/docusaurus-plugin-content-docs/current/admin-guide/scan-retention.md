@@ -81,11 +81,13 @@ SCAN_RETENTION_MAX_AGE_DAYS=180           # ref-less / 실패 스캔의 age 상�
 
 보존이 절대 회수하지 않도록 스캔을 고정하려면 — 예를 들어 태그 릴리스를 뒷받침하는 스캔 — 트리거 시 `metadata.release` 라벨을 설정하십시오. release 라벨 스캔은 **불변**입니다 — 유예 기간·age 상한·keep-last 트림에서 모두 면제됩니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=scan-retention-release-label kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/scans" \
+  "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
   -H "Content-Type: application/json" \
   -d '{"kind": "source", "metadata": {"ref": "refs/tags/v2.0.0", "release": "v2.0.0"}}' | jq .
 ```
@@ -115,7 +117,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}" \
+  "https://<your-host>/v1/scans/${SCAN_ID}" \
   | jq .
 ```
 
@@ -125,7 +127,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X DELETE \
-  "https://trustedoss.example.com/v1/scans/${SCAN_ID}?force=true" \
+  "https://<your-host>/v1/scans/${SCAN_ID}?force=true" \
   | jq .
 ```
 

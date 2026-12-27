@@ -101,8 +101,9 @@ sidebar_label: 승인
 행과 감사 로그에 증거로 기록되지만, 이번 릴리스에서는 CI를 **차단하지
 않습니다**. 후속 스캔은 컴포넌트를 여전히 `conditional`로 분류하고
 빌드는 진행됩니다. 거절 시 forbidden으로 승격되는 promotion-on-rejection
-([로드맵](#로드맵))이 적용되기 전까지는 의사결정을 도구 외부에서 강제하세요.
-예를 들어 프로젝트에 추적 이슈를 열고 코드 리뷰에서 의존성을 제거하세요.
+([로드맵](#로드맵))이 적용되기 전까지는 의사결정을 둘 중 한 방법으로 강제하십시오.
+코드 리뷰에서 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md#category_overrides)(**정책 → 분류 재정의**)에서
+그 라이선스의 단계를 `forbidden`으로 바꿔 빌드를 차단하게 합니다. 후자는 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다.
 :::
 
 ## 프로젝트 간 승인
@@ -144,7 +145,7 @@ sidebar_label: 승인
 
 위의 내용은 모두 스캔이 컴포넌트를 찾은 뒤의 이야기입니다. 순서를 반대로 정하는 조직도 있습니다. 이 패키지를 써도 되는지 먼저 묻고, 빌드에 들어가기 전에 답을 받습니다.
 
-이 화면은 배포가 켜지 않으면 없습니다(`INTAKE_REQUESTS_ENABLED=true`). 꺼져 있다는 것은 있으면서 거절한다는 뜻이 아니라 아예 없다는 뜻입니다. 메뉴에 나타나지 않고 라우트는 `404`로 답합니다. 패키지를 쓰기 전에 검토할지는 조직이 일하는 방식에 대한 질문이지 포털이 정할 문제가 아니고, 스캔이 찾은 것을 검토하는 조직이라면 위의 승인 큐가 이미 그 역할을 합니다.
+관리자가 켜지 않으면 이 화면은 나타나지 않습니다(`INTAKE_REQUESTS_ENABLED=true`). 꺼져 있다는 것은 있으면서 거절한다는 뜻이 아니라 아예 없다는 뜻입니다. 메뉴에 나타나지 않고 라우트는 `404`로 답합니다. 패키지를 쓰기 전에 검토할지는 조직이 일하는 방식에 대한 질문이지 포털이 정할 문제가 아니고, 스캔이 찾은 것을 검토하는 조직이라면 위의 승인 큐가 이미 그 역할을 합니다.
 
 켠 배포에서는 사이드바에 [사용 전 신청]이 나타납니다.
 
@@ -217,7 +218,7 @@ curl -sS -H "Authorization: Bearer <access-token>" \
 <!-- docs-uat: id=approvals-state-badge-updates kind=ui harness=approvalsDispose tier=nightly -->
 1. 상태 배지가 즉시 갱신.
 <!-- docs-uat: id=approvals-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. 감사 로그가 `component_approvals`의 `update` 행을 `previous_status`, `new_status`, `decision_note`와 함께 diff에 담아 기록.
+2. 감사 로그가 `component_approvals`의 `update` 행을 `previous_status`, `new_status`, `decision_note`와 함께 diff에 담아 기록합니다. 슈퍼 관리자는 `/admin/audit`에서 대상 테이블과 작업으로 걸러 읽고, 데이터베이스에 접근할 수 있는 운영자는 아래 쿼리로 건수를 셀 수 있습니다.
 
    ```sql
    SELECT count(*) FROM audit_logs
@@ -229,7 +230,7 @@ curl -sS -H "Authorization: Bearer <access-token>" \
    ```
 
 <!-- docs-uat: id=approvals-requester-notified kind=sql ctx=postgres expect=rows:>0 retry=10x3s tier=nightly -->
-3. 원래 요청자(있다면)가 인앱 알림을 받고, 해당 채널이 설정되어 있고 환경설정에서 켜져 있으면 Slack 또는 Teams 메시지도 받습니다.
+3. 원래 요청자(있다면)가 인앱 알림을 받고, 해당 채널이 설정되어 있고 환경설정에서 켜져 있으면 Slack 또는 Teams 메시지도 받습니다. 요청자는 종 아이콘 아래에서 인앱 알림을 확인합니다. 아래 쿼리는 데이터베이스에 접근할 수 있는 운영자용입니다.
 
    ```sql
    SELECT count(*) FROM notifications
@@ -247,13 +248,13 @@ curl -sS -H "Authorization: Bearer <access-token>" \
 
 ### 요청에 대해 검토 시작을 누를 수 없음
 
-프로젝트가 속한 그룹의 직접 팀 관리자(또는 슈퍼 관리자)여야 합니다. 상위 그룹의 팀 관리자는 요청을 볼 수는 있어도 결정할 수 없습니다. 해당 그룹의 팀 관리자에게 요청하세요.
+프로젝트가 속한 그룹의 직접 팀 관리자(또는 슈퍼 관리자)여야 합니다. 상위 그룹의 팀 관리자는 요청을 볼 수는 있어도 결정할 수 없습니다. 해당 그룹의 직접 팀 관리자에게 요청하세요.
 
 <span id="반려-결정이-다음-ci-빌드를-차단하지-않음"></span>
 
 ### 거절 결정이 다음 CI 빌드를 차단하지 않음
 
-현재 릴리스의 의도된 동작입니다 — [거절 결정의 주의 사항](#rejected-verdict) 참고. 빌드 게이트는 `forbidden` 라이선스 단계만 평가하며, 승인 결정은 컴포넌트의 라이선스 카테고리로 역전파되지 않습니다. 빌드를 차단하려면 의존성을 제거하거나 분류기 사전 패치 경로(Operator 전용)를 통해 해당 라이선스를 `forbidden`으로 승격하세요.
+현재 릴리스의 의도된 동작입니다 — [거절 결정의 주의 사항](#rejected-verdict) 참고. 빌드 게이트는 `forbidden` 라이선스 단계만 평가하며, 승인 결정은 컴포넌트의 라이선스 카테고리로 역전파되지 않습니다. 빌드를 차단하려면 의존성을 제거하거나, [라이선스 정책](../reference/license-policies.md)에서 해당 라이선스의 단계를 `forbidden`으로 바꾸십시오. **정책** 화면의 **분류 재정의**에 행을 추가하거나 API에서 `category_overrides`를 설정합니다. 재배포가 필요 없고 다음에 게이트를 평가할 때부터 적용됩니다. 이 재정의는 거절한 컴포넌트만이 아니라 정책 범위에서 그 라이선스를 쓰는 모든 컴포넌트에 적용됩니다. 일반적으로는 금지하는 라이선스 아래의 컴포넌트 하나만 계속 쓰려면 그 컴포넌트에 [라이선스 예외](../reference/license-policies.md#license_exceptions)를 추가하십시오. 어느 쪽을 쓸지는 [라이선스 정책 설계](../best-practices/policy-design.md#approval-workflow)에 있습니다.
 
 ### 승인 결정이 다음 스캔에서도 경고로 표시됨
 

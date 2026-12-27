@@ -31,13 +31,15 @@ pip install bomlens_portal_client-<버전>-py3-none-any.whl
 
 [Postman 컬렉션](./postman-collection.md)과 같은 4단계 시나리오입니다. 로그인, 프로젝트 생성, 스캔 트리거, SBOM 다운로드 순서입니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오.
+
 ```python
 import bomlens_portal_client
 from bomlens_portal_client.models.login_request import LoginRequest
 from bomlens_portal_client.models.project_create import ProjectCreate
 from bomlens_portal_client.models.scan_create import ScanCreate
 
-configuration = bomlens_portal_client.Configuration(host="https://trustedoss.example.com")
+configuration = bomlens_portal_client.Configuration(host="https://<your-host>")
 
 with bomlens_portal_client.ApiClient(configuration) as api_client:
     auth_api = bomlens_portal_client.AuthApi(api_client)

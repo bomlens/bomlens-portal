@@ -19,6 +19,8 @@ Download: [`bomlens-portal-alerts.rules.yml`](/prometheus/bomlens-portal-alerts.
 
 ## Load it
 
+Replace `<your-host>` with the address of your portal.
+
 Drop the file where your Prometheus server's `rule_files` glob picks it up
 and reload:
 

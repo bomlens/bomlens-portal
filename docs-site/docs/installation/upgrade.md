@@ -38,6 +38,20 @@ docker-compose -f docker-compose.yml ps
 
 Every row should be `Up (healthy)`. If any row is restarting or unhealthy, fix that first — do not stack an upgrade on a broken install.
 
+### Find your version and the sections to read {#find-your-version}
+
+The release you run now is the `IMAGE_TAG` in `.env`:
+
+<!-- docs-uat: id=upgrade-current-version kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+grep '^IMAGE_TAG=' .env
+```
+
+| You run | Read, besides the steps below |
+|---|---|
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), then the 0.31.1 sections. Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Settings in `.env` that start to work](#settings-now-passed) and [automation and comments](#automation-0-31-1), which belong to 0.31.1 |
+
 ## Step 2 — Run the upgrade wrapper
 
 :::caution
@@ -97,6 +111,8 @@ Run the restore with the `restore.sh` of the release you are leaving, before `gi
 
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
+# The newest backup. If a scheduled backup ran after the upgrade, set the path
+# that upgrade.sh printed instead
 backup="$(ls -td backups/* | head -1)"
 docker-compose stop
 docker-compose rm -f
@@ -200,7 +216,7 @@ ways:
 
 - **It does not read `docker-compose.override.yml` by itself.** A private CA, a
   proxy or a volume set there would be missing from the containers it creates. If
-  you have that file and `.env` sets no `COMPOSE_FILE`, add the line below first.
+  you have that file and `.env` sets no `COMPOSE_FILE`, the first lines below add it.
 - **It overwrites `WORKER_CPU_LIMIT` in `.env`** with the host's CPU count, at most
   4. If you chose another value, note it and set it again before you go on to
   0.31.0, which keeps it.
@@ -211,8 +227,10 @@ ways:
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 through=0.30.2
-# Only if you use docker-compose.override.yml and .env sets no COMPOSE_FILE
-echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+# Adds the line only when the override file exists and .env has no COMPOSE_FILE
+if [ -f docker-compose.override.yml ] && ! grep -q '^COMPOSE_FILE=' .env; then
+  echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+fi
 
 git fetch --tags
 git checkout "v$through"
@@ -225,7 +243,7 @@ bash scripts/upgrade.sh
 
 Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
 if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
-run these commands one at a time in place of `bash scripts/upgrade.sh`. The portal is
+run these commands in place of `bash scripts/upgrade.sh`. The long command stops at the first step that fails, and does not start if no address was found. The portal is
 down from the `stop` until the last one ends. PostgreSQL has to be running: if it is
 not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
 its container is gone.
@@ -234,14 +252,14 @@ its container is gone.
 ```bash
 owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
-[ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
+[ -n "$owner" ] || echo "no address in .env: stop here"
 
-bash scripts/backup.sh
-docker-compose pull
-docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
-DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
-
-bash scripts/upgrade.sh
+[ -n "$owner" ] \
+  && bash scripts/backup.sh \
+  && docker-compose pull \
+  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
+  && DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head \
+  && bash scripts/upgrade.sh
 ```
 
 - `upgrade.sh` takes a second backup, after the migration. To go back, use the
@@ -254,10 +272,10 @@ bash scripts/upgrade.sh
 - If the migration fails, the schema is unchanged when you come from 0.25.0 or
   later, and `docker-compose start` starts the old containers again. From 0.24.0
   or older, part of the migrations may have been kept: do not start the old
-  release. Correct the cause and run the last two commands again, or go back with
+  release. Correct the cause and run the last two steps again, or go back with
   the first backup.
 - If you ran `upgrade.sh` first and it stopped with an unhealthy backend, run the
-  three `owner` lines and then the last two commands. The backup to go back with is
+  three `owner` lines and then the last two steps of the long command. The backup to go back with is
   the one that run took.
 
 ### After 0.30.2 {#upgrade-0-31-0-after-0-30-2}
@@ -458,7 +476,7 @@ From 0.30.0 it is kept on one finding per package and vulnerability, which
 every scan's findings link to, and scans of the default branch resolve and
 reopen that finding on their own. The move is made per project and check
 (`sca`, `container`) after the upgrade, not during it. The details are in
-[Moving the vulnerability verdicts](#sca-verdict-cutover);
+[Upgrading to 0.30.0: the vulnerability verdicts move](#sca-verdict-cutover);
 what users see is in
 [Resolved automatically, and back again](../user-guide/triage.md#finding-lifecycle).
 
@@ -500,7 +518,7 @@ these counts:
 
 - `pairs_cut_over`: the projects and checks a run would move now, and
   `skipped_<reason>` for the ones it would leave (the states are listed in
-  [Moving the vulnerability verdicts](#sca-verdict-cutover)).
+  [Upgrading to 0.30.0: the vulnerability verdicts move](#sca-verdict-cutover)).
 - `verdicts_transferred` and `conflicts`: the persons' verdicts it moves,
   and the findings whose scans disagreed. The latest verdict wins. The audit
   entry of such a finding lists the 20 most recent verdicts that lost and
@@ -682,7 +700,7 @@ docker-compose exec backend python -m scripts.sca_identity_backfill --check
 kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
-## Moving the vulnerability verdicts {#sca-verdict-cutover-removal}
+## Moving the vulnerability verdicts: what 0.31.0 removes {#sca-verdict-cutover-removal}
 
 The status, analysis, assignee, ticket and first detection of a project's
 `sca` and `container` vulnerabilities are kept on the one finding that each

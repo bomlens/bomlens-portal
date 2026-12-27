@@ -12,7 +12,7 @@ sidebar_label: SBOM 업로드
 엔드포인트는 `POST /v1/projects/{project_id}/sbom-ingest` 입니다. 비동기로 동작합니다. 요청이 성공하면 큐에 들어간 스캔 행과 함께 `202 Accepted`를 반환하므로, 스캔을 폴링해 결과를 확인합니다.
 
 :::note 대상 독자
-자체 도구(예: 빌드에서 실행하는 cdxgen)로 CycloneDX JSON SBOM을 생성하고 BomLens Portal로 분석하려는 엔지니어와 CI 파이프라인. BomLens Portal API Key가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
+자체 도구(예: 빌드에서 실행하는 cdxgen)로 CycloneDX JSON SBOM을 생성하고 BomLens Portal로 분석하려는 엔지니어와 CI 파이프라인. BomLens Portal API 키가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
 :::
 
 :::caution Dependency-Track 엔드포인트 아님
@@ -21,9 +21,9 @@ BomLens Portal은 Dependency-Track API 호환이 **아닙니다**. Dependency-Tr
 
 ## 사전 조건
 
-- `tos_<prefix>_<secret>` 형식의 BomLens Portal API Key. **통합** 화면의 **API 키 생성**에서 만들고 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 설정하세요. 기본값인 읽기 전용 키는 업로드가 스캔을 만들기 때문에 `403`으로 거부됩니다. 스코프 모델은 [API keys](../admin-guide/api-keys.md) 참고.
+- `tos_<prefix>_<secret>` 형식의 BomLens Portal API 키. **통합** 화면의 **API 키 생성**에서 만들고 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 설정하세요. 기본값인 읽기 전용 키는 업로드가 스캔을 만들기 때문에 `403`으로 거부됩니다. 스코프 모델은 [API keys](../admin-guide/api-keys.md) 참고.
 - 대상 **프로젝트가 이미 존재**. UUID는 프로젝트 주소 `/projects/<uuid>`의 마지막 부분입니다. SBOM 업로드는 프로젝트를 생성하지 않습니다.
-- API Key의 스코프가 그 프로젝트를 커버 — 프로젝트에 바인딩된 `project` 스코프 키이거나, 팀이 소유한 프로젝트라면 `team` 스코프 키.
+- API 키의 스코프가 그 프로젝트를 커버 — 프로젝트에 바인딩된 `project` 스코프 키이거나, 팀이 소유한 프로젝트라면 `team` 스코프 키.
 - **CycloneDX-JSON** 문서(지원하는 `specVersion`은 `1.2`부터 `1.7`. 1.7이 ML-BOM 필드를 담는 버전입니다 — [AI SBOM 적합성](../user-guide/ai-sbom-conformance.md) 참고) 또는 JSON·Tag-Value 형식의 **SPDX** 문서. CVE 매칭에서는 Trivy가 포맷을 자동 감지하고, 컴포넌트 적재를 위해 SPDX는 CycloneDX로 변환됩니다. SPDX RDF/XML은 받지 않습니다.
 - 프로젝트의 같은 `ref`에 큐 대기 중이거나 실행 중인 스캔이 없음(프로젝트와 `ref`당 진행 스캔 1개이며, 같은 `ref`로 두 번째를 올리면 `409`를 반환하고 다른 `ref`로 올리면 동시에 받습니다).
 
@@ -37,12 +37,14 @@ BomLens Portal은 Dependency-Track API 호환이 **아닙니다**. Dependency-Tr
 | `ref` | 아니오 | `main` | SBOM을 생성한 git ref(브랜치명·태그·전체 ref). BomLens Portal이 보존 키로 정규화합니다. |
 | `release` | 아니오 | `v1.2.3` | 결과 스냅샷에 붙일 릴리스/버전 레이블. |
 
-API Key를 베어러 토큰으로 인증합니다. 헤더는 `Authorization: Bearer <API_KEY>` 이며, `X-Api-Key`가 **아닙니다**.
+API 키를 베어러 토큰으로 인증합니다. 헤더는 `Authorization: Bearer <API_KEY>` 이며, `X-Api-Key`가 **아닙니다**.
+
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
   curl -q -K - -X POST \
-  https://trustedoss.example.com/v1/projects/<PROJECT_ID>/sbom-ingest \
+  https://<your-host>/v1/projects/<PROJECT_ID>/sbom-ingest \
   -F "sbom=@bom.cdx.json" \
   -F "ref=main" \
   -F "release=v1.2.3"
@@ -71,7 +73,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
 
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
-  curl -q -K - https://trustedoss.example.com/v1/scans/<SCAN_ID>
+  curl -q -K - https://<your-host>/v1/scans/<SCAN_ID>
 ```
 
 `status`는 `queued → running → succeeded`로 이동합니다. 30초에 한 번 폴링하는 주기가 적당합니다. `status`가 `succeeded`가 되면 포털에서 프로젝트를 열어 컴포넌트, 취약점, 라이선스를 확인합니다.
@@ -83,7 +85,7 @@ SBOM을 업로드하면 BomLens Portal은 매칭 이전에(그리고 매칭 여�
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
   curl -q -K - \
-  https://trustedoss.example.com/v1/projects/<PROJECT_ID>/scans/<SCAN_ID>/conformance
+  https://<your-host>/v1/projects/<PROJECT_ID>/scans/<SCAN_ID>/conformance
 ```
 
 응답은 해당 스캔의 채점 결과입니다.
@@ -107,7 +109,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
 }
 ```
 
-- **`result`**는 `pass`, `warn`, `fail` 중 하나입니다. `fail`은 필수 검사가 실패했다는 뜻이고, `warn`은 필수 검사는 모두 통과했으나 권장 검사(라이선스 또는 해시 커버리지)가 기준에 못 미친 경우이며, `pass`는 모든 검사를 통과한 경우입니다.
+- <strong>`result`</strong>는 `pass`, `warn`, `fail` 중 하나입니다. `fail`은 필수 검사가 실패했다는 뜻이고, `warn`은 필수 검사는 모두 통과했으나 권장 검사(라이선스 또는 해시 커버리지)가 기준에 못 미친 경우이며, `pass`는 모든 검사를 통과한 경우입니다.
 - **필수 검사**: 타임스탬프, 도구 정보, name·version을 가진 최상위 컴포넌트, 컴포넌트 name+version 100%, PURL 커버리지가 `SBOM_CONFORMANCE_PURL_MIN_PCT`(기본 `90`) 이상, `pkg:generic` 자리표시자 없음, 전이 의존성 그래프 존재.
 - **권장 검사**(warn만): 라이선스 커버리지가 `SBOM_CONFORMANCE_LICENSE_MIN_PCT`(기본 `80`) 이상, 해시 커버리지가 `SBOM_CONFORMANCE_HASH_MIN_PCT`(기본 `50`) 이상.
 - **규제 필드 검사**(CycloneDX 전용, 판정 불변): 컴포넌트별 필드 커버리지 검사 5종이 `SBOM_CONFORMANCE_FIELD_MIN_PCT`(기본 `80`) 이상인지 봅니다 — 아래 [규제 필드 검사](#규제-필드-검사권고) 참고. `result`를 바꾸지 않습니다.
@@ -193,7 +195,7 @@ BomLens Portal은 EU 인공지능법, AI 기본법, EU 사이버복원력법을 
 스캔이 `succeeded`에 도달한 다음:
 
 - 프로젝트의 **컴포넌트** 탭에 SBOM의 패키지가 나열되고 컴포넌트 개수가 0보다 큽니다.
-- **취약점** 탭에 Trivy가 컴포넌트와 매칭한 CVE(Common Vulnerabilities and Exposures, 공통 취약점·노출) 발견 항목이 표시됩니다.
+- **취약점** 탭에 Trivy가 컴포넌트와 매칭한 CVE(Common Vulnerabilities and Exposures, 공통 취약점·노출) 결과이 표시됩니다.
 - **컴플라이언스** 탭에 SBOM이 담은 선언 라이선스가 표시됩니다.
 - **개요** 탭에 의존성 그래프와 프로젝트 리스크 점수가 표시됩니다.
 
@@ -206,7 +208,7 @@ BomLens Portal은 EU 인공지능법, AI 기본법, EU 사이버복원력법을 
 **채워지는 것:**
 
 - 컴포넌트 목록 — SBOM의 모든 컴포넌트.
-- 취약점 — Trivy가 PURL로 컴포넌트와 매칭한 CVE 발견 항목.
+- 취약점 — Trivy가 PURL로 컴포넌트와 매칭한 CVE 결과.
 - 선언 라이선스 — 각 컴포넌트가 SBOM에 선언한 라이선스.
 - 의존성 그래프 — SBOM의 `dependencies`로 구성.
 - 빌드 게이트 — Critical CVE, 금지 분류 라이선스, 알려진 악성 패키지가 있으면 게이트가 실패하므로, 이 엔드포인트를 호출한 다음 게이트를 확인하는 CI 단계는 소스 스캔과 동일하게 빌드를 차단할 수 있습니다.
@@ -311,7 +313,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 | 상태 | 발생 시점 |
 |---|---|
-| `403` | API Key가 읽기 전용이거나, 호출자(API Key라면 발급자)가 프로젝트 소유 팀의 멤버가 아니거나 프로젝트가 속한 그룹에서 `developer` 미만이거나, project 스코프 API Key가 다른 프로젝트를 가리킴. |
+| `403` | API 키가 읽기 전용이거나, 호출자(API 키라면 발급자)가 프로젝트 소유 팀의 멤버가 아니거나 프로젝트가 속한 그룹에서 `developer` 미만이거나, project 스코프 API 키가 다른 프로젝트를 가리킴. |
 | `404` | 프로젝트가 없거나, 호출자에게 숨겨짐(존재 은닉). |
 | `409` | 이 프로젝트와 `ref`에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
 | `413` | 업로드가 용량 상한(`SBOM_INGEST_MAX_BYTES`)을 초과. |
@@ -323,11 +325,11 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 ### `401 Unauthorized`
 
-베어러 토큰이 없거나 형식이 잘못됐거나 만료됐습니다. 헤더가 `Authorization: Bearer <API_KEY>`인지 확인하세요 — BomLens Portal은 `X-Api-Key` 헤더를 읽지 않습니다. API Key 모달에서 키를 다시 붙여 넣으세요. 키는 정확히 `tos_` + 8자 + `_` + 32자입니다.
+베어러 토큰이 없거나 형식이 잘못됐거나 만료됐습니다. 헤더가 `Authorization: Bearer <API_KEY>`인지 확인하세요 — BomLens Portal은 `X-Api-Key` 헤더를 읽지 않습니다. API 키 모달에서 키를 다시 붙여 넣으세요. 키는 정확히 `tos_` + 8자 + `_` + 32자입니다.
 
 ### `403 Forbidden`
 
-응답의 `detail`이 원인을 알려 줍니다. 키가 읽기 전용(기본값)일 수 있으니 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 한 키를 새로 발급하세요. API Key의 스코프가 프로젝트를 커버하지 않거나, 발급자의 역할이 프로젝트가 속한 그룹에서 `developer` 미만일 수도 있습니다. 그 그룹의 `developer` 이상인 사용자가 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
+응답의 `detail`이 원인을 알려 줍니다. 키가 읽기 전용(기본값)일 수 있으니 "이 키가 할 수 있는 일"을 "읽기·쓰기"로 한 키를 새로 발급하세요. API 키의 스코프가 프로젝트를 커버하지 않거나, 발급자의 역할이 프로젝트가 속한 그룹에서 `developer` 미만일 수도 있습니다. 그 그룹의 `developer` 이상인 사용자가 그 프로젝트에 바인딩된 `project` 스코프, 또는 팀이 소유한 프로젝트라면 `team` 스코프로 키를 다시 발급하세요. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### `409 Conflict`
 

@@ -120,6 +120,8 @@ about that work; the ticket is a convenience on top of that, not the record.
 
 The **Refresh ticket status** control on a finding reads the ticket from Jira Cloud (see [Reading a ticket's status back](../user-guide/vulnerability-deadlines.md#ticket-status)). It needs the credential that this section describes.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 A super-admin stores one login per Jira Cloud site per organization: the
 account's email and an
 [API token](https://id.atlassian.com/manage-profile/security/api-tokens),
@@ -131,7 +133,7 @@ curl -X PUT \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"host":"mycompany.atlassian.net","username":"bot@example.com","api_token":"'"$JIRA_API_TOKEN"'"}' \
-  "https://trustedoss.example.com/v1/admin/organizations/$ORG_ID/ticket-credentials"
+  "https://<your-host>/v1/admin/organizations/$ORG_ID/ticket-credentials"
 ```
 
 `host` is the tracker's host exactly as it appears in a pasted ticket link

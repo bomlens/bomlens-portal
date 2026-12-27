@@ -20,6 +20,8 @@ sidebar_label: 운영 알림
 
 Prometheus 서버의 `rule_files` 글롭이 찾는 위치에 파일을 두고 reload합니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오.
+
 ```yaml
 # prometheus.yml
 rule_files:

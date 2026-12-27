@@ -144,7 +144,7 @@ After triaging:
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. The status badge updates immediately in the table.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one.
+2. The finding's drawer lists the change under **Status history**. The audit log records `target_table=security_findings&action=update` with the new `verdict_status`, the earlier one under `previous`, and `analysis_justification` when you gave one. A super admin reads it on `/admin/audit` by filtering the target table and the action. An operator with database access can count it with the query below. The query is what the documentation tests run: replace the project, status and justification with those of your triage.
 
    ```sql
    -- replace the project, status and justification with those of your triage

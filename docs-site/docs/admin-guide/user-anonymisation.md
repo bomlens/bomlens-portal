@@ -157,7 +157,7 @@ Read this section before telling anyone their data has been erased.
 
 **Audit rows that name no actor.** `ip` and `user_agent` are cleared on the rows where the subject is the actor. A row without an actor keeps both, because this operation finds rows by their actor. Its `diff` or `target_id` can still hold the account's id. Such rows come from a request that does not show who made it, such as asking for a password reset, or from an earlier version that recorded no actor.
 
-**Shared team names and descriptions.** If someone put the subject's address into a shared team's name or description, it stays. Other people navigate by that name, and an erasure about one person is not a licence to rewrite a record a group depends on. Change it deliberately, by hand, if you decide it should change.
+**Shared team names and descriptions.** If someone put the subject's address into a shared team's name or description, it stays. Other people navigate by that name, and an erasure about one person is not a license to rewrite a record a group depends on. Change it deliberately, by hand, if you decide it should change.
 
 **Free text and account names in shared records.** Justifications, decision notes and evidence notes are part of the record of a decision and can mention anybody. A project's owner contact, a service's owning team and the account name of a stored registry, ticket or code host credential are settings other people use. Scan metadata can hold the code host account whose push started the scan, and an imported SBOM or VEX document the author it names. None of these is changed. Search for the person's name and address, and edit by hand what should change. Branch names on projects, scans and security check runs stay too.
 

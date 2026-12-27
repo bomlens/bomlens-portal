@@ -37,7 +37,8 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 | 프로젝트를 스캔하는 개발자 | [프로젝트](./user-guide/projects.md), [스캔](./user-guide/scans.md), [취약점](./user-guide/vulnerabilities.md) |
 | 보안 검토 담당자 | [분류](./user-guide/triage.md), [DevSecOps 결과](./user-guide/devsecops-findings.md), [병합 게이트와 게이트 판정](./user-guide/merge-gates.md) |
 | 관리자 | [사용자 및 팀](./admin-guide/users-and-teams.md), [프로덕션 배포 하드닝](./admin-guide/hardening.md), [백업과 복원](./admin-guide/backup-and-restore.md) |
-| CI 담당자 | [GitHub Actions](./ci-integration/github-actions.md) 또는 [GitLab CI](./ci-integration/gitlab-ci.md), [API Key](./admin-guide/api-keys.md) |
+| 오픈소스 컴플라이언스 담당자(라이선스 정책, NOTICE 파일, 고객용 SBOM) | [라이선스 정책 설계](./best-practices/policy-design.md), [컴포넌트와 라이선스](./user-guide/components-and-licenses.md), [승인](./user-guide/approvals.md), [SBOM](./user-guide/sbom.md) |
+| CI 담당자 | [GitHub Actions](./ci-integration/github-actions.md) 또는 [GitLab CI](./ci-integration/gitlab-ci.md), [API 키](./admin-guide/api-keys.md) |
 | 기여자 | [시작하기](./contributor-guide/getting-started.md) |
 
 ## 제공 기능
@@ -45,12 +46,12 @@ BomLens Portal이 처음이라면 권장 경로를 따르십시오. 각 단계�
 | 기능 | 설명 |
 |---|---|
 | 컴포넌트 탐지 | 30개 이상의 언어 생태계(npm, Maven, PyPI, Go, Cargo, NuGet, RubyGems 등)에서 패키지를 식별합니다. |
-| 라이선스 분류 | 허용 / 조건부 / 금지 3단계, `NOTICE` 파일 자동 생성. 금지 라이선스는 빌드를 차단합니다. |
+| 라이선스 분류 | 허용 / 조건부 / 금지 3단계(카탈로그에 없는 라이선스는 미분류로 표시), `NOTICE` 파일 자동 생성. 금지 라이선스는 빌드를 차단합니다. |
 | 취약점 탐지 | Trivy가 로컬 DB를 통해 NVD + OSV + GHSA와 컴포넌트를 매칭합니다. CISA KEV와 EPSS는 별도로 받아 우선순위에 반영합니다(EPSS는 켜야 동작합니다). DB는 매주 갱신하고, 6시간마다 실행되는 자동 재매칭이 새 CVE를 반영합니다. |
 | 컨테이너 스캔 | Trivy가 컨테이너 이미지의 OS 패키지와 설치된 언어 패키지에서 CVE를 탐지합니다. |
 | SBOM 내보내기 | CycloneDX(JSON / XML) + SPDX(JSON / Tag-Value), byte-stable. |
-| SBOM 받기 | 고객 도구가 만든 CycloneDX 또는 SPDX SBOM을 업로드하면, BomLens Portal이 소스를 복제하지 않고 적합성(pass / warn / fail)을 채점하고 CVE를 매칭합니다. |
-| CI/CD 통합 | GitHub Action, GitLab CI 템플릿, Jenkinsfile 예제, REST API + API Key. Critical CVE, 금지 라이선스, 알려진 악성 패키지가 있으면 빌드 게이트가 `exit 1`을 반환합니다. |
+| SBOM 받기 | 자체 도구가 이미 만든 CycloneDX 또는 SPDX SBOM을 업로드하면, BomLens Portal이 소스를 복제하지 않고 적합성(pass / warn / fail)을 채점하고 CVE를 매칭합니다. |
+| CI/CD 통합 | GitHub Action, GitLab CI 템플릿, Jenkinsfile 예제, REST API + API 키. Critical CVE, 금지 라이선스, 알려진 악성 패키지가 있으면 빌드 게이트가 `exit 1`을 반환합니다. |
 | 워크플로 | 컴포넌트 승인, 추가 전용 감사 로그, 이메일·Slack·Teams 알림. |
 | 다국어 | 영어·한국어. UI·오류 메시지·본 문서 모두 지원합니다. |
 

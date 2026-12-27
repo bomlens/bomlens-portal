@@ -289,7 +289,7 @@ A stored verdict is judged again when something it stands on changes, and
 the status is posted again only when the result is different:
 
 - an exception approved, revoked, or past its last day;
-- a gate policy, a licence policy, a "does not apply" declaration or the
+- a gate policy, a license policy, a "does not apply" declaration or the
   organisation's settings changed, directly or by an approved change
   request;
 - a person's verdict or status on a finding;

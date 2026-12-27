@@ -85,6 +85,8 @@ A non-member who probes a credential id gets `404` (existence-hide), not `403`, 
 
 `$TOKEN` is a sign-in token of a Team Admin (see [API keys](./api-keys.md) for non-interactive use).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 ```bash
 # Register a credential
 curl -sS -X POST "https://<your-host>/v1/github-app-credentials?team_id=<team-uuid>" \

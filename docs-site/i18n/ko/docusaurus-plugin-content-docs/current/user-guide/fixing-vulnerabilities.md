@@ -11,7 +11,7 @@ sidebar_label: 취약점 고치기
 
 ## 수정 버전 — CVE를 해소하는 버전 {#fixed-version--the-version-that-remediates-the-cve}
 
-결과 드로어의 **영향 컴포넌트** 섹션은 영향 받는 각 컴포넌트 옆에 **수정 버전(fixed version)**을 표시합니다. *그 컴포넌트*를 어느 버전으로 올리면 *그 CVE*를 더 이상 가지지 않는지 알려줍니다 — 모든 트리아지 담당자가 가장 먼저 묻는 "무엇으로 올리면 되나?"에 답합니다.
+결과 드로어의 **영향 컴포넌트** 섹션은 영향 받는 각 컴포넌트 옆에 <strong>수정 버전(fixed version)</strong>을 표시합니다. *그 컴포넌트*를 어느 버전으로 올리면 *그 CVE*를 더 이상 가지지 않는지 알려줍니다 — 모든 트리아지 담당자가 가장 먼저 묻는 "무엇으로 올리면 되나?"에 답합니다.
 
 ### CVE 단위가 아니라 (컴포넌트 × CVE) 단위입니다 {#it-is-per-component--cve-not-per-cve}
 
@@ -31,7 +31,7 @@ sidebar_label: 취약점 고치기
 - 해당 결과가 이 수집 기능을 도입하기 전의 스캔에서 발견된 경우. 프로젝트를 재스캔하면 채워집니다. **또는**
 - in-process 엔진으로 실행한 컨테이너 스캔에서 나온 결과인 경우. 이 엔진은 컨테이너 스캔의 수정 버전을 저장하지 않습니다. 기본인 BomLens 엔진은 저장합니다. 이미지의 패키지 버전은 배포판 자체의 권고에서 확인하세요.
 
-수정 버전이 비어 있다는 것은 "수정이 존재하지 않는다"가 아니라 **"알려진 수정 버전이 없다"**는 의미입니다. CVE가 수정 불가하다고 결론짓기 전에 항상 상위 권고를 확인하세요.
+수정 버전이 비어 있다는 것은 "수정이 존재하지 않는다"가 아니라 <strong>"알려진 수정 버전이 없다"</strong>는 의미입니다. CVE가 수정 불가하다고 결론짓기 전에 항상 상위 권고를 확인하세요.
 
 ### API로 읽기 {#read-it-from-the-api-1}
 
@@ -40,12 +40,14 @@ sidebar_label: 취약점 고치기
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=vulns-api-finding-detail kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # 결과 상세 — 각 영향 컴포넌트의 fixed_version
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
-  "https://trustedoss.example.com/v1/vulnerability_findings/${FINDING_ID}"
+  "https://<your-host>/v1/vulnerability_findings/${FINDING_ID}"
 ```
 
 ```json
@@ -63,12 +65,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 ```
 
 :::note 업그레이드 추천이 이 위에 쌓입니다
-수정 버전은 **업그레이드 추천(권장 버전)**의 입력입니다. 각 결과가 수정 버전을 알게 되면, 포털은 컴포넌트별 최소한의 안전한 업그레이드를 계산합니다. [업그레이드 추천(권장 버전)](#upgrade-recommendation-recommended-version) 참고.
+수정 버전은 <strong>업그레이드 추천(권장 버전)</strong>의 입력입니다. 각 결과가 수정 버전을 알게 되면, 포털은 컴포넌트별 최소한의 안전한 업그레이드를 계산합니다. [업그레이드 추천(권장 버전)](#upgrade-recommendation-recommended-version) 참고.
 :::
 
 ## 업그레이드 추천(권장 버전) {#upgrade-recommendation-recommended-version}
 
-[수정 버전](#fixed-version--the-version-that-remediates-the-cve)이 "*이* CVE를 무엇이 패치하나"에 답한다면, **권장 버전(recommended version)**은 그다음 질문 — "이 컴포넌트를 어느 한 버전으로 올리면 깨끗해지나?"에 답합니다. 이것은 **최소 안전 업그레이드(minimum safe upgrade)** 입니다: 그 컴포넌트의 미해결 CVE를 **모두** 한 번에 해소하는 가장 낮은 버전.
+[수정 버전](#fixed-version--the-version-that-remediates-the-cve)이 "*이* CVE를 무엇이 패치하나"에 답한다면, <strong>권장 버전(recommended version)</strong>은 그다음 질문 — "이 컴포넌트를 어느 한 버전으로 올리면 깨끗해지나?"에 답합니다. 이것은 **최소 안전 업그레이드(minimum safe upgrade)** 입니다: 그 컴포넌트의 미해결 CVE를 **모두** 한 번에 해소하는 가장 낮은 버전.
 
 결과 드로어는 이를 요약 아래, 참조와 영향 컴포넌트 위의 **권장 업그레이드** 패널에 표시합니다.
 
@@ -159,7 +161,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerabilities/upgrade-clusters"
 ```
 
 응답의 클러스터는 다음과 같은 형태입니다(결과 필드는 축약):

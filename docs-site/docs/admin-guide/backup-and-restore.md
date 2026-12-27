@@ -65,7 +65,7 @@ The portal does **not** back up `.env` (it contains secrets — store it via you
 | `scripts/restore.sh --confirm` (stop app containers → restore DB → `up -d` full stack → health check) | 33s |
 | Backend healthy and serving again | +3s |
 
-Restoring this demo-scale database and bringing the full stack back up took **~38 seconds** end to end. That is a measured lower bound for the restore *procedure* itself: at this data size, container stop/start overhead dominates. `pg_dump`/`pg_restore` time grows with actual database size, so a production install with a multi-GB `postgres.sql.gz` will take proportionally longer to restore than this number suggests.
+Restoring this demo-scale database and bringing the full stack back up took **~36 seconds** end to end (33 seconds for the restore and 3 for the backend to answer). That is a measured lower bound for the restore *procedure* itself: at this data size, container stop/start overhead dominates. `pg_dump`/`pg_restore` time grows with actual database size, so a production install with a multi-GB `postgres.sql.gz` will take proportionally longer to restore than this number suggests.
 
 The [disaster-recovery runbook](#disaster-recovery-runbook) below adds host provisioning, DNS, and off-host download time on top of this restore step. Those depend on the operator's own infrastructure, and are not something this repository can measure generically; size them against your own provisioning and network-transfer times rather than treating any single figure as a guarantee.
 
@@ -284,7 +284,7 @@ About to restore from backups/2026-05-09-030000
 Continue? [y/N]
 ```
 
-Type **`y`** to proceed.
+Type **`y`** to proceed. To skip the prompt in a script, pass `--confirm` (`bash scripts/restore.sh --confirm backups/<directory>`).
 
 The script:
 
@@ -321,7 +321,17 @@ Files in the workspace belong to rows in the database. If you start the portal w
 If the host is lost entirely:
 
 1. **Provision a replacement host** with the same OS / kernel / Docker version.
-2. **Install the portal** with `bash scripts/install.sh`. Use the same public URL where possible (your DNS will repoint).
+2. **Install the portal** from a clone, at the release that took the backup or a newer one. The backup does not record the release, so keep the `IMAGE_TAG` of the lost host with your other secrets. An older release cannot read a newer schema; a newer one migrates the restored database forward. Use the same public URL where possible (your DNS will repoint).
+
+   ```bash
+   git clone https://github.com/bomlens/bomlens-portal.git
+   cd bomlens-portal
+   git checkout v<release>
+   bash scripts/install.sh
+   ```
+
+   Run steps 3 to 5 in this folder (`bomlens-portal`): `docker-compose` and `restore.sh` read the files there.
+
 3. **Stop the stack** so you can swap state cleanly:
 
    ```bash
@@ -340,11 +350,11 @@ If the host is lost entirely:
 
    Keep the new `POSTGRES_PASSWORD`: the new database was created with it. Step 5 recreates the containers with the values you put back.
 
-4. **Copy a backup** from off-host storage:
+4. **Copy a backup** from off-host storage into the `backups/` folder of the clone:
 
    ```bash
    aws s3 cp s3://acme-trustedoss-backups/backups/2026-05-09-030000 \
-     /opt/trustedoss-portal/backups/2026-05-09-030000 --recursive
+     backups/2026-05-09-030000 --recursive
    ```
 
 5. **Restore:**
@@ -355,7 +365,7 @@ If the host is lost entirely:
 
 6. **Sign in** as the original super-admin. Verify projects, scans, and audit log.
 
-Step 5 (the restore itself) is the only step measured directly; see [Recovery objectives (RPO/RTO)](#recovery-objectives) above (~35 seconds at demo scale, growing with database size). Steps 1-2 (provisioning a replacement host, installing the portal) and the download in step 4 depend on your own infrastructure and network, and this repository has no basis for putting a number on them: budget those against your actual provisioning and transfer times rather than a fixed total.
+Step 5 (the restore itself) is the only step measured directly; see [Recovery objectives (RPO/RTO)](#recovery-objectives) above (~36 seconds at demo scale, growing with database size). Steps 1-2 (provisioning a replacement host, installing the portal) and the download in step 4 depend on your own infrastructure and network, and this repository has no basis for putting a number on them: budget those against your actual provisioning and transfer times rather than a fixed total.
 
 ## Forward-only migrations and restore
 
@@ -389,7 +399,7 @@ gpg --symmetric --cipher-algo AES256 \
 shred -u backups/2026-05-09-030000/{postgres.sql.gz,workspace.tar.gz,security-checks.tar.gz}
 ```
 
-This applies to backups made with `scripts/backup.sh`. The daily job and the `/admin/backup` page write plaintext files into the `backups-data` volume, and nothing here encrypts them; protect the volume itself. Restoring requires `gpg --decrypt` first, then the standard restore flow. Test the decrypt path quarterly.
+This applies to backups made with `scripts/backup.sh`. The daily job and the `/admin/backup` page write plaintext files into the `backups-data` volume, and nothing here encrypts them; protect the volume itself. Restoring requires decrypting first, for each file: `gpg --output backups/<directory>/postgres.sql.gz --decrypt backups/<directory>/postgres.sql.gz.gpg`, then the same for the other two files, and then the standard restore flow. Test the decrypt path quarterly.
 
 ## systemd timer recipe
 
@@ -506,7 +516,7 @@ This trades a pause in scanning, which lasts until the running scans finish and 
 
 The following affordances are referenced in early docs but are **not** shipped in this release:
 
-- `BACKUP_DAILY_ENABLED=false` env toggle to opt out of the Celery Beat daily schedule (today the schedule is always-on; use the host scheduler in addition, not as a replacement).
+- `BACKUP_DAILY_ENABLED=false` env toggle to opt out of the Celery Beat daily schedule (today the schedule is always on and the host scheduler cannot replace it; use the host scheduler in addition to it).
 
 ## See also
 
