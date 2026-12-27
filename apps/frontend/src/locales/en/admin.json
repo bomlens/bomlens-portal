@@ -285,13 +285,14 @@
         }
       },
       "too_slow": "This report took longer than its time limit. Choose a shorter period.",
+      "too_slow_shortest": "This report took longer than its time limit. Try again later.",
       "timing": {
         "title": "Waiting and run time by month",
         "note": "Scans deleted as superseded by an earlier version of the portal recorded no times, so they are not in these figures."
       },
       "stages": {
         "title": "By stage",
-        "note": "Over the scans still existing from the most recent {{number}} months of the period. Deleted scans, stages that never finished and negative durations are left out.",
+        "note": "Over the scans that still exist, from the most recent {{number}} months of the period. Deleted scans, stages that never finished and negative durations are left out.",
         "empty": "No finished stages in this period.",
         "column": {
           "stage": "Stage",

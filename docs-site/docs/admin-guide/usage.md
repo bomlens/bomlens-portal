@@ -43,9 +43,9 @@ What cannot be counted:
 - A scan started by a schedule, or by a webhook delivery that was retried, has no audit record of its creation. If it was deleted before this version, or went with its group, its creation cannot be traced and it may be missing.
 - A scan reclaimed as `superseded` before this version recorded no start or end time, so it is not in the waiting and running times.
 
-A month with any of the first three is marked **Incomplete**: its failure rate may leave scans out.
+A month with any of the first three is marked **Incomplete**: its failure rate may leave scans out. A `superseded` deletion that has a record of its creation is the exception: it counts as succeeded and does not mark its month.
 
-A month is also **Incomplete** when the audit log no longer reaches back to it, as after the [manual purge](./audit-log.md#retention): deletions it recorded can no longer be counted. The test is the oldest audit row against the day the organisation was set up, with one day of leeway, so the months before a new installation are not marked. Rows removed from the middle of the log are not detected.
+A month is also **Incomplete** when the audit log no longer reaches back to it, as after the [manual purge](./audit-log.md#retention): deletions it recorded can no longer be counted. The test is the oldest audit row against the day the organisation was set up, with seven days of leeway after that day (and none at the start of a month), so a new installation that is first used within a week is not marked. Rows removed from the middle of the log are not detected.
 
 ## By stage
 
@@ -63,4 +63,4 @@ The 20 projects whose scan artifacts have the largest recorded size, as of now, 
 
 A report that takes a second or more is answered again for 60 seconds by the API process that built it, so another process may count it again. The page shows when it was counted.
 
-Each statement of the report stops after 5 seconds and the request answers 503. The page does not retry it and asks you to choose a shorter period.
+Each statement of the report stops after 5 seconds and the request answers 503. The page does not retry it and asks you to choose a shorter period, or to try again later when 3 months, the shortest offered, is already selected.

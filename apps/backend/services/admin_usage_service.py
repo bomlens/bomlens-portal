@@ -71,8 +71,9 @@ TOP_PROJECTS = 20
 STAGE_MONTHS = 3
 
 #: A new install writes its first audit row within this time of being set up.
-#: A longer stretch with no row is records that were removed.
-AUDIT_GAP_TOLERANCE = timedelta(days=1)
+#: A longer stretch with no row is records that were removed. It is added to the
+#: day of the installation only, never to the start of a month.
+AUDIT_GAP_TOLERANCE = timedelta(days=7)
 
 #: Per statement. The report reads whole tables, and a page an administrator
 #: opens must not hold a connection the other requests need.
@@ -88,6 +89,10 @@ CACHE_SECONDS = 60.0
 _QUERY_CANCELED = "57014"
 
 _TIMESTAMP = DateTime(timezone=True)
+
+
+#: The problem type of the 503 the screen asks for a shorter period on.
+USAGE_TIMEOUT_TYPE = "https://docs.trustedoss.io/errors/usage-report-timeout"
 
 
 class UsageTimeout(Exception):
@@ -334,7 +339,7 @@ async def _months(
                 or (last_undated is not None and start <= last_undated)
                 or (
                     gap is not None
-                    and max(start, gap[0]) + AUDIT_GAP_TOLERANCE
+                    and max(start, gap[0] + AUDIT_GAP_TOLERANCE)
                     < min(ends[index], gap[1])
                 ),
                 wait=_as_quantiles(row.wait, row.wait_samples)

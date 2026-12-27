@@ -236,7 +236,12 @@ describe("AdminUsagePage", () => {
         status: 503,
         title: "Service Unavailable",
         detail: "",
-        problem: null,
+        problem: {
+          type: "https://docs.trustedoss.io/errors/usage-report-timeout",
+          title: "Service Unavailable",
+          status: 503,
+          detail: "",
+        },
       }),
     );
     renderPage();
@@ -244,6 +249,22 @@ describe("AdminUsagePage", () => {
       "Choose a shorter period",
     );
     expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask for a shorter period when another 503 comes back", async () => {
+    mockedGet.mockRejectedValue(
+      new ProblemError("Service Unavailable", {
+        status: 503,
+        title: "Service Unavailable",
+        detail: "",
+        problem: null,
+      }),
+    );
+    renderPage();
+    expect(await screen.findByTestId("admin-usage-error")).not.toHaveTextContent(
+      "shorter period",
+    );
+    expect(mockedGet).toHaveBeenCalledTimes(2);
   });
 
   it("tries any other failed request once more, then says so", async () => {

@@ -51,8 +51,11 @@ function formatBytes(bytes: number, locale: string): string {
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${BYTE_UNITS[unit]}`;
 }
 
+/** The API's own time limit. A 503 from a proxy or a restart is not this. */
+const USAGE_TIMEOUT_TYPE = "https://docs.trustedoss.io/errors/usage-report-timeout";
+
 function isTooSlow(error: unknown): boolean {
-  return error instanceof ProblemError && error.status === 503;
+  return error instanceof ProblemError && error.problem?.type === USAGE_TIMEOUT_TYPE;
 }
 
 const TH = "px-3 py-2 font-semibold whitespace-nowrap";
@@ -396,7 +399,9 @@ export function AdminUsagePage() {
             <AlertDescription>
               {t(
                 isTooSlow(query.error)
-                  ? "admin.usage.too_slow"
+                  ? period === PERIODS[0]
+                    ? "admin.usage.too_slow_shortest"
+                    : "admin.usage.too_slow"
                   : adminErrorMessageKey(query.error),
               )}
             </AlertDescription>

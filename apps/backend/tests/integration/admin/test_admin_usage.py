@@ -16,14 +16,14 @@ import asyncio
 import itertools
 import random
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from core.security import create_access_token
 from models import AuditLog, Organization, Project, Scan, ScanArtifact, User
@@ -81,13 +81,39 @@ def _bearer(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {create_access_token(subject=str(user.id), role=role)}"}
 
 
-#: A year is handed out once per run, so no two tests of one run share a month
-#: or a neighbouring one. The random start makes it unlikely, not impossible,
-#: that a later run on the same database lands on an earlier run's months. These
-#: years lie in the past: a deletion is recorded at the real time, and the report
-#: reads only the records later than the months it is asked about.
-_years = itertools.count(random.randint(1000, 1800), 2)
-_far_years = itertools.count(random.randint(5000, 9800), 2)
+#: A year is handed out once, so no two tests share a month or a neighbouring
+#: one. Each run takes the next block of years from a sequence in the database,
+#: so a later run on the same database does not land on an earlier run's months
+#: (until the blocks wrap). The past years matter: a deletion is recorded at the
+#: real time, and the report reads only the records later than the months it is
+#: asked about.
+_BLOCK = 100
+_years: Iterator[int]
+_far_years: Iterator[int]
+
+
+async def _next_block() -> int:
+    from core.config import database_url
+
+    engine = create_async_engine(database_url())
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text("CREATE SEQUENCE IF NOT EXISTS test_usage_year_block")
+            )
+            return int(
+                await connection.scalar(text("SELECT nextval('test_usage_year_block')"))
+            )
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _own_years(_migrate_once: None) -> None:
+    global _years, _far_years
+    block = asyncio.run(_next_block())
+    _years = itertools.count(100 + (block % 19) * _BLOCK, 2)
+    _far_years = itertools.count(3000 + (block % 69) * _BLOCK, 2)
 
 
 def _a_month(month: int = 5) -> datetime:
@@ -628,6 +654,7 @@ async def test_a_slow_statement_ends_as_503(
 
     assert response.status_code == 503, response.text
     assert response.headers["content-type"].startswith("application/problem+json")
+    assert response.json()["type"] == admin_usage_service.USAGE_TIMEOUT_TYPE
 
 
 async def test_only_a_slow_report_is_answered_again(
@@ -771,14 +798,33 @@ async def test_months_before_the_oldest_audit_row_are_incomplete(factory: Any) -
     # cutoff.
     assert purged == [("03", False), ("04", True), ("05", True), ("06", False)]
 
-    # A new install: its first record is within a day of the installation.
+    # A new install: its first record is within a week of the installation.
     fresh = await _purged_months(
         factory,
         installed=datetime(year, 4, 10, tzinfo=UTC),
-        cutoff=datetime(year, 4, 10, 6, tzinfo=UTC),
+        cutoff=datetime(year, 4, 15, tzinfo=UTC),
         now=now,
     )
     assert fresh == [("03", False), ("04", False), ("05", False), ("06", False)]
+
+    # Past the week, the days with no record are records that were removed.
+    late = await _purged_months(
+        factory,
+        installed=datetime(year, 4, 10, tzinfo=UTC),
+        cutoff=datetime(year, 4, 18, tzinfo=UTC),
+        now=now,
+    )
+    assert late == [("03", False), ("04", True), ("05", False), ("06", False)]
+
+    # The leeway is for the installation, not for the start of a month: rows
+    # removed up to the first hours of May leave May incomplete.
+    early_may = await _purged_months(
+        factory,
+        installed=datetime(year, 1, 10, tzinfo=UTC),
+        cutoff=datetime(year, 5, 1, 6, tzinfo=UTC),
+        now=now,
+    )
+    assert early_may == [("03", True), ("04", True), ("05", True), ("06", False)]
 
 
 async def test_the_demo_seed_gives_the_report_something_to_show(
