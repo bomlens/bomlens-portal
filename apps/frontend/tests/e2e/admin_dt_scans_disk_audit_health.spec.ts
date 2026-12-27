@@ -156,12 +156,11 @@ test.describe("@critical admin scans / disk / audit / health", () => {
 
   test("4b) Audit log - follow one request and one object, refuse a long id", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: ["admin-e2e-audit-ids"],
       superAdmin: true,
     });
-    if (seed === null) return;
 
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
