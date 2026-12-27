@@ -25,8 +25,8 @@ from PIL import Image
 #: pngquant settings. Every one is tried and the smallest file that keeps the
 #: colors wins; without dithering (``--nofs``) flat UI art compresses better.
 CANDIDATES = tuple(
-    (f"--quality={quality}", *dither)
-    for quality in ("75-90", "90-100")
+    (size, *dither)
+    for size in ("--quality=75-90", "--quality=90-100", "128", "64", "48")
     for dither in ((), ("--nofs",))
 )
 #: Difference between the highest and lowest channel from which a color reads
@@ -36,6 +36,10 @@ MIN_CHROMA = 60
 MIN_PIXELS = 12
 #: Largest allowed shift of a channel, on the mean of that color's pixels.
 MAX_SHIFT = 16
+#: A gray or a tint that fills this much (a panel, a selected row, a badge
+#: background) is held closer, or it merges into the page around it.
+AREA_PIXELS = 300
+MAX_AREA_SHIFT = 4
 
 
 def lost_colors(original: Path, candidate: Path) -> list[str]:
@@ -44,11 +48,13 @@ def lost_colors(original: Path, candidate: Path) -> list[str]:
         before, after = a.convert("RGB"), b.convert("RGB")
     if before.size != after.size:
         return ["size"]
-    sums = {
-        color: [0, 0, 0, 0]
-        for count, color in before.getcolors(before.width * before.height)
-        if count >= MIN_PIXELS and max(color) - min(color) >= MIN_CHROMA
-    }
+    limits = {}
+    for count, color in before.getcolors(before.width * before.height):
+        if count >= AREA_PIXELS:
+            limits[color] = MAX_AREA_SHIFT
+        elif count >= MIN_PIXELS and max(color) - min(color) >= MIN_CHROMA:
+            limits[color] = MAX_SHIFT
+    sums = {color: [0, 0, 0, 0] for color in limits}
     for was, now in zip(before.getdata(), after.getdata()):
         total = sums.get(was)
         if total is not None:
@@ -59,7 +65,7 @@ def lost_colors(original: Path, candidate: Path) -> list[str]:
     return [
         "#%02x%02x%02x" % color
         for color, (n, *channels) in sums.items()
-        if any(abs(c / n - v) > MAX_SHIFT for c, v in zip(channels, color))
+        if any(abs(c / n - v) > limits[color] for c, v in zip(channels, color))
     ]
 
 
