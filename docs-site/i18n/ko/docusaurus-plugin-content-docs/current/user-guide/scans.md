@@ -50,7 +50,7 @@ Compose와 Helm 설치는 소스와 컨테이너 스캔을 BomLens 엔진(`worke
    - **소스** — 프로젝트 소스에 cdxgen + scancode + Trivy 실행. 기본값입니다.
    - **컨테이너** — 지정한 컨테이너 이미지에 Trivy 실행. [컨테이너 이미지 스캔](#컨테이너-이미지-스캔) 참고.
 4. **소스** 스캔이면 소스 제공 방식(Git URL, 업로드한 `.zip`, 브라우저에서 압축할 폴더)을 고릅니다.
-5. 선택 사항: **버전** 입력칸에 `v1.2.3` 같은 이름을 적으면 스캔에 [릴리스 라벨](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)이 붙습니다. 출고하는 모든 버전의 스캔에 붙이십시오. 라벨이 붙은 스캔은 보관 정책이 지우지 않고, 나중에 `?release=v1.2.3`으로 그 SBOM을 내보낼 수 있습니다. 이 입력칸은 모든 스캔 종류에 적용됩니다.
+5. 선택 사항: **버전** 입력칸에 `v1.2.3` 같은 이름을 적으면 스캔에 [릴리스 라벨](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label)이 붙습니다. 출고하는 모든 버전의 스캔에 붙이십시오. 라벨이 붙은 스캔은 보관 정책이 지우지 않고, 나중에 `?release=v1.2.3`으로 그 SBOM을 내보낼 수 있습니다. 이 입력칸은 모든 스캔 종류에 적용됩니다. 라벨은 이때만 붙일 수 있고 나중에 더할 수 없습니다. Git 저장소라면 이 다이얼로그는 기본 브랜치를 스캔하므로, 태그에 라벨을 붙이려면 [CI나 API](../admin-guide/scan-retention.md#release-label-from-ci)로 스캔을 시작하십시오.
 6. **스캔 시작**을 클릭합니다.
 
 :::tip 상세 로그 (디버그)
@@ -213,6 +213,21 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   | jq .status
 ```
 
+액세스 토큰으로도 됩니다. `${TRUSTEDOSS_API_KEY}` 자리에 `${ACCESS_TOKEN}`을 넣으십시오(30분 동안 유효하며, 긴 스캔은 그보다 오래 걸릴 수 있습니다). 스캔이 끝날 때까지 기다리려면 다음을 실행합니다.
+
+<!-- docs-uat: id=scans-api-wait kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
+```bash
+while true; do
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+    curl -q -K - -fsS "https://<your-host>/v1/scans/${SCAN_ID}" | jq -r '.status // empty')
+  case "$status" in
+    succeeded | failed | cancelled) echo "$status"; break ;;
+    queued | running) sleep 30 ;;
+    *) echo "상태를 읽지 못함: 토큰과 SCAN_ID를 확인하십시오"; break ;;
+  esac
+done
+```
+
 컨테이너 스캔은 `kind`를 `container`로 설정하고 이미지 참조를 `metadata.image_ref`에 전달합니다.
 
 <!-- docs-uat: id=scans-api-start-container kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
@@ -238,6 +253,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
 | `422` | 스캔할 소스가 없거나, 컨테이너 스캔에 이미지 이름이 없거나, 허용하지 않는 레지스트리입니다. |
 | `429` | 요청이 너무 많거나 팀이 `SCAN_CONCURRENCY_CAP_PER_TEAM`에 도달했습니다. `Retry-After`가 함께 옵니다. |
 | `503` | 스캔을 큐에 넣지 못했거나 디스크가 `DISK_HARD_LIMIT_PCT`를 넘었습니다. |
+
+위의 첫 예시는 `curl -f`를 쓰므로 오류 본문이 보이지 않습니다. `409`처럼 거절된 이유를 읽으려면 `-fsS` 대신 `-sS`를 쓰고 `| jq -r .id`를 빼고 실행하십시오.
 
 ### CI에서
 

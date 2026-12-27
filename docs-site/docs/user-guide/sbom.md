@@ -126,10 +126,12 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 By default the endpoint exports the **latest succeeded** scan's SBOM. To export an earlier version, add `?release=v4.0` (the release label you gave the scan) or `?scan_id=<id>`. The same two parameters work on `/notice`. When both are given, `scan_id` wins.
 
+A release label can only be set when a scan starts. For a version you shipped without one, see [Keep a scan forever](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label).
+
 :::caution Audit evidence: label the scans you ship
 External auditors typically ask for the SBOM at a specific release point
 (e.g. "what shipped in 4.0?"). Give the scan of each shipped version a release
-label when you trigger it, and export it later with `?release=<label>`. In the portal, type the label in the **Version** field of the scan dialog ([Scans](./scans.md#from-the-ui)). Over the API, send `metadata.release`; the GitHub Action, the GitLab template and the Jenkinsfile have no input for it, so start a tagged build's scan with the API call in [Keep a scan forever](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). A scan
+label when you trigger it, and export it later with `?release=<label>`. In the portal, type the label in the **Version** field of the scan dialog ([Scans](./scans.md#from-the-ui)); that scans the default branch, so label a tag over the API with `metadata.ref` and `metadata.release`. The GitHub Action, the GitLab template and the Jenkinsfile have no input for it, so start a tagged build's scan with the API call in [Keep a scan forever](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). A scan
 that carries a release label is not removed by the retention policy. A scan
 without a label is removed after the grace period (7 days by default) once a newer scan of the same ref replaces it, so a
 version you may need to prove later has to be labeled.

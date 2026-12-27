@@ -50,7 +50,7 @@ See [Dynamic scan executor](../admin-guide/dynamic-scan-executor.md) for the ope
    - **Source** — runs cdxgen + scancode + Trivy on the project's source. This is the default.
    - **Container** — runs Trivy on a container image you name. See [Scan a container image](#scan-a-container-image).
 4. For a **Source** scan, pick how to provide the source (Git URL, an uploaded `.zip`, or a folder zipped in the browser).
-5. Optional: type a name such as `v1.2.3` in the **Version** field to give the scan a [release label](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). Do this for the scan of every version you ship: retention never removes a labeled scan, and `?release=v1.2.3` exports its SBOM later. The field applies to every scan type.
+5. Optional: type a name such as `v1.2.3` in the **Version** field to give the scan a [release label](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). Do this for the scan of every version you ship: retention never removes a labeled scan, and `?release=v1.2.3` exports its SBOM later. The field applies to every scan type. It can only be set now, not added to the scan later. For a Git repository the dialog scans the default branch; to label a tag, start the scan [from CI or the API](../admin-guide/scan-retention.md#release-label-from-ci).
 6. Click **Start scan**.
 
 :::tip Verbose logs (debug)
@@ -225,6 +225,21 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   | jq .status
 ```
 
+An access token works too: put `${ACCESS_TOKEN}` in place of `${TRUSTEDOSS_API_KEY}` (it lasts 30 minutes, which a long scan can outlast). To wait until the scan ends:
+
+<!-- docs-uat: id=scans-api-wait kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
+```bash
+while true; do
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
+    curl -q -K - -fsS "https://<your-host>/v1/scans/${SCAN_ID}" | jq -r '.status // empty')
+  case "$status" in
+    succeeded | failed | cancelled) echo "$status"; break ;;
+    queued | running) sleep 30 ;;
+    *) echo "no status: check the token and SCAN_ID"; break ;;
+  esac
+done
+```
+
 For a container scan, set `kind` to `container` and pass the image reference under `metadata.image_ref`:
 
 <!-- docs-uat: id=scans-api-start-container kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
@@ -250,6 +265,8 @@ Send the `.zip` to `POST /v1/projects/{id}/source-archive` (role `developer` or 
 | `422` | No source to scan, no image name for a container scan, or a registry that is not allowed. |
 | `429` | Too many requests, or the team reached `SCAN_CONCURRENCY_CAP_PER_TEAM`. The answer carries `Retry-After`. |
 | `503` | The scan could not be queued, or the disk is above `DISK_HARD_LIMIT_PCT`. |
+
+The first example above uses `curl -f`, which hides the body of an error. To read why a call was refused, for example a `409`, run it with `-sS` in place of `-fsS` and without `| jq -r .id`.
 
 ### From CI
 

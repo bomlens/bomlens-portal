@@ -138,6 +138,39 @@ Authorization: Bearer tos_<prefix>_<secret>
    [ -n "$ACCESS_TOKEN" ] || echo "토큰 없음: 비밀번호가 틀렸거나 다중 인증 계정입니다(위 설명 참고)."
    ```
 
+   다중 인증 계정은 위의 비밀번호 블록을 실행한 뒤, 두 번째 블록 대신 다음 세 블록을 실행합니다. 첫 블록은 5분 동안 유효한 대기 토큰을 받습니다.
+
+   <!-- docs-uat: id=api-overview-mfa-pending kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   export EMAIL=you@example.com
+   MFA_TOKEN=$(jq -n '{email: env.EMAIL, password: env.PASSWORD}' \
+     | curl -fsS -X POST "https://<your-host>/auth/login" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.mfa_token // empty')
+   unset PASSWORD
+   export MFA_TOKEN
+   [ -n "$MFA_TOKEN" ] || echo "mfa_token 없음: 비밀번호가 틀렸거나 2단계 인증이 없는 계정입니다."
+   ```
+
+   인증 앱의 코드를 입력합니다. 이 줄만 따로 실행하십시오.
+
+   <!-- docs-uat: id=api-overview-mfa-code kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   read -r -s -p "Code: " CODE; echo; export CODE
+   ```
+
+   둘을 액세스 토큰으로 바꿉니다. 비밀번호와 코드는 명령줄에 남지 않습니다.
+
+   <!-- docs-uat: id=api-overview-mfa-token kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   ACCESS_TOKEN=$(jq -n '{mfa_token: env.MFA_TOKEN, code: env.CODE}' \
+     | curl -fsS -X POST "https://<your-host>/auth/mfa/verify" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.access_token // empty')
+   unset CODE MFA_TOKEN
+   [ -n "$ACCESS_TOKEN" ] || echo "토큰 없음: 코드가 틀렸거나 만료됐습니다."
+   ```
+
 2. 팀을 확인합니다. `memberships`에 소속된 모든 팀과 그 팀에서의 역할이 나옵니다. 프로젝트를 소유한 팀의 `team_id`를 쓰십시오.
 
    <!-- docs-uat: id=api-overview-get-team kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->

@@ -81,6 +81,25 @@ Reclaiming a scan deletes its database rows (components, licenses, findings). Th
 
 To pin a scan so retention never reclaims it — for example the scan that backs a tagged release — set a `metadata.release` label when you trigger it. A release-labelled scan is **immutable**: it is exempt from the grace window, the age ceiling, and the keep-last trim.
 
+**Set the label when you start the scan.** There is no way to add one to a scan
+afterwards. For a version you have already shipped from an unlabelled scan:
+
+- Download that scan's SBOM before retention removes the scan, with
+  `?scan_id=<SCAN_ID>` on the [SBOM export](../user-guide/sbom.md#download-from-the-api).
+- If you sign SBOMs, keep the [signature bundle](../ci-integration/sbom-signature-verification.md)
+  too. It takes no `scan_id` and covers one signed scan of the project, so
+  download it while `X-Signed-Scan-Id` still names your scan.
+- Scanning the same version again can carry a label, but the result is not
+  guaranteed to be the same: the scanner, the vulnerability data and the
+  resolved dependencies can have changed.
+
+**The Scan button scans only the default branch** of a Git repository, so a
+**Version** typed there labels the default branch's code. To scan and label a
+tag, start the scan over the API with both `metadata.ref` and
+`metadata.release`. If the worker cannot fetch the ref, it scans the default
+branch instead, keeps the label and records `metadata.ref_fallback`, so check
+that field on a release scan.
+
 Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
 
 <!-- docs-uat: id=scan-retention-release-label kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
@@ -92,7 +111,63 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   -d '{"kind": "source", "metadata": {"ref": "refs/tags/v2.0.0", "release": "v2.0.0"}}' | jq .
 ```
 
-The `release` value is a free-form label (a version string is conventional). From CI, set it only on the workflow that runs on a tag push, so day-to-day branch and PR scans stay reclaimable while your release scans accumulate as a permanent compliance record.
+The `release` value is a label such as a version string: letters, digits and `.`, `_`, `/`, `-`, at most 100 characters. A tag such as `v1.0.0+build.2` is refused with `422`.
+
+### From CI, on a tag push {#release-label-from-ci}
+
+Set the label only in a job that runs on a tag push, so that everyday branch and pull request scans stay reclaimable. The [GitHub Action](../ci-integration/github-actions.md) and the [GitLab template](../ci-integration/gitlab-ci.md) have no input for it, so these examples start a scan of their own with the API. The job only starts the scan; check in the portal that it succeeds.
+
+The portal treats `refs/tags/v1.0.0` and `v1.0.0` as the same ref and runs one scan of a ref at a time. Do not run the action or the template on the same tag: whichever starts second gets `409`, and if that is this call, no scan carries the label.
+
+GitHub Actions, in `.github/workflows/release-scan.yml`:
+
+```yaml
+name: Release scan
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release-scan:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Start a scan labelled with the tag
+        env:
+          TRUSTEDOSS_API_URL: https://<your-host>
+          TRUSTEDOSS_API_KEY: ${{ secrets.TRUSTEDOSS_API_KEY }}
+          TRUSTEDOSS_PROJECT_ID: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
+        run: |
+          jq -nc --arg ref "$GITHUB_REF" --arg release "$GITHUB_REF_NAME" \
+            '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
+          printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+            curl -q -K - --fail-with-body -sS -X POST \
+              -H "Content-Type: application/json" -d @body.json \
+              "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+```
+
+GitLab CI, in `.gitlab-ci.yml`, with the variables the [template](../ci-integration/gitlab-ci.md) uses:
+
+```yaml
+release-scan:
+  stage: test
+  image: alpine:3.20
+  rules:
+    - if: $CI_COMMIT_TAG
+  # Needed when TRUSTEDOSS_API_KEY is scoped to this environment.
+  environment:
+    name: trusca-upload
+    action: access
+  script:
+    - apk add --no-cache curl jq
+    - >
+      jq -nc --arg ref "refs/tags/$CI_COMMIT_TAG" --arg release "$CI_COMMIT_TAG"
+      '{kind: "source", metadata: {ref: $ref, release: $release}}' > body.json
+    - >
+      printf 'header = "Authorization: Bearer %s"\n' "$TRUSTEDOSS_API_KEY" |
+      curl -q -K - --fail-with-body -sS -X POST
+      -H "Content-Type: application/json" -d @body.json
+      "$TRUSTEDOSS_API_URL/v1/projects/$TRUSTEDOSS_PROJECT_ID/scans"
+```
 
 :::note Branch traffic never supersedes a release
 Two releases carrying **different** labels stay live side by side, even on the same branch, and ordinary pushes to that branch do not retire either of them. That is the point of a label: a branch pointer moves constantly, and a shipped version must not be retired by unrelated traffic on the branch it was cut from.
