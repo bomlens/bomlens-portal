@@ -227,7 +227,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ```
 
 ### Recover
-1. **Find what holds the space, then reduce it at the source.** Do not delete files in `/workspace` by age. A scan's working folder is removed when the scan ends, so what is old there is data the portal still uses: `scan-sources/` and `sbom-ingest/` hold the stored SBOMs behind automatic CVE re-matching (without one, re-matching stops for that scan with `no_stored_sbom`), `sbom-signatures/` holds signed SBOMs, and `archives/` serves source downloads. Deleting them loses those features.
+1. **Find what holds the space, then reduce it at the source.** Do not delete files in `/workspace` by age. A cleanup removes a scan's working folder within about 45 minutes of its end, so what is old there is data the portal still uses: `scan-sources/` and `sbom-ingest/` hold the stored SBOMs behind automatic CVE re-matching (without one, re-matching stops for that scan with `no_stored_sbom`), `sbom-signatures/` holds signed SBOMs, and `archives/` serves source downloads. Deleting them loses those features.
    ```bash
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```

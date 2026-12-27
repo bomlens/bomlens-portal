@@ -315,7 +315,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 | `404` | 프로젝트가 없거나, 호출자에게 숨겨짐(존재 은닉). |
 | `409` | 이 프로젝트와 `ref`에 스캔이 이미 큐 대기 중이거나 실행 중이거나, 프로젝트가 archived 상태. |
 | `413` | 업로드가 용량 상한(`SBOM_INGEST_MAX_BYTES`)을 초과. |
-| `415` | 업로드의 콘텐츠 타입과 파일명이 모두 잘못됨. `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`를 쓰거나, `.json` / `.cdx.json` / `.spdx` / `.tag` 파일명을 쓰세요. |
+| `415` | 업로드의 콘텐츠 타입과 파일명이 모두 잘못됨. `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx` / `application/octet-stream`를 쓰거나, `.json` / `.cdx.json` / `.spdx` / `.tag` 파일명을 쓰세요. |
 | `422` | 업로드가 유효한 CycloneDX-JSON 또는 SPDX(JSON/Tag-Value) 문서가 아님 — `bomFormat`이 잘못됐거나, 지원하지 않는 CycloneDX `specVersion`이거나, `components`/`packages`가 잘못됐거나, `SBOM_INGEST_MAX_COMPONENTS`보다 많거나, 지나치게 깊게 중첩됨. |
 | `429` | 레이트 리밋에 걸렸거나 팀의 동시 스캔 상한에 도달. 응답에 `Retry-After` 헤더가 실립니다. |
 
@@ -335,7 +335,7 @@ SPDX에서는 뺀 패키지를 가리키는 관계(`relationships`)와 `document
 
 ### `415 Unsupported Media Type`
 
-BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다. 업로드가 허용된 미디어 타입(`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`)이나 인식되는 파일명(`.json`, `.cdx.json`, `.spdx`, `.tag`)을 설정하는지 확인하세요. SPDX RDF/XML과 CycloneDX XML은 여기서 받지 않습니다.
+BomLens Portal은 CycloneDX-JSON과 SPDX(JSON 또는 Tag-Value)를 받습니다. 업로드가 허용된 미디어 타입(`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`, `application/octet-stream`)이나 인식되는 파일명(`.json`, `.cdx.json`, `.spdx`, `.tag`)을 설정하는지 확인하세요. SPDX RDF/XML과 CycloneDX XML은 여기서 받지 않습니다.
 
 ### `422 Unprocessable Entity`
 

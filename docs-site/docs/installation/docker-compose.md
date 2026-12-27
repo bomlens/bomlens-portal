@@ -200,7 +200,7 @@ Installation complete
 
 1. Open the URL printed by the wizard.
 2. Sign in with the super-admin credentials.
-3. Visit **/admin/health** - every component should be **green**: backend, postgres, redis, worker, beat. The worker downloads the Trivy DB on first boot (1–3 minutes); the **Trivy DB** row of the **Data feeds** box turns green once the download completes.
+3. Visit **/admin/health** - every component should be **green**: PostgreSQL, Redis, Celery worker, Disk, Active scans, Errors (last 24h) and CVE re-matching. The page has no row for `worker-engine`, which runs the scans, or for `beat`; check them with `docker-compose ps`. The worker downloads the Trivy DB on first boot (1–3 minutes); the **Trivy DB** row of the **Data feeds** box turns green once the download completes.
 
 To operate the Trivy DB (refresh cadence, air-gapped mirror, troubleshooting), see [Vulnerability data (Trivy DB)](../admin-guide/vulnerability-data.md).
 
@@ -353,7 +353,7 @@ After `bash scripts/install.sh` completes:
   `/register` works only while `AUTH_SELF_REGISTRATION` is `true`.
   (`/admin/users` shows memberships read-only.)
 - [ ] Switch to the teammate's session → create a project at
-  `/projects` → **New project** with a small public repo (test).
+  `/projects` → **Register project** with a small public repo (test).
 - [ ] Trigger a scan; the right-slide progress drawer should walk
   through its steps in about 2-5 minutes.
 - [ ] Open the project's **Vulnerabilities** tab — any CVEs from

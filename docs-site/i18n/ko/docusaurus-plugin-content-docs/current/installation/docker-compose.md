@@ -192,7 +192,7 @@ Installation complete
 
 1. 마법사가 출력한 URL을 엽니다.
 2. 슈퍼 관리자 자격증명으로 로그인.
-3. **/admin/health** 방문. backend, postgres, redis, worker, beat 모두 **녹색**이어야 합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
+3. **/admin/health** 방문. PostgreSQL, Redis, Celery 워커, 디스크, 실행 중 스캔, 최근 24시간 오류, CVE 재매칭이 모두 **녹색**이어야 합니다. 스캔을 실행하는 `worker-engine`과 `beat`의 행은 없으므로 `docker-compose ps`로 확인합니다. 워커는 첫 부팅에 Trivy DB를 다운로드(1~3분)하며, 다운로드가 끝나면 **데이터 피드** 상자의 **Trivy DB** 행이 녹색으로 바뀝니다.
 
 Trivy DB 운영(갱신 주기, air-gapped 미러, 트러블슈팅)은 [취약점 데이터 (Trivy DB)](../admin-guide/vulnerability-data.md) 참조.
 
@@ -343,7 +343,7 @@ docker-compose up -d
   UUID를 요구합니다. [동료 온보딩](../admin-guide/users-and-teams.md#onboarding-teammates)을
   참고하세요. `/register`는 `AUTH_SELF_REGISTRATION`이 `true`인 동안에만
   동작합니다. (`/admin/users`의 멤버십은 읽기 전용입니다.)
-- [ ] 동료 세션으로 전환 → `/projects` → **새 프로젝트**에서 작은
+- [ ] 동료 세션으로 전환 → `/projects` → **프로젝트 등록**에서 작은
   공개 레포(테스트용)로 프로젝트 생성.
 - [ ] 스캔을 트리거; 우측 슬라이드 진행 드로어가 약 2~5분 안에
   단계를 차례로 지나가야 합니다.

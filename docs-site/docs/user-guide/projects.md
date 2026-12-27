@@ -72,7 +72,7 @@ The screen derives the project's slug from the name (lowercase, spaces become hy
 
 You land on the project's **Overview** tab. From here you can run the first scan - see [Scans](./scans.md).
 
-![Project detail - Overview tab with risk gauge and quick actions](/img/screenshots/user-project-detail-overview.png)
+![Project detail - Overview tab with the Needs attention and Risk boxes, project info and the build gate](/img/screenshots/user-project-detail-overview.png)
 
 Visibility (`team`) is set by the server. Review the project's settings in **Project Settings**.
 
@@ -80,7 +80,7 @@ Visibility (`team`) is set by the server. Review the project's settings in **Pro
 
 The **Projects** sidebar entry lands on the project list: every project your team memberships reach, with status badges, severity counts, a **Scan** action (a play icon shown when you hover the row or move focus into it), and a compact per-project meta row showing `n scans · m releases · last scan <relative time>`:
 
-![/projects list — team-scoped table with name, last-scan status badge, severity counts, and an inline Scan action per row](/img/screenshots/user-projects-list.png)
+![/projects list: table with the project name and team, vulnerability counts by severity, releases, scans, and the last scan with its status](/img/screenshots/user-projects-list.png)
 
 <!-- screenshot above predates the scan_count/release_count/last_scan_at meta row added by #30; refresh post-merge -->
 

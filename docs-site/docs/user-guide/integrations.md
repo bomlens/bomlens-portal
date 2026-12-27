@@ -42,7 +42,7 @@ Open `/integrations` and scroll to the **API keys** section. The list shows ever
    | `team`   | super-admin, team-admin |
    | `project`| super-admin, team-admin, developer (within their team's projects) |
 
-3. Click **Create**.
+3. Click **Create key**.
 
 The portal opens a **one-time reveal modal** with the full key:
 

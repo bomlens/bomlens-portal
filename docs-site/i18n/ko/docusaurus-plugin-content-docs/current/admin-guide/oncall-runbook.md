@@ -225,7 +225,7 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ```
 
 ### 복구
-1. **공간을 차지하는 대상을 찾고 근원에서 줄입니다.** `/workspace`의 파일을 기간으로 삭제하지 마십시오. 스캔 작업 폴더는 스캔이 끝나면 지워지므로, 오래 남은 것은 포털이 아직 쓰는 데이터입니다. `scan-sources/`와 `sbom-ingest/`에는 새 CVE 자동 재매칭이 쓰는 보관 SBOM이 있어(없으면 그 스캔의 재매칭이 `no_stored_sbom`으로 멈춥니다), `sbom-signatures/`에는 서명한 SBOM이, `archives/`에는 소스 내려받기용 파일이 있습니다. 지우면 이 기능을 잃습니다.
+1. **공간을 차지하는 대상을 찾고 근원에서 줄입니다.** `/workspace`의 파일을 기간으로 삭제하지 마십시오. 스캔 작업 폴더는 스캔이 끝나고 약 45분 안에 정리 작업이 지우므로, 오래 남은 것은 포털이 아직 쓰는 데이터입니다. `scan-sources/`와 `sbom-ingest/`에는 새 CVE 자동 재매칭이 쓰는 보관 SBOM이 있어(없으면 그 스캔의 재매칭이 `no_stored_sbom`으로 멈춥니다), `sbom-signatures/`에는 서명한 SBOM이, `archives/`에는 소스 내려받기용 파일이 있습니다. 지우면 이 기능을 잃습니다.
    ```bash
    docker-compose exec worker-scan sh -c 'du -sh /workspace/* | sort -h'
    ```

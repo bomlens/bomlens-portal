@@ -161,7 +161,7 @@ DISK_HARD_LIMIT_PCT=95
 
 ### 1. 원인 식별
 
-스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업하고 스캔이 끝나면 지웁니다. 그러므로 실행 중인 스캔이 아닌데 남은 이런 디렉터리는 비정상 종료의 잔여물입니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 가장 최근 스캔의 보관 소스와 SBOM, 0.31.1부터는 가장 최근 기본 브랜치 스캔의 것도), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
+스캔 작업 공간은 `workspace` 볼륨이며 컨테이너의 `/workspace`에 마운트됩니다. 프로덕션 compose(`docker-compose.yml`)가 이 경로를 고정하므로 `.env`의 `WORKSPACE_HOST_PATH`로는 옮겨지지 않습니다. 스캔은 `/workspace/<scan_id>/` 디렉터리에서 작업합니다. 스캔이 끝나면 [로그 내려받기](../user-guide/scans.md#scan-log-download)에 쓰는 `scan.log`만 남기고 비웁니다. 30분마다 도는 정리 작업이, 끝난 스캔의 디렉터리가 `WORKSPACE_ORPHAN_MAX_AGE_SECONDS`(기본값 900초)보다 오래되면 지우고, 스캔이 데이터베이스에 없는 디렉터리는 그 두 배가 지나면 지웁니다. 대기 중이거나 실행 중인 스캔의 디렉터리는 지우지 않습니다. 스캔이 끝났는데 `scan.log` 말고 다른 파일도 있으면 작업자가 갑자기 멈춘 경우이며, 같은 정리 작업이 지웁니다. 계속 남는 것은 최상위 디렉터리 `scan-sources/`(프로젝트마다 가장 최근 스캔의 보관 소스와 SBOM, 0.31.1부터는 가장 최근 기본 브랜치 스캔의 것도), `sbom-ingest/`(업로드한 SBOM), `sbom-signatures/`(서명한 SBOM), `archives/`(업로드한 소스 압축 파일)입니다.
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -183,7 +183,7 @@ docker-compose -f docker-compose.yml exec backend \
 
 바꾼 값은 컨테이너를 다시 만들어(`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`) 적용합니다. 그래야 `worker-engine`도 읽습니다.
 
-더 이상 실행 중이지 않은 스캔(**/admin/scans**에서 확인)의 `/workspace/<scan_id>/` 디렉터리는 잔여물이므로 지워도 됩니다.
+끝난 스캔의 `/workspace/<scan_id>/` 디렉터리는 정리 작업이 알아서 지웁니다. 공간을 더 빨리 확보하려면 더 이상 실행 중이지 않은 스캔(**/admin/scans**에서 확인)의 디렉터리를 직접 지웁니다. 지운 뒤에는 그 스캔의 로그를 내려받을 수 없습니다.
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash

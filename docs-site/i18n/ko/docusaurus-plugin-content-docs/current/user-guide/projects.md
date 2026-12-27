@@ -72,7 +72,7 @@ sidebar_label: 프로젝트
 
 프로젝트의 **개요** 탭으로 이동합니다. 여기서 첫 스캔을 실행할 수 있습니다. [스캔](./scans.md)을 참고하세요.
 
-![프로젝트 상세 — 리스크 게이지와 빠른 작업이 있는 개요 탭](/img/screenshots/user-project-detail-overview.png)
+![프로젝트 상세: 확인이 필요한 일, 위험, 프로젝트 정보, 빌드 차단 게이트 상자가 있는 개요 탭](/img/screenshots/user-project-detail-overview.png)
 
 가시성(`team`)은 서버가 정합니다. 프로젝트 설정은 **프로젝트 설정**에서 확인하세요.
 
@@ -80,7 +80,7 @@ sidebar_label: 프로젝트
 
 사이드바의 **프로젝트** 항목은 프로젝트 목록을 보여줍니다. 소속 팀으로 닿는 모든 프로젝트, 상태 배지, severity 카운트, **스캔** 동작(행에 마우스를 올리거나 포커스를 옮기면 나타나는 재생 아이콘), 그리고 `n scans · m releases · last scan <상대 시간>` 형식의 프로젝트별 컴팩트 메타 행:
 
-![/projects 목록 — 팀 범위의 표로 name, 마지막 스캔 상태 배지, severity 카운트, 행별 인라인 Scan 액션](/img/screenshots/user-projects-list.png)
+![/projects 목록: 프로젝트 이름과 팀, 심각도별 취약점 수, 릴리스 수, 스캔 수, 마지막 스캔과 상태를 보여 주는 표](/img/screenshots/user-projects-list.png)
 
 <!-- 위 스크린샷은 #30 의 scan_count/release_count/last_scan_at 메타 행 추가 이전 — 머지 이후 재촬영 -->
 

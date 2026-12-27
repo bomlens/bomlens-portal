@@ -319,7 +319,7 @@ A component can be reached by several paths at once (a "diamond" — two of your
 
 The **Compliance** tab on a project lists the licenses of the scan, one row per SPDX identifier. The columns are the license, its classification, an **Outbound conflict** mark (when you set an **Outbound license** for the project), the affected components, obligations, the NOTICE file, overrides and exceptions. The filters are search, classification, has obligations, outbound conflict, and sort. The `Has obligations` toggle flips the same surface into the obligations view (see [Obligations](#obligations)). The distribution charts are on the **Overview** tab and the project list, not here.
 
-![Project detail: Compliance tab with one row per license](/img/screenshots/user-licenses-donut.png)
+![Project detail: Compliance tab with one row per license](/img/screenshots/user-licenses-list.png)
 
 Every license is classified into one of four tiers. The **code value** column
 shows the value used in API responses, audit logs, and the build gate;

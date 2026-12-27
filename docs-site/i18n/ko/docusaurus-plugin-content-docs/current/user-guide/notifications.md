@@ -36,7 +36,7 @@ sidebar_label: 알림
 
 `/notifications`는 본인이 받은 모든 알림 목록입니다(최신순). 20개 단위로 한 페이지씩 로드되며, 하단의 **이전** / **다음** 컨트롤로 이력을 탐색합니다.
 
-![/notifications의 알림 인박스: 읽음/읽지않음 행, 페이지네이션 컨트롤](/img/screenshots/user-notifications-inbox.png)
+![/notifications의 알림 인박스: 읽지 않은 알림 세 행, 읽지 않은 항목만 보기, 모두 읽음 표시, 수신 설정](/img/screenshots/user-notifications-inbox.png)
 
 각 행은 다음을 표시합니다.
 

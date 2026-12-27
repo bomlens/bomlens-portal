@@ -315,7 +315,7 @@ All errors are RFC 7807 (Problem Details for HTTP APIs) responses with the `appl
 | `404` | The project does not exist, or it is hidden from the caller (existence-hide). |
 | `409` | A scan is already queued or running for this project and `ref`, or the project is archived. |
 | `413` | The upload exceeds the size cap (`SBOM_INGEST_MAX_BYTES`). |
-| `415` | The upload's media type and filename are both wrong. Use `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx`, or a `.json` / `.cdx.json` / `.spdx` / `.tag` filename. |
+| `415` | The upload's media type and filename are both wrong. Use `application/json` / `application/vnd.cyclonedx+json` / `application/spdx+json` / `text/spdx` / `application/octet-stream`, or a `.json` / `.cdx.json` / `.spdx` / `.tag` filename. |
 | `422` | The upload is not a valid CycloneDX-JSON or SPDX (JSON/Tag-Value) document — wrong `bomFormat`, an unsupported CycloneDX `specVersion`, malformed `components`/`packages`, more than `SBOM_INGEST_MAX_COMPONENTS`, or too deeply nested. |
 | `429` | Rate limited, or the team's concurrent-scan cap is reached. The response carries a `Retry-After` header. |
 
@@ -335,7 +335,7 @@ A scan is already queued or running for this project and `ref`. BomLens Portal a
 
 ### `415 Unsupported Media Type`
 
-BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the upload sets an accepted media type (`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`) or a recognised filename (`.json`, `.cdx.json`, `.spdx`, `.tag`). SPDX RDF/XML and CycloneDX XML are not accepted here.
+BomLens Portal accepts CycloneDX-JSON and SPDX (JSON or Tag-Value). Confirm the upload sets an accepted media type (`application/json`, `application/vnd.cyclonedx+json`, `application/spdx+json`, `text/spdx`, `application/octet-stream`) or a recognised filename (`.json`, `.cdx.json`, `.spdx`, `.tag`). SPDX RDF/XML and CycloneDX XML are not accepted here.
 
 ### `422 Unprocessable Entity`
 

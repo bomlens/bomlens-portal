@@ -168,7 +168,7 @@ Existing in-flight scans are **not** killed; only new submissions are rejected. 
 
 The scan workspace is the `workspace` volume, mounted at `/workspace` in the
 containers. The production compose (`docker-compose.yml`) fixes that path, so
-`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory and removes it when the scan ends, so such a directory outside a running scan is a leftover of a crash. What stays for good are the top-level directories `scan-sources/` (for each project, the preserved source and SBOM of the latest scan and, from 0.31.1, of the newest default branch scan), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
+`WORKSPACE_HOST_PATH` in `.env` does not move it. A scan works in a `/workspace/<scan_id>/` directory. When the scan ends, it empties the directory except for `scan.log`, which [Download log](../user-guide/scans.md#scan-log-download) serves. A cleanup that runs every 30 minutes then removes the directory of a finished scan once it is older than `WORKSPACE_ORPHAN_MAX_AGE_SECONDS` (default 900), and one whose scan is no longer in the database after twice that time. It never touches a queued or running scan. A directory that holds more than `scan.log` after its scan ended comes from a worker that was stopped abruptly, and the same cleanup removes it. What stays for good are the top-level directories `scan-sources/` (for each project, the preserved source and SBOM of the latest scan and, from 0.31.1, of the newest default branch scan), `sbom-ingest/` (uploaded SBOMs), `sbom-signatures/` (signed SBOMs) and `archives/` (uploaded source archives).
 
 <!-- docs-uat: id=disk-identify-offender kind=shell ctx=host tier=nightly waiver=production-compose-diagnostic -->
 ```bash
@@ -190,7 +190,7 @@ Do not delete files in `/workspace` by age: the four directories above are data 
 
 Apply a changed value by creating the containers again (`docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`), so that `worker-engine` reads it too.
 
-A `/workspace/<scan_id>/` directory of a scan that is no longer running (check **/admin/scans**) is a leftover and can be removed:
+The cleanup removes the `/workspace/<scan_id>/` directories of finished scans by itself. To get the space back sooner, remove the directory of a scan that is no longer running (check **/admin/scans**). Its log can no longer be downloaded after that:
 
 <!-- docs-uat: id=disk-free-space kind=shell ctx=host tier=nightly waiver=destructive-prune-on-production-compose -->
 ```bash
