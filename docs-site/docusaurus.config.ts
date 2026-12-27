@@ -7,7 +7,7 @@
 import bomlensTokensPlugin from "./plugins/bomlens-tokens";
 import nulCharactersPlugin from "./plugins/nul-characters";
 import { darkCodeTheme, lightCodeTheme } from "./plugins/prism-themes";
-import redirectsPlugin, { FORWARDS } from "./plugins/redirects";
+import redirectsPlugin, { FORWARDS, RETIRED } from "./plugins/redirects";
 import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
 
@@ -71,7 +71,7 @@ const config: Config = {
         // Pages that only forward to their new address, and the page left at the
         // address of the discontinued hosted demo.
         sitemap: {
-          ignorePatterns: [...Object.keys(FORWARDS), "docs/installation/gcp-deploy"].map(
+          ignorePatterns: [...Object.keys(FORWARDS), ...RETIRED].map(
             (from) => `**/${from}`,
           ),
         },

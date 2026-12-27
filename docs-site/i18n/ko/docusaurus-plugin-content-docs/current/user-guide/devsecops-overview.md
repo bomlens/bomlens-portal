@@ -1,6 +1,7 @@
 ---
 title: 전사 DevSecOps 현황
 description: 접근할 수 있는 모든 프로젝트에서 어떤 보안 게이트가 돌고 있는지, 프로젝트별 성숙도, 최근 실패, 조직 전체의 ISO/IEC 18974 기록을 확인합니다.
+sidebar_label: 전사 DevSecOps 현황
 ---
 
 # 전사 DevSecOps 현황

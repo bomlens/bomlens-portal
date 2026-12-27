@@ -1,6 +1,7 @@
 ---
 title: Turning on prioritisation
 description: The settings for finding priority, services and risk model v2, the order to turn them on and what each one costs.
+sidebar_label: Turning on prioritisation
 ---
 
 # Turning on prioritisation

@@ -298,6 +298,7 @@
     "paths": [
       "apps/backend/tests/_sarif_templates.py",
       "apps/backend/tests/unit/test_sarif_upload_templates.py",
+      "docs-site/scripts/check-docs-allow.json",
       "docs-site/docs/ci-integration/sarif-upload.md",
       "docs-site/docs/ci-integration/gitlab-ci.md",
       "docs-site/i18n/ko/docusaurus-plugin-content-docs/current/ci-integration/sarif-upload.md",

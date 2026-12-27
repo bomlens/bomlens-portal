@@ -16,13 +16,29 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // Redoc writes the ids of this page, some of them twice.
 const GENERATED_IDS = /(^|\/)reference\/api\.html$/;
 
-// The text of the article without script, style and code (`<code>` and `<pre>`).
-function bodyText(html) {
-  const article = html.match(/<article[\s\S]*<\/article>/)?.[0] ?? "";
-  return article
-    .replace(/<(script|style|pre|code)\b[\s\S]*?<\/\1>/g, "\u241f")
-    .replace(/<[^>]+>/g, "");
+// Elements whose content is not read as markup or as text, and any other tag.
+const SKIPPED_OR_TAG = /<(script|style|pre|code)\b[\s\S]*?<\/\1>|<[^>]+>/g;
+const SCRIPT_OR_STYLE = /<(script|style)\b[\s\S]*?<\/\1>/g;
+
+/** `html` read once, with each match of `pattern` exchanged for `instead(match)`. */
+function exchange(html, pattern, instead) {
+  const parts = [];
+  let end = 0;
+  for (const match of html.matchAll(pattern)) {
+    parts.push(html.slice(end, match.index), instead(match));
+    end = match.index + match[0].length;
+  }
+  parts.push(html.slice(end));
+  return parts.join("");
 }
+
+// The text of the article without script, style and code (`<code>` and `<pre>`).
+export function bodyText(html) {
+  const article = html.match(/<article[\s\S]*<\/article>/)?.[0] ?? "";
+  return exchange(article, SKIPPED_OR_TAG, ([, element]) => (element ? "\u241f" : ""));
+}
+
+export const markupOf = (html) => exchange(html, SCRIPT_OR_STYLE, () => "");
 
 export function checkBuild(dir) {
   const files = (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }) : [])
@@ -38,8 +54,7 @@ export function checkBuild(dir) {
     const stars = bodyText(html).match(/.{0,20}\*\*.{0,20}/);
     if (stars) problems.push(`${file}: "**" shows as text near "${stars[0].trim()}"`);
     const counts = new Map();
-    const markup = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, "");
-    for (const [, quoted, bare] of markup.matchAll(/<[a-z][^<>]*?\sid=(?:"([^"]*)"|([^\s">]+))/gi)) {
+    for (const [, quoted, bare] of markupOf(html).matchAll(/<[a-z][^<>]*?\sid=(?:"([^"]*)"|([^\s">]+))/gi)) {
       const id = quoted ?? bare;
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }

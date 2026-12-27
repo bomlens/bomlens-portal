@@ -1,6 +1,7 @@
 ---
 title: Company-wide DevSecOps view
 description: See which security checks run in every project you can see, how far each project has come, what failed recently, and the ISO/IEC 18974 records across the organization.
+sidebar_label: Company-wide DevSecOps view
 ---
 
 # Company-wide DevSecOps view

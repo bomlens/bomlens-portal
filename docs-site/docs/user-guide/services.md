@@ -1,6 +1,7 @@
 ---
 title: Services
 description: Group the projects you run into services, see their security checks and most urgent findings, and track changes to exposure and environment.
+sidebar_label: Services
 ---
 
 # Services
