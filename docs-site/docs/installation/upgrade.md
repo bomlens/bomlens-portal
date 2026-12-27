@@ -243,7 +243,7 @@ bash scripts/upgrade.sh
 
 Make sure that `.env` has `AUTO_MIGRATE=false`, and `IMAGE_REGISTRY=ghcr.io/bomlens`
 if it names `ghcr.io/trustedoss`. After the checkout and the `IMAGE_TAG` line above,
-run these commands in place of `bash scripts/upgrade.sh`. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. Each block stops at the first step that fails, and does not start if no address was found. The portal is
+run these commands in place of `bash scripts/upgrade.sh`. Run both blocks in the same shell session, because the second one uses the `owner` variable of the first. If a step of the first block fails, it empties `owner` and the second block does nothing; run the second block only after the first one ended without an error. Each block stops at the first step that fails, and does not start if no address was found. The portal is
 down from the `stop` until the second block ends. PostgreSQL has to be running: if it is
 not, run `docker-compose start postgres` first, or `docker-compose up -d postgres` if
 its container is gone.
@@ -257,7 +257,8 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] \
   && bash scripts/backup.sh \
   && docker-compose pull \
-  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
+  || { owner=; echo "stopped: do not run the second block"; }
 ```
 
 On 0.21.0 and older, stop the single `worker` container now: find its name with
@@ -266,6 +267,7 @@ Then run the second block.
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-migrate kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
+[ -n "$owner" ] || echo "owner is empty: the first block did not finish, so run it again"
 [ -n "$owner" ] \
   && DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head \
   && bash scripts/upgrade.sh

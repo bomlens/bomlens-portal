@@ -186,7 +186,7 @@ helm install trustedoss ./charts/trustedoss \
   --set "env.corsAllowedOrigins=https://<your-host>"
 ```
 
-`<your-host>`을 자신의 호스트명으로 바꾸고, 해당 호스트의 DNS가 인그레스
+`<your-host>`를 자신의 호스트명으로 바꾸고, 해당 호스트의 DNS가 인그레스
 컨트롤러를 가리키는지 확인하십시오. `-f` 경로는 `values.engine.yaml`과 `values.secret.yaml`이
 체크아웃 옆에 있다고 가정합니다(모든 `helm` 명령은 체크아웃이 있는 디렉터리에서 실행하십시오).
 파일을 저장한 위치에 맞게 바꾸십시오. 이후 모든 `helm upgrade`에도 같은 `-f` 파일과 `--set` 값을 줍니다.

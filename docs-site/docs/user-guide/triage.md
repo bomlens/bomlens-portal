@@ -215,7 +215,9 @@ above it; the same role held in another group does not count.
 
 ## Resolved automatically, and back again {#finding-lifecycle}
 
-<span id="finding-layer"></span>The **finding layer** is the single record that each vulnerability finding of a
+### What the finding layer is {#finding-layer}
+
+The **finding layer** is the single record that each vulnerability finding of a
 project has, shared by every scan of that project. The status, the assignee,
 the ticket and the first-detection date are kept there, not per scan. Releases
 before 0.31.0 kept them per scan until the project's verdicts were moved to the

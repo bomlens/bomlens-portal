@@ -23,7 +23,7 @@ sidebar_label: NOTICE 템플릿
 
 ## 템플릿 설정
 
-호출에 필요한 두 값을 먼저 구합니다. 조직 UUID는 `GET /v1/admin/organizations`의 응답에 있습니다. `${ACCESS_TOKEN}`는 슈퍼 관리자의 액세스 토큰으로, `POST /auth/login`이 돌려주는 `access_token`입니다([API 개요](../reference/api-overview.md) 참고). API 키는 받지 않습니다. 각 텍스트 칸은 8,000자까지이며 넘으면 `422`로 거절합니다. 셀프 가입으로 만들어진 팀은 별도의 개인 조직에 속하므로 회사 조직의 템플릿이 적용되지 않습니다.
+호출에 필요한 두 값을 먼저 구합니다. 조직 UUID는 `GET /v1/admin/organizations`의 응답에 있습니다. `${ACCESS_TOKEN}`은 슈퍼 관리자의 액세스 토큰으로, `POST /auth/login`이 돌려주는 `access_token`입니다([API 개요](../reference/api-overview.md) 참고). API 키는 받지 않습니다. 각 텍스트 칸은 8,000자까지이며 넘으면 `422`로 거절합니다. 셀프 가입으로 만들어진 팀은 별도의 개인 조직에 속하므로 회사 조직의 템플릿이 적용되지 않습니다.
 
 `<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 

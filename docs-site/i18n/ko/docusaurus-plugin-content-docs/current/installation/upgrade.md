@@ -245,7 +245,7 @@ bash scripts/upgrade.sh
 
 `.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
 `ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
-대신 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 각 블록은 실패한 단계에서 멈추고, 주소를 찾지 못하면 시작하지 않습니다. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
+대신 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 첫 블록의 한 단계라도 실패하면 `owner`가 비워져 두 번째 블록은 아무것도 하지 않습니다. 두 번째 블록은 첫 블록이 오류 없이 끝난 뒤에만 실행하십시오. 각 블록은 실패한 단계에서 멈추고, 주소를 찾지 못하면 시작하지 않습니다. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
 PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-compose start postgres`를, 컨테이너가
 없으면 `docker-compose up -d postgres`를 실행하십시오.
 
@@ -258,7 +258,8 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] \
   && bash scripts/backup.sh \
   && docker-compose pull \
-  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
+  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
+  || { owner=; echo "중단됨: 두 번째 블록을 실행하지 마십시오"; }
 ```
 
 0.21.0 이하라면 지금 `worker` 컨테이너 하나를 멈추십시오. `docker ps`로 이름을 찾아
@@ -267,6 +268,7 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-migrate kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
+[ -n "$owner" ] || echo "owner가 비어 있음: 첫 블록이 끝나지 않았으니 다시 실행하십시오"
 [ -n "$owner" ] \
   && DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head \
   && bash scripts/upgrade.sh

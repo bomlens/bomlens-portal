@@ -65,7 +65,7 @@ stateDiagram-v2
 
 두 경로는 설계상 독립적입니다.
 
-- **CVE 결과**은 [VEX 결정](#vex-state-machine)으로 분류합니다. 모든 결과는 `New`에서 시작해 `Analyzing`을 거쳐 종료 상태에 도달합니다. 세 가지 *제외* 상태(`Not affected`, `False positive`, `Fixed`)는 결과를 빌드 차단 게이트 집계에서 뺍니다. *열린* 상태(`New`, `Analyzing`, `Exploitable`)는 계속 집계하고, `Suppressed`도 마찬가지입니다. `Suppressed`는 팀의 결정을 기록할 뿐 게이트 집계에서 빼지 않습니다. 여러 결과가 같은 결정을 공유하면 드로어를 하나씩 열지 말고 [일괄 변경](./vulnerabilities.md#bulk-transition)하십시오.
+- **CVE 결과**는 [VEX 결정](#vex-state-machine)으로 분류합니다. 모든 결과는 `New`에서 시작해 `Analyzing`을 거쳐 종료 상태에 도달합니다. 세 가지 *제외* 상태(`Not affected`, `False positive`, `Fixed`)는 결과를 빌드 차단 게이트 집계에서 뺍니다. *열린* 상태(`New`, `Analyzing`, `Exploitable`)는 계속 집계하고, `Suppressed`도 마찬가지입니다. `Suppressed`는 팀의 결정을 기록할 뿐 게이트 집계에서 빼지 않습니다. 여러 결과가 같은 결정을 공유하면 드로어를 하나씩 열지 말고 [일괄 변경](./vulnerabilities.md#bulk-transition)하십시오.
 - **조건부 라이선스 컴포넌트**는 이와 나란히 [컴포넌트 승인](./approvals.md#상태-머신) 요청을 만듭니다. 검토자가 승인하거나 거절하고 결정은 감사용으로 기록되지만, 게이트는 이 결정을 참조하지 않습니다(아래 참고).
 
 ## 각 결정이 빌드 차단 게이트에 도달하는 지점 {#gate-reach}
@@ -201,7 +201,9 @@ null입니다. 요청을 만들 때는 `finding_id`에 스캔의 행을 적어�
 
 ## 자동 해결과 재발 {#finding-lifecycle}
 
-<span id="finding-layer"></span>**결과 기록**은 프로젝트의 취약점 결과마다 하나씩 있는 기록이며, 그 프로젝트의 모든 스캔이 공유합니다.
+### 결과 기록이란 {#finding-layer}
+
+**결과 기록**은 프로젝트의 취약점 결과마다 하나씩 있는 기록이며, 그 프로젝트의 모든 스캔이 공유합니다.
 상태, 담당, 티켓, 처음 발견한 날짜는 스캔마다가 아니라 여기에 둡니다. 0.31.0 이전 릴리스는
 프로젝트의 판정을 결과 기록으로 옮기기 전까지 스캔마다 따로 두었고(관리자는 **/admin/health**에서
 확인했습니다), 0.31.0은 그 이동을 끝낸 상태를 요구합니다. 결과마다 상태가 두 가지입니다.

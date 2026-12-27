@@ -85,7 +85,7 @@ sidebar_label: 디스크·health
 ### 결과 기록으로 옮긴 취약점 판정 {#sca-verdict-cutover-panel}
 
 <!-- docs-uat: id=health-sca-verdict-cutover-api kind=api auth=admin url=/v1/admin/sca-verdict-cutover expect=status:200 tier=nightly -->
-이 패널의 화면 이름은 "결과 층으로 옮긴 취약점 판정"이고, 이 문서는 같은 것을 결과 기록이라고 부릅니다([결과 기록이란](../user-guide/triage.md#finding-lifecycle)).
+이 패널의 화면 이름은 "결과 층으로 옮긴 취약점 판정"이고, 이 문서는 같은 것을 결과 기록이라고 부릅니다([결과 기록이란](../user-guide/triage.md#finding-layer)).
 **/admin/health**의 익명화 대기 목록 아래에는 프로젝트마다 `sca`·`container` 검사의
 취약점 판정이 어디에 있는지 나옵니다([취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal)).
 `GET /v1/admin/sca-verdict-cutover`를 읽고 1분마다 다시 읽습니다.
