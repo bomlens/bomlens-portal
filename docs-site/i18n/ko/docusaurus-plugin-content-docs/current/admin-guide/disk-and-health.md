@@ -1,7 +1,7 @@
 ---
 id: disk-and-health
 title: 디스크와 시스템 상태
-description: 시스템 health 대시보드 읽기, 디스크 압박 가드 설정, 스캔이 실패하기 전 조기 경고에 대응합니다.
+description: 시스템 상태 대시보드 읽기, 디스크 압박 가드 설정, 스캔이 실패하기 전 조기 경고에 대응합니다.
 sidebar_label: 디스크와 상태
 ---
 
