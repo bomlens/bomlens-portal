@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { checkDocs, checkFrontmatter, checkPaths, checkSidebar, ROOT } from "./check-docs.mjs";
+import { checkAllow, checkDocs, checkFrontmatter, checkPaths, checkSidebar, HINT, ROOT } from "./check-docs.mjs";
 
 const made = [];
 after(() => made.forEach((dir) => fs.rmSync(dir, { recursive: true })));
@@ -30,6 +30,9 @@ function tree(files) {
 const repo = {
   Makefile: "dev-up:\n\ttrue\n",
   "package.json": '{"scripts": {"build": "true"}}',
+  "apps/frontend/package.json": '{"scripts": {"dev": "true"}}',
+  "apps/frontend/src/main.ts": "",
+  "apps/backend/tasks/__init__.py": "",
   "scripts/install.sh": "",
   "apps/backend/scripts/seed.py": "",
   "apps/backend/tests/unit/test_a.py": "class TestA:\n    def test_one(self):\n        pass\n",
@@ -47,6 +50,14 @@ test("references that resolve are accepted", () => {
     "cd apps/backend && python -m scripts.seed && pytest tests/unit",
     "pytest tests/unit/test_a.py::TestA::test_one[x]",
     "make dev-up && npm run build",
+    "E2E=1 make dev-up dev-up V=2   # make nothing else",
+    "make -C elsewhere anything",
+    "python -m venv .venv && python -m app.main && python -m http.server",
+    "cd apps/frontend/src && npm run dev && cd /opt/theirs && npm run build",
+    "(cd apps/frontend && npm run dev) && npm run build",
+    "npm --prefix apps/frontend run dev",
+    "npm run \\",
+    "  build",
     "bash /opt/portal/scripts/backup.sh   # a path on the server is not ours",
     "```",
     "We make every effort.",
@@ -62,6 +73,14 @@ for (const [name, wrong] of [
   ["pytest test name", "`tests/unit/test_a.py::test_two`"],
   ["pytest directory", "`pytest tests/integration`"],
   ["python module", "`python -m scripts.sede`"],
+  ["module of our package", "`python3 -m tasks.gone`"],
+  ["second make target", "`make dev-up dev-down`"],
+  ["make target after a variable", "`E2E=1 make dev-down`"],
+  ["npm script of the package changed to", "```bash\ncd apps/frontend\nnpm run build\n```"],
+  ["npm script of the prefixed package", "`npm --prefix apps/frontend run build`"],
+  ["npm script with a trailing prefix", "`npm run build --prefix apps/frontend`"],
+  ["path on a continued line", "```bash\nbash \\\n  scripts/gone.sh\n```"],
+  ["command split by a backslash", "```bash\nmake \\\n  dev-down\n```"],
   ["celery application", "`celery -A tasks.celery_app worker`"],
   ["make target", "```\nmake dev-down\n```"],
   ["npm script", "`npm run biuld`"],
@@ -74,12 +93,32 @@ for (const [name, wrong] of [
   });
 }
 
-test("release notes are not read and an allowed reference passes", () => {
-  const files = { [`${DOCS}/release-notes/v1.md`]: "`scripts/gone.sh`", [`${KO}/page.md`]: "`scripts/own.sh`" };
-  const root = tree(files);
-  const result = checkPaths(root, { files: Object.keys(files), allow: { "scripts/own.sh": "theirs" } });
-  assert.deepEqual(result.problems, []);
-  assert.deepEqual([...result.used], ["scripts/own.sh"]);
+test("release notes are not read and an allowed reference passes on its page only", () => {
+  const files = {
+    [`${DOCS}/release-notes/v1.md`]: "`scripts/gone.sh`",
+    [`${KO}/page.md`]: "`scripts/own.sh`",
+    [`${DOCS}/other.md`]: "`scripts/own.sh`",
+  };
+  const allow = { "scripts/own.sh": { reason: "theirs", pages: ["page.md"] } };
+  const result = checkPaths(tree(files), { files: Object.keys(files), allow });
+  assert.equal(result.problems.length, 1);
+  assert.match(result.problems[0], /docs\/other\.md:1 /);
+  assert.deepEqual(checkAllow({ references: allow }, result.used), []);
+});
+
+test("an allow entry needs a reason, a page and a use", () => {
+  const allow = {
+    references: {
+      a: { reason: " ", pages: ["p.md"] },
+      b: { reason: "r" },
+      c: { reason: "r", pages: ["p.md", "q.md"] },
+    },
+  };
+  const problems = checkAllow(allow, new Set(["a\np.md", "c\np.md"]));
+  assert.equal(problems.length, 3, problems.join("\n"));
+  assert.match(problems[0], /`a` in references has no reason/);
+  assert.match(problems[1], /`b` in references names no page/);
+  assert.match(problems[2], /`c` is no longer needed for q\.md/);
 });
 
 test("the sidebar has to list the pages there are, with Korean labels", () => {
@@ -91,12 +130,27 @@ test("the sidebar has to list the pages there are, with Korean labels", () => {
       { type: "category", label: "More", link: { type: "generated-index", description: "d" }, items: [] },
     ],
   };
-  const problems = checkSidebar(root, { sidebars, oldAddresses: ["docs/old"], labels: {} });
+  const { problems } = checkSidebar(root, { sidebars, oldAddresses: ["docs/old"], labels: {} });
   assert.equal(problems.filter((p) => p.includes("no Korean text")).length, 3);
   assert.ok(problems.includes("sidebars.ts does not list `b`"));
   assert.ok(problems.includes("sidebars.ts lists `c`, which has no page"));
   assert.ok(!problems.some((p) => p.includes("`old`")));
   assert.equal(problems.length, 5);
+});
+
+test("a category name left in English is reported", () => {
+  const root = tree({ [`${DOCS}/a.md`]: "" });
+  const category = (label) => ({ type: "category", label, link: { type: "generated-index" }, items: ["a"] });
+  const sidebars = { docs: [category("Reference"), category("Jenkins")] };
+  const labels = {};
+  for (const name of ["Reference", "Jenkins"]) {
+    labels[`sidebar.docs.category.${name}`] = { message: name };
+    labels[`sidebar.docs.category.${name}.link.generated-index.title`] = { message: name };
+  }
+  const allow = { Jenkins: { reason: "name", pages: ["sidebars.ts"] } };
+  const { problems } = checkSidebar(root, { sidebars, oldAddresses: [], labels, allow });
+  assert.equal(problems.length, 2, problems.join("\n"));
+  assert.ok(problems.every((p) => p.includes("is the English name `Reference`")));
 });
 
 const page = (title, description, label) =>
@@ -109,16 +163,23 @@ test("missing fields, a missing mirror and untranslated values are reported", ()
     [`${DOCS}/b.md`]: page("Jenkins", "Use Jenkins.", "v1.0.0"),
     [`${KO}/b.md`]: page("Jenkins", "Jenkins를 씁니다.", "v1.0.0"),
     [`${DOCS}/c.md`]: page("C", "D", "C"),
+    [`${DOCS}/d.md`]: page("D", '"  "', "D d"),
+    [`${KO}/d.md`]: page("디", "설명", "디"),
+    [`${KO}/e.md`]: page("이", "설명", "이"),
   });
-  const { problems, used } = checkFrontmatter(root, { allow: { Jenkins: "name" } });
+  const allow = { Jenkins: { reason: "name", pages: ["b.md"] } };
+  const { problems, used } = checkFrontmatter(root, { allow });
   assert.deepEqual(problems, [
+    `${KO}/e.md has no English page`,
     `${KO}/a.md title is the English text \`Scans\``,
     `${DOCS}/a.md has no sidebar_label`,
     `${KO}/c.md is missing`,
+    `${DOCS}/d.md has no description`,
   ]);
-  assert.deepEqual([...used], ["Jenkins"]);
+  assert.deepEqual([...used], ["Jenkins\nb.md"]);
 });
 
 test("the documentation in this repository passes", () => {
-  assert.deepEqual(checkDocs(ROOT), []);
+  const problems = checkDocs(ROOT);
+  assert.deepEqual(problems, [], [...problems, "", HINT].join("\n"));
 });

@@ -120,13 +120,13 @@ Run the checks below from the repository root. They are the ones a documentation
 | Pages, menu and references | `npm run check-docs` in `docs-site/` (part of `npm test`, the `docs-build` job) | Fix the line the report names; see below. |
 | Site build | `npm run build` in `docs-site/` (the `docs-build` job) | A broken page link or anchor, or a page that does not compile. |
 
-`check-docs` reads the sources and reports:
+`check-docs` reads the sources. Run it from `docs-site/` after `npm ci`; it looks at the files git tracks, so `git add` a new file first. It reports:
 
-- a repository path, pytest test, `python -m` or `celery -A` module, `make` target or `npm run` script that is written in the docs or in `CONTRIBUTING.md` and does not exist (release notes are left out);
-- a page that `sidebars.ts` does not list, or a category without a Korean label;
-- a page without `title`, `description` or `sidebar_label`, or a Korean value that is the English one.
+- a repository path, pytest test, `python -m` module of this repository, `celery -A` module, `make` target or `npm run` script that does not exist. It reads code blocks, inline code and links to `main` on GitHub in the docs and `CONTRIBUTING.md` (not the release notes). A path counts when it starts with `apps/`, `scripts/`, `tools/`, `charts/`, `docs-site/` or `.github/`;
+- a page that `sidebars.ts` does not list, a page listed there that does not exist, or a category without a Korean name or with the English one;
+- a page without a Korean mirror, a Korean page without an English one, a missing or blank `title`, `description` or `sidebar_label`, or a Korean value that is the English one.
 
-For an example path, a file in the reader's own repository or a product name, add an entry with its reason to `docs-site/scripts/check-docs-allow.json`. An entry that nothing uses any more fails the check.
+For an example path or command, a file in the reader's own repository or a product name, add an entry to `docs-site/scripts/check-docs-allow.json` with the reason and the pages it is for. The entry does not apply to other pages, and a page that no longer needs it fails the check.
 
 The docs-uat check keeps the commands in the guides honest. On the line above a fenced command block, put an HTML comment that starts with `docs-uat:` and gives an `id`, `kind=shell`, `ctx=host` and a `tier`. Steps that a person performs use `kind=manual tier=manual`. Copy an existing annotation in the same guide as the model. A command that cannot run on a CI host takes `waiver=<reason>` instead. The `id` must be the same in the English page and its Korean mirror, and a bash block with no annotation fails the check, but only on a page that holds at least one docs-uat annotation. The check also compares the structure of the two languages.
 

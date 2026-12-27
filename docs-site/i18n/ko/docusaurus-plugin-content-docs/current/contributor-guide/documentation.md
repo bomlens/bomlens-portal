@@ -114,13 +114,13 @@ tools/ko-style/lint.mjs --changed --fail-on S2`)를 통과해야 합니다.
 | 페이지, 메뉴, 참조 | `docs-site/`에서 `npm run check-docs`(`docs-build` 잡의 `npm test`에 포함) | 보고서가 가리키는 줄을 고칩니다. 아래를 봅니다. |
 | 사이트 빌드 | `docs-site/`에서 `npm run build`(`docs-build` 잡) | 깨진 페이지 링크나 앵커, 컴파일되지 않는 페이지입니다. |
 
-`check-docs`는 원본 파일을 읽고 다음을 보고합니다.
+`check-docs`는 원본 파일을 읽습니다. `docs-site/`에서 `npm ci`를 한 뒤 실행합니다. git이 추적하는 파일만 보므로 새 파일은 먼저 `git add`하십시오. 다음을 보고합니다.
 
-- 문서나 `CONTRIBUTING.md`에 적었지만 실제로는 없는 저장소 경로, pytest 테스트, `python -m`과 `celery -A` 모듈, `make` 대상, `npm run` 스크립트(릴리스 노트는 제외합니다)
-- `sidebars.ts`에 없는 페이지, 한국어 이름이 없는 분류
-- `title`, `description`, `sidebar_label`이 없는 페이지, 영어 값을 그대로 둔 한국어 값
+- 실제로는 없는 저장소 경로, pytest 테스트, 이 저장소의 `python -m` 모듈, `celery -A` 모듈, `make` 대상, `npm run` 스크립트. 문서와 `CONTRIBUTING.md`의 코드 블록, 본문 속 코드 표기, GitHub의 `main`을 가리키는 링크를 읽습니다(릴리스 노트는 제외합니다). 경로는 `apps/`, `scripts/`, `tools/`, `charts/`, `docs-site/`, `.github/`로 시작할 때 검사합니다.
+- `sidebars.ts`에 없는 페이지, 거기에는 있지만 파일이 없는 페이지, 한국어 이름이 없거나 영어 이름 그대로인 분류
+- 한국어 미러가 없는 페이지, 영어 원본이 없는 한국어 페이지, 없거나 빈 `title`, `description`, `sidebar_label`, 영어 값을 그대로 둔 한국어 값
 
-예시용 경로, 독자의 저장소에 만드는 파일, 제품명은 `docs-site/scripts/check-docs-allow.json`에 이유와 함께 추가합니다. 더는 쓰이지 않는 항목이 남아 있으면 검사가 실패합니다.
+예시용 경로나 명령, 독자의 저장소에 만드는 파일, 제품명은 `docs-site/scripts/check-docs-allow.json`에 이유와 해당 페이지를 적어 추가합니다. 다른 페이지에는 적용되지 않고, 더는 필요 없는 페이지가 남아 있으면 검사가 실패합니다.
 
 docs-uat 검사는 가이드에 적은 명령이 사실인지 확인합니다. 명령 코드 블록 바로 윗줄에 `docs-uat:`로 시작하는 HTML 주석을 두고 `id`, `kind=shell`, `ctx=host`, `tier`를 적습니다. 사람이 하는 단계에는 `kind=manual tier=manual`을 씁니다. 같은 가이드에 있는 주석을 본보기로 복사하십시오. CI 호스트에서 실행할 수 없는 명령에는 `waiver=<이유>`를 붙입니다. `id`는 영어 페이지와 한국어 미러가 똑같아야 하고, 표시 없는 bash 블록은 docs-uat 표시가 하나 이상 있는 페이지에서만 검사에 실패합니다. 두 언어의 구조도 함께 비교합니다.
 

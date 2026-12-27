@@ -14,7 +14,9 @@
 //   frontmatter  every page has title, description and sidebar_label, and the
 //                Korean value is not the English one.
 //
-// Exceptions, each with its reason, are in check-docs-allow.json.
+// Exceptions are in check-docs-allow.json, each with its reason and the pages it
+// is for: a path below docs/ (the Korean mirror counts as the same page),
+// CONTRIBUTING.md or sidebars.ts.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -36,6 +38,39 @@ const VERSION = /^v?\d+(\.\d+)+$/;
 // Where a command in a page may be run from.
 const BASES = ["", "apps/backend/", "apps/frontend/", "docs-site/"];
 const TOP = "(?:apps|scripts|tools|charts|docs-site|\\.github)";
+const ALLOW = "docs-site/scripts/check-docs-allow.json";
+
+export const HINT =
+  `A line about the reader's own files or commands (an npm run, a make target, an apps/ path in a CI example) ` +
+  `is allowed by adding it to ${ALLOW} with the page and the reason.`;
+
+/** Entries of one section of the allow list, and which of them were needed. */
+function allowList(entries = {}) {
+  const used = new Set();
+  return {
+    used,
+    allows(key, page) {
+      if (!Object.hasOwn(entries, key) || !entries[key].pages?.includes(page)) return false;
+      used.add(`${key}\n${page}`);
+      return true;
+    },
+  };
+}
+
+/** What is wrong with the allow list itself: an empty reason, a page not needed. */
+export function checkAllow(allow, used) {
+  const problems = [];
+  for (const [section, entries] of Object.entries(allow)) {
+    for (const [key, { reason, pages: listed }] of Object.entries(entries)) {
+      if (!String(reason ?? "").trim()) problems.push(`${ALLOW}: \`${key}\` in ${section} has no reason`);
+      if (!listed?.length) problems.push(`${ALLOW}: \`${key}\` in ${section} names no page`);
+      for (const page of listed ?? []) {
+        if (!used.has(`${key}\n${page}`)) problems.push(`${ALLOW}: \`${key}\` is no longer needed for ${page}`);
+      }
+    }
+  }
+  return problems;
+}
 
 function walk(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -66,7 +101,19 @@ export function trackedFiles(root) {
 export function codeSegments(text) {
   const segments = [];
   let fence = null;
+  let block = 0;
+  let continued = null;
   let prose = [];
+  const code = (line, number) => {
+    if (continued) continued.text += ` ${line.trim()}`;
+    else continued = { line: number, block, text: line };
+    if (/\\\s*$/.test(line)) continued.text = continued.text.replace(/\\\s*$/, "");
+    else close();
+  };
+  const close = () => {
+    if (continued) segments.push(continued);
+    continued = null;
+  };
   const flush = () => {
     // A span may run over a line break inside one paragraph.
     const joined = prose.map((entry) => entry.text).join("\n");
@@ -79,15 +126,19 @@ export function codeSegments(text) {
   text.split("\n").forEach((line, index) => {
     const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
     if (fence) {
-      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      else segments.push({ line: index + 1, text: line });
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) {
+        close();
+        fence = null;
+      } else code(line, index + 1);
     } else if (marker) {
       flush();
       fence = marker;
+      block += 1;
     } else {
       prose.push({ line: index + 1, text: line });
     }
   });
+  close();
   flush();
   return segments;
 }
@@ -117,8 +168,56 @@ function pathExists(repo, written) {
   return BASES.some((base) => repo.matching(new RegExp(`^${base.replace(/\./g, "\\.")}${source}$`)));
 }
 
+const MAKE = /(?:^\s*(?:\$\s+)?|[;&|(]\s*)(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s+)*make\s+([^;&|#)]*)/g;
+
+/** The package a command in `dir` belongs to, or null when it cannot be told. */
+function packageOf(dir, npm) {
+  for (let at = dir; at && at !== "." && !at.startsWith(".."); at = path.posix.dirname(at)) {
+    if (npm.has(at)) return at;
+  }
+  return null;
+}
+
+/** Where `cd target` leads from `dir`, or null for a directory that is not ours. */
+function changeDir(dir, target, repo) {
+  const name = target.replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+  if (/^[/~$-]/.test(name)) return null;
+  const joined = path.posix.normalize(path.posix.join(dir ?? "", name));
+  if (dir && repo.has(joined)) return joined;
+  return repo.find(name) ?? null;
+}
+
+function badCommands(line, repo, targets, state, report) {
+  // `cd` and `npm` in the order they are written; a `cd` in parentheses ends there.
+  const outer = (state.outer ??= []);
+  const tokens = /([()])|\bcd\s+([^\s;&|)]+)|\bnpm\s+(?:--prefix[= ](\S+)\s+)?run\s+([A-Za-z][\w:.-]*)([^;&|#()]*)/g;
+  for (const [, paren, cd, prefix, script, rest] of line.matchAll(tokens)) {
+    if (paren === "(") outer.push(state.dir);
+    else if (paren === ")") state.dir = outer.length ? outer.pop() : state.dir;
+    else if (cd) {
+      state.dir = changeDir(state.dir, cd, repo);
+    }
+    if (!script) continue;
+    const name = script.replace(/\.$/, "");
+    const given = prefix ?? rest.match(/--prefix[= ](\S+)/)?.[1];
+    const dir = packageOf(given ? changeDir(state.dir, given, repo) : state.dir, targets.npm);
+    const scripts = dir ? [targets.npm.get(dir)] : [...targets.npm.values()];
+    if (!scripts.some((set) => set.has(name))) report(name, dir ? `no such npm script in ${dir}:` : "no such npm script");
+  }
+
+  for (const [, args] of line.matchAll(MAKE)) {
+    // `make -C dir` reads another Makefile.
+    if (/(^|\s)-[Cf]/.test(args)) continue;
+    for (const word of args.trim().split(/\s+/)) {
+      if (word.startsWith("-") || word.includes("=")) continue;
+      if (!/^[A-Za-z][\w.-]*$/.test(word)) break;
+      if (!targets.make.has(word)) report(word, "no such make target");
+    }
+  }
+}
+
 /** Every reference in one line of code that does not resolve: [key, message]. */
-function badReferences(line, repo, targets) {
+function badReferences(line, repo, targets, state) {
   const bad = [];
   const report = (key, what) => bad.push([key, `${what} \`${key}\``]);
 
@@ -148,18 +247,18 @@ function badReferences(line, repo, targets) {
     }
   }
 
-  for (const [, name] of line.matchAll(/(?:\bpython3?\s+-m|\bcelery\s+(?:-A|--app[= ]))\s*([A-Za-z_][\w.]*)/g)) {
+  // A module of another name is the reader's, the standard library's or a tool's.
+  for (const [, name] of line.matchAll(/\bpython3?\s+-m\s+([A-Za-z_][\w.]*)/g)) {
+    if (targets.packages.has(name.split(".")[0])) module(name);
+  }
+  for (const [, name] of line.matchAll(/\bcelery\s+(?:-A|--app[= ])\s*([A-Za-z_][\w.]*)/g)) module(name);
+
+  function module(name) {
     const file = name.replace(/\./g, "/");
     if (!repo.find(`${file}.py`) && !repo.find(`${file}/__init__.py`)) report(name, "no such module");
   }
 
-  for (const [, name] of line.matchAll(/(?:^\s*(?:\$\s+)?|[;&|]\s*)make\s+([A-Za-z][\w.-]*)/g)) {
-    if (!targets.make.has(name)) report(name, "no such make target");
-  }
-
-  for (const [, name] of line.matchAll(/\bnpm run\s+([A-Za-z][\w:.-]*)/g)) {
-    if (!targets.npm.has(name.replace(/\.$/, ""))) report(name, "no such npm script");
-  }
+  badCommands(line, repo, targets, state, report);
   return bad;
 }
 
@@ -170,10 +269,16 @@ export function checkPaths(root, { files = trackedFiles(root), allow = {} } = {}
     make: new Set(
       files.includes("Makefile") ? [...read(root, "Makefile").matchAll(/^([A-Za-z][\w.-]*):/gm)].map((m) => m[1]) : [],
     ),
-    npm: new Set(
+    npm: new Map(
       files
         .filter((file) => path.posix.basename(file) === "package.json")
-        .flatMap((file) => Object.keys(JSON.parse(read(root, file)).scripts ?? {})),
+        .map((file) => [path.posix.dirname(file), new Set(Object.keys(JSON.parse(read(root, file)).scripts ?? {}))]),
+    ),
+    // Top-level names of our own Python code.
+    packages: new Set(
+      files
+        .filter((file) => file.endsWith(".py"))
+        .map((file) => file.replace(/^apps\/backend\//, "").split("/")[0].replace(/\.py$/, "")),
     ),
   };
   const sources = [DOCS, KO]
@@ -182,15 +287,21 @@ export function checkPaths(root, { files = trackedFiles(root), allow = {} } = {}
   if (files.includes("CONTRIBUTING.md")) sources.push("CONTRIBUTING.md");
 
   const problems = [];
-  const used = new Set();
+  const { used, allows } = allowList(allow);
   const report = (file, line, key, message) => {
-    if (Object.hasOwn(allow, key)) used.add(key);
-    else problems.push(`${file}:${line} ${message}`);
+    const page = file.replace(`${DOCS}/`, "").replace(`${KO}/`, "");
+    if (!allows(key, page)) problems.push(`${file}:${line} ${message}`);
   };
   for (const file of sources) {
     const text = read(root, file);
+    // `cd` holds until the end of its code block.
+    const states = new Map();
     for (const segment of codeSegments(text)) {
-      for (const [key, message] of badReferences(segment.text, repo, targets)) report(file, segment.line, key, message);
+      const state = (segment.block && states.get(segment.block)) || { dir: null };
+      if (segment.block) states.set(segment.block, state);
+      for (const [key, message] of badReferences(segment.text, repo, targets, state)) {
+        report(file, segment.line, key, message);
+      }
     }
     // Links into this repository on GitHub.
     text.split("\n").forEach((line, index) => {
@@ -211,7 +322,7 @@ function docId(root, page) {
   return data.id ? path.posix.join(path.posix.dirname(id), String(data.id)) : id;
 }
 
-export function checkSidebar(root, { sidebars, oldAddresses, labels } = {}) {
+export function checkSidebar(root, { sidebars, oldAddresses, labels, allow } = {}) {
   sidebars ??= jiti(path.join(root, "docs-site/sidebars.ts")).default;
   if (!oldAddresses) {
     const { FORWARDS, RETIRED } = jiti(path.join(root, "docs-site/plugins/redirects.ts"));
@@ -221,18 +332,24 @@ export function checkSidebar(root, { sidebars, oldAddresses, labels } = {}) {
 
   const listed = new Set();
   const problems = [];
-  const label = (key) => {
-    if (!labels[key]?.message) problems.push(`${KO_LABELS}: no Korean text for \`${key}\``);
+  const { used, allows } = allowList(allow);
+  // `english` is given for a name, which has to be translated.
+  const label = (key, english) => {
+    const korean = labels[key]?.message?.trim();
+    if (!korean) problems.push(`${KO_LABELS}: no Korean text for \`${key}\``);
+    else if (korean === english && !allows(english, "sidebars.ts")) {
+      problems.push(`${KO_LABELS}: \`${key}\` is the English name \`${english}\``);
+    }
   };
   const visit = (item, sidebar) => {
     if (typeof item === "string") return void listed.add(item);
     if (item.type === "doc") return void listed.add(item.id);
     if (item.type !== "category") return;
     const key = `sidebar.${sidebar}.category.${item.label}`;
-    label(key);
+    label(key, item.label);
     if (item.link?.type === "doc") listed.add(item.link.id);
     if (item.link?.type === "generated-index") {
-      label(`${key}.link.generated-index.title`);
+      label(`${key}.link.generated-index.title`, item.link.title ?? item.label);
       if (item.link.description) label(`${key}.link.generated-index.description`);
     }
     item.items.forEach((child) => visit(child, sidebar));
@@ -248,40 +365,43 @@ export function checkSidebar(root, { sidebars, oldAddresses, labels } = {}) {
   for (const id of listed) {
     if (!present.has(id)) problems.push(`sidebars.ts lists \`${id}\`, which has no page`);
   }
-  return problems;
+  return { problems, used };
 }
 
-export function checkFrontmatter(root, { allow = {} } = {}) {
+export function checkFrontmatter(root, { allow } = {}) {
   const problems = [];
-  const used = new Set();
-  for (const page of pages(root, DOCS)) {
+  const { used, allows } = allowList(allow);
+  const sources = new Set(pages(root, DOCS));
+  for (const page of pages(root, KO)) {
+    if (!sources.has(page)) problems.push(`${KO}/${page} has no English page`);
+  }
+  const text = (value) => String(value ?? "").trim();
+  for (const page of sources) {
     const en = matter(read(root, `${DOCS}/${page}`)).data;
     const hasKo = fs.existsSync(path.join(root, KO, page));
     if (!hasKo) problems.push(`${KO}/${page} is missing`);
     const ko = hasKo ? matter(read(root, `${KO}/${page}`)).data : null;
     for (const field of ["title", "description", "sidebar_label"]) {
-      if (!en[field]) problems.push(`${DOCS}/${page} has no ${field}`);
+      if (!text(en[field])) problems.push(`${DOCS}/${page} has no ${field}`);
       if (!ko) continue;
-      if (!ko[field]) problems.push(`${KO}/${page} has no ${field}`);
-      else if (String(ko[field]) === String(en[field]) && !VERSION.test(ko[field])) {
-        if (Object.hasOwn(allow, ko[field])) used.add(String(ko[field]));
-        else problems.push(`${KO}/${page} ${field} is the English text \`${ko[field]}\``);
+      const value = text(ko[field]);
+      if (!value) problems.push(`${KO}/${page} has no ${field}`);
+      else if (value === text(en[field]) && !VERSION.test(value) && !allows(value, page)) {
+        problems.push(`${KO}/${page} ${field} is the English text \`${value}\``);
       }
     }
   }
   return { problems, used };
 }
 
-/** Run the three checks on the repository; an unused exception is a problem too. */
+/** Run the three checks on the repository and check the allow list. */
 export function checkDocs(root) {
-  const allow = JSON.parse(read(root, "docs-site/scripts/check-docs-allow.json"));
+  const allow = JSON.parse(read(root, ALLOW));
   const paths = checkPaths(root, { allow: allow.references });
+  const sidebar = checkSidebar(root, { allow: allow.sameInKorean });
   const frontmatter = checkFrontmatter(root, { allow: allow.sameInKorean });
-  const stale = [
-    ...Object.keys(allow.references).filter((key) => !paths.used.has(key)),
-    ...Object.keys(allow.sameInKorean).filter((key) => !frontmatter.used.has(key)),
-  ].map((key) => `check-docs-allow.json: \`${key}\` is no longer needed`);
-  return [...paths.problems, ...checkSidebar(root), ...frontmatter.problems, ...stale];
+  const used = new Set([...paths.used, ...sidebar.used, ...frontmatter.used]);
+  return [...paths.problems, ...sidebar.problems, ...frontmatter.problems, ...checkAllow(allow, used)];
 }
 
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -289,6 +409,7 @@ export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const problems = checkDocs(ROOT);
   for (const problem of problems) console.error(problem);
+  if (problems.length) console.error(`\n${HINT}`);
   console.log(problems.length ? `check-docs: ${problems.length} problem(s)` : "check-docs: ok");
   process.exitCode = problems.length ? 1 : 0;
 }
