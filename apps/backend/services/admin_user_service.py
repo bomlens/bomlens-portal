@@ -34,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import ColumnElement, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, func, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -332,7 +332,16 @@ def _last_activity() -> ColumnElement[datetime | None]:
         .correlate(User)
         .scalar_subquery(),
         select(func.max(AuditLog.created_at))
-        .where(AuditLog.actor_user_id == User.id)
+        .where(
+            AuditLog.actor_user_id == User.id,
+            # A provider callback writes these, named, before it knows whether
+            # the second factor will be supplied. A sign-in that completes is
+            # counted by the other three.
+            ~and_(
+                AuditLog.target_table == "oauth_identities",
+                AuditLog.action.in_(("create", "update")),
+            ),
+        )
         .correlate(User)
         .scalar_subquery(),
         select(func.max(APIKey.last_used_at))

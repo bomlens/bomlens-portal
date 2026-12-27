@@ -377,7 +377,7 @@ An account's last activity is the latest of these:
 - the last change the person made that the audit log records
 - the last use of an API key the person issued
 
-The table shows it in **Last activity**, next to **Last sign-in**, and so does the account's drawer. What an administrator does to an account, such as deactivating it, does not count as that account's activity. A refused refresh does not count either.
+The table shows it in **Last activity**, next to **Last sign-in**, and so does the account's drawer. What an administrator does to an account, such as deactivating it, does not count as that account's activity. A refused refresh does not count either, and neither does a sign-in that stops at the second factor.
 
 <!-- docs-uat: id=users-never-api kind=api auth=admin url=/v1/admin/users?activity=never expect=status:200 tier=nightly -->
 **No activity on record** (`activity=never`) lists accounts with none of the four. It includes accounts created recently, so the list shows the creation date. These accounts are not part of the unused list.
