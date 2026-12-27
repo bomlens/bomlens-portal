@@ -263,6 +263,8 @@ The response is a JSON summary:
 Everything above is also available without the API, from the **Vulnerabilities tab**
 toolbar.
 
+<span id="export-and-import-buttons"></span>
+
 ### The VEX menu
 
 The toolbar has one **VEX** menu, at the right end next to **View** and

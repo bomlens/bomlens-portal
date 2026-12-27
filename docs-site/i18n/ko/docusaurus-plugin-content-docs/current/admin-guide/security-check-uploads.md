@@ -15,6 +15,8 @@ CI 작업은 SARIF 2.1.0 결과를
 요청 필드, 상한, 오류 유형은 [SARIF 업로드 API](../reference/sarif-upload-api.md)
 레퍼런스에 있습니다.
 
+<span id="작업자"></span>
+
 ## 작업자 {#worker}
 
 `worker-security-check`(Compose 서비스이자 Helm Deployment)만
@@ -26,6 +28,8 @@ CI 작업은 SARIF 2.1.0 결과를
 
 상한은 `WORKER_SECURITY_CHECK_MEMORY_LIMIT`(Compose) 또는
 `worker.securityCheck.resources`(Helm)로 바꿉니다.
+
+<span id="저장소"></span>
 
 ## 저장소 {#storage}
 
@@ -44,6 +48,8 @@ CI 작업은 SARIF 2.1.0 결과를
 
 볼륨 전체를 스냅샷으로 뜨면 `incoming/`도 담깁니다. 이런 스냅샷은 비밀 값이
 들어 있을 수 있는 자료로 다루십시오.
+
+<span id="상한"></span>
 
 ## 상한 {#limits}
 
@@ -493,6 +499,8 @@ Admin 두 사람이 합의하게 됩니다. 필드와 응답은
 - [전사 현황과 ISO/IEC 18974 증적](./iso-18974-evidence.md)<span id="company-wide"></span><span id="전사-현황과-isoiec-18974-증적"></span><span id="company-wide-view-and-isoiec-18974-evidence"></span>
 - [업그레이드 뒤 패키지 식별](../installation/upgrade.md#package-identity-backfill)<span id="package-identity-backfill"></span><span id="업그레이드-뒤-패키지-식별"></span><span id="package-identities-after-the-upgrade"></span>
 - [취약점 판정 옮기기](../installation/upgrade.md#sca-verdict-cutover-removal)<span id="sca-verdict-cutover"></span><span id="취약점-판정-옮기기"></span><span id="moving-the-vulnerability-verdicts"></span><span id="sca-verdict-finalize"></span><span id="마감한-검사"></span><span id="finalized-checks"></span><span id="sca-verdict-reverse-sync"></span><span id="없어진-되돌리기-기능"></span><span id="no-way-back"></span>
+
+<span id="모니터링"></span>
 
 ## 모니터링 {#monitoring}
 

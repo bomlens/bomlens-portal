@@ -164,6 +164,8 @@ docker-compose up -d
 
 `.env`에 `DEMO_ALLOW_SANDBOX_SCANS=true`도 설정하면(`DEMO_READ_ONLY`와 함께일 때만 동작) 방문자가 시드된 **Demo Sandbox** 프로젝트에 제한된 실시간 스캔을 실행하거나 SBOM을 올릴 수 있습니다. 허용하는 것은 `POST /v1/projects/{id}/scans`와 `POST /v1/projects/{id}/sbom-ingest` 두 가지뿐이고 나머지는 계속 거부됩니다. 샌드박스 프로젝트가 만들어지도록 그 뒤에 시드를 한 번 더 실행하십시오.
 
+<span id="2-일일-자동-리셋-systemd-타이머"></span>
+
 ## 2. 데이터셋 채우기와 일일 자동 리셋 (systemd 타이머) {#daily-reset}
 
 새로 설치한 인스턴스에는 데모 데이터가 없습니다. 리셋 스크립트를 한 번 직접 실행해 채웁니다.

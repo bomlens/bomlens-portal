@@ -157,6 +157,8 @@ CI 워크플로는 lint, typecheck, 단위 테스트, 통합 테스트, 문서 �
 
 `main`을 선형으로 유지하고 changelog 가독성을 위해 **squash-merge**를 사용합니다. PR 제목이 squash 커밋 제목이 됩니다 — 명령형으로, 72자 이내로 작성하세요.
 
+<span id="가이드-스크린샷-재생성"></span>
+
 ## 가이드 스크린샷 재생성 {#regenerate-guide-screenshots}
 
 사용자, 관리자, 컨트리뷰터 가이드는 `docs-site/static/img/screenshots/` 아래의 PNG 캡처를 동반합니다. 이 캡처는 Playwright spec(`apps/frontend/tests/screenshots/capture.spec.ts`)이 갓 시드한 super-admin으로 SPA를 드라이브하여 생성합니다.

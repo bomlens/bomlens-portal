@@ -173,6 +173,8 @@ sca:
 
 The job stays green; the MR note still posts.
 
+<span id="run-only-on-protected-branches"></span>
+
 ### Run only on protected branches and merge requests
 
 Override the rules of the included job. The job still needs a job that extends it:

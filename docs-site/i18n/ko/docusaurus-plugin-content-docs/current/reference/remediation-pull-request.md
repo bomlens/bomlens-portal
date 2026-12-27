@@ -79,6 +79,8 @@ POST /v1/projects/{project_id}/remediation/npm/pull-request
 
 **락파일은 편집하지 않습니다** — 병합 전에 `npm install`로 `package-lock.json`을 재생성하세요. PR 본문에 이 안내가 포함됩니다.
 
+<span id="리메디에이션-pr-목록"></span>
+
 ## 보안 조치 PR 목록
 
 ```

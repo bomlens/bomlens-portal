@@ -141,6 +141,8 @@ docker-compose up -d
 - 대조할 수 없는 패키지는 이제 개수를 세어 표시합니다([배포판이 여러 개인 SBOM](../ci-integration/sbom-upload.md#several-distributions) 참고). `GATE_INCOMPLETE_SCAN_ENABLED=true`이면 게이트가 그런 스캔을 불완전한 것으로 보므로 업로드도 차단될 수 있습니다.
 - 재대조에서 패키지를 빼면 그 패키지의 기존 결과가 지워집니다. 해당 결과에 대기 중인 승인 요청은 대기 목록에 남지만 스캔의 결과로 연결되지 않습니다.
 
+<span id="버전-점프"></span>
+
 ## 버전 점프 {#skipping-versions}
 
 각 중간 버전이 forward-only 마이그레이션 경로를 가지는 한, 한 번의 `upgrade.sh` 실행으로 여러 버전 점프가 가능하며 한 번에 0.30.1 → 0.31.0은 지원됩니다. CI는 빈 데이터베이스뿐 아니라, 최신 배포 릴리스에서 개발 최신본으로 올릴 때 API로 데이터를 채운 데이터베이스에서도 마이그레이션 체인을 검증합니다. 옮길 행이 있을 때만 어긋나는 데이터 마이그레이션을 릴리스 전에 잡기 위해서입니다.
@@ -568,6 +570,8 @@ docker-compose exec backend python -m scripts.sca_verdict_cutover --check
 마감해 `--check`가 0으로 끝난 뒤에 0.31.0의 번들을 들여오십시오. 옮기기는 데이터베이스만 읽으므로 네트워크
 접근이 필요 없습니다. `upgrade.sh`는 이미지를 받아 오므로, 호스트가 접근할 수 있고 해당 이미지가
 있는 레지스트리가 필요합니다.
+
+<span id="컨테이너-스캔-식별자-교정-이후"></span>
 
 ## 컨테이너 스캔 식별자 교정 이후 (v0.21.0) {#container-scan-identity}
 

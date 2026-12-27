@@ -438,6 +438,8 @@ curl -fsS -X POST http://localhost:8000/v1/admin/teams \
 - 동작이 감사 hook 발신 전 실패(commit 전 500). `request_id`로 구조화 로그 확인.
 - 행위자가 본 행을 읽을 권한 없음(team-admin 범위는 다른 팀 행을 숨김). super-admin 세션 사용. 팀 관리자는 `GET /v1/audit`로 자기 팀의 행을 읽습니다(화면은 없음).
 
+<span id="csv-내보내기가-잘림"></span>
+
 ### CSV 내보내기가 거절됨(413)
 
 내보내기는 100,000행 상한이며 넘으면 잘라 주지 않고 거절합니다. 필터를 좁히거나 페이지네이션 API, 상시 반출, SQL을 쓰세요. CSV에는 `diff`, `ip`, `user_agent` 열이 없으므로 이 값은 API나 SQL로 읽으세요.

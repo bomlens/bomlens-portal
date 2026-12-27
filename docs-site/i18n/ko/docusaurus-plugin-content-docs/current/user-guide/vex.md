@@ -251,6 +251,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 위의 모든 작업은 API 없이도 **취약점 탭** 툴바에서 수행할 수 있습니다.
 
+<span id="내보내기가져오기-버튼"></span>
+
 ### VEX 메뉴
 
 툴바 오른쪽 끝, **보기**와 **CSV 내보내기** 옆에 **VEX** 메뉴가 하나 있습니다. 아래 기능이 모두 이 메뉴에 있습니다.

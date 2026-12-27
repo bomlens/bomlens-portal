@@ -6,6 +6,8 @@
 
 import { themes as prismThemes } from "prism-react-renderer";
 import bomlensTokensPlugin from "./plugins/bomlens-tokens";
+import nulCharactersPlugin from "./plugins/nul-characters";
+import redirectsPlugin, { FORWARDS } from "./plugins/redirects";
 import type { Config } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
 
@@ -66,6 +68,8 @@ const config: Config = {
           showLastUpdateTime: true,
         },
         blog: false,
+        // Pages that only forward to their new address.
+        sitemap: { ignorePatterns: Object.keys(FORWARDS).map((from) => `**/${from}`) },
         theme: {
           customCss: "./src/css/custom.css",
         },
@@ -119,6 +123,11 @@ const config: Config = {
         {
           to: "/docs/installation/docker-compose",
           label: "Install",
+          position: "left",
+        },
+        {
+          to: "/docs/user-guide/dashboard",
+          label: "User guide",
           position: "left",
         },
         {
@@ -181,6 +190,10 @@ const config: Config = {
               label: "Releases",
               href: "https://github.com/bomlens/bomlens-portal/releases",
             },
+            {
+              label: "Security policy",
+              href: "https://github.com/bomlens/bomlens-portal/blob/main/SECURITY.md",
+            },
           ],
         },
         {
@@ -235,7 +248,8 @@ const config: Config = {
     "@docusaurus/theme-mermaid",
   ],
 
-  plugins: [bomlensTokensPlugin],
+  // nulCharactersPlugin comes first: see the note in its file.
+  plugins: [nulCharactersPlugin, bomlensTokensPlugin, redirectsPlugin],
 };
 
 export default config;

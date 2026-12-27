@@ -93,6 +93,8 @@ docker-compose -f docker-compose.yml exec worker-scan \
 
 포털 개발팀 호출 시 첨부: 워커 로그(`docker-compose logs --tail=2000 worker-scan worker-default`), `metadata.json` 내용, 워커 내부에서 `trivy --version` 출력.
 
+<span id="시나리오-2--자동-백업-3일-연속-실패"></span>
+
 ## 시나리오 2 — 자동 백업 3일 연속 실패 {#scenario-2--auto-backup-failed-for-3-days}
 
 ### 증상
@@ -192,6 +194,8 @@ docker-compose exec worker-scan ps -ef | grep -E 'cdxgen|ort|trivy'
 ### 에스컬레이션
 - 동일 프로젝트가 같은 단계에서 연속 2회 멈출 때(콘텐츠 측 문제일 가능성이 큽니다. 거대한 git 이력, 잘못된 lockfile, `trivy sbom` 타임아웃 등). `<scan_id>`와 해당 태스크로 필터링한 마지막 200 라인 `worker-scan` 로그를 첨부해 포털 개발팀에 호출.
 
+<span id="시나리오-4--호스트-디스크-95-이상"></span>
+
 ## 시나리오 4 — 호스트 디스크 95% 이상 {#scenario-4--host-disk--95}
 
 ### 증상
@@ -244,6 +248,8 @@ docker-compose exec postgres psql -U trustedoss -d trustedoss \
 ### 에스컬레이션
 - workspace 정리 후에도 디스크가 90% 초과로 남아 있거나,
 - `audit_logs`가 24시간마다 두 배로 늘어나는 Postgres 증가세(근본 원인 필요 — 폭주하는 통합이 이벤트를 쏟아내는 가능성).
+
+<span id="시나리오-5--큐-적체-알림-발생"></span>
 
 ## 시나리오 5 — 큐 적체 알림 발생 {#scenario-5---queue-backlog-alert-fired}
 

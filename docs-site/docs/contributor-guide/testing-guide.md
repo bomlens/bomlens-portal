@@ -171,6 +171,8 @@ reproduced the private gate that ER66 exists to remove. Nothing pointed at the
 gate, because it arrived attached to something that was fine. When you bring
 over more than one thing, ask of each separately whether it belongs to you.
 
+<span id="running-locally-give-each-run-its-own-postgres-and-its-own-redis"></span>
+
 ### Running locally: give each run its own Postgres and its own Redis {#running-locally}
 
 The suite talks to a real Postgres and a real Redis, and neither is isolated
@@ -377,7 +379,7 @@ Sections of this page moved to other pages. A link that still uses an old anchor
 - [Hardening rules - what the 2026-06 validation campaign taught us](./test-hardening-rules.md)<span id="hardening-rules--what-the-2026-06-validation-campaign-taught-us"></span><span id="1-security-assertions-are-permission--state-matrices"></span><span id="2-duplicated-vocabularies-require-a-contract-test"></span><span id="3-persistence-boundary-tests-use-recorded-real-tool-output"></span><span id="4-the-docs-are-an-oracle"></span><span id="5-lifecycle-sequences-are-a-test-category"></span><span id="6-code-that-writes-owns-a-test-that-runs-it"></span><span id="7-break-what-a-new-assertion-guards-and-watch-it-fail"></span><span id="8-when-a-mutation-survives-for-no-clear-reason-check-it-landed-then-look-for-a-second-layer"></span>
 - [Which modules read the SCA verdict](./verdict-access-contract.md#judgment-read-sites)<span id="judgment-read-sites"></span><span id="which-modules-read-the-sca-verdict"></span><span id="finding-episode-write-sites"></span><span id="one-function-writes-the-finding-history"></span>
 - [Two regression nets, on purpose](./golden-and-ui-gates.md#two-regression-nets-on-purpose)<span id="two-regression-nets-on-purpose"></span><span id="golden-trivy-db"></span><span id="the-golden-gate-and-its-pinned-advisory-database"></span>
-- [Design gates - colour and pixels](./golden-and-ui-gates.md#design-gates)<span id="design-gates"></span><span id="design-gates---colour-and-pixels"></span>
+- [Design gates - colour and pixels](./golden-and-ui-gates.md#design-gates)<span id="design-gates"></span><span id="design-gates--colour-and-pixels"></span><span id="design-gates---colour-and-pixels"></span>
 
 ## Coverage gate, concretely {#coverage-gate}
 

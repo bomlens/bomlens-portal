@@ -441,6 +441,8 @@ Three possibilities:
 - The action failed before the audit hook fired (a 500 before commit). Check the structured logs by `request_id`.
 - The actor does not have permission to read this row (team-admin scope hides cross-team rows). Use a super-admin session. A Team Admin reads the rows of their own team with `GET /v1/audit`; there is no screen for it.
 
+<span id="csv-export-truncated"></span>
+
 ### CSV export refused (413)
 
 The export is capped at 100,000 rows and a larger one is refused, not cut. Narrow the filter, use the API with pagination, the continuous export below, or SQL. The CSV has no `diff`, `ip` or `user_agent` column; read those from the API or SQL.
