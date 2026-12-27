@@ -13,7 +13,7 @@ This page describes the BomLens engine, the default scan engine of Docker Compos
 Under `docker-compose.yml` and in the Helm chart the BomLens engine runs source and container image scans, and `inprocess` is the way back. On compose, set `SCAN_ENGINE=inprocess` and `SCAN_CONTAINER_ENGINE=inprocess` (see [Turn the engine off](#engine-turn-off)). On Helm, set three values (see [The engine on Helm](#engine-helm)). An air-gapped install keeps the in-process engine, because the engine pulls its images from ghcr.io when a scan needs them.
 :::
 
-`SCAN_EXECUTOR` (see [Dynamic scan executor](./dynamic-scan-executor.md)) decides where cdxgen runs. `SCAN_ENGINE` decides which engine produces the scan result at all: `inprocess` (the default in the code and the demo; `docker-compose.yml` and the Helm chart set `bomlens`) is the worker's own pipeline of build preparation, cdxgen, scancode and Trivy; `bomlens` hands SBOM generation, licence detection and vulnerability matching to the BomLens image, and BomLens Portal keeps everything it does with the result (persistence, signing, licence policy, approvals, the build gate, notifications). `SCAN_EXECUTOR` has no effect on a BomLens scan.
+`SCAN_EXECUTOR` (see [Dynamic scan executor](./dynamic-scan-executor.md)) decides where cdxgen runs. `SCAN_ENGINE` decides which engine produces the scan result at all: `inprocess` (the default in the code and the demo; `docker-compose.yml` and the Helm chart set `bomlens`) is the worker's own pipeline of build preparation, cdxgen, scancode and Trivy; `bomlens` hands SBOM generation, license detection and vulnerability matching to the BomLens image, and BomLens Portal keeps everything it does with the result (persistence, signing, license policy, approvals, the build gate, notifications). `SCAN_EXECUTOR` has no effect on a BomLens scan.
 
 `SCAN_ENGINE` covers source scans. Container image scans have their own setting, `SCAN_CONTAINER_ENGINE`, with the same two values, so you can move one scan kind to the engine, compare the results, and move the other later. See [Container image scans on the engine](#engine-container-scans).
 
@@ -24,7 +24,7 @@ After the worker fetches the source, it runs up to four containers, one after an
 1. **Plan.** The BomLens image in `MODE=PLAN` reads the source (read-only) and writes an execution plan: which cdxgen language image resolves the dependencies, pinned by digest, and with which arguments. The progress view shows this as preparation.
 2. **Stage 1.** The language image the plan names resolves the dependencies and writes the first SBOM. This is the only container that runs the scanned project's build tooling, and the only one with network access.
 3. **Restore, when stage 1 was killed.** A stage 1 that ran out of memory or past its time limit cannot put the source tree back the way it found it, so the worker runs the same stage 1 again in restore-only mode, without network.
-4. **Stage 2.** The BomLens image post-processes the SBOM, detects licences and runs Trivy. It runs whatever stage 1's exit code: when stage 1 left no SBOM, BomLens reads the manifests directly (direct dependencies only) and records SBOM generation as degraded, so the scan succeeds with a warning on the project Overview instead of failing.
+4. **Stage 2.** The BomLens image post-processes the SBOM, detects licenses and runs Trivy. It runs whatever stage 1's exit code: when stage 1 left no SBOM, BomLens reads the manifests directly (direct dependencies only) and records SBOM generation as degraded, so the scan succeeds with a warning on the project Overview instead of failing.
 
 When the plan says the project is not supported (an Android project, whose SDK image BomLens does not publish), stages 1 and 3 are skipped and stage 2 runs on its own, with the same degraded result.
 
@@ -34,12 +34,12 @@ The worker then checks the result manifest against the BomLens engine contract (
 
 With `SCAN_CONTAINER_ENGINE=bomlens`, a container scan goes to the engine worker instead of `trivy image` in the scan worker. The worker first applies the same checks as the default engine: the scan must still be queued (a scan cancelled while it waited is not started), and the image's registry must be in `CONTAINER_SCAN_ALLOWED_REGISTRIES` when that list is set. It then runs one container, the BomLens image in `MODE=IMAGE`:
 
-- **No Docker socket.** syft reads the image straight from its registry; the Docker daemon is never asked to pull it. Trivy reads the licences of Debian packages from the same registry and matches the SBOM against the worker's Trivy database, mounted read-only, as stage 2 of a source scan does. The same [database age rule](#engine-trivy-db-age) applies.
+- **No Docker socket.** syft reads the image straight from its registry; the Docker daemon is never asked to pull it. Trivy reads the licenses of Debian packages from the same registry and matches the SBOM against the worker's Trivy database, mounted read-only, as stage 2 of a source scan does. The same [database age rule](#engine-trivy-db-age) applies.
 - **A registry image reference only.** The reference must follow Docker's form, `[registry/]name[:tag][@sha256:digest]`, and is handed to the engine as `registry:<reference>`, so the engine reads a registry and nothing else: an archive path (`docker-archive:`, `oci-archive:`), a folder (`oci-dir:`, `dir:`) or a scheme such as `https://` fails the scan before any container starts. BomLens Portal container scans take an image reference only, so there is no uploaded image archive to pass on.
 - **The worker's own non-root user**, with every capability dropped, a read-only root filesystem, a scratch `/tmp` from the workspace, and the `SCAN_SIDECAR_PIDS_LIMIT`, `SCAN_SIDECAR_MEMORY` and `SCAN_SIDECAR_CPUS` limits. A worker that runs as root is refused rather than running the container as root. Its mounts are the scan's output and scratch folders and the Trivy database, nothing else. On the workspace volume (`SCAN_DOCKER_VOLUME_STRATEGY=named`, the compose default) they are mounted with `volume-nocopy`, so the folders stay the worker's: without it Docker gives an empty folder the owner of the mount point in the image, root, and the container cannot write its result.
 - **`SCAN_BOMLENS_NETWORK`** for the registry, under the same checks as stage 1, and the same proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), passed by name only. `SCAN_BOMLENS_IMAGE_TIMEOUT_SECONDS` limits the run; the container carries the scan and deadline labels, so the reaper removes it when the scan is cancelled or the deadline passes.
 
-The result goes through the same reader as a BomLens source scan: the image's packages with their declared licences and dependency links, its vulnerabilities, the base OS and its end-of-life flag, and the engine's step records. A vulnerability scan that did not end `ok` fails the scan. The scan record keeps `scan_engine` (with `input_kind` `image`) and `scan_engine_run` (with `mode` `image`, the reference the engine received and its exit code). The progress view shows the same steps as the default engine.
+The result goes through the same reader as a BomLens source scan: the image's packages with their declared licenses and dependency links, its vulnerabilities, the base OS and its end-of-life flag, and the engine's step records. A vulnerability scan that did not end `ok` fails the scan. The scan record keeps `scan_engine` (with `input_kind` `image`) and `scan_engine_run` (with `mode` `image`, the reference the engine received and its exit code). The progress view shows the same steps as the default engine.
 
 When the container ends without writing its result manifest, the scan fails with how it ended and the last lines it wrote, for example `scan engine: BomLens MODE=IMAGE exited 1 without writing a result manifest; last output: ... Permission denied`. The scan's error carries up to 3 lines of 100 characters each, and the worker log's `bomlens_engine_no_result` error up to 20 lines of 300 characters, both with credentials and control characters removed. Stage 2 of a source scan is reported the same way (`BomLens stage 2 exited ...`). `scan_engine` then holds only the engine's name, image and digest, with an empty `run_status`, so a failed run is never read as an earlier run of the same scan.
 
@@ -132,7 +132,7 @@ Source scans queued with `SCAN_ENGINE=bomlens`, and container scans queued with 
 
 When several BomLens Portal installations share one Docker daemon, give each its own `BOMLENS_PORTAL_INSTANCE_ID`. Engine containers carry it as the `bomlens_portal.instance` label, and each installation's reaper removes only its own. Before 0.27.0 the variable was `TRUSCA_INSTANCE_ID` and the label `trusca.instance`: the old variable is still read, with a deprecation warning, while the new one is unset, and for one release the reaper also removes this installation's containers that carry the old label.
 
-When `SCANCODE_ENABLED` is on, stage 2 uses the published BomLens variant with scancode (`bomlens-deep-license`), so first-party licence detection still runs.
+When `SCANCODE_ENABLED` is on, stage 2 uses the published BomLens variant with scancode (`bomlens-deep-license`), so first-party license detection still runs.
 
 The scope filter settings carry over: with `SCAN_SCOPE_FILTER_NON_DEPLOYABLE_ENABLED=false` (or `SCAN_SCOPE_FILTER_ENABLED=false`) BomLens keeps the test, example and benchmark trees it otherwise leaves out of the SBOM.
 
@@ -246,19 +246,20 @@ The Jobs' own settings are under `worker.engine.jobs` (pull secrets, node select
 <!-- docs-uat: id=dynamic-scan-executor-engine-helm-verify kind=manual tier=manual -->
 To check it on a cluster: `kubectl -n <namespace> get deployment <release>-trustedoss-worker-engine`, run a scan, and watch `kubectl -n <namespace> get jobs -l app.kubernetes.io/part-of=bomlens-engine`: each engine container appears as a Job and is gone within about ten minutes of ending. The `engine-kind` workflow in the repository does this on a throwaway cluster, with a source scan, an image scan, and checks of the network and the token.
 
-## Licences of the engine images {#engine-image-licences}
+## Licenses of the engine images {#engine-image-licences}
 
-The engine images are not part of BomLens Portal's images, Helm chart or offline bundle. The engine worker pulls them when a scan needs them and runs each as a separate container. Each image carries its own licence terms, which are summarised in section 4 of `THIRD_PARTY_NOTICES.md`.
 
-| Image | Source | Licence | Notices and source inside the image |
+The engine images are not part of BomLens Portal's images, Helm chart or offline bundle. The engine worker pulls them when a scan needs them and runs each as a separate container. Each image carries its own license terms, which are summarised in section 4 of `THIRD_PARTY_NOTICES.md`.
+
+| Image | Source | License | Notices and source inside the image |
 |---|---|---|---|
 | `ghcr.io/sktelecom/bomlens` | https://github.com/sktelecom/bomlens | Apache-2.0 | `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES.md` in `/usr/local/lib/sbom/notices/` |
 | `ghcr.io/sktelecom/bomlens-deep-license` | https://github.com/sktelecom/bomlens | Apache-2.0; adds scancode-toolkit (Apache-2.0 AND CC-BY-4.0) and LGPL components (7-Zip on linux/amd64, intbitset, chardet) | The same notices, and the source for 7-Zip and intbitset in `/usr/share/bomlens/sources/` |
-| `ghcr.io/cdxgen/*` (stage 1, chosen by the plan) | https://github.com/CycloneDX/cdxgen | Apache-2.0 for cdxgen; the base image's terms for the rest | Differs by base image. `cdxgen-python312`, for example, is built on SUSE BCI and carries the SUSE BCI licence |
+| `ghcr.io/cdxgen/*` (stage 1, chosen by the plan) | https://github.com/CycloneDX/cdxgen | Apache-2.0 for cdxgen; the base image's terms for the rest | Differs by base image. `cdxgen-python312`, for example, is built on SUSE BCI and carries the SUSE BCI license |
 
 The tag and digest of the two BomLens images are `BOMLENS_IMAGE_DEFAULT` and `BOMLENS_DEEP_LICENSE_IMAGE_DEFAULT` in `apps/backend/core/config.py`. The cdxgen images a BomLens release can choose, with their digests, are listed in `/usr/local/lib/sbom/cdxgen-images.json` inside the BomLens image. BomLens Portal does not run the BomLens firmware image.
 
-To read an image's licence labels before you mirror it:
+To read an image's license labels before you mirror it:
 
 <!-- docs-uat: id=dynamic-scan-executor-engine-image-labels kind=shell ctx=host tier=manual waiver=needs-registry-access -->
 ```bash
@@ -266,7 +267,7 @@ skopeo inspect --override-os linux --override-arch amd64 \
   docker://ghcr.io/cdxgen/cdxgen-python312@sha256:<digest> | grep -i -E 'licenses|eula'
 ```
 
-If you mirror these images into your own registry and make that registry available to others, you take on the licence obligations of each image, including passing on its notices and offering the corresponding source where its licence requires that.
+If you mirror these images into your own registry and make that registry available to others, you take on the license obligations of each image, including passing on its notices and offering the corresponding source where its license requires that.
 
 ## Turn the engine off {#engine-turn-off}
 

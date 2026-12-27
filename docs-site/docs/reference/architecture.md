@@ -70,7 +70,7 @@ PostgreSQL is the single source of truth for everything the screens show. Files 
 
 | Place | What it holds |
 |---|---|
-| PostgreSQL | Identity and access (`users`, `groups`, `memberships`, `api_keys`), projects and scans, components and licences, `vulnerability_findings` with their VEX state, obligations and approvals, security check runs and findings, `gate_policies` and `gate_verdicts`, `audit_logs`, and notifications. Migrations are forward-only Alembic. |
+| PostgreSQL | Identity and access (`users`, `groups`, `memberships`, `api_keys`), projects and scans, components and licenses, `vulnerability_findings` with their VEX state, obligations and approvals, security check runs and findings, `gate_policies` and `gate_verdicts`, `audit_logs`, and notifications. Migrations are forward-only Alembic. |
 | Volume `workspace` | Scan working folders, deleted by a cleanup after each scan, and the preserved source and SBOM of each project's latest successful scan and, from 0.31.1, newest default branch scan (`scan-sources/`), the uploaded SBOMs (`sbom-ingest/`) and the signed SBOMs (`sbom-signatures/`). Re-matching and the source tree view read the first two. |
 | Volume `trivy-cache` | The Trivy vulnerability database. The scan workers and the engine worker read it; the backend mounts it read-only. |
 | Volume `security-checks-data` | Uploaded security check documents. Mounted only by the backend and the security check worker. |
@@ -107,9 +107,9 @@ The stages run inside `worker-scan` (`tasks/scan_source.py`):
 1. bootstrap     workspace setup
 2. fetch         git clone, fetch and checkout (or an uploaded archive)
 3. prep          workspace layout and build preparation
-4. cdxgen        CycloneDX SBOM and declared licences
+4. cdxgen        CycloneDX SBOM and declared licenses
 5. sign          cosign signature of the SBOM
-6. scancode      licences detected in first-party source (best effort)
+6. scancode      licenses detected in first-party source (best effort)
 7. approvals     conditional-licence components enter the approval queue
 8. scanoss       off by default: identifies vendored open source
 9. trivy         trivy sbom matches the SBOM against the local Trivy DB
@@ -120,7 +120,7 @@ A container scan runs `bootstrap`, `trivy` (OS and language package vulnerabilit
 
 ### BomLens engine
 
-The engine worker fetches the source, then starts containers one after another through the socket proxy: a plan step that reads the source read-only, stage 1 that resolves dependencies (the only step with network access, on `SCAN_BOMLENS_NETWORK`), and stage 2 that detects licences and runs Trivy against the worker's database. The worker checks the result manifest, then persists the SBOM and the Trivy report through the same code as an in-process scan, and keeps signing, the approval queue and source preservation (`tasks/scan_source_bomlens.py`). A container scan on the engine runs one container in image mode and reads the image straight from its registry. Details, limits and the settings are in [Scan engine](../admin-guide/scan-engine.md).
+The engine worker fetches the source, then starts containers one after another through the socket proxy: a plan step that reads the source read-only, stage 1 that resolves dependencies (the only step with network access, on `SCAN_BOMLENS_NETWORK`), and stage 2 that detects licenses and runs Trivy against the worker's database. The worker checks the result manifest, then persists the SBOM and the Trivy report through the same code as an in-process scan, and keeps signing, the approval queue and source preservation (`tasks/scan_source_bomlens.py`). A container scan on the engine runs one container in image mode and reads the image straight from its registry. Details, limits and the settings are in [Scan engine](../admin-guide/scan-engine.md).
 
 After a successful source scan, a separate task adds reachability data for Go projects, and the re-match task, which runs every 6 hours, later matches the preserved SBOM against a newer Trivy database. Container scans are not re-matched.
 
@@ -135,7 +135,7 @@ These are the outbound connections of the portal. Each one that names a setting 
 | Trivy database registry | Workers at start, and a worker on the default queue every week | A download request | `TRIVY_DB_REPOSITORY` (an internal mirror is possible) |
 | CISA KEV feed | A worker on the default queue | A download request, once a day | `KEV_REFRESH_ENABLED` (on by default), `KEV_FEED_URL` |
 | EPSS, end-of-life and malicious package feeds | A worker on the default queue | A download request | `EPSS_REFRESH_ENABLED`, `EOL_REFRESH_ENABLED`, `MALICIOUS_REFRESH_ENABLED` (off by default) |
-| Licence lookups in package registries and deps.dev search | The scan worker, the engine worker, the backend | A package identifier | `LICENSE_FETCH_ENABLED`, `EXTERNAL_PACKAGE_LOOKUP_ENABLED` (on by default) |
+| License lookups in package registries and deps.dev search | The scan worker, the engine worker, the backend | A package identifier | `LICENSE_FETCH_ENABLED`, `EXTERNAL_PACKAGE_LOOKUP_ENABLED` (on by default) |
 | BomLens engine images (`ghcr.io`) | The engine worker, through the Docker daemon | An image pull request | The `SCAN_BOMLENS_*` image settings; an offline install uses the in-process engine |
 | Audit log export | A worker on the default queue | Audit log entries, to your collector | `AUDIT_EXPORT_URL` (empty means no export) |
 | External sign-in providers | The backend | The sign-in exchange with GitHub, Google or your OIDC provider | `GITHUB_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `OIDC_ISSUER` (empty means off) |

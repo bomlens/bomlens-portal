@@ -77,10 +77,17 @@ function HomepageHero(): ReactNode {
           </code>
           <p className={styles.heroCommandHint}>
             <Translate id="homepage.hero.command.hint">
-              Then open http://localhost:5173. Sign-in accounts and next steps:
+              These commands start a development stack on your computer, with demo data. Open http://localhost:5173. Sign-in accounts and next steps:
             </Translate>{" "}
             <Link to="/docs/quickstart">
               <Translate id="homepage.hero.command.hintLink">Quickstart</Translate>
+            </Link>
+            <br />
+            <Translate id="homepage.hero.command.serverHint">
+              To install on a server, do not use this stack. Follow:
+            </Translate>{" "}
+            <Link to="/docs/installation/docker-compose">
+              <Translate id="homepage.hero.command.serverHintLink">Install with Docker Compose</Translate>
             </Link>
           </p>
         </div>

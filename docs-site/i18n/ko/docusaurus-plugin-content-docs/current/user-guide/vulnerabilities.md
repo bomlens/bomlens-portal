@@ -56,7 +56,7 @@ sidebar_label: 취약점
 
 표 위의 칩 한 줄이 취약점을 **전체**, **수정 버전 있음**(수정된 버전이 알려짐), **수정 버전 없음**, **악용 확인됨**(CISA KEV 등재), **치명과 높음**으로 나눕니다. 칩마다 다른 필터를 적용한 상태에서 그 칩을 고르면 남는 취약점 수가 표시되고, 칩을 고르면 정확히 그 행이 표시됩니다(`?segment=fix_available`, `no_fix`, `kev`, `critical_high`). 해당하는 취약점이 없는 칩은 고를 수 없습니다. **VEX로 억제된 항목만** 필터가 켜져 있는 동안에는 칩에 수가 표시되지 않습니다. 이 필터는 브라우저에서 행을 거르기 때문입니다.
 
-칩 아래에는 필터 바가 있습니다. **검색** 상자(CVE ID, 제목, 컴포넌트를 자유롭게 검색) 다음에 **상태**, **심각도**, **정렬**이 있습니다. **필터 추가**로 **도달 가능성**, **담당**, **SLA**(`sla`), **EPSS 임계**(`min_epss`), **VEX로 억제된 항목만**, **라이선스 분류**를 더할 수 있습니다. 오른쪽 끝에는 **보기**, **CSV 내보내기**, **VEX**가 있습니다. 적용된 필터는 모두 바 아래에 칩으로 표시됩니다. 칩의 **×**를 누르면 그 필터가 빠지고, **모두 지우기**를 누르면 한꺼번에 빠집니다.
+칩 아래에는 필터 바가 있습니다. **검색** 상자(CVE ID, 제목, 컴포넌트를 자유롭게 검색) 다음에 **상태**, **심각도**, **정렬**이 있습니다. **필터 추가**로 **도달 가능성**, **담당**, **SLA**(`sla`), **EPSS 임계**(`min_epss`), **VEX로 억제된 항목만**, **라이선스 분류**를 더할 수 있습니다. 오른쪽 끝에는 **보기**, **CSV 내보내기**, **VEX**가 있습니다. 적용된 필터는 모두 바 아래에 칩으로 표시됩니다. 칩의 <strong>×</strong>를 누르면 그 필터가 빠지고, **모두 지우기**를 누르면 한꺼번에 빠집니다.
 
 기본 정렬은 **우선순위**입니다. KEV 등재 결과가 먼저, 다음은 심각도, 그다음은 EPSS 순입니다. [우선순위 정렬](./vulnerability-signals.md#priority-sort) 참고. 정렬 컨트롤에는 **EPSS**(`sort=epss`)와 **SLA 기한**(`sort=sla_due`)도 포함되며, 해당 값이 없는 행은 마지막으로 정렬됩니다.
 
@@ -65,7 +65,7 @@ sidebar_label: 취약점
 <!-- docs-uat: id=vulns-list-segment-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?segment=critical_high expect=status:200 tier=nightly -->
 <!-- docs-uat: id=vulns-list-kev-due-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerabilities?kev_due=true expect=status:200 tier=nightly -->
 
-칩 오른쪽의 **그룹화** 컨트롤로 **구분 없음** 결과 테이블을 업그레이드 중심의 조치 작업 목록으로 바꿔 볼 수 있습니다. [업그레이드별 보기](./fixing-vulnerabilities.md#group-by-upgrade) 참고.
+칩 오른쪽의 **그룹화** 컨트롤을 **구분 없음**(기본)에서 **업그레이드별**로 바꾸면, 결과 표가 업그레이드 중심의 조치 작업 목록으로 바뀝니다. [업그레이드별 보기](./fixing-vulnerabilities.md#group-by-upgrade) 참고.
 
 <span id="드로어--결과-상세"></span>
 
@@ -78,11 +78,11 @@ sidebar_label: 취약점
 - **요약**: 권고문의 요약과 설명.
 - **권장 업그레이드**: 컴포넌트의 미해결 CVE를 모두 해소하는 가장 낮은 버전입니다. [업그레이드 추천](./fixing-vulnerabilities.md#upgrade-recommendation-recommended-version) 참고.
 - **참조**: 벤더 권고, 수정 커밋, 익스플로잇 데이터베이스.
-- **이 매칭의 근거**: 이 패키지를 영향 대상으로 보고한 권고 피드입니다. 언어 생태계는 GitHub Security Advisory, OS 패키지는 배포판 자체 트래커(Alpine Secdb, Debian Security Tracker, Rocky Linux updateinfo)입니다. 누가 그렇게 주장하는지를 알려 주는 것이고, 개발자가 오탐이라고 할 때 반박의 대상이 되는 것이 이것입니다. 링크는 그 피드의 권고 목록을 열며 이 CVE로 가지 않습니다. 건별 링크는 위의 참조에 있습니다. 피드를 아예 보고하지 않는 스캔도 있고, 그때는 비워 두지 않고 그렇다고 적습니다.
+- **이 매칭의 근거**: 이 패키지를 영향 대상으로 보고한 권고 피드입니다. 언어 생태계는 GitHub Security Advisory, OS 패키지는 배포판 자체 트래커(Alpine Secdb, Debian Security Tracker, Rocky Linux updateinfo)입니다. 어느 피드가 이 매칭을 주장하는지 알려 줍니다. 개발자가 오탐이라고 다툴 때 맞서는 상대가 이 피드입니다. 링크는 그 피드의 권고 목록을 열며 이 CVE로 가지 않습니다. 건별 링크는 위의 참조에 있습니다. 피드를 아예 보고하지 않는 스캔도 있고, 그때는 비워 두지 않고 그렇다고 적습니다.
 - **영향 컴포넌트**: 프로젝트의 컴포넌트와 그 버전, purl, 그리고 스캔 파이프라인이 판별할 수 있었던 경우 **수정 버전**(*이 컴포넌트*에 대해 *이 CVE*를 해소하는 버전)이 나옵니다. 판별하지 못했으면 그 줄은 나오지 않습니다. [수정 버전: CVE를 해소하는 버전](./fixing-vulnerabilities.md#fixed-version--the-version-that-remediates-the-cve) 참고. 드로어에는 CWE와 의존성 깊이가 없습니다. 직접 선언한 **직접 의존성**인지는 **권장 업그레이드**의 **직접 의존성** 배지로 알 수 있습니다. 직접 의존성의 CVE는 대개 선언 버전을 올려 본인이 고치고, 전이 의존성의 CVE는 그것을 요구하는 직접 부모를 업그레이드해 고칩니다. [직접 vs. 전이 (의존성 깊이)](./components-and-licenses.md#dependency-depth) 참고.
 - **분석**: **사유** 입력란과 상태 버튼. **보이는 버튼은 결과의 _현재_ 상태에 따라 달라집니다.** 모든 종결 결정은 `analyzing` 상태를 거치므로, 새로 발견된 결과는 곧바로 판정으로 넘어갈 수 없습니다.
   - **`new`**(막 발견됨): **분석 시작**(`analyzing`) 또는 **억제**(`suppressed`). "영향 없음", "악용 가능", "오탐", "수정됨"으로는 곧바로 갈 수 **없습니다**. 먼저 분류하세요.
-  - **`analyzing`**(작업 중): 판정 다섯 개인 **악용 가능으로 표시**, **영향 없음으로 표시**, **오탐으로 표시**, **수정됨으로 표시**, **억제**.
+  - **`analyzing`**(작업 중): 다섯 가지 판정 버튼이 나옵니다. **악용 가능으로 표시**, **영향 없음으로 표시**, **오탐으로 표시**, **수정됨으로 표시**, **억제**.
   - 모든 **종결** 상태(`exploitable`, `not_affected`, `false_positive`, `fixed`, `suppressed`): 다시 분류하려면 **분석 시작**.
 
   먼저 **사유** 입력란에 이유를 적고 버튼을 누릅니다. 별도의 대화 상자는 없습니다. `suppressed`로 **옮기려면** 팀 관리자 이상이어야 하며(억제는 감사 기록을 깨끗하게 유지하려고 제한합니다) 다른 역할에는 **억제** 버튼이 비활성입니다. 나머지 전환은 모두 `developer` 이상입니다. 조직이 그 상태에 다른 사람의 승인을 요구하면 변경이 거절되고 **승인 요청** 버튼이 나옵니다. [다른 사람의 승인이 필요한 상태](./triage.md#transition-approvals) 참고.
@@ -92,7 +92,7 @@ sidebar_label: 취약점
 
 ![취약점 드로어: VEX 액션 버튼과 사유 입력 텍스트 영역이 있는 분석 섹션](/img/screenshots/user-vulns-drawer-vex.png)
 
-## 일괄 상태 전이 {#bulk-transition}
+## 일괄 상태 변경 {#bulk-transition}
 
 여러 결과가 같은 처리 방침을 공유할 때(예를 들어 방금 업그레이드한 동일 라이브러리의 결과 10건) 툴바의 **일괄 변경 바**로 드로어를 일일이 열지 않고 한 번에 상태를 바꿀 수 있습니다.
 
@@ -124,7 +124,7 @@ sidebar_label: 취약점
 
 ### 변경이 기다려야 할 때 {#change-busy}
 
-상태 변경(한 건 또는 일괄), 담당 변경, 티켓 상태 다시 가져오기는 같은 프로젝트에서 같은 종류의 스캔 결과를 저장하는 동안 최대 10초까지 기다립니다. 저장이 더 오래 걸리면 요청은 `503`과 `Retry-After` 헤더로 답하고 아무것도 바꾸지 않습니다. 헤더가 알려 주는 초만큼 기다린 뒤 다시 요청합니다. 변경마다 이렇게 기다릴 수 있으므로 상태 변경과 담당 변경은 보안 결과 변경과 사용자별 한도(`SECURITY_FINDING_MUTATION_RATE_LIMIT`, 기본 `30/minute`)를 함께 씁니다. 한도를 넘은 요청은 `429`로 답합니다. 티켓 상태 다시 가져오기는 따로 정한 한도(`TICKET_STATUS_REFRESH_RATE_LIMIT`)를 그대로 씁니다. 역할은 기다리기 전에 확인하고, 그사이 프로젝트가 다른 그룹으로 옮겨진 경우에만 다시 확인합니다. 그래서 기다리는 몇 초 사이에 역할이 낮아져도 그 변경 한 건은 막히지 않습니다.
+상태 변경(한 건 또는 일괄), 담당 변경, 티켓 상태 새로 가져오기는 같은 프로젝트에서 같은 종류의 스캔 결과를 저장하는 동안 최대 10초까지 기다립니다. 저장이 더 오래 걸리면 요청은 `503`과 `Retry-After` 헤더로 답하고 아무것도 바꾸지 않습니다. 헤더가 알려 주는 초만큼 기다린 뒤 다시 요청합니다. 변경마다 이렇게 기다릴 수 있으므로 상태 변경과 담당 변경은 보안 결과 변경과 사용자별 한도(`SECURITY_FINDING_MUTATION_RATE_LIMIT`, 기본 `30/minute`)를 함께 씁니다. 한도를 넘은 요청은 `429`로 답합니다. 티켓 상태 새로 가져오기는 따로 정한 한도(`TICKET_STATUS_REFRESH_RATE_LIMIT`)를 그대로 씁니다. 역할은 기다리기 전에 확인하고, 그사이 프로젝트가 다른 그룹으로 옮겨진 경우에만 다시 확인합니다. 그래서 기다리는 몇 초 사이에 역할이 낮아져도 그 변경 한 건은 막히지 않습니다.
 
 <span id="vex-문서--내보내기와-가져오기"></span>
 
@@ -151,7 +151,7 @@ statement를 자동 적용합니다. 두 방향과 상태 매핑, UI 버튼은 �
 <!-- docs-uat: id=vulns-status-badge-updates kind=ui harness=vulnStatusUpdates(portal-web) tier=nightly -->
 1. status 배지가 테이블에서 즉시 갱신.
 <!-- docs-uat: id=vulns-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. 감사 로그에 `target_table=security_findings&action=update` 행이 남음. diff에는 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담김.
+2. 결과 드로어의 **상태 이력**에 변경이 나타납니다. 감사 로그에는 `target_table=security_findings&action=update` 행이 남고, diff에 새 `verdict_status`, `previous` 아래의 이전 값, 사유를 적었다면 `analysis_justification`이 담깁니다. 슈퍼 관리자는 `/admin/audit`에서 대상 테이블과 작업으로 걸러 읽을 수 있습니다. 데이터베이스에 접근할 수 있는 운영자는 아래 쿼리로 건수를 셀 수 있습니다. 이 쿼리는 문서 시험이 실행하는 것이므로 프로젝트, 상태, 사유를 방금 분류한 값으로 바꿔 실행하십시오.
 
    ```sql
    -- 프로젝트, 상태, 사유를 방금 정한 값으로 바꿔 실행

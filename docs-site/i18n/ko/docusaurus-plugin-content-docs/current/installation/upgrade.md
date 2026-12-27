@@ -15,7 +15,7 @@ sidebar_label: 업그레이드
 
 ## 호환성 및 정책
 
-- **앞으로만 가는 Alembic 마이그레이션.** 본 포털은 `alembic downgrade`를 지원하지 않습니다. 되돌리려면 사전 백업을 복원하세요([롤백](#롤백)).
+- **되돌릴 수 없는 Alembic 마이그레이션.** 마이그레이션은 앞으로만 적용되며, 이 포털은 `alembic downgrade`를 지원하지 않습니다. 되돌리려면 사전 백업을 복원하세요([롤백](#롤백)).
 - **마이너·패치 업그레이드**는 동일 메이저 버전 내에서 항상 그 자리에서 지원됩니다. **메이저 업그레이드**(메이저 버전이 생기면)는 별도 릴리스 노트로 안내되며 `scripts/upgrade.sh`를 무작정 사용하면 안 됩니다.
 - **worker는 API와 함께 또는 먼저 올립니다.** 새 API나 beat가 보낸 작업 인자를 이전 worker가 받지 못하면 그 작업은 버려집니다. `scripts/upgrade.sh`는 모든 서비스를 함께 올립니다. Kubernetes에서는 worker 배포를 먼저 갱신하거나 같은 릴리스에서 함께 갱신합니다.
 - **다운타임 예상**: PostgreSQL과 Redis를 포함한 컨테이너를 삭제하고 다시 만드는 동안 포털이 중단됩니다. 1분 정도에 새 마이그레이션 시간이 더해집니다. `docker-compose stop`은 실행 중인 스캔이 끝나기를 최대 70분 기다리므로 실행 중인 스캔이 없을 때 시작하십시오.
@@ -37,6 +37,20 @@ docker-compose -f docker-compose.yml ps
 ```
 
 모든 행이 `Up (healthy)`여야 합니다. 재시작 중이거나 unhealthy인 서비스가 있으면 먼저 그것을 해결하세요. 깨진 설치 위에 업그레이드를 쌓지 마세요.
+
+### 현재 버전과 읽을 절 확인 {#find-your-version}
+
+지금 쓰는 릴리스는 `.env`의 `IMAGE_TAG`입니다.
+
+<!-- docs-uat: id=upgrade-current-version kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+grep '^IMAGE_TAG=' .env
+```
+
+| 지금 쓰는 버전 | 아래 단계 외에 읽을 곳 |
+|---|---|
+| 0.30.2 이하 | [0.31.0으로 올릴 때](#upgrade-0-31-0), 그리고 0.31.1로 올릴 때 0.31.1 절들. 0.21.0 미만이면 [컨테이너 스캔 식별자 교정](#container-scan-identity)도 읽습니다 |
+| 0.31.0 | 0.31.1로 올릴 때 읽을 [이제 적용되는 `.env` 설정](#settings-now-passed)과 [자동화와 코멘트](#automation-0-31-1) |
 
 ## 2단계 — 업그레이드 래퍼 실행
 
@@ -97,6 +111,8 @@ backend가 healthy 상태가 되지 않아도 끝내기 전에 같은 절차를 
 
 <!-- docs-uat: id=upgrade-rollback-restore kind=shell ctx=host tier=manual waiver=destructive-restore-on-a-production-stack -->
 ```bash
+# 가장 최근 백업. 업그레이드 뒤에 예약 백업이 돌았다면
+# upgrade.sh가 출력한 경로로 바꿉니다
 backup="$(ls -td backups/* | head -1)"
 docker-compose stop
 docker-compose rm -f
@@ -234,7 +250,7 @@ keyless 서명(`COSIGN_KEYLESS=true`)은 바뀌지 않습니다.
 
 - **`docker-compose.override.yml`을 스스로 읽지 않습니다.** 그 파일에 둔 사설 인증서, 프록시,
   볼륨 설정이 새로 만드는 컨테이너에서 빠집니다. 이 파일이 있고 `.env`에 `COMPOSE_FILE`이
-  없다면 아래 줄을 먼저 추가하십시오.
+  없다면 아래 코드의 첫 줄들이 `COMPOSE_FILE`을 추가합니다.
 - **`.env`의 `WORKER_CPU_LIMIT`를 덮어씁니다.** 호스트의 CPU 수로 바꾸며 최대 4입니다. 다른
   값을 쓰고 있었다면 적어 두었다가 0.31.0으로 올리기 전에 다시 넣으십시오. 0.31.0은 그 값을
   유지합니다.
@@ -246,8 +262,10 @@ keyless 서명(`COSIGN_KEYLESS=true`)은 바뀌지 않습니다.
 <!-- docs-uat: id=upgrade-0-31-0-through-0-30-2 kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
 ```bash
 through=0.30.2
-# docker-compose.override.yml을 쓰고 .env에 COMPOSE_FILE이 없을 때만
-echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+# override 파일이 있고 .env에 COMPOSE_FILE이 없을 때만 줄을 추가
+if [ -f docker-compose.override.yml ] && ! grep -q '^COMPOSE_FILE=' .env; then
+  echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml' >> .env
+fi
 
 git fetch --tags
 git checkout "v$through"
@@ -260,7 +278,7 @@ bash scripts/upgrade.sh
 
 `.env`에 `AUTO_MIGRATE=false`가 있는지 확인하고, `IMAGE_REGISTRY`가 `ghcr.io/trustedoss`이면
 `ghcr.io/bomlens`로 바꾸십시오. 위의 체크아웃과 `IMAGE_TAG` 줄까지 실행한 뒤 `bash scripts/upgrade.sh`
-대신 아래 명령을 하나씩 실행합니다. `stop`부터 마지막 명령이 끝날 때까지 포털을 쓸 수 없습니다.
+대신 아래 명령을 실행합니다. 두 번째 블록이 첫 블록의 `owner` 변수를 쓰므로 두 블록을 같은 셸 세션에서 실행하십시오. 첫 블록의 한 단계라도 실패하면 `owner`가 비워져 두 번째 블록은 아무것도 하지 않습니다. 두 번째 블록은 첫 블록이 오류 없이 끝난 뒤에만 실행하십시오. 각 블록은 실패한 단계에서 멈추고, 주소를 찾지 못하면 시작하지 않습니다. `stop`부터 두 번째 블록이 끝날 때까지 포털을 쓸 수 없습니다.
 PostgreSQL이 실행 중이어야 합니다. 꺼져 있으면 먼저 `docker-compose start postgres`를, 컨테이너가
 없으면 `docker-compose up -d postgres`를 실행하십시오.
 
@@ -270,25 +288,34 @@ owner="$(grep -E '^DATABASE_URL_OWNER=.+' .env | tail -1 | cut -d= -f2- | sed -E
 [ -n "$owner" ] || owner="$(grep -E '^DATABASE_URL=.+' .env | tail -1 | cut -d= -f2- | sed -E "s/^(['\"])(.*)\1\$/\2/")"
 [ -n "$owner" ] && echo "owner address found" || echo "no address in .env: stop here"
 
-bash scripts/backup.sh
-docker-compose pull
-docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check
-DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head
+[ -n "$owner" ] \
+  && bash scripts/backup.sh \
+  && docker-compose pull \
+  && docker-compose stop backend beat worker-default worker-engine worker-scan worker-security-check \
+  || { owner=; echo "중단됨: 두 번째 블록을 실행하지 마십시오"; }
+```
 
-bash scripts/upgrade.sh
+0.21.0 이하라면 지금 `worker` 컨테이너 하나를 멈추십시오. `docker ps`로 이름을 찾아
+`docker stop <이름>`을 실행합니다. 더 새로운 릴리스는 여기서 멈출 것이 없습니다.
+그다음 두 번째 블록을 실행합니다.
+
+<!-- docs-uat: id=upgrade-0-31-0-through-0-30-2-roles-migrate kind=shell ctx=host tier=manual waiver=operator-step-on-a-production-stack -->
+```bash
+[ -n "$owner" ] || echo "owner가 비어 있음: 첫 블록이 끝나지 않았으니 다시 실행하십시오"
+[ -n "$owner" ] \
+  && DATABASE_URL="$owner" docker-compose run --rm --no-deps -T -e DATABASE_URL backend alembic upgrade head \
+  && bash scripts/upgrade.sh
 ```
 
 - `upgrade.sh`는 마이그레이션 뒤에 백업을 한 번 더 받습니다. 되돌릴 때는 스크립트가 끝에 무엇을
   안내하든 첫 번째 백업을 쓰십시오. [롤백 명령](#롤백)을 실행하기 전에 0.31.0 태그를 체크아웃하십시오.
   0.30.2의 `restore.sh`는 덤프에서 오류가 나도 계속 진행하고, `docker-compose.override.yml`을 읽지 않습니다.
-- 0.21.0 이하에는 `worker` 컨테이너가 하나뿐이며 `stop` 줄에 들어 있지 않습니다. 그 줄 바로 다음에
-  `docker ps`로 이름을 찾아 `docker stop <이름>`으로 멈추십시오.
 - 0.25.0 이상에서 올리다 마이그레이션이 실패하면 스키마는 그대로이므로, `docker-compose start`로 이전
   컨테이너를 다시 시작하십시오. 0.24.0 이하에서 올리는 중이면 마이그레이션 일부가 이미 적용됐을 수
-  있으니 이전 릴리스를 시작하지 마십시오. 원인을 고치고 마지막 두 명령을 다시 실행하거나, 첫 번째 백업으로
+  있으니 이전 릴리스를 시작하지 마십시오. 원인을 고치고 두 번째 블록을 다시 실행하거나, 첫 번째 백업으로
   되돌립니다.
-- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner`가 나오는 세 줄을 실행한 뒤 마지막 두
-  명령을 실행하십시오. 되돌릴 때 쓸 백업은 그 실행이 받은 것입니다.
+- `upgrade.sh`를 먼저 실행해 backend가 unhealthy인 채 멈췄다면 `owner`가 나오는 세 줄을 실행한 뒤 두 번째
+  블록을 실행하십시오. 되돌릴 때 쓸 백업은 그 실행이 받은 것입니다.
 
 ### 0.30.2로 올린 다음 {#upgrade-0-31-0-after-0-30-2}
 
@@ -352,7 +379,7 @@ override가 적용된 컨테이너를 다시 만드십시오.
 ## 0.31.0으로 올릴 때: 스캔 결과의 판정 열 삭제 {#sca-verdict-contract}
 
 0.31.0은 스캔 결과의 판정, 담당자, 티켓, 처음 탐지 열을 지웁니다(마이그레이션
-0117). 판정은 0.30.0부터 결과 층에 있습니다. 0.30.1이 보관된 프로젝트를 포함해
+0117). 판정은 0.30.0부터 결과 기록에 있습니다. 0.30.1이 보관된 프로젝트를 포함해
 결과가 있는 모든 프로젝트와 검사를 옮기거나 마감했고, 스캔 결과를 가리키는 두
 사람 승인 요청이 더는 없는 데이터베이스에만 설치할 수 있습니다. 이것은 0.30.1이나 0.30.2의
 `python -m scripts.sca_verdict_cutover --check`가 알려 주므로 먼저 그곳에서
@@ -390,7 +417,7 @@ kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover 
 
 끝나지 않은 데이터베이스에서 업그레이드가 진행되지 않도록 세 곳에서 확인합니다.
 
-- **`upgrade.sh`**는 백업과 이미지 받기 전에 데이터베이스의 스키마 리비전을
+- <strong>`upgrade.sh`</strong>는 백업과 이미지 받기 전에 데이터베이스의 스키마 리비전을
   읽습니다. `0117` 이상이면 확인할 것이 없습니다. `0116` 미만(0.30.1보다 오래됨)이면
   바로 멈춥니다. 그 밖에는 실행 중인 백엔드에서, 스택이 내려가 있으면 멈춘 백엔드의
   이미지로 한 번 `--check`를 실행하고, 0이 아닌 값으로 끝나면 할 일을 알리고
@@ -471,7 +498,7 @@ kubectl -n <namespace> exec "$backend" -- python -m scripts.sca_verdict_cutover 
 저장하고, 각 스캔의 결과는 그 결과에 연결됩니다. 기본 브랜치 스캔은 그 결과를 스스로
 해결하고 다시 엽니다. 옮기는 일은 업그레이드 중이 아니라 업그레이드 뒤에 프로젝트와
 검사(`sca`, `container`)마다 이루어집니다. 자세한 내용은
-[취약점 판정 옮기기](#sca-verdict-cutover)에,
+[0.30.0으로 올릴 때: 취약점 판정 옮기기](#sca-verdict-cutover)에,
 사용자에게 보이는 변화는
 [자동 해결과 재발](../user-guide/triage.md#finding-lifecycle)에
 있습니다.
@@ -513,7 +540,7 @@ Helm에서 배포 이름은 `<release>-trustedoss-backend`이고, 차트의
 
 - `pairs_cut_over`: 지금 실행하면 옮길 프로젝트와 검사의 수입니다. 남길 것은
   `skipped_<reason>`으로 셉니다(상태 목록은
-  [취약점 판정 옮기기](#sca-verdict-cutover)에 있습니다).
+  [0.30.0으로 올릴 때: 취약점 판정 옮기기](#sca-verdict-cutover)에 있습니다).
 - `verdicts_transferred`와 `conflicts`: 옮길 사람의 판정 수와, 스캔마다 판정이
   달랐던 결과의 수입니다. 가장 최근 판정을 남깁니다. 그런 결과의 감사 항목에는 밀린
   판정 중 가장 최근 20개를 적고 나머지는 수만 셉니다.
@@ -680,7 +707,7 @@ docker-compose exec backend python -m scripts.sca_identity_backfill --check
 kubectl exec deploy/<release>-trustedoss-backend -- python -m scripts.sca_identity_backfill --check
 ```
 
-## 취약점 판정 옮기기 {#sca-verdict-cutover-removal}
+## 취약점 판정 옮기기: 0.31.0이 없애는 열 {#sca-verdict-cutover-removal}
 
 프로젝트의 `sca`, `container` 취약점의 상태, 분석, 담당자, 티켓, 처음 탐지 시각은
 각 스캔의 결과가 연결된 결과 하나에 둡니다. 0.30.x까지는 검사를 그곳으로
@@ -735,7 +762,7 @@ GET /v1/admin/sca-verdict-cutover
 ### 마감한 검사 {#sca-verdict-finalize}
 
 마감한 프로젝트와 검사(0.30.1의 `--finalize`나 beat가 마감한 것, 또는 새로 생긴
-`new_pair`)는 옮긴 검사처럼 판정을 결과 층에 두지만, 옮길 때 더하던 일은
+`new_pair`)는 옮긴 검사처럼 판정을 결과 기록에 두지만, 옮길 때 더하던 일은
 없습니다.
 
 - **첫 해결이 없습니다.** 기본 브랜치 스캔으로 열거나 해결한 것이 없으므로, 상태가

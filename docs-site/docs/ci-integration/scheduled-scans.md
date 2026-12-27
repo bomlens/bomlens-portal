@@ -87,10 +87,12 @@ All paths are under `/v1/scan-schedules`. For a `developer` or higher, a project
 
 ## Set the organization default
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=scheduled-scans-org-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/org/<organization-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+curl -sS -X PUT "https://<your-host>/v1/scan-schedules/org/<organization-uuid>" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "daily", "hour": 3, "timezone": "UTC"}'
 ```
 
@@ -100,8 +102,8 @@ This runs a `source` scan at 03:00 UTC every day for every project in the organi
 
 <!-- docs-uat: id=scheduled-scans-project-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/scan-schedules/projects/<project-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+curl -sS -X PUT "https://<your-host>/v1/scan-schedules/projects/<project-uuid>" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"is_active": true, "cadence": "weekly", "hour": 9, "day_of_week": 0, "timezone": "Asia/Seoul"}'
 ```
 
@@ -113,8 +115,8 @@ To opt a project out of the organization default without deleting anything, `PUT
 
 <!-- docs-uat: id=scheduled-scans-effective-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/scan-schedules/effective/<project-uuid>"
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "https://<your-host>/v1/scan-schedules/effective/<project-uuid>"
 ```
 
 ```json

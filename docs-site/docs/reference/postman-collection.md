@@ -27,7 +27,7 @@ The collection ships two collection variables you fill in before anything else w
 
 | Variable | What to put there |
 |---|---|
-| `baseUrl` | Your deployment's URL, no trailing slash (e.g. `https://trustedoss.example.com`). Defaults to that placeholder. |
+| `baseUrl` | Your deployment's URL, no trailing slash (for example `https://<your-host>`). The collection ships with the placeholder `https://trustedoss.example.com`; replace it with your own address. |
 | `bearerToken` | A JWT access token. A `tos_...` [API key](../admin-guide/api-keys.md) works only for the [endpoints that accept one](../reference/api-overview.md#api-key-endpoints). Leave empty and run **Login** first (below) to fill it in automatically. |
 
 In Postman: collection name → **Variables** tab → **Current value** column.

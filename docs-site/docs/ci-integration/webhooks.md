@@ -15,10 +15,12 @@ Team Admin configuring per-project webhooks; engineers wiring up the Git-host si
 
 ## Endpoints
 
+Replace `<your-host>` with the address of your portal.
+
 | Source | URL | Auth |
 |---|---|---|
-| GitHub | `POST https://trustedoss.example.com/v1/webhooks/github` | HMAC-SHA256 signature in `X-Hub-Signature-256`. |
-| GitLab | `POST https://trustedoss.example.com/v1/webhooks/gitlab` | Token in `X-Gitlab-Token`. |
+| GitHub | `POST https://<your-host>/v1/webhooks/github` | HMAC-SHA256 signature in `X-Hub-Signature-256`. |
+| GitLab | `POST https://<your-host>/v1/webhooks/gitlab` | Token in `X-Gitlab-Token`. |
 
 Both endpoints are public (no JWT) but require the project's webhook secret. The secret is per-project, generated when you enable the webhook.
 

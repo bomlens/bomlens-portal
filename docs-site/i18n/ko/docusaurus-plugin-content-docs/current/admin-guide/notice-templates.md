@@ -23,12 +23,14 @@ sidebar_label: NOTICE 템플릿
 
 ## 템플릿 설정
 
-호출에 필요한 두 값을 먼저 구합니다. 조직 UUID는 `GET /v1/admin/organizations`의 응답에 있습니다. `${JWT}`는 슈퍼 관리자의 액세스 토큰으로, `POST /auth/login`이 돌려주는 `access_token`입니다([API 개요](../reference/api-overview.md) 참고). API Key는 받지 않습니다. 각 텍스트 칸은 8,000자까지이며 넘으면 `422`로 거절합니다. 셀프 가입으로 만들어진 팀은 별도의 개인 조직에 속하므로 회사 조직의 템플릿이 적용되지 않습니다.
+호출에 필요한 두 값을 먼저 구합니다. 조직 UUID는 `GET /v1/admin/organizations`의 응답에 있습니다. `${ACCESS_TOKEN}`은 슈퍼 관리자의 액세스 토큰으로, `POST /auth/login`이 돌려주는 `access_token`입니다([API 개요](../reference/api-overview.md) 참고). API 키는 받지 않습니다. 각 텍스트 칸은 8,000자까지이며 넘으면 `422`로 거절합니다. 셀프 가입으로 만들어진 팀은 별도의 개인 조직에 속하므로 회사 조직의 템플릿이 적용되지 않습니다.
+
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 
 <!-- docs-uat: id=notice-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/notice-templates/org/<organization-uuid>/text" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+curl -sS -X PUT "https://<your-host>/v1/notice-templates/org/<organization-uuid>/text" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"preface": "Internal distribution only.", "footer": "© Example Corp. All rights reserved."}'
 ```
 
@@ -40,8 +42,8 @@ curl -sS -X PUT "https://trustedoss.example.com/v1/notice-templates/org/<organiz
 
 <!-- docs-uat: id=notice-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/notice-templates/org/<organization-uuid>/text"
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "https://<your-host>/v1/notice-templates/org/<organization-uuid>/text"
 ```
 
 `404 Not Found`은 그 형식에 조직이 아직 템플릿을 쓰지 않았다는 뜻일 뿐, 오류가 아닙니다. 같은 경로에 `DELETE`를 보내면 제거되고, 다음 요청부터 NOTICE는 템플릿 없는 출력으로 돌아갑니다.

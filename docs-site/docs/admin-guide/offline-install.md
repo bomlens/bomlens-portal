@@ -310,7 +310,7 @@ the cache project, which would allow every image the cache can fetch.
 Whoever mirrors these images and makes them available to others takes on the
 license obligations of each image. Their licenses, and where each image keeps
 its notices and source, are listed under
-[Licences of the engine images](./scan-engine.md#engine-image-licences).
+[Licenses of the engine images](./scan-engine.md#engine-image-licences).
 
 ## Helm / Kubernetes
 

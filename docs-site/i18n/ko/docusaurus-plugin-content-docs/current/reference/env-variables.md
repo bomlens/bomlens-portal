@@ -1,7 +1,7 @@
 ---
 id: env-variables
 title: 환경 변수
-description: BomLens Portal이 읽는 .env 키의 완전한 레퍼런스 — 기본값, 검증, 런타임 시멘틱.
+description: BomLens Portal이 읽는 .env 키의 완전한 레퍼런스 — 기본값, 검증, 런타임 동작.
 sidebar_label: 환경 변수
 ---
 
@@ -177,7 +177,7 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `GATE_REACHABLE_CRITICAL_ONLY` | (미설정, 꺼짐) | `policy_gate.py` | 켜면(`1`, `true`, `yes`, `on`) Critical 취약점 조건이 도달 가능성 분석에서 도달 불가로 증명된 결과를 제외합니다. 분석을 마친 스캔에만 적용되며, 게이트를 더 엄격하게 만들지는 않습니다. |
 | `GATE_KEV_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. CVE가 CISA KEV 카탈로그에 있는 열린 결과가 하나라도 있으면 게이트가 실패합니다. KEV 동기화(`KEV_REFRESH_ENABLED`, 기본 켜짐)가 필요합니다. 켜는 값은 `1`, `true`, `yes`, `on`입니다. |
 | `GATE_KEV_ON_MISSING_DATA` | `allow` | `policy_gate.py` | 카탈로그를 한 번도 동기화하지 못했을 때 KEV 조건의 동작입니다. `allow` 또는 `block`입니다. 알 수 없는 값은 `allow`로 처리하고 로그를 남깁니다. |
-| `GATE_EOL_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. 지원 종료일이 지난 구성요소가 있으면 게이트가 실패합니다. 켜는 값은 같습니다. |
+| `GATE_EOL_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. 지원 종료일이 지난 컴포넌트가 있으면 게이트가 실패합니다. 켜는 값은 같습니다. |
 | `GATE_EOL_ON_MISSING_DATA` | `allow` | `policy_gate.py` | 지원 종료 데이터가 없을 때 이 조건의 동작입니다. `allow` 또는 `block`입니다. |
 | `GATE_INCOMPLETE_SCAN_ENABLED` | (미설정, 꺼짐) | `policy_gate.py` | 조건을 더합니다. 프로젝트의 일부를 분석하지 못한 스캔이면 게이트가 실패합니다. 켜는 값은 같습니다. |
 | `GATE_INCOMPLETE_SCAN_ON_UNKNOWN` | `allow` | `policy_gate.py` | 완전성을 알 수 없을 때 이 조건의 동작입니다. `allow` 또는 `block`입니다. |

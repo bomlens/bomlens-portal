@@ -179,7 +179,7 @@ of the pipeline is failing.
 Two of those rows are worth reading twice.
 
 **`SSL_CERT_FILE` replaces the trust set for the portal's own connections.**
-The vulnerability feeds, licence lookups, Slack and Teams notifications, the
+The vulnerability feeds, license lookups, Slack and Teams notifications, the
 GitHub and GitLab calls and the ticket webhook all go out through one HTTP
 client, and that client builds its trust from this file alone. Point it at a
 file holding only your authority and every public endpoint becomes

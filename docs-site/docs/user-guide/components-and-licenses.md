@@ -10,7 +10,7 @@ sidebar_label: Components & licenses
 After a scan completes, the project's **Components** tab lists every package the pipeline discovered, along with the licenses the scan attached to each one. This page covers reading the table, the license-classification model, the difference between **declared** and **detected** licenses, and the obligations the portal tracks.
 
 :::note Audience
-Engineers triaging dependency hygiene; legal / compliance reviewers reading licenses. Read access requires team membership; mutating actions (suppression, manual concluded license) require `developer` or higher.
+Engineers triaging the state of their dependencies; legal / compliance reviewers reading licenses. Read access requires team membership. Adding a license exception needs a team admin or a super admin. Manual override of the concluded license is not available; to change how a license is judged, edit the [license policy](../reference/license-policies.md).
 :::
 
 ## The components table
@@ -406,7 +406,7 @@ in an internal service and a problem in a permissively-licensed library, and no
 tier can express that difference, because a conflict exists only relative to
 what you ship.
 
-Declare what you ship in **Project → Settings → Outbound license**, as an SPDX
+Declare what you ship in the project's **Settings** tab, in the **Outbound license** field ([Projects](./projects.md#anatomy-of-a-project)), as an SPDX
 identifier or expression (`Apache-2.0`, `MIT OR Apache-2.0`). The Compliance
 tab then judges every license in the scan against it and shows a verdict column
 plus a **Outbound conflict** filter.
@@ -459,7 +459,7 @@ Each license finding has a **kind** that tells you where the license came from. 
 |---|---|---|
 | **Declared** | `cdxgen` — read from a dependency's published package metadata (`package.json`, `pom.xml`, `setup.py`, …). | The license the dependency's author *says* it ships under. This is the value the build gate evaluates. Most dependency findings are declared. |
 | **Detected** | scancode — scans your project's **first-party** source files directly. Each detected finding carries a `source_path` (the file the license text was found in). | The license actually present in **your own code**. This catches cases the metadata misses — for example a dependency declared `MIT` but with `GPL-3.0`-licensed code copied into your tree. |
-| **Concluded** | The multi-ecosystem registry fetcher (Maven Central / PyPI / crates.io / pkg.go.dev / RubyGems / NuGet), used when `cdxgen` produced no SPDX id for a dependency, and to re-check one that would block the build (a package offering a choice of licences is often recorded with only one of them). | A registry-derived license for a dependency whose own metadata was silent. It is *not* the result of reconciling declared and detected — v0.10.0 does not perform automatic reconciliation. |
+| **Concluded** | The multi-ecosystem registry fetcher (Maven Central / PyPI / crates.io / pkg.go.dev / RubyGems / NuGet), used when `cdxgen` produced no SPDX id for a dependency, and to re-check one that would block the build (a package offering a choice of licenses is often recorded with only one of them). | A registry-derived license for a dependency whose own metadata was silent. It is *not* the result of reconciling declared and detected - the portal does not reconcile declared and detected licenses automatically. |
 
 :::note "Detected" means first-party, not dependency source
 scancode runs over your **own** source tree only. Third-party dependency sources are deliberately **not** downloaded — that keeps per-scan runtime within budget. So a dependency's license is **declared** (or **concluded** via the registry fallback), never **detected**; **detected** licenses always describe code in your repository.

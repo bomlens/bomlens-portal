@@ -33,6 +33,14 @@ Three things must exist before the workflow below can run:
 - **The project id** of the portal project this repository maps to — the last
   path segment of its portal URL. Setup step 3 below shows where.
 
+Do Setup steps 1 to 3 before you commit the workflow: it reads the secret and the
+variable they create, and without them it runs with empty values.
+
+Pull request comments are optional. The portal posts them with its own GitHub
+token, so a portal administrator has to set `GITHUB_TOKEN` first
+([How the PR comment is posted](#how-the-pr-comment-is-posted)). Without it the
+check works and no comment appears.
+
 ## Quick start
 
 Start with exit code mode, the action's default: the job fails when the gate
@@ -44,6 +52,8 @@ the portal settings it needs are off by default.
 
 The job fails when the gate fails. This is what the action does when
 `gate-mode` is not set.
+
+Replace `<your-host>` with the address of your portal.
 
 <!-- docs-uat: id=gha-quickstart-workflow kind=manual tier=manual -->
 ```yaml
@@ -64,7 +74,7 @@ jobs:
       - name: BomLens Portal SCA scan
         uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
-          api-url: https://trustedoss.example.com
+          api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
           project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```
@@ -144,7 +154,7 @@ Drop `.github/workflows/sca.yml` (above) into the repo. On the next PR, the SCA 
 
 | Name | Required | Default | Description |
 |---|---|---|---|
-| `api-url` | yes | — | Portal base URL, e.g. `https://trustedoss.example.com`. Trailing slash OK. |
+| `api-url` | yes | none | Portal base URL, e.g. `https://<your-host>`. Trailing slash OK. |
 | `api-key` | yes | — | API key. **Always** supply via `${{ secrets.* }}`. |
 | `project-id` | yes | — | Project UUID. |
 | `scan-kind` | no | `source` | `source` (cdxgen + scancode + Trivy) or `container` (Trivy image scan). |
@@ -191,7 +201,7 @@ Use them in subsequent steps:
   id: sca
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: 'false'    # collect, don't fail
@@ -212,7 +222,7 @@ Useful while you are seeding policies and don't want to block PRs yet:
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: 'false'
@@ -225,7 +235,7 @@ The PR comment still posts; the check stays green.
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     scan-kind: container
@@ -244,7 +254,7 @@ Use two portal projects, one for the source and one for the image, and run two s
 - name: SCA — source
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     scan-kind: source
@@ -252,7 +262,7 @@ Use two portal projects, one for the source and one for the image, and run two s
 - name: SCA — container
   uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_IMAGE_PROJECT_ID }}
     scan-kind: container
@@ -271,7 +281,7 @@ Apply the gate only on `main`, advisory on PRs:
 ```yaml
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
     fail-on-gate: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
@@ -312,7 +322,7 @@ state is one that gets switched off within a week, which protects nothing.
 - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
   id: sca
   with:
-    api-url: https://trustedoss.example.com
+    api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
     project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 
@@ -337,7 +347,7 @@ steps:
   - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
     id: sca
     with:
-      api-url: https://trustedoss.example.com
+      api-url: https://<your-host>
       api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
       project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
       sarif-file: bomlens-portal.sarif
@@ -545,7 +555,7 @@ jobs:
         if: steps.changed.outputs.scan == 'true'
         uses: bomlens/bomlens-portal/actions/scan@v0.31.0
         with:
-          api-url: https://trustedoss.example.com
+          api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
           project-id: ${{ vars.TRUSTEDOSS_PROJECT_ID }}
 ```

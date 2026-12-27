@@ -102,7 +102,7 @@ helm lint charts/trustedoss \
   --set env.secret.apiKeyHmacSecret="$HMAC_SECRET" \
   --set env.secret.githubAppEncryptionKey="$GITHUB_APP_KEY" \
   --set postgres.auth.password=throwaway \
-  --set ingress.host=trustedoss.example.com \
+  --set "ingress.host=<your-host>" \
   --set networkPolicy.enabled=true \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].to[0].ipBlock.cidr=10.0.0.1/32' \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].ports[0].port=6443'
@@ -111,7 +111,7 @@ helm template trustedoss charts/trustedoss --namespace trustedoss \
   --set env.secret.apiKeyHmacSecret="$HMAC_SECRET" \
   --set env.secret.githubAppEncryptionKey="$GITHUB_APP_KEY" \
   --set postgres.auth.password=throwaway \
-  --set ingress.host=trustedoss.example.com \
+  --set "ingress.host=<your-host>" \
   --set networkPolicy.enabled=true \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].to[0].ipBlock.cidr=10.0.0.1/32' \
   --set 'networkPolicy.workerEngine.apiServerEgress[0].ports[0].port=6443' \
@@ -184,11 +184,11 @@ helm install trustedoss ./charts/trustedoss \
   -f ../values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
   --set trivyCache.persistence.size=5Gi \
-  --set ingress.host=trustedoss.example.com \
-  --set env.corsAllowedOrigins=https://trustedoss.example.com
+  --set "ingress.host=<your-host>" \
+  --set "env.corsAllowedOrigins=https://<your-host>"
 ```
 
-Replace `trustedoss.example.com` with your own hostname, and make sure DNS for
+Replace `<your-host>` with your own hostname, and make sure DNS for
 that host points at your ingress controller. The `-f` paths assume
 `values.engine.yaml` and `values.secret.yaml` sit next to the checkout, in the directory where you run
 every `helm` command; adjust them to where you saved the files. Every later `helm upgrade` takes the
@@ -266,9 +266,9 @@ env:
   secret:
     # pre-created Secret carrying all six keys (see below)
     existingSecret: trustedoss-prod-secrets
-  corsAllowedOrigins: https://trustedoss.example.com
+  corsAllowedOrigins: https://<your-host>
 ingress:
-  host: trustedoss.example.com
+  host: <your-host>
 networkPolicy:
   enabled: true
   workerEngine:
@@ -471,8 +471,8 @@ helm upgrade trustedoss ./bomlens-portal/charts/trustedoss \
   -f values.secret.yaml \
   --set fullnameOverride=bomlens-portal \
   --set trivyCache.persistence.size=5Gi \
-  --set ingress.host=trustedoss.example.com \
-  --set env.corsAllowedOrigins=https://trustedoss.example.com
+  --set "ingress.host=<your-host>" \
+  --set "env.corsAllowedOrigins=https://<your-host>"
 ```
 
 Leaving out `fullnameOverride` changes the name of every object (`trustedoss.fullname` in `charts/trustedoss/templates/_helpers.tpl`), including the PostgreSQL StatefulSet and the workspace claim. The upgrade would then start with an empty database, leave the earlier PostgreSQL behind, and delete the earlier workspace claim with the scan files on it. For the [production](#production) install, use the values file you installed with:

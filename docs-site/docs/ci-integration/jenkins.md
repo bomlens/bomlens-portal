@@ -15,6 +15,8 @@ Engineers maintaining a Jenkins controller / agent. Familiarity with declarative
 
 ## Quick start
 
+Replace `<your-host>` with the address of your portal.
+
 <!-- docs-uat: id=jenkins-quickstart-pipeline kind=manual tier=manual -->
 ```groovy
 // Jenkinsfile
@@ -22,7 +24,7 @@ pipeline {
   agent any
 
   environment {
-    TRUSTEDOSS_API_URL    = 'https://trustedoss.example.com'
+    TRUSTEDOSS_API_URL    = 'https://<your-host>'
     TRUSTEDOSS_PROJECT_ID = '<project UUID>'
   }
 
@@ -117,7 +119,7 @@ pipeline {
 }
 ```
 
-Save as `Jenkinsfile` at the repo root. Make sure the agent has `bash`, `curl`, and `jq` installed.
+Save as `Jenkinsfile` at the repo root. Make sure the agent has `sh`, `curl`, and `jq` installed. The script uses no `bash`-only syntax.
 
 ## Setup
 
@@ -205,7 +207,7 @@ The full [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-po
 
 ### Pin the scan to the built commit
 
-Set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the example's `environment` block to scan exactly `GIT_COMMIT` instead of the branch's latest state. The portal needs `COMMIT_PINNED_SCANS_ENABLED`. Build the pull request's own revision when you turn this on: a build that merges the target branch locally has a commit the code host never saw. The Jenkins example keeps gating on the exit code; [commit status mode](gate-mode.md) is in the GitLab template and the GitHub Action.
+The quick start above has no such setting. In [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example), set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the `environment` block to scan exactly `GIT_COMMIT` instead of the branch's latest state. The portal needs `COMMIT_PINNED_SCANS_ENABLED`. Build the pull request's own revision when you turn this on: a build that merges the target branch locally has a commit the code host never saw. The Jenkins example keeps gating on the exit code; [commit status mode](gate-mode.md) is in the GitLab template and the GitHub Action.
 
 ### Post the SBOM as a build artifact
 
@@ -275,7 +277,7 @@ The `alpine:3.20` image has neither `curl` nor `jq`, so the first stage installs
 
 ### Pipeline silently passes despite a `fail` gate
 
-The `set -eu` at the top of the shell block is essential — without it, a non-zero `test` does not propagate to Jenkins. Confirm the shebang and `set -eu` are present.
+The `set -eu` at the top of the shell block is essential, because without it, a non-zero `test` does not propagate to Jenkins. Confirm that `set -eu` is present in the `sh` block.
 
 ### Credential is leaked in the log
 

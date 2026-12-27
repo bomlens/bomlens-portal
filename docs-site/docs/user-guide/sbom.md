@@ -28,7 +28,7 @@ Engineers shipping releases, compliance leads filing artifacts, customers fulfil
 | **SPDX 2.3 (JSON)** | `spdx-json` | `application/spdx+json` | Broadly accepted in regulated industries. |
 | **SPDX 2.3 (Tag-Value)** | `spdx-tv` | `text/spdx` | The original SPDX line-based format. |
 
-Both formats are produced from the same internal model, so component lists are identical (modulo format-specific fields).
+All four formats are produced from the same internal model, so component lists are identical (modulo format-specific fields).
 
 ## What's included per component
 
@@ -107,17 +107,19 @@ The API serves the SBOM in CycloneDX JSON:
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=sbom-api-download kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 # CycloneDX JSON
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json"
 
 # SPDX JSON
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=spdx-json"
 ```
 
 `format` accepts: `cyclonedx-json`, `cyclonedx-xml`, `spdx-json`, `spdx-tv`.
@@ -127,7 +129,7 @@ By default the endpoint exports the **latest succeeded** scan's SBOM. To export 
 :::caution Audit evidence: label the scans you ship
 External auditors typically ask for the SBOM at a specific release point
 (e.g. "what shipped in 4.0?"). Give the scan of each shipped version a release
-label when you trigger it, and export it later with `?release=<label>`. A scan
+label when you trigger it, and export it later with `?release=<label>`. In the portal, type the label in the **Version** field of the scan dialog ([Scans](./scans.md#from-the-ui)). Over the API, send `metadata.release`; the GitHub Action, the GitLab template and the Jenkinsfile have no input for it, so start a tagged build's scan with the API call in [Keep a scan forever](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). A scan
 that carries a release label is not removed by the retention policy. A scan
 without a label is removed after the grace period (7 days by default) once a newer scan of the same ref replaces it, so a
 version you may need to prove later has to be labeled.
@@ -161,7 +163,7 @@ returns (valid for 30 minutes).
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom?format=cyclonedx-json&profile=policy-annotated"
 ```
 
 `profile` accepts: `policy-annotated`, `policy-filtered`. A profiled download
@@ -186,7 +188,7 @@ The file contains:
 - One section per detected license, listing the components (`name @ version`)
   under that license, each with a copyright line. A component the SBOM recorded
   as data rather than code is marked `[dataset]` after its version — an AI SBOM
-  credits training data and libraries in the same list, and a dataset's licence
+  credits training data and libraries in the same list, and a dataset's license
   governs the data, which is a different obligation to reason about.
 - Each license section's attribution obligations (e.g. *attribution*,
   *notice*) with a short description and a policy reference link.
@@ -242,12 +244,12 @@ The output is byte-stable across exports for a given scan and format — diffabl
   # Plain text (default)
   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
-    "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
+    "https://<your-host>/v1/projects/${PROJECT_ID}/notice?format=text&download=true"
 
   # HTML
   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
     curl -q -K - -sS -L -OJ \
-    "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
+    "https://<your-host>/v1/projects/${PROJECT_ID}/notice?format=html&download=true"
   ```
 
   `format` accepts `text`, `markdown`, `html`. Pass `download=true` so the response carries `Content-Disposition: attachment` and `-OJ` saves it under the server-supplied file name (`NOTICE-<project>.<ext>`); omit it to stream the body inline.

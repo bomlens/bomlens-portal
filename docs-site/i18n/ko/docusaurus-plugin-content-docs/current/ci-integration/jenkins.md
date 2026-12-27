@@ -15,6 +15,8 @@ Jenkins controller / agent를 운영하는 엔지니어. declarative pipeline과
 
 ## 빠른 시작 {#quick-start}
 
+`<your-host>`를 포털의 주소로 바꾸십시오.
+
 <!-- docs-uat: id=jenkins-quickstart-pipeline kind=manual tier=manual -->
 ```groovy
 // Jenkinsfile
@@ -22,7 +24,7 @@ pipeline {
   agent any
 
   environment {
-    TRUSTEDOSS_API_URL    = 'https://trustedoss.example.com'
+    TRUSTEDOSS_API_URL    = 'https://<your-host>'
     TRUSTEDOSS_PROJECT_ID = '<프로젝트 UUID>'
   }
 
@@ -118,11 +120,13 @@ pipeline {
 }
 ```
 
-레포 루트에 `Jenkinsfile`로 저장. agent에 `bash`, `curl`, `jq`가 설치되어 있어야 합니다.
+레포 루트에 `Jenkinsfile`로 저장. agent에 `sh`, `curl`, `jq`가 설치되어 있어야 합니다. 스크립트는 `bash` 전용 문법을 쓰지 않습니다.
 
 ## 셋업
 
-### 1. API Key 생성
+### 1. API 키 생성
+<span id="1-api-key-생성"></span>
+
 
 포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 이 잡이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
 
@@ -131,7 +135,7 @@ pipeline {
 1. **Jenkins → Manage Jenkins → Credentials**.
 2. 도메인 선택(보통 Global) → **Add Credentials**.
 3. Kind — **Secret text**.
-4. Secret — API Key.
+4. Secret — API 키.
 5. ID — `trustedoss-api-key`(`withCredentials` 블록과 매칭).
 
 credential 값은 콘솔 출력에서 마스킹됩니다.
@@ -163,7 +167,7 @@ def call(Map config = [:]) {
 }
 ```
 
-빠른 시작처럼 `'''`를 쓰세요. `"""` 문자열에서는 셸이 실행되기 전에 Groovy가 `${...}`를 먼저 해석하므로 `SCAN_ID` 같은 셸 변수가 정의되어 있지 않아 실패하고, API Key가 스크립트 본문에 그대로 들어갑니다.
+빠른 시작처럼 `'''`를 쓰세요. `"""` 문자열에서는 셸이 실행되기 전에 Groovy가 `${...}`를 먼저 해석하므로 `SCAN_ID` 같은 셸 변수가 정의되어 있지 않아 실패하고, API 키가 스크립트 본문에 그대로 들어갑니다.
 
 `Jenkinsfile`에서:
 
@@ -206,12 +210,12 @@ echo "WARNING: BomLens Portal gate=${GATE}"
 
 ### 빌드한 커밋에 스캔 고정
 
-예시의 `environment` 블록에서 `TRUSTEDOSS_PIN_COMMIT = 'true'`로 두면 브랜치의 최신 상태 대신 `GIT_COMMIT`을 정확히 스캔합니다. 포털에 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. 이 설정을 켤 때는 풀 리퀘스트 자체의 리비전을 빌드하세요. 대상 브랜치를 로컬에서 병합하는 빌드는 코드 호스트에 없는 커밋을 만듭니다. Jenkins 예시는 계속 종료 코드로 게이트를 적용하며, [커밋 상태 모드](gate-mode.md)는 GitLab 템플릿과 GitHub Action에 있습니다.
+위 빠른 시작에는 이 설정이 없습니다. [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)의 `environment` 블록에서 `TRUSTEDOSS_PIN_COMMIT = 'true'`로 두면 브랜치의 최신 상태 대신 `GIT_COMMIT`을 정확히 스캔합니다. 포털에 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. 이 설정을 켤 때는 풀 리퀘스트 자체의 리비전을 빌드하세요. 대상 브랜치를 로컬에서 병합하는 빌드는 코드 호스트에 없는 커밋을 만듭니다. Jenkins 예시는 계속 종료 코드로 게이트를 적용하며, [커밋 상태 모드](gate-mode.md)는 GitLab 템플릿과 GitHub Action에 있습니다.
 
 ### SBOM을 빌드 아티팩트로 게시
 
-SBOM 내보내기 엔드포인트는 이번 릴리스에서 API Key를 받지 않습니다. 사용자
-access token이 필요해서(프로젝트를 볼 수 있는 `viewer` 이상의 역할) API Key로 부르면 401이
+SBOM 내보내기 엔드포인트는 이번 릴리스에서 API 키를 받지 않습니다. 사용자
+access token이 필요해서(프로젝트를 볼 수 있는 `viewer` 이상의 역할) API 키로 부르면 401이
 납니다. 그래서 CI 잡이 SBOM을 보관하려면 JWT를 넘겨야 하고, 이는 파이프라인이
 사용자 자격 증명을 다루게 된다는 뜻입니다. 이 점을 감안해 채택하세요. 포털 UI에서
 SBOM을 내려받으면 이 문제 자체가 없습니다.
@@ -276,7 +280,7 @@ pipeline {
 
 ### `fail` 게이트인데 파이프라인이 조용히 통과
 
-셸 블록 상단의 `set -eu`가 필수입니다 — 이게 없으면 non-zero `test`가 Jenkins로 전파되지 않습니다. shebang과 `set -eu`가 있는지 확인.
+셸 블록 상단의 `set -eu`가 필수입니다 — 이게 없으면 non-zero `test`가 Jenkins로 전파되지 않습니다. `sh` 블록에 `set -eu`가 있는지 확인하십시오.
 
 ### 로그에 credential이 노출됨
 

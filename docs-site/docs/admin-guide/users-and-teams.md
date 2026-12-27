@@ -109,6 +109,8 @@ After they register, a `super_admin` adds them to the right team and assigns the
 
 ## Onboarding teammates {#onboarding-teammates}
 
+Replace `<your-host>` with the address of your portal.
+
 Only a super admin changes team membership; there is no way to delegate it to a Team Admin. The flow is:
 
 1. Create the team at `/admin/teams` with **New team**.

@@ -66,14 +66,16 @@ The portal exposes a `POST /v1/approvals` endpoint for clients that need to seed
 3. The drawer shows the component, project, team, status, requester and decider. It does not show the license or obligations: read them on the project's **Components** and **Compliance** tabs.
 4. Choose **Approve** or **Reject**. For a component request the drawer has no note field. To keep a note for audit, set `decision_note` (up to 2000 characters) through the API:
 
+   Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` comes from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
    ```bash
    # Read the current version from the ETag response header
-   curl -sS -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
+   curl -sS -D - -o /dev/null -H "Authorization: Bearer $ACCESS_TOKEN" \
      https://<your-host>/v1/approvals/<request-uuid>
 
    # Send that value in If-Match, quotes included
    curl -sS -X PATCH https://<your-host>/v1/approvals/<request-uuid>/transition \
-     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+     -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
      -H 'If-Match: "<version>"' \
      -d '{"action": "approved", "decision_note": "Dynamic linking only, notice added"}'
    ```
@@ -99,9 +101,11 @@ underlying component as forbidden in the build gate — the gate
 evaluates the `forbidden` license tier only (see [Merge gates](./merge-gates.md)). The Rejected verdict is
 recorded on the approval row and in the audit log for evidence, but in this release it does **not** block CI: a subsequent scan still classifies
 the component as `conditional` and the build proceeds. Until
-promotion-on-rejection lands (the roadmap), enforce the verdict
-out-of-band — e.g. open a tracking issue against the project and
-remove the dependency in code review.
+promotion-on-rejection lands (the roadmap), enforce the verdict in
+one of two ways: remove the dependency in code review, or make the license
+block the build by setting its tier to `forbidden` in the
+[license policy](../reference/license-policies.md#category_overrides) (**Policies → Category overrides**). The second way
+reaches every component under that license in the policy's scope.
 :::
 
 ## Cross-project approvals
@@ -249,7 +253,7 @@ After disposing a request:
 <!-- docs-uat: id=approvals-state-badge-updates kind=ui harness=approvalsDispose tier=nightly -->
 1. The state badge updates immediately.
 <!-- docs-uat: id=approvals-audit-recorded kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-2. The audit log records an `update` row for `component_approvals` with `previous_status`, `new_status`, `decision_note` in the diff.
+2. The audit log records an `update` row for `component_approvals` with `previous_status`, `new_status`, `decision_note` in the diff. A super admin reads it on `/admin/audit` by filtering the target table and the action; an operator with database access can count it with the query below.
 
    ```sql
    SELECT count(*) FROM audit_logs
@@ -261,7 +265,7 @@ After disposing a request:
    ```
 
 <!-- docs-uat: id=approvals-requester-notified kind=sql ctx=postgres expect=rows:>0 retry=10x3s tier=nightly -->
-3. The original requester (if any) receives an in-app notification, and a Slack or Teams message when that channel is configured and on in their preferences.
+3. The original requester (if any) receives an in-app notification, and a Slack or Teams message when that channel is configured and on in their preferences. The requester sees the in-app notification under the bell; the query below is for operators with database access.
 
    ```sql
    SELECT count(*) FROM notifications
@@ -278,11 +282,11 @@ The request was already disposed (Approved / Rejected). The default queue view f
 
 ### Cannot start review on a request
 
-You need Team Admin or higher on the project's owning team. Ask a team admin to delegate, or change the project's owning team.
+You need to be a direct Team Admin of the project's group, or a super admin. A Team Admin who only inherits access from a group above can see the request but gets `403`. Ask a direct Team Admin of the group to decide it.
 
 ### Rejected verdict did not block the next CI build
 
-By design in this release — see the [Rejected verdict caveat](#rejected-verdict). The build gate evaluates the `forbidden` license tier only; the approval verdict does not back-propagate to the underlying license category. To block the build, either remove the dependency or escalate the underlying license to `forbidden` via the classifier-dictionary patch path (Operator-only).
+By design in this release, see the [Rejected verdict caveat](#rejected-verdict). The build gate evaluates the `forbidden` license tier only; the approval verdict does not back-propagate to the underlying license category. To block the build, remove the dependency, or change the license's tier to `forbidden` in the [license policy](../reference/license-policies.md): on the **Policies** screen add a row under **Category overrides** (or set `category_overrides` over the API). It needs no redeploy and counts from the next time the gate is evaluated. The override applies to every component under that license in the policy's scope, not only the rejected one. To keep one component under a license you forbid in general, add a [license exception](../reference/license-policies.md#license_exceptions) for it. [License policy design](../best-practices/policy-design.md#approval-workflow) explains when to use which.
 
 ### Approved verdict still warns in the next scan
 

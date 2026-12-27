@@ -11,7 +11,7 @@ sidebar_label: 알림
 알림 시스템은 관심 있는 프로젝트의 이벤트를 알려 줍니다. 예약 스캔의 완료와 실패, 내가 올린 승인 요청의 결정, 조치 기한을 넘긴 결과, 새로 공개된 악성 패키지 권고, [트리거](#트리거)에 나열한 보안 검사 이벤트입니다. 알림은 **네 채널**(인앱·이메일·Slack·Microsoft Teams)로 나가며, 어떤 채널로 받을지는 전역으로 정합니다. 현재 어떤 이벤트가 어느 채널로 가는지는 [채널별로 보내는 알림](#channels-today)에 정리했습니다.
 
 :::note 대상 독자
-로그인된 모든 사용자. 헤더 종 아이콘과 `/notifications` 페이지는 모든 역할에 표시됩니다. 운영자는 [환경 변수](../reference/env-variables.md)에 나온 `SMTP_*`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL` 설정으로 전송 경로를 구성합니다. 알림은 180일 뒤 삭제됩니다(`NOTIFICATION_RETENTION_DAYS`).
+로그인된 모든 사용자. 다른 사람에게 새 CVE를 메일로 알리는 라우팅 규칙에는 화면이 없고 팀 관리자가 API로 씁니다([규칙 쓰기](#writing-a-rule)). 헤더 종 아이콘과 `/notifications` 페이지는 모든 역할에 표시됩니다. 운영자는 [환경 변수](../reference/env-variables.md)에 나온 `SMTP_*`, `SLACK_WEBHOOK_URL`, `TEAMS_WEBHOOK_URL` 설정으로 전송 경로를 구성합니다. 알림은 180일 뒤 삭제됩니다(`NOTIFICATION_RETENTION_DAYS`).
 :::
 
 :::note
@@ -26,7 +26,7 @@ sidebar_label: 알림
 
 - 0 — 배지 없음.
 - 1–99 — 정확한 개수.
-- 100+ — 레이아웃이 깨지지 않도록 **99+**로 상한 처리.
+- 100+ — 레이아웃이 깨지지 않도록 <strong>99+</strong>로 상한 처리.
 
 ![헤더 종과 읽지 않은 카운트 배지 — 종 우상단의 빨간 원이 현재 읽지 않은 합계를 표시](/img/screenshots/user-notifications-bell.png)
 
@@ -66,9 +66,19 @@ sidebar_label: 알림
 | 채널 | 기본값 | 비고 |
 |---|---|---|
 | 인앱 | 켜짐 | 폴백 채널. 끌 수 없습니다. |
-| 이메일 | 켜짐 | 운영자가 `SMTP_*`를 구성해야 동작. 대부분의 알림은 이메일로 가지 않습니다. [채널별로 보내는 알림](#channels-today)을 참고하세요. |
+| 이메일 | 켜짐(단, 내 알림은 메일로 가지 않음) | 운영자가 `SMTP_*`를 구성해야 동작합니다. 이 스위치는 내 알림을 계정 이메일 주소로 보내지 않습니다. 이메일은 [라우팅 규칙](#routing-rules)이 추가한 주소로만 갑니다. [채널별로 보내는 알림](#channels-today)을 참고하세요. |
 | Slack | 꺼짐 | `SLACK_WEBHOOK_URL` 구성 필요. |
 | Teams | 꺼짐 | `TEAMS_WEBHOOK_URL` 구성 필요. |
+
+### 새 Critical·High CVE를 받는 방법 {#new-cve-alerts}
+
+재매칭이 찾은 새 Critical·High CVE는 내 알림함으로 오지 않습니다. 다음 방법 가운데 하나로 받습니다.
+
+| 방법 | 설정하는 사람 | 받는 곳 |
+|---|---|---|
+| Slack 또는 Teams 메시지 | 운영자가 `.env`에 `SLACK_WEBHOOK_URL` 또는 `TEAMS_WEBHOOK_URL`을 설정합니다 | 웹훅의 채널. 웹훅 하나가 배포 전체를 맡습니다 |
+| 이메일 | 팀 관리자가 종류에 `new_critical_cve`를 적고(0.31.1부터, 그 전 버전은 종류 목록 없이) 이메일 채널과 주소를 지정한 [라우팅 규칙](#writing-a-rule)을 씁니다 | 규칙에 적은 주소 |
+| 포털 안 | 보내는 것이 없습니다. 프로젝트의 **취약점** 탭이나 [대시보드](./dashboard.md)를 엽니다 | 화면 |
 
 ### 채널별로 보내는 알림 {#channels-today}
 
@@ -81,7 +91,7 @@ sidebar_label: 알림
 라우팅 규칙은 프로젝트가 있는 이벤트에만, 그리고 외부 채널용 문안이 있는 종류에만 적용됩니다. `scan_failed`와 `vuln_sla_breach`는 규칙이 맞아도 인앱에만 남습니다.
 
 스위치는 바꾸는 즉시 저장되며 저장 버튼은 따로 없습니다. 저장하는 동안에는
-스위치를 잠시 바꿀 수 없고 섹션 아래에 **저장 중…**이 표시됩니다. 저장에
+스위치를 잠시 바꿀 수 없고 섹션 아래에 <strong>저장 중…</strong>이 표시됩니다. 저장에
 실패하면 스위치가 저장된 값으로 돌아가고 스위치 위에 오류가 표시됩니다.
 다시 바꾸면 저장을 다시 시도합니다.
 
@@ -114,9 +124,9 @@ sidebar_label: 알림
 
 :::note 규칙은 더할 뿐 빼지 않습니다
 조건이 맞는 규칙은 모두 적용되고 결과는 합쳐집니다. 규칙으로 수신자를 빼거나
-누군가 켜 둔 채널을 끌 수는 없습니다. 한 질문에 두 장치가 답하면 침묵시키는
-쪽이 아무도 하지 않은 논쟁에서 이기게 되고, 알림이 조용히 끊긴 사람은 이유를
-알 방법이 없습니다.
+누군가 켜 둔 채널을 끌 수는 없습니다. 규칙으로 알림을 끌 수 있으면 알림이
+아무 표시 없이 끊기는 사람이 생기고 그 이유를 알 방법이 없으므로, 규칙은 더하기만
+합니다.
 
 규칙을 하나도 쓰지 않으면 아무것도 달라지지 않습니다. 모든 알림이 지금까지와
 똑같은 곳으로 갑니다.
@@ -125,23 +135,27 @@ sidebar_label: 알림
 
 ### 규칙 쓰기 {#writing-a-rule}
 
-규칙을 만드는 화면은 없으므로 API를 씁니다. 필드는 `name`(필수, 200자 이하), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients`(최대 50개), `is_active`입니다. 알 수 없는 종류, 심각도, 채널은 `422`로 거절합니다. 규칙은 프로젝트 정보가 있는 이벤트에만 적용되므로 `approval_state_changed`, `malicious_detected` 같은 이벤트에는 닿지 않습니다. 0.31.1부터 새 CVE를 받으려면 `new_critical_cve`를 적습니다. `cve_detected`도 같은 이벤트를 뜻합니다. 그 전 버전은 `new_critical_cve`를 거절하므로 `kinds`를 생략하세요. 한 팀의 High 이상 새 CVE를 보안 팀에 메일로 보내는 예시입니다.
+규칙을 만드는 화면은 없으므로 API를 씁니다. 규칙은 그 팀의 팀 관리자 또는 슈퍼 관리자(`group_admin` 이상)만 쓸 수 있고, 개발자는 팀 관리자에게 요청해야 합니다. `TEAM_ID`는 `GET /auth/me` 응답에서 그 팀의 `team_id`입니다. 필드는 `name`(필수, 200자 이하), `kinds`, `min_severity`, `project_id`, `channels`, `email_recipients`(최대 50개), `is_active`입니다. 알 수 없는 종류, 심각도, 채널은 `422`로 거절합니다. 규칙은 프로젝트 정보가 있는 이벤트에만 적용되므로 `approval_state_changed`, `malicious_detected` 같은 이벤트에는 닿지 않습니다. 0.31.1부터 새 CVE를 받으려면 `new_critical_cve`를 적습니다. `cve_detected`도 같은 이벤트를 뜻합니다. 그 전 버전은 `new_critical_cve`를 거절하므로 `kinds`를 생략하세요. 한 팀의 High 이상 새 CVE를 보안 팀에 메일로 보내는 예시입니다.
+
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
 
 <!-- docs-uat: id=notifications-rule-create-api kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
-curl -sS -X POST https://<your-host>/v1/notification-rules/teams/<team-uuid> \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+curl -sS -X POST "https://<your-host>/v1/notification-rules/teams/${TEAM_ID}" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
   -d '{"name": "Security team: high CVEs", "kinds": ["new_critical_cve"], "min_severity": "high", "channels": ["email"], "email_recipients": ["security@example.com"]}'
 ```
 
 규칙은 `DELETE /v1/notification-rules/{rule_id}`로 지웁니다(`204`).
 
-## 종 아이콘은 얼마나 신선한가?
+## 종 아이콘은 얼마나 자주 갱신되나요? {#how-fresh-is-the-bell}
+<span id="종-아이콘은-얼마나-신선한가"></span>
+
 
 프론트엔드는 탭이 활성 상태인 동안 **60초마다** 읽지 않은 개수를 폴링합니다. 두 가지 최적화로 채널을 가볍게 유지합니다.
 
 - 브라우저 탭이 **숨겨진 상태**일 때(Page Visibility API가 `hidden`을 보고하면) 폴링이 **일시 정지**되어 배터리·서버 대역을 아낍니다.
-- 탭이 다시 포커스를 받으면 프론트엔드는 **즉시** 1회 폴링을 발사하여 다음 60초 틱 이전에 배지가 따라잡습니다.
+- 탭이 다시 포커스를 받으면 프론트엔드는 **즉시** 한 번 확인하므로 다음 60초 주기보다 먼저 배지가 갱신됩니다.
 
 여러 포털 탭을 열어둔 경우 각자 독립적으로 폴링하지만 — 읽지 않음 상태는 서버가 정답이므로 카운트는 수렴합니다.
 
@@ -164,8 +178,8 @@ curl -sS -X POST https://<your-host>/v1/notification-rules/teams/<team-uuid> \
 | `account_security` | 로그인 방식이 바뀌었을 때 보냅니다. 2단계 인증이 켜졌을 때, 새 복구 코드가 발급되었을 때, 관리자가 두 번째 인증 수단을 해제했을 때입니다. 해당 계정에 가며 프로필로 연결됩니다. 본인이 한 변경이 아니면 비밀번호를 바꾸고 관리자에게 알리십시오. |
 | `change_request_decided` | 본인이 올린 변경 요청(정책, 서비스 연결, 그 밖의 보호된 설정)이 적용되거나 거절되거나 만료되었을 때 보냅니다. **승인** 화면으로 연결됩니다. |
 | `commit_status_forged` | 포털이 아닌 계정이 프로젝트의 상태 이름으로 커밋 상태를 썼고, 포털이 자신의 상태를 다시 게시했을 때 보냅니다. 프로젝트의 팀 관리자에게 가며 프로젝트의 DevSecOps 탭으로 연결됩니다. |
-| `exception_requested` | 누군가 [탐지 결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
-| `exception_decided` | 내가 요청한 탐지 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
+| `exception_requested` | 누군가 [결과 예외](./devsecops-findings.md#exceptions-request)를 요청해 결정을 기다릴 때 보냅니다. 요청자가 결정할 팀 관리자를 지정했으면 그 사람에게만, 지정하지 않았으면 예외가 속한 그룹의 팀 관리자 모두에게 갑니다(그룹이 접근 권한을 아래로 물려주면 상위 그룹의 팀 관리자도 받습니다). 요청자에게는 보내지 않습니다. **승인** 화면으로 연결됩니다. |
+| `exception_decided` | 내가 요청한 결과 예외가 승인되거나 거절되었을 때 보냅니다. 계정이 활성 상태이고 그 그룹을 아직 볼 수 있을 때만 받습니다. 승인 알림은 그 예외가 닿는 게이트 판정을 다시 매긴다는 것과, 금지 라이선스 같은 다른 차단 사유는 그대로 남는다는 것을 알려 줍니다. |
 
 채널 선택은 전역입니다. **알림 채널** 섹션이 모든 트리거의 전달 채널을 결정합니다. 다만 `vuln_sla_breach`, `malicious_detected`, `account_security`, `change_request_decided`, `commit_status_forged`, `security_check`, `exception_requested`, `exception_decided`는 **인앱 채널로만** 전달되며 이메일·Slack·Teams로는 나가지 않습니다.
 

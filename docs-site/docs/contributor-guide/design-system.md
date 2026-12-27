@@ -75,9 +75,9 @@ All colour decisions reference the CSS custom properties declared in `index.css`
 
 | Token | Hex | Use |
 |---|---|---|
-| `--risk-critical` | `#dc2626` | Critical CVE, forbidden licence, build-blocking finding. |
-| `--risk-high` | `#ea580c` | High-severity CVE, conditional licence at risk. |
-| `--risk-medium` | `#ca8a04` | Medium CVE, conditional licence awaiting review. |
+| `--risk-critical` | `#dc2626` | Critical CVE, forbidden license, build-blocking finding. |
+| `--risk-high` | `#ea580c` | High-severity CVE, conditional license at risk. |
+| `--risk-medium` | `#ca8a04` | Medium CVE, conditional license awaiting review. |
 | `--risk-low` | `#0891b2` | Low CVE. |
 | `--risk-info` | `#71717a` | Neutral informational state. |
 
@@ -126,7 +126,7 @@ See [Severity colour accessibility](#severity-colour-accessibility).
 
 ### Brand accent (W14)
 
-W14 gave the interface an accent, applied to a **whitelist** rather than everywhere: active tab underline, progress indicator, empty states, and the login gateway. The active sidebar row took a navy tint and a left bar until 2026-12; it now uses the neutral selected fill (`--accent`) and semibold text, as selection is neutral (principle 6). It was the mark's teal until 2026-11, when the accent moved to navy; teal now appears only in the logo. Links and the `accent` badge tone (categories and decorative labels such as a licence id or a report type) also take `--brand`.
+W14 gave the interface an accent, applied to a **whitelist** rather than everywhere: active tab underline, progress indicator, empty states, and the login gateway. The active sidebar row took a navy tint and a left bar until 2026-12; it now uses the neutral selected fill (`--accent`) and semibold text, as selection is neutral (principle 6). It was the mark's teal until 2026-11, when the accent moved to navy; teal now appears only in the logo. Links and the `accent` badge tone (categories and decorative labels such as a license id or a report type) also take `--brand`.
 
 | Token | Hex | Use | Contrast |
 |---|---|---|---|
@@ -449,7 +449,7 @@ Tokens say which colour and size exist; these rules say how a screen uses them. 
 
 ### Microcopy {#microcopy}
 
-13. **Short plain sentences.** Say where a number comes from and what it does not cover, next to the number. Describe, do not judge ("3 components have no licence" rather than "Licence coverage is poor"). The same concept has the same name everywhere, and the same name BomLens uses for it.
+13. **Short plain sentences.** Say where a number comes from and what it does not cover, next to the number. Describe, do not judge ("3 components have no license" rather than "License coverage is poor"). The same concept has the same name everywhere, and the same name BomLens uses for it.
 
 ### Motion and shortcuts {#motion-and-shortcuts}
 
@@ -496,13 +496,13 @@ Below the body, `source` and `limit` add a footnote (DA-4). `source` is one sent
 
 `apps/frontend/src/components/primer/DistributionBar.tsx` · `distributionSegments.ts`
 
-An 8 px bar with rounded ends and a 2 px gap between segments, one segment per non-zero class, sized by its count. The bar is one image with a text alternative. Under it, the legend: `legend="cells"` is the severity grid (shape and number over the label), `legend="chips"` the row of outlined licence chips. A legend entry with a count is a link (`to`) or a filter button (`onSelect`, with `aria-pressed` when `selected` is set); a zero entry is dimmed and inert. A selected chip is neutral near-black, never the accent. `severitySegments` and `licenseClassSegments` build the segments with the right shapes and colours.
+An 8 px bar with rounded ends and a 2 px gap between segments, one segment per non-zero class, sized by its count. The bar is one image with a text alternative. Under it, the legend: `legend="cells"` is the severity grid (shape and number over the label), `legend="chips"` the row of outlined license chips. A legend entry with a count is a link (`to`) or a filter button (`onSelect`, with `aria-pressed` when `selected` is set); a zero entry is dimmed and inert. A selected chip is neutral near-black, never the accent. `severitySegments` and `licenseClassSegments` build the segments with the right shapes and colours.
 
-### Severity and licence class labels {#severity-and-licence-class-labels}
+### Severity and license class labels {#severity-and-licence-class-labels}
 
 `apps/frontend/src/components/primer/SeverityLabel.tsx` · `LicenseClassLabel.tsx` · `Marker.tsx`
 
-An outlined pill with a 10 px shape, the word and an optional count in its own `tabular-nums` node. Severity: Critical ◆, High ▲, Medium ●, Low ■, Info ○, None and Unknown –. The outline takes the grade colour, the word its `-foreground` shade and the shape the grade colour itself; the fill is the surface. `quiet` keeps a neutral outline for dense lists, except on Critical. `plain` is for a table column of grades: no outline, the word in muted text and the colour on the shape only, with Critical (and a forbidden licence) keeping its word in body text. The Components table draws its Policy and Severity columns this way. Licence classes have their own shapes, apart from the severity set: forbidden a plus, conditional a hexagon, allowed an open ring ○, unknown a dash –, coloured with the status tokens (forbidden is the danger status, not the Critical grade). `SeverityBadge` and `LicenseCategoryBadge` render through these and keep their test ids (`severity-badge-<grade>`, `license-category-badge-<class>`).
+An outlined pill with a 10 px shape, the word and an optional count in its own `tabular-nums` node. Severity: Critical ◆, High ▲, Medium ●, Low ■, Info ○, None and Unknown –. The outline takes the grade colour, the word its `-foreground` shade and the shape the grade colour itself; the fill is the surface. `quiet` keeps a neutral outline for dense lists, except on Critical. `plain` is for a table column of grades: no outline, the word in muted text and the colour on the shape only, with Critical (and a forbidden license) keeping its word in body text. The Components table draws its Policy and Severity columns this way. License classes have their own shapes, apart from the severity set: forbidden a plus, conditional a hexagon, allowed an open ring ○, unknown a dash –, coloured with the status tokens (forbidden is the danger status, not the Critical grade). `SeverityBadge` and `LicenseCategoryBadge` render through these and keep their test ids (`severity-badge-<grade>`, `license-category-badge-<class>`).
 
 ### Filter bar {#filter-bar}
 
@@ -541,9 +541,9 @@ The building blocks a screen is made of and the component that draws each, all u
 | Summary box | `SummaryBox` | `primer/SummaryBox.tsx` | Muted head with title and subtitle, rows or a body, source and limit footnote |
 | Count row | `SummaryCountRow`, `SummaryRowLink` | `primer/SummaryCountRow.tsx`, `primer/SummaryRowLink.tsx` | Icon, two lines, Counter, chevron; opens the rows it counts, a zero is inert |
 | Metric row (portal-specific) | `SummaryMetricRow` | `primer/SummaryMetricRow.tsx` | Label, value, change, sparkline, source and time window |
-| Distribution bar and legend | `DistributionBar` | `primer/DistributionBar.tsx`, `primer/distributionSegments.ts` | 8 px segmented bar; severity cells or licence chips as the legend |
+| Distribution bar and legend | `DistributionBar` | `primer/DistributionBar.tsx`, `primer/distributionSegments.ts` | 8 px segmented bar; severity cells or license chips as the legend |
 | Severity label | `SeverityLabel` (through `SeverityBadge`) | `primer/SeverityLabel.tsx` | Outlined pill with shape, word and count |
-| Licence class label | `LicenseClassLabel` (through `LicenseCategoryBadge`) | `primer/LicenseClassLabel.tsx` | The licence class shapes, coloured with the status tokens |
+| License class label | `LicenseClassLabel` (through `LicenseCategoryBadge`) | `primer/LicenseClassLabel.tsx` | The license class shapes, coloured with the status tokens |
 | Shape marker | `Marker` | `primer/Marker.tsx` | The bare 10 px shape for legends and dense cells |
 | Counter | `Counter` | `primer/Counter.tsx` | Small rounded count in a sentence, chip or tab; a zero is muted |
 | Counted filter chips | `FilterChips` | `primer/FilterChips.tsx` | Single-choice filter whose chips carry their row counts |
@@ -600,7 +600,7 @@ The building blocks a screen is made of and the component that draws each, all u
 - Sortable column headers show a 12 px chevron next to the label.
 - Row hover uses `bg-muted/50` with a 150 ms transition.
 - For 1 k+ rows use virtual scrolling (`react-virtuoso`).
-- Severity columns always pair the colour with the word and the shape; see [Severity and licence class labels](#severity-and-licence-class-labels).
+- Severity columns always pair the colour with the word and the shape; see [Severity and license class labels](#severity-and-licence-class-labels).
 - Row actions are icon buttons in `RowActions`, not outlined buttons in every row.
 
 ### Drawer (`PrimerDialog`, `position="right"`)
@@ -609,7 +609,7 @@ The building blocks a screen is made of and the component that draws each, all u
 - `shadow-lg` for the drawer panel.
 - 200 ms `ease-out` slide.
 - Drawer state is **URL-encoded** (`?drawer=component:abc123`) so it survives reload.
-- Use the drawer for **quick checks** - a tabular row's full payload, a CVE's CVSS breakdown, a component's licence chain. Use page navigation for **deep work** - bulk edit, multi-step approval, scan configuration.
+- Use the drawer for **quick checks** - a tabular row's full payload, a CVE's CVSS breakdown, a component's license chain. Use page navigation for **deep work** - bulk edit, multi-step approval, scan configuration.
 
 ### Dialog (`PrimerDialog`)
 
@@ -664,7 +664,7 @@ New components are built on the `@primer/react` package, with `@primer/primitive
 - **Colour paths.** `npm run token:lint` also flags Primer's `sx` colour keys and direct reads of `var(--fgColor-*)`, `var(--bgColor-*)` and `var(--borderColor-*)` outside `src/primer.css`. These bypass the risk and status tokens.
 - **Shared parts.** `Button`, `Input`, `Textarea`, `Label`, `Banner`, `Notice` and `alert` (messages), `PrimerDialog`, `ComboboxPopover` (searchable picker), `multi-select`, `tabs`, `switch`, `progress`, `Skeleton` and `skeletons`, `toast`, `CommandPalette`, `sortable-column-header`, `copy-button`, `badge`, `card`, `typography`. Where Primer has no equivalent, the part keeps a headless library for behaviour (`cmdk` for the palette and picker lists, Radix for tabs, progress and the filter menus, `react-virtuoso` for long tables) and takes its look from the tokens.
 - **Banners.** A notice above a screen's content is a `Banner` (Primer's Banner): a title line, a short description, and long text folded behind **Details**. Several notices of one kind are one banner with a line each (`BannerItem`), not a stack of boxes. A critical banner has the page's surface and border and a red icon; warning, info and success banners have a light tint of their status colour in the light theme and the card surface in the dark theme. `Notice` and `alert` follow the same colours for messages inside a form or a box.
-- **Budgets and notices.** `npm run bundle:budget` limits the total gzip size of the CSS to 76 KB in addition to the 390 KB entry chunk. `npm run build` also writes `dist/licenses/frontend-third-party.txt`, the licence text of every production dependency, which the web build serves and the image carries at `/licenses/`.
+- **Budgets and notices.** `npm run bundle:budget` limits the total gzip size of the CSS to 76 KB in addition to the 390 KB entry chunk. `npm run build` also writes `dist/licenses/frontend-third-party.txt`, the license text of every production dependency, which the web build serves and the image carries at `/licenses/`.
 
 ## Micro-interaction guide
 

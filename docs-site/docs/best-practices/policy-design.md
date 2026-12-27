@@ -33,13 +33,13 @@ Design the license side and the vulnerability side separately — they use diffe
 
 ## License tiers: the three buckets {#license-tiers}
 
-Every license resolves to one of three tiers. This is the spine of license policy:
+Every license the catalog or your policy names resolves to one of three tiers. This is the spine of license policy. A license that neither names is **unknown**; see [the uncatalogued-license posture](#unknown-posture).
 
 | Tier | Meaning | Gate behaviour | Examples |
 |---|---|---|---|
 | **Forbidden** | Blocks the build | Fail | AGPL, GPL, SSPL, BUSL |
 | **Conditional** | Needs legal review + approval | Pass, but raises an approval request | LGPL, MPL, EPL, CDDL |
-| **Permitted** | Use freely | Pass | MIT, Apache-2.0, BSD, ISC |
+| **Allowed** | Use freely | Pass | MIT, Apache-2.0, BSD, ISC |
 
 Without a policy the portal classifies against a fixed built-in catalog. A [license policy](../reference/license-policies.md) makes that classification editable data — you can forbid a normally-permitted license, waive a normally-forbidden one for a single component, or set the posture for uncatalogued licenses — all at runtime, no redeploy. Resolve the scope precedence (team policy, else org default, else built-in catalog) as described in [effective policy resolution](../reference/license-policies.md#effective-policy-resolution).
 
@@ -49,7 +49,7 @@ Author one **org-default** policy as `super_admin` for the house rules, then let
 
 ### The uncatalogued-license posture is a real decision {#unknown-posture}
 
-`unknown_license_category` decides how a license absent from both the catalog and your overrides is treated. The default is `conditional` — an unknown license routes to approval rather than silently passing or hard-blocking. Keep it there unless you have a specific reason: `allowed` lets genuinely unknown terms ship unreviewed, and `forbidden` turns every misparsed or novel license into a build failure.
+`unknown_license_category` decides how a license absent from both the catalog and your overrides is treated. The default is `conditional`: the gate then treats an unknown license as conditional, so it neither passes silently nor blocks. It does not open an approval request by itself, since requests open for components whose license has the conditional tier; the component shows as **Unknown** for a person to review. Keep it there unless you have a specific reason: `allowed` lets genuinely unknown terms ship unreviewed, and `forbidden` turns every misparsed or novel license into a build failure.
 
 ## When to use the approval workflow {#approval-workflow}
 
@@ -76,8 +76,8 @@ The severity model is fixed: **Critical** open findings block (unless the policy
 
 A policy that blocks every build on rollout gets disabled or bypassed within a week. Ratchet instead:
 
-1. **Observe.** Roll the gate out in report-only spirit — keep the default thresholds, do not add overrides, and let the team see verdicts on PRs without a wall of red. Watch the dashboard for the real distribution of licenses and severities.
-2. **Codify the house rules.** Author the org-default policy from what you observed: forbid what legal already forbids, set the uncatalogued posture, add exceptions for the handful of waived dependencies you actually ship.
+1. **Observe.** The portal has no report-only setting: with the default thresholds a forbidden license, a Critical CVE or a known-malicious package already fails the gate. To let the team see verdicts without blocking builds, run the CI job in advisory mode ([GitHub Action](../ci-integration/github-actions.md#advisory-mode-dont-fail-just-report), [GitLab CI](../ci-integration/gitlab-ci.md#advisory-mode), [Jenkins](../ci-integration/jenkins.md#advisory-mode-dont-fail-the-build): `TRUSTEDOSS_FAIL_ON_GATE` set to `false`). Add no overrides yet. Watch the dashboard for the real distribution of licenses and severities, and switch the jobs back to blocking when the policy is ready.
+2. **Codify the organization's default rules.** Author the org-default policy from what you observed: forbid what legal already forbids, set the uncatalogued posture, add exceptions for the handful of waived dependencies you actually ship.
 3. **Tighten per team.** Where a team's risk profile warrants it, override toward `forbidden` and, once triage is a habit, set an EPSS threshold in the team's build gate policy. Each tightening step is a policy edit (no redeploy), so you can move one team at a time.
 
 :::caution Tightening reclassifies existing components

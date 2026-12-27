@@ -13,12 +13,11 @@ license identifiers map to the risk categories `allowed`, `conditional`, and
 built-in catalog. A policy makes that classification *data* you can edit at
 runtime — no redeploy.
 
-:::note Status
-The policy **data model + CRUD API**, the **dynamic build-gate evaluation**
-(including hardened compound-SPDX resolution), and the **in-app editor** are now
-wired: an effective, enabled policy changes the gate's forbidden-license verdict
-for that team. See [Editing policies in the portal](#editing-policies-in-the-portal)
-and [Dynamic gate evaluation](#dynamic-gate-evaluation) below.
+:::note What a policy changes
+An effective, enabled policy changes the gate's forbidden-license verdict for
+its team. You edit it in the portal ([Editing policies in the
+portal](#editing-policies-in-the-portal)) or over the API, and the gate reads it
+on its next evaluation ([Dynamic gate evaluation](#dynamic-gate-evaluation)).
 :::
 
 ## Scopes
@@ -271,9 +270,11 @@ existence-hide (a non-super-admin sees `404`).
 
 ### Example
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and `TEAM_ID` come from [Get a token and the IDs](./api-overview.md#get-a-token-and-ids).
+
 ```bash
-curl -X PUT https://<portal>/v1/license-policies/teams/$TEAM_ID \
-  -H "Authorization: Bearer $JWT" \
+curl -X PUT https://<your-host>/v1/license-policies/teams/$TEAM_ID \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
         "name": "Engineering policy",

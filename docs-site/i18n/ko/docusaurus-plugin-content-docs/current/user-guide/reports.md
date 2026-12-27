@@ -17,7 +17,7 @@ sidebar_label: 보고서
 
 1. 프로젝트 열기.
 2. **보고서** 탭 클릭.
-3. **Vulnerability report** 카드에서 **PDF 보고서 다운로드** 또는 **Excel 다운로드**를 클릭. 문서가 생성되는 동안 버튼에 **생성 중…**이 표시되고, 이어서 다운로드가 시작됩니다.
+3. **Vulnerability report** 카드에서 **PDF 보고서 다운로드** 또는 **Excel 다운로드**를 클릭. 문서가 생성되는 동안 버튼에 <strong>생성 중…</strong>이 표시되고, 이어서 다운로드가 시작됩니다.
 
 파일명은 `vulnerability-report-<project>.pdf` 또는 `vulnerability-report-<project>.xlsx`. 직전 시도에서 오류가 있으면 버튼 옆에 인라인으로 표시되며, 각 다운로드는 보고서 탭의 내보내기 이력 표에 기록됩니다.
 
@@ -33,11 +33,13 @@ sidebar_label: 보고서
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=vulns-api-report-pdf kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
 ```
 
 <!-- docs-uat: id=vulns-report-xlsx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx expect=status:200 retry=5x2s tier=nightly -->
@@ -47,10 +49,10 @@ Excel 엔드포인트는 `.xlsx` 워크북 바이트를 반환합니다:
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
 ```
 
-PDF 응답은 `application/pdf`, Excel 응답은 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`입니다. 둘 다 `Content-Disposition: attachment`가 설정되며(`-OJ` 플래그는 서버가 제공한 파일명으로 저장하도록 curl에 지시), 항상 **가장 최근에 성공한 스캔(latest succeeded)**을 반영합니다 — 특정 과거 스캔 ID로 고정하는 기능은 현재 릴리스에서 지원되지 않습니다.
+PDF 응답은 `application/pdf`, Excel 응답은 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`입니다. 둘 다 `Content-Disposition: attachment`가 설정되며(`-OJ` 플래그는 서버가 제공한 파일명으로 저장하도록 curl에 지시), 항상 <strong>가장 최근에 성공한 스캔(latest succeeded)</strong>을 반영합니다 — 특정 과거 스캔 ID로 고정하는 기능은 현재 릴리스에서 지원되지 않습니다.
 
 | 상태 | 의미 |
 |---|---|

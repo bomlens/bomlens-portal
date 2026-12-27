@@ -17,7 +17,7 @@ sidebar_label: 보고서 형식 템플릿
 
 조직당 행 하나이며, PDF/HTML 보고서에만 적용됩니다. 별도의 Excel 보고서는 자체적으로 더 넓은 열 구성을 유지하며 이 설정의 영향을 받지 않습니다.
 
-- `header_text`(8,000자 이하)와 `org_label`(200자 이하)은 마크업이 아니라 순수 텍스트이며, 더 길면 `422`로 거절합니다. 조직 UUID는 `GET /v1/admin/organizations` 응답에 있고, `${JWT}`는 슈퍼 관리자가 `POST /auth/login`으로 받은 `access_token`입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
+- `header_text`(8,000자 이하)와 `org_label`(200자 이하)은 마크업이 아니라 순수 텍스트이며, 더 길면 `422`로 거절합니다. 조직 UUID는 `GET /v1/admin/organizations` 응답에 있고, `${ACCESS_TOKEN}`은 슈퍼 관리자가 `POST /auth/login`으로 받은 `access_token`입니다. `header_text`는 보고서 머리글 아래에 한 줄을 더하고, `org_label`은 "BomLens Portal" 브랜드 표기를 대체합니다. 둘 다 보고서가 다른 값에 이미 적용하는 것과 같은 방식으로 HTML 이스케이프됩니다.
 - `vulnerability_columns`와 `component_columns`는 각각 고정된 어휘의 **부분집합**입니다. 열을 더 적게 고른다고 해서 열의 순서를 바꾸거나 이름을 바꾸거나 값을 계산하지 않습니다. 지정하지 않은 열을 숨길 뿐이고, 남은 열은 전체 보고서가 이미 쓰는 순서 그대로 나옵니다.
 - 취약점 열: `cve`, `cvss`, `summary`, `status`.
 - 컴포넌트 열: `name`, `version`, `license`, `severity`, `vulns`.
@@ -29,11 +29,13 @@ PDF 엔드포인트는 `vulnerability_columns`·`component_columns`를 반복 �
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=report-format-request-override kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.pdf?vulnerability_columns=cve&vulnerability_columns=status"
 ```
 
 고정된 어휘 밖의 열 이름은 쿼리 문자열에서 왔든 이 행에 대한 `PUT`에서 왔든 `422 Unprocessable Entity`로 거부됩니다.
@@ -42,8 +44,8 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 <!-- docs-uat: id=report-format-template-put kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X PUT "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+curl -sS -X PUT "https://<your-host>/v1/report-format-templates/org/<organization-uuid>" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"org_label": "Acme Corp", "vulnerability_columns": ["cve", "cvss", "status"]}'
 ```
 
@@ -53,8 +55,8 @@ curl -sS -X PUT "https://trustedoss.example.com/v1/report-format-templates/org/<
 
 <!-- docs-uat: id=report-format-template-get kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -H "Authorization: Bearer ${JWT}" \
-  "https://trustedoss.example.com/v1/report-format-templates/org/<organization-uuid>"
+curl -sS -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "https://<your-host>/v1/report-format-templates/org/<organization-uuid>"
 ```
 
 `404 Not Found`은 조직이 아직 행을 쓰지 않았다는 뜻일 뿐, 오류가 아닙니다. 같은 경로에 `DELETE`를 보내면 제거되고, 다음 요청부터 보고서는 서식 없는 출력으로 돌아갑니다.

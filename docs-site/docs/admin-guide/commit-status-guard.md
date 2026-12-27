@@ -68,7 +68,7 @@ check in the branch protection rule or ruleset of the target branch.
 
 Add a project webhook in GitLab (**Settings > Webhooks**):
 
-- URL: `https://<portal>/v1/webhooks/gitlab/projects/<project-id>/pipeline`,
+- URL: `https://<your-host>/v1/webhooks/gitlab/projects/<project-id>/pipeline`,
   with the portal project's id;
 - Secret token: the project's webhook secret (see
   [Issuing a webhook secret](../ci-integration/webhooks.md#issuing-a-webhook-secret));
@@ -87,7 +87,7 @@ fork the pinned scan still fails, so its pending status stays
 ### GitHub {#webhooks-github}
 
 In the settings of the GitHub App whose credential is registered in the
-portal, set the webhook URL to `https://<portal>/v1/webhooks/github-app` and
+portal, set the webhook URL to `https://<your-host>/v1/webhooks/github-app` and
 the webhook secret to the one registered with the credential, and subscribe
 the app to **Pull request** events. The portal posts the pending status on the
 pull request's head commit when it is opened, reopened or updated.

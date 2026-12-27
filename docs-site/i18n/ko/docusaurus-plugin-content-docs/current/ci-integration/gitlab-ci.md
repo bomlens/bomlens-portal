@@ -32,7 +32,7 @@ sidebar_label: GitLab CI
 :::
 
 :::note 대상 독자
-GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. 포털용 API Key가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
+GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. 포털용 API 키가 필요합니다 — [API keys](../admin-guide/api-keys.md) 참고.
 :::
 
 ## 빠른 시작
@@ -46,6 +46,8 @@ GitLab CI/CD를 사용하는 GitLab 프로젝트를 운영하는 엔지니어. �
 게이트가 실패하면 잡이 실패합니다. `TRUSTEDOSS_GATE_MODE`를 설정하지 않았을 때 템플릿이
 이렇게 동작합니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오.
+
 <!-- docs-uat: id=gitlab-quickstart-pipeline kind=manual tier=manual -->
 ```yaml
 # .gitlab-ci.yml
@@ -53,7 +55,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_API_URL: 'https://<your-host>'
   TRUSTEDOSS_PROJECT_ID: '<프로젝트 UUID>'
   # TRUSTEDOSS_API_KEY는 masked CI/CD 변수입니다 — 여기에 절대 적지 마세요.
 ```
@@ -101,7 +103,9 @@ variables:
 
 ## 셋업
 
-### 1. API Key 생성
+### 1. API 키 생성
+<span id="1-api-key-생성"></span>
+
 
 포털에서 **통합** 화면의 **API 키 생성**을 누릅니다. 이 파이프라인이 스캔할 프로젝트에 `project` scope로 묶거나, 팀이 소유한 모든 프로젝트를 덮으려면 `team`을 고르세요. "이 키가 할 수 있는 일"은 "읽기·쓰기"로 설정하세요. 스캔을 실행하는 동작이라 기본값인 읽기 전용 키는 거부됩니다. 그 외에는 발급자의 역할을 그대로 물려받습니다. [API keys](../admin-guide/api-keys.md) 참고.
 
@@ -113,11 +117,11 @@ GitLab 프로젝트에서 **Settings → CI/CD → Variables → Add variable**.
 - Value — 전체 Key(`tos_<prefix>_<secret>`)
 - Type — `Variable`
 - Flags — **Masked**(yes), **Protected**(이 키를 쓰는 파이프라인이 모두 보호된 ref에서 돌 때만. MR 파이프라인은 보통 그렇지 않습니다)
-- Environment scope: `trusca-upload`. 0.26.0 이상의 템플릿을 쓸 때만 지정합니다(이 문서의 include도 해당합니다). 0.25.0 이하에서는 `*`로 둡니다. 범위를 지정하면 잡이 Key를 받지 못합니다
+- Environment scope: 기본값 `*`로 두면 항상 동작합니다. Key를 받는 잡을 제한하려면 템플릿이 선언한 환경 `trusca-upload`를 지정합니다(이름은 제품 이름이 바뀌기 전의 것입니다). 이 값은 0.26.0 이상의 템플릿에서만 쓸 수 있으며 이 문서의 include도 해당합니다. 0.25.0 이하에서는 `*`로 두십시오. 범위를 지정하면 잡이 Key를 받지 못합니다
 
 masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니다.
 
-환경 범위를 지정하면 `trusca-upload` 환경을 선언한 잡만 Key를 받습니다. `.trustedoss-sca`는 이 환경을 `action: access`로 선언하며, 배포 기록은 생기지 않습니다. 기본 범위(`*`)도 그대로 동작하고, 이때는 파이프라인의 모든 잡이 Key를 받습니다. 환경 범위를 지정한 변수는 `rules:`에서 보이지 않습니다. Key 변수를 조건으로 쓰는 잡은 조건을 바꿔야 하며, 바꾸지 않으면 파이프라인에서 빠집니다. 환경 범위는 브랜치에서 `.gitlab-ci.yml`을 고칠 수 있는 사람을 막지 못합니다. 그 사람은 환경을 선언해 Protected가 아닌 Key를 읽을 수 있습니다. SARIF 업로드와 두 번째 Key는 [SARIF 결과 업로드](./sarif-upload.md#gitlab-ci)를 보세요.
+`trusca-upload` 범위를 지정하면 그 환경을 선언한 잡만 Key를 받습니다. `.trustedoss-sca`는 이 환경을 `action: access`로 선언하며, 배포 기록은 생기지 않습니다. 기본 범위(`*`)도 그대로 동작하고, 이때는 파이프라인의 모든 잡이 Key를 받습니다. 환경 범위를 지정한 변수는 `rules:`에서 보이지 않습니다. Key 변수를 조건으로 쓰는 잡은 조건을 바꿔야 하며, 바꾸지 않으면 파이프라인에서 빠집니다. 환경 범위는 브랜치에서 `.gitlab-ci.yml`을 고칠 수 있는 사람을 막지 못합니다. 그 사람은 환경을 선언해 Protected가 아닌 Key를 읽을 수 있습니다. SARIF 업로드와 두 번째 Key는 [SARIF 결과 업로드](./sarif-upload.md#gitlab-ci)를 보세요.
 
 ### 3. URL과 프로젝트 ID 설정
 
@@ -133,7 +137,7 @@ masked 플래그는 잡 로그에 Key가 그대로 노출되는 것을 막습니
 | 변수 | 필수 | 기본값 | 설명 |
 |---|---|---|---|
 | `TRUSTEDOSS_API_URL` | yes | — | 포털 base URL. |
-| `TRUSTEDOSS_API_KEY` | yes | — | API Key(masked CI/CD 변수). |
+| `TRUSTEDOSS_API_KEY` | yes | — | API 키(masked CI/CD 변수). |
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | 프로젝트 UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` 또는 `container`. |
 | `TRUSTEDOSS_IMAGE_REF` | `container`일 때 | — | 포털이 받아 올 이미지입니다. 예: `registry.example.com/acme/api:1.4.0`. 잡이 실행되기 전에 푸시해 두세요. |
@@ -157,7 +161,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/bomlens/bomlens-portal/v0.31.0/templates/gitlab-ci.yml'
 
 variables:
-  TRUSTEDOSS_API_URL: 'https://trustedoss.example.com'
+  TRUSTEDOSS_API_URL: 'https://<your-host>'
   TRUSTEDOSS_PROJECT_ID: '<프로젝트 UUID>'
   TRUSTEDOSS_FAIL_ON_GATE: 'false'
 

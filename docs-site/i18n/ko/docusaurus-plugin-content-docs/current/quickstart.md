@@ -2,7 +2,7 @@
 id: quickstart
 title: Quickstart
 description: dev Docker Compose 스택과 데모 데이터셋으로 노트북에서 BomLens Portal을 띄우고, 실제 저장소 첫 스캔까지 실행합니다.
-sidebar_label: Quickstart
+sidebar_label: 빠른 시작
 slug: /quickstart
 ---
 
@@ -116,8 +116,8 @@ Frontend 팀의 관리자 자리도 가지고 있고, 로그인 화면이 안내
    approvals → trivy → finalize)를 실시간으로 보여줍니다. 작은 저장소는 몇 분이면 끝나고, 탭을
    닫아도 스캔은 워커에서 계속 실행됩니다.
 5. 스캔이 성공하면 **컴포넌트** 탭에 발견된 패키지가, **취약점**
-   탭에 미해결 결과가 나타납니다. **업그레이드별** 보기로 전환하면 결과를
-   해결하는 정확한 버전 인상 목록을 볼 수 있습니다.
+   탭에 미해결 결과가 나타납니다. **그룹화**를 **업그레이드별**로 바꾸면 결과를
+   해결하는 정확한 버전 올림 목록을 볼 수 있습니다.
 
 개발용 스택은 scancode 단계를 건너뜁니다(`SCANCODE_MAX_FILES`가 `0`). 그래서 직접
 작성한 소스 파일에서는 라이선스를 탐지하지 않습니다.

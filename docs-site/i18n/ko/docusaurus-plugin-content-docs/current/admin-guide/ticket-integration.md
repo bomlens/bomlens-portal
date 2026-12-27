@@ -118,13 +118,15 @@ sidebar_label: 티켓 연동
 [API 토큰](https://id.atlassian.com/manage-profile/security/api-tokens)이며,
 비밀번호가 아닙니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=vuln-ticket-credential-put kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -X PUT \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"host":"mycompany.atlassian.net","username":"bot@example.com","api_token":"'"$JIRA_API_TOKEN"'"}' \
-  "https://trustedoss.example.com/v1/admin/organizations/$ORG_ID/ticket-credentials"
+  "https://<your-host>/v1/admin/organizations/$ORG_ID/ticket-credentials"
 ```
 
 `host`는 붙여 넣은 티켓 링크에 그대로 나오는 추적 시스템의 호스트입니다

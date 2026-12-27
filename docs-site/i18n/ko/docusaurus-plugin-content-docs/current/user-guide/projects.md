@@ -23,6 +23,7 @@ sidebar_label: 프로젝트
 | **Git URL** | 선택. 스캔 파이프라인이 클론할 git URL이며, 비우면 스캔할 때 `.zip`이나 폴더를 올립니다. HTTPS를 쓰세요([트러블슈팅](#트러블슈팅) 참고). 사설 저장소에는 저장한 자격 증명이 필요합니다 — [사설 저장소](#사설-저장소)를 보세요. |
 | **기본 브랜치 (Default branch)** | 프로젝트의 주 브랜치(기본값 `main`). 포털은 각 스캔의 ref를 이 값과 비교해 기본 브랜치 스캔과 다른 ref의 스캔을 구분합니다. **스캔** 버튼이 클론하는 브랜치를 정하지는 않습니다. [소스 스캔의 브랜치 선택](./scans.md#ui에서)을 참고하세요. 생성 후 **프로젝트 설정**에서 수정. |
 | **가시성 (Visibility)** | `team` (현재 허용되는 유일한 값 — 소속 팀 멤버만 조회). 생성 시 자동 설정되며 PATCH로만 변경 가능. |
+| **배포 라이선스 (Outbound license)** | 선택. 이 프로젝트를 배포할 때 적용하는 라이선스이며 SPDX 식별자나 표현식으로 적습니다(`Apache-2.0`, `MIT OR Apache-2.0`). API에서는 `declared_license`입니다. 프로젝트 **설정** 탭에서 입력하며 등록 폼에는 없습니다. **컴플라이언스** 탭이 모든 의존성을 이 값과 비교해 판정합니다([배포 라이선스 충돌](./components-and-licenses.md#outbound-license-conflicts)). 비워 두면 판정하지 않습니다. |
 | **소속 팀 (Owning team)** | 프로젝트가 속한 팀. 글로벌 바에서 선택한 팀이 기본값이며, 여러 팀에 속해 있으면 생성 폼에서 바꿀 수 있습니다. |
 | **소유 조직** | 선택 항목. 본부, 부서, 팀 등 조직에서 부르는 단위를 자유롭게 적습니다. 프로젝트 목록을 좁히는 데 씁니다. |
 | **담당** | 선택 항목. 이름, 팀 별칭, 주소 등 물어볼 곳을 자유롭게 적습니다. |
@@ -124,7 +125,7 @@ sidebar_label: 프로젝트
 | **컴플라이언스** | 라이선스 데이터를 두 가지로 봅니다. SPDX 식별자·티어 기준의 라이선스 목록과, 컴포넌트별 의무사항 및 NOTICE 파일 생성입니다. [컴포넌트·라이선스 → 의무사항](./components-and-licenses.md#의무사항) 참고. |
 | **DevSecOps** | 여섯 보안 검사의 상태, 결과, 예외, 판정. [DevSecOps](./devsecops.md) 참고. |
 | **보고서** | NOTICE / SBOM(CycloneDX / SPDX, byte-stable) / Vuln-PDF / VEX 생성 카드 **+** 프로젝트의 통합 다운로드·익스포트 이력. [보고서 탭](#reports-탭)과 [SBOM](./sbom.md) 참고. |
-| **설정** | 프로젝트 메타데이터, Git 자격 증명, 보관 작업, CI 연동 헬퍼. |
+| **설정** | 프로젝트 메타데이터(이름, 설명, Git URL, 기본 브랜치, **배포 라이선스**, 조직 속성), Git 자격 증명, 보관 작업, CI 연동 헬퍼. |
 
 :::note 이전 탭 링크
 이전 버전에는 라이선스, 의무사항, SBOM, 보안 조치 탭이 따로 있었습니다. `?tab=licenses`, `?tab=obligations`, `?tab=sbom`, `?tab=remediation`을 쓰는 북마크는 지금 그 화면을 담고 있는 탭으로 열립니다.
@@ -135,21 +136,24 @@ sidebar_label: 프로젝트
 여기서는 API 키를 받지 않습니다. `POST /auth/login`이 돌려주는 액세스
 토큰(유효 시간 30분)을 보냅니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=projects-api-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
-  curl -q -K - -sS -X POST https://trustedoss.example.com/v1/projects \
+PROJECT_ID=$(printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
+  curl -q -K - -fsS -X POST https://<your-host>/v1/projects \
   -H "Content-Type: application/json" \
   -d '{
-    "team_id": "8f0c1e2a-...팀 UUID...",
+    "team_id": "'"${TEAM_ID}"'",
     "name": "checkout-service",
     "slug": "checkout-service",
     "description": "Storefront checkout service",
     "git_url": "https://github.com/acme/checkout-service.git"
-  }' | jq .
+  }' | jq -r .id)
+echo "${PROJECT_ID}"
 ```
 
-응답에 프로젝트 UUID가 포함됩니다 — GitHub Action의 `project-id` 입력값과 GitLab CI 변수에 사용하므로 보관하세요.
+이 명령은 프로젝트 UUID를 `PROJECT_ID`에 보관합니다. GitHub Action의 `project-id` 입력값과 GitLab CI 변수에 이 값을 씁니다.
 
 **필수 필드**: `team_id`, `name`, `slug`. 선택: `description`, `git_url`, `default_branch`, `visibility`, `declared_license`, `ai_usage_context`, `business_unit`, `owner_contact`, `distribution_model`. 스키마는 알 수 없는 필드를 거부합니다(`extra="forbid"`). `team_id`나 `slug`를 빠뜨리면 `422`(`missing: body.team_id`)가 반환됩니다.
 
@@ -270,7 +274,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 | | v1 | v2 |
 |---|---|---|
-| 읽는 대상 | 최신 성공 스캔의 구성요소 | 모든 검사의 열린 결과(현재) |
+| 읽는 대상 | 최신 성공 스캔의 컴포넌트 | 모든 검사의 열린 결과(현재) |
 | 판정 | 반영하지 않음 | 영향 없음, 오탐, 해결로 닫은 결과는 점수에서 빠짐 |
 | 실행한 적 없는 검사 | 나타내지 않음 | 모름(0이 아님) |
 | 쓰는 곳 | 개요, 릴리스, 비교, 보고서 | 개요와 대시보드의 현재 보기 |
@@ -296,7 +300,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
 
 그 밖에는 해당 검사의 열린 결과로 0에서 100 사이 점수를 매기고, 모든 검사에 위에서 설명한 보안 축의 구간을 씁니다. 영향 없음, 오탐, 해결로 닫은 결과는 점수에서 빠집니다. 억제(suppressed)한 패키지 결과(SCA, container)는 빌드 게이트와 마찬가지로 열린 것으로 셉니다. 열린 비밀 값이 하나라도 있으면 `secret` 축은 50 아래로 내려가지 않습니다. 심각도가 unknown인 열린 결과는 medium과 같은 가중치로 셉니다. 모름은 0이 아니기 때문입니다. info 결과는 `secret` 축 말고는 점수를 더하지 않습니다. v1 점수는 두 심각도를 지금처럼 세지 않습니다.
 
-`dependency` 축은 v1 보안 점수와 다를 수 있습니다. v1은 최신 스캔의 구성요소를 세고 판정을 반영하지 않습니다.
+`dependency` 축은 v1 보안 점수와 다를 수 있습니다. v1은 최신 스캔의 컴포넌트를 세고 판정을 반영하지 않습니다.
 
 릴리스, 릴리스 비교, PDF와 Excel 보고서는 v1을 유지하며 그 사실을 표시합니다. API 응답에는 `risk_model: "v1"`을 싣고, 보고서에는 `Risk model` 줄과 `x-risk-model` 헤더를 둡니다. 과거 스캔에 고정한(`scan_id`) 개요 요청에는 `risk_v2`가 없습니다.
 
@@ -407,7 +411,7 @@ NOTICE와 PDF를 바로 내려받는 경우를 빼면, 생성 카드는 보고�
 <!-- docs-uat: id=projects-appears-idle kind=ui harness=projectCreateAppearsIdle(docs-uat-new-project) tier=nightly -->
 1. **프로젝트**에 프로젝트가 **스캔 전** 상태로 표시됩니다.
 <!-- docs-uat: id=projects-overview-zero kind=sql ctx=postgres expect=rows:>=1 tier=nightly -->
-2. 개요 탭은 컴포넌트·취약점 모두 0을 보여줍니다.
+2. 개요 탭은 컴포넌트·취약점 모두 0을 보여줍니다. 아래 쿼리는 데이터베이스에 접근할 수 있는 운영자용입니다.
 
    ```sql
    -- 컴포넌트·취약점은 스캔 단위로 귀속되므로,
@@ -418,7 +422,7 @@ NOTICE와 PDF를 바로 내려받는 경우를 빼면, 생성 카드는 보고�
    ```
 
 <!-- docs-uat: id=projects-audit-create kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-3. 감사 로그(`/admin/audit`, 슈퍼 관리자 전용)에 본인의 `user_id`로 `target_table=projects&action=create`가 기록됩니다.
+3. 감사 로그(`/admin/audit`, 슈퍼 관리자 전용)에 본인의 `user_id`로 `target_table=projects&action=create`가 기록됩니다. 데이터베이스에 접근할 수 있는 운영자는 항목을 직접 셀 수 있습니다.
 
    ```sql
    SELECT count(*) FROM audit_logs

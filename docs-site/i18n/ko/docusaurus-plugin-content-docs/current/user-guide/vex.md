@@ -65,7 +65,11 @@ enum(임의의 분석가 서술로는 추론할 수 없는 정확한 법적 의�
 justification 텍스트는 OpenVEX `impact_statement`와 CycloneDX `analysis.detail`에
 들어갑니다.
 
-프로젝트의 취약점 판정을 결과 층으로 옮긴 뒤에는
+:::caution 억제됨은 영향 없음으로 나갑니다
+**억제됨**은 빌드 게이트가 계속 세는 미해결 작업이지만, 내보낸 문서에는 `not_affected`로 나갑니다. 내보낸 문서를 읽는 고객은 "영향 없음"으로 읽습니다. 그 점을 받아들일 때만 **억제됨**을 쓰고, 실제로 영향이 없거나 오탐이면 **영향 없음**이나 **오탐**으로 기록하십시오.
+:::
+
+프로젝트의 취약점 판정을 결과 기록으로 옮긴 뒤에는
 ([자동 해결과 재발](./triage.md#finding-lifecycle) 참고) 지난 스캔이
 보여 주는 방식대로 내보내는 스캔 기준으로 문장을 읽습니다. 각 문장에는 사람이 내린
 지금의 판정이 들어가므로, 스캔한 뒤에 바뀐 판정은 그 스캔을 다시 내보낼 때 나옵니다.
@@ -84,6 +88,8 @@ SBOM 내보내기와 마찬가지로 VEX 내보내기는 **바이트 안정(byte
 
 ### API에서 다운로드
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 <!-- docs-uat: id=vulns-vex-export-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vex?format=openvex expect=status:200 tier=nightly -->
 VEX 문서를 API로 내보냅니다. 이 주소는 API 키를 받지 않으므로
 `POST /auth/login`이 돌려주는 액세스 토큰(유효 시간 30분)을 보냅니다:
@@ -93,12 +99,12 @@ VEX 문서를 API로 내보냅니다. 이 주소는 API 키를 받지 않으므�
 # OpenVEX (기본값)
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=openvex"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex?format=openvex"
 
 # CycloneDX VEX
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
 ```
 
 `format`은 `openvex` 또는 `cyclonedx`를 받습니다. 파일명은
@@ -134,7 +140,7 @@ VEX 문서 다운로드는 프로젝트를 볼 수 있으면(`viewer` 이상) �
 
 ### 권한
 
-VEX import는 **대량 분류** 행위로(업로드 한 번이 다수의 결과를 전이시킬 수 있음)
+VEX import는 **일괄 분류** 행위로(업로드 한 번이 다수의 결과를 전이시킬 수 있음)
 프로젝트 팀 내 **팀 관리자**가 필요합니다(결과를 `Suppressed`로 전이할 때와
 동일한 기준). 팀 멤버인 `developer`는 `403`을, 비멤버는 `404`(존재 은닉, export와
 동일한 태도)를 받습니다.
@@ -146,7 +152,7 @@ VEX import는 **대량 분류** 행위로(업로드 한 번이 다수의 결과�
 statement(해당 스캔에 CVE가 없거나 purl이 일치하지 않음)는 **사유와 함께 skip**되며,
 전체 import를 실패시키지 않습니다.
 
-`BOMLENS_FORMAT_COMPAT_ENABLED`가 켜져 있으면(기본값은 켜짐, `false`로 끔), Go 표준 라이브러리를 `pkg:github/golang/go@go<version>`(BomLens 1.15.13 이상)으로 적은 statement가 `pkg:golang/stdlib@<version>`으로 저장된 발견 항목에도 일치합니다. 다른 purl은 바꾸지 않습니다.
+`BOMLENS_FORMAT_COMPAT_ENABLED`가 켜져 있으면(기본값은 켜짐, `false`로 끔), Go 표준 라이브러리를 `pkg:github/golang/go@go<version>`(BomLens 1.15.13 이상)으로 적은 statement가 `pkg:golang/stdlib@<version>`으로 저장된 결과에도 일치합니다. 다른 purl은 바꾸지 않습니다.
 
 ### 상태 매핑 (VEX → 포털)
 
@@ -204,7 +210,7 @@ import는 프로젝트의 결과를 잡은 채로 쓰고, 30초가 넘게 걸리
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   -F "upload=@vex.openvex.json;type=application/json" \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex/import"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex/import"
 ```
 
 응답은 JSON 요약입니다:
@@ -266,7 +272,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   **일치**(구문이 매칭한 취약점), **적용**(상태가 실제로 변경된 취약점),
   **건너뜀** 세 가지 건수를 한 줄로 보여 주고, 적용되지 않은 항목에 대한 구문별 건너뜀 사유 목록
   (알 수 없는 CVE/컴포넌트, 허용되지 않는 전이, 이미 대상 상태 등)도 보여 줍니다.
-  가져오기는 대량 트리아지 작업이므로 이 메뉴 항목은 **팀 관리자(및 `super_admin`)에게만
+  가져오기는 일괄 분류 작업이므로 이 메뉴 항목은 **팀 관리자(및 `super_admin`)에게만
   활성화**됩니다. `developer`에게는 권한 안내 툴팁과 함께 비활성으로 표시됩니다.
   지난 스캔은 읽기 전용 스냅샷이므로 거기서도 비활성입니다.
   서버의 `403`, `413`, `422` 응답은 평이한 문장 메시지로 인라인 표시됩니다.

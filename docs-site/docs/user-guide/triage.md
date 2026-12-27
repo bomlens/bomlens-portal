@@ -124,6 +124,17 @@ stateDiagram-v2
 
 Transitions are logged in the audit log with actor, previous status, new status, and the required justification message.
 
+### Record that a CVE does not affect you {#record-not-affected}
+
+A new finding cannot go straight to **Not affected**; it passes through **Analyzing** first.
+
+1. Open the project's **Vulnerabilities** tab and click the finding to open its drawer.
+2. Click **Move to analyzing**.
+3. Write the reason in the **Justification** box (at least 10 characters), for example "vulnerable code path is in a `dev_only` module".
+4. Click **Mark not affected**.
+
+The status badge changes at once. The next time the build gate is evaluated it no longer counts the finding. A VEX export reports it as `not_affected`.
+
 ### Required justification {#required-justification}
 
 A move to `Exploitable`, `Not affected` or `False positive` requires a free-text justification of at least 10 characters. `Fixed` and `Suppressed` do not require one, but a short note helps the next reader. The portal stores the justification verbatim, so keep it factual ("upgraded lodash to 4.17.21", "vulnerable code path is in `dev_only` module"). The text appears in CycloneDX VEX exports.
@@ -204,9 +215,14 @@ above it; the same role held in another group does not count.
 
 ## Resolved automatically, and back again {#finding-lifecycle}
 
-Once the portal has moved a project's vulnerability verdicts to the finding
-layer (your administrator sees this on **/admin/health**), each finding has
-two states:
+### What the finding layer is {#finding-layer}
+
+The **finding layer** is the single record that each vulnerability finding of a
+project has, shared by every scan of that project. The status, the assignee,
+the ticket and the first-detection date are kept there, not per scan. Releases
+before 0.31.0 kept them per scan until the project's verdicts were moved to the
+finding layer (your administrator saw this on **/admin/health**); 0.31.0
+requires the move to be finished. Each finding has two states:
 
 - the **status** of the finding, which the scans of the
   [default branch](./projects.md) move: a finding the latest default branch

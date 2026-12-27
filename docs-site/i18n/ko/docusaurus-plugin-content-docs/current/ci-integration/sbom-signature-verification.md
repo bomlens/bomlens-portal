@@ -119,10 +119,10 @@ API에서 내려받습니다(플레이스홀더 치환):
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://<your-domain>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/sbom/signature-bundle"
 ```
 
-`-OJ`는 서버가 제공하는 이름(`sbom-signature-<slug>.zip`)으로 파일을 저장합니다. `<your-domain>`은 배포 호스트로, `${PROJECT_ID}` / `${ACCESS_TOKEN}`은 실제 값으로 치환하십시오.
+`-OJ`는 서버가 제공하는 이름(`sbom-signature-<slug>.zip`)으로 파일을 저장합니다. `<your-host>`는 배포 호스트로, `${PROJECT_ID}` / `${ACCESS_TOKEN}`은 실제 값으로 치환하십시오.
 
 :::tip VERIFY.md를 먼저 읽으십시오
 각 번들에는 *해당* 번들의 **정확한** 파일명을 사용하는 명령이 담긴 `VERIFY.md`가 들어 있습니다(key-based vs keyless, attestation 포함 여부 반영). 번들 내용과 이 문서가 어긋날 때는 `VERIFY.md`를 신뢰하십시오 — 실제로 받은 산출물로부터 생성됩니다.

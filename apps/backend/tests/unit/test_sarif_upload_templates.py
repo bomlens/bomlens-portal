@@ -682,10 +682,18 @@ def test_every_gitlab_job_that_reads_a_key_declares_its_environment() -> None:
 
 
 @pytest.mark.parametrize(
-    "locale_root",
-    ["docs-site/docs", "docs-site/i18n/ko/docusaurus-plugin-content-docs/current"],
+    ("locale_root", "keep_the_default"),
+    [
+        ("docs-site/docs", r"0\.25\.0 or earlier,? keep `\*`"),
+        (
+            "docs-site/i18n/ko/docusaurus-plugin-content-docs/current",
+            r"0\.25\.0 이하에서는 `\*`로 (두십시오|둡니다)",
+        ),
+    ],
 )
-def test_the_guides_give_the_templates_environment_scopes(locale_root: str) -> None:
+def test_the_guides_give_the_templates_environment_scopes(
+    locale_root: str, keep_the_default: str
+) -> None:
     root = repo_root() / locale_root / "ci-integration"
     sarif = (root / "sarif-upload.md").read_text(encoding="utf-8")
     for variable, job in (
@@ -695,7 +703,12 @@ def test_the_guides_give_the_templates_environment_scopes(locale_root: str) -> N
         assert f"| `{variable}` | `{GITLAB_ENVIRONMENTS[job]}` |" in sarif, variable
     sca = (root / "gitlab-ci.md").read_text(encoding="utf-8")
     scope = GITLAB_ENVIRONMENTS[".trustedoss-sca"]
-    assert re.search(rf"^- Environment scope: `{scope}`[,.] .*0\.25\.0", sca, re.MULTILINE)
+    # The guide recommends the default `*` and names the scope as the way to
+    # narrow it, which older templates cannot take.
+    setting = re.search(r"^- Environment scope: .*$", sca, re.MULTILINE)
+    assert setting, "the guide no longer says which environment scope to set"
+    assert f"`{scope}`" in setting.group(0), "the setting does not name the template's environment"
+    assert re.search(keep_the_default, setting.group(0)), "0.25.0 or earlier must keep `*`"
     # The page copies no job body; it states that the template declares the scope's
     # environment with `action: access` (the template itself is asserted above).
     declares = re.search(r"`\.trustedoss-sca`[^\n]*`action: access`", sca)

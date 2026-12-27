@@ -239,7 +239,7 @@ CVE 매칭은 Trivy를 직접 사용합니다 — 외부 엔진 없음. 워커 �
 - **비밀번호** — bcrypt cost 12, NIST 800-63B 차단 사전, 사용자는 8자 이상(첫 관리자 계정은 12자 이상).
 - **Access token** — JWT, 30분 수명, `HS256` 서명(대칭, `SECRET_KEY`), 인앱 메모리 전용.
 - **Refresh token** — 7일 수명, **회전 + 재사용 탐지**. HttpOnly + SameSite=Lax 쿠키이며, `APP_ENV`가 `prod`이면 `Secure` 속성이 붙습니다.
-- **API Key** — `tos_<prefix>_<secret>`은 `Authorization: Bearer …`로 허용. `API_KEY_HMAC_SECRET`을 키로 쓰는 HMAC-SHA256 값으로 저장(bcrypt는 그 이전에 발급한 키에만 남음). 전체 Key는 생성 시 1회 표시.
+- **API 키** — `tos_<prefix>_<secret>`은 `Authorization: Bearer …`로 허용. `API_KEY_HMAC_SECRET`을 키로 쓰는 HMAC-SHA256 값으로 저장(bcrypt는 그 이전에 발급한 키에만 남음). 전체 Key는 생성 시 1회 표시.
 - **CSRF 자세** — SPA는 bearer 토큰을 사용(구조상 CSRF 면역). refresh 쿠키는 HttpOnly + SameSite=Lax(`prod`에서는 Secure도)로 별도의 CSRF 토큰 없이 cross-site POST 공격 클래스를 차단합니다. 이 릴리스에는 별도 CSRF 토큰 엔드포인트가 없습니다.
 - **레이트 리밋** — 로그인과 forgot-password에 IP 키 5/분, 429 + `Retry-After`. 비밀번호 재설정 이메일에는 주소별 쿨다운.
 
@@ -270,7 +270,7 @@ Admin 엔드포인트는 추가로 **404-existence-hide** 패턴(존재 은닉)�
 
 ## 로깅
 
-`structlog` JSON 라인, 한 라인 한 이벤트. 미들웨어가 `request_id`(`X-Request-ID` 또는 생성한 UUIDv4), `user_id`, `team_id`, (Celery에서) `task_id`를 시드합니다. PII는 emit 전 `mask_pii` 헬퍼로 마스킹됩니다 — 비밀번호·토큰·API Key·전체 이메일 주소는 절대 로그에 나타나지 않습니다.
+`structlog` JSON 라인, 한 라인 한 이벤트. 미들웨어가 `request_id`(`X-Request-ID` 또는 생성한 UUIDv4), `user_id`, `team_id`, (Celery에서) `task_id`를 시드합니다. PII는 emit 전 `mask_pii` 헬퍼로 마스킹됩니다 — 비밀번호·토큰·API 키·전체 이메일 주소는 절대 로그에 나타나지 않습니다.
 
 ## 관측성
 

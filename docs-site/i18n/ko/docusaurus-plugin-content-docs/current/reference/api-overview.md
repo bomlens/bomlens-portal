@@ -14,7 +14,7 @@ sidebar_label: API 개요
 :::
 
 :::tip 전체 레퍼런스
-이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 **[API 레퍼런스 (Redoc)](pathname:///reference/api)**를 참고하세요. 기본 설치의 OpenAPI 스키마에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요). 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 그 스키마에 들어 있지 않습니다. 이들은 각자의 페이지에 설명되어 있고, Redoc 레퍼런스, [Postman 컬렉션](./postman-collection.md), [Python SDK](./python-sdk.md)에는 없습니다.
+이 페이지는 오리엔테이션입니다. 요청 본문·응답 스키마·검증 규칙까지 엔드포인트별로 탐색 가능한 전체 레퍼런스는 <strong>[API 레퍼런스 (Redoc)](pathname:///reference/api)</strong>를 참고하세요. 기본 설치의 OpenAPI 스키마에서 렌더되며 문서 사이트와 함께 배포됩니다(백엔드 구동 불필요). 기본값이 꺼진 기능(서비스, 변경 요청, 검사 정책, 게이트 판정, 배포 기록, 코드 호스트 연결 등)의 엔드포인트는 그 스키마에 들어 있지 않습니다. 이들은 각자의 페이지에 설명되어 있고, Redoc 레퍼런스, [Postman 컬렉션](./postman-collection.md), [Python SDK](./python-sdk.md)에는 없습니다.
 :::
 
 :::info 경로 매핑
@@ -37,6 +37,7 @@ https://<your-portal>/v1
 
 ### Bearer JWT (대화형 세션)
 
+<!-- docs-uat: id=api-overview-bearer-header kind=manual tier=manual waiver=header-format-illustration -->
 ```http
 Authorization: Bearer <access_token>
 ```
@@ -51,13 +52,16 @@ Authorization: Bearer <access_token>
 
 `mfa_token`과 인증 앱의 코드를 `POST /auth/mfa/verify`로 보내면, 일반 로그인과 같이 액세스 토큰과 refresh 쿠키로 답합니다. 첫 호출에서 `200`과 `access_token`을 기대하는 클라이언트는 이 단계에서 멈춥니다. OpenAPI 스키마에는 이 `202`가 선언되어 있지 않습니다.
 
-### API Key (머신 클라이언트)
+### API 키 (머신 클라이언트)
+<span id="api-key-머신-클라이언트"></span>
 
+
+<!-- docs-uat: id=api-overview-api-key-header kind=manual tier=manual waiver=header-format-illustration -->
 ```http
 Authorization: Bearer tos_<prefix>_<secret>
 ```
 
-포털이 `tos_` 접두사를 인식해 bearer를 API Key 검증기로 라우팅합니다. [API keys](../admin-guide/api-keys.md) 참고.
+포털이 `tos_` 접두사를 인식해 bearer를 API 키 검증기로 라우팅합니다. [API keys](../admin-guide/api-keys.md) 참고.
 
 ### API 키를 받는 주소 {#api-key-endpoints}
 
@@ -107,6 +111,63 @@ Authorization: Bearer tos_<prefix>_<secret>
 - `GET /metrics` (지표가 꺼져 있거나, 설정한 지표 토큰이 없거나 틀리면 `404`)
 
 방화벽이나 프록시 규칙을 이 목록만으로 만들지 말고, 스키마에서 해당 엔드포인트를 확인하세요.
+
+## 토큰과 ID 얻기 {#get-a-token-and-ids}
+
+이 가이드의 예시는 `ACCESS_TOKEN`, `TEAM_ID`, `PROJECT_ID`, `SCAN_ID` 변수와 `<your-host>` 주소를 씁니다. `<your-host>`를 포털의 주소로 바꾸십시오. 명령에는 `curl`과 `jq`가 필요하며, 변수가 유지되도록 한 셸 세션에서 실행하십시오.
+
+1. 로그인합니다. 비밀번호는 화면에 표시되지 않고 입력됩니다. 토큰은 30분 동안 유효하며([Bearer JWT](#인증) 참고), 호출이 `401`을 돌려주면 이 명령을 다시 실행하십시오. 로그인은 IP 주소당 분당 5회로 제한됩니다(`429`). 다중 인증을 켠 계정은 토큰 없이 `202`로 응답합니다. 이때는 응답의 `mfa_token`과 인증 코드를 `mfa_token`, `code` 필드를 가진 JSON 본문으로 `POST /auth/mfa/verify`에 보내십시오.
+
+   먼저 이 줄만 따로 실행하고 비밀번호를 입력하십시오(화면에 표시되지 않습니다). 블록을 나눈 이유는 붙여넣은 다음 줄을 셸이 비밀번호로 읽기 때문입니다.
+
+   <!-- docs-uat: id=api-overview-get-token-password kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   read -r -s -p "Password: " PASSWORD; echo; export PASSWORD
+   ```
+
+   그다음 이 블록을 실행합니다. 비밀번호는 표준 입력으로 `curl`에 넘어가므로 프로세스 목록에 보이지 않습니다. 다중 인증 계정은 토큰 없이 `202`로 응답하고 `curl -f`는 이를 오류로 보지 않으므로, 마지막 줄이 토큰이 비었음을 알립니다.
+
+   <!-- docs-uat: id=api-overview-get-token kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   export EMAIL=you@example.com
+   ACCESS_TOKEN=$(jq -n '{email: env.EMAIL, password: env.PASSWORD}' \
+     | curl -fsS -X POST "https://<your-host>/auth/login" \
+         -H "Content-Type: application/json" -d @- \
+     | jq -r '.access_token // empty')
+   unset PASSWORD
+   [ -n "$ACCESS_TOKEN" ] || echo "토큰 없음: 비밀번호가 틀렸거나 다중 인증 계정입니다(위 설명 참고)."
+   ```
+
+2. 팀을 확인합니다. `memberships`에 소속된 모든 팀과 그 팀에서의 역할이 나옵니다. 프로젝트를 소유한 팀의 `team_id`를 쓰십시오.
+
+   <!-- docs-uat: id=api-overview-get-team kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
+     curl -q -K - -fsS "https://<your-host>/auth/me" | jq '.memberships'
+   TEAM_ID="<목록의 team_id>"
+   ```
+
+3. 프로젝트를 찾습니다. `q`는 이름으로 검색합니다. 프로젝트의 UUID는 포털에서 그 프로젝트 페이지의 주소(`/projects/<PROJECT_ID>`)에도 있습니다.
+
+   <!-- docs-uat: id=api-overview-get-project kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
+     curl -q -K - -fsS -G "https://<your-host>/v1/projects" \
+     --data-urlencode "q=checkout-service" | jq '.items[] | {id, name}'
+   PROJECT_ID="<목록의 id>"
+   ```
+
+4. 스캔을 찾습니다. `POST /v1/projects/${PROJECT_ID}/scans`는 스캔을 응답으로 돌려주며 그 `id`가 스캔 번호입니다. 스캔을 시작하는 예시에서 이 값을 보관하는 방법을 보여 줍니다. 이전 스캔은 프로젝트의 스캔 목록에서 찾습니다.
+
+   <!-- docs-uat: id=api-overview-get-scan kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-credentials -->
+   ```bash
+   printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
+     curl -q -K - -fsS "https://<your-host>/v1/projects/${PROJECT_ID}/scans" \
+     | jq '.items[] | {id, status}'
+   SCAN_ID="<목록의 id>"
+   ```
+
+[API 키](../admin-guide/api-keys.md)가 `ACCESS_TOKEN`을 대신하는 곳은 [API 키를 받는 엔드포인트](#api-key-endpoints)뿐입니다.
 
 ## 오류 — RFC 7807
 
@@ -489,6 +550,7 @@ WSS  /ws/scans/{scan_id}
 
 ## OpenAPI 다운로드 {#openapi-schema}
 
+<!-- docs-uat: id=api-overview-openapi-download kind=shell ctx=host tier=manual waiver=downloads-the-published-schema -->
 ```bash
 curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 ```

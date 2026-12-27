@@ -71,10 +71,12 @@ Each key is also either read-only (the default) or read-write. A read-only key i
 
 Keys support an optional expiry (TTL). Pass `expires_in_days` (1-1825) when issuing and the key stops authenticating after that many days, so a leaked CI key (pipeline log, forked-PR runner) lapses on its own instead of living until manual revocation. Omit it for a non-expiring key (the legacy default). CI keys should set a TTL and rotate. A fine-grained `allowed_actions` taxonomy (`scan:trigger`, `scan:read`, `report:download`, and so on) narrower than the read-only/read-write split above is still on the roadmap.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=apikeys-create-ttl kind=shell ctx=host tier=manual waiver=example-host-and-jwt-placeholder -->
 ```bash
-curl -sS -X POST "https://trustedoss.example.com/v1/api-keys" \
-  -H "Authorization: Bearer ${JWT}" -H "Content-Type: application/json" \
+curl -sS -X POST "https://<your-host>/v1/api-keys" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "Content-Type: application/json" \
   -d '{"name": "ci-key", "scope": "project", "project_id": "<uuid>", "permission_breadth": "read_write", "expires_in_days": 90}'
 ```
 
@@ -109,7 +111,7 @@ take one; the rest answer `401` and need a user's access token.
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS \
-  https://trustedoss.example.com/v1/projects/<project-id>/gate-result
+  https://<your-host>/v1/projects/<project-id>/gate-result
 ```
 
 Use the key's last-used timestamp to trace activity.

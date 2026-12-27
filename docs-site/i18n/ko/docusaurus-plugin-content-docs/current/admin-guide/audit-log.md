@@ -106,7 +106,7 @@ SELECT count(*)
 
 - SBOM 내보내기(`sbom_exported`)
 - NOTICE 파일 다운로드
-- API Key 폐기 명시 이벤트(`api_key.revoked`; 기저 `api_keys.update`
+- API 키 폐기 명시 이벤트(`api_key.revoked`; 기저 `api_keys.update`
   ORM 행은 `audit_logs`에 들어갑니다)
 
 "누가 언제 무엇을 다운로드했나" 컴플라이언스 감사 시
@@ -167,13 +167,15 @@ Admin UI의 `target_table` 필터 드롭다운은 `apps/backend/schemas/admin_op
 
 페이지 머리글 오른쪽의 **CSV 내보내기**는 **현재 필터된** 결과 집합을 한 번에 최대 100,000행까지(넘으면 `413`으로 거절하고 파일을 만들지 않습니다) 내보냅니다. CSV는 UTF-8 이며 선두에 byte-order mark (`EF BB BF`)가 붙어 있습니다 — 한국어 / 일본어 / 중국어 로케일의 Excel이 CP949 / SJIS / GB18030으로 폴백하지 않고 UTF-8을 자동 인식하므로, 비ASCII actor 이메일이나 감사 행 diff가 mojibake로 깨지지 않습니다. 이미 UTF-8을 자동 인식하는 도구(LibreOffice, awk, Python `csv` / `utf-8-sig` 코덱)는 BOM을 자동으로 제거합니다.
 
+`<your-host>`를 포털의 주소로 바꾸십시오. `ACCESS_TOKEN`과 예시의 ID(`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`)는 [토큰과 ID 얻기](../reference/api-overview.md#get-a-token-and-ids)에서 얻습니다.
+
 더 큰 윈도는 API로 페이지네이션:
 
 <!-- docs-uat: id=audit-api-paginate kind=api auth=admin url=/v1/admin/audit?page=1&page_size=10 expect=status:200 tier=nightly -->
 ```bash
 curl -sS \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  "https://trustedoss.example.com/v1/admin/audit?from=2026-01-01&to=2026-01-31&page=1&page_size=200"
+  "https://<your-host>/v1/admin/audit?from=2026-01-01&to=2026-01-31&page=1&page_size=200"
 ```
 
 응답이 `page` + `page_size`로 페이지됩니다. `page_size` 상한은 **200**이며(초과
@@ -200,7 +202,7 @@ curl -sS \
 ```bash
 curl -sS \
   -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-  "https://trustedoss.example.com/v1/admin/audit?target_table=projects&action=archive&action_match=exact"
+  "https://<your-host>/v1/admin/audit?target_table=projects&action=archive&action_match=exact"
 ```
 
 ## 흔한 쿼리
@@ -215,7 +217,7 @@ curl -sS \
 
 ### "모든 프로젝트에 걸쳐 CVE-2024-12345를 누가 억제했나?"
 
-`security_findings`는 필터 값이 아니므로(필터는 [필터](#필터)의 18개 테이블만 받습니다) SQL을 씁니다. `SELECT created_at, actor_user_id, target_id FROM audit_logs WHERE target_table = 'security_findings' AND diff->>'verdict_status' = 'suppressed';` 쿼리가 돌려주는 행들이 억제한 기록입니다. diff에는 CVE ID가 없습니다. 행의 `target_id`가 결과의 ID이므로, 해당 프로젝트의 [결과 목록](../user-guide/devsecops-findings.md#drawer)에서 `?finding=<target_id>`로 열어 확인합니다. 프로젝트의 판정을 결과 층으로 옮기기 전의 변경은 `target_table=vulnerability_findings`에 `diff.status`로 남아 있습니다. (1급 CVE 필터는 로드맵 항목)
+`security_findings`는 필터 값이 아니므로(필터는 [필터](#필터)의 18개 테이블만 받습니다) SQL을 씁니다. `SELECT created_at, actor_user_id, target_id FROM audit_logs WHERE target_table = 'security_findings' AND diff->>'verdict_status' = 'suppressed';` 쿼리가 돌려주는 행들이 억제한 기록입니다. diff에는 CVE ID가 없습니다. 행의 `target_id`가 결과의 ID이므로, 해당 프로젝트의 [결과 목록](../user-guide/devsecops-findings.md#drawer)에서 `?finding=<target_id>`로 열어 확인합니다. 프로젝트의 판정을 결과 기록으로 옮기기 전의 변경은 `target_table=vulnerability_findings`에 `diff.status`로 남아 있습니다. (1급 CVE 필터는 로드맵 항목)
 
 ### "한 요청을 end-to-end 추적"
 
@@ -387,11 +389,11 @@ SELECT tgname FROM pg_trigger
 <!-- docs-uat: id=audit-verify-action kind=shell ctx=host expect=exit:0 tier=nightly -->
 ```bash
 SLUG=audit-verify-probe-$(date +%s)
-TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
+ACCESS_TOKEN=$(curl -fsS -X POST http://localhost:8000/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@demo.trustedoss.dev","password":"DemoTest2026!"}' | jq -r .access_token)
 curl -fsS -X POST http://localhost:8000/v1/admin/teams \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d "{\"name\":\"$SLUG\",\"slug\":\"$SLUG\"}"
 ```
 
@@ -416,7 +418,7 @@ curl -fsS -X POST http://localhost:8000/v1/admin/teams \
    ```
 
 <!-- docs-uat: id=audit-verify-diff-masked kind=sql ctx=postgres expect=rows:0 tier=nightly -->
-3. `diff`가 예상과 일치. PII 필드(이메일·비밀번호 해시·API Key)가 마스킹되어 표시.
+3. `diff`가 예상과 일치. PII 필드(이메일·비밀번호 해시·API 키)가 마스킹되어 표시.
 
    ```sql
    -- 새로 적재되는 감사 행의 자격증명 컬럼은 항상 '***'로 마스킹되어야 합니다.
@@ -464,8 +466,8 @@ SELECT * FROM audit_logs
 다음 기능들은 초기 문서에 언급되었으나 이번 릴리스에는 **반영되지 않았습니다**.
 
 - `/admin/audit`의 다중 선택 필터(Action 다중 선택, Target table 다중 선택), 프리셋 날짜 범위(지난 1시간 / 오늘 / 지난 7일), 정확 일치 Target ID 필터, Request ID 필터.
-- `actor_kind` 컬럼 / 필터(현재는 감사 행의 행위자가 `actor_user_id`로 식별되며 API Key 행위자는 동작 컨텍스트에서 추론).
-- SBOM 내보내기(`sbom_exported`), NOTICE 파일 다운로드, API Key 폐기 이벤트를 `structlog` 전용에서 `audit_logs` 행으로 승격 — 예정.
+- `actor_kind` 컬럼 / 필터(현재는 감사 행의 행위자가 `actor_user_id`로 식별되며 API 키 행위자는 동작 컨텍스트에서 추론).
+- SBOM 내보내기(`sbom_exported`), NOTICE 파일 다운로드, API 키 폐기 이벤트를 `structlog` 전용에서 `audit_logs` 행으로 승격 — 예정.
 
 ## 함께 보기
 

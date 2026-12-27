@@ -78,12 +78,14 @@ A key stops working when the person who issued it is deactivated. That is the ri
 
 A **service account** is an identity for automation. A key issued to one lives as long as the account does, so people coming and going does not touch it.
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 Create one in the **Service accounts** panel on this page, above the keys. Only a direct Team Admin of the team (or a super admin) can create one. The key-creation form has no service-account field, so issue its key with `POST /v1/api-keys` and `service_account_id`:
 
 <!-- docs-uat: id=integrations-service-account-key-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-token -->
 ```bash
 curl -sS -X POST https://<your-host>/v1/api-keys \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "nightly-build", "scope": "team", "team_id": "<team-uuid>", "service_account_id": "<service-account-uuid>"}'
 ```
 
@@ -117,7 +119,7 @@ printf 'header = "Authorization: Bearer %s"\n' "${TRUSTEDOSS_API_KEY}" |
   curl -q -K - -sS -X POST \
   -H "Content-Type: application/json" \
   -d '{"kind":"source"}' \
-  https://trustedoss.example.com/v1/projects/<project-id>/scans
+  https://<your-host>/v1/projects/<project-id>/scans
 ```
 
 In **GitHub Actions**, store the key in the repository or organisation secrets, then expose it as an env var:

@@ -23,6 +23,7 @@ Engineers and team leads who scan their own services. Requires sign-in. The role
 | **Git URL** | Optional. Git URL the scan pipeline clones from; without one, upload a `.zip` or a folder when you scan. Use HTTPS (see [Troubleshooting](#troubleshooting)). A private repository needs a stored credential. See [Private repositories](#private-repositories). |
 | **Default branch** | The project's main line (defaults to `main`). The portal compares each scan's ref with it to tell default branch scans from scans of other refs. It does not choose the branch the **Scan** button clones; see [Branch selection for source scans](./scans.md#from-the-ui). Editable from **Project Settings** after creation. |
 | **Visibility** | `team` (the only value accepted in this release — visible to members of the owning team). Set automatically on creation; mutable only via PATCH. |
+| **Outbound license** | Optional. The license this project is distributed under, as an SPDX id or expression (`Apache-2.0`, `MIT OR Apache-2.0`). It is `declared_license` over the API. Set it on the project's **Settings** tab; the registration form does not have it. The **Compliance** tab judges every dependency against it ([Outbound license conflicts](./components-and-licenses.md#outbound-license-conflicts)); empty means no judgement. |
 | **Owning team** | The team the project belongs to. Defaults to the team selected in the global bar; if you belong to several, the creation form lets you override it. |
 | **Owning part of the organization** | Optional free text: a division, a cost center, a squad: whatever your organization calls it. Filters the project list. |
 | **Who to ask** | Optional free text: a name, a team alias or an address. |
@@ -36,7 +37,7 @@ Leave them empty and nothing changes: a project with no attributes appears in ev
 
 ### Distribution {#distribution-model}
 
-Unlike the two above, this is a fixed list, because it is not an organizational label. It is what decides which licence obligations bind: offering a network service and shipping a binary are the difference between AGPL section 13 applying and not.
+Unlike the two above, this is a fixed list, because it is not an organizational label. It is what decides which license obligations bind: offering a network service and shipping a binary are the difference between AGPL section 13 applying and not.
 
 | Setting name (**Project Settings**) | API value | Meaning |
 |---|---|---|
@@ -124,7 +125,7 @@ The detail page exposes the following tabs, left-to-right:
 | **Compliance** | Two views of the license data: licenses by SPDX identifier and tier, and per-component obligations with NOTICE-file generation. See [Components & licenses → Obligations](./components-and-licenses.md#obligations). |
 | **DevSecOps** | The state of the six security checks, findings, exceptions and verdicts. See [DevSecOps](./devsecops.md). |
 | **Reports** | Generate-cards for NOTICE, SBOM (CycloneDX / SPDX, byte-stable), Vulnerability PDF, and VEX **plus** the project's unified download / export history. See [The Reports tab](#the-reports-tab) and [SBOM](./sbom.md). |
-| **Settings** | Project metadata, Git credential, archive action, CI-integration helpers. |
+| **Settings** | Project metadata (name, description, Git URL, default branch, **Outbound license**, and the organizational attributes), Git credential, archive action, CI-integration helpers. |
 
 :::note Older tab links
 Earlier versions had separate Licenses, Obligations, SBOM and Remediation tabs. Bookmarks that still use `?tab=licenses`, `?tab=obligations`, `?tab=sbom` or `?tab=remediation` open the tab that now holds that view.
@@ -135,21 +136,24 @@ Earlier versions had separate Licenses, Obligations, SBOM and Remediation tabs. 
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=projects-api-create kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
-  curl -q -K - -sS -X POST https://trustedoss.example.com/v1/projects \
+PROJECT_ID=$(printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
+  curl -q -K - -fsS -X POST https://<your-host>/v1/projects \
   -H "Content-Type: application/json" \
   -d '{
-    "team_id": "8f0c1e2a-...your team UUID...",
+    "team_id": "'"${TEAM_ID}"'",
     "name": "checkout-service",
     "slug": "checkout-service",
     "description": "Storefront checkout service",
     "git_url": "https://github.com/acme/checkout-service.git"
-  }' | jq .
+  }' | jq -r .id)
+echo "${PROJECT_ID}"
 ```
 
-The response includes the project's UUID — keep it; it is the value you wire into the GitHub Action's `project-id` input and the GitLab CI variable.
+The command keeps the project's UUID in `PROJECT_ID`. It is the value you wire into the GitHub Action's `project-id` input and the GitLab CI variable.
 
 **Required fields**: `team_id`, `name`, and `slug`. Optional: `description`, `git_url`, `default_branch`, `visibility`, `declared_license`, `ai_usage_context`, `business_unit`, `owner_contact` and `distribution_model`. The schema rejects unknown fields (`extra="forbid"`), so omitting `team_id` or `slug` returns `422` (`missing: body.team_id`).
 
@@ -216,7 +220,7 @@ The portal cannot clone over SSH, and a stored credential is not used for an SSH
 Under the project name, above every tab, one meta line states where the project stands, so reading it costs no navigation while you work inside any tab:
 
 - **Build gate**: what CI would decide right now, **Pass**, **Blocked** or **Never scanned**. A blocked gate is the word "Blocked" in red; nothing is filled with colour. What blocked the build is listed in the Overview tab's [build gate card](#build-gate-verdict-overview-tab).
-- **Risk score**: the Overview tab's overall score, from the same computation (the worse of the security and licence axes).
+- **Risk score**: the Overview tab's overall score, from the same computation (the worse of the security and license axes).
 - **Approvals waiting**: component approvals still pending or under review for this project. The number opens the approvals queue filtered to this project; a zero is plain text.
 
 The detail behind the line is on the **Overview** tab, in two summary boxes next to each other:
@@ -369,7 +373,7 @@ Downloads follow the pin too. With a release pinned, the **NOTICE** you download
 
 ### Looking a version up by name
 
-Over the API, `GET /v1/projects/{id}/releases?release=4.0` returns the snapshot carrying that version label. Because a labelled scan supersedes any earlier scan claiming the same label, the answer is at most one row — read its `scan_id` and pin it on the detail endpoints (`?scan_id=`) to read that release's components, licences, findings, SBOM, or NOTICE. An unknown label returns an empty list rather than a `404`: not having shipped 9.9 yet is a normal answer, and a `404` would be indistinguishable from "no such project".
+Over the API, `GET /v1/projects/{id}/releases?release=4.0` returns the snapshot carrying that version label. Because a labelled scan supersedes any earlier scan claiming the same label, the answer is at most one row - read its `scan_id` and pin it on the detail endpoints (`?scan_id=`) to read that release's components, licenses, findings, SBOM, or NOTICE. An unknown label returns an empty list rather than a `404`: not having shipped 9.9 yet is a normal answer, and a `404` would be indistinguishable from "no such project".
 
 The match is exact, not a search — `4.0` does not find `4.0.1`. Surrounding whitespace is trimmed on both sides.
 
@@ -407,7 +411,7 @@ After creating a project:
 <!-- docs-uat: id=projects-appears-idle kind=ui harness=projectCreateAppearsIdle(docs-uat-new-project) tier=nightly -->
 1. The project appears in **Projects** with status **Idle** (no scans yet).
 <!-- docs-uat: id=projects-overview-zero kind=sql ctx=postgres expect=rows:>=1 tier=nightly -->
-2. The Overview tab shows zero components and zero vulnerabilities.
+2. The Overview tab shows zero components and zero vulnerabilities. The query below is for operators with database access.
 
    ```sql
    -- components / vulnerabilities are scan-scoped, so a project
@@ -418,7 +422,7 @@ After creating a project:
    ```
 
 <!-- docs-uat: id=projects-audit-create kind=sql ctx=postgres expect=rows:>0 tier=nightly -->
-3. The audit log (`/admin/audit`, super-admin only) records `target_table=projects&action=create` with your `user_id`.
+3. The audit log (`/admin/audit`, super-admin only) records `target_table=projects&action=create` with your `user_id`. An operator with database access can count the entry:
 
    ```sql
    SELECT count(*) FROM audit_logs

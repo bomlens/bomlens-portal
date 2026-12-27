@@ -117,7 +117,7 @@ SCAN_ANDROID_IMAGE_TAG=<semver>                   # 직접 고른 버전이나 s
 정상 종료 시 실행기는 자신의 사이드카를 제거합니다. 워커가 hard `SIGKILL`로 종료되면 사이드카가 고아로 남을 수 있습니다. 고아는 `bomlens_portal.role=scan-sidecar` 라벨(0.27.0 이전에 시작된 사이드카는 `trusca.role=scan-sidecar`)로 식별해 수동으로 제거하십시오. 자동 reaper는 후속 증분입니다.
 :::
 
-- **멀티 테넌트 SaaS는 범위 밖입니다.**이 모델은 단일 테넌트가 통제하는 호스트 경계를 신뢰합니다. SaaS 경로는 대신 스캔마다 gVisor 샌드박스를 적용한 Kubernetes Job을 사용합니다 — 이 실행기가 아니라 별도의 후속 증분입니다.
+- <strong>멀티 테넌트 SaaS는 범위 밖입니다.</strong>이 모델은 단일 테넌트가 통제하는 호스트 경계를 신뢰합니다. SaaS 경로는 대신 스캔마다 gVisor 샌드박스를 적용한 Kubernetes Job을 사용합니다 — 이 실행기가 아니라 별도의 후속 증분입니다.
 - **현재 라우팅되는 환경은 Android뿐입니다.** 그 외 환경은 모두 `inprocess`로 실행되며, `local_docker`는 환경을 점진적으로 추가합니다.
 
 ## 옮긴 절 {#moved-sections}

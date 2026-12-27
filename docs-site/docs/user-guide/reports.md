@@ -33,11 +33,13 @@ Fetch the report over the API. The PDF endpoint returns the PDF bytes:
 API keys are not accepted here. Send the access token that `POST /auth/login`
 returns (valid for 30 minutes).
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=vulns-api-report-pdf kind=shell ctx=host tier=manual waiver=example-curl-placeholder-host-and-api-key -->
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.pdf"
 ```
 
 <!-- docs-uat: id=vulns-report-xlsx-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx expect=status:200 retry=5x2s tier=nightly -->
@@ -47,7 +49,7 @@ The Excel endpoint returns the `.xlsx` workbook bytes:
 ```bash
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vulnerability-report.xlsx"
 ```
 
 The PDF response is `application/pdf`; the Excel response is `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`. Both carry `Content-Disposition: attachment` (the `-OJ` flags tell curl to save under the server-supplied file name) and always reflect the **latest succeeded** scan - pinning to a specific historical scan id is not supported in this release.

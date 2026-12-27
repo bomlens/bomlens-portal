@@ -67,6 +67,10 @@ arbitrary analyst prose).
 The justification text lands in OpenVEX `impact_statement` and in CycloneDX
 `analysis.detail`.
 
+:::caution Suppressed leaves as not affected
+**Suppressed** is still open work for the build gate, which keeps counting it, but the export reports it as `not_affected`. A customer who reads the exported document sees "not affected". Use **Suppressed** only when you accept that, and record **Not affected** or **False positive** when that is what is true.
+:::
+
 Once a project's vulnerability verdicts are moved to the finding layer (see
 [Resolved automatically, and back again](./triage.md#finding-lifecycle)),
 the statements are read for the exported scan, the way a past scan shows
@@ -88,6 +92,8 @@ scan's persisted completion time (not the moment of export).
 
 ### Download from the API
 
+Replace `<your-host>` with the address of your portal. `ACCESS_TOKEN` and the IDs in the examples (`TEAM_ID`, `PROJECT_ID`, `SCAN_ID`) come from [Get a token and the IDs](../reference/api-overview.md#get-a-token-and-ids).
+
 <!-- docs-uat: id=vulns-vex-export-api kind=api auth=admin url=/v1/projects/${PROJECT_ID}/vex?format=openvex expect=status:200 tier=nightly -->
 Export the VEX document over the API. This endpoint does not accept API keys, so
 send the access token that `POST /auth/login` returns (valid for 30 minutes):
@@ -97,12 +103,12 @@ send the access token that `POST /auth/login` returns (valid for 30 minutes):
 # OpenVEX (default)
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=openvex"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex?format=openvex"
 
 # CycloneDX VEX
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -L -OJ \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex?format=cyclonedx"
 ```
 
 `format` accepts `openvex` or `cyclonedx`. The file name is
@@ -214,7 +220,7 @@ Import does not accept API keys either, so send an access token.
 printf 'header = "Authorization: Bearer %s"\n' "${ACCESS_TOKEN}" |
   curl -q -K - -sS -X POST \
   -F "upload=@vex.openvex.json;type=application/json" \
-  "https://trustedoss.example.com/v1/projects/${PROJECT_ID}/vex/import"
+  "https://<your-host>/v1/projects/${PROJECT_ID}/vex/import"
 ```
 
 The response is a JSON summary:
