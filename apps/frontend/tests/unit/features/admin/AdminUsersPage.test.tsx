@@ -14,7 +14,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AdminUsersPage } from "@/features/admin/users/AdminUsersPage";
@@ -292,6 +298,49 @@ describe("AdminUsersPage", () => {
     expect(screen.getByTestId("admin-users-pagination").className).toContain(
       "flex-wrap",
     );
+  });
+});
+
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>back</button>;
+}
+
+describe("AdminUsersPage and the back button", () => {
+  beforeEach(() => {
+    mockedList.mockReset();
+    mockedList.mockResolvedValue(listResponse([user("alice@example.com")]));
+  });
+
+  // Opening the page must not add a history entry of its own: neither the
+  // search box mirroring the address nor the rewrite of a period the menu does
+  // not offer.
+  it.each([
+    "/admin/users",
+    "/admin/users?search=ali",
+    "/admin/users?activity=unused&unused_days=45",
+  ])("returns to the previous screen with one press from %s", async (url) => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <MemoryRouter initialEntries={["/previous", url]} initialIndex={1}>
+        <BackButton />
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route path="/previous" element={<p>previous screen</p>} />
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId("admin-users-row");
+    // Past the search box's 300 ms debounce, when its effect has run.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+
+    await userEvent.click(screen.getByRole("button", { name: "back" }));
+
+    expect(screen.getByText("previous screen")).toBeInTheDocument();
   });
 });
 
