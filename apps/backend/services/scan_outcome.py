@@ -228,6 +228,11 @@ MATCHING_STAGE: Final = "matching"
 #: ``empty_with_manifests``).
 NO_COMPONENTS_REASON: Final = "no_components"
 
+#: The ``prep`` reason for a scan whose Maven or Gradle build ran without the
+#: operator's package registry login (``services.engine_login``). The portal's
+#: own word: no engine reports it. The entry's ``cause`` says why.
+LOGIN_WITHHELD_REASON: Final = "login_withheld"
+
 STAGE_REASONS: Final = (
     "failed",
     "timeout",
@@ -238,10 +243,11 @@ STAGE_REASONS: Final = (
     "budget_exhausted",
     "no_components",
     "unmatched_distribution",
+    "login_withheld",
 )
 
 #: Reasons BomLens Portal records itself, outside the BomLens engine contract.
-PORTAL_STAGE_REASONS: Final = ("unmatched_distribution",)
+PORTAL_STAGE_REASONS: Final = ("unmatched_distribution", LOGIN_WITHHELD_REASON)
 
 #: The distro package kinds a ``matching`` record counts.
 LEFT_OUT_KINDS: Final = ("rpm", "deb", "apk")
@@ -323,6 +329,7 @@ def add_stage_outcome(
     reason: str,
     engine_reason: str | None = None,
     engine_detail: str | None = None,
+    cause: str | None = None,
 ) -> dict[str, Any]:
     """Record that ``stage`` degraded. Unknown stages and reasons are refused.
 
@@ -339,6 +346,8 @@ def add_stage_outcome(
     ``detail``: the manifests it found, the resolver steps that failed). The
     caller has already made it safe to store
     (``integrations.bomlens.stages.step_detail``); it is only bounded here.
+    ``cause`` is the portal's own finer word for the reason, one of
+    ``services.engine_login.WITHHELD_REASONS``.
     Neither engine field reaches :func:`degraded_stages`, so the screen and
     the metrics keep reading the closed vocabulary.
     """
@@ -352,6 +361,8 @@ def add_stage_outcome(
         entry["engine_reason"] = engine_reason[:_ENGINE_REASON_MAX]
     if engine_detail:
         entry["engine_detail"] = engine_detail[:_ENGINE_DETAIL_MAX]
+    if cause:
+        entry["cause"] = cause
     outcomes[stage] = entry
     merged[STAGE_OUTCOMES_KEY] = outcomes
     return merged
@@ -388,6 +399,16 @@ def degraded_stages(metadata: dict[str, Any] | None) -> list[dict[str, str]]:
         if reason in STAGE_REASONS:
             found.append({"stage": stage, "reason": reason})
     return found
+
+
+def login_withheld_cause(metadata: dict[str, Any] | None) -> str | None:
+    """Why the scan's build ran without the registry login, or ``None``."""
+    raw = (metadata or {}).get(STAGE_OUTCOMES_KEY)
+    entry = raw.get("prep") if isinstance(raw, dict) else None
+    if not isinstance(entry, dict) or entry.get("reason") != LOGIN_WITHHELD_REASON:
+        return None
+    cause = entry.get("cause")
+    return cause if isinstance(cause, str) else None
 
 
 def degraded_stage_details(metadata: dict[str, Any] | None) -> list[dict[str, Any]]:

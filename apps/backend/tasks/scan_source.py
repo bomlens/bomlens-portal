@@ -164,6 +164,7 @@ from services.dependency_scope import (
     SCOPE_RULE_KEY,
     scope_mark,
 )
+from services.engine_login import FETCHED_REF_KEY
 from services.eol import eol_catalog
 from services.license_expression import evaluate_expression
 from services.license_normalize import normalize_license_name
@@ -1501,6 +1502,7 @@ def run_git_fetch_commands(
         target=target,
         pinned_sha=None,
         sha_source="default_branch" if ref is None else "ref_head",
+        fetched_ref="HEAD" if ref is None else read_fetched_ref(target),
     )
     return source_dir
 
@@ -2007,6 +2009,7 @@ def fetch_pinned_commit(
         pinned_sha=pinned_sha,
     )
     tip: str | None = None
+    fetched_ref: str | None = None
     for index, cmd in enumerate(setup):
         completed = run_git(cmd, timeout=600, credential=credential)
         if completed.returncode != 0:
@@ -2024,6 +2027,9 @@ def fetch_pinned_commit(
             raise _FetchAborted(f"git {_git_step(cmd)} exited {code}: {stderr}")
         if index == 2:
             tip = _read_fetched_tip(target, stated_ref)
+            # Before the commit's own fetch replaces it: the commit is only
+            # known to be on this ref.
+            fetched_ref = read_fetched_ref(target)
     assert tip is not None  # set by the stated ref's fetch above
     merged_result = False
     if tip != pinned_sha:
@@ -2081,6 +2087,7 @@ def fetch_pinned_commit(
         sha_source="pinned",
         ref_tip_sha=tip,
         merged_result_of=merge_request if merged_result else None,
+        fetched_ref=fetched_ref,
     )
     return source_dir
 
@@ -2090,6 +2097,33 @@ def _read_fetched_tip(target: Path, stated_ref: str) -> str:
     if tip is None:
         raise _FetchAborted(f"the tip of {stated_ref} could not be read")
     return tip
+
+
+#: One line of ``FETCH_HEAD``: the commit, a merge mark, then what git matched
+#: the asked-for name to. The words before the quotes are git's, so a branch
+#: called ``refs/pull/7/merge`` still reads as a branch.
+_FETCH_HEAD_LINE = re.compile(
+    r"[0-9a-f]{40,64}\t(?:not-for-merge)?\t(?:(branch |tag |)'(.+)' of )?\S+"
+)
+
+
+def read_fetched_ref(target: Path) -> str | None:
+    """The full name of the one ref the last fetch in *target* got, or None.
+
+    The asked-for name does not say: git takes ``pull/7/merge`` for
+    ``refs/pull/7/merge``, and a commit id for any commit the host has.
+    """
+    try:
+        lines = (target / ".git" / "FETCH_HEAD").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    match = _FETCH_HEAD_LINE.fullmatch(lines[0]) if len(lines) == 1 else None
+    if match is None:
+        return None
+    kind, name = match.groups()
+    if name is None:
+        return "HEAD"
+    return {"branch ": "refs/heads/", "tag ": "refs/tags/", "": ""}[kind] + str(name)
 
 
 def _is_ancestor(target: Path, commit: str, tip: str) -> bool:
@@ -2154,6 +2188,7 @@ def confirm_checkout(
     sha_source: str,
     ref_tip_sha: str | None = None,
     merged_result_of: str | None = None,
+    fetched_ref: str | None = None,
 ) -> str | None:
     """Read the checked-out commit, enforce the pin, and record it on the scan.
 
@@ -2179,6 +2214,7 @@ def confirm_checkout(
         required=pinned_sha is not None,
         ref_tip_sha=ref_tip_sha,
         merged_result_of=merged_result_of,
+        fetched_ref=fetched_ref,
     )
     return head
 
@@ -2191,10 +2227,15 @@ def _record_scanned_sha(
     required: bool,
     ref_tip_sha: str | None = None,
     merged_result_of: str | None = None,
+    fetched_ref: str | None = None,
 ) -> None:
     """Write ``scanned_sha``, ``sha_source`` and ``ref_tip_sha`` on the scan row,
     and ``metadata.merged_result_of`` when the commit is on no branch but is
     that merge request's merged result. A caller's own value is dropped.
+
+    With them, in the metadata, the ref git said it fetched
+    (:mod:`services.engine_login`). In the same write, so it never describes
+    another checkout than the commit beside it.
 
     *required* (a pinned scan): a write that fails aborts the scan, because a
     pinned scan without its confirmed commit cannot back a verdict for it.
@@ -2212,6 +2253,9 @@ def _record_scanned_sha(
             metadata.pop(MERGED_RESULT_KEY, None)
             if merged_result_of is not None:
                 metadata[MERGED_RESULT_KEY] = merged_result_of
+            metadata.pop(FETCHED_REF_KEY, None)
+            if fetched_ref is not None:
+                metadata[FETCHED_REF_KEY] = fetched_ref
             if metadata != (scan.scan_metadata or {}):
                 scan.scan_metadata = metadata
             # sync_session_scope does not commit on exit.
@@ -2448,6 +2492,9 @@ def _reset_scan_for_rerun(session: Session, scan: Scan) -> None:
     scan.scanned_sha = None
     scan.sha_source = None
     scan.ref_tip_sha = None
+    metadata = dict(scan.scan_metadata or {})
+    metadata.pop(FETCHED_REF_KEY, None)
+    scan.scan_metadata = metadata
 
 
 def _mark_running(session: Session, scan: Scan) -> None:
