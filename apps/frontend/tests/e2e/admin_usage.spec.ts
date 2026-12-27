@@ -8,23 +8,17 @@ import { expect, test } from "@playwright/test";
 
 import { AuthHarness } from "../_harness/auth";
 import { PortalPage } from "../_harness/PortalPage";
-import { seedE2eUser, type SeedSummary } from "../_harness/seed";
+import { seedE2eUser } from "../_harness/seed";
 
 test.describe("@critical admin usage", () => {
   test("a super admin reads the tables and the period stays in the URL", async ({
     page,
-  }, testInfo) => {
-    let seed: SeedSummary;
-    try {
-      seed = seedE2eUser({
-        projectNames: ["admin-e2e-usage"],
-        superAdmin: true,
-        withScan: true,
-      });
-    } catch (err) {
-      testInfo.skip(true, `seed precondition failed: ${String(err)}`);
-      return;
-    }
+  }) => {
+    const seed = seedE2eUser({
+      projectNames: ["admin-e2e-usage"],
+      superAdmin: true,
+      withScan: true,
+    });
 
     const auth = new AuthHarness(page);
     await auth.clearAuthState();
