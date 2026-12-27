@@ -17,6 +17,7 @@ import pytest
 
 from integrations.vcs import change_request_number, confirmed_change_request
 from models import Scan
+from models.scan import MERGED_RESULT_KEY
 from schemas.scan import LoginWithheld
 from services import engine_login, scan_outcome
 from services.engine_login import CHANGE_REQUEST_KEY, FETCHED_REF_KEY
@@ -74,6 +75,8 @@ def _scan(
         ({FETCHED_REF_KEY: "refs/pull/7/merge", **GITLAB_7}, "change_request"),
         ({FETCHED_REF_KEY: "refs/pull/12/merge", CHANGE_REQUEST_KEY: True}, "change_request"),
         ({FETCHED_REF_KEY: "refs/pull/12/merge", CHANGE_REQUEST_KEY: {}}, "change_request"),
+        # A merge request's merged result, scanned under its source branch.
+        ({FETCHED_REF_KEY: "refs/heads/main", MERGED_RESULT_KEY: "7"}, "change_request"),
         # Uploads, whatever else the row says.
         ({"source_type": "upload"}, "uploaded_source"),
         ({"source_type": " Upload ", FETCHED_REF_KEY: "refs/heads/main"}, "uploaded_source"),
@@ -308,7 +311,7 @@ def test_the_guides_name_what_the_scan_really_shows(language: str, docs: str) ->
     )
     cause = texts["overview"]["scan_gaps"][f"reason_{scan_outcome.LOGIN_WITHHELD_REASON}"]
     guide = (ROOT / docs / "admin-guide/scan-engine.md").read_text("utf-8")
-    section = guide.split("{#engine-registry-files-refs}")[1].split("\n#### ")[0]
+    section = guide.split("{#engine-registry-files-refs}")[1].split("\n### ")[0]
     assert f'"{cause}"' in section
     assert "`registry_login_withheld`" in section
     assert "registry_login_withheld" in ScanPublic.model_fields
