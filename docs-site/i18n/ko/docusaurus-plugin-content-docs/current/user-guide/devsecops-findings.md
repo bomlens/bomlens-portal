@@ -1,6 +1,7 @@
 ---
 title: DevSecOps 결과
 description: 프로젝트의 보안 게이트 결과를 목록으로 보고, 드로어에서 상태와 담당자, 티켓을 바꾸고, 여러 결과를 한 번에 바꾸고, 해결 보류를 결정하고, 검사 대상을 폐기하고, 예외를 요청합니다.
+sidebar_label: DevSecOps 결과
 ---
 
 # DevSecOps 결과

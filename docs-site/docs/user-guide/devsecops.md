@@ -1,6 +1,7 @@
 ---
 title: DevSecOps checks
 description: Read the state of six security checks on a project, set up CI uploads and designate baseline keys.
+sidebar_label: DevSecOps checks
 ---
 
 # DevSecOps checks

@@ -1,6 +1,7 @@
 ---
 title: DevSecOps findings
 description: List a project's security check findings, open one in a drawer, change its status, assignee and ticket, change many at once, decide held resolutions, retire scan targets and ask for exceptions.
+sidebar_label: DevSecOps findings
 ---
 
 # DevSecOps findings

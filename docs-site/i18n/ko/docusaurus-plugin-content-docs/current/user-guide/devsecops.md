@@ -1,6 +1,7 @@
 ---
 title: DevSecOps 검사
 description: 프로젝트의 보안 게이트 여섯 가지 상태를 확인하고 CI 업로드와 근거 키를 설정합니다.
+sidebar_label: DevSecOps 검사
 ---
 
 # DevSecOps 검사

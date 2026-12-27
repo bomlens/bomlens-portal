@@ -1,6 +1,7 @@
 ---
 title: What to fix first
 description: How finding priority, services and risk model v2 fit together, and what each of them shows when an input is unknown.
+sidebar_label: What to fix first
 ---
 
 # What to fix first
