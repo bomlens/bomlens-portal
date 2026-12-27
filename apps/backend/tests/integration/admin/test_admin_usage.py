@@ -112,7 +112,7 @@ async def _next_block() -> int:
 def _own_years(_migrate_once: None) -> None:
     global _years, _far_years
     block = asyncio.run(_next_block())
-    _years = itertools.count(100 + (block % 19) * _BLOCK, 2)
+    _years = itertools.count(1000 + (block % 10) * _BLOCK, 2)
     _far_years = itertools.count(3000 + (block % 69) * _BLOCK, 2)
 
 
@@ -831,6 +831,15 @@ async def test_the_demo_seed_gives_the_report_something_to_show(
     factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("APP_ENV", "demo")
+    # The seed leaves its marked rows alone once written, and the scan an earlier
+    # run's creation row names may be gone.
+    async with factory() as session:
+        await session.execute(text("ALTER TABLE audit_logs DISABLE TRIGGER USER"))
+        await session.execute(
+            text("DELETE FROM audit_logs WHERE diff->>'seed_baseline' IS NOT NULL")
+        )
+        await session.execute(text("ALTER TABLE audit_logs ENABLE TRIGGER USER"))
+        await session.commit()
     await seed_demo._seed()
 
     async with factory() as session:

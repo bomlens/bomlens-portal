@@ -163,7 +163,7 @@ describe("AdminUsagePage", () => {
     await screen.findByTestId("admin-usage-months");
     expect(screen.getByTestId("admin-usage-months-note")).toHaveTextContent("UTC");
     expect(screen.getByTestId("admin-usage-stages-note")).toHaveTextContent(
-      "still existing from the most recent 3 months",
+      "that still exist, from the most recent 3 months",
     );
     expect(screen.getByTestId("admin-usage-months-note")).toHaveTextContent("webhook retries");
     expect(screen.getByTestId("admin-usage-timing-note")).toHaveTextContent("superseded");

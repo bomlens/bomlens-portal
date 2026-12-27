@@ -12,8 +12,14 @@ from pydantic import BaseModel, Field
 
 
 class UsageQuantiles(BaseModel):
-    p50_seconds: float | None = Field(None, description="Median; null with no sample.")
-    p95_seconds: float | None = Field(None, description="95th percentile; null with no sample.")
+    p50_seconds: float | None = Field(
+        None, title="Median seconds", description="Median; null with no sample."
+    )
+    p95_seconds: float | None = Field(
+        None,
+        title="95th percentile seconds",
+        description="95th percentile; null with no sample.",
+    )
     samples: int
 
 
