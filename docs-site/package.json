@@ -14,7 +14,8 @@
     "serve": "docusaurus serve",
     "write-translations": "docusaurus write-translations",
     "write-heading-ids": "docusaurus write-heading-ids",
-    "test": "node --test plugins/plugins.test.mjs plugins/prism-themes.test.mjs",
+    "test": "node --test plugins/plugins.test.mjs plugins/prism-themes.test.mjs scripts/check-docs.test.mjs",
+    "check-docs": "node scripts/check-docs.mjs",
     "check-build": "node scripts/check-build.mjs",
     "typecheck": "tsc --noEmit"
   },

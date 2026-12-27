@@ -26,6 +26,9 @@ export const FORWARDS: Record<string, string> = {
   "docs/installation/uat-checklist": "docs/contributor-guide/uat-checklist",
 };
 
+/** Short page kept for an address whose subject was dropped: not in the menu or the sitemap. */
+export const RETIRED: string[] = ["docs/installation/gcp-deploy"];
+
 const CANONICAL = /(<link\b[^>]*\brel="canonical"[^>]*\bhref=")[^"]*"/;
 
 /** The HTML of a short page with a script that forwards, hash included. */

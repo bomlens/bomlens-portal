@@ -111,7 +111,16 @@ tools/ko-style/lint.mjs --changed --fail-on S2`)를 통과해야 합니다.
 | 옛 제품명 | `node tools/former-name/lint.mjs` | 현재 이름을 씁니다. |
 | 릴리스 참조 | `node tools/release-refs/lint.mjs` | 명령에 고정한 버전이나 태그가 현재 릴리스와 다릅니다. `--fix`가 고쳐 줍니다. |
 | 명령 | `node tools/docs-uat/extract.mjs --lint` | 아래를 봅니다. |
-| 사이트 빌드 | `docs-site/`에서 `npm run build`(`docs-build` 잡) | 깨진 페이지 링크나 컴파일되지 않는 페이지입니다. |
+| 페이지, 메뉴, 참조 | `docs-site/`에서 `npm run check-docs`(`docs-build` 잡의 `npm test`에 포함) | 보고서가 가리키는 줄을 고칩니다. 아래를 봅니다. |
+| 사이트 빌드 | `docs-site/`에서 `npm run build`(`docs-build` 잡) | 깨진 페이지 링크나 앵커, 컴파일되지 않는 페이지입니다. |
+
+`check-docs`는 원본 파일을 읽고 다음을 보고합니다.
+
+- 문서나 `CONTRIBUTING.md`에 적었지만 실제로는 없는 저장소 경로, pytest 테스트, `python -m`과 `celery -A` 모듈, `make` 대상, `npm run` 스크립트(릴리스 노트는 제외합니다)
+- `sidebars.ts`에 없는 페이지, 한국어 이름이 없는 분류
+- `title`, `description`, `sidebar_label`이 없는 페이지, 영어 값을 그대로 둔 한국어 값
+
+예시용 경로, 독자의 저장소에 만드는 파일, 제품명은 `docs-site/scripts/check-docs-allow.json`에 이유와 함께 추가합니다. 더는 쓰이지 않는 항목이 남아 있으면 검사가 실패합니다.
 
 docs-uat 검사는 가이드에 적은 명령이 사실인지 확인합니다. 명령 코드 블록 바로 윗줄에 `docs-uat:`로 시작하는 HTML 주석을 두고 `id`, `kind=shell`, `ctx=host`, `tier`를 적습니다. 사람이 하는 단계에는 `kind=manual tier=manual`을 씁니다. 같은 가이드에 있는 주석을 본보기로 복사하십시오. CI 호스트에서 실행할 수 없는 명령에는 `waiver=<이유>`를 붙입니다. `id`는 영어 페이지와 한국어 미러가 똑같아야 하고, 표시 없는 bash 블록은 docs-uat 표시가 하나 이상 있는 페이지에서만 검사에 실패합니다. 두 언어의 구조도 함께 비교합니다.
 

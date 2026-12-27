@@ -117,7 +117,16 @@ Run the checks below from the repository root. They are the ones a documentation
 | Former product name | `node tools/former-name/lint.mjs` | Use the current name. |
 | Release references | `node tools/release-refs/lint.mjs` | A pinned version or tag in a command differs from the current release; `--fix` rewrites it. |
 | Commands | `node tools/docs-uat/extract.mjs --lint` | See below. |
-| Site build | `npm run build` in `docs-site/` (the `docs-build` job) | A broken page link or a page that does not compile. |
+| Pages, menu and references | `npm run check-docs` in `docs-site/` (part of `npm test`, the `docs-build` job) | Fix the line the report names; see below. |
+| Site build | `npm run build` in `docs-site/` (the `docs-build` job) | A broken page link or anchor, or a page that does not compile. |
+
+`check-docs` reads the sources and reports:
+
+- a repository path, pytest test, `python -m` or `celery -A` module, `make` target or `npm run` script that is written in the docs or in `CONTRIBUTING.md` and does not exist (release notes are left out);
+- a page that `sidebars.ts` does not list, or a category without a Korean label;
+- a page without `title`, `description` or `sidebar_label`, or a Korean value that is the English one.
+
+For an example path, a file in the reader's own repository or a product name, add an entry with its reason to `docs-site/scripts/check-docs-allow.json`. An entry that nothing uses any more fails the check.
 
 The docs-uat check keeps the commands in the guides honest. On the line above a fenced command block, put an HTML comment that starts with `docs-uat:` and gives an `id`, `kind=shell`, `ctx=host` and a `tier`. Steps that a person performs use `kind=manual tier=manual`. Copy an existing annotation in the same guide as the model. A command that cannot run on a CI host takes `waiver=<reason>` instead. The `id` must be the same in the English page and its Korean mirror, and a bash block with no annotation fails the check, but only on a page that holds at least one docs-uat annotation. The check also compares the structure of the two languages.
 

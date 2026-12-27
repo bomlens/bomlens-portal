@@ -1,0 +1,20 @@
+{
+  "references": {
+    ".github/workflows/sca.yml": "A workflow the reader creates in their own repository.",
+    ".github/workflows/trusca-sarif.yml": "A workflow the reader creates in their own repository.",
+    ".github/allowed_signers": "Not in the repository yet: the release manager adds it in the signing setup that names it.",
+    "docs-site/docs/release-notes/vX.Y.Z.md": "Placeholder for the file of the next release.",
+    "scripts.sca_verdict_reverse_sync": "Named as the 0.30.x script that 0.31.0 removed.",
+    "venv": "Python standard library module."
+  },
+  "sameInKorean": {
+    "Docker Compose": "Product name.",
+    "FAQ": "Used as is in Korean.",
+    "GitHub Actions": "Product name.",
+    "GitLab CI": "Product name.",
+    "Helm / Kubernetes": "Product names.",
+    "Jenkins": "Product name.",
+    "Python SDK": "Product name and an abbreviation used as is.",
+    "SBOM": "Abbreviation used as is."
+  }
+}
