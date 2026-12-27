@@ -15,6 +15,7 @@ Dates are the day the GitHub Release was published (UTC). Container images and g
 
 | Version | Date | Database migration | Notes |
 |---|---|---|---|
+| [0.31.1](./v0.31.1.md) | 2026-12-28 | No | GitLab merged results, scan engine 1.19.0 and package registries for the engine. Several defaults change. Read [Before you upgrade](./v0.31.1.md#before) first. |
 | [0.31.0](./v0.31.0.md) | 2026-12-26 | Yes, `0117` and `0119` to `0145` | Merge gates per commit, finding priorities and services, all off by default. Finish the verdict move on 0.30.1 or 0.30.2 first. Fixes GHSA-fqqx-h83h-gw9x, GHSA-3365-p365-jwqv and GHSA-5x52-hcg7-3hc2. |
 | [0.30.2](./v0.30.2.md) | 2026-12-25 | No | Fixes GHSA-g9x5-gcpj-c8r6. Upgrade to this version rather than 0.30.0 or 0.30.1. |
 | [0.30.1](./v0.30.1.md) | 2026-12-18 | Yes, `0116` | Required stop before 0.31.0. 0.30.2 contains it. |

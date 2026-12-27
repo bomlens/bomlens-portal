@@ -49,8 +49,12 @@ class _Row:
         ("pkg:golang/rsc.io/quote@v1.5.2#sub", "pkg:golang/rsc.io/quote"),
         # No version at all — already a base purl.
         ("pkg:pypi/requests", "pkg:pypi/requests"),
-        # An unencoded leading scope marker is not a version separator either.
-        ("pkg:npm/@scope/name", "pkg:npm/@scope/name"),
+        # An unencoded leading scope marker is not a version separator either,
+        # and every spelling of a scope ends up as the encoded one.
+        ("pkg:npm/@scope/name", "pkg:npm/%40scope/name"),
+        ("pkg:npm/@scope/name@1.0.0", "pkg:npm/%40scope/name"),
+        ("pkg:npm/%40scope%2Fname@1.0.0", "pkg:npm/%40scope/name"),
+        ("pkg:npm/@scope%2Fname@1.0.0?x=y", "pkg:npm/%40scope/name"),
     ],
 )
 def test_base_purl_strips_version_but_never_the_scope(purl: str, expected: str) -> None:
@@ -65,12 +69,9 @@ def test_base_purl_strips_version_but_never_the_scope(purl: str, expected: str) 
 def test_snapshot_spells_scoped_npm_packages_encoded() -> None:
     """The snapshot's key space must stay URL-encoded for scoped npm names.
 
-    This is the measurement the design rests on (2026-08-03): OSV emits
-    ``pkg:npm/%40ctrl/tinycolor`` and cdxgen's ``components[].purl`` — the
-    field the persist hook stores — spells it the same way, so the two line up
-    with no normalisation. If a future snapshot switched to ``@``, matching
-    would silently drop every scoped package, so the shape is pinned here
-    rather than left to a comment.
+    ``pkg:npm/%40ctrl/tinycolor`` is what cdxgen's ``components[].purl``, the
+    field the persist hook stores, looks like and what ``split_purl`` returns.
+    The other spellings are in ``test_malicious_purl.py``.
     """
     index = malicious_catalog.load_index()
     assert index is not None, "vendored snapshot must load"

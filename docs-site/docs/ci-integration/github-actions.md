@@ -14,7 +14,7 @@ Engineers maintaining a GitHub repository that uses GitHub Actions. You need an 
 :::
 
 :::note Action source
-Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.31.0` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
+Use the in-repo composite action at `actions/scan/action.yml` directly via `uses: bomlens/bomlens-portal/actions/scan@v0.31.1` (referenced from this monorepo). A standalone Marketplace publication is on the roadmap.
 :::
 
 ## Before you begin
@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: BomLens Portal SCA scan
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -199,7 +199,7 @@ Use them in subsequent steps:
 ```yaml
 - name: BomLens Portal SCA scan
   id: sca
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -220,7 +220,7 @@ Use them in subsequent steps:
 Useful while you are seeding policies and don't want to block PRs yet:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -233,7 +233,7 @@ The PR comment still posts; the check stays green.
 ### Container scan
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -252,7 +252,7 @@ Use two portal projects, one for the source and one for the image, and run two s
 
 ```yaml
 - name: SCA — source
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -260,7 +260,7 @@ Use two portal projects, one for the source and one for the image, and run two s
     scan-kind: source
 
 - name: SCA — container
-  uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -279,7 +279,7 @@ Create the second project in the portal and store its UUID as the variable `TRUS
 Apply the gate only on `main`, advisory on PRs:
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   with:
     api-url: https://<your-host>
     api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}
@@ -319,7 +319,7 @@ normal for all three data-driven axes, and an option that fires on a normal
 state is one that gets switched off within a week, which protects nothing.
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@v0.31.1
   id: sca
   with:
     api-url: https://<your-host>
@@ -344,7 +344,7 @@ permissions:
   security-events: write   # required by upload-sarif
 
 steps:
-  - uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+  - uses: bomlens/bomlens-portal/actions/scan@v0.31.1
     id: sca
     with:
       api-url: https://<your-host>
@@ -444,10 +444,15 @@ on, and a control that has been switched off protects nothing.
 ### Pin to a tag
 
 A release tag names one commit today, but a tag can be moved or deleted.
-Pin to the commit itself for reproducibility:
+Pin to the commit itself for reproducibility. This prints the commit of a tag:
+
+<!-- docs-uat: id=gha-commit-of-a-tag kind=shell ctx=host tier=manual waiver=operator-step-with-release-placeholder -->
+```bash
+git ls-remote https://github.com/bomlens/bomlens-portal 'refs/tags/<tag>^{}'
+```
 
 ```yaml
-- uses: bomlens/bomlens-portal/actions/scan@1ed417c096abb7f364893d204c3b3e87b8e23ab1  # v0.31.0
+- uses: bomlens/bomlens-portal/actions/scan@<commit-sha>  # v0.31.1
 ```
 
 ## What the ref does {#how-the-ref-becomes-a-retention-key}
@@ -553,7 +558,7 @@ jobs:
           echo "scan=${scan}" >> "$GITHUB_OUTPUT"
       - name: BomLens Portal SCA scan
         if: steps.changed.outputs.scan == 'true'
-        uses: bomlens/bomlens-portal/actions/scan@v0.31.0
+        uses: bomlens/bomlens-portal/actions/scan@v0.31.1
         with:
           api-url: https://<your-host>
           api-key: ${{ secrets.TRUSTEDOSS_API_KEY }}

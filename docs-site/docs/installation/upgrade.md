@@ -49,8 +49,8 @@ grep '^IMAGE_TAG=' .env
 
 | You run | Read, besides the steps below |
 |---|---|
-| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0), then, when you upgrade to 0.31.1, the 0.31.1 sections. Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
-| 0.31.0 | [Settings in `.env` that start to work](#settings-now-passed) and [automation and comments](#automation-0-31-1), when you upgrade to 0.31.1 |
+| 0.30.2 or older | [Upgrading to 0.31.0](#upgrade-0-31-0) and [Upgrading to 0.31.1](#upgrade-0-31-1). Before 0.21.0, also [the container-scan identity fix](#container-scan-identity) |
+| 0.31.0 | [Upgrading to 0.31.1](#upgrade-0-31-1) |
 
 ## Step 2 — Run the upgrade wrapper
 
@@ -172,6 +172,35 @@ For major-version hops, follow the release-notes "Migration steps" section befor
 
 Some releases are required stops, which a jump must not skip: [0.30.1](#sca-verdict-cutover-required) is one, and [0.31.0 checks for it](#sca-verdict-contract).
 
+## Upgrading to 0.31.1 {#upgrade-0-31-1}
+
+0.31.1 has no database migration of its own. From 0.31.0, check the rows below that
+apply to you and run [Step 2](#step-2--run-the-upgrade-wrapper).
+
+From 0.30.1 or 0.30.2 you can go straight to 0.31.1:
+[finish the verdict move](#sca-verdict-contract) first, and use 0.31.1 where the
+0.31.0 sections name 0.31.0 as the release to install. Both sets of sections apply. An older
+installation goes [through 0.30.2](#upgrade-0-31-0-from-older).
+
+| If this applies | Before the upgrade |
+|---|---|
+| You run Docker Compose | [Check the settings in `.env` that start to work](#settings-now-passed) |
+| People sign in through GitHub, Google or OIDC | [Register the callback address](#settings-now-passed) |
+| `.env` sets `SCAN_BOMLENS_IMAGE` or `SCAN_BOMLENS_DEEP_LICENSE_IMAGE` | [Copy the 1.19.0 images and change both values](../admin-guide/offline-install.md#bomlens-engine-images) |
+| `worker-engine` has a package registry variable such as `PIP_INDEX_URL` | [Check its value](../admin-guide/scan-engine.md#engine-registries): a value in the wrong form fails every source scan |
+| `COSIGN_KEY_PATH` is set | [Decide on the public Rekor log and tell your verifiers](#signing-public-log) |
+| CI posts pull request or merge request comments, or a script changes statuses in bulk | [Check the Git URLs and the script](#automation-0-31-1) |
+| A script changes the repository URL of projects | [Send the token with it](#repository-url-scripts) |
+| A notification rule names `cve_detected` | Check its recipients: the rule also covers a new Critical or High CVE and starts to send those |
+| The build gate is used in CI | A component that was clear can be flagged by [the new malicious package list](../release-notes/v0.31.1.md#engine), and the gate then blocks the build |
+| Branches other than the default one are scanned | Check the free disk space: such a project can keep [a second source archive](../release-notes/v0.31.1.md#before) |
+
+After the upgrade, copy the CI templates again if they pin commits, request
+password reset links again, and clean accounts that are already anonymised. The
+[release notes](../release-notes/v0.31.1.md#after) have the details. These defaults change as
+well: [format compatibility](#format-compat-default) and
+[the record switches](#record-switches).
+
 ## Upgrading to 0.31.1: settings in `.env` that start to work {#settings-now-passed}
 
 On Docker Compose, about thirty documented settings never reached the containers, so writing them in `.env` changed nothing. They are passed from 0.31.1, and a value you wrote earlier takes effect at the upgrade. List yours before upgrading, and remove what you no longer want:
@@ -210,9 +239,10 @@ and an imported VEX document are read as the engine's own scans are
 The default applies only where the setting is not written down. Two values
 keep it off: a `BOMLENS_FORMAT_COMPAT_ENABLED=false` that you wrote in `.env`,
 and the `env.bomlensFormatCompat: false` that a Helm release installed from the
-0.31.0 chart keeps when you upgrade with `--reuse-values`. Remove the line, or
-set `true`, to turn it on. The `.env.example` line is a comment, so
-`upgrade.sh` adds nothing to `.env`.
+0.31.0 chart keeps when you upgrade with `--reuse-values`. Remove that value, or
+set it to `true`, to turn it on. The 0.30.1 and 0.30.2 charts do not have the
+value, so it is on after such an upgrade from them. The `.env.example` line is a
+comment, so `upgrade.sh` adds nothing to `.env`.
 
 ## Upgrading a deployment that signs SBOMs with a key {#signing-public-log}
 

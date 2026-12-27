@@ -76,11 +76,12 @@ async def _make_component(
     *,
     malicious_state: str | None,
     advisory_id: str | None = None,
+    scope: str = "",
 ):
     from models import Component, ComponentVersion
 
     suffix = unique_suffix()
-    purl = f"pkg:npm/gate-mal-{suffix}"
+    purl = f"pkg:npm/{scope}gate-mal-{suffix}"
     component = Component(purl=purl, package_type="npm", name=f"gate-mal-{suffix}")
     session.add(component)
     await session.commit()
@@ -326,6 +327,35 @@ async def test_waiver_written_with_a_version_still_matches(
 
     result = await evaluate_gate(db_session, project.id, scan_id=scan.id)
     assert result.gate == "pass"
+
+
+@pytest.mark.parametrize("written", ["@acme/", "%40acme%2F", "%40acme/"])
+async def test_waiver_for_a_scoped_package_applies_in_any_spelling(
+    db_session: AsyncSession, written: str
+) -> None:
+    from services.policy_gate import evaluate_gate
+
+    org, team, project = await _seed_project(db_session)
+    scan = await _seeded_scan(db_session, project)
+    purl, cv = await _make_component(db_session, malicious_state="flagged", scope="%40acme/")
+    await _attach(db_session, scan_id=scan.id, cv_id=cv.id)
+    assert (await evaluate_gate(db_session, project.id, scan_id=scan.id)).gate == "fail"
+
+    await _make_policy(
+        db_session,
+        org_id=org.id,
+        team_id=team.id,
+        malicious_exceptions=[
+            {
+                "component_purl": purl.replace("%40acme/", written),
+                "reason": "advisory challenged upstream",
+                "expires_at": (datetime.now(tz=UTC) + timedelta(days=7)).isoformat(),
+            }
+        ],
+    )
+
+    result = await evaluate_gate(db_session, project.id, scan_id=scan.id)
+    assert (result.gate, result.malicious_component_count) == ("pass", 0)
 
 
 async def test_a_partly_evaluated_scan_does_not_claim_to_be_assessed(

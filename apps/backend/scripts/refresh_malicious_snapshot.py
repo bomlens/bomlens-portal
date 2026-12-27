@@ -62,6 +62,13 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+# Allow running from any cwd, as the other scripts do.
+BACKEND_ROOT = Path(__file__).resolve().parent.parent
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from services.malicious_purl import split_purl  # noqa: E402
+
 ARCHIVE = "https://osv-vulnerabilities.storage.googleapis.com/{}/all.zip"
 
 # The ecosystems a BomLens Portal SBOM can actually carry a PURL for, cheapest first so
@@ -141,11 +148,9 @@ def fetch_ecosystem(
     dependency in nearly every macOS Node build — it fired on this repo's own
     scan fixture the first time the matcher ran.
 
-    The PURL is taken verbatim from ``affected[].package.purl`` — no
-    normalisation. OSV spells scoped npm packages URL-encoded
-    (``pkg:npm/%40ctrl/tinycolor``) and so does cdxgen's ``purl`` field, so the
-    two key spaces already line up. Normalising either side would break the
-    match for every scoped package; see the plan's §2.4 for the measurement.
+    The key is ``affected[].package.purl`` through ``split_purl``, the function
+    the lookup uses: OSV spells most scoped npm names ``%40scope/name`` and some
+    ``%40scope%2Fname``, and both have to match what a scan writes.
     """
     url = ARCHIVE.format(name)
     req = urllib.request.Request(  # noqa: S310 — constant https base, ARCHIVE above
@@ -178,6 +183,7 @@ def fetch_ecosystem(
                     purl = (affected.get("package") or {}).get("purl")
                     if not purl:
                         continue
+                    purl = split_purl(purl)[0]
                     ids.setdefault(purl, adv.get("id"))
                     vers = affected.get("versions") or []
                     if vers:

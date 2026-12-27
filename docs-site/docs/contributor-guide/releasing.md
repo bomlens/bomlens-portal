@@ -150,6 +150,12 @@ Do not use `scripts/release.sh`. It is an older helper that creates a tag and pu
    lifecycle data (EOL verdicts are stamped offline from this file):
    `python3 scripts/refresh_eol_snapshot.py` from `apps/backend`, and commit
    the updated snapshot with the release-prep changes.
+   Then refresh the malicious-package snapshot from the same directory:
+   `python3 scripts/refresh_malicious_snapshot.py`. It downloads about 300 MB
+   from OSV. Its last line gives the new count, the growth and any ecosystem that
+   failed; do not commit it when an ecosystem failed or the count dropped. Check
+   that no widely used package is newly flagged at every version, because the
+   build gate blocks on this list. Put the snapshot date in the release notes.
 2. **Documentation sweep** — the release ships its docs, so before tagging:
    - Write the release notes at `docs-site/docs/release-notes/vX.Y.Z.md`
      (EN + KO mirror, wired into `sidebars.ts`), sourced from the
