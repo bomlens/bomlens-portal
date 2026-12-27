@@ -231,6 +231,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The backend container gets 45 seconds to stop (`stop_grace_period`, Helm
   `backend.terminationGracePeriodSeconds`): requests still open have 30 seconds
   to finish, then password reset requests 10.
+- A backup taken by the portal and a restore from it read the database address
+  the way the application does, so a password with `/`, `#` or `?` in it works,
+  and so does a socket given as `?host=`.
+- A backup that fails because the database is down is tried again and leaves no
+  folder behind.
 - `scripts.check_config` and the startup log warn when `PASSWORD_RESET_BASE_URL`
   is not an address, or has a user name, query or fragment.
 - The download history on a project's **Reports** tab failed to load once

@@ -17,6 +17,7 @@ import io
 import json
 import subprocess
 import tarfile
+import traceback
 import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.engine import make_url
+
+from core import db as db_module
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -120,37 +124,37 @@ def _seed_manifest(
     [
         (
             "postgresql+asyncpg://trustedoss:secret@db:5432/trustedoss",
-            (["-h", "db", "-p", "5432", "-U", "trustedoss", "-d", "trustedoss"], "secret"),
+            (["-h", "db", "-p", "5432", "-U", "trustedoss"], "trustedoss", "secret"),
         ),
         (
-            "postgresql://app:p@ss%40word@127.0.0.1:5433/app_db",
-            (["-h", "127.0.0.1", "-p", "5433", "-U", "app", "-d", "app_db"], "p@ss@word"),
+            "postgresql://app:p%40ss%40word@127.0.0.1:5433/app_db",
+            (["-h", "127.0.0.1", "-p", "5433", "-U", "app"], "app_db", "p@ss@word"),
         ),
         (
             "postgresql://trustedoss@host/db",  # no password, default port
-            (["-h", "host", "-p", "5432", "-U", "trustedoss", "-d", "db"], ""),
+            (["-h", "host", "-p", "5432", "-U", "trustedoss"], "db", ""),
         ),
-        # I5 — IPv6 host (urlparse strips the brackets, libpq accepts ::1).
+        # I5: IPv6 host (without the brackets, as libpq accepts ::1).
         (
             "postgresql://u:p@[::1]:5432/d",
-            (["-h", "::1", "-p", "5432", "-U", "u", "-d", "d"], "p"),
+            (["-h", "::1", "-p", "5432", "-U", "u"], "d", "p"),
         ),
         # asyncpg variant of the same.
         (
             "postgresql+psycopg2://app:s%26cr%26t@host/db",
-            (["-h", "host", "-p", "5432", "-U", "app", "-d", "db"], "s&cr&t"),
+            (["-h", "host", "-p", "5432", "-U", "app"], "db", "s&cr&t"),
         ),
     ],
 )
 def test_pg_connection_args_parses_url(
-    monkeypatch: pytest.MonkeyPatch, url: str, expected: tuple[list[str], str]
+    monkeypatch: pytest.MonkeyPatch, url: str, expected: tuple[list[str], str, str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", url)
     from tasks import backup as task_module
 
     args, env = task_module._pg_connection_args()
     assert args == expected[0]
-    assert env == {"PGPASSWORD": expected[1]}
+    assert env == {"PGDATABASE": expected[1], "PGPASSWORD": expected[2]}
 
 
 @pytest.mark.parametrize(
@@ -174,6 +178,203 @@ def test_pg_connection_args_rejects_non_postgres_url(
 
     with pytest.raises(task_module.BackupTaskError):
         task_module._pg_connection_args()
+
+
+SECRET = "s3cretpw"
+
+#: Each one works for the application, with characters that were not encoded.
+AS_THE_APPLICATION = {
+    "slash": f"postgresql+asyncpg://app:p/{SECRET}@db:5433/portal",
+    "hash": f"postgresql+asyncpg://app:p#{SECRET}@db:5433/portal",
+    "question mark": f"postgresql+asyncpg://app:p?{SECRET}@db:5433/portal",
+    "number, slash and equals sign": f"postgresql+asyncpg://app:123/x={SECRET}@db:5433/portal",
+    "full-width sign": f"postgresql+asyncpg://app:p\uff20{SECRET}@db:5433/portal",
+    "scheme separator": f"postgresql+asyncpg://app:p://{SECRET}@db:5433/portal",
+    "bracket": f"postgresql+asyncpg://app:p[{SECRET}@db:5433/portal",
+    "percent-encoded": f"postgresql+asyncpg://app:p%40%2F{SECRET}@db:5433/portal",
+    "sign in the user name": f"postgresql+asyncpg://app@server:{SECRET}@db:5433/portal",
+}
+
+UNUSABLE_URLS = {
+    "no scheme": f"app:{SECRET}@db:5433/portal",
+    "no scheme, separator in the password": f"app:p://{SECRET}@db/portal",
+    "read as the port": f"postgresql+asyncpg://app:{SECRET}",
+    "read as the host": f"postgresql+asyncpg://app:p@{SECRET}@db:5433/portal",
+    "read as the database": f"postgresql+asyncpg://app:p@1/{SECRET}@db:5433/portal",
+    "read as the driver": f"postgresql+{SECRET}://app:p@db:5433/portal",
+    "other database": f"mysql://app:{SECRET}@db/portal",
+}
+
+
+@pytest.mark.parametrize("url", AS_THE_APPLICATION.values(), ids=AS_THE_APPLICATION.keys())
+def test_pg_connection_args_are_what_the_application_signs_in_with(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", url)
+    from tasks import backup as task_module
+
+    read = make_url(url)
+    args, env = task_module._pg_connection_args()
+    assert args == ["-h", "db", "-p", "5433", "-U", str(read.username)]
+    assert read.password is not None and SECRET in read.password
+    assert env == {"PGDATABASE": "portal", "PGPASSWORD": read.password}
+
+
+@pytest.mark.parametrize(
+    "url,host,port",
+    [
+        ("postgresql+asyncpg://app:pw@/portal?host=/run/pg@1", "/run/pg@1", "5432"),
+        ("postgresql://app:pw@/portal?host=/run/pg&port=5999", "/run/pg", "5999"),
+        ("postgresql+asyncpg://app:pw@/portal?host=a:1&host=b:2", "a,b", "1,2"),
+        ("postgresql://app:pw@/portal?host=a:1&host=b:2", "a,b", "1,2"),
+    ],
+)
+def test_pg_connection_args_read_the_host_option(
+    monkeypatch: pytest.MonkeyPatch, url: str, host: str, port: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", url)
+    from tasks import backup as task_module
+
+    args, env = task_module._pg_connection_args()
+    assert args == ["-h", host, "-p", port, "-U", "app"]
+    assert env == {"PGDATABASE": "portal", "PGPASSWORD": "pw"}
+
+
+@pytest.mark.parametrize(
+    "rest,passed",
+    [
+        ("", {"PGDATABASE": "app"}),
+        ("/a=b", {"PGDATABASE": "a=b"}),
+        ("?database=x", {"PGDATABASE": "x"}),
+        (
+            "/portal?target_session_attrs=read-write",
+            {"PGDATABASE": "portal", "PGTARGETSESSIONATTRS": "read-write"},
+        ),
+    ],
+)
+def test_pg_connection_args_name_the_database_and_the_server_in_the_environment(
+    monkeypatch: pytest.MonkeyPatch, rest: str, passed: dict[str, str]
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://app:pw@db{rest}")
+    from tasks import backup as task_module
+
+    args, env = task_module._pg_connection_args()
+    assert args == ["-h", "db", "-p", "5432", "-U", "app"]
+    assert env == {"PGPASSWORD": "pw", **passed}
+    # ``alembic`` reads its own URL, which can name another database.
+    assert task_module._pg_connection_env() == {"PGPASSWORD": "pw"}
+
+
+unusable_urls = pytest.mark.parametrize("url", UNUSABLE_URLS.values(), ids=UNUSABLE_URLS.keys())
+
+
+def _names_the_variable_only(raised: BaseException, *texts: str) -> None:
+    assert "DATABASE_URL" in str(raised)
+    assert raised.__cause__ is None and raised.__context__ is None
+    for text in ("".join(traceback.format_exception(raised)), *texts):
+        assert SECRET not in text
+
+
+@pytest.fixture
+def real_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The task's own session, on an engine made from the test's URL."""
+    monkeypatch.setattr(db_module, "_sync_engine", None)
+    monkeypatch.setattr(db_module, "_sync_session_factory", None)
+
+
+@unusable_urls
+def test_a_backup_with_an_unusable_url_raises_what_it_is_retried_for(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_backups: Path,
+    real_session: None,
+    capfd: pytest.CaptureFixture[str],
+    url: str,
+) -> None:
+    from tasks import backup as task_module
+
+    monkeypatch.setenv("DATABASE_URL", url)
+    with pytest.raises(task_module.BackupTaskError) as raised:
+        task_module.run_backup_task.run(kind="auto", actor_user_id=None)
+
+    printed = "".join(capfd.readouterr())
+    assert "admin.backup.pg_dump_failed" in printed
+    _names_the_variable_only(raised.value, printed)
+    assert list(temp_backups.iterdir()) == []
+
+
+@unusable_urls
+def test_a_restore_with_an_unusable_url_keeps_its_own_error(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_backups: Path,
+    real_session: None,
+    capfd: pytest.CaptureFixture[str],
+    url: str,
+) -> None:
+    from tasks import backup as task_module
+
+    monkeypatch.setenv("DATABASE_URL", url)
+    name = "manual-20260509T120000Z"
+    _seed_manifest(temp_backups, name)
+    with pytest.raises(task_module.RestoreTaskError) as raised:
+        task_module.restore_backup_task.run(name=name, actor_user_id=str(uuid.uuid4()))
+
+    printed = "".join(capfd.readouterr())
+    assert "admin.backup.restore_failed_not_recorded" in printed
+    _names_the_variable_only(raised.value, printed)
+
+
+def test_a_backup_raises_what_it_is_retried_for_when_the_database_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_backups: Path,
+    real_session: None,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    from tasks import backup as task_module
+
+    # Nothing listens on port 1.
+    monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://app:{SECRET}@127.0.0.1:1/portal")
+
+    def _fail(_target: Path) -> None:
+        raise task_module.BackupTaskError("pg_dump exited 1: connection refused")
+
+    monkeypatch.setattr(task_module, "_run_pg_dump", _fail)
+    with pytest.raises(task_module.BackupTaskError, match="connection refused"):
+        task_module.run_backup_task.run(kind="auto", actor_user_id=None)
+
+    assert list(temp_backups.iterdir()) == []
+    printed = "".join(capfd.readouterr())
+    [not_recorded] = [
+        line for line in printed.splitlines() if "admin.backup.failed_not_recorded" in line
+    ]
+    assert "OperationalError" in not_recorded and "127.0.0.1" not in not_recorded
+    assert SECRET not in printed
+
+
+def test_a_restore_keeps_its_own_error_when_the_database_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+    temp_backups: Path,
+    real_session: None,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    from tasks import backup as task_module
+
+    monkeypatch.setenv("DATABASE_URL", f"postgresql+asyncpg://app:{SECRET}@127.0.0.1:1/portal")
+    name = "manual-20260509T120000Z"
+    _seed_manifest(temp_backups, name)
+
+    def _fail(_source: Path) -> None:
+        raise task_module.RestoreTaskError("psql exited 2")
+
+    monkeypatch.setattr(task_module, "_run_psql_restore", _fail)
+    with pytest.raises(task_module.RestoreTaskError, match="psql exited 2"):
+        task_module.restore_backup_task.run(name=name, actor_user_id=str(uuid.uuid4()))
+
+    [line] = [
+        line
+        for line in "".join(capfd.readouterr()).splitlines()
+        if "admin.backup.restore_failed_not_recorded" in line
+    ]
+    assert "OperationalError" in line and "127.0.0.1" not in line
 
 
 # ---------------------------------------------------------------------------

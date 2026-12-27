@@ -77,13 +77,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Literal
-from urllib.parse import unquote, urlparse
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select
 
 from core.config import backup_subprocess_timeout_seconds, database_url
+from core.database_url import DatabaseUrlError, connect_arguments
 from core.db import sync_session_scope
 from models import AuditLog
 from services.backup_service import (
@@ -134,51 +134,41 @@ class RestoreTaskError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _pg_connection_args() -> tuple[list[str], dict[str, str]]:
-    """Parse ``DATABASE_URL`` into ``pg_dump`` / ``psql`` argv + env.
+def _pg_connection_args(
+    error: type[Exception] = BackupTaskError,
+) -> tuple[list[str], dict[str, str]]:
+    """The portal's database URL as ``pg_dump`` / ``psql`` argv + env.
 
-    Returns ``(["-h", host, "-p", port, "-U", user, "-d", db], {"PGPASSWORD": pw})``.
+    Returns ``(["-h", host, "-p", port, "-U", user], {"PGPASSWORD": pw, ...})``.
     The password lands ONLY in the environment so it never appears in
-    ``ps`` output. ``DATABASE_URL`` carries the asyncpg driver suffix
-    (``postgresql+asyncpg://``) which urlparse handles fine — we just
-    strip the driver bit when constructing argv.
+    ``ps`` output. The database is there as well: ``-d`` would read a name
+    with "=" in it as connection options. SQLAlchemy reads the URL, as it does
+    for the application, so both sign in with the same values. Of its options,
+    those that say where to connect are passed on.
 
-    Raises BackupTaskError on a malformed URL so the task fails fast with
-    a clear message instead of letting pg_dump emit a cryptic auth error.
+    Raises ``error`` when the URL cannot be used. It names the variable only.
     """
-    raw = database_url()
-    # Scheme hardening (M3): require ``postgres[+driver_alnum]://``. A
-    # malformed scheme like ``postgresql:foo://...`` previously slipped
-    # past urlparse (scheme→'postgresql') and hit the host-missing
-    # branch with a misleading error. Tighten so the failure mode is
-    # "unsupported scheme" with the offending value echoed.
-    if "://" not in raw:
-        raise BackupTaskError("DATABASE_URL missing scheme://")
-    scheme_raw, rest = raw.split("://", 1)
-    base_scheme, sep, driver = scheme_raw.partition("+")
-    if base_scheme not in ("postgres", "postgresql"):
-        raise BackupTaskError(
-            f"DATABASE_URL has unsupported scheme {scheme_raw!r}; expected postgres / postgresql"
-        )
-    if ":" in scheme_raw:
-        # ``postgresql:foo://...`` — base_scheme parsed as postgresql but
-        # the trailing ``:foo`` is not a legal driver suffix.
-        raise BackupTaskError(f"malformed DATABASE_URL scheme: {scheme_raw!r}")
-    if sep and not driver.replace("_", "").isalnum():
-        # ``postgresql+://`` or ``postgresql+evil!``: driver suffix must
-        # be a legal Python identifier (asyncpg / psycopg2 / psycopg).
-        raise BackupTaskError(f"unsupported driver suffix: {driver!r}")
-    parsed = urlparse(f"{base_scheme}://{rest}")
-    host = parsed.hostname
-    if not host:
-        raise BackupTaskError("DATABASE_URL missing host")
-    port = str(parsed.port or 5432)
-    user = unquote(parsed.username) if parsed.username else "trustedoss"
-    password = unquote(parsed.password) if parsed.password else ""
-    # Strip the leading slash from the path component to get the DB name.
-    db = parsed.path.lstrip("/") or "trustedoss"
-    argv = ["-h", host, "-p", port, "-U", user, "-d", db]
-    env = {"PGPASSWORD": password}
+    reason = str(DatabaseUrlError("DATABASE_URL_APP, or DATABASE_URL when it is not set,"))
+    try:
+        found = connect_arguments(database_url())
+    except DatabaseUrlError as exc:
+        found, reason = None, str(exc)
+    if not found or not found.get("host"):
+        raise error(reason)
+    user = str(found.get("user") or "trustedoss")
+    argv = [
+        *("-h", str(found["host"])),
+        *("-p", str(found.get("port") or 5432)),
+        *("-U", user),
+    ]
+    env = {
+        "PGPASSWORD": str(found.get("password") or ""),
+        # ``database`` is asyncpg's name for it. Without either, PostgreSQL
+        # takes the user's name, and so does the application.
+        "PGDATABASE": str(found.get("database") or found.get("dbname") or user),
+    }
+    if session := found.get("target_session_attrs"):
+        env["PGTARGETSESSIONATTRS"] = str(session)
     return argv, env
 
 
@@ -238,10 +228,9 @@ def _allocate_backup_slot(
             )
             if attempt < _NAME_COLLISION_MAX_RETRIES:
                 time.sleep(_NAME_COLLISION_SLEEP_SECONDS)
-    _emit_audit(
+    _emit_backup_failed(
         actor_user_id=actor_uuid,
-        action="backup.failed",
-        target_id=last_name,
+        name=last_name,
         diff={
             "kind": kind,
             "stage": "name_collision",
@@ -306,7 +295,30 @@ def _emit_restore_failed(
             lock_timeout=_FAILURE_RECORD_LOCK_TIMEOUT,
         )
     except Exception as exc:
-        log.error("admin.backup.restore_failed_not_recorded", name=name, diff=diff, error=str(exc))
+        log.error(
+            "admin.backup.restore_failed_not_recorded",
+            name=name,
+            diff=diff,
+            error=type(exc).__name__,
+        )
+
+
+def _emit_backup_failed(
+    *, actor_user_id: uuid.UUID | None, name: str, diff: dict[str, Any]
+) -> None:
+    """Record a failed backup without hiding why it failed.
+
+    The caller raises the backup's own error next, which is what the task is
+    retried for. The record needs the database, often the reason itself.
+    """
+    try:
+        _emit_audit(
+            actor_user_id=actor_user_id, action="backup.failed", target_id=name, diff=diff
+        )
+    except Exception as exc:
+        log.error(
+            "admin.backup.failed_not_recorded", name=name, diff=diff, error=type(exc).__name__
+        )
 
 
 def _read_manifest(name: str) -> dict[str, Any]:
@@ -386,7 +398,7 @@ def _alembic_head() -> str:
 def _pg_connection_env() -> dict[str, str]:
     """PGPASSWORD-only env snippet for alembic (which reads its own URL)."""
     _, env = _pg_connection_args()
-    return env
+    return {"PGPASSWORD": env["PGPASSWORD"]}
 
 
 def _backend_root() -> Path:
@@ -795,7 +807,7 @@ def _require_table_owner() -> None:
     would fail. Asked before the dump is replayed, so the reason names the way
     that works instead of a table.
     """
-    pg_args, pg_env = _pg_connection_args()
+    pg_args, pg_env = _pg_connection_args(RestoreTaskError)
     try:
         asked = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [  # noqa: S607
@@ -843,7 +855,7 @@ def _run_psql_restore(source_gz: Path) -> None:
     """
     _require_table_owner()
     _require_whole_dump(source_gz)
-    pg_args, pg_env = _pg_connection_args()
+    pg_args, pg_env = _pg_connection_args(RestoreTaskError)
     cmd = ["psql", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=terse", "--quiet", *pg_args]
     env = {**os.environ, **pg_env}
     timeout = backup_subprocess_timeout_seconds()
@@ -1210,16 +1222,16 @@ def _run_backup(
             pg_dump_partial.replace(pg_dump_path)
         except BackupTaskError as exc:
             log.error("admin.backup.pg_dump_failed", name=name, error=str(exc))
-            _emit_audit(
+            # Clean the partial dir before the record, which can fail, so the
+            # next run isn't tempted to read a torn manifest.
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            _emit_backup_failed(
                 actor_user_id=actor_uuid,
-                action="backup.failed",
-                target_id=name,
+                name=name,
                 diff={"kind": kind, "stage": "pg_dump", "error": str(exc)[-512:]},
             )
-            # Clean the partial dir so the next run isn't tempted to read
-            # a torn manifest. We do NOT swallow the original exception —
-            # autoretry_for will pick it back up.
-            shutil.rmtree(backup_dir, ignore_errors=True)
+            # We do NOT swallow the original exception: autoretry_for will
+            # pick it back up.
             raise
 
         has_workspace = False
@@ -1229,13 +1241,12 @@ def _run_backup(
                 workspace_partial.replace(workspace_path)
         except (OSError, tarfile.TarError) as exc:
             log.error("admin.backup.workspace_tar_failed", name=name, error=str(exc))
-            _emit_audit(
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            _emit_backup_failed(
                 actor_user_id=actor_uuid,
-                action="backup.failed",
-                target_id=name,
+                name=name,
                 diff={"kind": kind, "stage": "workspace_tar", "error": str(exc)[-512:]},
             )
-            shutil.rmtree(backup_dir, ignore_errors=True)
             raise BackupTaskError(f"workspace tar failed: {exc}") from exc
 
         has_security_checks = False
@@ -1245,13 +1256,12 @@ def _run_backup(
                 security_checks_partial.replace(security_checks_path)
         except (OSError, tarfile.TarError, BackupTaskError) as exc:
             log.error("admin.backup.security_checks_tar_failed", name=name, error=str(exc))
-            _emit_audit(
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            _emit_backup_failed(
                 actor_user_id=actor_uuid,
-                action="backup.failed",
-                target_id=name,
+                name=name,
                 diff={"kind": kind, "stage": "security_checks_tar", "error": str(exc)[-512:]},
             )
-            shutil.rmtree(backup_dir, ignore_errors=True)
             raise BackupTaskError(f"security check tar failed: {exc}") from exc
 
         pg_sha = _sha256_file(pg_dump_path)
