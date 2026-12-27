@@ -295,13 +295,12 @@ test.describe("@project-detail project detail page", () => {
 
   test("8) a repository URL on another server takes a token with it", async ({
     page,
-  }, testInfo) => {
-    const seed = tryAcquireSeed(testInfo, {
+  }) => {
+    const seed = seedE2eUser({
       projectNames: [PROJECT_NAME],
       extraMembers: 1,
       extraTeamAdmin: true,
     });
-    if (seed === null) return;
     const auth = new AuthHarness(page);
     await auth.gotoLogin();
     await auth.login(seed.extra_members![0].email, seed.password);
