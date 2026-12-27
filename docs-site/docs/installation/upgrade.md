@@ -237,6 +237,22 @@ the upgrade they are not, unless you ask for it.
 Keyless signing (`COSIGN_KEYLESS=true`) does not change. See
 [The public Rekor log](../ci-integration/sbom-signature-verification.md#rekor).
 
+## Upgrading to 0.31.1: record switches on by default {#record-switches}
+
+`FINDING_HISTORY_ENABLED` and `POSTURE_SNAPSHOTS_ENABLED` are on by default
+from 0.31.1. The first hourly pass opens an episode for each finding that is
+open then, and the first snapshot is written the day you upgrade; nothing
+reads either yet. To keep them off, set the variable to `false` in `.env`. With Helm, `helm upgrade --reuse-values` keeps
+the previous release's values, so `env.findingHistory` and `env.postureSnapshots`
+stay off; set them to `true` or upgrade with `--reset-then-reuse-values` or your values file.
+
+The first processing of a large SBOM takes a little longer, and the first pass
+after the upgrade fills the history of the findings you already have. On our
+test server (4 CPUs for `worker-scan`, 2 for PostgreSQL), the first upload of an
+SBOM with 58,725 components and 15,671 findings took about 51 seconds instead of
+45, and filling the history of 62,684 findings took 16 seconds. Your times
+depend on your server and your data.
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |

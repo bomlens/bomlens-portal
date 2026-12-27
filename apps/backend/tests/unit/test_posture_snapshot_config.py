@@ -2,8 +2,8 @@
 # Copyright 2026 BomLens Portal contributors
 """Settings, schedule and vocabulary of the posture snapshots (unit 5-02).
 
-* ``POSTURE_SNAPSHOTS_ENABLED`` is off unless one of four spellings turns it
-  on, and is read at call time (rule #11).
+* ``POSTURE_SNAPSHOTS_ENABLED`` is on unless a value other than the four
+  spellings sets it, and is read at call time (rule #11).
 * ``POSTURE_SNAPSHOT_RETENTION_DAYS``: 1,095 by default, never fewer than 400
   days; a value below the minimum falls back to the default.
 * The two tasks are registered and scheduled as the module says.
@@ -42,9 +42,9 @@ def _migration() -> ModuleType:
     return module
 
 
-def test_the_switch_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_switch_is_on_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("POSTURE_SNAPSHOTS_ENABLED", raising=False)
-    assert posture_snapshots_enabled() is False
+    assert posture_snapshots_enabled() is True
 
 
 @pytest.mark.parametrize("value", ["true", "TRUE", " 1 ", "yes", "on"])
@@ -54,7 +54,7 @@ def test_four_spellings_turn_it_on(monkeypatch: pytest.MonkeyPatch, value: str) 
 
 
 @pytest.mark.parametrize("value", ["", "false", "0", "no", "off", "enabled", "2"])
-def test_anything_else_leaves_it_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+def test_anything_else_turns_it_off(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv("POSTURE_SNAPSHOTS_ENABLED", value)
     assert posture_snapshots_enabled() is False
 
