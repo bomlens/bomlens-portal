@@ -212,6 +212,20 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   signing is configured and fails, the scan's Overview now lists it, and a
   value of the new setting that is neither true nor false counts as a failure.
   Keyless signing still uses the log.
+- The BomLens engine takes package registry addresses for stage 1 from the
+  engine worker's environment (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`,
+  `GOPRIVATE` and others; see the scan engine guide). A value in the wrong
+  form, or with a user name or password in it, fails the source scan before a
+  container starts. Before upgrading, check whether `worker-engine` already
+  has one of these variables: the engine ignored them until now, and a wrong
+  value, or a login in `GOPROXY` or `GOSUMDB`, now fails every source scan.
+  Do not put a secret in an address or its path: where a mirror writes its own
+  address into package data, the address stays in the stored SBOM, the
+  signature bundle and a component's `raw_data`. The four SBOM downloads leave
+  those fields out, but the PURL of a Cargo crate from another registry than
+  crates.io holds the index address, there and in the VEX files and the Excel
+  report. `docker-compose.yml` now gives `MVN_ARGS`, `NPM_CONFIG_USERCONFIG`
+  and `PIP_CONFIG_FILE` to `worker-scan` only.
 
 ### Fixed
 

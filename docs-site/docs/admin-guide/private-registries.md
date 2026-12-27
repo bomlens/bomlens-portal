@@ -28,8 +28,10 @@ settings take effect only when a source scan runs on the worker's own
 pipeline, `SCAN_ENGINE=inprocess`. `docker-compose.yml` and the Helm chart
 default to `SCAN_ENGINE=bomlens`, where the engine container does the
 dependency resolution. It does not mount this directory, and from the worker's
-environment it receives only the proxy variables, `GOPROXY`, `GOSUMDB` and the
-build settings, so private packages are not resolved with these files. To use
+environment it receives only the proxy variables, `GOPROXY`, `GOSUMDB`, the
+build settings and
+[the addresses of mirrors without a login](./scan-engine.md#engine-registries),
+so private packages are not resolved with these files. To use
 this page, set `SCAN_ENGINE=inprocess`. The differences are in
 [Scan engine](./scan-engine.md), and
 [Turn the engine off](./scan-engine.md#engine-turn-off) has the steps.
