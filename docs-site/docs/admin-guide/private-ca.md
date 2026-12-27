@@ -136,7 +136,8 @@ there. The mount goes to the backend, the scheduler and the workers
 to the frontend or Redis, which make no outbound calls.
 
 The engine's own containers are a separate case. The engine worker passes a Job
-only the proxy variables, `GOPROXY`, `GOSUMDB` and the BomLens build settings,
+only the proxy variables, `GOPROXY`, `GOSUMDB`, the
+[package registry addresses](./scan-engine.md#engine-registries) and the BomLens build settings,
 and mounts only the scan workspace and the Trivy database into it. The
 certificate file and the variables above are therefore not handed to the Jobs.
 A registry or package source behind a private authority needs the authority
@@ -147,7 +148,8 @@ for the reason in the next section.
 
 The limit of the engine's containers holds under Docker Compose as well. The
 engine worker starts a container for each scan stage and hands it only the proxy
-variables, `GOPROXY`, `GOSUMDB` and the BomLens build settings, with the scan
+variables, `GOPROXY`, `GOSUMDB`, the package registry addresses and the BomLens
+build settings, with the scan
 workspace and the Trivy database mounted. The override above does not reach those
 containers, so a package source or registry behind a private authority needs the
 authority in the engine image's own trust store, which BomLens Portal does not
