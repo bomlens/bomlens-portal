@@ -37,7 +37,7 @@ import {
   applyAuthFromSeed,
   captureScreenshot,
   captureSection,
-  ensureSeededPendingApproval,
+  fitViewportTo,
   readSeedProjectNames,
 } from "./_helpers";
 
@@ -144,6 +144,8 @@ test.describe.serial("@screenshots user-guide/dashboard", () => {
     await page
       .getByTestId("portfolio-grid")
       .waitFor({ state: "visible", timeout: 15_000 });
+    // The recent scans box sits below the fold of the default height.
+    await fitViewportTo(page, "dashboard-recent-scans");
     await captureScreenshot(page, "user-dashboard");
   });
 });
@@ -342,12 +344,9 @@ test.describe.serial("@screenshots user-guide/vulnerabilities", () => {
 test.describe.serial("@screenshots user-guide/approvals", () => {
   test.beforeEach(async ({ page }) => {
     await applyAuthFromSeed(page);
-    // The seed creates no approval requests, and an empty inbox shows
-    // nothing the guide talks about.
-    await ensureSeededPendingApproval();
   });
 
-  test("user-approvals-inbox: inbox with a pending request", async ({
+  test("user-approvals-inbox: inbox with open requests", async ({
     page,
   }) => {
     const approvals = new ApprovalsHarness(page);
@@ -356,12 +355,8 @@ test.describe.serial("@screenshots user-guide/approvals", () => {
     await captureScreenshot(page, "user-approvals-inbox");
   });
 
-  // Open the inline drawer for a pending approval row. The seed pipeline
-  // does not create approvals (those land via the scan path when a
-  // conditional-license component is detected), so the helper inserts
-  // exactly one `pending` row directly against the team's first project
-  // and component. Idempotent — back-to-back runs reuse the existing row
-  // because of the partial unique index `ix_component_approvals_unique_open`.
+  // Open the inline drawer for the first row, a pending request made by
+  // `global-setup-docs.ts`.
   test("user-approvals-decision-drawer — drawer with Start Review / Reject decision buttons", async ({
     page,
   }) => {
@@ -389,6 +384,11 @@ test.describe.serial("@screenshots user-guide/sbom", () => {
     await portal.openProjectDetail(primaryProject());
     await portal.expectProjectDetailMounted();
     await portal.selectSbomTab();
+    // The SBOM downloads section sits below the report shortcuts.
+    await page
+      .getByTestId("sbom-download-cyclonedx-json")
+      .waitFor({ state: "visible", timeout: 10_000 });
+    await fitViewportTo(page, "reports-sbom-section");
     await captureScreenshot(page, "user-sbom-tab");
   });
 

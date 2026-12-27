@@ -9,9 +9,9 @@ sidebar_label: Audit log
 
 Changes to the portal's data are recorded in an **append-only** audit log, one entry for each changed row; [What gets logged](#what-gets-logged) lists the exceptions. The log is the source of truth for "who did what, when, and to what"; it is the first place to look when investigating an incident or fulfilling a compliance request.
 
-The `/admin/audit` page exposes the toolbar (actor / target table / action / time-range filters) and the row table over the live data:
+The `/admin/audit` page shows the toolbar and the row table over the live data. The toolbar holds the actor filter and the diff search; **Add filter** adds the target table, action and time-range filters:
 
-![Admin Audit log — search toolbar with actor / target table / action filters and the row table](/img/screenshots/admin-audit-list.png)
+![Admin Audit log: the actor filter, the diff search, the Add filter menu and the row table](/img/screenshots/admin-audit-list.png)
 
 :::note Audience
 `super_admin` for org-wide reads; `group_admin` for team-scoped reads.

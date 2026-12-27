@@ -9,9 +9,9 @@ sidebar_label: 감사 로그
 
 포털 데이터의 변경은 바뀐 행마다 한 건씩 **추가 전용** 감사 로그에 기록됩니다. 예외는 [무엇이 기록되는가](#what-gets-logged)에 있습니다. 로그는 "누가 언제 무엇을 무엇에 했는가"의 진실의 원천이며, 사고 조사나 컴플라이언스 요청에 답할 때 가장 먼저 보는 곳입니다.
 
-`/admin/audit` 페이지는 툴바(actor / target table / action / 시간 범위 필터)와 라이브 데이터 위의 행 표를 노출합니다:
+`/admin/audit` 페이지는 툴바와 라이브 데이터의 행 표를 보여 줍니다. 툴바에는 actor 필터와 diff 검색이 있고, **필터 추가**로 target table, action, 시간 범위 필터를 더합니다:
 
-![Admin 감사 로그 — actor / target table / action 필터 검색 툴바와 행 표](/img/screenshots/admin-audit-list.png)
+![Admin 감사 로그: actor 필터, diff 검색, 필터 추가 메뉴와 행 표](/img/screenshots/admin-audit-list.png)
 
 :::note 대상 독자
 조직 단위 읽기는 `super_admin`; 팀 단위 읽기는 `group_admin`.

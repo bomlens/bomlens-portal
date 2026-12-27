@@ -501,9 +501,9 @@ scancode처럼 이 단계도 **best-effort** 입니다: SCANOSS가 꺼져 있거
 
 `no-endorsement`(허락 없이 프로젝트 이름으로 파생물을 홍보할 수 없음)는 알려진 종류이지만 지금 카탈로그가 만들지는 않습니다.
 
-**컴플라이언스** 탭의 **의무사항 있음** 토글을 켜면 컴포넌트 전반의 의무사항이 통합 표시됩니다. 툴바 오른쪽 끝의 **NOTICE 파일** 묶음에서 형식(**텍스트** 또는 **HTML**)을 고르고 **다운로드**를 클릭하면 모든 저작자 표시·라이선스를 요약한 NOTICE 문서를 저장합니다. 엔드포인트는 API를 통해 `markdown` 변형도 제공합니다. NOTICE 문서는 컴포넌트별 저작권 라인(SBOM에 저작권자가 없으면 레지스트리 URL로 대체)을 담고, 프로젝트에 등장한 모든 라이선스의 전문을 실은 **License Texts** 섹션으로 끝나므로 `license_text_inclusion_required` 의무를 NOTICE 자체로 충족합니다. 포맷 / MIME / 확장자 표와 섹션별 구성은 [SBOM → NOTICE 파일](./sbom.md#notice-파일) 참고.
+**컴플라이언스** 탭의 **의무사항 있음** 토글을 켜면 의무사항이 있는 라이선스만 남고, 라이선스마다 한 행에 의무사항 칩이 표시됩니다. 툴바 오른쪽 끝의 **NOTICE 파일** 묶음에서 형식(**텍스트** 또는 **HTML**)을 고르고 **다운로드**를 클릭하면 모든 저작자 표시·라이선스를 요약한 NOTICE 문서를 저장합니다. 엔드포인트는 API를 통해 `markdown` 변형도 제공합니다. NOTICE 문서는 컴포넌트별 저작권 라인(SBOM에 저작권자가 없으면 레지스트리 URL로 대체)을 담고, 프로젝트에 등장한 모든 라이선스의 전문을 실은 **License Texts** 섹션으로 끝나므로 `license_text_inclusion_required` 의무를 NOTICE 자체로 충족합니다. 포맷 / MIME / 확장자 표와 섹션별 구성은 [SBOM → NOTICE 파일](./sbom.md#notice-파일) 참고.
 
-![프로젝트 상세: 의무사항 있음 토글이 켜진 컴플라이언스 탭. 컴포넌트별 의무사항 분포 표시](/img/screenshots/user-obligations-distribution.png)
+![프로젝트 상세: 의무사항 있음 토글을 켠 컴플라이언스 탭. 라이선스마다 한 행에 의무사항이 표시됩니다](/img/screenshots/user-obligations-distribution.png)
 
 ### 의무 이행 기록하기 {#fulfilment}
 

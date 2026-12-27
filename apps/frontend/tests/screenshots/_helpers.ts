@@ -421,6 +421,22 @@ export async function ensureSeededPendingApproval(count = 1): Promise<void> {
 }
 
 /**
+ * Make the window just tall enough to show the element with `testId`, so a
+ * viewport capture includes it. The window is made very tall first, which
+ * leaves nothing scrolled, and the element's bottom edge is then measured.
+ */
+export async function fitViewportTo(page: Page, testId: string): Promise<void> {
+  const width = page.viewportSize()?.width ?? 1440;
+  await page.setViewportSize({ width, height: 3000 });
+  const target = page.getByTestId(testId);
+  await target.waitFor({ state: "visible", timeout: 10_000 });
+  await page.waitForLoadState("networkidle");
+  const box = await target.boundingBox();
+  if (box === null) throw new Error(`fitViewportTo: ${testId} has no box`);
+  await page.setViewportSize({ width, height: Math.ceil(box.y + box.height) + 24 });
+}
+
+/**
  * Capture only the bounding rectangle of a section identified by testId.
  *
  * For stacked single-page sections (Integrations API keys + Webhooks,
