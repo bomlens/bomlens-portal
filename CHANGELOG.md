@@ -14,6 +14,12 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   on average where we measured, and 512 MiB is the most one can take. To use less
   disk, set `SCAN_SOURCE_RETENTION=sbom-only`: the archive then holds the SBOM
   without the source tree, and the file view is not available.
+- **SBOMs signed with `COSIGN_KEY_PATH` are no longer written to the public
+  Rekor log.** Set `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` before the upgrade to
+  keep that. Verifying a signature made after the upgrade needs
+  `--insecure-ignore-tlog=true`, and such a signature does not prove when it
+  was made. Entries that are already in the log cannot be deleted. See
+  [Upgrade](docs-site/docs/installation/upgrade.md#signing-public-log).
 
 ### Changed
 
@@ -198,6 +204,11 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
   off. A `BOMLENS_FORMAT_COMPAT_ENABLED=false` that you wrote in `.env`, or the
   `false` that a Helm release installed from the 0.31.0 chart keeps under
   `--reuse-values`, stays off until you remove it or set `true`.
+- Signing with a key works without internet access. `VERIFY.md` in the
+  signature bundle gives the command for the way that scan was signed. If
+  signing is configured and fails, the scan's Overview now lists it, and a
+  value of the new setting that is neither true nor false counts as a failure.
+  Keyless signing still uses the log.
 
 ### Fixed
 

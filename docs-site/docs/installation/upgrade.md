@@ -198,6 +198,29 @@ and the `env.bomlensFormatCompat: false` that a Helm release installed from the
 set `true`, to turn it on. The `.env.example` line is a comment, so
 `upgrade.sh` adds nothing to `.env`.
 
+## Upgrading a deployment that signs SBOMs with a key {#signing-public-log}
+
+This applies if `COSIGN_KEY_PATH` is set. Up to 0.31.0 every SBOM signature and
+attestation made with the key was also written to the public Rekor log. After
+the upgrade they are not, unless you ask for it.
+
+- **To keep writing to the log**, set `COSIGN_KEY_REKOR_UPLOAD_ENABLED=true` in
+  `.env` before you upgrade. With Helm, set it under `env.extraEnv`:
+  `COSIGN_KEY_REKOR_UPLOAD_ENABLED: "true"`.
+- **Tell your verifiers.** For scans signed after the upgrade the cosign
+  command needs `--insecure-ignore-tlog=true`, and no log entry shows when the
+  signature was made. `VERIFY.md` in each bundle has the right command.
+  Signatures made before the upgrade verify as before, with or without the
+  option.
+- **Entries that are already in the log stay there.** Nobody can delete them,
+  and neither the upgrade nor turning signing off changes that. They hold the
+  signature, your public key and the SHA-256 digest of the SBOM.
+- A deployment without internet access could not sign until now. Its next
+  source scans are signed.
+
+Keyless signing (`COSIGN_KEYLESS=true`) does not change. See
+[The public Rekor log](../ci-integration/sbom-signature-verification.md#rekor).
+
 ## Upgrading to 0.31.0 {#upgrade-0-31-0}
 
 | You run | Upgrade in this order |

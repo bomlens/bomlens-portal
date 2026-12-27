@@ -457,6 +457,7 @@ Three tables age out on their own occurrence-time clock; there is no export curs
 
 | Key | Default | Read by | Description |
 |---|---|---|---|
+| `COSIGN_KEY_REKOR_UPLOAD_ENABLED` | `false` | `config.py` | With `COSIGN_KEY_PATH` set, also writes every SBOM signature and attestation to the public Rekor log, where an entry can never be deleted. Off, nothing is sent and signing works without internet access, but nothing proves when a signature was made. A value that is neither true nor false leaves the scans unsigned. Keyless signing always uses the log. See [The public Rekor log](../ci-integration/sbom-signature-verification.md#rekor). |
 | `TICKET_WEBHOOK_URL` | (empty) | `config.py` | Where to post an event worth raising a ticket for. Empty means off, and off means nothing is called at all. The portal posts a structured JSON event and your own adapter turns it into a ticket, because the mapping from event to ticket is where organisations differ most. The post is made by a background task, never by the flow that produced the event. |
 | `TICKET_WEBHOOK_TOKEN` | (empty) | `config.py` | Bearer token sent with the post. Empty means none, which is right when the URL already carries a secret in its path. |
 | `TICKET_WEBHOOK_EVENTS` | (empty) | `config.py` | Which event kinds are worth a ticket, comma separated. Empty means all of them, except the kinds meant for one person (`account_security`, `password_reset`, `user_deactivated`), which are never sent. This is the same reading an empty condition has on a notification routing rule. |

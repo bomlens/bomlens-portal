@@ -139,7 +139,7 @@ These are the outbound connections of the portal. Each one that names a setting 
 | BomLens engine images (`ghcr.io`) | The engine worker, through the Docker daemon | An image pull request | The `SCAN_BOMLENS_*` image settings; an offline install uses the in-process engine |
 | Audit log export | A worker on the default queue | Audit log entries, to your collector | `AUDIT_EXPORT_URL` (empty means no export) |
 | External sign-in providers | The backend | The sign-in exchange with GitHub, Google or your OIDC provider | `GITHUB_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `OIDC_ISSUER` (empty means off) |
-| Sigstore (Fulcio and Rekor) | The worker that signs the SBOM | The signing request | `COSIGN_KEYLESS` (off by default) |
+| Sigstore (Fulcio and Rekor) | The worker that signs the SBOM | The signing request | `COSIGN_KEYLESS`, or `COSIGN_KEY_REKOR_UPLOAD_ENABLED` for Rekor alone (both off by default) |
 | Let's Encrypt | `traefik` | The certificate request | The Traefik certificate settings |
 | SCANOSS | The scan worker | Fingerprints of the source files | `SCANOSS_ENABLED` (off by default) |
 | Code host API | The backend and workers | Commit statuses, pull request comments, remediation pull requests | The VCS connection and the features that use it |
