@@ -15,12 +15,14 @@ import {
 } from "@/features/notifications/useNotifications";
 import * as prefsApi from "@/features/notifications/api/notificationPrefsApi";
 import { useUpdateFindingAssignment } from "@/features/projects/api/useUpdateFindingAssignment";
+import { useRefreshTicketStatus } from "@/features/projects/api/useRefreshTicketStatus";
 import { useUpdateVulnerabilityStatus } from "@/features/projects/api/useUpdateVulnerabilityStatus";
 import { vulnerabilityKey } from "@/features/projects/api/useVulnerability";
 import * as vulnerabilitiesApi from "@/features/projects/api/vulnerabilitiesApi";
 import {
   findingsKey,
   useChangeFindingAssignment,
+  useRefreshFindingTicket,
 } from "@/features/projects/devsecops/findingsApi";
 import { api } from "@/lib/api";
 import { createQueryClient } from "@/lib/queryClient";
@@ -65,6 +67,32 @@ describe("invalidation during a first load", () => {
 
     await waitFor(() => expect(result.current.data).toBe("new"));
     expect(server.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a load it was told not to read again", async () => {
+    const client = createQueryClient();
+    const server = slowFirstRead("old", "new");
+    const { result } = renderHook(
+      () => useQuery({ queryKey: ["setting"], queryFn: server.read }),
+      { wrapper: wrapperFor(client) },
+    );
+
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ["setting"], refetchType: "none" });
+    });
+    await server.answerFirst();
+
+    await waitFor(() => expect(result.current.data).toBe("old"));
+  });
+
+  it("keeps a value written while a later read is on its way", async () => {
+    const { client, answer } = await detailBeingReadAgain(["setting"], "old");
+    client.setQueryData(["setting"], "written");
+
+    void client.invalidateQueries({ queryKey: ["setting"] });
+
+    expect(client.getQueryData(["setting"])).toBe("written");
+    await answer();
   });
 
   it("leaves a fetch nothing is watching to finish", async () => {
@@ -152,6 +180,87 @@ describe("a write that puts a finding's detail into the cache", () => {
     await answer();
 
     expect(client.getQueryData(queryKey)).toMatchObject({ owner: "new" });
+  });
+
+  it.each([
+    {
+      name: "a security finding",
+      queryKey: findingsKey("p1", "detail", "f1"),
+      stub: () =>
+        vi.spyOn(api, "post").mockResolvedValue({
+          data: { finding_id: "f1", ticket_status: "new" },
+        }),
+      use: () => useRefreshFindingTicket("p1"),
+    },
+    {
+      name: "a vulnerability",
+      queryKey: vulnerabilityKey("f1"),
+      stub: () =>
+        vi
+          .spyOn(vulnerabilitiesApi, "refreshTicketStatus")
+          .mockResolvedValue({ ticket_status: "new" } as never),
+      use: () => useRefreshTicketStatus(),
+    },
+  ] as {
+    name: string;
+    queryKey: readonly unknown[];
+    stub: () => unknown;
+    use: () => { mutateAsync: (findingId: string) => Promise<unknown> };
+  }[])("a ticket check on $name", async ({ queryKey, stub, use }) => {
+    stub();
+    // Shown and being read again: the older answer must not replace the result.
+    const shown = await detailBeingReadAgain(queryKey, { ticket_status: "old" });
+    const refresh = renderHook(use, { wrapper: wrapperFor(shown.client) });
+    await act(async () => {
+      await refresh.result.current.mutateAsync("f1");
+    });
+    await shown.answer();
+    expect(shown.client.getQueryData(queryKey)).toMatchObject({
+      ticket_status: "new",
+    });
+
+    // Still on its first load: it has to arrive.
+    const client = createQueryClient();
+    const server = slowFirstRead({ ticket_status: "old" }, { ticket_status: "old" });
+    const first = renderHook(
+      () => ({
+        detail: useQuery({ queryKey, queryFn: server.read }),
+        refresh: use(),
+      }),
+      { wrapper: wrapperFor(client) },
+    );
+    await act(async () => {
+      await first.result.current.refresh.mutateAsync("f1");
+    });
+    await server.answerFirst();
+    await waitFor(() => expect(first.result.current.detail.data).toBeDefined());
+  });
+
+  it("a status change that fails leaves the first load to arrive", async () => {
+    const client = createQueryClient();
+    const server = slowFirstRead(old, old);
+    vi.spyOn(vulnerabilitiesApi, "updateVulnerabilityStatus").mockRejectedValue(
+      new Error("conflict"),
+    );
+    const { result } = renderHook(
+      () => ({
+        detail: useQuery({
+          queryKey: vulnerabilityKey("f1"),
+          queryFn: server.read,
+        }),
+        change: useUpdateVulnerabilityStatus(),
+      }),
+      { wrapper: wrapperFor(client) },
+    );
+
+    await act(async () => {
+      await result.current.change
+        .mutateAsync({ findingId: "f1", body: { status: "fixed" } })
+        .catch(() => {});
+    });
+    await server.answerFirst();
+
+    await waitFor(() => expect(result.current.detail.data).toBeDefined());
   });
 
   // `onMutate` already cancels the reads sent before the change. This one is

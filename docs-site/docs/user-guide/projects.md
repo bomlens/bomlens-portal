@@ -167,7 +167,7 @@ See [Roadmap](#roadmap) for `organization` (org-wide read) availability.
 
 ## Archive
 
-- **Archive**: keeps the project, its history, scans, and findings, but hides it from default lists and disables new scans. From 0.31.1 its obligation records can be read but not changed. Useful when a service is retired but you still need its compliance trail.
+- **Archive**: keeps the project, its history, scans, and findings, but hides it from default lists and disables new scans. From 0.31.1 its obligation records can be read but not changed. Its scan schedule cannot be changed either. Useful when a service is retired but you still need its compliance trail.
 
 `DELETE /v1/projects/{id}` performs a soft-delete (archive). The portal does not currently expose a permanent-delete operation; audit-log entries persist regardless.
 

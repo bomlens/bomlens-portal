@@ -123,13 +123,11 @@ function dropStaleFirstLoads(client: QueryClient): void {
   const invalidateQueries = client.invalidateQueries.bind(client);
   client.invalidateQueries = (filters, options) => {
     if (filters?.refetchType !== "none") {
-      void client.cancelQueries({
-        ...filters,
-        predicate: (query) =>
-          query.state.data === undefined &&
-          query.isActive() &&
-          (filters?.predicate?.(query) ?? true),
-      });
+      for (const query of client.getQueryCache().findAll(filters)) {
+        if (query.state.data === undefined && query.isActive()) {
+          void client.cancelQueries({ queryKey: query.queryKey, exact: true });
+        }
+      }
     }
     return invalidateQueries(filters, options);
   };
