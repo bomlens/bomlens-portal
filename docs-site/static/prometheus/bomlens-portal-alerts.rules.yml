@@ -335,6 +335,23 @@ groups:
           summary: "BomLens Portal had {{ $value }} failed sign-ins ({{ $labels.outcome }}) in the last full hour"
           description: "See Administration > Sign-in failures for the client addresses and the accounts."
 
+  - name: bomlens-portal-build-worker
+    rules:
+      - alert: TrustedOSSBuildWorkerNotAnswering
+        # Published only where source scans run on the in-process engine, which
+        # fail without worker-build. The scan workers look for it every minute;
+        # a restart or an upgrade is over within the `for:`. With the BomLens
+        # engine only the Go reachability analysis needs it: that is counted in
+        # bomlens_portal_scan_stages_degraded_24h{stage="reachability"}.
+        expr: last_over_time(bomlens_portal_worker_build_answering[5m]) == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BomLens Portal source scans fail: worker-build does not answer"
+          description: "See oncall-runbook.md Scenario 13."
+          runbook_scenario: "13"
+
   # Opt-in: only fires if this deployment has QUEUE_BACKLOG_METRICS_ENABLED=true
   # (these series are absent otherwise, so the rule simply never matches).
   # Mirrors the built-in Slack/Teams alert (QUEUE_BACKLOG_ALERT_ENABLED) at

@@ -320,6 +320,7 @@ def _healthy(now: float, instance: str = "a") -> dict[tuple[str, Labels], float]
         s("engine_queue_non_scan_messages", 1),
         s("engine_scan_started_within_limit", 0),
         s("engine_scan_time_limit_seconds", 3600),
+        s("worker_build_answering", 1),
     )
 
 
@@ -408,6 +409,7 @@ STOPPED: dict[str, tuple[Timeline, float]] = {
         _with(_s("engine_scans_queued", 11)),
         3600,
     ),
+    "TrustedOSSBuildWorkerNotAnswering": (_with(_s("worker_build_answering", 0)), 30 * 60),
 }
 
 
@@ -492,6 +494,7 @@ def test_an_instance_replaced_soon_after_it_broke_does_not_fire(alert: str) -> N
             ("gate_verdict_repost_last_run_timestamp_seconds",),
         ),
         ("TrustedOSSTaskRunRecorderStalled", ("task_runs_last_recorded_timestamp_seconds",)),
+        ("TrustedOSSBuildWorkerNotAnswering", ("worker_build_answering",)),
     ],
 )
 def test_a_feature_switched_off_does_not_fire_late(alert: str, names: tuple[str, ...]) -> None:
@@ -811,6 +814,14 @@ def test_the_engine_rule_counts_clean_ups_as_the_health_page_does(
         _with(_s("engine_queue_non_scan_messages", 14)),
         until=3600,
     )
+
+
+def test_a_restart_of_the_build_worker_is_not_reported() -> None:
+    def restarted(now: float) -> Samples:
+        gone = _T0 + 600 <= now < _T0 + 600 + 4 * 60
+        return _with(_s("worker_build_answering", 0 if gone else 1))(now)
+
+    assert not fires("TrustedOSSBuildWorkerNotAnswering", restarted, until=3 * 3600)
 
 
 def test_the_evaluator_refuses_what_it_does_not_know() -> None:

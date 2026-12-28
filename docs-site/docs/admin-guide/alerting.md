@@ -73,6 +73,7 @@ learns of it only from `TrustedOSSMetricsAbsent`.
 | `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog` (opt-in, `QUEUE_BACKLOG_METRICS_ENABLED`) | [Scenario 5](./oncall-runbook.md#scenario-5---queue-backlog-alert-fired) |
 | `TrustedOSSEngineQueueBacklogHigh` | `bomlens_portal_engine_scans_queued` (only where the BomLens engine runs scans) | [Scenario 5](./oncall-runbook.md) |
 | `TrustedOSSEngineNotReading` | `bomlens_portal_engine_queue_non_scan_messages`, `bomlens_portal_engine_scan_started_within_limit`, `bomlens_portal_engine_scan_time_limit_seconds` | [Scenario 5](./oncall-runbook.md) |
+| `TrustedOSSBuildWorkerNotAnswering` | `bomlens_portal_worker_build_answering` (only with `SCAN_ENGINE=inprocess`) | [Scenario 13](./oncall-runbook.md#build-worker-not-answering) |
 | `TrustedOSSMetricsSourceUnreadable` | `bomlens_portal_metrics_source_up` | [Scenario 8](./oncall-runbook.md#metrics-source) |
 | `TrustedOSSMetricsReadFailing` (warning) | `bomlens_portal_metrics_optional_read_up` | [Scenario 8](./oncall-runbook.md#metrics-source) |
 | `TrustedOSSBeatNotPublishing` / `TrustedOSSBeatNeverPublished` | `bomlens_portal_beat_last_published_timestamp_seconds`, `bomlens_portal_beat_started_timestamp_seconds` | [Scenario 9](./oncall-runbook.md#scheduler-stopped) |
@@ -174,6 +175,13 @@ Three runbook scenarios have no example rule:
 A worker that stops has no rule of its own either. Beat keeps publishing, so
 watch `TrustedOSSTaskRunRecorderStalled` and, with
 `QUEUE_BACKLOG_METRICS_ENABLED`, the queue rules.
+`TrustedOSSBuildWorkerNotAnswering` also needs a running `worker-scan`, which
+reports on `worker-build`.
+
+With the BomLens engine that rule stays quiet. Only Go reachability analysis
+uses `worker-build` there, and a scan keeps its result without it. To watch for
+it, alert on
+`bomlens_portal_scan_stages_degraded_24h{stage="reachability",reason="unavailable"}`.
 
 Filing a gap here beats a rule that looks like it covers a scenario but
 quietly does not.

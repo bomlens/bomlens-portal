@@ -29,7 +29,7 @@ from core.config import database_url, redis_url, scan_hard_time_limit_seconds
 from models import AuditLog, Scan
 from models.audit_export import AuditExportCursor
 from schemas.admin_ops import SystemHealthOut
-from services import bounded_reads, metrics_service, metrics_sources
+from services import bounded_reads, build_worker_status, metrics_service, metrics_sources
 from services.admin_health_service import get_system_health
 from services.beat_signal import REDIS_KEY as BEAT_KEY
 from services.beat_state import STARTED_KEY
@@ -582,6 +582,31 @@ async def test_beat_publishes_its_time_and_nothing_when_there_is_none() -> None:
         assert _source_up(body)["redis"] == 1
     finally:
         client.delete(BEAT_KEY)
+
+
+async def test_the_build_worker_is_published_only_where_scans_need_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = redis.Redis.from_url(redis_url())
+    name = "bomlens_portal_worker_build_answering"
+    monkeypatch.setenv("SCAN_ENGINE", "inprocess")
+    try:
+        for answering in (2, 0):
+            build_worker_status.record(answering)
+            assert _samples(await _render(), name) == {"": answering}
+
+        # Only the Go reachability analysis uses it here.
+        monkeypatch.setenv("SCAN_ENGINE", "bomlens")
+        assert _samples(await _render(), name) == {}
+
+        # No report is not a worker-build that is gone.
+        monkeypatch.setenv("SCAN_ENGINE", "inprocess")
+        client.delete(build_worker_status._KEY)
+        body = await _render()
+        assert _samples(body, name) == {}
+        assert _source_up(body)["redis"] == 1
+    finally:
+        client.delete(build_worker_status._KEY)
 
 
 async def test_the_gate_repost_is_published_only_while_it_is_on(

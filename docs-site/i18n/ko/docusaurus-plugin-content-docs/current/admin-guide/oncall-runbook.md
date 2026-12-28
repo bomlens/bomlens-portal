@@ -538,9 +538,35 @@ docker-compose -f docker-compose.yml exec backend ls /workspace/sbom-ingest
 ### 복구
 SBOM을 다시 올리거나 백업에서 워크스페이스를 복원합니다([백업·복원](./backup-and-restore.md)). 새 업로드가 현재 결과가 되면 알림이 해제됩니다.
 
+## 시나리오 13 - 빌드 작업자가 응답하지 않음 {#build-worker-not-answering}
+
+### 증상
+`TrustedOSSBuildWorkerNotAnswering`. `worker-scan`이 10분 동안
+[`worker-build`](./scan-engine.md#build-worker)에 연결하지 못했습니다. **관리 > 시스템 상태**의
+`worker_build`가 `down`입니다. 이 규칙은 `SCAN_ENGINE=inprocess`에서만 적용됩니다.
+
+### 고객 영향
+새 소스 스캔이 실패하고 오류에 `worker-build`가 나옵니다. 컨테이너 스캔과 SBOM 스캔은 계속됩니다.
+
+### 진단
+<!-- docs-uat: id=oncall-build-worker-check kind=shell ctx=host tier=nightly waiver=runbook-diagnostic-prod-compose-worker -->
+```bash
+# 1. 실행 중인가? 시작을 거부했으면 로그에 이유가 나옵니다.
+docker-compose -f docker-compose.yml ps worker-build
+docker-compose -f docker-compose.yml logs --tail=100 worker-build
+# 2. worker-scan이 본 상태
+docker-compose -f docker-compose.yml logs --tail=500 worker-scan | grep build_worker
+```
+
+### 복구
+1. **멈춰 있음**: `docker-compose up -d worker-build`를 실행합니다.
+2. **시작하지 않음**: 로그에 이유가 나옵니다. 예를 들어 `worker-build`에 두면 안 되는 포털 설정이 있는 경우입니다. 덮어쓰기 파일의 `worker-build`에서 그 설정을 빼고 컨테이너를 다시 만듭니다. `docker-compose rm -sf worker-build`를 실행한 뒤 `docker-compose up -d worker-build`를 실행합니다.
+3. **실행 중이지만 쓰이지 않음**: 다른 `SECRET_KEY`로 만든 요청 키가 등록돼 있거나, 여러 개 가운데 하나를 `WORKER_BUILD_PUBLIC_KEY` 없이 시작한 경우입니다. 실패한 스캔의 오류에 어느 쪽인지 나옵니다. [빌드를 여러 개 함께 실행하기](../installation/docker-compose.md#build-worker-capacity)를 참고하십시오.
+4. 실패한 스캔을 다시 시작합니다.
+
 ## Kubernetes에서의 명령 {#kubernetes}
 
-위 시나리오는 Compose 명령을 보여 줍니다. Helm으로 설치했다면 같은 점검을 `kubectl`로 합니다. 모든 워크로드에는 `app.kubernetes.io/component=<서비스>` 라벨이 있고, `<서비스>`는 Compose 서비스 이름(`backend`, `worker-scan`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`)과 같습니다. 그래서 명령이 릴리스 이름에 의존하지 않습니다.
+위 시나리오는 Compose 명령을 보여 줍니다. Helm으로 설치했다면 같은 점검을 `kubectl`로 합니다. 모든 워크로드에는 `app.kubernetes.io/component=<서비스>` 라벨이 있고, `<서비스>`는 Compose 서비스 이름(`backend`, `worker-scan`, `worker-build`, `worker-engine`, `worker-default`, `worker-security-check`, `beat`, `postgres`, `redis`, `frontend`)과 같습니다. 그래서 명령이 릴리스 이름에 의존하지 않습니다.
 
 | Compose | Kubernetes |
 |---|---|

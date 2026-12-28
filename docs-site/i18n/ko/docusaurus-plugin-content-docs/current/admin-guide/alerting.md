@@ -71,6 +71,7 @@ scrape_configs:
 | `TrustedOSSScanQueueBacklogHigh` / `TrustedOSSDefaultQueueBacklogHigh` | `bomlens_portal_broker_queue_backlog`(옵트인, `QUEUE_BACKLOG_METRICS_ENABLED`) | [시나리오 5](./oncall-runbook.md#scenario-5---queue-backlog-alert-fired) |
 | `TrustedOSSEngineQueueBacklogHigh` | `bomlens_portal_engine_scans_queued`(BomLens 엔진으로 스캔하는 설치에서만) | [시나리오 5](./oncall-runbook.md) |
 | `TrustedOSSEngineNotReading` | `bomlens_portal_engine_queue_non_scan_messages`, `bomlens_portal_engine_scan_started_within_limit`, `bomlens_portal_engine_scan_time_limit_seconds` | [시나리오 5](./oncall-runbook.md) |
+| `TrustedOSSBuildWorkerNotAnswering` | `bomlens_portal_worker_build_answering`(`SCAN_ENGINE=inprocess`에서만) | [시나리오 13](./oncall-runbook.md#build-worker-not-answering) |
 | `TrustedOSSMetricsSourceUnreadable` | `bomlens_portal_metrics_source_up` | [시나리오 8](./oncall-runbook.md#metrics-source) |
 | `TrustedOSSMetricsReadFailing`(warning) | `bomlens_portal_metrics_optional_read_up` | [시나리오 8](./oncall-runbook.md#metrics-source) |
 | `TrustedOSSBeatNotPublishing` / `TrustedOSSBeatNeverPublished` | `bomlens_portal_beat_last_published_timestamp_seconds`, `bomlens_portal_beat_started_timestamp_seconds` | [시나리오 9](./oncall-runbook.md#scheduler-stopped) |
@@ -169,6 +170,13 @@ Prometheus에서 이 페이지의 규칙을 함께 쓰십시오.
 작업자가 멈춘 것을 직접 알리는 규칙도 없습니다. beat는 계속 작업을 보내므로
 `TrustedOSSTaskRunRecorderStalled`를 보고,
 `QUEUE_BACKLOG_METRICS_ENABLED`를 켰다면 큐 규칙도 봅니다.
+`TrustedOSSBuildWorkerNotAnswering`도 `worker-build`를 확인해 보고하는
+`worker-scan`이 실행 중이어야 동작합니다.
+
+BomLens 엔진에서는 이 규칙이 울리지 않습니다. `worker-build`를 쓰는 것이 Go 도달
+가능성 분석뿐이고, 분석하지 못해도 스캔 결과는 그대로 남기 때문입니다. 이 분석도
+살펴보려면 `bomlens_portal_scan_stages_degraded_24h{stage="reachability",reason="unavailable"}`에
+알림을 거십시오.
 
 여기서 빈틈을 밝히는 쪽이, 시나리오를 다루는 것처럼 보이지만 조용히
 아무것도 안 하는 규칙보다 낫습니다.
