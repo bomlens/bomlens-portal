@@ -249,8 +249,9 @@ The dashboard's **Builds blocked** row and the project list filtered by
 settings. The numbers can change right after the upgrade, without a new scan:
 
 - **The scan is the gate's.** It is the latest succeeded scan of the default
-  branch, or of any branch when the default branch has none. A newer scan of a
-  feature branch no longer adds a project to the list or takes one off it. The
+  branch, or of any branch when the default branch has none. A project with no
+  default branch set is judged as if it were `main`. A newer scan of a feature
+  branch no longer adds a project to the list or takes one off it. The
   **KEV deadlines** row and the severity counts in the project list still read
   the latest succeeded scan of any branch, so they can describe another scan.
 - **The gate policy counts.** An EPSS threshold, reachable-only blocking or

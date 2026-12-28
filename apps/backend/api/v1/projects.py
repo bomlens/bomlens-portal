@@ -43,11 +43,16 @@ from api.v1._csv_export_response import csv_stream_response
 from api.v1._snapshot_anchor import snapshot_anchor
 from core.api_key_auth import require_role_or_api_key
 from core.audit import bind_audit_team, get_audit_context, mask_sensitive_columns
-from core.config import csv_export_rate_limit, risk_v2_enabled, scan_trigger_rate_limit
+from core.config import (
+    api_read_rate_limit,
+    csv_export_rate_limit,
+    risk_v2_enabled,
+    scan_trigger_rate_limit,
+)
 from core.db import get_db
 from core.errors import problem_response
 from core.pagination import PAGE_MAX
-from core.ratelimit import _authenticated_user_key, limiter
+from core.ratelimit import _authenticated_user_key, limiter, over_user_limit
 from core.security import CurrentUser, get_optional_current_user, require_role
 from core.upload_route import UploadRoute, authorize_before_body, path_uuid
 from models import AuditLog
@@ -421,6 +426,20 @@ async def list_projects_endpoint(
     session: AsyncSession = Depends(get_db),
     actor: CurrentUser = Depends(require_role("viewer")),
 ) -> Response:
+    # These three judge every project the caller can see, whatever the page
+    # size, as the dashboard routes do, so they share those routes' limit. The
+    # plain list reads one page and has none.
+    if (gate or kev_due or stale) and await over_user_limit(
+        request, api_read_rate_limit(), scope="project_list_queue_filter"
+    ):
+        response = problem_response(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            title="Too Many Requests",
+            detail=f"gate, kev_due and stale allow {api_read_rate_limit()}",
+            instance=request.url.path,
+        )
+        response.headers["Retry-After"] = "60"
+        return response
     try:
         rows, total = await list_projects(
             session,

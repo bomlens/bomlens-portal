@@ -602,7 +602,7 @@ curl -sS https://bomlens.github.io/bomlens-portal/openapi.json > openapi.json
 |---|---|---|
 | 스캔 시작 | `20/minute` | `SCAN_TRIGGER_RATE_LIMIT` |
 | 팀당 동시 스캔(`429`, 유형 `urn:trustedoss:problem:concurrent_scan_limit`) | `10` | `SCAN_CONCURRENCY_CAP_PER_TEAM` |
-| 폴링하는 엔드포인트의 읽기 | `60/minute` | `API_READ_RATE_LIMIT` |
+| 폴링하는 엔드포인트의 읽기, `gate`, `kev_due`, `stale`로 거른 `GET /v1/projects` | `60/minute` | `API_READ_RATE_LIMIT` |
 | 검색 | `20/minute` | `SEARCH_RATE_LIMIT` |
 | CSV 내보내기 | `5/minute` | `CSV_EXPORT_RATE_LIMIT` |
 | Webhook 수신, 출처 IP 단위 | `120/minute` | `WEBHOOK_RATE_LIMIT` |

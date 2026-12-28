@@ -341,6 +341,9 @@ async def test_dashboard_counts_and_the_lists_they_open_are_the_same_sets(
     # The previews stop at ten; the counts do not.
     assert queue["gate_blocked_count"] == len(world.blocked) == 13
     assert len(queue["gate_blocked"]) == 10
+    # The causes are of all thirteen, not of the ten shown.
+    causes = {cause: n for cause, n in queue["gate_blocked_by"].items() if n}
+    assert causes == {"critical": 12, "forbidden_license": 1}
     assert queue["stale_project_count"] == len(world.stale) == 108
     assert len(queue["stale_projects"]) == 10
     # KEV counts projects: k1 has two due findings and is one project.
@@ -479,3 +482,40 @@ async def test_filter_queue_projects_pins_the_clock_and_only_narrows(
         fresh.id,
         other.id,
     ]
+
+
+@pytest.mark.parametrize("query", ["gate=blocked", "kev_due=1", "stale=1"])
+async def test_a_queue_filter_has_a_limit_per_user_and_the_plain_list_has_none(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    query: str,
+) -> None:
+    monkeypatch.setenv("API_READ_RATE_LIMIT", "2/minute")
+    org = await make_organization(db_session)
+    team = await make_team(db_session, organization=org)
+    users = [await make_user(db_session) for _ in range(2)]
+    for user in users:
+        await make_membership(db_session, user=user, team=team, role="viewer")
+    first, second = (_bearer(user.id) for user in users)
+
+    async def get(url: str, headers: dict[str, str]) -> httpx.Response:
+        return await client.get(url, headers=headers)
+
+    # Not a filter, so not counted: neither the bare list nor a false value.
+    for url in ("/v1/projects", "/v1/projects?q=a", "/v1/projects?kev_due=0&stale=false") * 2:
+        assert (await get(url, first)).status_code == 200
+
+    # One budget for the three filters, whatever else the query says.
+    assert (await get(f"/v1/projects?{query}", first)).status_code == 200
+    assert (await get("/v1/projects?stale=1&q=a", first)).status_code == 200
+    refused = await get(f"/v1/projects?{query}&page=2", first)
+    assert refused.status_code == 429, refused.text
+    assert refused.headers["content-type"].startswith("application/problem+json")
+    assert refused.headers["Retry-After"] == "60"
+    assert refused.json()["title"] == "Too Many Requests"
+
+    assert (await get("/v1/projects", first)).status_code == 200
+    assert (await get(f"/v1/projects?{query}", second)).status_code == 200
+    # The dashboard keeps its own count of the same setting.
+    assert (await get("/v1/dashboard/action-queue", first)).status_code == 200
