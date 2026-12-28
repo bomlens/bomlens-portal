@@ -184,7 +184,9 @@ def _affected_projects(
 
     from services.scan_resolution import latest_succeeded_scan_select
 
-    current = latest_succeeded_scan_select(Project.archived_at.is_(None))
+    current = latest_succeeded_scan_select(Project.archived_at.is_(None)).with_only_columns(
+        Scan.id
+    )
     rows = session.execute(
         select(
             ComponentVersion.purl_with_version,
