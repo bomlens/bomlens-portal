@@ -523,6 +523,10 @@ with no consumer.
 from, so `env.findingHistory` and `env.postureSnapshots` stay off there (the
 0.30.1 chart has no such keys, the 0.31.0 chart sets them to `false`). Set them to `true` with `--set`, or upgrade with `--reset-then-reuse-values`
 or your values file, to get the 0.31.1 defaults.
+
+The values kept from a chart before 0.31.2 have no `worker.build`, and the upgrade
+stops with a message that names it. Use `--reset-then-reuse-values` (Helm 3.14 or
+later) or your values file.
 :::
 
 ## Key values
@@ -696,8 +700,14 @@ with either engine ([what it does and is given](../admin-guide/scan-engine.md#bu
   port, and lets the pod out to DNS and to the public internet on the ports
   listed below.
 - **Private registries, proxy and certificate** go under `worker.build.extraEnv`,
-  `extraVolumes` and `extraVolumeMounts`. The pod gets none of the `env.*` values.
+  `extraVolumes` and `extraVolumeMounts`. The pod gets nothing from `env.*`
+  (`env.extraEnv`, `env.extraEnvFrom` and `env.extraVolumes` included) or from
+  `worker.scan`, and the chart does not copy them, because a scanned project's
+  build can read whatever the pod has. The notes after an install or upgrade list
+  the names that builds may need and do not get.
   Add an internal mirror or proxy to `networkPolicy.workerBuild.extraEgress`.
+- **Memory.** `worker.build.resources.limits.memory` is 6 GiB, a limit and not a
+  reservation. The node also needs disk for the copies of the source.
 - **One pod.** `worker.build.replicaCount` is fixed at 1, and the pod builds one
   project at a time. In-process scans beyond that wait for their turn.
 - **Turning it off.** With `env.scan.engine: bomlens` you can set

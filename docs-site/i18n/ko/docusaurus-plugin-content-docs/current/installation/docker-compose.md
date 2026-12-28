@@ -291,13 +291,22 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). <span id="build-worker-capacity"></span>기존 방식 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`를 함께 쓰므로 이 컨테이너도 늘립니다. 스캔은 빈 컨테이너를 `SCAN_SOFT_TIME_LIMIT_SECONDS`의 절반까지 기다린 뒤 실패합니다. 개수는 덮어쓰기 파일에 적습니다. 컨테이너가 넷이면 `WORKER_BUILD_MEMORY_LIMIT`(기본 하나에 4GB)의 네 배까지 메모리를 쓸 수 있습니다.
+`SCAN_ENGINE=inprocess`에서는 `.env`에 `WORKER_REPLICAS=4`를 적어 `worker-scan`을 늘리고 `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d`를 차례로 실행해 컨테이너를 다시 만듭니다([`.env` 변경 적용](#apply-env-changes) 참고). <span id="build-worker-capacity"></span>기존 방식 소스 스캔은 한 번에 프로젝트 하나만 빌드하는 `worker-build`를 함께 쓰며, 이 컨테이너는 기본으로 하나입니다. 스캔은 차례를 `SCAN_SOFT_TIME_LIMIT_SECONDS`의 절반까지 기다린 뒤 실패합니다.
+
+`worker-build`를 둘 이상 실행하려면 먼저 공개키를 넘겨야 합니다. 공개키 없이 여러 컨테이너가 응답하면 기존 방식 스캔은 이 설정의 이름을 적은 오류와 함께 실패합니다. 공개키는 다음 명령으로 출력합니다.
+
+<!-- docs-uat: id=docker-compose-build-worker-public-key kind=shell ctx=host tier=manual waiver=scaling-step-on-a-running-stack -->
+```bash
+docker-compose exec -T worker-scan python -m integrations.build_worker.public_key
+```
+
+출력한 값을 `.env`에 `WORKER_BUILD_PUBLIC_KEY`로 적습니다. 비밀값이 아닙니다. 이 값은 현재 `SECRET_KEY`에 맞춰 만들어지므로 `SECRET_KEY`를 바꾸면 다시 출력해 함께 바꾸십시오. `worker-build`에는 `SECRET_KEY`를 설정하지 마십시오. 그다음 덮어쓰기 파일에 개수를 적고 위와 같이 컨테이너를 다시 만듭니다. 컨테이너마다 `WORKER_BUILD_MEMORY_LIMIT`(기본 6GB)까지 쓸 수 있으므로 둘이면 12GB까지 씁니다.
 
 ```yaml
 services:
   worker-build:
     deploy:
-      replicas: 4
+      replicas: 2
 ```
 
 `worker-default`를 늘려도 스캔

@@ -59,7 +59,7 @@ These defaults are applied by the executor in code — you do not have to set th
 - **Volume scope.** The sidecar mounts one folder of `SCAN_WORKSPACE_VOLUME`: a copy of the source of the scan it runs for, without the version control folders. It sees no other scan and no other volume. The strategy is `named`; no other one is supported here.
 - **Capabilities.** The sidecar runs with `--cap-drop=ALL` and only the minimal set added back (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`), plus `--security-opt no-new-privileges` so the build cannot escalate.
 - **Resource bounds.** `--memory 4g`, `--cpus 2`, and `--pids-limit 4096` are on by default. An untrusted build cannot OOM the host or fork-bomb it.
-- **Network.** The sidecar joins `SCAN_SIDECAR_NETWORK` only. Without that setting no sidecar starts and the build goes to `worker-build`.
+- **Network.** The sidecar joins `SCAN_SIDECAR_NETWORK` only. Without that setting no sidecar starts and the build goes to `worker-build`. The same happens when it names a network the portal's containers use (`trustedoss`, `trustedoss-docker-api`, `trustedoss-scan-build`, or any network the worker itself is on), or `bridge`, `host` or `none`.
 - **Results.** The worker takes the SBOM and a fixed list of lockfiles from the sidecar, with size limits, and ignores links and special files.
 - **Environment.** The sidecar receives only `HOME`, `FETCH_LICENSE`, and `CDXGEN_DEBUG_MODE`. Worker secrets are never passed through.
 - **Image pinning.** A `:latest` tag is refused. `docker-compose.yml` defaults `SCAN_ANDROID_IMAGE_TAG` to `latest`, so you must set it: pin it to a semver or a `sha256:<digest>`. For local development only, `SCAN_ALLOW_UNPINNED_IMAGE=1` lifts the refusal.
@@ -146,7 +146,7 @@ The settings of the BomLens engine (`SCAN_ENGINE`, `SCAN_CONTAINER_ENGINE`, `SCA
 | `SCAN_SIDECAR_CPUS` | `2` | CPU limit on the sidecar. |
 | `SCAN_SIDECAR_CAP_DROP` | `ALL` | Linux capabilities dropped before the minimal set is added back. |
 | `SCAN_SIDECAR_CAP_ADD` | `CHOWN,DAC_OVERRIDE,FOWNER,SETGID,SETUID` | The minimal capabilities added back for build-prep. |
-| `SCAN_SIDECAR_NETWORK` | none | Isolated egress network for the sidecar (recommended: `trustedoss-scan-egress`). Unset uses the default bridge with a startup warning. |
+| `SCAN_SIDECAR_NETWORK` | none | Isolated egress network for the sidecar (recommended: `trustedoss-scan-egress`). Unset, or set to a network of the portal: no sidecar starts and the build runs in `worker-build`. |
 | `CDXGEN_IMAGE_TAG` | `v12` | cdxgen language-image tag. |
 | `CDXGEN_ALLINONE_IMAGE` | `ghcr.io/cyclonedx/cdxgen:v12.5.0` | All-in-one image for mixed / unknown environments. |
 | `SCAN_ANDROID_IMAGE_PREFIX` | `ghcr.io/sktelecom/sbom-scanner-android-sdk` | Image prefix for the Android sidecar; the API level is appended. |

@@ -501,6 +501,9 @@ pre-upgrade 마이그레이션 Job이 새 파드 롤아웃 전에 새 스키마�
 없고 0.31.0 차트는 `false`입니다). 0.31.1의 기본값을
 쓰려면 `--set`으로 `true`를 정하거나, `--reset-then-reuse-values` 또는 values 파일로
 업그레이드하십시오.
+
+0.31.2보다 앞선 차트에서 가져온 values에는 `worker.build`가 없어, 업그레이드가 그 이름을 적은
+오류와 함께 멈춥니다. `--reset-then-reuse-values`(Helm 3.14 이상)나 values 파일을 쓰십시오.
 :::
 
 ## 주요 values
@@ -673,8 +676,13 @@ cdxgen, 그리고 두 엔진 모두의 도달 가능성 분석에 쓰는 govulnc
   실패합니다. 정책은 worker-scan의 연결을 포트 하나로만 받고, 바깥으로는 DNS와 아래에 적은
   포트의 공용 인터넷만 허용합니다.
 - **사설 레지스트리, 프록시, 인증서**는 `worker.build.extraEnv`, `extraVolumes`,
-  `extraVolumeMounts`에 넣습니다. 이 파드는 `env.*` 값을 받지 않습니다. 사내 미러나 프록시는
-  `networkPolicy.workerBuild.extraEgress`에 추가합니다.
+  `extraVolumeMounts`에 넣습니다. 이 파드는 `env.*`(`env.extraEnv`, `env.extraEnvFrom`,
+  `env.extraVolumes` 포함)와 `worker.scan`의 값을 받지 않습니다. 파드에 있는 값은 스캔 대상
+  프로젝트의 빌드도 읽을 수 있으므로 차트가 자동으로 복사하지 않습니다. 빌드에 필요할 수 있지만
+  전달하지 않은 설정의 이름은 설치하거나 업그레이드한 뒤 나오는 안내에 적힙니다. 사내 미러나
+  프록시는 `networkPolicy.workerBuild.extraEgress`에 추가합니다.
+- **메모리.** `worker.build.resources.limits.memory`는 6GiB입니다. 미리 잡아 두는 양이 아니라
+  상한입니다. 노드에는 소스 사본을 둘 디스크 여유도 필요합니다.
 - **파드는 하나입니다.** `worker.build.replicaCount`는 1로 고정되어 있고, 파드는 한 번에 프로젝트
   하나만 빌드합니다. 나머지 기존 방식 스캔은 차례를 기다립니다.
 - **끄기.** `env.scan.engine: bomlens`이면 `worker.build.enabled: false`로 끌 수 있습니다. 그러면

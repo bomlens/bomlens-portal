@@ -59,7 +59,7 @@ SCAN_LOCAL_DOCKER_ENVS=all
 - **볼륨 범위.** 사이드카는 `SCAN_WORKSPACE_VOLUME`의 폴더 하나만 마운트합니다. 그 스캔의 소스를 버전 관리 폴더 없이 복사해 둔 폴더입니다. 다른 스캔이나 다른 볼륨은 보이지 않습니다. 전략은 `named`이며 여기서는 다른 전략을 지원하지 않습니다.
 - **capability.** 사이드카는 `--cap-drop=ALL`로 실행하고 최소 집합(`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`)만 다시 추가하며, 빌드가 권한을 상승시킬 수 없도록 `--security-opt no-new-privileges`를 함께 적용합니다.
 - **리소스 한도.** `--memory 4g`, `--cpus 2`, `--pids-limit 4096`이 기본으로 켜져 있습니다. 신뢰할 수 없는 빌드가 호스트를 OOM에 빠뜨리거나 fork bomb으로 공격할 수 없습니다.
-- **네트워크.** 사이드카는 `SCAN_SIDECAR_NETWORK`에만 연결됩니다. 이 설정이 없으면 사이드카를 시작하지 않고 `worker-build`에서 빌드합니다.
+- **네트워크.** 사이드카는 `SCAN_SIDECAR_NETWORK`에만 연결됩니다. 이 설정이 없으면 사이드카를 시작하지 않고 `worker-build`에서 빌드합니다. 포털 컨테이너가 쓰는 네트워크(`trustedoss`, `trustedoss-docker-api`, `trustedoss-scan-build`, 워커 자신이 연결된 네트워크)나 `bridge`, `host`, `none`을 적었을 때도 같습니다.
 - **결과.** 워커는 SBOM과 정해 둔 잠금 파일만 크기 제한 안에서 가져오며, 링크와 특수 파일은 무시합니다.
 - **환경변수.** 사이드카는 `HOME`, `FETCH_LICENSE`, `CDXGEN_DEBUG_MODE`만 받습니다. 워커 시크릿은 전달되지 않습니다.
 - **이미지 버전 고정.** `:latest` 태그는 거부됩니다. `docker-compose.yml`은 `SCAN_ANDROID_IMAGE_TAG` 기본값이 `latest`이므로 직접 설정해야 합니다. semver나 `sha256:<digest>`로 고정하십시오. 로컬 개발에서만 `SCAN_ALLOW_UNPINNED_IMAGE=1`이 이 거부를 해제합니다.
@@ -146,7 +146,7 @@ BomLens 엔진의 설정(`SCAN_ENGINE`, `SCAN_CONTAINER_ENGINE`, `SCAN_BOMLENS_*
 | `SCAN_SIDECAR_CPUS` | `2` | 사이드카의 CPU 한도. |
 | `SCAN_SIDECAR_CAP_DROP` | `ALL` | 최소 집합을 다시 추가하기 전에 제거하는 Linux capability. |
 | `SCAN_SIDECAR_CAP_ADD` | `CHOWN,DAC_OVERRIDE,FOWNER,SETGID,SETUID` | build-prep을 위해 다시 추가하는 최소 capability. |
-| `SCAN_SIDECAR_NETWORK` | — | 사이드카용 격리 egress 네트워크(권장: `trustedoss-scan-egress`). 미설정 시 기본 브리지를 쓰고 시작 경고를 남깁니다. |
+| `SCAN_SIDECAR_NETWORK` | — | 사이드카용 격리 egress 네트워크(권장: `trustedoss-scan-egress`). 설정하지 않거나 포털의 네트워크를 적으면 사이드카를 시작하지 않고 `worker-build`에서 빌드합니다. |
 | `CDXGEN_IMAGE_TAG` | `v12` | cdxgen 언어 이미지 태그. |
 | `CDXGEN_ALLINONE_IMAGE` | `ghcr.io/cyclonedx/cdxgen:v12.5.0` | 혼합·미상 환경용 올인원 이미지. |
 | `SCAN_ANDROID_IMAGE_PREFIX` | `ghcr.io/sktelecom/sbom-scanner-android-sdk` | Android 사이드카 이미지 prefix이며 API 레벨이 뒤에 붙습니다. |

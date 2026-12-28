@@ -289,8 +289,9 @@ CI 빌드 게이트는 기본으로 세 조건에서 빌드를 실패시킵니�
 | `SECURITY_CHECK_REPORTED_SERVICE_ENABLED` | `false` | `config.py` | 업로드의 선택 필드 [`service`, `environment`](sarif-upload-api.md#reported-service)를 받습니다. 기본값은 꺼짐이며 `true`, `1`, `yes`, `on`만 켠 것으로 봅니다. 꺼져 있는 동안 업로드는 두 이름을 `ignored_fields`에 싣고 아무것도 저장하지 않으며, `GET /v1/services/{service_id}/link-suggestions`는 404로 응답합니다. 이 값은 업로드 키를 가진 쪽이 보고한 값이라 서비스 연결 제안으로만 보이고, 우선순위, 노출, 환경, 연결을 바꾸지 않습니다. 백엔드에 설정합니다. 0.31.0 전에는 지원하지 않습니다. |
 | `SECURITY_CHECK_PROXY_MAX_BODY_BYTES` | `11534336` | `docker-compose.yml` | Traefik에서 업로드 경로에 거는 본문 상한입니다. 위 값보다 크게 두십시오. |
 | `WORKER_SECURITY_CHECK_MEMORY_LIMIT` | `3g` | `docker-compose.yml` | `worker-security-check`의 메모리 상한입니다. |
-| `WORKER_BUILD_MEMORY_LIMIT` | `4g` | `docker-compose.yml` | [`worker-build`](../admin-guide/scan-engine.md#build-worker)의 메모리 제한. 더 많이 쓰는 빌드는 끝나고 그 스캔은 실패합니다. CPU 제한은 `WORKER_CPU_LIMIT`을 씁니다. |
-| `WORKER_BUILD_JOB_SECONDS` | `5400` | `worker-build` | `worker-build`에서 빌드 하나를 실행할 수 있는 최대 시간(초). 넘으면 빌드를 끝냅니다. Helm에서는 `worker.build.jobSeconds`입니다. |
+| `WORKER_BUILD_MEMORY_LIMIT` | `6g` | `docker-compose.yml` | [`worker-build`](../admin-guide/scan-engine.md#build-worker)의 메모리 제한. 미리 잡아 두는 양이 아니라 상한입니다. 더 많이 쓰는 빌드는 끝나고 그 스캔은 실패합니다. CPU 제한은 `WORKER_CPU_LIMIT`을 씁니다. |
+| `WORKER_BUILD_JOB_SECONDS` | `5400` | `worker-build` | `worker-build`에서 빌드 하나를 실행할 수 있는 최대 시간(초). 넘으면 빌드를 끝냅니다. `SCAN_SOFT_TIME_LIMIT_SECONDS`를 늘릴 때 함께 늘리십시오. Helm에서는 `worker.build.jobSeconds`입니다. |
+| `WORKER_BUILD_PUBLIC_KEY` | (비어 있음) | `worker-build` | `worker-build`가 요청을 확인할 때 쓰는 공개키. [`worker-build`를 둘 이상](../installation/docker-compose.md#build-worker-capacity) 실행할 때 필요합니다. 비어 있으면 `worker-build`가 시작한 뒤 `worker-scan`이 하나뿐인 컨테이너에 알려 줍니다. |
 | `WORKER_BUILD_URL` | `http://worker-build:8090` | `docker-compose.yml` | `worker-scan`이 `worker-build`에 연결하는 주소. 서비스 이름이 다를 때만 바꾸십시오. 코드에는 기본값이 없어, 값이 없으면 기존 방식 소스 스캔이 실패합니다. |
 | `JSONB_ROW_SIZE_LIMIT_BYTES` | `262144` (256 KB) | `config.py` | writer가 truncate + warn하기 전 행당 JSON 바이트 상한. 한 행에 지나치게 큰 페이로드가 쌓이는 것을 막습니다. 1024~209715200. |
 

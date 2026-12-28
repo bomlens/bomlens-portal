@@ -303,13 +303,22 @@ docker-compose rm -f
 docker-compose up -d
 ```
 
-With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). <span id="build-worker-capacity"></span>In-process source scans share `worker-build`, which builds one project at a time, so give it more containers as well. A scan waits for a free one for up to half of `SCAN_SOFT_TIME_LIMIT_SECONDS` and then fails. Set the number in the override file; four containers can use four times `WORKER_BUILD_MEMORY_LIMIT` (default 4 GB each):
+With `SCAN_ENGINE=inprocess`, set `WORKER_REPLICAS=4` for `worker-scan` in `.env` and create the containers again: `docker-compose stop`, `docker-compose rm -f`, `docker-compose up -d` (see [Apply a change to `.env`](#apply-env-changes)). <span id="build-worker-capacity"></span>In-process source scans share `worker-build`, which builds one project at a time, and one container is the default. A scan waits for it for up to half of `SCAN_SOFT_TIME_LIMIT_SECONDS` and then fails.
+
+To run more than one `worker-build`, give them the public key first. While several answer without it, in-process scans fail and name the setting. Print the key:
+
+<!-- docs-uat: id=docker-compose-build-worker-public-key kind=shell ctx=host tier=manual waiver=scaling-step-on-a-running-stack -->
+```bash
+docker-compose exec -T worker-scan python -m integrations.build_worker.public_key
+```
+
+Put it in `.env` as `WORKER_BUILD_PUBLIC_KEY`. It is not a secret. It belongs to the current `SECRET_KEY`: when you change that, print it again and change both together. Never set `SECRET_KEY` on `worker-build`. Then set the number in the override file and create the containers again as above. Each container can use up to `WORKER_BUILD_MEMORY_LIMIT` (6 GB by default), so two can use 12 GB:
 
 ```yaml
 services:
   worker-build:
     deploy:
-      replicas: 4
+      replicas: 2
 ```
 
 Scaling `worker-default` does nothing for scan

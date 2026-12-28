@@ -85,11 +85,27 @@ From 0.31.2, `worker-scan` starts no build tool itself. It sends the source of t
 - **What it is given.** The source without the version control folders, and the settings of the package managers: proxy, certificate, `GOPROXY` and [private registries](./private-registries.md). It has no database or Redis address, no signing or encryption key and no volume of another service.
 - **Its network.** Under compose it shares `trustedoss-scan-build` with `worker-scan` only. It reaches the internet from there, for the dependencies. With Helm a network policy limits it ([Build worker on Helm](../installation/helm.md#build-worker)).
 - **One build at a time.** Afterwards everything the build started is ended and its folders are emptied. If that cannot be done completely, the container ends and starts again. Other scans wait for their turn; see [how many builds run at once](../installation/docker-compose.md#build-worker-capacity).
+- **Memory and disk.** One build may use up to 6 GB (`WORKER_BUILD_MEMORY_LIMIT`). While it runs there can be up to four copies of the source on disk, the checkout included. Plan for them in the workspace volume and, for `worker-build`, on Docker's own disk (with Helm, on the node).
+- **Time.** A build is ended after `WORKER_BUILD_JOB_SECONDS` (90 minutes). If you raise `SCAN_SOFT_TIME_LIMIT_SECONDS` for a large project, raise this one as well.
+- **Size of the SBOM.** An SBOM of more than 64 MB or 250,000 components is refused, and the scan fails with that reason.
 - **No caches between scans.** Each scan downloads its dependencies again. An internal mirror close to the server shortens this.
 - **No history.** The build sees a repository with one empty commit, so a version that a build reads from git tags is not the real one. This affects the version of the project's own package only.
 - **When it is missing.** An in-process source scan fails and names `worker-build`; reachability analysis is skipped and the scan keeps its result. There is no setting that runs the build tools in `worker-scan` in its place. **System health** shows the state of `worker-build` ([Health probes](./disk-and-health.md#health-probes)).
 
-`worker-build` has the outbound access of any container, so a database or Redis on another host of your network can be reached from it like from any other machine. Require a password on both, and let only the portal's host or the other services connect. Do not use an external Redis without a password.
+`worker-build` has the outbound access of any container, so a database or Redis on another host of your network can be reached from it like from any other machine. Require a password on both, and let only the portal's host or the other services connect. Do not use an external Redis without a password. On a Linux Docker host you can also refuse addresses inside your network to builds:
+
+<!-- docs-uat: id=scan-engine-build-network-firewall kind=shell ctx=host tier=manual waiver=host-firewall-change -->
+```bash
+# The bridge interface of the build network
+BR=br-$(docker network inspect -f '{{.Id}}' trustedoss-scan-build | cut -c1-12)
+
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 \
+           169.254.0.0/16 100.64.0.0/10; do
+  sudo iptables -I DOCKER-USER -i "$BR" ! -o "$BR" -d "$net" -j REJECT
+done
+```
+
+If a package mirror, proxy or DNS server you need is in one of these ranges, add an `ACCEPT` rule for it above the `REJECT` rules. Services that run on the Docker host itself are not covered by this chain; limit them in the host's own firewall. The rules are lost on reboot unless you save them.
 
 Because the code of a scanned project takes part in producing its own SBOM, an SBOM shows what that build reported. This holds for both engines.
 
