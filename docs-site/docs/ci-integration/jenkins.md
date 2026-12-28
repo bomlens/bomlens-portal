@@ -209,6 +209,17 @@ The full [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-po
 
 The quick start above has no such setting. In [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example), set `TRUSTEDOSS_PIN_COMMIT = 'true'` in the `environment` block to scan exactly `GIT_COMMIT` instead of the branch's latest state. The portal needs `COMMIT_PINNED_SCANS_ENABLED`. Build the pull request's own revision when you turn this on: a build that merges the target branch locally has a commit the code host never saw. The Jenkins example keeps gating on the exit code; [commit status mode](gate-mode.md) is in the GitLab template and the GitHub Action.
 
+### Label a release
+
+From 0.32.0, [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example) sends `TRUSTEDOSS_RELEASE` as the scan's [release label](../admin-guide/scan-retention.md#release-label-from-ci). In its `environment` block, a tag build of a multibranch pipeline can use the tag:
+
+<!-- docs-uat: id=jenkins-release-label-snippet kind=manual tier=manual -->
+```groovy
+TRUSTEDOSS_RELEASE = "${env.TAG_NAME ?: ''}"
+```
+
+The label takes letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422` and fails the build. Retention cleanup does not remove a labelled scan (a team admin can still delete it), so leave it empty for branch and pull request builds.
+
 ### Post the SBOM as a build artifact
 
 The SBOM export endpoint does **not** accept API keys in this release — it

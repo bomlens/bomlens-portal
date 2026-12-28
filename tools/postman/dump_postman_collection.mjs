@@ -89,7 +89,7 @@ function fixRandomAndClock(seed, now) {
 fixRandomAndClock(1, Date.UTC(2026, 0, 1));
 const { convert } = await import("openapi-to-postmanv2");
 
-const DEFAULT_BASE_URL = "https://trustedoss.example.com";
+const DEFAULT_BASE_URL = "https://portal.example.com";
 
 // (method, path template as Postman renders it with `:name` path params,
 // name substring) -> patch function. The name substring guards against a

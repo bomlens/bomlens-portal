@@ -64,6 +64,10 @@ pipeline {
         // This example always gates on the exit code; commit statuses come
         // from the GitLab template and the GitHub Action.
         TRUSTEDOSS_PIN_COMMIT     = 'false'
+        // Release label of the scan, e.g. "${env.TAG_NAME ?: ''}" for tag
+        // builds: letters, digits and . _ / -, at most 100 characters. Scan
+        // retention keeps a labelled scan. Empty adds no label.
+        TRUSTEDOSS_RELEASE        = ''
         // SARIF upload: the branch whose builds may use the baseline key, and
         // the credential id of that key (empty = no evidence uploads).
         TRUSTEDOSS_DEFAULT_BRANCH = 'main'
@@ -149,10 +153,12 @@ pipeline {
                             fi
                             body=$(jq -nc --arg kind "$TRUSTEDOSS_SCAN_KIND" \
                                 --arg ref "${TRUSTEDOSS_REF:-}" \
+                                --arg release "${TRUSTEDOSS_RELEASE:-}" \
                                 --arg sha "$pin" \
                                 '{kind: $kind, metadata: (
                                     {source: "jenkins"}
                                     + (if $ref == "" then {} else {ref: $ref} end)
+                                    + (if $release == "" then {} else {release: $release} end)
                                 )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
                             # The key goes to curl on stdin as a config line. A
@@ -223,6 +229,9 @@ pipeline {
                                                 ;;
                                         esac
                                         echo "Attaching to the scan already running for this ref: $SCAN_ID" >&2
+                                        if [ -n "${TRUSTEDOSS_RELEASE:-}" ]; then
+                                            echo "WARN: the release label is not added to a scan that was already running." >&2
+                                        fi
                                         ;;
                                     429)
                                         if [ "$ATTEMPT" -ge 4 ]; then
@@ -246,6 +255,9 @@ pipeline {
                                         echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan trigger: $(problem_text "$json_body")" >&2
                                         if [ -n "$pin" ] && [ "$http_code" = "422" ]; then
                                             echo "The scan was pinned to commit $pin. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha." >&2
+                                        fi
+                                        if [ -n "${TRUSTEDOSS_RELEASE:-}" ] && [ "$http_code" = "422" ]; then
+                                            echo "A release label may hold letters, digits and . _ / - only, at most 100 characters." >&2
                                         fi
                                         exit 1
                                         ;;

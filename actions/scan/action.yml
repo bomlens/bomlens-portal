@@ -36,6 +36,13 @@ inputs:
       reachable.
     required: false
     default: ''
+  release:
+    description: >-
+      Release label of this scan, e.g. v1.4.0: letters, digits and . _ / -, at
+      most 100 characters. Scan retention keeps a labelled scan, so set it for
+      release builds only. Empty (the default) adds no label.
+    required: false
+    default: ''
   fail-on-gate:
     description: 'Only "false" (any letter case) is advisory. Any other value exits 1 on gate=fail. Default: true.'
     required: false
@@ -229,6 +236,7 @@ runs:
         TOS_REF: ${{ github.ref }}
         TOS_PR_NUMBER: ${{ github.event.pull_request.number }}
         TOS_IMAGE_REF: ${{ inputs.image-ref }}
+        TOS_RELEASE: ${{ inputs.release }}
         # Gate mode. Status is posted on the pull request's head commit (the
         # merge ref commit is not where a status shows), else the pushed one.
         TOS_GATE_MODE: ${{ inputs.gate-mode }}
@@ -316,12 +324,14 @@ runs:
           --arg ref "$TOS_REF" \
           --arg pr "$TOS_PR_NUMBER" \
           --arg image "$TOS_IMAGE_REF" \
+          --arg release "${TOS_RELEASE:-}" \
           --arg sha "$pin_sha" \
           '{kind: $kind, metadata: (
               {source: "github-actions"}
               + (if $ref == "" then {} else {ref: $ref} end)
               + (if $pr  == "" then {} else {pull_request_number: ($pr | tonumber)} end)
               + (if $image == "" then {} else {image_ref: $image} end)
+              + (if $release == "" then {} else {release: $release} end)
           )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
         # `--fail-with-body` returns non-zero on 4xx/5xx but still prints the
@@ -378,6 +388,9 @@ runs:
                   ;;
               esac
               echo "::notice::Attaching to the scan already running for this ref: ${scan_id}"
+              if [ -n "${TOS_RELEASE:-}" ]; then
+                echo "::warning::The release label is not added to a scan that was already running."
+              fi
               ;;
             429)
               if [ "${attempt}" -ge 4 ]; then
@@ -405,6 +418,9 @@ runs:
               echo "::error::Unexpected HTTP $(printf '%s' "${http_code}" | tr -cd '0-9') from scan trigger: $(problem_text "${json_body}")"
               if [ -n "${pin_sha}" ] && [ "${http_code}" = "422" ]; then
                 echo "The scan was pinned to commit ${pin_sha}. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
+              fi
+              if [ -n "${TOS_RELEASE:-}" ] && [ "${http_code}" = "422" ]; then
+                echo "A release label may hold letters, digits and . _ / - only, at most 100 characters."
               fi
               exit 1
               ;;

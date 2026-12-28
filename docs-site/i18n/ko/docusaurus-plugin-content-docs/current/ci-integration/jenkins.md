@@ -212,6 +212,17 @@ echo "WARNING: BomLens Portal gate=${GATE}"
 
 위 빠른 시작에는 이 설정이 없습니다. [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)의 `environment` 블록에서 `TRUSTEDOSS_PIN_COMMIT = 'true'`로 두면 브랜치의 최신 상태 대신 `GIT_COMMIT`을 정확히 스캔합니다. 포털에 `COMMIT_PINNED_SCANS_ENABLED`가 켜져 있어야 합니다. 이 설정을 켤 때는 풀 리퀘스트 자체의 리비전을 빌드하세요. 대상 브랜치를 로컬에서 병합하는 빌드는 코드 호스트에 없는 커밋을 만듭니다. Jenkins 예시는 계속 종료 코드로 게이트를 적용하며, [커밋 상태 모드](gate-mode.md)는 GitLab 템플릿과 GitHub Action에 있습니다.
 
+### 릴리스 라벨 붙이기
+
+0.32.0부터 [`templates/Jenkinsfile.example`](https://github.com/bomlens/bomlens-portal/blob/main/templates/Jenkinsfile.example)은 `TRUSTEDOSS_RELEASE`를 스캔의 [릴리스 라벨](../admin-guide/scan-retention.md#release-label-from-ci)로 보냅니다. `environment` 블록에서 multibranch 파이프라인의 태그 빌드는 태그 이름을 쓸 수 있습니다.
+
+<!-- docs-uat: id=jenkins-release-label-snippet kind=manual tier=manual -->
+```groovy
+TRUSTEDOSS_RELEASE = "${env.TAG_NAME ?: ''}"
+```
+
+라벨은 영문자, 숫자, `.`, `_`, `/`, `-`만 최대 100자이며, 그 밖은 `422`로 거절되어 빌드가 실패합니다. 라벨이 붙은 스캔은 보존 정리가 지우지 않으므로(팀 관리자는 삭제할 수 있습니다) 브랜치와 PR 빌드에서는 비워 두십시오.
+
 ### SBOM을 빌드 아티팩트로 게시
 
 SBOM 내보내기 엔드포인트는 이번 릴리스에서 API 키를 받지 않습니다. 사용자

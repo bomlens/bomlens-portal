@@ -145,6 +145,7 @@ Either way, only `TRUSTEDOSS_API_KEY` must be masked.
 | `TRUSTEDOSS_PROJECT_ID` | yes | — | Project UUID. |
 | `TRUSTEDOSS_SCAN_KIND` | no | `source` | `source` or `container`. |
 | `TRUSTEDOSS_IMAGE_REF` | when `container` | (none) | Image the portal pulls, e.g. `registry.example.com/acme/api:1.4.0`. Push it before the job runs. |
+| `TRUSTEDOSS_RELEASE` | no | (none) | [Release label](../admin-guide/scan-retention.md#release-label-from-ci) of the scan: letters, digits and `.`, `_`, `/`, `-`, at most 100 characters; anything else is refused with `422`. Retention cleanup does not remove a labelled scan (a team admin can still delete it), so set it for release builds only, e.g. `$CI_COMMIT_TAG`. From 0.32.0. |
 | `TRUSTEDOSS_FAIL_ON_GATE` | no | `true` | Only `false`, in any letter case, is advisory: the job continues with a failed gate and says so. Any other value exits 1 on gate fail. |
 | `TRUSTEDOSS_POLL_TIMEOUT` | no | `1800` | Max seconds to wait for terminal state. |
 | `TRUSTEDOSS_POLL_INTERVAL` | no | `30` | Seconds between polls. |
@@ -237,7 +238,7 @@ The template sends the MR IID too, as `metadata.merge_request_iid`. From 0.31.1 
 
 The same ref goes to the gate query, and that is what keeps an MR's verdict its own. Without it the portal answers with the newest succeeded scan of the project's **main line**, so an MR pipeline that just waited out its own scan would be judged by `main`.
 
-No configuration is needed — running the template on branches and MRs gives correct per-branch and per-MR grouping. To keep a scan permanently (for a tagged release), trigger it with a `metadata.release` label; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
+No configuration is needed: running the template on branches and MRs gives correct per-branch and per-MR grouping. To keep a scan permanently (for a tagged release), set `TRUSTEDOSS_RELEASE`; the [Scan retention](../admin-guide/scan-retention.md) page covers the full model and the release exemption.
 
 ## When the scan found no components {#empty-scan}
 

@@ -30,6 +30,11 @@
 #   TRUSTEDOSS_SCAN_KIND          source | container          (default: source)
 #   TRUSTEDOSS_IMAGE_REF          image the portal pulls; required when
 #                                 TRUSTEDOSS_SCAN_KIND is "container"
+#   TRUSTEDOSS_RELEASE            release label of the scan, e.g. v1.4.0:
+#                                 letters, digits and . _ / -, at most 100
+#                                 characters. Scan retention keeps a labelled
+#                                 scan, so set it for release builds only.
+#                                 '$CI_COMMIT_TAG' labels tag pipelines.
 #   TRUSTEDOSS_FAIL_ON_GATE       true | false                (default: true)
 #                                 Only "false", in any letter case, is
 #                                 advisory. Any other value enforces the gate.
@@ -187,6 +192,7 @@
         --arg mr "${CI_MERGE_REQUEST_IID:-}" \
         --arg event "$TRUSTEDOSS_MERGED_EVENT" \
         --arg image "${TRUSTEDOSS_IMAGE_REF:-}" \
+        --arg release "${TRUSTEDOSS_RELEASE:-}" \
         --arg sha "$TRUSTEDOSS_PIN_SHA" \
         '{kind: $kind, metadata: (
             {source: "gitlab-ci"}
@@ -194,6 +200,7 @@
             + (if $mr  == "" then {} else {merge_request_iid: ($mr | tonumber)} end)
             + (if $event == "" then {} else {merge_request_event_type: $event} end)
             + (if $image == "" then {} else {image_ref: $image} end)
+            + (if $release == "" then {} else {release: $release} end)
         )} + (if $sha == "" then {} else {commit_sha: $sha} end)')
 
       # The key goes to curl on stdin as a config line. A portal key has only
@@ -259,6 +266,9 @@
                 ;;
             esac
             echo "Attaching to the scan already running for this ref: $SCAN_ID"
+            if [ -n "${TRUSTEDOSS_RELEASE:-}" ]; then
+              echo "WARN: the release label is not added to a scan that was already running."
+            fi
             ;;
           429)
             if [ "$ATTEMPT" -ge 4 ]; then
@@ -284,6 +294,9 @@
             echo "FATAL: unexpected HTTP $(printf '%s' "$http_code" | tr -cd '0-9') from scan trigger: $(problem_text "$json_body")"
             if [ -n "$TRUSTEDOSS_PIN_SHA" ] && [ "$http_code" = "422" ]; then
               echo "The scan was pinned to commit $TRUSTEDOSS_PIN_SHA. A portal without COMMIT_PINNED_SCANS_ENABLED refuses commit_sha."
+            fi
+            if [ -n "${TRUSTEDOSS_RELEASE:-}" ] && [ "$http_code" = "422" ]; then
+              echo "A release label may hold letters, digits and . _ / - only, at most 100 characters."
             fi
             exit 1
             ;;

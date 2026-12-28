@@ -131,7 +131,7 @@ A release label can only be set when a scan starts. For a version you shipped wi
 :::caution Audit evidence: label the scans you ship
 External auditors typically ask for the SBOM at a specific release point
 (e.g. "what shipped in 4.0?"). Give the scan of each shipped version a release
-label when you trigger it, and export it later with `?release=<label>`. In the portal, type the label in the **Version** field of the scan dialog ([Scans](./scans.md#from-the-ui)); that scans the default branch, so label a tag over the API with `metadata.ref` and `metadata.release`. The GitHub Action, the GitLab template and the Jenkinsfile have no input for it, so start a tagged build's scan with the API call in [Keep a scan forever](../admin-guide/scan-retention.md#keep-a-scan-forever-release-label). A scan
+label when you trigger it, and export it later with `?release=<label>`. In the portal, type the label in the **Version** field of the scan dialog ([Scans](./scans.md#from-the-ui)); that scans the default branch, so label a tag over the API with `metadata.ref` and `metadata.release`. From CI, set the `release` input of the GitHub Action or `TRUSTEDOSS_RELEASE` in the GitLab template and the Jenkinsfile, from 0.32.0 ([From CI, on a tag push](../admin-guide/scan-retention.md#release-label-from-ci)). A scan
 that carries a release label is not removed by the retention policy. A scan
 without a label is removed after the grace period (7 days by default) once a newer scan of the same ref replaces it, so a
 version you may need to prove later has to be labeled.
