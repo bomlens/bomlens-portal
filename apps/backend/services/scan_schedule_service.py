@@ -45,6 +45,10 @@ class ScanScheduleScopeNotFound(ScanScheduleError):
     """The project or organization does not exist, or is hidden from the caller."""
 
 
+class ScanScheduleProjectArchived(ScanScheduleError):
+    """The project is archived, so its schedule can no longer be changed."""
+
+
 @dataclass(frozen=True)
 class ResolvedScanSchedule:
     """What will actually fire for a project, after the fall-through."""
@@ -170,10 +174,18 @@ async def _assert_may_write(
     session: AsyncSession, actor: CurrentUser, *, project_id: uuid.UUID, team_id: uuid.UUID
 ) -> None:
     """A project out of the caller's reach looks absent; one within it needs a
-    group admin of its team, by the role the database holds now."""
+    group admin of its team, by the role the database holds now. Only then does
+    the project's state answer: an archived project takes no write."""
     if not await can_access_group(session, actor, team_id):
         raise ScanScheduleScopeNotFound(f"project {project_id} not found")
     await assert_administers_project(session, actor, team_id, refuse=ScanScheduleForbidden)
+    archived_at = (
+        await session.execute(select(Project.archived_at).where(Project.id == project_id))
+    ).scalar_one_or_none()
+    if archived_at is not None:
+        raise ScanScheduleProjectArchived(
+            f"project {project_id} is archived; unarchive it to change its scan schedule"
+        )
 
 
 async def upsert_project_schedule(
@@ -324,6 +336,7 @@ async def delete_project_schedule(
 __all__ = [
     "ResolvedScanSchedule",
     "ScanScheduleForbidden",
+    "ScanScheduleProjectArchived",
     "ScanScheduleScopeNotFound",
     "delete_project_schedule",
     "get_effective_schedule",

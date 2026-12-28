@@ -17,10 +17,12 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import update
 
 from core.security import create_access_token
-from models import User
+from models import Project, User
 from tests._db_required import migrate_to_head
 from tests._helpers import (
     make_membership,
@@ -182,6 +184,28 @@ async def test_a_team_admin_may_not_write_another_teams_project_schedule(client)
             assert response.status_code == 404, response.text
             details.append(response.json()["detail"].replace(str(project_id), "<id>"))
         assert details[0] == details[1]
+
+
+async def test_an_archived_projects_schedule_takes_no_write(client) -> None:
+    _org, _team, user, project = await _seed(client)
+    path = f"/v1/scan-schedules/projects/{project.id}"
+    body = {"is_active": True, "cadence": "daily", "hour": 9, "timezone": "UTC"}
+    written = await client.put(path, headers=_bearer_for(user), json=body)
+    assert written.status_code == 200, written.text
+    factory = await _factory(client)
+    async with factory() as session:
+        await session.execute(
+            update(Project).where(Project.id == project.id).values(archived_at=sa.func.now())
+        )
+        await session.commit()
+
+    for method, json_body in (("PUT", {**body, "hour": 10}), ("DELETE", None)):
+        response = await client.request(method, path, headers=_bearer_for(user), json=json_body)
+        assert response.status_code == 409, response.text
+        assert response.headers["content-type"].startswith("application/problem+json")
+        assert response.json()["title"] == "Project Archived"
+    kept = await client.get(path, headers=_bearer_for(user))
+    assert kept.status_code == 200 and kept.json()["hour"] == 9, kept.text
 
 
 async def test_a_team_admin_may_not_write_the_organization_default(client) -> None:

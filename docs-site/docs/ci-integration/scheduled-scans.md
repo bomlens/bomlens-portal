@@ -170,6 +170,10 @@ The four checks in [How a schedule is defined](#how-a-schedule-is-defined) are t
 
 The organization endpoint is `super_admin`-only. The project endpoints require Team Admin or above **on that project's own team**: holding `developer` on it answers `403`. A project you cannot see answers `404` for a `developer` or higher.
 
+### `409 Conflict` on a `PUT` or `DELETE`
+
+The project is archived. Its schedule row can be read but not changed. [Restore the project](../user-guide/projects.md#archive) first. A caller without the right to write gets `403` or `404` as above, not this answer.
+
 ### `404 Not Found` on `GET /projects/{project_id}`
 
 This endpoint returns the project's **own** row only, and 404s when the project has none; that is not an error state, it just means the organization default (if any) applies. Use [`GET /effective/{project_id}`](#check-what-will-actually-fire) to see what actually governs the project instead of what it wrote itself.
