@@ -342,6 +342,7 @@
         "active_scans": "Active scans",
         "last_24h_errors": "Errors (last 24h)",
         "vulnerability_rematch": "CVE re-matching",
+        "worker_build": "Build worker",
         "gate_verdict_repost": "Gate verdict repost"
       },
       "status": {
@@ -355,6 +356,13 @@
           "workers_responded": "{{count}} worker responded",
           "workers_responded_other": "{{count}} workers responded",
           "no_workers": "No workers responded"
+        },
+        "worker_build": {
+          "answering": "{{count}} build worker answered",
+          "answering_other": "{{count}} build workers answered",
+          "no_report": "No scan worker has reported on the build worker in the last few minutes",
+          "missing": "The build worker does not answer, so Go reachability is not analyzed. Start the worker-build service",
+          "missing_scans": "The build worker does not answer, so source scans fail. Start the worker-build service"
         },
         "redis": {
           "ping_false": "PING returned false"
