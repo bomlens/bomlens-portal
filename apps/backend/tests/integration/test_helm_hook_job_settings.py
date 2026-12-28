@@ -162,7 +162,8 @@ def test_the_kind_check_tells_a_good_release_from_a_bad_one(tmp_path: Path) -> N
     seen = check.objects(stream + '{"kind": "Job", "metad')
 
     def problems(watched: list[dict[str, Any]], uid: int = 1000) -> list[str]:
-        return check.problems(watched, "t-trustedoss-", uid, _HOOK_JOBS)
+        found: list[str] = check.problems(watched, "t-trustedoss-", uid, _HOOK_JOBS)
+        return found
 
     assert problems(seen) == []
     assert problems(seen, uid=1000790000)
