@@ -239,11 +239,11 @@ The last column counts the endpoints with each shape in the published
 | Offset | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | Numbered (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 21 |
 | Numbered (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
-| Cursor | `limit`, `cursor` | `items`, `next_cursor` | 6 |
+| Cursor | `limit`, `cursor` | `items`, `next_cursor` | 7 |
 | Limit only | `limit` | `items` | 3 |
 
 The cursor shape is used by the security results, exceptions, security check runs,
-held-finding and background task run lists. Send the `next_cursor` of one response as `cursor` of the
+held-finding, background task run and notification delivery lists. Send the `next_cursor` of one response as `cursor` of the
 next request, and stop when it is `null`.
 
 Defaults and maxima vary within each shape as well, so do not hard-code them:

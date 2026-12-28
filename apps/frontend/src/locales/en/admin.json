@@ -1300,6 +1300,149 @@
         "skipped": "Skipped, needs a look",
         "running": "Running, needs a look"
       }
+    },
+    "notifications": {
+      "title": "Notification delivery",
+      "subtitle": "What each notification did on email, Slack, Teams and the ticket webhook.",
+      "refresh": "Refresh",
+      "filter": {
+        "status": "Filter by result",
+        "failed": "Did not get through",
+        "all": "All",
+        "channel": "Channel",
+        "all_channels": "All channels",
+        "kind": "Type",
+        "all_kinds": "All types",
+        "period": "Period (UTC)",
+        "from": "From",
+        "to": "To"
+      },
+      "status": {
+        "permanent": "Failed, not retried",
+        "temporary": "Failed temporarily",
+        "sent": "Sent",
+        "not_configured": "Not configured",
+        "no_record": "No record"
+      },
+      "channel": {
+        "email": "Email",
+        "slack": "Slack",
+        "teams": "Teams",
+        "ticket": "Ticket webhook"
+      },
+      "column": {
+        "when": "Latest attempt",
+        "kind": "Type",
+        "status": "Result",
+        "channels": "Channels",
+        "details": "Details"
+      },
+      "attempt": "Attempt {{count}}",
+      "kind_unknown": "Unknown type",
+      "channel_no_record_note": "An earlier attempt left no result, so this may be incomplete.",
+      "no_record_note": "There is no delivery result to judge by. The run may be from before this version, still running or stopped, and the notification may be in-app only.",
+      "recipients": {
+        "sent": "sent to {{count}}",
+        "already_sent": "{{count}} handled earlier, result not recorded",
+        "temporary": "{{count}} failed temporarily",
+        "permanent": "{{count}} refused"
+      },
+      "message": {
+        "sent": "sent",
+        "already_sent": "handled earlier, result not recorded",
+        "temporary": "failed temporarily",
+        "permanent": "failed"
+      },
+      "load_more": "Load more",
+      "note": "In-app notifications are not shown as a channel. One that only went in-app is left out once its run records a result, and shows as No record otherwise. History is kept as long as task runs are. The list does not update by itself; it is read again when you open the screen, return to the window or press Refresh.",
+      "empty": {
+        "no_failures_title": "No delivery failures",
+        "no_failures": "Every notification in the history got through, or had no channel configured.",
+        "nothing_title": "No notifications sent",
+        "nothing": "No notification has used email, Slack, Teams or the ticket webhook yet.",
+        "filtered_title": "Nothing matches",
+        "filtered": "No notification matches these filters.",
+        "unrecorded_title": "No recorded failures",
+        "unrecorded": "No failure is recorded, but some notifications have no delivery result, so they cannot be judged.",
+        "show_unrecorded": "Show those with no record"
+      },
+      "code": {
+        "connect_failed": "Could not connect",
+        "connection_lost": "Connection dropped",
+        "timeout": "Timed out",
+        "tls_failed": "TLS handshake failed",
+        "auth_rejected": "Authentication refused",
+        "sender_rejected": "Sender refused",
+        "recipient_rejected": "Recipient refused",
+        "smtp_4xx": "Mail server deferred",
+        "smtp_5xx": "Mail server refused",
+        "http_4xx": "Request refused",
+        "http_5xx": "Server error",
+        "invalid_response": "Unreadable response",
+        "invalid_config": "Invalid setting",
+        "invalid_message": "Message could not be built",
+        "not_configured": "Channel not configured",
+        "no_recipients": "No recipients",
+        "no_builder": "No message for this type",
+        "unexpected": "Unexpected error",
+        "recipient_deferred": "Recipient put off",
+        "rate_limited": "Too many requests",
+        "not_tried": "Not tried"
+      },
+      "advice": {
+        "connect_failed": "Check the server address, port and firewall from the worker.",
+        "connection_lost": "Check the network and the receiving server's limits.",
+        "timeout": "Check that the receiving server is up and reachable from the worker.",
+        "tls_failed": "Check the server certificate and the STARTTLS setting.",
+        "auth_rejected": "Check the SMTP user and password, or the webhook token.",
+        "sender_rejected": "Check that the mail server accepts the sender address (SMTP_FROM).",
+        "recipient_rejected": "Check that the recipient addresses still exist.",
+        "smtp_4xx": "The mail server asked to try later; check its queue and limits.",
+        "smtp_5xx": "Check the mail server's log for why it refused the message.",
+        "http_4xx": "Check that the webhook URL is current and accepts this payload.",
+        "http_5xx": "Check the receiving service.",
+        "invalid_response": "Check that the URL points at the intended service and does not redirect.",
+        "invalid_config": "Check the channel's URL or SMTP settings.",
+        "invalid_message": "Check the recipient addresses for stray characters.",
+        "not_configured": "Set the channel's URL or SMTP host if it should deliver.",
+        "no_recipients": "Add recipients in notification routing if email should go out.",
+        "no_builder": "This type has no message outside the portal.",
+        "unexpected": "Search the worker log for this time.",
+        "recipient_deferred": "The mail server asked to try this recipient later (greylisting, for example). This does not mean the address is wrong.",
+        "rate_limited": "The receiver limits how often it can be called. The portal does not retry for this alone; a Slack or Teams webhook is called again only if another channel causes a retry. Check the limit.",
+        "not_tried": "An earlier channel failed with an error that stopped the task, so this one was not tried and the task will not send it. Fix that error."
+      },
+      "kind": {
+        "account_security": "Account security",
+        "approval_pending": "Approval pending",
+        "approval_state_changed": "Approval decided",
+        "change_request_decided": "Change request decided",
+        "commit_status_forged": "Forged commit status",
+        "cve_detected": "Vulnerability detected",
+        "exception_decided": "Exception decided",
+        "exception_requested": "Exception requested",
+        "license_violation": "License violation",
+        "malicious_detected": "Malicious package",
+        "new_critical_cve": "New critical vulnerability",
+        "password_reset": "Password reset",
+        "policy_gate_failed": "Policy gate failed",
+        "queue_backlog_alert": "Queue backlog",
+        "scan_completed": "Scan completed",
+        "scan_failed": "Scan failed",
+        "security_check": "Security check",
+        "user_deactivated": "Account deactivated",
+        "vuln_sla_breach": "Vulnerability deadline passed",
+        "webhook_capacity_retry_exhausted": "Webhook scan given up"
+      },
+      "next": {
+        "will_retry": "Another attempt is scheduled.",
+        "gave_up": "No further attempt will be made.",
+        "in_progress": "An attempt is running now.",
+        "not_resent": "The last attempt did not send what was still waiting, and no further attempt is scheduled.",
+        "interrupted": "The latest attempt stopped before it recorded a result.",
+        "unknown": "How the latest attempt ended is not known."
+      },
+      "no_record_short": "No delivery result"
     }
   }
 }

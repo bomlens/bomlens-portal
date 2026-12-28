@@ -6431,6 +6431,420 @@
           }
         },
         {
+          "id": "01c0c1d6-e677-5b1b-96f1-a59d06a52f05",
+          "name": "Notification delivery history (admin) - newest first, no total",
+          "request": {
+            "name": "Notification delivery history (admin) - newest first, no total",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "notifications",
+                "deliveries"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [
+                {
+                  "disabled": false,
+                  "key": "status",
+                  "value": "sent"
+                },
+                {
+                  "disabled": false,
+                  "key": "channel",
+                  "value": "teams"
+                },
+                {
+                  "disabled": false,
+                  "key": "kind",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "from",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "to",
+                  "value": "1986-01-01T00:00:00.500Z"
+                },
+                {
+                  "disabled": false,
+                  "key": "cursor",
+                  "value": "string"
+                },
+                {
+                  "disabled": false,
+                  "key": "limit",
+                  "value": "50"
+                }
+              ],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "603351ab-112a-5e91-a76b-f35cb4c69d23",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "notifications",
+                    "deliveries"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "sent"
+                    },
+                    {
+                      "key": "channel",
+                      "value": "teams"
+                    },
+                    {
+                      "key": "kind",
+                      "value": "string"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"ticket\",\n      \"kind\": \"string\",\n      \"status\": \"sent\",\n      \"run_outcome\": \"skipped\",\n      \"attempt\": 5000,\n      \"started_at\": \"1986-01-01T00:00:00.500Z\",\n      \"channels\": [\n        {\n          \"channel\": \"teams\",\n          \"state\": \"no_record\",\n          \"sent\": 5000,\n          \"already_sent\": 5000,\n          \"not_configured\": 5000,\n          \"temporary\": 5000,\n          \"permanent\": 5000,\n          \"codes\": [\n            \"string\",\n            \"string\"\n          ],\n          \"statuses\": {\n            \"key_0\": [\n              5000,\n              5000\n            ],\n            \"key_1\": [\n              5000,\n              5000\n            ]\n          }\n        },\n        {\n          \"channel\": \"teams\",\n          \"state\": \"no_record\",\n          \"sent\": 5000,\n          \"already_sent\": 5000,\n          \"not_configured\": 5000,\n          \"temporary\": 5000,\n          \"permanent\": 5000,\n          \"codes\": [\n            \"string\",\n            \"string\"\n          ],\n          \"statuses\": {\n            \"key_0\": [\n              5000,\n              5000\n            ],\n            \"key_1\": [\n              5000,\n              5000\n            ]\n          }\n        }\n      ]\n    },\n    {\n      \"id\": \"88888888-8888-8888-8888-888888888888\",\n      \"source\": \"ticket\",\n      \"kind\": \"string\",\n      \"status\": \"sent\",\n      \"run_outcome\": \"skipped\",\n      \"attempt\": 5000,\n      \"started_at\": \"1986-01-01T00:00:00.500Z\",\n      \"channels\": [\n        {\n          \"channel\": \"teams\",\n          \"state\": \"no_record\",\n          \"sent\": 5000,\n          \"already_sent\": 5000,\n          \"not_configured\": 5000,\n          \"temporary\": 5000,\n          \"permanent\": 5000,\n          \"codes\": [\n            \"string\",\n            \"string\"\n          ],\n          \"statuses\": {\n            \"key_0\": [\n              5000,\n              5000\n            ],\n            \"key_1\": [\n              5000,\n              5000\n            ]\n          }\n        },\n        {\n          \"channel\": \"teams\",\n          \"state\": \"no_record\",\n          \"sent\": 5000,\n          \"already_sent\": 5000,\n          \"not_configured\": 5000,\n          \"temporary\": 5000,\n          \"permanent\": 5000,\n          \"codes\": [\n            \"string\",\n            \"string\"\n          ],\n          \"statuses\": {\n            \"key_0\": [\n              5000,\n              5000\n            ],\n            \"key_1\": [\n              5000,\n              5000\n            ]\n          }\n        }\n      ]\n    }\n  ],\n  \"has_more\": false,\n  \"next_cursor\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "f4552ca9-e272-559f-8eed-6ff406c70030",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "notifications",
+                    "deliveries"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "sent"
+                    },
+                    {
+                      "key": "channel",
+                      "value": "teams"
+                    },
+                    {
+                      "key": "kind",
+                      "value": "string"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "fae43b96-fd2d-5ee1-bc1d-e1c001008f62",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "notifications",
+                    "deliveries"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "sent"
+                    },
+                    {
+                      "key": "channel",
+                      "value": "teams"
+                    },
+                    {
+                      "key": "kind",
+                      "value": "string"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "1d51e5dc-9f48-5084-8831-5332bb07f494",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "notifications",
+                    "deliveries"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "sent"
+                    },
+                    {
+                      "key": "channel",
+                      "value": "teams"
+                    },
+                    {
+                      "key": "kind",
+                      "value": "string"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "4353759a-ae9b-544e-94b5-c3caaf863a99",
+              "name": "Validation error",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "notifications",
+                    "deliveries"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "status",
+                      "value": "sent"
+                    },
+                    {
+                      "key": "channel",
+                      "value": "teams"
+                    },
+                    {
+                      "key": "kind",
+                      "value": "string"
+                    },
+                    {
+                      "key": "from",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "to",
+                      "value": "1986-01-01T00:00:00.500Z"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "string"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "50"
+                    }
+                  ],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unprocessable Entity (WebDAV) (RFC 4918)",
+              "code": 422,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "20e5c809-b834-501f-91c7-35535daf4ae6",
           "name": "List organizations (admin), paginated",
           "request": {

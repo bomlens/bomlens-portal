@@ -174,6 +174,7 @@ const sidebars: SidebarsConfig = {
           "admin-guide/vcs-connections",
           "admin-guide/ticket-integration",
           "admin-guide/alerting",
+          "admin-guide/notification-delivery",
           "admin-guide/notice-templates",
           "admin-guide/report-format-templates",
           ],

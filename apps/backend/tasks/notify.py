@@ -63,6 +63,12 @@ from notifications.dispatcher import (
     CHANNEL_TEAMS,
     dispatch,
 )
+from notifications.outcome import (
+    DeliverySummary,
+    attach_summary,
+    attached_result,
+    roll_up,
+)
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.notify")
@@ -295,6 +301,7 @@ def _run_notification(
     )
     try:
         task_id = self.request.id if self and self.request else None
+        retried = bool(self and self.request and self.request.retries)
         ledger = ledger_for_event(str(task_id) if task_id else None)
         effective_channels = list(channels)
         target_user = _coerce_uuid(user_id)
@@ -348,24 +355,33 @@ def _run_notification(
                 "skipped_count": 0,
                 "failed_count": 0,
                 "retryable_failures": False,
+                **roll_up(ledger, DeliverySummary(kind=kind), retry=retried).to_result(),
             }
 
-        report = asyncio.run(
-            dispatch(
-                kind=kind,
-                context=context,
-                channels=effective_channels,
-                recipients=recipients,
-                ledger=ledger,
+        attempt = DeliverySummary(kind=kind)
+        try:
+            report = asyncio.run(
+                dispatch(
+                    kind=kind,
+                    context=context,
+                    channels=effective_channels,
+                    recipients=recipients,
+                    ledger=ledger,
+                    summary=attempt,
+                )
             )
-        )
+        except Exception as exc:
+            if attached_result(exc) is not None:
+                attach_summary(exc, roll_up(ledger, attempt, retry=retried))
+            raise
+        total = roll_up(ledger, attempt, retry=retried)
         if report.get("retryable_failures"):
             # Surface a single retryable error so the autoretry envelope
             # picks this up.
-            raise NotificationDeliveryError(
-                "one or more channels suffered a transient failure"
-            )
-        return report
+            error = NotificationDeliveryError("one or more channels suffered a transient failure")
+            attach_summary(error, total)
+            raise error
+        return {**report, **total.to_result()}
     finally:
         structlog.contextvars.unbind_contextvars(
             "task_name", "task_id", "kind", "channel_count", "attempt"

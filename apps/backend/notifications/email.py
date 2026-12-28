@@ -44,6 +44,7 @@ from core.config import (
 from core.logging import mask_pii
 
 from . import NotificationDeliveryError, NotificationDisabled, NotificationError
+from .outcome import is_tls_failure
 
 log = structlog.get_logger("notifications.email")
 
@@ -170,6 +171,40 @@ def _is_permanent(exc: BaseException) -> bool:
     return False
 
 
+def _recipient_code(reply: int | None) -> str:
+    """A 4xx (greylisting, mailbox busy) does not say the address is wrong."""
+    return "recipient_deferred" if reply is not None and reply < 500 else "recipient_rejected"
+
+
+def _failure(exc: BaseException) -> tuple[str, int | None]:
+    """The history's code for an SMTP failure, and the reply number if any."""
+    reply: int | None = getattr(exc, "code", None)
+    if isinstance(exc, aiosmtplib.SMTPTimeoutError | TimeoutError):
+        return "timeout", None
+    if is_tls_failure(exc):
+        return "tls_failed", None
+    if isinstance(exc, aiosmtplib.SMTPRecipientsRefused):
+        first = next((r.code for r in exc.recipients), None)
+        return _recipient_code(first), first
+    if isinstance(exc, aiosmtplib.SMTPAuthenticationError):
+        return "auth_rejected", reply
+    if isinstance(exc, aiosmtplib.SMTPSenderRefused):
+        return "sender_rejected", reply
+    if isinstance(exc, aiosmtplib.SMTPRecipientRefused):
+        return _recipient_code(reply), reply
+    if isinstance(exc, aiosmtplib.SMTPConnectError):
+        return "connect_failed", reply
+    if isinstance(exc, aiosmtplib.SMTPServerDisconnected):
+        return "connection_lost", None
+    if isinstance(exc, aiosmtplib.SMTPResponseException):
+        return ("smtp_5xx" if exc.code >= 500 else "smtp_4xx"), exc.code
+    if isinstance(exc, aiosmtplib.SMTPNotSupported) or type(exc) is aiosmtplib.SMTPException:
+        return "invalid_config", None
+    if isinstance(exc, aiosmtplib.SMTPException):
+        return "invalid_response", None
+    return "connect_failed", None
+
+
 # Errors that mean the connection itself is gone or unusable, as opposed to
 # a reply about one message.
 _CONNECTION_ERRORS: tuple[type[BaseException], ...] = (
@@ -212,6 +247,7 @@ class EmailBatch:
         self._client: Any = None
         self._reconnects_left = 1
         self._broken: str | None = None
+        self._broken_failure: tuple[str, int | None] = ("unexpected", None)
         self._from_address = ""
         self._correlation_id = uuid.uuid4().hex[:12]
 
@@ -263,7 +299,10 @@ class EmailBatch:
 
     async def send_to(self, recipient: str) -> None:
         if self._broken is not None:
-            raise NotificationDeliveryError(f"SMTP delivery failed: {self._broken}")
+            code, status = self._broken_failure
+            raise NotificationDeliveryError(
+                f"SMTP delivery failed: {self._broken}", code=code, status=status
+            )
         while True:
             try:
                 if self._client is None:
@@ -286,8 +325,10 @@ class EmailBatch:
                     log.info("email_batch_reconnect", correlation_id=self._correlation_id)
                     continue
                 self._broken = type(exc).__name__
+                self._broken_failure = _failure(exc)
+                code, status = self._broken_failure
                 raise NotificationDeliveryError(
-                    f"SMTP delivery failed: {type(exc).__name__}"
+                    f"SMTP delivery failed: {type(exc).__name__}", code=code, status=status
                 ) from exc
             except _SMTP_ERRORS as exc:
                 if _is_permanent(exc):
@@ -298,22 +339,27 @@ class EmailBatch:
                         error_type=type(exc).__name__,
                         code=getattr(exc, "code", None),
                     )
+                    code, status = _failure(exc)
                     raise NotificationError(
-                        f"SMTP rejected recipient: {type(exc).__name__}"
+                        f"SMTP rejected recipient: {type(exc).__name__}",
+                        code=code,
+                        status=status,
                     ) from exc
                 if isinstance(exc, _CONNECTION_ERRORS):
                     # The server is unreachable or stalled; do not wait for it
                     # again for every remaining recipient.
                     await self._close()
                     self._broken = type(exc).__name__
+                    self._broken_failure = _failure(exc)
                 log.warning(
                     "email_send_failed",
                     correlation_id=self._correlation_id,
                     error_type=type(exc).__name__,
                     error=str(exc)[:200],
                 )
+                code, status = _failure(exc)
                 raise NotificationDeliveryError(
-                    f"SMTP delivery failed: {type(exc).__name__}"
+                    f"SMTP delivery failed: {type(exc).__name__}", code=code, status=status
                 ) from exc
             return
 

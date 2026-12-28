@@ -145,6 +145,15 @@
   "GET /v1/admin/health": [],
   "GET /v1/admin/kev/health": [],
   "GET /v1/admin/malicious/health": [],
+  "GET /v1/admin/notifications/deliveries": [
+    "channel",
+    "cursor",
+    "from",
+    "kind",
+    "limit",
+    "status",
+    "to"
+  ],
   "GET /v1/admin/organizations": [
     "page",
     "page_size"

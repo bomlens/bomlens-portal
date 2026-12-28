@@ -239,10 +239,10 @@ Authorization: Bearer tos_<prefix>_<secret>
 | 오프셋 | `limit`, `offset` | `items`, `total`, `limit`, `offset` | 8 |
 | 번호 (`page_size`) | `page`, `page_size` | `items`, `total`, `page`, `page_size` | 21 |
 | 번호 (`size`) | `page`, `size` | `items`, `total`, `page`, `size` | 6 |
-| 커서 | `limit`, `cursor` | `items`, `next_cursor` | 6 |
+| 커서 | `limit`, `cursor` | `items`, `next_cursor` | 7 |
 | 한도만 | `limit` | `items` | 3 |
 
-커서 형태는 보안 결과, 예외, 보안 검사 실행, 보류 항목, 배경 작업 실행 목록이 씁니다. 한 응답의
+커서 형태는 보안 결과, 예외, 보안 검사 실행, 보류 항목, 배경 작업 실행, 알림 발송 이력 목록이 씁니다. 한 응답의
 `next_cursor`를 다음 요청의 `cursor`로 보내고, 그 값이 `null`이면 멈춥니다.
 
 같은 형태 안에서도 기본값과 최대값이 갈리므로 값을 코드에 박지 마세요.

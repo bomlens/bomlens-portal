@@ -14,6 +14,8 @@ Sub-routers:
     super_admin can find the organization_id POST /v1/admin/teams now needs
     once a deployment has more than one)
   - ``scans``  — ``/v1/admin/scans/*``   (PR #14: cross-team queue + cancel)
+  - ``notifications``: ``/v1/admin/notifications/deliveries`` (what each
+    notification did on each channel)
   - ``tasks``: ``/v1/admin/tasks/*`` (scheduled tasks: state and run history)
   - ``disk``   — ``/v1/admin/disk``      (PR #14: workspace + DB telemetry)
   - ``usage``: ``/v1/admin/usage``    (AM-9: monthly scans, stages, storage)
@@ -63,6 +65,7 @@ from . import (
     health,
     kev,
     malicious,
+    notifications,
     organizations,
     registry_credentials,
     sca_verdict_cutover,
@@ -92,6 +95,7 @@ router.include_router(teams.router)
 router.include_router(organizations.router)
 router.include_router(api_keys.router)
 router.include_router(scans.router)
+router.include_router(notifications.router)
 router.include_router(disk.router)
 router.include_router(usage.router)
 router.include_router(database.router)

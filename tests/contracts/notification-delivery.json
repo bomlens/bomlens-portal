@@ -1,0 +1,61 @@
+{
+  "_comment": "Vocabularies of the notification delivery history, compared by the backend and frontend tests.",
+  "channels": [
+    "email",
+    "slack",
+    "teams",
+    "ticket"
+  ],
+  "statuses": [
+    "permanent",
+    "temporary",
+    "sent",
+    "not_configured",
+    "no_record"
+  ],
+  "codes": [
+    "connect_failed",
+    "connection_lost",
+    "timeout",
+    "tls_failed",
+    "auth_rejected",
+    "sender_rejected",
+    "recipient_rejected",
+    "recipient_deferred",
+    "smtp_4xx",
+    "smtp_5xx",
+    "http_4xx",
+    "http_5xx",
+    "rate_limited",
+    "invalid_response",
+    "invalid_config",
+    "invalid_message",
+    "not_configured",
+    "no_recipients",
+    "no_builder",
+    "not_tried",
+    "unexpected"
+  ],
+  "kinds": [
+    "account_security",
+    "approval_pending",
+    "approval_state_changed",
+    "change_request_decided",
+    "commit_status_forged",
+    "cve_detected",
+    "exception_decided",
+    "exception_requested",
+    "license_violation",
+    "malicious_detected",
+    "new_critical_cve",
+    "password_reset",
+    "policy_gate_failed",
+    "queue_backlog_alert",
+    "scan_completed",
+    "scan_failed",
+    "security_check",
+    "user_deactivated",
+    "vuln_sla_breach",
+    "webhook_capacity_retry_exhausted"
+  ]
+}

@@ -30,6 +30,9 @@ from integrations.ticket_webhook import (
 )
 from models.sync_state import TASK_SKIPPED_NOT_CONFIGURED
 from notifications.audience import is_shareable
+from notifications.delivery_ledger import ledger_for_event
+from notifications.outcome import ChannelTally, DeliverySummary, attach_summary, roll_up
+from notifications.webhook_errors import odd_status, unexpected_code
 from tasks.celery_app import celery_app
 
 log = structlog.get_logger("tasks.ticket_webhook")
@@ -71,6 +74,21 @@ def enqueue_ticket_event(*, event: str, context: dict[str, Any]) -> bool:
     return True
 
 
+def _failed(kind_of_failure: str, code: str, status: int | None = None) -> ChannelTally:
+    tally = ChannelTally()
+    tally.fail(kind_of_failure, code, status)
+    return tally
+
+
+def _summary(self: Any, event: str, tally: ChannelTally) -> DeliverySummary:
+    """This attempt on top of the earlier ones of the same message."""
+    request = getattr(self, "request", None)
+    task_id = getattr(request, "id", None)
+    ledger = ledger_for_event(str(task_id) if task_id else None)
+    attempt = DeliverySummary(kind=event, channels={"ticket": tally})
+    return roll_up(ledger, attempt, retry=getattr(request, "retries", 0) > 0)
+
+
 def _run(self: Any, event: str, context: dict[str, Any]) -> dict[str, Any]:
     """Body of the task, callable without Celery's self-injection."""
     # Asked when the task runs as well as when it is queued.
@@ -78,7 +96,14 @@ def _run(self: Any, event: str, context: dict[str, Any]) -> dict[str, Any]:
         log.info("ticket_event_skipped_not_shareable", event_kind=event)
         return {"status": "skipped", "reason": "not_shareable"}
     try:
-        return asyncio.run(post_event(event=event, context=context))
+        sent = asyncio.run(post_event(event=event, context=context))
+        status = odd_status(sent["http_status"])
+        tally = (
+            ChannelTally(sent=1)
+            if status is None
+            else _failed("permanent", "invalid_response", status)
+        )
+        return {**sent, **_summary(self, event, tally).to_result()}
     except TicketWebhookDisabled:
         # The URL was removed between the enqueue and the run. Not an error.
         log.info("ticket_event_skipped_not_configured", event_kind=event)
@@ -86,12 +111,23 @@ def _run(self: Any, event: str, context: dict[str, Any]) -> dict[str, Any]:
             "status": "skipped",
             "reason": "not_configured",
             "skipped_reason": TASK_SKIPPED_NOT_CONFIGURED,
+            **_summary(self, event, _failed("not_configured", "not_configured")).to_result(),
         }
     except TicketWebhookRejected as exc:
         # Permanent. Retrying would put the same rejection in the receiver's
         # log every ten minutes until the attempts run out.
         log.warning("ticket_event_rejected", event_kind=event, error=str(exc)[:300])
-        return {"status": "rejected", "reason": str(exc)[:300]}
+        return {
+            "status": "rejected",
+            "reason": str(exc)[:300],
+            **_summary(self, event, _failed("permanent", exc.code, exc.status)).to_result(),
+        }
+    except TicketWebhookDeliveryError as exc:
+        attach_summary(exc, _summary(self, event, _failed("temporary", exc.code, exc.status)))
+        raise
+    except Exception as exc:
+        attach_summary(exc, _summary(self, event, _failed("permanent", unexpected_code(exc))))
+        raise
 
 
 @celery_app.task(  # type: ignore[misc]

@@ -63,11 +63,24 @@ from typing import Any
 
 import structlog
 
+from core.config import slack_webhook_url, smtp_host, teams_webhook_url
+
 from . import NotificationDeliveryError, NotificationDisabled, NotificationError
 from .delivery_ledger import DeliveryLedger, NullLedger, email_unit
 from .email import EmailBatch
+from .outcome import (
+    UNIT_REFUSED,
+    UNIT_SENT,
+    UNIT_UNRECORDED,
+    UNIT_WAITING,
+    ChannelTally,
+    DeliverySummary,
+    attach_summary,
+    finished_mark,
+)
 from .slack import send_slack
 from .teams import send_teams
+from .webhook_errors import unexpected_code
 
 log = structlog.get_logger("notifications.dispatcher")
 
@@ -349,6 +362,7 @@ async def _send_email_per_recipient(
     recipients: list[str],
     payload: dict[str, Any],
     ledger: DeliveryLedger,
+    tally: ChannelTally,
 ) -> bool:
     """Send one message per recipient over one connection, skipping those the
     ledger has. Returns ``True`` when every recipient was already finished by
@@ -373,9 +387,14 @@ async def _send_email_per_recipient(
             unique.append(recipient)
     if not unique:
         # Reported as "skipped, no recipients" rather than "ok".
-        raise NotificationDisabled("email channel requested with no recipients")
+        raise NotificationDisabled(
+            "email channel requested with no recipients", code="no_recipients"
+        )
 
     pending = [r for r in unique if not ledger.is_done(email_unit(r))]
+    for recipient in unique:
+        if recipient not in pending:
+            tally.record(email_unit(recipient), UNIT_UNRECORDED)
     if not pending:
         return True
 
@@ -391,12 +410,18 @@ async def _send_email_per_recipient(
                 raise
             except NotificationDeliveryError as exc:
                 transient.append(str(exc))
+                tally.record(unit, UNIT_WAITING, exc.code, exc.status)
             except (NotificationError, ValueError) as exc:
-                ledger.mark_done(unit)
                 permanent.append(str(exc))
+                code, status = "invalid_message", None
+                if isinstance(exc, NotificationError):
+                    code, status = exc.code, exc.status
+                ledger.mark_done(unit, finished_mark(UNIT_REFUSED, code, status))
+                tally.record(unit, UNIT_REFUSED, code, status)
             else:
-                ledger.mark_done(unit)
+                ledger.mark_done(unit, UNIT_SENT)
                 sent += 1
+                tally.record(unit, UNIT_SENT)
 
     log.info(
         "notification_email_recipients",
@@ -417,17 +442,45 @@ async def _send_email_per_recipient(
     return False
 
 
-async def _send_slack_channel(*, payload: dict[str, Any]) -> None:
-    await send_slack(text=payload["text"], blocks=payload.get("blocks"))
+async def _send_slack_channel(*, payload: dict[str, Any]) -> int | None:
+    return await send_slack(text=payload["text"], blocks=payload.get("blocks"))
 
 
-async def _send_teams_channel(*, payload: dict[str, Any]) -> None:
-    await send_teams(title=payload["title"], text=payload["text"])
+async def _send_teams_channel(*, payload: dict[str, Any]) -> int | None:
+    return await send_teams(title=payload["title"], text=payload["text"])
 
 
 # ---------------------------------------------------------------------------
 # Dispatcher
 # ---------------------------------------------------------------------------
+
+
+def _leave_untried(
+    channel: str, recipients: list[str], ledger: DeliveryLedger, tally: ChannelTally
+) -> None:
+    """A channel after the one that stopped the task: only one that is set up
+    and still has something to send is called not tried."""
+    if channel != CHANNEL_EMAIL:
+        url = slack_webhook_url if channel == CHANNEL_SLACK else teams_webhook_url
+        if ledger.finished(channel) is not None:
+            tally.already_sent = 1
+        elif not url():
+            tally.fail("not_configured", "not_configured")
+        else:
+            tally.fail("permanent", "not_tried")
+        return
+    units = {email_unit(r) for r in recipients}
+    finished = {unit for unit in units if ledger.finished(unit) is not None}
+    for unit in finished:
+        tally.record(unit, UNIT_UNRECORDED)
+    if units and units == finished:
+        return
+    if not smtp_host():
+        tally.fail("not_configured", "not_configured")
+    elif not units:
+        tally.fail("not_configured", "no_recipients")
+    else:
+        tally.fail("permanent", "not_tried")
 
 
 async def dispatch(
@@ -437,12 +490,16 @@ async def dispatch(
     channels: list[str],
     recipients: list[str] | None = None,
     ledger: DeliveryLedger | None = None,
+    summary: DeliverySummary | None = None,
 ) -> dict[str, Any]:
     """Build per-channel payloads and deliver to each requested channel.
 
     ``ledger`` records which units of this event were already delivered by
     an earlier attempt; those are skipped and reported as ``ok`` with
     ``already_delivered``. Without one every unit is attempted.
+
+    ``summary``, when given, is filled in with what each channel did, for the
+    delivery history.
 
     Returns a structured report (see module docstring). Raises
     :class:`NotificationDeliveryError` ONLY when at least one channel
@@ -453,6 +510,7 @@ async def dispatch(
     caller decides whether to surface them.
     """
     kind_str = kind.value if isinstance(kind, NotificationKind) else str(kind)
+    history = summary if summary is not None else DeliverySummary(kind=kind_str)
     builder = _BUILDERS.get(kind_str)
     if builder is None:
         # H-5 defensive: a producer may dispatch a kind that has no external
@@ -460,6 +518,9 @@ async def dispatch(
         # external fan-out and report it rather than raising — a crash here would
         # fail the whole Celery task (and lose any in-app row it also writes).
         log.warning("notification_kind_no_builder", kind=kind_str)
+        for channel in channels:
+            if channel in _KNOWN_CHANNELS:
+                history.channel(channel).fail("not_configured", "no_builder")
         return {
             "kind": kind_str,
             "channels": [
@@ -489,27 +550,34 @@ async def dispatch(
     # Channel name -> coroutine factory. The factory captures the per-channel
     # payload so the dispatch loop only worries about the kind/status mapping.
     record: DeliveryLedger = ledger if ledger is not None else NullLedger()
-    channel_runners: dict[str, Callable[[], Awaitable[bool | None]]] = {
+    channel_runners: dict[str, Callable[[], Awaitable[bool | int | None]]] = {
         CHANNEL_EMAIL: lambda: _send_email_per_recipient(
-            recipients=recipient_list, payload=email_payload, ledger=record
+            recipients=recipient_list,
+            payload=email_payload,
+            ledger=record,
+            tally=history.channel(CHANNEL_EMAIL),
         ),
         CHANNEL_SLACK: lambda: _send_slack_channel(payload=slack_payload),
         CHANNEL_TEAMS: lambda: _send_teams_channel(payload=teams_payload),
     }
 
-    for channel in channels:
+    for position, channel in enumerate(channels):
         runner = channel_runners[channel]
         # Email is recorded per recipient inside its runner; the other
         # channels are one unit each.
         if channel != CHANNEL_EMAIL and record.is_done(channel):
+            history.channel(channel).already_sent = 1
             delivered += 1
             results.append(
                 {"channel": channel, "status": "ok", "already_delivered": True}
             )
             continue
+        tally = history.channel(channel)
         try:
-            already_finished = await runner()
+            outcome = await runner()
         except NotificationDisabled as exc:
+            reason = "no_recipients" if exc.code == "no_recipients" else "not_configured"
+            tally.fail("not_configured", reason)
             skipped += 1
             results.append(
                 {"channel": channel, "status": "skipped", "reason": str(exc)}
@@ -521,6 +589,9 @@ async def dispatch(
                 reason=str(exc),
             )
         except NotificationDeliveryError as exc:
+            # Email has counted its own recipients.
+            if channel != CHANNEL_EMAIL or not (tally.temporary or tally.permanent):
+                tally.fail("temporary", exc.code, exc.status)
             failed += 1
             retryable = True
             results.append(
@@ -538,6 +609,8 @@ async def dispatch(
                 error=str(exc),
             )
         except NotificationError as exc:
+            if channel != CHANNEL_EMAIL or not tally.permanent:
+                tally.fail("permanent", exc.code, exc.status)
             failed += 1
             results.append(
                 {
@@ -556,6 +629,7 @@ async def dispatch(
         except ValueError as exc:
             # Programmer error inside the builder / channel wrapper. Treat
             # as permanent so the Celery retry envelope does not loop on it.
+            tally.fail("permanent", "invalid_message")
             failed += 1
             results.append(
                 {
@@ -571,18 +645,30 @@ async def dispatch(
                 channel=channel,
                 error=str(exc),
             )
+        except Exception as exc:
+            # Fails the task as before; the history still says which channel.
+            tally.fail("permanent", unexpected_code(exc))
+            # The task fails here and is not retried, so the rest never go.
+            for untried in channels[position + 1 :]:
+                _leave_untried(untried, recipient_list, record, history.channel(untried))
+            attach_summary(exc, history)
+            raise
         else:
             if channel != CHANNEL_EMAIL:
+                if outcome is None:
+                    tally.sent = 1
+                else:
+                    tally.fail("permanent", "invalid_response", outcome)
                 record.mark_done(channel)
             delivered += 1
-            if already_finished:
+            if channel == CHANNEL_EMAIL and outcome:
                 results.append(
                     {"channel": channel, "status": "ok", "already_delivered": True}
                 )
             else:
                 results.append({"channel": channel, "status": "ok"})
 
-    summary = {
+    report = {
         "kind": kind_str,
         "channels": results,
         "delivered_count": delivered,
@@ -598,7 +684,7 @@ async def dispatch(
         failed=failed,
         retryable=retryable,
     )
-    return summary
+    return report
 
 
 __all__ = [
