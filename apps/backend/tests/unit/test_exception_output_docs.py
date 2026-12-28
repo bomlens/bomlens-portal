@@ -55,3 +55,17 @@ def test_the_guide_quotes_the_run_properties(language: str) -> None:
         findings=[], project_name="p", tool_version="1", verdict=SarifVerdict("pass", 1)
     )["runs"][0]
     assert json.loads(f"{{{quoted}}}") == {"properties": run["properties"]}
+
+
+@pytest.mark.parametrize("language", ["en", "ko"])
+def test_the_guide_names_what_makes_the_numbers_differ(language: str) -> None:
+    """``test_a_critical_the_gate_never_counts_stays_in_both_lists`` holds the
+    first two, ``test_a_path_exception_releases_on_the_default_branch_only``
+    the third."""
+    section = _section(GUIDES[language] / "gate-mode.md", "exceptions")
+    for name in (
+        "`GATE_REACHABLE_CRITICAL_ONLY`",
+        "`DEPENDENCY_SCOPE_EXCLUDED_ENABLED`",
+        "`path_pattern`",
+    ):
+        assert name in section

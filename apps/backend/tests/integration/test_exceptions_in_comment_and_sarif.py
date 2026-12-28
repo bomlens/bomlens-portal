@@ -23,11 +23,12 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient, Response
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from api.v1.policy_gate import router as gate_router
-from models import ComponentVersion, License, LicenseFinding, ScanComponent
-from services import sca_comment
+from models import ComponentVersion, License, LicenseFinding, Scan, ScanComponent
+from services import dependency_scope, sca_comment
 from services.scan_resolution import latest_succeeded_scan_id
 from tests._db_required import migrate_to_head
 from tests._security_check_upload import build_app
@@ -436,6 +437,34 @@ async def test_on_an_older_scan_only_the_finding_exception_names_a_finding(
     assert not current.lists(by_path[0]) and current.released == (2, 2)
 
 
+async def test_a_path_exception_releases_on_the_default_branch_only(
+    world, db_factory, client, bodies, monkeypatch
+) -> None:
+    """A newer scan of a pull request's branch is not the current scan, so the
+    default branch's document loses the finding and the pull request's keeps
+    it, with a verdict to match (``gate-mode.md``)."""
+    monkeypatch.setenv(SWITCH, "true")
+    s = await scene(world, db_factory)
+    default, pull = s.older, s.current
+    world.s.execute(sa.update(Scan).where(Scan.id == default).values(ref="main"))
+    world.s.execute(sa.update(Scan).where(Scan.id == pull).values(ref="refs/pull/7/merge"))
+    world.s.commit()
+    rows = world.rows(default)
+    key = keys_of(rows, AXIOS)[0]
+    world.set_vulnerability(key[0], severity="critical")
+    row = exception(world, days=10, check_type="sca", scope_kind="path_pattern", path_pattern="**")
+    target = world.link(rows)[key]
+    world.set_finding(target, sla_started_at=datetime.now(tz=UTC))
+    record_exception(world, target, row)
+    on_default = await ask(client, s, bodies, default)
+    on_pull = await ask(client, s, bodies, pull)
+    assert on_default.verdicts == ("pass",) * 4 and on_pull.verdicts == ("fail",) * 4
+    assert not on_default.lists(key[0]) and on_pull.lists(key[0])
+    # The exception of the scene names its finding, so it holds on both.
+    assert not on_default.lists(world.cve(CRITICAL)) and not on_pull.lists(world.cve(CRITICAL))
+    assert (on_default.released, on_pull.released) == ((2, 2), (1, 1))
+
+
 async def test_when_the_gate_refuses_to_subtract_nothing_is_left_out(
     world, db_factory, client, bodies, monkeypatch
 ) -> None:
@@ -654,6 +683,60 @@ async def test_a_critical_the_relaxation_left_out_was_not_released(
     assert said.verdicts == ("pass",) * 4
     assert said.lists(promoted[0]) and not said.lists(critical[0])
     assert said.released == (1, 1)
+
+
+def _mark_excluded(world: World, scan_id: uuid.UUID, purl: str, monkeypatch: Any) -> None:
+    """Every row of ``purl`` in the scan says ``scope: excluded``, on a scan
+    the engine wrote. The gate exempts Go modules only and this world has
+    none, so the exempt ecosystem is this package."""
+    monkeypatch.setenv("DEPENDENCY_SCOPE_EXCLUDED_ENABLED", "true")
+    monkeypatch.setattr(dependency_scope, "EXEMPT_PURL_PREFIX", purl)
+    versions = sa.select(ComponentVersion.id).where(ComponentVersion.purl_with_version == purl)
+    world.s.execute(
+        sa.update(ScanComponent)
+        .where(ScanComponent.scan_id == scan_id, ScanComponent.component_version_id.in_(versions))
+        .values(dependency_scope=dependency_scope.EXCLUDED_SCOPE)
+    )
+    mark = {dependency_scope.SCOPE_RULE_KEY: dependency_scope.scope_mark(scan_id)}
+    world.s.execute(
+        sa.update(Scan)
+        .where(Scan.id == scan_id)
+        .values(
+            scan_metadata=sa.func.coalesce(Scan.scan_metadata, sa.cast({}, JSONB)).op("||")(
+                sa.cast(mark, JSONB)
+            )
+        )
+    )
+    world.s.commit()
+
+
+@pytest.mark.parametrize("switch", ["false", "true"])
+@pytest.mark.parametrize("rule", ["unreachable", "scope"])
+async def test_a_critical_the_gate_never_counts_stays_in_both_lists(
+    world, db_factory, client, bodies, monkeypatch, rule, switch
+) -> None:
+    """The guide says so (``gate-mode.md``): a critical the reachability
+    relaxation or the excluded scope takes out of ``gate`` stays in the
+    comment's critical count and in the document, whatever the switch says,
+    and neither calls it released."""
+    monkeypatch.setenv(SWITCH, switch)
+    s = await scene(world, db_factory)
+    rows = world.rows(s.current)
+    promoted = keys_of(rows, AXIOS)[0]
+    world.set_vulnerability(promoted[0], severity="critical")
+    before = await ask(client, s, bodies)
+    if rule == "unreachable":
+        monkeypatch.setenv("GATE_REACHABLE_CRITICAL_ONLY", "true")
+        critical = next(k for k in rows if k[0] == world.cve(CRITICAL))
+        world.set_snapshot(rows[critical], reachable=True)
+        world.set_snapshot(rows[promoted], reachable=False)
+    else:
+        _mark_excluded(world, s.current, AXIOS, monkeypatch)
+    after = await ask(client, s, bodies)
+    assert after.gate["critical_cve_count"] == before.gate["critical_cve_count"] - 1
+    assert after.criticals == before.criticals == after.gate["critical_cve_count"] + 1
+    assert after.lists(promoted[0]) and after.fingerprints == before.fingerprints
+    assert after.released == before.released
 
 
 # ---------------------------------------------------------------------------

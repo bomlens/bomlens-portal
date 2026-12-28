@@ -143,6 +143,19 @@ how many there are:
 - After an exception is revoked or its last day has passed, the next request
   counts the finding again. A comment already posted changes when the pipeline
   runs again.
+- The comment and the document can show more critical findings than `gate`
+  counts, with the setting on or off. `gate` leaves out a critical finding
+  proven unreachable when `GATE_REACHABLE_CRITICAL_ONLY` is on, and one in a Go
+  module the engine marked `scope: excluded` when
+  `DEPENDENCY_SCOPE_EXCLUDED_ENABLED` is on. Both stay in the comment's critical
+  count and in the document, and are not counted as released.
+- A pull request and the default branch can differ on the same finding. An
+  exception by path pattern (`path_pattern`) releases findings only on the
+  project's current scan, which is the newest one of the default branch once
+  that branch has been scanned. The finding is then missing from the default
+  branch's document, while on the pull request `gate` still counts it and the
+  comment and the document still list it. The code host can show it there as a
+  new alert. An exception for the finding itself applies to both.
 
 The setting is off by default until 0.32.0. While it is off, the comment and
 the document count released findings as before.
