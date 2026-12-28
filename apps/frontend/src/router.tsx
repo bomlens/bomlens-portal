@@ -49,6 +49,11 @@ const AdminUsagePage = lazy(() =>
     default: m.AdminUsagePage,
   })),
 );
+const AdminDatabasePage = lazy(() =>
+  import("@/features/admin/health/database/AdminDatabasePage").then((m) => ({
+    default: m.AdminDatabasePage,
+  })),
+);
 const AdminHealthPage = lazy(() =>
   import("@/features/admin/health/AdminHealthPage").then((m) => ({
     default: m.AdminHealthPage,
@@ -331,6 +336,7 @@ export function AppRoutes() {
             <Route path="audit" element={<AdminAuditPage />} />
             <Route path="webhooks" element={<AdminWebhooksPage />} />
             <Route path="health" element={<AdminHealthPage />} />
+            <Route path="health/database" element={<AdminDatabasePage />} />
             <Route path="backup" element={<AdminBackupPage />} />
             <Route path="*" element={<AdminNotFound />} />
           </Route>

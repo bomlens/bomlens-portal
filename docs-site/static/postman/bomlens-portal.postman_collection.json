@@ -5276,6 +5276,196 @@
           }
         },
         {
+          "id": "8c3ea750-91ce-54ee-b46f-e763460a6890",
+          "name": "Database diagnostics (admin): connections, long transactions, lock waits, tables",
+          "request": {
+            "name": "Database diagnostics (admin): connections, long transactions, lock waits, tables",
+            "description": {},
+            "url": {
+              "path": [
+                "v1",
+                "admin",
+                "database"
+              ],
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "query": [],
+              "variable": []
+            },
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "method": "GET",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{bearerToken}}"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "id": "66d4824a-f3f6-54cc-832a-6a6a25fcdbc0",
+              "name": "Successful Response",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "database"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"read_at\": \"1986-01-01T00:00:00.500Z\",\n  \"connections\": {\n    \"running\": 5000,\n    \"idle\": 5000,\n    \"idle_in_transaction\": 5000,\n    \"hidden\": 5000,\n    \"this_database\": 5000,\n    \"other_databases\": 5000,\n    \"max_connections\": 5000,\n    \"reserved\": 5000,\n    \"activity_tracking\": false\n  },\n  \"long_transactions\": {\n    \"threshold_seconds\": 5000,\n    \"items\": [\n      {\n        \"pid\": 5000,\n        \"state\": \"string\",\n        \"transaction_seconds\": 5000,\n        \"statement_seconds\": 5000,\n        \"wait_type\": \"string\",\n        \"portal_account\": false\n      },\n      {\n        \"pid\": 5000,\n        \"state\": \"string\",\n        \"transaction_seconds\": 5000,\n        \"statement_seconds\": 5000,\n        \"wait_type\": \"string\",\n        \"portal_account\": false\n      }\n    ],\n    \"hidden_open_transactions\": 5000,\n    \"activity_tracking\": false\n  },\n  \"lock_waits\": {\n    \"items\": [\n      {\n        \"waiting_pid\": 5000,\n        \"blocking_pid\": 5000,\n        \"table\": \"string\",\n        \"lock_type\": \"string\",\n        \"lock_mode\": \"string\",\n        \"waited_seconds\": 5000\n      },\n      {\n        \"waiting_pid\": 5000,\n        \"blocking_pid\": 5000,\n        \"table\": \"string\",\n        \"lock_type\": \"string\",\n        \"lock_mode\": \"string\",\n        \"waited_seconds\": 5000\n      }\n    ]\n  },\n  \"tables\": {\n    \"items\": [\n      {\n        \"name\": \"string\",\n        \"total_bytes\": 5000,\n        \"index_bytes\": 5000,\n        \"estimated_rows\": 5000,\n        \"dead_rows\": 5000,\n        \"last_autovacuum\": \"1986-01-01T00:00:00.500Z\",\n        \"last_analyze\": \"1986-01-01T00:00:00.500Z\"\n      },\n      {\n        \"name\": \"string\",\n        \"total_bytes\": 5000,\n        \"index_bytes\": 5000,\n        \"estimated_rows\": 5000,\n        \"dead_rows\": 5000,\n        \"last_autovacuum\": \"1986-01-01T00:00:00.500Z\",\n        \"last_analyze\": \"1986-01-01T00:00:00.500Z\"\n      }\n    ]\n  }\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "d70a6133-e333-58e8-b379-c3486bd4fae3",
+              "name": "Not authenticated",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "database"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ff423cf0-03a7-5c66-81f7-ed08ce0442af",
+              "name": "Not permitted for this caller",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "database"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "id": "ba984335-d2b2-5499-8529-696c38fb687d",
+              "name": "Not found",
+              "originalRequest": {
+                "url": {
+                  "path": [
+                    "v1",
+                    "admin",
+                    "database"
+                  ],
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "query": [],
+                  "variable": []
+                },
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/problem+json"
+                  }
+                ],
+                "method": "GET",
+                "body": {}
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/problem+json"
+                }
+              ],
+              "body": "{\n  \"type\": \"about:blank\",\n  \"title\": \"string\",\n  \"status\": 5000,\n  \"instance\": \"string\",\n  \"detail\": \"string\"\n}",
+              "cookie": [],
+              "_postman_previewlanguage": "json"
+            }
+          ],
+          "event": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
+        },
+        {
           "id": "023e3f0d-c6e4-5556-98ff-ad75a9d737f5",
           "name": "Disk usage telemetry (admin): workspace / Postgres / Redis",
           "request": {
