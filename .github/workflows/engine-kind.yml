@@ -153,11 +153,11 @@ jobs:
             --dry-run=client > /tmp/reuse.out 2>&1 && echo "reuse-values: renders" || echo "reuse-values: refused"
           tail -5 /tmp/reuse.out
 
-      - name: Upgrade with the three fallback values keeps the in-process engine
+      - name: Upgrade with the fallback values keeps the in-process engine
         run: |
           helm upgrade "$RELEASE" charts/trustedoss -n "$NS" -f /tmp/base.yaml \
             --set env.scan.engine=inprocess --set env.scan.containerEngine=inprocess \
-            --set worker.engine.enabled=false
+            --set worker.engine.enabled=false --set networkPolicy.enabled=true
           test -z "$(kubectl -n "$NS" get deployment -o name | grep worker-engine)"
 
       - name: Upgrade with the engine's prerequisites rolls out the engine worker

@@ -84,7 +84,7 @@ jobs:
           # would start meeting 429 where it expects 401 or 422.
           LOGIN_THROTTLE_ENABLED: "false"
         run: |
-          docker-compose -f docker-compose.dev.yml up -d backend celery-worker
+          docker-compose -f docker-compose.dev.yml up -d backend celery-worker worker-build
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health || echo 000)
             [ "$code" = "200" ] && break

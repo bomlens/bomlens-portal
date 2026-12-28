@@ -80,7 +80,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://trustedoss:trustedoss@postgres:5432/trustedoss
       TRIVY_DB_BOOTSTRAP_ON_START: "false"
       COMPOSE: docker-compose -f docker-compose.yml -f docker-compose.smoke.yml
-      SERVICES: postgres redis backend worker-scan worker-default worker-security-check beat frontend
+      SERVICES: postgres redis backend worker-scan worker-build worker-default worker-security-check beat frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -129,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           # shellcheck disable=SC2086
-          $COMPOSE pull backend worker-scan worker-default worker-security-check frontend
+          $COMPOSE pull backend worker-scan worker-build worker-default worker-security-check frontend
           # shellcheck disable=SC2086
           $COMPOSE up -d $SERVICES || true
 

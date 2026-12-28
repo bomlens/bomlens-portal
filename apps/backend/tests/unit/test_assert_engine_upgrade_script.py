@@ -59,6 +59,7 @@ case "$1" in
         *service=worker-engine) echo "$ENGINE" ;;
         *service=docker-socket-proxy) echo "$PROXY" ;;
         *service=worker-scan) echo "$SCAN" ;;
+        *service=worker-build) echo "$SCAN" ;;
       esac ;;
   logs) echo "$LOG" ;;
   exec) case "$*" in
@@ -124,7 +125,7 @@ def test_a_healthy_upgrade_passes(tmp_path: Path) -> None:
         ({"ENGINE_WORKSPACE": "other_workspace"}, "at /workspace"),
         ({"SCAN_TRIVY": "other_trivy"}, "keeps its Trivy database"),
         ({"ENGINE_ENV_TRIVY": ""}, "started with other volume names"),
-        ({"SCAN_SEES_FILES": "1"}, "worker-scan does not see the settings.xml"),
+        ({"SCAN_SEES_FILES": "1"}, "worker-build does not see the settings.xml"),
         ({"ENGINE_MOUNTS": "/workspace"}, "no engine-registry mount"),
         (
             {

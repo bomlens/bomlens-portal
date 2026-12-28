@@ -48,7 +48,7 @@ shift
 
 # The services the admin guide's override mounts the CA into, plus
 # worker-engine, which the guide asks for when the BomLens engine runs.
-CA_SERVICES=(backend worker-scan worker-default beat worker-engine)
+CA_SERVICES=(backend worker-scan worker-build worker-default beat worker-engine)
 CA_NAME="BomLens UAT Private CA"
 CA_BUNDLE=/etc/ssl/corp/ca-bundle.pem
 # The override file and the commands that apply it are read from the guide,
@@ -365,7 +365,7 @@ PYTHON
     in_backend sh -c 'rm -rf /workspace/q106 && echo after > /workspace/legacy-after-backup'
     # A dump from an older release cannot drop the tables newer ones depend
     # on, so the schema is emptied first, as the upgrade guide's Rollback does.
-    compose rm -fs backend frontend worker-scan worker-default worker-security-check beat worker-engine
+    compose rm -fs backend frontend worker-scan worker-build worker-default worker-security-check beat worker-engine
     docker exec "$(container_of postgres)" psql -U "${POSTGRES_USER:-trustedoss}" -d "${POSTGRES_DB:-trustedoss}" \
       -v ON_ERROR_STOP=1 -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
       -c 'GRANT USAGE ON SCHEMA public TO PUBLIC'

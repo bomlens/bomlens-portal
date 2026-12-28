@@ -324,13 +324,13 @@ jobs:
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml config \
             | grep -E 'image: .*(backend|frontend)' | sort -u
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            pull backend worker-scan worker-default frontend
+            pull backend worker-scan worker-build worker-default frontend
           # Cold initdb can outlast the backend's fixed DB wait, and production
           # heals that with `restart: unless-stopped`. Gate on health below
           # rather than on this exit code (same reasoning as the release gate).
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
             -f scripts/ci/loopback-ports.yml up -d \
-            postgres redis backend worker-scan worker-default beat frontend || true
+            postgres redis backend worker-scan worker-build worker-default beat frontend || true
 
       - name: Wait for the previous release to be healthy
         env:
@@ -349,7 +349,7 @@ jobs:
               fi
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
                 -f scripts/ci/loopback-ports.yml up -d \
-                postgres redis backend worker-scan worker-default beat frontend
+                postgres redis backend worker-scan worker-build worker-default beat frontend
               docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml ps
               exit 0
             fi
@@ -406,7 +406,7 @@ jobs:
           git show "v${IMAGE_TAG}:.env.example" > "${RUNNER_TEMP}/previous.env.example"
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
             -f scripts/ci/loopback-ports.yml up -d \
-            postgres redis backend worker-scan worker-default beat frontend
+            postgres redis backend worker-scan worker-build worker-default beat frontend
           for i in $(seq 1 30); do
             curl -fsS http://localhost:8000/health >/dev/null 2>&1 && exit 0
             sleep 6
@@ -500,7 +500,7 @@ jobs:
         run: |
           set -euo pipefail
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            stop backend worker-scan worker-default beat frontend
+            stop backend worker-scan worker-build worker-default beat frontend
           # Remove the backend container specifically so the next `up` creates
           # it fresh from the new image instead of recreating in place, which
           # docker-compose 1.29.x does badly (KeyError: 'ContainerConfig').
@@ -599,8 +599,8 @@ jobs:
           # The previous release's workers and frontend run again, so upgrade.sh
           # meets a whole running stack.
           docker-compose -f docker-compose.previous.yml -f docker-compose.smoke.previous.yml \
-            start worker-scan worker-default beat frontend
-          for service in postgres redis backend worker-scan worker-default beat frontend; do
+            start worker-scan worker-build worker-default beat frontend
+          for service in postgres redis backend worker-scan worker-build worker-default beat frontend; do
             if [ -z "$(docker ps -q --filter "label=com.docker.compose.service=${service}")" ]; then
               echo "::error::${service} is not running before the upgrade"
               exit 1
@@ -679,7 +679,7 @@ jobs:
             echo "::error::upgrade.sh got past the pull; it failed for another reason"
             exit 1
           fi
-          for service in postgres redis backend worker-scan worker-default beat frontend; do
+          for service in postgres redis backend worker-scan worker-build worker-default beat frontend; do
             if [ -z "$(docker ps -q --filter "label=com.docker.compose.service=${service}")" ]; then
               echo "::error::${service} stopped although upgrade.sh failed before touching containers"
               exit 1
@@ -726,7 +726,7 @@ jobs:
           fi
           # Every service is up, and the rows the previous release wrote are
           # still in the database the new containers use.
-          for service in traefik postgres redis backend worker-scan worker-default worker-security-check beat frontend; do
+          for service in traefik postgres redis backend worker-scan worker-build worker-default worker-security-check beat frontend; do
             if [ -z "$(docker ps -q --filter "label=com.docker.compose.service=${service}")" ]; then
               echo "::error::${service} is not running after the upgrade"
               exit 1
@@ -883,8 +883,8 @@ jobs:
           IMAGE_TAG: ${{ env.UPGRADE_IMAGE_TAG }}
         run: |
           set -euo pipefail
-          docker-compose -f docker-compose.yml rm -fs backend worker-scan
-          docker-compose -f docker-compose.yml -f scripts/ci/loopback-ports.yml up -d --no-deps backend worker-scan
+          docker-compose -f docker-compose.yml rm -fs backend worker-scan worker-build
+          docker-compose -f docker-compose.yml -f scripts/ci/loopback-ports.yml up -d --no-deps backend worker-scan worker-build
           url="$(scripts/ci/stage4-upgrade-smoke.sh backend-url)"
           scripts/ci/stage4-upgrade-smoke.sh pipeline "$url" "${RUNNER_TEMP}/upgrade-state.json"
 
