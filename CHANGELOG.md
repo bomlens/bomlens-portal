@@ -62,8 +62,8 @@ and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.
 - The home volumes of the workers have new names. The earlier volumes are kept and
   not used.
 - The snippet scan does not apply a `scanoss.json` file of the scanned source.
-- An SBOM of more than 64 MB or 250,000 components from `worker-build` fails the scan
-  with that reason.
+- An SBOM from `worker-build` of more than 128 MiB, 12 million JSON separators or
+  250,000 components fails the scan, with the number found.
 - The development compose file publishes PostgreSQL and Redis on 127.0.0.1.
 
 ## [0.31.1] - 2026-12-28
