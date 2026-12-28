@@ -12,12 +12,13 @@
  * server's exact count and opens the list it counts; a zero opens nothing.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ActionQueuePanel } from "@/features/dashboard/ActionQueuePanel";
-import type { ActionQueue } from "@/features/dashboard/api/actionQueue";
+import { GATE_BLOCKERS, type ActionQueue } from "@/features/dashboard/api/actionQueue";
+import i18n from "@/lib/i18n";
 
 // Mocked at the HTTP client rather than at the query function: the hook
 // closes over its own module's export, so stubbing that export leaves the
@@ -103,6 +104,11 @@ describe("ActionQueuePanel", () => {
       critical_cve_count: 1,
       forbidden_license_count: 0,
       epss_gate_count: 0,
+      malicious_component_count: 0,
+      kev_gate_count: 0,
+      eol_gate_count: 0,
+      blocked_by: ["critical" as const],
+      reason: "1 critical CVE detected",
     }));
     resolveQueue({
       ...EMPTY,
@@ -150,6 +156,79 @@ describe("ActionQueuePanel", () => {
     const kev = await screen.findByTestId("action-queue-kev");
     expect(kev).toHaveAttribute("data-count", "3");
     expect(kev).toHaveTextContent("Projects: 2 overdue, 1 due within a week");
+  });
+
+  it("says what blocks the builds in the reader's language, not in the API's sentence", async () => {
+    resolveQueue({
+      ...EMPTY,
+      gate_blocked: [
+        {
+          project_id: "p",
+          project_name: "project",
+          scan_id: "s",
+          critical_cve_count: 0,
+          forbidden_license_count: 0,
+          epss_gate_count: 0,
+          malicious_component_count: 0,
+          kev_gate_count: 0,
+          eol_gate_count: 2,
+          blocked_by: ["eol"],
+          reason: "2 components past end of life",
+        },
+      ],
+      gate_blocked_count: 1300,
+      gate_blocked_by: {
+        critical: 1200,
+        forbidden_license: 0,
+        epss: 0,
+        kev: 0,
+        eol: 101,
+        incomplete_scan: 0,
+        malicious: 0,
+      },
+    });
+
+    const { rerender } = renderPanel();
+    const gate = await screen.findByTestId("action-queue-gate");
+    expect(gate).toHaveTextContent(
+      "Projects by cause: critical vulnerabilities 1,200, end of life 101",
+    );
+    expect(gate).not.toHaveTextContent("past end of life");
+    expect(gate).not.toHaveTextContent("malicious");
+
+    await act(() => i18n.changeLanguage("ko"));
+    rerender(<></>);
+    renderPanel();
+    expect(await screen.findByTestId("action-queue-gate")).toHaveTextContent(
+      "원인별 프로젝트: Critical 취약점 1,200, 지원 종료 101",
+    );
+    await act(() => i18n.changeLanguage("en"));
+  });
+
+  it("says how many projects pass only because of an exception", async () => {
+    resolveQueue({ ...EMPTY, gate_released_count: 1200 });
+    const { unmount } = renderPanel();
+    expect(await screen.findByTestId("action-queue-gate")).toHaveTextContent(
+      "Projects whose current scan fails the build gate. Passing because of an exception: 1,200",
+    );
+    unmount();
+
+    // None released, and a portal that counts excepted findings: no line.
+    for (const queue of [{ ...EMPTY, gate_released_count: 0 }, EMPTY]) {
+      resolveQueue(queue);
+      const shown = renderPanel();
+      expect(await screen.findByTestId("action-queue-gate")).not.toHaveTextContent("exception");
+      shown.unmount();
+    }
+  });
+
+  it("names every blocker in both languages", () => {
+    for (const lng of ["en", "ko"]) {
+      for (const code of GATE_BLOCKERS) {
+        const key = `dashboard:action_queue.blocked_by.${code}`;
+        expect(i18n.exists(key, { lng, fallbackLng: [] }), `${lng} ${code}`).toBe(true);
+      }
+    }
   });
 
   it("groups a large count in its own tabular node (B4)", async () => {

@@ -14,6 +14,19 @@ import { api } from "@/lib/api";
  * page having happened.
  */
 
+/** What fails the gate, in the order the row names them. */
+export const GATE_BLOCKERS = [
+  "critical",
+  "forbidden_license",
+  "malicious",
+  "kev",
+  "epss",
+  "eol",
+  "incomplete_scan",
+] as const;
+
+export type GateBlocker = (typeof GATE_BLOCKERS)[number];
+
 export interface GateBlockedProject {
   project_id: string;
   project_name: string;
@@ -21,6 +34,12 @@ export interface GateBlockedProject {
   critical_cve_count: number;
   forbidden_license_count: number;
   epss_gate_count: number;
+  malicious_component_count: number;
+  kev_gate_count: number;
+  eol_gate_count: number;
+  blocked_by: GateBlocker[];
+  /** The gate's English sentence. For other clients: screens build their own. */
+  reason: string | null;
 }
 
 /** Projects, not findings: the rows `/projects?kev_due=1` opens. */
@@ -44,6 +63,11 @@ export interface ActionQueue {
   /** The first ten; the count is `gate_blocked_count`. */
   gate_blocked: GateBlockedProject[];
   gate_blocked_count: number;
+  /** Of all of those, how many each blocker fails; one project can be in two. */
+  gate_blocked_by?: Record<GateBlocker, number>;
+  /** Projects that pass only because of an approved exception. Absent while
+   *  the gate counts excepted findings. */
+  gate_released_count?: number;
   /** The first ten; the count is `stale_project_count`. */
   stale_projects: StaleProject[];
   stale_project_count: number;
